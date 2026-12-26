@@ -523,11 +523,11 @@ mod tests {
         assert!(stiffness(&heavier) > stiffness(kind));
         assert_eq!(kind.sheet().mass, mass);
 
-        // FIXTURE DATA: three links close around no running gear.
+        // FIXTURE DATA: three repeats of the shoe list close around no running gear.
         let refused = kind
-            .retuned(|sheet| sheet.track.link_count = 3)
+            .retuned(|sheet| sheet.track.link_count = 3 * sheet.track.shoes.len())
             .err()
-            .expect("three links wrap no tank");
+            .expect("a handful of links wraps no tank");
         assert_eq!(refused[0].check.id, RUNNING_GEAR.id);
         let report = render(&refused);
         assert!(

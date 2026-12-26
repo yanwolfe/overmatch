@@ -26,8 +26,8 @@
 //! is drawn by one belt entity whose mesh HANDLE selects the rung for all of them
 //! (`track::link_view`), because a per-shoe sibling for 194 shoes per tank moving every frame would
 //! make the sibling's per-frame cost — propagation, the visibility sweep, the extract scan — the
-//! dominant one. A belt carries no `GeometryLodLevel` and no band; it asks its shoe's chain for the
-//! level at its own distance ([`Chain::level_at`]).
+//! dominant one. A belt carries no `GeometryLodLevel` and no band; it asks its shoes' chains for
+//! the level at its own distance ([`Chain::level_at`]).
 //!
 //! # Switch distances are derived, never shipped
 //!
@@ -146,7 +146,7 @@ pub(crate) struct SourceDetail;
 ///
 /// BOTH ladders the certificate feeds obey it — [`attach_rungs`] spawns no sibling and writes no
 /// band, and `track::link_view`'s belt selector is not scheduled, so a track belt keeps the
-/// authored shoe it spawns with. The terrain ladder is a different certificate.
+/// authored shoes it spawns with. The terrain ladder is a different certificate.
 #[derive(Resource)]
 pub(crate) struct SourceDetailOnly;
 

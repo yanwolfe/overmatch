@@ -1,7 +1,7 @@
 //! A tank kind's running gear, measured and checked as the kind is built.
 //!
-//! `build` resolves the sheet's axle nodes and contact dimensions, reads the common shoe template
-//! from the sim artifact, and refuses an infeasible rig. Every side keeps its own stations, pin
+//! `build` resolves the sheet's axle nodes and contact dimensions, measures the listed shoes
+//! off the sim artifact, and refuses an infeasible rig. Every side keeps its own stations, pin
 //! plane and droop bound.
 //!
 //! Each side's wheels are one [`WrapCircles`]: pin-line circles front to rear, the sprocket at
@@ -69,14 +69,14 @@ impl DroopTravel {
 /// One tank kind's derived running gear, read by everything downstream through the kind.
 #[derive(Clone)]
 pub(crate) struct RigGeom {
-    /// Shoe pitch and face datums measured from the sim glb; missing markers abort the build.
-    /// Station construction and contact radii come from the blueprint, not this template.
+    /// Shoe pins, pitch and face datums measured from the sim glb; missing markers abort the build.
+    /// Station construction and contact radii come from the blueprint, not the shoes.
     pub model: DerivedModel,
     /// Per-side REST-pose circles, at the PIN-LINE radius the route wraps, not the visible tread.
     pub rest: PerSide<WrapCircles>,
     /// The declared road wheels, front→rear as in [`Self::rest`].
     pub stations: PerSide<Vec<RoadStation>>,
-    /// Actual hull-local pin planes; the shared template may be placed asymmetrically.
+    /// Actual hull-local pin planes; the two sides' may be asymmetric.
     pub pin_planes: PerSide<f32>,
     /// Usable inward articulation including the authored connector/contact clearance (rad).
     inward_articulation: f32,
@@ -87,7 +87,7 @@ pub(crate) struct RigGeom {
     pub teeth: u32,
     /// Links in the loop (authored/tuned) — with `pitch` this IS the material loop length.
     pub link_count: usize,
-    /// Link pitch (m), measured off the `Pin_Start`/`Pin_End` markers.
+    /// Link pitch (m), measured off the shoes' pin markers.
     pub pitch: f32,
     /// Plate thickness (m) = `pin_to_inner + pin_to_outer`, measured, no mid-plate assumption.
     pub thickness: f32,
@@ -336,8 +336,8 @@ impl RigGeom {
     > {
         // The module's only file read. Mass supplies nominal ground pressure as well as readouts;
         // geometry still comes only from the sim artifact.
-        let model = DerivedModel::build(blueprint.spec.mass, glb);
         let track = &blueprint.spec.track;
+        let model = DerivedModel::build(blueprint.spec.mass, &track.shoes, glb);
         let teeth = track.sprocket.teeth;
         let gear = |side: Side| -> Result<_, RigFault> {
             // The sheet's field and node name for an end wheel, as every refusal quotes them.
@@ -632,8 +632,8 @@ impl RigGeom {
     /// `2·w_e·(w/2)² = w²/12` → `w_e = 1/6`. Translation moves all columns without changing that
     /// shape or its shares.
     pub(crate) fn grip_columns(&self, side: Side) -> [(f32, f32); 3] {
-        // The sheet places the common shoe template independently on each pin plane. Its
-        // left-side mirror preserves inboard-to-outboard column order.
+        // The sheet places the shoes independently on each pin plane. The left side's mirror
+        // preserves inboard-to-outboard column order.
         let at = |x: f32| self.side_plane_x(side) + side.sign() * (x - self.model.plane_x);
         [
             (at(self.model.lateral_min), EDGE_COLUMN_SHARE),
@@ -655,7 +655,7 @@ impl RigGeom {
     }
 
     /// Native shoe centre offset from its own pin plane, independent of track placement.
-    /// The template binder and hull-local placements share this construction datum.
+    /// The shoes' frame and hull-local placements share this construction datum.
     pub(crate) fn shoe_center_offset(&self) -> f32 {
         self.model.link_center_x - self.model.plane_x
     }
@@ -1401,7 +1401,7 @@ mod tests {
         assert_eq!(
             rig.shoe_center_offset(),
             synthetic_rig(20, 110).shoe_center_offset(),
-            "the same template keeps its local pin-to-centre datum when track planes move"
+            "the same shoe keeps its local pin-to-centre datum when track planes move"
         );
         for side in Side::ALL {
             let shift = rig.side_plane_x(side) - side.sign() * rig.model.plane_x;
@@ -1498,6 +1498,10 @@ mod tests {
         [left_plane, right_plane]: [f32; 2],
     ) -> RigGeom {
         let model = DerivedModel {
+            pins: crate::track::marker_model::ShoePins {
+                start: Vec3::Z * 0.065,
+                end: Vec3::NEG_Z * 0.065,
+            },
             pitch: 0.13,
             pin_to_inner: 0.025,
             pin_to_outer: 0.030,

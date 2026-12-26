@@ -272,7 +272,8 @@ def ktx2_facts(parsed) -> dict:
 
 #: Said wherever a rebuild is advised: without it `build` cuts every part's chain, which takes hours
 #: and gives such a tank another trio.
-SHOE_ONLY = "with `--only 'Link#0'` for a tank whose certificate names the track shoe's chain alone"
+SHOE_ONLY = ("with `--only '<mesh>#0'` for each shoe the sheet's `track.shoes` lists, for a tank whose "
+             "certificate names its track shoes' chains alone")
 
 REBUILD = ("run `scripts/tank/build.py build`, {}, and commit the trio — the tracked model is not "
            "what this source, this spec sheet and this toolchain produce".format(SHOE_ONLY))

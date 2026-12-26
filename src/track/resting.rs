@@ -2,8 +2,8 @@
 //! kind and a look and nothing of the simulation, so [`super::view`] binds no rig to it.
 //!
 //! The shoes lie where the game's own wrap lays them round the running gear at rest, and each
-//! sprocket is turned so that its teeth meet the pins, as the rig turns it at every phase. The road
-//! wheels and idlers keep their authored pose, which is the rest pose.
+//! sprocket is turned to them as the rig turns it at every phase. The road wheels and idlers keep
+//! their authored pose, which is the rest pose.
 
 use bevy::ecs::system::SystemParam;
 use bevy::math::Affine3A;
@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use super::belt_draw::BeltAssets;
 use super::contact::envelope::FlatRest;
 use super::contact::forces::PROBE_REACH;
-use super::gear_phase::{GearFrame, hull_from_parent, tooth_angle};
+use super::gear_phase::{GearFrame, hull_from_parent, sprocket_angle};
 use super::link_view::{BeltFrames, ShoeBelt, Stragglers, spawn_belt};
 use super::side::Side;
 use super::wrap::{self, WrapInput, WrapSideInput};
@@ -50,8 +50,8 @@ impl RestingBelts<'_, '_> {
             let frame = GearFrame::new(rest, parent)
                 .unwrap_or_else(|fault| panic!("{}: sprocket {node:?}: {fault}", kind.file()));
             let origin = geom.belt_origin_angle(side);
-            let tip = track.sprocket.tooth_tip_rad.get(side);
-            let angle = tooth_angle(0.0, pitch, geom.teeth, origin, tip);
+            let first_shoe = track.sprocket.first_shoe_rad.get(side);
+            let angle = sprocket_angle(0.0, pitch, geom.teeth, origin, first_shoe);
             self.commands.entity(node).insert(frame.pose(0.0, angle));
             turned[side.index()] = true;
         }
@@ -83,12 +83,15 @@ impl RestingBelts<'_, '_> {
             &FlatRest,
             &mut Default::default(),
         );
-        let shoe = look.shoe();
+        let shoes = look.shoes();
         for (side, laid) in Side::ALL.into_iter().zip(laid) {
-            let mut frames =
-                BeltFrames::new(shoe.frame(side), geom.link_center_x(side), track.link_count);
+            let mut frames = BeltFrames::new(
+                shoes.frame(side),
+                geom.link_center_x(side),
+                track.link_count,
+            );
             frames.fit(&laid.joints, 0.0, pitch, Stragglers::Keep);
-            let draw = self.assets.draw(shoe, side, &frames);
+            let draw = self.assets.draw(shoes, side, &frames);
             let belt = spawn_belt(&mut self.commands, look, side, root, frames, draw);
             (self.commands.entity(belt).entry::<ShoeBelt>()).and_modify(|mut belt| belt.pin(0));
         }

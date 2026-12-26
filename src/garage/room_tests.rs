@@ -308,10 +308,11 @@ fn every_tank_stands_on_its_belts_in_the_room_the_stand_has() {
 }
 
 /// Every tank in the Garage is drawn as the player would see it stand in a battle, a step from their
-/// eye: in its paint, with no stand-in shape over it, its belts at full detail and their pins between
-/// the sprockets' teeth. The levels of detail are chosen for the player's own camera, which may have
-/// been left anywhere. Mutants: a stand-in left visible, a dress for tanks of the simulation alone, a
-/// belt not pinned to its finest shoes, a sprocket left at its authored turn.
+/// eye: in its paint, with no stand-in shape over it, its belts of its own track's shoes at full
+/// detail, their pins between the sprockets' teeth and a first shoe where the sheet puts one. The
+/// levels of detail are chosen for the player's own camera, which may have been left anywhere.
+/// Mutants: a stand-in left visible, a dress for tanks of the simulation alone, a belt not pinned to
+/// its finest shoes, a sprocket left at its authored turn or a tooth away from the shoe it was cut for.
 #[test]
 fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
     let _lease = lease();
@@ -338,7 +339,8 @@ fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
 
         let look = world.get::<Look>(tank).expect("a landed tank has its look");
         let look = look.share();
-        coarser |= look.shoe().levels() > 1;
+        let shoes = look.shoes();
+        coarser |= shoes.rungs() > 1;
         let mut belts = world.query::<(&ShoeBelt, &BeltFrames, &Mesh3d, &ChildOf)>();
         let world = &*world;
         let meshes = world.resource::<BeltMeshes>();
@@ -346,7 +348,7 @@ fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
             (belts.iter(world)).filter(|(.., hung)| hung.parent() == tank)
         {
             let side = belt.side();
-            let finest = meshes.rung(frames.count(), 0, side, look.shoe());
+            let finest = meshes.rung(frames.count(), 0, side, shoes);
             assert_eq!(Some(&mesh.0), finest, "{id}: its {side:?} belt's shoes");
 
             // As `track::wrap` holds it of a tank that drives. Resolution: a millimetre of rounding;
@@ -355,7 +357,7 @@ fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
             let tooth = TAU / gear.teeth as f32;
             let (hub, radius) = gear.rest.get(side).sprocket();
             let riding = radius + 1e-3;
-            let tip = tooth_tip(world, tank, kind, side);
+            let first = first_shoe(world, tank, kind, side);
             let mut seated = 0;
             for link in 0..frames.count() {
                 let arm = frames.span(link).joints()[0] - hub;
@@ -363,10 +365,19 @@ fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
                     continue;
                 }
                 seated += 1;
-                let off = fold(tip - arm.to_angle(), tooth).abs() / tooth;
+                // A tip stands whole teeth from there, and each tooth on lies one link on.
+                let teeth = fold(first - arm.to_angle(), TAU) / tooth;
+                let off = (teeth - teeth.round()).abs();
                 assert!(
                     off > 0.25,
                     "{id}: a pin of its {side:?} belt sits {off} of a tooth from a tip"
+                );
+                let count = frames.count() as i32;
+                let under = (link as i32 + teeth.floor() as i32).rem_euclid(count);
+                assert_eq!(
+                    shoes.worn_by(under as usize),
+                    0,
+                    "{id}: link {under} of its {side:?} belt lies where the sheet puts a first shoe"
                 );
             }
             assert!(
@@ -557,11 +568,14 @@ fn soles(world: &mut World, tank: Entity) -> Vec<f32> {
     (belts.iter(world))
         .filter(|(.., hung)| hung.parent() == tank)
         .map(|(belt, frames, at, _)| {
-            let shoe: Vec<Vec3> = vertices(world, look.shoe().shoe_mesh(belt.side())).collect();
+            let shoes: Vec<Vec<Vec3>> = (look.shoes().rung_meshes(0, belt.side()))
+                .map(|shoe| vertices(world, shoe).collect())
+                .collect();
             (0..frames.count())
                 .flat_map(|link| {
                     let pose = at.affine() * frames.pose(link);
-                    shoe.iter()
+                    shoes[look.shoes().worn_by(link)]
+                        .iter()
                         .map(move |&point| pose.transform_point3(point).y)
                 })
                 .fold(f32::INFINITY, f32::min)
@@ -569,9 +583,10 @@ fn soles(world: &mut World, tank: Entity) -> Vec<f32> {
         .collect()
 }
 
-/// Where in the hull's side plane, as an angle from its stern toward its roof, a tooth tip of the
-/// drawn sprocket on `side` points: the sheet says where one points as the sprocket is authored.
-fn tooth_tip(world: &World, tank: Entity, kind: &Kind, side: crate::track::side::Side) -> f32 {
+/// Where in the hull's side plane, as an angle from its stern toward its roof, the drawn sprocket on
+/// `side` has the middle of a first shoe: the sheet says where as the sprocket is authored. A tooth of
+/// a sprocket whose teeth stand between the pins has its tip there.
+fn first_shoe(world: &World, tank: Entity, kind: &Kind, side: crate::track::side::Side) -> f32 {
     let sprocket = &kind.sheet().track.sprocket;
     let place = |node: Entity| {
         let at = world.get::<GlobalTransform>(node);
@@ -592,7 +607,7 @@ fn tooth_tip(world: &World, tank: Entity, kind: &Kind, side: crate::track::side:
         authored.root_position,
     );
     let turned = place(tank).inverse() * place(node) * authored.inverse();
-    let tip = sprocket.tooth_tip_rad.get(side);
-    let tip = turned.transform_vector3(Vec3::new(0.0, tip.sin(), tip.cos()));
-    tip.y.atan2(tip.z)
+    let place = sprocket.first_shoe_rad.get(side);
+    let place = turned.transform_vector3(Vec3::new(0.0, place.sin(), place.cos()));
+    place.y.atan2(place.z)
 }

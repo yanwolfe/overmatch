@@ -118,10 +118,13 @@ impl Glbs<'_> {
 
     fn body_levels(&self, look: &Look) -> Vec<Authored> {
         let mut levels = Vec::new();
-        for authored in self.scene(look.scene()) {
-            if authored.mesh.id() == look.shoe().id() {
-                continue;
-            }
+        // A bare shoe and all that hangs under it is hidden as the scene lands.
+        let bare = |scene: &World, mesh: Entity| {
+            let above = |&node: &Entity| scene.get::<ChildOf>(node).map(ChildOf::parent);
+            let mut nodes = std::iter::successors(above(&mesh), above);
+            nodes.any(|node| (scene.get::<Name>(node)).is_some_and(|name| look.shoes().lists(name)))
+        };
+        for authored in self.drawn(look.scene(), |scene, mesh| !bare(scene, mesh)) {
             let chain = look.chains().of_mesh(authored.mesh.id());
             for rung in chain.into_iter().flat_map(|chain| chain.rungs()) {
                 levels.push(Authored {
@@ -140,22 +143,37 @@ impl Glbs<'_> {
         one_of_each(rounds, |authored| key(meshes, authored))
     }
 
-    /// The tanks' track shoes, one level of detail of each layout and material, each with the
+    /// The tanks' track shoes, one of each layout and material among every rung's, each with the
     /// material a belt draws it in.
     pub(crate) fn shoes(&self, meshes: &Assets<Mesh>) -> Vec<(Mesh, Handle<StandardMaterial>)> {
-        let shoes = (self.looks.made()).map(|(_, look)| look.shoe());
-        let levels = shoes.flat_map(|shoe| {
-            (0..shoe.levels()).map(move |level| {
-                let mesh = meshes.get(&shoe.rung_mesh(level, Side::Right));
-                let mesh = mesh.expect("a look holds every level of its shoe");
-                (mesh.clone(), shoe.material().clone())
+        let shoes = (self.looks.made()).map(|(_, look)| look.shoes());
+        let drawn = shoes.flat_map(|shoes| {
+            let rungs = 0..shoes.rungs();
+            let drawn = rungs.flat_map(move |rung| shoes.rung_meshes(rung, Side::Right));
+            drawn.map(move |mesh| {
+                let mesh = meshes.get(mesh);
+                (
+                    mesh.expect("a look holds every level of its shoes"),
+                    shoes.material(),
+                )
             })
         });
-        one_of_each(levels, |(shoe, material)| (layout(shoe), material.id()))
+        let drawn = one_of_each(drawn, |(shoe, material)| (layout(shoe), material.id()));
+        let own = |(shoe, material): (&Mesh, &Handle<_>)| (shoe.clone(), material.clone());
+        drawn.into_iter().map(own).collect()
     }
 
     /// Every mesh of `scene`.
     fn scene(&self, scene: &Handle<WorldAsset>) -> Vec<Authored> {
+        self.drawn(scene, |_, _| true)
+    }
+
+    /// The meshes of `scene` whose entities in it `keep` takes.
+    fn drawn(
+        &self,
+        scene: &Handle<WorldAsset>,
+        keep: impl Fn(&World, Entity) -> bool,
+    ) -> Vec<Authored> {
         let world = &self.scenes.get(scene).expect(LOADED).world;
         let mut drawn = world
             .try_query::<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>()
@@ -167,7 +185,10 @@ impl Glbs<'_> {
                 .get::<GltfMaterialName>(entity)
                 .map(|name| name.0.clone()),
         };
-        drawn.iter(world).map(authored).collect()
+        (drawn.iter(world))
+            .filter(|(entity, ..)| keep(world, *entity))
+            .map(authored)
+            .collect()
     }
 }
 

@@ -289,7 +289,7 @@ fn fire_every_round(app: &mut App) {
 /// A BATTLE DRAWS NOTHING THE WARM-UP LACKS: every mesh a second of one shows (the ground, the
 /// constructions, a tank of every shipped kind at every level of detail, their belts and shadow
 /// ribbons, each round with its flash, smoke, trail and streak, and the marks it leaves) has its
-/// pipelines among the specimens, and every kind's shoe is baked for the prints. The player relies
+/// pipelines among the specimens, and every kind's shoes are baked for the prints. The player relies
 /// on it: one that is not there is a freeze, or a missing object, in the middle of a match. Mutant:
 /// a module that no longer observes `Add<Rig>`, a specimen made another way than the live mesh, or
 /// a warm-up of the lineup's first kind alone.
@@ -319,8 +319,8 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
     load(&mut app);
     for (_, look) in app.world().resource::<Looks>().made() {
         assert!(
-            crate::track_prints::baked(app.world(), look.shoe()),
-            "a kind the lineup fields would bake its shoe in the middle of a match"
+            crate::track_prints::baked(app.world(), look.shoes()),
+            "a kind the lineup fields would bake its shoes in the middle of a match"
         );
     }
     let surfaces = app.world().resource::<Assets<TankSurfaceMaterial>>();
@@ -445,7 +445,7 @@ fn two_paints() -> Lineup {
 }
 
 /// EACH TANK IS DRAWN FROM ITS OWN KIND'S FILES, with two kinds in one client's world: its scene,
-/// the shoe its belts repeat, its levels of detail and its paint. The player tells one tank from
+/// the shoes its belts repeat, its levels of detail and its paint. The player tells one tank from
 /// another by them. Mutant: a view resource that holds one tank's, or a cache keyed by what two
 /// kinds share. What two kinds of one link count would share is held by
 /// `track::belt_draw::tests::two_shoes_of_one_count_share_no_mesh_material_or_eviction`: the
@@ -507,9 +507,13 @@ fn two_kinds_in_one_world_are_each_drawn_from_their_own_file() {
                 reduced += 1;
             }
             if let Some(belt) = world.get::<ShoeBelt>(node) {
-                let shoe = belt.shoe().id();
-                assert_eq!(file_of(shoe.untyped()), own, "{id}: its belts' shoe");
-                assert_eq!(shoe, look.shoe().id(), "{id}: one shoe for look and belts");
+                let shoes = belt.shoes().id();
+                assert_eq!(file_of(shoes.untyped()), own, "{id}: its belts' shoes");
+                assert_eq!(
+                    shoes,
+                    look.shoes().id(),
+                    "{id}: one track for look and belts"
+                );
                 belts += 1;
             }
         }

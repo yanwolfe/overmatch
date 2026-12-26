@@ -246,12 +246,11 @@ fn classify(
 /// walk-exhausted fallback, not a name.
 ///
 /// Authored running-gear membership wins over ballistic membership: a roadwheel’s moving mesh
-/// belongs to its own layer even when it is also an armour volume. Link markers follow the shared
-/// shoe-template contract; every remaining role asks the bake.
+/// belongs to its own layer even when it is also an armour volume. A bare shoe, and what hangs under
+/// it, is the links layer's; every remaining role asks the bake.
 fn role_for_name(name: &str, kind: &Kind) -> Option<ViewClass> {
-    // Running gear and the link template/markers are other layers' meshes — skip.
     if authored_gear(kind.sheet(), name).is_some()
-        || matches!(name, "Link" | "Link_Box" | "Pin_Start" | "Pin_End")
+        || (kind.sheet().track.shoes.iter()).any(|shoe| shoe.node == name)
     {
         return Some(ViewClass::Skip);
     }

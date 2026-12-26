@@ -115,11 +115,12 @@ pub(crate) fn member_path(root: &Path, id: &str, member: TrioMember) -> PathBuf 
 }
 
 /// The command that makes a tank's trio, for the refusals that ask for a rebuild. Without `--only`
-/// it cuts every part's chain, and a tank that ships its shoe's alone would get another trio.
-fn rebuild_command(id: &str) -> String {
+/// it cuts every part's chain, and a tank that ships its track shoes' alone would get another trio.
+pub(crate) fn rebuild_command(id: &str) -> String {
     format!(
-        "`python3 scripts/tank/build.py build assets/{id}/{id}.blend`, with `--only 'Link#0'` for \
-         a tank whose certificate names the track shoe's chain alone"
+        "`python3 scripts/tank/build.py build assets/{id}/{id}.blend`, with `--only '<mesh>#0'` \
+         for each shoe the sheet's `track.shoes` lists, for a tank whose certificate names its track \
+         shoes' chains alone"
     )
 }
 

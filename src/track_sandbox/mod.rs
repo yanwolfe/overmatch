@@ -1160,7 +1160,8 @@ impl Retune {
     }
 }
 
-/// `;`/`'` tune links; `n`/`m` tune teeth. Commit a chosen `track.link_count` or
+/// `;`/`'` tune links; `n`/`m` tune teeth, each by one repeat of the shoe list, since the sheet's
+/// check refuses a count the list does not divide. Commit a chosen `track.link_count` or
 /// `track.sprocket.teeth` by hand in the kind's own sheet, which the log names: no save key, because
 /// that file also configures the game and committing it is the user's decision.
 fn tune_counts(
@@ -1174,9 +1175,11 @@ fn tune_counts(
     if links == 0 && teeth == 0 {
         return;
     }
-    let mut tuning = asked.shown(hull.single().expect(ONE_HULL));
-    tuning.link_count = tuning.link_count.saturating_add_signed(links as isize);
-    tuning.teeth = tuning.teeth.saturating_add_signed(teeth);
+    let kind = hull.single().expect(ONE_HULL);
+    let repeat = kind.sheet().track.shoes.len();
+    let mut tuning = asked.shown(kind);
+    tuning.link_count = (tuning.link_count).saturating_add_signed(links as isize * repeat as isize);
+    tuning.teeth = tuning.teeth.saturating_add_signed(teeth * repeat as i32);
     *asked = Retune::Asked(tuning);
 }
 

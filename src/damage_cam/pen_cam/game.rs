@@ -2010,7 +2010,7 @@ mod tests {
 
         use super::super::warm::{self, View};
         use crate::track::belt_draw::{BeltAssets, BeltMaterial, BeltMeshes, BeltTable};
-        use crate::track::link_view::{BeltFrames, LinkFrame, LinkTemplate};
+        use crate::track::link_view::{BeltFrames, LinkFrame, TrackShoes};
         use crate::track::side::{PerSide, Side};
 
         /// Fixture: a belt's links, more than the one the warm-up's has.
@@ -2032,13 +2032,14 @@ mod tests {
         let worn = world
             .resource_mut::<Assets<StandardMaterial>>()
             .add(StandardMaterial::default());
-        let template = LinkTemplate::fixture(vec![PerSide::new(shoe.clone(), shoe)], worn);
+        let levels = vec![PerSide::new(shoe.clone(), shoe)];
+        let shoes = TrackShoes::fixture(vec![("Shoe", levels)], worn);
         let hull = world.get::<ChildOf>(hull_mesh).unwrap().parent();
         let belt = app
             .world_mut()
             .run_system_once(move |mut belts: BeltAssets, mut commands: Commands| {
                 let frames = BeltFrames::new(LinkFrame::default(), 0.0, LINKS);
-                let belt = belts.draw(&template, Side::Right, &frames);
+                let belt = belts.draw(&shoes, Side::Right, &frames);
                 let pose = (Transform::IDENTITY, Visibility::default(), ChildOf(hull));
                 commands.spawn((belt, pose)).id()
             })

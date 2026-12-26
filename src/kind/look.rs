@@ -25,7 +25,7 @@ use crate::geometry_lod::certificate::{self, Certificate, TrioMember};
 use crate::render_policy::VisualScope;
 use crate::tank::Tank;
 use crate::tank_surface::{self, Livery};
-use crate::track::link_view::{self, LinkTemplate};
+use crate::track::link_view::{self, TrackShoes};
 
 /// One kind's look, shared by every root that shows it, from the frame its scene is spawned.
 #[derive(Component)]
@@ -34,7 +34,7 @@ pub(crate) struct Look(Arc<KindLook>);
 
 struct KindLook {
     scene: Handle<WorldAsset>,
-    shoe: LinkTemplate,
+    shoes: TrackShoes,
     chains: Chains,
 }
 
@@ -43,9 +43,9 @@ impl Look {
         &self.0.scene
     }
 
-    /// The track shoe its belts repeat.
-    pub(crate) fn shoe(&self) -> &LinkTemplate {
-        &self.0.shoe
+    /// The track shoes its belts repeat.
+    pub(crate) fn shoes(&self) -> &TrackShoes {
+        &self.0.shoes
     }
 
     /// The certified levels of detail of its meshes.
@@ -58,12 +58,12 @@ impl Look {
         Self(Arc::clone(&self.0))
     }
 
-    /// `scene` with `shoe` and no reduced level, read from no view glb.
+    /// `scene` with `shoes` and no reduced level of another part, read from no view glb.
     #[cfg(test)]
-    pub(crate) fn fixture(scene: Handle<WorldAsset>, shoe: LinkTemplate) -> Self {
+    pub(crate) fn fixture(scene: Handle<WorldAsset>, shoes: TrackShoes) -> Self {
         Self(Arc::new(KindLook {
             scene,
-            shoe,
+            shoes,
             chains: Chains::default(),
         }))
     }
@@ -173,7 +173,7 @@ impl Asked {
         certificate::verify_member(&certificate, &root, id, TrioMember::View);
         let file = super::folder_file(id, TrioMember::View.suffix());
         let document = link_view::view_document(&file);
-        link_view::verify_template_document(&document, &file);
+        link_view::verify_shoes(&document, &file, &kind.sheet().track.shoes);
         tank_surface::verify_rest_document(&document, &file, kind.sheet());
         Self {
             kind: kind.share(),
@@ -242,16 +242,16 @@ fn make_looks(
         }
         const LOADED: &str = "a loaded file's assets are in their stores";
         let glb = gltfs.get(&asked.glb).expect(LOADED);
-        let scene = (glb.scenes.first())
-            .expect("`verify_template_document` refuses a view glb without a scene");
+        let scene =
+            (glb.scenes.first()).expect("`verify_shoes` refuses a view glb without a scene");
         let chains = Chains::resolve(&asked.certificate, glb, &gltf_meshes, &asked.file);
-        let shoe = LinkTemplate::of(
+        let shoes = TrackShoes::of(
+            &asked.kind,
             glb,
             scenes.get(scene).expect(LOADED),
             &nodes,
             &gltf_meshes,
             &chains,
-            asked.kind.running_gear().geometry(),
             &mut meshes,
         );
         info!(
@@ -262,7 +262,7 @@ fn make_looks(
         );
         asked.look = Some(Look(Arc::new(KindLook {
             scene: scene.clone(),
-            shoe,
+            shoes,
             chains,
         })));
     }

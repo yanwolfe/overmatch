@@ -5,8 +5,9 @@ Install this once (Preferences ▸ Add-ons ▸ Install… ▸ pick this file, th
 
     python3 scripts/tank/build.py build assets/<id>/<id>.blend
 
-as a subprocess. That cuts the detail levels of every part: a tank whose certificate names the track
-shoe's chain alone is built in a terminal with `--only 'Link#0'` added, and not from this menu.
+as a subprocess. That cuts the detail levels of every part: a tank whose certificate names its track
+shoes' chains alone is built in a terminal with `--only '<mesh>#0'` added for each shoe its sheet
+lists, and not from this menu.
 
 This file holds no check, no census, no notice and no export setting of its own,
 and it does not enter the chain anywhere except at the top: it prepares an environment a GUI Blender
@@ -117,7 +118,8 @@ DOOR_DEADLINE_EXPIRED = (
     "The tracked model is unchanged.\n"
     "Run the door in a terminal to see where it stopped:\n"
     "    python3 scripts/tank/build.py build <blend>\n"
-    "Add --only 'Link#0' for a tank whose certificate names the track shoe's chain alone."
+    "For a tank whose certificate names its track shoes' chains alone, add --only '<mesh>#0' for "
+    "each shoe its sheet lists."
 )
 
 #: Emitted once per encoded image by `scripts/encode-tank-ktx2.sh`, and once up front with the
@@ -502,8 +504,8 @@ STOCK_EXPORT_REFUSED = (
     "The previous model has been put back.\n"
     "Use File ▸ Export ▸ Overmatch Tank (.glb), or run:\n"
     "    python3 scripts/tank/build.py build {}\n"
-    "A tank whose certificate names the track shoe's chain alone takes the command, with "
-    "--only 'Link#0' added, and not the menu."
+    "A tank whose certificate names its track shoes' chains alone takes the command, with "
+    "--only '<mesh>#0' added for each shoe its sheet lists, and not the menu."
 )
 
 

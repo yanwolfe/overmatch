@@ -23,10 +23,10 @@ pub mod oracle;
 // marker read (the `DerivedModel`), `rig_geom` = the assembled geometry contract. Crate-internal:
 // `sim`, `view` and the sandbox all consume them.
 pub(crate) mod derive;
-// The running gear's phase law (sprocket tooth lock + rolling spin + the tooth-tip measurement) and
-// the shoe-instancing render layer, both shared verbatim by the game's `view` and the sandbox's
-// `wheel_view`/`link_view` adapters. They used to be duplicated per consumer — a phase lock whose
-// whole point is that ONE measured constant seats twenty teeth cannot survive two copies of it.
+// The running gear's phase law (sprocket tooth lock + rolling spin) and the shoe-instancing render
+// layer, both shared verbatim by the game's `view` and the sandbox's `wheel_view`/`link_view`
+// adapters: a phase lock whose whole point is that ONE sheet datum seats every shoe cannot survive
+// two copies of it.
 pub(crate) mod belt_draw;
 pub(crate) mod gear_phase;
 pub(crate) mod link_view;

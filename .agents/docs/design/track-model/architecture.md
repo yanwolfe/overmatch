@@ -1595,9 +1595,8 @@ track: (
     material: ( pitch: 0.130, link_count: 96, link_mass: 30.0, width: 0.725,
                 pin_to_inner_face: …, pin_to_ground_face: …, pin_radius: …,
                 max_articulation: …, kind: DryPin ),
-    link_mesh: ( forms: ["TrackLink"],            // even/odd forms for alternating patterns
-                 frame: (tangent_axis: Z, outward_axis: Y, width_axis: X) ),
-    left:  ( drive: (node: "Sprocket_L", phase_marker: "Sprocket_Phase_L", teeth: …),
+    shoes: […],                                   // what the belt repeats: `TrackSpec::shoes`
+    left:  ( drive: (node: "Sprocket_L", teeth: …),
              idler: "Idler_L",
              axles: ["Wheel_L_0", …],             // ONE route circle + ONE suspension station
              return_rollers: [] ),                //   per axle — see interleaving rule below
@@ -1611,10 +1610,10 @@ track: (
   they must NOT become duplicate route circles (coincident circles break `external_tangent`)
   or duplicate suspension stations. The route stays 2D per side; interleaving is an
   axle-grouping concern.
-- **Sprocket phase-lock**: `angle = −phase / pitch_radius + baked_marker_offset`, with
+- **Sprocket phase-lock**: `angle = −phase / pitch_radius` plus the sheet's offset, with
   `pitch_radius = pitch × teeth / τ` **derived, never authored** (two numbers that must agree
-  are one number) and never mesh bounds; the tooth-gap alignment comes from an authored radial
-  marker node (`Sprocket_Phase_L`), baked once. Signs (derived by codex, shipped in phase A):
+  are one number) and never mesh bounds; the alignment with the shoes is the sheet's
+  `SprocketSpec::first_shoe_rad`. Signs (derived by codex, shipped in phase A):
   positive phase = lower run rearward; **every axle angle is negative** (Bevy +X rotation moves
   a wheel's bottom toward −Z); the single flip point is `track::view::spin_angle`.
 - **Drive end is derived** from the sprocket node's position; no `sprocket: Front` field can
@@ -1626,8 +1625,7 @@ track: (
   belt phase zero seats a pin at the sprocket's end of the return run, the one point of its wrap
   that suspension travel does not move.
 - **Bake extension**: bake today captures only collision/ballistic mesh data — add
-  subtree-bounds extraction for wheel/idler radii (spec override allowed) and the phase-marker
-  transform.
+  subtree-bounds extraction for wheel/idler radii (spec override allowed).
 - **De-specialization** (codex C): `TRACK_WIDTH/THICKNESS`, gravity and drive identity → data.
   The whole solver-knob half of this item died with the chain: slack trim, rebase window, tube
   bounds, substep/sweep rates, guardrails and per-preset pin friction have no consumer, and the
@@ -1653,7 +1651,7 @@ pub trait TrackRenderer {
   uploads packed instance buffers grouped by (mesh form, material). The phase gate measures
   ECS + extraction + GPU + shadows, not just solver CPU.
 - Policy: full links + shadows for the closest tier; decimated/ribbon Route for far tanks; far
-  tracks cast no per-link shadows; even/odd forms keep stable material identity.
+  tracks cast no per-link shadows; a link keeps its shoe as the belt turns (`TrackSpec::shoes`).
 - Wide shoes get **lateral cant** fitted from the edge-column terrain samples (centre-only
   depth leaves a 725 mm Tiger shoe unable to roll over a curb edge).
 - Wheel spin: `belt_surface_speed / r` on the axle's view subtree; sprocket/idler phase-locked.
