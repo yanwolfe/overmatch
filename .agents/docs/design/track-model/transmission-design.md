@@ -898,8 +898,9 @@ bought, because the Driver feels nothing through a cut and chooses on the same r
 waits open for a pull's gear only where the Driver has Drive work to choose one with: a tank whose
 engine is out of action stays in the gear it stands in, held back by the engine's drag. The display
 names no gear while none is chosen. Free selection admits the authored launch range, ratios whose
-sensed belt speed closes the clutch, and the lowest gear inside the crank limit. That last gear
-bridges steps whose upper gear cannot close yet; hull skid does not stand in for shaft speed.
+clutch closes at the speed of the belts the shaft turns, and the lowest gear inside the crank limit.
+That last gear bridges steps whose upper gear cannot close yet; hull skid does not stand in for shaft
+speed.
 Closing a paid cut retains its chosen ratio. Lock and slip are outcomes, recorded in `ClutchState`,
 rather than switches that choose a physical path. Without an operator, the passive spring clutch
 stays closed both ways with no fuel or idle catch; belt rollback may motor the crank backward. A
@@ -971,25 +972,39 @@ yaws every tank the same way.
   a turn tightens as the tank slows, down to one about a belt at rest, and the hull keeps up with its
   belts. The key against the motion lifts the bound: a player who brakes into a turn has asked for the
   hardest one, and may slide.
+- **What the tank can spare.** One belt carries the load while the other turns the hull. Under a
+  travel key the held belt's brake takes no more than the driven one has left: what cornering leaves of
+  its own grip, and no more than its clutch passes or first gear pulls from rest on the pedal asked,
+  less the load (`driver::Sensed::load`). The engaged gear's own pull would change the arc with every
+  gear change. An engine that pulls nothing has no travel to keep, and the turn no such bound. Each
+  belt's grip is read by itself, since a tank turns with one on the road and the other in the mud.
+  Where nothing is left the brake stays off and the held belt's clutch gives what is missing, so a
+  tank climbs in a turn what it climbs straight, only wider. Through a gear change neither belt is
+  driven, so nothing is left and the turn eases until the gear is in. Without this bound a climbing
+  turn stops the tank (MEASURED on a T-34-85 in the game, W and D: up 7 degrees from 9.5 km/h to
+  rest in 2 s, and nothing climbed of 20 degrees from rest; with it 10 to 14 km/h, and 18 m in 12
+  s). A turn alone, or a key against the motion, asks for no travel and has no such bound.
 - **One device at a time.** Each interval the hold is the clutch's where the ground and the foot
-  would leave the belt slower than its hold, else the brake's. The clutch's row reads the shaft, whose
-  speed the same solve finds; the brake's reads the other belt at the interval's start. Both at once
-  would pin an accelerating tank against its own brake (DERIVED in a copy of the block's law: the outer
-  belt stood at 3.0 m/s for a second at 78 kN of brake). So where the other belt gains speed and the
-  held one would gain less, the two take turns, an interval each.
+  would leave the belt slower than its hold, or the other belt cannot carry the load alone; else it
+  is the brake's. The clutch's row reads the shaft, whose speed the same solve finds; the brake's
+  reads the other belt at the interval's start. Both at once would pin an accelerating tank against
+  its own brake (DERIVED in a copy of the block's law: the outer belt stood at 3.0 m/s for a second
+  at 78 kN of brake). So where the other belt gains speed and the held one would gain less, the two
+  take turns, an interval each.
 - **On the spot.** The turn asks for its share of the pedal in first gear, and the Driver works a
   tank its turn drives as one under a travel key: park released, no settling foot, no rolling back.
   One belt rests and the other goes round it. From speed the tank coasts round first, the foot
   giving back a slope; the one cut to first gear begins once that gear can turn the faster belt
   inside the crank limit (`driver::low_gear`).
 - **Gears.** The crank rides the outer belt, carrying its whole load and of the inner's what its
-  clutch drives. The Driver judges gears by that load at the hull's speed over that belt, and credits
-  none with more pull than the outer's clutch passes. The grip it caps them by is still both belts',
-  though the held belt lends none.
+  clutch drives. The Driver judges gears by that load, the engaged one at that belt's speed and the
+  others at the hull's over it, and credits none with more than the belts it drives put on the ground,
+  each within its own grip and its clutch: the outer alone, and both where the outer cannot carry the
+  load (`SteerOrder::puts_down_n`).
 
 Whichever way a tank steers, the Driver buys no higher gear for its pull in a turn, nor until it has
-driven straight for a whole window
-([architecture section 5a](architecture.md#5a-ground-under-a-contact-146), clause 3).
+driven straight for a whole window. A travel key added to a turn alone chooses as a start does
+([architecture section 5a](architecture.md#5a-ground-under-a-contact-146), clauses 1, 3 and 4).
 
 Straight, two closed side clutches still tie the belts through the shaft between them, main clutch
 open or not: each passes up to its rating from the faster belt to the slower. An open main clutch
@@ -998,10 +1013,11 @@ hold is that row with its difference and one direction.
 
 Rejected: a hand on the lever, clutch let go and brake pressed by the key's travel, because the same
 travel is no turn at walking pace and a spin at speed; a brake alone, because ground that drags the
-held belt then stops it and spins the tank; a target read off the hull, which spins the same way once
-the hull slides; a key bound to its own side's lever, because reversing would then yaw this tank
-against the geared one; and a list of couplings in the sheet, because most lists describe no tank and
-each had to be refused.
+held belt then stops it and spins the tank; a target read off the hull, which spins the same way
+once the hull slides; the turn's brake capped by the engaged gear's pull too, because the same keys
+would then make a different arc in every gear; a key bound to its own side's lever, because
+reversing would then yaw this tank against the geared one; and a list of couplings in the sheet,
+because most lists describe no tank and each had to be refused.
 
 ### Service brake pedal
 

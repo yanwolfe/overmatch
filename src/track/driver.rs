@@ -27,7 +27,7 @@
 //! an obstacle's reaction, which exists only under push, vanishes with it. Sampling the cut would
 //! read a stalled hull's obstacle as gone at the cut's end, where the free choice at rest reads it.
 //!
-//! Each tick also reads the terms of the load a gear carries ([`Evidence`]), so a reading knows its
+//! Each tick also reads the terms of the load a gear carries ([`Spread`]), so a reading knows its
 //! own error.
 
 use std::collections::VecDeque;
@@ -49,14 +49,16 @@ const MIN_SAMPLES: usize = 2;
 
 /// One driven tick of the ledger: the belts' traction on the hull along its heading through it,
 /// `[left, right]` (N), what resisted forward travel over it (N: that traction less hull mass times
-/// the hull's gain in speed along its heading, over the tick), its contacts' grip budget and their
-/// rolling resistance against forward travel, whole and as delivered (N), the belts' mean gain in
-/// speed (m/s), and what the engaged gear put on both belts as the tick's step applied it (N).
+/// the hull's gain in speed along its heading, over the tick), its contacts' grip budget a side and
+/// their rolling resistance against forward travel, whole and as delivered (N), the belts' mean gain in
+/// speed (m/s), and what the engaged gear put on both belts as the tick's step applied it (N). A tick
+/// that dragged a belt no travel key had let go keeps its traction shared evenly between the belts: how
+/// far apart it pushed them is no part of what travel carries.
 #[derive(Clone, Copy, Debug)]
 struct Sample {
     push: [f32; 2],
     resistance: f32,
-    grip: f32,
+    grip: [f32; 2],
     rolling: f32,
     rolled: f32,
     belt_gain: f32,
@@ -64,7 +66,7 @@ struct Sample {
 }
 
 impl Sample {
-    /// The tick's terms of the load a gear carries ([`Evidence`]).
+    /// The tick's terms of the load a gear carries ([`Spread`]).
     fn terms(&self) -> [f64; 3] {
         [
             self.resistance - self.rolled,
@@ -98,37 +100,29 @@ impl Moments {
         }
     }
 
-    fn evidence(&self) -> Evidence {
+    fn spread(&self) -> Spread {
         let n = self.count;
         assert!(
             n >= MIN_SAMPLES as f64,
             "a reading's error is read over `MIN_SAMPLES` ticks or more"
         );
-        Evidence {
-            mean: self.mean.map(|mean| mean as f32),
-            spread: self
-                .co
+        Spread(
+            self.co
                 .map(|row| row.map(|co| (co / (n * (n - 1.0))) as f32)),
-        }
+        )
     }
 }
 
-/// What a set of driven ticks tells of the load a gear carries: along travel, `dir·(R − rolled) +
-/// rolling`, and the belts' push difference `ΔR` a turn adds (N). Each tick reads its own
-/// resistance `R`, the rolling its contacts delivered and their whole rolling past the fade
-/// ([`Sensed::rolled`], [`Sensed::rolling`]) and its `ΔR`, so the set gives each term's mean and
-/// that mean's error with the terms' covariance kept: rolling delivered and whole move together in
-/// a crawl, and `R` holds the delivered share.
+/// How well a set of driven ticks knows the load a gear carries: along travel, `dir·(R − rolled) +
+/// rolling` ([`Sensed::load`]), and the belts' push difference `ΔR` a turn adds. Each tick reads its
+/// own `(R − rolled, rolling, ΔR)`, and the set keeps the squared standard errors of their means with
+/// their covariances (N²): the terms' sample covariance over the `n` ticks,
+/// `Σ (x − x̄)(x − x̄)ᵀ / (n − 1)`, over `n`. Rolling delivered and whole move together in a crawl, and
+/// `R` holds the delivered share.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Evidence {
-    /// The mean over the ticks of `(R − rolled, rolling, ΔR)` (N).
-    mean: [f32; 3],
-    /// The squared standard errors of those means and their covariances (N²): the terms' sample
-    /// covariance over the `n` ticks, `Σ (x − x̄)(x − x̄)ᵀ / (n − 1)`, over `n`.
-    spread: [[f32; 3]; 3],
-}
+struct Spread([[f32; 3]; 3]);
 
-impl Evidence {
+impl Spread {
     /// The standard error of the load's mean (N), `√(aᵀ S a)` for the spread `S` and the load's
     /// slope `a` against each term: the sample standard error of the per-tick load,
     /// `√(Σ (L_i − L̄)² / (n (n − 1)))`.
@@ -137,7 +131,7 @@ impl Evidence {
     fn error(&self, a: [f32; 3]) -> f32 {
         let form: f32 = (0..3)
             .flat_map(|i| (0..3).map(move |j| (i, j)))
-            .map(|(i, j)| a[i] * self.spread[i][j] * a[j])
+            .map(|(i, j)| a[i] * self.0[i][j] * a[j])
             .sum();
         // A covariance's form is non-negative; its rounding need not be.
         form.max(0.0).sqrt()
@@ -145,25 +139,26 @@ impl Evidence {
 }
 
 /// This tick's opened sample: the hull's start velocity (m/s, world) and heading, the belts' mean
-/// start speed (m/s), the sampled-contact push along that heading, those contacts' grip budget and
+/// start speed (m/s), the sampled-contact push along that heading, those contacts' grip budget a side,
 /// their rolling resistance against forward travel along it, whole and as delivered (N), and what
 /// this tick's step reported: the drive direction it pulled along (±1 along the heading; `None`
-/// when it asked no pull), the ladder and gear asked, whether its clutch sent drive, whether it
-/// held under an order driving straight, and what its gear put on both belts (N; `None` until it
-/// reports).
+/// when no travel key asked a pull), the ladder and gear asked, whether its clutch sent drive, whether it
+/// held under an order driving straight, whether its turn dragged a belt no travel key had let go, and
+/// what its gear put on both belts (N; `None` until it reports).
 #[derive(Clone, Copy, Debug)]
 struct Open {
     velocity: Vec3,
     heading: Vec3,
     belts: f32,
     push: [f32; 2],
-    grip: f32,
+    grip: [f32; 2],
     rolling: f32,
     rolled: f32,
     pull: Option<f32>,
     pulled_by: Option<Engaged>,
     driving: bool,
     held_straight: bool,
+    drags_belt: bool,
     drive: Option<f32>,
 }
 
@@ -192,24 +187,23 @@ pub struct Sensed {
     pub(crate) speed: f32,
     /// [`FeltHull::speed_difference`] at this tick's start (m/s).
     speed_difference: f32,
-    /// Both belts' mean speed at this tick's start (m/s); clutch closure follows the shaft.
-    belt_speed: f32,
     /// What resisted forward travel over the window (N): the belts' mean push less hull mass
     /// times the hull's mean acceleration along its heading.
     pub(crate) resistance: f32,
-    /// The window's [`Evidence::spread`]: its means are [`Self::window`]'s.
-    spread: [[f32; 3]; 3],
-    /// The left belt's mean push less the right's over the window (N).
+    /// How well the window knows [`Self::load`] and [`Self::push_difference`].
+    spread: Spread,
+    /// The left belt's mean push less the right's over the window (N), none in a tick that dragged a
+    /// belt no travel key had let go.
     pub(crate) push_difference: f32,
     /// The engaged gear's mean force on both belts over the window (N, forward positive), free of
     /// any brake's ([`TransmissionReport::gear_forces`]): a brake is no gear pulling less. Under
     /// [`Self::observed`] the window is the gear's held run, so no single tick decides.
     drive: f32,
-    /// The contacts' mean grip budget over the window (N): the most traction any gear can put into
-    /// the ground along the belts, which they carry when every contact slides along them. The
+    /// Each belt's mean grip budget over the window (N, `[left, right]`): the most traction any gear
+    /// can put into the ground along it, which it carries when every contact slides along it. The
     /// sampled patches' budget and the solver contacts' Coulomb limit, its coefficient times each
     /// point's normal force ([`HardReaction::grip`]).
-    grip: f32,
+    pub(super) grip: [f32; 2],
     /// The sampled contacts' mean rolling resistance over the window once the hull travels past
     /// the fade ([`super::contact::forces::ROLLING_FADE_SPEED`]), N against travel along the heading
     /// either way. Solver contacts carry none.
@@ -217,7 +211,7 @@ pub struct Sensed {
     /// The rolling the contacts delivered over the window, inside [`Self::resistance`] (N, against
     /// forward travel positive): none at rest, all of [`Self::rolling`] past the fade forward.
     rolled: f32,
-    /// The bound a stall gives: `None` once the hull moves or no pull is asked. It is a floor on
+    /// The bound a stall gives: `None` once the hull moves or no travel key asks a pull. It is a floor on
     /// what the hull meets, and outlives the stall: whether the hull stalls now is
     /// [`Self::stalled`].
     stall: Option<Stall>,
@@ -235,41 +229,41 @@ pub struct Sensed {
     /// speed, whatever the gear. So does a turn, whose crank also carries what the ground and the
     /// brakes answer to the drive itself, which a cut removes.
     observed: bool,
+    /// The first gear a turn alone drives in, until the Driver has judged the gears for a travel key
+    /// ([`TransmissionReport::leaves_turned_alone`]).
+    turned_alone: Option<TurnGear>,
+}
+
+/// How first gear came to be in for a turn alone, which asks no travel and so chose nothing for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TurnGear {
+    /// The turn put it in, this many ticks ago; none through the cut to it.
+    Put(u32),
+    /// It was in.
+    Kept,
 }
 
 impl Sensed {
     /// Fixture reading: a hull riding its belts at `speed` (m/s) and meeting `load` (N) along its
     /// heading, read without error over a window its gear pulled whole through a held clutch,
-    /// delivering `load`, its contacts' grip budget `grip` (N).
+    /// delivering `load`, its belts sharing the grip budget `grip` (N) evenly.
     #[cfg(test)]
     pub(crate) fn steady(speed: f32, load: f32, grip: f32) -> Self {
         Self {
             speed,
             speed_difference: 0.0,
-            belt_speed: speed,
             resistance: load,
-            spread: [[0.0; 3]; 3],
+            spread: Spread([[0.0; 3]; 3]),
             push_difference: 0.0,
             drive: load,
-            grip,
+            grip: [0.5 * grip; 2],
             rolling: 0.0,
             rolled: 0.0,
             stall: None,
             stalled: false,
             pulled: true,
             observed: true,
-        }
-    }
-
-    /// [`Self::steady`] on ground that also resists the hull's rolling, by `rolled` now and by
-    /// `rolling` past the fade (N, against forward travel positive).
-    #[cfg(test)]
-    pub(crate) fn rolling_on(self, rolled: f32, rolling: f32) -> Self {
-        Self {
-            resistance: self.resistance + rolled,
-            rolling,
-            rolled,
-            ..self
+            turned_alone: None,
         }
     }
 
@@ -280,16 +274,19 @@ impl Sensed {
         (dir * (self.rolled - self.resistance)).max(0.0)
     }
 
-    /// The window's evidence on the load a gear carries.
-    fn window(&self) -> Evidence {
-        Evidence {
-            mean: [
-                self.resistance - self.rolled,
-                self.rolling,
-                self.push_difference,
-            ],
-            spread: self.spread,
-        }
+    /// What `felt` against travel `dir`, ±1 along the heading, comes to at a stall (N): no less than
+    /// the push that failed to move the hull.
+    fn at_least(&self, dir: f32, felt: f32) -> f32 {
+        let stall = self.stall.filter(|stall| stall.dir == dir);
+        stall.map_or(felt, |stall| felt.max(stall.bound))
+    }
+
+    /// What the belts push against to keep the hull going along `dir`, ±1 along the heading (N). A
+    /// hull past the rolling fade meets the contacts' whole rolling, not the share the ticks
+    /// delivered: none at rest, part of it in a crawl. A stall's bound is net of the rolling
+    /// delivered where it was read, so it floors the share that is not rolling.
+    fn load(&self, dir: f32) -> f32 {
+        self.at_least(dir, dir * (self.resistance - self.rolled)) + self.rolling
     }
 }
 
@@ -332,8 +329,8 @@ impl FeltHull {
 pub(super) struct Contacts {
     /// The traction this tick's sampled contacts apply to the hull, `[left, right]`.
     pub(super) soft: [Vec3; 2],
-    /// Those contacts' grip budget, both sides ([`super::contact::forces::SideReport::grip_budget`]).
-    pub(super) grip: f32,
+    /// Those contacts' grip budget a side ([`super::contact::forces::SideReport::grip_budget`]).
+    pub(super) grip: [f32; 2],
     /// The rolling resistance those contacts apply to the hull, both sides
     /// ([`super::contact::forces::BeltContact::rolling_force`]).
     pub(super) rolling: Vec3,
@@ -357,6 +354,8 @@ pub struct DriverSense {
     /// latest of those it drove with the hull at rest, and how many with its clutch held under an
     /// order driving straight.
     run: Option<(Engaged, usize, usize, usize)>,
+    /// [`Sensed::turned_alone`].
+    turned_alone: Option<TurnGear>,
     /// The reading this tick's choice used, for probes.
     pub(crate) reading: Option<Sensed>,
 }
@@ -377,6 +376,7 @@ impl DriverSense {
             open: None,
             stall: None,
             run: None,
+            turned_alone: None,
             reading: None,
         }
     }
@@ -411,16 +411,16 @@ impl DriverSense {
                 mass.is_finite() && mass > 0.0 && dt > 0.0,
                 "a driven hull has finite mass and its tick a positive step"
             );
-            let mut push = open.push;
+            let (mut push, mut grip) = (open.push, open.grip);
             let drive = open
                 .drive
                 .expect("the step that drove an opened tick reports its gear's force");
-            for (push, hard) in push.iter_mut().zip(hard) {
+            for ((push, grip), hard) in push.iter_mut().zip(&mut grip).zip(hard) {
                 if let Some(hard) = hard {
                     *push += hard.friction.dot(open.heading);
+                    *grip += hard.grip;
                 }
             }
-            let grip = open.grip + hard.iter().flatten().map(|hard| hard.grip).sum::<f32>();
             let gain = (velocity - open.velocity).dot(open.heading);
             let at_rest = |velocity: Vec3| velocity.dot(open.heading).abs() < park_engage_speed();
             let stalled = open.pull.filter(|&dir| {
@@ -455,7 +455,11 @@ impl DriverSense {
                 self.samples.pop_front();
             }
             self.samples.push_back(Sample {
-                push,
+                push: if open.drags_belt {
+                    [0.5 * (push[0] + push[1]); 2]
+                } else {
+                    push
+                },
                 resistance: push[0] + push[1] - mass * gain / dt,
                 grip,
                 rolling: open.rolling,
@@ -476,6 +480,7 @@ impl DriverSense {
             pulled_by: None,
             driving: false,
             held_straight: false,
+            drags_belt: false,
             drive: None,
         });
         self.reading = (self.samples.len() >= MIN_SAMPLES).then(|| {
@@ -490,9 +495,10 @@ impl DriverSense {
                         d + s.drive,
                     ]
                 });
-            let [grip, rolling, rolled] = self.samples.iter().fold([0.0; 3], |[g, r, d], s| {
-                [g + s.grip, r + s.rolling, d + s.rolled]
-            });
+            let [grip_left, grip_right, rolling, rolled] =
+                self.samples.iter().fold([0.0; 4], |[l, r, w, d], s| {
+                    [l + s.grip[0], r + s.grip[1], w + s.rolling, d + s.rolled]
+                });
             let window = self
                 .samples
                 .iter()
@@ -503,12 +509,11 @@ impl DriverSense {
             Sensed {
                 speed: velocity.dot(heading),
                 speed_difference,
-                belt_speed: belts,
                 resistance: resistance / count,
-                spread: window.evidence().spread,
+                spread: window.spread(),
                 push_difference: (left - right) / count,
                 drive: drive / count,
-                grip: grip / count,
+                grip: [grip_left, grip_right].map(|grip| grip / count),
                 rolling: rolling / count,
                 rolled: rolled / count,
                 stall: self.stall,
@@ -524,20 +529,23 @@ impl DriverSense {
                 observed: self
                     .run
                     .is_some_and(|(.., straight)| straight >= self.window),
+                turned_alone: self.turned_alone,
             }
         });
         self.reading
     }
 
-    /// This tick's step as delivery ran it: a paid cut is not felt, a step that asked no pull
+    /// This tick's step as delivery ran it: a paid cut is not felt, a step that asked no pull of travel
     /// withdraws the push a stall's bound was read from, and a driven step records its clutch, its
-    /// gear's force and whether it drove straight.
+    /// gear's force, whether it drove straight and whether it dragged a belt no travel key had let go.
     pub(crate) fn drove(&mut self, report: &TransmissionReport) {
         let dir = if report.reverse { -1.0 } else { 1.0 };
-        let pull = report.pulling.then_some(dir);
+        // A turn alone that leaves the hull at rest has failed no travel.
+        let pull = (report.pulling && report.turns_alone.is_none()).then_some(dir);
         if self.stall.is_some_and(|stall| pull != Some(stall.dir)) {
             self.stall = None;
         }
+        self.turned_alone = report.leaves_turned_alone(self.turned_alone);
         if report.shifting {
             self.open = None;
             self.run = None;
@@ -550,54 +558,90 @@ impl DriverSense {
             open.pulled_by = report.pulling.then_some((report.reverse, report.gear));
             open.driving = report.driving;
             open.held_straight = report.locked && report.straight;
+            open.drags_belt = report.drags_belt;
             open.drive = Some(report.gear_forces.iter().sum());
         }
     }
 }
 
-/// How hard the Driver turns the hull `sensed`, `against` telling a player who brakes it. The path
+/// What the player asks of the tank's travel while it turns.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Travel {
+    /// To stop, or to go the other way.
+    Against,
+    /// Nothing.
+    Free,
+    /// To go on.
+    Onward {
+        /// ±1 along the heading.
+        dir: f32,
+        /// The most the drive puts on one belt now (N): what the engine pulls and its side's clutch
+        /// passes, and nothing through a gear change.
+        passes_n: f32,
+    },
+}
+
+/// How hard the Driver turns the hull `sensed` under what the player asks of its `travel`. The path
 /// asks the ground for `w·v` of cornering, and the Driver gives it [`corner_share`] of what the
 /// contacts grip with, so the hull keeps up with its belts; a braking player has asked for all
-/// there is.
+/// there is. A player asking the tank on keeps going: the turn takes only what the belt it goes round
+/// with has left once it carries the load.
 pub(super) fn turn_limit(
     fp: &DriveConstruction,
     sensed: Option<Sensed>,
-    against: bool,
+    travel: Travel,
 ) -> TurnLimit {
-    match sensed {
-        _ if against => TurnLimit::Hardest,
-        None => TurnLimit::Unfelt,
-        Some(sensed) => TurnLimit::Grip {
-            lateral_m_s2: corner_share() * sensed.grip * super::derive::G / fp.weight_n(),
-            speed_m_s: sensed.speed.abs(),
-        },
+    let within = |sensed: Sensed, spare_n| TurnLimit::Grip {
+        lateral_m_s2: corner_share() * sensed.grip.iter().sum::<f32>() * super::derive::G
+            / fp.weight_n(),
+        speed_m_s: sensed.speed.abs(),
+        spare_n,
+    };
+    match (travel, sensed) {
+        (Travel::Against, _) => TurnLimit::Hardest,
+        (_, None) => TurnLimit::Unfelt,
+        (Travel::Free, Some(sensed)) => within(sensed, [f32::INFINITY; 2]),
+        (Travel::Onward { dir, passes_n }, Some(sensed)) => {
+            // Cornering takes its share of a belt's grip across travel; the rest is along it.
+            let along = (1.0 - corner_share() * corner_share()).sqrt();
+            let load = sensed.load(dir);
+            within(
+                sensed,
+                (sensed.grip).map(|grip| (grip * along).min(passes_n) - load),
+            )
+        }
     }
 }
 
-/// First gear is in, for a turn that drives in it ([`super::transmission::SteerOrder`]). A driver who
-/// has chosen no gear takes it at once; else it costs a cut, begun once first gear can turn the
-/// faster belt inside the engine's crank limit. Until then the tank coasts round. The one cut reaches
-/// first from any gear, as a change of ladder does: `max_step` bounds a change at speed.
+/// How first gear came to be in for a turn that drives in it ([`super::transmission::SteerOrder`]). A
+/// driver who has chosen no gear takes it at once; else it costs a cut, begun once first gear can turn
+/// the faster belt inside the engine's crank limit. `None` until then, while the tank coasts round, and
+/// through the cut. The one cut reaches first from any gear, as a change of ladder does: `max_step`
+/// bounds a change at speed.
 pub(super) fn low_gear(
     st: &mut TransmissionState,
     tp: &TransmissionParams,
     speeds: [f32; 2],
-) -> bool {
+) -> Option<TurnGear> {
+    if st.shift_ticks != 0 {
+        return None;
+    }
+    let unchosen = st.launch == LaunchState::Unchosen;
+    if st.gear == 1 && !unchosen {
+        return Some(TurnGear::Kept);
+    }
     let dir = if st.reverse { -1.0 } else { 1.0 };
     let crank =
         (dir * speeds[0]).max(dir * speeds[1]) * tp.ratio(st.reverse, 1) / tp.sprocket_radius;
-    let unchosen = st.launch == LaunchState::Unchosen;
-    if st.shift_ticks == 0
-        && (unchosen || st.gear != 1)
-        && crank <= tp.engine.crank_limit_rpm * super::transmission::RPM_TO_RAD
-    {
-        st.gear = 1;
-        st.launch = LaunchState::TakingUp;
-        if !unchosen {
-            st.shift_ticks = tp.shift_ticks.get();
-        }
+    if crank > tp.engine.crank_limit_rpm * super::transmission::RPM_TO_RAD {
+        return None;
     }
-    st.shift_ticks == 0 && st.gear == 1 && st.launch != LaunchState::Unchosen
+    st.gear = 1;
+    st.launch = LaunchState::TakingUp;
+    if !unchosen {
+        st.shift_ticks = tp.shift_ticks.get();
+    }
+    Some(TurnGear::Put(0))
 }
 
 /// One Driver decision on what it felt, at the requested pedal `command` and under the tick's
@@ -609,22 +653,23 @@ pub(super) fn low_gear(
 /// A gear carries the load `L`: `R` less the rolling the contacts delivered, at a
 /// stall no less than the stall's bound ([`Stall::bound`]), plus the contacts' whole rolling
 /// ([`Sensed::rolling`]), as far as the steering order puts it on the crank
-/// (`SteerOrder::crank_load`). A gear *holds* what it pulls on the pedal's own fuel, capped by the
-/// contacts' grip budget ([`Sensed::grip`]) and by what any side clutches pass
-/// (`SteerOrder::passes_n`).
+/// (`SteerOrder::crank_load`). A gear *holds* what it pulls on the pedal's own fuel, capped by what
+/// the belts it drives put on the ground ([`Sensed::grip`], `SteerOrder::puts_down_n`).
 ///
 /// `L` is a mean over driven ticks, known to their sample standard error `u`
-/// ([`Evidence::error`]). A gear is *viable* when it holds at least `L + u` and *short* when it
+/// ([`Spread::error`]). A gear is *viable* when it holds at least `L + u` and *short* when it
 /// holds less than `L − u`; between them its verdict is open, and an engaged gear whose verdict is
-/// open is not stepped down. The engaged gear is judged as it runs, at `v` with its clutch as it
-/// is, over a window it pulled whole ([`Sensed::pulled`]), holding the most it nets lugging down
-/// ([`viable_pull`]). Any other gear is judged where its clutch closes from out, at the crank speed
-/// it lands on ([`landing_pull`]): where the cut lands, `v − R·t_cut/M_c` and no lower than rest,
-/// or at sensed belt speed for free selection. No clause admits a gear whose crank lands past the
-/// engine's crank limit. Reach is `max_step` either way, within the ladder.
+/// open is not stepped down. The engaged gear is judged as it runs, at its belts' own speed, which
+/// slip on the ground carries past `v`, with its clutch as it is, over a window it pulled whole
+/// ([`Sensed::pulled`]), holding the most it nets lugging down ([`viable_pull`]). Any other gear is
+/// judged where its clutch closes from out, at the crank speed it lands on ([`landing_pull`]): where
+/// the cut lands, `v − R·t_cut/M_c` and no lower than rest, or at its belts' own speed for free
+/// selection. No clause admits a gear whose crank lands past the engine's crank limit. Reach is
+/// `max_step` either way, within the ladder.
 ///
-/// 1. Clutch ordered open: free choice among safe gears in the launch range, at closed-clutch
-///    shaft speed, or the lowest gear inside the crank limit.
+/// 1. Clutch ordered open, or a turn's own gear that has been in for no longer than a cut takes, since
+///    two keys pressed that close start as one: free choice among safe gears in the launch range, at
+///    closed-clutch shaft speed, or the lowest gear inside the crank limit.
 ///    Highest viable, otherwise strongest, including a stall's strongest.
 /// 2. The hull stalls now ([`Sensed::stalled`]), its load only bounded from below:
 ///    the gear in reach that holds most. The engaged gear short: the highest viable gear in reach,
@@ -633,11 +678,14 @@ pub(super) fn low_gear(
 ///    the hull moving where the cut lands: of the higher viable gears in reach that pull more than
 ///    the engaged gear's drive by M ([`force_margin`]) where they land ([`candidate_pull`], under
 ///    the same caps), the one that pulls hardest, the higher on a tie.
+/// 4. A travel key's first choice after a turn alone ([`Sensed::turned_alone`]): the highest viable
+///    launch gear in reach, as a start takes. The turn's own first gear was no choice for travel.
 ///
-/// Clauses 2 and 3 pay the cut, and only for a gear that pulls where it lands: one the pedal's own
+/// Clauses 2 to 4 pay the cut and choose only a gear that pulls where it lands: one the pedal's own
 /// fuel cannot drive at the crank it lands on only brakes less than the engaged gear. A cut to the
-/// gear that holds most is paid only where it holds more than the engaged gear; among launch gears
-/// a tie goes to the higher. A cut in flight or no pull asked choose nothing.
+/// gear that holds most is paid only where it holds more than the engaged gear; among launch gears a
+/// tie goes to the higher. A cut in flight or no pull asked judge nothing: whether this tick judged the
+/// gears is returned.
 pub(super) fn choose(
     st: &mut TransmissionState,
     tp: &TransmissionParams,
@@ -646,9 +694,9 @@ pub(super) fn choose(
     order: &SteerOrder,
     command: f32,
     sensed: Sensed,
-) {
+) -> bool {
     if st.shift_ticks != 0 || command <= 0.0 {
-        return;
+        return false;
     }
     let (ladder, dir) = if st.reverse {
         (&tp.gears_rev, -1.0)
@@ -656,40 +704,33 @@ pub(super) fn choose(
         (&tp.gears_fwd, 1.0)
     };
     let top = ladder.len() as u8;
-    let [left, right] = order.shaft().map(|weight| weight as f32);
-    let speed = dir * (sensed.speed + 0.5 * sensed.speed_difference * (left - right));
+    let apart = 0.5 * sensed.speed_difference;
+    let speed = order.shaft_speed(dir, [sensed.speed + apart, sensed.speed - apart]);
+    // The speed its crank follows, which slip on the ground carries past the hull's.
+    let runs = order.shaft_speed(dir, inp.speeds);
     let stall = sensed.stall.filter(|stall| stall.dir == dir);
-    // A stalled hull meets at least the push that failed to move it.
-    let at_least = |felt: f32| stall.map_or(felt, |stall| felt.max(stall.bound));
-    let resistance = at_least(dir * sensed.resistance);
-    // A gear that moves the hull past the rolling fade meets the contacts' whole rolling, not the
-    // share the ticks delivered: none at rest, part of it in a crawl. The stall's bound is net of
-    // the rolling delivered where it was read, so it floors the share that is not rolling.
-    let straight = |[net, rolling, _]: [f32; 3]| at_least(dir * net) + rolling;
+    let resistance = sensed.at_least(dir, dir * sensed.resistance);
     let ratio = |gear: u8| ladder[usize::from(gear - 1)];
     // The most any gear puts on the ground, whatever it pulls.
-    let taken = sensed
-        .grip
-        .min(order.passes_n(inp.supply.transmission_condition));
-    // The load `gear` carries by `evidence`, and its standard error.
-    let carried = |evidence: &Evidence, gear: u8| {
+    let taken = order.puts_down_n(sensed.grip, inp.supply.transmission_condition);
+    // The load `gear` carries, and its standard error.
+    let carried = |gear: u8| {
         let load = order.crank_load(
             tp,
             ratio(gear),
             inp.supply.transmission_condition,
             dir,
-            straight(evidence.mean),
-            evidence.mean[2],
+            sensed.load(dir),
+            sensed.push_difference,
         );
         let slopes = [dir * load.per_whole, load.per_whole, load.per_difference];
-        (load.force_n, evidence.error(slopes))
+        (load.force_n, sensed.spread.error(slopes))
     };
-    let window = sensed.window();
     let lands = |gear: u8, at: f32| {
         landing_pull(tp, inp.supply, at, ratio(gear), command).map(|pull| pull.min(taken))
     };
     let viable = |gear: u8, holds: Option<f32>| {
-        holds.is_some_and(|holds| verdict(holds, carried(&window, gear)) == Verdict::Viable)
+        holds.is_some_and(|holds| verdict(holds, carried(gear)) == Verdict::Viable)
     };
     // The gear of `gears` that holds most, the higher on a tie, and what it holds; `None` where
     // none lands.
@@ -698,22 +739,24 @@ pub(super) fn choose(
             .filter_map(|gear| Some((gear, holds(gear)?)))
             .max_by(|a, b| a.1.total_cmp(&b.1))
     };
-    if st.launch == LaunchState::Unchosen {
-        let shaft_speed = dir * sensed.belt_speed;
+    let cut = tp.shift_ticks.get();
+    let starts = st.launch == LaunchState::Unchosen
+        || matches!(sensed.turned_alone, Some(TurnGear::Put(ticks)) if ticks <= u32::from(cut));
+    if starts {
         // The lowest crank-safe gear bridges a ladder step whose upper gear cannot close yet.
         // Other upper gears must close now; a skidding hull does not stand in for belt speed.
         let lowest_safe = (1..=top).find(|&gear| {
-            shaft_speed * ratio(gear) / tp.sprocket_radius
+            runs * ratio(gear) / tp.sprocket_radius
                 <= tp.engine.crank_limit_rpm * super::transmission::RPM_TO_RAD
         });
         let launch = |gear| {
             if gear > tp.launch_gears
                 && Some(gear) != lowest_safe
-                && shaft_speed * ratio(gear) / tp.sprocket_radius < tp.launch_omega(command)
+                && runs * ratio(gear) / tp.sprocket_radius < tp.launch_omega(command)
             {
                 return None;
             }
-            lands(gear, shaft_speed)
+            lands(gear, runs)
         };
         let gears = 1..=top;
         let chosen = if stall.is_some() {
@@ -722,13 +765,15 @@ pub(super) fn choose(
             gears.clone().rev().find(|&gear| viable(gear, launch(gear)))
         }
         .or_else(|| strongest(gears, &launch).map(|(gear, _)| gear));
-        if let Some(gear) = chosen {
+        if let Some(gear) = chosen
+            && (st.launch, st.gear) != (LaunchState::Locked, gear)
+        {
             st.gear = gear;
             st.launch = LaunchState::TakingUp;
         }
         // None lands past the top gear's crank-safe speed, which a tank shoved or sliding from its
         // rest can reach before a pull is asked: it coasts, the clutch open, until one can.
-        return;
+        return true;
     }
     // A hull the cut brings to rest is held there by the park latch, so no cut lands below rest.
     // The cut coasts its shift ticks, the Driver's (`SIM_STEP`'s).
@@ -738,7 +783,7 @@ pub(super) fn choose(
     .max(0.0);
     let reach =
         st.gear.saturating_sub(tp.max_step).max(1)..=st.gear.saturating_add(tp.max_step).min(top);
-    let held = viable_pull(tp, inp.supply, speed, ratio(st.gear), command, st.clutch).min(taken);
+    let held = viable_pull(tp, inp.supply, runs, ratio(st.gear), command, st.clutch).min(taken);
     // The design's "A cut buys drive, never less braking" (section 5a) says why.
     let buys = |gear: u8| lands(gear, landing).filter(|&pull| pull > 0.0);
     let offer = |gear: u8| {
@@ -757,8 +802,7 @@ pub(super) fn choose(
     };
     // A stall bounds the load from below only, so no gear can be shown viable against it.
     let stalled = stall.is_some() && sensed.stalled;
-    let short =
-        sensed.pulled && !stalled && verdict(held, carried(&window, st.gear)) == Verdict::Short;
+    let short = sensed.pulled && !stalled && verdict(held, carried(st.gear)) == Verdict::Short;
     let chosen = if stalled {
         stronger()
     } else if short {
@@ -768,6 +812,11 @@ pub(super) fn choose(
             .filter(|&gear| gear != st.gear)
             .find(|&gear| viable(gear, buys(gear)))
             .or_else(stronger)
+    } else if sensed.turned_alone.is_some() {
+        // A launch gear takes up from rest, so the hull need not still move where the cut lands.
+        (st.gear + 1..=tp.launch_gears.min(*reach.end()))
+            .rev()
+            .find(|&gear| viable(gear, buys(gear)))
     } else if sensed.observed
         && order.straight()
         && st.clutch == ClutchState::In
@@ -785,7 +834,7 @@ pub(super) fn choose(
                     landing,
                     ratio(gear),
                     command,
-                    carried(&window, gear).0,
+                    carried(gear).0,
                     ClutchState::Out,
                 );
                 (gear, pull.min(taken))
@@ -797,10 +846,11 @@ pub(super) fn choose(
         None
     };
     if let Some(gear) = chosen {
+        st.shift_ticks = cut;
         st.gear = gear;
-        st.shift_ticks = tp.shift_ticks.get();
         st.launch = LaunchState::TakingUp;
     }
+    true
 }
 
 /// What a gear's hold says of the load it carries, read to that load's standard error.
@@ -823,7 +873,9 @@ fn verdict(holds: f32, (load, error): (f32, f32)) -> Verdict {
 
 #[cfg(test)]
 mod tests {
+    use super::super::drive::{DriveAxes, DriveIntent};
     use super::super::drive_fixture::*;
+    use super::super::side::Side;
     use super::super::transmission::{DriveMount, DriveSupply, RPM_TO_RAD, price_driver_force};
     use super::*;
 
@@ -836,7 +888,11 @@ mod tests {
         command: f32,
         sensed: Sensed,
     ) {
-        let order = tp.steer_order(inp.steer, st.reverse, turn_limit(fp, Some(sensed), false));
+        let order = tp.steer_order(
+            inp.steer,
+            st.reverse,
+            turn_limit(fp, Some(sensed), Travel::Free),
+        );
         super::choose(st, tp, fp, inp, &order, command, sensed);
     }
 
@@ -864,7 +920,7 @@ mod tests {
     fn pushing(push: f32) -> Contacts {
         Contacts {
             soft: [FORWARD * push * 0.5; 2],
-            grip: 0.0,
+            grip: [0.0; 2],
             rolling: Vec3::ZERO,
             rolling_budget: Vec3::ZERO,
             hard: [None; 2],
@@ -1123,10 +1179,10 @@ mod tests {
                 reading = sense.tick(ahead(3.0), 3.0, contacts, DT);
                 sense.drove(&TransmissionReport::default());
             }
-            reading.expect("a closed window").window()
+            reading.expect("a closed window")
         };
         let steady = read(&|_| (10_000.0, 20_000.0));
-        assert_eq!(steady.error([1.0, 1.0, 0.0]), 0.0, "a steady load");
+        assert_eq!(steady.spread.error([1.0, 1.0, 0.0]), 0.0, "a steady load");
         let alternating = read(&|tick| {
             if tick.is_multiple_of(2) {
                 (10_000.0, 20_000.0)
@@ -1136,12 +1192,12 @@ mod tests {
         });
         // The load alternates 110 and 120 kN.
         let want = 5_000.0 / ((window - 1) as f32).sqrt();
-        let error = alternating.error([1.0, 1.0, 0.0]);
+        let error = alternating.spread.error([1.0, 1.0, 0.0]);
         assert!(
             (error - want).abs() < want * 1e-4,
             "read {error} N against {want} N"
         );
-        let mean = alternating.mean[0] + alternating.mean[1];
+        let mean = alternating.load(1.0);
         assert!((mean - 115_000.0).abs() < 1.0, "mean load {mean} N");
     }
 
@@ -1249,6 +1305,36 @@ mod tests {
         }
     }
 
+    /// Each belt's grip is its own, its patches' and its solver contacts' together. A tank turning with
+    /// one belt on the road and the other in the mud relies on it: the turn takes what the belt that
+    /// drives has to spare. Mutants: a side's grip halved out of the sum, and hard contacts left out or
+    /// billed to the other side. Fixture: patches gripping 20 and 50 kN, and a hard contact 5 kN on
+    /// either side.
+    #[test]
+    fn the_ledger_reads_each_belts_own_grip() {
+        for side in Side::ALL {
+            let mut hard = [None; 2];
+            hard[side.index()] = Some(HardReaction {
+                friction: Vec3::ZERO,
+                grip: 5_000.0,
+            });
+            let contacts = Contacts {
+                grip: [20_000.0, 50_000.0],
+                hard,
+                ..pushing(0.0)
+            };
+            let mut sense = DriverSense::for_cut(CUT);
+            let mut reading = None;
+            for _ in 0..3 {
+                reading = sense.tick(ahead(0.0), 0.0, contacts, DT);
+                sense.drove(&TransmissionReport::default());
+            }
+            let mut want = [20_000.0, 50_000.0];
+            want[side.index()] += 5_000.0;
+            assert_eq!(reading.expect("two closed samples").grip, want, "{side:?}");
+        }
+    }
+
     /// Turning the heading is not acceleration: a hull coasting at constant velocity while it
     /// pitches and yaws meets nothing and reads no resistance, where speeds along each tick's own
     /// heading read `m·V·dh/dt`. Fixture: 3 m/s forward and 0.5 m/s up, the heading turning at
@@ -1324,12 +1410,9 @@ mod tests {
         );
     }
 
-    /// Fixture evidence of a straight load `load` (N) read to a standard error `error` (N).
-    fn read_to(load: f32, error: f32) -> Evidence {
-        Evidence {
-            mean: [load, 0.0, 0.0],
-            spread: [[error * error, 0.0, 0.0], [0.0; 3], [0.0; 3]],
-        }
+    /// Fixture: a straight load read to a standard error `error` (N).
+    fn read_to(error: f32) -> Spread {
+        Spread([[error * error, 0.0, 0.0], [0.0; 3], [0.0; 3]])
     }
 
     /// The game's driving model: the Driver decides a gear against its load only beyond the reading's
@@ -1353,7 +1436,7 @@ mod tests {
         for (error, steps) in [(1.01 * short, false), (0.99 * short, true)] {
             let mut st = engaged;
             let sensed = Sensed {
-                spread: read_to(sensed.resistance, error).spread,
+                spread: read_to(error),
                 ..sensed
             };
             choose(&mut st, &tp, &construction, &inp, 0.25, sensed);
@@ -1368,7 +1451,7 @@ mod tests {
         for (error, launched) in [(0.0, 3), (0.01 * load, 2)] {
             let mut st = fresh(&tp);
             let sensed = Sensed {
-                spread: read_to(load, error).spread,
+                spread: read_to(error),
                 ..felt(&inp)
             };
             choose(&mut st, &tp, &construction, &inp, 1.0, sensed);
@@ -1398,7 +1481,7 @@ mod tests {
         let held = viable_pull(&tp, DriveSupply::WHOLE, speed, ratio, 1.0, ClutchState::In);
         let inp = driver_input(speed, held, 1.0);
         let sensed = Sensed {
-            spread: read_to(held, 0.01 * held).spread,
+            spread: read_to(0.01 * held),
             ..felt(&inp)
         };
         let mut st = locked_in(&tp, gear, rpm * RPM_TO_RAD);
@@ -1418,9 +1501,9 @@ mod tests {
     #[test]
     fn a_stall_on_equal_capacity_keeps_the_gear() {
         let (fp, tp) = (lab_fp(), lab_tp());
-        let grip = 0.5 * launch_force(&tp, tp.gears_fwd.len() as u8);
-        let mut inp = stalled(driver_input(0.0, 2.0 * grip, 1.0));
-        inp.sensed.as_mut().expect("a Driver-policy reading").grip = grip;
+        let grip = 0.25 * launch_force(&tp, tp.gears_fwd.len() as u8);
+        let mut inp = stalled(driver_input(0.0, 4.0 * grip, 1.0));
+        inp.sensed.as_mut().expect("a Driver-policy reading").grip = [grip; 2];
         let mut st = TransmissionState {
             gear: 2,
             clutch: ClutchState::Slip,
@@ -1574,7 +1657,7 @@ mod tests {
                         choose(&mut st, &tp, &construction, &inp, 1.0, felt(&inp));
                         changed += usize::from(st.gear != gear);
                         let sliding = inp.sensed.as_mut().expect("a Driver-policy reading");
-                        sliding.grip = resistance;
+                        sliding.grip = [0.5 * resistance; 2];
                         let mut st = engaged;
                         choose(&mut st, &tp, &construction, &inp, 1.0, felt(&inp));
                         assert_eq!(
@@ -1640,7 +1723,7 @@ mod tests {
         }
     }
 
-    /// Spawn selection must follow the sensed shaft when a skidding hull outruns its belts.
+    /// Spawn selection must follow the belts' shaft when a skidding hull outruns them.
     /// Fixture: hull speed above top-gear closure, belts stationary, on both ladders.
     #[test]
     fn free_selection_reads_clutch_closure_from_belts() {
@@ -1654,15 +1737,14 @@ mod tests {
                 let dir = if reverse { -1.0 } else { 1.0 };
                 let speed =
                     dir * 2.0 * tp.launch_omega(1.0) * tp.sprocket_radius / ladder.last().unwrap();
-                let inp = driver_input(speed, 0.0, dir);
+                let mut inp = driver_input(speed, 0.0, dir);
+                inp.speeds = [0.0; 2];
                 let mut sense = DriverSense::for_cut(tp.shift_ticks);
                 for _ in 0..=MIN_SAMPLES {
                     sense.tick(ahead(speed), 0.0, pushing(0.0), DT);
                     sense.drove(&pulling());
                 }
-                let sensed = sense
-                    .reading
-                    .expect("two closed samples supply shaft speed");
+                let sensed = sense.reading.expect("two closed samples");
                 let mut state = TransmissionState {
                     reverse,
                     ..fresh(&tp)
@@ -1855,7 +1937,7 @@ mod tests {
                     0.0,
                     Contacts {
                         soft: [Vec3::ZERO; 2],
-                        grip: 0.0,
+                        grip: [0.0; 2],
                         rolling: Vec3::ZERO,
                         rolling_budget: Vec3::ZERO,
                         hard,
@@ -1905,7 +1987,7 @@ mod tests {
                     let mut inp = input(1.0, steer, [speed; 2], pushed);
                     let contacts = Contacts {
                         soft: pushed.map(|push| FORWARD * push),
-                        grip: f32::INFINITY, // Fixture: ground gripping beyond any gear's pull.
+                        grip: [f32::INFINITY; 2], // Fixture: ground gripping beyond any gear's pull.
                         ..pushing(0.0)
                     };
                     let hull = FeltHull {
@@ -1931,6 +2013,69 @@ mod tests {
                 }
                 assert_eq!(drive(0.0), 5, "a whole window straight after {turn}");
             }
+        }
+    }
+
+    /// The first travel key after a turn alone takes a launch gear, once, whatever came between the two
+    /// keys, and pays a cut only where the turn's gear has been in for longer than one. A player who taps
+    /// the brake or lets go for a moment on the way round relies on it. Mutants: a memory of the turn that
+    /// any tick without the turn key ends, which leaves the tank in the turn's first gear for as long as
+    /// it turns, and one the choice does not end, which buys the gear again after a hill took it.
+    /// Fixture: belts held near first gear's best speed on ground gripping beyond any gear's pull, under a
+    /// load every launch gear holds, then one the highest does not, then the first again.
+    #[test]
+    fn a_travel_key_leaves_a_turns_own_gear_once() {
+        let (fp, tp) = side_clutch_drivetrain();
+        let speed = tp.peak_torque_rpm * RPM_TO_RAD * tp.sprocket_radius / tp.gears_fwd[0];
+        let top = tp.launch_gears;
+        let [light, heavy] = [0.25, 1.5].map(|share| share * launch_force(&tp, top));
+        let window = usize::from(tp.shift_ticks.get());
+        let axes = |throttle: f32, steer: f32| DriveIntent::Axes(DriveAxes { throttle, steer });
+        let (turn, both) = (axes(0.0, 1.0), axes(1.0, 1.0));
+        for (alone, between, ticks, paid) in [
+            (MIN_SAMPLES + 1, turn, 0, 0),
+            (window, turn, 0, 0),
+            (2 * window, turn, 0, 1),
+            (2 * window, axes(0.0, 0.0), 1, 1),
+            (2 * window, axes(0.0, 0.0), window, 1),
+            (2 * window, DriveIntent::Brake, 1, 1),
+            (2 * window, DriveIntent::Brake, window, 1),
+        ] {
+            let mut state = fresh(&tp);
+            let mut sense = DriverSense::for_cut(tp.shift_ticks);
+            let (mut cuts, mut cutting) = (0, false);
+            // The gear `ticks` of `intent` against `load` end in, and the changes paid so far.
+            let mut drive = |intent: DriveIntent, load: f32, ticks: usize| {
+                let (throttle, steer) = match intent {
+                    DriveIntent::Axes(axes) => (axes.throttle, axes.steer),
+                    DriveIntent::Brake => (0.0, 0.0),
+                };
+                let hull = FeltHull {
+                    mass: construction(&fp).weight_n() / super::super::derive::G,
+                    ..ahead(speed)
+                };
+                for _ in 0..ticks {
+                    let mut inp = input(throttle, steer, [speed; 2], [0.5 * load; 2]);
+                    inp.intent = intent;
+                    let contacts = Contacts {
+                        grip: [f32::INFINITY; 2],
+                        ..pushing(load)
+                    };
+                    inp.sensed = sense.tick(hull, speed, contacts, DT);
+                    let report = step(&fp, &tp, &mut state, &inp);
+                    sense.drove(&report);
+                    cuts += usize::from(report.shifting && !cutting);
+                    cutting = report.shifting;
+                }
+                (state.gear, cuts)
+            };
+            let case = format!("{alone} ticks of a turn, {ticks} of {between:?}");
+            drive(turn, light, alone);
+            assert_eq!(drive(between, light, ticks), (1, 0), "{case}");
+            assert_eq!(drive(both, light, 4 * window), (top, paid), "{case}");
+            let climbed = drive(both, heavy, 4 * window);
+            assert!(climbed.0 < top, "{case}: {climbed:?} against {heavy} N");
+            assert_eq!(drive(both, light, 4 * window), climbed, "{case}: eased");
         }
     }
 
@@ -1978,7 +2123,7 @@ mod tests {
                 );
                 let contacts = Contacts {
                     soft: push.map(|push| FORWARD * push),
-                    grip: f32::INFINITY, // Fixture: ground gripping beyond any gear's pull.
+                    grip: [f32::INFINITY; 2], // Fixture: ground gripping beyond any gear's pull.
                     ..pushing(0.0)
                 };
                 let mut sense = DriverSense::for_cut(tp.shift_ticks);
@@ -1991,12 +2136,56 @@ mod tests {
                     });
                 }
                 let mut state = locked_in(&tp, gear, rpm * RPM_TO_RAD);
-                let inp = input(1.0, steer, [0.0; 2], push);
+                let inp = input(
+                    1.0,
+                    steer,
+                    push.map(|push| if push > 0.0 { outer } else { 0.0 }),
+                    push,
+                );
                 let sensed = sense.reading.expect("a closed window");
                 choose(&mut state, &tp, &construction(&fp), &inp, 1.0, sensed);
                 assert_eq!(
                     state.gear, landed,
                     "gear {gear} at {rpm} rpm, steer {steer}"
+                );
+            }
+        }
+    }
+
+    /// A gear whose belts slip on soft ground is judged at the crank they turn: it holds a climb that
+    /// it could not hold at the crawling hull's speed, and stays in. A player setting off up a soft hill
+    /// relies on it; a Driver who reads the hull's speed calls the gear short, cuts, comes to rest in
+    /// the cut and starts again, for as long as the key is held. Fixture: the top launch gear of each
+    /// class drivetrain's ladders at its best crank, the hull at a fifth of the belts' speed, against a
+    /// load half way between what the gear holds at each.
+    #[test]
+    fn slipping_belts_keep_the_gear_they_run_in() {
+        for (fp, tp) in class_drivetrains() {
+            for (reverse, dir, ladder) in [(false, 1.0, &tp.gears_fwd), (true, -1.0, &tp.gears_rev)]
+            {
+                let gear = tp.launch_gears.min(ladder.len() as u8);
+                let ratio = ladder[usize::from(gear - 1)];
+                let omega = tp.peak_torque_rpm * RPM_TO_RAD;
+                let belts = omega * tp.sprocket_radius / ratio;
+                let hull = 0.2 * belts;
+                let holds =
+                    |at| viable_pull(&tp, DriveSupply::WHOLE, at, ratio, 1.0, ClutchState::In);
+                let load = 0.5 * (holds(belts) + holds(hull));
+                assert!(
+                    holds(hull) < load,
+                    "the fixture's slip costs the gear nothing"
+                );
+                let mut inp = driver_input(dir * hull, dir * load, dir);
+                inp.speeds = [dir * belts; 2];
+                let mut state = TransmissionState {
+                    reverse,
+                    ..locked_in(&tp, gear, omega)
+                };
+                choose(&mut state, &tp, &construction(&fp), &inp, 1.0, felt(&inp));
+                assert_eq!(
+                    (state.gear, state.shift_ticks),
+                    (gear, 0),
+                    "reverse={reverse} against {load} N"
                 );
             }
         }

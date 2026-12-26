@@ -1,9 +1,12 @@
 //! Inline driving fixtures shared by the transmission's and the Driver's arithmetic tests and by
 //! spec/contact composition tests.
 
+use bevy::math::{Quat, Vec3};
+
 use super::contact::forces;
+use super::contact::stop_contacts::HardReaction;
 use super::drive::{DriveAxes, DriveIntent};
-use super::driver::Sensed;
+use super::driver::{Contacts, DriverSense, FeltHull, Sensed};
 use super::transmission::{
     ClutchState, DriveConstruction, DriveMount, DriveSupply, LaunchState, SteeringSpec,
     TransmissionInput, TransmissionParams, TransmissionReport, TransmissionState,
@@ -393,7 +396,8 @@ pub(crate) fn input(
 }
 
 /// Fixture: a hull that its belts carry, for a test whose belts must move the tank and answer to it. It
-/// is on the level and rolls freely unless the test gives it a slope or a rolling resistance. Each belt
+/// is on the level and rolls freely unless the test gives it a slope or a rolling resistance. The Driver
+/// reads it through its own ledger, to that ledger's rounding ([`PEDAL_ROUNDING`]). Each belt
 /// grips in proportion to its slip up to half the grip; the hull turns about its centre with its mass a
 /// half-tread out, against a seventh of the grip.
 pub(crate) struct RidingHull {
@@ -408,7 +412,15 @@ pub(crate) struct RidingHull {
     pub(crate) rolling_n: f32,
     pub(crate) belts: [f32; 2],
     pub(crate) supply: DriveSupply,
+    /// What its belts pushed over the last tick (N).
+    pushed: [f32; 2],
+    /// The Driver's ledger, which finds the hull as it began, held so for a window.
+    sense: Option<DriverSense>,
 }
+
+/// Resolution: the pedal a foot gives back to the f32 rounding of a ledger's reading, at most: some
+/// newtons of the hull's own acceleration against the hundreds of kilonewtons its brakes take.
+pub(crate) const PEDAL_ROUNDING: f32 = 1e-4;
 
 impl RidingHull {
     pub(crate) fn new(fp: &FixtureConstruction, speed: f32) -> Self {
@@ -422,7 +434,48 @@ impl RidingHull {
             rolling_n: 0.0,
             belts: [speed; 2],
             supply: DriveSupply::WHOLE,
+            pushed: [0.0; 2],
+            sense: None,
         }
+    }
+
+    /// The Driver's reading of this tick, the ground's rolling taking `rolled` (N) off the hull.
+    fn feel(&mut self, tp: &TransmissionParams, rolled: f32) -> Option<Sensed> {
+        let ahead = Vec3::NEG_Z;
+        let hull = FeltHull::of(
+            Quat::IDENTITY,
+            ahead * self.speed,
+            Vec3::NEG_Y * self.turning,
+            self.mass_kg,
+            [-1.0, 1.0], // A metre either side, so the turning's rate is the speed it adds.
+        );
+        let (belts, grip) = (0.5 * (self.belts[0] + self.belts[1]), 0.5 * self.grip_n);
+        let rolling = self.rolling_n;
+        let tick = |sense: &mut DriverSense, pushed: [f32; 2]| {
+            let contacts = Contacts {
+                soft: [Vec3::ZERO; 2],
+                grip: [0.0; 2],
+                rolling: -ahead * rolled,
+                rolling_budget: -ahead * rolling,
+                hard: pushed.map(|push| {
+                    Some(HardReaction {
+                        friction: ahead * push,
+                        grip,
+                    })
+                }),
+            };
+            sense.tick(hull, belts, contacts, crate::sim_tick::SIM_STEP.dt())
+        };
+        let sense = self.sense.get_or_insert_with(|| {
+            self.pushed = [0.5 * (self.slope_n + rolled); 2];
+            let mut sense = DriverSense::for_cut(tp.shift_ticks);
+            for _ in 0..=tp.shift_ticks.get() {
+                tick(&mut sense, self.pushed);
+                sense.drove(&TransmissionReport::default());
+            }
+            sense
+        });
+        tick(sense, self.pushed)
     }
 
     /// One tick of the Driver and the drivetrain under `throttle` and `steer`, and of the hull.
@@ -447,14 +500,13 @@ impl RidingHull {
         inp.supply = self.supply;
         inp.reaction_slopes = reactions.map(|force| if force.abs() < most { slope } else { 0.0 });
         let rolled = forces::rolling_resistance(self.rolling_n, self.speed);
-        inp.sensed = Some(
-            Sensed::steady(self.speed, self.slope_n, self.grip_n)
-                .rolling_on(rolled, self.rolling_n),
-        );
+        inp.sensed = self.feel(tp, rolled);
         let report = step(fp, tp, state, &inp);
+        (self.sense.as_mut().expect("felt this tick")).drove(&report);
         let push = [0, 1].map(|i| {
             reactions[i] + inp.reaction_slopes[i] * (report.next_speeds[i] - self.belts[i])
         });
+        self.pushed = push;
         self.belts = report.next_speeds;
         self.speed += (push[0] + push[1] - self.slope_n - rolled) / self.mass_kg * dt;
         let turned = self.turning + (push[0] - push[1]) / self.mass_kg * dt;

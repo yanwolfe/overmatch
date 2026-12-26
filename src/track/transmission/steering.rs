@@ -147,8 +147,16 @@ impl Turn {
 /// do not: their radius is the gear's.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum TurnLimit {
-    /// The hull, moving at `speed_m_s`, turns with no more than this lateral acceleration.
-    Grip { lateral_m_s2: f32, speed_m_s: f32 },
+    /// The hull, moving at `speed_m_s`, turns with no more than this lateral acceleration, its held
+    /// belt's brake within `spare_n`.
+    Grip {
+        lateral_m_s2: f32,
+        speed_m_s: f32,
+        /// What each belt can still push once it alone carries the tank's whole load along travel (N,
+        /// `[left, right]`), the most the other's brake may take: negative where it cannot carry the
+        /// load, infinite where no travel key asks the tank on.
+        spare_n: [f32; 2],
+    },
     /// As hard as the mechanism turns.
     Hardest,
     /// The Driver has read nothing of the hull yet, as in a tank's first ticks, and holds it
@@ -204,6 +212,8 @@ pub(super) struct Pulled {
     share: f32,
     /// The belts' speed difference in that turn (m/s), short of the pulled belt's rest.
     most_m_s: f32,
+    /// [`TurnLimit::Grip`]'s, of the other belt (N); where negative, its clutch gives what is missing.
+    pub(super) spare_n: f32,
 }
 
 impl Pulled {
@@ -270,6 +280,12 @@ impl SteerOrder {
             .map_or(MEAN, |pulled| SIDES[1 - pulled.side.index()])
     }
 
+    /// The speed of that shaft along `dir`, ±1 along the heading, at the belts' `speeds` (m/s).
+    pub(crate) fn shaft_speed(&self, dir: f32, [left, right]: [f32; 2]) -> f32 {
+        let [of_left, of_right] = self.shaft().map(|weight| weight as f32);
+        dir * (of_left * left + of_right * right)
+    }
+
     /// Half the belts' speed difference per rad/s of the crank, positive to the right; zero where
     /// nothing ties them.
     pub(crate) fn tie_ratio(&self) -> f32 {
@@ -291,16 +307,20 @@ impl SteerOrder {
         2.0 * ratio * crank
     }
 
-    /// The most belt force (N) the closed clutches below the gearbox pass at the transmission's
-    /// `condition`; the main clutch alone bounds a tied path. A pulled side counts for nothing: its
-    /// clutch gives that belt what its hold lacks, not a gear's pull.
-    pub(crate) fn passes_n(&self, condition: f32) -> f32 {
+    /// The most a gear puts on the ground (N) through the belts it drives, each no more than it grips
+    /// (`grip`, N, `[left, right]`) and its clutch passes at the transmission's `condition`. A pulled
+    /// belt counts only where the other cannot carry the load: elsewhere its clutch gives it what its
+    /// hold lacks, not a gear's pull.
+    pub(crate) fn puts_down_n(&self, grip: [f32; 2], condition: f32) -> f32 {
         match self.path {
-            DrivePath::Tied { .. } => f32::INFINITY,
-            DrivePath::Sided { capacity_n, pulled } => {
-                let closed = if pulled.is_some() { 1.0 } else { 2.0 };
-                closed * capacity_n * condition
-            }
+            DrivePath::Tied { .. } => grip.iter().sum(),
+            DrivePath::Sided { capacity_n, pulled } => Side::ALL
+                .into_iter()
+                .filter(|&side| {
+                    pulled.is_none_or(|pulled| pulled.side != side || pulled.spare_n < 0.0)
+                })
+                .map(|side| grip[side.index()].min(capacity_n * condition))
+                .sum(),
         }
     }
 
@@ -426,6 +446,15 @@ impl Steering {
         panic!(
             "a tank's steering state is built from its own mechanism, never {state:?} beside {self:?}"
         )
+    }
+
+    /// The most one side's clutch passes its belt at the transmission's `condition` (N). Steering gears
+    /// have no such clutch, and none bounds their turn.
+    pub(super) fn side_passes_n(&self, condition: f32) -> f32 {
+        match self {
+            Self::Geared(_) => f32::INFINITY,
+            Self::ClutchBrake(levers) => levers.passes_n(condition),
+        }
     }
 }
 
