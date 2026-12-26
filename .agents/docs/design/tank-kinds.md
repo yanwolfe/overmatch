@@ -24,7 +24,7 @@ Three modules, whose items state their own contracts:
   `Kinds`, every folder, read before any schedule runs. `build.rs` embeds the sheets as it does rounds
   and guns; the sim glb is read from disk.
 - `src/kind/look.rs`, client only: `Look`, what a kind is drawn with, and `Looks`, which asks for it.
-- `src/battle_mode.rs`: `Lineup`, the kinds an app deals, in order.
+- `src/battle_mode.rs`: `Lineup`, the kinds an app may field, in order.
 
 - `Kind` on the server holds everything the sim reads; `Look` needs loaded assets and never feeds it.
 - **What stops "ask the world".** The per-kind types are no resources, so `Res<..>` of one does not
@@ -36,8 +36,8 @@ Three modules, whose items state their own contracts:
 - **What stops a second asker for a view glb.** `Looks` alone makes the `ViewGlb` a root shows.
 - **What stops a view glb, a surface map or a sound read in a match.** A client asks for those of its
   lineup's kinds before the first frame, and takes no tank of another kind.
-- The lineup (which kinds a Battle deals, in order) is a line in `assets/modes/battle.ron`. Each
-  sandbox's data file has a `tank` line, and its lineup deals that kind alone; `bitprobe` and the
+- The lineup (which kinds a Battle may field, in order) is a line in `assets/modes/battle.ron`. Each
+  sandbox's data file has a `tank` line, and its lineup is that kind alone; `bitprobe` and the
   ballistic fuzzer take the folder as a required argument. None has a default.
 
 ## 2. Mechanisms
@@ -79,7 +79,7 @@ cleverer. The owner judges by driving.
   stores the kind in Replicon's per-entity storage; `ServoAngles` and `TankTransmission` are then
   admitted against that kind, and `NetTank` is refused without one. An entity's components land in one
   insertion, so a client holds a tank with its kind or no tank. A kind the client's lineup does not
-  deal, another kind for a tank that has one, no kind yet, a wrong count, an angle past the stops, a
+  hold, another kind for a tank that has one, no kind yet, a wrong count, an angle past the stops, a
   gear off the ladder or the wrong steering variant are typed refusals that end the match with their
   cause.
 - Read in `bevy_replicon-0.45.5`, not run: rules are kept in priority order (`rules.rs:984`; among
@@ -88,8 +88,12 @@ cleverer. The owner judges by driving.
   storage is per entity and dropped with it (`client.rs:201`), an immutable component can be written
   (`receive_fns.rs:81`). A test pins the order; if it breaks, every join fails loudly.
 - The handshake's `tank` term covers every kind's id, sheet and sim glb, and `battle.ron`, so two peers
-  in a match hold one lineup and only a faulty server sends a kind outside it. Each life is a new root
+  in a match hold one lineup and only a faulty peer sends a kind outside it. Each life is a new root
   and states its kind.
+- A player's kind goes the other way, once for each connection (#489). `Garage` (`src/garage.rs`) holds
+  the client's pick, `JoinBattle` states its place, and the server's `Loadout`
+  (`src/net/admission/loadout.rs`) admits it for as long as the link lasts. Bots and offline scenes are
+  dealt theirs. The design: [pick your tank](../../scratch/pick-your-tank-2026-12-26.md).
 
 ## 4. What each design lost
 
@@ -115,7 +119,7 @@ cleverer. The owner judges by driving.
    single-tank value before it (MEASURED by one designer's grep).
 4. Built. The T-34-85 folder with a crude model, the electric turret
    drive ([the damage design, section 7c](armor-penetration-and-damage.md#7c-powered-servo-drive-257)),
-   the lineup that deals both kinds, and bots whose one policy turns either.
+   the lineup that holds both kinds, and bots whose one policy turns either.
 
 ## 6. Weakest points
 
@@ -136,7 +140,7 @@ that has to learn of it is a leak: the interface is in the wrong spot or too nar
 the places outside the mechanism's own module that name a variant, with the reason each one stays. A
 leak is fixed by moving the boundary, never by adding an arm at the reader.
 
-**What learns of a new kind.** Its folder and, for a Battle to deal it, a line in the lineup. Cargo
+**What learns of a new kind.** Its folder and, for a Battle to field it, a line in the lineup. Cargo
 watches the sheets it knows, not `assets/` for a new folder, so an incremental build also needs
 `build.rs` touched; the load gate says so.
 

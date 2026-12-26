@@ -234,6 +234,9 @@ fn client_ui_app() -> App {
         .add_plugins(crate::settings::plugin(
             crate::settings::PageEntry::OverlayMenu,
         ));
+    let lineup = crate::battle_mode::Lineup::of_every_shipped_kind();
+    app.insert_resource(crate::garage::Garage::of(lineup.deal(0).share()))
+        .insert_resource(lineup);
     // A closed local port: the location fetch fails at once, and the lobby draws that failure.
     super::matchmaking::install(&mut app, "http://127.0.0.1:9");
     app.add_plugins(super::matchmaking::leave_ui_plugin);

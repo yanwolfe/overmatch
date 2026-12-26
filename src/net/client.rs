@@ -529,7 +529,7 @@ pub fn run() -> AppExit {
         Some(script) => Garage::stated(script.tank.as_deref(), lineup).unwrap_or_else(|error| {
             harness::refuse_start(format!("{}: {error}", harness::VARIABLE))
         }),
-        None => Garage::of(lineup.deal(0).share()),
+        None => Garage::kept(crate::settings::location(crate::garage::FILE), lineup),
     };
     app.insert_resource(garage);
     // Windowed devices snapshot before the fixed loop and send once after it. Scripts own the

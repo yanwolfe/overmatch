@@ -1,5 +1,6 @@
-//! The Join menu's view: a modal card on the lobby scrim — title and version, the region picker,
-//! a status line, and the Join / Cancel buttons. The card is the `Flow::Lobby` screen's.
+//! The Join menu's view: a modal card on the lobby scrim — title and version, the player's tank
+//! between its arrows, the region picker, a status line, and the Join / Cancel buttons. The card is
+//! the `Flow::Lobby` screen's.
 //!
 //! The picker list is rebuilt only when what it shows changes ([`ListView`] compared against the
 //! last one drawn into the same list node, so a respawned card draws at once); the footer is reconciled every frame with change-guarded writes. Clicks are
@@ -17,7 +18,9 @@ use super::picker::{self, GroupView, Tick};
 use super::ticket::{self, Phase};
 use super::worker::WorkerLink;
 use super::{Lobby, Locations};
+use crate::battle_mode::Lineup;
 use crate::flow::{Flow, FlowScoped};
+use crate::garage::{Garage, Step};
 use crate::overlay::look;
 use crate::ui_font::{MODAL_BG, TEXT, TEXT_DIM, UiFonts};
 
@@ -27,6 +30,8 @@ const FILL_PARENT: Val = Val::Percent(100.0);
 /// What a click on this node does.
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub(super) enum Target {
+    /// An arrow of the tank row.
+    Tank(Step),
     /// The tick box of a continent: select or clear all its locations.
     GroupTick(String),
     /// The rest of a continent's row: list or hide its locations.
@@ -42,6 +47,15 @@ pub(super) enum Target {
 /// despawns both.
 const LOBBY_SPAWNED: &str = "the lobby screen spawns one list and one status line on entering Flow::Lobby, and its \
      refreshers run only there";
+
+/// What a text of the tank row says.
+#[derive(Component)]
+pub(super) enum TankText {
+    /// The tank the player brings.
+    Name,
+    /// Why that is not the one they saved.
+    Notice,
+}
 
 #[derive(Component)]
 pub(super) struct LobbyList;
@@ -145,6 +159,7 @@ pub(super) fn spawn(mut commands: Commands, fonts: Res<UiFonts>) {
                             TextColor(TEXT_DIM),
                         ));
                     });
+                    spawn_tank(card, &fonts);
                     card.spawn((
                         LobbyList,
                         Node {
@@ -173,6 +188,55 @@ pub(super) fn spawn(mut commands: Commands, fonts: Res<UiFonts>) {
                     });
                 });
         });
+}
+
+/// [`refresh_tank`] fills both texts.
+fn spawn_tank(card: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    let look = &look::get().lobby;
+    card.spawn(Node {
+        width: FILL_PARENT,
+        justify_content: JustifyContent::SpaceBetween,
+        align_items: AlignItems::Center,
+        ..default()
+    })
+    .with_children(|row| {
+        button(row, fonts, Target::Tank(Step::Previous), "<");
+        row.spawn((
+            TankText::Name,
+            Text::new(""),
+            font(&fonts.hud, look.row_px.0),
+            TextColor(TEXT),
+        ));
+        button(row, fonts, Target::Tank(Step::Next), ">");
+    });
+    card.spawn((
+        TankText::Notice,
+        Text::new(""),
+        font(&fonts.body, look.small_px.0),
+        TextColor(look::color(look.warn_srgba)),
+    ));
+}
+
+/// The row is live while a join waits: the match is told the tank as its link connects.
+pub(super) fn refresh_tank(
+    garage: Res<Garage>,
+    mut texts: Query<(&TankText, &mut Text, &mut Node)>,
+) {
+    for (which, mut text, mut node) in &mut texts {
+        let said = match which {
+            TankText::Name => Some(garage.tank().sheet().display_name.as_str()),
+            TankText::Notice => garage.notice(),
+        };
+        let display = if said.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+        text.set_if_neq(Text::new(said.map(printable).unwrap_or_default()));
+    }
 }
 
 fn button(parent: &mut ChildSpawnerCommands, fonts: &UiFonts, target: Target, label: &str) {
@@ -514,7 +578,7 @@ pub(super) fn refresh_footer(
         let (shown, enabled, row) = match target {
             Target::Join => (idle, joinable, false),
             Target::Cancel => (waiting, true, false),
-            Target::Retry => (true, true, false),
+            Target::Retry | Target::Tank(_) => (true, true, false),
             Target::GroupExpand(_) | Target::Location(_) => (true, true, true),
             Target::GroupTick(_) => continue,
         };
@@ -534,12 +598,14 @@ pub(super) fn refresh_footer(
 }
 
 /// The one click handler for the lobby. Selection changes only while no join is in progress;
-/// expanding a continent is always allowed.
+/// expanding a continent and picking a tank are always allowed.
 pub(super) fn clicked(
     mut click: On<PointerClick>,
     targets: Query<&Target>,
     link: Res<WorkerLink>,
     time: Res<Time<Real>>,
+    lineup: Res<Lineup>,
+    mut garage: ResMut<Garage>,
     mut lobby: ResMut<Lobby>,
 ) {
     // A click on any other entity (the backdrop, a label) is not the lobby's to handle.
@@ -552,6 +618,7 @@ pub(super) fn clicked(
     }
     let editable = !lobby.flow.busy();
     match target {
+        Target::Tank(step) => garage.step(*step, &lineup),
         Target::GroupExpand(continent) => {
             if !lobby.expanded.remove(continent) {
                 lobby.expanded.insert(continent.clone());
@@ -585,5 +652,61 @@ mod tests {
         assert_eq!(printable("Zürich, Österreich"), "Zurich, Osterreich");
         assert_eq!(printable("東京"), "??");
         assert_eq!(printable("plain ASCII ~"), "plain ASCII ~");
+    }
+
+    /// A player reads which tank they bring, and that the one they saved is gone from this version,
+    /// until an arrow picks another. A row that lagged the arrows, or a saved tank replaced without
+    /// a word, would take them into the match in a tank they did not choose. Fixture: a saved tank
+    /// of no folder.
+    #[test]
+    fn the_tank_row_names_the_pick_and_says_when_the_saved_one_is_gone() {
+        let scratch = crate::settings::ScratchDir::new("lobby-tank");
+        std::fs::create_dir_all(&scratch.dir).unwrap();
+        let file = scratch.dir.join(crate::garage::FILE);
+        std::fs::write(&file, "(tank: \"no_such_tank\")").unwrap();
+        let lineup = Lineup::of_every_shipped_kind();
+        let [first, next] = [0, 1].map(|nth| printable(&lineup.deal(nth).sheet().display_name));
+        assert_ne!(first, next, "the fixture needs two kinds");
+        let garage = Garage::kept(Some(file), &lineup);
+        let notice = garage.notice().expect("the saved tank is gone").to_owned();
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .add_plugins(crate::flow::plugin)
+            .insert_resource(UiFonts {
+                hud: Handle::default(),
+                body: Handle::default(),
+            })
+            .insert_resource(lineup)
+            .insert_resource(garage);
+        // A closed local port: the tank row waits for no location.
+        super::super::install(&mut app, "http://127.0.0.1:9");
+        app.world_mut()
+            .resource_mut::<NextState<Flow>>()
+            .set(Flow::Lobby);
+        app.update();
+        let row = |app: &mut App| {
+            let world = app.world_mut();
+            let (mut name, mut notice) = (None, None);
+            for (which, text, node) in world.query::<(&TankText, &Text, &Node)>().iter(world) {
+                let shown = (node.display != Display::None).then(|| text.0.clone());
+                match which {
+                    TankText::Name => name = shown,
+                    TankText::Notice => notice = shown,
+                }
+            }
+            (name, notice)
+        };
+        assert_eq!(row(&mut app), (Some(first), Some(notice)));
+
+        let world = app.world_mut();
+        let (arrow, _) = world
+            .query::<(Entity, &Target)>()
+            .iter(world)
+            .find(|(_, target)| **target == Target::Tank(Step::Next))
+            .expect("the row has an arrow each side");
+        world.trigger(super::super::primary_click(arrow));
+        app.update();
+        assert_eq!(row(&mut app), (Some(next), None));
     }
 }
