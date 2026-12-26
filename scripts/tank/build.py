@@ -87,7 +87,7 @@ SEARCH_SOURCES = (
 #: every tank trio when an entry moves.
 PIPELINE_SOURCES = SEARCH_SOURCES + (
     "build.py", "trio.py", "asset_door.py", "glb_ktx2.py",
-    "../encode-tank-ktx2.sh", "../../.agents/blender/export_tank.py",
+    "../encode-tank-ktx2.sh", "../serial-cargo", "../../.agents/blender/export_tank.py",
 )
 
 #: What a cut chain's record is called inside its own cache directory — `chains.RECORD`, restated

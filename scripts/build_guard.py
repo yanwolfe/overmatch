@@ -11,7 +11,7 @@ runaway rustc's memory goes once RAM is full. To that it adds the machine's swap
 same build that fits on a fresh machine exhausts one already deep in swap. A build's own swapped pages
 count twice, which errs toward ending it. Over the limit it ends that tree, and nothing else. To file
 descriptor 3, for the queue log, it writes the peaks of the tree and of the sum, tab-separated, in MB
-(10**6 bytes). macOS only, like serial-cargo.
+(10**6 bytes). macOS only.
 """
 
 import ctypes
