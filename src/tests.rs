@@ -42,6 +42,7 @@ mod ui_ascii;
 /// Open view gates for controlled-rig fixtures; commander framing stays owned by camera data. The
 /// sight looks out of the bore through a glass of `gunner_fov` radians, for a round that flies flat.
 pub(crate) fn tank_views(gunner_fov: f32) -> crate::tank::TankViews {
+    use bevy::math::{Vec2, Vec3};
     crate::tank::TankViews {
         gunner: crate::tank::GunnerView::test(
             crate::firecontrol::lay::SightLine::new(
