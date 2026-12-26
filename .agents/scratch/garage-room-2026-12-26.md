@@ -39,7 +39,7 @@ New in `render_policy`: `Channel::Garage` with a camera profile, a lamp profile 
 
 `scripts/garage/export.sh` runs Blender headless on `room-2.blend`, never saves it, and writes `assets/garage/`: `room.glb`, `light.ktx2`, `baked.ron`, `cc.txt`.
 
-- It keeps a named list, shuts the left door leaf (the right nearly is [R br2:817-818]), and drops yard, tank and everything fitted to the Tiger.
+- It keeps a named list, shuts both door leaves (the right one lies open against the outside wall [M, tried in a copy]) and closes the 5 to 6 cm gaps, and drops yard, tank and everything fitted to the Tiger.
 - Roof, beams and doors wear `dark_planks`, already shipped. New packs through `scripts/encode-terrain-ktx2.sh`: `whitewashed_brick` at 1k, `concrete_floor_damaged_01` at 2k. Add their LFS line.
 - `assets/garage/room.ron`, handwritten, holds lamps, exposure, bounce colours, stand and walk, every number labelled. Exporter and game read it.
 - `baked.ron` records the lamps used and the digest of `room.glb`. The load refuses a mismatch and names the command.
