@@ -538,8 +538,8 @@ belts under an order driving straight.
 **What a gear carries and holds.** A gear carries the load `L`: `R` less the rolling the contacts
 delivered, at a stall no less than the stall's bound, plus their whole rolling, as far as the
 steering puts it on the crank. Steering gears add their detent share of the belt push difference,
-`s κ ΔR`; a pulled side clutch leaves the crank the outer belt's part and what it still passes of the
-inner's ([Steering mechanisms](transmission-design.md#steering-mechanisms)). The whole rolling
+`s κ ΔR`; a turn on side clutches leaves the crank the outer belt's part and what the held belt's
+clutch drives of the inner's ([Steering mechanisms](transmission-design.md#steering-mechanisms)). The whole rolling
 replaces the delivered share because the contact law fades rolling to nothing at rest
 (`ROLLING_FADE_SPEED`, 0.25 m/s, a Resolution constant): a crawl inside the fade reads part of the rolling a gear meets once it
 moves, and a gear priced against that reading settles in an equilibrium the fade makes (MEASURED
@@ -581,7 +581,7 @@ not `u`.
 as it is, over a window it pulled whole; a paid cut, another gear or a tick without pull starts
 that run again. `v` is the hull's speed where the belts the gearbox's shaft turns are, since the
 crank follows those belts: the hull's centre under steering gears, whose shaft turns both, and the
-outer belt once a side clutch lets the inner go (`SteerOrder::shaft`). Any other gear is judged
+outer belt while a turn holds the inner (`SteerOrder::shaft`). Any other gear is judged
 where the cut lands, `v − R t_cut / M_c` and no lower than rest (the park latch holds a hull the cut
 stops), its clutch closing from out (`engagement`): below its launch speed it slips at the launch
 rpm. The bound is read where the
@@ -625,8 +625,9 @@ within the ladder; `max_step` is a fact about one selector event, not a reach to
 
 The clauses of `driver::choose`:
 
-1. Clutch out at hull rest: the highest viable launch gear, else the launch gear that holds most;
-   at a stall the launch gear that holds most. Free.
+1. No gear chosen yet, at spawn, after a change of ladder or for a driver parked at rest: the highest
+   viable launch gear, else the launch gear that holds most; at a stall the launch gear that holds
+   most. Free.
 2. The hull stalls now under the gear's drive: the gear in reach that holds most. Or the engaged
    gear is short: the highest viable gear in reach, else the one that holds most.
 3. The order straight, the clutch in, a held window driven straight and the hull moving where the
