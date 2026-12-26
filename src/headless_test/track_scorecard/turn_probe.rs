@@ -1,5 +1,7 @@
-//! Turn probe (the game's tank driving physics, game state only): what the shipped tank does in
-//! a turn, as per-tick counts and geometry. A diagnosis instrument, run on demand:
+//! Turn probe (the game's tank driving physics, game state only): what each shipped tank does in
+//! a turn, as per-tick counts and geometry, and what its grip does where it launches, climbs,
+//! stops, stands and shoots. A diagnosis instrument, run on demand, before and after a change of
+//! the grip law:
 //!
 //! `scripts/serial-cargo test --lib --features dev_ui,bitprobe turn_probe -- --ignored --nocapture`
 //!
@@ -8,9 +10,12 @@
 //! belt's tick-to-tick alternation over the hold's closing seconds. Every series is MEASURED from
 //! Avian body state, `TrackDrive`, `TankTransmission`, `TrackGripEffect` and `TrackContacts`; the
 //! `rig` block is read from the rig, its transmission table and the shipped data. A straight
-//! run-up (`TURNPROBE-RUNUP`: the first tick in each gear, each gear's belt alternation), parks on
-//! slopes (`TURNPROBE-PARK`: hull travel) and a brake stop (`TURNPROBE-BRAKE`: stopping travel and
-//! the rock-back after it) print one line each. Every line is an observation.
+//! run-up (`TURNPROBE-RUNUP`: the first tick in each gear, each gear's belt alternation), full
+//! throttle from rest on the flat, up a slope and across one (`TURNPROBE-DRIVE`: speed, travel, side
+//! slip and belt overrun), parks on slopes (`TURNPROBE-PARK`: hull travel as the tank settles, then
+//! creep), a brake stop (`TURNPROBE-BRAKE`: stopping travel and the rock-back after it) and one
+//! main-gun shot from rest (`TURNPROBE-SHOT`: how far it pushes the hull) print one line each.
+//! Every line is an observation and names its tank.
 //!
 //! Frames: `ahead` is metres forward of the contact centre (the midpoint of the road-wheel span
 //! on the hull's long axis), `right` metres to the hull's right. The rotation centre follows from
@@ -31,29 +36,36 @@ const WINDOW_S: usize = 3;
 const RUN_UP_CAP_S: usize = 70;
 /// Fixture: seconds the straight run-up continues in the top gear.
 const CRUISE_S: usize = 5;
-/// Fixture: a parked hull's settle and drift windows after the bed's own settle (s).
-const PARK_SETTLE_S: usize = 3;
-const PARK_DRIFT_S: usize = 10;
+/// Fixture: a parked hull's settle and creep windows (s).
+const PARK_SETTLE_S: usize = 10;
+const PARK_CREEP_S: usize = 50;
+/// Fixture: seconds of full throttle that bring a tank to where it is let go to stand.
+const DRIVE_IN_S: usize = 3;
+/// Fixture: the seconds into a drive-off its readings are taken at.
+const DRIVE_MARKS_S: [usize; 5] = [1, 2, 5, 10, 20];
+/// Fixture: seconds a hull is watched after its shot.
+const SHOT_S: usize = 10;
 /// Fixture: station bins along the hull's long axis, about the contact centre (m).
 const BIN_M: f32 = 0.5;
 const BINS: usize = 12;
 
-/// Fixture: the forward gear `eighths` of the way up the [`Bed`]'s tank's ladder: a case names a
-/// place on a ladder, never a gear only some ladders have.
-fn rung(eighths: u8) -> u8 {
-    let gears = crate::kind::fixture().drivetrain().trans().gears_fwd.len() as u8;
+/// Fixture: the forward gear `eighths` of the way up `kind`'s ladder: a case names a place on a
+/// ladder, never a gear only some ladders have.
+fn rung(kind: &Kind, eighths: u8) -> u8 {
+    let gears = kind.drivetrain().trans().gears_fwd.len() as u8;
     (gears * eighths).div_ceil(8)
 }
 
 #[cfg(all(feature = "bitprobe", feature = "dev_ui"))]
 pub(super) fn measure_drive_cost(run: usize) {
-    let (low, mid) = (rung(2), rung(4));
+    let kind = crate::kind::fixture();
+    let (low, mid) = (rung(kind, 2), rung(kind, 4));
     for case in [
-        flat_case(Some(low), 1.0, &format!("cost g{low} tight")),
-        flat_case(Some(mid), 1.0 / 3.0, &format!("cost g{mid} wide")),
-        flat_case(None, 1.0, "cost neutral pivot"),
+        flat_case(kind, Some(low), 1.0, &format!("cost g{low} tight")),
+        flat_case(kind, Some(mid), 1.0 / 3.0, &format!("cost g{mid} wide")),
+        flat_case(kind, None, 1.0, "cost neutral pivot"),
     ] {
-        let mut bed = settled(&case.ground);
+        let mut bed = settled(case.kind, &case.ground);
         if let Some(gear) = case.gear {
             run_up_to(&mut bed, gear, |_| {});
         }
@@ -76,7 +88,33 @@ enum Ground {
     Pieces,
 }
 
+impl Ground {
+    /// The upward unit normal a hull placed on it stands along.
+    fn normal(&self) -> Vec3 {
+        match *self {
+            Self::Slope { angle, along: true } => Vec3::new(0.0, 1.0, angle.tan()).normalize(),
+            Self::Slope {
+                angle,
+                along: false,
+            } => Vec3::new(-angle.tan(), 1.0, 0.0).normalize(),
+            Self::Flat | Self::FlatOneCell | Self::Shipped(_) | Self::Pieces => Vec3::Y,
+        }
+    }
+}
+
+/// How a tank comes to stand where a case finds it.
+#[derive(Clone, Copy, Debug)]
+enum Arrival {
+    /// Placed standing at its rest height.
+    Placed,
+    /// Dropped level from where a match spawns it.
+    Spawned,
+    /// Driven ahead for [`DRIVE_IN_S`] and let go until its park latch holds.
+    Driven,
+}
+
 struct Case {
+    kind: &'static Kind,
     label: String,
     ground: Ground,
     /// Full-throttle run-up until this forward gear has held half a second; `None` starts at rest.
@@ -263,8 +301,8 @@ fn record(bed: &Bed, z_c: f32, series: &mut Series, bins: Option<&mut [[f32; 4];
     series.push("solver_points", solver_points);
 }
 
-/// The shipped tank placed on `ground` and left two seconds at rest.
-fn settled(ground: &Ground) -> Bed {
+/// A tank of `kind` placed on `ground`, its clock not yet started.
+fn placed(kind: &Kind, ground: &Ground) -> Bed {
     let grid = match ground {
         Ground::Flat | Ground::Pieces => flat(),
         Ground::FlatOneCell => driving_plane(0.0),
@@ -281,26 +319,54 @@ fn settled(ground: &Ground) -> Bed {
         Ground::Flat | Ground::FlatOneCell => Vec3::new(-150.0, 0.0, 330.0),
         Ground::Pieces => Vec3::ZERO,
     };
-    let mut bed = Bed::on_ground(Some(base_ground()), grid);
+    let mut bed = Bed::driving(kind, grid).grounded(base_ground());
     let mut lift = 0.0;
     if matches!(ground, Ground::Pieces) {
         lift = pile_under_sides(&mut bed, &Side::ALL);
     }
-    let normal = match ground {
-        Ground::Slope { angle, along: true } => Vec3::new(0.0, 1.0, angle.tan()),
-        Ground::Slope {
-            angle,
-            along: false,
-        } => Vec3::new(-angle.tan(), 1.0, 0.0),
-        _ => Vec3::Y,
-    };
     bed.place(
         start + Vec3::Y * lift,
-        Quat::from_rotation_arc(Vec3::Y, normal.normalize()),
+        Quat::from_rotation_arc(Vec3::Y, ground.normal()),
     );
+    bed
+}
+
+/// A tank of `kind` placed on `ground` and left two seconds at rest.
+fn settled(kind: &Kind, ground: &Ground) -> Bed {
+    let mut bed = placed(kind, ground);
     bed.start();
     for _ in 0..2 * TICKS {
         bed.tick(0.0, 0.0);
+    }
+    bed
+}
+
+/// A tank of `kind` on `ground` at the tick its `arrival` leaves it to stand.
+fn arrived(kind: &Kind, ground: &Ground, arrival: Arrival) -> Bed {
+    let mut bed = placed(kind, ground);
+    match arrival {
+        Arrival::Placed => bed.start(),
+        Arrival::Spawned => {
+            let at = bed.hull().position;
+            let spawn = crate::terrain_grid::spawn_pos(
+                Some(bed.app.world().resource::<HeightGrid>()),
+                Vec2::new(at.x, at.z),
+                kind.body().stance(Quat::IDENTITY),
+            );
+            bed.place(spawn - Vec3::Y * bed.rest_y, Quat::IDENTITY);
+            bed.start();
+        }
+        Arrival::Driven => {
+            bed.start();
+            for _ in 0..DRIVE_IN_S * TICKS {
+                bed.tick(1.0, 0.0);
+            }
+            let mut ticks = 0;
+            while !transmission(&bed).park && ticks < RUN_UP_CAP_S * TICKS {
+                bed.tick(0.0, 0.0);
+                ticks += 1;
+            }
+        }
     }
     bed
 }
@@ -334,7 +400,7 @@ pub(super) fn alternation(x: &[f32]) -> Option<f32> {
 
 fn run(case: &Case, hold_s: usize) {
     let ground = base_ground();
-    let mut bed = settled(&case.ground);
+    let mut bed = settled(case.kind, &case.ground);
 
     let geom = bed.geom().clone();
     let (z_c, span) = contact_center_z(&geom);
@@ -400,7 +466,8 @@ fn run(case: &Case, hold_s: usize) {
     let release_heading = bed.hull().forward().x.atan2(-bed.hull().forward().z);
     let hold_travel = (bed.hull().position - hold_origin).with_y(0.0).length();
     println!(
-        "TURNPROBE-RELEASE MEASURED label={} heading_rad={release_heading:.9} hold_travel_m={hold_travel:.9}",
+        "TURNPROBE-RELEASE MEASURED kind={} label={} heading_rad={release_heading:.9} hold_travel_m={hold_travel:.9}",
+        case.kind.id(),
         case.label
     );
     for _ in 0..RELEASE_S * TICKS {
@@ -427,6 +494,7 @@ fn run(case: &Case, hold_s: usize) {
         })
         .collect();
     let line = json!({
+        "kind": case.kind.id(),
         "label": case.label,
         "steer": case.steer,
         "throttle": case.throttle,
@@ -472,8 +540,8 @@ fn run(case: &Case, hold_s: usize) {
 /// Straight full throttle from rest on the level grid until the top gear has held `CRUISE_S`:
 /// the first tick each forward gear holds while moving (as a turn case's run-up counts it), and
 /// each gear's belt alternation over its ticks outside a shift.
-fn straight_run_up() {
-    let mut bed = settled(&Ground::Flat);
+fn straight_run_up(kind: &Kind) {
+    let mut bed = settled(kind, &Ground::Flat);
     let gears = bed.kind().drivetrain().trans().gears_fwd.len();
     let mut first = vec![None; gears];
     let mut ticks: Vec<(u8, bool, [f32; 2])> = Vec::new();
@@ -540,6 +608,7 @@ fn straight_run_up() {
         })
         .collect();
     let line = json!({
+        "kind": kind.id(),
         "label": "straight run-up",
         "ticks": ticks.len(),
         "tick_hz": TICKS,
@@ -552,10 +621,9 @@ fn straight_run_up() {
 /// Each forward gear's priced pull (N) at hull rest (the launch-slip price) and at its own
 /// torque-peak and governed speeds, beside the next gear's at the same speed: the gaps a sensed
 /// resistance must resolve to tell neighbouring gears apart. Fixture: full and 0.3 pedal.
-fn pull_table() {
+fn pull_table(kind: &Kind) {
     use crate::track::transmission::{ClutchState, DriveSupply, RPM_TO_RAD, price_driver_force};
-    let bed = Bed::new(flat());
-    let tp = bed.kind().drivetrain().trans().clone();
+    let tp = kind.drivetrain().trans();
     let pull = |gear: usize, speed: f32, command: f32| {
         let ratio = tp.gears_fwd[gear];
         let slip = speed * ratio / tp.sprocket_radius < tp.launch_omega(command);
@@ -564,7 +632,7 @@ fn pull_table() {
         } else {
             ClutchState::In
         };
-        price_driver_force(&tp, DriveSupply::WHOLE, speed, ratio, command, clutch)
+        price_driver_force(tp, DriveSupply::WHOLE, speed, ratio, command, clutch)
     };
     for command in [1.0_f32, 0.3] {
         let rows: Vec<Value> = (0..tp.gears_fwd.len())
@@ -587,37 +655,124 @@ fn pull_table() {
             .collect();
         println!(
             "TURNPROBE-PULL {}",
-            json!({"command": command, "launch_gears": tp.launch_gears, "gears": rows})
+            json!({"kind": kind.id(), "command": command, "launch_gears": tp.launch_gears, "gears": rows})
         );
     }
 }
 
-/// Zero input on a slope after the settle: the hull's travel over the next `PARK_SETTLE_S`, then
-/// over the `PARK_DRIFT_S` after it, and its speed over that window's last second.
-fn park(label: &str, ground: &Ground) {
-    let mut bed = settled(ground);
+/// Full throttle from rest, the steering still. At each of [`DRIVE_MARKS_S`]: the hull's speed, its
+/// travel along its first heading and to that heading's right, how far its heading turned, and how
+/// far its belts ran past the ground under it.
+fn drive_off(kind: &Kind, label: &str, ground: &Ground) {
+    let mut bed = settled(kind, ground);
+    let start = bed.hull();
+    let (ahead, right) = (start.forward(), start.rotation * Vec3::X);
+    let (mut belts, mut ground_run) = (0.0, 0.0);
+    let mut marks = Vec::new();
+    for second in 1..=DRIVE_MARKS_S[DRIVE_MARKS_S.len() - 1] {
+        for _ in 0..TICKS {
+            bed.tick(1.0, 0.0);
+            let drive = bed
+                .app
+                .world()
+                .get::<crate::track::sim::TrackDrive>(bed.tank)
+                .expect("a tank carries its belts");
+            belts += (drive.sides[0].speed + drive.sides[1].speed) / 2.0 * DT;
+            ground_run += bed.hull().speed() * DT;
+        }
+        if DRIVE_MARKS_S.contains(&second) {
+            let hull = bed.hull();
+            let travel = hull.position - start.position;
+            marks.push(json!({
+                "s": second,
+                "speed_m_s": hull.speed(),
+                "gear": transmission(&bed).gear,
+                "ahead_m": travel.dot(ahead),
+                "right_m": travel.dot(right),
+                "turned_deg": hull.forward().dot(right).atan2(hull.forward().dot(ahead)).to_degrees(),
+                "belt_overrun_m": belts - ground_run,
+            }));
+        }
+    }
+    let line = json!({"kind": kind.id(), "label": label, "marks": marks});
+    println!("TURNPROBE-DRIVE {line}");
+}
+
+/// Zero input on a slope from the tick `arrival` leaves the tank to stand: the hull's travel in the
+/// slope's plane over `PARK_SETTLE_S`, then over the `PARK_CREEP_S` after it, and over that
+/// window's last second. A tank driven there that never stopped rolls into the window with no park.
+fn park(kind: &Kind, label: &str, ground: &Ground, arrival: Arrival) {
+    let mut bed = arrived(kind, ground, arrival);
+    let stood = transmission(&bed).park;
     let mut at = vec![bed.hull().position];
-    for _ in 0..(PARK_SETTLE_S + PARK_DRIFT_S) * TICKS {
+    for _ in 0..(PARK_SETTLE_S + PARK_CREEP_S) * TICKS {
         bed.tick(0.0, 0.0);
         at.push(bed.hull().position);
     }
     let (settle, end) = (PARK_SETTLE_S * TICKS, at.len() - 1);
+    let moved_mm = |from: usize, to: usize| {
+        (at[to] - at[from])
+            .reject_from_normalized(ground.normal())
+            .length()
+            * 1e3
+    };
     let line = json!({
+        "kind": kind.id(),
         "label": label,
+        "arrival": format!("{arrival:?}"),
+        "park_at_start": stood,
         "settle_s": PARK_SETTLE_S,
-        "drift_s": PARK_DRIFT_S,
-        "settle_mm": at[0].distance(at[settle]) * 1e3,
-        "drift_mm": at[settle].distance(at[end]) * 1e3,
-        "last_second_mm_s": at[end - TICKS].distance(at[end]) * 1e3,
+        "creep_s": PARK_CREEP_S,
+        "settle_mm": moved_mm(0, settle),
+        "creep_mm": moved_mm(settle, end),
+        "last_second_mm": moved_mm(end - TICKS, end),
         "park": transmission(&bed).park,
     });
     println!("TURNPROBE-PARK {line}");
 }
 
+/// One main-gun shot over the bow of a tank standing on the flat since `arrival`: the farthest it
+/// pushes the hull back, where the hull ends, and its travel over the last second.
+fn shot(kind: &Kind, arrival: Arrival) {
+    let mut bed = arrived(kind, &Ground::Flat, arrival);
+    for _ in 0..2 * TICKS {
+        bed.tick(0.0, 0.0);
+    }
+    let start = bed.hull();
+    bed.app
+        .world_mut()
+        .get_mut::<TankCommand>(bed.tank)
+        .expect("tank carries a command")
+        .fire_primary = true;
+    let mut back = vec![0.0_f32];
+    for _ in 0..SHOT_S * TICKS {
+        bed.tick(0.0, 0.0);
+        back.push((start.position - bed.hull().position).dot(start.forward()));
+    }
+    let sim = bed
+        .app
+        .world()
+        .get::<crate::tank::TankSim>(bed.tank)
+        .expect("a tank carries its weapons");
+    assert!(
+        sim.weapons.iter().any(|weapon| weapon.rounds_fired > 0),
+        "the case's one shot left the gun"
+    );
+    let end = back.len() - 1;
+    let line = json!({
+        "kind": kind.id(),
+        "arrival": format!("{arrival:?}"),
+        "farthest_mm": back.iter().copied().fold(0.0, f32::max) * 1e3,
+        "end_mm": back[end] * 1e3,
+        "last_second_mm": (back[end] - back[end - TICKS]).abs() * 1e3,
+    });
+    println!("TURNPROBE-SHOT {line}");
+}
+
 /// The run-up to `gear` and the lead second at full throttle, then the lever pulled back until the
 /// park latch holds, then released for `RELEASE_S`. Travel is along the heading at the pull.
-fn brake_stop(gear: u8) {
-    let mut bed = settled(&Ground::Flat);
+fn brake_stop(kind: &Kind, gear: u8) {
+    let mut bed = settled(kind, &Ground::Flat);
     run_up_to(&mut bed, gear, |_| {});
     for _ in 0..LEAD_S * TICKS {
         bed.tick(1.0, 0.0);
@@ -647,6 +802,7 @@ fn brake_stop(gear: u8) {
         track(&bed, brake_ticks + tick);
     }
     let line = json!({
+        "kind": kind.id(),
         "label": format!("brake g{gear}"),
         "pull_gear": pull_gear,
         "pull_speed_m_s": pull_speed,
@@ -704,8 +860,9 @@ fn shipped_sites() -> Vec<(Vec2, f32, f32)> {
     sites
 }
 
-fn flat_case(gear: Option<u8>, steer: f32, name: &str) -> Case {
+fn flat_case(kind: &'static Kind, gear: Option<u8>, steer: f32, name: &str) -> Case {
     Case {
+        kind,
         label: format!("flat {name}"),
         ground: Ground::Flat,
         gear,
@@ -720,33 +877,43 @@ fn detents() -> [(f32, &'static str); 2] {
     [(wide, "wide"), (1.0, "tight")]
 }
 
-#[test]
-#[ignore = "the turn probe, run on demand"]
-fn turn_probe() {
-    let mut cases = vec![flat_case(None, 1.0, "neutral pivot")];
-    let (low, mid) = (rung(2), rung(4));
-    for gear in 1..=rung(8) {
+/// Every turn the probe asks of a tank of `kind`.
+fn turn_cases(kind: &'static Kind) -> Vec<Case> {
+    let mut cases = vec![flat_case(kind, None, 1.0, "neutral pivot")];
+    let (low, mid) = (rung(kind, 2), rung(kind, 4));
+    for gear in 1..=rung(kind, 8) {
         for (steer, name) in detents() {
-            cases.push(flat_case(Some(gear), steer, &format!("g{gear} {name}")));
+            cases.push(flat_case(
+                kind,
+                Some(gear),
+                steer,
+                &format!("g{gear} {name}"),
+            ));
         }
     }
     // Mirror, coasting and lifted-throttle turns at two gears.
-    for gear in [rung(3), rung(5)] {
+    for gear in [rung(kind, 3), rung(kind, 5)] {
         cases.push(flat_case(
+            kind,
             Some(gear),
             -1.0,
             &format!("g{gear} mirrored tight"),
         ));
         cases.push(Case {
             throttle: 0.0,
-            ..flat_case(Some(gear), 1.0, &format!("g{gear} lifted tight"))
+            ..flat_case(kind, Some(gear), 1.0, &format!("g{gear} lifted tight"))
         });
     }
     // Part lever travel at low gears.
-    for gear in 1..=rung(3) {
+    for gear in 1..=rung(kind, 3) {
         cases.push(Case {
             throttle: 1.0 / 3.0,
-            ..flat_case(Some(gear), 1.0, &format!("g{gear} third-throttle tight"))
+            ..flat_case(
+                kind,
+                Some(gear),
+                1.0,
+                &format!("g{gear} third-throttle tight"),
+            )
         });
     }
     for (gear, steer, turn) in [
@@ -755,6 +922,7 @@ fn turn_probe() {
         (mid, 1.0 / 3.0, "wide"),
     ] {
         cases.push(Case {
+            kind,
             label: format!("one-cell g{gear} {turn}"),
             ground: Ground::FlatOneCell,
             gear: Some(gear),
@@ -763,6 +931,7 @@ fn turn_probe() {
         });
     }
     cases.push(Case {
+        kind,
         label: "one-cell neutral pivot".into(),
         ground: Ground::FlatOneCell,
         gear: None,
@@ -777,6 +946,7 @@ fn turn_probe() {
             };
             for steer in [1.0, -1.0] {
                 cases.push(Case {
+                    kind,
                     label: format!("slope{degrees} {name} neutral pivot steer{steer}"),
                     ground: ground.clone(),
                     gear: None,
@@ -791,6 +961,7 @@ fn turn_probe() {
                     (mid, 1.0 / 3.0, "wide"),
                 ] {
                     cases.push(Case {
+                        kind,
                         label: format!("slope{degrees} {name} g{gear} {turn}"),
                         ground: ground.clone(),
                         gear: Some(gear),
@@ -802,6 +973,7 @@ fn turn_probe() {
         }
     }
     cases.push(Case {
+        kind,
         label: "pieces neutral pivot".into(),
         ground: Ground::Pieces,
         gear: None,
@@ -838,6 +1010,7 @@ fn turn_probe() {
             (mid, 1.0 / 3.0, "wide"),
         ] {
             cases.push(Case {
+                kind,
                 label: format!("{name} g{gear} {turn}"),
                 ground: Ground::Shipped(at),
                 gear: Some(gear),
@@ -846,6 +1019,7 @@ fn turn_probe() {
             });
         }
         cases.push(Case {
+            kind,
             label: format!("{name} neutral pivot"),
             ground: Ground::Shipped(at),
             gear: None,
@@ -854,21 +1028,41 @@ fn turn_probe() {
         });
     }
 
-    for case in &cases {
-        run(case, HOLD_S);
-    }
-    straight_run_up();
-    pull_table();
-    for degrees in [10.0_f32, 20.0] {
-        for (along, name) in [(false, "across"), (true, "uphill")] {
-            let angle = degrees.to_radians();
-            park(
-                &format!("park{degrees} {name}"),
-                &Ground::Slope { angle, along },
-            );
+    cases
+}
+
+#[test]
+#[ignore = "the turn probe, run on demand"]
+fn turn_probe() {
+    for kind in crate::kind::shipped_kinds() {
+        for case in &turn_cases(kind) {
+            run(case, HOLD_S);
         }
+        straight_run_up(kind);
+        pull_table(kind);
+        // Fixture: a gentle and a steep slope a tank's grip can hold.
+        let slope = |degrees: f32, along| Ground::Slope {
+            angle: degrees.to_radians(),
+            along,
+        };
+        for (label, ground) in [
+            ("flat", Ground::Flat),
+            ("up20", slope(20.0, true)),
+            ("across20", slope(20.0, false)),
+        ] {
+            drive_off(kind, label, &ground);
+        }
+        for arrival in [Arrival::Placed, Arrival::Spawned, Arrival::Driven] {
+            for degrees in [10.0_f32, 20.0] {
+                for (along, name) in [(false, "across"), (true, "uphill")] {
+                    let label = format!("park{degrees} {name}");
+                    park(kind, &label, &slope(degrees, along), arrival);
+                }
+            }
+            shot(kind, arrival);
+        }
+        brake_stop(kind, rung(kind, 3));
     }
-    brake_stop(rung(3));
 }
 
 /// Fixture: a full-steer neutral pivot's hold, long enough for one full turn (s).
@@ -878,9 +1072,10 @@ const PIVOT_TURN_S: usize = 64;
 #[test]
 #[ignore = "the turn probe, run on demand"]
 fn pivot_probe() {
+    let kind = crate::kind::fixture();
     let mut cases = vec![Case {
         label: "pivot flat".into(),
-        ..flat_case(None, 1.0, "neutral pivot")
+        ..flat_case(kind, None, 1.0, "neutral pivot")
     }];
     // Fixture: slopes in degrees; the steepest exceed the hull's longitudinal holds.
     for degrees in [5.0_f32, 10.0, 15.0, 25.0, 35.0] {
@@ -890,6 +1085,7 @@ fn pivot_probe() {
             (degrees, false, "across"),
         ] {
             cases.push(Case {
+                kind,
                 label: format!("pivot slope{degrees} {facing}"),
                 ground: Ground::Slope {
                     angle: angle.to_radians(),

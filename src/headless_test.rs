@@ -71,8 +71,8 @@ fn assert_tank_state_at_add(
     let expected = resolution.stations * resolution.lateral_points;
     for side in &elements.sides {
         assert_eq!(
-            (side.strain.len(), side.dwell.len()),
-            (expected, expected),
+            [side.strain.len(), side.slid.len(), side.dwell.len()],
+            [expected; 3],
             "a Tank spawned with wrong-sized element slabs (want force stations*columns = {expected})",
         );
     }
@@ -2317,6 +2317,9 @@ fn capture_scripted_determinism_tick(
     );
     let mut digests = Vec::with_capacity(roots.iter().len());
     let mut controlled = None;
+    // Slip is witnessed by the contact law's own state: a shoe laid during the drive has slid
+    // farther than the displacement the ground would give back.
+    let mut a_shoe_slipped = false;
     for (
         _,
         name,
@@ -2359,6 +2362,10 @@ fn capture_scripted_determinism_tick(
                 .iter()
                 .flat_map(|side| side.strain.iter())
                 .any(|strain| strain.length() > 0.0);
+            a_shoe_slipped = elements.sides.iter().any(|side| {
+                (side.slid.iter().zip(&side.strain))
+                    .any(|(slid, strain)| slid.is_finite() && *slid > strain.length())
+            });
         }
     }
     digests.sort_unstable_by(|left, right| left.0.cmp(&right.0));
@@ -2369,17 +2376,11 @@ fn capture_scripted_determinism_tick(
     run.saw_airborne |= grounded == 0;
     run.saw_grounded |= grounded > 0;
 
-    // Slip is witnessed by the contact law's own measure: a gripping patch carries its whole
-    // budget μ·N_elastic only while it slides. Resolution: a 1e-4 share of that budget absorbs the
-    // capped grip vector's roundoff. The witness closes at the steered checkpoint: past it the hull
-    // may meet the other tank, whose push would slide the belts without any steer.
-    let loaded_contact_is_slipping = contacts.0.iter().flatten().any(|c| {
-        let budget = c.mu * c.load_elastic;
-        budget > 0.0 && c.f_long.hypot(c.f_lat) >= budget * (1.0 - 1e-4)
-    });
+    // The witness closes at the steered checkpoint: past it the hull may meet the other tank, whose
+    // push would slide the belts without any steer.
     run.saw_steering_slip |= (SCRIPT_CHECKPOINTS[1] + 1..=SCRIPT_CHECKPOINTS[2]).contains(&tick)
         && signal.steer.abs() > f32::EPSILON
-        && loaded_contact_is_slipping;
+        && a_shoe_slipped;
     run.saw_shot |= sim.weapons.iter().any(|weapon| weapon.rounds_fired > 0);
     run.saw_projectile_spawn |= !projectiles.is_empty();
     run.saw_projectile_march |= projectiles.iter().any(|path| path.points.len() > 1);
@@ -2522,8 +2523,7 @@ fn scripted_determinism_run() -> ScriptedDeterminismRun {
                 .world_mut()
                 .get_mut::<TankCommand>(tank)
                 .expect("controlled tank carries TankCommand");
-            // The steering-slip witness needs enough run-up for the tight detent to scrub
-            // its loaded contacts past the slip band.
+            // The steering-slip witness needs the run-up to lay fresh shoes.
             command.throttle = if (SCRIPT_CHECKPOINTS[0] + 1
                 ..crate::sim_tick::ticks(Duration::from_millis(7500)) as usize)
                 .contains(&tick)

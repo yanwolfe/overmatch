@@ -434,14 +434,12 @@ pub(super) fn place(
         side.speed = speed;
         side.phase = 0.0;
     }
-    for side in &mut e
-        .get_mut::<crate::track::sim::TrackGripElements>()
-        .unwrap()
-        .sides
-    {
-        side.strain.fill(Vec3::ZERO);
-        side.dwell.fill(0);
-    }
+    let resolution = crate::track::contact::forces::CONTACT_RESOLUTION;
+    *e.get_mut::<crate::track::sim::TrackGripElements>().unwrap() =
+        crate::track::sim::TrackGripElements::for_links(
+            resolution.stations,
+            resolution.lateral_points,
+        );
 }
 
 /// The Driver's ledger on each declared ground's flat, from rest and from top gear, printed beside
@@ -934,9 +932,10 @@ fn a_rearward_shot_uphill_reads_as_falling_resistance() {
 
 /// The game's driving and damage model: crew are HP pools at stations. Without the Driver,
 /// the shipped clutch must stay engaged through an uphill turning point as well as a descent.
-/// Construction's drag anchor predicts a terminal speed where its rising torque balances
-/// gravity minus rolling resistance below the crank guard. A weaker-drag mutant must miss that
-/// equilibrium; a crank guard alone is not a belt-speed bound in taller gears.
+/// Construction's drag anchor predicts a terminal belt speed where its rising torque balances
+/// gravity minus rolling resistance below the crank guard; the hull runs ahead of its belts by the
+/// slide its shoes hold it back with. A weaker-drag mutant must miss that equilibrium; a crank
+/// guard alone is not a belt-speed bound in taller gears.
 /// Each kind coasts in the tallest gear that has such an equilibrium, and in the gear above it,
 /// where only the guard bounds the crank.
 /// Fixture: fresh 10-degree plane per entry, at most 5 m/s and within the gear's governor;
@@ -1050,8 +1049,10 @@ fn empty_driver_station_coast_and_rollback() {
             max_speed = max_speed.max(speed);
             max_rpm = max_rpm.max(state.omega_e.abs() / RPM_TO_RAD);
             if tick >= (seconds - 1) * FIXED_TICKS_PER_SECOND {
-                final_lo = final_lo.min(speed);
-                final_hi = final_hi.max(speed);
+                let belts = &app.world().get::<TrackDrive>(tank).unwrap().sides;
+                let belt_speed = 0.5 * (belts[0].speed + belts[1].speed);
+                final_lo = final_lo.min(belt_speed);
+                final_hi = final_hi.max(belt_speed);
                 final_drag += sample.delivered_force_n;
             }
         }
@@ -1086,7 +1087,7 @@ fn empty_driver_station_coast_and_rollback() {
             );
         }
         println!(
-            "MEASURED S3 {} grade_deg={degrees} gear={gear} min_speed_m_s={min_speed:.6} max_speed_m_s={max_speed:.6} final_range_m_s=[{final_lo:.6},{final_hi:.6}] max_abs_rpm={max_rpm:.6} mean_final_drag_n={drag:.6} expected_equilibrium_m_s={equilibrium:?} speed_settled={}",
+            "MEASURED S3 {} grade_deg={degrees} gear={gear} min_speed_m_s={min_speed:.6} max_speed_m_s={max_speed:.6} final_belt_range_m_s=[{final_lo:.6},{final_hi:.6}] max_abs_rpm={max_rpm:.6} mean_final_drag_n={drag:.6} expected_equilibrium_m_s={equilibrium:?} speed_settled={}",
             kind.id(),
             final_hi - final_lo < 0.01
         );

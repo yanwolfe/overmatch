@@ -217,7 +217,7 @@ pub(crate) enum DriveKind {
     Resting(DriveSignal),
 }
 
-/// Simulation per-element shear and loss dwell, one field per side, built at spawn
+/// Simulation per-element shear, slide and loss dwell, one field per side, built at spawn
 /// ([`GripElements::for_stations`]). Clients render the server stream.
 #[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[component(on_add = crate::kind::admit_tank)]
@@ -244,7 +244,7 @@ impl TrackGripElements {
     }
 }
 
-/// Coarse diagnostic field digest used by [`TrackGripEffect`]. Strain axes are
+/// Coarse diagnostic field digest used by [`TrackGripEffect`]. Strain axes and the slide are
 /// projected to signed logarithmic bins before FNV-1a. Four bins per octave at a
 /// 0.5 mm Resolution distinguish recoverable shear without coupling to solver compliance.
 /// Determinism traces retain raw-bit state.
@@ -257,15 +257,17 @@ pub(crate) fn coarse_grip_digest(elements: &TrackGripElements) -> u32 {
     };
     for (side_index, side) in elements.sides.iter().enumerate() {
         write(side_index as u8);
-        for (element, (&strain, &dwell)) in side.strain.iter().zip(&side.dwell).enumerate() {
+        for (element, ((&strain, &slid), &dwell)) in
+            (side.strain.iter().zip(&side.slid).zip(&side.dwell)).enumerate()
+        {
             for byte in (element as u16).to_le_bytes() {
                 write(byte);
             }
-            for axis in strain.to_array() {
+            for length in strain.to_array().into_iter().chain([slid]) {
                 // Resolution: diagnostic quantization, independent of constitutive stiffness.
                 const DIGEST_STEP_M: f32 = 0.0005;
                 const BINS_PER_OCTAVE: f32 = 4.0;
-                let bin = (axis.signum() * (axis.abs() / DIGEST_STEP_M).ln_1p()
+                let bin = (length.signum() * (length.abs() / DIGEST_STEP_M).ln_1p()
                     / std::f32::consts::LN_2
                     * BINS_PER_OCTAVE)
                     .round()
@@ -3363,12 +3365,13 @@ mod tests {
     }
 
     /// A strong engine cannot drive through drag above grip. Inside the numerical fade,
-    /// crawl follows the smaller of engine pull and grip; an affordable launch leaves it.
+    /// crawl follows the smaller of engine pull and the grip its spinning belts' shoes gain; an
+    /// affordable launch leaves it.
     /// Fixture: compact drivetrain and fixed footprint, varied pressure and ground grip, through
     /// the shipped pass and drivetrain.
     #[test]
     fn a_pressure_heavy_construction_stalls_in_the_rolling_fade() {
-        use super::super::contact::forces::ROLLING_FADE_SPEED;
+        use super::super::contact::forces::{ROLLING_FADE_SPEED, strength_slide_m};
         use super::super::oracle::{BlockField, TerrainBlock};
         let pressure_of = |kind: &Kind| {
             let grip = kind.running_gear().params.grip;
@@ -3481,9 +3484,25 @@ mod tests {
                     // contacts carry or the engine's pull; the stations' passing ripple about that
                     // speed is an observation.
                     let limit = engine_pull.min(late_grip);
+                    // DERIVED: a shoe gains the whole grip as it slides, so over the slide it makes
+                    // while down it lacks on average at most the strength slide's share of that.
+                    let lacking = if case == "grip" {
+                        let world = hull.app.world();
+                        let belt = world.get::<TrackDrive>(hull.root).unwrap().sides[0].speed;
+                        let contacts = &world.get::<TrackContacts>(hull.root).unwrap().0[0];
+                        let ahead = |c: &BeltContact| c.point.z;
+                        let front = contacts.iter().map(ahead).fold(f32::INFINITY, f32::min);
+                        let rear = (contacts.iter().map(ahead)).fold(f32::NEG_INFINITY, f32::max);
+                        let slide = (rear - front) * (belt - hull.speed) / belt;
+                        assert!(slide > 0.0, "a grip-limited belt spins under its hull");
+                        limit * (strength_slide_m() / slide).min(1.0)
+                    } else {
+                        0.0
+                    };
                     assert!(
-                        (late_drag - limit).abs() < force_precision,
-                        "{case}: the crawl's drag {late_drag} N must meet the limiting force {limit} N"
+                        late_drag < limit + force_precision
+                            && late_drag > limit - lacking - force_precision,
+                        "{case}: the crawl's drag {late_drag} N must meet the limiting force {limit} N, less at most {lacking} N its shoes have yet to gain"
                     );
                     assert!(
                         late_force.abs() < force_precision,
@@ -3581,7 +3600,8 @@ mod tests {
         );
     }
 
-    /// Diagnostics distinguish recoverable shear states within one ground's shear length.
+    /// Diagnostics distinguish recoverable shear states within one ground's shear length, and
+    /// shoes at one shear that have slid unequal distances, so at unequal strengths.
     #[test]
     fn diagnostic_digest_distinguishes_recoverable_shear() {
         let shear = super::super::drive_fixture::ground().shear_length_m;
@@ -3589,7 +3609,10 @@ mod tests {
         elements.sides[0].strain[0] = Vec3::X * shear * 0.2; // FIXTURE capacity shares.
         let first = coarse_grip_digest(&elements);
         elements.sides[0].strain[0] = Vec3::X * shear * 0.4;
-        assert_ne!(first, coarse_grip_digest(&elements));
+        let further = coarse_grip_digest(&elements);
+        assert_ne!(first, further);
+        elements.sides[0].slid[0] = shear;
+        assert_ne!(further, coarse_grip_digest(&elements));
     }
 
     /// A tank owns its drive result: adding unrelated tanks or moving it to another query batch

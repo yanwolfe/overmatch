@@ -355,13 +355,52 @@ substance is not yet a ground the belt reads).
   rather than loading or decoding the mask again; the row-fold test checks upload bytes too.
 
 **Grip strength and shear length per ground.** Every required ground row holds effective grip
-`μ`, shear length `K_ground` (the ground slip that builds the full grip) and reference-pressure
+`μ`, elastic shear length `K_ground` (the recoverable displacement at which a shoe at full
+strength gives all of `μ`) and reference-pressure
 rolling resistance `r_ground`, each a labelled fact or `Unknown`; a missing field is refused at
 load, naming the file and the field. Terrain capacity is `μ N`, where `N` remains the existing
 elastic normal load. It has no area term, soil/rigid selection or terrain material-pair
 multiplier. `TrackSteel.friction` still supplies solid-recipient pairs (rubble and structures),
 using `sqrt(mu_track * mu_recipient)`. The passive terrain collider's `terrain_solver_friction`
 remains the independent Avian stand-in for solid-body contacts without a track footprint.
+
+**The ground's strength comes with the slide.** A shoe on the ground carries, beside its stored
+displacement, the distance `s` it has slid since it was laid; both are wiped when it lifts. The
+ground gives it `H = 1 − exp(−s/K_s)` of its strength: a patch's capacity is `μ H N` and its
+elastic length `K H`, so its stiffness `μN/K` is the same at any strength. Within the capacity the
+patch is a spring; at it, the shoe slides and the stored displacement follows the slide's
+direction, so a steady slide meets the whole `μN` whichever way it goes. Strength never falls
+while a shoe is down, so a slope is held by sliding until the shoes have gained what it asks, and
+then without creep. A wide bend lifts a shoe before it has slid far, which is why it resists less
+than a tight one; a turn on the spot slides every shoe far beyond `K_s` and meets a full skid.
+
+- `K_s` (`strength_slide_m`, `assets/driving/grip.ron`) is one `Unknown` number for every ground,
+  0.090 m, FITTED to one vehicle's MEASURED turning resistance on paving (Ehlert 1992, 86 to
+  107 mm) and to Nikitin's formula (87 to 112 mm). Shear-plate lengths are far shorter, so it
+  is a fit to turning and no soil's shear length. Steel links and each soil are unread.
+- A solid recipient (rubble, a structure, a hull) shears no soil and gives its whole strength at
+  once, `H = 1`. So do the shoes a tank is placed standing on, as if it had driven there; one
+  dropped onto its spawn lays its shoes with none, and they gain theirs as it settles.
+- The grip the Driver plans with stays the whole `μN`.
+- The shoes at the rear have slid further than those just laid ahead, so a side load is held behind
+  the middle: a tank crossing a slope turns down it until it is steered (MEASURED on 20° under
+  power, `turn_probe`: 1 to 3° a second from walking pace up; under a strength given at once,
+  under 1°). Let go there, it rolls on down; braked, it stops and holds.
+- MEASURED (`turn_probe`, 17.3 m geared bend at 12 km/h, base ground): the belts' turning moment
+  is 0.62 of `μNL/4` and the hull turns about a point 0.03 `L` ahead of its middle; under a
+  strength given at once, 0.94 and 0.12 `L`. The fit's own model, DERIVED beforehand, gave 0.53
+  and 0.02 `L`, and 0.58 at the length the belts were found to bear on.
+
+Rejected, each DERIVED on the fit's model and none in the code:
+
+- *A longer elastic length* (65 mm): the wide bend's resistance is right, but the hull turns about a
+  point 0.15 `L` ahead of its middle, which swings its tail out.
+- *The slide's direction instead of the stored one's above a speed*: the same resistance, and the
+  same point 0.15 `L` ahead.
+- *Strength from the shoe's age and its slip speed*, which needs no stored distance: a parked shoe
+  has no slip speed, so no slope is ever held.
+- *An elastic zone below a breakaway share of the capacity*: with strength gained by sliding it
+  changes no turn, and a park whose belts wobble by 1 mm/s creeps down a 20° slope.
 
 **The shear length the law reads.** A patch reads `K = max(K_ground, μ·k_step)`. A solid
 recipient (rubble, a structure, a hull) has no ground row and stores no shear of its own, so it
@@ -456,10 +495,9 @@ capacity and drag equal the same weighted sum of its constituents at any common 
 shear length mixes by the same weights; the blend spans one 1.46 m mask texel, where no player
 can tell one mixing rule from another. There is one rule across every ground; angles, cohesion
 and rigid shares have no readers or schema fields. Every patch still projects the shared
-recoverable state into its own surface plane. The shear law, damping, membership, dwell and
-breakaway are otherwise those recorded under “Bounded recoverable shear”, which ran at a common
-75 mm length; that length was a solver floor mislabelled as the hull's stability limit, and it
-overrode every ground's own `K`.
+recoverable state into its own surface plane. Damping, membership and dwell are otherwise those
+recorded under “Bounded recoverable shear”, which ran at a common 75 mm length; that length was a
+solver floor mislabelled as the hull's stability limit, and it overrode every ground's own `K`.
 
 **A surface normal carries its own pressure share.** Where the station or pressure-centroid hit normals differ,
 `terrain_surface_patches` subdivides the profile to half `FIELD_ROUNDING` (DERIVED 0.015 m),
@@ -1191,15 +1229,14 @@ shipped mud, FIXTURE 4 m/s entry, 64 Hz, hull mass derived from elastic support 
 No unloading change is included in `driving: observe soil at nominal pressure and preserve patch shear (#146)`;
 the flat-contact force law is unchanged, so this lane has no improved after-stop measurement.
 
-**Decision: one Dupont elastic-zone/Dahl force-state return for every contact.** Plain Dahl
-with `alpha = 1` preserves Janosi-Hanamoto's monotonic curve (`dz/dt = sdot - |sdot|*z/K`),
-but the controlled closed-slip witness loses holding force; the accepted elastic zone retains it.
-This deliberately changes the soil loading knee, using the existing labelled breakaway stand-in
-rather than adding history or another material switch. An elastic/plastic split with hardening
-was rejected because it needs extra per-element history and mixed-patch ownership rules;
-ground-owned shear was rejected because it needs spatial history and lifetime rules. Neither
-is needed to pass the stop, shove and parking measures. The `16 K` displacement clip and
-soil-share-selected return/readout are deleted; the losing A/B arm survives only in this record.
+**Decision: one elastic, perfectly plastic return for every contact, on a strength the slide
+hardens** (“The ground's strength comes with the slide”, above). Plain Dahl, which flows at every
+force (`dz/dt = sdot - |sdot|*z/K`), loses holding force in the controlled closed-slip witness; a
+spring up to its capacity keeps it. The hardening costs one number of history a shoe, which a wide
+bend's resistance needs and the stop, shove and parking measures alone did not. Patches under one
+shoe share the stored displacement and the slide, each at its own strength. Ground-owned shear was
+rejected because it needs spatial history and lifetime rules. The `16 K` displacement clip and
+soil-share-selected return/readout are deleted.
 
 Baseline MEASURED turning witness before bounded return: FIXTURE uniform 4.27 m pad, 1.4 m half tread, moving material
 links at the pivot's belt speed on shipped gravel, steady final five seconds of a 20-second
@@ -1660,12 +1697,13 @@ ships. (Grip and support have since settled further: per-element strain grip
 
 ### Bounded recoverable shear (#146)
 
-Subject: the game's driving model; game state only. Every measurement here ran at the common
-75 mm shear length that section 5a's per-ground `K` replaced; rollbacks are now bounded by each
-ground's resolved `K` (mud 25 mm, dirt 10 mm). The before tree is the lane's starting
-main. These are unattended headless measurements, with no captures or pricing. The force-law
+Subject: the game's driving model; game state only. A record: every measurement here ran at the
+common 75 mm shear length that section 5a's per-ground `K` replaced, and column B with an elastic
+zone below half the capacity, which section 5a's strength by slide replaced. What stands is the
+bound: a skid returns at most the ground's resolved `K` (mud 25 mm, dirt 10 mm). The before tree
+is the lane's starting main. These are unattended headless measurements, with no captures or pricing. The force-law
 A/B used identical fixtures: baseline accumulated displacement, A plain Dahl on soil, B the
-shared elastic-zone return. B is the sole shipped path.
+shared elastic-zone return, the shipped path until strength came with the slide.
 
 | witness | baseline (MEASURED) | A: alpha = 1 (MEASURED) | B: kept law (MEASURED) |
 |---|---:|---:|---:|
