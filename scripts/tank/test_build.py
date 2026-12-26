@@ -13,7 +13,6 @@ geometry. A law proven on a document only this suite can make is a law about not
 """
 
 import glob
-import io
 import json
 import os
 import shutil
@@ -198,17 +197,16 @@ def parsed(blob):
 
 
 def far_shapes_made():
-    """What `far_shapes.py` leaves for `document`: `(census rows, its list, its directory)`, with a
-    far shape for each of the document's geometries."""
-    rows = TRIO.census(*parsed(document()))
+    """What `far_shapes.py` leaves for `document`: `(its list, its directory)`, with a far shape for
+    each of the document's primitives."""
     directory = tempfile.mkdtemp(prefix="trio-assemble-")
     shapes = {}
-    for index, digest in enumerate(sorted(TRIO.chains_by_digest(rows))):
+    for index, row in enumerate(TRIO.census(*parsed(document()))):
         glb = f"{index}.glb"
         with open(os.path.join(directory, glb), "wb") as handle:
             handle.write(rung(0.9 - 0.01 * index))
-        shapes[digest] = {"glb": glb, "deviation_mm": 3.9, "radius_m": 1.0 + index}
-    return rows, shapes, directory
+        shapes[row["chain"]] = {"glb": glb, "deviation_mm": 3.9, "radius_m": 1.0 + index}
+    return shapes, directory
 
 
 def certificate_over(view_blob, rungs, chains=None):
@@ -227,7 +225,7 @@ def certificate_over(view_blob, rungs, chains=None):
 # ── the census ───────────────────────────────────────────────────────────────────────────────────
 
 class CensusLaw(unittest.TestCase):
-    """The seam is the PRIMITIVE, and chains dedup by source geometry (ADR 0035)."""
+    """The seam is the PRIMITIVE (ADR 0035)."""
 
     def setUp(self):
         self.js, self.bin = parsed(document())
@@ -242,11 +240,6 @@ class CensusLaw(unittest.TestCase):
         wheel = [row for row in self.rows if row["chain"] == "Wheel_L#0"]
         self.assertEqual(len(wheel), 1)
         self.assertEqual(wheel[0]["nodes"], 8)
-
-    def test_two_meshes_of_one_geometry_share_one_chain(self):
-        groups = TRIO.chains_by_digest(self.rows)
-        self.assertIn(["Ammo_0#0", "Ammo_1#0"], list(groups.values()))
-        self.assertEqual(len(groups), 4, "five primitives over four unique geometries")
 
     def test_duplicate_mesh_names_refuse(self):
         self.js["meshes"][3]["name"] = "Ammo_0"
@@ -530,17 +523,6 @@ class CertificateBodyLaw(unittest.TestCase):
         )
         self.assertTrue(any("switch_m" in text for text in found), found)
 
-    def test_several_chains_may_name_one_rung_record(self):
-        # Source-geometry dedup (ADR 0035): `Ammo_0#0` and `Ammo_1#0` share geometry, so they share
-        # rung records. Coverage is a SET equality, never a one-chain-per-record rule.
-        view, sim, cert = certificate_over(document(), [("Ammo_0#0_LOD1", rung(0.5))], chains={
-            "Ammo_0#0": {"radius_m": 1.0,
-                         "rungs": [{"mesh": "Ammo_0#0_LOD1", "deviation_mm": 3.9}]},
-            "Ammo_1#0": {"radius_m": 1.0,
-                         "rungs": [{"mesh": "Ammo_0#0_LOD1", "deviation_mm": 3.9}]},
-        })
-        self.assertEqual(TRIO.coherence(cert, view, sim), [])
-
     def test_a_non_finite_deviation_cannot_be_written_at_all(self):
         cert = json.loads(json.dumps(self.cert))
         cert["chains"]["Hull#0"]["rungs"][0]["deviation_mm"] = float("nan")
@@ -703,7 +685,7 @@ class FarShapesOfTheSource(unittest.TestCase):
     Blender stages are stood in for by what they hand over: the candidate and `far_shapes_made`."""
 
     def setUp(self):
-        self.rows, self.shapes, self.made = far_shapes_made()
+        self.shapes, self.made = far_shapes_made()
         directory = tempfile.mkdtemp(prefix="trio-far-")
         write_layout(directory, "testbed")
         self.blend = os.path.join(directory, "testbed", "testbed.blend")
@@ -714,7 +696,7 @@ class FarShapesOfTheSource(unittest.TestCase):
             handle.write(self.source)
 
     def publish(self, shapes):
-        view, count, chains = build.assemble(self.source, self.rows, shapes, self.made)
+        view, count, chains = build.assemble(self.source, shapes, self.made)
         sim = TRIO.sim_bytes(view, count)
         TRIO.publish(self.glb, view, sim, TRIO.certificate(
             TRIO.sha256_bytes(view), TRIO.sha256_bytes(sim), count, chains))
@@ -729,32 +711,38 @@ class FarShapesOfTheSource(unittest.TestCase):
             return build.verify(self.blend, None, self.glb, os.path.dirname(self.glb),
                                 tempfile.mkdtemp(prefix="trio-far-work-"), None, build.Timeline())
 
-    def test_parts_of_one_geometry_share_a_far_shape_and_no_order_moves_a_byte(self):
-        """A pair of equal parts must change at one distance, and two builds must agree."""
-        view, count, chains = build.assemble(self.source, self.rows, self.shapes, self.made)
-        self.assertEqual(chains["Ammo_0#0"], chains["Ammo_1#0"])
+    def test_the_order_of_the_list_moves_no_byte(self):
         self.assertEqual(
-            build.assemble(self.source, self.rows[::-1],
-                           dict(reversed(self.shapes.items())), self.made),
-            (view, count, chains))
+            build.assemble(self.source, dict(reversed(self.shapes.items())), self.made),
+            build.assemble(self.source, self.shapes, self.made))
 
     def test_the_declared_shapes_verify(self):
         self.publish(self.shapes)
         self.assertEqual(self.verify(), 0)
 
+    def test_a_deviation_another_machine_measured_verifies(self):
+        """A tank built on one processor is checked on another, whose last bits differ."""
+        chain = sorted(self.shapes)[0]
+        here = self.shapes[chain]["deviation_mm"]
+        self.publish(dict(self.shapes, **{chain: dict(
+            self.shapes[chain], deviation_mm=here - 0.9 * build.measure.bracket_mm(here))}))
+        self.assertEqual(self.verify(), 0)
+
     def test_far_shapes_that_are_not_the_declared_ones_refuse(self):
         """A model whose far shape changed after its last build, or a certificate that promises less
         than was measured, would put the wrong shape on the screen at the wrong distance."""
-        digest = sorted(self.shapes)[0]
-        promised = dict(self.shapes, **{digest: dict(self.shapes[digest], deviation_mm=1.0)})
-        missing = {key: shape for key, shape in self.shapes.items() if key != digest}
+        chain = sorted(self.shapes)[0]
+        here = self.shapes[chain]["deviation_mm"]
+        promised = dict(self.shapes, **{chain: dict(
+            self.shapes[chain], deviation_mm=here - 1.1 * build.measure.bracket_mm(here))})
+        missing = {key: shape for key, shape in self.shapes.items() if key != chain}
         for name, tracked in (("another deviation", promised), ("one left out", missing)):
             with self.subTest(name):
                 self.publish(tracked)
                 self.assert_stale()
         with self.subTest("other bytes"):
             self.publish(self.shapes)
-            with open(os.path.join(self.made, self.shapes[digest]["glb"]), "wb") as handle:
+            with open(os.path.join(self.made, self.shapes[chain]["glb"]), "wb") as handle:
                 handle.write(rung(0.7))
             self.assert_stale()
 
@@ -791,21 +779,6 @@ class ShippedTrio(unittest.TestCase):
     def test_the_geometry_bytes_are_one_surface(self):
         self.assertEqual(TRIO.geometry_payloads(self.view, self.cert["mesh_count"]),
                          TRIO.geometry_payloads(self.sim, self.cert["mesh_count"]))
-
-    def test_a_geometry_that_ships_twice_names_one_set_of_rungs(self):
-        """On every shipped tank: two meshes of one geometry switch to the same records, or neither
-        switches. Otherwise a pair of equal parts is drawn at two levels at one distance."""
-        for cert_path in sorted(glob.glob(os.path.join(ROOT, "assets", "*", "*.lod.json"))):
-            with self.subTest(os.path.basename(cert_path)):
-                with open(cert_path, encoding="utf-8") as handle:
-                    cert = json.load(handle)
-                view_path = cert_path.replace(".lod.json", ".glb")
-                with open(view_path, "rb") as handle:
-                    blob = TRIO.strip_rungs(handle.read(), cert["mesh_count"])
-                rows = TRIO.census(*measure.glb_chunks_from_bytes(blob, view_path))
-                for names in TRIO.chains_by_digest(rows).values():
-                    held = [cert["chains"].get(name, {}).get("rungs") for name in names]
-                    self.assertEqual(held, held[:1] * len(held), names)
 
     def test_every_rung_record_is_referenced_by_no_scene_node(self):
         js, _ = measure.glb_chunks_from_bytes(self.view, self.view_path)

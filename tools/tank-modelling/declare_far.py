@@ -47,12 +47,11 @@ def main(source, shapes, out):
     for name, parts in far.items():
         near = bpy.data.meshes[name]; called = name + '_Far'
         assert any(o.data == near for o in game.objects), f'{name} is not drawn in {game.name}'
-        old = bpy.data.meshes.get(called)
-        if old:
-            for o in [o for o in workbench.objects if o.data == old]: bpy.data.objects.remove(o)
-            bpy.data.meshes.remove(old)
-        mesh = far_mesh(called, parts, near); near[PROPERTY] = mesh
-        workbench.collection.objects.link(bpy.data.objects.new(called, mesh))
+        old = bpy.data.meshes.get(called); mesh = far_mesh(called, parts, near); near[PROPERTY] = mesh
+        if old:  # another near mesh may point to it too: every pointer and object moves to the new one
+            old.user_remap(mesh); bpy.data.meshes.remove(old); mesh.name = called
+        if not any(o.data == mesh for o in workbench.objects):
+            workbench.collection.objects.link(bpy.data.objects.new(called, mesh))
         print('FAR', called, {m: sum(len(f) - 2 for f in p[1]) for m, p in parts.items()}, 'triangles; near', sum(len(p.vertices) - 2 for p in near.polygons))
     assert bpy.context.scene == game
     bpy.ops.wm.save_as_mainfile(filepath=out, compress=True, relative_remap=True); print('SAVED', out)

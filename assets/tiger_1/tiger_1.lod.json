@@ -13,7 +13,7 @@
       ]
     },
     "Wheel_A_L#0": {
-      "radius_m": 0.47829,
+      "radius_m": 0.500046,
       "rungs": [
         {
           "mesh": "Wheel_A_L#0_LOD1",
@@ -31,7 +31,7 @@
       ]
     },
     "Wheel_A_R#0": {
-      "radius_m": 0.47829,
+      "radius_m": 0.500046,
       "rungs": [
         {
           "mesh": "Wheel_A_R#0_LOD1",
@@ -49,7 +49,7 @@
       ]
     },
     "Wheel_B_L#0": {
-      "radius_m": 0.480363,
+      "radius_m": 0.499261,
       "rungs": [
         {
           "mesh": "Wheel_B_L#0_LOD1",
@@ -67,7 +67,7 @@
       ]
     },
     "Wheel_B_R#0": {
-      "radius_m": 0.480363,
+      "radius_m": 0.499261,
       "rungs": [
         {
           "mesh": "Wheel_B_R#0_LOD1",

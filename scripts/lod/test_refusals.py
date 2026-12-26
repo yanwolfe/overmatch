@@ -189,8 +189,15 @@ class SurfaceTests(unittest.TestCase):
         # At the floor's scale a needle has a real area and stays; a point's worth of area does not.
         needle = SQUARE_POS + [[2, 0, 0], [3, 0, 0], [2.5, 1.0e-6, 0]]
         speck = SQUARE_POS + [[2, 0, 0], [2.000001, 0, 0], [2, 1.0e-6, 0]]
+        cube = [[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)]
+        out = [i for a, b, c, d in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6),
+                                    (0, 2, 6, 4), (1, 5, 7, 3)) for i in (a, b, c, a, c, d)]
+        beside = cube + [[x / 4 + 2, y / 4, z / 4] for x, y, z in cube]
         for name, positions, indices, expected in (
             ("sound", SQUARE_POS, SQUARE_IDX, []),
+            ("cube", cube, out, []),
+            ("inside out", cube, out[::-1], ["inside out"]),
+            ("a small one of two", beside, out + [8 + i for i in out[::-1]], ["1 closed part"]),
             ("needle", needle, SQUARE_IDX + [4, 5, 6], []),
             ("twice", needle, SQUARE_IDX + [4, 5, 6, 4, 6, 5], ["duplicate face"]),
             ("inward", SQUARE_POS, [0, 1, 2, 0, 3, 2], ["faces inward"]),

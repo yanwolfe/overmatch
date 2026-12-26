@@ -22,7 +22,7 @@
       ]
     },
     "Wheel_L#0": {
-      "radius_m": 0.380617,
+      "radius_m": 0.446082,
       "rungs": [
         {
           "mesh": "Wheel_L#0_LOD1",
@@ -40,7 +40,7 @@
       ]
     },
     "Wheel_R#0": {
-      "radius_m": 0.380617,
+      "radius_m": 0.446082,
       "rungs": [
         {
           "mesh": "Wheel_R#0_LOD1",

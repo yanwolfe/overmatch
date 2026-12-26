@@ -184,9 +184,7 @@ class Surface:
         self.tri_count = int(len(self.tri_v))
         self.vert_count = int(len(self.verts))
 
-        lo, hi = self.verts.min(axis=0), self.verts.max(axis=0)
-        self.bbox_min, self.bbox_max = lo, hi
-        self.diagonal = float(np.linalg.norm(hi - lo))
+        self.diagonal = float(np.linalg.norm(self.verts.max(axis=0) - self.verts.min(axis=0)))
         #: Farthest vertex from the object's ORIGIN, never from the box's centre: the game measures
         #: a switch distance to the origin, and the surface may be this much nearer.
         self.origin_radius = (
@@ -281,11 +279,31 @@ class Surface:
         pairs = forward[interior][order].reshape(-1, 2)
         flips = int((pairs[:, 0] == pairs[:, 1]).sum())
 
+        # Consistent winding says nothing of which side is out; a closed part's volume does. Part by
+        # part, for a large sound one would outweigh the small one that is wrong.
+        balance = np.bincount(inverse, weights=np.where(forward, 1.0, -1.0))
+        face = np.tile(np.arange(self.tri_count), 3)
+        part = np.arange(self.tri_count)
+        while True:
+            lowest = np.full(len(edge_counts), self.tri_count)
+            np.minimum.at(lowest, inverse, part[face])
+            joined = lowest[inverse].reshape(3, -1).min(axis=0)
+            if (joined == part).all():
+                break
+            part = joined
+        volume = np.bincount(
+            part, weights=np.einsum("ij,ij->i", self.p0, np.cross(self.p1, self.p2)) / 6.0,
+            minlength=self.tri_count,
+        )
+        volume[part[face[balance[inverse] != 0]]] = 0.0
+        inside_out = int((volume < -(DEGENERATE_FRACTION * self.diagonal) ** 3).sum())
+
         flat = int((self.tri_area <= (DEGENERATE_FRACTION * self.diagonal) ** 2).sum())
         return [f"{count} {what}" for count, what in (
             (duplicates, "duplicate face(s)"),
             (nonfinite, "non-finite attribute component(s)"),
             (flips, "edge(s) both of whose faces run the same way: one of them faces inward"),
+            (inside_out, "closed part(s) inside out: a mirrored shape needs its faces turned too"),
             (flat, "triangle(s) without area"),
         ) if count]
 
@@ -535,7 +553,8 @@ def bvh_probe(dst):
     refusal. It can never tighten a bound and it can never be mistaken for a measurement.
 
     It happens two ways: a destination surface with no triangles, and a non-finite coordinate in
-    either surface. `Surface.faults` refuses both, and a caller asks it first.
+    either surface. `Surface.faults` names both, and a far shape is asked for them before it is
+    measured; from a near surface they reach the answer as that distance.
     """
     from mathutils import Vector
 
@@ -597,6 +616,15 @@ def _one_way(src, dst):
 
     return branch_and_bound(corners, distances, tags, probe, DEVIATION_TOL_M, DEVIATION_MAX_NODES,
                             DEVIATION_REL_TOL, bound_of)
+
+
+def bracket_mm(deviation_mm):
+    """How far apart two measurements of one pair of surfaces may lie, in millimetres.
+
+    Each is the upper end of a bracket this wide around the same truth, and where in it depends on
+    the last bits of the processor's arithmetic.
+    """
+    return max(DEVIATION_TOL_M * 1000.0, DEVIATION_REL_TOL * deviation_mm)
 
 
 def certified_deviation(a, b):

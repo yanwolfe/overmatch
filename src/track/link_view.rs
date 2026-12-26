@@ -94,12 +94,12 @@
 //! # Distance LOD: ONE mesh per belt, its handle swapped PER BELT
 //!
 //! The shoes are the largest pool of repeated geometry a tank owns: a shoe for every link of two
-//! belts, times the thirty tanks of a 15v15 frame. The lower-detail shoes are machine reductions of
-//! the authored ones, cut by `scripts/tank/build.py` into the tank's own view glb as rung mesh
-//! records and certified in its `<id>.lod.json`: same mesh-local frame, same material, same vertex
-//! layout. A belt draws one integer RUNG for all its shoes ([`TrackShoes`]), and that rung is a
-//! [`Mesh3d`] HANDLE — the rung's shoes repeated along the belt
-//! ([`super::belt_draw::BeltMeshes`]) — and nothing else about the belt.
+//! belts, times the thirty tanks of a 15v15 frame. The plainer shoes are the far shapes the tank's
+//! `.blend` declares, put into its view glb by `scripts/tank/build.py` as rung mesh records and
+//! certified in its `<id>.lod.json`: same mesh-local frame, same material, same vertex layout. A
+//! belt draws one integer RUNG for all its shoes ([`TrackShoes`]), and that rung is a [`Mesh3d`]
+//! HANDLE — the rung's shoes repeated along the belt ([`super::belt_draw::BeltMeshes`]) — and
+//! nothing else about the belt.
 //!
 //! A belt carries no [`bevy::camera::visibility::VisibilityRange`]. [`select_belt_rungs`] picks the
 //! rung of a [`ShoeBelt`] and writes its mesh:
@@ -2311,9 +2311,8 @@ mod tests {
                         continue;
                     }
                     touching += 1;
-                    // The pipeline's OWN criterion, run here so the two gates can be compared: twice
-                    // the signed area of the triangle's UV image. `measure.py` calls a face
-                    // tangent-defaulting when this is under `uv_area_eps` (1e-12).
+                    // Twice the signed area of the triangle's UV image: without one there is no
+                    // direction to solve a tangent for, which is the commonest cause.
                     let uv = |i: usize| Vec2::from(uvs[tri[i] as usize]);
                     let (a, b) = (uv(1) - uv(0), uv(2) - uv(0));
                     if (a.x * b.y - a.y * b.x).abs() < 1e-12 {
@@ -2350,7 +2349,7 @@ mod tests {
                 failed = true;
                 report.push_str(&format!(
                     "  LOD{level} {what}: {defaulted_verts} defaulted verts on {touching} triangles \
-                     ({uv_degenerate} of them UV-degenerate by measure.py's own test); worst is \
+                     ({uv_degenerate} of them without an area in UV); worst is \
                      {tri:?} at {:.2} mm on its longest edge, and one {:.2} px budget at \
                      the {from_m:.1} m this level takes over is {:.2} mm — {:.2} px of garbage \
                      normal frame; bad tangents {bad:?}\n",
@@ -2366,12 +2365,9 @@ mod tests {
         assert!(
             !failed,
             "a SHIPPED shoe carries a defaulted tangent, under the track's normal-mapped \
-             material:\n{report}\nFIX THE ASSET (weld or drop the degenerate sliver in the \
-             reduction, and bake the tangents at export), never a budget here. The px figures are \
-             how visible it is, not the bar it has to clear — the levels are certified to carry \
-             NONE. Note also that the build's own UV-area check is not this claim: it counts faces \
-             with zero UV AREA, and a mesh has passed that gate while still defaulting a vertex \
-             here.",
+             material:\n{report}\nFIX THE ASSET (give the far shape's faces an area in UV, or drop \
+             the sliver, and build the tank again), never a budget here. The px figures are how \
+             visible it is, not the bar it has to clear: a level carries NONE.",
         );
     }
 

@@ -7,7 +7,8 @@ human-rate recompute — stands unchanged.
 Amended 2026-10-27: the certificate carries no `blend_digest`; staleness is `build.py verify`'s re-export compare.
 
 Amended 2026-12-27 (#507): a rung is a far shape the `.blend` declares, and the build cuts none
-itself (ADR-0033's amendment). `verify` exports and measures them again.
+itself (ADR-0033's amendment). `verify` exports and measures them again. The dedup by geometry digest
+went with the cutter: each near mesh declares its own far shape, and two equal meshes both or neither.
 
 ## Decision
 

@@ -14,8 +14,7 @@ WHAT `build` DOES, IN ORDER
 --------------------------
 1. the door's chain, ending at a certified candidate in this invocation's work directory;
 2. a census of that candidate's primitives — the seam is the PRIMITIVE, so a multi-material object
-   has several far shapes and is not refused — grouped by SOURCE-GEOMETRY DIGEST, so geometry that
-   ships twice has one far shape;
+   has several far shapes and is not refused;
 3. the far shapes the source declares, exported and measured by `scripts/tank/far_shapes.py` inside
    Blender. A part that declares none is drawn whole at every distance;
 4. those appended to the candidate as additional mesh records, the rungs — the view artifact;
@@ -61,10 +60,6 @@ MODES = ("build", "verify", "lint")
 
 #: The Blender half: what exports and measures the far shapes a source declares.
 FAR_SHAPES = os.path.join("scripts", "tank", "far_shapes.py")
-
-#: What it leaves: digest -> glb, deviation_mm, radius_m. `far_shapes.LIST`, restated because this
-#: half never imports that one (it holds `bpy`).
-FAR_LIST = "far_shapes.json"
 
 #: What can move ANY of the three artifacts — the build's declared dependency list, relative to this
 #: directory. Read only by `scripts/hooks/test_pushed_assets.sh`, by text: its coverage row holds
@@ -153,26 +148,40 @@ class Timeline:
 # ── the shapes a source declares ─────────────────────────────────────────────────────────────────
 
 def far_shapes(root: str, blender: str, blend: str, candidate: str, out: str) -> Dict[str, dict]:
-    """The far shapes the source declares, by source-geometry digest, their glbs in `out`."""
+    """The far shapes the source declares, by chain, their glbs in `out`."""
     asset_door.run_stage("far shapes", [
         blender, "--background", "--factory-startup",
         "--python", os.path.join(root, FAR_SHAPES), "--",
         "--blend", blend, "--glb", candidate, "--out", out,
     ], root)
-    with open(os.path.join(out, FAR_LIST), encoding="utf-8") as handle:
+    with open(os.path.join(out, TRIO.FAR_LIST), encoding="utf-8") as handle:
         return json.load(handle)
+
+
+def same_chains(made: dict, tracked: dict) -> bool:
+    """Whether the tracked chains are the ones just made, each deviation to the width of its own
+    bracket: this machine and the one that measured the tracked ones need not agree closer."""
+    def rest(chain):
+        return dict(chain, rungs=[rung["mesh"] for rung in chain["rungs"]])
+
+    def deviations(chain):
+        return [rung["deviation_mm"] for rung in chain["rungs"]]
+
+    return {key: rest(chain) for key, chain in made.items()} \
+        == {key: rest(chain) for key, chain in tracked.items()} \
+        and all(abs(ours - theirs) <= measure.bracket_mm(ours) for key in made
+                for ours, theirs in zip(deviations(made[key]), deviations(tracked[key])))
 
 
 def stale_far_shapes(view_blob: bytes, cert: dict, shapes: Dict[str, dict], out: str,
                      label: str) -> List[Finding]:
     """The tracked view artifact and chains against the far shapes just exported into `out`."""
     source = TRIO.strip_rungs(view_blob, cert["mesh_count"])
-    rows = TRIO.census(*measure.glb_chunks_from_bytes(source, label))
-    rebuilt, _, chains = assemble(source, rows, shapes, out)
-    if rebuilt == view_blob and chains == cert["chains"]:
+    rebuilt, _, chains = assemble(source, shapes, out)
+    if rebuilt == view_blob and same_chains(chains, cert["chains"]):
         return []
-    moved = sorted(key for key in set(chains) | set(cert["chains"])
-                   if chains.get(key) != cert["chains"].get(key))
+    moved = sorted(key for key in set(chains) | set(cert["chains"]) if not same_chains(
+        *({key: side[key]} if key in side else {} for side in (chains, cert["chains"]))))
     return [finding(
         FAR_SHAPES_STALE, Subject(SubjectKind.FILE, label),
         "the certificate differs from the declared shapes at {}".format(", ".join(moved)) if moved
@@ -183,22 +192,19 @@ def stale_far_shapes(view_blob: bytes, cert: dict, shapes: Dict[str, dict], out:
 
 # ── assembling the trio ──────────────────────────────────────────────────────────────────────────
 
-def assemble(candidate_blob: bytes, rows: List[dict], shapes: Dict[str, dict], out: str):
+def assemble(candidate_blob: bytes, shapes: Dict[str, dict], out: str):
     """The view artifact, its mesh count and the certificate's chains, from the far shapes in `out`.
 
-    THE PACKING ORDER IS THE NAME OF THE FIRST MESH THAT WEARS EACH, so two builds of one source are
-    one set of bytes.
+    THE PACKING ORDER IS THE CHAIN'S NAME, so two builds of one source are one set of bytes.
     """
-    groups = TRIO.chains_by_digest(rows)
     embedded, chains = [], {}
-    for digest in sorted(shapes, key=lambda digest: groups[digest][0]):
-        shape = shapes[digest]
-        name = "{}_LOD1".format(groups[digest][0])
+    for chain in sorted(shapes):
+        shape = shapes[chain]
+        name = "{}_LOD1".format(chain)
         with open(os.path.join(out, shape["glb"]), "rb") as handle:
             embedded.append((name, handle.read()))
-        for key in groups[digest]:
-            chains[key] = {"radius_m": shape["radius_m"],
-                           "rungs": [{"mesh": name, "deviation_mm": shape["deviation_mm"]}]}
+        chains[chain] = {"radius_m": shape["radius_m"],
+                         "rungs": [{"mesh": name, "deviation_mm": shape["deviation_mm"]}]}
     view_blob, mesh_count = TRIO.embed_rungs(candidate_blob, embedded)
     return view_blob, mesh_count, chains
 
@@ -230,22 +236,20 @@ def build(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
     with timeline.stage("census"):
         gltf, binary = measure.glb_chunks_from_bytes(candidate_blob, candidate)
         rows = TRIO.census(gltf, binary)
-        groups = TRIO.chains_by_digest(rows)
-        sizes = {row["digest"]: row["tris"] for row in rows if "digest" in row}
         for row in rows:
             if "refusal" in row:
                 print("build ▸ census: {} carries no chain — {}".format(
                     row["chain"], row["refusal"]), flush=True)
-        print("build ▸ census: {} primitive(s) over {} mesh(es), {} unique source geometr(ies), "
-              "{} triangles".format(len(rows), len(gltf.get("meshes", [])), len(groups),
-                                    sum(sizes.values())), flush=True)
+        print("build ▸ census: {} primitive(s) over {} mesh(es), {} triangles".format(
+            len(rows), len(gltf.get("meshes", [])), sum(row.get("tris", 0) for row in rows)),
+              flush=True)
 
     with timeline.stage("far shapes"):
         out = os.path.join(work, "far-shapes")
         shapes = far_shapes(root, blender, blend, candidate, out)
 
     with timeline.stage("assemble"):
-        view_blob, mesh_count, chains = assemble(candidate_blob, rows, shapes, out)
+        view_blob, mesh_count, chains = assemble(candidate_blob, shapes, out)
         sim_blob = TRIO.sim_bytes(view_blob, mesh_count)
         cert = TRIO.certificate(
             TRIO.sha256_bytes(view_blob), TRIO.sha256_bytes(sim_blob), mesh_count, chains,
@@ -257,8 +261,7 @@ def build(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
         print("build ▸ published {} — {:.1f} MB, sha256 {}".format(
             os.path.relpath(path, root), os.path.getsize(path) / 1e6, TRIO.sha256_file(path),
         ), flush=True)
-    print("build ▸ {} far shape(s), drawn for {} primitive(s)".format(len(shapes), len(chains)),
-          flush=True)
+    print("build ▸ {} primitive(s) have a far shape".format(len(chains)), flush=True)
     return 0
 
 
@@ -273,7 +276,7 @@ def verify(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
     is the same law for a tree: its re-export is compared with the tracked glb byte for byte.
 
     Far shapes are part of the stored source, so they are held the same way: exported and measured
-    again, their bytes and deviations must be the tracked ones.
+    again, their bytes must be the tracked ones, and their deviations to the measure's own width.
     """
     view_path, sim_path, cert_path = TRIO.paths(glb)
     findings: List[Finding] = []

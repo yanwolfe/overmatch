@@ -17,7 +17,7 @@
 //! and no shadow marker. Despawn is recursive, so a rung dies with the primitive it belongs to.
 //!
 //! A RUNG WEARS ITS SOURCE PRIMITIVE'S MATERIAL. Rung mesh records carry no glTF material — they
-//! are bare machine reductions — and the material is cloned off the rung-0 entity at bind time,
+//! are bare far shapes — and the material is cloned off the rung-0 entity at bind time,
 //! whichever it wears (the glb's standard material, or the tank surface `tank_surface` swapped in),
 //! with its `MeshTag`, so a swap changes the silhouette and nothing else.
 //!
@@ -139,10 +139,9 @@ pub(crate) struct SourceDetail;
 /// Inserted by the SANDBOXES, and by nothing that has a player. They are the tools the belt wrap,
 /// the suspension envelope, the tooth mesh and the penetration march are certified with, and the
 /// calibrations they carry are millimetre-scale — `track_sandbox::suspension_viz` asks a person to
-/// read a tooth against a tick, and the shoe's first rung deviates 3.7 mm, which is inside the
-/// resolution of that check. An instrument must not silently reduce the thing it is used to
-/// certify, and it does not need the ladder for anything: nothing is measured about its own frame
-/// cost.
+/// read a tooth against a tick, and a far shoe leaves out whole fingers. An instrument must not
+/// silently reduce the thing it is used to certify, and it does not need the ladder for anything:
+/// nothing is measured about its own frame cost.
 ///
 /// BOTH ladders the certificate feeds obey it — [`attach_rungs`] spawns no sibling and writes no
 /// band, and `track::link_view`'s belt selector is not scheduled, so a track belt keeps the

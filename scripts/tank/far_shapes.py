@@ -5,11 +5,12 @@
 
 NOT AN ENTRY POINT ANYONE RUNS. `scripts/tank/build.py` drives it, over the candidate the door just
 certified, and reads what it writes: a glb for each near primitive that has a far shape, and
-`far_shapes.json`, which names it by the primitive's source-geometry digest.
+`far_shapes.json`, which names it by the primitive's chain.
 
 A FAR SHAPE IS DECLARED, never found by its name: the near mesh carries the custom property
 `far_shape`, a pointer to the mesh drawn in its place far away. That mesh stands in a scene of its
-own, for the export takes the active scene alone. It is a simpler object, made by the tank's own
+own, for the export takes the active scene alone, on an object that only places it on the bench:
+what ships is the mesh about its own origin. It is a simpler object, made by the tank's own
 script or by hand: nothing here reduces, mends or judges it by eye.
 
 THE SEAM IS THE PRIMITIVE (ADR 0035). A far shape wears its near mesh's materials, no more and no
@@ -29,6 +30,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 import bmesh  # noqa: E402
 import bpy  # noqa: E402
+from mathutils import Matrix  # noqa: E402
 
 import measure as M  # noqa: E402
 import report  # noqa: E402
@@ -37,22 +39,29 @@ import trio as TRIO  # noqa: E402
 #: The custom property of a near mesh that points to its far mesh.
 FAR_SHAPE = "far_shape"
 
-#: The list `scripts/tank/build.py` reads: digest -> glb, deviation_mm, radius_m.
-LIST = "far_shapes.json"
-
 
 def declared(scene):
     """`[(near mesh, far mesh)]` over the meshes the scene draws, by the near mesh's name."""
     near = {obj.data.name: obj.data for obj in scene.objects if obj.type == "MESH"}
     pairs = []
     for name in sorted(near):
-        far = near[name].get(FAR_SHAPE)
-        if far is None:
+        if FAR_SHAPE not in near[name]:
             continue
+        far = near[name][FAR_SHAPE]
+        # Blender empties the pointer and keeps the property when the mesh it names is deleted.
         if not isinstance(far, bpy.types.Mesh):
-            raise M.Refusal("far-shape-not-a-mesh", f"{name}'s {FAR_SHAPE} points to {far!r}")
-        if far == near[name]:
-            raise M.Refusal("far-shape-is-near", f"{name} names itself as its {FAR_SHAPE}")
+            raise M.Refusal("far-shape-not-a-mesh", f"{name}'s {FAR_SHAPE} points to {far!r}: "
+                                                    f"point it to a mesh, or delete the property")
+        if far.name in near:
+            raise M.Refusal("far-shape-drawn", f"{far.name}, the far shape of {name}, is drawn in "
+                                               f"the game's scene {scene.name} as well: move its "
+                                               f"object to a scene of its own")
+        for obj in bpy.data.objects:
+            if obj.data == far and (
+                    len(obj.modifiers) or obj.matrix_basis.to_3x3() != Matrix.Identity(3)):
+                raise M.Refusal("far-shape-unapplied", f"{far.name}, the far shape of {name}, "
+                                                       f"stands on {obj.name}, which modifies, "
+                                                       f"scales or turns it: apply that to the mesh")
         pairs.append((near[name], far))
     return pairs
 
@@ -63,11 +72,10 @@ def worn(mesh):
     return {slots[polygon.material_index] for polygon in mesh.polygons}
 
 
-def faces_of(mesh, material, name):
+def faces_of(mesh, material):
     """A copy of `mesh` in triangles, holding the faces that wear `material`."""
     slots = [slot.name if slot else None for slot in mesh.materials] or [None]
     copy = mesh.copy()
-    copy.name = name
     work = bmesh.new()
     work.from_mesh(copy)
     bmesh.ops.delete(
@@ -102,8 +110,7 @@ def write_glb(mesh, path):
 def measured(near, far, material, chain, path):
     """The faces of `far` that wear `material`, exported to `path` and measured against `near`:
     `(deviation in mm, origin radius in m)`."""
-    # The name lands in the file, so it is the near geometry's and not the modeller's.
-    mesh = faces_of(far, material, os.path.splitext(os.path.basename(path))[0])
+    mesh = faces_of(far, material)
     write_glb(mesh, path)
     bpy.data.meshes.remove(mesh)
     shipped = M.from_glb(path, chain)
@@ -119,9 +126,9 @@ def measured(near, far, material, chain, path):
     return deviation, max(near.origin_radius, shipped.origin_radius)
 
 
-def export(near_name, far, rows, gltf, binary, out, shapes):
-    """One near mesh's far shape into `shapes`, a primitive at a time. All of them carry the largest
-    of their deviations, so that the object changes as one."""
+def export(near_name, far, rows, gltf, binary, out):
+    """One near mesh's far shape, a primitive at a time, as rows of `TRIO.FAR_LIST`. All of them carry
+    the largest of their deviations and of their radii, so that the object changes at one distance."""
     materials = gltf.get("materials", [])
     primitives = gltf["meshes"][rows[0]["mesh_index"]]["primitives"]
     names = [materials[p["material"]]["name"] if "material" in p else None for p in primitives]
@@ -136,17 +143,26 @@ def export(near_name, far, rows, gltf, binary, out, shapes):
         chain = row["chain"]
         if "digest" not in row:
             raise M.Refusal("far-shape-near", f"{chain} cannot be measured: {row['refusal']}")
-        if row["digest"] in shapes:
-            raise M.Refusal("far-shape-twice", f"{chain} has the triangles of another mesh that "
-                                               f"declares a far shape; let the two share one mesh")
         near = TRIO.primitive_surface(gltf, binary, row["mesh_index"], row["primitive"], chain)
-        glb = f"FAR_{row['digest'][:16]}.glb"
-        made[row["digest"]] = glb, *measured(
+        # By its place in the candidate: a mesh's name may hold what a file's may not.
+        glb = f"{row['mesh_index']}_{row['primitive']}.glb"
+        made[chain] = glb, *measured(
             near, far, names[row["primitive"]], chain, os.path.join(out, glb)
         )
-    largest = round(max(deviation for _, deviation, _ in made.values()), 6)
-    for digest, (glb, _, radius) in made.items():
-        shapes[digest] = {"glb": glb, "deviation_mm": largest, "radius_m": round(radius, 6)}
+    deviation, radius = (round(max(row[i] for row in made.values()), 6) for i in (1, 2))
+    return {chain: {"glb": glb, "deviation_mm": deviation, "radius_m": radius}
+            for chain, (glb, _, _) in made.items()}
+
+
+def refuse_half_a_pair(rows, declaring):
+    """Two equal parts of which one declares a far shape would be drawn unlike side by side."""
+    geometry = {name: [row.get("digest") for row in of_mesh] for name, of_mesh in rows.items()}
+    for name in sorted(set(rows) - set(declaring)):
+        for twin in declaring:
+            if geometry[name] == geometry[twin]:
+                raise M.Refusal("far-shape-half", f"{name} has the geometry of {twin} and not its "
+                                                  f"{FAR_SHAPE}: declare it on both, or let the "
+                                                  f"two share one mesh")
 
 
 def main(argv):
@@ -172,8 +188,9 @@ def main(argv):
     for near_name, far in pairs:
         if near_name not in rows:
             raise M.Refusal("far-shape-near", f"the candidate holds no mesh called {near_name}")
-        export(near_name, far, rows[near_name], gltf, binary, arguments.out, shapes)
-    with open(os.path.join(arguments.out, LIST), "w", encoding="utf-8") as handle:
+        shapes.update(export(near_name, far, rows[near_name], gltf, binary, arguments.out))
+    refuse_half_a_pair(rows, [near_name for near_name, _ in pairs])
+    with open(os.path.join(arguments.out, TRIO.FAR_LIST), "w", encoding="utf-8") as handle:
         json.dump(shapes, handle, indent=2, allow_nan=False)
     print(f"far shapes: {len(pairs)} mesh(es) declare one", flush=True)
     return 0

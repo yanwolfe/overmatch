@@ -45,6 +45,10 @@ CERTIFICATE_FIELDS = ("view_glb_sha", "sim_glb_sha", "mesh_count", "chains")
 CERTIFICATE_SUFFIX = ".lod.json"
 SIM_SUFFIX = ".sim.glb"
 
+#: What `scripts/tank/far_shapes.py` leaves beside its glbs for `build.py`: chain -> glb,
+#: deviation_mm, radius_m.
+FAR_LIST = "far_shapes.json"
+
 
 class TrioError(Exception):
     """A named refusal: the documents do not have the shape this law is stated over."""
@@ -67,7 +71,7 @@ def chain_name(gltf, mesh_index, primitive_index):
 def primitive_surface(gltf, binary, mesh_index, primitive_index, name):
     """One primitive of a multi-mesh document as a `measure.Surface`, in Blender coordinates.
 
-    `measure.surface_from_bytes` addresses a single-mesh level or a named node; the seam is the
+    `measure.from_glb` reads a document that holds one mesh; the seam is the
     PRIMITIVE (ADR 0035), so the mesh and primitive indices are addressed directly and every other
     refusal that decode makes is restated over the same attributes.
     """
@@ -101,9 +105,9 @@ def primitive_surface(gltf, binary, mesh_index, primitive_index, name):
 def census(gltf, binary):
     """Every primitive of a document, as records ordered by (mesh index, primitive index).
 
-    Each record carries the chain key, the geometry digest that DEDUPS chains, the triangle count
-    and how many scene nodes reference the mesh. A primitive this lane cannot certify carries its
-    refusal instead of a digest, and it can have no far shape.
+    Each record carries the chain key, the digest of its geometry, the triangle count and how many
+    scene nodes reference the mesh. A primitive this lane cannot certify carries its refusal instead
+    of a digest, and it can have no far shape.
     """
     referenced = {}
     for node in gltf.get("nodes", []):
@@ -132,25 +136,8 @@ def census(gltf, binary):
             else:
                 row["digest"] = surface.digest()
                 row["tris"] = surface.tri_count
-                row["diagonal_mm"] = surface.diagonal * 1000.0
-                row["origin_radius_m"] = surface.origin_radius
             rows.append(row)
     return rows
-
-
-def chains_by_digest(rows):
-    """Digest -> the chain keys that share that source geometry, each list sorted.
-
-    The 8 road-wheel nodes reference one mesh, so they are one key already; two meshes that hold
-    the same geometry (the six smoke launchers) have one far shape and one set of rung records under
-    two keys. The representative — the key the rung meshes are named after — is the smallest.
-    """
-    groups = {}
-    for row in rows:
-        if "digest" not in row:
-            continue
-        groups.setdefault(row["digest"], []).append(row["chain"])
-    return {digest: sorted(keys) for digest, keys in groups.items()}
 
 
 # ── embedding the rungs ──────────────────────────────────────────────────────────────────────────
@@ -193,8 +180,7 @@ def _append_accessor(js, binary, source_js, source_bin, index):
 def embed_rung(js, binary, rung_bytes, mesh_name):
     """Append one exported rung — a single-mesh, single-primitive glb — as a mesh record.
 
-    NO MATERIAL. A rung wears the source primitive's material at bind time, which is what lets one
-    set of rung records serve every chain key that shares the geometry.
+    NO MATERIAL. A rung wears the source primitive's material at bind time.
 
     The attribute order is sorted and the indices accessor lands last, so the same rungs assemble
     into the same bytes on every run.
@@ -523,7 +509,6 @@ def coherence(cert, view_blob, sim_blob, source_mesh_count=None):
 
     # COVERAGE, BOTH WAYS. A rung record no chain names is geometry that ships and is never
     # selected; a chain naming a record the file does not hold is a ladder with a hole in it.
-    # Several chains may name ONE record — that is the source-geometry dedup ADR 0035 asks for.
     held = {mesh.get("name") for mesh in view_js.get("meshes", [])[cert["mesh_count"]:]}
     named = {rung["mesh"] for chain in cert["chains"].values()
              for rung in chain.get("rungs", []) if isinstance(rung, dict) and "mesh" in rung}
