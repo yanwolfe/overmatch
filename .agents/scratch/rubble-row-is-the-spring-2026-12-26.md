@@ -1,8 +1,14 @@
 # Rubble under a track: the ground must remember what it holds (2026-12-26)
 
-Subject: the game's tank driving physics on loose rubble; game state only. For the owner's decision. The form judged is
+Subject: the game's tank driving physics on loose rubble; game state only. The form judged is
 `394a5e54c`, unmerged; pinning goes either way. MEASURED: game runs. READ: source. DERIVED: arithmetic, or a small solver model
 of parked scenes.
+
+## The owner's decision (2026-12-26)
+
+Run the experiment. And "1-3 cm is practically unnoticable": the hull's height and the returned load explain a result, they do
+not pass or fail it. What judges is what a player sees or the server pays: a board lying still under a parked track, how fast
+heap pieces fly in a pivot, the heap asleep after stopping, the tick.
 
 ## What is wrong
 
@@ -75,13 +81,14 @@ mass, what it rests on, and its *kept share*, the part of its rests' force held 
 
 | Scene | Today (MEASURED) | Expected | Kills it |
 |---|---|---|---|
-| Board by its end: return; rest | 0.21; never | 0.9 or more; within 10 s | under 0.7, or never |
-| Heap pivot: return | 0.11 to 0.48 | 0.9 or more | under 0.7 |
+| Board by its end: rest | never | within 10 s | never |
+| Board by its end: return | 0.21 | 0.9 or more | a reading |
+| Heap pivot: return | 0.11 to 0.48 | 0.9 or more | a reading |
 | Heap pivot: fastest piece; sleep | 0.65 to 1.16 m/s; 1 to 14 s | the same | over 2 m/s; none in 30 s |
-| Box layer: hull height | 0.479 m | 0.47 to 0.49 | under 0.46 |
+| Box layer: hull height | 0.479 m | 0.47 to 0.49 | a reading |
 | Two tanks shuttling: mean tick; most pieces awake | 7.2 to 9.7 ms; 65 to 83 | inside both | median above either |
 
-If the return fails with a kept share over two thirds, the spring contact runs next, against this table. If the kept share is
+If the board does not rest with a kept share over two thirds, the spring contact runs next, against this table. If the kept share is
 low, the ground still forgets: trace why. If only the shuttle fails, nothing lands until its cause is traced. Main keeps the pin
 until then.
 
