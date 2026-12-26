@@ -935,7 +935,7 @@ mod tests {
 
     /// Straight drawn links inset a circular `tread + pin_to_inner` route; [`pin_polygon_budget`]
     /// bounds that geometry. Reference-geometry wrong radius base (MEASURED ~26 mm), flipped pin offset (MEASURED
-    /// ~51 mm), or template scale must exceed the bound; the sweep prints its tightest case.
+    /// ~51 mm), or shoe scale must exceed the bound; the sweep prints its tightest case.
     ///
     /// Producer-relative budgets alone widen when discretisation coarsens. Require both cut and
     /// budget below `pin_to_inner`, measured from glb `Link_Box` via `marker_model`:

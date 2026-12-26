@@ -147,7 +147,7 @@ fn bind_gear_nodes(
             continue;
         };
         // The node must live under the hull body — the rig's own frame. A node found anywhere else
-        // is not part of this tank (a stray template, another scene), and writing hull-local travel
+        // is not part of this tank (another scene's), and writing hull-local travel
         // into it would fling it across the world.
         let Some(hull_from_parent) = hull_from_parent(entity, hull, &parents, &transforms) else {
             continue;

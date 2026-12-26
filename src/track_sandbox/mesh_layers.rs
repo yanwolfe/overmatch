@@ -51,6 +51,7 @@ use bevy::prelude::*;
 use super::wheel_view::authored_gear;
 use super::{Hull, ONE_HULL, VizLayers};
 use crate::kind::Kind;
+use crate::track::marker_model::LINK_BOX;
 
 /// Render layer for volumes drawn "on top" — the [`OverlayCamera`] renders only this, with its own
 /// depth buffer and no clear, so it composites over the main scene regardless of containment. Layer 0
@@ -246,12 +247,13 @@ fn classify(
 /// walk-exhausted fallback, not a name.
 ///
 /// Authored running-gear membership wins over ballistic membership: a roadwheel’s moving mesh
-/// belongs to its own layer even when it is also an armour volume. Link markers follow the shared
-/// shoe-template contract; every remaining role asks the bake.
+/// belongs to its own layer even when it is also an armour volume. The bare shoes and their marker
+/// box are the links layer's; every remaining role asks the bake.
 fn role_for_name(name: &str, kind: &Kind) -> Option<ViewClass> {
-    // Running gear and the link template/markers are other layers' meshes — skip.
+    // Running gear, the bare shoes and their box are other layers' meshes — skip.
     if authored_gear(kind.sheet(), name).is_some()
-        || matches!(name, "Link" | "Link_Box" | "Pin_Start" | "Pin_End")
+        || name == LINK_BOX
+        || (kind.sheet().track.shoes.iter()).any(|shoe| shoe.node == name)
     {
         return Some(ViewClass::Skip);
     }

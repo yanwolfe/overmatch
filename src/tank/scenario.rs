@@ -722,16 +722,16 @@ fn spawn_probe_tanks(
 }
 
 /// Stand up the LOD showcase INSTEAD of the duel: the player at the map's edge, and one clamped
-/// pair per switch in the shoe chain (capture-plan `LodShowcase` — see [`crate::lod_showcase`]).
+/// pair per switch of a belt's rung (capture-plan `LodShowcase` — see [`crate::lod_showcase`]).
 ///
 /// It replaces the duel rather than adding to it because the whole scene is the instrument: a
 /// second free tank parked at (10, 5) is 490 m off to one side of a range everything else is laid
 /// out along, and the Tab possession swap would hand the player a probe whose belt is pinned to one
 /// level.
 ///
-/// The layout and the legend both come from `lod_showcase`, which derives them from the chain; this
-/// function's whole job is turning poses into tanks and putting the legend next to them in the log.
-/// One kind's chain is shown: `look` is `kind`'s.
+/// The layout and the legend both come from `lod_showcase`, which derives them from the switches;
+/// this function's whole job is turning poses into tanks and putting the legend next to them in the
+/// log. One kind's shoes are shown: `look` is `kind`'s.
 fn spawn_lod_showcase(
     commands: &mut Commands,
     kind: &Kind,
@@ -741,10 +741,9 @@ fn spawn_lod_showcase(
 ) {
     // The staging distances are derived at the LIVE profile, which by now has seen the real window:
     // a pair belongs where its switch actually happens in the session it is being judged in.
-    let switches = crate::lod_showcase::shoe_switches(look.shoe(), view);
-    let deviations = crate::lod_showcase::shoe_deviations(look.shoe());
+    let switches = look.shoes().switches(view);
     let stage = crate::lod_showcase::Stage::new(crate::terrain_grid::world_extent(grid));
-    for line in crate::lod_showcase::legend(&switches, &deviations, stage) {
+    for line in crate::lod_showcase::legend(&switches, stage) {
         info!("{line}");
     }
     for (index, tank) in crate::lod_showcase::layout(&switches, stage)

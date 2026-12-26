@@ -145,8 +145,8 @@ livery becomes a component on the tank root that rides the wire; the dress then 
   (vehicle, material), shared by every instance of the vehicle. A primitive whose material names no
   visual (decor, the collision and shadow proxies, the crew boxes) wears its glb material's own
   look, whole, through a surface material too (`own_material`), so the baked terrain shadow
-  (`terrain_shadow`) falls on all of the tank; only the track's shoe template keeps its
-  `StandardMaterial`, which the belt reads off it and draws. LOD rungs wear their source primitive's
+  (`terrain_shadow`) falls on all of the tank; only the bare track shoes, which nothing
+  draws, keep their `StandardMaterial`: the belt draws the shoe. LOD rungs wear their source primitive's
   material (`geometry_lod`), and the pen cam's x-ray dresses and restores the surface material like
   the standard one.
 - **Loading.** The maps and the patterns of every kind a client can show are asked for at startup and

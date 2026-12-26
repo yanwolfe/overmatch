@@ -53,10 +53,10 @@ pub fn view_plugin(app: &mut App) {
     phase_heal_omega();
     app.add_observer(rebind_on_reinstance)
         .add_observer(show_ribbon);
-    // The belts' draw and rung selection, and the observer that hides the glb's own `Link` and
-    // `Link_Box` as their scene lands, shared verbatim with the sandbox. Either node left visible
+    // The belts' draw and rung selection, and the observer that hides the glb's bare shoes and
+    // `Link_Box` as their scene lands, shared verbatim with the sandbox. Any of them left visible
     // draws stray geometry beside the hull: a white marker box, a loose shoe.
-    app.add_plugins(link_view::template_plugin);
+    app.add_plugins(link_view::plugin);
     // The belt's shadow caster ([`super::shadow_proxy`]).
     app.add_systems(Update, (bind_track_rigs, attach_shadow_proxies).chain());
     // Before scope resolution: the caster swap gives the ribbon its `Mesh3d` here, and a mesh that
@@ -342,8 +342,8 @@ struct RigSide {
     /// The idler node's authored REST transform, captured at bind (see `sprocket_rest`).
     idler_rest: GearFrame,
     /// This side's BELT ([`link_view::ShoeBelt`]): the identity-posed entity that draws every shoe
-    /// of the side from its [`BeltFrames`] table — the same template, placement and mirrored
-    /// left-side mesh the sandbox draws, so the two tools cannot disagree about what this track
+    /// of the side from its [`BeltFrames`] table — the same shoes, placement and mirrored left-side
+    /// meshes the sandbox draws, so the two tools cannot disagree about what this track
     /// looks like. A despawn of it takes the table and gives its block of the shared GPU table back.
     belt: Entity,
     /// The shoe's own lateral centre on this side (`RigGeom::link_center_x`) — NOT `plane_x`: a
@@ -411,12 +411,12 @@ fn bind_track_rigs(
     wheels: Query<(&Roadwheel, Option<&ViewNode>)>,
     // Authored local poses and ancestor frames are captured before transform propagation.
     node_transforms: Query<&Transform>,
-    // The belt's repeated meshes, shoe material and block of the shared frame table.
+    // The belt's repeated meshes, its shoes' material and block of the shared frame table.
     mut belt_assets: BeltAssets,
     mut commands: Commands,
 ) {
     'tank: for (root, kind, look) in &tanks {
-        let (sheet, geom, shoe) = (kind.sheet(), kind.running_gear().geometry(), look.shoe());
+        let (sheet, geom, shoes) = (kind.sheet(), kind.running_gear().geometry(), look.shoes());
         let track = &sheet.track;
         let mut side_wheels: [Vec<(Vec3, GearFrame, Entity, usize)>; 2] = [Vec::new(), Vec::new()];
         let mut sprocket_view = [None, None];
@@ -481,9 +481,12 @@ fn bind_track_rigs(
         // The belts: one entity per side drawing the glb's OWN link mesh once per material link, the
         // left side wearing its genuine mirror.
         let [belt_l, belt_r] = Side::ALL.map(|side| {
-            let frames =
-                BeltFrames::new(shoe.frame(side), geom.link_center_x(side), track.link_count);
-            let draw = belt_assets.draw(shoe, side, &frames);
+            let frames = BeltFrames::new(
+                shoes.frame(side),
+                geom.link_center_x(side),
+                track.link_count,
+            );
+            let draw = belt_assets.draw(shoes, side, &frames);
             link_view::spawn_belt(&mut commands, look, side, root, frames, draw)
         });
         // Each station's view, found by the sheet row both were declared in.

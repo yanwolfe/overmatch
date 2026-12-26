@@ -7,8 +7,8 @@
 //! - its camera's view key: the player's camera draws its own specimens, and the inset's and the
 //!   masks' cameras are built by the functions that build the live ones ([`stage::inset_camera`],
 //!   [`look::mask_camera`]), in each projection a frame gives them ([`View`]);
-//! - its vertex layout: a mesh of each layout in the tank's view glb, the shoe as a belt repeats
-//!   it at each level of detail, the rounds' meshes, and the shapes the stage makes itself;
+//! - its vertex layout: a mesh of each layout in the tank's view glb, the shoes as a belt
+//!   repeats them at each level of detail, the rounds' meshes, and the shapes the stage makes itself;
 //! - its material's type, blend and key: materials made by the functions that dress the live views.
 
 use bevy::ecs::system::SystemParam;
@@ -68,7 +68,7 @@ struct Sources {
     authored: Vec<Authored>,
     /// The rounds' scenes, likewise.
     rounds: Vec<Authored>,
-    /// The tanks' track shoes, one level of detail of each layout and material.
+    /// The tanks' track shoes, one of each layout and material.
     shoes: Vec<Mesh>,
 }
 
