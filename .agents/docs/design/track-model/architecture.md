@@ -363,7 +363,8 @@ shoe has reached (below), `N` the existing elastic normal load. It has no area t
 selection or terrain material-pair multiplier. `TrackSteel.friction` still supplies the solid pairs,
 using `sqrt(mu_track * mu_recipient)`: a solid recipient's here, a loose piece's in the solver. The
 passive terrain collider's `terrain_solver_friction` remains the independent Avian stand-in for
-solid-body contacts without a track footprint.
+solid-body contacts without a track footprint, and so also carries a tank's traction through a loose
+piece to the ground until a solid-body/soil contact law exists.
 
 **The ground's strength comes with the slide.** A shoe carries, beside its stored displacement
 `j`, the distance `s` it has slid since it was laid; both are wiped when it lifts. What it bears on

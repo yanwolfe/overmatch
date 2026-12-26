@@ -154,9 +154,9 @@ pub struct TrackGripEffect {
     /// contacts' `mu × load`, plus the grip limit of the solver's belt-face contacts over the
     /// physics step that just ran (`HardReaction::grip`). The two are separate forces on the
     /// hull, so the sum counts no load twice: a loose piece loads a belt through the solver alone
-    /// (the sampled support sets it aside, `contact::run_face`), while terrain, standing cells and
-    /// frozen pieces may load both, the sampled spring and a bump stop at full travel, each with
-    /// its own normal force.
+    /// (the sampled support sets it aside, `contact::run_face`), while terrain and standing cells
+    /// may load both, the sampled spring and a bump stop at full travel, each with its own normal
+    /// force.
     pub traction_capacity_n: f32,
     /// Delivered world-space rolling force on the hull (N), for prospective stopping.
     pub rolling_force: Vec3,
@@ -2147,8 +2147,8 @@ mod tests {
     /// A hull is held by its own belt law, which responds to force, so a load resting on it
     /// reaches that law whole: the lower hull of a parked stack takes the exact opposite of every
     /// force the upper belt applied through it, though nothing closes. Stacked hulls rely on the
-    /// lower carrying the upper's load; a loose piece's closing-speed clamp gives a resting
-    /// lower hull nothing and fails here.
+    /// lower carrying the upper's load; a reaction limited to what stops the closing speed gives a
+    /// resting lower hull nothing and fails here.
     #[test]
     fn a_load_resting_on_a_hull_reaches_it_whole() {
         use avian3d::prelude::LinearVelocity;

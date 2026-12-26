@@ -826,9 +826,9 @@ fn add_returned(manifold: &Manifold, records: &mut [Record], constraints: &Const
 }
 
 /// Between a substep's two solves: keeps what the biased one found each point of a load to need,
-/// its overlap's ask (the module doc). On one thread, though nothing ties one load to another: they
-/// are the few a track names, so a call should be small. Its price is not measured, and is in none
-/// this module cites (#416).
+/// its overlap's ask (the module doc). On one thread, though nothing ties one load to another: a
+/// call walks at most one load for each loose body, side and tank, and tests each named group once
+/// (DERIVED). Its price is not measured, and is in none this module cites (#416).
 fn ask(mut bounds: ResMut<Bounds>, constraints: Res<ConstraintGraph>) {
     let Bounds {
         groups,

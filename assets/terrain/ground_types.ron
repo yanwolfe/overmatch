@@ -29,7 +29,7 @@
 // pack: concrete's light grey is ASSUMED, and gravel keeps the base pack's mean from when it was
 // that pack's ground.
 (
-    terrain_solver_friction: (0.5, StandIn("Avian solid-body contacts expose no soil contact footprint; retained base-terrain sliding coefficient pending an area-aware solid-body/soil contact law; the track reads each row's effective grip")),
+    terrain_solver_friction: (0.5, StandIn("Avian solid-body contacts expose no soil contact footprint; retained base-terrain sliding coefficient pending an area-aware solid-body/soil contact law, and until then also what carries a tank's traction through a loose piece to the ground; on the ground itself the track reads each row's effective grip")),
     types: {
         "concrete": (
             grip: (0.600, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED sqrt(0.6*0.6) = 0.600; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),

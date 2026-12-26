@@ -214,33 +214,19 @@ through the waking impulse; a moving body or a falling piece wakes it through th
 
 **One law.** The sampled support's law loads everything a station bears on, a loose piece among it.
 Settle sets the patches on loose pieces aside and hands them to the run
-(`track::contact::LooseLoads`), whose rows answer them (`run_face::answer`):
-
-- *One group.* The rows of one piece under one side of one tank return between them, over the step,
-  at most the law's whole load on the piece, measured along the links. Two tracks or two tanks on
-  one piece each hold their own load on it.
-- *The lever rule says how it is weighted*, in plan, for any number of rows: as a rigid plate
-  standing on a foot at each row presses them under the load where the law places it. A foot is a
-  link long, the finest the law places a load, and one that would lift has no weight.
-- *What a row does not take, the others have.* In the solve each row takes what its overlap asks
-  for up to its weight's part of the load, and the part of a row clear of the belt passes to the
-  rest (`avian_ext::reaction_bound`). An overlapped row asks for more than its part at rest too, so
-  the load presses where the law places it however the hull came to stand there. That holds while
-  the effective mass at the row, times the square of the contact's angular frequency, is over the
-  row's spring, `k'` × link; under it a row asks for less, and the piece returns less than the law's
-  load (DERIVED; pieces of 20 kg returned 0.89 of it in a 2D model).
-
-A row carries for the law only on the belt's outer face, at a link with a spring band, leaning along
-it. The shoe's edges and the hull-fixed wraps are rigid steel and hold without a bound. A piece the
-law loads and no row carries is met only by that steel, or not yet by the solver: the run returns
-none of its load in that step. Coverage enters both channels through the support's column
-quadrature.
+(`track::contact::LooseLoads`), whose rows return each piece's whole load between them, where the
+law places it (`run_face::answer`, dealt by `avian_ext::reaction_bound`). Coverage enters both
+channels through the support's column quadrature. An overlapped row asks for its part, at rest too,
+while the effective mass at it, times the square of the contact's angular frequency, is over the
+row's spring, `k'` × link; under that it asks for less, and the piece returns less than the law's
+load (DERIVED; pieces of 20 kg returned 0.89 of it in a 2D model).
 
 Known differences between the channels, none tuned:
 
-- **Friction on a loose piece** is Avian's Coulomb at the pair's μ, not a belt element's strain,
-  and no rolling resistance acts on it. It gives its whole strength at once, as the solid's
-  `strength_slide_m` of zero does on standing matter; a solid's slide above zero would not reach it.
+- **Friction on a loose piece** is Avian's Coulomb at the pair's μ, not a belt element's strain. It
+  gives its whole strength at once, as the solid's `strength_slide_m` of zero does on standing
+  matter; a solid's slide above zero would not reach it. No rolling resistance acts on it, the
+  running gear's own share included (issue to be filed).
 - **The load is a ceiling on a loose piece.** The support presses standing matter with the law's
   load; the run's rows return what the contact asks for up to it. A piece clear of the belt at every
   row returns less, and so does a chunk that yields (`debris::press`), whose bound holds all its

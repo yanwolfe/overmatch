@@ -50,7 +50,8 @@ struct GripLaw {
 }
 
 /// The slide (m) over which a shoe reaches 1 − 1/e of a surface's strength ([`Strength::at`]), by
-/// what it bears on. Zero gives the whole strength at once.
+/// what the sampled support bears on. Zero gives the whole strength at once. A loose piece reads
+/// neither: the run's friction rows have no slide-to-strength term.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StrengthSlide {
@@ -3360,10 +3361,11 @@ mod tests {
     }
 
     /// Each patch gives the strength its shoe's slide has reached on what it bears on, by that
-    /// row of the grip data, also where one shoe bears on ground and a solid at once. Climbing a
-    /// heap relies on it. A solid that took the ground's row, or a ground patch that borrowed the
-    /// solid's, fails while the rows differ. FIXTURE: patches of friction 0.5 laid the tick before,
-    /// moved twice the step's elastic length in one tick.
+    /// row of the grip data, also where one shoe stands half on ground and half on standing
+    /// construction or another hull, such as a wall's stub or a kerb. A solid that took the ground's
+    /// row, or a ground patch that borrowed the solid's, fails while the rows differ. FIXTURE:
+    /// patches of friction 0.5 laid the tick before, moved twice the step's elastic length in one
+    /// tick.
     #[test]
     fn each_patch_gives_the_strength_of_what_it_bears_on() {
         let grip = rig_params().grip.expect("the rig runs grip");

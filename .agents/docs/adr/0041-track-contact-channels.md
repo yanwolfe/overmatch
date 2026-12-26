@@ -53,10 +53,8 @@ kept in place itself, which trapped tanks for good (#504). What pinning was kept
 at its sprung height on a flat bed of loose pieces, the whole load gives (measured with each
 station's part fixed before the solve, the form before this one).
 
-What is left: on heaps the hull rides lower, for a cause not traced; a board under a parked track
-slides about 20 cm in half a minute, which the owner accepted on 2026-12-26 as imperceptible in
-battle; one heap start of nine never rests; and a plank on bricks can jump under a creeping tank
-until timber breaks (#436). The measurements and the costs are the design doc's
+A board under a parked track slides, which the owner accepted on 2026-12-26 as imperceptible in
+battle. What else is left, the measurements and the costs are the design doc's
 (`.agents/docs/design/track-model/track-contact.md`), under *Pinning*.
 
 ## Decision

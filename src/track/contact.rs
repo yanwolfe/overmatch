@@ -869,7 +869,8 @@ fn read_late(
     if sources.is_empty() {
         return; // Every tank in the solver was read at Read.
     }
-    // Its sleeping supports wake through the commit's force (`commit`).
+    // A sleeping dynamic support that is not loose wakes through the commit's force (`commit`); a
+    // loose piece wakes with the tank's island, through the run's contact.
     let (readings, solids) = ground.read(&sources, &bodies.p0());
     let mut tanks = bodies.p1();
     for (source, reading) in sources.iter().zip(readings) {
