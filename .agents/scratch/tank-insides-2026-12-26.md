@@ -12,6 +12,20 @@ Rounds meet simple, honest shapes; the eye gets the detail. We start with shells
 
 Thin skins, such as fuel tanks and bins, stay decoration for now. Debris in our game stops at the first hard face, however thin, so a 3 mm sheet would shield the crew like armour.
 
+**Sharpened by the owner the same evening, after looking inside the T-34:** two models on top of each other. "have the detailed, pretty
+model [...] then, have a ballistic proxy, just like we have shadow proxies - that are the simpler shapes without the bells and whistles, that
+outline the critical body of the component." So for what is inside:
+
+- **Drawn:** the detailed model, as fine as we like and free of the closed-shell rules. Never met by a round.
+- **Met by rounds:** a hidden closed shape along the component's real outline, within the same 5 cm, never drawn in play.
+- **Armour stays one shape,** drawn and met alike: a player aims at what they see.
+- **The X-ray and the inspection may draw the hidden shape on a hit,** so what is seen never argues with what counted.
+- **One job, one pool:** main clutch, gearbox and both steering clutches are one transmission, since a hit through any of them stops the drive.
+
+In the data (a proposal for #492): the volume keeps the component's name (`Engine`, `Gunner`), and its row names the node drawn in its place
+(`look: "Engine_Look"`). A row without one is drawn itself, as armour is. The transmission is one node of several closed bodies, which the bake
+already reads. The bake refuses a look farther than 5 cm outside its volume, or one that moves with another part.
+
 ## The parts
 
 | Part | What rounds meet | Drawn over it | What its loss costs |
