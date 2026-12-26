@@ -3365,12 +3365,13 @@ mod tests {
     }
 
     /// A strong engine cannot drive through drag above grip. Inside the numerical fade,
-    /// crawl follows the smaller of engine pull and grip; an affordable launch leaves it.
+    /// crawl follows the smaller of engine pull and the grip its spinning belts' shoes gain; an
+    /// affordable launch leaves it.
     /// Fixture: compact drivetrain and fixed footprint, varied pressure and ground grip, through
     /// the shipped pass and drivetrain.
     #[test]
     fn a_pressure_heavy_construction_stalls_in_the_rolling_fade() {
-        use super::super::contact::forces::ROLLING_FADE_SPEED;
+        use super::super::contact::forces::{ROLLING_FADE_SPEED, strength_slide_m};
         use super::super::oracle::{BlockField, TerrainBlock};
         let pressure_of = |kind: &Kind| {
             let grip = kind.running_gear().params.grip;
@@ -3483,9 +3484,25 @@ mod tests {
                     // contacts carry or the engine's pull; the stations' passing ripple about that
                     // speed is an observation.
                     let limit = engine_pull.min(late_grip);
+                    // DERIVED: a shoe gains the whole grip as it slides, so over the slide it makes
+                    // while down it lacks on average at most the strength slide's share of that.
+                    let lacking = if case == "grip" {
+                        let world = hull.app.world();
+                        let belt = world.get::<TrackDrive>(hull.root).unwrap().sides[0].speed;
+                        let contacts = &world.get::<TrackContacts>(hull.root).unwrap().0[0];
+                        let ahead = |c: &BeltContact| c.point.z;
+                        let front = contacts.iter().map(ahead).fold(f32::INFINITY, f32::min);
+                        let rear = (contacts.iter().map(ahead)).fold(f32::NEG_INFINITY, f32::max);
+                        let slide = (rear - front) * (belt - hull.speed) / belt;
+                        assert!(slide > 0.0, "a grip-limited belt spins under its hull");
+                        limit * (strength_slide_m() / slide).min(1.0)
+                    } else {
+                        0.0
+                    };
                     assert!(
-                        (late_drag - limit).abs() < force_precision,
-                        "{case}: the crawl's drag {late_drag} N must meet the limiting force {limit} N"
+                        late_drag < limit + force_precision
+                            && late_drag > limit - lacking - force_precision,
+                        "{case}: the crawl's drag {late_drag} N must meet the limiting force {limit} N, less at most {lacking} N its shoes have yet to gain"
                     );
                     assert!(
                         late_force.abs() < force_precision,

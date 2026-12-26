@@ -103,6 +103,12 @@ fn strength_at(slid: f32) -> f32 {
     -(-slid / grip_law().strength_slide_m.value).exp_m1()
 }
 
+/// The slide [`strength_at`] is read against (m), for a test that derives a shortfall from it.
+#[cfg(test)]
+pub(crate) fn strength_slide_m() -> f32 {
+    grip_law().strength_slide_m.value
+}
+
 /// Shared running-gear resistance on undeforming support; ground totals already include it.
 pub(crate) fn rigid_rolling_resistance() -> f32 {
     grip_law().rigid_rolling_resistance.value
@@ -3044,7 +3050,8 @@ mod tests {
     ///
     /// FIXTURE DATA: the rig's 2 m pad 5 mm into flat ground, its 500 kg belt, a hull whose weight
     /// is the pad's support load, from 3 m/s, on two grounds of rolling resistance 0.05 and 0.15
-    /// (grip 0.9). 2 % covers the grip's slip transient.
+    /// (grip 0.9). 2 % covers the belt's slip against its hull: the shoes it stood on carry its
+    /// inertia at once, those laid after them only once they have slid.
     #[test]
     fn the_same_vehicle_coasts_to_rest_over_the_distances_its_ground_derives() {
         let coast = |c_rr: f32| {
@@ -3067,18 +3074,15 @@ mod tests {
             let mut hull = v0;
             let mut distance = 0.0;
             let mut mass = 0.0;
-            // The pad's support load varies from tick to tick as its stations advect (MEASURED:
-            // the coast's mean is 8.7 % below the first tick's on this pad), so the derivation
-            // reads the mean the rolling resistance acted on.
-            let (mut load_sum, mut ticks) = (0.0, 0.0);
+            // The pad's support load varies from tick to tick as its stations advect, so the
+            // derivation reads the mean over the travel, which the resistance's work is done over.
+            let mut load_travel = 0.0;
             for tick in 0..20_000 {
                 let report = grounded_tick(&oracle, &mut state, &mut elems, hull);
                 let load: f32 = report.contacts.iter().map(|c| c.load).sum();
                 if tick == 0 {
                     mass = load / crate::track::derive::G;
                 }
-                load_sum += load;
-                ticks += 1.0;
                 let push: f32 = report
                     .contacts
                     .iter()
@@ -3094,6 +3098,7 @@ mod tests {
                 state.speed -= reaction * dt / (inertia + slope.belt * dt);
                 state.phase += f64::from(state.speed * dt);
                 distance += hull * dt;
+                load_travel += load * hull * dt;
                 if hull.abs() < 1e-4 && state.speed.abs() < 1e-4 {
                     state.speed = 0.0;
                     let at_rest = grounded_tick(&oracle, &mut state, &mut elems, 0.0);
@@ -3104,8 +3109,10 @@ mod tests {
                             .all(|c| c.rolling_force == Vec3::ZERO),
                         "a vehicle at rest takes no rolling resistance"
                     );
-                    let a = c_rr * (load_sum / ticks) / (mass + inertia);
-                    let derived = (v0 * v0 + ROLLING_FADE_SPEED * ROLLING_FADE_SPEED) / (2.0 * a);
+                    let a = c_rr * (load_travel / distance) / (mass + inertia);
+                    // Travel at each tick's closing speed is half a tick's short of the integral.
+                    let derived = (v0 * v0 + ROLLING_FADE_SPEED * ROLLING_FADE_SPEED) / (2.0 * a)
+                        - 0.5 * v0 * dt;
                     return (distance, derived);
                 }
             }
