@@ -1,13 +1,11 @@
 # Weapon gate is tick-correlated authority state
 
-> **Status: accepted; shipped in declared `PROTOCOL_REV = 17`. Owner-prediction half
-> superseded by [[0037-one-authoritative-timeline-and-view-overlays]]** (2026-08-15): the wire
-> shape survives verbatim (one atomic gate, absolute `ready_tick`, arrival never writes live
-> sim). The client matures its owner-private copy for the status panel
-> (READY, reload and swap countdowns, belt count); only the server fires.
-> **What the gate holds is now `src/tank/loading.rs`'s** (`PROTOCOL_REV` 118, `design/loading.md`): the
-> gun's shells, or a belt, and the crew's work as what was left of it at one tick and its rate. No
-> deadline is stored; that the gate is one owner-private value, read at the clock, stands.
+> **Status: accepted; shipped in declared `PROTOCOL_REV = 17`, two parts superseded since.** The
+> owner-prediction half by [[0037-one-authoritative-timeline-and-view-overlays]] (2026-08-15): only
+> the server fires, and the client reads its copy at its clock. What the gate holds by
+> `src/tank/loading.rs` (`design/loading.md`): the gun's shells or a belt, and the crew's work as
+> what was left of it at one tick and its rate, so no deadline is stored. That the gate is one
+> owner-private value whose arrival never writes live sim stands.
 
 The complete decision that permits a weapon to fire is one root-resident `WeaponGate`, replicated
 by the authority and predicted by the owner. Its per-slot state is an absolute `ready_tick`, a

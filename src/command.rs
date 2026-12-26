@@ -250,7 +250,7 @@ pub enum CrewSwap {
 
 /// One pick among one weapon's rounds: its slot ([`WeaponIndex`], the name-sorted order) and the
 /// round's index in [`Weapon::rounds`]. What it does is the authority's to say
-/// (`crate::tank::loading`): the first press marks the next load, the second swaps the round in.
+/// ([`crate::tank::WeaponGateState::picked`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Reflect)]
 pub struct RoundSelect {
     pub weapon: u8,

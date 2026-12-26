@@ -198,7 +198,7 @@ fn select_on_hud(
         let index = u8::try_from(index).expect("WeaponSpec admission bounds round indices to u8");
         let state = &mut gate.weapons[slot.0];
         if state.next() != index {
-            // The shell stays in the gun, so no crew's rate enters.
+            // A first pick begins no work, so no crew's rate enters.
             let now = crate::sim_tick::SimTick::new(0);
             *state = state
                 .picked(weapon, now, index, |_| 0.0)

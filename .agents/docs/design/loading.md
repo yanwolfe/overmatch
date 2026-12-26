@@ -10,7 +10,7 @@ The owner played this on a page and approved it on 2026-12-27 ("gorgeous, it's r
 2. **Kinds are pools.** The tank counts how many shells lie in each group, and how many of each kind it has left. Which kind lies in which place is not known and not shown.
 3. **A shot starts the next load by itself**, of the kind marked as next. When that kind has run out, the first kind that is left becomes the next.
 4. **Changing your mind undoes the load.** Picking another kind while a hand loads runs the progress back to 0 at twice the speed, and then the new load starts. Picking the first kind again turns it round where it is.
-5. **With a shell in the gun, the first press only marks the next one.** A second press takes the loaded shell out, and then loads the marked one. A shell taken out goes back where it came from, or further back if that group is full, so changing your mind never beats waiting.
+5. **With a shell in the gun, the first press only marks the next one.** A second press takes the loaded shell out, and then loads the marked one. A shell taken out goes back where it came from, or further back if that group is full, so changing your mind never beats waiting. How long that takes goes by the way it came, also when it ends up further back.
 6. **A machine commits.** A load that a drum or a wheel has begun finishes; another pick only marks the next. Taking a shell out behind a machine is slow work by hand for the commander, and can be turned round like any other.
 7. **The ready group refills.** One shell at a time moves from further back into it, until it is full or nothing is left further back.
    - *When the refill leaves the gun manned* (a loader does it), it runs by itself. It is on by default. It starts after the loader has rested 2 seconds with nothing else to do. A shot ends it at once, and that shell starts over.
@@ -77,19 +77,15 @@ Laws of the game, the same for every tank and none of them measured: undoing at 
 
 ### The two tanks in the game
 
+The tanks' sheets state the main gun's numbers and where each comes from. For the machine guns, until step 2:
+
 | | T-34-85 | Tiger 1 | Where it comes from |
 |---|---|---|---|
-| Ready places | 16 in the turret | 64 in the hull sides | the sheets name their sources |
-| Further back | 39 | 28 | the same |
-| Load, ready | 3 s | 3.5 s | placeholders |
-| Load, further back | 5.5 s | 6 s | T-34-85: keeps the ratio of one trial, 4.6 against 2.5 shots a minute with a 100 mm gun in this turret. Tiger: a placeholder |
-| Refill, a shell | 5.5 s | 6 s | placeholders |
-| Usual load | 14 AP, 36 HE (at most 50) | 61, 23, 8 | the sheets |
 | Machine-gun unit | drum of 63 | bag of 150 | today's data |
 | In the guns, and spare | 1 and 1, 28 spare | 1 and 1, 30 spare | T-34-85: 30 drums reported. Tiger: 32 bags, unchecked |
 | Changing a unit | 3.5 s | 3.5 s | today's number |
 
-The T-34-85 has 55 places. The 50 here leave out the five for its sub-calibre rounds, which the game does not have. Decided: its data states 55 places, since a place is a fact about the tank and the same cartridge fits it, and a usual load of 50.
+The T-34-85 has 55 places. The 50 here leave out the five for its sub-calibre rounds, which the game does not have. Decided: its data states 55 places, since a place is a fact about the tank and the same cartridge fits it, and a usual load of 50. At most 50 of them are HE, the longer shell; that limit comes with step 3, its first reader.
 
 The page also runs a Merkava Mk 1, an AMX-13, a T-72 and an M60A2, to show that the rule fits them. Their numbers are mostly placeholders and are not proposed for the game.
 
@@ -104,8 +100,8 @@ The page also runs a Merkava Mk 1, an AMX-13, a T-72 and an M60A2, to show that 
 
 **The order.** Each step can be played by itself.
 
-1. Built: counts that are real, groups with their seconds, hand loading with undo, the loader's refill, number keys, and the display (`src/tank/loading.rs`, `src/loading_hud.rs`). The bars show today's belts until step 2.
-2. The shared machine-gun pool and changing half-used units.
+1. Built: counts that are real, groups with their seconds, hand loading with undo, the loader's refill, number keys, and the display (`src/tank/loading.rs`, `src/loading_hud.rs`). The bars show today's belts until step 2, and rule 8 holds for the main gun alone: whoever loads it can change a belt at the same time.
+2. The shared machine-gun pool, changing half-used units, and one job at a time for each person.
 3. The load chosen in the Garage.
 4. The action wheel with its one order. The refill is on by default, so nothing waits for it.
 5. With the first tank that a machine loads: committing, the crew's refill and calling them back, the magazine on the right arc. Neither tank in the game needs it, so it would be code without a user until then. The same goes for main boxes and roof guns.

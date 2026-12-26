@@ -200,10 +200,10 @@ The barrel's rearward kick on firing and its damped spring back to battery — a
 The barrel's rest (fully forward) position, to which recoil returns. "Return to battery."
 
 **Weapon gate**:
-The complete authority-owned state that decides whether one weapon slot may fire: its absolute
-next-ready simulation tick and, for an automatic weapon, its belt count. The client reads it as a
-legality report; it is not predicted (ADR-0029's wire shape; ADR-0037 dissolved the owner-prediction
-half).
+The complete authority-owned state that decides whether one weapon slot may fire and what: a gun's
+shells, in the gun, in hand and in their places, or a belt and the tick its mechanism is ready
+again, with the crew's work on either (`src/tank/loading.rs`). The client reads it at its clock; it
+is not predicted.
 _Avoid_: reload timer (the gate also covers cyclic readiness and belt swaps), belt snapshot
 
 **Stabilization**:
@@ -386,7 +386,7 @@ A gun's list of every round it can chamber, each with the muzzle speed the gun g
 A gun on a tank — an entry of the tank file's `weapons`, naming its gun by key: its trigger, its rig handles (muzzle, recoiling barrel), the crew that fire and load it, its reload or belt, its recoil response and its **stowage**. Not a separate entity.
 
 **Stowage**:
-The rounds a tank actually carries for a mount, and how many of each; the first is the round loaded at spawn. Every stowed round is one the mount's gun chambers, and a tank has no round it does not stow. The counts are read by no reserve yet.
+The rounds a tank actually carries for a mount, and how many of each; the first is the round loaded at spawn. Every stowed round is one the mount's gun chambers, and a tank has no round it does not stow. A gun loaded shell by shell fires no more than its counts; a belt's are read by nothing yet.
 
 ## Armor & penetration
 

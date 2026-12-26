@@ -22,8 +22,8 @@ then swallowed the resent keyed announcement.
 **Playtest decision:** omit an own automatic round when every announcement copy is lost. ADR-0021
 permits automatic visual expiry but leaves failure presentation to playtest; it does not decide
 this omission. [Fork F4](../../scratch/playtest-forks/README.md#f4--automatic-fire-continuity)
-owns that choice for owners and observers. The local reload view still consumes and confirms belt
-counts; its unconfirmed-reload refresh does not prove refusal or announcement loss.
+owns that choice for owners and observers. The belt count is the authority's, replicated apart from
+the announcement: that it drops proves no announcement, and that none came proves no refusal.
 
 Rejected alternatives:
 
@@ -53,10 +53,10 @@ and tracer phase call for it. Reliable paths join independently of announcement 
 | Late within the cue window | Round catches up along its path; flash and report, recoil if configured. | Round catches up along its path; flash, report and barrel recoil. |
 | Late past the cue window, within the catch-up horizon | Round catches up along its path; no flash or report; recoil if configured. | Round catches up along its path; no flash or report; late barrel recoil. |
 | Late past the catch-up horizon | No round, flash, report or recoil; traced as `stale_release`. | Same omission and diagnostic. |
-| All announcement copies lost | No round, flash, report or recoil. The belt count still drops with local cadence and authoritative confirmation. A reliable damage confirmation may show a hit marker for a round never drawn; its path waits unused until expiry. | A live connection repairs the reliable announcement: it can be late, including past the catch-up horizon, but is not permanently lost. A disconnected connection promises no further presentation. |
+| All announcement copies lost | No round, flash, report or recoil. The belt count still drops as the authority sends it. A reliable damage confirmation may show a hit marker for a round never drawn; its path waits unused until expiry. | A live connection repairs the reliable announcement: it can be late, including past the catch-up horizon, but is not permanently lost. A disconnected connection promises no further presentation. |
 
-The machine-gun belt display follows cadence in every row, independently of the announcement; it
-can drop before the round appears. The main gun shows reload state rather than a belt count.
+The machine gun's bar follows the replicated belt in every row, independently of the announcement;
+it can drop before the round appears. So can the main gun's count and arc.
 For either gun, a reliable damage confirmation is independent of presentation: a hit marker can
 appear even when no round was drawn. A correlated loss window during an own automatic burst can
 therefore leave gaps in tracer and sound while the belt display continues counting down.

@@ -570,8 +570,8 @@ fn check_racks(racks: &Racks, weapon: &WeaponSpec) -> Result<(), String> {
             }
             if !to_load.contains(&part) {
                 return Err(format!(
-                    "Single.refill.by names {part:?}, which the mount's load does not — a refill \
-                     that goes on while the gun is loaded is not built; name whoever loads"
+                    "Single.refill.by names {part:?}, which the mount's load does not — a refill is \
+                     the loader's work between two loads; name whoever loads"
                 ));
             }
         }
