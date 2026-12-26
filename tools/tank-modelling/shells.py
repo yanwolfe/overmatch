@@ -132,10 +132,35 @@ def crossings(points, triangles):
     return found
 
 
+def placed(tree):
+    """Each node's matrix in the model's own frame, composed down from the scene's roots."""
+    nodes, matrices = tree["nodes"], {}
+    children = {child for node in nodes for child in node.get("children", [])}
+    left = [(i, np.eye(4)) for i in range(len(nodes)) if i not in children]
+    while left:
+        i, parent = left.pop()
+        node, own = nodes[i], np.eye(4)
+        if "matrix" in node:
+            own = np.array(node["matrix"], float).reshape(4, 4).T
+        else:
+            x, y, z, w = node.get("rotation", [0, 0, 0, 1])
+            turn = [
+                [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+            ]
+            own[:3, :3] = np.array(turn) * node.get("scale", [1, 1, 1])
+            own[:3, 3] = node.get("translation", [0, 0, 0])
+        matrices[i] = parent @ own
+        left += [(child, matrices[i]) for child in node.get("children", [])]
+    return matrices
+
+
 def main(path):
     tree, accessor = read(path)
+    matrices = placed(tree)
     verdicts, refused = {}, 0
-    for node in tree["nodes"]:
+    for i, node in enumerate(tree["nodes"]):
         for n, part in enumerate(tree["meshes"][node["mesh"]]["primitives"] if "mesh" in node else []):
             key = part["attributes"]["POSITION"], part["indices"]
             if key not in verdicts:
@@ -146,8 +171,7 @@ def main(path):
                 verdicts[key] = pairs and (len(pairs), points[triangles[list(pairs[0])]].tolist())
             if verdicts[key]:
                 count, first = verdicts[key]
-                at = node.get("translation", [0, 0, 0])
-                corners = [[tuple(round((v + o) * 1000, 1) for v, o in zip(p, at)) for p in t] for t in first]
+                corners = [[tuple((matrices[i] @ [*p, 1] * 1000).round(1).tolist()[:3]) for p in t] for t in first]
                 print(f"CROSSES ITSELF {node['name']} part {n}: {count} pairs, the first (mm, game frame) {corners}")
                 refused += 1
     print(f"{len(verdicts)} shapes, refused: {refused}")

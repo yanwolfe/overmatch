@@ -35,8 +35,10 @@ The captured tank stood about 25 low on its springs: its sheets give 1776 for th
   a second model with an interior: axles 1, 3, 5, 7 at 1261, 1375, 1708; axles 2, 4, 6, 8 at 1148, 1483, 1597.
 
 ## Turret (D unless it says otherwise)
-- Wall 82 (R): radius 1160 about the axis, sides closing to 842 half width at y 1069; cheeks end at y 1180.
-- Roof: 2628 as far as y 196, falling to 2494 at y 1099; 26 thick (R).
+- Wall 80: radius 1160 about the axis, sides closing to 842 half width at y 1069; cheeks end at y 1180.
+- Roof: 2628 as far as y 196, falling to 2494 at y 1099; 25 thick. The 1943 report measured 82 on the wall and 26 on the
+  roof. On the hull it measured 102, 82, 63 and 26 where the drawings give 100, 80, 60 and 25, so these are plates ordered at 80 and 25 as they were rolled. The
+  model has the ordered sizes everywhere.
 - Gun: pivot y 1050, z 2207; bore 52 right of the hull's middle. Sight openings 417 and 499 left of the bore, 67 above it. Coaxial gun 453 right, 66 above.
 - Mantlet 787 half width, y 1185 to 1277, the middle to 1370. Behind it an open slot about 95 wide; its neck is round about the pivot, 193 radius (M: 197). The barrel slides in the sleeve bolted to it: bore 116.5 round a barrel of 115 (open: a close bearing; 7 of air let rounds slide along the barrel into the turret).
 - Cupola: middle (-535, -555), radius 440, z 2635 to 2905; top 15, wall 50 to 80, 508 inside (R). Hatch radius 280.
@@ -49,5 +51,7 @@ The captured tank stood about 25 low on its springs: its sheets give 1776 for th
 - Open: the rods' length, the shovel's shape, the antenna's length, the jack block's height. Left out: the crowbar, the turret's rear lifting lug inside the bin.
 
 ## Still open
+- One known route in the game's damage model: through the open slot behind the mantlet a round can reach a crew box. With 1,000,000 rays a seed, seeds 7 and 11
+  find none; seed 1 finds one, ray 599258: the MG 34's 7.92 mm AP reaches the loader's box (MEASURED). The real slot is open too, so it stays.
 - The British sheets put the sprocket 48 low where the belly is 38 low: 10 are unexplained.
 - Chassis 250122 left the works with an HL 210; the sheet drives with an HL 230.

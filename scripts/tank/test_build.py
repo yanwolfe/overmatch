@@ -305,32 +305,27 @@ class CensusLaw(unittest.TestCase):
         self.assertNotIn("digest", wheel)
 
 
-class TigerCensus(unittest.TestCase):
-    """The shipped tank, which is the census the projection was cut against.
+class ShippedCensus(unittest.TestCase):
+    """Every shipped tank, over the DOOR-OWNED PREFIX of its view artifact: its rung records are
+    meshes too, and the source census is what `strip_rungs` returns."""
 
-    Over the DOOR-OWNED PREFIX of the tracked model: the tiger is a view artifact now, so its rung
-    records are meshes too and the source census is what `strip_rungs` returns.
-    """
-
-    @unittest.skipUnless(os.path.isfile(TIGER), "the tracked tiger glb is not hydrated")
     def test_every_shipped_primitive_is_eligible(self):
-        with open(TIGER, "rb") as handle:
-            blob = handle.read()
-        cert_path = TRIO.paths(TIGER)[2]
-        certified = None
-        if os.path.isfile(cert_path):
-            with open(cert_path, encoding="utf-8") as handle:
-                certified = json.load(handle)["mesh_count"]
-            blob = TRIO.strip_rungs(blob, certified)
-        js, binary = measure.glb_chunks_from_bytes(blob, TIGER)
-        rows = TRIO.census(js, binary)
-        if certified is not None:
-            self.assertEqual(len(js["meshes"]), certified, "the stripped prefix is the certified source")
-        self.assertEqual(
-            len(rows), sum(len(mesh["primitives"]) for mesh in js["meshes"]),
-            "the census holds one row per primitive of every mesh",
-        )
-        self.assertEqual([row["chain"] for row in rows if "refusal" in row], [])
+        for cert_path in sorted(glob.glob(os.path.join(ROOT, "assets", "*", "*.lod.json"))):
+            with self.subTest(os.path.basename(cert_path)):
+                with open(cert_path, encoding="utf-8") as handle:
+                    certified = json.load(handle)["mesh_count"]
+                view_path = cert_path.replace(".lod.json", ".glb")
+                with open(view_path, "rb") as handle:
+                    blob = TRIO.strip_rungs(handle.read(), certified)
+                js, binary = measure.glb_chunks_from_bytes(blob, view_path)
+                rows = TRIO.census(js, binary)
+                self.assertEqual(len(js["meshes"]), certified,
+                                 "the stripped prefix is the certified source")
+                self.assertEqual(
+                    len(rows), sum(len(mesh["primitives"]) for mesh in js["meshes"]),
+                    "the census holds one row per primitive of every mesh",
+                )
+                self.assertEqual([row["chain"] for row in rows if "refusal" in row], [])
 
 
 # ── embedding and stripping ──────────────────────────────────────────────────────────────────────
@@ -809,6 +804,14 @@ class PartitionLaw(unittest.TestCase):
     def test_the_split_is_a_function_of_the_inputs_and_not_of_their_order(self):
         self.assertEqual(build.partition(self.digests, self.sizes, 4),
                          build.partition(self.digests[::-1], self.sizes, 4))
+
+    def test_only_the_named_chains_are_cut_and_an_unknown_name_refuses(self):
+        """A misspelt `--only` would otherwise ship a tank whose certificate lacks the chain asked for."""
+        groups = {"b": ["Link#0"], "a": ["Wheel#0", "Wheel#1"], "c": ["Hull#0"]}
+        self.assertEqual(build.to_cut(groups, []), ["a", "b", "c"])
+        self.assertEqual(build.to_cut(groups, ["Link#0", "Wheel#1"]), ["a", "b"])
+        with self.assertRaises(build.Refused):
+            build.to_cut(groups, ["Link#0", "Lnik#0"])
 
     def test_assembly_reads_the_representative_name_and_never_the_split(self):
         rows, records, directory = cut_corpus()

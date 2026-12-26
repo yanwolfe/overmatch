@@ -26,14 +26,17 @@
 //!
 //! # What a FINDING is
 //!
-//! A shot that pays for the armour and empties a station's HP pool is the game working. A finding is a ray along which the FLOOR PROBE — the probe round of least
-//! capability, at the speed where its capability is the gate floor — puts a positive chord into a
-//! crew or ammunition volume before it stops: an effectively unarmoured route. Each one is measured
-//! against the whole gun list, each round driven through the same mechanism (§13.5's caliber gate: a
-//! big disc engages the rim of a small opening and pays for it, a small one flies through), reported
-//! with its admitting caliber, and then it FAILS THE GATE BY NAME. There is no exemption channel: a
-//! corridor is a defect in the model, and the fix is in the model. A walk error met on a driven
-//! flight is a gate failure too, never a non-admission.
+//! A shot that pays for the armour and empties a station's HP pool is the game working. A finding
+//! is a ray along which the FLOOR PROBE — the probe round of least capability, at the speed where
+//! its capability is the gate floor — puts a positive chord into a crew or ammunition volume before
+//! it stops: an effectively unarmoured route. Each one is measured against the whole gun list, each
+//! round driven through the same mechanism (§13.5's caliber gate: a big disc engages the rim of a
+//! small opening and pays for it, a small one flies through), reported with its admitting caliber,
+//! and then it FAILS THE GATE BY NAME. There is no exemption channel: a corridor is a defect in the
+//! model, and the fix is in the model. The one route that may stay is a line or two in several
+//! million through a clearance the real vehicle has, once that tank's measurement notes give its
+//! seed, ray, round, box and cause; the gate still names it. A walk error met on a driven flight is
+//! a gate failure too, never a non-admission.
 //!
 //! # Determinism
 //!

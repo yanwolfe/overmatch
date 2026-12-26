@@ -10,7 +10,7 @@ and nothing else.
 
 THE SEAM IS THE PRIMITIVE (ADR 0035). ADR 0033 §10's multi-primitive refusal is retired here: a
 mesh's primitives are addressed one at a time, so a multi-material object is several chains rather
-than a refusal, and the three multi-primitive tiger meshes carry 48 % of its unique triangles.
+than a refusal.
 
 RUNG 0 IS THE DECODED SHIPPED PRIMITIVE. The candidate this reads is the one the door just certified
 and the one that ships, so the surface every deviation is measured against is the surface that

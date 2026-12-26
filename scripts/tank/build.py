@@ -1,6 +1,6 @@
 """build.py — the tank build: one command per tank, three artifacts (ADR 0035).
 
-    python3 scripts/tank/build.py build  assets/<id>/<id>.blend
+    python3 scripts/tank/build.py build  assets/<id>/<id>.blend [--only <mesh>#<primitive>]
     python3 scripts/tank/build.py verify assets/<id>/<id>.blend
     python3 scripts/tank/build.py lint   assets/<id>/<id>.blend
 
@@ -17,7 +17,8 @@ WHAT `build` DOES, IN ORDER
    is several chains and not a refusal — grouped by SOURCE-GEOMETRY DIGEST, so geometry that ships
    twice is searched once;
 3. per digest, a chain cut by `scripts/tank/chains.py` inside Blender, or the one a previous build
-   left in the cache under (digest, search fingerprint);
+   left in the cache under (digest, search fingerprint). `--only` names the chains to cut, and every
+   other part is drawn whole at every distance;
 4. the rungs appended to the candidate as additional mesh records — the view artifact;
 5. the byte-strip of that — the sim artifact;
 6. the four-field certificate;
@@ -94,8 +95,7 @@ PIPELINE_SOURCES = SEARCH_SOURCES + (
 RECORD = "chain.json"
 
 #: How many chains are cut at once by default. MEASURED (ADR 0035's YAGNI condition, satisfied by
-#: measurement): the serial cold tiger is over an hour, one primitive of it — the 13 171-triangle,
-#: 8 029 mm, 95-component `Hull_Decor#1` the widened seam admits — being most of that. Eight
+#: measurement): a serial cold build is over an hour, one large primitive being most of that. Eight
 #: workers on a 4P+6E machine hold the wall clock at that one chain's own cost.
 #:
 #: IT IS NOT A CORRECTNESS LEVER. The buckets are LPT over triangle counts and the assembly order is
@@ -130,6 +130,14 @@ SIM_NOT_DERIVED = Check(
     law="the sim artifact is the byte-strip of the certified view artifact — rung-0 geometry and "
         "material names, no textures, no UVs, no rungs — and its geometry accessors carry the view "
         "artifact's own bytes",
+)
+
+
+UNKNOWN_CHAIN = Check(
+    id="build.unknown-chain",
+    stage=Stage.DERIVATION,
+    severity=Severity.ERROR,
+    law="every chain `--only` names is a primitive the source produces and the census can certify",
 )
 
 
@@ -406,6 +414,19 @@ def cut_chains(root: str, blender: str, candidate: str, digests: List[str],
     return {digest: cached_record(cache, digest) for digest in digests}
 
 
+def to_cut(groups: Dict[str, List[str]], only: List[str]) -> List[str]:
+    """The digests whose chains this build ships: those `only` names a key of, or all when it names
+    none. A geometry two meshes share is cut for both or for neither."""
+    unknown = sorted(set(only) - {key for keys in groups.values() for key in keys})
+    if unknown:
+        raise Refused("chains", [finding(
+            UNKNOWN_CHAIN, Subject(SubjectKind.MESH, ", ".join(unknown)),
+            "the source holds no certifiable primitive of this name",
+            "name a chain as <mesh>#<primitive index>",
+        )])
+    return sorted(digest for digest, keys in groups.items() if not only or set(only) & set(keys))
+
+
 # ── assembling the trio ──────────────────────────────────────────────────────────────────────────
 
 def assemble(candidate_blob: bytes, rows: List[dict], records: Dict[str, dict], cache: str):
@@ -485,7 +506,7 @@ def staged_candidate(blend: str, spec: str, glb: str, root: str, work: str, blen
 
 
 def build(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
-          jobs: int, timeline: Timeline) -> int:
+          jobs: int, only: List[str], timeline: Timeline) -> int:
     with timeline.stage("door (export chain)"):
         candidate = staged_candidate(blend, spec, glb, root, work, blender)
     with open(candidate, "rb") as handle:
@@ -506,7 +527,9 @@ def build(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
 
     with timeline.stage("chains (directed search)"):
         cache = os.path.join(cache_root(), search_digest()[:16])
-        records = cut_chains(root, blender, candidate, sorted(groups), sizes, cache, jobs)
+        chosen = to_cut(groups, only)
+        records = {digest: {"rungs": []} for digest in groups}
+        records.update(cut_chains(root, blender, candidate, chosen, sizes, cache, jobs))
 
     with timeline.stage("assemble"):
         view_blob, mesh_count, chains = assemble(candidate_blob, rows, records, cache)
@@ -635,15 +658,21 @@ def parse(argv: Optional[List[str]] = None):
     parser.add_argument("--jobs", type=int, default=DEFAULT_JOBS,
                         help="how many Blender processes cut chains at once; the assembly order "
                              "does not read it, so the trio is the same bytes at any value")
+    parser.add_argument("--only", action="append", default=[], metavar="MESH#PRIMITIVE",
+                        help="build: cut this chain and no other but those named the same way; "
+                             "the parts left out are drawn whole at every distance")
     parser.add_argument("--spec", help="TEST ONLY: the spec sheet, which otherwise derives from "
                                        "the blend's stem")
     parser.add_argument("--glb", help="TEST ONLY: the tracked model, which otherwise derives from "
                                       "the blend's stem")
-    return parser.parse_args(argv)
+    arguments = parser.parse_args(argv)
+    if arguments.only and arguments.mode != "build":
+        parser.error("--only chooses what `build` cuts")
+    return arguments
 
 
 def run(mode: str, blend: str, spec: Optional[str] = None, glb: Optional[str] = None,
-        jobs: int = 1) -> int:
+        jobs: int = 1, only: Optional[List[str]] = None) -> int:
     """One invocation. Returns the exit code: non-zero exactly when a stage refused."""
     blend = os.path.abspath(blend)
     stem = os.path.splitext(blend)[0]
@@ -660,7 +689,7 @@ def run(mode: str, blend: str, spec: Optional[str] = None, glb: Optional[str] = 
             root = asset_door.repo_root()
             with tempfile.TemporaryDirectory(prefix="tank-build-") as work:
                 if mode == "build":
-                    build(blend, spec, glb, root, work, blender, jobs, timeline)
+                    build(blend, spec, glb, root, work, blender, jobs, only or [], timeline)
                 else:
                     verify(blend, spec, glb, root, work, blender, timeline)
         except Refused as refusal:
@@ -681,7 +710,8 @@ def run(mode: str, blend: str, spec: Optional[str] = None, glb: Optional[str] = 
 
 def main() -> int:
     arguments = parse()
-    return run(arguments.mode, arguments.blend, arguments.spec, arguments.glb, arguments.jobs)
+    return run(arguments.mode, arguments.blend, arguments.spec, arguments.glb, arguments.jobs,
+               arguments.only)
 
 
 if __name__ == "__main__":

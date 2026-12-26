@@ -3,8 +3,9 @@ TankSpec(
     // The name a player reads for this vehicle (knockout feed, pen cam).
     display_name: "Tiger I",
     mass: 57_000.0,
-    // DERIVED: the box whose moments the vehicle has: this model's listed solids as steel (40.8 t), the links
-    // (5.8 t) where they lie, and the 10.3 t not modelled as an even block filling the lower hull, a StandIn.
+    // DERIVED: the box whose moments the vehicle has: this model's listed armour, gun and running gear as steel
+    // (40.8 t), the links (5.8 t) where they lie, and the other 10.3 t, engine and gearbox included, as an even
+    // block filling the lower hull, a StandIn.
     // The model's Center_Of_Mass follows from the same three. Weighing would settle both.
     inertia_extents: (3.5, 2.3, 5.7),
     // The game's damage model (game state only): the detached assembly's free body, mass in kg
@@ -42,7 +43,8 @@ TankSpec(
         // magnitudes named for their direction — a signed pair here is a sign convention waiting
         // to be read backwards.
         //   inward  40° — the WRAP direction: every wheel the belt bends around costs a fold this
-        //           way (the tightest, the idler, demands 19.67°).
+        //           way (the tightest, the idler, demands
+        //           19.96°: a 0.130 m pitch on its 0.375 m pin radius).
         //   outward 18° — a return run sagging, a shoe cresting a rock.
         // HAND-MEASURED in Blender on an earlier shoe. This one, turned about the shared pin in steps of
         // 3°, first meets its neighbour between 42° and 45° inward and between 18° and 21° outward, so the
@@ -246,9 +248,7 @@ TankSpec(
         "Hull_Visor_Backing":      (main: true),
         "Hull_Visor_Lower":        (main: true),
         "Hull_Visor_Upper":        (main: true),
-        "Jack_Block_Holder":       (main: true),
         "Loader_Hatch":            (main: true),
-        "Loader_Hatch_Frame":      (main: true),
         "Turret_Bottom":           (main: true),
         "Turret_Escape_Hatch":     (main: true),
         "Turret_Fan_Cover":        (main: true),
@@ -308,6 +308,8 @@ TankSpec(
         "Hull_Visor_Frame":        (external: true),
         "Idler_Crank_L":           (external: true),
         "Idler_Crank_R":           (external: true),
+        "Jack_Block_Holder":       (external: true),
+        "Loader_Hatch_Frame":      (external: true),
         "Swing_Arm_L_0":           (external: true),
         "Swing_Arm_L_1":           (external: true),
         "Swing_Arm_L_2":           (external: true),

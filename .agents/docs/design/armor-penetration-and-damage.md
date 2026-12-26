@@ -315,41 +315,11 @@ calibres; reading charged work fails at the 36 mm fixture. At the shipped thresh
 thin share would move the 88 mm arming plate to **60.85788 mm (DERIVED)** from `t g(t/88) = 35`.
 That coupling is removed; plate met is not a potency or dose readout.
 
-**Recorded consequences (MEASURED at 64 cone and 256 ring directions; the records in
-`assets/dev/pen_cam/` hold today's outcomes at the shipped counts).** The scenes were then shot at
-the Tiger's former body, and their lines have since been laid anew on the rebuilt one: the names
-below are the records', the numbers are the former body's. The table
-compares the law before the thin share with its current outcome, including independent plate-met
-arming. Nine records differ; the other seven do not. Counts are skids / armour crossings / spall
-fields, excluding a burst field. Only s16 changes verdict. It is named `s16_side_burst`: the wheel
-arms it, the later wheel and near hull exits restart the delay, and it bursts in flight before the
-transmission. The nose piece stops in the transmission. Compared with the first thin-share
-recordings, only s16's report changes; the other fifteen reports are identical.
-
-| Changed record | Before counts | After counts | Verdict and visible change |
-|---|---:|---:|---|
-| s1_through_crew | 0 / 2 / 1 | 0 / 2 / 1 | Penetration; rear-plate rest and timing change, pool losses unchanged |
-| s4_spaced_then_stopped | 0 / 5 / 4 | 0 / 5 / 4 | NonPen; still stops in the near side after the wheel |
-| s5_oblique_through | 1 / 3 / 1 | 0 / 1 / 1 | Penetration; later ammunition-box skid disappears, its HP pool still empties |
-| s6_overpen | 0 / 2 / 2 | 0 / 2 / 2 | Penetration; retained speed changes, no pool dose |
-| s7_engine_shadow | 0 / 1 / 1 | 0 / 1 / 1 | Penetration; engine HP loss unchanged, deposited doses change |
-| s10_gun_barrel_struck | 0 / 0 / 2 | 0 / 0 / 2 | Damaged; barrel reduced instead of knocked out |
-| s13_ring_through_crew | 0 / 2 / 1 | 0 / 2 / 1 | Penetration; nose's rear-plate rest and timing change |
-| s15_unarmed_overpen | 0 / 2 / 2 | 0 / 2 / 2 | Penetration; stays unarmed, retained speed changes |
-| s16_side_burst | 0 / 3 / 2 | 0 / 3 / 3 | NonPen → Penetration; burst at 452.53116 m/s before the transmission |
-
-MEASURED pool-unit losses (1,000 pool units per HP): s7's two ammunition pools take
-**11,857 / 9,523**, formerly **13,584 / 10,910**; the engine still takes **336,000**, capped by
-its HP pool. Its deposited line dose changes **267.971 → 362.683 HP** and field dose
-**268.852 → 234.678 HP**; equal HP loss does not mean equal dose. The s10
-barrel takes **83,015**, formerly **250,000**. The s16 burst at
-**(-0.29620838, 0.69904494, -0.78999996) m** now reaches two ammunition pools,
-the loader and the transmission. Relative to the first thin-share recording, the bow gunner
-receives no field dose and the first right ammunition pool's HP pool now empties; the complete
-receiver list lives in the record. The s5 ammunition pool still takes **72,000**. No other scenario's
-pool-unit loss changes. Four field-shot outputs change (`driver`, `rear`, `left-mid`,
-`turret-left`); all inputs and the other **2,005** records stay unchanged. The **2,009** record
-pin is **0x15eb25370bef2b50 (MEASURED)**.
+**Recorded consequence (MEASURED).** Shot at the sixteen scenes of `assets/dev/pen_cam/` as they then
+stood, before the Tiger was rebuilt, the thin share and the independent arming together changed one
+verdict, NonPen to Penetration: the moving burst from the side, whose course the Scenarios paragraph
+gives. Elsewhere they moved retained speeds, resting places and doses. The records hold today's
+outcomes.
 
 The view's **Resolution** budget is **eight fields**, bounding atlas allocation and shader work;
 Rust/WGSL counts agree. The most a recorded scene throws is s6's and s15's **seven fields
@@ -1546,12 +1516,10 @@ availability budget; accessory work is not yet fed back as a load into the crank
 
 **Authored facts**, the Tiger's. The yaw row declares share 0.01, stall torque 16,000 N m, running friction
 8,000 N m and hand rate 1 degree/s. Pitch declares share 0.002, stall torque 5,000 N m,
-friction 2,500 N m and hand rate 0.5 degree/s. Every drive fact is `Unknown`: the sheet names
-the pump/motor service data or bench measurement which would settle it. The moving loads are
-`StandIn`s whose derivations the sheet states: yaw 9,840 kg m², the turret block's provisional
-8,000 kg box about its vertical axis; pitch 4,600 kg m², an elevating assembly balanced on its
-trunnions, the barrel a uniform gun-steel tube over the bore length with an assumed outer
-diameter and the breech balancing it at an assumed arm. Hull MG mounts declare hand
+friction 2,500 N m and hand rate 0.5 degree/s. Every one of these drive facts is `Unknown`: the sheet
+names the pump/motor service data or bench measurement which would settle it. The sheet also owns the
+moving loads, **DERIVED** from the model's own solids as steel: here 16,770 kg m² about the ring and
+4,510 kg m² about the trunnions. Hull MG mounts declare hand
 construction and provisional 45 degree/s rates.
 
 **DERIVED consequences of those provisional facts**, at full engine and operator quality.
@@ -1564,8 +1532,8 @@ With the engine knocked out, hand work alone remains: **DERIVED** yaw 1 degree/s
 
 | Axis | Steady at idle (degree/s) | Steady at governed (degree/s) | Initial acceleration (degree/s²) | Governed time to 95% (s) | Previous authored speed / acceleration |
 |---|---:|---:|---:|---:|---|
-| Yaw | 5.850 | 31.6125 | 46.5819 | 1.5966 | 34 degree/s / 70 degree/s² |
-| Pitch | 3.744 | 20.2320 | 31.1390 | 1.5285 | 23 degree/s / 70 degree/s² |
+| Yaw | 5.850 | 31.6125 | 27.3325 | 2.7210 | 34 degree/s / 70 degree/s² |
+| Pitch | 3.744 | 20.2320 | 31.7604 | 1.4986 | 23 degree/s / 70 degree/s² |
 
 These times integrate the continuous law, not frame or tick cost. Exact full rate is an
 asymptote: its time is infinite. On the motor path, for `k = Pmotor/Ts` and a requested rate `v > k`,
@@ -1581,7 +1549,7 @@ The previous linear limits reached full yaw rate in **DERIVED** 34/70 = 0.4857 s
 rate in 23/70 = 0.3286 s; they were tuning values, not measured operating envelopes.
 
 The large idle-rate and acceleration differences are retained. Missing construction/law inputs
-are the pump pressure/flow regulation map, each mount's measured moving load, and elevation's
+are the pump pressure/flow regulation map, each mount's weighed moving load, and elevation's
 gravity/counterbalance torque. A measured
 operating envelope and those inputs must settle the gaps; neither mass nor physical constants
 are rescaled to recover the previous limits. Crank accessory-load feedback is a separate missing
@@ -2184,8 +2152,8 @@ Enforced mechanically, not by eyeball:
   between *primitives* is unaffected and remains the preferred joint style.
 - **Substance boundaries are geometry, never paint** (2026-08-07, wheels precedent): a
   mixed-substance part is authored as one object holding **one closed shell per substance
-  region**, each shell wearing its substance material — the Tiger road wheel is five islands
-  (two steel bodies, two rubber rims, one axle) in one object with `[MildSteel, Rubber]` slots.
+  region**, each shell wearing its substance material, as a road wheel's steel and its
+  rubber in one object with `[MildSteel, Rubber]` slots.
   Manifold is judged per shell, not per object; multiple closed shells per object are legal and
   expected. Assigning a substance to *faces* of a shared shell is forbidden — the walk pairs
   entry/exit per closed surface, and a painted-on boundary has no exit face to pair.

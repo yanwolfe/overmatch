@@ -887,6 +887,21 @@ mod tests {
             let origin = rig.belt_origin_angle(Side::Right);
             for pose in [Pose::Droop, Pose::Rest, Pose::Compression] {
                 let circles = rig.circles(Side::Right, pose, &params);
+                // The taut run wraps the least of the sprocket: slack in the return run only adds.
+                // A phase can leave one pin short at each end of the arc.
+                let wrapped: Vec<Vec2> = taut_walk(&circles)
+                    .into_iter()
+                    .filter(|&p| on_circle(p, circles.sprocket()))
+                    .collect();
+                let arc: f32 = wrapped
+                    .windows(2)
+                    .map(|pair| (pair[0] - hub).angle_to(pair[1] - hub).abs())
+                    .sum();
+                let expected = (arc / tooth) as usize - 2;
+                assert!(
+                    expected > 0,
+                    "{pose:?}: the belt wraps {arc} rad of the sprocket"
+                );
                 for links in [0.0_f64, 0.25, 0.5, 13.3, -7.6] {
                     let phase = links * f64::from(rig.pitch);
                     let input = wrap_input(&rig, &circles, phase, 0.0, Affine3A::IDENTITY, false);
@@ -907,7 +922,12 @@ mod tests {
                             hub.x
                         );
                     }
-                    assert!(seated > 0, "the belt wraps the sprocket");
+                    assert!(
+                        seated >= expected,
+                        "sprocket at z {}, {pose:?}, {links} links: {seated} pins ride the \
+                         sprocket, and its {arc} rad of wrap hold {expected}",
+                        hub.x
+                    );
                 }
             }
         }

@@ -53,9 +53,8 @@ pub struct DerivedModel {
     pub lateral_max: f32,
     /// The shoe's OWN lateral centre (m, right side) — the datum to RENDER the link at.
     ///
-    /// Distinct from [`Self::plane_x`] on purpose: the Tiger's shoe is authored ~16.8 mm OUTBOARD of
-    /// the pin plane (flush with the wheel pack inboard, overhanging outboard), so it is not
-    /// laterally symmetric about the pins. `plane_x ± width/2` is therefore the WRONG construction
+    /// Distinct from [`Self::plane_x`] on purpose: a shoe need not be laterally symmetric about its
+    /// pins. `plane_x ± width/2` is therefore the WRONG construction
     /// for anything lateral — use [`Self::lateral_min`]/[`Self::lateral_max`], which carry the real
     /// asymmetry, and this for the centre.
     pub link_center_x: f32,
@@ -91,16 +90,13 @@ impl DerivedModel {
         // along its axis is equally "the pin", so the marker's lateral x is abstract — the artist
         // drops it anywhere along the bore. Projecting x out makes the number depend only on what a
         // pitch IS: the pin-to-pin spacing measured around the loop, which lives in the side plane.
-        // (On today's Tiger the two markers happen to agree to 0.24 mm in x, so the 3-D length is
-        // the same to six decimals. That is luck, and a derivation must not rest on it.)
         let pitch = super::derive::pitch_from_pins(p0.with_x(0.0), p1.with_x(0.0));
         let pin_mid = (p0 + p1) * 0.5;
 
         // The two RADIAL faces of the shoe, read independently, so there is no mid-plate
         // assumption. `+y` is INNER, toward the wheels: the link's collision box's face. `−y` is
         // the OUTER, ground-contact side: the drawn shoe's own lowest point, not the box's `−y`
-        // face, which stops at the hinge knuckles (on the shipped shoe 46.3 mm above the sole,
-        // MEASURED).
+        // face, which stops at the hinge knuckles.
         let pin_to_outer = pin_mid.y - link.lo.y;
         let pin_to_inner = link_box.hi.y - pin_mid.y;
 

@@ -469,14 +469,12 @@ const PROBE_FAR_DUEL_XZ: Vec2 = Vec2::new(-410.0, -440.0);
 /// Where the FAR grid's near edge sits, world z. Same units and same meaning as
 /// [`PROBE_GRID_NEAR_Z`]: an absolute world coordinate, not an offset from the duel.
 ///
-/// Paired with [`PROBE_FAR_DUEL_XZ`] so the grid starts 600 m from the controlled tank's spawn —
-/// squarely inside ONE of the shoe chain's coarse bands (L3's `[542.3, 1499.6)` m as the
-/// ladder currently certifies), and every probe inside the camera's 1 000 m far plane with room to
-/// spare.
+/// Paired with [`PROBE_FAR_DUEL_XZ`] so the grid starts 600 m from the controlled tank's spawn, past
+/// the last switch of every shoe as the ladders stand, and ends inside the camera's 1 000 m far
+/// plane with room to spare.
 ///
-/// The placement tracks the band, and the band is an output of generation (ADR 0036): a search that
-/// re-cuts the ladder can leave the grid's nearest shoe inside the declared margin, and then the
-/// grid moves. No test asserts the band claim; a capture shows the band directly.
+/// The switches are an output of generation (ADR 0036): a search that re-cuts a ladder can bring one
+/// out here, and then the grid moves. No test asserts it; a capture shows the level directly.
 const PROBE_FAR_NEAR_Z: f32 = 160.0;
 
 /// Is this process running the FAR probe placement?
@@ -648,22 +646,18 @@ const PROBE_GRID_COLUMNS: usize = 6;
 /// Grid geometry is deliberately dumb — a square-ish block laid out on XZ and dropped onto the
 /// surface by the one shared rule (`terrain_grid::spawn_pos`), like every other spawn point.
 ///
-/// # `OVERMATCH_PROBE_FAR=1`: the same block, on the far side of the shoe LOD
+/// # `OVERMATCH_PROBE_FAR=1`: the same block, far away
 ///
-/// The near block is the RIGHT default and the wrong half of one question. `track::link_view` swaps
-/// every shoe down a ladder of certified reductions whose metres follow the view: at the commander
-/// field (45°) at 1440p they are 6.9 / 26.8 / 49.8 / 81.6 m, so the near block, 55 m from the
-/// camera and beyond, puts its belts on the two COARSEST rungs — 252 and 166 triangles a shoe
-/// against the authored 1 520 — and moves across a switch as the camera does. That is a measurement
-/// of the bottom of the ladder, not of the shoe pool the shadow work is sized against, and not of a
-/// fixed rung. This flag is the other placement — the far block, one rung, well past the last
-/// switch — and nothing else.
+/// The near block stands among the distances at which parts change their detail level, so its levels
+/// depend on the tank, the view and where the camera is. The far block stands past the switches: one
+/// fixed level for every part, the last its certificate names, or the authored shape where it names
+/// none. The two together price what a distant tank costs.
 ///
 /// It moves the WHOLE offline scene, not just the grid, because the camera sits at the duel and the
 /// world is finite (the map declares its side — `map::MapManifest`): with the duel where it is, the
-/// furthest in-bounds probe on a 1 000 m map is ~490 m away and every shoe is still the base mesh.
-/// So the duel translates to [`PROBE_FAR_DUEL_XZ`] and the grid to [`PROBE_FAR_NEAR_Z`] — same
-/// spacing, same columns, same shape, same count, starting 600 m off.
+/// furthest in-bounds probe on a 1 000 m map is ~490 m away. So the duel translates to
+/// [`PROBE_FAR_DUEL_XZ`] and the grid to [`PROBE_FAR_NEAR_Z`] — same spacing, same columns, same
+/// shape, same count, starting 600 m off.
 ///
 /// One thing the far placement inherently is NOT: a shadow-caster measurement. The cascade envelope
 /// is ~150 m, so the far probes cast nothing into it. That is a property of distance, not of this

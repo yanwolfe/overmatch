@@ -47,8 +47,8 @@
 //!     `pin_to_outer` below. Laterally the pin markers say NOTHING (a pin is a cylinder spanning the
 //!     whole shoe; the artist drops the marker anywhere along the bore — the reason
 //!     [`super::marker_model`] projects x out of the pitch), so the lateral datum comes from the one
-//!     place that measures it: `RigGeom::link_center_x`, the shoe's own centre, ~16.85 mm OUTBOARD
-//!     of the pin plane. Anchoring the shoe's centre there reproduces the authored overhang exactly.
+//!     place that measures it: `RigGeom::link_center_x`, the shoe's own centre, which need not lie on
+//!     the pin plane. Anchoring the shoe's centre there reproduces the authored overhang exactly.
 //!   * AXES — longitudinal along `Pin_Start - Pin_End`, lateral along model X, the third by cross
 //!     product. The template node carries no rotation, so this construction is the identity on the
 //!     shipped model: the authored pose IS a valid on-track pose (outer face down, guide horn up),
@@ -82,7 +82,7 @@
 //!
 //! # The left track is a MIRROR, not a copy
 //!
-//! The shoe is laterally asymmetric (the guide horn, the outboard bias), so translating the right
+//! A shoe may be laterally asymmetric (its guide horns, its overhang), so translating the right
 //! track across the hull reads visibly wrong. The obvious fix — a negative-X scale — is a
 //! NEGATIVE-DETERMINANT transform: it reverses triangle winding, so every face is backwards to the
 //! rasteriser (backface culling eats the shoe and lights the inside), and it flips the normals'
@@ -92,20 +92,17 @@
 //!
 //! # Distance LOD: ONE mesh per belt, its handle swapped PER BELT
 //!
-//! The shoes are the largest geometry pool a tank owns — the Tiger's MEASURED 97 links per side ×
-//! 2 sides = 194 shoes, at 1 520 triangles each (counted out of `tiger_1.glb`), is 294 880 triangles
-//! per tank, and a 15v15 frame holds thirty of them. The lower-detail shoes are machine reductions of
+//! The shoes are the largest pool of repeated geometry a tank owns: one shoe times every link of two
+//! belts, times the thirty tanks of a 15v15 frame. The lower-detail shoes are machine reductions of
 //! the same authored shoe, cut by `scripts/tank/build.py` into the tank's own view glb as rung mesh
 //! records and certified in its `<id>.lod.json`: same mesh-local frame, same material,
 //! same vertex layout, so the rung a belt draws is a [`Mesh3d`] HANDLE — the rung's shoe repeated
-//! once per link ([`super::belt_draw::BeltMeshes`]) — and nothing else about the belt. The rungs
-//! count 656 / 400 / 252 / 166 triangles — 127 264 per tank at rung 1.
+//! once per link ([`super::belt_draw::BeltMeshes`]) — and nothing else about the belt.
 //!
 //! A belt carries no [`bevy::camera::visibility::VisibilityRange`]. [`select_belt_rungs`] picks the
 //! rung of a [`ShoeBelt`] and writes its mesh:
 //!
-//!   * PER BELT, not per shoe: one selection and one draw for a side's 97 shoes, whose mesh origins
-//!     span MEASURED 5.70 m (longest chord 5.70 m, over every cast pose).
+//!   * PER BELT, not per shoe: one selection and one draw for all of a side's shoes.
 //!   * From the declared view's distance to the belt's NEAREST SHOE ORIGIN, on this frame's table.
 //!     Every other shoe stands further from that eye and so earns a coarser-or-equal rung of its
 //!     own: the belt's rung is the finest any of its shoes has earned, and no shoe is ever reduced
@@ -117,33 +114,18 @@
 //!
 //! # What the belt selection COSTS
 //!
-//! One rung for 97 shoes is the whole of the cost, and it is spent in a shell around every switch:
-//! inside it the belt draws its nearest shoe's rung on shoes whose own distances have earned a
-//! coarser one. The shell is as wide as the belt's EXTENT ALONG THE EYE RAY (MEASURED 5.70 m
-//! broadside) and straddles the switch by however far a shoe reaches from the belt origin (MEASURED
-//! 3.401 m); the excess RAMPS across it, from nothing where the far shoe crosses to all but a shoe
-//! or two where the near one does. Over every heading, at the commander field (45°) at 1440p and
-//! one pixel of budget:
+//! One rung for a whole belt is the whole of the cost, and it is spent in a shell around every
+//! switch: inside it the belt draws its nearest shoe's rung on shoes whose own distances have earned
+//! a coarser one. The shell is as wide as the belt's EXTENT ALONG THE EYE RAY, and the excess RAMPS
+//! across it, from nothing where the far shoe crosses to all but a shoe or two where the near one
+//! does. The shells move with the view, their WIDTH does not, and the cost is ZERO wherever a belt is
+//! more than its own extent past a switch. MEASURED 2026-08-19 on a shoe of 1,520 triangles with four
+//! rungs, over 5..150 m and every camera azimuth at the commander field and 1440p, against a
+//! selection per shoe: +5.0 % belt triangles.
 //!
-//! ```text
-//!   switch 0   5.01 m .. 10.11 m   peak +165 888 triangles/tank   (1 520 vs 656 per shoe)
-//!   switch 1  23.49 m .. 30.06 m   peak  +49 152
-//!   switch 2  46.49 m .. 53.04 m   peak  +28 120
-//!   switch 3  78.29 m .. 84.84 m   peak  +16 426
-//! ```
-//!
-//! The shells move with the view, their WIDTH does not.
-//!
-//! Integrated uniformly over 5..150 m and over camera azimuth, against a per-shoe selection at each
-//! shoe's own distance (what `VisibilityRange` did), MEASURED 2026-08-19 off the shipped rig and
-//! certificate: **+5.0 %** belt triangles at that view, +4.1 % at 2160p, +1.2 % in the gunner optic
-//! at the same height. It is ZERO wherever a belt is more than its own extent past a switch, which
-//! is most of the ladder — the default third-person orbit ([`crate::camera::ORBIT_FAR`] 18 m) sits
-//! there.
-//!
-//! Selecting on the belt's ORIGIN instead would integrate to +0.3 % — the errors cancel rather than
-//! accumulate — and it is not available: it draws the near half of every belt coarser than its
-//! certified distance, which is the one thing the ladder may not do.
+//! Selecting on the belt's ORIGIN instead would cost less (+0.3 %) and is not available: it draws
+//! the near half of every belt coarser than its certified distance, which is the one thing the
+//! ladder may not do.
 //!
 //! Sharing the material has one obligation the assets do not discharge: [`LINK_MATERIAL`] is
 //! NORMAL-MAPPED, and bevy's PBR shader drops normal mapping — silently — on a mesh with no
@@ -845,15 +827,15 @@ fn frames(pin_start: Vec3, pin_end: Vec3, shoe_offset: f32) -> PerSide<LinkFrame
 ///
 /// The axis triple is built so that it is RIGHT-HANDED by construction (`lat × inner = long`), which
 /// is what keeps the resulting instance transform a proper rotation. The longitudinal sense is
-/// `Pin_Start - Pin_End`, which on the shipped Tiger is +z — i.e. the identity, matching the fact
-/// that the template node carries no rotation, so the authored pose is already a legal on-track pose
-/// (outer face `-y` down, guide horn `+y` up).
+/// `Pin_Start - Pin_End`: a template whose node carries no rotation and whose pins run along +z gets
+/// the identity, so its authored pose is already a legal on-track pose (outer face `-y` down, guide
+/// horn `+y` up).
 fn canonical_frame(pin_start: Vec3, pin_end: Vec3, shoe_offset: f32) -> LinkFrame {
     let long = (pin_start - pin_end)
         .try_normalize()
         .expect("the template gate certifies a finite positive pin axis");
-    // Model X, orthogonalised against the pin axis: the pins are never exactly perpendicular to it
-    // (0.24 mm of lateral drift on the Tiger), and an un-orthogonalised basis is not a rotation.
+    // Model X, orthogonalised against the pin axis: markers placed by hand are never exactly
+    // perpendicular to it, and an un-orthogonalised basis is not a rotation.
     let lat = (Vec3::X - long * Vec3::X.dot(long)).try_normalize().expect(
         "the template pin axis has a positive side-plane pitch and cannot be parallel to model X",
     );
@@ -1191,16 +1173,16 @@ mod tests {
         assert!(std::panic::catch_unwind(|| verify(&broken)).is_err());
     }
 
-    /// FIXTURE, MEASURED 2026-07-26 from the unit-scale `tiger_1.glb`: pin markers in mesh-local metres and
-    /// shoe bias `link_center_x - plane_x`. Pure-placement inputs, not shipped-asset assertions;
-    /// `marker_model` owns that geometry, and [`LinkTemplate::of`] reads each kind's own.
+    /// FIXTURE: an asymmetric shoe, its pin markers in mesh-local metres and its bias
+    /// `link_center_x - plane_x`. Its centre lies well off the pin plane, so a placement that takes
+    /// one for the other fails.
     const PIN_START: Vec3 = Vec3::new(0.017_796_993, -0.026_107_691, 0.058_478_355);
     const PIN_END: Vec3 = Vec3::new(0.018_031_836, -0.026_122_428, -0.071_948_05);
     const SHOE_OUTBOARD: f32 = 0.016_85;
-    /// The Tiger's `link_center_x` — the lateral datum a right-side shoe is anchored on.
+    /// FIXTURE: its `link_center_x`, the lateral datum a right-side shoe is anchored on.
     const LATERAL_X: f32 = 1.548;
 
-    fn tiger_frames() -> PerSide<LinkFrame> {
+    fn fixture_frames() -> PerSide<LinkFrame> {
         frames(PIN_START, PIN_END, SHOE_OUTBOARD)
     }
 
@@ -1234,7 +1216,7 @@ mod tests {
             mesh,
             lods,
             material: Handle::default(),
-            frame: tiger_frames(),
+            frame: fixture_frames(),
             chain: Some(Arc::new(ResolvedChain::fixture(&shoe_chain_key(), chain))),
         }
     }
@@ -1531,7 +1513,7 @@ mod tests {
             .map(|p| Vec2::new(p.x, p.y - CONFORM_M))
             .collect();
         let mut frames = BeltFrames::new(
-            *tiger_frames().get(side),
+            *fixture_frames().get(side),
             rig.link_center_x(side),
             rig.link_count,
         );
@@ -1707,7 +1689,7 @@ mod tests {
             churn.0 += meshes.iter().count() + belts.iter().count();
         }
 
-        // ASSUMED fixture count: the Tiger's own links per side.
+        // FIXTURE: links per side.
         const COUNT: usize = 97;
         let mut assets = Assets::<Mesh>::default();
         let look = fixture_look(&mut assets);
@@ -1783,7 +1765,7 @@ mod tests {
     /// wrong pin end, this is the assertion that would move.
     #[test]
     fn the_level_chord_reproduces_the_authored_pose() {
-        let frame = *tiger_frames().get(Side::Right);
+        let frame = *fixture_frames().get(Side::Right);
         assert!(
             frame.correction.angle_between(Quat::IDENTITY) < 0.01,
             "the template is authored square: {:?}",
@@ -1828,7 +1810,7 @@ mod tests {
     /// over a washboard instead of shearing through it.
     #[test]
     fn the_link_follows_its_chord() {
-        let frame = *tiger_frames().get(Side::Right);
+        let frame = *fixture_frames().get(Side::Right);
         let angle = std::f32::consts::FRAC_PI_6;
         let (a, b) = (
             Vec2::ZERO,
@@ -1836,7 +1818,7 @@ mod tests {
         );
         let t = link_transform(&frame, LATERAL_X, a, b);
         // The link's PIN AXIS — not model +z — is what must land on the chord. The two differ by
-        // 0.1° on the Tiger (the markers carry 0.24 mm of lateral drift along the pin bore), and
+        // 0.1° on this fixture (its markers drift 0.24 mm laterally along the pin bore), and
         // asserting on the pin axis is the whole point of deriving the frame from the markers.
         let chord = Vec3::new(0.0, angle.sin(), angle.cos());
         let pin_axis = t.rotation * (PIN_START - PIN_END).normalize();
@@ -1862,7 +1844,7 @@ mod tests {
     /// winding, which the next test covers.
     #[test]
     fn the_left_side_is_the_right_sides_reflection() {
-        let f = tiger_frames();
+        let f = fixture_frames();
         let (a, b) = (Vec2::new(-0.06, 0.42), Vec2::new(0.07, 0.51));
         let right = link_transform(f.get(Side::Right), LATERAL_X, a, b);
         let left = link_transform(f.get(Side::Left), -LATERAL_X, a, b);
@@ -2280,7 +2262,7 @@ mod tests {
     fn a_pitch_of_travel_walks_every_link_one_station() {
         const N: usize = 8;
         const PITCH: f32 = 0.13;
-        let frame = *tiger_frames().get(Side::Right);
+        let frame = *fixture_frames().get(Side::Right);
         // A closed octagon of stations, all distinct so a mis-map is visible in the span.
         let stations: Vec<Vec2> = (0..N)
             .map(|i| {
@@ -2336,7 +2318,7 @@ mod tests {
     #[test]
     fn a_table_keeps_one_record_per_link_and_reports_only_real_changes() {
         const PITCH: f32 = 0.13;
-        let frame = *tiger_frames().get(Side::Right);
+        let frame = *fixture_frames().get(Side::Right);
         let full: Vec<Vec2> = (0..8)
             .map(|i| {
                 let a = std::f32::consts::TAU * i as f32 / 8.0;
@@ -2416,7 +2398,7 @@ mod tests {
         };
         let short: Vec<Vec2> = (0..5).map(|i| Vec2::new(i as f32 * PITCH, 0.4)).collect();
         for (side, lateral_x) in [(Side::Left, -LATERAL_X), (Side::Right, LATERAL_X)] {
-            let mut frames = BeltFrames::new(*tiger_frames().get(side), lateral_x, 8);
+            let mut frames = BeltFrames::new(*fixture_frames().get(side), lateral_x, 8);
             check(&frames, "spawn");
             frames.fit(&ring(8, 1.0), 0.0, PITCH, Stragglers::Keep);
             check(&frames, "a fit");
@@ -2465,7 +2447,7 @@ mod tests {
             Vec3::new(-0.3, 0.06, -0.07),
             Vec3::new(0.01, 0.12, 0.0),
         ];
-        for (side, frame) in tiger_frames().iter() {
+        for (side, frame) in fixture_frames().iter() {
             let lateral_x = LATERAL_X * side.sign();
             for step in 0..16 {
                 let angle = std::f32::consts::TAU * step as f32 / 16.0 + 0.1;

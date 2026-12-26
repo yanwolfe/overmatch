@@ -349,7 +349,7 @@ struct RigSide {
     /// shoe is authored outboard of the pin plane, and the shadow ribbon's section is centred on it.
     link_center_x: f32,
     /// This side's SHADOW CASTER ([`super::shadow_proxy`]): the low-poly ribbon that casts the
-    /// belt's shadow so the 1 520-triangle shoes do not have to. `None` for the one frame between
+    /// belt's shadow so the shoes do not have to. `None` for the one frame between
     /// the rig binding and [`attach_shadow_proxies`] running.
     proxy: Option<ProxySide>,
 }

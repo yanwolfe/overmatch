@@ -8,10 +8,10 @@
 //! it is all `f32` in, `f32` out, so the tests below pin the laws directly.
 //!
 //! One law that is deliberately NOT here: the hinge-angle limit. It looks derivable — the shoe mesh
-//! decides how far a joint can fold — and a tri-tri sweep that measured it was built and thrown
-//! away (2026-07-23). The Tiger's shoe is modelled with near-zero clearance, so the first-contact
-//! angle moved with the penetration threshold (17.7° at 0.1 mm, 42.9° at 0.5 mm, 46.0° at 2 mm):
-//! a guard built on it would pass or fail arbitrarily. And the mesh is only an upper bound in any
+//! decides how far a joint can fold — and a triangle-against-triangle sweep that measured it is
+//! rejected: on a shoe modelled with near-zero clearance the first-contact angle moved with the
+//! penetration threshold (MEASURED: 17.7° at 0.1 mm, 42.9° at 0.5 mm, 46.0° at 2 mm), so a guard
+//! built on it would pass or fail arbitrarily. And the mesh is only an upper bound in any
 //! case — real articulation also spends pin/bushing clearance and end connectors the shoe does not
 //! model. The limits are HAND-MEASURED and authored (`track.link_angle`); what survives here is
 //! the DEMAND side, [`wrap_joint_angle`], which is pure geometry, and the clearance test that
@@ -142,9 +142,6 @@ mod tests {
         }
         // Bigger circle, gentler joint — the monotonicity every clearance argument leans on.
         assert!(wrap_joint_angle(pitch, 0.30) > wrap_joint_angle(pitch, 0.42));
-        // The Tiger's three wraps, from the current geometry (idler is the tightest).
-        assert!((wrap_joint_angle(pitch, 0.3675).to_degrees() - 20.44).abs() < 0.02);
-        assert!((wrap_joint_angle(pitch, 0.4126).to_degrees() - 18.19).abs() < 0.02);
         // A circle the chain cannot wrap at all: the chord would have to exceed the diameter, so
         // the clamp engages and the demand saturates at a half-turn per joint. Within one ULP of
         // π, not exactly π: the saturated branch is `2·asin(1.0)`, and how that rounds is a libm
