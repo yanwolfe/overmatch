@@ -53,7 +53,9 @@ War Thunder let thin basket steel count as the turret's drive, and two tank fami
    included, and each of those takes its own chance. So a chain is a result, not a second number: a full rack chains, a
    half-empty one often does not. Today one emptied rack empties every crew pool in the tank (`src/damage.rs`,
    `process_cookoffs`); that shortcut goes.
-2. **When?** #492 is the Garage loop's last slice. Lean: keep that order, and model the shells meanwhile.
+2. **Settled, 26 December: model now, change the game later.** The owner gave the go for modelling the insides by the table
+   above and liked the T-34-85's layout of 55 shells. It stays in the model files; #492 and #499 bring it into the game in the
+   Garage loop's order. The rule for thin walls is #510.
 3. **Once the turret drive is a part, should it replace the engine's hold on the turret (#273)?** Lean: yes.
 
 ## Not known
