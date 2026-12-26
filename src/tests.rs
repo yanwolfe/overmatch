@@ -62,6 +62,36 @@ pub(crate) fn tank_views(gunner_fov: f32) -> crate::tank::TankViews {
     }
 }
 
+/// Give `tank`, a bare root, what a spawn builds for a gunner or a script to lay its gun by. Fixture:
+/// open views, and one node on the root's own pose for its hull, both of the gunner's servos and its
+/// muzzle.
+pub(crate) fn rig_on(world: &mut bevy::prelude::World, tank: bevy::prelude::Entity) {
+    use crate::tank::{Hull, Rig, ServoIndex, ServoRest, ServoRole, ServoSpec, TankServos};
+    use bevy::prelude::{ChildOf, GlobalTransform, Quat, Transform};
+    let node = world
+        .spawn((
+            Hull,
+            ServoSpec::test_continuous(ServoRole::Yaw, 1.0),
+            ServoRest(Quat::IDENTITY),
+            ServoIndex(0),
+            Transform::IDENTITY,
+            GlobalTransform::IDENTITY,
+            ChildOf(tank),
+        ))
+        .id();
+    world.entity_mut(tank).insert((
+        Rig {
+            hull: node,
+            turret: node,
+            gunner_yaw: node,
+            gun: node,
+            muzzle: node,
+        },
+        TankServos::for_count(1),
+        tank_views(0.8),
+    ));
+}
+
 /// Fixture: a reproducible stream (xorshift64*), so a failing test names the same sample every
 /// run.
 pub(crate) struct Xorshift(pub(crate) u64);

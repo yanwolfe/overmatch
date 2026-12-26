@@ -2184,7 +2184,8 @@ mod tests {
         app.world_mut()
             .spawn(super::super::battle::BattleState::default());
         let tank = |app: &mut App| {
-            app.world_mut()
+            let tank = app
+                .world_mut()
                 .spawn((
                     crate::tank::Tank,
                     TankCommand::default(),
@@ -2193,7 +2194,9 @@ mod tests {
                     avian3d::prelude::Position::default(),
                     avian3d::prelude::Rotation::default(),
                 ))
-                .id()
+                .id();
+            crate::tests::rig_on(app.world_mut(), tank);
+            tank
         };
         let linked_tank = |app: &mut App| {
             let owner = app.world_mut().spawn_empty().id();

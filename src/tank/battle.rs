@@ -1222,6 +1222,7 @@ mod ownership_tests {
                     },
                 ))
                 .id();
+            crate::tests::rig_on(app.world_mut(), tank);
             app.world_mut().run_system_once(drive).unwrap();
             assert_eq!(
                 app.world().get::<TankCommand>(tank).unwrap().throttle,

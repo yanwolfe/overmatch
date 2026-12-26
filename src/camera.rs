@@ -546,7 +546,7 @@ mod tests {
     use super::*;
     use crate::firecontrol::{RangeTable, lay::SightLine};
     use crate::sight::instrument::Instrument;
-    use crate::tank::{GunnerView, shortest_angle};
+    use crate::tank::{CommanderView, GunnerView, shortest_angle};
     use bevy::ecs::system::RunSystemOnce;
 
     fn optic_placement_world(cameras: usize) -> World {
@@ -657,9 +657,14 @@ mod tests {
         assert_eq!(world.run_system_once(read).unwrap(), None);
         // Fixture: an arbitrary admitted view, independent of any kind's sheet.
         let fov = 60_f32.to_radians();
-        let tank = world
-            .spawn((Controlled, crate::tests::tank_views(fov)))
-            .id();
+        let views = TankViews {
+            commander: CommanderView {
+                fov,
+                requires: Vec::new(),
+            },
+            ..crate::tests::tank_views(1.0)
+        };
+        let tank = world.spawn((Controlled, views)).id();
         assert_eq!(world.run_system_once(read).unwrap(), Some(fov));
         world.entity_mut(tank).remove::<Controlled>();
         assert_eq!(world.run_system_once(read).unwrap(), None);

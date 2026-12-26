@@ -704,7 +704,8 @@ fn mount_device(app: &mut App) {
     ))
     .init_resource::<crate::WeaponClock>()
     .init_resource::<crate::firecontrol::Ranging>()
-    .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>();
+    .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
+    .init_resource::<bevy::input::mouse::AccumulatedMouseScroll>();
     bevy::state::app::StatesPlugin.build(app);
     crate::flow::in_match_plugin(app);
     crate::command::client_plugin(app);
@@ -730,16 +731,7 @@ fn mount_device(app: &mut App) {
 fn device(app: &mut App, player: Entity, camera: Entity) {
     let world = app.world_mut();
     world.spawn(Window::default());
-    let [hull, turret, gun, muzzle] = std::array::from_fn(|_| {
-        world
-            .spawn((
-                Transform::IDENTITY,
-                GlobalTransform::IDENTITY,
-                ChildOf(player),
-            ))
-            .id()
-    });
-    world.entity_mut(hull).insert(crate::tank::Hull);
+    crate::tests::rig_on(world, player);
     for seat in [CrewStation::Commander, CrewStation::Gunner] {
         world.spawn((
             seat,
@@ -748,14 +740,6 @@ fn device(app: &mut App, player: Entity, camera: Entity) {
         ));
     }
     world.entity_mut(player).insert((
-        crate::tank::Rig {
-            hull,
-            turret,
-            gunner_yaw: gun,
-            gun,
-            muzzle,
-        },
-        crate::tests::tank_views(0.8),
         TankCommand::default(),
         Transform::IDENTITY,
         avian3d::prelude::Position::default(),
