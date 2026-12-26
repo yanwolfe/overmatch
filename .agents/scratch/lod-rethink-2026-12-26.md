@@ -10,7 +10,7 @@
 
 **Questions**
 
-1. Is a plainer, clean wheel acceptable far away? I recommend yes. Open `tmp/art/lod/index.html`, choose "T-34-85: Road wheel", press **at version 2** first, and compare "C: built by feature" with today's. The game would show it only beyond about 80 metres.
+1. Is a plainer, clean wheel acceptable far away? I recommend yes. Open `tmp/art/lod/index.html` and drag Distance: today on the left, this idea on the right, at any distance, enlarged or at the size a screen shows. The wheel changes at about 80 metres. (`detail.html` beside it keeps every trial and control, for the builder.)
 2. If the cost passes one millisecond on the lowest setting, may tanks beyond 100 metres wear one simpler body? I recommend yes.
 
 ## For the builder
