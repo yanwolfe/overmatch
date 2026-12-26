@@ -1,19 +1,21 @@
 //! How shells and belts get to a gun: the rule of `.agents/docs/design/loading.md` as pure state.
 //!
-//! [`ShellSupply`] is a gun loaded shell by shell, [`BeltGate`] one fed by a belt, and
-//! [`WeaponGateState`] either. The server steps them (`crate::shooting`) and sends them to the
-//! tank's own player alone. A client steps nothing: it reads them at its own clock
-//! ([`ShellSupply::view`]).
+//! [`ShellSupply`] is a gun loaded shell by shell, [`BeltGate`] one fed by a belt, [`WeaponGate`]
+//! all of a tank's guns and the spare belts they share. The server steps it
+//! ([`WeaponGate::worked`], from `crate::shooting`) and sends it to the tank's own player alone. A
+//! client steps nothing: it reads it at its own clock ([`ShellSupply::view`]).
 //!
 //! Every step gives the state that follows, or `None` when nothing changes, so an unchanged state
 //! is never sent again. A job is stored as what was left of it at one tick and the rate it goes on
 //! at: its progress is worked out from the clock.
 
+use std::borrow::Cow;
+
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::model::Weapon;
-use crate::damage::Requirement;
+use crate::damage::{CrewAtWork, Part, Requirement};
 use crate::provenance::Sourced;
 use crate::sim_tick::{SimTick, TickSpan};
 use crate::spec::FireCycle;
@@ -26,6 +28,8 @@ pub(crate) struct LoadingLaw {
     undo_speed: f32,
     /// How long a loader stands idle before starting on the ready shells.
     rest: TickSpan,
+    /// How long a machine gun has been silent before its half-used belt is changed.
+    quiet: TickSpan,
 }
 
 #[derive(Deserialize)]
@@ -33,6 +37,7 @@ pub(crate) struct LoadingLaw {
 struct LoadingLawFile {
     undo_speed: Sourced<f32>,
     rest_secs: Sourced<f64>,
+    quiet_secs: Sourced<f64>,
 }
 
 impl TryFrom<LoadingLawFile> for LoadingLaw {
@@ -45,9 +50,14 @@ impl TryFrom<LoadingLawFile> for LoadingLaw {
                  never takes longer than making it"
             ));
         }
-        let rest = TickSpan::from_secs(file.rest_secs.0)
-            .map_err(|err| format!("loading.rest_secs: {err}"))?;
-        Ok(Self { undo_speed, rest })
+        let span = |field: &str, secs: Sourced<f64>| {
+            TickSpan::from_secs(secs.0).map_err(|err| format!("loading.{field}: {err}"))
+        };
+        Ok(Self {
+            undo_speed,
+            rest: span("rest_secs", file.rest_secs)?,
+            quiet: span("quiet_secs", file.quiet_secs)?,
+        })
     }
 }
 
@@ -375,6 +385,8 @@ pub enum Loader {
     Refilling {
         work: CrewWork,
     },
+    /// At another job, a machine gun's belt.
+    Away,
 }
 
 /// One gun's shells: the one in the gun, the ones in their places, and the loader's work.
@@ -579,92 +591,101 @@ impl ShellSupply {
         }
     }
 
-    /// One tick of the loader's work: the load, by whoever `load` names, or the refill. `rate` is
-    /// asked only for a job that could go on.
-    fn stepped(
+    /// One tick of the shell in hand, by whoever `load` names.
+    fn loaded(
         &self,
         racks: &Racks,
         load: &Requirement,
         now: SimTick,
-        rate: impl Fn(&Requirement) -> f32,
+        crew: &mut CrewAtWork<impl Fn(Part) -> f32>,
     ) -> Option<Self> {
-        match self.breech {
-            Breech::Empty => None,
-            Breech::Loading {
-                shell,
-                was_in,
-                way,
-                work,
-            } => {
-                let span = racks.span(shell.from, way);
-                let rate = rate(load);
-                let served = work.served(now, span, rate);
-                if !served.due(now, span) {
-                    return (served != work).then(|| {
-                        self.with(Breech::Loading {
-                            shell,
-                            was_in,
-                            way,
-                            work: served,
-                        })
-                    });
-                }
-                Some(match way {
-                    Way::In => self.with(Breech::Loaded {
-                        shell,
-                        loader: Loader::Resting { since: now },
-                    }),
-                    Way::Out => {
-                        let mut next = self.clone();
-                        next.put_back(racks, shell.from);
-                        next.load_next(now, rate);
-                        next
-                    }
-                })
-            }
-            Breech::Loaded { shell, loader } => {
-                let from = self.refillable(racks)?;
-                let Refill { span, by } =
-                    (racks.refill()).expect("racks of several groups have a refill");
-                let loader = match loader {
-                    Loader::Resting { since } => {
-                        if !now.has_reached(since.after(law().rest)) {
-                            return None;
-                        }
-                        let rate = rate(by);
-                        if rate == 0.0 {
-                            return None;
-                        }
-                        CrewWork::begun(now, rate)
-                    }
-                    Loader::Refilling { work } => {
-                        let rate = rate(by);
-                        let served = work.served(now, *span, rate);
-                        if served.due(now, *span) {
-                            let mut next = self.clone();
-                            next.lying[from] -= 1;
-                            next.lying[0] += 1;
-                            let loader = match next.refillable(racks) {
-                                Some(_) => Loader::Refilling {
-                                    work: CrewWork::begun(now, rate),
-                                },
-                                None => Loader::Resting { since: now },
-                            };
-                            next.breech = Breech::Loaded { shell, loader };
-                            return Some(next);
-                        }
-                        if served == work {
-                            return None;
-                        }
-                        served
-                    }
-                };
-                Some(self.with(Breech::Loaded {
+        let Breech::Loading {
+            shell,
+            was_in,
+            way,
+            work,
+        } = self.breech
+        else {
+            return None;
+        };
+        let rate = (crew.serve(load)).expect("the one gun with shells is served before anything");
+        let span = racks.span(shell.from, way);
+        let served = work.served(now, span, rate);
+        if !served.due(now, span) {
+            return (served != work).then(|| {
+                self.with(Breech::Loading {
                     shell,
-                    loader: Loader::Refilling { work: loader },
-                }))
-            }
+                    was_in,
+                    way,
+                    work: served,
+                })
+            });
         }
+        Some(match way {
+            Way::In => self.with(Breech::Loaded {
+                shell,
+                loader: Loader::Resting { since: now },
+            }),
+            Way::Out => {
+                let mut next = self.clone();
+                next.put_back(racks, shell.from);
+                next.load_next(now, rate);
+                next
+            }
+        })
+    }
+
+    /// One tick of what the loader does while the gun is loaded and the first group has room.
+    fn refilled(
+        &self,
+        racks: &Racks,
+        now: SimTick,
+        crew: &mut CrewAtWork<impl Fn(Part) -> f32>,
+    ) -> Option<Self> {
+        let Breech::Loaded { shell, loader } = self.breech else {
+            return None;
+        };
+        let from = self.refillable(racks)?;
+        let Refill { span, by } = racks
+            .refill()
+            .expect("racks of several groups have a refill");
+        let mut next = Cow::Borrowed(self);
+        let doing = match (crew.serve(by), loader) {
+            // The shell this tick was spent on is in the gun, and the rest begins.
+            (None, Loader::Resting { since }) if since == now => loader,
+            (None, _) => Loader::Away,
+            (Some(_), Loader::Away) => Loader::Resting { since: now },
+            (Some(rate), Loader::Resting { since })
+                if rate > 0.0 && now.has_reached(since.after(law().rest)) =>
+            {
+                Loader::Refilling {
+                    work: CrewWork::begun(now, rate),
+                }
+            }
+            (Some(_), Loader::Resting { .. }) => loader,
+            (Some(rate), Loader::Refilling { work }) => {
+                let work = work.served(now, *span, rate);
+                if work.due(now, *span) {
+                    let next = next.to_mut();
+                    next.lying[from] -= 1;
+                    next.lying[0] += 1;
+                    match next.refillable(racks) {
+                        Some(_) => Loader::Refilling {
+                            work: CrewWork::begun(now, rate),
+                        },
+                        None => Loader::Resting { since: now },
+                    }
+                } else {
+                    Loader::Refilling { work }
+                }
+            }
+        };
+        (doing != loader).then(|| {
+            next.with(Breech::Loaded {
+                shell,
+                loader: doing,
+            })
+        })
     }
 
     /// The shell in the gun is fired, and the next load begins at `rate`. A refill breaks off.
@@ -866,7 +887,7 @@ pub struct NextLoad {
     pub fetched: bool,
 }
 
-/// A belt-fed gun: the rounds on it, the tick its mechanism has cycled by, and the change of a dry
+/// A belt-fed gun: the rounds on it, the tick its mechanism has cycled by, and the change of its
 /// belt.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct BeltGate {
@@ -876,11 +897,96 @@ pub struct BeltGate {
 }
 
 impl BeltGate {
-    /// How far the change of the belt, which takes `swap`, has come, 0 to 1; `None` while there is
+    /// How far the change of the belt, which takes `span`, has come, 0 to 1; `None` while there is
     /// none.
-    pub fn changed(&self, swap: TickSpan, now: SimTick) -> Option<f32> {
-        Some(1.0 - self.change?.left(now, swap).fraction())
+    pub fn changed(&self, span: TickSpan, now: SimTick) -> Option<f32> {
+        Some(1.0 - self.change?.left(now, span).fraction())
     }
+
+    /// Whether `spare` rounds hold a belt worth putting on: any for a dry gun, a whole unit in
+    /// place of a half-used one.
+    fn supplied(&self, unit: u32, spare: u32) -> bool {
+        if self.rounds == 0 {
+            spare > 0
+        } else {
+            self.rounds < unit && spare >= unit
+        }
+    }
+
+    /// One tick of `job` on the belt, whose change `load` asks for and takes `span`: what follows,
+    /// with the rounds then left to spare.
+    fn worked(
+        self,
+        job: Job,
+        (unit, span): (u32, TickSpan),
+        load: &Requirement,
+        spare: u32,
+        now: SimTick,
+        crew: &mut CrewAtWork<impl Fn(Part) -> f32>,
+    ) -> Option<(Self, u32)> {
+        let supplied = self.supplied(unit, spare);
+        let begun = |crew: &mut CrewAtWork<_>| {
+            let rate = crew.serve(load).filter(|&rate| rate > 0.0)?;
+            let change = Some(CrewWork::begun(now, rate));
+            Some((Self { change, ..self }, spare))
+        };
+        match (job, self.change) {
+            (Job::BeltInHand, Some(work)) => {
+                let Some(rate) = supplied.then(|| crew.serve(load)).flatten() else {
+                    // Called away to the gun's shells, or another gun has had the last unit.
+                    let change = None;
+                    return Some((Self { change, ..self }, spare));
+                };
+                let served = work.served(now, span, rate);
+                if served.due(now, span) {
+                    let on = unit.min(spare);
+                    let changed = Self {
+                        rounds: on,
+                        change: None,
+                        ..self
+                    };
+                    return Some((changed, spare - on + self.rounds));
+                }
+                let change = Some(served);
+                (served != work).then_some((Self { change, ..self }, spare))
+            }
+            (Job::DryBelt, None) if supplied && self.rounds == 0 => begun(crew),
+            (Job::HalfUsedBelt, None)
+                if supplied
+                    && self.rounds > 0
+                    && now.has_reached(self.cycled.after(law().quiet)) =>
+            {
+                begun(crew)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// What the crew does on a tank's guns, in the order it is done: whoever serves one job is not there
+/// for the next ([`CrewAtWork`]).
+#[derive(Clone, Copy)]
+enum Job {
+    /// The shell on its way into the gun or out of it.
+    Shell,
+    /// The changes of belts already begun.
+    BeltInHand,
+    /// A new belt for a gun that has none.
+    DryBelt,
+    /// A whole belt for a half-used one, while the gun is quiet.
+    HalfUsedBelt,
+    /// Shells for the ready places.
+    Refill,
+}
+
+impl Job {
+    const IN_ORDER: [Self; 5] = [
+        Self::Shell,
+        Self::BeltInHand,
+        Self::DryBelt,
+        Self::HalfUsedBelt,
+        Self::Refill,
+    ];
 }
 
 /// One weapon's eligibility to fire, and what it fires from.
@@ -899,8 +1005,8 @@ impl WeaponGateState {
     pub fn stowed(cycle: &FireCycle, load: &[u16]) -> Self {
         match cycle {
             FireCycle::Single(racks) => Self::Shells(ShellSupply::stowed(racks, load)),
-            FireCycle::Automatic { belt_size, .. } => Self::Belt(BeltGate {
-                rounds: *belt_size,
+            FireCycle::Automatic { unit, .. } => Self::Belt(BeltGate {
+                rounds: *unit,
                 cycled: SimTick::new(0),
                 change: None,
             }),
@@ -908,7 +1014,7 @@ impl WeaponGateState {
     }
 
     /// The round the weapon would fire at `now`, by index into [`Weapon::rounds`]; `None` while it
-    /// has none to fire. A belt is of one round.
+    /// has none to fire. Belts are of one round.
     pub fn chambered(&self, now: SimTick) -> Option<u8> {
         match self {
             Self::Shells(supply) => supply.chambered(),
@@ -916,44 +1022,33 @@ impl WeaponGateState {
         }
     }
 
-    /// One tick of the crew's work on the weapon, each requirement served at `rate`.
-    pub fn stepped(
+    /// One tick of `job` on the weapon: what follows, with the belt rounds then left to spare.
+    fn worked(
         &self,
+        job: Job,
         weapon: &Weapon,
+        spare: u32,
         now: SimTick,
-        rate: impl Fn(&Requirement) -> f32,
-    ) -> Option<Self> {
+        crew: &mut CrewAtWork<impl Fn(Part) -> f32>,
+    ) -> Option<(Self, u32)> {
         match (self, &weapon.fire_cycle) {
-            (Self::Shells(supply), FireCycle::Single(racks)) => supply
-                .stepped(racks, &weapon.load, now, rate)
-                .map(Self::Shells),
-            (
-                Self::Belt(belt),
-                FireCycle::Automatic {
-                    belt_size, swap, ..
-                },
-            ) => {
-                let work = belt.change?.served(now, *swap, rate(&weapon.load));
-                let next = if work.due(now, *swap) {
-                    BeltGate {
-                        rounds: *belt_size,
-                        change: None,
-                        ..*belt
-                    }
-                } else {
-                    BeltGate {
-                        change: Some(work),
-                        ..*belt
-                    }
+            (Self::Shells(supply), FireCycle::Single(racks)) => {
+                let next = match job {
+                    Job::Shell => supply.loaded(racks, &weapon.load, now, crew),
+                    Job::Refill => supply.refilled(racks, now, crew),
+                    Job::BeltInHand | Job::DryBelt | Job::HalfUsedBelt => None,
                 };
-                (next != *belt).then_some(Self::Belt(next))
+                next.map(|supply| (Self::Shells(supply), spare))
             }
+            (Self::Belt(belt), FireCycle::Automatic { unit, change, .. }) => belt
+                .worked(job, (*unit, *change), &weapon.load, spare, now, crew)
+                .map(|(belt, spare)| (Self::Belt(belt), spare)),
             _ => panic!("{OF_ITS_CYCLE}"),
         }
     }
 
     /// The weapon has fired the round [`Self::chambered`] named: what that leaves, and the load it
-    /// starts.
+    /// starts. A dry belt's change begins with the crew's next tick of work.
     pub fn fired(&self, weapon: &Weapon, now: SimTick, rate: impl Fn(&Requirement) -> f32) -> Self {
         match (self, &weapon.fire_cycle) {
             (Self::Shells(supply), FireCycle::Single(_)) => {
@@ -968,7 +1063,8 @@ impl WeaponGateState {
                     rounds,
                     // At least one tick: one round never fires twice.
                     cycled: now.after(cyclic.at_least_one()),
-                    change: (rounds == 0).then(|| CrewWork::begun(now, rate(&weapon.load))),
+                    // A shot breaks off the change of a half-used belt.
+                    change: None,
                 })
             }
             _ => panic!("{OF_ITS_CYCLE}"),
@@ -1018,9 +1114,36 @@ impl WeaponGateState {
 #[derive(Component, Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct WeaponGate {
     pub weapons: Vec<WeaponGateState>,
+    /// The rounds beside the guns that the belt-fed ones share, in whole units and the rests of
+    /// half-used ones.
+    pub spare: u32,
 }
 
 impl WeaponGate {
+    /// One tick of the crew's work on the tank's `weapons`, in slot order.
+    pub(crate) fn worked(
+        &self,
+        weapons: &[&Weapon],
+        now: SimTick,
+        crew: &mut CrewAtWork<impl Fn(Part) -> f32>,
+    ) -> Option<Self> {
+        let mut next = Cow::Borrowed(self);
+        for job in Job::IN_ORDER {
+            for (slot, weapon) in weapons.iter().enumerate() {
+                let state = &next.weapons[slot];
+                if let Some((state, spare)) = state.worked(job, weapon, next.spare, now, crew) {
+                    let next = next.to_mut();
+                    next.weapons[slot] = state;
+                    next.spare = spare;
+                }
+            }
+        }
+        match next {
+            Cow::Owned(next) => Some(next),
+            Cow::Borrowed(_) => None,
+        }
+    }
+
     /// `self`, which a peer sent, is one a tank with `weapons`, in slot order, can be in.
     pub(crate) fn admit<'a>(
         &self,
@@ -1035,11 +1158,11 @@ impl WeaponGate {
                 (WeaponGateState::Shells(supply), FireCycle::Single(racks)) => {
                     supply.admit(racks, weapon.rounds.len())?;
                 }
-                (WeaponGateState::Belt(belt), FireCycle::Automatic { belt_size, .. }) => {
-                    if belt.rounds > *belt_size {
+                (WeaponGateState::Belt(belt), FireCycle::Automatic { unit, .. }) => {
+                    if belt.rounds > *unit {
                         return Err(ForeignGate::Belt {
                             rounds: belt.rounds,
-                            holds: *belt_size,
+                            holds: *unit,
                         });
                     }
                 }
@@ -1053,6 +1176,7 @@ impl WeaponGate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::damage::Group;
 
     fn at(tick: u32) -> SimTick {
         SimTick::new(tick)
@@ -1065,11 +1189,15 @@ mod tests {
         }
     }
 
+    fn only(part: Part) -> Requirement {
+        vec![Group::Single(part)]
+    }
+
     /// Fixture: a refill of 30 ticks.
     fn refill() -> Refill {
         Refill {
             span: TickSpan::of(30),
-            by: Vec::new(),
+            by: only(Part::Loader),
         }
     }
 
@@ -1095,10 +1223,15 @@ mod tests {
             }
         }
 
+        /// One tick with a loader who works at `rate`.
         fn tick(&mut self, rate: f32) {
             self.now += 1;
-            let next = (self.supply).stepped(&self.racks, &Vec::new(), at(self.now), |_| rate);
-            if let Some(next) = next {
+            let (now, mut crew) = (at(self.now), CrewAtWork::new(|_| rate));
+            let load = only(Part::Loader);
+            if let Some(next) = self.supply.loaded(&self.racks, &load, now, &mut crew) {
+                self.supply = next;
+            }
+            if let Some(next) = self.supply.refilled(&self.racks, now, &mut crew) {
                 self.supply = next;
             }
         }
@@ -1319,18 +1452,15 @@ mod tests {
     /// and shells are still carried forward to a loaded gun.
     #[test]
     fn a_refill_and_a_load_each_ask_for_their_own_crew() {
-        use crate::damage::{Group, Part};
-        let load = vec![Group::Single(Part::Loader), Group::Single(Part::Breech)];
-        let by = vec![Group::Single(Part::Loader)];
-        let refill = Refill {
-            by: by.clone(),
-            ..refill()
-        };
-        let racks = Racks::new(vec![group(3, 20), group(5, 34)], Some(refill)).unwrap();
-        let without_breech = |asked: &Requirement| if *asked == by { 1.0 } else { 0.0 };
+        let racks = racks();
+        let load = [only(Part::Loader), only(Part::Breech)].concat();
         let run = |mut supply: ShellSupply| {
             for tick in 1..200 {
-                if let Some(next) = supply.stepped(&racks, &load, at(tick), without_breech) {
+                let mut crew = CrewAtWork::new(|part| f32::from(part != Part::Breech));
+                if let Some(next) = supply.loaded(&racks, &load, at(tick), &mut crew) {
+                    supply = next;
+                }
+                if let Some(next) = supply.refilled(&racks, at(tick), &mut crew) {
                     supply = next;
                 }
             }
@@ -1424,6 +1554,201 @@ mod tests {
             }
             near(&format!("refill, rate {rate}"), &shown, gun.now);
         }
+    }
+
+    /// A tank with a gun the loader loads, a machine gun of the loader's and one of the bow
+    /// gunner's. Fixture: belts of 10 rounds, a round every 2 ticks, 40 ticks to change.
+    struct Guns {
+        weapons: [Weapon; 3],
+        gate: WeaponGate,
+        now: u32,
+    }
+
+    const COAX: usize = 1;
+    const BOW: usize = 2;
+    const UNIT: u32 = 10;
+    const CHANGE: u32 = 40;
+
+    impl Guns {
+        fn with(load: u16, spare: u32) -> Self {
+            let weapon = |fire_cycle, by| Weapon {
+                name: String::new(),
+                bore_length: 1.0,
+                rounds: Vec::new(),
+                fire_cycle,
+                recoil: None,
+                barrel: None,
+                fire: Vec::new(),
+                load: only(by),
+                trigger: crate::spec::Trigger::Primary,
+                report_clips: Vec::new(),
+            };
+            let belts = FireCycle::Automatic {
+                cyclic: TickSpan::of(2),
+                change: TickSpan::of(CHANGE),
+                unit: UNIT,
+                tracer_every: 0,
+            };
+            let weapons = [
+                weapon(FireCycle::Single(racks()), Part::Loader),
+                weapon(belts.clone(), Part::Loader),
+                weapon(belts, Part::BowGunner),
+            ];
+            let stowed = |weapon: &Weapon| WeaponGateState::stowed(&weapon.fire_cycle, &[load]);
+            Self {
+                gate: WeaponGate {
+                    weapons: weapons.iter().map(stowed).collect(),
+                    spare,
+                },
+                weapons,
+                now: 0,
+            }
+        }
+
+        fn tick(&mut self, quality: impl Fn(Part) -> f32) {
+            self.now += 1;
+            let mut crew = CrewAtWork::new(quality);
+            let next = (self.gate).worked(&self.weapons.each_ref(), at(self.now), &mut crew);
+            if let Some(next) = next {
+                self.gate = next;
+            }
+        }
+
+        fn run(&mut self, ticks: u32) {
+            for _ in 0..ticks {
+                self.tick(|_| 1.0);
+            }
+        }
+
+        /// Whether the gun in `slot` had a round to fire.
+        fn fire(&mut self, slot: usize) -> bool {
+            let (state, now) = (&self.gate.weapons[slot], at(self.now));
+            let ready = state.chambered(now).is_some();
+            if ready {
+                self.gate.weapons[slot] = state.fired(&self.weapons[slot], now, |_| 1.0);
+            }
+            ready
+        }
+
+        fn supply(&self) -> &ShellSupply {
+            match &self.gate.weapons[0] {
+                WeaponGateState::Shells(supply) => supply,
+                WeaponGateState::Belt(_) => unreachable!("a gun with shells"),
+            }
+        }
+
+        fn belt(&mut self, slot: usize) -> &mut BeltGate {
+            match &mut self.gate.weapons[slot] {
+                WeaponGateState::Belt(belt) => belt,
+                WeaponGateState::Shells(_) => unreachable!("a machine gun"),
+            }
+        }
+    }
+
+    /// The jobs the loader is at.
+    fn at_work(guns: &mut Guns) -> u32 {
+        let going = |work: CrewWork| u32::from(matches!(work, CrewWork::Running { .. }));
+        let gun = match guns.supply().breech() {
+            Breech::Loading { work, .. }
+            | Breech::Loaded {
+                loader: Loader::Refilling { work },
+                ..
+            } => going(work),
+            Breech::Loaded { .. } | Breech::Empty => 0,
+        };
+        gun + guns.belt(COAX).change.map_or(0, going)
+    }
+
+    /// No play of the three guns, with the crew coming and going, makes or loses a round, none is
+    /// left when every gun has fallen silent, and at no tick is the loader at two jobs.
+    #[test]
+    fn every_belt_round_is_fired_once_and_nobody_does_two_jobs() {
+        // Fixture: spare rounds that are no whole number of units.
+        let (shells, spare) = (8, 47);
+        for seed in 1..200_u32 {
+            let mut guns = Guns::with(shells, spare);
+            let mut state = seed;
+            // Fixture: xorshift32, a fixed play for every seed.
+            let mut roll = |sides: u32| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state % sides
+            };
+            let (mut fired, mut held, mut away) = ([0; 3], [false; 3], false);
+            while fired.iter().sum::<u32>() < u32::from(shells) + 2 * UNIT + spare {
+                assert!(guns.now < 40_000, "seed {seed}: {:?}", guns.gate);
+                if roll(30) == 0 {
+                    held[roll(3) as usize] ^= true;
+                }
+                if roll(200) == 0 {
+                    away ^= true;
+                }
+                for slot in 0..3 {
+                    fired[slot] += u32::from(held[slot] && guns.fire(slot));
+                }
+                guns.tick(|part| f32::from(!(away && part == Part::Loader)));
+                assert!(at_work(&mut guns) <= 1, "seed {seed}: {:?}", guns.gate);
+                let on = guns.belt(COAX).rounds + guns.belt(BOW).rounds;
+                assert_eq!(
+                    fired[COAX] + fired[BOW] + on + guns.gate.spare,
+                    2 * UNIT + spare,
+                    "seed {seed}"
+                );
+            }
+        }
+    }
+
+    /// The loader sees to the gun first, then to the dry machine gun, then to the ready shells: a
+    /// shot calls them from the belt, which starts over when the gun is loaded, and the ready
+    /// places wait for a rest after it.
+    #[test]
+    fn the_loader_goes_from_the_gun_to_the_belt_to_the_ready_shells() {
+        let mut guns = Guns::with(8, 100);
+        guns.fire(0);
+        guns.run(20);
+        assert!(guns.supply().chambered().is_some());
+        guns.belt(COAX).rounds = 0;
+        guns.run(CHANGE);
+        assert_eq!(guns.belt(COAX).rounds, 0, "a tick short of its belt");
+        guns.fire(0);
+        guns.run(1);
+        assert_eq!(guns.belt(COAX).change, None, "called to the gun");
+        guns.run(19 + CHANGE);
+        assert_eq!(guns.belt(COAX).rounds, 0, "it started over");
+        guns.run(1);
+        assert_eq!(guns.belt(COAX).rounds, UNIT);
+        let rest = law().rest.raw();
+        guns.run(rest);
+        assert!(!guns.supply().refilling());
+        guns.run(1);
+        assert!(guns.supply().refilling());
+    }
+
+    /// In a lull the crew puts a whole belt on for a half-used one and lays the rest by. A shot
+    /// before that breaks it off, and without a whole unit to spare the belt stays.
+    #[test]
+    fn a_half_used_belt_is_changed_in_a_lull() {
+        let mut guns = Guns::with(1, 20);
+        for _ in 0..6 {
+            assert!(guns.fire(BOW));
+            guns.run(2);
+        }
+        let quiet = law().quiet.raw();
+        guns.run(quiet + CHANGE - 1);
+        assert_eq!(guns.belt(BOW).rounds, 4);
+        assert!(guns.fire(BOW), "the belt stays on until the next is there");
+        assert_eq!(guns.belt(BOW).change, None);
+        guns.run(2 + quiet + CHANGE);
+        assert_eq!((guns.belt(BOW).rounds, guns.gate.spare), (UNIT, 13));
+
+        guns.gate.spare = UNIT - 1;
+        guns.fire(BOW);
+        guns.run(2 * (quiet + CHANGE));
+        assert_eq!(guns.belt(BOW).rounds, UNIT - 1);
+        guns.belt(BOW).rounds = 0;
+        guns.run(CHANGE + 1);
+        assert_eq!((guns.belt(BOW).rounds, guns.gate.spare), (UNIT - 1, 0));
     }
 
     /// Outside input: a supply the tank's gun cannot be in is refused where it is read, since the

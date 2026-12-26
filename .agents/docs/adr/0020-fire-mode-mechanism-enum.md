@@ -1,8 +1,10 @@
 # Fire mechanism is a spec-level enum
 
 > **Status: accepted. The mechanism decision stands; its original local timer/belt storage was
-> superseded by [[0029-weapon-gate-is-tick-correlated-authority-state]], and a `Single`'s one reload
-> time by places with their own load times (`design/loading.md`).**
+> superseded by [[0029-weapon-gate-is-tick-correlated-authority-state]]; a `Single`'s one reload
+> time by places with their own load times, and the infinite reserve of call 1 by one finite pool of
+> spare belts a tank (both in `design/loading.md`). The `rpm` is the gun's (`guns.ron`), the belt's
+> size and tracers are the tank's (`belts`), and `Automatic` keeps the seconds of a change.**
 
 A weapon's fire mechanism — single-shot with a per-round reload versus belt-fed automatic — is one authored fact, `FireMode`, on `WeaponSpec`:
 
@@ -18,7 +20,7 @@ It replaces the flat `reload: f32` + `tracer_every: u32` pair, under which the 8
 ## The owner's four calls (2026-07-12)
 
 1. **Finite belt, infinite reserve.** An `Automatic` fires from a `belt_size`-round belt tracked as sim state; there is no stowed-ammo inventory behind it. Running dry automatically starts a `belt_swap_secs` swap — ammunition *pressure* (bursts get interrupted; a dry gun is vulnerable for seconds) without an ammo-management meta the alpha doesn't need.
-2. **The swap is crew-gated; the cyclic interval is not.** The belt swap is the human act, gated by the same `load: Requirement` machinery as the 88's reload (dead gun crew = frozen swap = silent gun). The `60 / rpm` interval between rounds is mechanism and ticks unconditionally. `WeaponGateState::stepped` branches per mode on exactly this line.
+2. **The swap is crew-gated; the cyclic interval is not.** The belt swap is the human act, gated by the same `load: Requirement` machinery as the 88's reload (dead gun crew = frozen swap = silent gun). The `60 / rpm` interval between rounds is mechanism and ticks unconditionally. `WeaponGate::worked` steps the swap alone.
 3. **No overheat — deferred.** The enum is the extension point: an overheat model adds fields to `Automatic` (or a new variant) without touching `Single` or the flat spec fields.
 4. **`belt_remaining` enters the determinism hash.** The value now lives in `WeaponGateState`, which `trace::hash_tank_state` folds in whole, in the `hrld` stream. Contrast `rounds_fired`, which stays deliberately excluded: it only picks which rounds trace — a cosmetic phase that a dropped predicted shot can legitimately skew, and hashing it would flag that benign skew as divergence. The rule the pair demonstrates: *fire-gating state hashes; cosmetic-phase state does not.*
 
@@ -39,7 +41,7 @@ It replaces the flat `reload: f32` + `tracer_every: u32` pair, under which the 8
 - **Component split** (`SingleShot` / `AutomaticFire` components, per-mechanism fire systems): two systems mutating `TankSim` means re-proving the determinism-critical ordering per pair (the recoil-order lesson), and the "which component does this weapon carry" invariant becomes checkable only at runtime. The enum makes the mechanism a closed, exhaustively-matched fact.
 - **Optional fields on `WeaponSpec`** (`belt_size: Option<u32>`, keep `reload` + `tracer_every` flat): every invalid combination — an 88 with a belt, an MG without one, a `tracer_every` on a single-shot gun — parses fine and needs prose + validation code to reject. ADR-0010/0011's point is that the schema should refuse what the sim can't mean; the enum does it in the type.
 - **Crew-gating the cyclic interval** (status quo): rejected as the trap described above.
-- **Finite reserve / stowed belts**: deferred with the load-out UI; the enum's `Automatic` arm is where a `reserve_belts` field would land.
+- **A reserve per gun**, as a field of `Automatic`: a tank's guns fire from the same drums or bags, so a count at each gun would leave one gun dry beside another's spares.
 
 ## Related
 

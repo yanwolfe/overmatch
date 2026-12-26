@@ -16,7 +16,8 @@ pub(crate) use birth::outside_source;
 use crate::ballistics::{FireShell, ShotSource};
 use crate::command::{ConsumeCommandEdges, TankCommand};
 use crate::damage::{
-    TankVolumes, VolumeFacets, evaluate, part_facts, requirement_met, requirement_rate,
+    CrewAtWork, TankVolumes, VolumeFacets, live_quality, part_facts, requirement_met,
+    requirement_rate,
 };
 use crate::sim_tick::TickSpan;
 use crate::spec::{FireCycle, Trigger};
@@ -101,7 +102,7 @@ pub(crate) fn kick_recoil(sim: &mut TankSim, slot: usize, weapon: &Weapon) {
 }
 
 /// Whether the `rounds_fired`-th round down a belt with cadence `tracer_every` is a tracer. Pure
-/// belt arithmetic (see [`crate::spec::FireCycle::Automatic`]'s `tracer_every` — only the
+/// belt arithmetic (see [`crate::spec::BeltSpec`]'s `tracer_every` — only the
 /// `Automatic` arm of [`fire`] calls this; a `Single`'s round always traces): every
 /// `tracer_every`-th round traces, counting the belt from the first round (index 0). `1` = every
 /// round; `5` = rounds 0, 5, 10, … (one-in-five); `0` = a tracerless belt, never. The authority
@@ -166,8 +167,8 @@ const ROOT_HAS_GATE: &str = "an authority tank carries the WeaponGate and Weapon
                              construction batch built";
 const ROOT_HAS_SIM: &str = "a weapon's root carries the TankSim built in its construction batch";
 
-/// One tick of every crew's work on its weapons ([`crate::tank::WeaponGateState::stepped`]): each
-/// job goes on at the rate its requirement is served, and waits where it is while nobody can do it.
+/// One tick of every crew's work on its weapons ([`WeaponGate::worked`]): each job goes on at the
+/// rate its requirement is served, and waits where it is while nobody can do it.
 /// Per-tank, not controlled-only: a tank keeps loading whether you are in it or not.
 fn work_weapons(
     clock: Res<crate::WeaponClock>,
@@ -178,17 +179,18 @@ fn work_weapons(
     tanks
         .par_iter_mut()
         .for_each(|(slots, tank_volumes, mut gate)| {
+            let weapons: Vec<_> = (slots.0.iter())
+                .map(|&muzzle| weapons.get(muzzle).expect(SLOT_IS_A_WEAPON))
+                .collect();
             // Most ticks no gun has work for its crew, and nobody asks what they can do.
             let quality =
                 LazyCell::new(|| tank_volumes.map(|own| part_facts(own, &volumes).quality));
-            for (slot, &muzzle) in slots.0.iter().enumerate() {
-                let weapon = weapons.get(muzzle).expect(SLOT_IS_A_WEAPON);
-                // Written only on a change: an unchanged gate must not replicate again.
-                if let Some(next) = gate.weapons[slot].stepped(weapon, clock.0, |requirement| {
-                    (quality.as_ref()).map_or(0.0, |quality| evaluate(requirement, quality))
-                }) {
-                    gate.weapons[slot] = next;
-                }
+            let mut crew = CrewAtWork::new(|part| {
+                (quality.as_ref()).map_or(0.0, |quality| live_quality(quality, part))
+            });
+            // Written only on a change: an unchanged gate must not replicate again.
+            if let Some(next) = gate.worked(&weapons, clock.0, &mut crew) {
+                *gate = next;
             }
         });
 }
@@ -542,12 +544,12 @@ mod tests {
     use std::time::Duration;
 
     const CYCLIC: TickSpan = TickSpan::duration(Duration::from_millis(100));
-    const SWAP: TickSpan = TickSpan::duration(Duration::from_secs(1));
+    const CHANGE: TickSpan = TickSpan::duration(Duration::from_secs(1));
     const RELOAD: TickSpan = TickSpan::duration(Duration::from_millis(500));
     const MG_CYCLE: FireCycle = FireCycle::Automatic {
         cyclic: CYCLIC,
-        belt_size: 2,
-        swap: SWAP,
+        change: CHANGE,
+        unit: 2,
         tracer_every: 5,
     };
     /// Fixture: shells of each of the test gun's two kinds, more than any test fires.
@@ -641,6 +643,8 @@ mod tests {
                 },
                 WeaponGate {
                     weapons: vec![gate],
+                    // Fixture: more than any test fires.
+                    spare: 1000,
                 },
                 WeaponFuzes {
                     weapons: vec![fuzes],
@@ -885,7 +889,10 @@ mod tests {
         // Ungated change (`load: []`) — the crew gate has its own test below.
         let (root, _) = spawn_mg_rig(&mut world, Vec::new());
         let mut shots = Vec::new();
-        for _ in 0..=(CYCLIC.raw() + SWAP.raw() + CYCLIC.raw()) {
+        let dry = CYCLIC.raw();
+        // The change begins with the next tick's work.
+        let changed = dry + 1 + CHANGE.raw();
+        for _ in 0..=changed + CYCLIC.raw() {
             world.run_system_once(fire).unwrap();
             let fired = weapon_state(&mut world, root).rounds_fired;
             if fired as usize > shots.len() {
@@ -893,10 +900,9 @@ mod tests {
             }
             advance(&mut world, 1);
         }
-        let dry = CYCLIC.raw();
         assert_eq!(
             shots,
-            [0, dry, dry + SWAP.raw(), dry + SWAP.raw() + CYCLIC.raw()],
+            [0, dry, changed, changed + CYCLIC.raw()],
             "two rounds, the change, and the next belt's two"
         );
     }
@@ -919,7 +925,7 @@ mod tests {
 
         world.entity_mut(loader).remove::<Dead>();
         // The first tick with somebody there starts the change, then its whole span runs.
-        advance(&mut world, SWAP.raw());
+        advance(&mut world, CHANGE.raw());
         assert_eq!(belt(&world, root).rounds, 0);
         advance(&mut world, 1);
         assert_eq!(belt(&world, root).rounds, 2);
@@ -961,7 +967,8 @@ mod tests {
         world.run_system_once(fire).unwrap();
         advance(&mut world, CYCLIC.raw());
         world.run_system_once(fire).unwrap();
-        advance(&mut world, taking(SWAP) - 1);
+        // The change begins with the first tick's work.
+        advance(&mut world, taking(CHANGE));
         assert_eq!(belt(&world, root).rounds, 0);
         advance(&mut world, 1);
         assert_eq!(belt(&world, root).rounds, 2);

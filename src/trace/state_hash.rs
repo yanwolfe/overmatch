@@ -316,6 +316,7 @@ fn test_weapon_fuzes(mode: u8) -> WeaponFuzes {
 fn test_weapon_gate() -> WeaponGate {
     WeaponGate {
         weapons: vec![crate::tank::WeaponGateState::belt_of(47)],
+        spare: 0,
     }
 }
 
@@ -630,6 +631,7 @@ mod tests {
         // sharing a weapon slot.
         let gate = WeaponGate {
             weapons: vec![crate::tank::WeaponGateState::belt_of(46)],
+            spare: 0,
         };
         for guns in [
             (&gate, &test_weapon_fuzes(0)),

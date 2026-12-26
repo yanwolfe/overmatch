@@ -572,18 +572,19 @@ mod tests {
     fn every_stowed_round_reads_through_its_mount_gun() {
         let guns = GunRegistry::shipped();
         let sheets = crate::kind::shipped_kinds().map(crate::kind::Kind::sheet);
-        for (mount, weapon) in sheets.flat_map(|sheet| &sheet.weapons) {
-            let rounds = weapon
-                .resolved_rounds()
-                .unwrap_or_else(|err| panic!("{mount}: {err}"));
-            assert_eq!(rounds.len(), weapon.stowage.len(), "{mount}");
-            for (stowed, round) in weapon.stowage.iter().zip(rounds) {
-                let key = stowed.round.as_str();
-                assert_eq!(
-                    guns.round(&weapon.gun, key).as_ref(),
-                    Ok(&round),
-                    "{mount}: {key}"
-                );
+        for sheet in sheets {
+            for (mount, spec) in &sheet.weapons {
+                let weapon = crate::tank::Weapon::of_sheet(sheet, mount, spec)
+                    .unwrap_or_else(|err| panic!("{mount}: {err}"));
+                let keys = sheet.round_keys(spec);
+                assert_eq!(weapon.rounds.len(), keys.len(), "{mount}");
+                for (key, round) in keys.into_iter().zip(&weapon.rounds) {
+                    assert_eq!(
+                        guns.round(&spec.gun, key).as_ref(),
+                        Ok(&round.round),
+                        "{mount}: {key}"
+                    );
+                }
             }
         }
     }

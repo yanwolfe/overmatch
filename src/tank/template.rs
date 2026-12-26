@@ -35,6 +35,7 @@ use crate::ballistics::{
 };
 use crate::damage::{Ammo, Crewman, TankCapabilities, VolumeOf};
 use crate::shooting::RecoilParams;
+use crate::spec::BeltSpec;
 use crate::spec::{ComponentSpec, TankSpec, Trigger, VolumeSpec, WeaponSpec};
 use crate::substances::Matter;
 use crate::track::contact::bump_stop::TrackColliders;
@@ -229,7 +230,7 @@ impl Body {
             .iter()
             .zip(&rig.weapon_nodes)
             .map(|(&(name, weapon), &(muzzle, barrel))| {
-                let built = Weapon::of_spec(name, weapon, None).unwrap_or_else(|err| {
+                let built = Weapon::of_sheet(spec, name, weapon).unwrap_or_else(|err| {
                     panic!(
                         "{file}: weapon `{name}`: {err} — the spec's validate() resolves every \
                          round"
@@ -318,13 +319,12 @@ impl Body {
             rpm: EngineRpm::of(&transmission),
             sense: DriverSense::for_cut(params.shift_ticks),
             gate: WeaponGate {
-                weapons: rig
-                    .weapon_entries
-                    .iter()
-                    .map(|(_, weapon)| {
-                        WeaponGateState::stowed(&weapon.fire_cycle, &weapon.usual_load())
+                weapons: (weapons.iter().zip(&rig.weapon_entries))
+                    .map(|(entry, (_, spec))| {
+                        WeaponGateState::stowed(&entry.weapon.fire_cycle, &spec.usual_load())
                     })
                     .collect(),
+                spare: spec.belts.as_ref().map_or(0, BeltSpec::spare_rounds),
             },
             fuzes: WeaponFuzes {
                 weapons: (weapons.iter())

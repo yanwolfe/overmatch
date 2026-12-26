@@ -2729,6 +2729,7 @@ mod tests {
             },
             crate::tank::WeaponGate {
                 weapons: vec![crate::tank::WeaponGateState::belt_of(1)],
+                spare: 0,
             },
             crate::tests::tank_views(1.0),
         ));

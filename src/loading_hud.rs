@@ -21,7 +21,7 @@ use crate::flow::{Flow, InMatchSystems};
 use crate::kind::Kind;
 use crate::sim_tick::SimTick;
 use crate::spec::FireCycle;
-use crate::tank::loading::{BeltGate, LoadView, OF_ITS_CYCLE, Racks, ShellSupply};
+use crate::tank::loading::{BeltGate, CrewWork, LoadView, OF_ITS_CYCLE, Racks, ShellSupply};
 use crate::tank::{Controlled, TankRoot, Weapon, WeaponGate, WeaponGateState, WeaponIndex};
 use crate::ui_font::UiFonts;
 
@@ -48,8 +48,7 @@ pub(crate) fn plugin(app: &mut App) {
 fn shells(lineup: &Lineup) -> impl Iterator<Item = (&Kind, &str)> {
     lineup.kinds().flat_map(|kind| {
         (kind.sheet().weapons.values())
-            .filter(|weapon| matches!(weapon.fire_cycle, FireCycle::Single(_)))
-            .flat_map(|weapon| &weapon.stowage)
+            .flat_map(|weapon| weapon.stowage())
             .map(move |entry| (kind, entry.round.as_str()))
     })
 }
@@ -77,6 +76,8 @@ struct Armed<'a> {
     now: SimTick,
     /// In the order of their gates.
     weapons: Vec<(&'a Weapon, &'a WeaponGateState)>,
+    /// The belt rounds beside the guns.
+    spare: u32,
     quality: HashMap<Part, f32>,
 }
 
@@ -92,9 +93,12 @@ struct MainGun<'a> {
 /// A gun fed from a belt.
 struct Belt<'a> {
     gate: &'a BeltGate,
-    size: u32,
+    /// The rounds of a whole one.
+    unit: u32,
     /// How far the change of its belt has come, 0 to 1, while there is one.
     change: Option<f32>,
+    /// Dry, with a belt to spare and nobody to put it on.
+    waits: bool,
     can_fire: bool,
     /// Its last round left no more than one cycle after the mechanism was ready again.
     firing: bool,
@@ -123,6 +127,7 @@ impl Guns<'_, '_> {
             weapons: (weapons.into_iter())
                 .map(|(slot, weapon)| (weapon, &gate.weapons[slot]))
                 .collect(),
+            spare: gate.spare,
             quality: part_facts(volumes, &self.facets).quality,
         })
     }
@@ -135,9 +140,16 @@ impl<'a> Armed<'a> {
 
     /// The belt-fed guns, in the order of their gates.
     fn belts(&self) -> impl Iterator<Item = Belt<'a>> {
-        self.weapons
-            .iter()
-            .filter_map(|&(weapon, gate)| Belt::of(weapon, gate, self.now, self.can_fire(weapon)))
+        self.weapons.iter().filter_map(|&(weapon, gate)| {
+            Belt::of(weapon, gate, self.spare, self.now, self.can_fire(weapon))
+        })
+    }
+
+    /// The units to spare, a rest of one counted whole; `None` on a tank without belts.
+    fn spare_units(&self) -> Option<u32> {
+        self.belts()
+            .next()
+            .map(|belt| self.spare.div_ceil(belt.unit))
     }
 
     /// `None` on a tank armed with belts alone. The sheet's gate refuses a second such gun.
@@ -154,24 +166,30 @@ impl<'a> Belt<'a> {
     fn of(
         weapon: &Weapon,
         gate: &'a WeaponGateState,
+        spare: u32,
         now: SimTick,
         can_fire: bool,
     ) -> Option<Self> {
         match (gate, &weapon.fire_cycle) {
             (
                 WeaponGateState::Belt(gate),
-                FireCycle::Automatic {
-                    belt_size,
-                    swap,
+                &FireCycle::Automatic {
+                    unit,
+                    change,
                     cyclic,
                     ..
                 },
             ) => Some(Self {
                 gate,
-                size: *belt_size,
-                change: gate.changed(*swap, now),
+                unit,
+                change: gate.changed(change, now),
+                // A change begins the tick after the last shot, well inside the gun's cycle.
+                waits: gate.rounds == 0
+                    && spare > 0
+                    && now.has_reached(gate.cycled)
+                    && !matches!(gate.change, Some(CrewWork::Running { .. })),
                 can_fire,
-                firing: gate.rounds < *belt_size && !now.has_reached(gate.cycled.after(*cyclic)),
+                firing: gate.rounds < unit && !now.has_reached(gate.cycled.after(cyclic)),
             }),
             (WeaponGateState::Shells(_), FireCycle::Single(_)) => None,
             _ => panic!("{OF_ITS_CYCLE}"),
@@ -252,7 +270,8 @@ fn amber(tone: f32) -> Color {
 #[cfg(test)]
 struct GunFixture {
     weapon: Weapon,
-    gate: WeaponGateState,
+    /// Of that gun alone.
+    gate: WeaponGate,
     now: SimTick,
 }
 
@@ -266,7 +285,10 @@ impl GunFixture {
         let load = vec![2; weapon.rounds.len()];
         Self {
             weapon: weapon.clone(),
-            gate: WeaponGateState::stowed(&weapon.fire_cycle, &load),
+            gate: WeaponGate {
+                weapons: vec![WeaponGateState::stowed(&weapon.fire_cycle, &load)],
+                spare: 0,
+            },
             now: SimTick::new(0),
         }
     }
@@ -279,11 +301,11 @@ impl GunFixture {
     }
 
     fn fire(&mut self) {
-        self.gate = self.gate.fired(&self.weapon, self.now, |_| 1.0);
+        self.gate.weapons[0] = self.gate.weapons[0].fired(&self.weapon, self.now, |_| 1.0);
     }
 
     fn pick(&mut self, kind: u8) {
-        self.gate = (self.gate)
+        self.gate.weapons[0] = (self.gate.weapons[0])
             .picked(&self.weapon, self.now, kind, |_| 1.0)
             .expect("the pick changes something");
     }
@@ -291,15 +313,22 @@ impl GunFixture {
     fn work(&mut self, ticks: u32, rate: f32) {
         for _ in 0..ticks {
             self.now = self.now.after(crate::sim_tick::TickSpan::ONE);
-            if let Some(next) = self.gate.stepped(&self.weapon, self.now, |_| rate) {
+            let mut crew = crate::damage::CrewAtWork::new(|_| rate);
+            if let Some(next) = self.gate.worked(&[&self.weapon], self.now, &mut crew) {
                 self.gate = next;
             }
         }
     }
 
     fn seen(&self, load: f32, can_fire: bool) -> MainGun<'_> {
-        MainGun::of(&self.weapon, &self.gate, self.now, load, can_fire)
-            .expect("chosen for its shells")
+        MainGun::of(
+            &self.weapon,
+            &self.gate.weapons[0],
+            self.now,
+            load,
+            can_fire,
+        )
+        .expect("chosen for its shells")
     }
 }
 

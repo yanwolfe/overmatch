@@ -577,6 +577,7 @@ mod tests {
                     crate::tank::Controlled,
                     crate::tank::WeaponGate {
                         weapons: weapons.into_iter().map(|(_, state)| state).collect(),
+                        spare: 0,
                     },
                 ));
             }

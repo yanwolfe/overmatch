@@ -405,12 +405,8 @@ TankSpec(
         (node: "Wheel_R_7", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.29683, -0.23283), (0.03817, 0.10217), (0.15217, 0.21617)])),
     ],
     weapons: {
-        // Each mount names its gun (assets/guns/), whose ammunition table gives every stowed round
-        // its muzzle speed and whose mechanism the mount's fire_mode shares: the 88 is Single (one
-        // round per click, crew-gated reload, no belt to author); the 7.9 mm MGs are Automatic
-        // (held trigger at the gun's cyclic rate, a 150-round belt drum over an infinite reserve,
-        // ~3.5 s crew-gated belt swap when dry, a one-in-five tracer belt). The gun carries the
-        // report.
+        // Each mount names its gun (assets/guns/), whose ammunition table gives every round its
+        // muzzle speed, whose mechanism the mount's fire_mode shares, and which carries the report.
         "MainGun": (
             trigger: Primary,
             muzzle: "Main_Gun_Muzzle",
@@ -420,16 +416,16 @@ TankSpec(
                 measured breech-to-muzzle distance when available")),
             barrel: "Main_Gun_Recoil",
             gun: "kwk36_l56",
-            stowage: [
-                // The 1943 North Africa mix, most carried first: M.I.10 A/M564 via Brit43.
-                (round: "88mm_APHE_ring", count: (61, Measured("CITED Brit43 pp.91-92: 61 APCBC of
-                    92, 66 %"))),
-                (round: "88mm_HE", count: (23, Measured("CITED Brit43 pp.91-92: 23 HE of 92,
-                    25 %"))),
-                (round: "88mm_APCR", count: (8, Measured("CITED Brit43 pp.91-92: 8 AP 40 of 92,
-                    9 %"))),
-            ],
             fire_mode: Single(
+                stowage: [
+                    // The 1943 North Africa mix, most carried first: M.I.10 A/M564 via Brit43.
+                    (round: "88mm_APHE_ring", count: (61, Measured("CITED Brit43 pp.91-92: 61 APCBC of
+                        92, 66 %"))),
+                    (round: "88mm_HE", count: (23, Measured("CITED Brit43 pp.91-92: 23 HE of 92,
+                        25 %"))),
+                    (round: "88mm_APCR", count: (8, Measured("CITED Brit43 pp.91-92: 8 AP 40 of 92,
+                        9 %"))),
+                ],
                 places: [
                     // Four bins of 16 in the hull sides.
                     (count: (64, Measured("CITED the British plan of the racks as David Byrden
@@ -461,13 +457,7 @@ TankSpec(
                 measured breech-to-muzzle distance when available")),
             barrel: "Coax_MG_Recoil",
             gun: "mg34",
-            stowage: [
-                (round: "7.9mm_AP", count: (2400, Unknown("half the commonly reported 4,800-round
-                    7.92 mm load (32 belt bags of 150) shared by the two machine guns; no stowage
-                    table in the repo; settled by a cited stowage table"))),
-            ],
-            fire_mode: Automatic(belt_size: 150, belt_swap_secs: 3.5),
-            tracer_every: 5,
+            fire_mode: Automatic(change_secs: (3.5, StandIn("no source: the game's pace for one bag"))),
             // The tick-stepped spring peaks short of the stop in sustained fire at the gun's cyclic
             // rate, so the stop holds the barrel only past that rate (backlog sim-step-36).
             recoil: (kick: 3.0, stiffness: 240.0, damping: 18.0, max_length: (0.12,
@@ -475,7 +465,7 @@ TankSpec(
                 0.12 m clears the spring's peak at the cyclic rate; settled by a cited handbook
                 figure"))),
             fire: [Backup([(1.0, [Gunner]), (1.0, [Loader])]), CoaxMgBarrel],
-            load: [Backup([(1.0, [Gunner]), (1.0, [Loader])])],
+            load: [Loader],
         ),
         "HullMG": (
             trigger: Secondary,
@@ -486,23 +476,23 @@ TankSpec(
                 measured breech-to-muzzle distance when available")),
             barrel: "Hull_MG_Recoil",
             gun: "mg34",
-            stowage: [
-                (round: "7.9mm_AP", count: (2400, Unknown("half the commonly reported 4,800-round
-                    7.92 mm load (32 belt bags of 150) shared by the two machine guns; no stowage
-                    table in the repo; settled by a cited stowage table"))),
-            ],
-            fire_mode: Automatic(belt_size: 150, belt_swap_secs: 3.5),
-            tracer_every: 5,
+            fire_mode: Automatic(change_secs: (3.5, StandIn("no source: the game's pace for one bag"))),
             // The stop as the coax's: the same gun and spring.
             recoil: (kick: 3.0, stiffness: 240.0, damping: 18.0, max_length: (0.12,
                 Unknown("ASSUMED: no handbook figure for the MG 34's barrel travel in the repo;
                 0.12 m clears the spring's peak at the cyclic rate; settled by a cited handbook
                 figure"))),
             fire: [BowGunner, BowMgBarrel],
-            // Same rule as the coax: the swap needs the gun's crew.
             load: [BowGunner],
         ),
     },
+    belts: (
+        round: "7.9mm_AP",
+        unit: (150, Unknown("the commonly reported load, 32 bags of 150; no stowage table in the repo;
+            settled by a cited stowage table")),
+        spare: (30, Unknown("the 32 bags of the same report less the one on each gun")),
+        tracer_every: (5, Unknown("ASSUMED: one round in five; settled by a cited loading order")),
+    ),
     drive_controls: Any([[Driver]]),
     capabilities: {
         Drive: [Driver, Engine, Transmission],

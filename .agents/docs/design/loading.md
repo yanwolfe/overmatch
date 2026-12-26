@@ -77,13 +77,7 @@ Laws of the game, the same for every tank and none of them measured: undoing at 
 
 ### The two tanks in the game
 
-The tanks' sheets state the main gun's numbers and where each comes from. For the machine guns, until step 2:
-
-| | T-34-85 | Tiger 1 | Where it comes from |
-|---|---|---|---|
-| Machine-gun unit | drum of 63 | bag of 150 | today's data |
-| In the guns, and spare | 1 and 1, 28 spare | 1 and 1, 30 spare | T-34-85: 30 drums reported. Tiger: 32 bags, unchecked |
-| Changing a unit | 3.5 s | 3.5 s | today's number |
+The tanks' sheets state every number and where it comes from.
 
 The T-34-85 has 55 places. The 50 here leave out the five for its sub-calibre rounds, which the game does not have. Decided: its data states 55 places, since a place is a fact about the tank and the same cartridge fits it, and a usual load of 50. At most 50 of them are HE, the longer shell; that limit comes with step 3, its first reader.
 
@@ -94,14 +88,15 @@ The page also runs a Merkava Mk 1, an AMX-13, a T-72 and an M60A2, to show that 
 - **The server owns all of it**, and only the tank's own player receives it. The pick is a kind, not a step, and the server decides from its own state what a second press means.
 - **The Garage's load arrives with the choice of tank** (`JoinBattle`), and it is outside input: a load with more shells than places, over a kind's limit, or of another length than the tank's kinds is refused, never trimmed. It is kept in `garage.ron` for each tank. The counts are built when the tank spawns, from its data and that load.
 - **The wire holds no deadline.** A job is what was left of it at one tick and the rate it goes on at (`tank::loading::CrewWork`), so nothing is sent while it goes on, and undoing is the same job with its direction turned.
-- **Who does a job is in the tank's data:** the weapon's `load` requirement, and the refill's own.
+- **Who does a job is in the tank's data:** the weapon's `load` requirement, and the refill's own. `damage::CrewAtWork` keeps each person at one job a tick, in the order of `tank::loading::Job`.
+- **Spare belts are counted in rounds**, so the rest of a half-used unit is not lost. "+N" rounds up: the last unit put on may be a part of one.
 - **The ticket about each shell's own HP pool (#499) meets this at one seam:** a shell lost in a place takes one from that group and one from a kind.
 - **Sound** (`.agents/docs/design/sound.md`) needs to read: which job, who does it (a person or the machine), its progress from 0 to 1 and its direction, the point where fetching becomes loading, and the moment a refill ends because the rack is full.
 
 **The order.** Each step can be played by itself.
 
-1. Built: counts that are real, groups with their seconds, hand loading with undo, the loader's refill, number keys, and the display (`src/tank/loading.rs`, `src/loading_hud.rs`). The bars show today's belts until step 2, and rule 8 holds for the main gun alone: whoever loads it can change a belt at the same time.
-2. The shared machine-gun pool, changing half-used units, and one job at a time for each person.
+1. Built: counts that are real, groups with their seconds, hand loading with undo, the loader's refill, number keys, and the display (`src/tank/loading.rs`, `src/loading_hud.rs`).
+2. Built: the shared machine-gun pool, changing half-used units, and one job at a time for each person.
 3. The load chosen in the Garage.
 4. The action wheel with its one order. The refill is on by default, so nothing waits for it.
 5. With the first tank that a machine loads: committing, the crew's refill and calling them back, the magazine on the right arc. Neither tank in the game needs it, so it would be code without a user until then. The same goes for main boxes and roof guns.

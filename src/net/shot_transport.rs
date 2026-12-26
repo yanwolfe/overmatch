@@ -939,13 +939,9 @@ mod tests {
         world.add_observer(queue_fire);
         let combatant = crate::CombatantId(7);
         let tank = world.spawn(combatant).id();
-        // Fixture data: any validated weapon's first round exercises the route invariant.
-        let round = (crate::kind::fixture().sheet().weapons)
-            .values()
-            .next()
-            .unwrap()
-            .resolved_round()
-            .unwrap();
+        // Fixture data: any weapon's first round exercises the route invariant.
+        let weapon = crate::kind::fixture().body().weapons().next().unwrap();
+        let round = weapon.rounds[0].round;
         let fire = move || {
             FireShell::of_round(
                 &round,

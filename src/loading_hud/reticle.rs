@@ -514,7 +514,7 @@ mod tests {
 
         while gun.seen(1.0, true).view.gun != GunView::Empty {
             gun.work(1, 1.0);
-            if gun.gate.chambered(gun.now).is_some() {
+            if gun.gate.weapons[0].chambered(gun.now).is_some() {
                 gun.fire();
             }
         }

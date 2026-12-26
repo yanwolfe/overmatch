@@ -187,4 +187,8 @@ pub(super) struct BarsLook {
     pub(super) idle: Tone,
     pub(super) firing: Tone,
     pub(super) silent: Tone,
+    pub(super) spare_px: Size,
+    pub(super) spare_gap_px: Size,
+    pub(super) spare: Tone,
+    pub(super) no_spare: Tone,
 }

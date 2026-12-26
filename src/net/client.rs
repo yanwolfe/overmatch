@@ -3232,6 +3232,7 @@ mod tests {
                     },
                     WeaponGate {
                         weapons: vec![WeaponGateState::belt_of(17); 2],
+                        spare: 0,
                     },
                 ));
                 let muzzles: Vec<_> = world

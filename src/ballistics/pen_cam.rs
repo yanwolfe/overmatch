@@ -173,7 +173,7 @@ fn record_edited(
     let key = scenario
         .round
         .as_deref()
-        .unwrap_or_else(|| weapon.default_round_key());
+        .unwrap_or_else(|| kind.sheet().round_keys(weapon)[0]);
     let round = crate::guns::GunRegistry::shipped()
         .round(&weapon.gun, key)
         .unwrap_or_else(|err| panic!("{}: {err}", scenario.name));

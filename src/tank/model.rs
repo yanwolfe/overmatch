@@ -315,18 +315,16 @@ impl WeaponRound {
 }
 
 impl Weapon {
-    /// The weapon `name` as `spec` authors it: every stowed round fired from the mount's gun, the
-    /// mount's fire mode joined with the gun's mechanism, the gun's report, its recoiling barrel
-    /// `barrel`. An error names what does not resolve; on a validated spec this is `Ok`.
-    pub(crate) fn of_spec(
+    /// The weapon `name` as `sheet` authors it in `spec`, without its recoiling barrel's entity:
+    /// every round fired from the mount's gun, what it runs on, the gun's report. An error names
+    /// what does not resolve; on a validated sheet this is `Ok`.
+    pub(crate) fn of_sheet(
+        sheet: &crate::spec::TankSpec,
         name: &str,
         spec: &crate::spec::WeaponSpec,
-        barrel: Option<Entity>,
     ) -> Result<Self, String> {
-        let rounds = spec
-            .stowage
-            .iter()
-            .map(|stowed| WeaponRound::fired_from(&spec.gun, &stowed.round))
+        let rounds = (sheet.round_keys(spec).into_iter())
+            .map(|key| WeaponRound::fired_from(&spec.gun, key))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| err.to_string())?;
         let report_clips = crate::guns::GunRegistry::shipped()
@@ -338,9 +336,9 @@ impl Weapon {
             name: name.to_owned(),
             bore_length: spec.bore_length.0,
             rounds,
-            fire_cycle: spec.fire_cycle.clone(),
+            fire_cycle: sheet.fire_cycle(spec),
             recoil: spec.recoil.clone(),
-            barrel,
+            barrel: None,
             fire: spec.fire.clone(),
             load: spec.load.clone(),
             trigger: spec.trigger,

@@ -1332,7 +1332,7 @@ impl Bot {
 
 /// The least time between two rounds of `kind`'s primary weapon.
 fn primary_interval(kind: &Kind) -> TickSpan {
-    (kind.sheet().weapons.values())
+    (kind.body().weapons())
         .find(|weapon| weapon.trigger == crate::spec::Trigger::Primary)
         .expect("the tank load gate requires exactly one primary weapon")
         .fire_cycle
@@ -2455,9 +2455,10 @@ mod tests {
         let gun = (sheet.weapons.values_mut())
             .find(|weapon| weapon.trigger == crate::spec::Trigger::Primary)
             .expect("the tank load gate requires exactly one primary weapon");
-        gun.fire_cycle = crate::spec::FireCycle::Single(crate::tank::loading::Racks::one_group(
-            TickSpan::of(2 * reload),
-        ));
+        let crate::spec::Feed::Shells { racks, .. } = &mut gun.feed else {
+            panic!("fixture: the primary weapon has shells");
+        };
+        *racks = crate::tank::loading::Racks::one_group(TickSpan::of(2 * reload));
         let slow = crate::kind::on_sheet(sheet);
         let shipped = crate::kind::shipped_kinds().map(Kind::share);
         let kinds = [slow, fixture.share()].into_iter().chain(shipped);

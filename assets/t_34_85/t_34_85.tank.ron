@@ -261,12 +261,12 @@ TankSpec(
             bore_length: (4.645, Unknown("1949 manual p. 16: whole barrel, 54.6 calibres; a 1945 test card prints 52")),
             barrel: "Main_Gun_Recoil",
             gun: "s53",
-            stowage: [
-                (round: "85mm_AP", count: (14, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 14 armour-piercing of 55"))),
-                // The same load's 5 sub-calibre rounds are left out: no page read gives their numbers.
-                (round: "85mm_HE", count: (36, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 36 high-explosive of 55"))),
-            ],
             fire_mode: Single(
+                stowage: [
+                    (round: "85mm_AP", count: (14, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 14 armour-piercing of 55"))),
+                    // The same load's 5 sub-calibre rounds are left out: no page read gives their numbers.
+                    (round: "85mm_HE", count: (36, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 36 high-explosive of 55"))),
+                ],
                 places: [
                     // The turret's rear rack, 12, and its right wall, 4: both turn with it.
                     (count: (16, Derived("the page's 55 shells laid out after the 1949 manual's drawing; the manual gives most tanks 16 in the rear rack alone")),
@@ -294,16 +294,11 @@ TankSpec(
             bore_length: (0.312, StandIn("the model's muzzle back to its gun body; no barrel length read")),
             barrel: "Coax_MG_Recoil",
             gun: "mg34",
-            stowage: [
-                (round: "7.9mm_AP", count: (945, StandIn("an even share for each of the two guns of the 1,890 cartridges in 30 magazines, 1949 manual p. 17, which gives no split"))),
-            ],
-            // DERIVED: 1,890 cartridges in 30 magazines.
-            fire_mode: Automatic(belt_size: 63, belt_swap_secs: 3.5),
-            tracer_every: 5,
+            fire_mode: Automatic(change_secs: (3.5, StandIn("no source: the game's pace for one magazine"))),
             recoil: (kick: 3.0, stiffness: 240.0, damping: 18.0, max_length: (0.12,
                 StandIn("the stand-in gun's, on its other mounts"))),
             fire: [Backup([(1.0, [Gunner]), (1.0, [Loader])]), CoaxMgBarrel],
-            load: [Backup([(1.0, [Gunner]), (1.0, [Loader])])],
+            load: [Loader],
         ),
         "HullMG": (
             trigger: Secondary,
@@ -311,17 +306,19 @@ TankSpec(
             bore_length: (0.38, StandIn("the model's muzzle back to its gun body; no barrel length read")),
             barrel: "Hull_MG_Recoil",
             gun: "mg34",
-            stowage: [
-                (round: "7.9mm_AP", count: (945, StandIn("an even share for each of the two guns of the 1,890 cartridges in 30 magazines, 1949 manual p. 17, which gives no split"))),
-            ],
-            fire_mode: Automatic(belt_size: 63, belt_swap_secs: 3.5),
-            tracer_every: 5,
+            fire_mode: Automatic(change_secs: (3.5, StandIn("no source: the game's pace for one magazine"))),
             recoil: (kick: 3.0, stiffness: 240.0, damping: 18.0, max_length: (0.12,
                 StandIn("the stand-in gun's, on its other mounts"))),
             fire: [BowGunner, BowMgBarrel],
             load: [BowGunner],
         ),
     },
+    belts: (
+        round: "7.9mm_AP",
+        unit: (63, Derived("1,890 cartridges in 30 magazines, 1949 manual p. 17")),
+        spare: (28, Derived("the 30 magazines less the one on each gun")),
+        tracer_every: (5, Unknown("ASSUMED: one round in five; settled by a cited loading order")),
+    ),
     drive_controls: Any([[Driver]]),
     capabilities: {
         Drive: [Driver, Engine, Transmission],

@@ -77,13 +77,10 @@ impl GunnerView {
                 evidence,
                 repair: "name an instrument of `assets/sights/`, or add its file",
             })?;
-        let main = range_table(primary, weapon, instrument.scale_end_m())?;
+        let main = range_table(spec, (primary, weapon), instrument.scale_end_m())?;
         let coaxial = instrument
             .coaxial_end_m()
-            .map(|end| {
-                let (name, weapon) = coaxial(spec, pitch, geometry)?;
-                range_table(name, weapon, end)
-            })
+            .map(|end| range_table(spec, coaxial(spec, pitch, geometry)?, end))
             .transpose()?;
 
         let lens = &gunner.sight.lens;
@@ -144,8 +141,12 @@ fn cursor_reach(instrument: &Instrument) -> f32 {
 }
 
 /// The table of `weapon`'s first round, for a scale that ends at `end_m`.
-fn range_table(name: &str, weapon: &WeaponSpec, end_m: f32) -> Result<RangeTable, GunnerFault> {
-    let weapon = Weapon::of_spec(name, weapon, None)
+fn range_table(
+    spec: &TankSpec,
+    (name, weapon): (&str, &WeaponSpec),
+    end_m: f32,
+) -> Result<RangeTable, GunnerFault> {
+    let weapon = Weapon::of_sheet(spec, name, weapon)
         .unwrap_or_else(|err| panic!("weapon `{name}`: {err}, yet the sheet's validate() passed"));
     let round = &weapon.rounds[0].round;
     let table = RangeTable::for_weapon(round.muzzle_speed, round.drag_k, end_m);

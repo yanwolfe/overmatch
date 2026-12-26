@@ -1163,6 +1163,7 @@ fn combat_release_sends_the_first_scripted_click_over_udp() {
         },
         crate::tank::WeaponGate {
             weapons: vec![crate::tank::WeaponGateState::belt_of(1)],
+            spare: 0,
         },
         crate::tests::tank_views(1.0),
     ));

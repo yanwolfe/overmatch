@@ -105,11 +105,10 @@ struct RangeGun;
 
 /// The primary weapon of a tank of `kind`, every round it stows fired from its gun.
 fn primary_weapon(kind: &Kind) -> Weapon {
-    let (name, weapon) = (kind.sheet().weapons.iter())
-        .find(|(_, weapon)| weapon.trigger == spec::Trigger::Primary)
-        .expect("a kind's rig is built on its primary weapon's main bore");
-    Weapon::of_spec(name, weapon, None)
-        .expect("a kind's weapons were assembled when its body was built")
+    (kind.body().weapons())
+        .find(|weapon| weapon.trigger == spec::Trigger::Primary)
+        .expect("a kind's rig is built on its primary weapon's main bore")
+        .clone()
 }
 
 /// Which life of [`RANGE_TARGET`] the standing target is: one more each rebuild, so a record of an

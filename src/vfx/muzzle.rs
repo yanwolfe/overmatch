@@ -915,8 +915,8 @@ mod tests {
     }
     const BELT: FireCycle = FireCycle::Automatic {
         cyclic: TickSpan::duration(std::time::Duration::from_millis(80)),
-        belt_size: 100,
-        swap: TickSpan::duration(std::time::Duration::from_secs(1)),
+        unit: 100,
+        change: TickSpan::duration(std::time::Duration::from_secs(1)),
         tracer_every: 1,
     };
 

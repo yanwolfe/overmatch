@@ -12,7 +12,7 @@ use crate::battle_mode::Lineup;
 use crate::flow::{Flow, FlowScoped};
 use crate::hud::HudDock;
 use crate::sight::SightMode;
-use crate::tank::loading::{Breech, CrewWork, GunView, Shell};
+use crate::tank::loading::{Breech, GunView, Shell};
 use crate::ui_font::{UiFonts, set_text};
 
 /// The block's root, rebuilt for each tank and each size of pixel.
@@ -36,6 +36,8 @@ pub(super) enum Part {
     Pile(PilePart),
     /// Of a machine gun, by its place among them.
     Belt(usize, BeltPart),
+    /// The spare units the machine guns share.
+    Spare,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -252,7 +254,7 @@ impl Block<'_> {
             spawn_card(block, fonts, self.width(), &self.kinds, pictures);
             spawn_pile(block, fonts, self.width(), pile, pictures);
         }
-        spawn_bars(block, self.width(), self.belts);
+        spawn_bars(block, fonts, self.width(), self.belts);
     }
 }
 
@@ -412,7 +414,10 @@ fn spawn_pile(
         });
 }
 
-fn spawn_bars(block: &mut ChildSpawnerCommands, width: f32, belts: usize) {
+fn spawn_bars(block: &mut ChildSpawnerCommands, fonts: &UiFonts, width: f32, belts: usize) {
+    if belts == 0 {
+        return;
+    }
     let look = &look::get().bars;
     let step = look.length_px.0 + look.gap_px.0;
     let row = belts as f32 * step - look.gap_px.0;
@@ -448,6 +453,12 @@ fn spawn_bars(block: &mut ChildSpawnerCommands, width: f32, belts: usize) {
                 bar.spawn((Part::Belt(belt, BeltPart::Change), whole.clone()));
             });
     }
+    let beside = Vec2::new(
+        (width + row) / 2.0 + look.spare_gap_px.0,
+        look.rim_px.0 + look.height_px.0 / 2.0,
+    );
+    let words = word(fonts, look.spare_px.0, beside, Beside::Right);
+    block.spawn((Part::Spare, words));
 }
 
 /// Where a kind of shell stands.
@@ -567,8 +578,9 @@ pub(super) fn draw(
     root.set_if_neq(laid);
 
     let (gun, belts) = (armed.main_gun(), armed.belts().collect::<Vec<_>>());
+    let spare = armed.spare_units();
     for mut part in &mut parts {
-        let shown = shown(*part.part, gun.as_ref(), &belts, &pictures);
+        let shown = shown(*part.part, gun.as_ref(), &belts, spare, &pictures);
         part.visibility.set_if_neq(if shown.is_some() {
             Visibility::Inherited
         } else {
@@ -585,6 +597,7 @@ fn shown<'a>(
     part: Part,
     gun: Option<&MainGun>,
     belts: &[Belt],
+    spare: Option<u32>,
     pictures: &'a Pictures,
 ) -> Option<Shown<'a>> {
     const FITTED: &str = "the shell card is rebuilt for every tank before it is drawn";
@@ -592,6 +605,16 @@ fn shown<'a>(
         Part::Kind(kind, part) => shown_kind(part, kind, gun.expect(FITTED), pictures),
         Part::Pile(part) => shown_pile(part, gun.expect(FITTED), pictures),
         Part::Belt(belt, part) => shown_belt(part, belts.get(belt).expect(FITTED)),
+        Part::Spare => {
+            let look = &look::get().bars;
+            let units = spare.expect(FITTED);
+            let tone = if units > 0 {
+                look.spare.0
+            } else {
+                look.no_spare.0
+            };
+            Some(Shown::Words(format!("+{units}"), ink(tone)))
+        }
     }
 }
 
@@ -670,12 +693,12 @@ fn shown_pile<'a>(part: PilePart, gun: &MainGun, pictures: &'a Pictures) -> Opti
 
 fn shown_belt(part: BeltPart, belt: &Belt) -> Option<Shown<'static>> {
     let look = &look::get().bars;
-    let left = belt.gate.rounds as f32 / belt.size as f32;
+    let left = belt.gate.rounds as f32 / belt.unit as f32;
     match part {
-        // Nobody can put the next one in.
-        BeltPart::Edge => Some(Shown::Edge(match belt.gate.change {
-            Some(CrewWork::Waiting { .. }) => amber(1.0),
-            Some(CrewWork::Running { .. }) | None => Color::NONE,
+        BeltPart::Edge => Some(Shown::Edge(if belt.waits {
+            amber(1.0)
+        } else {
+            Color::NONE
         })),
         BeltPart::Rounds => Some(Shown::Bar {
             from: 0.0,
@@ -688,9 +711,10 @@ fn shown_belt(part: BeltPart, belt: &Belt) -> Option<Shown<'static>> {
                 look.idle.0
             }),
         }),
-        BeltPart::Change => belt.change.map(|share| Shown::Bar {
-            from: left,
-            to: left + (1.0 - left) * share,
+        // A half-used belt is whole again all at once: until then the gun can fire it.
+        BeltPart::Change => (belt.change.filter(|_| belt.gate.rounds == 0)).map(|to| Shown::Bar {
+            from: 0.0,
+            to,
             colour: amber(1.0),
         }),
     }
@@ -703,19 +727,19 @@ pub(super) fn spawn_fixture(
     fonts: Res<UiFonts>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    use crate::spec::{FireCycle, WeaponSpec};
+    use crate::spec::{Feed, WeaponSpec};
     let sheets: Vec<_> = (crate::kind::shipped_kinds())
         .map(crate::kind::Kind::sheet)
         .collect();
     let weapons = || sheets.iter().flat_map(|sheet| sheet.weapons.values());
-    let places = |weapon: &WeaponSpec| match &weapon.fire_cycle {
-        FireCycle::Single(racks) => Some(racks.groups()[0].places),
-        FireCycle::Automatic { .. } => None,
+    let places = |weapon: &WeaponSpec| match &weapon.feed {
+        Feed::Shells { racks, .. } => Some(racks.groups()[0].places),
+        Feed::Belts { .. } => None,
     };
-    let shells = (weapons().filter(|weapon| places(weapon).is_some()))
-        .map(|weapon| &weapon.stowage)
+    let shells = weapons()
+        .map(WeaponSpec::stowage)
         .max_by_key(|shells| shells.len())
-        .expect("a shipped tank has a gun loaded by shells");
+        .expect("tanks are shipped");
     let belts = |sheet: &&crate::spec::TankSpec| {
         let mut belts = sheet.weapons.values().collect::<Vec<_>>();
         belts.retain(|weapon| places(weapon).is_none());
@@ -814,36 +838,48 @@ mod tests {
         assert_eq!(stands(&gun), [Stands::RanOut, Stands::Moving(0.0)]);
     }
 
-    /// A machine gun's bar tells a change under way from one that waits for somebody to do it, and
-    /// shows no change on a belt with rounds left.
+    /// A machine gun's bar tells a dry gun that gets its belt from one that waits for somebody to
+    /// put it on, and from one with no belt left to wait for; a half-used belt shows its rounds
+    /// alone, whatever the crew does.
     #[test]
     fn a_belts_bar_shows_its_change_and_whether_anybody_makes_it() {
-        use crate::sim_tick::SimTick;
-        use crate::tank::loading::BeltGate;
-        let now = SimTick::new(0);
-        for (rounds, rate, waits) in [
-            (3, None, false),
-            (0, Some(1.0), false),
-            (0, Some(0.0), true),
+        use crate::sim_tick::{SimTick, TickSpan};
+        use crate::spec::FireCycle;
+        use crate::tank::WeaponGateState;
+        use crate::tank::loading::{BeltGate, CrewWork};
+        // Fixture: any shipped gun fed from belts of ten.
+        let mut weapon = (crate::kind::fixture().body().weapons())
+            .find(|weapon| matches!(weapon.fire_cycle, FireCycle::Automatic { .. }))
+            .expect("the fixture kind has a machine gun")
+            .clone();
+        weapon.fire_cycle = FireCycle::Automatic {
+            cyclic: TickSpan::ONE,
+            change: TickSpan::of(8),
+            unit: 10,
+            tracer_every: 0,
+        };
+        let now = SimTick::new(4);
+        for (rounds, spare, rate, changes, waits) in [
+            (3, 20, None, false, false),
+            (3, 20, Some(1.0), false, false),
+            (0, 20, Some(1.0), true, false),
+            (0, 20, Some(0.0), true, true),
+            (0, 20, None, false, true),
+            (0, 0, None, false, false),
         ] {
-            let gate = BeltGate {
+            let gate = WeaponGateState::Belt(BeltGate {
                 rounds,
-                cycled: now,
-                change: rate.map(|rate| CrewWork::begun(now, rate)),
-            };
-            let belt = Belt {
-                gate: &gate,
-                size: 10,
-                change: rate.map(|_| 0.5),
-                can_fire: true,
-                firing: false,
-            };
+                cycled: SimTick::new(0),
+                change: rate.map(|rate| CrewWork::begun(SimTick::new(0), rate)),
+            });
+            let belt = Belt::of(&weapon, &gate, spare, now, true).expect("a belt");
             let Some(Shown::Edge(edge)) = shown_belt(BeltPart::Edge, &belt) else {
                 panic!("a bar always has its edge");
             };
-            assert_eq!(edge != Color::NONE, waits, "{rounds} rounds, {rate:?}");
+            let case = format!("{rounds} rounds, {spare} to spare, {rate:?}");
+            assert_eq!(edge != Color::NONE, waits, "{case}");
             let change = shown_belt(BeltPart::Change, &belt);
-            assert_eq!(change.is_some(), rate.is_some(), "{rounds} rounds");
+            assert_eq!(change.is_some(), changes, "{case}");
             let Some(Shown::Bar { from, to, .. }) = shown_belt(BeltPart::Rounds, &belt) else {
                 panic!("a bar always has its rounds");
             };
