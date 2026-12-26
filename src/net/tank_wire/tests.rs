@@ -275,13 +275,12 @@ fn refusal_of(spoil: impl FnOnce(&mut App, &mut App, Entity)) -> TankRefusal {
     };
     let (told, refusal) = (cause.told(), refusal.clone());
     assert_eq!(causes, [MatchClosed::Ended(told.to_string())]);
-    let told = crate::net::matchmaking::printable(&told);
     assert!(
         client
             .world_mut()
             .query::<&Text>()
             .iter(client.world())
-            .any(|text| text.0.contains(&told)),
+            .any(|text| text.0.contains(&*told)),
         "the production lobby tells the player what happened"
     );
     refusal

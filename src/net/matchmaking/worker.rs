@@ -22,6 +22,10 @@ use super::ticket::{ReadyMatch, StatusOutcome};
 /// The bound on one HTTP exchange, connect through body.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Resolution: characters the log keeps of a refusal that is not the Worker's; a proxy's page says
+/// whose it is in its first line.
+const EXCERPT: usize = 120;
+
 /// One finished piece of background work.
 #[derive(Debug)]
 pub(super) enum Reply {
@@ -245,9 +249,11 @@ fn read_json<T: DeserializeOwned>(
         .read_to_string()
         .map_err(Failure::Unanswered)?;
     if !status.is_success() {
-        // What stands before the Worker answers with a body of its own.
-        let said = serde_json::from_str::<ErrorResponse>(&text)
-            .map_or_else(|_| "no reason given".to_owned(), |body| body.error);
+        let said = match serde_json::from_str::<ErrorResponse>(&text) {
+            Ok(body) => body.error,
+            // What stands before the Worker answers with a body of its own.
+            Err(_) => format!("{:?}", text.chars().take(EXCERPT).collect::<String>()),
+        };
         return Err(Failure::Refused {
             status: status.as_u16(),
             said,
@@ -384,12 +390,14 @@ mod tests {
 
     #[test]
     fn status_maps_starting_ready_rejected_and_transient() {
+        // Fixture: a page that is no answer of the Worker's, longer than the log keeps.
+        let proxy: &'static str = "<html>busy</html>".repeat(EXCERPT).leak();
         let ready = r#"{"state":"ready","address":"198.51.100.7","port":31085,"key":"0000000000000000000000000000000000000000000000000000000000000001"}"#;
         let base = serve(vec![
             (200, r#"{"state":"starting"}"#),
             (200, ready),
             (404, r#"{"error":"unknown ticket"}"#),
-            (503, "busy"),
+            (503, proxy),
         ]);
         let link = WorkerLink::new(&base);
         link.poll(1, "T".into());
@@ -422,9 +430,9 @@ mod tests {
         assert!(matches!(
             wait(&link),
             Reply::Status {
-                outcome: StatusOutcome::Transient(Failure::Refused { status: 503, .. }),
+                outcome: StatusOutcome::Transient(Failure::Refused { status: 503, said }),
                 ..
-            }
+            } if said == format!("{:?}", &proxy[..EXCERPT])
         ));
     }
 

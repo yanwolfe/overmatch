@@ -287,7 +287,7 @@ mod tests {
                 wire::StampRefusal::Invalid(_)
             ))
         ));
-        let told = super::super::matchmaking::printable(&cause.told());
+        let told = cause.told();
         super::super::client::match_exit::advance_past_reconnect_window(&mut client);
         for _ in 0..8 {
             server.update();
@@ -311,7 +311,7 @@ mod tests {
                 .world_mut()
                 .query::<&Text>()
                 .iter(client.world())
-                .any(|text| text.0.contains(&told)),
+                .any(|text| text.0.contains(&*told)),
             "the lobby must say what happened"
         );
     }

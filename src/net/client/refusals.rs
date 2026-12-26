@@ -1,7 +1,7 @@
 //! Terminal handling through the shipped lifecycle and connect-screen mounts.
 
 use super::*;
-use crate::net::matchmaking::{ServerGone, printable};
+use crate::net::matchmaking::ServerGone;
 use crate::net::test_harness::{base_app, finish};
 
 #[derive(Resource, Default)]
@@ -131,11 +131,7 @@ fn direct_refusals_close_without_reconnect_and_retain_the_typed_cause_until_show
     {
         let mut app = direct_app();
         app.update();
-        let expected = format!(
-            "{}: {}",
-            heading(&cause, connected_once),
-            printable(&cause.told())
-        );
+        let expected = format!("{}: {}", heading(&cause, connected_once), cause.told());
         // Fixture: an already initiated retry is due now, so reconnecting would reach netcode.
         let mut retry = app.world_mut().resource_mut::<ConnectRetry>();
         retry.initiated = true;
@@ -214,7 +210,7 @@ fn a_refusal_without_a_link_survives_until_the_direct_screen_shows_it() {
         world
             .query_filtered::<&Text, With<JoiningText>>()
             .iter(world)
-            .any(|text| text.0 == format!("Couldn't join: {}", printable(&cause.told())))
+            .any(|text| text.0 == format!("Couldn't join: {}", cause.told()))
     );
 }
 
@@ -325,7 +321,7 @@ fn matchmade_refusals_reach_the_existing_lobby_status() {
                 .query::<&Text>()
                 .iter(world)
                 .any(|text| text.0.contains(heading(&cause, true))
-                    && text.0.contains(&printable(&cause.told())))
+                    && text.0.contains(&*cause.told()))
         );
         assert!(
             world

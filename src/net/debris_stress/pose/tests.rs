@@ -171,7 +171,7 @@ fn malformed_updates_are_visibly_refused_before_interpolation() {
             .world_mut()
             .query::<&Text>()
             .iter(client.world())
-            .any(|text| text.0.contains(&crate::net::matchmaking::printable(&told))),
+            .any(|text| text.0.contains(&*told)),
         "the production lobby tells the player what happened"
     );
 }

@@ -7,8 +7,8 @@
 //! reconciled every frame with change-guarded writes. Clicks are one `PointerClick` observer over
 //! [`Target`]; hover is picking's own [`Hovered`].
 //!
-//! Strings from the network (city names, a server's version) pass through [`printable`] before they
-//! reach `Text`: the bundled font has no fallback glyphs.
+//! City names, which come from the network, pass through [`printable`] before they reach `Text`: the
+//! bundled font has no fallback glyphs.
 
 use std::collections::BTreeSet;
 
@@ -79,7 +79,7 @@ pub(super) enum ListView {
 
 /// Replace every character outside printable ASCII: common Latin-1 letters by their base letter,
 /// anything else by `?`.
-pub(in crate::net) fn printable(text: &str) -> String {
+fn printable(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             ' '..='~' => c,
@@ -558,7 +558,7 @@ pub(in crate::net) fn connection_failure_label(told: &str, lost: bool) -> String
     } else {
         "Couldn't join"
     };
-    format!("{heading}: {}", printable(told))
+    format!("{heading}: {told}")
 }
 
 /// The status line's text and colour for the current lobby state.

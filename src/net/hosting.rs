@@ -744,7 +744,7 @@ mod tests {
 
     use super::*;
     use crate::net::compatibility::Compatibility;
-    use crate::net::matchmaking::{ServerGone, printable};
+    use crate::net::matchmaking::ServerGone;
     use crate::net::test_harness::{base_app, finish, free_port, lock_real_udp_test};
 
     fn contract(name: &str) -> serde_json::Value {
@@ -1826,10 +1826,7 @@ mod tests {
                         panic!("the late join must receive a typed admission refusal");
                     };
                     assert_eq!(reason, JoinRefusal::BattleClosed);
-                    assert_eq!(
-                        label,
-                        format!("Couldn't join: {}", printable(&reason.message()))
-                    );
+                    assert_eq!(label, format!("Couldn't join: {}", reason.message()));
                     assert!(!client_state(late).0, "a refused player never connects");
                     refused = true;
                 }
@@ -1895,10 +1892,7 @@ mod tests {
                     panic!("the challenge-crossing peer must receive a typed admission refusal");
                 };
                 assert_eq!(refusal, JoinRefusal::BattleClosed);
-                assert_eq!(
-                    label,
-                    format!("Couldn't join: {}", printable(&refusal.message()))
-                );
+                assert_eq!(label, format!("Couldn't join: {}", refusal.message()));
                 assert!(!client_state(&mut joining).0);
                 assert_eq!(
                     server
@@ -1989,10 +1983,7 @@ mod tests {
                             panic!("an incompatible peer must receive a typed admission refusal");
                         };
                         assert_eq!(refusal, JoinRefusal::Incompatible(cause.clone()));
-                        assert_eq!(
-                            label,
-                            format!("Couldn't join: {}", printable(&refusal.message()))
-                        );
+                        assert_eq!(label, format!("Couldn't join: {}", refusal.message()));
                     }
                     (None, _) => told = false,
                 }

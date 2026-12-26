@@ -67,6 +67,8 @@ pub(super) enum StatusEvent {
     Nothing,
     /// The ticket turned ready: connect to this match.
     Ready(ReadyMatch),
+    /// The ticket failed before a match was found, for the Worker's reason.
+    Unplaced(String),
     /// The connected match's server is gone, for the Worker's reason.
     ServerGone(String),
 }
@@ -248,9 +250,9 @@ impl JoinFlow {
                         };
                         StatusEvent::Ready(ready)
                     }
-                    StatusOutcome::Failed(_) => {
+                    StatusOutcome::Failed(reason) => {
                         self.fail(NO_SERVER);
-                        StatusEvent::Nothing
+                        StatusEvent::Unplaced(reason)
                     }
                     StatusOutcome::Rejected(failure) => {
                         self.fail(failure.told());
@@ -389,10 +391,9 @@ mod tests {
     fn a_failed_join_returns_to_idle_and_says_why() {
         let mut flow = JoinFlow::default();
         let generation = waiting(&mut flow);
-        flow.status(
-            generation,
-            StatusOutcome::Failed("the server did not become ready in time".into()),
-            3.0,
+        assert_eq!(
+            flow.status(generation, StatusOutcome::Failed("no room".into()), 3.0),
+            StatusEvent::Unplaced("no room".into())
         );
         assert_eq!(flow.phase(), &Phase::Idle);
         assert_eq!(flow.failure(), Some(NO_SERVER));

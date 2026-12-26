@@ -41,8 +41,6 @@ mod worker;
 
 use contract::LocationsResponse;
 pub(super) use lobby_ui::connection_failure_label;
-#[cfg(test)]
-pub(super) use lobby_ui::printable;
 use picker::PingTable;
 pub(super) use ticket::ReadyMatch;
 use ticket::{JoinFlow, Phase, StatusEvent, StatusOutcome};
@@ -277,20 +275,20 @@ fn receive_replies(
                 generation,
                 outcome,
             } => {
-                match &outcome {
-                    StatusOutcome::Failed(reason) => {
-                        warn!("matchmaking: ticket failed: {reason}");
-                    }
-                    StatusOutcome::Rejected(failure) | StatusOutcome::Transient(failure) => {
-                        warn!("matchmaking: no news of the ticket: {failure}");
-                    }
-                    StatusOutcome::Starting | StatusOutcome::Ready(_) => {}
+                if let StatusOutcome::Rejected(failure) | StatusOutcome::Transient(failure) =
+                    &outcome
+                {
+                    warn!("matchmaking: no news of the ticket: {failure}");
                 }
                 match lobby.flow.status(generation, outcome, now) {
                     StatusEvent::Ready(match_) => {
                         info!("matchmaking: ticket ready — server {}", match_.addr);
                         ready.write(MatchReady(match_));
                     }
+                    StatusEvent::Unplaced(reason) => {
+                        warn!("matchmaking: ticket failed: {reason}");
+                    }
+                    // Logged where the link is closed.
                     StatusEvent::ServerGone(reason) => {
                         gone.write(ServerGone::Matchmaking(reason));
                     }

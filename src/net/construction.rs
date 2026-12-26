@@ -872,9 +872,7 @@ mod tests {
                 .world_mut()
                 .query::<&Text>()
                 .iter(client.world())
-                .any(|text| text
-                    .0
-                    .contains(&super::super::matchmaking::printable(&expected)))
+                .any(|text| text.0.contains(&*expected))
         );
     }
 

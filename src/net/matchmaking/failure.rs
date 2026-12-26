@@ -4,9 +4,10 @@
 use super::contract::TicketFault;
 use super::worker::AddressFault;
 
-/// What the player reads when their ticket failed, whatever kept the Worker from placing them.
+/// What the player reads when their ticket failed, whatever kept the Worker from placing them: full
+/// regions, or a version whose servers are no longer there to start.
 pub(super) const NO_SERVER: &str =
-    "No server could start in the regions you ticked. Try again, or tick more regions.";
+    "No server could start for you. Try again, tick more regions, or update the game.";
 
 #[derive(Debug)]
 pub(super) enum Failure {
@@ -33,6 +34,10 @@ impl Failure {
         match self {
             Self::Thread(_) => {
                 "Your computer could not start the request. Close some programs, then try again."
+            }
+            // The Worker answers a join only after its provider has: a slow start, not a lost link.
+            Self::Unanswered(ureq::Error::Timeout(_)) => {
+                "The matchmaker did not answer in time. Try again in a moment."
             }
             Self::Unanswered(_) => {
                 "Can't reach the matchmaker. Check your internet connection, then try again."
