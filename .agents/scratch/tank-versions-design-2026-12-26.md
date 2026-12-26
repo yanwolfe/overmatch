@@ -49,7 +49,7 @@ TankSheet(
 ### Decisions
 
 1. **The join** (new `src/spec/versions.rs`): a version is `shared` plus the one fit of each row that lists its year. Maps unite, and a key stated twice is refused, so nothing overrides anything. It yields one complete `TankSpec` per year and the `parts` that year lacks. Readers of `TankSpec` do not change.
-2. **What a fit may state** grows only with a user. First `parts`, `volumes`, `servos`. With the Tiger's years `engine` (out of `track.powertrain.transmission`), `gunner` (#495 replaces `views` and `gunner_yaw` with it; the sight is inside) and `roadwheels`. With the 1943 gun `weapons` and `shadow_proxies`. `stowage` leaves the weapon row when the sub-calibre round has numbers. Mass stays shared until a source gives two.
+2. **What a fit may state** grows only with a user. First `parts`, `volumes`, `servos`. With the Tiger's years `engine` (out of `track.powertrain.transmission`), `gunner` (#495 replaces `views` and `gunner_yaw` with it; the sight is inside) and the running gear: `roadwheels`, the idler and the link count, since 1944's idler is 600 mm against 700 and moves the track's path. With the 1943 gun `weapons` and `shadow_proxies`. `stowage` leaves the weapon row when the sub-calibre round has numbers. Mass stays shared until a source gives two.
    `engine` and `gunner` are single values: from that step `shared` is a file type of its own in which they may be absent, and only the join makes a `TankSpec`.
 3. **Presence.** `parts` names top nodes. A year lacks every fit's `parts` that its own fits do not name, with all that hangs below. Any other node is in every year. Names are never parsed.
 4. **The build.** One blend, view glb, sim glb and `lod.json` hold all years; `build.py` and `asset_door.py` do not change. `canon_lists` (`src/bake.rs:999`) hands the Blender pass every year's node references and all `parts`. None of it reaches an artifact, so moving a fit between years re-exports nothing. The door prints one line per year with its fits.
@@ -93,7 +93,10 @@ It starts after #485, #490's first part, #495 and #501 land: they rewrite the sa
    - The startup log's "tank kinds read and checked" time, before and after. Unknown today; if a year adds more than about 20 ms, the years of a folder share one read.
    - The owner drives both turrets (question 1).
 2. **The year's own row** in the Garage. Proof: every fielded year is reachable, and the next start brings the last pick.
-3. **Tiger 1942 and 1944:** `engine`, `gunner`, `roadwheels`, livery by year. Needs the 650 hp engine's figures. Until then ours is called 1943: its engine is that year's, its tall cupola and smoke launchers are 1942's (the new body of #485 keeps both). This step gives those to 1942 and adds the low cupola. Proof: the 1943 joined sheet differs only in cupola and launchers.
+3. **The Tiger's three years**, listed part by part in [tiger-versions-2026-12-26.md](tiger-versions-2026-12-26.md). Livery by year.
+   - Today's body is called **1942** from step 1 on. It is a real Tiger of May or June 1943, a month no year wants; with the 650 hp engine (650 hp at 3,000 rpm, READ; its torque curve still needs a source) it is one of December 1942, and nothing is modelled.
+   - 1943 is the redesigned turret of July: walls, roof and cupola are new armour with their own ray check. Proof: hull and running gear of the joined sheets of 1942 and 1943 do not differ.
+   - 1944 (April) adds the thick roof, the one-eyed sight, the small muzzle brake, steel wheels and the small idler: `engine`, `gunner` and the running gear become fits here at the latest.
 4. **T-34-85 of 1943,** when a source for its gun and turret front exists. Proof: the joined sheets of 1944 and 1945 do not change.
 
 The first lane also updates the glossary (Version, Fit) and `.agents/docs/design/tank-kinds.md`, which still says a new tank is only a new folder.
@@ -104,7 +107,7 @@ The first lane also updates the glossary (Version, Fit) and `.agents/docs/design
 
 The working file names everything by year (READ, the modeller's `years.py` and `build_inside.py`): `Commander_Hatch_1945`, `Turret_Drive_Look_1944`, collections `Year_1944` and `Machinery_1945`. A year in a name turns false once two years share the part, as 1943 and 1944 share the hand crank.
 1. **Names say what a part is, not when.** The lid `_Two_Leaf` or `_One_Piece`, the fenders `_Rounded` or `_Angular`, the turret drive `_Hand` or `_Motor`; the canisters need no ending. `_Look` comes last: `Turret_Drive_Motor_Look`.
-2. **One top node per fit and per frame it moves with:** an empty at its parent's origin, unturned and unscaled, named for the fit (`Cupola_Two_Leaf` under `Turret_Yaw`, `Fenders_Rounded` under `Hull`). Everything of the fit hangs from it: bolts, hinges, glass, wire, and each `_Look` beside its volume. A gun's pitch node is its own top node.
+2. **One top node per fit and per frame it moves with:** an empty at its parent's origin, unturned and unscaled, named for the fit (`Cupola_Two_Leaf` under `Turret_Yaw`, `Fenders_Rounded` under `Hull`). Everything of the fit hangs from it: bolts, hinges, glass, wire, and each `_Look` beside its volume. A gun's pitch node is its own top node. Wheels: the moving nodes (`Wheel_L_0`) are frames and stay shared, the make hangs below each. A fit that is one mesh on its frame needs no empty; the mesh is the top node.
 3. **One collection `Fits`** holds all of these and nothing shared; below it, one collection per fit for showing and hiding. `Year_*` and the `Machinery` collections by year go; `New_On_Both` joins the shared body.
 4. **Save with every collection ticked.** What the exporter does with an excluded one is not verified. The Tiger follows the same four rules when its years are made.
 
