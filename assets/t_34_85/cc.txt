@@ -1,0 +1,12 @@
+Models
+------
+The model is our own. Its shapes were measured on these four, each changed on the way:
+
+"T-34-85" (https://sketchfab.com/3d-models/t-34-85-687b54c5b6a44a398e2db5afc565819c) by KCISA is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
+"tank T-34-85 raw scan" (https://sketchfab.com/3d-models/tank-t-34-85-raw-scan-81c27bb3b22b4a0aa329175cd22d6976) by PGSimulation is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
+"T-34/85 Tank" (https://sketchfab.com/3d-models/t-3485-tank-980b9bf5fc95480bbea21605846a5597) by Marcin Lubecki is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
+"T-34-85" (https://sketchfab.com/3d-models/t-34-85-71442c66ad92427c98a14ddd7206cc91) by Neo_minigan is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
+
+Textures
+--------
+The track shoe's image, `Track_Link_Flat`, is one flat colour and has no source.
