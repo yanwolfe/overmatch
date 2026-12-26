@@ -112,10 +112,10 @@ impl DerivedModel {
         let mut faults = Vec::new();
         let read: Vec<Shoe> = (shoes.iter().enumerate())
             .filter_map(|(index, shoe)| {
-                (model.shoe(index, shoe).map_err(|fault| faults.push(fault))).ok()
+                (model.shoe(index, shoe).map_err(|own| faults.extend(own))).ok()
             })
             .collect();
-        let link_box = model.link_box(shoes).map_err(|fault| faults.push(fault));
+        let link_box = model.link_box(shoes).map_err(|own| faults.extend(own));
         if !faults.is_empty() {
             return Err(faults);
         }
@@ -221,10 +221,14 @@ impl<'a> Placed<'a> {
         Self { nodes, buffers }
     }
 
-    /// Node `name`, its place, and its mesh's vertices in the mesh's own frame.
-    fn mesh(&self, name: &str) -> Result<(&gltf::Node<'a>, Mat4, Vec<Vec3>), String> {
-        let (node, place) = (self.nodes.get(name))
-            .ok_or_else(|| format!("no node is named `{name}`; export it, or correct its name"))?;
+    /// Node `name` and its place.
+    fn node(&self, name: &str) -> Result<&(gltf::Node<'a>, Mat4), String> {
+        (self.nodes.get(name))
+            .ok_or_else(|| format!("no node is named `{name}`; export it, or correct its name"))
+    }
+
+    /// The vertices of the mesh on `node`, which is named `name`, in the mesh's own frame.
+    fn vertices(&self, name: &str, node: &gltf::Node) -> Result<Vec<Vec3>, String> {
         let mut vertices: Vec<Vec3> = Vec::new();
         for primitive in node.mesh().iter().flat_map(gltf::Mesh::primitives) {
             let reader =
@@ -242,66 +246,77 @@ impl<'a> Placed<'a> {
                 "`{name}` holds no mesh of finite vertices; export its geometry on that node"
             ));
         }
-        Ok((node, *place, vertices))
+        Ok(vertices)
     }
 
-    /// The vertices of [`LINK_BOX`] in the frame of the one of `shoes` that holds it. Loose in the
-    /// file, or under another node, it would stand about a shoe nothing names, and move the track
-    /// sideways by as much as that shoe is kept from the first.
-    fn link_box(&self, shoes: &[ShoeSpec]) -> Result<Vec<Vec3>, String> {
-        let (node, _, vertices) = self.mesh(LINK_BOX)?;
+    /// The vertices of [`LINK_BOX`] in the frame of the one of `shoes` that holds it, or all that is
+    /// wrong with it. Loose in the file, or under another node, it would stand about a shoe nothing
+    /// names, and move the track sideways by as much as that shoe is kept from the first.
+    fn link_box(&self, shoes: &[ShoeSpec]) -> Result<Vec<Vec3>, Vec<String>> {
+        let (node, _) = self.node(LINK_BOX).map_err(|fault| vec![fault])?;
+        let mut faults = Vec::new();
+        let vertices = (self.vertices(LINK_BOX, node)).map_err(|fault| faults.push(fault));
         let held = (shoes.iter())
             .filter_map(|shoe| self.nodes.get(shoe.node.as_str()))
             .any(|(shoe, _)| shoe.children().any(|child| child.index() == node.index()));
         if !held {
-            return Err(format!(
+            faults.push(format!(
                 "`{LINK_BOX}` is no direct child of a shoe `track.shoes` lists; parent it to the \
                  shoe it stands about"
             ));
         }
         let place = node_matrix(node);
-        let placed = vertices
-            .iter()
-            .map(|&vertex| place.transform_point3(vertex));
-        Ok(placed.collect())
+        match vertices {
+            Ok(vertices) if faults.is_empty() => Ok((vertices.into_iter())
+                .map(|vertex| place.transform_point3(vertex))
+                .collect()),
+            _ => Err(faults),
+        }
     }
 
-    /// Shoe `index` of the sheet's list.
-    fn shoe(&self, index: usize, shoe: &ShoeSpec) -> Result<Shoe, String> {
+    /// Shoe `index` of the sheet's list, or all that is wrong with it. A node the file lacks says
+    /// nothing of its pins.
+    fn shoe(&self, index: usize, shoe: &ShoeSpec) -> Result<Shoe, Vec<String>> {
         let named = |part: &str, fault: String| format!("track.shoes[{index}].{part}: {fault}");
-        let (node, place, vertices) =
-            (self.mesh(&shoe.node)).map_err(|fault| named("node", fault))?;
-        let pin = |part: &str, name: &str| {
-            (node.children().find(|child| child.name() == Some(name)))
-                .map(|marker| node_matrix(&marker).w_axis.truncate())
-                .filter(|place| place.is_finite())
-                .ok_or_else(|| {
-                    named(
-                        part,
-                        format!(
-                            "`{name}` is no direct child of `{}` at a finite place; parent the pin \
-                             marker to its own shoe",
-                            shoe.node
-                        ),
-                    )
-                })
-        };
-        let pins = ShoePins {
-            start: pin("pin_start", &shoe.pin_start)?,
-            end: pin("pin_end", &shoe.pin_end)?,
-        };
+        let (node, place) = (self.node(&shoe.node)).map_err(|fault| vec![named("node", fault)])?;
+        let mut faults = Vec::new();
+        let vertices =
+            (self.vertices(&shoe.node, node)).map_err(|fault| faults.push(named("node", fault)));
+        let [start, end] = [
+            ("pin_start", &shoe.pin_start),
+            ("pin_end", &shoe.pin_end),
+        ]
+        .map(|(part, name)| {
+            let marker = node.children().find(|child| child.name() == Some(name.as_str()));
+            let pin = marker.map(|marker| node_matrix(&marker).w_axis.truncate());
+            let pin = pin.filter(|pin| pin.is_finite());
+            if pin.is_none() {
+                let fault = format!(
+                    "`{name}` is no direct child of `{}` at a finite place; parent the pin marker \
+                     to its own shoe",
+                    shoe.node
+                );
+                faults.push(named(part, fault));
+            }
+            pin
+        });
         // The view builds the shoe's frame on this span, in the mesh's own axes.
-        if (pins.start - pins.end).with_x(0.0).length() <= 0.0 {
-            return Err(named(
+        if let (Some(start), Some(end)) = (start, end)
+            && (start - end).with_x(0.0).length() <= 0.0
+        {
+            faults.push(named(
                 "pin_end",
                 "the marker lies on the start pin's axis; place it one pitch along the belt".into(),
             ));
         }
-        Ok(Shoe {
-            pins,
-            vertices,
-            place,
-        })
+        match (vertices, start, end) {
+            (Ok(vertices), Some(start), Some(end)) if faults.is_empty() => Ok(Shoe {
+                pins: ShoePins { start, end },
+                vertices,
+                place: *place,
+            }),
+            _ => Err(faults),
+        }
     }
 }
 
@@ -364,15 +379,21 @@ mod tests {
     }
 
     /// One read of a broken export names all of it, by field or node, so an artist repairs it in one
-    /// pass: here a pin parented to another shoe, a listed shoe the file lacks, and no box.
+    /// pass: here a shoe with no mesh and both markers loose, a listed shoe the file lacks, and no box.
     #[test]
     fn a_broken_model_names_everything_it_lacks() {
-        let [a, start, _] = shoe("A", [0.0; 3], 0.03, END);
-        let stray = Node::new("A_End").at(END);
-        let fault = measure([a, start, stray], &["A", "B"])
+        let model = [
+            Node::new("Hull").holding(solid("Steel", [0.0; 3])),
+            Node::new("A"),
+            Node::new("A_Start").at([0.0, 0.0, HALF]),
+            Node::new("A_End").at(END),
+        ];
+        let fault = measure(model, &["A", "B"])
             .err()
             .expect("nothing of this model can be measured");
         for named in [
+            "track.shoes[0].node",
+            "track.shoes[0].pin_start",
             "track.shoes[0].pin_end",
             "track.shoes[1].node",
             "`B`",

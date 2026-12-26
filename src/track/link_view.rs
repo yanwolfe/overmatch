@@ -1151,7 +1151,7 @@ mod tests {
             "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
                 "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]}],
             "materials": [{}, {}],
-            "meshes": [{"primitives": [primitive.clone()]}, {"primitives": [primitive.clone()]}]
+            "meshes": [{"primitives": [primitive]}, {"primitives": [primitive]}]
         });
         let verify = |json: &serde_json::Value| {
             let gltf = gltf::Gltf::from_slice(&serde_json::to_vec(json).unwrap()).unwrap();
