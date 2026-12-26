@@ -1,8 +1,7 @@
 #![enable(implicit_some)]
 // Subject: a video game's vehicle and its damage model, game state only.
-// A rough stand-in for the second vehicle. The model's own numbers, each with its source or what is
-// missing, are in the `Dimensions` text inside t_34_85.blend; its settled sizes are from
-// .agents/scratch/t34-85-measurements-2026-12-25.md.
+// The model's settled sizes are from .agents/scratch/t34-85-measurements-2026-12-25.md; where its sources
+// are open, and where crew and modules sit, is in the `Dimensions` text inside t_34_85.blend.
 // Pages cited here by a short name:
 //   1949 manual      T-34-85 service manual, 1949, archive.org/details/nikita_201905
 //   1944 manual      T-34 manual, 1944, wio.ru/tank/manual/t34manual.htm
@@ -12,14 +11,14 @@ TankSpec(
     display_name: "T-34-85",
     // MEASURED: 1949 manual p. 11, about 32 t in fighting order.
     mass: 32_000.0,
-    // DERIVED: the box whose moments the weighed parts have (hull and turret plates at the US
-    // analysis's weights, running gear, tracks, engine: 21.2 t), scaled to the full mass; how the
+    // DERIVED: the box whose moments the weighed parts have (the model's hull and turret solids at the
+    // US analysis's weights, running gear, tracks, engine: 21.2 t), scaled to the full mass; how the
     // unlisted third lies is unknown.
     inertia_extents: (2.9, 2.3, 5.4),
     turret: (
         node: "Turret_Yaw",
         mass: (5_915.0, Derived("US analysis: 13,040 lb stripped with its gun; crew and rounds excluded")),
-        inertia_extents: ((1.8, 0.8, 3.5), StandIn("no weighed turret's moments: the box whose moments this rough body's turret and gun solids have at that mass, taken as of one density")),
+        inertia_extents: ((1.9, 0.9, 3.2), Derived("the box whose moments the model's turret and gun solids have at that mass, taken as of one density; as steel they weigh 5,780 kg")),
     ),
     gunner_yaw: Some("Turret_Yaw"),
     track: (
@@ -31,12 +30,12 @@ TankSpec(
         link_mass: (15.65, Derived("the mean of the US analysis's 30 lb plain and 39 lb horned shoes, which alternate; the manuals' 1,070 and 1,150 kg a track give 14.9 and 16.0")),
         // UNKNOWN: no figure read; the other vehicle's.
         hinge_torque: 45.0,
-        // UNKNOWN, both: no shoe drawing read. Inward must pass the 37.1 degrees the idler asks for
-        // (DERIVED: 0.172 m pitch on a 0.27 m pin radius).
+        // UNKNOWN, both: no shoe drawing read. Inward must pass the 37.0 degrees the idler asks for
+        // (DERIVED: 0.172 m pitch on the model's 0.271 m pin radius).
         link_angle: ( inward_deg: 45.0, outward_deg: 18.0 ),
-        // Twelve shoes a turn: six rollers, each taking every second shoe's horn. The tooth datum is the
-        // first roller's angle in the model, 15 degrees.
-        sprocket: ( spin_inertia_kgm2: ((left: 7.5, right: 7.5), Derived("a uniform disc of 150 kg (1949 manual) at 0.317 m")), teeth: 12, tooth_tip_rad: (left: 0.2617994, right: 0.2617994), nodes: ( left: "Sprocket_L", right: "Sprocket_R" ) ),
+        // Twelve shoes a turn: six rollers, each taking every second shoe's horn. The tooth datum is
+        // the angle of one of the model's rollers, 57.7 degrees.
+        sprocket: ( spin_inertia_kgm2: ((left: 7.5, right: 7.5), Derived("a uniform disc of 150 kg (1949 manual) at 0.317 m")), teeth: 12, tooth_tip_rad: (left: 1.006723, right: 1.006723), nodes: ( left: "Sprocket_L", right: "Sprocket_R" ) ),
         // MEASURED radius: 1949 manual p. 27, 500 mm across.
         idler: ( spin_inertia_kgm2: ((left: 6.9, right: 6.9), Derived("a uniform disc of 220 kg at 0.25 m; an upper bound, the 1949 manual's weight including the crank")), radius: (left: 0.25, right: 0.25), nodes: ( left: "Idler_L", right: "Idler_R" ) ),
         powertrain: (
@@ -86,7 +85,7 @@ TankSpec(
                 power: Electric(power_w: (1_350.0, Measured("1949 manual p. 29: traverse motor MB-20V, 1,350 W at 5,800 rpm"))),
                 stall_torque: (11_470.0, Derived("the traverse drive's friction clutch slips from 42 kg m (1949 manual, care of the traverse mechanism), through 13 pinion and 362 ring teeth (US analysis)")),
                 bearing_friction: (3_094.0, StandIn("the law has no term for the gearing's losses, so this holds them and the bearing's drag together: all of the motor's 1,350 W at the 25 degrees/s the 1949 manual, p. 17, gives as top speed")),
-                moving_inertia_kgm2: (8_010.0, StandIn("no measured moment about the ring axis: this rough body's turret and gun solids at 5,915 kg, taken as of one density")),
+                moving_inertia_kgm2: (7_110.0, Derived("the model's turret and gun solids about the ring axis at 5,915 kg, taken as of one density")),
                 hand_rate: (0.9, Unknown("degrees/s: one handwheel turn a second at 0.9 degrees a turn; the sources give 0.36, 0.9 and 1.26")),
             ),
             travel: Continuous,
@@ -114,70 +113,76 @@ TankSpec(
         ),
     },
     volumes: {
-        "Coax_MG_Body":        (main: true),
-        "Commander_Cupola":    (main: true),
-        "Commander_Hatch":     (main: true),
-        "Gun_Mantlet":         (main: true),
-        "Gun_Mantlet_Sleeve":  (main: true),
-        "Hull_Bottom":         (main: true),
-        "Hull_Engine_Cover":   (main: true),
-        "Hull_LFP":            (main: true),
-        "Hull_MG_Ball":        (main: true),
-        "Hull_MG_Body":        (main: true),
-        "Hull_Rear_Lower":     (main: true),
-        "Hull_Rear_Middle":    (main: true),
-        "Hull_Rear_Upper":     (main: true),
-        "Hull_Side_Lower_L":   (main: true),
-        "Hull_Side_Lower_R":   (main: true),
-        "Hull_Side_Upper_L":   (main: true),
-        "Hull_Side_Upper_R":   (main: true),
-        "Hull_Sponson_L":      (main: true),
-        "Hull_Sponson_R":      (main: true),
-        "Hull_Top":            (main: true),
-        "Hull_UFP_Lower":      (main: true),
-        "Hull_UFP_Upper":      (main: true),
-        "Turret_Bottom":       (main: true),
-        "Turret_Cheek_L":      (main: true),
-        "Turret_Cheek_R":      (main: true),
-        "Turret_Front":        (main: true),
-        "Turret_Quarter_L":    (main: true),
-        "Turret_Quarter_R":    (main: true),
-        "Turret_Rear":         (main: true),
-        "Turret_Ring":         (main: true),
-        "Turret_Side_L":       (main: true),
-        "Turret_Side_R":       (main: true),
-        "Turret_Top":          (main: true),
+        "Coax_MG_Body":                   (main: true),
+        "Commander_Cupola":               (main: true),
+        "Commander_Cupola_Roof":          (main: true),
+        "Commander_Hatch":                (main: true),
+        "Driver_Hatch":                   (main: true),
+        "Driver_Hatch_Periscope_Covers":  (main: true),
+        "Engine_Hatch":                   (main: true),
+        "Exhaust_Cover_L":                (main: true),
+        "Exhaust_Cover_R":                (main: true),
+        "Final_Drive_L":                  (main: true),
+        "Final_Drive_R":                  (main: true),
+        "Gun_Mantlet":                    (main: true),
+        "Gun_Mantlet_Sleeve":             (main: true),
+        "Hull_Bow_Beam":                  (main: true),
+        "Hull_Bow_Lower":                 (main: true),
+        "Hull_Bow_Upper":                 (main: true),
+        "Hull_Deck_Centre":               (main: true),
+        "Hull_Deck_Fan_Cover":            (main: true),
+        "Hull_Deck_Side_L":               (main: true),
+        "Hull_Deck_Side_R":               (main: true),
+        "Hull_Floor":                     (main: true),
+        "Hull_MG_Ball":                   (main: true),
+        "Hull_MG_Body":                   (main: true),
+        "Hull_MG_Mantlet":                (main: true),
+        "Hull_Roof":                      (main: true),
+        "Hull_Side_Lower_L":              (main: true),
+        "Hull_Side_Lower_R":              (main: true),
+        "Hull_Side_Upper_L":              (main: true),
+        "Hull_Side_Upper_R":              (main: true),
+        "Hull_Sponson_Floor_L":           (main: true),
+        "Hull_Sponson_Floor_R":           (main: true),
+        "Hull_Stern_Lower":               (main: true),
+        "Hull_Stern_Upper":               (main: true),
+        "Loader_Hatch":                   (main: true),
+        "Stern_Access_Hatch":             (main: true),
+        "Turret_Casting":                 (main: true),
+        "Turret_Fan_Cover_L":             (main: true),
+        "Turret_Fan_Cover_R":             (main: true),
+        "Turret_Gun_Wall":                (main: true),
+        "Turret_Ring":                    (main: true),
+        "Turret_Roof":                    (main: true),
         // HP pools authored by hand and not yet played; the like modules' on the other vehicle.
-        "Engine":              (hp: 336, function: Engine, supply: Whole),
-        "Transmission":        (hp: 479, function: Transmission, supply: Held),
-        "Breech":              (hp: 142, function: Breech, supply: Held),
-        "Main_Gun_Barrel":     (hp: 250, function: GunBarrel, supply: Held),
-        "Coax_MG_Barrel":      (hp:   4, function: CoaxMgBarrel, supply: Held),
-        "Hull_MG_Barrel":      (hp:   4, function: BowMgBarrel, supply: Held),
-        "Ammo_Floor_L":        (hp:  72, ammo: true),
-        "Ammo_Floor_R":        (hp:  72, ammo: true),
-        "Ammo_Bustle":         (hp:  72, ammo: true),
-        "Commander":           (crew: Commander),
-        "Gunner":              (crew: Gunner),
-        "Loader":              (crew: Loader),
-        "Driver":              (crew: Driver),
-        "BowGunner":           (crew: BowGunner),
-        "Fender_L":            (external: true),
-        "Fender_R":            (external: true),
-        "Sprocket_L":          (external: true),
-        "Sprocket_R":          (external: true),
-        "Idler_L":             (external: true),
-        "Idler_R":             (external: true),
-        "Wheel_L_0":           (external: true),
-        "Wheel_L_1":           (external: true),
-        "Wheel_L_2":           (external: true),
-        "Wheel_L_3":           (external: true),
-        "Wheel_L_4":           (external: true),
-        "Wheel_R_0":           (external: true),
-        "Wheel_R_1":           (external: true),
-        "Wheel_R_2":           (external: true),
-        "Wheel_R_3":           (external: true),
-        "Wheel_R_4":           (external: true),
+        "Engine":                         (hp: 336, function: Engine, supply: Whole),
+        "Transmission":                   (hp: 479, function: Transmission, supply: Held),
+        "Breech":                         (hp: 142, function: Breech, supply: Held),
+        "Main_Gun_Barrel":                (hp: 250, function: GunBarrel, supply: Held),
+        "Coax_MG_Barrel":                 (hp:   4, function: CoaxMgBarrel, supply: Held),
+        "Hull_MG_Barrel":                 (hp:   4, function: BowMgBarrel, supply: Held),
+        "Ammo_Floor_L":                   (hp:  72, ammo: true),
+        "Ammo_Floor_R":                   (hp:  72, ammo: true),
+        "Ammo_Bustle":                    (hp:  72, ammo: true),
+        "Commander":                      (crew: Commander),
+        "Gunner":                         (crew: Gunner),
+        "Loader":                         (crew: Loader),
+        "Driver":                         (crew: Driver),
+        "BowGunner":                      (crew: BowGunner),
+        "Sprocket_L":                     (external: true),
+        "Sprocket_R":                     (external: true),
+        "Idler_L":                        (external: true),
+        "Idler_R":                        (external: true),
+        "Wheel_L_0":                      (external: true),
+        "Wheel_L_1":                      (external: true),
+        "Wheel_L_2":                      (external: true),
+        "Wheel_L_3":                      (external: true),
+        "Wheel_L_4":                      (external: true),
+        "Wheel_R_0":                      (external: true),
+        "Wheel_R_1":                      (external: true),
+        "Wheel_R_2":                      (external: true),
+        "Wheel_R_3":                      (external: true),
+        "Wheel_R_4":                      (external: true),
     },
     colliders: [
         (node: "Hull_Collider", substance: "RHA"),
@@ -223,7 +228,7 @@ TankSpec(
         "Coax": (
             trigger: Secondary,
             muzzle: "Coax_MG_Muzzle",
-            bore_length: (0.6, StandIn("the model's barrel; no length read")),
+            bore_length: (0.358, StandIn("the model's muzzle back to its gun body; no barrel length read")),
             barrel: "Coax_MG_Recoil",
             gun: "mg34",
             stowage: [
@@ -240,7 +245,7 @@ TankSpec(
         "HullMG": (
             trigger: Secondary,
             muzzle: "Hull_MG_Muzzle",
-            bore_length: (0.6, StandIn("the model's barrel; no length read")),
+            bore_length: (0.38, StandIn("the model's muzzle back to its gun body; no barrel length read")),
             barrel: "Hull_MG_Recoil",
             gun: "mg34",
             stowage: [
