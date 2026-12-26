@@ -35,7 +35,6 @@ use crate::ballistics::{
 };
 use crate::damage::{Ammo, Crewman, TankCapabilities, VolumeOf};
 use crate::shooting::RecoilParams;
-use crate::spec::BeltSpec;
 use crate::spec::{ComponentSpec, TankSpec, Trigger, VolumeSpec, WeaponSpec};
 use crate::substances::Matter;
 use crate::track::contact::bump_stop::TrackColliders;
@@ -324,7 +323,7 @@ impl Body {
                         WeaponGateState::stowed(&entry.weapon.fire_cycle, &spec.usual_load())
                     })
                     .collect(),
-                spare: spec.belts.as_ref().map_or(0, BeltSpec::spare_rounds),
+                spare: spec.spare_rounds(),
             },
             fuzes: WeaponFuzes {
                 weapons: (weapons.iter())

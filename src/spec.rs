@@ -318,8 +318,7 @@ impl NoseShape {
 /// from the tank's belts. An enum, not optional fields on `WeaponSpec`, so invalid combos are
 /// unrepresentable (ADR-0010/0011): a machine gun cannot author shells of its own, a main gun cannot
 /// omit them. Its family is the mount's gun's [`Mechanism`], which carries the cyclic rate;
-/// [`WeaponSpecFile::feed`] joins the two. Extensible by design — a future overheat model adds
-/// fields to `Automatic` (deferred).
+/// [`WeaponSpecFile::feed`] joins the two.
 #[derive(Deserialize, Clone, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 pub(crate) enum FireMode {
@@ -356,18 +355,14 @@ pub struct BeltSpec {
     pub(crate) unit: Sourced<std::num::NonZeroU16>,
     /// The units carried beside the one on each gun, however many guns.
     pub(crate) spare: Sourced<u16>,
-    /// Every `tracer_every`-th round down a belt traces (`5` = one in five, `0` = a tracerless
-    /// belt). NOT a VFX knob: real belts are loaded e.g. four ball, one tracer.
+    /// One round in this many traces, `0` = none (`shooting::tracer_round`). NOT a VFX knob: real
+    /// belts are loaded e.g. four ball, one tracer.
     pub(crate) tracer_every: Sourced<u32>,
 }
 
 impl BeltSpec {
     fn unit(&self) -> u32 {
         u32::from(self.unit.0.get())
-    }
-
-    pub(crate) fn spare_rounds(&self) -> u32 {
-        self.unit() * u32::from(self.spare.0)
     }
 }
 
@@ -397,7 +392,7 @@ pub enum FireCycle {
     Single(Racks),
     /// [`FireMode::Automatic`]: one round every `cyclic`, pure mechanism, NEVER crew-gated (a
     /// knocked-out loader does not slow a working action); `unit` rounds on a whole belt, which the
-    /// crew needs `change` to put on; every `tracer_every`-th round fired a tracer (`0` = never).
+    /// crew needs `change` to put on.
     Automatic {
         cyclic: TickSpan,
         change: TickSpan,
@@ -463,8 +458,7 @@ pub enum Feed {
     Belts { cyclic: TickSpan, change: TickSpan },
 }
 
-/// A mount whose fire mode and gun were joined at the data edge. The authored seconds and the raw
-/// mode are held only by the deserializer's `WeaponSpecFile`.
+/// A mount as the game reads it, parsed from its `WeaponSpecFile`.
 #[derive(Clone)]
 pub struct WeaponSpec {
     pub trigger: Trigger,
@@ -531,9 +525,7 @@ struct WeaponSpecFile {
     /// every round it fires its muzzle speed, whose mechanism [`Self::fire_mode`] shares, and whose
     /// report the weapon plays.
     pub gun: String,
-    /// The mount's half of the fire mechanism: shells and their places, or the tank's belts.
-    /// Required (no code default, ADR-0011) — a weapon with an unstated mechanism is an authoring
-    /// omission.
+    /// Required (no code default, ADR-0011).
     fire_mode: FireMode,
     /// Recoil spring, present iff `barrel` is. Authored alongside it.
     #[serde(default)]
@@ -1600,6 +1592,11 @@ impl TankSpec {
         }
     }
 
+    /// The rounds of the spare belts the tank sets out with; none without a belt-fed gun.
+    pub(crate) fn spare_rounds(&self) -> u32 {
+        (self.belts.as_ref()).map_or(0, |belts| belts.unit() * u32::from(belts.spare.0))
+    }
+
     fn belts_of_its_guns(&self) -> &BeltSpec {
         (self.belts.as_ref()).expect("TankSpec::validate refuses a belt-fed gun without belts")
     }
@@ -1631,10 +1628,14 @@ impl TankSpec {
             weapon
                 .checked()
                 .map_err(|err| format!("weapon `{name}`: {err}"))?;
+            let field = match weapon.feed {
+                Feed::Shells { .. } => "stowage",
+                Feed::Belts { .. } => "the tank's belts.round",
+            };
             for key in self.round_keys(weapon) {
                 GunRegistry::shipped()
                     .round(&weapon.gun, key)
-                    .map_err(|err| format!("weapon `{name}`: {err}"))?;
+                    .map_err(|err| format!("weapon `{name}`, {field}: {err}"))?;
             }
             if let (Trigger::Secondary, Feed::Shells { .. }) = (weapon.trigger, &weapon.feed) {
                 return Err(format!(
@@ -1903,8 +1904,7 @@ impl TankSpec {
     /// not finite and positive never loads, so `60 / cyclic_rpm` is always a real interval here.
     ///
     /// Deliberately NOT rejected (documented so a future editor does not "tighten" them into bugs):
-    /// - `tracer_every: 0` on the belts — a legal tracerless "stealth belt" (`tracer_round`
-    ///   short-circuits on `0`, so there is no divide/modulo-by-zero); never traces, by design.
+    /// - `tracer_every: 0` on the belts — a tracerless "stealth belt".
     ///
     /// An admitted sheet yields the nominal transmission it parsed
     /// ([`TrackSpec::nominal_transmission_params`]), which spawn builds from.
@@ -2621,30 +2621,10 @@ TankSpec(
         assert!(err.contains("Cannon") && err.contains("load_secs"), "{err}");
     }
 
-    /// Fixture input reconstructed from the fixture sheet solely for malformed-data tests.
-    fn raw_weapon(base: &str) -> WeaponSpecFile {
+    /// The fixture's mount `base` as authored, but on `fire_mode`.
+    fn raw_weapon(base: &str, fire_mode: FireMode) -> WeaponSpecFile {
         let sheet = fixture();
         let weapon = &sheet.weapons[base];
-        let fire_mode = match &weapon.feed {
-            Feed::Shells { stowage, racks } => FireMode::Single {
-                stowage: stowage.clone(),
-                places: racks
-                    .groups()
-                    .iter()
-                    .map(|group| PlacesFile {
-                        count: Sourced(group.places),
-                        load_secs: Sourced(f64::from(group.load.secs())),
-                    })
-                    .collect(),
-                refill: racks.refill().map(|refill| RefillFile {
-                    secs: Sourced(f64::from(refill.span.secs())),
-                    by: refill.by.clone(),
-                }),
-            },
-            Feed::Belts { change, .. } => FireMode::Automatic {
-                change_secs: Sourced(f64::from(change.secs())),
-            },
-        };
         WeaponSpecFile {
             trigger: weapon.trigger,
             muzzle: weapon.muzzle.clone(),
@@ -2786,8 +2766,7 @@ TankSpec(
     #[test]
     fn a_mount_whose_fire_mode_is_not_its_gun_s_family_is_refused() {
         for (base, fire_mode) in [("Cannon", belt_fed(3.0)), ("MG", single(1.0))] {
-            let mut weapon = raw_weapon(base);
-            weapon.fire_mode = fire_mode;
+            let weapon = raw_weapon(base, fire_mode);
             let err = WeaponSpec::try_from(weapon)
                 .err()
                 .expect("crossed mechanism is refused");
@@ -2808,7 +2787,7 @@ TankSpec(
             ("no weapon is `Automatic`", |spec| {
                 spec.weapons.remove("MG");
             }),
-            ("88mm_AP", |spec| {
+            ("belts.round", |spec| {
                 spec.belts.as_mut().expect("the fixture's belts").round = "88mm_AP".into();
             }),
         ];
@@ -2823,9 +2802,9 @@ TankSpec(
         assert!(err.is_some(), "a unit of no rounds");
     }
 
-    /// The sheet refuses each silently-bricked `FireMode` value by name. A tracerless belt is legal
-    /// and must still pass. Guards ADR-0011's fail-fast: a weapon that parses but can never
-    /// fire/cycle must be a hard load error, not a dead gun discovered mid-match.
+    /// The sheet refuses each silently-bricked `FireMode` value by name. Guards ADR-0011's fail-fast:
+    /// a weapon that parses but can never fire/cycle must be a hard load error, not a dead gun
+    /// discovered mid-match.
     #[test]
     fn validate_rejects_bricked_fire_modes() {
         // A load or a belt change that is no fixed-tick span: the sheet refuses each
@@ -2848,9 +2827,7 @@ TankSpec(
                 ("Cannon", single(secs), "load_secs"),
                 ("MG", belt_fed(secs), "change_secs"),
             ] {
-                let mut weapon = raw_weapon(base);
-                weapon.fire_mode = mode;
-                let err = WeaponSpec::try_from(weapon)
+                let err = WeaponSpec::try_from(raw_weapon(base, mode))
                     .err()
                     .expect("invalid span refused at parsing");
                 assert!(err.contains(field), "{secs}: {err}");
@@ -2874,7 +2851,6 @@ TankSpec(
             assert!(err.contains(field), "expected `{field}` in: {err}");
         }
 
-        // Legal edge: a tracerless stealth belt (tracer_every: 0) passes.
         let mut stealth = fixture();
         (stealth.belts.as_mut().expect("the fixture's belts")).tracer_every = Sourced(0);
         assert!(

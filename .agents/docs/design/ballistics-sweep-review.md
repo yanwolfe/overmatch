@@ -225,8 +225,9 @@ field-frame control panics instead of depositing dose along an invented directio
   At other poses momentum differs by the mounted model's own resolution: its full-vehicle body
   does not follow the turret, which no player can perceive. Detachment is the one place these
   mounted and separate-body models meet.
-  `Ammo` identifies only a volume with HP and ownership. Per-weapon stowage counts
-  exist but do not assign contents to ammunition volumes; the reserve is currently infinite.
+  `Ammo` identifies only a volume with HP and ownership. Shells are counted by
+  place and kind and spare belts as one pool (`src/tank/loading.rs`), but neither count assigns
+  contents to an ammunition volume.
   Round filler energies exist, but neither propellant energy nor confinement, attachment failure
   work, a release force path or per-volume energetic contents are supplied. `TurretSpec` supplies
   mass and inertia extents; geometry supplies a stand-in assembly centre. A derived release still

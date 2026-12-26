@@ -3,8 +3,9 @@
 > **Status: accepted; shipped in declared `PROTOCOL_REV = 17`, two parts superseded since.** The
 > owner-prediction half by [[0037-one-authoritative-timeline-and-view-overlays]] (2026-08-15): only
 > the server fires, and the client reads its copy at its clock. What the gate holds by
-> `src/tank/loading.rs` (`design/loading.md`): the gun's shells or a belt, and the crew's work as
-> what was left of it at one tick and its rate, so no deadline is stored. That the gate is one
+> `src/tank/loading.rs` (`design/loading.md`): a gun's shells or a belt, the spare belts all of a
+> tank's guns share, and the crew's work as what was left of it at one tick and its rate, so no
+> deadline is stored. That the gate is one
 > owner-private value whose arrival never writes live sim stands.
 
 The complete decision that permits a weapon to fire is one root-resident `WeaponGate`, replicated

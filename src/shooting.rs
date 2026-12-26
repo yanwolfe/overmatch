@@ -101,12 +101,9 @@ pub(crate) fn kick_recoil(sim: &mut TankSim, slot: usize, weapon: &Weapon) {
         .recoil_velocity += recoil.kick;
 }
 
-/// Whether the `rounds_fired`-th round down a belt with cadence `tracer_every` is a tracer. Pure
-/// belt arithmetic (see [`crate::spec::BeltSpec`]'s `tracer_every` — only the
-/// `Automatic` arm of [`fire`] calls this; a `Single`'s round always traces): every
-/// `tracer_every`-th round traces, counting the belt from the first round (index 0). `1` = every
-/// round; `5` = rounds 0, 5, 10, … (one-in-five); `0` = a tracerless belt, never. The authority
-/// publishes the resulting tracer fact with the shot.
+/// Whether the `rounds_fired`-th round a belt-fed gun fires, counted from 0 over all its belts, is
+/// a tracer: every `tracer_every`-th is, `0` = never. A `Single`'s round always traces. The
+/// authority publishes the resulting tracer fact with the shot.
 pub(crate) fn tracer_round(rounds_fired: u32, tracer_every: u32) -> bool {
     // The `!= 0` guard both encodes the "never" belt and short-circuits before `is_multiple_of(0)`.
     tracer_every != 0 && rounds_fired.is_multiple_of(tracer_every)
@@ -183,11 +180,11 @@ fn work_weapons(
                 .map(|&muzzle| weapons.get(muzzle).expect(SLOT_IS_A_WEAPON))
                 .collect();
             // Most ticks no gun has work for its crew, and nobody asks what they can do.
-            let quality =
-                LazyCell::new(|| tank_volumes.map(|own| part_facts(own, &volumes).quality));
-            let mut crew = CrewAtWork::new(|part| {
-                (quality.as_ref()).map_or(0.0, |quality| live_quality(quality, part))
+            let quality = LazyCell::new(|| {
+                let own = tank_volumes.expect("a gun that asks for its crew has their volumes");
+                part_facts(own, &volumes).quality
             });
+            let mut crew = CrewAtWork::new(|part| live_quality(&quality, part));
             // Written only on a change: an unchanged gate must not replicate again.
             if let Some(next) = gate.worked(&weapons, clock.0, &mut crew) {
                 *gate = next;

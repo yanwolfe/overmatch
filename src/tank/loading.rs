@@ -440,6 +440,11 @@ pub enum ForeignGate {
         rounds: u32,
         holds: u32,
     },
+    /// More spare rounds than the tank set out with.
+    Spare {
+        rounds: u32,
+        carried: u32,
+    },
     /// A round on a mode its fuze does not list.
     NoSuchMode,
 }
@@ -459,6 +464,7 @@ impl std::fmt::Display for ForeignGate {
                 "{lying} shells in their places and {out} out of them where {left} are left"
             ),
             Self::Belt { rounds, holds } => write!(f, "{rounds} rounds on a belt of {holds}"),
+            Self::Spare { rounds, carried } => write!(f, "{rounds} spare rounds, of {carried}"),
             Self::NoSuchMode => write!(f, "a fuze on a mode it does not list"),
         }
     }
@@ -681,10 +687,12 @@ impl ShellSupply {
             }
         };
         (doing != loader).then(|| {
-            next.with(Breech::Loaded {
+            let mut next = next.into_owned();
+            next.breech = Breech::Loaded {
                 shell,
                 loader: doing,
-            })
+            };
+            next
         })
     }
 
@@ -1109,9 +1117,9 @@ impl WeaponGateState {
     }
 }
 
-/// Every weapon slot's gate, in name-sorted slot order. The server owns it and replicates it to the
-/// tank's own player alone.
-#[derive(Component, Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+/// Every weapon slot's gate, in name-sorted slot order, and the spare belts they share. The server
+/// owns it and replicates it to the tank's own player alone.
+#[derive(Component, Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct WeaponGate {
     pub weapons: Vec<WeaponGateState>,
     /// The rounds beside the guns that the belt-fed ones share, in whole units and the rests of
@@ -1144,11 +1152,19 @@ impl WeaponGate {
         }
     }
 
-    /// `self`, which a peer sent, is one a tank with `weapons`, in slot order, can be in.
+    /// `self`, which a peer sent, is one a tank with `weapons`, in slot order, that set out with
+    /// `carried` spare rounds can be in: no change of a belt adds to them.
     pub(crate) fn admit<'a>(
         &self,
         weapons: impl ExactSizeIterator<Item = &'a Weapon>,
+        carried: u32,
     ) -> Result<(), ForeignGate> {
+        if self.spare > carried {
+            return Err(ForeignGate::Spare {
+                rounds: self.spare,
+                carried,
+            });
+        }
         let (sent, held) = (self.weapons.len(), weapons.len());
         if sent != held {
             return Err(ForeignGate::Weapons { sent, held });
@@ -1455,7 +1471,7 @@ mod tests {
         let racks = racks();
         let load = [only(Part::Loader), only(Part::Breech)].concat();
         let run = |mut supply: ShellSupply| {
-            for tick in 1..200 {
+            for tick in 1..=(law().rest.raw() + refill().span.raw()) {
                 let mut crew = CrewAtWork::new(|part| f32::from(part != Part::Breech));
                 if let Some(next) = supply.loaded(&racks, &load, at(tick), &mut crew) {
                     supply = next;
@@ -1699,12 +1715,14 @@ mod tests {
         }
     }
 
-    /// The loader sees to the gun first, then to the dry machine gun, then to the ready shells: a
-    /// shot calls them from the belt, which starts over when the gun is loaded, and the ready
-    /// places wait for a rest after it.
+    /// The loader sees to the gun first, then to the machine gun, then to the ready shells: a shot
+    /// calls them from the belt, which starts over when the gun is loaded, the ready places wait for
+    /// a rest after it, and a half-used belt calls them from there.
     #[test]
     fn the_loader_goes_from_the_gun_to_the_belt_to_the_ready_shells() {
         let mut guns = Guns::with(8, 100);
+        // Long enough for the machine gun to count as quiet throughout.
+        guns.run(law().quiet.raw());
         guns.fire(0);
         guns.run(20);
         assert!(guns.supply().chambered().is_some());
@@ -1723,18 +1741,23 @@ mod tests {
         assert!(!guns.supply().refilling());
         guns.run(1);
         assert!(guns.supply().refilling());
+        guns.belt(COAX).rounds = 1;
+        guns.run(1);
+        assert!(!guns.supply().refilling());
+        guns.run(CHANGE);
+        assert_eq!(guns.belt(COAX).rounds, UNIT);
     }
 
     /// In a lull the crew puts a whole belt on for a half-used one and lays the rest by. A shot
     /// before that breaks it off, and without a whole unit to spare the belt stays.
     #[test]
     fn a_half_used_belt_is_changed_in_a_lull() {
+        let quiet = law().quiet.raw();
         let mut guns = Guns::with(1, 20);
         for _ in 0..6 {
             assert!(guns.fire(BOW));
             guns.run(2);
         }
-        let quiet = law().quiet.raw();
         guns.run(quiet + CHANGE - 1);
         assert_eq!(guns.belt(BOW).rounds, 4);
         assert!(guns.fire(BOW), "the belt stays on until the next is there");
@@ -1742,13 +1765,20 @@ mod tests {
         guns.run(2 + quiet + CHANGE);
         assert_eq!((guns.belt(BOW).rounds, guns.gate.spare), (UNIT, 13));
 
-        guns.gate.spare = UNIT - 1;
-        guns.fire(BOW);
+        // One whole unit for two guns: the one that does not get it keeps its rounds.
+        guns.gate.spare = UNIT;
+        guns.belt(COAX).rounds = 7;
+        guns.belt(BOW).rounds = 4;
         guns.run(2 * (quiet + CHANGE));
-        assert_eq!(guns.belt(BOW).rounds, UNIT - 1);
+        let on = [COAX, BOW].map(|slot| guns.belt(slot).rounds);
+        let left = guns.gate.spare;
+        assert!(
+            (on, left) == ([UNIT, 4], 7) || (on, left) == ([7, UNIT], 4),
+            "{on:?}, {left} to spare"
+        );
         guns.belt(BOW).rounds = 0;
         guns.run(CHANGE + 1);
-        assert_eq!((guns.belt(BOW).rounds, guns.gate.spare), (UNIT - 1, 0));
+        assert_eq!((guns.belt(BOW).rounds, guns.gate.spare), (left, 0));
     }
 
     /// Outside input: a supply the tank's gun cannot be in is refused where it is read, since the

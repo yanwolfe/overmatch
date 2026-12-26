@@ -383,10 +383,10 @@ A gun model's chamber and mechanism, one file per gun (`assets/guns/<key>.gun.ro
 A gun's list of every round it can chamber, each with the muzzle speed the gun gives that round — the one place a round gets a speed. A round no gun's table lists fails the load.
 
 **Mount**:
-A gun on a tank — an entry of the tank file's `weapons`, naming its gun by key: its trigger, its rig handles (muzzle, recoiling barrel), the crew that fire and load it, its reload or belt, its recoil response and its **stowage**. Not a separate entity.
+A gun on a tank — an entry of the tank file's `weapons`, naming its gun by key: its trigger, its rig handles (muzzle, recoiling barrel), the crew that fire and load it, its places for shells or the seconds of a belt change, its recoil response and its **stowage**. Not a separate entity.
 
 **Stowage**:
-The rounds a tank actually carries for a mount, and how many of each; the first is the round loaded at spawn. Every stowed round is one the mount's gun chambers, and a tank has no round it does not stow. The gun fires no more than its counts. A belt-fed gun has none of its own: all of a tank's fire from its **belts**.
+The rounds a tank actually carries for a mount, and how many of each; the first is the round loaded at spawn. Every stowed round is one the mount's gun chambers. The gun fires no more than its counts. A belt-fed gun has none of its own: all of a tank's fire from its **belts**.
 
 **Belts**:
 What a tank's belt-fed guns fire: one round, in **units** (a drum, a bag, a box: what the crew loads at once), one unit on each gun and the spare ones shared by all.

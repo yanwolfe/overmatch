@@ -161,7 +161,8 @@ pub(super) fn weapon_gate() -> RuleFns<WeaponGate> {
     RuleFns::new(default_serialize, |ctx, message| {
         let gate = kind_of(ctx, "weapon gate").and_then(|kind| {
             let gate: WeaponGate = part(message, "weapon gate")?;
-            (gate.admit(kind.body().weapons())).map_err(TankRefusal::Weapons)?;
+            (gate.admit(kind.body().weapons(), kind.sheet().spare_rounds()))
+                .map_err(TankRefusal::Weapons)?;
             Ok(gate)
         });
         keep_refusal(ctx, gate)

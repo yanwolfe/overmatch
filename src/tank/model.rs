@@ -231,8 +231,8 @@ pub struct Weapon {
     /// Every round the weapon can load, in authored order. A gate's kinds
     /// ([`super::loading::ShellSupply`]) and a fired round's `ShotSource::round` index this list.
     pub rounds: Vec<WeaponRound>,
-    /// The mount's places for shells or its belt joined with its gun's mechanism, and with them
-    /// the edge-versus-level input semantics.
+    /// What [`crate::spec::TankSpec::fire_cycle`] gives, and with it the edge-versus-level input
+    /// semantics.
     pub fire_cycle: FireCycle,
     pub recoil: Option<RecoilSpec>,
     pub barrel: Option<Entity>,

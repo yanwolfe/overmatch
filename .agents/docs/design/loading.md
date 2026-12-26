@@ -15,9 +15,9 @@ The owner played this on a page and approved it on 2026-12-27 ("gorgeous, it's r
 7. **The ready group refills.** One shell at a time moves from further back into it, until it is full or nothing is left further back.
    - *When the refill leaves the gun manned* (a loader does it), it runs by itself. It is on by default. It starts after the loader has rested 2 seconds with nothing else to do. A shot ends it at once, and that shell starts over.
    - *When the refill takes the crew off the gun* (commander and gunner fill the drums or the wheel), it starts on an order, or by itself when nothing is left that can be loaded. No gun in the turret fires meanwhile. Pulling the trigger calls the crew back and does not fire: the progress runs back to 0 at twice the speed, and then the gun works. The order given again turns it round.
-8. **One person does one job at a time**, in this order: the main gun, an empty machine gun, a half-used belt, the ready shells.
+8. **One person does one job at a time**, in this order: the main gun, an empty machine gun, a half-used belt, the ready shells. Firing is no such job (**not played**): a loader who stands in at the coax trigger goes on loading meanwhile.
 
-9. **A job goes as fast as its requirement is served**, and one that nobody can do waits where it is (**not played**; it is the game's rule for crew out of action). So a gunner can stand in for the loader.
+9. **A job goes as fast as its requirement is served**, and one that nobody can do waits where it is (**not played**; it is the game's rule for crew out of action). Whoever swaps into the loader's seat loads at their own pace.
 
 Nothing in the law asks which tank it is. Two facts in the data make all the difference: who loads from the first group (a person, or nobody: then it is a machine), and whether the people who refill are also needed to fire.
 
@@ -99,7 +99,7 @@ The page also runs a Merkava Mk 1, an AMX-13, a T-72 and an M60A2, to show that 
 2. Built: the shared machine-gun pool, changing half-used units, and one job at a time for each person.
 3. The load chosen in the Garage.
 4. The action wheel with its one order. The refill is on by default, so nothing waits for it.
-5. With the first tank that a machine loads: committing, the crew's refill and calling them back, the magazine on the right arc. Neither tank in the game needs it, so it would be code without a user until then. The same goes for main boxes and roof guns.
+5. With the first tank that a machine loads: committing, the crew's refill and calling them back, the magazine on the right arc. Neither tank in the game needs it, so it would be code without a user until then. The same goes for main boxes and roof guns, and for one person who changes the belts of two guns: the sheet must then say which comes first. Today two guns that are after the last unit, or after one person, take their turn by the mounts' names.
 
 The gunner's sight (#495) places the printed range and moves the glass on the screen: the display is built on top of it.
 

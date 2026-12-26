@@ -838,16 +838,10 @@ mod tests {
         assert_eq!(stands(&gun), [Stands::RanOut, Stands::Moving(0.0)]);
     }
 
-    /// A machine gun's bar tells a dry gun that gets its belt from one that waits for somebody to
-    /// put it on, and from one with no belt left to wait for; a half-used belt shows its rounds
-    /// alone, whatever the crew does.
-    #[test]
-    fn a_belts_bar_shows_its_change_and_whether_anybody_makes_it() {
-        use crate::sim_tick::{SimTick, TickSpan};
+    /// Fixture: any shipped gun, fed from belts of ten.
+    fn machine_gun() -> crate::tank::Weapon {
+        use crate::sim_tick::TickSpan;
         use crate::spec::FireCycle;
-        use crate::tank::WeaponGateState;
-        use crate::tank::loading::{BeltGate, CrewWork};
-        // Fixture: any shipped gun fed from belts of ten.
         let mut weapon = (crate::kind::fixture().body().weapons())
             .find(|weapon| matches!(weapon.fire_cycle, FireCycle::Automatic { .. }))
             .expect("the fixture kind has a machine gun")
@@ -858,25 +852,55 @@ mod tests {
             unit: 10,
             tracer_every: 0,
         };
+        weapon
+    }
+
+    /// The player counts on every belt shown to spare, the rest of a half-used one included, and on
+    /// none when none is.
+    #[test]
+    fn a_rest_of_a_belt_counts_as_one_to_spare() {
+        let (weapon, gate) = (machine_gun(), crate::tank::WeaponGateState::belt_of(10));
+        for (rounds, units) in [(0, 0), (1, 1), (20, 2), (21, 3)] {
+            let armed = super::super::Armed {
+                now: crate::sim_tick::SimTick::new(0),
+                weapons: vec![(&weapon, &gate)],
+                spare: rounds,
+                quality: Default::default(),
+            };
+            assert_eq!(armed.spare_units(), Some(units), "{rounds} rounds");
+        }
+    }
+
+    /// A machine gun's bar tells a dry gun that gets its belt from one that waits for somebody to
+    /// put it on, and from one with no belt left to wait for; a half-used belt shows its rounds
+    /// alone, whatever the crew does.
+    #[test]
+    fn a_belts_bar_shows_its_change_and_whether_anybody_makes_it() {
+        use crate::sim_tick::SimTick;
+        use crate::tank::WeaponGateState;
+        use crate::tank::loading::{BeltGate, CrewWork};
+        let weapon = machine_gun();
         let now = SimTick::new(4);
-        for (rounds, spare, rate, changes, waits) in [
-            (3, 20, None, false, false),
-            (3, 20, Some(1.0), false, false),
-            (0, 20, Some(1.0), true, false),
-            (0, 20, Some(0.0), true, true),
-            (0, 20, None, false, true),
-            (0, 0, None, false, false),
+        for (rounds, spare, cycled, rate, changes, waits) in [
+            (3, 20, 0, None, false, false),
+            (3, 20, 0, Some(1.0), false, false),
+            (0, 20, 0, Some(1.0), true, false),
+            (0, 20, 0, Some(0.0), true, true),
+            (0, 20, 0, None, false, true),
+            // The last round has just left, and the crew has not had its tick.
+            (0, 20, 5, None, false, false),
+            (0, 0, 0, None, false, false),
         ] {
             let gate = WeaponGateState::Belt(BeltGate {
                 rounds,
-                cycled: SimTick::new(0),
+                cycled: SimTick::new(cycled),
                 change: rate.map(|rate| CrewWork::begun(SimTick::new(0), rate)),
             });
             let belt = Belt::of(&weapon, &gate, spare, now, true).expect("a belt");
             let Some(Shown::Edge(edge)) = shown_belt(BeltPart::Edge, &belt) else {
                 panic!("a bar always has its edge");
             };
-            let case = format!("{rounds} rounds, {spare} to spare, {rate:?}");
+            let case = format!("{rounds} rounds, {spare} to spare, ready at {cycled}, {rate:?}");
             assert_eq!(edge != Color::NONE, waits, "{case}");
             let change = shown_belt(BeltPart::Change, &belt);
             assert_eq!(change.is_some(), changes, "{case}");

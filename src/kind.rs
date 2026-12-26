@@ -472,13 +472,23 @@ mod tests {
                 sheet.servos.len(),
                 "{id}"
             );
-            let gate = &world.get::<WeaponGate>(tank).unwrap().weapons;
+            let WeaponGate {
+                weapons: gate,
+                spare,
+            } = world.get::<WeaponGate>(tank).unwrap();
             assert_eq!(gate.len(), sheet.weapons.len(), "{id}");
+            let (unit, units) = (sheet.belts.as_ref()).map_or((0, 0), |belts| {
+                (u32::from(belts.unit.0.get()), u32::from(belts.spare.0))
+            });
+            assert_eq!(*spare, unit * units, "{id}");
             let mut weapons: Vec<_> = sheet.weapons.iter().collect();
             weapons.sort_by_key(|(name, _)| *name);
             for (state, (_, weapon)) in gate.iter().zip(weapons) {
-                if let WeaponGateState::Shells(supply) = state {
-                    assert_eq!(supply.left(), weapon.usual_load(), "{id}");
+                match state {
+                    WeaponGateState::Shells(supply) => {
+                        assert_eq!(supply.left(), weapon.usual_load(), "{id}");
+                    }
+                    WeaponGateState::Belt(belt) => assert_eq!(belt.rounds, unit, "{id}"),
                 }
             }
             assert_eq!(

@@ -164,6 +164,18 @@ fn foreign_tank_state_ends_the_match_with_its_cause() {
         gate.weapons.pop();
     });
     assert_eq!(refusal, missing);
+    let carried = kind.sheet().spare_rounds();
+    let refusal = refusal_of(|server, _, tank| {
+        let mut gate = server.world_mut().get_mut::<WeaponGate>(tank).unwrap();
+        gate.spare = carried + 1;
+    });
+    assert_eq!(
+        refusal,
+        TankRefusal::Weapons(ForeignGate::Spare {
+            rounds: carried + 1,
+            carried,
+        })
+    );
     let refusal = refusal_of(|server, _, tank| {
         let mut fuzes = server.world_mut().get_mut::<WeaponFuzes>(tank).unwrap();
         fuzes.weapons.pop();

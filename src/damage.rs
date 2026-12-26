@@ -743,15 +743,9 @@ fn rate(requirement: &Requirement, quality: impl Fn(Part) -> f32) -> f32 {
 
 /// The first of a `Backup`'s members that contributes the most.
 fn best(members: &[Member], quality: impl Fn(Part) -> f32) -> &Member {
-    members
-        .iter()
-        .reduce(|best, member| {
-            if member_quality(member, &quality) > member_quality(best, &quality) {
-                member
-            } else {
-                best
-            }
-        })
+    // `max_by` keeps the last of equals.
+    (members.iter().rev())
+        .max_by(|a, b| member_quality(a, &quality).total_cmp(&member_quality(b, &quality)))
         .expect("TankSpec::validate refuses empty Backup member lists in every requirement")
 }
 
