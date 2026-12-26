@@ -182,7 +182,8 @@ const MATCH_ROOTS: &[&str] = &[
     "StandardDriveHudText",
     "DriveDebugHudText",
     "Glass",
-    "RangeReadout",
+    "Reticle",
+    "Card",
     "IntentReticle",
     "AimIndicator",
     "BoreIndicator",
@@ -221,6 +222,7 @@ fn client_ui_app() -> App {
             crate::sight::plugin,
             crate::hud::plugin,
             crate::crew_ui::plugin,
+            crate::loading_hud::plugin,
             crate::drive_hud::plugin,
         ))
         .add_plugins((
@@ -347,7 +349,7 @@ fn every_root_is_owned_and_each_screen_draws_only_its_own_ui() {
     }
 }
 
-/// The specimens of the optic's glass, a plate and the surround, are UI roots of their own and fall
+/// The specimens of the optic's glass (a plate and the surround) and of the load's arcs are UI roots of their own and fall
 /// with the warm-up's rig. The player relies on it: one that nothing removes stays on every screen
 /// after the loading screen.
 #[test]
@@ -362,7 +364,10 @@ fn the_warm_ups_ui_specimens_fall_with_its_rig() {
         .into_iter()
         .filter(|root| owners(world.entity(*root)) == [Owner::WarmUp])
         .count();
-    assert_eq!(falls, 2, "the glass's specimens answer the rig");
+    assert_eq!(
+        falls, 3,
+        "the glass's and the arcs' specimens answer the rig"
+    );
 }
 
 /// The match's HUD is real: entering it builds each of its roots, a dead controlled tank puts the

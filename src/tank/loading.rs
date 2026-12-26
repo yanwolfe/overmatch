@@ -459,20 +459,28 @@ impl ShellSupply {
     }
 
     /// Shells left of each kind, the one in the gun or in hand among them.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the loading display reads it"))]
     pub fn left(&self) -> &[u16] {
         &self.left
     }
 
     /// Shells lying in each group.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the loading display reads it"))]
     pub fn lying(&self) -> &[u16] {
         &self.lying
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "the loading display reads it"))]
     pub fn breech(&self) -> Breech {
         self.breech
+    }
+
+    /// Whether a shell is being carried forward.
+    pub fn refilling(&self) -> bool {
+        matches!(
+            self.breech,
+            Breech::Loaded {
+                loader: Loader::Refilling { .. },
+                ..
+            }
+        )
     }
 
     fn task<'a>(&self, racks: &'a Racks) -> Option<Task<'a>> {
@@ -693,7 +701,6 @@ impl ShellSupply {
     /// The gun's loading at `now`, for whoever shows or sounds it; `load` is the rate a load begun
     /// now would be served at. Who does a job is in the tank's data: the weapon's `load`
     /// requirement, and the refill's own.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the loading display reads it"))]
     pub fn view(&self, racks: &Racks, now: SimTick, load: f32) -> LoadView {
         // The next load, once `back` more shells lie in their group.
         let after = |back: Option<u8>| {
@@ -713,7 +720,6 @@ impl ShellSupply {
                 let left = work.left(now, span).fraction();
                 let to_go = work.secs(now, span);
                 GunView::Loading {
-                    way,
                     progress: match way {
                         Way::In => 1.0 - left,
                         Way::Out => left,
@@ -733,10 +739,7 @@ impl ShellSupply {
                     ..
                 },
                 Some(Refill { span, .. }),
-            ) => Some(RefillView {
-                progress: 1.0 - work.left(now, *span).fraction(),
-                secs: work.secs(now, *span),
-            }),
+            ) => work.secs(now, *span),
             _ => None,
         };
         LoadView { gun, refill }
@@ -744,7 +747,6 @@ impl ShellSupply {
 
     /// The ready shells to show: a shell on its way into the gun keeps its place until it is in,
     /// and one on its way out shows again when it is back.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the loading display reads it"))]
     pub fn ready(&self) -> u16 {
         let in_hand = matches!(
             self.breech,
@@ -759,15 +761,14 @@ impl ShellSupply {
 }
 
 /// A gun's loading at one instant ([`ShellSupply::view`]).
-#[cfg_attr(not(test), expect(dead_code, reason = "the loading display reads it"))]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct LoadView {
     pub gun: GunView,
-    /// The refill going on. One that ends with the first group full leaves a resting loader.
-    pub refill: Option<RefillView>,
+    /// Until the shell being carried forward lies ready (s); `None` while there is none, or nobody
+    /// to carry it.
+    pub refill: Option<f32>,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the loading display reads it"))]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum GunView {
     /// Nothing in the gun, and nothing left to load.
@@ -776,7 +777,6 @@ pub enum GunView {
     /// somebody to do it.
     Loaded { next: Option<f32> },
     Loading {
-        way: Way,
         /// 0 at the shell's place, 1 in the gun, whichever way it goes.
         progress: f32,
         /// The part of the way, from its place, that a ready shell does not have.
@@ -785,14 +785,6 @@ pub enum GunView {
         /// nobody can do it.
         secs: Option<f32>,
     },
-}
-
-#[cfg_attr(not(test), expect(dead_code, reason = "the loading display reads it"))]
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct RefillView {
-    pub progress: f32,
-    /// Until this shell lies ready (s); `None` while nobody can do it.
-    pub secs: Option<f32>,
 }
 
 /// A belt-fed gun: the rounds on it, the tick its mechanism has cycled by, and the change of a dry
@@ -805,10 +797,10 @@ pub struct BeltGate {
 }
 
 impl BeltGate {
-    /// Seconds until the change of the belt, which takes `swap`, is done; `None` while there is
-    /// none or nobody can go on with it.
-    pub fn change_secs(&self, swap: TickSpan, now: SimTick) -> Option<f32> {
-        self.change?.secs(now, swap)
+    /// How far the change of the belt, which takes `swap`, has come, 0 to 1; `None` while there is
+    /// none.
+    pub fn changed(&self, swap: TickSpan, now: SimTick) -> Option<f32> {
+        Some(1.0 - self.change?.left(now, swap).fraction())
     }
 }
 

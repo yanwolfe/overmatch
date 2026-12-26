@@ -52,6 +52,8 @@ fn is_font_covered(c: char, allow_typographic: bool) -> bool {
 const BARLOW_TEXT_FILES: &[&str] = &[
     "src/hud.rs",
     "src/crew_ui.rs",
+    "src/loading_hud/reticle.rs",
+    "src/loading_hud/card.rs",
     "src/drive_hud.rs",
     // The turn line the drive HUD renders.
     "src/track/transmission/steering.rs",

@@ -1,5 +1,4 @@
-//! The sight's HUD beside the glass itself ([`super::glass`]): the cursor, the range readout, the
-//! refusal banner and the black over a view whose crewman is out of action.
+//! The sight's HUD beside the glass itself ([`super::glass`]): the cursor, the refusal banner and the black over a view whose crewman is out of action.
 //! Crew status is the game's damage-model state: HP pools at stations.
 //!
 //! Writes only UI nodes, never gun commands. Removing this layer cannot change [`super`]'s aim law.
@@ -15,7 +14,6 @@ use crate::aim::CommittedAim;
 use crate::camera::GunnerCameraPlaced;
 use crate::damage::{ControlledTank, TankKnockedOut};
 use crate::damage_cam::pen_cam::game::KillCamGate;
-use crate::firecontrol::Ranging;
 use crate::flow::{Flow, FlowScoped, InMatchSystems, MatchResourceExt};
 use crate::overlay::{self, Overlay, Overlays};
 use crate::state::GameplaySet;
@@ -60,10 +58,6 @@ impl Toast {
 #[derive(Component)]
 struct ToastText;
 
-/// HUD dialed-range readout, hidden outside gunner view.
-#[derive(Component)]
-pub(crate) struct RangeReadout;
-
 /// Mount the presentation layer: spawn the match's HUD nodes on entering a match (the view-death
 /// black, an overlay, once at startup), then keep them in step with the sight.
 pub(super) fn plugin(app: &mut App) {
@@ -74,12 +68,7 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(Startup, spawn_view_death_overlay)
         .add_systems(
             OnEnter(Flow::InMatch),
-            (
-                spawn_intent_reticle,
-                spawn_toast,
-                spawn_range_readout,
-                spawn_glass,
-            ),
+            (spawn_intent_reticle, spawn_toast, spawn_glass),
         )
         .add_systems(
             Update,
@@ -88,11 +77,10 @@ pub(super) fn plugin(app: &mut App) {
                 // directly and leaves Declare unconfigured. See `update_view_death_overlay`.
                 update_view_death_overlay.in_set(overlay::OverlaySet::Declare),
                 update_toast,
-                update_range_readout,
             )
                 .chain()
                 // Show this frame's refusal after `super::toggle_sight`. Only the toggle is input;
-                // overlay/toast/range keep updating with a free cursor, outside `PlayerInputSet`.
+                // overlay and toast keep updating with a free cursor, outside `PlayerInputSet`.
                 .after(super::toggle_sight)
                 .in_set(GameplaySet)
                 .in_set(InMatchSystems),
@@ -205,58 +193,6 @@ fn spawn_toast(mut commands: Commands, fonts: Res<UiFonts>) {
                 Visibility::Hidden,
             ));
         });
-}
-
-/// The dialed-range readout, bottom-left over the drive readout; populated/shown only in the optic.
-pub(crate) fn spawn_range_readout(mut commands: Commands, fonts: Res<UiFonts>) {
-    let look = crate::sight::look::get();
-    commands.spawn((
-        FlowScoped(Flow::InMatch),
-        RangeReadout,
-        Text::new(""),
-        TextFont {
-            // SemiBold: an all-caps gunnery readout ("RANGE ... m").
-            font: fonts.hud.clone().into(),
-            font_size: FontSize::Px(look.range.font_ui_px.0),
-            ..default()
-        },
-        TextColor(look.range.colour()),
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(crate::drive_hud::top_px() + look.range_inset_ui_px.0),
-            left: Val::Px(look.range_inset_ui_px.0),
-            ..default()
-        },
-        Visibility::Hidden,
-    ));
-}
-
-/// Whether the dialed-range readout shows: in the gunner optic, and only over a controlled tank —
-/// `SightMode` outlives a match, so the mode alone would print a range with nothing to range.
-fn range_readout_visible(mode: SightMode, has_tank: bool) -> bool {
-    has_tank && mode == SightMode::Gunner
-}
-
-/// Show the dialed range in the optic so the player can read and correct their estimate; hidden in
-/// third-person (where scroll is the camera dolly, not ranging).
-fn update_range_readout(
-    mode: Res<SightMode>,
-    ranging: Res<Ranging>,
-    controlled: Query<(), With<Controlled>>,
-    mut readout: Query<(&mut Text, &mut Visibility), With<RangeReadout>>,
-) {
-    let (mut text, mut visibility) = readout
-        .single_mut()
-        .expect("entering a match spawns exactly one range readout");
-    if range_readout_visible(*mode, !controlled.is_empty()) {
-        set_text(
-            text.reborrow(),
-            &format!("RANGE {} m", ranging.range as i32),
-        );
-        visibility.set_if_neq(Visibility::Visible);
-    } else {
-        visibility.set_if_neq(Visibility::Hidden);
-    }
 }
 
 /// Where the mark will stand: the committed point, seen through the glass. The dot fades as the mark
@@ -413,7 +349,7 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
-    use crate::firecontrol::{RangeTable, lay::SightLine};
+    use crate::firecontrol::{RangeTable, Ranging, lay::SightLine};
     use crate::sight::instrument::Instrument;
     use crate::tank::{GunnerView, Hull, Rig};
     use crate::view::PlayerView;
@@ -464,7 +400,6 @@ mod tests {
         world.run_system_once(spawn_intent_reticle).unwrap();
         world.run_system_once(spawn_view_death_overlay).unwrap();
         world.run_system_once(spawn_toast).unwrap();
-        world.run_system_once(spawn_range_readout).unwrap();
         let look = crate::sight::look::get();
         let (node, colour) = world
             .query_filtered::<(&Node, &BackgroundColor), With<IntentReticle>>()
@@ -488,16 +423,6 @@ mod tests {
         assert_eq!(
             world.get::<Node>(toast_parent).unwrap().top,
             Val::Percent(look.toast_top_percent.0)
-        );
-        label::<RangeReadout>(&mut world, &look.range);
-        let readout = world
-            .query_filtered::<&Node, With<RangeReadout>>()
-            .single(&world)
-            .unwrap();
-        assert_eq!(readout.left, Val::Px(look.range_inset_ui_px.0));
-        assert_eq!(
-            readout.bottom,
-            Val::Px(crate::drive_hud::top_px() + look.range_inset_ui_px.0)
         );
         let mut toast = Toast::default();
         toast.show("fixture");

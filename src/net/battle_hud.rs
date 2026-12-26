@@ -579,7 +579,6 @@ mod tests {
                 spawn_battle_hud,
                 crate::crew_ui::spawn_status_panel,
                 crate::crew_ui::spawn_crew_bar,
-                crate::sight::spawn_range_readout,
                 |mut commands: Commands| {
                     commands.spawn(Camera2d);
                 },
@@ -588,6 +587,7 @@ mod tests {
         app.set_error_handler(bevy::ecs::error::panic);
         crate::hud::mount_layout_test(&mut app);
         crate::drive_hud::mount_layout_test(&mut app);
+        crate::loading_hud::mount_layout_test(&mut app);
         super::super::debug_hud::mount_layout_test(&mut app);
         while app.plugins_state() == bevy::app::PluginsState::Adding {
             std::thread::sleep(Duration::from_millis(1));
@@ -772,36 +772,54 @@ mod tests {
         }
     }
 
-    /// The gunner sets the range and reads the drive in one picture, so the two may not print over
-    /// each other, nor over another panel. A mutant that parks the range in the drive readout's
-    /// corner does. Fixture: the longest range a shipped scale has, in a small window at the largest
-    /// UI scale and in a common one.
+    /// The player reads the load beside the aim and the shells at the bottom while fighting, so no
+    /// panel may lie over either, outside or in the sight. Fixture: the widest shipped tank's card,
+    /// in a small window at the largest UI scale with the reticle as it ships, and in a common one
+    /// with the reticle as large as it goes.
     #[test]
-    fn the_range_readout_stands_clear_of_every_panel() {
-        use crate::settings::UiScalePercent;
+    fn the_loading_display_stands_clear_of_every_panel() {
+        use crate::settings::{ReticleSizePercent, UiScalePercent};
+        use crate::sight::SightMode;
         let largest = UiScalePercent(UiScalePercent::max()).factor();
-        for (width, height, scale) in [(1280, 720, largest), (1920, 1080, 1.0)] {
+        for (width, height, scale, reticle) in [
+            (1280, 720, largest, ReticleSizePercent::default()),
+            (
+                1920,
+                1080,
+                1.0,
+                ReticleSizePercent(ReticleSizePercent::max()),
+            ),
+        ] {
             let mut app = hud_layout_app(width, height, scale);
-            let world = app.world_mut();
-            let range = world
-                .query_filtered::<Entity, With<crate::sight::RangeReadout>>()
-                .single(world)
-                .unwrap();
-            world.get_mut::<Text>(range).unwrap().0 = "RANGE 5200 m".to_owned();
-            settle_hud(&mut app);
-            let world = app.world_mut();
-            let panels: Vec<_> = world
-                .query_filtered::<Entity, With<crate::hud::HudDock>>()
-                .iter(world)
-                .collect();
-            let range = hud_rect(world, range);
-            assert!(range.size().min_element() > 0.0);
-            for panel in panels {
-                let panel = hud_rect(world, panel);
-                assert!(
-                    !overlaps(range, panel),
-                    "{width}x{height} scale {scale}: the range {range:?} overlaps {panel:?}"
-                );
+            for mode in [SightMode::ThirdPerson, SightMode::Gunner] {
+                crate::loading_hud::stand_in(app.world_mut(), mode);
+                settle_hud(&mut app);
+                let world = app.world_mut();
+                let screen = Vec2::new(width as f32, height as f32);
+                let mut panels: Vec<_> = world
+                    .query_filtered::<Entity, With<crate::hud::HudDock>>()
+                    .iter(world)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|panel| hud_rect(world, panel))
+                    .collect();
+                if mode == SightMode::ThirdPerson {
+                    let arcs = crate::loading_hud::reticle_box(reticle);
+                    let at = |corner: Vec2| corner * scale + screen / 2.0;
+                    panels.push(Rect::from_corners(at(arcs.min), at(arcs.max)));
+                }
+                for (nth, a) in panels.iter().enumerate() {
+                    assert!(
+                        a.min.min_element() >= 0.0 && a.max.cmple(screen).all(),
+                        "{width}x{height} scale {scale}, {mode:?}: {a:?} leaves the screen"
+                    );
+                    for b in &panels[..nth] {
+                        assert!(
+                            !overlaps(*a, *b),
+                            "{width}x{height} scale {scale}, {mode:?}: {a:?} overlaps {b:?}"
+                        );
+                    }
+                }
             }
         }
     }

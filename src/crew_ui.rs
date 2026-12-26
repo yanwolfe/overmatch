@@ -7,15 +7,11 @@ use bevy::prelude::*;
 use crate::command::{Bindings, CrewSwap, TankCommand, TankDeviceSet};
 use crate::damage::{
     Capability, CrewStation, Crewman, Dead, PendingSwap, TankCapabilities, TankKnockedOut,
-    TankVolumes, VolumeFacets, VolumeOf, evaluate, part_facts,
+    TankVolumes, VolumeFacets, VolumeOf,
 };
 use crate::flow::{Flow, FlowScoped, InMatchSystems, MatchResourceExt};
-use crate::sim_tick::{SimTick, TickSpan};
-use crate::spec::FireCycle;
-use crate::tank::loading::BeltGate;
 use crate::tank::{
-    Controlled, FuzePicks, TankRoot, Weapon, WeaponFuzes, WeaponGate, WeaponGateState, WeaponIndex,
-    WeaponRound,
+    Controlled, FuzePicks, TankRoot, Weapon, WeaponFuzes, WeaponGate, WeaponIndex, WeaponRound,
 };
 use crate::ui_font::{PANEL_BG, TEXT, UiFonts, set_text};
 
@@ -23,8 +19,8 @@ use crate::ui_font::{PANEL_BG, TEXT, UiFonts, set_text};
 #[derive(Component)]
 pub(crate) struct CrewBarText;
 
-/// The controlled tank's vitals panel (top-left corner): crew count, capability, belts, fuze mode
-/// and modules. The main gun's loading is `loading_hud`'s.
+/// The controlled tank's vitals panel (top-left corner): crew count, capability, fuze mode and
+/// modules. What the guns have to fire is `loading_hud`'s.
 #[derive(Component)]
 pub(crate) struct StatusPanelText;
 
@@ -35,10 +31,6 @@ struct CrewSelect {
 }
 
 /// Mount the crew bar + vitals panel.
-///
-/// CONTRACT: the mounting root owes this plugin a [`crate::WeaponClock`], which a belt's change is
-/// counted down against; the game gets it from `shooting::plugin` and the net client/server from
-/// `net::protocol`.
 pub fn plugin(app: &mut App) {
     crate::flow::require(app, "crew_ui");
     app.init_match_resource::<CrewSelect>()
@@ -100,21 +92,6 @@ pub(crate) fn spawn_status_panel(mut commands: Commands, fonts: Res<UiFonts>) {
     ));
 }
 
-/// A belt-fed weapon's state in a word: a weapon that cannot fire says so before any countdown, and
-/// a change nobody is there to make counts nothing down.
-fn belt_status(belt: &BeltGate, swap: TickSpan, now: SimTick, no_fire: bool) -> String {
-    if no_fire {
-        return "no-fire".to_string();
-    }
-    if belt.change.is_none() {
-        return format!("{} rds", belt.rounds);
-    }
-    match belt.change_secs(swap, now) {
-        Some(secs) => format!("SWAP {secs:.1}s"),
-        None => "SWAP PAUSED".to_string(),
-    }
-}
-
 /// The fuze mode of round `index`, by name, while its fuze lists more than one.
 fn fuze_line(rounds: &[WeaponRound], fuzes: &FuzePicks, index: u8) -> Option<String> {
     let round = rounds.get(usize::from(index))?;
@@ -160,13 +137,9 @@ fn served_percent(share: f32) -> i32 {
 }
 
 /// Render the controlled tank's vitals card: crew available/total, the served Drive task rate,
-/// each belt ([`belt_status`]), the fuze mode the next load is fired in ([`fuze_line`]), and module
+/// the fuze mode the next load is fired in ([`fuze_line`]), and module
 /// repair progress and readiness.
 /// A pure view over the controlled tank's local components.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a view over the controlled tank's crew, weapons, gates and clocks, writing one panel"
-)]
 fn update_status_panel(
     tank: Query<
         (
@@ -182,7 +155,6 @@ fn update_status_panel(
     weapons: Query<(&Weapon, &WeaponIndex, &TankRoot)>,
     // The authority's state; on a client, the owner's replicated copy.
     gates: Query<(&WeaponGate, &WeaponFuzes)>,
-    weapon_clock: Res<crate::WeaponClock>,
     modules: Query<
         (
             &Name,
@@ -223,7 +195,6 @@ fn update_status_panel(
 
     // The game's damage model: the selector supplies one task rate to the sim and HUD;
     // served throughput masks unstaffed controls; brake holds remain separate intent facts.
-    let quality = part_facts(volumes, &facets).quality;
     let target = crate::track::sim::drive_target(command, Some(volumes), Some(caps), &facets);
     let drive_line = drive_rate_line(&target);
 
@@ -236,15 +207,8 @@ fn update_status_panel(
         let (gate, fuzes) = gates
             .get(tank)
             .expect("complete tank roots carry their weapon gate and fuzes");
-        let state = &gate.weapons[slot.0];
-        if let (WeaponGateState::Belt(belt), FireCycle::Automatic { swap, .. }) =
-            (state, &weapon.fire_cycle)
-        {
-            let no_fire = evaluate(&weapon.fire, &quality) <= 0.0;
-            let status = belt_status(belt, *swap, weapon_clock.0, no_fire);
-            weapon_lines.push_str(&format!("\n{}: {status}", weapon.name));
-        }
-        if let Some(line) = fuze_line(&weapon.rounds, &fuzes.weapons[slot.0], state.next()) {
+        let next = gate.weapons[slot.0].next();
+        if let Some(line) = fuze_line(&weapon.rounds, &fuzes.weapons[slot.0], next) {
             weapon_lines.push_str(&format!("\n{line}"));
         }
     }
@@ -581,27 +545,6 @@ mod tests {
             ),
             "RATE 99%"
         );
-    }
-
-    /// The game's damage model: a dry belt whose crew is out of action must not tease a countdown
-    /// that never ends, whether the weapon cannot fire or only its change waits. Fixture: a change
-    /// begun at tick 0 at half speed, and one nobody can go on with.
-    #[test]
-    fn a_belt_counts_down_only_while_somebody_changes_it() {
-        use crate::tank::loading::CrewWork;
-        let swap = TickSpan::from_secs(3.0).expect("a fixture span");
-        let now = SimTick::new(0);
-        let belt = |rounds, change| BeltGate {
-            rounds,
-            cycled: now,
-            change,
-        };
-        let changing = belt(0, Some(CrewWork::begun(now, 0.5)));
-        let waiting = belt(0, Some(CrewWork::begun(now, 0.0)));
-        assert_eq!(belt_status(&changing, swap, now, false), "SWAP 6.0s");
-        assert_eq!(belt_status(&waiting, swap, now, false), "SWAP PAUSED");
-        assert_eq!(belt_status(&changing, swap, now, true), "no-fire");
-        assert_eq!(belt_status(&belt(12, None), swap, now, false), "12 rds");
     }
 
     /// The game's damage model: the crew steers the toggle by the mode this line names, so it

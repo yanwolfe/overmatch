@@ -44,14 +44,12 @@ pub(crate) struct SightLook {
     view_surround_srgba: Sourced<[f32; 4]>,
     pub(crate) toast_seconds: Sourced<f32>,
     pub(crate) toast_top_percent: Sourced<f32>,
-    pub(crate) range_inset_ui_px: Sourced<f32>,
     pub(crate) intent: DotLook,
     pub(crate) centre: DotLook,
     pub(crate) bore: DotLook,
     pub(crate) aim: DotLook,
     pub(crate) view_prompt: LabelLook,
     pub(crate) toast: LabelLook,
-    pub(crate) range: LabelLook,
 }
 
 #[derive(Debug, Deserialize)]
@@ -145,7 +143,6 @@ impl SightLook {
             ("aim.diameter_ui_px", self.aim.diameter_ui_px.0),
             ("view_prompt.font_ui_px", self.view_prompt.font_ui_px.0),
             ("toast.font_ui_px", self.toast.font_ui_px.0),
-            ("range.font_ui_px", self.range.font_ui_px.0),
         ] {
             if !value.is_finite() || value <= 0.0 {
                 return Err(refuse(field, "author a finite positive value"));
@@ -157,12 +154,6 @@ impl SightLook {
             return Err(refuse(
                 "toast_top_percent",
                 "author a finite viewport percentage in [0, 100]",
-            ));
-        }
-        if !self.range_inset_ui_px.0.is_finite() || self.range_inset_ui_px.0 < 0.0 {
-            return Err(refuse(
-                "range_inset_ui_px",
-                "author a finite nonnegative UI inset",
             ));
         }
         for (field, channels) in [
@@ -178,7 +169,6 @@ impl SightLook {
             ("aim.colour_srgba", self.aim.colour_srgba.0),
             ("view_prompt.colour_srgba", self.view_prompt.colour_srgba.0),
             ("toast.colour_srgba", self.toast.colour_srgba.0),
-            ("range.colour_srgba", self.range.colour_srgba.0),
         ] {
             if channels
                 .iter()
@@ -218,14 +208,12 @@ mod tests {
             "view_surround_srgba",
             "toast_seconds",
             "toast_top_percent",
-            "range_inset_ui_px",
             "intent",
             "centre",
             "bore",
             "aim",
             "view_prompt",
             "toast",
-            "range",
         ] {
             let missing = DATA
                 .lines()
@@ -247,7 +235,6 @@ mod tests {
             ("intent_fade_ui_px", "(7.0, 2.0)"),
             ("toast_seconds", "NaN"),
             ("toast_top_percent", "101.0"),
-            ("range_inset_ui_px", "-1.0"),
         ] {
             let malformed = DATA
                 .lines()
@@ -270,7 +257,6 @@ mod tests {
             "aim",
             "view_prompt",
             "toast",
-            "range",
             "optic_surround_linear_rgba",
             "marks_srgba",
             "view_surround_srgba",
@@ -283,7 +269,6 @@ mod tests {
                 "aim" => data.aim.colour_srgba.0[0] = f32::NAN,
                 "view_prompt" => data.view_prompt.font_ui_px.0 = 0.0,
                 "toast" => data.toast.colour_srgba.0[0] = -1.0,
-                "range" => data.range.font_ui_px.0 = f32::INFINITY,
                 "view_surround_srgba" => data.view_surround_srgba.0[0] = -1.0,
                 "marks_srgba" => data.marks_srgba.0[0] = 2.0,
                 "optic_surround_linear_rgba" => data.optic_surround_linear_rgba.0[0] = 2.0,

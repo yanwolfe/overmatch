@@ -160,6 +160,8 @@ impl Round {
 /// authored assembly and every field of [`Round`] but speed, validated as far as no speed is needed.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RoundFacts {
+    /// The key of its type.
+    pub(crate) round_type: String,
     /// The hit nose the factor is derived from; a domain refusal names it.
     nose: NoseShape,
     /// The authored assembly, including any carrier, for domain validation.
@@ -601,6 +603,7 @@ fn resolved(
     }
     Ok((
         RoundFacts {
+            round_type: type_key,
             nose,
             body,
             flying,

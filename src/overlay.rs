@@ -70,6 +70,10 @@ impl Overlay {
     /// World-anchored labels sit above optic furniture and below every fixed HUD panel.
     pub(crate) const WORLD_LABEL_Z: i32 = Self::SIGHT_FURNITURE_Z + 1;
 
+    /// The arcs of the gun's load (`loading_hud::reticle`): over the glass and its black surround,
+    /// under every fixed HUD panel.
+    pub(crate) const RETICLE_Z: i32 = Self::WORLD_LABEL_Z + 1;
+
     /// Fixed HUD panels share the ordinary UI rung; their labels cover world-anchored labels.
     pub(crate) const FIXED_HUD_Z: i32 = 0;
 
@@ -442,7 +446,8 @@ mod tests {
         assert_eq!(Overlay::FIXED_HUD_Z, 0);
         const {
             assert!(Overlay::SIGHT_FURNITURE_Z < Overlay::WORLD_LABEL_Z);
-            assert!(Overlay::WORLD_LABEL_Z < Overlay::FIXED_HUD_Z);
+            assert!(Overlay::WORLD_LABEL_Z < Overlay::RETICLE_Z);
+            assert!(Overlay::RETICLE_Z < Overlay::FIXED_HUD_Z);
             assert!(Overlay::FIXED_HUD_Z < Overlay::PEN_CAM_CORNER_Z);
             assert!(Overlay::PEN_CAM_CORNER_Z < Overlay::SCOREBOARD_Z);
         }
