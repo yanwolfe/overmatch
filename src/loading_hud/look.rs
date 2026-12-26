@@ -54,6 +54,18 @@ impl TryFrom<Sourced<Vec2>> for Sizes {
     }
 }
 
+/// Where something stands from the aim as authored, right and down, as a share of the arcs' radius.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(try_from = "Sourced<Vec2>")]
+pub(super) struct FromAim(pub(super) Vec2);
+
+impl TryFrom<Sourced<Vec2>> for FromAim {
+    type Error = String;
+    fn try_from(Sourced(place): Sourced<Vec2>) -> Result<Self, String> {
+        checked(place, place.is_finite(), "finite").map(Self)
+    }
+}
+
 /// An opacity as authored: in (0, 1].
 #[derive(Clone, Copy, Deserialize)]
 #[serde(try_from = "Sourced<f32>")]
@@ -111,7 +123,6 @@ pub(super) struct Look {
     pub(super) range_px: Size,
     pub(super) range: Tone,
     pub(super) message_px: Size,
-    pub(super) message_below: Size,
     pub(super) card: CardLook,
     pub(super) pile: PileLook,
     pub(super) bars: BarsLook,
@@ -126,6 +137,7 @@ pub(super) struct ArcLook {
     pub(super) track_px: Size,
     pub(super) filled_px: Size,
     pub(super) words_gap_px: Size,
+    pub(super) message_at: FromAim,
 }
 
 #[derive(Deserialize)]

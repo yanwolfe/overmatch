@@ -196,11 +196,11 @@ struct OverlayMaterials {
 /// Render layer the overlay camera alone draws, with its own depth buffer and no clear, so what is
 /// on it composites over the main scene regardless of containment. Clear of every `render_policy`
 /// channel, which this root resolves for the pen cam's cameras.
-const OVERLAY_LAYER: usize = 6;
+const OVERLAY_LAYER: usize = 7;
 /// Isolated render layer for the UI camera: no geometry is placed on it, so that camera renders only
 /// the HUD. Highest camera `order` = drawn last = HUD sits above the scene *and* the overlay.
 /// Clear of every `render_policy` channel, like [`OVERLAY_LAYER`].
-const UI_LAYER: usize = 7;
+const UI_LAYER: usize = 8;
 
 /// Marks the overlay camera (renders [`OVERLAY_LAYER`] on top of the main view).
 #[derive(Component)]

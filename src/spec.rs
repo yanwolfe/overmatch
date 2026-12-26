@@ -2874,7 +2874,7 @@ TankSpec(
     /// and busy while it is not, and one gun has shells. Each refusal names the field to fix.
     #[test]
     fn a_mount_the_loading_law_cannot_serve_is_refused() {
-        let cases: [(&str, fn(&mut WeaponSpec)); 4] = [
+        let cases: [(&str, fn(&mut WeaponSpec)); 3] = [
             ("refill.by names Gunner", |weapon| {
                 refilled_by(weapon, vec![Group::Single(Part::Gunner)]);
             }),
@@ -2884,9 +2884,6 @@ TankSpec(
             ("56 shells for 55 places", |weapon| {
                 stowed(weapon)[0].count = Sourced(46);
             }),
-            ("a second gun with shells", |weapon| {
-                weapon.trigger = Trigger::Secondary;
-            }),
         ];
         for (named, edit) in cases {
             let err = with_phantom("Cannon", edit).expect_err(named);
@@ -2895,6 +2892,15 @@ TankSpec(
                 "{named}: {err}"
             );
         }
+        let mut spec = fixture();
+        let mut second = spec.weapons["Cannon"].clone();
+        second.trigger = Trigger::Secondary;
+        spec.weapons.insert("Phantom".into(), second);
+        let err = spec.validate().expect_err("one gun has shells").to_string();
+        assert!(
+            err.contains("Phantom") && err.contains("a second gun with shells"),
+            "{err}"
+        );
     }
 
     /// The game's damage model: fire consumes the authored bore start without inferring a

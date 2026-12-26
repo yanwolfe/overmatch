@@ -15,6 +15,7 @@
         track_px: (2.0, Taste("load arc outside: thin while nothing happens")),
         filled_px: (5.0, Taste("load arc outside: the part already done stands out")),
         words_gap_px: (15.0, Taste("load arc outside: the seconds and the range, clear of the arcs")),
+        message_at: ((0.0, 0.99), Taste("load arc outside: a word stands under the aim, between the arcs")),
     ),
     glass: (
         radius: (1.02, Taste("load arc in the sight: just outside the glass, as a share of its radius")),
@@ -22,6 +23,7 @@
         track_px: (2.0, Taste("load arc in the sight: thin while nothing happens")),
         filled_px: (3.5, Taste("load arc in the sight: finer than outside, on black")),
         words_gap_px: (30.0, Taste("load arc in the sight: the seconds, clear of the arc")),
+        message_at: ((-1.29, -0.1), Taste("load arc in the sight: a word stands beside the glass, over the seconds")),
     ),
     track: (0.21, Taste("load arc: the way still to go")),
     ready: (0.73, Taste("load arc: whole while the gun is loaded")),
@@ -36,8 +38,7 @@
     next: (0.55, Taste("load arc: what the next load will take, quieter than a countdown")),
     range_px: (21.0, Taste("range set: beside the reticle, smaller than the seconds")),
     range: (0.68, Taste("range set: quieter than the seconds")),
-    message_px: (19.0, Taste("reticle: a word under it")),
-    message_below: (0.99, Taste("reticle: a word under it, as a share of the arcs' radius under the aim")),
+    message_px: (19.0, Taste("reticle: a word under or beside it")),
     card: (
         bottom_px: (30.0, Taste("shell card: clear of the crew row")),
         side_px: (20.0, Taste("shell card in the sight: clear of the right edge, beside the glass")),

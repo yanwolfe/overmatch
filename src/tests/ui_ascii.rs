@@ -72,7 +72,7 @@ const BARLOW_TEXT_FILES: &[&str] = &[
     "src/ui_font.rs",
     "src/net/battle_hud.rs",
     "src/net/client.rs",
-    // The refusal causes the joining screen and the Join menu render.
+    // The refusal causes the joining screen and the Garage render.
     "src/net/admission.rs",
     "src/net/compatibility.rs",
     "src/net/death_screen.rs",
@@ -80,7 +80,7 @@ const BARLOW_TEXT_FILES: &[&str] = &[
     "src/net/hit_feel.rs",
     "src/net/input_feedback.rs",
     "src/net/spawn_map.rs",
-    // The Join menu: its own labels, and the reasons the other files compose for it.
+    // The Garage: its own labels, and the reasons the other files compose for it.
     "src/net/matchmaking/lobby_ui.rs",
     "src/garage.rs",
     "src/net/matchmaking/picker.rs",

@@ -203,11 +203,11 @@ impl Canvas<'_, '_> {
         }
 
         let aside = stand.radius + stand.look.words_gap_px.0;
-        let under = stand.radius * look::get().message_below.0;
+        let message_at = stand.radius * stand.look.message_at.0;
         for (word, shown, at) in [
             (reticle.seconds, &frame.seconds, Vec2::new(-aside, 0.0)),
             (reticle.range, &frame.range, Vec2::new(aside, 0.0)),
-            (reticle.message, &frame.message, Vec2::new(0.0, under)),
+            (reticle.message, &frame.message, message_at),
         ] {
             let (text, mut font, mut tint, mut node) = (self.words)
                 .get_mut(word)

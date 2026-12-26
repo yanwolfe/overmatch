@@ -49,7 +49,7 @@ const SERVER_PORT: u16 = 5888;
 const LOCAL_SERVER: &str = "127.0.0.1:5888";
 /// The matchmaking Worker's base URL baked in at build time (the release workflow sets
 /// `OVERMATCH_DEFAULT_API` and refuses to ship a client without it); when set, a client without
-/// `OVERMATCH_SERVER` starts in the Join menu instead of connecting to [`LOCAL_SERVER`].
+/// `OVERMATCH_SERVER` starts in the Garage instead of connecting to [`LOCAL_SERVER`].
 const DEFAULT_API: Option<&str> = option_env!("OVERMATCH_DEFAULT_API");
 
 /// Where the Worker base URL came from.
@@ -68,7 +68,7 @@ impl ApiSource {
     }
 }
 
-/// How this client finds its server: a fixed address, or the Join menu against a Worker.
+/// How this client finds its server: a fixed address, or the Garage's JOIN against a Worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ClientMode<'a> {
     Direct(ServerSelection<'a>),
@@ -256,8 +256,8 @@ fn recv_conditioner_mode(
     }
 }
 
-/// Where the client link goes: a server resolved once at startup, or a Worker whose Join menu
-/// finds one.
+/// Where the client link goes: a server resolved once at startup, or a Worker that finds
+/// one.
 enum LinkTarget {
     Direct {
         server_addr: SocketAddr,
@@ -610,14 +610,18 @@ pub fn run() -> AppExit {
             }
         }
         LinkTarget::Matchmaking { api, source } => {
-            // No link until a ticket is ready: the Join menu owns the screen until then.
+            // No link until a ticket is ready: the Garage owns the screen until then.
             info!(
                 "client: matchmaking via {api} (source: {}), client_id={client_id}",
                 source.label()
             );
             install_matchmaking_link(&mut app, &api);
             if !headless {
-                app.add_plugins(super::matchmaking::leave_ui_plugin);
+                app.add_plugins((
+                    super::matchmaking::leave_ui_plugin,
+                    crate::garage::plugin,
+                    crate::dev_capture::garage_plugin,
+                ));
             }
         }
     }
@@ -820,7 +824,7 @@ fn drive_connection(
 ) {
     let (entity, connected, connecting, disconnected) = match client.single() {
         Ok(link) => link,
-        // No link to drive: the Join menu before a ticket, or the one link is being left.
+        // No link to drive: the Garage before a ticket, or the one link is being left.
         Err(QuerySingleError::NoEntities(_)) => return,
         Err(error @ QuerySingleError::MultipleEntities(_)) => {
             panic!(
@@ -949,18 +953,24 @@ fn latch_tank_seen(
 }
 
 /// Writes the screen this client is on (`flow::flow_of`) from its warm-up, its link and its match.
+///
+/// With no link, a rig that stands is a warm-up too, one the player's settings raised in the match
+/// they have left: it falls only once the player's camera has drawn it, which the Garage switches
+/// off.
 fn derive_flow(
     warm_up: Option<Res<WarmUp>>,
+    rigs: Query<(), With<crate::warm_up::Rig>>,
     links: Query<(), With<NetcodeClient>>,
     retry: Res<ConnectRetry>,
     state: Res<State<AppState>>,
     mut next: ResMut<NextState<crate::flow::Flow>>,
 ) {
+    let link = !links.is_empty();
     crate::flow::write(
         &mut next,
         crate::flow::FlowFacts::Net {
-            warming: !WarmUp::over(warm_up.as_deref()),
-            link: !links.is_empty(),
+            warming: !WarmUp::over(warm_up.as_deref()) || (!link && !rigs.is_empty()),
+            link,
             connected_once: retry.connected_once,
             playing: *state.get() != AppState::Loading,
             tank_seen: retry.tank_seen,
@@ -1053,7 +1063,7 @@ fn install_direct_link(app: &mut App, template: &ClientLinkTemplate, server_addr
     }
 }
 
-/// A direct window has no lobby card; its no-link screen keeps the terminal cause visible.
+/// A direct window has no JOIN controls; its no-link screen keeps the terminal cause visible.
 /// Requires the connection lifecycle, `flow::plugin` and the shared connect screen.
 fn install_direct_connect_screen(app: &mut App) {
     app.add_systems(OnEnter(crate::flow::Flow::Lobby), spawn_joining_screen);
