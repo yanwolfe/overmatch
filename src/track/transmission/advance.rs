@@ -46,6 +46,8 @@ pub(crate) struct DriveTick {
     elapsed: f64,
     impulse: [f64; 2],
     gear_impulse: [f64; 2],
+    /// What the solver's contacts moved into each belt, N s.
+    contact_impulse: [f64; 2],
     power_time: f64,
     held: [bool; 2],
     locked: bool,
@@ -86,6 +88,7 @@ impl DriveTick {
             elapsed: 0.0,
             impulse: [0.0; 2],
             gear_impulse: [0.0; 2],
+            contact_impulse: [0.0; 2],
             power_time: 0.0,
             held: [true; 2],
             locked: true,
@@ -107,9 +110,30 @@ impl DriveTick {
         }
     }
 
-    pub fn advance(&mut self, fp: &DriveConstruction, tp: &TransmissionParams, h: f32) {
-        let report = super::advance(fp, tp, &mut self.state, &self.orders, &mut self.warm, h);
+    /// One interval of `h` s with no solver, `faces` the solver's contacts' force on each belt (N).
+    pub fn advance(
+        &mut self,
+        fp: &DriveConstruction,
+        tp: &TransmissionParams,
+        faces: [f64; 2],
+        h: f32,
+    ) {
+        let contacts = faces.map(|force| force * f64::from(h));
+        let report = super::advance(
+            fp,
+            tp,
+            &mut self.state,
+            &self.orders,
+            contacts,
+            &mut self.warm,
+            h,
+        );
         self.record(report, h);
+    }
+
+    /// The mean force the solver's contacts put on each belt over the intervals so far, N.
+    pub(crate) fn faces(&self) -> [f64; 2] {
+        self.contact_impulse.map(|moved| moved / self.elapsed)
     }
 
     fn record(&mut self, report: TransmissionReport, h: f32) {
@@ -173,6 +197,9 @@ impl DriveTick {
     ) {
         let report = coordinates.finish(tp, &mut self.state, &mut self.warm, h);
         self.record(report, h);
+        for (sum, moved) in (self.contact_impulse.iter_mut()).zip(coordinates.contact_impulses()) {
+            *sum += moved;
+        }
         #[cfg(feature = "bitprobe")]
         {
             self.belt_work.solver_work_j += coordinates.work();

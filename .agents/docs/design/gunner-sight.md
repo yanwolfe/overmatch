@@ -61,8 +61,9 @@ stands.
 ## An instrument is a file
 
 `assets/sights/<id>.ron` states the glass, the mark's shapes and how the range is read, in the
-instrument's own mils; several tanks may carry one. A tank's sheet states only where the lens stands
-and the instrument's name. Two ways of reading exist:
+instrument's own mils; several tanks may carry one. A tank's sheet states only where the lens stands,
+at the front of the gun's shield so that no part of the mounting is before it, and the instrument's
+name. Two ways of reading exist:
 
 - **`Thread`** (TSh-16): a scale for the main gun and one for the weapon beside it slide with the
   mark past a thread fixed on the glass.

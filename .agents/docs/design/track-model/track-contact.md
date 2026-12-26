@@ -11,7 +11,7 @@ Numbers are MEASURED on 2026-11-08 unless labelled DERIVED or dated otherwise.
 |---|---|---|---|
 | ground, standing construction, map blocks, another hull | sampled support | no | `track::contact::forces` |
 | a wall or a step past the belt's travel | outer-face stop and side plates | yes, with finite-inertia surface coordinates | `track::contact::bump_stop`, `track::contact::stop_contacts` |
-| loose pieces | pinned or fixed: the sampled support, the stop and the side slices; free: one run face per side on `Layer::TrackBelt`, and the stop | the stop and slices on a pinned or fixed piece; the run on a free one, each station's rows clamped at the support's load on the free pieces there | `track::contact::pin`, `track::contact::run_face` |
+| loose pieces | one run face per side on `Layer::TrackBelt`, and the stop | yes, the run's rows on a piece bounded together at the support law's load on it | `track::contact::run_face` |
 
 **The pass.** The sampled support is read and its forces set inside each physics step, at three
 instants `track::contact` owns: Read, between the broad and narrow phases; Settle, in the solver
@@ -178,26 +178,31 @@ would sleep before reaching the threshold. Each pass judges at Settle what motio
 the drivetrain adds its own verdict (`track::contact::BeltHold`), and Close zeroes the timer of a
 tank either finds not at rest (`track::contact`): drive demand, a belt its brake does not hold, a
 brake meeting a stop beyond its capacity, every gripping patch at or past its budget, a sampled
-support that can move (a body not static, save a pinned piece whose chain ends on fixed matter or
-standing construction alone, `pin::Pin::rests`), or standing matter that returned less than it
-was asked, since matter that gives holds nothing at rest. A tank creeping past its grip limit keeps
-creeping:
-`contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistance` judges the
-slope limits under production rest, mud at 17.0° against its 15.5° limit among them. A tank
+support that can move (a body not static), or standing matter that returned less than it was
+asked, since matter that gives holds nothing at rest. A tank creeping past its grip limit keeps
+creeping: `contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistance` judges
+the slope limits under production rest, mud at 17.0° against its 15.5° limit among them. The pass's
+verdict does not hear the run's grip on loose pieces, and that shows twice: a tank parked on pieces
+whose few ground shoes all slide, or carry no strength yet, stays awake though the pieces hold it;
+and a hull wholly on pieces that slides at under those 0.3 m/s² sleeps. Friction inside a point's own
+limit is no proof that it holds the hull. A piece that goes down the slope with the tank sticks to
+its track, and would put a creeping tank to sleep; and the solver clamps a sliding point's friction
+to its limit, so only rounding tells the two apart. What is missing is whether the piece is itself
+held (#512): a hull rests only when its load reaches fixed matter through contacts that each stick
+with friction to spare, sampled patches and solver rows being the same kind of link. A tank
 never rests on a support that can move by itself, another tank's hull among them, an admitted
 limit: Avian links bodies into an island only through solver contacts and joints
 (`dynamics/solver/islands`), the sampled support is neither, so that support's motion would wake
 nothing it carries, and a joint per tank and support, which would carry the link, was rejected
 on cost. The drivetrain is no part of the rest: a sleeping tank's hull and contacts stand still, but
-its transmission steps each tick on its last pass's belt load (`track::contact::Traction`) with
-the belts at rest (`track::sim::wake_driven_tanks`). A step that holds both belts and slides no
-brake is staged and commits once after the physics substeps, even after a late island wake
+its transmission steps each tick on its last pass's belt load (`track::contact::Traction`) and the
+solver's faces' last force on its belts (`track::sim::DrivetrainStep`), with the belts at rest
+(`track::sim::wake_driven_tanks`). A step that holds both belts and slides no brake is staged and
+commits once after the physics substeps, even after a late island wake
 (`track::sim::commit_drivetrains`), so a repaired engine spools up under the resting hull; any
 other step is discarded and wakes the tank, whose pass runs that step from the same state. A tank
 whose island another body's wake reaches inside a step is read late, at Settle, and has its pass
-in that step too: a drivetrain runs one substep sequence per tick. Its stations' load on a loose
-piece is none the pin read, so its patches there are set aside for that step
-(`track::contact::pin`), and the run meets the free pieces under the clamp that late reading sets.
+in that step too, the run's bounds with it: a drivetrain runs one substep sequence per tick.
 Drive demand (a pedal, a steer, or a belt still coasting) wakes the tank before any trial: under a
 pedal the lever holds a belt only against rollback, a sign test on contact jitter that frozen loads
 cannot answer, and an awake twin's belts crept from the first tick of full throttle (MEASURED
@@ -208,16 +213,40 @@ it wakes a sleeping piece (`debris`), through the colliders its last pass bore o
 (`track::contact::Rest::support_changed`). A round's impulse and the tank's own shot wake it
 through the waking impulse; a moving body or a falling piece wakes it through the island wake.
 
-**One law.** The sampled support's law answers a station whether the loose piece under it is
-pinned or free: pinned, the support bears on it as on ground; free, the run's rows pressing along
-that station share one clamp, the support's load on the free pieces' patches there, read once at
-Settle (`track::contact::FreeLoads`, `run_face::bound`). Coverage enters both through the
-support's column quadrature.
+**One law.** The sampled support's law loads everything a station bears on, a loose piece among it.
+Settle sets the patches on loose pieces aside and hands them to the run
+(`track::contact::LooseLoads`), whose rows return each piece's whole load between them, where the
+law places it (`run_face::answer`, dealt by `avian_ext::reaction_bound`). Coverage enters both
+channels through the support's column quadrature. An overlapped row asks for its part, at rest too,
+while the effective mass at it, times the square of the contact's angular frequency, is over the
+row's spring, `k'` × link; under that it asks for less, and the piece returns less than the law's
+load (DERIVED; pieces of 20 kg returned 0.89 of it in a 2D model).
 
 Known differences between the channels, none tuned:
 
-- **Friction on a free piece** is Avian's Coulomb at the pair's μ, not a belt element's strain,
-  and no rolling resistance acts on it.
+- **Friction on a loose piece** is Avian's Coulomb at the pair's μ, not a belt element's strain. It
+  gives its whole strength at once, as the solid's `strength_slide_m` of zero does on standing
+  matter; a solid's slide above zero would not reach it. No rolling resistance acts on it, the
+  running gear's own share included (#509).
+- **The load is a ceiling on a loose piece.** The support presses standing matter with the law's
+  load; the run's rows return what the contact asks for up to it. A piece clear of the belt at every
+  row returns less, and so does a chunk that yields (`debris::press`), whose bound holds all its
+  rows at once: what the law loads it with past its strength is returned by nothing.
+- **Where the load presses.** The rows' centre is the law's while no foot of the plate would lift
+  and no row is clear, drawn toward the rows' middle by the feet's own length: a hundredth of the
+  way under a 1 m piece (DERIVED). The plate is solved once, over every row. Where a foot would lift
+  or a row is clear, the others keep their weights and share its part by them, so the total holds and
+  the centre moves by up to a fifth of the rows' span for a lifted foot, a quarter for a clear row
+  (DERIVED, 3 to 12 rows in line and four corners).
+- **The substep a piece lands in** deals the load by weight alone, for no row has asked yet, so the
+  part of a row clear of the belt is lost: under a sixth of one step's load.
+- **A slanted face.** A row counts by its normal's share along its link's outward normal, so a face
+  45° off the link may return 1.41 times the load it returns frozen, and one 60° off twice it
+  (DERIVED).
+- **A shoe is rigid to the run and yields column by column to the support.** A row starts from the
+  belt's face at its link's lift, the deepest patch the link keeps, while the law loads each column
+  at its own depth. So the law can load a piece at a link that taller matter beside it holds clear;
+  the piece's other rows have that load.
 - **The stop's side slices against standing matter**, a limit with two owners. A slice is a rigid
   collider one shoe thickness wide that reaches down to the rest belt's outer face. It bears only a
   contact leaving through its exposed face (`stop_contacts::Bearing`): its inner face is inside the
@@ -266,13 +295,14 @@ Known differences between the channels, none tuned:
 
 ## The boundary, one rule
 
-Each step's pin gives a loose piece its channel, as the table above says (ADR-0041's
-amendments): a dynamic body on `Layer::Debris` that no suspension carries (`pin::Loose`; a
-construction's fallen pieces and debris stress fragments, at any mass). Every other solid stays
-in the sampled support. The dynamic bodies left there are the hulls and a launched turret, which
-stays on `Layer::Vehicle`. The explicit spring is stable for a body while
-`dt² k / m + 2 dt c / m` stays under 4. DERIVED: about 0.2 for the shipped belt law on a 50 t body
-at 64 Hz, so the bound holds down to about 2.5 t.
+The run answers a dynamic body on the run's layer, `Layer::Debris` (`run_face::loose`: a
+construction's fallen pieces and debris stress fragments), and mass is never asked. A frozen piece
+keeps that layer and thaws before an awake track can meet it (`run_face::run_layers`). The side
+slices meet no piece. Every other solid stays in the sampled support; the dynamic bodies left there
+are the hulls and a launched turret, which stays on `Layer::Vehicle`. The explicit spring is stable
+for a body while `dt² k / m + 2 dt c / m` stays under 4. DERIVED: the whole suspension of a 57 t
+tank (1.2 Hz, damping ratio 0.35) on a 50 t body gives 0.44 at the 32 Hz step, so the bound holds
+down to about 5.5 t, and lower for a body that covers only a part of the belt.
 
 ## Resolution
 
@@ -299,7 +329,7 @@ lateral pressure through a cubic profile.
   loose heap it moved 39 / 49 pieces against the belt segments' 17 / 18. Local ram, first 4 s after
   impact: belt stage 2.8 to 4.4 ms against 1.1, and up to 64 ticks more than two late against
   none. It was also the larger code: its removal is −1548 +184 lines.
-- **The soft run** (2026-11-14 to 2026-12-11, superseded by pinning). One convex collider per
+- **The soft run** (2026-11-14 to 2026-12-11). One convex collider per
   side of the rest belt's outer face, read as links of the belt's pitch, each carrying `k' × link`
   and `c' × link` as a compliant contact (a patch to the vendored Avian), shared among the pieces
   on it by depth. Its datum was the rest outer face, so a piece's force added to the ground's
@@ -308,9 +338,64 @@ lateral pressure through a cubic profile.
   had no engagement ramp, a contact on a lateral cap carried one link's law outside the links'
   budget (a `StandIn`), and a contact's law was read once at the narrow phase. Moving its datum to
   the droop envelope measured worse: the straight drive's heave peak rose from 14.9 to 24.1 m/s²
-  and the hull's rise from 0.15–0.18 to 0.26–0.39 m (MEASURED 2026-11-14). Pinning removes each
-  difference: a pinned piece is the sampled support's, and a free one meets rows from the belt's
-  face at its station, clamped at the support's own load on it.
+  and the hull's rise from 0.15–0.18 to 0.26–0.39 m (MEASURED 2026-11-14). The run face has none of
+  these: its rows start from the belt's face at their station and are bounded at the support's own
+  load on the piece.
+- **Pinning** (2026-12-11 to 2026-12-25). One statics test a step judged each loose piece under a
+  station: pinned where its rests returned its load, it was locked for the step as ground to the
+  sampled support, its load passed to its chain's ends; free, it met the run. MEASURED on hosted
+  runners (`.agents/scratch/pin-need-verdict-2026-12-25.md`; the arm without the pin shared the load
+  by station, the next entry, except where a line names another; the form that landed is not in
+  these figures):
+  - *It trapped tanks for good* (MEASURED, #504). A held piece was ground to the hull too, and the
+    hull's own push was no part of the test, so a tank could keep its own obstacle in place. In the
+    shuttle over the hall's and the house's rubble 4 of 36 tank drives stood 119 to 137 s at full
+    throttle; with every piece let go at 90 s, the same four starts drove off within a second.
+  - *The verdict alternated* under a moving track, 7.6 to 17.3 changes a second in the shuttle drive
+    (DERIVED from the counts), and a tank waking on rubble was bumped up to 0.211 m, against 0.022.
+  - *A held piece resisted the turn.* The pivot that prompted the question reached 0.92 of its angle
+    on clear ground in two of three starts, and all of it in all three without the pin, on the free
+    path before its whole load was returned; the scene has not been run since. On a flat
+    layer of boxes a held layer turned the hull further than clear ground: 0.929 rad, against 0.834
+    without and 0.823 on clear ground.
+  - *What it hid* was a fault of the free path, whose rows returned only the load of the stations
+    that had contact points, so a hull sank on any piece spanning several links. Parked on that
+    layer it stood at 0.336 m, at 0.479 with the whole load bounded and at 0.485 pinned.
+  - *On heaps the hull rides lower without it*: 0.009 to 0.026 m on average through the heap against
+    0.101 to 0.114 pinned, 0.164 to 0.228 through the yard against 0.228 to 0.342, and at the ground
+    against 0.105 to 0.131 at rest after the heap pivot. The cause is not traced. Through the heap
+    the rows returned 57 to 76 % of the law's load; in the hall they returned about all of it and
+    the hull still rode lower, so a load not returned is not the whole of it.
+  - *Cost.* Reading, judging, settling and closing the contact took 31 % less in the hall, 41 % in
+    the shuttle and 57 % in the heap pivot; the bounds that replace the verdict are outside those
+    figures. The whole tick on the box layer took 4.39 to 4.40 ms against 4.09 to 4.14 pinned.
+  - *What is worse without it.* The fastest piece on the heap reached 11.2 m/s against 6.5, rigid
+    overlap in the yard 0.24 m against 0.08, and the worst shuttle start ran 143 ticks over budget
+    against 66.
+  - *What is left.* A board under a parked track slides 19 cm in 29 s and keeps the tank awake; the
+    owner accepted it on 2026-12-26 as imperceptible in battle. One heap start of nine never rests.
+    Both are MEASURED on this form, on ground that still gave its whole strength at once
+    (`.agents/scratch/rubble-fresh-look-2026-12-26.md`). A plank lying on bricks can jump under a
+    creeping tank until timber breaks under a press (#436).
+- **Other ways to share a piece's load between its rows.** A share fixed for each station before the
+  solve, by the lever rule along the hull, was built first: a station whose rows were clear of the
+  belt lost its share, up to a third of the load on a tilted piece (DERIVED), and two corners of one
+  end shared or did not by where a link boundary fell between them. One group shared evenly gives a
+  hull on a long piece no pitch stiffness until an end comes off. So do the lever rule's weights
+  where a row needs what it already holds, as the last solve reads it, and not what its overlap asks
+  for: any split that balances the hull is then a rest. Come down 3° nose up and nose down on a loose
+  3 m slab, the hull stood at +3.5° and −2.6° after 20 s and was still leaving level; it comes within
+  0.3° of level from both now, and within 0.1° on the same slab fixed (MEASURED locally, one run
+  each, the tank kept awake). Weights by inverse distance move the rows' centre 0.2 to 0.9 of the way
+  the law's moves (DERIVED). Solving the plate again over the feet that bear, none past what its row
+  asks for, would hold the centre too; it has to carry each row's place and the load's moment into
+  every substep and still say what a load outside the bearing feet does, which costs more than the
+  centre's error (*Known differences*).
+- **Ground that remembers its force under a long piece.** The engine starts a pair of more than four
+  manifolds from nothing each step, and ground gives one a triangle, so a 29.6 kg board pressed at one
+  end returned 0.12 to 0.18 of the law's load. Two forms that kept the force returned 0.83 to 0.96,
+  and the board's ends moved 32 to 136 mm in 5 s against 34 (MEASURED,
+  `.agents/scratch/rubble-fresh-look-2026-12-26.md`).
 - **Belt segments, with side plates meeting pieces.** 0.3 m sprung slabs over the wheels' travel,
   their outer faces on the droop envelope, the sampled support shadowing the ground beside a piece
   across the whole shoe. On the house heap they shook pieces back and forth under the belt and

@@ -42,7 +42,7 @@ use crate::terrain_grid::{HeightGrid, TerrainExtent};
 use crate::track::contact::bump_stop::{BumpStop, SidePlate};
 use crate::track::rig_geom::{RigGeom, road_wheel_reach, road_wheel_span};
 use crate::track::side::Side;
-use crate::track::sim::TrackContacts;
+use crate::track::sim::{TrackContacts, TrackRise};
 use crate::track::terrain::TrackField;
 use crate::track::transmission::Turn;
 
@@ -2832,7 +2832,6 @@ fn standing(bed: &mut Bed, span: (f32, f32), height: f32, (z, length): (f32, f32
 /// The left side's band (`sim::TrackRise`) has risen past `depth` under both edges, each at some
 /// link.
 fn risen_past(bed: &Bed, depth: f32) -> bool {
-    use crate::track::sim::TrackRise;
     let rise = bed
         .app
         .world()
@@ -2846,7 +2845,6 @@ fn risen_past(bed: &Bed, depth: f32) -> bool {
 /// hook read in this tick's step (`sim::TrackRise`), at `hull`, the pose the step began from.
 fn bears_in_band(bed: &Bed, hull: &Hull, slices: &[Entity]) -> bool {
     use crate::track::contact::stop_contacts::BeltFace;
-    use crate::track::sim::TrackRise;
     let world = bed.app.world();
     let rise = world.get::<TrackRise>(bed.tank).expect("a driving tank");
     let (band, points) = (&rise.0[Side::Left.index()], bed.solver_points());
@@ -3025,7 +3023,6 @@ fn no_side_slice_bears_a_row_in_its_vacated_band() {
 #[test]
 fn a_vacated_band_is_read_stale_only_in_the_step_that_wakes_its_tank() {
     use crate::track::contact::stop_contacts::BeltFace;
-    use crate::track::sim::TrackRise;
     /// How the resting tank learns its block went. Past the index, the index forgets the tank, as
     /// when the pass it rested under clipped the block's damped load to zero: the going wakes
     /// nothing, and the tank rests half a second first.
@@ -3232,20 +3229,91 @@ fn a_body_arriving_under_a_resting_shoe_wakes_it_and_stays_out_of_its_band() {
     assert!(woke, "the arriving body left the tank asleep");
 }
 
-/// The belts account for the hull's momentum on a piece the pin holds: over a one-second pull on a
-/// broad slab, the hull's momentum along its heading changes by what the sampled support set on
-/// it (load, traction and rolling, `TrackContacts`), plus what the solver's rows moved through the
-/// faces (the shipped face binding's friction readout) and pushed through every normal, which
-/// stand aside from a pinned piece (`track::contact::run_face`), each exchange read once, with its
-/// sign. Fails if a step's delivery that exceeds half its grip is dropped, doubled or negated.
-/// The Driver's reading of a delivered exchange is `track::sim`'s
+/// A HULL ON ONE LONG LOOSE PIECE COMES TO THE LAW'S PITCH AND HEIGHT, HOWEVER IT ARRIVED: those it
+/// takes on the same piece fixed, which the sampled support bears. The support law presses a piece
+/// harder where the belt lies deeper on it, which levels the hull; the run's rows keep to that
+/// split at rest too (`avian_ext::reaction_bound`, a load), and return the law's whole load once. A
+/// player's tank on a slab or a fallen wall would else stand at whatever tilt it came down with,
+/// and creep, or stand too high or too low. Mutants: a load's rows needing what they hold, not what
+/// their overlap asks for (any split that balances the hull is then a rest); each run handed both
+/// sides' loads (the hull stands too high); the settled lift not written for the faces
+/// ([`TrackRise`]). FIXTURE DATA: a slab shorter than the belt's flat run, centred under the hull,
+/// come down on nose up and nose down; the tank is kept awake, for it may else sleep before it
+/// levels (#478).
+#[test]
+fn a_hull_on_a_long_loose_piece_settles_at_the_laws_pitch_and_height_however_it_arrived() {
+    let size = Vec3::new(8.0, 0.4, 3.0);
+    let start = 3.0_f32.to_radians();
+    let settle = |loose: bool, pitch: f32| {
+        let mut bed = Bed::on_ground(base_ground(), flat());
+        let middle = bed.center_of_mass().z - bed.hull().position.z;
+        let center = Vec3::new(0.0, size.y / 2.0, middle);
+        if loose {
+            bed.spawn_piece(center, size);
+        } else {
+            bed.spawn_static(center, size);
+        }
+        let tank = bed.tank;
+        (bed.app.world_mut().entity_mut(tank)).insert(SleepingDisabled);
+        bed.place(
+            Vec3::Y * (size.y + size.z / 2.0 * start.sin()),
+            Quat::from_rotation_x(pitch),
+        );
+        bed.start();
+        for _ in 0..10 * TICKS {
+            bed.tick(0.0, 0.0);
+        }
+        assert_eq!(
+            bed.spring_forces().is_empty(),
+            loose,
+            "fixture: the run carries the hull on the loose slab, the support on the fixed one"
+        );
+        let rise = bed
+            .app
+            .world()
+            .get::<TrackRise>(tank)
+            .expect("a driving tank");
+        assert_eq!(
+            rise.0.iter().flatten().any(|link| link.lift > 0.0),
+            !loose,
+            "the matter the support bears on lifts the belt, and a loose slab does not"
+        );
+        let sag = bed.kind().running_gear().params().free_travel;
+        let height = bed.center_of_mass().y;
+        (bed.hull().pitch().to_degrees(), height, sag)
+    };
+    let (law, stands, sag) = settle(false, start);
+    let loose = [start, -start].map(|pitch| settle(true, pitch));
+    println!(
+        "MEASURED rest pitch (deg) and height (m) come down nose up and nose down {loose:?}, \
+         fixed {law} and {stands}, sag {sag} m"
+    );
+    // Expectations, not values: a fifth of the tilt it came down with is out of sight, and so is a
+    // fifth of the springs' sag. A load returned twice raises the hull by half the sag or more, and
+    // half a load lowers it by the whole or more (DERIVED, a linear spring).
+    let sight = start.to_degrees() / 5.0;
+    for (pitch, height, _) in loose {
+        assert!(
+            (pitch - law).abs() < sight && (height - stands).abs() < sag / 5.0,
+            "the hull rests at {pitch} deg and {height} m, at {law} deg and {stands} m on a fixed \
+             slab"
+        );
+    }
+}
+
+/// The belts account for the hull's momentum on loose matter: over a one-second pull on a broad
+/// slab, which the run faces alone carry the tank on, the hull's momentum along its heading changes
+/// by the friction the shipped face binding reads from the solver, plus what every normal pushed,
+/// each exchange read once, with its sign. Fails if a step's delivery that exceeds half its grip is
+/// dropped, doubled or negated, or if the sampled support carries the slab too. The Driver's
+/// reading of a delivered exchange is `track::sim`'s
 /// (`solver_contact_history_does_not_charge_a_belt_again`). Fixture: the slab, its drop and the
 /// pull.
 #[test]
-fn the_belts_account_for_hull_momentum_on_a_pinned_slab() {
+fn the_belts_account_for_hull_momentum_on_a_loose_slab() {
     let mut bed = Bed::on_ground(base_ground(), flat());
     let level = 0.4 + 0.002;
-    let slab = bed.spawn_piece(Vec3::Y * (level / 2.0), Vec3::new(8.0, 0.4, 16.0));
+    bed.spawn_piece(Vec3::Y * (level / 2.0), Vec3::new(8.0, 0.4, 16.0));
     bed.place(Vec3::new(0.0, level, 0.0), Quat::IDENTITY);
     bed.start();
     for _ in 0..TICKS {
@@ -3258,32 +3326,25 @@ fn the_belts_account_for_hull_momentum_on_a_pinned_slab() {
     let pull = TICKS;
     for tick in 0..pull {
         bed.tick(1.0, 0.0);
-        let springs = bed.spring_forces();
         assert!(
-            springs.iter().any(|spring| spring.body == Some(slab)),
-            "the sampled support bore on the slab the pin holds at tick {tick}"
+            bed.spring_forces().is_empty(),
+            "the sampled support carried the hull at tick {tick}"
         );
         pushed += bed
             .tank_solver_forces()
             .iter()
             .map(|(force, normal)| force.force.dot(*normal) * normal.dot(forward) * DT)
             .sum::<f32>();
-        least_grip = least_grip.min(
-            bed.app
-                .world()
-                .get::<crate::track::sim::TrackGripEffect>(bed.tank)
-                .expect("a tank reports its drive")
-                .traction_capacity_n,
-        );
-        let solver = (bed.hard_reactions().iter().flatten())
+        let sides = bed.hard_reactions();
+        if sides.iter().any(Option::is_some) {
+            least_grip = least_grip.min(sides.iter().flatten().map(|side| side.grip).sum());
+        } // A step without contact transfers no friction.
+        let step = (sides.iter().flatten())
             .map(|side| side.friction.dot(forward))
-            .sum::<f32>();
-        let sampled = springs
-            .iter()
-            .map(|spring| spring.force.dot(forward))
-            .sum::<f32>();
-        delivered += (solver + sampled) * DT;
-        magnitude += (solver.abs() + sampled.abs()) * DT;
+            .sum::<f32>()
+            * DT;
+        delivered += step;
+        magnitude += step.abs();
     }
     let momentum = bed.mass() * (bed.hull().velocity - start.velocity).dot(forward) - pushed;
     // DERIVED: half the least step's grip impulse detects a lost or doubled step

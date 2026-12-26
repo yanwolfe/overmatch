@@ -132,8 +132,7 @@ pub struct WrapSideOutput {
     /// It equals material pitch only when drawn and material lengths match. Polygon bounds must
     /// charge this spacing. MEASURED reference geometry (25.56 mm pin offset): strain 1.0002 at full droop
     /// to 1.0020 at the bump stop; substituting material pitch moved the tightest budget by 0.03 mm
-    /// against a 0.35 mm margin, flipping no assertion. Current fixture: MEASURED strain 1.0013 at
-    /// full droop, 1.0000 at bump, 0.9999..1.0024 over the whole sweep. The choice follows geometry.
+    /// against a 0.35 mm margin, flipping no assertion. The choice follows geometry.
     pub spacing: f32,
 }
 
@@ -867,12 +866,12 @@ mod tests {
         }
     }
 
-    /// The belt meshes with its sprocket at either end of the track: every drawn pin on the
-    /// sprocket's outer half lies nearer a gullet than a tooth tip, at every phase and suspension
-    /// pose. The gear views rely on it, since they place the teeth from the phase alone. A drawn
-    /// loop that starts at the front whichever end drives fails with the sprocket at the rear,
-    /// where the ground run's length then moves its pins. FIXTURE: the shipped sheet, as it is and
-    /// with its end wheels exchanged, over empty ground.
+    /// The belt meshes with its sprocket at either end of the track: every drawn pin that rides the
+    /// sprocket lies nearer a gullet than a tooth tip, at every phase and suspension pose. The gear
+    /// views rely on it, since they place the teeth from the phase alone. A drawn loop that starts
+    /// at the front whichever end drives fails with the sprocket at the rear, where the ground
+    /// run's length then moves its pins. FIXTURE: the shipped sheet, as it is and with its end
+    /// wheels exchanged, over empty ground.
     #[test]
     fn the_drawn_pins_sit_between_the_teeth_at_either_drive_end() {
         let params = SuspensionParams::default();
@@ -880,11 +879,28 @@ mod tests {
         for rig in [fixture_rig(), rig_of(rear_drive_sheet())] {
             let rest = rig.rest.get(Side::Right);
             let hub = rest.sprocket().0;
-            let outward = (hub.x - rest.idler().0.x).signum();
+            // Resolution: a pin 1 mm outside the pin circle is 3 cm along the straight run, turned
+            // 1e-4 rad from its gullet. Farther out the run swings away and meets no tooth.
+            let riding = rest.sprocket().1 + 1e-3;
             let tooth = std::f32::consts::TAU / rig.teeth as f32;
             let origin = rig.belt_origin_angle(Side::Right);
             for pose in [Pose::Droop, Pose::Rest, Pose::Compression] {
                 let circles = rig.circles(Side::Right, pose, &params);
+                // The taut run wraps the least of the sprocket: slack in the return run only adds.
+                // A phase can leave one pin short at each end of the arc.
+                let wrapped: Vec<Vec2> = taut_walk(&circles)
+                    .into_iter()
+                    .filter(|&p| on_circle(p, circles.sprocket()))
+                    .collect();
+                let arc: f32 = wrapped
+                    .windows(2)
+                    .map(|pair| (pair[0] - hub).angle_to(pair[1] - hub).abs())
+                    .sum();
+                let expected = (arc / tooth) as usize - 2;
+                assert!(
+                    expected > 0,
+                    "{pose:?}: the belt wraps {arc} rad of the sprocket"
+                );
                 for links in [0.0_f64, 0.25, 0.5, 13.3, -7.6] {
                     let phase = links * f64::from(rig.pitch);
                     let input = wrap_input(&rig, &circles, phase, 0.0, Affine3A::IDENTITY, false);
@@ -893,7 +909,7 @@ mod tests {
                     let mut seated = 0;
                     for pin in &drawn.joints {
                         let arm = *pin - hub;
-                        if arm.x * outward <= 0.0 {
+                        if arm.length() > riding {
                             continue;
                         }
                         seated += 1;
@@ -905,7 +921,12 @@ mod tests {
                             hub.x
                         );
                     }
-                    assert!(seated > 0, "the belt wraps the sprocket's outer half");
+                    assert!(
+                        seated >= expected,
+                        "sprocket at z {}, {pose:?}, {links} links: {seated} pins ride the \
+                         sprocket, and its {arc} rad of wrap hold {expected}",
+                        hub.x
+                    );
                 }
             }
         }
@@ -928,8 +949,7 @@ mod tests {
     /// deepest cut 13.11 mm, both just over half the 25.56 mm physical ceiling.
     /// Transient overshoot is accepted ([`SlackSpring`]), measured rather than asserted: MEASURED
     /// worst spare 0.42 mm on the same wheel. A positive `cut − budget` means revisit the artifact,
-    /// never raise the bound. MEASURED current fixture: 24.64 mm pin offset, 0.46 mm settled spare
-    /// (wheel 7, 7.72/8.18 mm), 0.42 mm transient spare; loosest budget 13.89 mm, deepest cut 13.06 mm.
+    /// never raise the bound.
     ///
     /// Sandbox `-` reference deviation requires the reference drape to ride every end circle.
     /// Assert only [`close_loop`]'s appended return tail: a lower-run-dominated whole-loop bound
@@ -1241,8 +1261,7 @@ mod tests {
     /// | present | -0.56 | -0.33 |
     /// The 0.23 mm rate effect with the clamp does not justify discarding the playtested wheel
     /// ease (`wheels::wheel_lift_step`). The unclamped result agrees with MEASURED +121 mm crest
-    /// screenshots. MEASURED current fixture: -0.36 mm with clamp/eased rise. This gate covers
-    /// temporal lag; the static gate below isolates geometry.
+    /// screenshots. This gate covers temporal lag; the static gate below isolates geometry.
     #[test]
     fn a_swept_crest_never_lifts_the_drawn_belt_above_a_wheel() {
         let rig = fixture_rig();
@@ -1325,7 +1344,7 @@ mod tests {
     /// MEASURED reference geometry: worst `belt-above-rim − budget` +35.39 mm unclamped, −1.22 mm clamped; extra swept
     /// error comes from filters. Also compare the same pose over ridge and empty terrain: ridge
     /// conform must raise the belly between wheels. Disabling conform would pass every upper bound
-    /// while drawing through the crest. MEASURED current fixture: −1.35 mm clamped.
+    /// while drawing through the crest.
     #[test]
     fn a_static_crest_never_lifts_the_drawn_belt_above_a_wheel() {
         let rig = fixture_rig();

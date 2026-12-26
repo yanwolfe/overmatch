@@ -27,7 +27,7 @@ TankSpec(
             lens: (
                 left_m: (0.355, Measured("1944 manual fig. 188, the sight's line from the bore on the lining-up board")),
                 up_m: (0.020, Measured("1944 manual fig. 188, as left_m")),
-                ahead_m: (0.118, Derived("the model's sight node, ahead of the gun's pivot")),
+                ahead_m: (0.180, StandIn("how far behind the front of the telescope's shade the lens sits; the front itself, measured on the model")),
             ),
             instrument: "tsh_16",
         ),

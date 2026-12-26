@@ -2,6 +2,9 @@
 
 26 December 2026. We opened every source except those marked † (summary or search extract only).
 
+> **The owner, the same evening:** a variant is a configuration of a tank you own, not another tank: "you can unlock the X variant of
+> something and use that configuration instead of the previous one". Read "versions" below in that sense.
+
 ## The answer
 
 Progress within one tank looks worth having if the first version is already a whole tank and each step changes how it plays. Imbalance seems welcome as difference with a price, and insulting when it was bought or always lands on you. Nobody we found tested either inside one tank: this is judgement.

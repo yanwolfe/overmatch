@@ -16,6 +16,12 @@ The lower hull is the body that carries the wheels and tracks. A new nose, thick
 
 A new turret alone does not split a tank, and neither does a new job alone. So it rarely matters whether a cupola is "a new turret": the answer is the same either way.
 
+**The owner, the same evening:** the T-34 and the T-34-85 are two tanks, the designation is a hint too, and so is surprise in a
+match: "you wouldn't see a T-34 and suddenly it has an 85mm gun". Tried on the pairs by reading their names (DERIVED, one reader):
+different names catch 14 of the 16 separate pairs, missing the M60A1 and M60A2 and the Merkava 2 and 3, and split about 10 of the 61
+that are one tank, where an army renamed what it kept (T-54 and T-55, Strv 101 and 102). So a name is a strong hint, not the rule.
+The Sherman family stays open.
+
 ## Why the first rule fails
 
 - **It has no edge.** The US Army renamed 1,805 M48s as M48A1 when their cupola was swapped, then changed the M48A5's cupola in mid-production and [kept the name](https://afvdatabase.com/usa/m48patton.html).

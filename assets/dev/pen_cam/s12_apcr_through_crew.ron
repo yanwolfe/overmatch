@@ -1,4 +1,4 @@
-// s12_apcr_through_crew: s1's line with the sub-calibre round: it flies whole, meets the plate as its core and continues through the driver station into the rear plate; the driver is knocked out while the gunner and commander remain reduced
+// s12_apcr_through_crew: s1's line with the sub-calibre round: it flies whole, meets the plate as its core and goes on through the driver station into the engine; the driver is knocked out while the gunner, the commander, one ammunition rack and the engine remain reduced
 // Recorded by the real march from `scenarios.ron` (`ballistics::pen_cam`); do not edit.
 // Re-record with `OVERMATCH_BLESS=1 cargo test --lib pen_cam::bless -- --ignored`.
 (
@@ -15,453 +15,716 @@
         name: "Fixture Gunner",
         vehicle: "tiger_1/tiger_1.tank.ron",
     )),
-    origin: (-0.5699997, 1.4499998, -6.5),
+    origin: (-1.9069996, 2.2720003, -6.366),
     muzzle: None,
     projectile: (
         name: "MainGun",
         caliber_mm: 88.0,
         mass_kg: 7.3,
-        speed_mps: 927.91455,
+        speed_mps: 927.9426,
     ),
     impact: (
-        point: (-0.5699997, 1.4492817, -2.2466812),
-        normal: (-0.00000015676142, 0.1894843, -0.98188376),
-        incoming: (0.0, -0.0001687742, 1.0),
-        incidence_deg: 10.913003,
+        point: (-0.91205406, 1.4852552, -2.1759567),
+        normal: (0.00000024850098, 0.15643431, -0.98768836),
+        incoming: (0.22726916, -0.17971143, 0.95710635),
+        incidence_deg: 13.235868,
         verdict: Penetration,
     ),
     plates: [
         (
             name: "Hull_UFP_Upper",
             t: 0.0,
-            entry: (-0.5699997, 1.4492817, -2.2466812),
-            exit: Some((-0.5699997, 1.4492645, -2.1448393)),
-            chord_mm: 108.010315,
-            steel_equiv_mm: 108.010315,
-            cost_mm: 108.010315,
+            entry: (-0.91205406, 1.4852552, -2.1759567),
+            exit: Some((-0.88870716, 1.4667935, -2.0776339)),
+            chord_mm: 110.42224,
+            steel_equiv_mm: 110.42223,
+            cost_mm: 110.42223,
             class: Main,
-            factor: 1000.0,
+            factor: 999.99994,
         ),
         (
-            name: "Hull_Rear",
-            t: 0.009037984,
-            entry: (-0.5699997, 1.4484429, 2.7254272),
-            exit: None,
-            chord_mm: 71.38095,
-            steel_equiv_mm: 71.38095,
-            cost_mm: 71.38095,
+            name: "Hull_Engine_Bulkhead",
+            t: 0.006301653,
+            entry: (-0.1365385, 0.8720217, 1.0900002),
+            exit: Some((-0.13273907, 0.8690176, 1.106)),
+            chord_mm: 8.836822,
+            steel_equiv_mm: 7.069457,
+            cost_mm: 7.069457,
             class: Main,
-            factor: 1000.0,
+            factor: 800.0,
         ),
     ],
     ricochets: [],
     path: [
         (
-            t: -0.0045837397,
-            point: (-0.5699997, 1.4499998, -6.5),
+            t: -0.004717775,
+            point: (-1.9069996, 2.2720003, -6.366),
         ),
         (
             t: 0.0,
-            point: (-0.5699997, 1.4492817, -2.2466812),
+            point: (-0.91205406, 1.4852552, -2.1759567),
         ),
         (
-            t: 0.00013807742,
-            point: (-0.5699997, 1.4492645, -2.1448393),
+            t: 0.00014023622,
+            point: (-0.88870716, 1.4667935, -2.0776339),
         ),
         (
-            t: 0.009037984,
-            point: (-0.5699997, 1.4484429, 2.7254276),
+            t: 0.006301653,
+            point: (-0.1365385, 0.8720217, 1.0900002),
         ),
         (
-            t: 0.009294524,
-            point: (-0.5699997, 1.448431, 2.7956204),
+            t: 0.006333682,
+            point: (-0.13273907, 0.8690176, 1.106),
+        ),
+        (
+            t: 0.0064691347,
+            point: (-0.11714172, 0.85668373, 1.171689),
+        ),
+        (
+            t: 0.0080745,
+            point: (-0.024707794, 0.78359246, 1.560956),
         ),
     ],
     spall: [
         (
-            t: 0.00013807742,
-            origin: (-0.5699997, 1.4492645, -2.1448393),
-            axis: (0.000000057923824, -0.095257886, 0.9954526),
+            t: 0.00014023622,
+            origin: (-0.88870716, 1.4667935, -2.0776339),
+            axis: (0.114396766, -0.1692003, 0.9789201),
             field: (
                 law: Ball,
                 ratio: 2.2649755,
             ),
             half_angle_deg: 26.2,
-            strength: 65029.6,
+            strength: 66301.195,
             fragments: [
                 (
-                    end: (-0.8459387, 0.98593163, 2.6970267),
-                    strength: 54083.59,
-                    hits: [
-                        (
-                            volume: "Driver",
-                            damage: 1690.1122,
-                        ),
-                    ],
-                ),
-                (
-                    end: (-0.31319237, 0.87826395, 1.3524885),
-                    strength: 52745.266,
-                    hits: [
-                        (
-                            volume: "Driver",
-                            damage: 1648.2896,
-                        ),
-                        (
-                            volume: "Engine",
-                            damage: 1648.2896,
-                        ),
-                    ],
-                ),
-                (
-                    end: (-0.6239624, 1.6000872, 2.733972),
-                    strength: 51410.3,
+                    end: (-0.7021246, 0.92294574, 1.0900002),
+                    strength: 55141.145,
                     hits: [],
                 ),
                 (
-                    end: (-0.93325996, 0.6014519, 1.7409105),
-                    strength: 50078.258,
+                    end: (-0.27708054, 0.6915631, 1.0900002),
+                    strength: 53776.652,
                     hits: [
                         (
                             volume: "Driver",
-                            damage: 1564.9456,
+                            damage: 1680.5204,
                         ),
                     ],
                 ),
                 (
-                    end: (0.022855759, 1.2199416, 1.3524885),
-                    strength: 48748.645,
+                    end: (-0.5540228, 1.3274798, 1.0900002),
+                    strength: 52415.582,
+                    hits: [],
+                ),
+                (
+                    end: (-0.82116604, 0.52752376, 1.0900002),
+                    strength: 51057.492,
+                    hits: [],
+                ),
+                (
+                    end: (0.041143417, 1.007904, 1.0900002),
+                    strength: 49701.883,
                     hits: [
                         (
                             volume: "Driver",
-                            damage: 1523.3951,
-                        ),
-                        (
-                            volume: "Engine",
-                            damage: 1523.3951,
+                            damage: 1553.1838,
                         ),
                     ],
                 ),
                 (
-                    end: (-0.9455404, 1.4644613, 0.20416069),
-                    strength: 47420.945,
+                    end: (-0.9294338, 1.4022813, -1.1212368),
+                    strength: 48348.22,
                     hits: [
                         (
-                            volume: "Ammo_L_0",
-                            damage: 1481.9045,
+                            volume: "Ammo_L_1",
+                            damage: 1510.8818,
                         ),
                     ],
                 ),
                 (
-                    end: (-0.39891052, 0.5132601, 0.9552107),
-                    strength: 46094.582,
+                    end: (-0.45421028, 0.49500012, 0.41036844),
+                    strength: 46995.92,
                     hits: [
                         (
                             volume: "Driver",
-                            damage: 1440.4557,
+                            damage: 1468.6226,
                         ),
                     ],
                 ),
                 (
-                    end: (-0.23731041, 1.7792954, 1.1309223),
-                    strength: 44768.914,
+                    end: (-0.19009113, 1.5500598, 1.0900002),
+                    strength: 45644.33,
+                    hits: [],
+                ),
+                (
+                    end: (-0.9688654, 1.2843256, -1.3537626),
+                    strength: 44292.73,
+                    hits: [],
+                ),
+                (
+                    end: (0.27802944, 0.57204866, 1.0900002),
+                    strength: 42940.32,
+                    hits: [
+                        (
+                            volume: "Driver",
+                            damage: 1341.885,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.8673334, 1.6773887, 1.0900002),
+                    strength: 41586.207,
+                    hits: [],
+                ),
+                (
+                    end: (-0.83009624, 0.49500012, 0.045042515),
+                    strength: 40229.387,
+                    hits: [],
+                ),
+                (
+                    end: (0.30904484, 1.3861241, 1.0900002),
+                    strength: 38868.72,
+                    hits: [],
+                ),
+                (
+                    end: (-1.056406, 1.3689718, -1.1212368),
+                    strength: 37502.92,
+                    hits: [
+                        (
+                            volume: "Ammo_L_1",
+                            damage: 1171.9663,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.22438812, 0.49500012, 0.016896248),
+                    strength: 36130.51,
+                    hits: [
+                        (
+                            volume: "Driver",
+                            damage: 1129.0785,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.40568542, 1.9160004, 0.9775915),
+                    strength: 34749.793,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 1399.0286,
+                            damage: 1085.931,
                         ),
                         (
                             volume: "Commander",
-                            damage: 1399.0286,
+                            damage: 1085.931,
                         ),
                     ],
                 ),
                 (
-                    end: (-0.97500515, 1.1298466, -0.35959768),
-                    strength: 43443.24,
-                    hits: [
-                        (
-                            volume: "Driver",
-                            damage: 1357.6012,
-                        ),
-                    ],
-                ),
-                (
-                    end: (0.25864506, 0.77097964, 1.3524885),
-                    strength: 42116.766,
-                    hits: [
-                        (
-                            volume: "Driver",
-                            damage: 1316.1489,
-                        ),
-                        (
-                            volume: "Engine",
-                            damage: 1316.1489,
-                        ),
-                    ],
-                ),
-                (
-                    end: (-0.88969135, 1.8596616, 0.7381897),
-                    strength: 40788.625,
+                    end: (-0.9553404, 1.2930002, -1.6382742),
+                    strength: 33358.785,
                     hits: [],
                 ),
                 (
-                    end: (-0.7870569, 0.51326036, 0.3718438),
-                    strength: 39457.824,
+                    end: (0.6736574, 0.84584713, 1.0900002),
+                    strength: 31955.17,
                     hits: [
                         (
                             volume: "Driver",
-                            damage: 1233.057,
+                            damage: 998.59906,
                         ),
                     ],
                 ),
                 (
-                    end: (0.30588627, 1.624507, 1.3524885),
-                    strength: 38123.254,
+                    end: (-1.0112581, 1.541143, -1.1212368),
+                    strength: 30536.205,
                     hits: [
-                        (
-                            volume: "Engine",
-                            damage: 1191.3517,
-                        ),
-                    ],
-                ),
-                (
-                    end: (-0.9455404, 1.41113, -0.87961054),
-                    strength: 36783.652,
-                    hits: [
-                        (
-                            volume: "Driver",
-                            damage: 1149.4891,
-                        ),
                         (
                             volume: "Ammo_L_1",
-                            damage: 1149.4891,
+                            damage: 954.2564,
                         ),
                     ],
                 ),
                 (
-                    end: (-0.08742046, 0.51326036, 0.4305787),
-                    strength: 35437.563,
-                    hits: [
-                        (
-                            volume: "Driver",
-                            damage: 1107.4238,
-                        ),
-                    ],
+                    end: (-0.6631861, 0.49500012, -0.4163723),
+                    strength: 29098.598,
+                    hits: [],
                 ),
                 (
-                    end: (-0.43794537, 2.1651192, 1.0722485),
-                    strength: 34083.324,
+                    end: (0.28949833, 1.8554616, 1.1655555),
+                    strength: 27638.357,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 1065.1039,
-                        ),
-                        (
-                            volume: "Commander",
-                            damage: 1065.1039,
+                            damage: 863.69867,
                         ),
                     ],
                 ),
                 (
-                    end: (-0.97500515, 0.9607012, -0.6226268),
-                    strength: 32718.996,
+                    end: (-1.1289282, 1.2723198, -1.183197),
+                    strength: 26150.553,
+                    hits: [],
+                ),
+                (
+                    end: (0.18678093, 0.49500012, 0.13800812),
+                    strength: 24628.996,
                     hits: [
                         (
                             volume: "Driver",
-                            damage: 1022.4686,
+                            damage: 769.6561,
                         ),
                     ],
                 ),
                 (
-                    end: (0.97500515, 0.9649925, 2.2451272),
-                    strength: 31342.3,
+                    end: (-0.8446789, 1.7750001, -0.6432209),
+                    strength: 23065.75,
+                    hits: [],
+                ),
+                (
+                    end: (-0.92187786, 1.2930002, -1.7688408),
+                    strength: 21450.352,
+                    hits: [],
+                ),
+                (
+                    end: (0.8572016, 1.3341827, 1.0900002),
+                    strength: 19768.563,
                     hits: [
                         (
                             volume: "Driver",
-                            damage: 979.4469,
+                            damage: 617.7676,
                         ),
                     ],
                 ),
                 (
-                    end: (-0.9455404, 1.6814585, -0.6481056),
-                    strength: 29950.55,
+                    end: (-1.1419592, 1.4787173, -1.1212368),
+                    strength: 18000.168,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 935.9547,
+                            damage: 562.50525,
                         ),
                     ],
                 ),
                 (
-                    end: (-0.5354328, 0.51326036, -0.21104574),
-                    strength: 28540.516,
+                    end: (-0.42030716, 0.49500012, -0.58550406),
+                    strength: 16114.815,
                     hits: [
                         (
                             volume: "Driver",
-                            damage: 891.8911,
+                            damage: 503.58798,
                         ),
                     ],
                 ),
                 (
-                    end: (0.2155037, 2.0805092, 1.1401515),
-                    strength: 27108.28,
+                    end: (-0.55639553, 1.7750001, -0.8400135),
+                    strength: 14063.217,
                     hits: [],
                 ),
                 (
-                    end: (-1.0585127, 1.2641044, -0.8999109),
-                    strength: 25649.01,
-                    hits: [
-                        (
-                            volume: "Driver",
-                            damage: 801.53156,
-                        ),
-                    ],
-                ),
-                (
-                    end: (-0.12530994, 1.0129733, -0.833621),
-                    strength: 24156.635,
-                    hits: [
-                        (
-                            volume: "Driver",
-                            damage: 754.89484,
-                        ),
-                        (
-                            volume: "Transmission",
-                            damage: 754.89484,
-                        ),
-                    ],
-                ),
-                (
-                    end: (-0.6679096, 1.7794027, -1.0259705),
-                    strength: 22623.371,
+                    end: (-1.0254669, 1.2930002, -1.6297932),
+                    strength: 11755.078,
                     hits: [],
                 ),
                 (
-                    end: (-0.96082306, 0.5928657, -0.3553257),
-                    strength: 21038.955,
+                    end: (0.9000006, 0.56105447, 0.7540102),
+                    strength: 8985.476,
                     hits: [
                         (
                             volume: "Driver",
-                            damage: 657.46735,
+                            damage: 280.7961,
                         ),
                     ],
                 ),
                 (
-                    end: (1.4208145, 1.6203156, 2.7350764),
-                    strength: 19389.42,
-                    hits: [],
-                ),
-                (
-                    end: (-0.95125484, 1.5339322, -1.1804371),
-                    strength: 17654.941,
+                    end: (-1.012372, 1.6751695, -1.1212368),
+                    strength: 4867.2227,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 551.7169,
+                            damage: 152.10071,
                         ),
                     ],
                 ),
+            ],
+        ),
+        (
+            t: 0.006333682,
+            origin: (-0.13273907, 0.8690176, 1.106),
+            axis: (0.11487309, -0.09083506, 0.9892185),
+            field: (
+                law: Ball,
+                ratio: 2.2649755,
+            ),
+            half_angle_deg: 26.2,
+            strength: 2945.1672,
+            fragments: [
                 (
-                    end: (-0.25012207, 0.51326036, -0.38732433),
-                    strength: 15805.749,
+                    end: (-0.1288786, 0.8630254, 1.1716881),
+                    strength: 2449.4263,
                     hits: [
                         (
-                            volume: "Driver",
-                            damage: 493.92966,
+                            volume: "Engine",
+                            damage: 76.54457,
                         ),
                     ],
                 ),
                 (
-                    end: (-0.4168558, 1.7794027, -1.1250639),
-                    strength: 13793.497,
-                    hits: [],
-                ),
-                (
-                    end: (-0.97500515, 1.1444931, -1.1945133),
-                    strength: 11529.627,
+                    end: (-0.120183945, 0.85843205, 1.1716881),
+                    strength: 2388.8142,
                     hits: [
                         (
-                            volume: "Driver",
-                            damage: 360.30084,
+                            volume: "Engine",
+                            damage: 74.650444,
                         ),
                     ],
                 ),
                 (
-                    end: (0.97500515, 0.72573304, 1.1408005),
-                    strength: 8813.143,
+                    end: (-0.12584686, 0.8713529, 1.1716881),
+                    strength: 2328.354,
                     hits: [
                         (
-                            volume: "Driver",
-                            damage: 275.4107,
+                            volume: "Engine",
+                            damage: 72.76106,
                         ),
                     ],
                 ),
                 (
-                    end: (-0.8481531, 1.7794027, -1.0535288),
-                    strength: 4773.8735,
-                    hits: [],
+                    end: (-0.13126183, 0.8550482, 1.1716881),
+                    strength: 2268.0261,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 70.87582,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.11360264, 0.86489534, 1.1716881),
+                    strength: 2207.8086,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 68.99402,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.13556099, 0.86972594, 1.1716881),
+                    strength: 2147.6775,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 67.11492,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.121418, 0.8492446, 1.1716881),
+                    strength: 2087.6072,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 65.237724,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.118266106, 0.87606, 1.1716881),
+                    strength: 2027.568,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 63.3615,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.13981533, 0.8577843, 1.1716881),
+                    strength: 1967.5286,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 61.485268,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.10890484, 0.85614276, 1.1716881),
+                    strength: 1907.4532,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 59.607914,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.13240433, 0.8786075, 1.1716881),
+                    strength: 1847.3021,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 57.72819,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.1307869, 0.8449967, 1.1716881),
+                    strength: 1787.0306,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 55.844707,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.10793495, 0.87273383, 1.1716881),
+                    strength: 1726.5885,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 53.95589,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.14421082, 0.8673749, 1.1716881),
+                    strength: 1665.9183,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 52.059948,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.11238003, 0.84478927, 1.1716881),
+                    strength: 1604.9545,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 50.154827,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.12236214, 0.8841131, 1.1716881),
+                    strength: 1543.6215,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 48.23817,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.14226913, 0.848742, 1.1716881),
+                    strength: 1481.8315,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 46.307236,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.10069466, 0.86172175, 1.1716881),
+                    strength: 1419.4814,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 44.358795,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.14135265, 0.8792784, 1.1716881),
+                    strength: 1356.4496,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 42.38905,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.123921394, 0.83730555, 1.1716881),
+                    strength: 1292.5896,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 40.393425,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.10872269, 0.88240194, 1.1716881),
+                    strength: 1227.7242,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 38.366383,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.15008068, 0.8598974, 1.1716881),
+                    strength: 1161.6344,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 36.301075,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.10164356, 0.84645224, 1.1716881),
+                    strength: 1094.0453,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 34.188915,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.13088608, 0.88864994, 1.1716881),
+                    strength: 1024.6042,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 32.018883,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.13926125, 0.8385029, 1.1716881),
+                    strength: 952.8467,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 29.776459,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.096595764, 0.87175965, 1.1716881),
+                    strength: 878.1399,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 27.441872,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.15028381, 0.87485147, 1.1716881),
+                    strength: 799.58594,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 24.98706,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.11276245, 0.83342457, 1.1716881),
+                    strength: 715.8367,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 22.369896,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.114920616, 0.89113736, 1.1716881),
+                    strength: 624.7025,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 19.521954,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.15210915, 0.8491168, 1.1716881),
+                    strength: 522.17267,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 16.317896,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.09203148, 0.8539405, 1.1716881),
+                    strength: 399.14407,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 12.473252,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.141613, 0.88875866, 1.1716881),
+                    strength: 216.20702,
+                    hits: [
+                        (
+                            volume: "Engine",
+                            damage: 6.7564692,
+                        ),
+                    ],
                 ),
             ],
         ),
     ],
     end: Rest(
-        volume: "Hull_Rear",
+        volume: "Engine",
     ),
     doses: [
         (
-            volume: "Ammo_L_0",
-            line: 0.0,
-            field: 3.6224334,
-            taken: 3622,
-            entered: None,
-        ),
-        (
             volume: "Ammo_L_1",
             line: 0.0,
-            field: 6.446393,
-            taken: 6446,
+            field: 10.637515,
+            taken: 10638,
             entered: None,
         ),
         (
             volume: "Commander",
             line: 0.0,
-            field: 6.023435,
-            taken: 6023,
+            field: 2.654498,
+            taken: 2654,
             entered: None,
         ),
         (
             volume: "Driver",
-            line: 34.615387,
-            field: 49.544636,
+            line: 59.565086,
+            field: 25.284594,
             taken: 30000,
-            entered: Some((-0.5699997, 1.4492006, -1.7647247)),
+            entered: Some((-0.79160404, 1.3900099, -1.6686993)),
         ),
         (
             volume: "Engine",
-            line: 0.0,
-            field: 13.882453,
-            taken: 13882,
-            entered: None,
+            line: 82.58366,
+            field: 3.599649,
+            taken: 86183,
+            entered: Some((-0.11714172, 0.8566835, 1.1716881)),
         ),
         (
             volume: "Gunner",
             line: 0.0,
-            field: 6.023435,
-            taken: 6023,
-            entered: None,
-        ),
-        (
-            volume: "Transmission",
-            line: 0.0,
-            field: 1.8452985,
-            taken: 1845,
+            field: 4.7657614,
+            taken: 4766,
             entered: None,
         ),
     ],
     consequences: [
         (
-            t: 0.00013807742,
+            t: 0.00093566155,
             volume: "Driver",
             state: Lost,
             function: None,

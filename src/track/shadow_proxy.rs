@@ -1,22 +1,18 @@
-//! The track's SHADOW PROXY: a ~776-triangle closed ribbon that casts the belt's shadow so the
-//! 294 880-triangle shoe pool does not have to.
+//! The track's SHADOW PROXY: a closed ribbon of eight triangles a link that casts the belt's shadow,
+//! so that the shoes do not have to.
 //!
 //! # Why
 //!
-//! A Tiger carries `link_count × 2` real shoes (MEASURED 97 × 2 = 194 entities) at MEASURED 1 520
-//! triangles each — 294 880 triangles per tank, and ~1.08 M before the LOD pipeline re-certified the
-//! shoe (the cascade numbers below were MEASURED at the old count and
-//! are therefore the pessimistic end, not a stale claim about the
-//! asset). Every one of them is re-submitted into EVERY shadow
-//! cascade, with no detail reduction: MEASURED 2026-07-27, a tank costs 0.364 ms per cascade
+//! A tank carries a real shoe for every link of both belts, hundreds of triangles each, and every one
+//! of them would be submitted again into EVERY shadow cascade with no detail reduction. MEASURED
+//! 2026-07-27, on a shoe of some 5,500 triangles: a tank costs 0.364 ms per cascade
 //! (`ms_per_cascade = 0.364 × tanks + 0.69`), i.e. 1.36 ms at four cascades against the 0.086 ms the
-//! same tank costs with shadows off. A tank's SHADOW is 16× its entire non-shadow cost, and the
-//! tracks are almost all of it.
+//! same tank costs with shadows off. The tracks are almost all of it.
 //!
 //! None of that geometry can be recorded. At the far cascade's texel size (0.49 m at the shipped
-//! 1000 m / 4096 / 3 ladder, and 0.82 m at 1 km on the old one) a single link — MEASURED 0.13 m
-//! pitch, 0.726 m wide — is SUB-TEXEL. The shadow map cannot resolve one shoe, let alone the guide
-//! horn on it. What it can resolve is the belt's silhouette, and that is a ribbon.
+//! 1000 m / 4096 / 3 ladder, and 0.82 m at 1 km on the old one) a single link, some 0.15 m
+//! long, is SUB-TEXEL. The shadow map cannot resolve one shoe, let alone the guide horn on it. What
+//! it can resolve is the belt's silhouette, and that is a ribbon.
 //!
 //! # What this is
 //!
@@ -26,7 +22,7 @@
 //! `SagClip` split is load-bearing). The real links keep rendering at full detail to the camera and
 //! get `NotShadowCaster`; the proxy is invisible to the camera and casts in their place.
 //!
-//! Triangle budget per side: 4 faces × `count` segments × 2 = MEASURED 776 against ~538 000. The
+//! Triangle budget per side: 4 faces × `count` segments × 2. The
 //! tube is CLOSED (outer, inner and both lateral faces) rather than a zero-thickness sheet, which is
 //! what makes it independent of the sun: bevy's shadow pass honours the material's `cull_mode`
 //! (`StandardMaterial` defaults to back-face culling), so a single sheet would vanish for every sun
@@ -83,11 +79,10 @@
 //! # The cross-section is the measured shoe, with no fudge
 //!
 //! [`Section`] puts the ribbon's four faces exactly on the shoe's own measured faces — RADIALLY at
-//! `pin_line − pin_to_inner` … `pin_line + pin_to_outer` (MEASURED 24.64 mm and 70.90 mm, the outer
-//! down to the sole; the pin does NOT run mid-plate, which is why this is two numbers and not
-//! `thickness/2`), LATERALLY across `link_center_x ± width/2` (MEASURED 725.97 mm wide, centred
-//! 16.85 mm OUTBOARD of the pin plane — `plane_x ± width/2` about the PIN plane is the wrong
-//! construction here, per `rig_geom`'s width rule). All four come from the model's measured shoe
+//! `pin_line − pin_to_inner` … `pin_line + pin_to_outer` (the outer down to the sole; the pin does
+//! NOT run mid-plate, which is why this is two numbers and not `thickness/2`), LATERALLY across
+//! `link_center_x ± width/2` (`plane_x ± width/2` about the PIN plane is the wrong construction
+//! here, per `rig_geom`'s width rule). All four come from the model's measured shoe
 //! (`track::marker_model`), so a new tank's belt needs no new constants.
 //!
 //! The faces are flush. An inset (12 mm radial, 30 mm lateral) holding the ribbon inside the shoe
@@ -379,15 +374,13 @@ pub(crate) fn specimen() -> Mesh {
 mod tests {
     use super::*;
 
-    /// The MEASURED Tiger shoe (`marker_model`'s own pins): plate faces, width and the shoe centre.
-    /// Fixture inputs to the pure geometry, not assertions about the shipped glb — the file's
-    /// numbers are `marker_model`'s to pin.
+    /// FIXTURE: a shoe's plate faces, width and centre, inputs to the pure geometry.
     const WIDTH: f32 = 0.725_97;
     const PIN_TO_INNER: f32 = 0.025_56;
     const PIN_TO_OUTER: f32 = 0.024_73;
     const CENTER_X: f32 = 1.548;
 
-    fn tiger_section() -> Section {
+    fn fixture_section() -> Section {
         Section::from_shoe(CENTER_X, WIDTH, PIN_TO_INNER, PIN_TO_OUTER)
     }
 
@@ -417,7 +410,7 @@ mod tests {
     fn a_deforming_ribbon_builds_indices_once_and_retains_its_buffers() {
         let mut cache = RibbonCache::default();
         let stations = ring(48, 2.0);
-        let mut mesh = cache.build(&stations, tiger_section());
+        let mut mesh = cache.build(&stations, fixture_section());
         let Some(Indices::U32(indices)) = mesh.indices() else {
             panic!("indexed ribbon")
         };
@@ -438,8 +431,8 @@ mod tests {
                 .map(|p| Vec2::new(p.x, p.y + (p.x * frame as f32 * 0.01).sin() * 0.1))
                 .collect::<Vec<_>>();
             assert!(cache.needs_update(&shape));
-            cache.write(&mut mesh, &shape, tiger_section());
-            let reference = build_ribbon(&shape, tiger_section());
+            cache.write(&mut mesh, &shape, fixture_section());
+            let reference = build_ribbon(&shape, fixture_section());
             assert_eq!(positions(&mesh), positions(&reference));
             let Some(Indices::U32(current)) = mesh.indices() else {
                 panic!("indexed ribbon")
@@ -467,21 +460,19 @@ mod tests {
     #[test]
     fn the_ribbon_costs_eight_triangles_per_link() {
         for count in [12, 97, 240] {
-            let mesh = build_ribbon(&ring(count, 1.0), tiger_section());
+            let mesh = build_ribbon(&ring(count, 1.0), fixture_section());
             let Some(Indices::U32(indices)) = mesh.indices() else {
                 panic!("the ribbon is indexed");
             };
             assert_eq!(indices.len(), count * 24, "{count} stations");
             assert_eq!(positions(&mesh).len(), count * 4);
         }
-        // 97 links/side against the shoe pool's 97 × 1 520.
-        assert_eq!(97 * 8, 776);
     }
 
     /// The ribbon is flush with the measured shoe: every vertex sits within its envelope.
     #[test]
     fn the_ribbon_stays_inside_the_shoe_envelope() {
-        let section = tiger_section();
+        let section = fixture_section();
         let mesh = build_ribbon(&ring(64, 1.5), section);
         for p in positions(&mesh) {
             let dx = (p.x - CENTER_X).abs();
@@ -505,7 +496,7 @@ mod tests {
     /// divergence-theorem sum) is positive exactly when they do.
     #[test]
     fn the_tube_is_wound_outward() {
-        let mesh = build_ribbon(&ring(48, 2.0), tiger_section());
+        let mesh = build_ribbon(&ring(48, 2.0), fixture_section());
         let Some(Indices::U32(indices)) = mesh.indices() else {
             panic!("the ribbon is indexed");
         };
@@ -564,7 +555,7 @@ mod tests {
 
     /// A `ProxySide` with no entity behind it: `fit` never reads the entity.
     fn fresh_side() -> ProxySide {
-        ProxySide::new(Entity::PLACEHOLDER, tiger_section())
+        ProxySide::new(Entity::PLACEHOLDER, fixture_section())
     }
 
     /// Invariant: no empty ribbon mesh exists. The first fit creates the asset already holding the
@@ -601,7 +592,7 @@ mod tests {
         );
         assert_eq!(
             positions(meshes.get(&mesh).unwrap()),
-            positions(&build_ribbon(&stations, tiger_section())),
+            positions(&build_ribbon(&stations, fixture_section())),
             "the ribbon follows the latest joints"
         );
     }
@@ -625,8 +616,8 @@ mod tests {
     #[should_panic(expected = "`build_ribbon` gives the ribbon its positions as Float32x3")]
     fn a_ribbon_without_its_positions_stops() {
         let mut cache = RibbonCache::default();
-        let mut mesh = cache.build(&ring(48, 2.0), tiger_section());
+        let mut mesh = cache.build(&ring(48, 2.0), fixture_section());
         mesh.remove_attribute(Mesh::ATTRIBUTE_POSITION);
-        cache.write(&mut mesh, &ring(48, 2.1), tiger_section());
+        cache.write(&mut mesh, &ring(48, 2.1), fixture_section());
     }
 }

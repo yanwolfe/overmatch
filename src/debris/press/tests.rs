@@ -285,18 +285,32 @@ fn a_yielding_chunk_stays_bounded_under_a_press_it_holds() {
     assert!(returned <= most * 1.001, "{returned} N·s past {most}");
 }
 
-/// THE BOUND OUTLASTS A STEP THAT READS NO PRESS. A tank's pin comes and goes with its tracks, and a
-/// chunk unbounded after each pinned step pushes the tank back up out of it, for ever. Mutant: the
-/// bound cleared in a step that gives no reading.
+/// THE BOUND OUTLASTS A STEP THAT READS NO PRESS. A track rolling over rubble leaves a chunk and
+/// comes down on it again, and a chunk unbounded after each such step would push the tank back up
+/// out of it. Fixture: the block lifted by its own height for one step and set back at rest where
+/// it stood. Mutant: the bound cleared in a step that gives no reading.
 #[test]
 fn a_step_that_reads_no_press_keeps_the_bound() {
     let mut rig = Rig::new(RigidBody::Static);
     let heavy = rig.press(0.0, HEAVY, 0.0);
     rig.turn();
     let most = rig.most();
-    rig.app.insert_resource(Pins::fixture([heavy]));
-    rig.app.update();
-    rig.app.insert_resource(Pins::default());
+    assert!(
+        HEAVY * GRAVITY * DT > most * 1.001,
+        "fixture: the slab lets the block in"
+    );
+    let stood = *rig.app.world().get::<Position>(heavy).unwrap();
+    let set = |rig: &mut Rig, at: Position| {
+        let mut heavy = rig.app.world_mut().entity_mut(heavy);
+        heavy.insert((at, LinearVelocity::ZERO, AngularVelocity::ZERO));
+    };
+    set(&mut rig, Position(stood.0 + Vec3::Y * BLOCK.y));
+    let returned = rig.step(heavy, HEAVY);
+    assert!(
+        returned.abs() < most * 1e-3,
+        "fixture: nothing holds the lifted block"
+    );
+    set(&mut rig, stood);
     let returned = rig.step(heavy, HEAVY);
     assert!(returned <= most * 1.001, "{returned} N·s past {most}");
 }
@@ -505,25 +519,6 @@ fn a_blow_shorter_than_a_step_leaves_a_chunk_whole() {
             );
         }
     }
-}
-
-/// A PINNED CHUNK, OR ONE A PINNED BODY PRESSES, GIVES NO VERDICT: a pinned body gives nothing back,
-/// so its contacts state no load. The same press turns the chunk once nothing is pinned. Mutants:
-/// either pin check dropped.
-#[test]
-fn a_pin_on_either_side_of_a_press_withholds_the_verdict() {
-    let mut rig = Rig::new(RigidBody::Static);
-    let heavy = rig.press(0.0, HEAVY, 0.0);
-    for pinned in [heavy, rig.slab] {
-        rig.app.insert_resource(Pins::fixture([pinned]));
-        for _ in 0..3 {
-            rig.app.update();
-            assert!(rig.stands() && rig.yielding().is_none());
-        }
-    }
-    rig.app.insert_resource(Pins::default());
-    rig.app.update();
-    assert!(rig.yielding().is_some());
 }
 
 /// A CRUSHED CHUNK LEAVES ONCE, BELOW THE FLOOR TOO: one retirement has both causes, and the floor's

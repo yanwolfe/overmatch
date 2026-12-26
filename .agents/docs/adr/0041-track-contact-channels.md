@@ -35,6 +35,28 @@ run's face stands aside from it; a side slice stands aside from a free piece, wh
 meets. A face stands aside only where another answers the same contact.
 This supersedes the 2026-11-14 amendment's clause that no side plate meets loose pieces.
 
+Amended 2026-12-25 by the owner (#463): pinning is removed, and no test judges a piece held or
+free. The boundary: a dynamic body on the run's layer meets the run's face, every other solid the
+sampled support, and mass is never asked. A loose body's rows under one side of one tank return
+through the solver, between them, at most the support law's whole load on it, weighted where the law
+loads it; what one row does not take the others have. The side slices meet fixed matter and standing
+construction, never a piece, and the stop, the belt's hard limit, meets every solid. A frozen piece
+keeps the run's layer, and thaws before an awake track can meet it.
+
+This supersedes the amendments of 2026-12-11 and 2026-12-12. Of what they superseded, four hold
+again: that no side plate meets loose pieces; that pieces leave the spring channel; the rejection,
+in *Why*, of a custom piece reaction law; and that the boundary is a collider's layer. The rest stays
+superseded with the soft run, whose compliant contact and fork patch stay deleted.
+
+The verdict alternated under a moving track, and a held piece against the hull was a wall the tank
+kept in place itself, which trapped tanks for good (#504). What pinning was kept for, a hull standing
+at its sprung height on a flat bed of loose pieces, the whole load gives (measured with each
+station's part fixed before the solve, the form before this one).
+
+A board under a parked track slides, which the owner accepted on 2026-12-26 as imperceptible in
+battle. What else is left, the measurements and the costs are the design doc's
+(`.agents/docs/design/track-model/track-contact.md`), under *Pinning*.
+
 ## Decision
 
 - **Ground and fixed structure take the sampled support**: spring, damper and per-element grip at

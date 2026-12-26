@@ -77,8 +77,6 @@ pub(super) fn measure_drive_cost(kind: &Kind, run: usize) {
 enum Ground {
     /// The card's grid at the shipped cell spacing, level.
     Flat,
-    /// One level cell: two triangles under the whole world.
-    FlatOneCell,
     /// The card's grid tilted by this angle (rad): rising to the hull's right at the start, or
     /// (`along`) rising ahead of it. A negative angle falls that way.
     Slope { angle: f32, along: bool },
@@ -97,7 +95,7 @@ impl Ground {
                 angle,
                 along: false,
             } => Vec3::new(-angle.tan(), 1.0, 0.0).normalize(),
-            Self::Flat | Self::FlatOneCell | Self::Shipped(_) | Self::Pieces => Vec3::Y,
+            Self::Flat | Self::Shipped(_) | Self::Pieces => Vec3::Y,
         }
     }
 }
@@ -304,7 +302,6 @@ fn record(bed: &Bed, z_c: f32, series: &mut Series, bins: Option<&mut [[f32; 4];
 fn placed(kind: &Kind, ground: &Ground) -> Bed {
     let grid = match ground {
         Ground::Flat | Ground::Pieces => flat(),
-        Ground::FlatOneCell => driving_plane(0.0),
         Ground::Slope { angle, along } => {
             let (tan, along) = (angle.tan(), *along);
             card_grid(move |x, z| if along { -z * tan } else { x * tan })
@@ -315,7 +312,7 @@ fn placed(kind: &Kind, ground: &Ground) -> Bed {
         Ground::Shipped(at) => Vec3::new(at.x, grid.height_at(at.x, at.y) + 0.3, at.y),
         Ground::Slope { .. } => Vec3::ZERO,
         // Fixture: a corner of the level world, so a long run-up and a wide circle stay on it.
-        Ground::Flat | Ground::FlatOneCell => Vec3::new(-150.0, 0.0, 330.0),
+        Ground::Flat => Vec3::new(-150.0, 0.0, 330.0),
         Ground::Pieces => Vec3::ZERO,
     };
     let mut bed = Bed::driving(kind, grid).grounded(base_ground());
@@ -904,26 +901,6 @@ fn turn_cases(kind: &Kind) -> Vec<Case> {
             ..flat_case(Some(gear), 1.0, &format!("g{gear} third-throttle tight"))
         });
     }
-    for (gear, steer, turn) in [
-        (low, 1.0, "tight"),
-        (mid, 1.0, "tight"),
-        (mid, 1.0 / 3.0, "wide"),
-    ] {
-        cases.push(Case {
-            label: format!("one-cell g{gear} {turn}"),
-            ground: Ground::FlatOneCell,
-            gear: Some(gear),
-            steer,
-            throttle: 1.0,
-        });
-    }
-    cases.push(Case {
-        label: "one-cell neutral pivot".into(),
-        ground: Ground::FlatOneCell,
-        gear: None,
-        steer: 1.0,
-        throttle: 0.0,
-    });
     for degrees in [2.0_f32, 5.0, 10.0] {
         for (along, name) in [(false, "across"), (true, "uphill")] {
             let ground = Ground::Slope {

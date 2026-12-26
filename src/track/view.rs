@@ -158,9 +158,10 @@ impl<F: Fn(Vec2) -> f32> DepthOracle for Sunk<'_, F> {
     }
 }
 
-/// The ground the drawn belt fits with the drawn loose pieces on it: each probe reads the
-/// deeper surface. The sim's belt bears on a pinned piece as on ground and meets a free one with its
-/// face (`super::contact::pin`), so a wheel drawn lifted by the overlap draws the belt on the piece.
+/// The ground the drawn belt fits with the drawn loose pieces on it: each probe reads the deeper
+/// surface. The sim's belt bears on a frozen piece as on ground and meets a loose one with its face
+/// (`super::contact::run_face`), so a wheel drawn lifted by the overlap draws the belt on the
+/// piece.
 struct OnPieces<'a, O> {
     ground: &'a O,
     pieces: &'a HullField,
@@ -344,11 +345,11 @@ struct RigSide {
     /// left-side mesh the sandbox draws, so the two tools cannot disagree about what this track
     /// looks like. A despawn of it takes the table and gives its block of the shared GPU table back.
     belt: Entity,
-    /// The shoe's own lateral centre on this side (`RigGeom::link_center_x`) — NOT `plane_x`: the
-    /// shoe is authored outboard of the pin plane, and the shadow ribbon's section is centred on it.
+    /// The shoe's own lateral centre on this side (`RigGeom::link_center_x`) — NOT `plane_x`: a
+    /// shoe need not be centred on its pins, and the shadow ribbon's section is centred on the shoe.
     link_center_x: f32,
     /// This side's SHADOW CASTER ([`super::shadow_proxy`]): the low-poly ribbon that casts the
-    /// belt's shadow so the 1 520-triangle shoes do not have to. `None` for the one frame between
+    /// belt's shadow so the shoes do not have to. `None` for the one frame between
     /// the rig binding and [`attach_shadow_proxies`] running.
     proxy: Option<ProxySide>,
 }

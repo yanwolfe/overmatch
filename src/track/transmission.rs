@@ -2355,11 +2355,12 @@ pub(crate) fn advance(
     tp: &TransmissionParams,
     state: &mut DriveState,
     orders: &Orders,
+    contacts: [f64; 2],
     warm: &mut WarmStart,
     h: f32,
 ) -> TransmissionReport {
     let prepared = prepare_advance(fp, tp, state, orders, h);
-    let solved = prepared.mechanical.solve([0.0; 2], warm);
+    let solved = prepared.mechanical.solve(contacts, warm);
     finish_advance(tp, state, &prepared, &solved, h)
 }
 

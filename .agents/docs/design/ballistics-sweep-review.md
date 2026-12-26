@@ -904,6 +904,8 @@ first pose fails with `UnexpectedExit` (MEASURED). The seeded Battle, rebuilt wi
 332 s without a panic (MEASURED). The transit request now carries only hand-off offsets;
 incoming membership was removed in "ballistics: keep only bent-ray transit membership (#254)".
 The production-driver mutant and analytic-fixture follow-through are recorded below.
+Superseded: rays no longer bend at a hand-off, and the transit is now the entrance's own rays, cut
+there (`walk::TransitRequest::cut`, #511).
 
 | Reviewer | Finding | Disposition | Fixed in (commit subject) |
 |---|---|---|---|

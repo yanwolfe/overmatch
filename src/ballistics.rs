@@ -6444,26 +6444,15 @@ pub(crate) mod march_tests {
     /// flight — and it must not swallow anything either: an 88 defeats 50 mm of RHA head-on without
     /// effort, so BOTH plates are punched, in sequence, each read at its own real face.
     ///
-    /// It is also the arrangement that caught the collector's prune boundary: a transit corridor's
-    /// origin IS the entry face's own position, and one ULP of rounding put it past that face, so
-    /// the face's degenerate AABB fell outside the corridor's box, the entry vanished, and the walk
-    /// reported an exit it had never entered. The round stopped dead on a plate it should have gone
-    /// through — no terminal, no perforation, one bare `Verdict::Struck` spark.
+    /// The same pair is fired again out where the map ends. Position is a LAW input: f32 spacing at
+    /// 2.4 km is 2.4e-4 m, a thousand times its spacing two metres from the world origin (DERIVED),
+    /// and the round must still resume past the first plate without meeting its exit again.
     ///
-    /// The same pair is fired again out where the map ends. Position is a LAW input: f32 spacing
-    /// coarsens with distance, so at 2.4 km the transit handoff lands ~1.5e-4 m off the face it was
-    /// computed from — four orders coarser than the 2.4e-8 two metres from the world origin, and the
-    /// reason the prune margin scales instead of being a constant. It is also where the margin's
-    /// CEILING starts to bind: the unclamped scaling term reaches the march's own boundary nudge at
-    /// 2.5 km, and a margin that large re-collects the exit face of the plate just perforated.
-    ///
-    /// HONEST SCOPE of the far arm: it is an end-to-end guard, not the deterministic statement of
-    /// either bound. Which side of the plane the handoff rounds to is a property of the coordinates,
-    /// and a sweep of 480 far-map arrangements found it landing SHORT every time — so this arm would
-    /// survive the margin being deleted. The bounds themselves are pinned in the collector:
-    /// `a_face_the_origin_sits_a_hair_past_is_still_collected` walks the ULP ladder at this same
-    /// distance, and `the_face_the_march_stepped_past_is_not_re_collected` holds the ceiling at
-    /// 2.5 km.
+    /// The far arm is an end-to-end guard and states neither bound of the collector's reach behind
+    /// a start (`collect::sitting_reach`). In the collector's own tests,
+    /// `a_face_the_origin_sits_a_hair_past_is_still_collected` starts up to 64 ULP past a face, and
+    /// `the_face_the_march_stepped_past_is_not_re_collected` one nudge past an exit. The reach's
+    /// CEILING is untested: no test's scale is large enough for it to bind.
     #[test]
     fn plates_across_a_900_mm_gap_are_two_crossings_and_both_perforate() {
         // (round origin, first plate's centre along -Z from it); the second sits 950 mm further.

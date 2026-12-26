@@ -4428,11 +4428,19 @@ fn redundant_stops_keep_held_and_driving_independent_of_the_warm_seed() {
             let mut history = make();
             let orders = prepare_orders(&fp, &tp, &mut history.transmission, &inp);
             let h = crate::sim_tick::SIM_STEP.solver_dt();
-            advance(&fp, &tp, &mut history, &orders, &mut warm, h);
+            advance(&fp, &tp, &mut history, &orders, [0.0; 2], &mut warm, h);
             let mut hot = make();
             let mut cold = make();
-            let hot = advance(&fp, &tp, &mut hot, &orders, &mut warm, h);
-            let cold = advance(&fp, &tp, &mut cold, &orders, &mut WarmStart::default(), h);
+            let hot = advance(&fp, &tp, &mut hot, &orders, [0.0; 2], &mut warm, h);
+            let cold = advance(
+                &fp,
+                &tp,
+                &mut cold,
+                &orders,
+                [0.0; 2],
+                &mut WarmStart::default(),
+                h,
+            );
             assert_eq!(hot.held, [true; 2]);
             assert_eq!(hot.held, cold.held);
             assert_eq!(hot.driving, cold.driving);

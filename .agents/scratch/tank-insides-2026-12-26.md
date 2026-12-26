@@ -12,6 +12,20 @@ Rounds meet simple, honest shapes; the eye gets the detail. We start with shells
 
 Thin skins, such as fuel tanks and bins, stay decoration for now. Debris in our game stops at the first hard face, however thin, so a 3 mm sheet would shield the crew like armour.
 
+**Sharpened by the owner the same evening, after looking inside the T-34:** two models on top of each other. "have the detailed, pretty
+model [...] then, have a ballistic proxy, just like we have shadow proxies - that are the simpler shapes without the bells and whistles, that
+outline the critical body of the component." So for what is inside:
+
+- **Drawn:** the detailed model, as fine as we like and free of the closed-shell rules. Never met by a round.
+- **Met by rounds:** a hidden closed shape along the component's real outline, within the same 5 cm, never drawn in play.
+- **Armour stays one shape,** drawn and met alike: a player aims at what they see.
+- **The X-ray and the inspection may draw the hidden shape on a hit,** so what is seen never argues with what counted.
+- **One job, one pool:** main clutch, gearbox and both steering clutches are one transmission, since a hit through any of them stops the drive.
+
+In the data (a proposal for #492): the volume keeps the component's name (`Engine`, `Gunner`), and its row names the node drawn in its place
+(`look: "Engine_Look"`). A row without one is drawn itself, as armour is. The transmission is one node of several closed bodies, which the bake
+already reads. The bake refuses a look farther than 5 cm outside its volume, or one that moves with another part.
+
 ## The parts
 
 | Part | What rounds meet | Drawn over it | What its loss costs |
@@ -53,7 +67,9 @@ War Thunder let thin basket steel count as the turret's drive, and two tank fami
    included, and each of those takes its own chance. So a chain is a result, not a second number: a full rack chains, a
    half-empty one often does not. Today one emptied rack empties every crew pool in the tank (`src/damage.rs`,
    `process_cookoffs`); that shortcut goes.
-2. **When?** #492 is the Garage loop's last slice. Lean: keep that order, and model the shells meanwhile.
+2. **Settled, 26 December: model now, change the game later.** The owner gave the go for modelling the insides by the table
+   above and liked the T-34-85's layout of 55 shells. It stays in the model files; #492 and #499 bring it into the game in the
+   Garage loop's order. The rule for thin walls is #510.
 3. **Once the turret drive is a part, should it replace the engine's hold on the turret (#273)?** Lean: yes.
 
 ## Not known
