@@ -74,6 +74,9 @@ READ unless marked.
 - Shell numbering follows triangle order (`src/bake.rs:826`). Order by height, with a stated tie-break. Rounds left must reach the walk, the X-ray and the shot record.
 - Cook-off: `src/damage.rs:801`. Counts: `stowage` in both `.tank.ron` files.
 - Insides drawn: `src/tank/view.rs:63`. Crew size uses the bounding box and needs the true silhouette: `src/damage_cam/shapes.rs:55`.
+- Generated shapes, tried once on the V-2-34 from photos (0.90 USD, two generators, MEASURED): the one given the written size as a
+  box came within 2 % of width and height, with six exhaust branches but two auxiliaries missing and one doubled; 500,000 triangles in one body. Use such a
+  mesh as a reference to build beside, or for loose props; never as what rounds meet. Photos under a share-alike licence: settle that before shipping one.
 - Debris: `.agents/docs/design/armor-penetration-and-damage.md:424`, `:533`; shells, `:1614`.
 - Our Tiger's engine is the HL 230: `assets/tiger_1/tiger_1.tank.ron:70`.
 
