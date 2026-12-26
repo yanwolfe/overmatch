@@ -37,9 +37,9 @@ use bevy::prelude::*;
 
 use super::contact::stop_contacts::HardReaction;
 use super::transmission::{
-    ClutchState, DriveConstruction, LaunchState, TransmissionInput, TransmissionParams,
-    TransmissionReport, TransmissionState, candidate_pull, coupled_mass, force_margin,
-    landing_pull, park_engage_speed, viable_pull,
+    ClutchState, DriveConstruction, LaunchState, SteerOrder, TransmissionInput, TransmissionParams,
+    TransmissionReport, TransmissionState, TurnLimit, candidate_pull, corner_share, coupled_mass,
+    force_margin, landing_pull, park_engage_speed, viable_pull,
 };
 
 /// Resolution: the fewest driven ticks a reading spans, since one gives a mean but no sample
@@ -259,6 +259,25 @@ impl Sensed {
             pulled: true,
             observed: true,
         }
+    }
+
+    /// [`Self::steady`] on ground that also resists the hull's rolling, by `rolled` now and by
+    /// `rolling` past the fade (N, against forward travel positive).
+    #[cfg(test)]
+    pub(crate) fn rolling_on(self, rolled: f32, rolling: f32) -> Self {
+        Self {
+            resistance: self.resistance + rolled,
+            rolling,
+            rolled,
+            ..self
+        }
+    }
+
+    /// What pushes the hull on along its travel `dir`, ±1 along the heading (N): a slope down, or
+    /// another hull's shove. The ground's rolling is no part of it, and it is none where the world
+    /// resists.
+    pub(super) fn pushes_on(&self, dir: f32) -> f32 {
+        (dir * (self.rolled - self.resistance)).max(0.0)
     }
 
     /// The window's evidence on the load a gear carries.
@@ -536,8 +555,53 @@ impl DriverSense {
     }
 }
 
-/// One Driver decision on what it felt, at the requested pedal `command`, inside the transmission's
-/// step.
+/// How hard the Driver turns the hull `sensed`, `against` telling a player who brakes it. The path
+/// asks the ground for `w·v` of cornering, and the Driver gives it [`corner_share`] of what the
+/// contacts grip with, so the hull keeps up with its belts; a braking player has asked for all
+/// there is.
+pub(super) fn turn_limit(
+    fp: &DriveConstruction,
+    sensed: Option<Sensed>,
+    against: bool,
+) -> TurnLimit {
+    match sensed {
+        _ if against => TurnLimit::Hardest,
+        None => TurnLimit::Unfelt,
+        Some(sensed) => TurnLimit::Grip {
+            lateral_m_s2: corner_share() * sensed.grip * super::derive::G / fp.weight_n(),
+            speed_m_s: sensed.speed.abs(),
+        },
+    }
+}
+
+/// First gear is in, for a turn that drives in it ([`super::transmission::SteerOrder`]). A driver who
+/// has chosen no gear takes it at once; else it costs a cut, begun once first gear can turn the
+/// faster belt inside the engine's crank limit. Until then the tank coasts round. The one cut reaches
+/// first from any gear, as a change of ladder does: `max_step` bounds a change at speed.
+pub(super) fn low_gear(
+    st: &mut TransmissionState,
+    tp: &TransmissionParams,
+    speeds: [f32; 2],
+) -> bool {
+    let dir = if st.reverse { -1.0 } else { 1.0 };
+    let crank =
+        (dir * speeds[0]).max(dir * speeds[1]) * tp.ratio(st.reverse, 1) / tp.sprocket_radius;
+    let unchosen = st.launch == LaunchState::Unchosen;
+    if st.shift_ticks == 0
+        && (unchosen || st.gear != 1)
+        && crank <= tp.engine.crank_limit_rpm * super::transmission::RPM_TO_RAD
+    {
+        st.gear = 1;
+        st.launch = LaunchState::TakingUp;
+        if !unchosen {
+            st.shift_ticks = tp.shift_ticks.get();
+        }
+    }
+    st.shift_ticks == 0 && st.gear == 1 && st.launch != LaunchState::Unchosen
+}
+
+/// One Driver decision on what it felt, at the requested pedal `command` and under the tick's
+/// steering `order`, inside the transmission's step.
 ///
 /// Speed `v` (m/s) and resistance `R` (N) read along the engaged ladder; rollback retains its
 /// negative speed. `v` is the hull's where the belts the gearbox's shaft turns are
@@ -579,6 +643,7 @@ pub(super) fn choose(
     tp: &TransmissionParams,
     fp: &DriveConstruction,
     inp: &TransmissionInput,
+    order: &SteerOrder,
     command: f32,
     sensed: Sensed,
 ) {
@@ -591,7 +656,6 @@ pub(super) fn choose(
         (&tp.gears_fwd, 1.0)
     };
     let top = ladder.len() as u8;
-    let order = tp.steer_order(inp.steer, st);
     let [left, right] = order.shaft().map(|weight| weight as f32);
     let speed = dir * (sensed.speed + 0.5 * sensed.speed_difference * (left - right));
     let stall = sensed.stall.filter(|stall| stall.dir == dir);
@@ -662,8 +726,8 @@ pub(super) fn choose(
             st.gear = gear;
             st.launch = LaunchState::TakingUp;
         }
-        // Beyond the top gear's crank-safe shaft speed no ratio can land, so the clutch stays
-        // open. Play cannot reach that case: Unchosen is entered only with belts at rest.
+        // None lands past the top gear's crank-safe speed, which a tank shoved or sliding from its
+        // rest can reach before a pull is asked: it coasts, the clutch open, until one can.
         return;
     }
     // A hull the cut brings to rest is held there by the park latch, so no cut lands below rest.
@@ -760,11 +824,21 @@ fn verdict(holds: f32, (load, error): (f32, f32)) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::super::drive_fixture::*;
-    use super::super::transmission::{
-        DriveMount, DriveSupply, RPM_TO_RAD, SteeringSpec, price_driver_force,
-    };
+    use super::super::transmission::{DriveMount, DriveSupply, RPM_TO_RAD, price_driver_force};
     use super::*;
-    use crate::provenance::Sourced;
+
+    /// [`super::choose`] under the order `inp`'s steering gives.
+    fn choose(
+        st: &mut TransmissionState,
+        tp: &TransmissionParams,
+        fp: &DriveConstruction,
+        inp: &TransmissionInput,
+        command: f32,
+        sensed: Sensed,
+    ) {
+        let order = tp.steer_order(inp.steer, st.reverse, turn_limit(fp, Some(sensed), false));
+        super::choose(st, tp, fp, inp, &order, command, sensed);
+    }
 
     /// Fixture: a 40 t point hull at the shipped tick, a 20-tick cut from tick 60, and a push of
     /// 45 kN before it and 60 kN after.
@@ -845,6 +919,42 @@ mod tests {
                 reading
             })
             .collect()
+    }
+
+    /// What pushes a hull on is the slope alone, whatever its brakes and its rolling take off it: a
+    /// driver who lets go brakes by that much, and not at all on the level or uphill. Mutants: rolling
+    /// left in the push or taken off it twice, and a hull read the wrong way round in reverse. Fixture:
+    /// a hull its brakes slow at 30 kN and its rolling at 16 kN, on 80 kN of slope down, up or none.
+    #[test]
+    fn what_pushes_a_hull_on_is_the_slope_alone() {
+        for dir in [1.0, -1.0] {
+            for slope in [80_000.0, 0.0, -80_000.0] {
+                let (brakes, rolling) = (-dir * 30_000.0, -dir * 16_000.0);
+                let mut sense = DriverSense::for_cut(CUT);
+                let mut speed = dir * 5.0;
+                let mut reading = None;
+                for _ in 0..CUT.get() {
+                    let contacts = Contacts {
+                        rolling: FORWARD * rolling,
+                        rolling_budget: FORWARD * rolling,
+                        ..pushing(brakes)
+                    };
+                    reading = sense.tick(ahead(speed), speed, contacts, DT);
+                    sense.drove(&TransmissionReport::default());
+                    speed += (dir * slope + brakes + rolling) / MASS * DT;
+                }
+                let read = reading
+                    .expect("a cut's length of ticks gives a reading")
+                    .pushes_on(dir);
+                // DERIVED: each stored speed, under 10 m/s, rounds within half an epsilon of it, and
+                // the forces' own roundings are smaller.
+                let rounding = MASS / DT * 20.0 * f32::EPSILON;
+                assert!(
+                    (read - slope.max(0.0)).abs() <= rounding,
+                    "{slope} N of slope reads {read} N"
+                );
+            }
+        }
     }
 
     /// A cut does not move the reading: the landing forecast and the choice at the cut's end rely
@@ -1164,17 +1274,6 @@ mod tests {
         }
     }
 
-    /// Fixture: `gear` launched and driven through its held clutch, the crank at `omega_e` (rad/s).
-    fn locked_in(tp: &TransmissionParams, gear: u8, omega_e: f32) -> TransmissionState {
-        TransmissionState {
-            gear,
-            clutch: ClutchState::In,
-            launch: LaunchState::Locked,
-            omega_e,
-            ..fresh(tp)
-        }
-    }
-
     /// Fixture: the lab ladder's top gear crawling locked at a quarter pedal over a window it pulled
     /// whole, the hull meeting what that gear delivers on the pedal and the idle catch together, on
     /// ground that grips beyond any gear's pull. Its crank turns a whole rpm below the first whole rpm
@@ -1339,16 +1438,11 @@ mod tests {
     /// The game's driving model: a gear holds no more than its side clutches pass, so gears they cap
     /// alike tie and the launch takes the higher. A price blind to them launches in the lower gear
     /// for pull that never reaches the belt. Fixture: the lab under side clutches passing less than
-    /// second gear launches with, a full lever, and a load on the outer belt no gear holds.
+    /// second gear launches with, a full turn, and a load on the outer belt no gear holds.
     #[test]
     fn a_launch_takes_the_highest_gear_its_side_clutch_caps() {
-        let mut drivetrain = lab_drivetrain();
         let lab = lab_tp();
-        drivetrain.spec.steering = SteeringSpec::ClutchBrake {
-            clutch_capacity: Sourced(0.5 * (launch_force(&lab, 2) + launch_force(&lab, 3))),
-            clutch_free_at: Sourced(0.5),
-        };
-        let tp = drivetrain.admit().expect("the lab takes side clutches");
+        let tp = side_clutched_lab(0.5 * (launch_force(&lab, 2) + launch_force(&lab, 3)));
         let load = 2.0 * launch_force(&lab, 1);
         let mut inp = driver_input(0.0, load, 1.0);
         inp.steer = 1.0;
@@ -1797,8 +1891,8 @@ mod tests {
     fn a_higher_gear_waits_for_a_held_window_driven_straight() {
         let (fp, levers) = side_clutch_drivetrain();
         let mass = construction(&fp).weight_n() / super::super::derive::G;
-        let wide = super::super::drive::drive_feel().wide_on.0;
-        // Fixture: a gentle lever is half the travel that frees its clutch.
+        let wide = super::super::transmission::detents().wide_on.value;
+        // Fixture: a gentle turn, by the pedal's wide detent or a quarter of the hardest.
         for (tp, gentle) in [(lab_tp(), wide), (levers, 0.25)] {
             let window = usize::from(tp.shift_ticks.get());
             let omega = (tp.engine.governed_rpm - 50.0) * RPM_TO_RAD;
@@ -1840,10 +1934,10 @@ mod tests {
         }
     }
 
-    /// In a turn a gear is priced where the belts its shaft turns are: a pulled lever leaves the
-    /// crank on the outer belt, faster than the hull's centre. Mutant: a price at the centre, or at
-    /// the inner belt, drops a gear that holds and buys a lower one that over-revs. Fixture: a full
-    /// lever either way, the centre at half the outer belt's speed and the load on that belt alone.
+    /// In a turn a gear is priced where the belts its shaft turns are: a held belt leaves the crank
+    /// on the outer one, faster than the hull's centre. Mutant: a price at the centre, or at the
+    /// inner belt, drops a gear that holds and buys a lower one that over-revs. Fixture: a full
+    /// turn either way, the centre at half the outer belt's speed and the load on that belt alone.
     /// Third gear at 1100 rpm holds it, and would not at half that. Fourth at 1400 rpm is short of
     /// it, and third holds it at the centre's speed but turns past the crank limit at the belt's.
     /// Fourth at 900 rpm is short of it, and third holds it.

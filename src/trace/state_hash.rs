@@ -292,9 +292,12 @@ pub(super) fn hash_tank_state(state: &TankState) -> TankStateHash {
         for (side_index, side) in elements.sides.iter().enumerate() {
             hel.write_u8(side_index as u8);
             hel.write_u32(side.strain.len() as u32);
-            for (element, (&strain, &dwell)) in side.strain.iter().zip(&side.dwell).enumerate() {
+            for (element, ((&strain, &slid), &dwell)) in
+                (side.strain.iter().zip(&side.slid).zip(&side.dwell)).enumerate()
+            {
                 hel.write_u32(element as u32);
                 hel.write_vec3(strain);
+                hel.write_f32(slid);
                 hel.write_u8(dwell);
             }
         }
@@ -869,7 +872,7 @@ mod tests {
             (t.drv, t.srv, t.rld, t.rec, t.blt)
         );
 
-        // Elements: strain and force-affecting contact lifetime are exact state, ordered by side
+        // Elements: strain, slide and force-affecting contact lifetime are exact state, ordered by side
         // then flat material `force_cell * lateral_points + column`, and localize to the `elm` stream.
         let elements = TrackGripElements::for_links(2, 3);
         let (gate, servos) = (test_weapon_gate(), test_servos());
@@ -909,6 +912,14 @@ mod tests {
                 strain_hash.trn,
             )
         );
+
+        let mut slid = elements.clone();
+        slid.sides[1].slid[4] = 1.0;
+        let slid_hash = hash_tank_state(&TankState {
+            elements: Some(&slid),
+            ..state
+        });
+        assert_ne!(base.elm, slid_hash.elm);
 
         let mut dwell = elements.clone();
         dwell.sides[0].dwell[0] = 1;
@@ -954,8 +965,8 @@ mod tests {
         assert_ne!(baseline, hash(&gate), "work anchor");
     }
 
-    /// Every field in the authoritative field inventory affects the exact transmission stream, a
-    /// lever's travel among them: two runs whose levers alone part have diverged.
+    /// Every field in the authoritative field inventory affects the exact transmission stream, how
+    /// far a turn holds a belt behind among them: two runs whose turns alone part have diverged.
     #[test]
     fn transmission_inventory_fields_all_affect_hash() {
         let (p, q, lv, av, drive, sim) = sample();
@@ -989,12 +1000,12 @@ mod tests {
                 "transmission inventory field {index} was not hashed"
             );
         }
-        let [half, more] = [0.5_f32, 0.5_f32.next_up()].map(|lever| {
-            let mut pulled = base;
-            pulled.0.steer = SteerState::ClutchBrake { lever };
-            hash_sample((p, q, lv, av), &drive, &grip, &pulled, &sim).trn
+        let [half, more] = [0.5_f32, 0.5_f32.next_up()].map(|behind| {
+            let mut turning = base;
+            turning.0.steer = SteerState::ClutchBrake { behind };
+            hash_sample((p, q, lv, av), &drive, &grip, &turning, &sim).trn
         });
-        assert_ne!(half, more, "a lever's travel was not hashed");
+        assert_ne!(half, more, "a held belt was not hashed");
     }
 
     /// `rounds_fired` derives tracer cadence and gates no simulation, so the production trace's
@@ -1028,8 +1039,8 @@ mod tests {
         assert_eq!(
             base,
             CanonicalTankStateDigest {
-                simulation: 12_271_815_598_197_727_346,
-                rollback: 15_846_709_894_160_553_960,
+                simulation: 8_840_852_743_195_764_146,
+                rollback: 7_924_967_100_065_183_757,
                 position: 5_276_285_167_157_175_194,
                 rotation: 5_407_327_877_548_523_030,
                 linear_velocity: 8_825_002_124_784_658_797,
@@ -1040,7 +1051,7 @@ mod tests {
                 recoil: 12_037_784_973_900_930_602,
                 belts: 16_317_528_332_690_472_771,
                 transmission: 5_312_485_718_725_361_891,
-                elements: 6_815_987_066_798_852_301,
+                elements: 3_439_894_736_074_931_213,
                 rounds_fired: 17_086_694_953_553_481_862,
             }
         );

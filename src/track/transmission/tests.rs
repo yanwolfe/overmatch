@@ -56,7 +56,9 @@ fn felt_free_at_rest(mut inp: TransmissionInput) -> TransmissionInput {
 /// display. Freshly constructed, it reads idle; driving in reverse it reads the
 /// crank's geared speed with the R label; back-driven forward while in R, the crank cannot
 /// follow the negative shaft — the stall guard keeps ω_e
-/// idle-ish, and the readout shows exactly that state, never a fake forward rpm.
+/// idle-ish, and the readout shows exactly that state, never a fake forward rpm. Until the Driver
+/// chooses a gear it names none, not the one the state still holds, nor that gear's radius beside an
+/// engaged detent.
 #[test]
 fn readout_reports_crank_state() {
     let (fp, tp) = (lab_fp(), lab_tp());
@@ -67,11 +69,23 @@ fn readout_reports_crank_state() {
         ..fresh(&tp)
     };
     let r = readout(&st, &tp);
-    assert_eq!(r.gear_label, "R1");
+    assert_eq!(r.gear_label.as_deref(), Some("R1"));
     assert_eq!(
         r.rpm, tp.engine.idle_rpm,
         "fresh spec state must read authored idle"
     );
+    let unchosen = TransmissionState {
+        steer: SteerState::Geared {
+            detent: Some(Detent::Tight),
+            neutral_hold: false,
+        },
+        ..fresh(&tp)
+    };
+    assert_eq!(readout(&unchosen, &tp).gear_label, None);
+    let turn = Turn::Ungeared {
+        detent: Detent::Tight,
+    };
+    assert_eq!(tp.turn(&unchosen), turn);
     // Fixture: reverse crank rotation, independent of the selected ladder.
     let backward = TransmissionState {
         omega_e: -tp.engine.idle_rpm * RPM_TO_RAD,
@@ -97,7 +111,7 @@ fn readout_reports_crank_state() {
         );
     }
     let r = readout(&st, &tp);
-    assert_eq!(r.gear_label, "R1");
+    assert_eq!(r.gear_label.as_deref(), Some("R1"));
     let m_next = (rep.next_speeds[0] + rep.next_speeds[1]) / 2.0;
     let geared = -m_next * tp.gears_rev[0] / tp.sprocket_radius / RPM_TO_RAD;
     assert!(
@@ -123,7 +137,7 @@ fn readout_reports_crank_state() {
         );
     }
     let r = readout(&st, &tp);
-    assert_eq!(r.gear_label, "R1");
+    assert_eq!(r.gear_label.as_deref(), Some("R1"));
     assert!(
         r.rpm >= tp.engine.idle_rpm - engine_control().idle_guard_band_rpm.value - 1.0
             && r.rpm <= tp.engine.governed_rpm,
@@ -348,13 +362,9 @@ fn top_gear_wide_steer_preserves_the_outer_belt_differential() {
 
     let top = tp.gears_fwd.len() - 1;
     let cruise_m = 0.999 * tp.governed_speed(false);
-    let mut st = TransmissionState {
-        gear: (top + 1) as u8,
-        omega_e: cruise_m * tp.gears_fwd[top] / tp.sprocket_radius,
-        ..fresh(&tp)
-    };
-    let feel = super::super::drive::drive_feel();
-    let wide = 0.5 * (feel.wide_on.0 + feel.tight_on.0);
+    let omega_e = cruise_m * tp.gears_fwd[top] / tp.sprocket_radius;
+    let mut st = locked_in(&tp, (top + 1) as u8, omega_e);
+    let wide = detents().wide_travel();
     let rep = step(
         &fp,
         &tp,
@@ -374,9 +384,8 @@ fn top_gear_wide_steer_preserves_the_outer_belt_differential() {
     );
     let m = (rep.next_speeds[0] + rep.next_speeds[1]) / 2.0;
     let d = (rep.next_speeds[0] - rep.next_speeds[1]) / 2.0;
-    // The tie couples the differential to the crank, not to the belts' mean, which the fixture's
-    // clutch does not hold to the crank within the tick. The radius that ratio makes is the
-    // table's, refused at load past its rounding share.
+    // The tie couples the differential to the crank, not to the belts' mean. The radius that ratio
+    // makes is the table's, refused at load past its rounding share.
     let expected_d = gear_of(&tp).crank_ratio.1 * st.omega_e;
     assert!(
         rep.next_speeds[0] > tp.governed_speed(false),
@@ -1976,6 +1985,143 @@ fn a_cut_on_a_grade_loses_no_ground_past_the_latch() {
     }
 }
 
+/// Fixture: a tank coasting near its top gear's governed speed on ground that resists its rolling by a
+/// twentieth of the weight, and what it may gain while the foot goes down on a slope that takes
+/// `slope_n` (m/s, DERIVED: the slope's pull for the pedal's whole stroke).
+fn coasting(
+    fp: &FixtureConstruction,
+    tp: &TransmissionParams,
+    reverse: bool,
+    slope_n: f32,
+) -> (TransmissionState, RidingHull, f32) {
+    let dir = if reverse { -1.0 } else { 1.0 };
+    let ladder = if reverse {
+        &tp.gears_rev
+    } else {
+        &tp.gears_fwd
+    };
+    let gear = ladder.len() as u8;
+    let speed = 0.9 * tp.governed_speed(reverse);
+    let omega_e = speed * tp.ratio(reverse, gear) / tp.sprocket_radius;
+    let state = TransmissionState {
+        reverse,
+        ..locked_in(tp, gear, omega_e)
+    };
+    let weight = 2.0 * fp.grip.side_weight;
+    let mut hull = RidingHull::new(fp, dir * speed);
+    hull.slope_n = slope_n;
+    hull.rolling_n = 0.05 * weight;
+    let gained = slope_n.abs() / weight * super::super::derive::G * brake_apply_s();
+    (state, hull, speed + gained)
+}
+
+/// Let go on a slope its brakes hold, a tank parks and stays, whichever way it points and whichever
+/// ladder it rolls in; a light lever stops it sooner, and on the level the foot stays off until the
+/// landing. A player who lets go or brakes a little on a hill relies on it. Mutants: a foot that leaves
+/// the slope to the player, and a lever's share taken in place of the slope's, which the slope outruns.
+/// How long it takes is `sim::tests::a_released_tank_stops_down_a_slope_as_on_the_level`'s, on the
+/// Driver's own reading. Fixture: a slope pulling half of what both brakes slide at, read exactly, and
+/// two minutes.
+#[test]
+fn a_released_tank_parks_on_a_slope_whichever_way_it_rolls() {
+    for (fp, tp) in class_drivetrains() {
+        for reverse in [false, true] {
+            let dir = if reverse { -1.0 } else { 1.0 };
+            let idle_speed =
+                tp.engine.idle_rpm * RPM_TO_RAD * tp.sprocket_radius / tp.ratio(reverse, 1);
+            for slope in [-tp.brake_capacity_n, 0.0, tp.brake_capacity_n] {
+                let stops = |lever: f32| {
+                    let (mut state, mut hull, fastest) = coasting(&fp, &tp, reverse, slope);
+                    let ticks = (0..crate::sim_tick::seconds(120)).find(|_| {
+                        let rolling = dir * hull.belts[0];
+                        hull.drive(&fp, &tp, &mut state, -dir * lever, 0.0);
+                        assert!(
+                            dir * hull.speed <= fastest,
+                            "slope {slope} reverse={reverse}: ran on at {} m/s",
+                            hull.speed
+                        );
+                        assert!(
+                            slope != 0.0
+                                || lever != 0.0
+                                || rolling < idle_speed
+                                || state.brake_pedal == 0.0,
+                            "the foot is down on the level at {rolling} m/s"
+                        );
+                        state.park
+                    });
+                    assert!(
+                        ticks.is_some(),
+                        "slope {slope} reverse={reverse}: never parked"
+                    );
+                    if lever == 0.0 {
+                        for _ in 0..crate::sim_tick::seconds(5) {
+                            hull.drive(&fp, &tp, &mut state, 0.0, 0.0);
+                        }
+                        assert!(state.park && hull.belts == [0.0; 2], "parked, it stays");
+                    }
+                    ticks
+                };
+                assert!(
+                    stops(super::super::drive::drive_feel().notch_step()) < stops(0.0),
+                    "slope {slope} reverse={reverse}: a light lever stops it sooner"
+                );
+            }
+        }
+    }
+}
+
+/// With only the turn held on a slope, a tank coasts round as on the level: the foot gives back the
+/// slope until the turn has the tank in hand, about its middle or in first gear, and from then on lifts
+/// and stays off. A player relies on it to come about on a hill without a pedal. Mutants: a foot kept
+/// off a turning tank, which runs away, and one kept on, which the engine turns against. Fixture: a
+/// slope pulling three quarters of what one brake slides at, read exactly, and two minutes.
+#[test]
+fn a_turn_held_on_a_slope_gives_back_the_slope_until_it_drives() {
+    for (fp, tp) in mean_hold_drivetrains().chain([side_clutch_drivetrain()]) {
+        let slope = -0.75 * tp.brake_capacity_n;
+        let (mut state, mut hull, fastest) = coasting(&fp, &tp, false, slope);
+        let mut in_hand = false;
+        for _ in 0..crate::sim_tick::seconds(120) {
+            let foot = state.brake_pedal;
+            hull.drive(&fp, &tp, &mut state, 0.0, 1.0);
+            assert!(hull.speed <= fastest, "ran on at {} m/s", hull.speed);
+            assert!(
+                !in_hand || state.brake_pedal == 0.0 || state.brake_pedal < foot,
+                "the foot brakes the turn at {:?}",
+                hull.belts
+            );
+            in_hand |= state.steer.holds_mean() || (state.gear == 1 && state.shift_ticks == 0);
+        }
+        assert!(in_hand, "still coasting at {:?} in {state:?}", hull.belts);
+        let [outer, inner] = hull.belts;
+        assert!(
+            inner <= park_engage_speed() && outer > park_engage_speed(),
+            "still coasting round at {:?}",
+            hull.belts
+        );
+    }
+}
+
+/// Down a slope steeper than one brake holds, a tank coasting round does not run away: at speed its
+/// turn holds one belt a little behind the other, so it keeps both brakes but for that little. A player
+/// relies on it to come round on a steep hill. Mutant: the belt a turn goes round with let off by the
+/// key's travel, which leaves one brake for the tank and carries it on to its top gear's crank ceiling.
+/// Fixture: a slope pulling one and a half times what a brake slides at, and two minutes.
+#[test]
+fn a_turn_down_a_steep_slope_keeps_both_brakes() {
+    let (fp, tp) = side_clutch_drivetrain();
+    let (mut state, mut hull, _) = coasting(&fp, &tp, false, -1.5 * tp.brake_capacity_n);
+    let entry = hull.speed;
+    for _ in 0..crate::sim_tick::seconds(120) {
+        hull.drive(&fp, &tp, &mut state, 0.0, 1.0);
+    }
+    assert!(
+        hull.speed < entry,
+        "ran on at {} m/s from {entry}",
+        hull.speed
+    );
+}
+
 /// Released between solver rest and first-gear idle, the Driver's foot stops the hull and park
 /// latches at that rest. Without the construction-derived settling ask this entry coasts on; a
 /// lever thrown on the rolling hull is the whole brake at once.
@@ -2085,10 +2231,10 @@ fn any_braked_stop_up_the_rated_grade_ends_held() {
     }
 }
 
-/// The game's driving model: a light brake keeps the Driver's crank ceiling, and pedal, ceiling and a turn's inner stop
-/// spend one device once. The engine relies on the first on a descent, the brake's rating on the
-/// second: a ceiling dropped under any service brake overspeeds here; a ceiling with its own whole
-/// budget, or an inner stop added to the pedal's share, overbrakes.
+/// The game's driving model: a light brake keeps the Driver's crank ceiling, and pedal, ceiling and a
+/// turn's hold spend one device once. The engine relies on the first on a descent, the brake's rating
+/// on the second: a ceiling dropped under any service brake overspeeds here; a ceiling or a hold with
+/// its own whole budget beside the pedal's share overbrakes.
 #[test]
 fn a_light_brake_and_the_ceiling_share_one_capacity() {
     let notch = super::super::drive::drive_feel().notch_step();
@@ -2098,7 +2244,8 @@ fn a_light_brake_and_the_ceiling_share_one_capacity() {
             / tp.gears_fwd[usize::from(gear - 1)];
         // Fixture: descents between the notch's share and the rating, and past the rating.
         for load in [(notch + 1.0) * 0.5, 2.0].map(|share| share * tp.brake_capacity_n) {
-            for steer in [0.0, 1.0] {
+            // Fixture: straight, a belt held at half the other's speed, and one held at rest.
+            for steer in [0.0, 0.5, 1.0] {
                 let mut state = TransmissionState {
                     gear,
                     brake_pedal: notch,
@@ -2147,29 +2294,26 @@ fn an_opposing_lever_steers_and_still_lands_both_belts() {
                     reverse,
                     ..fresh(&tp)
                 };
-                let mut brake = |speeds: [f32; 2]| {
-                    let inp = input(-dir * share, 1.0, speeds, [0.0; 2]);
-                    let next = step(&fp, &tp, &mut state, &inp).next_speeds;
-                    (next, state.park)
-                };
-                let (mut speeds, _) = brake([dir * entry; 2]);
+                let mut hull = RidingHull::new(&fp, dir * entry);
+                hull.drive(&fp, &tp, &mut state, -dir * share, 1.0);
                 assert_ne!(
-                    speeds[0], speeds[1],
+                    hull.belts[0], hull.belts[1],
                     "a {share} lever turned the steering off"
                 );
-                // DERIVED: the foot's travel, then the belts' momentum over the lever's share;
-                // Fixture watchdog: twice that.
-                let stop_s = brake_apply_s() + fp.inertia * entry / (share * tp.brake_capacity_n);
-                let mut parked = false;
+                // DERIVED: the foot's travel, then the tank's momentum over what one side's brake
+                // takes at the lever's share; Fixture watchdog: twice that.
+                let mass = 2.0 * (fp.grip.side_weight / super::super::derive::G + fp.inertia);
+                let stop_s = brake_apply_s() + mass * entry / (share * tp.brake_capacity_n);
                 for _ in 0..(2.0 * stop_s / DT).ceil() as usize {
-                    (speeds, parked) = brake(speeds);
-                    if parked {
+                    hull.drive(&fp, &tp, &mut state, -dir * share, 1.0);
+                    if state.park {
                         break;
                     }
                 }
                 assert!(
-                    parked && speeds == [0.0; 2],
-                    "a {share} lever with the steering held left the belts at {speeds:?}"
+                    state.park && hull.belts == [0.0; 2],
+                    "a {share} lever with the steering held left the belts at {:?}",
+                    hull.belts
                 );
             }
         }
@@ -2283,7 +2427,7 @@ fn rev_match_requires_a_window_or_steering_and_authority() {
             crank_free(
                 &tp,
                 controls.input.supply,
-                controls.order.crank,
+                None, // The input steers nothing.
                 false,
                 shifting,
                 0.0,
@@ -2841,9 +2985,10 @@ fn construction_refuses_an_unresolved_idle_catch() {
 /// Fixture: mean/side-clutch constructions, both ladders, subdynamic/static/overload loads,
 /// forward/released/opposing requests, steering, entry windows and motion signs. Players rely on
 /// fixed intent never selecting alternating active rows or releasing a passive latch: the
-/// orders change at most once in a phase, twice for a release, which brakes and then parks, and
-/// for an opposed turn, which straightens and then parks.
-/// Gear selection is isolated by an absent ledger; a chosen gear and its crank still integrate.
+/// orders, the foot a slope asks for among them, change at most once in a phase, twice for a release,
+/// which brakes and then parks, and for an opposed turn, which straightens and then parks.
+/// The Driver feels the load that pushes the belts, but for a pull along its gear: that pedal's gear
+/// selection is isolated by an absent ledger; a chosen gear and its crank still integrate.
 #[test]
 fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
     let classes = class_drivetrains();
@@ -2876,13 +3021,7 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                         2.0 * tp.brake_static_factor,
                     ] {
                         for command in [0.0, dir, -dir] {
-                            for steer in [
-                                0.0,
-                                (super::super::drive::drive_feel().wide_on.0
-                                    + super::super::drive::drive_feel().tight_on.0)
-                                    * 0.5,
-                                1.0,
-                            ] {
+                            for steer in [0.0, detents().wide_travel(), 1.0] {
                                 for window_share in [0.5, 2.0] {
                                     for motion in [dir, -dir] {
                                         covered[class][usize::from(held_mean)] = true;
@@ -2895,19 +3034,23 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                         if latched {
                                             tp.steering.latch_mean(&mut steering);
                                         }
-                                        // Without throttle only steering gears, which the crank
-                                        // turns, keep a tank working: all else is a release.
-                                        let working = steer != 0.0
-                                            && matches!(tp.steering, Steering::Geared(_));
-                                        let release = command == 0.0 && !working;
+                                        // A turn keeps a tank working without a pedal.
+                                        let release = command == 0.0 && steer == 0.0;
                                         let allowed = 1 + usize::from(opposed_turn || release);
                                         let mut st = TransmissionState {
                                             reverse,
                                             launch,
                                             steer: steering,
-                                            // Fixture: the foot already down. While it builds, a
-                                            // load can outrun it and bring the turn back.
-                                            brake_pedal: if opposed_turn { 1.0 } else { 0.0 },
+                                            // Fixture: the foot already where the order or the load
+                                            // asks it. While it builds, a load can outrun it, out of
+                                            // the landing or back into the turn.
+                                            brake_pedal: if opposed_turn {
+                                                1.0
+                                            } else if command == 0.0 && motion == dir {
+                                                load_share.min(1.0)
+                                            } else {
+                                                0.0
+                                            },
                                             ..fresh(&tp)
                                         };
                                         let mut previous = None;
@@ -2927,8 +3070,16 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                             // Fixture: asymmetric loads preserve the total demand.
                                             inp.reactions[0] *= 0.6;
                                             inp.reactions[1] *= 1.4;
-                                            // No ledger: do not manufacture shifting from a synthetic hull reading.
-                                            inp.sensed = None;
+                                            // A reading would have a pull change gear on this
+                                            // synthetic hull.
+                                            let along = if st.reverse { -1.0 } else { 1.0 };
+                                            inp.sensed = (command * along <= 0.0).then(|| {
+                                                Sensed::steady(
+                                                    0.5 * (speeds[0] + speeds[1]),
+                                                    inp.reactions[0] + inp.reactions[1],
+                                                    f32::INFINITY,
+                                                )
+                                            });
                                             let mut preview = st;
                                             let orders =
                                                 driver(&construction(&fp), &tp, &mut preview, &inp);
@@ -2947,7 +3098,7 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                             {
                                                 if command != 0.0 {
                                                     assert!(
-                                                        orders.order.mean_stop_n().is_none(),
+                                                        !preview.steer.holds_mean(),
                                                         "a breached hold cannot suppress either ladder request"
                                                     );
                                                     if command * dir > 0.0 && !orders.shifting {
@@ -2968,10 +3119,14 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                                     );
                                                 }
                                             }
+                                            // Pressed or pressing: a foot let off takes its time.
+                                            let foot = preview.brake_pedal > 0.0
+                                                && preview.brake_pedal >= st.brake_pedal;
                                             let signature = (
+                                                foot,
                                                 orders.clutch_open,
                                                 preview.park,
-                                                orders.order.mean_stop_n().is_some(),
+                                                preview.steer.holds_mean(),
                                                 orders.hold_back,
                                                 orders.input.steer != 0.0,
                                             );
@@ -3108,6 +3263,8 @@ fn no_fuel_or_external_work_cannot_raise_total_kinetic_energy() {
                     };
                     let before = energy(st.omega_e, speeds);
                     let mut inp = input(0.0, steer, speeds, [0.0; 2]);
+                    // Fixture: the Driver feels ground that holds any turn, so every mechanism turns.
+                    inp.sensed = Some(Sensed::steady(0.0, 0.0, f32::INFINITY));
                     // The game's damage model: no served combustion or Driver catch, construction drag remains.
                     inp.supply.task_rate = 1.0;
                     inp.supply.engine_in_action = false;
@@ -3134,8 +3291,7 @@ fn no_fuel_or_external_work_cannot_raise_total_kinetic_energy() {
 /// table is allowed only its declared rounding.
 #[test]
 fn locked_rows_reproduce_authored_radii_within_the_rounding_bound() {
-    let feel = super::super::drive::drive_feel();
-    let wide_steer = (feel.wide_on.0 + feel.tight_on.0) * 0.5;
+    let wide_steer = detents().wide_travel();
     for (fp, drivetrain) in [
         (lab_fp(), lab_drivetrain()),
         (grade_fixture_fp(), tiger_drivetrain()),
@@ -3163,12 +3319,8 @@ fn locked_rows_reproduce_authored_radii_within_the_rounding_bound() {
                     let omega = tp.engine.governed_rpm * RPM_TO_RAD;
                     let mean = dir * omega / (tp.ratio(reverse, gear) / tp.sprocket_radius);
                     let mut st = TransmissionState {
-                        gear,
                         reverse,
-                        omega_e: omega,
-                        launch: LaunchState::Locked,
-                        clutch: ClutchState::In,
-                        ..fresh(&tp)
+                        ..locked_in(&tp, gear, omega)
                     };
                     let inp = input(dir, steer, [mean + c * omega, mean - c * omega], [0.0; 2]);
                     let rep = step(&fp, &tp, &mut st, &inp);
@@ -3195,61 +3347,198 @@ fn locked_rows_reproduce_authored_radii_within_the_rounding_bound() {
     }
 }
 
-/// A lever turns a driven tank toward its own side, and more of it turns the tank more: the part-open
-/// clutch passes the inner belt no more than its share, a free one passes none, and the brake then
-/// slows that belt. Players rely on the order; an inner clutch still driving, or a lever that works
-/// the outer belt, fails. Fixture: one tick from a locked cruise in first gear, each belt against
-/// three quarters of what a closed side clutch passes.
-#[test]
-fn more_lever_turns_a_driven_tank_more() {
-    let (fp, tp) = side_clutch_drivetrain();
-    let DrivePath::Sided { capacity_n, .. } = tp.steer_order(0.0, &fresh(&tp)).path else {
+/// The belt force one side clutch of the fixture passes.
+fn side_clutch_n(tp: &TransmissionParams) -> f32 {
+    let DrivePath::Sided { capacity_n, .. } = tp.steer_order(0.0, false, TurnLimit::Unfelt).path
+    else {
         panic!("the fixture steers by side clutches")
     };
-    let omega = tp.peak_torque_rpm * RPM_TO_RAD;
-    let cruise = omega * tp.sprocket_radius / tp.gears_fwd[0];
-    let turn = |steer: f32| {
-        let mut st = TransmissionState {
-            omega_e: omega,
-            launch: LaunchState::Locked,
-            clutch: ClutchState::In,
-            ..fresh(&tp)
-        };
-        let inp = input(1.0, steer, [cruise; 2], [0.75 * capacity_n; 2]);
-        let report = step(&fp, &tp, &mut st, &inp);
-        (report, tp.turn(&st))
-    };
-    let (straight, readout) = turn(0.0);
-    assert_eq!(readout, Turn::Straight);
-    let [left, right] = straight.next_speeds;
-    // Resolution: f32 publication of two equal belts' solved speeds.
-    assert!((left - right).abs() <= 4.0 * f32::EPSILON * cruise);
-    for pulled in crate::track::side::Side::ALL {
+    capacity_n
+}
+
+/// Fixture: the side-clutch drivetrain in top gear at its peak-torque speed (m/s), on ground gripping
+/// with `grip` of the tank's weight, and what its Driver then lets the belts differ by at a full turn
+/// (m/s, DERIVED: `w·v ≤ corner_share · grip / mass` with `w` the difference over the gauge).
+fn cruising_turn(
+    fp: &FixtureConstruction,
+    tp: &TransmissionParams,
+    grip: f32,
+) -> (TransmissionState, f32, Sensed, f32) {
+    let gear = tp.gears_fwd.len() as u8;
+    let omega_e = tp.peak_torque_rpm * RPM_TO_RAD;
+    let cruise = omega_e * tp.sprocket_radius / tp.ratio(false, gear);
+    let sensed = Sensed::steady(cruise, 0.0, grip * 2.0 * fp.grip.side_weight);
+    let gauge = 2.0 * lab_drivetrain().mount.half_tread_m;
+    let widest = corner_share() * grip * super::super::derive::G * gauge / cruise;
+    assert!(widest < cruise, "the grip, not the belt's rest, bounds it");
+    (locked_in(tp, gear, omega_e), cruise, sensed, widest)
+}
+
+/// A moving turn holds the pulled belt its share of the Driver's limit behind the other, whichever
+/// way the ground works on it: the brake takes off what pushes it on, the clutch makes up what drags
+/// it back. The hull keeps its path on any ground relying on both: without the clutch a dragged belt
+/// falls behind and the tank spins, without the brake a pushed one runs on. Fixture: a lifted
+/// throttle, the other belt kept at its speed for a second, and on the pulled one half of what its
+/// brake takes, or a tenth of what its clutch passes.
+#[test]
+fn a_turn_holds_its_belt_behind_the_other_against_push_and_drag() {
+    let (fp, tp) = side_clutch_drivetrain();
+    let (cruising, cruise, sensed, widest) = cruising_turn(&fp, &tp, 0.7);
+    for pulled in Side::ALL {
         let (inner, outer) = (pulled.index(), 1 - pulled.index());
-        let mut last = 0.0;
-        // Fixture: a quarter, half (the clutch just free), three quarters and the whole of the lever.
-        for travel in [0.25, 0.5, 0.75, 1.0] {
-            let (report, readout) = turn(pulled.sign() * travel);
-            let Turn::Lever {
-                side,
-                clutch,
-                brake,
-            } = readout
-            else {
-                panic!("a pulled lever turns")
+        for ground in [-0.5 * tp.brake_capacity_n, 0.1 * side_clutch_n(&tp)] {
+            for share in [0.25, 0.5, 1.0] {
+                let mut st = cruising;
+                let mut speeds = [cruise; 2];
+                let mut load = [0.0; 2];
+                load[inner] = ground;
+                for _ in 0..crate::sim_tick::seconds(1) {
+                    speeds[outer] = cruise;
+                    let mut inp = input(0.0, pulled.sign() * share, speeds, load);
+                    inp.sensed = Some(sensed);
+                    speeds = step(&fp, &tp, &mut st, &inp).next_speeds;
+                }
+                let behind = speeds[outer] - speeds[inner];
+                // The hold follows the other belt within the interval that moves it.
+                let slack = (speeds[outer] - cruise).abs() + 8.0 * f32::EPSILON * cruise;
+                assert!(
+                    (behind - share * widest).abs() <= slack,
+                    "{share} of a {widest} m/s turn under {ground} N holds {behind} m/s"
+                );
+                assert!(
+                    matches!(tp.turn(&st), Turn::Held { side, .. } if side == pulled),
+                    "the readout names the held side: {:?}",
+                    tp.turn(&st)
+                );
+            }
+        }
+    }
+}
+
+/// A hold never pushes: its brake leaves alone a belt the ground stops short of the hold, and its
+/// clutch one the ground sends past it. The ground's contacts load a belt inside the interval, after
+/// the device is chosen; a row bounded both ways would drive a tank with its brake or engine-brake a
+/// belt through an open clutch. Fixture: a belt a tenth of a metre a second to either side of its
+/// hold, and an impulse that carries it half a metre a second across.
+#[test]
+fn a_hold_brakes_or_drives_and_never_the_other_way() {
+    let (fp, tp) = side_clutch_drivetrain();
+    let (cruising, cruise, sensed, widest) = cruising_turn(&fp, &tp, 0.7);
+    let h = crate::sim_tick::SIM_STEP.solver_dt();
+    for pulled in Side::ALL {
+        for across in [-1.0, 1.0] {
+            let mut speeds = [cruise; 2];
+            speeds[pulled.index()] = cruise - widest - 0.1 * across;
+            let mut inp = input(0.0, pulled.sign(), speeds, [0.0; 2]);
+            inp.sensed = Some(sensed);
+            let mut state = DriveState {
+                transmission: cruising,
+                speeds,
+                phases: [0.0; 2],
             };
-            assert_eq!(side, pulled);
-            let faster = report.next_speeds[outer] - report.next_speeds[inner];
-            assert!(faster > last, "{travel} of the lever turns by {faster} m/s");
-            last = faster;
-            // Resolution: f32 publication of the solved force.
-            let slack = 8.0 * f32::EPSILON * capacity_n;
-            let bound = clutch * capacity_n - brake * tp.brake_capacity_n;
+            let construction = construction(&fp);
+            let orders = prepare_orders(&construction, &tp, &mut state.transmission, &inp);
+            let prepared = prepare_advance(&construction, &tp, &state, &orders, h);
+            let mut impulses = [0.0; 2];
+            impulses[pulled.index()] = f64::from(0.5 * across * fp.inertia);
+            let solved = prepared
+                .mechanical
+                .solve(impulses, &mut WarmStart::default());
+            let free = f64::from(speeds[pulled.index()] + 0.5 * across);
+            let end = solved.speeds[pulled.index() + 1];
+            // Resolution: the fixture's f32 sums.
             assert!(
-                (report.forces[inner] - bound).abs() <= slack,
-                "at {travel} of the lever the slipping inner belt gets its clutch's share less its \
-                 brake's, {bound} N: {:?}",
-                report.forces
+                (end - free).abs() <= f64::from(4.0 * f32::EPSILON * cruise),
+                "a belt the ground takes to {free} m/s ends at {end}"
+            );
+        }
+    }
+}
+
+/// Where the foot slows a turn's held belt faster than the turn asks, the clutch carries the belt at
+/// its hold, interval after interval, and the lever leaves the brake to the foot. A held turn down a
+/// slope relies on it to keep one device, since every change of device drops the solve's start. Mutant: a
+/// hold chosen by the ground alone, which brakes the belt further and then drives it back. Fixture: the
+/// cruising turn at its hold, on ground that lets the belts part by a third of their speed and a slope
+/// worth a side brake that pushes both alike; a second for the foot to come down, and one more.
+#[test]
+fn the_foot_and_a_turns_lever_share_a_belt_without_hunting() {
+    let (fp, tp) = side_clutch_drivetrain();
+    let (grip, slope) = (2.0, tp.brake_capacity_n);
+    let (transmission, cruise, _, widest) = cruising_turn(&fp, &tp, grip);
+    let sensed = Sensed::steady(cruise, -slope, grip * 2.0 * fp.grip.side_weight);
+    let construction = construction(&fp);
+    let h = crate::sim_tick::SIM_STEP.solver_dt();
+    let down = crate::sim_tick::seconds(1);
+    for pulled in Side::ALL {
+        let mut speeds = [cruise; 2];
+        speeds[pulled.index()] -= widest;
+        let mut state = DriveState {
+            transmission,
+            speeds,
+            phases: [0.0; 2],
+        };
+        for tick in 0..2 * down {
+            let mut inp = input(0.0, pulled.sign(), state.speeds, [-0.5 * slope; 2]);
+            inp.sensed = Some(sensed);
+            let orders = prepare_orders(&construction, &tp, &mut state.transmission, &inp);
+            for _ in 0..crate::sim_tick::SIM_STEP.substeps.get() {
+                let prepared = prepare_advance(&construction, &tp, &state, &orders, h);
+                let clutches = &prepared.mechanical.clutches;
+                assert!(
+                    tick < down || clutches.iter().any(|&(_, closed)| !closed),
+                    "{pulled:?}: the lever took the brake at tick {tick}, {:?}",
+                    state.speeds
+                );
+                let solved = (prepared.mechanical).solve([0.0; 2], &mut WarmStart::default());
+                finish_advance(&tp, &mut state, &prepared, &solved, h);
+            }
+        }
+    }
+}
+
+/// The key against the motion asks for the hardest turn, in either ladder and with the brake key as
+/// with the opposite one; every other turn stays inside the grip. A player brakes round a corner
+/// relying on the first and keeps the path relying on the second. Fixture: ground slippery enough to
+/// bound a turn at both ladders' governed speeds.
+#[test]
+fn only_the_key_against_the_motion_lifts_the_turns_limit() {
+    let (fp, tp) = side_clutch_drivetrain();
+    let grip = 0.05 * 2.0 * fp.grip.side_weight;
+    for reverse in [false, true] {
+        let dir = if reverse { -1.0 } else { 1.0 };
+        let speed = tp.governed_speed(reverse);
+        let behind = |command: f32, brake: bool| {
+            let mut state = TransmissionState {
+                reverse,
+                gear: if reverse {
+                    tp.gears_rev.len() as u8
+                } else {
+                    tp.gears_fwd.len() as u8
+                },
+                ..fresh(&tp)
+            };
+            let mut inp = input(command, 1.0, [dir * speed; 2], [0.0; 2]);
+            inp.sensed = Some(Sensed::steady(dir * speed, 0.0, grip));
+            if brake {
+                inp.intent = DriveIntent::Brake;
+            }
+            let order = driver(&construction(&fp), &tp, &mut state, &inp).order;
+            order
+                .pulled()
+                .expect("a felt turn holds a belt")
+                .behind(speed)
+        };
+        for (command, brake, hardest) in [
+            (dir, false, false),
+            (0.0, false, false),
+            (-dir, false, true),
+            (0.0, true, true),
+        ] {
+            assert_eq!(
+                behind(command, brake) == speed,
+                hardest,
+                "reverse={reverse} command={command} brake={brake}"
             );
         }
     }
@@ -3257,9 +3546,9 @@ fn more_lever_turns_a_driven_tank_more() {
 
 /// Positive steer yaws the hull right, its left belt outrunning its right, whichever way the tank
 /// drives and whatever mechanism turns it: one key means one yaw to a player changing tanks. A
-/// lever bound to its key's side yaws the other way in reverse, and a display naming the key
-/// instead of the lever pulled names the belt that is not slowed. Fixture: one tick from a locked
-/// cruise in first gear of either ladder.
+/// belt held on its key's side yaws the other way in reverse, and a display naming the key instead of
+/// the held belt names the one that is not slowed. Fixture: one tick from a locked cruise in first
+/// gear of either ladder, on ground that holds any turn.
 #[test]
 fn steer_yaws_the_hull_its_own_way_in_both_directions() {
     for (fp, tp) in class_drivetrains() {
@@ -3275,17 +3564,18 @@ fn steer_yaws_the_hull_its_own_way_in_both_directions() {
                     clutch: ClutchState::In,
                     ..fresh(&tp)
                 };
-                let inp = input(dir, steer, [cruise; 2], [0.0; 2]);
+                let mut inp = input(dir, steer, [cruise; 2], [0.0; 2]);
+                inp.sensed = Some(Sensed::steady(cruise, 0.0, f32::INFINITY));
                 let speeds = step(&fp, &tp, &mut st, &inp).next_speeds;
                 assert!(
                     (speeds[0] + speeds[1]) * dir > 0.0 && (speeds[0] - speeds[1]) * steer > 0.0,
                     "reverse={reverse} steer={steer}: belts at {speeds:?}"
                 );
-                if let Turn::Lever { side, .. } = tp.turn(&st) {
-                    let [pulled, other] = [side.index(), 1 - side.index()].map(|i| speeds[i].abs());
+                if let Turn::Held { side, .. } = tp.turn(&st) {
+                    let [held, other] = [side.index(), 1 - side.index()].map(|i| speeds[i].abs());
                     assert!(
-                        pulled < other,
-                        "the display names the slowed belt's lever, not {side:?}: {speeds:?}"
+                        held < other,
+                        "the display names the slowed belt, not {side:?}: {speeds:?}"
                     );
                 }
             }
@@ -3293,12 +3583,12 @@ fn steer_yaws_the_hull_its_own_way_in_both_directions() {
     }
 }
 
-/// A full lever stops the inner belt of a slow tank and holds it while the engine drives the outer
+/// A full turn stops the inner belt of a slow tank and holds it while the engine drives the outer
 /// one round it; a service stop then rests both. Players rely on the tightest turn being about a
 /// standing track. A clutch that still drives the inner belt, or a brake it overcomes, never stops
 /// it.
 #[test]
-fn a_full_lever_at_low_speed_turns_about_the_inner_belt() {
+fn a_full_turn_at_low_speed_goes_about_the_inner_belt() {
     let (fp, tp) = side_clutch_drivetrain();
     let mut st = fresh(&tp);
     let mut speeds = [0.0; 2];
@@ -3318,33 +3608,85 @@ fn a_full_lever_at_low_speed_turns_about_the_inner_belt() {
     assert_eq!(drive(3, 0.0, 0.0, DriveIntent::Brake), ([0.0; 2], true));
 }
 
-/// Side clutches give the engine nothing to turn the tank with at rest: without throttle a pulled
-/// lever moves nothing and the park lever keeps its hold on a grade. A steering request that
-/// releases park rolls the tank; one that asks the engine for speed creeps it.
+/// The turn key alone turns a parked tank on side clutches the key's way, in first gear of the ladder
+/// it stands in: one belt held at rest, the other driven round it, and neither rolling back on a
+/// grade. A player aims the hull by it. A Driver who parks or brakes the tank under its turn leaves it
+/// standing, and one who takes the launch's gear drives round in a higher one. Fixture: a grade each
+/// way within half of a side brake, and five seconds to spool up and take up.
 #[test]
-fn a_lever_at_rest_without_throttle_moves_nothing() {
+fn the_turn_key_alone_turns_a_tank_at_rest_about_one_belt() {
     let (fp, tp) = side_clutch_drivetrain();
-    for steer in [-1.0, -0.5, 0.25, 1.0] {
-        // Fixture: grades within the side brakes' static hold.
-        for load in [0.0, 0.5 * tp.brake_capacity_n, -0.5 * tp.brake_capacity_n] {
-            let mut st = TransmissionState {
-                park: true,
-                ..fresh(&tp)
-            };
-            for _ in 0..crate::sim_tick::seconds(1) {
-                let report = step(&fp, &tp, &mut st, &input(0.0, steer, [0.0; 2], [load; 2]));
-                assert_eq!(
-                    report.next_speeds, [0.0; 2],
-                    "lever {steer} against {load} N"
+    for reverse in [false, true] {
+        let dir = if reverse { -1.0 } else { 1.0 };
+        for steer in [-1.0, 1.0] {
+            for load in [0.0, 0.5 * tp.brake_capacity_n, -0.5 * tp.brake_capacity_n] {
+                let mut st = TransmissionState {
+                    reverse,
+                    park: true,
+                    ..fresh(&tp)
+                };
+                let mut speeds = [0.0; 2];
+                for _ in 0..crate::sim_tick::seconds(5) {
+                    let mut inp = input(0.0, steer, speeds, [load; 2]);
+                    let mean = 0.5 * (speeds[0] + speeds[1]);
+                    inp.sensed = Some(Sensed::steady(mean, 2.0 * load, f32::INFINITY));
+                    speeds = step(&fp, &tp, &mut st, &inp).next_speeds;
+                    assert!(
+                        speeds.iter().all(|speed| dir * speed >= 0.0),
+                        "reverse={reverse} steer={steer} load={load}: rolled back at {speeds:?}"
+                    );
+                }
+                let held = usize::from((steer > 0.0) != reverse);
+                assert!(
+                    st.gear == 1
+                        && speeds[held] == 0.0
+                        && speeds[1 - held].abs() > park_engage_speed()
+                        && steer * (speeds[0] - speeds[1]) > 0.0,
+                    "reverse={reverse} steer={steer} load={load}: gear {} at {speeds:?}",
+                    st.gear
                 );
-                assert!(st.park && !report.driving);
             }
         }
     }
 }
 
+/// A turn key held alone from speed is one motion: the tank coasts round, changes down once, and goes
+/// on about a belt at rest. A player comes about on it without a pedal. A Driver who settles or parks
+/// a tank its turn still drives stops it on the way, and one who judges the gear by each tick's speed
+/// changes it again. Fixture: every gear above first near its governed speed, on a hull its belts
+/// carry, and a minute to come round.
+#[test]
+fn a_turn_held_from_speed_comes_round_about_one_belt() {
+    let (fp, tp) = side_clutch_drivetrain();
+    let omega_e = 0.9 * tp.engine.governed_rpm * RPM_TO_RAD;
+    for gear in 2..=tp.gears_fwd.len() as u8 {
+        let mut st = locked_in(&tp, gear, omega_e);
+        let mut hull = RidingHull::new(&fp, omega_e * tp.sprocket_radius / tp.ratio(false, gear));
+        let (mut cuts, mut cutting) = (0, false);
+        for _ in 0..crate::sim_tick::seconds(60) {
+            let report = hull.drive(&fp, &tp, &mut st, 0.0, 1.0);
+            cuts += usize::from(report.shifting && !cutting);
+            cutting = report.shifting;
+            assert!(
+                st.brake_pedal == 0.0 && (!st.park || cutting),
+                "gear {gear}: the Driver stopped a turning tank at {:?}",
+                hull.belts
+            );
+        }
+        assert!(
+            cuts == 1
+                && st.gear == 1
+                && hull.belts[1] == 0.0
+                && hull.belts[0] > park_engage_speed(),
+            "gear {gear}: {cuts} changes to gear {}, belts at {:?}",
+            st.gear,
+            hull.belts
+        );
+    }
+}
+
 /// The main clutch sits above both side clutches: with both slipping the crank passes the main
-/// clutch's rating and no more, and with one free, what the other side's clutch passes. The engine
+/// clutch's rating and no more, and with one belt held at rest, what the other side's passes. The engine
 /// relies on the first in every launch; bounding each side alone would pass their sum. Fixture: a
 /// crank at governed speed over belts at rest, so every closed clutch slips through the interval.
 #[test]
@@ -3356,15 +3698,12 @@ fn the_main_clutch_bounds_the_sum_of_both_side_clutches() {
     let passed = |steer: f32| {
         let mut st = TransmissionState {
             omega_e: omega,
-            launch: LaunchState::Locked,
+            launch: LaunchState::TakingUp,
             clutch: ClutchState::Slip,
             ..fresh(&tp)
         };
-        let inp = input(1.0, steer, [0.0; 2], [0.0; 2]);
+        let inp = felt_free_at_rest(input(1.0, steer, [0.0; 2], [0.0; 2]));
         let controls = driver(&construction, &tp, &mut st, &inp);
-        let DrivePath::Sided { capacity_n, .. } = controls.order.path else {
-            panic!("the fixture steers by side clutches")
-        };
         let [fuel, catch, drag] = engine_torques(&tp, inp.supply, omega, 1.0);
         let (_, torque, _) = advance_rows(
             &construction,
@@ -3375,7 +3714,8 @@ fn the_main_clutch_bounds_the_sum_of_both_side_clutches() {
             &mut WarmStart::default(),
             h,
         );
-        (torque, capacity_n * tp.sprocket_radius / tp.gears_fwd[0])
+        let side = side_clutch_n(&tp) * tp.sprocket_radius / tp.gears_fwd[0];
+        (torque, side)
     };
     for (steer, main_rules) in [(0.0, true), (1.0, false), (-1.0, false)] {
         let (torque, side) = passed(steer);
@@ -3384,7 +3724,7 @@ fn the_main_clutch_bounds_the_sum_of_both_side_clutches() {
         // Resolution: f64 solve, f32 publication.
         assert!(
             (torque - rating).abs() <= 8.0 * f32::EPSILON * rating,
-            "lever {steer}: the crank passes {torque} N m against {rating}"
+            "steer {steer}: the crank passes {torque} N m against {rating}"
         );
     }
 }
@@ -3543,9 +3883,7 @@ fn supported_driver_handover_keeps_support_through_an_unequal_ground_steer_ramp(
                 let mut largest_coupled_load = 0.0_f32;
                 let mut parked = false;
                 for tick in 0..crate::sim_tick::seconds(2) {
-                    let wide = (super::super::drive::drive_feel().wide_on.0
-                        + super::super::drive::drive_feel().tight_on.0)
-                        * 0.5;
+                    let wide = detents().wide_travel();
                     let steer = if tick
                         < crate::sim_tick::ticks(std::time::Duration::from_millis(125))
                     {
@@ -3661,9 +3999,7 @@ fn affine_ground_energy_account_covers_launch_staff_and_latched_states() {
                     };
                     let mut speeds = [1.0, -0.5]; // Fixture incompatible crank/mean/difference entry.
                     for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_millis(750)) {
-                        let wide = (super::super::drive::drive_feel().wide_on.0
-                            + super::super::drive::drive_feel().tight_on.0)
-                            * 0.5;
+                        let wide = detents().wide_travel();
                         let steer = if tick
                             < crate::sim_tick::ticks(std::time::Duration::from_millis(250))
                         {
@@ -3679,6 +4015,8 @@ fn affine_ground_energy_account_covers_launch_staff_and_latched_states() {
                         inp.reaction_slopes = [80.0, 800_000.0]; // Fixture unequal affine contacts.
                         inp.supply.control_authority = staffed;
                         inp.supply.engine_in_action = false; // The game's damage model: no combustion or catch.
+                        // Fixture: the Driver feels ground that holds any turn.
+                        inp.sensed = Some(Sensed::steady(0.0, 0.0, f32::INFINITY));
                         let mut state = DriveState {
                             transmission: st,
                             speeds,
@@ -3834,7 +4172,7 @@ fn an_overloaded_sliding_hold_returns_every_driver_authority() {
                     _ => unreachable!(),
                 }
                 let orders = driver(&construction(&fp), &tp, &mut st, &inp);
-                let held = orders.order.mean_stop_n().is_some();
+                let held = st.steer.holds_mean();
                 match path {
                     0 => assert!(orders.propulsive > 0.0 && !held),
                     1 | 3 => {
@@ -3844,6 +4182,9 @@ fn an_overloaded_sliding_hold_returns_every_driver_authority() {
                                 &tp,
                                 &st,
                                 &orders,
+                                orders
+                                    .order
+                                    .foot(st.brake_pedal, inp.speeds.map(|speed| dir * speed)),
                                 f64::from(tp.brake_capacity_n * DT),
                                 f64::from(DT),
                             )
@@ -3907,45 +4248,159 @@ fn free_belts_gain_force_times_tick_duration_over_inertia() {
     }
 }
 
-/// Initial launch selection belongs to the player's first propulsive demand. The Driver must
-/// see Unchosen after idle settling, including a mechanically locked substep; identical demand
-/// and current load must choose the same ratio after different settle histories.
+/// A tank at rest launches in the gear the pedal and the load call for, whatever brought it there: a
+/// launch in the gear it came to rest in crawls, or waits to buy another. Released, or held up with the
+/// key down, in gear or in the middle of a cut, it takes a fresh tank's gear. Mutants: a rest that keeps
+/// the old gear, always or under a held key, or the gear a cut was buying, and an idle lock that chooses
+/// one.
 /// The game's damage model: one history settles with its engine knocked out, then repairs it.
+/// Fixture: a grade of a tenth of the weight, which stops the tank coasting in its top gear.
 #[test]
-fn idle_settling_preserves_the_free_launch_choice() {
+fn a_tank_at_rest_launches_alike_after_every_stop() {
     for (fp, tp) in class_drivetrains() {
-        let mut choices = Vec::new();
-        // Fixture: a resting crank and stored crank/belt motion entering the parked state.
-        for (crank, mut speeds) in [
-            (0.0, [0.0; 2]),
-            (tp.engine.governed_rpm * RPM_TO_RAD, [0.2, -0.1]),
-        ] {
-            let mut state = TransmissionState {
-                omega_e: crank,
-                ..fresh(&tp)
-            };
-            for tick in 0..crate::sim_tick::seconds(4) {
-                let mut idle = input(0.0, 0.0, speeds, [0.0; 2]);
-                idle.supply.engine_in_action = crank != 0.0 || tick >= 128;
-                let report = step(&fp, &tp, &mut state, &idle);
-                speeds = report.next_speeds;
-                assert_eq!(
-                    state.launch,
-                    LaunchState::Unchosen,
-                    "idle mechanical lock cannot select a launch"
-                );
+        let load = 0.1 * fp.grip.side_weight;
+        let top = tp.gears_fwd.len() as u8;
+        let governed = tp.engine.governed_rpm * RPM_TO_RAD;
+        let coasting = locked_in(&tp, top, governed);
+        let cutting = TransmissionState {
+            launch: LaunchState::TakingUp,
+            shift_ticks: tp.shift_ticks.get(),
+            ..coasting
+        };
+        let crank = |omega_e| TransmissionState {
+            omega_e,
+            ..fresh(&tp)
+        };
+        let settling = crate::sim_tick::seconds(20);
+        let choices = [
+            (crank(0.0), [0.0; 2], settling),
+            (crank(governed), [0.2, -0.1], settling),
+            (coasting, [tp.governed_speed(false); 2], settling),
+            (coasting, [0.0; 2], 0),
+            (cutting, [0.0; 2], 0),
+        ]
+        .map(|(mut state, mut speeds, released)| {
+            let knocked_out = state.omega_e == 0.0;
+            for tick in 0..released {
+                let mut idle = input(0.0, 0.0, speeds, [load; 2]);
+                idle.supply.engine_in_action = !knocked_out || tick >= crate::sim_tick::seconds(4);
+                speeds = step(&fp, &tp, &mut state, &idle).next_speeds;
             }
-            assert!(state.park);
             assert_eq!(speeds, [0.0; 2]);
-            let demand = felt_at_rest(input(1.0, 0.0, speeds, [0.0; 2]));
-            step(&fp, &tp, &mut state, &demand);
+            let mut demand = input(1.0, 0.0, speeds, [load; 2]);
+            demand.sensed = Some(Sensed::steady(0.0, 2.0 * load, f32::INFINITY));
+            // What is left of a cut runs out before the choice.
+            for _ in 0..=state.shift_ticks {
+                step(&fp, &tp, &mut state, &demand);
+            }
             assert_eq!(state.launch, LaunchState::TakingUp);
-            choices.push(state.gear);
+            state.gear
+        });
+        assert!(choices[0] < top, "the fixture's top gear is no launch gear");
+        assert_eq!(choices, [choices[0]; 5], "launches after each stop");
+    }
+}
+
+/// The game's damage model: with its engine out of action a tank nose down on a slope rolls off in the
+/// gear it stands in under a held travel key, so the engine drags at its belts and the Driver's ceiling
+/// holds that gear's crank speed. A player whose engine is out relies on it not to run away. Mutant: a
+/// clutch that waits open for a gear nobody can choose. Fixture: a slope pulling a fifth of the weight,
+/// held for as long as takes a free hull to twice the ceiling.
+#[test]
+fn an_engine_out_of_action_holds_the_tank_back_under_a_held_key() {
+    for (fp, tp) in class_drivetrains() {
+        for dir in [1.0, -1.0] {
+            let mut state = TransmissionState {
+                reverse: dir < 0.0,
+                omega_e: 0.0,
+                ..TransmissionState::from_spec(&tp)
+            };
+            let k = tp.ratio(state.reverse, state.gear) / tp.sprocket_radius;
+            let ceiling = tp.engine.crank_limit_rpm * RPM_TO_RAD / k;
+            let mut hull = RidingHull::new(&fp, 0.0);
+            hull.slope_n = -dir * 0.2 * 2.0 * fp.grip.side_weight;
+            hull.supply = DriveSupply {
+                task_rate: 0.0,
+                engine_in_action: false,
+                ..DriveSupply::WHOLE
+            };
+            let free = 2.0 * ceiling / (0.2 * super::super::derive::G);
+            let mut dragged = 0.0;
+            for _ in 0..(free / DT).ceil() as usize {
+                let report = hull.drive(&fp, &tp, &mut state, dir, 0.0);
+                assert_ne!(state.clutch, ClutchState::Out, "at {:?}", hull.belts);
+                dragged += dir * report.gear_forces.iter().sum::<f32>();
+            }
+            assert!(dragged < 0.0, "the engine drove the tank on");
+            // Resolution: a hundredth, for f32 integration at the ceiling.
+            assert!(
+                hull.belts.iter().all(|belt| dir * belt <= 1.01 * ceiling),
+                "{:?} m/s past a ceiling of {ceiling}",
+                hull.belts
+            );
         }
-        assert_eq!(
-            choices[0], choices[1],
-            "the same throttle and load must choose the same launch after either settle history"
+    }
+}
+
+/// A tank turning on the spot about its middle is at rest, though its belts move: the travel key that
+/// follows launches in the gear it calls for. Mutant: rest read off the belts alone, which keeps the
+/// gear the tank coasted down in.
+#[test]
+fn a_turn_on_the_spot_ends_the_launch() {
+    for (fp, tp) in mean_hold_drivetrains() {
+        let mut state = TransmissionState {
+            gear: tp.gears_fwd.len() as u8,
+            launch: LaunchState::Locked,
+            steer: HELD,
+            ..fresh(&tp)
+        };
+        let turning = input(0.0, 1.0, [0.2, -0.2], [0.0; 2]); // Fixture: a turn about the middle.
+        step(&fp, &tp, &mut state, &turning);
+        assert!(state.steer.holds_mean());
+        assert_eq!(state.launch, LaunchState::Unchosen);
+    }
+}
+
+/// A pull that has not moved the tank keeps its gear until it buys another, and then keeps that one. A
+/// player pushing an obstacle hears one change down; a free choice reopened at every tick of rest
+/// follows each swing of the load. Fixture: belts an obstacle holds, and a load felt light, then past
+/// what the light load's launch gear holds until the cut closes, as the Driver feels nothing through
+/// one, then light again.
+#[test]
+fn a_pull_held_at_rest_does_not_hunt_between_gears() {
+    for (fp, tp) in class_drivetrains() {
+        let obstacle = [fp.grip.side_weight; 2];
+        let pull = |state: &mut TransmissionState, load: f32| {
+            let mut demand = input(1.0, 0.0, [0.0; 2], obstacle);
+            demand.sensed = Some(Sensed::steady(0.0, load, f32::INFINITY));
+            step(&fp, &tp, state, &demand);
+        };
+        let launched = |load: f32| {
+            let mut state = fresh(&tp);
+            pull(&mut state, load);
+            state
+        };
+        let mut state = launched(0.0);
+        let light = state.gear;
+        // Fixture: loads a hundredth of the weight apart.
+        let heavy = (1..=100_u8)
+            .map(|share| 0.02 * f32::from(share) * fp.grip.side_weight)
+            .find(|&load| launched(load).gear != light)
+            .expect("a load past the light launch gear");
+        pull(&mut state, heavy);
+        assert!(
+            state.gear != light && state.shift_ticks > 0,
+            "a pull at rest changes gear only by a cut"
         );
+        let bought = state.gear;
+        for _ in 0..=state.shift_ticks {
+            pull(&mut state, heavy);
+        }
+        assert_eq!((state.gear, state.shift_ticks), (bought, 0));
+        for tick in 0..crate::sim_tick::seconds(4) {
+            pull(&mut state, 0.0);
+            assert_eq!(state.gear, bought, "tick {tick}");
+        }
     }
 }
 

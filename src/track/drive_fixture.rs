@@ -5,9 +5,9 @@ use super::contact::forces;
 use super::drive::{DriveAxes, DriveIntent};
 use super::driver::Sensed;
 use super::transmission::{
-    ClutchState, DriveConstruction, DriveMount, DriveSupply, SteeringSpec, TransmissionInput,
-    TransmissionParams, TransmissionReport, TransmissionState, drag_throttle_release,
-    motoring_drag_base_share, price_driver_force,
+    ClutchState, DriveConstruction, DriveMount, DriveSupply, LaunchState, SteeringSpec,
+    TransmissionInput, TransmissionParams, TransmissionReport, TransmissionState,
+    drag_throttle_release, motoring_drag_base_share, price_driver_force,
 };
 use crate::provenance::{Provenance, Sourced};
 use crate::spec::{BrakeRating, BrakesSpec, EngineSpec, GearboxSpec, TransmissionSpec};
@@ -67,7 +67,7 @@ pub(crate) fn ground() -> crate::ground_field::ContactGround {
     crate::ground_field::ContactGround {
         grip: 0.65,
         rolling_resistance: 0.04,
-        shear_length_m: 0.010,
+        elastic_length_m: 0.010,
     }
 }
 
@@ -311,21 +311,22 @@ pub(crate) fn compact_sheet() -> (FixtureConstruction, FixtureDrivetrain) {
 }
 
 /// Fixture: the lab's engine and gearbox under side clutches. In first gear one of them passes less
-/// than the main clutch does and both together more (DERIVED 160 and 320 kN against 243 kN); a side
-/// brake is worth about a quarter of the lab's weight.
+/// than the main clutch does and both together more (DERIVED 160 and 320 kN against 243 kN).
 pub(crate) fn side_clutch_drivetrain() -> (FixtureConstruction, TransmissionParams) {
+    (lab_fp(), side_clutched_lab(160_000.0))
+}
+
+/// Fixture: the lab under side clutches passing `clutch_n` of belt force each; a side brake is worth
+/// about a quarter of the lab's weight.
+pub(crate) fn side_clutched_lab(clutch_n: f32) -> TransmissionParams {
     let mut drivetrain = lab_drivetrain();
     drivetrain.spec.steering = SteeringSpec::ClutchBrake {
-        clutch_capacity: Sourced(160_000.0),
-        clutch_free_at: Sourced(0.5),
+        clutch_capacity: Sourced(clutch_n),
     };
     drivetrain.spec.brakes.rating = BrakeRating::Capacity(Sourced(61_000.0));
-    (
-        lab_fp(),
-        drivetrain
-            .admit()
-            .expect("the side-clutch drivetrain must be admitted"),
-    )
+    drivetrain
+        .admit()
+        .expect("the side-clutch drivetrain must be admitted")
 }
 
 /// Fixture: a tick with no sampled ground load, which the contact solve alone loads, and no
@@ -391,10 +392,93 @@ pub(crate) fn input(
     }
 }
 
+/// Fixture: a hull that its belts carry, for a test whose belts must move the tank and answer to it. It
+/// is on the level and rolls freely unless the test gives it a slope or a rolling resistance. Each belt
+/// grips in proportion to its slip up to half the grip; the hull turns about its centre with its mass a
+/// half-tread out, against a seventh of the grip.
+pub(crate) struct RidingHull {
+    /// Its centre's speed (m/s), and what its turning adds at the left belt and takes at the right.
+    pub(crate) speed: f32,
+    pub(crate) turning: f32,
+    mass_kg: f32,
+    pub(crate) grip_n: f32,
+    /// What a slope takes along its heading, against forward travel (N).
+    pub(crate) slope_n: f32,
+    /// The ground's rolling resistance past the fade (N).
+    pub(crate) rolling_n: f32,
+    pub(crate) belts: [f32; 2],
+    pub(crate) supply: DriveSupply,
+}
+
+impl RidingHull {
+    pub(crate) fn new(fp: &FixtureConstruction, speed: f32) -> Self {
+        let weight = 2.0 * fp.grip.side_weight;
+        Self {
+            speed,
+            turning: 0.0,
+            mass_kg: weight / super::derive::G,
+            grip_n: fp.ground_grip * weight,
+            slope_n: 0.0,
+            rolling_n: 0.0,
+            belts: [speed; 2],
+            supply: DriveSupply::WHOLE,
+        }
+    }
+
+    /// One tick of the Driver and the drivetrain under `throttle` and `steer`, and of the hull.
+    pub(crate) fn drive(
+        &mut self,
+        fp: &FixtureConstruction,
+        tp: &TransmissionParams,
+        state: &mut TransmissionState,
+        throttle: f32,
+        steer: f32,
+    ) -> TransmissionReport {
+        let dt = crate::sim_tick::SIM_STEP.dt();
+        // Half of what would carry the whole hull to a belt's speed within the tick.
+        let slope = 0.5 * self.mass_kg / dt;
+        let slip = [
+            self.belts[0] - self.speed - self.turning,
+            self.belts[1] - self.speed + self.turning,
+        ];
+        let most = 0.5 * self.grip_n;
+        let reactions = slip.map(|slip| (slope * slip).clamp(-most, most));
+        let mut inp = input(throttle, steer, self.belts, reactions);
+        inp.supply = self.supply;
+        inp.reaction_slopes = reactions.map(|force| if force.abs() < most { slope } else { 0.0 });
+        let rolled = forces::rolling_resistance(self.rolling_n, self.speed);
+        inp.sensed = Some(
+            Sensed::steady(self.speed, self.slope_n, self.grip_n)
+                .rolling_on(rolled, self.rolling_n),
+        );
+        let report = step(fp, tp, state, &inp);
+        let push = [0, 1].map(|i| {
+            reactions[i] + inp.reaction_slopes[i] * (report.next_speeds[i] - self.belts[i])
+        });
+        self.belts = report.next_speeds;
+        self.speed += (push[0] + push[1] - self.slope_n - rolled) / self.mass_kg * dt;
+        let turned = self.turning + (push[0] - push[1]) / self.mass_kg * dt;
+        let resisted = self.grip_n / 7.0 / self.mass_kg * dt;
+        self.turning = turned.signum() * (turned.abs() - resisted).max(0.0);
+        report
+    }
+}
+
 pub(crate) fn fresh(tp: &TransmissionParams) -> TransmissionState {
     TransmissionState {
         park: false,
         ..TransmissionState::from_spec(tp)
+    }
+}
+
+/// Fixture: `gear` launched and driven through its held clutch, the crank at `omega_e` (rad/s).
+pub(crate) fn locked_in(tp: &TransmissionParams, gear: u8, omega_e: f32) -> TransmissionState {
+    TransmissionState {
+        gear,
+        clutch: ClutchState::In,
+        launch: LaunchState::Locked,
+        omega_e,
+        ..fresh(tp)
     }
 }
 

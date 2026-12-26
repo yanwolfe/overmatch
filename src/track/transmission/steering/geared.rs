@@ -3,6 +3,65 @@
 //! gear's, so it holds at any belt speed, and an open or idle gearbox leaves a turn on the spot.
 
 use super::*;
+use crate::provenance::Labelled;
+
+/// The pedal travel that takes each detent, one feel for every steering gear.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Detents {
+    pub(crate) wide_on: Labelled<f32>,
+    pub(crate) tight_on: Labelled<f32>,
+}
+
+impl Detents {
+    const PATH: &str = "assets/driving/steering_gear.ron";
+
+    /// The shipped data before [`Self::validate`] has admitted it.
+    fn shipped() -> Self {
+        crate::provenance::from_shipped_str(
+            Self::PATH,
+            include_str!("../../../../assets/driving/steering_gear.ron"),
+        )
+        .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    fn validate(&self) {
+        let (wide, tight) = (&self.wide_on, &self.tight_on);
+        assert!(
+            0.0 < wide.value && wide.value < tight.value && tight.value < 1.0,
+            "{}: author ordered wide_on < tight_on within (0, 1)",
+            Self::PATH
+        );
+        assert!(
+            [wide, tight]
+                .iter()
+                .all(|on| matches!(on.label, Provenance::Taste(_))),
+            "{}: wide_on and tight_on must be labelled Taste; say how the pedal feels",
+            Self::PATH
+        );
+        assert!(
+            dead() <= wide.value,
+            "{}: author wide_on at or past assets/driving/actuation.ron's dead, so an engaged \
+             detent always asks the engine for its turn",
+            Self::PATH
+        );
+    }
+
+    /// A travel that holds the wide detent, half way along its band.
+    #[cfg(test)]
+    pub(crate) fn wide_travel(&self) -> f32 {
+        0.5 * (self.wide_on.value + self.tight_on.value)
+    }
+}
+
+pub(crate) fn detents() -> &'static Detents {
+    static DATA: std::sync::LazyLock<Detents> = std::sync::LazyLock::new(|| {
+        let data = Detents::shipped();
+        data.validate();
+        data
+    });
+    &DATA
+}
 
 /// The admitted steering gear.
 #[derive(Clone, Debug)]
@@ -20,11 +79,11 @@ pub(crate) struct Geared {
 /// The detent a pedal's travel selects, none straight.
 pub(super) fn detent(steer: f32) -> Option<Detent> {
     let travel = steer.abs();
-    let feel = crate::track::drive::drive_feel();
-    if travel >= feel.tight_on.0 {
+    let on = detents();
+    if travel >= on.tight_on.value {
         Some(Detent::Tight)
     } else {
-        (travel >= feel.wide_on.0).then_some(Detent::Wide)
+        (travel >= on.wide_on.value).then_some(Detent::Wide)
     }
 }
 
@@ -37,6 +96,7 @@ impl Geared {
         neutral_hold: Option<&Provenance>,
         on: &Fitting,
     ) -> Result<Self, BevyError> {
+        let _ = detents();
         let ladders = [
             ("Geared.radii", on.gears_fwd, radii[0]),
             ("Geared.reverse_radii", on.gears_rev, radii[1]),
@@ -144,31 +204,23 @@ impl Geared {
         })
     }
 
-    fn path(&self, ratio: f32, neutral_hold: bool) -> DrivePath {
+    fn path(&self, ratio: f32) -> DrivePath {
         DrivePath::Tied {
             ratio,
             capacity_n: self.capacity_n,
-            mean_stop_n: neutral_hold.then(|| {
-                self.neutral_hold_n
-                    .expect("only a gearbox with a brake of its own latches it")
-            }),
+            mean_stop_n: self.neutral_hold_n,
         }
     }
 
     pub(super) fn paths(&self) -> Vec<DrivePath> {
         [0.0, self.crank_ratio.0, self.crank_ratio.1]
-            .map(|ratio| self.path(ratio, false))
+            .map(|ratio| self.path(ratio))
             .to_vec()
     }
 
     /// The tie follows the steer's own sign in either travel direction: the steering shaft is
     /// independent of the gearbox.
-    pub(super) fn order(
-        &self,
-        tp: &TransmissionParams,
-        steer: f32,
-        neutral_hold: bool,
-    ) -> SteerOrder {
+    pub(super) fn order(&self, tp: &TransmissionParams, steer: f32) -> SteerOrder {
         let ratio = match detent(steer) {
             None => 0.0,
             Some(Detent::Wide) => self.crank_ratio.1,
@@ -176,9 +228,12 @@ impl Geared {
         };
         let travel = steer.abs();
         SteerOrder {
-            path: self.path(steer.signum() * ratio, neutral_hold),
-            brake: [0.0; 2],
-            crank: (travel >= dead()).then(|| tp.launch_omega(travel.min(1.0))),
+            path: self.path(steer.signum() * ratio),
+            power: if travel >= dead() {
+                TurnPower::Crank(tp.launch_omega(travel.min(1.0)))
+            } else {
+                TurnPower::None
+            },
         }
     }
 
@@ -213,12 +268,31 @@ mod tests {
     use super::*;
     use crate::track::drive_fixture::{compact_drivetrain, fresh, lab_tp};
 
+    /// Endpoint thresholds are outside the detents' domain and must be refused before play.
+    #[test]
+    #[should_panic(expected = "author ordered wide_on < tight_on within (0, 1)")]
+    fn endpoint_threshold_is_refused_at_the_domain_gate() {
+        let mut on = Detents::shipped();
+        on.tight_on.value = 1.0; // Fixture: the always-reachable full-pedal endpoint.
+        on.validate();
+    }
+
+    /// A detent inside the pedal's dead band would tie the belts to a crank nobody asks to turn:
+    /// the drivetrain takes a crank speed from every tied turn.
+    #[test]
+    #[should_panic(expected = "author wide_on at or past")]
+    fn a_detent_inside_the_dead_band_is_refused() {
+        let mut on = Detents::shipped();
+        on.wide_on.value = dead().next_down();
+        on.validate();
+    }
+
     /// One pedal travel selects one detent whatever was engaged: entry and release share a
     /// threshold. A retained exit band fails just below either one.
     #[test]
     fn a_detent_uses_one_threshold_from_every_history() {
-        let feel = crate::track::drive::drive_feel();
-        let (wide, tight) = (feel.wide_on.0, feel.tight_on.0);
+        let (wide, tight) = (detents().wide_on.value, detents().tight_on.value);
+        let tp = lab_tp();
         for prior in [None, Some(Detent::Wide), Some(Detent::Tight)] {
             for (travel, expected) in [
                 (0.0, None),
@@ -233,7 +307,8 @@ mod tests {
                         detent: prior,
                         neutral_hold: false,
                     };
-                    state.follow(steer, false);
+                    let order = tp.steer_order(steer, false, TurnLimit::Unfelt);
+                    state.follow(steer, &order, [0.0; 2]);
                     let SteerState::Geared { detent, .. } = state else {
                         panic!("a pedal keeps its mechanism")
                     };
@@ -250,8 +325,9 @@ mod tests {
         for (tp, fitted) in [(compact_drivetrain().1, true), (lab_tp(), false)] {
             let mut st = fresh(&tp);
             tp.steering.latch_mean(&mut st.steer);
+            assert_eq!(st.steer.holds_mean(), fitted);
             assert_eq!(
-                tp.steer_order(1.0, &st).mean_stop_n(),
+                tp.steer_order(1.0, false, TurnLimit::Unfelt).mean_stop_n(),
                 fitted.then_some(2.0 * tp.brake_capacity_n)
             );
         }

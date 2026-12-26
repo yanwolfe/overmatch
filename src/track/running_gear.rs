@@ -352,24 +352,24 @@ impl Drivetrain {
     }
 }
 
-/// Log the grip law of the kind in `file`, with the grounds whose own shear length the fixed step's
+/// Log the grip law of the kind in `file`, with the grounds whose own elastic length the fixed step's
 /// floor replaces.
 fn report_grip(file: &str, grip: &GripParams) {
     let floor_per_grip = grip.step_shear_per_grip_m(crate::sim_tick::SIM_STEP.dt());
     let floored: Vec<String> = crate::ground_types::GroundTypes::load_shipped()
         .types
         .iter()
-        .filter(|(_, ground)| ground.grip.value * floor_per_grip > ground.shear_length_m.value)
+        .filter(|(_, ground)| ground.grip.value * floor_per_grip > ground.elastic_length_m.value)
         .map(|(name, ground)| {
             format!(
                 "{name} {:.1} mm over its {:.1} mm",
                 ground.grip.value * floor_per_grip * 1e3,
-                ground.shear_length_m.value * 1e3,
+                ground.elastic_length_m.value * 1e3,
             )
         })
         .collect();
     info!(
-        "{file}: grip law: hull coupling {:.3}, shortest shear length {:.2} mm per unit grip at the \
+        "{file}: grip law: hull coupling {:.3}, shortest elastic length {:.2} mm per unit grip at the \
          fixed step; it governs on [{}]",
         grip.hull_coupling,
         floor_per_grip * 1e3,

@@ -63,10 +63,8 @@ TankSpec(
                 ),
                 steering: ClutchBrake(
                     clutch_capacity: (187_000.0, Unknown("newtons at one belt; no rating read. The peak torque through first gear on one side, so the engine alone does not slip it; friction, spring load and radius would settle it")),
-                    clutch_free_at: (0.5, Unknown("share of lever travel at which the clutch is free; the manual gives none. A lever adjustment table would settle it")),
                 ),
                 brakes: (
-                    // Most of how the vehicle turns is this one number.
                     rating: Capacity((112_000.0, Unknown("newtons at one belt; no brake torque read. Taken as what stops one belt under half of 32 t on ground of grip 0.71; holding the 30 degree climb of the 1949 manual p. 16 asks 78,500. A brake torque, or the owner's judgement by driving, would settle it"))),
                     static_factor: (1.2, StandIn("no lining ratio read for a cast-iron lining; DARCOM-P 706-358 (1976), section 14-8, gives a tank brake 0.50 sliding and 0.60 static")),
                 ),

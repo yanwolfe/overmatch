@@ -217,7 +217,7 @@ pub(crate) enum DriveKind {
     Resting(DriveSignal),
 }
 
-/// Simulation per-element shear and loss dwell, one field per side, built at spawn
+/// Simulation per-element shear, slide and loss dwell, one field per side, built at spawn
 /// ([`GripElements::for_stations`]). Clients render the server stream.
 #[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[component(on_add = crate::kind::admit_tank)]
@@ -244,7 +244,7 @@ impl TrackGripElements {
     }
 }
 
-/// Coarse diagnostic field digest used by [`TrackGripEffect`]. Strain axes are
+/// Coarse diagnostic field digest used by [`TrackGripEffect`]. Strain axes and the slide are
 /// projected to signed logarithmic bins before FNV-1a. Four bins per octave at a
 /// 0.5 mm Resolution distinguish recoverable shear without coupling to solver compliance.
 /// Determinism traces retain raw-bit state.
@@ -257,15 +257,17 @@ pub(crate) fn coarse_grip_digest(elements: &TrackGripElements) -> u32 {
     };
     for (side_index, side) in elements.sides.iter().enumerate() {
         write(side_index as u8);
-        for (element, (&strain, &dwell)) in side.strain.iter().zip(&side.dwell).enumerate() {
+        for (element, ((&strain, &slid), &dwell)) in
+            (side.strain.iter().zip(&side.slid).zip(&side.dwell)).enumerate()
+        {
             for byte in (element as u16).to_le_bytes() {
                 write(byte);
             }
-            for axis in strain.to_array() {
+            for length in strain.to_array().into_iter().chain([slid]) {
                 // Resolution: diagnostic quantization, independent of constitutive stiffness.
                 const DIGEST_STEP_M: f32 = 0.0005;
                 const BINS_PER_OCTAVE: f32 = 4.0;
-                let bin = (axis.signum() * (axis.abs() / DIGEST_STEP_M).ln_1p()
+                let bin = (length.signum() * (length.abs() / DIGEST_STEP_M).ln_1p()
                     / std::f32::consts::LN_2
                     * BINS_PER_OCTAVE)
                     .round()
@@ -1290,8 +1292,8 @@ mod tests {
     /// The authority and resting trial rely on one call sequence, with no tick-rate speed
     /// landing. A skipped/extra advance, re-decided shift, changed duration or early publication
     /// fails this exact-state witness on every construction. Fixture: asymmetric affine loads,
-    /// moving belts, phase offsets, and a paid cut of two ticks. Contact-solved speeds are inputs
-    /// to the next motor call.
+    /// moving belts, phase offsets, a paid cut of two ticks, and ground that holds any turn, so
+    /// every mechanism turns. Contact-solved speeds are inputs to the next motor call.
     #[test]
     fn scheduled_substeps_replay_contact_prepare_finish_and_publish_only_after_the_loop() {
         use super::super::drive_fixture::{class_drivetrains, construction, input};
@@ -1311,6 +1313,11 @@ mod tests {
             app.update();
             let mut inp = input(1.0, 1.0, [0.7, -0.2], [1200.0, -900.0]);
             inp.reaction_slopes = [3000.0, 7000.0];
+            inp.sensed = Some(super::super::driver::Sensed::steady(
+                0.0,
+                0.0,
+                f32::INFINITY,
+            ));
             let before = DriveState {
                 transmission: TransmissionState {
                     shift_ticks: 2,
@@ -2633,6 +2640,53 @@ mod tests {
         }
     }
 
+    /// Let go down a slope, a tank stops as on the level, but for what it gains before the foot has the
+    /// slope: the Driver's own reading, a mean over one cut, trails a slope that comes at once by half
+    /// that cut, and the foot then travels to the slope's share of the brakes (DERIVED). A player who
+    /// lets go on a hill relies on it. Mutants: a foot that gives back half as much again, one that gives
+    /// back the slope less the rolling and so holds the speed, and one that leaves the slope to the
+    /// player. Fixture: 5 m/s, ground with a rolling resistance, and a 10 degree along-track gravity
+    /// share met at the release.
+    #[test]
+    fn a_released_tank_stops_down_a_slope_as_on_the_level() {
+        for kind in crate::kind::shipped_kinds() {
+            let tp = kind.drivetrain().trans();
+            let pull = super::super::derive::G * 10.0_f32.to_radians().sin();
+            let stop = |pull: f32| {
+                let mut hull = DrivenHull::on(Quat::IDENTITY, |app| {
+                    app.insert_resource(FixtureKind(kind.share()));
+                    let mut track = app.world_mut().resource_mut::<TrackField>();
+                    let ground = super::super::drive_fixture::ground();
+                    let ground = crate::ground_field::GroundField::uniform(ground);
+                    let field = track.field.take().expect("the adapter lays its field");
+                    track.field = Some(field.with_ground(Some(ground)));
+                });
+                hull.drive_to(5.0);
+                let entry = hull.speed;
+                let ticks = (1..=crate::sim_tick::seconds(60)).find(|_| {
+                    hull.tick(0.0, pull * hull.mass);
+                    let world = hull.app.world();
+                    world.get::<TankTransmission>(hull.root).unwrap().0.park
+                });
+                let ticks = ticks.unwrap_or_else(|| panic!("never parked, at {} m/s", hull.speed));
+                (entry, ticks as f32 * DT, hull.mass)
+            };
+            let (entry, level, mass) = stop(0.0);
+            let (_, down, _) = stop(pull);
+            let share = pull * mass / (2.0 * tp.brake_capacity_n);
+            let trails =
+                0.5 * f32::from(tp.shift_ticks.get()) * DT + share * transmission::brake_apply_s();
+            let allowed = pull * trails / (entry / level);
+            println!(
+                "MEASURED stop from {entry} m/s: level {level} s, down 10° {down} s, allowed {allowed} s apart"
+            );
+            assert!(
+                (down - level).abs() <= allowed,
+                "down the slope {down} s, on the level {level} s"
+            );
+        }
+    }
+
     /// The game's damage model: with the Driver station's crew member out of action and no
     /// backfill, no command exists, so a held S neither brakes nor swaps the ladder. The tank
     /// coasts exactly as it does with the controls released. Keeping intent alive (full service
@@ -3363,12 +3417,13 @@ mod tests {
     }
 
     /// A strong engine cannot drive through drag above grip. Inside the numerical fade,
-    /// crawl follows the smaller of engine pull and grip; an affordable launch leaves it.
+    /// crawl follows the smaller of engine pull and the grip its spinning belts' shoes gain; an
+    /// affordable launch leaves it.
     /// Fixture: compact drivetrain and fixed footprint, varied pressure and ground grip, through
     /// the shipped pass and drivetrain.
     #[test]
     fn a_pressure_heavy_construction_stalls_in_the_rolling_fade() {
-        use super::super::contact::forces::ROLLING_FADE_SPEED;
+        use super::super::contact::forces::{ROLLING_FADE_SPEED, strength_slide_m};
         use super::super::oracle::{BlockField, TerrainBlock};
         let pressure_of = |kind: &Kind| {
             let grip = kind.running_gear().params.grip;
@@ -3386,7 +3441,7 @@ mod tests {
             let ground = crate::ground_field::ContactGround {
                 grip: mu,
                 rolling_resistance: 1.0,
-                shear_length_m: 0.010,
+                elastic_length_m: 0.010,
             };
             let mut spec = super::super::drive_fixture::compact_spec();
             if case == "engine" {
@@ -3481,9 +3536,25 @@ mod tests {
                     // contacts carry or the engine's pull; the stations' passing ripple about that
                     // speed is an observation.
                     let limit = engine_pull.min(late_grip);
+                    // DERIVED: a shoe gains the whole grip as it slides, so over the slide it makes
+                    // while down it lacks on average at most the strength slide's share of that.
+                    let lacking = if case == "grip" {
+                        let world = hull.app.world();
+                        let belt = world.get::<TrackDrive>(hull.root).unwrap().sides[0].speed;
+                        let contacts = &world.get::<TrackContacts>(hull.root).unwrap().0[0];
+                        let ahead = |c: &BeltContact| c.point.z;
+                        let front = contacts.iter().map(ahead).fold(f32::INFINITY, f32::min);
+                        let rear = (contacts.iter().map(ahead)).fold(f32::NEG_INFINITY, f32::max);
+                        let slide = (rear - front) * (belt - hull.speed) / belt;
+                        assert!(slide > 0.0, "a grip-limited belt spins under its hull");
+                        limit * (strength_slide_m() / slide).min(1.0)
+                    } else {
+                        0.0
+                    };
                     assert!(
-                        (late_drag - limit).abs() < force_precision,
-                        "{case}: the crawl's drag {late_drag} N must meet the limiting force {limit} N"
+                        late_drag < limit + force_precision
+                            && late_drag > limit - lacking - force_precision,
+                        "{case}: the crawl's drag {late_drag} N must meet the limiting force {limit} N, less at most {lacking} N its shoes have yet to gain"
                     );
                     assert!(
                         late_force.abs() < force_precision,
@@ -3581,15 +3652,19 @@ mod tests {
         );
     }
 
-    /// Diagnostics distinguish recoverable shear states within one ground's shear length.
+    /// Diagnostics distinguish recoverable shear states within one ground's elastic length, and
+    /// shoes at one shear that have slid unequal distances, so at unequal strengths.
     #[test]
     fn diagnostic_digest_distinguishes_recoverable_shear() {
-        let shear = super::super::drive_fixture::ground().shear_length_m;
+        let elastic = super::super::drive_fixture::ground().elastic_length_m;
         let mut elements = TrackGripElements::for_links(1, 3);
-        elements.sides[0].strain[0] = Vec3::X * shear * 0.2; // FIXTURE capacity shares.
+        elements.sides[0].strain[0] = Vec3::X * elastic * 0.2; // FIXTURE capacity shares.
         let first = coarse_grip_digest(&elements);
-        elements.sides[0].strain[0] = Vec3::X * shear * 0.4;
-        assert_ne!(first, coarse_grip_digest(&elements));
+        elements.sides[0].strain[0] = Vec3::X * elastic * 0.4;
+        let further = coarse_grip_digest(&elements);
+        assert_ne!(first, further);
+        elements.sides[0].slid[0] = elastic;
+        assert_ne!(further, coarse_grip_digest(&elements));
     }
 
     /// A tank owns its drive result: adding unrelated tanks or moving it to another query batch

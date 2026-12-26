@@ -247,7 +247,7 @@ _Avoid_: carried, stuck, frozen
 A material track-link identity crossed with one lateral collocation column. Elements advect with belt phase, so grip state follows the piece of track carrying it instead of whichever geometric station happens to occupy that place.
 
 **Per-element strain grip**:
-The elastic–plastic ground-shear state carried by each belt element: world-space strain develops force, stays elastic below breakaway, saturates into sliding at the available grip budget, and is forgotten only after definitive contact loss. There are no grip anchors and no stick-speed switch.
+The elastic–plastic ground-shear state carried by each belt element: world-space strain develops force elastically up to the strength the element has gained, slides there, and is forgotten only after definitive contact loss. On the ground an element gains strength with the distance it has slid since it was laid; on a solid it has all of it at once. There are no grip anchors and no stick-speed switch.
 _Avoid_: grip anchor, static/kinetic gate
 
 **Belt speed / Belt phase**:

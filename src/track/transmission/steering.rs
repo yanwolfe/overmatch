@@ -1,13 +1,13 @@
 //! How a tank steers (the game's tank driving model). [`SteeringSpec`] is the sheet's block, a
 //! variant a mechanism, listing its own numbers alone; [`Steering`] is the admitted mechanism and
-//! [`SteerState`] what it carries between ticks. The mechanism turns the steering pedal's travel
-//! into a [`SteerOrder`] of the shared hardware, and the drivetrain reads that order without
-//! asking who wrote it.
+//! [`SteerState`] what it carries between ticks. The player's steer orders a turn, never a lever:
+//! the mechanism makes that turn, within the Driver's [`TurnLimit`], a [`SteerOrder`] of the shared
+//! hardware, and the drivetrain reads that order without asking who wrote it.
 //!
 //! A further mechanism is its own file beside [`geared`] and [`clutch_brake`], a variant of these
 //! three enums with its arms here, and its data. The narrative is `transmission-design.md`,
-//! "Steering mechanisms". Steer is travel in [-1, 1], positive to yaw the hull right whichever way
-//! it drives; pairs are left then right.
+//! "Steering mechanisms". Steer is a share of the turn in [-1, 1], positive to yaw the hull right
+//! whichever way it drives; pairs are left then right.
 
 use bevy::ecs::error::BevyError;
 
@@ -20,6 +20,8 @@ mod geared;
 
 use clutch_brake::ClutchBrake;
 pub(super) use geared::Geared;
+#[cfg(test)]
+pub(crate) use geared::detents;
 
 /// The sheet's steering block.
 #[derive(serde::Deserialize, Clone)]
@@ -43,12 +45,10 @@ pub(crate) enum SteeringSpec {
         #[serde(deserialize_with = "Option::deserialize")]
         neutral_hold: Option<Provenance>,
     },
-    /// Each side has a clutch and a brake of its own, worked by one lever: the T-34-85's (#468).
+    /// Each side has a clutch and a brake of its own, worked by one lever.
     ClutchBrake {
         /// The belt force a side's clutch passes before it slips (N).
         clutch_capacity: Sourced<f32>,
-        /// The share of lever travel at which the clutch is free and the brake begins.
-        clutch_free_at: Sourced<f32>,
     },
 }
 
@@ -70,8 +70,9 @@ pub enum SteerState {
         neutral_hold: bool,
     },
     ClutchBrake {
-        /// The travel of the lever really pulled, positive on the right.
-        lever: f32,
+        /// How far the pulled side's belt is held behind the other (m/s along travel), positive on
+        /// the right; zero straight.
+        behind: f32,
     },
 }
 
@@ -80,6 +81,16 @@ pub enum SteerState {
 pub enum Detent {
     Wide,
     Tight,
+}
+
+impl Detent {
+    /// Its number on a readout.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Wide => "I",
+            Self::Tight => "II",
+        }
+    }
 }
 
 /// The turn a tank makes, for a display.
@@ -91,23 +102,76 @@ pub enum Turn {
         detent: Detent,
         metres: f32,
     },
-    /// A pulled side: the shares of its clutch still closed and of its brake applied.
-    Lever {
-        side: Side,
-        clutch: f32,
-        brake: f32,
+    /// An engaged detent before the Driver has chosen the gear that gives it a radius.
+    Ungeared {
+        detent: Detent,
     },
+    /// One side's belt held behind the other by `metres_per_second`.
+    Held {
+        side: Side,
+        metres_per_second: f32,
+    },
+}
+
+impl Turn {
+    /// The turn as a readout's line, empty going straight.
+    pub(crate) fn line(&self) -> String {
+        match self {
+            Self::Straight => String::new(),
+            Self::Radius { detent, metres } => format!("STEER {} R~{metres:.0}m", detent.name()),
+            Self::Ungeared { detent } => format!("STEER {}", detent.name()),
+            Self::Held {
+                side,
+                metres_per_second,
+            } => {
+                let side = match side {
+                    Side::Left => "L",
+                    Side::Right => "R",
+                };
+                format!("STEER {side} {metres_per_second:.1} m/s behind")
+            }
+        }
+    }
+
+    /// The radius (m) the steering sets, where it sets one.
+    #[cfg(test)]
+    pub(crate) fn radius_m(&self) -> Option<f32> {
+        match self {
+            Self::Radius { metres, .. } => Some(*metres),
+            Self::Straight | Self::Ungeared { .. } | Self::Held { .. } => None,
+        }
+    }
+}
+
+/// How hard the Driver lets a turn be, where the mechanism leaves that to the Driver. Steering gears
+/// do not: their radius is the gear's.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum TurnLimit {
+    /// The hull, moving at `speed_m_s`, turns with no more than this lateral acceleration.
+    Grip { lateral_m_s2: f32, speed_m_s: f32 },
+    /// As hard as the mechanism turns.
+    Hardest,
+    /// The Driver has read nothing of the hull yet, as in a tank's first ticks, and holds it
+    /// straight.
+    Unfelt,
 }
 
 /// What steering asks of the shared hardware.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct SteerOrder {
     pub(super) path: DrivePath,
-    /// The share of each side brake's capacity.
-    pub(super) brake: [f32; 2],
-    /// The crank speed the turn asks fuel for (rad/s): a tank whose turn asks the engine for speed
-    /// turns at rest without throttle.
-    pub(super) crank: Option<f32>,
+    pub(super) power: TurnPower,
+}
+
+/// What the turn asks of the engine when no pedal drives the tank: one that asks anything turns a
+/// tank at rest.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum TurnPower {
+    None,
+    /// Fuel for this crank speed (rad/s): the crank turns the belts itself.
+    Crank(f32),
+    /// This share of the pedal in first gear, which drives one belt round the other.
+    LowGear(f32),
 }
 
 /// How the gearbox reaches the belts.
@@ -118,13 +182,46 @@ pub(super) enum DrivePath {
     Tied {
         ratio: f32,
         capacity_n: f32,
-        /// The latched brake on the belts' mean (N of mean force), in place of the side brakes. The
-        /// tie arrests the belts' difference before that brake hands over.
+        /// The gearbox's own brake on the belts' mean (N of mean force), where it has one: latched
+        /// ([`SteerState::holds_mean`]), it works in place of the side brakes. The tie arrests the
+        /// belts' difference before that brake hands over.
         mean_stop_n: Option<f32>,
     },
-    /// Each belt has its own clutch below the gearbox, passing up to `capacity_n` of belt force
-    /// (N), of which the order leaves each side the share in `clutch`.
-    Sided { capacity_n: f32, clutch: [f32; 2] },
+    /// Each belt has its own clutch below the gearbox, passing up to `capacity_n` of belt force (N).
+    /// Straight, both are closed; a turn works the `pulled` side's clutch and brake.
+    Sided {
+        capacity_n: f32,
+        pulled: Option<Pulled>,
+    },
+}
+
+/// The side a turn pulls. Its belt is held behind the other along travel: its brake slows it to that
+/// speed and never drives it, and its clutch drives it up to that speed and never slows it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct Pulled {
+    pub(super) side: Side,
+    /// The share of the hardest turn the limit allows, in (0, 1].
+    share: f32,
+    /// The belts' speed difference in that turn (m/s), short of the pulled belt's rest.
+    most_m_s: f32,
+}
+
+impl Pulled {
+    /// The share of the other belt's speed, `other` along travel (m/s), that the belt is held behind
+    /// it: all the turn asks for up to `most_m_s`, and round a belt at rest.
+    fn held(&self, other: f32) -> f32 {
+        if other > self.most_m_s {
+            self.share * (self.most_m_s / other)
+        } else {
+            self.share
+        }
+    }
+
+    /// How far (m/s) the belt is held behind the other, moving at `other` along travel. It is never
+    /// asked to run backward, so a turn is tightest about a belt at rest.
+    pub(super) fn behind(&self, other: f32) -> f32 {
+        self.held(other) * other.max(0.0)
+    }
 }
 
 /// What the crank carries of the ground's load in a turn (N), and how far that moves with the
@@ -137,26 +234,40 @@ pub(crate) struct CrankLoad {
 }
 
 impl SteerOrder {
-    /// Nothing in the order turns the tank: no ratio between the belts, no clutch let go and no
-    /// brake.
+    /// The pulled side, of a turn that holds a belt.
+    pub(super) fn pulled(&self) -> Option<Pulled> {
+        match self.path {
+            DrivePath::Tied { .. } => None,
+            DrivePath::Sided { pulled, .. } => pulled,
+        }
+    }
+
+    /// The share of its capacity the Driver's `pedal` puts on each side brake, the belts at `along`
+    /// travel (m/s). A turn lets off the belt it goes round with by the share of that belt's speed
+    /// it holds the other behind: a braking tank goes round a belt at rest, and one that turns a
+    /// little at speed keeps both brakes.
+    pub(super) fn foot(&self, pedal: f32, along: [f32; 2]) -> [f32; 2] {
+        let mut shares = [pedal; 2];
+        if let Some(pulled) = self.pulled() {
+            let outer = 1 - pulled.side.index();
+            shares[outer] *= 1.0 - pulled.held(along[outer]);
+        }
+        shares
+    }
+
+    /// Nothing in the order turns the tank: no ratio between the belts and none of them held.
     pub(crate) fn straight(&self) -> bool {
-        let even = match self.path {
+        match self.path {
             DrivePath::Tied { ratio, .. } => ratio == 0.0,
-            DrivePath::Sided { clutch, .. } => clutch == [1.0; 2],
-        };
-        even && self.brake == [0.0; 2]
+            DrivePath::Sided { pulled, .. } => pulled.is_none(),
+        }
     }
 
     /// How much each belt's speed counts in that of the gearbox's shaft, which the crank follows:
-    /// both under a tie, and the closed side's alone once the other's clutch lets go.
+    /// both under a tie or side clutches both closed, and else the belt's that is not pulled.
     pub(crate) fn shaft(&self) -> [f64; 2] {
-        match self.path {
-            DrivePath::Tied { .. } => MEAN,
-            DrivePath::Sided { clutch, .. } => Side::ALL
-                .into_iter()
-                .find(|pulled| clutch[pulled.index()] < 1.0)
-                .map_or(MEAN, |pulled| SIDES[1 - pulled.index()]),
-        }
+        self.pulled()
+            .map_or(MEAN, |pulled| SIDES[1 - pulled.side.index()])
     }
 
     /// Half the belts' speed difference per rad/s of the crank, positive to the right; zero where
@@ -174,19 +285,21 @@ impl SteerOrder {
         if ratio == 0.0 {
             return 0.0;
         }
-        let crank = self
-            .crank
-            .expect("a detent starts past the dead band (`DriveFeel::validate`)");
+        let TurnPower::Crank(crank) = self.power else {
+            panic!("a detent starts past the dead band (`geared::Detents::validate`)")
+        };
         2.0 * ratio * crank
     }
 
-    /// The most belt force (N) the clutches below the gearbox pass at the transmission's
-    /// `condition`; the main clutch alone bounds a tied path.
+    /// The most belt force (N) the closed clutches below the gearbox pass at the transmission's
+    /// `condition`; the main clutch alone bounds a tied path. A pulled side counts for nothing: its
+    /// clutch gives that belt what its hold lacks, not a gear's pull.
     pub(crate) fn passes_n(&self, condition: f32) -> f32 {
         match self.path {
             DrivePath::Tied { .. } => f32::INFINITY,
-            DrivePath::Sided { capacity_n, clutch } => {
-                (clutch[0] + clutch[1]) * capacity_n * condition
+            DrivePath::Sided { capacity_n, pulled } => {
+                let closed = if pulled.is_some() { 1.0 } else { 2.0 };
+                closed * capacity_n * condition
             }
         }
     }
@@ -206,17 +319,16 @@ impl SteerOrder {
         let (per_whole, per_difference, passed) = match self.path {
             // The tie turns the belts' difference with the crank, so it carries their push too.
             DrivePath::Tied { ratio, .. } => (1.0, ratio * gear / tp.sprocket_radius, 0.0),
-            DrivePath::Sided { capacity_n, clutch } => {
-                let slipping = Side::ALL.into_iter().find_map(|pulled| {
-                    let passes = clutch[pulled.index()] * capacity_n * condition;
-                    let outer = 0.5 * dir * pulled.sign();
+            DrivePath::Sided { capacity_n, pulled } => pulled
+                .and_then(|pulled| {
+                    let outer = 0.5 * dir * pulled.side.sign();
                     let inner = 0.5 * whole - outer * difference;
-                    (clutch[pulled.index()] < 1.0 && inner.abs() > passes)
-                        .then_some((outer, passes.copysign(inner)))
-                });
-                // The outer belt's load whole, and of the inner's what its clutch passes.
-                slipping.map_or((1.0, 0.0, 0.0), |(outer, passes)| (0.5, outer, passes))
-            }
+                    let passed = inner.clamp(0.0, capacity_n * condition);
+                    // The outer belt's load whole, and of the inner's what its clutch drives: its
+                    // brake carries a belt the ground pushes on.
+                    (inner != passed).then_some((0.5, outer, passed))
+                })
+                .unwrap_or((1.0, 0.0, 0.0)),
         };
         CrankLoad {
             force_n: per_whole * whole + per_difference * difference + passed,
@@ -265,10 +377,9 @@ impl Steering {
                 on,
             )
             .map(Self::Geared),
-            SteeringSpec::ClutchBrake {
-                clutch_capacity,
-                clutch_free_at,
-            } => ClutchBrake::admit(clutch_capacity.0, clutch_free_at.0).map(Self::ClutchBrake),
+            SteeringSpec::ClutchBrake { clutch_capacity } => {
+                ClutchBrake::admit(clutch_capacity.0, on.mount.half_tread_m).map(Self::ClutchBrake)
+            }
         }
     }
 
@@ -279,7 +390,7 @@ impl Steering {
                 detent: None,
                 neutral_hold: false,
             },
-            Self::ClutchBrake(_) => SteerState::ClutchBrake { lever: 0.0 },
+            Self::ClutchBrake(_) => SteerState::ClutchBrake { behind: 0.0 },
         }
     }
 
@@ -296,7 +407,7 @@ impl Steering {
     pub(super) fn paths(&self) -> Vec<DrivePath> {
         match self {
             Self::Geared(gear) => gear.paths(),
-            Self::ClutchBrake(levers) => vec![levers.order(0.0).path],
+            Self::ClutchBrake(levers) => vec![levers.path(None)],
         }
     }
 
@@ -327,30 +438,29 @@ impl TransmissionParams {
         }
     }
 
-    /// The order the pedal's travel `steer` gives a tank in `st`.
-    pub(crate) fn steer_order(&self, steer: f32, st: &TransmissionState) -> SteerOrder {
-        match (&self.steering, st.steer) {
-            (Steering::Geared(gear), SteerState::Geared { neutral_hold, .. }) => {
-                gear.order(self, steer, neutral_hold)
-            }
-            (Steering::ClutchBrake(levers), SteerState::ClutchBrake { .. }) => {
-                levers.order(clutch_brake::lever(steer, st.reverse))
-            }
-            (steering, state) => steering.mismatched(state),
+    /// The order `steer` gives, within `limit`, a tank on the `reverse` ladder or the forward.
+    pub(crate) fn steer_order(&self, steer: f32, reverse: bool, limit: TurnLimit) -> SteerOrder {
+        match &self.steering {
+            Steering::Geared(gear) => gear.order(self, steer),
+            Steering::ClutchBrake(levers) => levers.order(steer, reverse, limit),
         }
     }
 
-    /// The turn `st` makes in its engaged gear.
+    /// The turn `st` makes in its engaged gear, or by its steering alone before one is chosen.
     pub(crate) fn turn(&self, st: &TransmissionState) -> Turn {
         match (&self.steering, st.steer) {
-            (Steering::Geared(gear), SteerState::Geared { detent, .. }) => {
-                detent.map_or(Turn::Straight, |detent| Turn::Radius {
+            (Steering::Geared(gear), SteerState::Geared { detent, .. }) => match detent {
+                None => Turn::Straight,
+                Some(detent) if st.launch == super::LaunchState::Unchosen => {
+                    Turn::Ungeared { detent }
+                }
+                Some(detent) => Turn::Radius {
                     detent,
                     metres: gear.radius_m(detent, st.reverse, st.gear),
-                })
-            }
-            (Steering::ClutchBrake(levers), SteerState::ClutchBrake { lever }) => {
-                levers.turn(lever)
+                },
+            },
+            (Steering::ClutchBrake(_), SteerState::ClutchBrake { behind }) => {
+                clutch_brake::turn(behind)
             }
             (steering, state) => steering.mismatched(state),
         }
@@ -358,11 +468,16 @@ impl TransmissionParams {
 }
 
 impl SteerState {
-    /// Move the mechanism to the pedal's travel `steer`, on the `reverse` ladder or the forward.
-    pub(super) fn follow(&mut self, steer: f32, reverse: bool) {
+    /// Move the mechanism to `steer`, whose order is `order`, with the belts at `along` travel
+    /// (m/s).
+    pub(super) fn follow(&mut self, steer: f32, order: &SteerOrder, along: [f32; 2]) {
         match self {
             Self::Geared { detent, .. } => *detent = geared::detent(steer),
-            Self::ClutchBrake { lever } => *lever = clutch_brake::lever(steer, reverse),
+            Self::ClutchBrake { behind } => {
+                *behind = order.pulled().map_or(0.0, |pulled| {
+                    pulled.side.sign() * pulled.behind(along[1 - pulled.side.index()])
+                });
+            }
         }
     }
 
@@ -381,8 +496,8 @@ impl SteerState {
         }
     }
 
-    /// The canonical words: detent (0 straight, 1 wide, 2 tight), lever travel, and the brake on
-    /// the mean. A tank keeps its mechanism, so a word the mechanism lacks reads zero throughout.
+    /// The canonical words: detent (0 straight, 1 wide, 2 tight), how far a belt is held behind (m/s),
+    /// and the brake on the mean. A tank keeps its mechanism, so a word the mechanism lacks reads zero throughout.
     pub(super) fn words(self) -> (u8, f32, bool) {
         match self {
             Self::Geared {
@@ -397,7 +512,7 @@ impl SteerState {
                 0.0,
                 neutral_hold,
             ),
-            Self::ClutchBrake { lever } => (0, lever, false),
+            Self::ClutchBrake { behind } => (0, behind, false),
         }
     }
 }

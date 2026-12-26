@@ -10,7 +10,9 @@ budget-on-elastic-load rationale below are the law's foundations and stand. Two 
 proposed were superseded on the way to the shipped law: the **single per-side aggregate resultant**
 representation (`TrackGrip { sides: [[f32;2];2] }`, 16 bytes on the wire) gave way to the exact
 **per-element strain field** (`TrackGripElements`; netcode is [[0027-element-grip-netcode]]), and the **anisotropic ellipse** (a 0.55 lateral share) gave way to
-the **isotropic circle** (full μN in every direction; the `lateral_ratio` knob is deleted). ADR-0026 also records
+the **isotropic circle** (full μN in every direction; the `lateral_ratio` knob is deleted). The
+**breakaway fraction** below gave way to a spring up to a strength the shoe gains as it slides
+([architecture](architecture.md) section 5a owns the law). ADR-0026 also records
 the three places implementation falsified the draft (stiffness provenance, elastic vs damped
 budget, the kinetic term removed from the grip regime).
 Inputs: codex design deep-dive (`scratchpad/codex_friction_design.md` — regenerable), a

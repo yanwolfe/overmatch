@@ -3289,14 +3289,13 @@ TankSpec(
         };
         let levers = r#"ClutchBrake(
             clutch_capacity: (60_000.0, Unknown("fixture")),
-            clutch_free_at: (0.5, Unknown("fixture")),
         ),
         "#;
         for own in [geared, levers] {
             load(own).unwrap_or_else(|error| panic!("each mechanism takes its own block: {error}"));
         }
-        let foreign_to_levers = levers.replacen("clutch_free_at", "radii: (), clutch_free_at", 1);
-        let foreign_to_gears = geared.replacen("capacity", "clutch_free_at: (), capacity", 1);
+        let foreign_to_levers = levers.replacen("clutch_capacity", "radii: (), clutch_capacity", 1);
+        let foreign_to_gears = geared.replacen("capacity", "clutch_capacity: (), capacity", 1);
         let without_capacity: String = geared
             .split_inclusive('\n')
             .filter(|line| !line.contains("capacity: "))
@@ -3304,11 +3303,11 @@ TankSpec(
         for (steering, [field, mechanism, expected]) in [
             (
                 foreign_to_levers,
-                ["`radii`", "`ClutchBrake`", "`clutch_free_at`"],
+                ["`radii`", "`ClutchBrake`", "`clutch_capacity`"],
             ),
             (
                 foreign_to_gears,
-                ["`clutch_free_at`", "`Geared`", "`radii`"],
+                ["`clutch_capacity`", "`Geared`", "`radii`"],
             ),
             (without_capacity, ["`capacity`", "`Geared`", "missing"]),
         ] {
