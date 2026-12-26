@@ -360,9 +360,11 @@ full strength gives all of `μ`) and reference-pressure
 rolling resistance `r_ground`, each a labelled fact or `Unknown`; a missing field is refused at
 load, naming the file and the field. A terrain patch's capacity is `μ H N`: `H` is the strength its
 shoe has reached (below), `N` the existing elastic normal load. It has no area term, soil/rigid
-selection or terrain material-pair multiplier. `TrackSteel.friction` still supplies solid-recipient pairs (rubble and structures),
-using `sqrt(mu_track * mu_recipient)`. The passive terrain collider's `terrain_solver_friction`
-remains the independent Avian stand-in for solid-body contacts without a track footprint.
+selection or terrain material-pair multiplier. `TrackSteel.friction` still supplies the solid pairs,
+using `sqrt(mu_track * mu_recipient)`: a solid recipient's here, a loose piece's in the solver. The
+passive terrain collider's `terrain_solver_friction` remains the independent Avian stand-in for
+solid-body contacts without a track footprint, and so also carries a tank's traction through a loose
+piece to the ground until a solid-body/soil contact law exists.
 
 **The ground's strength comes with the slide.** A shoe carries, beside its stored displacement
 `j`, the distance `s` it has slid since it was laid; both are wiped when it lifts. What it bears on
@@ -378,8 +380,9 @@ then without creep. A wide bend lifts a shoe before it has slid far, which is wh
 than a tight one; a turn on the spot slides every shoe far beyond `K_s` and meets a full skid.
 
 - `K_s` (`strength_slide_m`, `assets/driving/grip.ron`, which holds its sources) has one value for
-  every ground and one for a solid recipient (rubble, a structure, a hull): zero, a stand-in, so a
-  solid gives its whole strength at once, `H = 1`.
+  every ground and one for a solid recipient (a structure, a hull): zero, a
+  stand-in, so a solid gives its whole strength at once, `H = 1`. A loose piece reads neither: the
+  solver holds it by Coulomb friction (`track-contact.md`, *Known differences*).
 - A shoe starts with none, at spawn too: a tank placed on a slope slides until its shoes hold it, as
   after a landing.
 - The grip the Driver plans with stays the whole `μN`.
@@ -406,7 +409,7 @@ Rejected, each DERIVED on the fit's model and none in the code:
   makes a shoe hold more than it has slid for.
 
 **The elastic length the law reads.** A patch reads `K = max(K_ground, μ·k_step)`. A solid
-recipient (rubble, a structure, a hull) has no ground row and stores no shear of its own, so it
+recipient (a structure, a hull) has no ground row and stores no shear of its own, so it
 reads `K_ground = 0` and the floor governs. `k_step` (`GripParams::step_shear_on`) is a
 `Resolution` length per unit grip, derived from the vehicle's own data and the support's
 response:

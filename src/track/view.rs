@@ -158,9 +158,10 @@ impl<F: Fn(Vec2) -> f32> DepthOracle for Sunk<'_, F> {
     }
 }
 
-/// The ground the drawn belt fits with the drawn loose pieces on it: each probe reads the
-/// deeper surface. The sim's belt bears on a pinned piece as on ground and meets a free one with its
-/// face (`super::contact::pin`), so a wheel drawn lifted by the overlap draws the belt on the piece.
+/// The ground the drawn belt fits with the drawn loose pieces on it: each probe reads the deeper
+/// surface. The sim's belt bears on a frozen piece as on ground and meets a loose one with its face
+/// (`super::contact::run_face`), so a wheel drawn lifted by the overlap draws the belt on the
+/// piece.
 struct OnPieces<'a, O> {
     ground: &'a O,
     pieces: &'a HullField,

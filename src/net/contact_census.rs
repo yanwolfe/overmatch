@@ -13,7 +13,7 @@ use avian3d::dynamics::solver::{
     solver_body::{SolverBodies, SolverBodyIndex},
 };
 use avian3d::prelude::{
-    AngularVelocity, Collider, ColliderOf, ColliderTransform, ComputedAngularInertia, ComputedMass,
+    AngularVelocity, Collider, ColliderTransform, ComputedAngularInertia, ComputedMass,
     ContactGraph, ContactPair, LinearVelocity, PhysicsLengthUnit, Position, RigidBody,
     RigidBodyColliders, Rotation, SimpleCollider, SleepThreshold, Sleeping, TimeToSleep,
 };
@@ -31,7 +31,6 @@ use crate::construction::{Body, breakage::Piece};
 use crate::debris::{DebrisPiece, freeze::Frozen};
 use crate::tank::Tank;
 use crate::track::contact::run_face::RunFace;
-use crate::track::sim::TrackContacts;
 
 /// Resolution: a pair whose normal impulse over the step is at most this does no work. DERIVED:
 /// the weight of 3.3 g over a 32 Hz tick, three orders under the lightest chunk any shipped
@@ -223,12 +222,11 @@ pub(crate) struct Islands {
     awake_pieces_with_tank: u32,
 }
 
-/// Tanks that pieces hold up, each as of its latest awake step, through both of the belt's
-/// channels on them: the sampled support's load on a piece it holds as ground (one the pin holds,
-/// or a frozen one; `track::contact::pin`) and the run faces' solver transfers from a free one. A
-/// sleeping tank's contacts leave the solver and its pass stops, so it keeps the reading it fell
-/// asleep with, and a wake reads afresh. `scripts/perf/pile_park.py` gates a parked tank's pile
-/// on it.
+/// Tanks that pieces hold up, each as of its latest awake step, through their run faces' solver
+/// transfers (`track::contact::run_face`): a frozen piece thaws before a tank reaches it
+/// (`debris::freeze`). A sleeping tank's contacts leave the solver, so it keeps the reading it fell
+/// asleep with, and a wake reads afresh. `scripts/perf/pile_park.py` gates a parked tank's pile on
+/// it.
 #[derive(Clone, Copy, Default, Serialize)]
 pub(crate) struct PieceLift {
     /// Tanks whose upward momentum from pieces over that step exceeds [`SEAM_IMPULSE_NS`].
@@ -607,18 +605,7 @@ pub(super) struct ContactCensus<'w, 's> {
     normal_transfers: Local<'s, HashMap<(Entity, Entity), f32>>,
     bodies: Query<'w, 's, &'static RigidBody>,
     standing: Query<'w, 's, (), With<Body>>,
-    tanks: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static BodyIslandNode,
-            Has<Sleeping>,
-            &'static TrackContacts,
-        ),
-        With<Tank>,
-    >,
-    collider_of: Query<'w, 's, &'static ColliderOf>,
+    tanks: Query<'w, 's, (Entity, &'static BodyIslandNode, Has<Sleeping>), With<Tank>>,
     tank_marks: Query<'w, 's, (), With<Tank>>,
     belts: Query<'w, 's, (), With<RunFace>>,
     pieces: Query<'w, 's, PieceFields, With<DebrisPiece>>,
@@ -821,21 +808,18 @@ impl ContactCensus<'_, '_> {
         self.normal_transfers.clear();
         let lifts = &mut *self.lifts;
         lifts.retain(|tank, _| self.tanks.contains(*tank));
-        let dt = self.transfers.dt();
-        for (tank, _, sleeping, support) in &self.tanks {
+        for (tank, _, sleeping) in &self.tanks {
             if !sleeping {
-                let on_pieces = (support.0.iter().flatten()).filter(|contact| {
-                    contact.collider.is_some_and(|collider| {
-                        let body = self
-                            .collider_of
-                            .get(collider)
-                            .map_or(collider, |of| of.body);
-                        self.piece_marks.contains(body)
-                    })
-                });
-                // Up is +Y; the support's force on the hull is its load along the normal.
-                let lift = on_pieces.map(|contact| contact.normal.y * contact.load * dt);
-                lifts.insert(tank, lift.sum());
+                lifts.insert(tank, 0.0);
+            }
+        }
+        for point in (self.transfers).on(|collider| self.belts.contains(collider)) {
+            if self.piece_marks.contains(point.other) {
+                // Up is +Y; the tank takes the opposite of what the piece takes.
+                *lifts
+                    .get_mut(&point.reference)
+                    .expect("a run face's tank is awake while its contacts solve") -=
+                    point.impulse.y;
             }
         }
         for point in self.transfers.solver_groups().flatten() {
@@ -845,23 +829,6 @@ impl ContactCensus<'_, '_> {
                 point.reference_collider.max(other),
             );
             *self.normal_transfers.entry(key).or_default() += point.impulse.dot(point.normal);
-            // Up is +Y; the reference takes the opposite of what `other` takes.
-            for (run, tank, piece, into_tank) in [
-                (
-                    point.reference_collider,
-                    point.reference,
-                    point.other,
-                    -point.impulse,
-                ),
-                (other, point.other, point.reference, point.impulse),
-            ] {
-                if self.belts.contains(run) && self.piece_marks.contains(piece) {
-                    *lifts
-                        .get_mut(&tank)
-                        .expect("a run face's tank is awake while its contacts solve") +=
-                        into_tank.y;
-                }
-            }
             // The two endpoints can have different rest speeds; each owns its impact test. A
             // frozen piece is static, outside the motion record until it thaws.
             for entity in [point.reference, point.other] {
@@ -1036,7 +1003,6 @@ mod tests {
     const DT: f32 = crate::sim_tick::SIM_STEP.dt();
 
     use super::*;
-    use crate::track::contact::forces::BeltContact;
     use avian3d::prelude::{Collider, Gravity};
 
     const CUBE: f32 = 1.0; // Fixture: a unit cube, the only shape every scene needs.
@@ -1498,10 +1464,10 @@ mod tests {
         read_pairs(app).piece_lift
     }
 
-    /// The pile gate (`scripts/perf/pile_park.py`) counts the run faces' channel only where free
-    /// pieces push the tank up through them, whichever way Avian orders the pair: a press on a
-    /// run's side or down onto it lifts nothing, however hard. Reading the momentum's size, one
-    /// ordering's sign, or counting runs for tanks breaks this.
+    /// The pile gate (`scripts/perf/pile_park.py`) counts a tank only where loose pieces push it up
+    /// through its run faces, whichever way Avian orders the pair: a press on a run's side or down
+    /// onto it lifts nothing, however hard. Reading the momentum's size, one ordering's sign, or
+    /// counting runs for tanks breaks this.
     #[test]
     fn only_upward_momentum_through_a_run_face_lifts_a_tank() {
         let (mut app, tank, runs) = lift_fixture();
@@ -1523,28 +1489,6 @@ mod tests {
             (1, 2.0 * up.y),
             "one tank on two runs"
         );
-    }
-
-    /// The gate counts the sampled support's channel too: its load on a piece it holds as ground
-    /// lifts the tank by the load's upward part over the step, and its load on terrain or a solid
-    /// that is no piece, or sideways, lifts nothing. Counting the run faces alone, every contact of
-    /// the support, or every solid it bears on breaks this.
-    #[test]
-    fn the_support_lifts_a_tank_through_its_load_on_pieces() {
-        let (mut app, tank, runs) = lift_fixture();
-        // Fixture: a load lifting the tank by twice the gate's momentum over one step.
-        let load = 2.0 * SEAM_IMPULSE_NS / DT;
-        let contact = |collider, normal| BeltContact::pressing(Vec3::ZERO, normal, collider, load);
-        let (piece, solid) = (runs[0].1, ground(&mut app));
-        for (contact, lifted) in [
-            (contact(Some(piece), Vec3::Y), 1),
-            (contact(None, Vec3::Y), 0),
-            (contact(Some(solid), Vec3::Y), 0),
-            (contact(Some(piece), Vec3::X), 0),
-        ] {
-            app.world_mut().get_mut::<TrackContacts>(tank).unwrap().0 = [vec![contact], Vec::new()];
-            assert_eq!(lift(&mut app, vec![]).tanks, lifted);
-        }
     }
 
     /// The pile gate reads the lift at the settle span's end, where the tank may sleep: asleep,

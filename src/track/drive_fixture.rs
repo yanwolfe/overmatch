@@ -138,7 +138,7 @@ pub(crate) fn step_each(
     let h = crate::sim_tick::SIM_STEP.solver_dt();
     for _ in 0..count {
         let start = tick.state;
-        tick.advance(&fp, tp, h);
+        tick.advance(&fp, tp, [0.0; 2], h);
         each(&start, &tick.state, tick.last(), h);
     }
     *state = tick.state.transmission;

@@ -153,10 +153,10 @@ pub struct TrackGripEffect {
     /// Contact capacity (N), before mobilization, for prospective stopping: this pass's sampled
     /// contacts' `mu × load`, plus the grip limit of the solver's belt-face contacts over the
     /// physics step that just ran (`HardReaction::grip`). The two are separate forces on the
-    /// hull, so the sum counts no load twice: a free loose piece loads a belt through the solver
-    /// alone (the sampled support sets it aside, `contact::pin`), while terrain, standing cells
-    /// and pinned pieces may load both, the sampled spring and a bump stop at full travel, each
-    /// with its own normal force.
+    /// hull, so the sum counts no load twice: a loose piece loads a belt through the solver alone
+    /// (the sampled support sets it aside, `contact::run_face`), while terrain and standing cells
+    /// may load both, the sampled spring and a bump stop at full travel, each with its own normal
+    /// force.
     pub traction_capacity_n: f32,
     /// Delivered world-space rolling force on the hull (N), for prospective stopping.
     pub rolling_force: Vec3,
@@ -205,6 +205,9 @@ pub(crate) struct TrackRise(pub(crate) [Vec<LinkRise>; 2]);
 pub(crate) struct DrivetrainStep {
     pending: Option<PendingDrive>,
     warm: super::block::WarmStart,
+    /// The mean force the solver's faces put on each belt over the last step awake (N): what a
+    /// resting trial, which runs no solver, meets in their place ([`wake_driven_tanks`]).
+    faces: [f64; 2],
 }
 
 pub(crate) struct PendingDrive {
@@ -502,12 +505,17 @@ fn axes(command: &ParsedTankCommand) -> DriveAxes {
 
 /// Drive demand ([`demand`]) wakes a resting tank before this fixed update's physics step
 /// ([`Rest::demand`]). Without it, the resting tank's drivetrain steps while its hull rests: the
-/// transmission steps on the load its last pass found it at rest under ([`Traction::at_rest`])
-/// with the belts at rest, as Avian holds them. A step that holds both belts and slides no brake
-/// leaves them at rest, and so every contact, and is staged as that step's whole drivetrain
-/// ([`DrivetrainStep`]): a repaired engine spools up under a resting hull. Any other step is
-/// discarded and the tank wakes. The Driver's ledger reads the hull, which gives it nothing while
-/// it rests; the trial steps on its last reading.
+/// transmission steps on the load its last pass found it at rest under ([`Traction::at_rest`]) and
+/// the solver's faces' last force on its belts (`DrivetrainStep::faces`), with the belts at rest,
+/// as Avian holds them. A step that holds both belts and slides no brake leaves them at rest, and
+/// so every contact, and is staged as that step's whole drivetrain ([`DrivetrainStep`]): a repaired
+/// engine spools up under a resting hull. Any other step is discarded and the tank wakes. The
+/// Driver's ledger reads the hull, which gives it nothing while it rests; the trial steps on its
+/// last reading.
+///
+/// The faces' force enters as the contacts' impulse, never through the orders: a trial that a wake
+/// carries into the solver replays its orders there and meets the faces themselves
+/// (`DriveTick::prepare_contact`).
 ///
 /// The trial stands for this fixed update's physics step, which commits it
 /// ([`commit_drivetrains`]). The offline pause enters `AppState::Paused`, which stops
@@ -571,6 +579,7 @@ fn wake_driven_tanks(
                     tick.advance(
                         &drivetrain.construction,
                         &drivetrain.trans,
+                        step.faces,
                         owner.solver_dt(),
                     );
                 }
@@ -833,6 +842,7 @@ fn commit_drivetrains(
             let report = tick.report(crate::sim_tick::SIM_STEP.substeps.get());
             if sampled {
                 sense.drove(&report);
+                pending.faces = tick.faces();
             }
             hold.write(step, held(axes(command), &drive, &report));
             drive.set_if_neq(TrackDrive {
@@ -894,6 +904,7 @@ mod tests {
                 tick.advance(
                     &drivetrain.construction,
                     &drivetrain.trans,
+                    [0.0; 2],
                     time.delta_secs(),
                 );
             }
@@ -1616,6 +1627,24 @@ mod tests {
                                 }
                             }
                         }
+                        if warm && !overload {
+                            // The one belt face alone holds the hull, so its mean force over the
+                            // step is the slope's load, back along the belt's travel, but for what
+                            // changes the hull's speed. At either end of the range that is half the
+                            // load: a speed of `g sin θ dt / 2` gained in this one step, at which
+                            // the hull crosses `free_slide` in the next, the travel its whole hold
+                            // stays under below (DERIVED).
+                            let load = f64::from(
+                                mass * super::super::derive::G * degrees.to_radians().sin(),
+                            );
+                            let [face, other] =
+                                app.world().get::<DrivetrainStep>(root).unwrap().faces;
+                            assert!(
+                                (-1.5 * load..-0.5 * load).contains(&face) && other == 0.0,
+                                "the faces moved {face} and {other} N into the belts of a hull \
+                                 whose slope load is {load} N"
+                            );
+                        }
                         let end = app.world().get::<Position>(root).unwrap().0;
                         let travel = (end - start).dot(downhill);
                         println!(
@@ -1672,7 +1701,7 @@ mod tests {
             let n = crate::sim_tick::SIM_STEP.substeps.get();
             let h = crate::sim_tick::SIM_STEP.solver_dt();
             for _ in 0..n {
-                tick.advance(&construction(&fp), &tp, h);
+                tick.advance(&construction(&fp), &tp, [0.0; 2], h);
             }
             assert_eq!(tick.report(n).held, [true; 2]);
             let expected = tick.state;
@@ -1748,6 +1777,35 @@ mod tests {
         );
     }
 
+    /// A resting tank's brakes answer what the solver's faces last put on its belts, as they did
+    /// awake: a tank asleep on loose pieces on a slope wakes once its brakes no longer hold the
+    /// slope's load. Mutant: the trial stepped on the sampled patches' load alone. Fixture: the
+    /// shipped gear asleep on no sampled load, the faces putting half of each brake's static rating
+    /// on its belt, then twice it.
+    #[test]
+    fn a_resting_trial_meets_what_the_faces_moved_into_its_belts() {
+        use bevy::ecs::system::RunSystemOnce;
+        for (share, rests) in [(0.5, true), (2.0, false)] {
+            let (mut app, _) = adapter_app();
+            let root = fixture_tank(&mut app, Vec3::Y * 100.0);
+            // The pass settles the tank on no load; then it rests.
+            app.update();
+            let trans = kind_of(&app, root).drivetrain().trans();
+            let rating = f64::from(trans.brake_capacity_n * trans.brake_static_factor);
+            let world = app.world_mut();
+            world.get_mut::<DrivetrainStep>(root).unwrap().faces = [share * rating; 2];
+            world.entity_mut(root).insert(Sleeping);
+            world
+                .run_system_once(wake_driven_tanks)
+                .expect("fixture: the trial's resources stand");
+            assert_eq!(
+                world.entity(root).contains::<Sleeping>(),
+                rests,
+                "the faces put {share} of its static rating on each brake"
+            );
+        }
+    }
+
     /// Replication volume relies on a resting tank publishing no changed TrackDrive.
     /// Fixture: an accepted sleeping sequence with both belts exactly held and nonzero phases.
     #[test]
@@ -1776,7 +1834,7 @@ mod tests {
             let n = crate::sim_tick::SIM_STEP.substeps.get();
             let h = crate::sim_tick::SIM_STEP.solver_dt();
             for _ in 0..n {
-                tick.advance(&construction(&fp), &tp, h);
+                tick.advance(&construction(&fp), &tp, [0.0; 2], h);
             }
             assert_eq!(tick.report(n).held, [true; 2]);
             app.world_mut().entity_mut(root).insert((
@@ -2092,8 +2150,8 @@ mod tests {
     /// A hull is held by its own belt law, which responds to force, so a load resting on it
     /// reaches that law whole: the lower hull of a parked stack takes the exact opposite of every
     /// force the upper belt applied through it, though nothing closes. Stacked hulls rely on the
-    /// lower carrying the upper's load; a loose piece's closing-speed clamp gives a resting
-    /// lower hull nothing and fails here.
+    /// lower carrying the upper's load; a reaction limited to what stops the closing speed gives a
+    /// resting lower hull nothing and fails here.
     #[test]
     fn a_load_resting_on_a_hull_reaches_it_whole() {
         use avian3d::prelude::LinearVelocity;
@@ -3322,6 +3380,83 @@ mod tests {
         *app.world().get::<Traction>(root).unwrap().of(step)
     }
 
+    /// A HULL THE LAW'S LOADS BALANCE IS NOT PREDICTED TO TURN, whichever channel carries them: the
+    /// sampled patches' reaction is read against the hull's motion over the step, so a tank half on
+    /// standing matter and half on rubble would otherwise charge its belts for a turn it does not
+    /// make. Mutants: the pass predicts without the load on loose pieces; that load put at the
+    /// hull's centre. Fixture: a hull held still over a standing slab behind and a loose one ahead,
+    /// its centre of mass over the middle of the loads; then with no slab ahead. No gravity, which
+    /// turns nothing.
+    #[test]
+    fn a_hull_half_on_loose_pieces_is_not_predicted_to_turn() {
+        use super::super::contact::LooseLoads;
+        use avian3d::prelude::*;
+        // The middle of the loads in plan, from the hull's origin (m), and what the belts are
+        // charged for the hull's predicted motion (N).
+        let stand = |ahead: bool, centre: Vec3| {
+            let (mut app, upper_y) = adapter_app();
+            // Each slab's top is at y = 0.25, and they meet under the hull's origin.
+            let slab = |z: f32| {
+                (
+                    Position(Vec3::Z * z),
+                    Rotation::default(),
+                    Collider::cuboid(20.0, 0.5, 20.0),
+                    ColliderDensity(1800.0),
+                )
+            };
+            app.world_mut().spawn((RigidBody::Static, slab(10.0)));
+            if ahead {
+                app.world_mut().spawn((
+                    RigidBody::Dynamic,
+                    slab(-10.0),
+                    crate::construction::breakage::piece_layers(),
+                ));
+            }
+            let root = fixture_tank(&mut app, Vec3::Y * (upper_y + CLEAR));
+            (app.world_mut().entity_mut(root)).insert((Sensor, CenterOfMass(centre)));
+            app.update();
+            app.update();
+            place(&mut app, root, Vec3::Y * upper_y);
+            run_adapter(&mut app, &[(root, Vec3::ZERO)]);
+            let world = app.world();
+            let step = *world.resource::<Step>();
+            let loads = world.resource::<LooseLoads>();
+            let kept: Vec<(Vec3, f32)> = (world.get::<TrackContacts>(root).unwrap().0.iter())
+                .flatten()
+                .map(|contact| (contact.point, contact.load))
+                .collect();
+            let loose: Vec<(Vec3, f32)> = (Side::ALL.into_iter())
+                .flat_map(|side| loads.get(step, root, side).expect("the tank settled"))
+                .map(|patch| (patch.point, patch.load))
+                .collect();
+            assert!(
+                !kept.is_empty() && loose.is_empty() != ahead,
+                "fixture: the support bears behind, and the loose slab is set aside ahead"
+            );
+            let (moment, load) = (kept.iter().chain(&loose))
+                .fold((Vec3::ZERO, 0.0), |(moment, sum), &(at, load)| {
+                    (moment + at * load, sum + load)
+                });
+            let met = world.get::<TrackGripEffect>(root).unwrap().belt_reaction;
+            let charged: f32 = (settled_load(&app, root).reaction.iter().zip(met))
+                .map(|(reaction, met)| (reaction - met).abs())
+                .sum();
+            (moment / load * Vec3::new(1.0, 0.0, 1.0), charged)
+        };
+        let (middle, _) = stand(true, Vec3::ZERO);
+        let (_, balanced) = stand(true, middle);
+        let (_, alone) = stand(false, middle);
+        println!(
+            "MEASURED belts charged for the hull's motion: {balanced} N balanced, {alone} N alone"
+        );
+        // Either mutant charges all of `alone`; a balanced hull only what rounding leaves.
+        assert!(
+            balanced < 0.1 * alone,
+            "a hull the loads balance charges its belts {balanced} N, {alone} N without the loose \
+             slab"
+        );
+    }
+
     /// Spec construction, terrain observation and contact must carry a second drivetrain's own
     /// mass, curve and launch domain through the shipped pass and drivetrain. Fixture: fixed
     /// attitude and ride height on a loaded incline; only the hull's travel along it is
@@ -3911,85 +4046,6 @@ mod tests {
         assert!(
             (given - expected).length() <= 1e-4 * expected.length(),
             "{given} N given back against {expected} N"
-        );
-    }
-
-    /// A PINNED CHAIN'S ENDS TAKE WHAT ITS RESTS RETURN, AT SETTLE: standing matter is asked the
-    /// chain's asks after the belts' own; each ask's stations take back the share the matter does
-    /// not return (`Back`), as a belt's own do; each push is set on its dynamic body. The pin only
-    /// names them (`pin::Pins`), so a piece it holds on matter that gives, or on a body, is held on
-    /// nothing without this. Mutants: the pin's asks left out of the matter's; their stations not
-    /// given back; the pushes not set. Fixture: the sensor hull held on the fixed structural slab
-    /// under matter that returns a quarter of each ask, with and without one chain ending in an ask
-    /// of the slab, whose one station is the hull's, and in a push on a free 100 kg body.
-    #[test]
-    fn a_pinned_chains_ends_take_what_its_rests_return() {
-        use avian3d::dynamics::integrator::VelocityIntegrationData;
-        use avian3d::prelude::*;
-        let station = (Vec3::new(1.0, 0.0, 2.0), Vec3::NEG_Y * 1.0e4); // Fixture: point, N.
-        let shove = Vec3::new(500.0, -2.0e3, 0.0); // Fixture: the push, N.
-        let run = |chain: bool| {
-            let (mut app, slab, roots) = matter_fixture(0.25, &[0.0]);
-            let (hull, piece) = (roots[0], app.world_mut().spawn_empty().id());
-            let body = (app.world_mut())
-                .spawn((
-                    RigidBody::Dynamic,
-                    Position(Vec3::new(30.0, 5.0, 0.0)),
-                    Rotation::default(),
-                    Mass(100.0),
-                    AngularInertia::new(Vec3::splat(10.0)),
-                    CenterOfMass(Vec3::ZERO),
-                    NoAutoMass,
-                    NoAutoAngularInertia,
-                    NoAutoCenterOfMass,
-                    VelocityIntegrationData::default(),
-                ))
-                .id();
-            let ask = Ask {
-                structure: slab,
-                collider: slab,
-                body: piece,
-                motion: pass::HullMotion::still(Vec3::ZERO),
-                point: station.0,
-                force: station.1,
-            };
-            let back = pass::Back {
-                tank: hull,
-                point: station.0,
-                force: station.1,
-            };
-            let push = pass::rubble::Push {
-                body,
-                force: shove,
-                point: Vec3::new(30.0, 5.0, 0.0),
-            };
-            if chain {
-                app.insert_resource(pass::pin::Pins::ends_fixture(
-                    vec![(ask, vec![back])],
-                    vec![push],
-                ));
-            }
-            run_adapter(&mut app, &[(hull, Vec3::ZERO)]);
-            let world = app.world();
-            let last = world.resource::<Matter>().asked.last().copied();
-            let pushed = applied_force(world, body);
-            (applied_force(world, hull), pushed, last == Some(ask))
-        };
-        let (alone, unpushed, _) = run(false);
-        let (held, pushed, asked) = run(true);
-        assert!(asked, "the chain's ask follows the belts' own");
-        // The station keeps a quarter of its force on the matter and takes the rest back.
-        let (given, expected) = (held - alone, station.1 * 0.75);
-        // Resolution: each increment is an f32 sum over every contact's forces.
-        assert!(
-            (given - expected).length() <= 1e-4 * expected.length(),
-            "{given} N given back against {expected} N"
-        );
-        assert_eq!(unpushed, Vec3::ZERO, "no chain, no push");
-        // Resolution: one force over the body's mass and back.
-        assert!(
-            (pushed - shove).length() <= 1e-4 * shove.length(),
-            "{pushed} N pushed against {shove} N"
         );
     }
 

@@ -112,9 +112,8 @@ struct Tick {
     spring_saturated: usize,
     spring_up: f32,
     /// The parts of `spring_up` from solids, not the terrain field ([`Solid`]): standing
-    /// construction, pieces the support holds as ground (pinned, or frozen), and any other solid.
+    /// construction, and any other.
     spring_structure_up: f32,
-    spring_piece_up: f32,
     spring_other_up: f32,
     /// The part of `solver_up` from standing construction.
     structure_up: [f32; 4],
@@ -178,7 +177,7 @@ fn read(
     let hull = bed.hull();
     let world = bed.app.world();
     let mut standing = (world.try_query_filtered::<(), StandingConstruction>())
-        .expect("the pin's own query registers the standing filter's components");
+        .expect("the belts' own query registers the standing filter's components");
     let geom = bed.geom();
     let inverse = hull.rotation.inverse();
     let wheels: Vec<Vec3> = Side::ALL
@@ -203,7 +202,7 @@ fn read(
         .expect("a driving tank reports its belt contacts")
         .0;
     let (mut spring_n, mut spring_saturated, mut spring_up) = ([0; 2], 0, 0.0);
-    let (mut spring_structure_up, mut spring_piece_up, mut spring_other_up) = (0.0, 0.0, 0.0);
+    let (mut spring_structure_up, mut spring_other_up) = (0.0, 0.0);
     for (si, side) in contacts.iter().enumerate() {
         for c in side {
             spring_n[si] += 1;
@@ -215,8 +214,7 @@ fn read(
                     .map_or(collider, |of| of.body);
                 *match Solid::of(world, &mut standing, body) {
                     Solid::Standing => &mut spring_structure_up,
-                    Solid::Piece => &mut spring_piece_up,
-                    Solid::Other => &mut spring_other_up,
+                    Solid::Piece | Solid::Other => &mut spring_other_up,
                 } += up;
             }
             stations[station(c.point)] += up;
@@ -315,7 +313,6 @@ fn read(
         spring_saturated,
         spring_up,
         spring_structure_up,
-        spring_piece_up,
         spring_other_up,
         structure_up,
         solver_up,
@@ -390,7 +387,6 @@ fn carried(ticks: &[&Tick], weight: f32, wheels_per_side: usize) -> Value {
         "ticks": ticks.len(),
         "share_sampled_support": share(&|t| t.spring_up),
         "share_sampled_on_structure": share(&|t| t.spring_structure_up),
-        "share_sampled_on_pieces": share(&|t| t.spring_piece_up),
         "share_sampled_on_other": share(&|t| t.spring_other_up),
         "share_on_structure_by_role": (0..4).map(|ri| share(&|t| t.structure_up[ri])).collect::<Vec<_>>(),
         "share_run_faces": share(&|t| t.solver_up[0]),

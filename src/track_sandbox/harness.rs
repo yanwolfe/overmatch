@@ -356,6 +356,7 @@ pub(super) fn harness_record(
     (trans_telemetry, trans_state): (Res<TransTelemetry>, Res<TransState>),
     pose: Res<PassPose>,
     pieces: Query<(&LinearVelocity, &AngularVelocity), With<crate::debris::DebrisPiece>>,
+    pressed: rubble::Pressed,
     mut exit: MessageWriter<AppExit>,
 ) {
     let (transform, lin, ang, (contacts, grip, grip_elements, effect), drive, kind) =
@@ -439,12 +440,10 @@ pub(super) fn harness_record(
         side_rows(Side::Right),
     )
     .unwrap_or_else(|error| crate::refuse_start(crate::trace::SinkError::Write(harness.out.clone().into(), error)));
-    // Rubble telemetry (`r` line), only on a tick whose contacts pressed on a body, so open-ground
-    // captures stay byte-stable: contacts on bodies and the fastest piece's linear (m/s) and
+    // Rubble telemetry (`r` line), only on a tick whose belts pressed on a body, so open-ground
+    // captures stay byte-stable: the points on bodies and the fastest piece's linear (m/s) and
     // angular (rad/s) speed.
-    let touches = super::all_contacts(contacts)
-        .filter(|c| c.collider.is_some())
-        .count();
+    let touches = pressed.points().count();
     if touches > 0 {
         let (v, w) = pieces.iter().fold((0.0f32, 0.0f32), |(v, w), (lv, av)| {
             (v.max(lv.0.length()), w.max(av.0.length()))
