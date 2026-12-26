@@ -123,13 +123,13 @@ pub(crate) enum DriveSpeed {
 }
 
 /// The variable that names the script file.
-pub(super) const VARIABLE: &str = "OVERMATCH_HARNESS";
+const VARIABLE: &str = "OVERMATCH_HARNESS";
 
-/// A scripted session, read from the file [`VARIABLE`] names. Every field is optional; a missing
-/// file, a RON or serde error, an unknown field or a value outside its field's domain fails the
-/// boot naming the file and the field (ADR-0011). Optional fields may be written bare
-/// (`duration_s: 4`) or as `Some(…)`. The client ignores [`Script::spawn_poses`] and
-/// [`Script::server_drives`] and requires [`Script::tank`]; the server reads those two and, when it
+/// A scripted session, read from the file [`VARIABLE`] names. Every field but a client's
+/// [`Script::tank`] is optional; a missing file, a RON or serde error, an unknown field or a value
+/// outside its field's domain fails the boot naming the file and the field (ADR-0011). Optional
+/// fields may be written bare (`duration_s: 4`) or as `Some(…)`. The client ignores
+/// [`Script::spawn_poses`] and [`Script::server_drives`]; the server reads those two and, when it
 /// drives, `drive`, `aim` and `range_m`.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields, default)]
@@ -573,12 +573,19 @@ pub(crate) fn script() -> Option<&'static Script> {
     SCRIPT
         .get_or_init(|| {
             let path = PathBuf::from(std::env::var_os(VARIABLE)?);
-            let script = Script::load(&path).unwrap_or_else(|error| {
-                refuse_start(format!("{VARIABLE}={}: {error}", path.display()))
-            });
-            Some(script)
+            Some(Script::load(&path).unwrap_or_else(refuse_script))
         })
         .as_ref()
+}
+
+/// Refuse startup over this process's script, naming its file; `error` names the field.
+pub(super) fn refuse_script<T>(error: impl std::fmt::Display) -> T {
+    let path =
+        std::env::var_os(VARIABLE).expect("a script is read from the file the variable names");
+    refuse_start(format!(
+        "{VARIABLE}={}: {error}",
+        Path::new(&path).display()
+    ))
 }
 
 /// The scripted client's state: a fixed-tick counter playing its [`Script`], then a clean exit once

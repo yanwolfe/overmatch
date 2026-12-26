@@ -77,7 +77,8 @@ impl Garage {
         &self.tank
     }
 
-    /// Why the player's saved tank is not the one they bring, until they pick.
+    /// Why the player's saved tank is not the one they bring, until they pick. The start screen shows
+    /// it; a client on a direct link has no tank row until #490, and its player reads it in the log.
     pub(crate) fn notice(&self) -> Option<&'static str> {
         self.notice
     }

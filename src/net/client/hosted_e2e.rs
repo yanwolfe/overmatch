@@ -103,7 +103,7 @@ fn client_app(api: &str, log: bool, brought: &Kind) -> App {
     app.insert_resource(crate::ClientReplica);
     let script = Script::parse(&format!("(tank: {:?})", brought.id())).expect("a valid script");
     let lineup = app.world().resource::<Lineup>();
-    let garage = Garage::stated(script.tank.as_deref(), lineup).expect("a tank of the lineup");
+    let garage = garage(Some(&script), None, lineup).expect("a tank of the lineup");
     app.insert_resource(garage);
     // The Join menu's state lives beside its UI tree, which needs the fonts and the overlay set.
     app.add_plugins((

@@ -30,7 +30,7 @@ pub(super) enum TankRefusal {
     },
     /// No kind of the lineup has the place the server states. The handshake holds both peers to one
     /// lineup, so the server is at fault.
-    Undealt {
+    NotFielded {
         place: u8,
     },
     /// The server states another kind for a tank that has one.
@@ -52,7 +52,7 @@ impl std::fmt::Display for TankRefusal {
             Self::Unreadable { part, error } => {
                 write!(f, "Server sent an unreadable tank {part}: {error}")
             }
-            Self::Undealt { place } => write!(
+            Self::NotFielded { place } => write!(
                 f,
                 "Server sent a tank of kind {}, which this Battle does not field",
                 u16::from(*place) + 1
@@ -119,7 +119,7 @@ fn read_kind(ctx: &mut WriteCtx, message: &mut Bytes) -> Result<Kind> {
 fn admit_kind(ctx: &WriteCtx, place: u8) -> Result<Kind, TankRefusal> {
     let lineup = (ctx.storage.global.get::<Lineup>())
         .expect("the lineup is made as the app is composed and shared before the first receive");
-    let kind = (lineup.at_place(place)).ok_or(TankRefusal::Undealt { place })?;
+    let kind = (lineup.at_place(place)).ok_or(TankRefusal::NotFielded { place })?;
     match ctx.get::<Kind>().map(Kind::place) {
         Some(held) if held != place => Err(TankRefusal::Rekinded { held, sent: place }),
         _ => Ok(kind.share()),

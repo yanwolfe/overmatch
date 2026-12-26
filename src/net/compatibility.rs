@@ -56,7 +56,7 @@ impl Compatibility {
     ///   spawn heights or hull collisions reach play.
     /// * `materials`: embedded `materials.ron` sets every hard body's resistance and is invisible to
     ///   the map digest and the wire manifest.
-    /// * `tank`: the kinds this build has and the mode that deals them. Every kind's id, embedded
+    /// * `tank`: the kinds this build has and the mode that fields them. Every kind's id, embedded
     ///   sheet and adjacent sim artifact number the kinds and decide each one's weapon, stowage and
     ///   health-volume indices; the embedded Battle mode's lineup decides which kinds a client is
     ///   ready to show.
@@ -247,7 +247,7 @@ fn bytes_digest(text: &str) -> u64 {
     fnv1a_64(FNV_OFFSET_BASIS, text.as_bytes())
 }
 
-/// The kinds' own digest with the text of the mode that deals them folded in.
+/// The kinds' own digest with the text of the mode that fields them folded in.
 fn tank_digest(kinds: u64, mode: &str) -> u64 {
     fingerprint_field(kinds, b"mode", mode.as_bytes())
 }
@@ -577,7 +577,7 @@ mod tests {
     }
 
     /// A client shows only its lineup's kinds, so another mode or another set of kinds must refuse
-    /// at connect: a mutant that folds one of them away lets a server deal a kind the client
+    /// at connect: a mutant that folds one of them away lets a server field a kind the client
     /// refuses in the match.
     #[test]
     fn the_mode_and_the_kinds_each_move_the_tank_digest() {

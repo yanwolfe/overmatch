@@ -655,9 +655,9 @@ mod tests {
     }
 
     /// A player reads which tank they bring, and that the one they saved is gone from this version,
-    /// until an arrow picks another. A row that lagged the arrows, or a saved tank replaced without
-    /// a word, would take them into the match in a tank they did not choose. Fixture: a saved tank
-    /// of no folder.
+    /// until an arrow picks another, while their join waits too. A row that lagged the arrows, arrows
+    /// that did nothing under a waiting join, or a saved tank replaced without a word, would take
+    /// them into the match in a tank they did not choose. Fixture: a saved tank of no folder.
     #[test]
     fn the_tank_row_names_the_pick_and_says_when_the_saved_one_is_gone() {
         let scratch = crate::settings::ScratchDir::new("lobby-tank");
@@ -665,7 +665,8 @@ mod tests {
         let file = scratch.dir.join(crate::garage::FILE);
         std::fs::write(&file, "(tank: \"no_such_tank\")").unwrap();
         let lineup = Lineup::of_every_shipped_kind();
-        let [first, next] = [0, 1].map(|nth| printable(&lineup.deal(nth).sheet().display_name));
+        let [first, next, after] =
+            [0, 1, 2].map(|nth| printable(&lineup.deal(nth).sheet().display_name));
         assert_ne!(first, next, "the fixture needs two kinds");
         let garage = Garage::kept(Some(file), &lineup);
         let notice = garage.notice().expect("the saved tank is gone").to_owned();
@@ -708,5 +709,14 @@ mod tests {
         world.trigger(super::super::primary_click(arrow));
         app.update();
         assert_eq!(row(&mut app), (Some(next), None));
+
+        let join = app.world_mut().resource_mut::<Lobby>().flow.join(0.0);
+        assert!(join.is_some(), "a join waits");
+        app.world_mut().trigger(super::super::primary_click(arrow));
+        app.update();
+        assert!(app.world().resource::<Lobby>().flow.busy());
+        assert_eq!(row(&mut app), (Some(after.clone()), None));
+        let brought = app.world().resource::<Garage>().tank();
+        assert_eq!(printable(&brought.sheet().display_name), after);
     }
 }

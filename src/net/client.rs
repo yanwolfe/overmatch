@@ -30,7 +30,7 @@ use crate::ballistics::{
     FireShell, FireShellOrigin, FlightOutcome, SanctionedInsert, SanctionedShots, ShotSource,
 };
 use crate::command::{DeviceCommand, TankCommand};
-use crate::garage::Garage;
+use crate::garage::{Garage, NotFielded};
 use crate::run_window::RunWindow;
 use crate::state::{AppState, GameplaySet};
 use crate::tank::{
@@ -441,6 +441,19 @@ fn configure_link(simulate: bool) -> Result<LinkSetup, LinkSetupError> {
     })
 }
 
+/// What this client brings: the tank its script names, or the player's own from `file`. A script that
+/// names none never takes the player's: its run would report a tank nobody asked for.
+fn garage(
+    script: Option<&harness::Script>,
+    file: Option<std::path::PathBuf>,
+    lineup: &crate::battle_mode::Lineup,
+) -> Result<Garage, NotFielded> {
+    match script {
+        Some(script) => Garage::stated(script.tank.as_deref(), lineup),
+        None => Ok(Garage::kept(file, lineup)),
+    }
+}
+
 pub fn run() -> AppExit {
     client_policy();
     let script = harness::script();
@@ -525,12 +538,8 @@ pub fn run() -> AppExit {
     // the client never runs `DamageConsequences` to decide either one.
     app.insert_resource(crate::ClientReplica);
     let lineup = app.world().resource::<crate::battle_mode::Lineup>();
-    let garage = match script {
-        Some(script) => Garage::stated(script.tank.as_deref(), lineup).unwrap_or_else(|error| {
-            harness::refuse_start(format!("{}: {error}", harness::VARIABLE))
-        }),
-        None => Garage::kept(crate::settings::location(crate::garage::FILE), lineup),
-    };
+    let file = crate::settings::location(crate::garage::FILE);
+    let garage = garage(script, file, lineup).unwrap_or_else(harness::refuse_script);
     app.insert_resource(garage);
     // Windowed devices snapshot before the fixed loop and send once after it. Scripts own the
     // frame input in headless and windowed automation alike.
@@ -2312,6 +2321,21 @@ pub(super) mod match_exit;
 #[cfg(test)]
 mod tests {
     const DT: f32 = crate::sim_tick::SIM_STEP.dt();
+
+    /// A player starts in the tank they last picked, and a script that names no tank is refused
+    /// although the player has one: a run that borrowed it would report its numbers under a tank its
+    /// script does not state.
+    #[test]
+    fn a_player_brings_their_last_pick_and_a_script_never_borrows_it() {
+        let scratch = crate::settings::ScratchDir::new("client-garage");
+        let file = Some(scratch.dir.join(crate::garage::FILE));
+        let lineup = crate::battle_mode::Lineup::of_every_shipped_kind();
+        let mut last = Garage::kept(file.clone(), &lineup);
+        last.step(crate::garage::Step::Next, &lineup);
+        let player = garage(None, file.clone(), &lineup).expect("a player always brings a tank");
+        assert_eq!(player.tank().id(), last.tank().id());
+        assert!(garage(Some(&harness::Script::default()), file, &lineup).is_err());
+    }
 
     /// Lightyear ownership can precede the body; the player's camera must survive that join gap.
     #[test]

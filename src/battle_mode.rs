@@ -188,12 +188,12 @@ impl BattleMode {
 mod tests {
     use super::*;
 
-    /// A Battle deals the kinds its mode names, each in its turn and from the first again after the
-    /// last. One it cannot deal is refused saying the file, the field and the folders there are:
+    /// A lineup deals the kinds its mode names, each in its turn and from the first again after the
+    /// last. One it cannot field is refused saying the file, the field and the folders there are:
     /// one that dropped or replaced a name would field other tanks than its data says. Fixture
     /// lineup: every shipped folder.
     #[test]
-    fn a_lineup_deals_the_named_kinds_in_order_and_refuses_one_it_cannot_deal() {
+    fn a_lineup_deals_the_named_kinds_in_order_and_refuses_one_it_cannot_field() {
         let kinds = crate::kind::shipped();
         let ids: Vec<&str> = crate::kind::shipped_ids().collect();
         assert!(ids.len() > 1, "the fixture needs two kinds");
@@ -209,7 +209,7 @@ mod tests {
         let refusal = |ids: &[&str]| {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| naming(ids).lineup(kinds)))
                 .err()
-                .expect("a lineup that cannot be dealt stops startup")
+                .expect("a lineup that cannot be fielded stops startup")
                 .downcast_ref::<String>()
                 .expect("a formatted refusal")
                 .clone()

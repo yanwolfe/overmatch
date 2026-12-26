@@ -20,7 +20,6 @@
 //! - **A stall over a live server.** The link drops (the server stops answering), then one client
 //!   frame spans twice the policy give-up while the server comes back. The client must
 //!   try again on resume and stay in the match: the give-up counts failed attempts, not a stall.
-//!   The server holds the return as a new link, so the client states its tank to it again.
 //! - **A refused tank.** The server's lineup does not hold the tank the player brings: the client
 //!   leaves the link and shows why.
 //!

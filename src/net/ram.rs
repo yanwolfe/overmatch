@@ -362,6 +362,15 @@ fn install_recipe(app: &mut App, recipe: Recipe) {
     app.add_systems(PostStartup, prepare);
 }
 
+/// The shipped pass at the fixture manifest's construction, installed as a server's is.
+#[cfg(test)]
+pub(super) fn install_fixture(app: &mut App) {
+    let mut recipe = shipped_recipe("governed");
+    recipe.instance = "brick_0001".into(); // Fixture construction in the manifest below.
+    app.insert_resource(crate::map::tests::construction_fixture_manifest());
+    install_recipe(app, recipe);
+}
+
 /// The tank's governed speed, m/s, and its ideal top-gear acceleration, m/s²:
 /// a = T_peak * top_reduction / (r * mass). DERIVED ideal run-up to a speed v: d = v²/(2a), which
 /// excludes terrain and rolling losses and, below top gear, overstates the distance; the recipe's
@@ -1129,15 +1138,12 @@ mod tests {
     #[test]
     fn startup_retains_the_plan_without_starting_capture() {
         let mut app = App::new();
-        let mut recipe = shipped_recipe("governed");
-        recipe.instance = "brick_0001".into(); // Fixture construction in the manifest below.
         // Route admission reads the tank's kind for its spawn stance; no rig is spawned.
         let lineup = crate::battle_mode::BattleMode::shipped().lineup(crate::kind::shipped());
-        app.insert_resource(crate::map::tests::construction_fixture_manifest())
-            .insert_resource(lineup)
+        app.insert_resource(lineup)
             .init_resource::<ContactTransfers>()
             .init_resource::<BoundAccount>();
-        install_recipe(&mut app, recipe);
+        install_fixture(&mut app);
         app.world_mut().run_schedule(PostStartup);
         let ram = app.world().resource::<Ram>();
         assert!(ram.plan.is_some());
@@ -1147,25 +1153,6 @@ mod tests {
         let planned = ram.plan.as_ref().unwrap().spawn;
         assert_eq!(ram.pose().0.to_array(), planned);
         assert!(ram.started);
-    }
-
-    /// A capture measures the tank its plan was derived for. A client that brings another ends it,
-    /// and the runner prints both names; one that ran on would report one tank's numbers as the
-    /// other's.
-    #[test]
-    fn a_client_with_another_tank_ends_the_capture_naming_both() {
-        let mut kinds = crate::kind::shipped_kinds();
-        let [planned, other] = [(); 2].map(|()| kinds.next().expect("the fixture needs two kinds"));
-        let mut ram = armed();
-        ram.plan.as_mut().expect("armed").tank = planned.id().to_owned();
-        ram.admit_tank(planned);
-        assert!(ram.recording());
-        ram.admit_tank(other);
-        assert!(!ram.recording());
-        assert_eq!(
-            ram.json()["done"],
-            json!({"other_tank": {"planned": planned.id(), "brought": other.id()}})
-        );
     }
 
     /// A Battle reset must invalidate an armed observation, rather than certify a quiet new

@@ -230,9 +230,8 @@ pub(super) fn install_battle(app: &mut App, mode: BattleMode) {
 }
 
 /// Advance before the Battle's hold and gameplay read this tick. No combatant or flying round
-/// survives the results boundary; links that brought a tank persist and are queued together at the
-/// next Battle, whose spawn pass places them into its rebuilt world. A link without a [`Loadout`]
-/// neither starts a Battle nor spawns in one.
+/// survives the results boundary; links with a [`Loadout`] persist and are queued together at the
+/// next Battle, whose spawn pass places them into its rebuilt world.
 #[expect(
     clippy::too_many_arguments,
     reason = "one atomic phase boundary spans clock, score, admission, connected links and combat cleanup"
@@ -715,8 +714,8 @@ fn admit_spawn_levers(
         .into_iter()
         .find_map(|(at, _)| fixed_lane_xz(at, 0, radius, limit).err())
     {
-        harness::refuse_start::<()>(format!(
-            "OVERMATCH_HARNESS: spawn_poses: {unavailable}; choose a point inside it"
+        harness::refuse_script::<()>(format!(
+            "spawn_poses: {unavailable}; choose a point inside it"
         ));
     }
     let home = bot_policy().home;
@@ -825,8 +824,6 @@ fn check_spawn_pick(
     height: Option<&crate::terrain_grid::HeightGrid>,
     radius: f32,
 ) -> Result<Vec2, SpawnPickRefusal> {
-    #[cfg(test)]
-    SPAWN_PICK_EVALUATIONS.set(SPAWN_PICK_EVALUATIONS.get() + 1);
     let xz = validate_spawn_request(half_extent, request).ok_or(SpawnPickRefusal::NonFinite)?;
     match resolve_free_spawn_xz(half_extent, xz, &[], blocks, height, radius) {
         Ok(_) => Ok(xz),
@@ -839,6 +836,7 @@ fn check_spawn_pick(
 
 #[cfg(test)]
 thread_local! {
+    /// Picks handed to evaluation, counted on the thread of the system that hands them over.
     static SPAWN_PICK_EVALUATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -866,6 +864,9 @@ enum PickFault {
 
 /// Evaluate each sending link's newest pick per frame, for the tank it brought. Superseded clicks do
 /// not run placement or change its accepted destination. Nothing in a request names another player.
+///
+/// A pick reads the standing ground and its own tank alone, so the links' picks are evaluated on the
+/// compute pool; their outcomes commit after it, in link order.
 fn receive_spawn_points(
     mut receivers: Query<
         (
@@ -880,53 +881,70 @@ fn receive_spawn_points(
     mut own: Query<(&ControlledBy, &mut RespawnState)>,
     mut refused: Local<bevy::platform::collections::HashMap<Entity, PickFault>>,
 ) {
-    let half_extent = spawn_map::world_half_extent(ground.height.as_deref());
+    use bevy::tasks::{ComputeTaskPool, ParallelSlice};
     refused.retain(|link, _| receivers.contains(*link));
     overrides.0.retain(|link, _| receivers.contains(*link));
-    let mut standing = None;
-    for (link, loadout, mut receiver) in &mut receivers {
-        if let Some(request) = receiver.receive().last() {
-            let checked = loadout.ok_or(PickFault::NoLoadout).and_then(|loadout| {
-                let standing = standing.get_or_insert_with(|| {
-                    (ground.map.blocks.iter())
-                        .chain(&ground.obstacles.0)
-                        .copied()
-                        .collect::<Vec<_>>()
+    let mut picks: Vec<(Entity, SetSpawnPoint, Option<f32>)> = receivers
+        .iter_mut()
+        .filter_map(|(link, loadout, mut receiver)| {
+            let request = receiver.receive().last()?;
+            let radius = loadout.map(|loadout| loadout.kind().body().contact_radius());
+            Some((link, request, radius))
+        })
+        .collect();
+    if picks.is_empty() {
+        return;
+    }
+    picks.sort_unstable_by_key(|&(link, ..)| link);
+    #[cfg(test)]
+    SPAWN_PICK_EVALUATIONS.set(SPAWN_PICK_EVALUATIONS.get() + picks.len());
+    let height = ground.height.as_deref();
+    let half_extent = spawn_map::world_half_extent(height);
+    let standing: Vec<Transform> = (ground.map.blocks.iter())
+        .chain(&ground.obstacles.0)
+        .copied()
+        .collect();
+    let checked = picks.par_splat_map(ComputeTaskPool::get(), None, |_, picks| {
+        picks
+            .iter()
+            .map(|&(link, request, radius)| {
+                let checked = radius.ok_or(PickFault::NoLoadout).and_then(|radius| {
+                    check_spawn_pick(half_extent, request, &standing, height, radius)
+                        .map_err(PickFault::Ground)
                 });
-                let checked = check_spawn_pick(
-                    half_extent,
-                    request,
-                    standing.as_slice(),
-                    ground.height.as_deref(),
-                    loadout.kind().body().contact_radius(),
+                (link, checked)
+            })
+            .collect::<Vec<_>>()
+    });
+    for (link, checked) in checked.into_iter().flatten() {
+        let pick_refusal = match checked {
+            Err(PickFault::Ground(refusal)) => Some(refusal),
+            Ok(_) | Err(PickFault::NoLoadout) => None,
+        };
+        // A phase boundary can remove the old root before this frame drains its last messages.
+        for (controlled, mut state) in &mut own {
+            if controlled.owner == link {
+                let next = RespawnState {
+                    pick_refusal,
+                    ..*state
+                };
+                state.set_if_neq(next);
+            }
+        }
+        match checked {
+            Ok(xz) => {
+                refused.remove(&link);
+                overrides.0.insert(link, xz);
+                debug!(
+                    "server: link {link} set next spawn to ({:.1}, {:.1})",
+                    xz.x, xz.y
                 );
-                // A phase boundary can remove the old root before this frame drains its last messages.
-                for (controlled, mut state) in &mut own {
-                    if controlled.owner == link {
-                        let next = RespawnState {
-                            pick_refusal: checked.as_ref().err().copied(),
-                            ..*state
-                        };
-                        state.set_if_neq(next);
-                    }
-                }
-                checked.map_err(PickFault::Ground)
-            });
-            match checked {
-                Ok(xz) => {
-                    refused.remove(&link);
-                    overrides.0.insert(link, xz);
-                    debug!(
-                        "server: link {link} set next spawn to ({:.1}, {:.1})",
-                        xz.x, xz.y
+            }
+            Err(reason) => {
+                if refused.insert(link, reason) != Some(reason) {
+                    warn!(
+                        "server: refused spawn pick from link {link}: {reason:?}; previous spawn choice kept"
                     );
-                }
-                Err(reason) => {
-                    if refused.insert(link, reason) != Some(reason) {
-                        warn!(
-                            "server: refused spawn pick from link {link}: {reason:?}; previous spawn choice kept"
-                        );
-                    }
                 }
             }
         }
@@ -941,10 +959,19 @@ fn lane_offset(lane: u32, spacing: f32) -> Vec2 {
     Vec2::new(sign * step, 0.0)
 }
 
-/// Rule on the tank each link states. One this server fields queues the link for its owned tank
-/// ([`spawn_pending_tanks`]), which every client interpolates from the authoritative stream
-/// (ADR-0037); any other is answered with why.
+/// Why a tank a link states is not the one it brings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StatementFault {
+    Refused(LoadoutRefusal),
+    AfterAdmission,
+}
+
+/// Rule on the tanks each link states, in their order, until one is admitted: it queues the link for
+/// its owned tank ([`spawn_pending_tanks`]), which every client interpolates from the authoritative
+/// stream (ADR-0037). Each one this server does not field is answered with why. Until its tank is
+/// admitted a link holds a seat and starts no Battle, so its opening has its own line in the log.
 fn receive_loadouts(
+    opened: Query<(Entity, &RemoteId), (With<ClientOf>, Added<Connected>, Without<Loadout>)>,
     mut links: Query<
         (
             Entity,
@@ -957,27 +984,46 @@ fn receive_loadouts(
     >,
     lineup: Res<Lineup>,
     mut pending: ResMut<PendingClients>,
+    mut logged: Local<bevy::platform::collections::HashMap<Entity, StatementFault>>,
     mut commands: Commands,
 ) {
-    for (link, remote, admitted, mut receiver, mut answer) in &mut links {
-        let mut stated = receiver.receive();
-        if !admitted && let Some(join) = stated.next() {
-            match Loadout::admit(join, &lineup) {
-                Ok(loadout) => {
-                    let tank = loadout.kind().id();
-                    info!("server: client connected: {remote} (link {link}), bringing {tank}");
-                    commands.entity(link).insert(loadout);
-                    pending.0.push(PendingJoin::new(link, remote.0));
+    logged.retain(|link, _| links.contains(*link));
+    for (link, remote) in &opened {
+        info!("server: link {link} opened by {remote}; it has brought no tank yet");
+    }
+    for (link, remote, mut admitted, mut receiver, mut answer) in &mut links {
+        for join in receiver.receive() {
+            let fault = if admitted {
+                StatementFault::AfterAdmission
+            } else {
+                match Loadout::admit(join, &lineup) {
+                    Ok(loadout) => {
+                        let tank = loadout.kind().id();
+                        info!("server: client connected: {remote} (link {link}), bringing {tank}");
+                        commands.entity(link).insert(loadout);
+                        pending.0.push(PendingJoin::new(link, remote.0));
+                        admitted = true;
+                        continue;
+                    }
+                    Err(refusal) => {
+                        answer.send::<SpawnChannel>(refusal);
+                        StatementFault::Refused(refusal)
+                    }
                 }
-                Err(refusal) => {
-                    warn!("server: refused client {remote} (link {link}): {refusal}");
-                    answer.send::<SpawnChannel>(refusal);
+            };
+            // A peer that repeats itself is logged once.
+            if logged.insert(link, fault) != Some(fault) {
+                match fault {
+                    StatementFault::Refused(refusal) => {
+                        warn!("server: refused client {remote} (link {link}): {refusal}");
+                    }
+                    StatementFault::AfterAdmission => {
+                        warn!(
+                            "server: ignored a further tank of client {remote} (link {link}), which has brought one"
+                        );
+                    }
                 }
             }
-        }
-        let ignored = stated.count();
-        if ignored > 0 {
-            warn!("server: ignored {ignored} further joins of client {remote} (link {link})");
         }
     }
 }
@@ -2730,8 +2776,9 @@ mod tests {
 
     /// A pick is checked for the tank its player brought, while they have none on the field too: one
     /// accepted for a narrower kind would show them ground their tank is then refused. A link that
-    /// brought none has no tank to check it for, and is refused. Fixture: two blocks around the
-    /// point, their lane wide enough for the narrowest shipped kind and not for the widest.
+    /// brought none has no tank to check it for, and is refused on ground that is open to any.
+    /// Fixture: two blocks around the first point, their lane wide enough for the narrowest shipped
+    /// kind and not for the widest, and a point clear of both.
     #[test]
     fn a_pick_is_checked_for_the_tank_its_player_brought() {
         let mut kinds: Vec<&Kind> = crate::kind::shipped_kinds().collect();
@@ -2743,17 +2790,18 @@ mod tests {
             "the fixture needs two kinds of different size"
         );
         let mut app = spawn_pick_app();
-        let point = Vec2::new(100.0, 0.0);
+        let [lane, open] = [100.0, -200.0].map(|x| Vec2::new(x, 0.0));
         // Each block covers every nearby candidate on its side of the lane.
         let size = Vec3::new(120.0, 2.0, 240.0);
         let off_centre = (radius(narrow) + radius(wide)) / 2.0 + size.x / 2.0;
         let blocks = [-off_centre, off_centre]
-            .map(|x| Transform::from_xyz(point.x + x, 1.0, point.y).with_scale(size));
+            .map(|x| Transform::from_xyz(lane.x + x, 1.0, lane.y).with_scale(size));
         (app.world_mut().resource_mut::<SpawnObstacles>().0).extend(blocks);
-        for (peer, brought, accepted) in [
-            (1, Some(narrow), true),
-            (2, Some(wide), false),
-            (3, None, false),
+        for (peer, brought, point, accepted) in [
+            (1, Some(narrow), lane, true),
+            (2, Some(wide), lane, false),
+            (3, Some(wide), open, true),
+            (4, None, open, false),
         ] {
             let link = pick_link(&mut app, peer);
             let mut player = app.world_mut().entity_mut(link);
@@ -2770,6 +2818,39 @@ mod tests {
         }
     }
 
+    /// A link that delivers its own statements and their answers, and has brought no tank.
+    fn stating_link(app: &mut App) -> Entity {
+        let link = pick_link(app, 1);
+        app.world_mut()
+            .entity_mut(link)
+            .remove::<Loadout>()
+            .insert((
+                MessageSender::<JoinBattle>::default(),
+                MessageReceiver::<JoinBattle>::default(),
+                MessageSender::<LoadoutRefusal>::default(),
+                MessageReceiver::<LoadoutRefusal>::default(),
+            ));
+        link
+    }
+
+    /// `link` states `kinds` in one frame; the kinds its player then has on the field.
+    fn state_tanks(app: &mut App, link: Entity, kinds: &[&Kind]) -> Vec<String> {
+        let mut sender = app
+            .world_mut()
+            .get_mut::<MessageSender<JoinBattle>>(link)
+            .unwrap();
+        for kind in kinds {
+            sender.send::<SpawnChannel>(JoinBattle::bringing(kind));
+        }
+        app.update(); // Local delivery runs in Last, after the receiver drain.
+        app.update();
+        app.world_mut()
+            .query_filtered::<&Kind, With<ControlledBy>>()
+            .iter(app.world())
+            .map(|kind| kind.id().to_owned())
+            .collect()
+    }
+
     /// A link brings one tank for as long as it lasts. A client that states another changes nothing:
     /// taking it would put one player in two tanks.
     #[test]
@@ -2778,30 +2859,52 @@ mod tests {
         let lineup = Lineup::of_every_shipped_kind();
         let [brought, other] = [1, 0].map(|nth| lineup.deal(nth).share());
         app.insert_resource(lineup);
-        let link = pick_link(&mut app, 1);
-        app.world_mut()
-            .entity_mut(link)
-            .remove::<Loadout>()
-            .insert((
-                MessageSender::<JoinBattle>::default(),
-                MessageReceiver::<JoinBattle>::default(),
-                MessageSender::<LoadoutRefusal>::default(),
-            ));
-        for stated in [&brought, &other] {
-            app.world_mut()
-                .get_mut::<MessageSender<JoinBattle>>(link)
-                .unwrap()
-                .send::<SpawnChannel>(JoinBattle::bringing(stated));
-            app.update(); // Local delivery runs in Last, after the receiver drain.
-            app.update();
-            let tanks: Vec<&str> = app
-                .world_mut()
-                .query_filtered::<&Kind, With<ControlledBy>>()
-                .iter(app.world())
-                .map(Kind::id)
-                .collect();
-            assert_eq!(tanks, [brought.id()]);
+        let link = stating_link(&mut app);
+        for stated in [[&brought, &other], [&other, &other]] {
+            assert_eq!(state_tanks(&mut app, link, &stated), [brought.id()]);
             assert!(app.world().resource::<PendingClients>().0.is_empty());
+        }
+    }
+
+    /// A refusal ends nothing: the tank a link states after it counts, however close behind it came.
+    /// One dropped with the refused one would leave a player connected with no tank and no answer.
+    #[test]
+    fn a_refused_tank_is_answered_and_the_next_one_counts() {
+        let mut app = spawn_pick_app();
+        let [brought, unfielded] = [0, 1].map(|nth| shipped_lineup().deal(nth).share());
+        assert_ne!(brought.id(), unfielded.id(), "the fixture needs two kinds");
+        app.insert_resource(Lineup::of(&brought));
+        let link = stating_link(&mut app);
+        let fielded = state_tanks(&mut app, link, &[&unfielded, &brought]);
+        assert_eq!(fielded, [brought.id()]);
+        let mut answers = app
+            .world_mut()
+            .get_mut::<MessageReceiver<LoadoutRefusal>>(link)
+            .unwrap();
+        assert_eq!(answers.receive().count(), 1);
+    }
+
+    /// A ram capture measures the tank its plan was derived for. A player who brings another ends
+    /// it, and the runner prints both names; one that ran on would report one tank's numbers as the
+    /// other's.
+    #[test]
+    fn a_player_with_another_tank_ends_the_ram_capture_naming_both() {
+        use super::super::ram;
+        let [planned, other] = [0, 1].map(|nth| shipped_lineup().deal(nth).share());
+        assert_ne!(planned.id(), other.id(), "the fixture needs two kinds");
+        for (brought, done) in [
+            (&planned, serde_json::Value::Null),
+            (
+                &other,
+                serde_json::json!({"other_tank": {"planned": planned.id(), "brought": other.id()}}),
+            ),
+        ] {
+            let mut app = placement_app();
+            ram::install_fixture(&mut app);
+            join(&mut app, 1, brought);
+            app.update();
+            let capture = app.world_mut().resource_mut::<ram::Ram>().json();
+            assert_eq!(capture["done"], done);
         }
     }
 
@@ -2977,7 +3080,7 @@ mod tests {
             .query_filtered::<Entity, With<Scoreboard>>()
             .single(app.world())
             .expect("one fixture board");
-        // Fixture players: each brings the kind the lineup would not deal it.
+        // Fixture players: they bring the lineup's first two kinds in reverse.
         let brought = [1, 0].map(|nth| shipped_lineup().deal(nth).share());
         let link = join(&mut app, 1, &brought[0]);
         app.world_mut().run_schedule(FixedUpdate);

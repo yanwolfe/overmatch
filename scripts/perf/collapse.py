@@ -560,7 +560,8 @@ def run_lead_seconds():
 
 def client_tank(k):
     """The tank scripted client `k` (from 0) brings: the Battle's lineup in turn, so a run of
-    several clients fields every kind. The server plans a ram for the lineup's first."""
+    several clients fields every kind. The server plans a ram for the lineup's first. The shell
+    runners read it through --print-client-tanks."""
     source = (ROOT / "assets/modes/battle.ron").read_text()
     match = re.search(r"^ *lineup: \[(.+)\]", source, re.M)
     if not match:
@@ -1187,8 +1188,13 @@ def main():
     parser.add_argument("--replication-trace", action="store_true", help="require and save replication envelope size histograms (the server runs REPLICATION_TRACE)")
     parser.add_argument("--server-env", type=server_env, action="append", default=[], metavar="OVERMATCH_KEY=VALUE", help="repeatable: set one OVERMATCH_ lever on the server only (match and ram runs; saved as server-env.json)")
     parser.add_argument("--clip", type=Path, help="local --ram only: the driving client takes this capture plan's frames on a hidden window, its paths resolved in --out (scripts/debris-lab)")
+    parser.add_argument("--print-client-tanks", type=count, metavar="N", help="print the tanks a run's first N scripted clients bring, one a line in client order, then exit without a build or run")
     parser.add_argument("--holding-lock", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.print_client_tanks:
+        for k in range(args.print_client_tanks):
+            print(client_tank(k))
+        return 0
     args.bin = args.bin.resolve()
     args.tanks = args.tanks if args.tanks is not None else (1 if args.ram else 30)
     if args.replication_trace and not args.schedule:

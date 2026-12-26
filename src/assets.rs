@@ -177,7 +177,7 @@ pub(crate) fn asset_root() -> PathBuf {
         .unwrap_or_else(|error| crate::refuse_start(error.to_string()))
 }
 
-/// What the loading screen waits for, each with its path: every tank kind the lineup can deal
+/// What the loading screen waits for, each with its path: every tank kind the lineup fields
 /// (`kind::look`) and the maps of their surfaces (`tank_surface`), the ground's and the
 /// constructions' maps (`world::spawn_environment`), and each view plugin's own. All are added
 /// before the first `Update`. Empty where nothing is drawn.
