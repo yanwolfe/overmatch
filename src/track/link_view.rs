@@ -1245,6 +1245,15 @@ mod tests {
         Look::fixture(Handle::default(), fixture_template(assets, chain))
     }
 
+    /// [`fixture_look`] with its first reduction alone, `coarser` times as far from the source: it
+    /// has one switch, whatever ladder the shipped shoe carries.
+    fn one_switch_look(assets: &mut Assets<Mesh>, coarser: f32) -> Look {
+        let mut chain = shoe_chain(crate::kind::fixture().id());
+        chain.rungs.truncate(1);
+        chain.rungs[0].deviation_mm *= coarser;
+        Look::fixture(Handle::default(), fixture_template(assets, chain))
+    }
+
     /// Where each of `look`'s reduced shoes takes over in the corpus view, nearest first.
     fn switches(look: &Look) -> Vec<f32> {
         let chain = look.shoe().chain().expect("a fixture shoe has its chain");
@@ -1407,12 +1416,9 @@ mod tests {
     fn two_kinds_belts_of_one_count_keep_their_own_shoes_and_switches() {
         const COUNT: usize = 2;
         let mut assets = Assets::<Mesh>::default();
-        let near = fixture_look(&mut assets);
-        // Fixture: a shoe whose first reduction is four times as coarse, so it takes over later.
-        let mut chain = shoe_chain(crate::kind::fixture().id());
-        chain.rungs.truncate(1);
-        chain.rungs[0].deviation_mm *= 4.0;
-        let far = Look::fixture(Handle::default(), fixture_template(&mut assets, chain));
+        let near = one_switch_look(&mut assets, 1.0);
+        // Fixture: a shoe whose reduction is four times as coarse, so it takes over later.
+        let far = one_switch_look(&mut assets, 4.0);
         let between = (switches(&near)[0] + switches(&far)[0]) * 0.5;
 
         let (mut app, camera, parent) = selector_app(near, assets, &[COUNT]);
@@ -1577,7 +1583,7 @@ mod tests {
     #[test]
     fn a_second_camera_is_not_a_second_view() {
         let mut assets = Assets::<Mesh>::default();
-        let look = fixture_look(&mut assets);
+        let look = one_switch_look(&mut assets, 1.0);
         let side = Side::Right;
         let switch = switches(&look)[0];
         let (mut app, view, parent) = selector_app(look, assets, &[2]);

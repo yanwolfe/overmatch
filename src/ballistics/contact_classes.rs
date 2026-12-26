@@ -2963,272 +2963,106 @@ fn field_counts_from_real_muzzles() {
     }
 }
 
-/// The tank the recorded shots below met: fixture data.
-fn recorded_hull() -> &'static crate::kind::Kind {
-    crate::kind::shipped()
-        .named("tiger_1")
-        .unwrap_or_else(|unknown| panic!("the recorded shots' tank: {unknown}"))
-}
-
-/// Shots that once ended the process, each flown from its birth on its post-step velocity with the
-/// [`recorded_hull`] at its spawn pose. Fixture data.
-const ONCE_FATAL: &[(&str, [f32; 3], [f32; 3])] = &[
-    (
-        "kwk36_l56 88mm_AP",
-        [13.448209, 5.9313054, -3.65905],
-        [-114.379295, -136.64839, -74.76734],
-    ),
-    (
-        "kwk36_l56 88mm_AP",
-        [13.447991, 5.931244, -3.6586041],
-        [-114.379295, -136.64839, -74.76734],
-    ),
-    (
-        "kwk36_l56 88mm_AP",
-        [9.337844, 5.4328265, -8.553225],
-        [92.55517, -50.016808, 162.10312],
-    ),
-    (
-        "kwk36_l56 88mm_AP",
-        [9.04861, 5.589129, -9.059797],
-        [92.55517, -50.016808, 162.10312],
-    ),
-    (
-        "kwk36_l56 88mm_AP",
-        [10.570463, 5.4944863, -10.399087],
-        [-5.4192257, -50.01674, 186.5865],
-    ),
-    (
-        "kwk36_l56 88mm_APHE_ring",
-        [13.448209, 5.9313054, -3.65905],
-        [-114.379295, -136.64839, -74.76734],
-    ),
-    (
-        "kwk36_l56 88mm_APHE_ring",
-        [13.447991, 5.931244, -3.6586041],
-        [-114.379295, -136.64839, -74.76734],
-    ),
-    (
-        "kwk36_l56 88mm_APHE_ring",
-        [9.337844, 5.4328265, -8.553225],
-        [92.55517, -50.016808, 162.10312],
-    ),
-    (
-        "kwk36_l56 88mm_APHE_ring",
-        [9.04861, 5.589129, -9.059797],
-        [92.55517, -50.016808, 162.10312],
-    ),
-    (
-        "kwk36_l56 88mm_APHE_ring",
-        [10.570463, 5.4944863, -10.399087],
-        [-5.4192257, -50.01674, 186.5865],
-    ),
-    (
-        "mg34 7.9mm_AP",
-        [11.882101, -3.3190238, -4.647451],
-        [153.88496, 666.9333, -318.66043],
-    ),
-    (
-        "mg34 7.9mm_AP",
-        [13.480293, 3.381734, -6.838281],
-        [-300.5629, 434.80978, 539.0987],
-    ),
-    (
-        "mg34 7.9mm_AP",
-        [10.371233, 4.795458, -6.657592],
-        [195.4084, -728.5137, -33.291897],
-    ),
-    (
-        "mg34 7.9mm_AP",
-        [13.626741, 4.3076735, -4.3707595],
-        [-65.802635, -546.7091, 516.531],
-    ),
-    (
-        "mg34 7.9mm_AP",
-        [13.627799, 4.562245, -5.3784],
-        [-133.4664, 113.61563, -70.034065],
-    ),
-    (
-        "mg34 7.9mm_AP",
-        [10.199447, 3.6056461, -7.847377],
-        [94.37499, -163.12282, -10.529476],
-    ),
-    (
-        "mg34 7.9mm_AP",
-        [13.0494995, 1.7382418, -7.063931],
-        [38.47124, 166.73332, -79.66511],
-    ),
-    (
-        "mg34 7.9mm_AP",
-        [13.627188, 4.792919, -6.4707155],
-        [-94.37499, 163.26141, -8.101518],
-    ),
-    (
-        "mg34 7.9mm_AP",
-        [10.372812, 4.7832394, -7.2671714],
-        [94.37499, -115.535774, -115.63481],
-    ),
-    (
-        "mg34 7.9mm_AP",
-        [13.476771, 3.3868294, -6.8319635],
-        [-75.140724, 108.702446, 134.77467],
-    ),
-    (
-        "mg34 7.9mm_AP",
-        [10.373523, 4.7869205, -6.657982],
-        [48.8521, -182.12842, -8.322974],
-    ),
-    (
-        "mg34 7.9mm_AP",
-        [13.625971, 4.3012667, -4.3647065],
-        [-16.450659, -136.67728, 129.13275],
-    ),
-    (
-        "mg34 7.9mm_AP",
-        [13.628284, 4.320487, -4.3828654],
-        [-16.450659, -136.67728, 129.13275],
-    ),
-    (
-        "mg34 7.9mm_AP",
-        [10.076007, 1.3322017, -5.4783688],
-        [36.176228, 163.79178, -86.54535],
-    ),
-];
-
-/// A flight frozen at one contact, and the hull's pose under it: ring sample 4 starts inside one
-/// plate, having run 4.06 m in it at 9e-5 rad to its face (MEASURED by trace: two volleys of the
-/// 88 mm AP flown together at the [`recorded_hull`] on the shipped ground, at 64 Hz, the hull's pose
-/// and the flight read at the contact of the last perforation). Fixture data.
-struct AlongALongFace {
-    hull_at: [f32; 3],
-    hull_rotation: [f32; 4],
-    at: [f32; 3],
-    heading: [f32; 3],
-    speed: f32,
-    frame: [[f32; 3]; 2],
-    /// Each sample's start from `at`, in canonical sample order.
-    starts: [[f32; 3]; 13],
-}
-
-const ALONG_A_LONG_FACE: AlongALongFace = AlongALongFace {
-    hull_at: [48.706394, 40.307507, -334.50238],
-    hull_rotation: [-0.0057309954, 0.92949045, 0.019363508, -0.368293],
-    at: [47.315792, 41.069485, -334.3786],
-    heading: [-0.6848003, 0.005238501, -0.72871196],
-    speed: 738.6936,
-    frame: [
-        [0.001892505, 0.9999836, 0.00541013],
-        [0.72872835, 0.002325768, -0.684799],
-    ],
-    starts: [
-        [0.0, 0.0, 0.0],
-        [8.757181e-5, 0.043999244, 0.00024262592],
-        [0.01611101, 0.038155608, -0.014852107],
-        [0.027817521, 0.022088204, -0.02596723],
-        [0.032070342, 0.000102284255, -0.030124454],
-        [0.027729945, -0.021911042, -0.026209854],
-        [0.015959328, -0.038053326, -0.015272342],
-        [-8.757462e-5, -0.043999244, -0.00024262328],
-        [-0.016111016, -0.0381556, 0.014852111],
-        [-0.027817521, -0.0220882, 0.02596723],
-        [-0.032070342, -0.00010228566, 0.030124454],
-        [-0.02772994, 0.021911055, 0.02620985],
-        [-0.015959324, 0.03805333, 0.015272341],
-    ],
-};
-
 /// The game's damage model: a corridor's membership is the parity of crossings behind its start on
 /// its own line, however nearly its ray runs along a long face, so a ring sample still inside the
-/// plate decides its second crossing. The crossings are decided in one frozen scene, as the march
-/// decides a contact's chain, and no step is taken: the witness is the same at any tick. Mutant:
-/// the next starts' membership looked up on the rays the crossing walked, which reads the sample as
-/// out of the plate its own line is still in: the flight leaves with that start in material and no
-/// second crossing is decided. The march relies on it: a later scene would meet that plate's far
-/// face with nothing open, a panic that ends the server's match, which a frozen scene does not
-/// reach.
+/// plate decides its next crossing. The crossings are decided in one frozen scene, as the march
+/// decides a contact's chain. Mutant: the next starts' membership looked up on the rays the crossing
+/// walked, which reads the sample as out of the plate its own line is still in: the flight leaves
+/// with that start in material and no further crossing is decided. The march relies on it: a later
+/// scene would meet that plate's far face with nothing open, a panic that ends the server's match,
+/// which a frozen scene does not reach.
+/// Fixture: a long plate at four turns, and a disc over it with one ring sample under its long face,
+/// 4.2 m along it and rising out of it at 1e-5 to 8e-5 rad. Rounding across such a line, about
+/// 1e-7 m, moves its exit by more than the 1 mm a restart stands past one.
 #[test]
 fn a_ring_sample_along_a_long_face_restarts_on_its_own_line() {
-    let round = crate::guns::GunRegistry::shipped()
-        .fired_rounds()
-        .find(|(gun, key, _)| format!("{gun} {key}") == "kwk36_l56 88mm_AP")
-        .expect("the arm ships")
-        .2;
-    // Fixture: metres of flight driven, past the hull from anywhere in it.
-    const REACH_M: f32 = 12.0;
-    let fixture = &ALONG_A_LONG_FACE;
-    let mut range = Range::new(recorded_hull(), RigidBody::Kinematic);
-    range.stand(Stance {
-        at: Vec3::from(fixture.hull_at),
-        rotation: Quat::from_array(fixture.hull_rotation),
-        velocity: Vec3::ZERO,
-        spin: Vec3::ZERO,
-    });
-    let crossings = range
-        .app
-        .world_mut()
-        .run_system_once(move |world: ProjectileMarchWorld| {
-            world.moment.set(Some(0.0));
-            let context = resolve::ResolveContext {
-                world: &world,
-                laws: walk::WalkLaws::default(),
-            };
-            let at = Vec3::from(fixture.at);
-            let flight = resolve::Flight {
-                position: at,
-                direction: Dir3::new_unchecked(Vec3::from(fixture.heading)),
-                speed: fixture.speed,
-                frame: DiscFrame {
-                    u: Vec3::from(fixture.frame[0]),
-                    v: Vec3::from(fixture.frame[1]),
+    use super::march_tests::{FIXTURE_88, box_trimesh, world_with_trimesh_plates};
+    const PLATE: Vec3 = Vec3::new(6.0, 0.5, 3.0);
+    // Fixture: where along the plate, from its middle, the ring sample starts (m).
+    const ALONG: f32 = 1.2;
+    // Fixture: metres of flight driven, past the plate's end from there.
+    const REACH_M: f32 = 6.0;
+    let radius = resolve::disc_radius(FIXTURE_88.caliber);
+    let mut disagreed = 0;
+    for (yaw, pitch, roll) in [
+        (0.4_f32, 0.3_f32, 0.2_f32),
+        (1.9, -0.6, 0.5),
+        (-2.3, 0.9, -1.1),
+        (2.9, 0.1, 2.0),
+    ] {
+        let turn = Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll);
+        let mut app = world_with_trimesh_plates(&[]);
+        let (collider, surfaces) = box_trimesh(PLATE);
+        let plate = app
+            .world_mut()
+            .spawn((
+                Transform::from_rotation(turn),
+                RigidBody::Static,
+                collider,
+                surfaces,
+                CollisionLayers::new([crate::Layer::Armor], LayerMask::ALL),
+                BallisticVolume {
+                    material: walk::VolumeMaterial::fixture(1000.0),
+                    substance: "fixture".to_owned(),
                 },
-                continuation: Some(resolve::Interior::laid(
-                    at,
-                    fixture.starts.map(Vec3::from).to_vec(),
-                )),
-                membership: resolve::Membership::Required,
-            };
-            super::fuzz::drive_from(&context, round.penetrator, round.contact, flight, REACH_M)
-                .unwrap_or_else(|failure| failure.error.panic())
-                .decisions
-                .len()
-        })
-        .expect("the frozen scene is read");
+            ))
+            .id();
+        for _ in 0..8 {
+            app.update();
+        }
+        for (rise, ahead) in [1.0e-5_f32, 2.0e-5, 4.0e-5, 8.0e-5]
+            .into_iter()
+            .flat_map(|rise| [0.01_f32, 0.02, 0.03, 0.05].map(|ahead| (rise, ahead)))
+        {
+            app.insert_resource(ContactLog {
+                notes: Mutex::new(Vec::new()),
+                restart_disagreements: AtomicUsize::new(0),
+                tracked: plate,
+            });
+            let direction =
+                Dir3::new(turn * Vec3::new(1.0, rise, 0.0)).expect("the line has a heading");
+            // The first ring sample stands along `u`, so it is the disc's lowest over the face.
+            let frame = DiscFrame::from_axis_and_reference(*direction, turn * Vec3::NEG_Y)
+                .expect("the face's normal is square to the line");
+            let sample = turn * Vec3::new(ALONG, 0.5 * PLATE.y - rise * ahead, 0.0);
+            let crossings = app
+                .world_mut()
+                .run_system_once(move |world: ProjectileMarchWorld| {
+                    world.moment.set(Some(0.0));
+                    let context = resolve::ResolveContext {
+                        world: &world,
+                        laws: walk::WalkLaws::default(),
+                    };
+                    let flight = resolve::Flight {
+                        position: sample - frame.u * radius,
+                        direction,
+                        speed: 740.0,
+                        frame,
+                        continuation: None,
+                        membership: resolve::Membership::Required,
+                    };
+                    let preset = crate::rounds::ContactPreset::fixture();
+                    super::fuzz::drive_from(&context, FIXTURE_88, preset, flight, REACH_M)
+                        .unwrap_or_else(|failure| failure.error.panic())
+                        .decisions
+                        .len()
+                })
+                .expect("the frozen scene is read");
+            let restarts = app
+                .world()
+                .resource::<ContactLog>()
+                .restart_disagreements
+                .load(Ordering::Relaxed);
+            assert!(
+                crossings > restarts || restarts == 0,
+                "{rise} rad, {ahead} m to its exit: the sample's own line keeps it in the plate at \
+                 {restarts} restarts, and {crossings} crossings were decided"
+            );
+            disagreed += restarts;
+        }
+    }
     assert!(
-        crossings > 1,
-        "the sample's own line keeps it in the plate it started in: {crossings} crossing decided"
-    );
-    let disagreements = range
-        .app
-        .world()
-        .resource::<ContactLog>()
-        .restart_disagreements
-        .load(Ordering::Relaxed);
-    assert!(
-        disagreements > 0,
+        disagreed > 0,
         "the fixture must reach a membership disagreement between consecutive corridor lines"
     );
-}
-
-/// The game's damage model: no shot ends the process through the march, on the aims that once did:
-/// line rounds whose start stood under their resting height over a face, and discs whose rim stayed
-/// on a face. A panic ends the server's whole match, and an aim that no longer touches tests nothing.
-/// Mutant: a line round turning at first touch with an ungrown probe box, or a blend angle read with
-/// `acos`.
-#[test]
-fn the_shots_that_once_ended_the_process_fly() {
-    let registry = crate::guns::GunRegistry::shipped();
-    let mut range = Range::new(recorded_hull(), RigidBody::Static);
-    for (arm, birth, post) in ONCE_FATAL {
-        let round = registry
-            .fired_rounds()
-            .find(|(gun, key, _)| format!("{gun} {key}") == *arm)
-            .expect("the arm ships")
-            .2;
-        let flown = range.fly(&round, Vec3::from(*birth), Vec3::from(*post));
-        assert_eq!(flown.panicked, None, "{arm} born at {birth:?}");
-        assert!(
-            flown.first().is_some(),
-            "{arm} born at {birth:?} no longer touches the hull"
-        );
-    }
 }

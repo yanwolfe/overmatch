@@ -1,5 +1,7 @@
 # Three panics in the march: causes, reach, fixes (#260)
 
+The aims below struck the Tiger's former body. It was replaced in #485, and the test that flew them, `the_shots_that_once_ended_the_process_fly`, went with it: each of its mutants has its own test on a plain plate (see Mutants).
+
 Subject: the game's damage model, how a round moves across armour; game state only. A panic ends the process, the server's per-round path included (ADR-0011), so one round can end a whole match.
 
 ## In plain words
