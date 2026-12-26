@@ -568,30 +568,6 @@ fn certified_at(
     )
 }
 
-/// The game's damage model: the starts of the transit corridor `request` asks for, each sample's
-/// membership read on the transit ray that corridor sweeps from the sample's hand-off.
-///
-/// Membership is certified at each reached hand-off; the request supplies offsets, never an
-/// inferred presence from an earlier start.
-pub(crate) fn transit_starts(
-    context: &ResolveContext<'_, '_, '_>,
-    not_own: &dyn Fn(Entity) -> bool,
-    request: &walk::TransitRequest,
-) -> Result<Interior, WalkError> {
-    certified_samples(
-        context,
-        not_own,
-        AxisStart {
-            anchor: request.anchor,
-            origin: request.origin,
-        },
-        request.axis,
-        request.frame,
-        request.radius,
-        request.offsets.clone(),
-    )
-}
-
 /// The game's damage model: contact-time membership for the starts discovery actually swept.
 /// The next layout's transported basis must not move or flatten those staggered sample starts.
 pub(crate) fn certified_samples(
@@ -1959,9 +1935,9 @@ pub(crate) fn entry_force(
 }
 
 /// Decide one crossing of the union field from first contact, with no consequence applied:
-/// corridor closure, the entrance read ([`walk::begin`]), the transit collection along the incoming ray,
-/// [`walk::finish`] advancing the round's bound mechanism, the residual speed, the travel and the
-/// continuation.
+/// corridor closure, the entrance read ([`walk::begin`]), the same rays read on past the hand-offs
+/// ([`transit_corridor`]), [`walk::finish`] advancing the round's bound mechanism, the residual
+/// speed, the travel and the continuation.
 ///
 /// The game's damage model: `round` is the penetrator's mechanism and `mass` the current flying
 /// assembly's kg. On a bite, excess carrier mass stops at the first resisting contact; only the
@@ -2147,19 +2123,9 @@ pub(crate) fn decide(
             Ok(skid(&read, &hand_offs, turn, dir, 0.0, None))
         }
         Begin::Transit(request) => {
-            // Transit starts at the reached hand-offs and re-reads membership there.
-            let starts = transit_starts(context, not_own, &request)?;
-            let transit = closing_walk(
-                context,
-                not_own,
-                request.anchor,
-                request.origin,
-                *request.axis,
-                request.frame,
-                request.radius,
-                &starts.seeds,
-                ENTRANCE_SPAN,
-            )?;
+            let transit = closed(context, ENTRANCE_SPAN, |length| {
+                transit_corridor(context, not_own, &entrance, seeds, &request, length)
+            })?;
             let plan = walk::finish(&transit, &request, round, state_in, &LIMITS, body.mass)?;
             let feedback = context
                 .world
@@ -2498,12 +2464,50 @@ pub(super) fn closing_walk(
     seeds: &[SampleSeed],
     initial: f32,
 ) -> Result<DiscWalk, WalkError> {
+    closed(context, initial, |length| {
+        build_corridor(
+            context, not_own, anchor, origin, axis, length, frame, radius, seeds,
+        )
+    })
+}
+
+/// The transit corridor `request` asks for, over `length` metres: the rays `entrance` walked from
+/// `seeds`, collected again as far as every sample needs and cut at the hand-offs
+/// ([`walk::TransitRequest::cut`]).
+fn transit_corridor(
+    context: &ResolveContext<'_, '_, '_>,
+    not_own: &dyn Fn(Entity) -> bool,
+    entrance: &DiscWalk,
+    seeds: &[SampleSeed],
+    request: &walk::TransitRequest,
+    length: f32,
+) -> Result<DiscCorridor, WalkError> {
+    let deepest = request.cuts.iter().map(|cut| cut.at).fold(0.0, f64::max);
+    let rays = build_corridor(
+        context,
+        not_own,
+        entrance.anchor,
+        entrance.origin,
+        entrance.axis,
+        ((deepest + f64::from(length)) as f32).next_up(),
+        entrance.frame,
+        entrance.radius,
+        seeds,
+    )?;
+    Ok(request.cut(rays, length))
+}
+
+/// [`closing_walk`]'s extension: the walk of the corridor `cast` gives at the first length that
+/// closes.
+fn closed(
+    context: &ResolveContext<'_, '_, '_>,
+    initial: f32,
+    cast: impl Fn(f32) -> Result<DiscCorridor, WalkError>,
+) -> Result<DiscWalk, WalkError> {
     let mut length = initial.max(ENTRANCE_SPAN);
     let horizon = OnceCell::new();
     loop {
-        let corridor = build_corridor(
-            context, not_own, anchor, origin, axis, length, frame, radius, seeds,
-        )?;
+        let corridor = cast(length)?;
         let volumes = volume_table(context, &corridor)?;
         let result = walk::walk_disc(&corridor, &volumes, &context.laws);
         match &result {
@@ -2527,21 +2531,21 @@ pub(super) fn closing_walk(
         // clearance there can be no new face.
         // Read this finite scene bound only when a corridor actually needs extension.
         let horizon = *horizon.get_or_init(|| {
-            let direction = axis.as_dvec3();
+            let (anchor, origin) = (corridor.anchor.as_dvec3(), corridor.origin.as_dvec3());
+            let direction = corridor.axis.as_dvec3();
             let norm_squared = direction.length_squared();
             let mut far = f64::from(length);
             context.world.every_box(&mut |bounds| {
-                let a =
-                    ((bounds.min.as_dvec3() - anchor.as_dvec3()) - origin.as_dvec3()) * direction;
-                let b =
-                    ((bounds.max.as_dvec3() - anchor.as_dvec3()) - origin.as_dvec3()) * direction;
+                let a = ((bounds.min.as_dvec3() - anchor) - origin) * direction;
+                let b = ((bounds.max.as_dvec3() - anchor) - origin) * direction;
                 far = far.max(a.max(b).element_sum() / norm_squared);
             });
             // Staggered sample starts can lie behind the axis start; include their axial reach.
-            let stagger = seeds
+            let stagger = corridor
+                .samples
                 .iter()
-                .map(|seed| seed.offset.as_dvec3().dot(direction).abs() / norm_squared)
-                .fold(f64::from(radius), f64::max);
+                .map(|sample| sample.offset.as_dvec3().dot(direction).abs() / norm_squared)
+                .fold(f64::from(corridor.radius), f64::max);
             let horizon = ((far
                 + stagger
                 + f64::from(context.laws.weld_max_lookahead)

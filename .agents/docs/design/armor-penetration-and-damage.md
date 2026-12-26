@@ -2017,9 +2017,10 @@ per 240 s at 30 bots, MEASURED 2026-10-31 on the build after the turret-scale fi
   span between the sample's start and the crossing's end. The uncovered part of the disc stays
   where the disc is; a hand-off lies on ground the sample's walk covered and never depends on how
   far the corridor reached. No sample hands off past the first face on its incoming ray. The
-  game's damage model certifies transit membership on the continuing rays at those hand-off points:
-  a face behind the start's boundary band is owned by the seed, and a face within that band by
-  the corridor. Membership belongs to the reached hand-off.
+  game's damage model reads the transit on the entrance's own rays, collected further and cut at
+  those hand-offs: a shell opened before the cut is held as the transit starts, and every crossing
+  from the cut on is the transit's. A ray cast again from the hand-off point is another line, by
+  that point's f32 rounding, and at a part's edge it can miss what the entrance met (#511).
 - **The entrance read is the crossing's faces** (PROVISIONAL). `n̄`, η, the steel-equivalent
   thickness and slope charge are read over the first run of every sample that hands off on a face, so
   a disc meeting two pieces that overlap in depth reads both surfaces, whichever it meets first. A

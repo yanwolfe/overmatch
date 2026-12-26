@@ -275,21 +275,18 @@ pub(super) fn collect_collider(
 ///
 /// # The partition it completes
 ///
-/// A transit sample's seed and this clamp are the two halves of one decision about the entry face
-/// at the hand-off. [`super::walk::RayWalk::inside_at`] owns an entry only when it lies more than
+/// A start's seed and this clamp are the two halves of one decision about an entry face beside the
+/// start. [`super::walk::RayWalk::inside_at`] owns an entry only when it lies more than
 /// `topology_band(handoff)` behind the `t` it read the seed at; nearer than that it is "at the
-/// restart" and left to the corridor. So the reach is the SUM of two bands:
+/// restart" and left to the corridor. A transit has no start of its own: it is its entrance's rays,
+/// cut ([`super::walk::TransitRequest::cut`]). So the reach is the SUM of two bands:
 ///
 /// - `topology_band(handoff)` — everything the seed declined. An entry it declined and this clamp
 ///   then dropped as already traversed is counted by nobody: the shell's exit arrives with nothing
-///   open, `UnexpectedExit`, and the round panics on a plate it bit into. A hand-off on a
-///   face reads its seed at exactly that face's entry `t`, so that face alone would need no band;
-///   the term covers every other entry the seed declined within the band: one beside the hand-off
-///   face, or beside a restart read off no boundary (a perforation's resume point, a hand-off in
-///   air). MEASURED under the retired hand-off on one shared plane, which read every seed off no
-///   boundary: a ring sample whose entrance ray entered 1.72e-6 behind the `t` its seed was read
-///   at, 10.585 m from its anchor (band 5.23e-6), re-measured that face 1.42e-6 behind the transit
-///   origin — beyond `topology_abs`, so a reach without this term dropped it.
+///   open, `UnexpectedExit`, and the round panics on a plate it bit into. MEASURED: a sample whose
+///   ray entered 1.72e-6 behind the `t` its seed was read at, 10.585 m from its anchor (band
+///   5.23e-6), re-measured that face 1.42e-6 behind its start — beyond `topology_abs`, so a reach
+///   without this term dropped it.
 /// - `topology_band(scale)` — the corridor re-measures that face from an origin rounded at its own
 ///   scale: the larger of the anchor-relative origin and the collider-local origin the crossing
 ///   arithmetic runs in. The anchor is where the march segment started, not first contact, and a
@@ -327,8 +324,8 @@ const SITTING_REACH_SHARE: f32 = 0.25;
 /// - BOX OVERLAP against the corridor's own extent, which keeps the corridor's window. A ray cast
 ///   against each node is the obvious prune and it is subtly wrong here: an axis-aligned face's
 ///   AABB is DEGENERATE (zero thickness in one axis), and a corridor origin sitting exactly on such
-///   a face — which the transit corridor's does, every time, because it IS that face's position —
-///   can miss it entirely. The entry then vanishes and the walk reports an exit it never entered.
+///   a face can miss it entirely. The entry then vanishes and the walk reports an exit it never
+///   entered.
 /// - THE LINE ITSELF: the box must lie within the reach of the corridor's line, slab by slab in
 ///   f64. A diagonal corridor's extent holds nearly a whole mesh; its line passes a few nodes.
 ///
@@ -515,8 +512,8 @@ fn collect_trimesh(
 ///
 /// [`clip_convex`] reads the solid's entry and exit off its own faces: the latest face the ray
 /// enters and the earliest it leaves, each at the f64 plane parameter of the stored face. So the
-/// entrance corridor and a transit corridor restarted on its line place each face within the
-/// hand-off band of each other ([`sitting_reach`]), which the partition between the seed
+/// probe that seeds a start and the corridor cast from it place each face within the hand-off band
+/// of each other ([`sitting_reach`]), which the partition between the seed
 /// ([`super::walk::RayWalk::inside_at`]) and [`admit`] needs, and which an iterative cast that stops
 /// on a distance tolerance cannot promise. The line is the collider-local one [`collect`] hands
 /// every narrow phase, so a crossing is decided in the arithmetic the trimesh phase decides its own
@@ -918,7 +915,7 @@ fn admit_shell(boundaries: &[Boundary], length: f32, seeded: bool, reach: f32) -
 /// origin it says something else entirely: that a face the ray traversed long ago is still ahead of
 /// it.
 ///
-/// A transit corridor restarts at the plate's own exit, and on a SLOPED plate the exit triangles
+/// A perforation resumes just past the plate's own exit, and on a SLOPED plate the exit triangles
 /// have extent along the ray, so the collector finds them well behind the origin; dragging them to
 /// `t = 0` is an exit with nothing open, `UnexpectedExit`, and the round panics on a plate it
 /// perforated. Square plates hide it: their exit triangles are perpendicular to the ray and have no
@@ -1677,10 +1674,10 @@ mod tests {
 
     /// THE PRUNE MUST NOT DECIDE WHETHER A FACE EXISTS.
     ///
-    /// A transit corridor's origin IS the entry face's own position, recomputed through a walk and a
-    /// handoff — so one f32 ulp of rounding puts it a hair PAST that face about half the time. The
-    /// face's own AABB is DEGENERATE in the axis it is perpendicular to, so it then lies entirely
-    /// outside the corridor's box and the prune drops it. [`admit`] is written for exactly this case
+    /// A corridor can start on a face's own position, recomputed — so one f32 ulp of rounding puts
+    /// it a hair PAST that face about half the time. The face's own AABB is DEGENERATE in the axis
+    /// it is perpendicular to, so it then lies entirely outside the corridor's box and the prune
+    /// drops it. [`admit`] is written for exactly this case
     /// ("behind the origin and unseeded → the ray is sitting on the face, clamp to `t = 0`") and
     /// never got the chance: the entry vanished, and the walk reported an exit it never entered
     /// ([`WalkError::UnexpectedExit`]), which the driver panics on — a round that stopped dead
@@ -1896,9 +1893,9 @@ mod tests {
         assert_eq!(admit(-1.0e-7, 1.0, true, false, reach), Some(0.0));
         assert_eq!(admit(f64::NAN, 1.0, true, false, reach), None);
         // BEHIND THE ORIGIN AND MEANING IT: already traversed, and not this corridor's to report.
-        // A sloped plate's exit triangles have extent along the ray, so a transit corridor that
-        // restarts at that exit finds them here — and dragging them to `t = 0` is an exit with
-        // nothing open, which the driver panics on.
+        // A sloped plate's exit triangles have extent along the ray, so a corridor that resumes
+        // past that exit finds them here — and dragging them to `t = 0` is an exit with nothing
+        // open, which the driver panics on.
         for (behind, entry) in [-1.0e-3, -0.05, -1.0]
             .into_iter()
             .flat_map(|behind| [(behind, true), (behind, false)])
@@ -1913,7 +1910,7 @@ mod tests {
 
     /// THE SEED AND THE CORRIDOR OWN EVERY BOUNDARY AT A HAND-OFF EXACTLY ONCE.
     ///
-    /// A transit sample's face at progress `handoff + δ` on the ray its seed was read on is
+    /// A restarted sample's face at progress `handoff + δ` on the ray its seed was read on is
     /// re-measured by this corridor at `δ + e`, `|e|` up to the band of the corridor's own scale (the
     /// larger of the anchor-relative and the collider-local origin, as [`sitting_reach`] reads it),
     /// in EITHER direction. Between them the seed ([`super::super::walk::RayWalk::inside_at`]) and
@@ -1949,7 +1946,7 @@ mod tests {
             .contains(&key)
         };
         for handoff in [0.0f64, 0.5, 10.585, 50.0] {
-            // The transit origin sits at the hand-off's own scale from the anchor.
+            // The corridor origin sits at the hand-off's own scale from the anchor.
             let origin = Vec3::new(0.0, 0.0, -(handoff as f32));
             for local in [Vec3::ZERO, Vec3::ONE, Vec3::splat(3.0)] {
                 let reach = sitting_reach(Some(handoff), origin, local, &laws);
@@ -1998,7 +1995,7 @@ mod tests {
 
         let laws = WalkLaws::default();
         let node = Entity::from_raw_u32(1).expect("a test entity index");
-        // A corridor ten metres from its anchor, as a transit after one tick of flight is.
+        // A corridor ten metres from its anchor, as a restart after one tick of flight is.
         let reach = sitting_reach(Some(10.0), Vec3::new(0.0, 0.0, 10.0), Vec3::ZERO, &laws);
         let micron = 1.0e-6_f32;
         assert!(
@@ -3277,10 +3274,10 @@ mod tests {
     /// outside it (nothing), along a slanted edge a hair inside (the edge's full length) or outside
     /// (nothing), parallel to the top cap a hair above it and to a facet a hair outside it
     /// (nothing), and from inside (the entry behind, the exit ahead). The walk's hand-off partition
-    /// relies on the entrance and the transit reading one
-    /// face within a micron of each other: a mutant that read the faces approximately, clipped
-    /// against the wrong vertex's plane, or took the wrong extremum would put a seed's hand-off
-    /// between the two readings and fail the walk.
+    /// relies on a probe and the corridor cast from its start reading one face within a micron of
+    /// each other: a mutant that read the faces approximately, clipped against the wrong vertex's
+    /// plane, or took the wrong extremum would put a seed's hand-off between the two readings and
+    /// fail the walk.
     #[test]
     fn a_twelve_gon_frustum_is_clipped_to_its_stored_faces_within_f64_rounding() {
         let frustum = twelve_gon_frustum();

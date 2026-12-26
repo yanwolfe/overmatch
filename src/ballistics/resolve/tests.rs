@@ -23,8 +23,7 @@ const SPEED: f32 = 800.0;
 const PLATE: Vec3 = Vec3::new(3.0, 3.0, 0.05);
 /// Steel: reference-mm per metre.
 const STEEL: f32 = 1000.0;
-/// Where the march segment starts, short of first contact — the anchor's distance from the
-/// hand-off, which sizes the seed's "at the restart" band (DERIVED: 5.2e-6 m at 10.6 m).
+/// Where the march segment starts, short of first contact.
 const STANDOFF: f32 = 10.585;
 /// Plate orientations per map position, and shots per plate.
 const PLATES: usize = 12;
@@ -69,10 +68,9 @@ fn assert_single_ownership(transit: &DiscCorridor, pose: &str) {
 
 /// THE HAND-OFF PARTITION, END TO END, ON GENERIC GEOMETRY.
 ///
-/// Each sample hands off on its own entry face, so the transit corridor re-measures that face within
-/// rounding of its origin, and whether the seed or the corridor owns it is decided inside the
-/// topology band — the place a dropped entry (`UnexpectedExit`) or a doubled one
-/// (`UnexpectedEntry`) lives. A plate in general orientation, struck at up to 60° anywhere on its
+/// Each sample hands off on its own entry face, where its ray is cut: the face's entry is the first
+/// crossing of the transit or a shell the cut holds open, never neither (`UnexpectedExit`) or both
+/// (`UnexpectedEntry`). A plate in general orientation, struck at up to 60° anywhere on its
 /// face, near the world origin and far from it, from the march's own stand-off before contact.
 /// Every pose the round bites into must hand off with every sample's entry owned once and the
 /// transit corridor pairing; the terminal outcome is not asserted.
@@ -147,8 +145,8 @@ fn every_entry_is_owned_once_across_the_hand_off() {
 }
 
 /// The runtime's two-stage crossing from `origin` along `direction`, at the march's stand-off: the
-/// entrance corridor, the transit starts, the transit corridor (returned for the ownership check)
-/// and the transit's pairing. `None` when the entrance does not bite.
+/// entrance corridor, the transit corridor (returned for the ownership check) and the transit's
+/// pairing. `None` when the entrance does not bite.
 fn handed_off(
     app: &mut App,
     origin: Vec3,
@@ -201,29 +199,10 @@ fn handed_off(
             let Begin::Transit(request) = walk::begin(&entrance, &shot, &context.laws)? else {
                 return Ok(None);
             };
-            let starts = transit_starts(&context, &|_| true, &request)?;
-            let corridor = build_corridor(
-                &context,
-                &|_| true,
-                request.anchor,
-                request.origin,
-                *request.axis,
-                ENTRANCE_SPAN,
-                request.frame,
-                request.radius,
-                &starts.seeds,
-            )?;
-            let transit = closing_walk(
-                &context,
-                &|_| true,
-                request.anchor,
-                request.origin,
-                *request.axis,
-                request.frame,
-                request.radius,
-                &starts.seeds,
-                ENTRANCE_SPAN,
-            )?;
+            let cast =
+                |length| transit_corridor(&context, &|_| true, &entrance, &[], &request, length);
+            let corridor = cast(ENTRANCE_SPAN)?;
+            let transit = closed(&context, ENTRANCE_SPAN, cast)?;
             let round = bound(ROUND);
             walk::finish(
                 &transit,
@@ -3292,14 +3271,9 @@ const CONVEX_STANDOFFS: [f32; 5] = {
 ///
 /// What it holds the convex narrow phase to: `collect::collect_convex` reads the hull through
 /// `collect::clip_convex`, one entry strictly before one exit or none, each at the exact plane
-/// parameter of a stored face. So the entrance and the transit corridors place a face within the
-/// hand-off band of each other (`walk::topology_band` with `collect::sitting_reach`, DERIVED:
-/// about 1e-5 m at 10 m), and the partition between the seed (`walk::RayWalk::inside_at`) and the
-/// corridor (`collect::admit`) counts every boundary once. An approximate reading that stops short
-/// of a face by more than that band puts a seed's hand-off point between its reading and the
-/// exact one, and the walk refuses the second entry (`UnexpectedEntry`); one that reads an exit
-/// before an entry at a vertical edge is `UnexpectedExit`; one that reads an entry with no exit is
-/// `IncompleteCorridor`. Each is a bug in the game's damage model and panics in gameplay.
+/// parameter of a stored face. A reading of an exit before its entry at a vertical edge is
+/// `UnexpectedExit`; one of an entry with no exit is `IncompleteCorridor`. Each is a bug in the
+/// game's damage model and panics in gameplay.
 #[test]
 fn a_convex_solid_is_crossed_with_a_chord_at_any_offset_and_incidence() {
     let mut app = world_with_trimesh_plates(&[]);
@@ -3370,18 +3344,9 @@ fn a_convex_solid_is_crossed_with_a_chord_at_any_offset_and_incidence() {
                     else {
                         return Ok(None);
                     };
-                    let starts = transit_starts(&context, &|_| true, &request)?;
-                    let transit = closing_walk(
-                        &context,
-                        &|_| true,
-                        request.anchor,
-                        request.origin,
-                        *request.axis,
-                        request.frame,
-                        request.radius,
-                        &starts.seeds,
-                        ENTRANCE_SPAN,
-                    )?;
+                    let transit = closed(&context, ENTRANCE_SPAN, |length| {
+                        transit_corridor(&context, &|_| true, &entrance, &[], &request, length)
+                    })?;
                     let round = bound(ROUND);
                     let plan = walk::finish(
                         &transit,
@@ -3412,6 +3377,137 @@ fn a_convex_solid_is_crossed_with_a_chord_at_any_offset_and_incidence() {
         8 * CONVEX_STANDOFFS.len(),
         failures.join("\n"),
     );
+}
+
+/// The crossing [`decide`] makes of `flight`, `contact` metres short of first contact and its starts
+/// read first, beside the length of the first run its entrance reads on the axis.
+fn beside_its_entrance(
+    context: &ResolveContext<'_, '_, '_>,
+    mut flight: Flight,
+    body: RoundBody,
+    contact: f32,
+) -> Result<(Option<f64>, Decision), WalkError> {
+    let radius = disc_radius(body.caliber);
+    flight.settle(context, &|_| true, radius)?;
+    let start = flight
+        .continuation
+        .as_ref()
+        .expect("a settled flight carries its read starts");
+    let entrance = closing_walk(
+        context,
+        &|_| true,
+        start.anchor,
+        start.origin,
+        *flight.direction,
+        flight.frame,
+        radius,
+        &start.seeds,
+        contact + ENTRANCE_SPAN,
+    )?;
+    let read = entrance.walks[0].runs.first();
+    let decision = decide(
+        context,
+        &|_| true,
+        &bound(body),
+        body.mass,
+        crate::rounds::ContactPreset::fixture(),
+        &flight,
+        contact,
+    )?;
+    Ok((read.map(|run| run.end - run.start), decision))
+}
+
+/// The game's damage model: ONE ANSWER AT AN EDGE. A round that meets a part exactly at its edge
+/// enters it and leaves it, or misses it, and what it crosses is the run its entrance read, to the
+/// bit and however short. The live march relies on it: an entrance that enters before a transit that
+/// finds nothing is a broken invariant, and the server panics on it.
+///
+/// A line round skids off a steel face and flies on in the plane half a calibre and
+/// [`REST_CLEARANCE`] off it, which holds the edge where a neighbour's level top meets its slanted
+/// side. The round is moved across that edge by eighths of the f32 spacing of the edge's own
+/// coordinates, six spacings to either side, from sixteen distances short of it, so that its
+/// start's rounding varies too. Five spacings off, more than every rounding between the round and
+/// the edge (DERIVED: under 4e-7 m), the geometry alone says which answer it is.
+///
+/// Mutant: cast the transit again from the hand-off point. Its f32 origin is another line, so its
+/// run is another length, and within a rounding of the edge it is none (`BadCorridor`).
+///
+/// FIXTURE DATA: the 60° skid, the neighbour's shape (as armour's trimesh and as a construction's
+/// convex solid) and its place 0.5 m down the slide.
+#[test]
+fn a_round_on_an_edge_crosses_the_run_its_entrance_read_or_misses() {
+    // The edge in the neighbour's own frame, as far from its origin as a hull part's from its
+    // tank's, and the f32 spacing there.
+    let edge = Vec3::new(0.937, 1.554, 0.0);
+    let spacing = f32::EPSILON;
+    let lean = 10.0_f32.to_radians().tan();
+    let (mesh, surfaces) = mapped_box_trimesh(|corner| {
+        let down = 0.3 * (corner.y - 1.0);
+        edge + Vec3::new(0.5 * (corner.x + 1.0) + lean * down, down, corner.z)
+    });
+    let vertices = mesh
+        .shape_scaled()
+        .as_trimesh()
+        .expect("the fixture box is a trimesh")
+        .vertices();
+    let hull = Collider::convex_hull(vertices).expect("eight corners bound a solid");
+    for (name, neighbour) in [
+        ("trimesh", (mesh, surfaces.clone())),
+        ("convex solid", (hull, surfaces)),
+    ] {
+        let (mut app, _, face) = world_with_face(60.0_f32.to_radians());
+        for _ in 0..8 {
+            app.update();
+        }
+        let flown = driven(&mut app, FIXTURE_MG, 500.0);
+        let skid = first_bounce(&flown);
+        let (heading, speed, normal) = (skid.direction, skid.speed, face.normal());
+        let met = skid.resume + heading * 0.5;
+        mesh_volume(&mut app, neighbour, Transform::from_translation(met - edge));
+        for _ in 0..8 {
+            app.update();
+        }
+        app.world_mut()
+            .run_system_once(move |world: ProjectileMarchWorld| {
+                let context = ResolveContext {
+                    world: &world,
+                    laws: WalkLaws::default(),
+                };
+                for (short, step) in (1..=16).flat_map(|short| (-48..=48).map(move |k| (short, k)))
+                {
+                    let contact = CONTACT_STAND_OFF * short as f32 / 16.0;
+                    let off = spacing * step as f32 / 8.0;
+                    let pose = format!("{name}, {off:e} m off the edge, {contact} m short of it");
+                    let position = met + normal * off - heading * contact;
+                    let flight = Flight {
+                        position,
+                        direction: heading,
+                        speed,
+                        frame: DiscFrame::anchored(*heading).expect("a unit heading"),
+                        continuation: None,
+                        membership: Membership::Required,
+                    };
+                    let (read, decision) =
+                        beside_its_entrance(&context, flight, FIXTURE_MG, contact)
+                            .unwrap_or_else(|error| panic!("{pose}: {error:?}"));
+                    let crossed = match &decision {
+                        Decision::Clear { .. } => None,
+                        Decision::Bite(bite) if matches!(bite.end, BiteEnd::Perforated { .. }) => {
+                            bite.motion.last().map(|stretch| stretch.end)
+                        }
+                        other => panic!("{pose}: neither through nor past: {other:?}"),
+                    };
+                    assert_eq!(
+                        crossed, read,
+                        "{pose}: the crossing is not the entrance's run"
+                    );
+                    if off.abs() >= 5.0 * spacing {
+                        assert_eq!(read.is_some(), off < 0.0, "{pose}: the wrong side enters");
+                    }
+                }
+            })
+            .expect("the probe system runs");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

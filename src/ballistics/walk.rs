@@ -42,8 +42,9 @@
 //! # Staged contact and transit
 //!
 //! The game's damage model reads the entrance with [`begin`], which returns a skid or a straight
-//! [`TransitRequest`]. The caller collects from its per-sample hand-offs; [`finish`] advances the
-//! mechanism through those encounters, charging resistance without changing travelled geometry.
+//! [`TransitRequest`]. The caller extends the entrance's own rays and cuts them at the per-sample
+//! hand-offs ([`TransitRequest::cut`]); [`finish`] advances the mechanism through those encounters,
+//! charging resistance without changing travelled geometry.
 //!
 //! Each sample hands off between the stages on the face of the piece it crossed
 //! ([`DiscWalk::hand_off`]), and each stage's crossing is its first piece plus every piece that
@@ -61,13 +62,12 @@
 //!
 //! # Three tolerance domains, deliberately separate
 //!
-//! [`WalkLaws::topology_abs`]/[`WalkLaws::topology_rel`] relate a corridor RESTART to the face it
-//! hands off on, and have no part in pairing; [`WalkLaws::weld_perp`] is the §13.4 physical
-//! event-topology knob (~2 mm
-//! perpendicular); [`WalkLaws::event_plane_tolerance`] is the lateral surface-patch relation the
-//! disc uses to associate samples. They are three orders of magnitude apart and must never be
-//! collapsed into one "epsilon" — a march/query offset in particular must never reach this module,
-//! since the old marcher's 1 mm nudge alone would eat half the weld budget.
+//! [`WalkLaws::topology_abs`]/[`WalkLaws::topology_rel`] relate a corridor RESTART to a face
+//! beside it, and have no part in pairing; [`WalkLaws::weld_perp`] is the §13.4 physical
+//! event-topology knob (~2 mm perpendicular); [`WalkLaws::event_plane_tolerance`] is the lateral
+//! surface-patch relation the disc uses to associate samples. They are three orders of magnitude
+//! apart and must never be collapsed into one "epsilon" — a march/query offset in particular must
+//! never reach this module, since the old marcher's 1 mm nudge alone would eat half the weld budget.
 
 use bevy::prelude::*;
 use std::borrow::Cow;
@@ -842,14 +842,11 @@ impl RayWalk {
     /// remainder of the face it just left, while a separate finite interval keeps both faces.
     ///
     /// "AT the restart" is a TOLERANCE, not an equality, and that is the whole reason this takes
-    /// laws. A hand-off on a face reads its seed at exactly that face's `t`, and the transit
-    /// corridor re-measures the face along the ray at `t ≈ 0`; but a second boundary beside that
-    /// face, or any boundary beside a restart read off no boundary at all (a perforation's resume
-    /// point, a hand-off in air), agrees with the restart only to within rounding. Read as an exact
-    /// comparison, that hair decides between "the seed owns this entry" and "the corridor does", and
-    /// getting it wrong is `UnexpectedEntry` and a round stopped dead on a plate it should have
-    /// crossed. [`coincident`] is the module's existing answer to "do these two `t` name one
-    /// boundary", so it is the one used here.
+    /// laws. A boundary beside a restart (a perforation's resume point, a skid's turn) agrees with
+    /// it only to within rounding. Read as an exact comparison, that hair decides between "the seed
+    /// owns this entry" and "the corridor does", and getting it wrong is `UnexpectedEntry` and a
+    /// round stopped dead on a plate it should have crossed. [`coincident`] is the module's existing
+    /// answer to "do these two `t` name one boundary", so it is the one used here.
     pub fn inside_at(&self, t: f64, laws: &WalkLaws) -> Vec<ShellKey> {
         self.shells
             .iter()
@@ -865,6 +862,21 @@ impl RayWalk {
                     let still_inside = t < *close && !coincident(*close, t, laws);
                     entered && still_inside
                 })
+            })
+            .map(|presence| presence.key)
+            .collect()
+    }
+
+    /// The shells this ray holds open as it reaches `t`, before any crossing at `t` itself. Exact,
+    /// because a cut reads on along this very ray ([`TransitRequest::cut`]).
+    fn open_before(&self, t: f64) -> Vec<ShellKey> {
+        self.shells
+            .iter()
+            .filter(|presence| {
+                presence
+                    .spans
+                    .iter()
+                    .any(|&(open, close)| open < t && t <= close)
             })
             .map(|presence| presence.key)
             .collect()
@@ -3086,14 +3098,15 @@ pub enum Begin {
         /// As [`Begin::Ricochet::hand_offs`].
         hand_offs: Vec<f64>,
     },
-    /// It bit in. The caller must now collect the transit corridor along `request.axis`.
+    /// It bit in. The caller must now extend the entrance's rays and cut them
+    /// ([`TransitRequest::cut`]).
     Transit(TransitRequest),
 }
 
 /// The game's damage model: one ray's certified start and membership.
 ///
-/// Membership is certified on the ray that consumes it. A change of direction needs a fresh
-/// certification; the incoming crossing supplies hand-off geometry only.
+/// Membership is certified on the ray that consumes it: a ray formed at a new start or on a new
+/// direction needs a fresh certification.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SampleSeed {
     pub sample: usize,
@@ -3135,8 +3148,63 @@ pub struct TransitRequest {
     /// entrance also named" is satisfied by a crossing of a completely different part of the same
     /// hull.
     pub entrance_primitives: Vec<PrimitiveKey>,
-    /// Each sample's hand-off relative to `origin`; membership is re-read at these hand-offs.
+    /// Each sample's hand-off relative to `origin`.
     pub offsets: Vec<Vec3>,
+    /// Per sample, where its entrance ray is cut.
+    pub cuts: Vec<RayCut>,
+}
+
+/// Where one sample's ray passes from the entrance to the transit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RayCut {
+    /// Progress along the entrance ray, the sample's hand-off ([`DiscWalk::hand_off`]).
+    pub at: f64,
+    /// The shells the ray holds open as it reaches `at`.
+    pub inside: Vec<ShellKey>,
+}
+
+impl TransitRequest {
+    /// The transit corridor over `length` metres: `rays`, the entrance's own corridor collected
+    /// over a longer reach, from each sample's hand-off on.
+    ///
+    /// INVARIANT: the two stages read one list of crossings, so they cannot disagree about a
+    /// contact. Every crossing the entrance read is in `rays` to the bit; those before a hand-off
+    /// are its [`RayCut::inside`], the rest are the transit's, and the run a sample hands off on
+    /// opens its transit at zero however short its chord. A transit cast from the hand-off point
+    /// is another line, because that point is rounded to f32: within that rounding of a part's edge
+    /// it misses what the entrance met.
+    pub(super) fn cut(&self, rays: DiscCorridor, length: f32) -> DiscCorridor {
+        assert_eq!(
+            rays.samples.len(),
+            self.cuts.len(),
+            "the game's damage model extends the entrance's own rays, one per sample"
+        );
+        let samples = rays
+            .samples
+            .into_iter()
+            .zip(&self.offsets)
+            .zip(&self.cuts)
+            .map(|((ray, &offset), cut)| SampleCorridor {
+                offset,
+                initial_presence: cut.inside.clone(),
+                hits: ray
+                    .hits
+                    .into_iter()
+                    .filter(|hit| hit.t >= cut.at)
+                    .map(|hit| FaceHit {
+                        t: hit.t - cut.at,
+                        ..hit
+                    })
+                    .collect(),
+            })
+            .collect();
+        DiscCorridor {
+            origin: self.origin,
+            length,
+            samples,
+            ..rays
+        }
+    }
 }
 
 /// The game's damage model reads contact pressure and the combined capacity/slope work share.
@@ -3209,6 +3277,15 @@ pub fn begin(entrance: &DiscWalk, shot: &Shot, laws: &WalkLaws) -> Result<Begin,
         .enumerate()
         .map(|(index, offset)| *offset + entrance.axis * (at[index] - axis_t) as f32)
         .collect();
+    let cuts = entrance
+        .walks
+        .iter()
+        .zip(at)
+        .map(|(walk, at)| RayCut {
+            at,
+            inside: walk.open_before(at),
+        })
+        .collect();
 
     Ok(Begin::Transit(TransitRequest {
         entrance: read,
@@ -3220,6 +3297,7 @@ pub fn begin(entrance: &DiscWalk, shot: &Shot, laws: &WalkLaws) -> Result<Begin,
         samples: entrance.samples(),
         entrance_primitives: event.primitives.clone(),
         offsets,
+        cuts,
     }))
 }
 
@@ -3368,8 +3446,8 @@ fn validate_transit<'t>(
 const SEED_OFFSET_TOLERANCE: f32 = 1.0e-4;
 
 /// How far into a transit corridor a crossing may begin and still begin at the hand-off. A sample
-/// that hands off on a face re-measures it at zero; a millimetre covers the rounding of a face
-/// position that was computed, transported and re-collected.
+/// that hands off on a face opens at zero on the entrance's own ray ([`TransitRequest::cut`]); a
+/// millimetre covers rays formed again at the hand-off, as the analytic fixtures form theirs.
 const HANDOFF_PROXIMITY: f32 = 1.0e-3;
 
 /// Cosine bound for "the transit's crossing is on the surface the entrance read". Shares the
