@@ -3238,12 +3238,13 @@ mod tests {
     fn asymmetric_construction_reaches_both_force_routes() {
         let mut spec = super::super::rig_geom::fixture_sheet();
         spec.track.pin_plane_x.left -= 0.2;
-        // FIXTURE: preserve the idler's reflected inertia while changing its contact geometry:
-        // the moment scales with the square of the pin-line radius the belt turns it at.
+        // FIXTURE: a larger left idler takes up the belt its springs' whole droop needs, so that
+        // side's travel ends sooner. It keeps its reflected inertia, which must match the other
+        // side's: the moment scales with the square of the pin-line radius the belt turns it at.
         let pin_to_inner = super::super::rig_geom::fixture_rig().model.pin_to_inner;
         let radius = spec.track.idler.radius.left;
-        let pin_ratio = (0.9 * radius + pin_to_inner) / (radius + pin_to_inner);
-        spec.track.idler.radius.left *= 0.9;
+        let pin_ratio = (1.1 * radius + pin_to_inner) / (radius + pin_to_inner);
+        spec.track.idler.radius.left *= 1.1;
         spec.track.idler.spin_inertia_kgm2.0.left *= pin_ratio * pin_ratio;
         let planes = spec.track.pin_plane_x;
         let kind = crate::kind::on_sheet(spec);

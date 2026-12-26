@@ -867,12 +867,12 @@ mod tests {
         }
     }
 
-    /// The belt meshes with its sprocket at either end of the track: every drawn pin on the
-    /// sprocket's outer half lies nearer a gullet than a tooth tip, at every phase and suspension
-    /// pose. The gear views rely on it, since they place the teeth from the phase alone. A drawn
-    /// loop that starts at the front whichever end drives fails with the sprocket at the rear,
-    /// where the ground run's length then moves its pins. FIXTURE: the shipped sheet, as it is and
-    /// with its end wheels exchanged, over empty ground.
+    /// The belt meshes with its sprocket at either end of the track: every drawn pin that rides the
+    /// sprocket lies nearer a gullet than a tooth tip, at every phase and suspension pose. The gear
+    /// views rely on it, since they place the teeth from the phase alone. A drawn loop that starts
+    /// at the front whichever end drives fails with the sprocket at the rear, where the ground
+    /// run's length then moves its pins. FIXTURE: the shipped sheet, as it is and with its end
+    /// wheels exchanged, over empty ground.
     #[test]
     fn the_drawn_pins_sit_between_the_teeth_at_either_drive_end() {
         let params = SuspensionParams::default();
@@ -880,7 +880,9 @@ mod tests {
         for rig in [fixture_rig(), rig_of(rear_drive_sheet())] {
             let rest = rig.rest.get(Side::Right);
             let hub = rest.sprocket().0;
-            let outward = (hub.x - rest.idler().0.x).signum();
+            // Resolution: a pin 1 mm outside the pin circle is 3 cm along the straight run, turned
+            // 1e-4 rad from its gullet. Farther out the run swings away and meets no tooth.
+            let riding = rest.sprocket().1 + 1e-3;
             let tooth = std::f32::consts::TAU / rig.teeth as f32;
             let origin = rig.belt_origin_angle(Side::Right);
             for pose in [Pose::Droop, Pose::Rest, Pose::Compression] {
@@ -893,7 +895,7 @@ mod tests {
                     let mut seated = 0;
                     for pin in &drawn.joints {
                         let arm = *pin - hub;
-                        if arm.x * outward <= 0.0 {
+                        if arm.length() > riding {
                             continue;
                         }
                         seated += 1;
@@ -905,7 +907,7 @@ mod tests {
                             hub.x
                         );
                     }
-                    assert!(seated > 0, "the belt wraps the sprocket's outer half");
+                    assert!(seated > 0, "the belt wraps the sprocket");
                 }
             }
         }
