@@ -171,10 +171,7 @@ fn record(bed: &Bed, z_c: f32, series: &mut Series, bins: Option<&mut [[f32; 4];
     let trans = bed.kind().drivetrain().trans();
     series.push(
         "geared_radius",
-        match trans.turn(&state) {
-            Turn::Radius { metres, .. } => metres,
-            Turn::Straight | Turn::Lever { .. } => f32::INFINITY,
-        },
+        trans.turn(&state).radius_m().unwrap_or(f32::INFINITY),
     );
     series.push("shift", f32::from(state.shift_ticks));
     series.push("park", f32::from(u8::from(state.park)));

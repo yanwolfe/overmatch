@@ -1170,10 +1170,7 @@ fn turning(card: &mut Card) {
             * (road_wheel_span(geom.stations.get(Side::Left))
                 + road_wheel_span(geom.stations.get(Side::Right)));
         let steeds = ground.grip * bed.weight() * span / 4.0;
-        let geared = match turn {
-            Turn::Radius { metres, .. } => metres,
-            Turn::Straight | Turn::Lever { .. } => f32::NAN, // No gear sets this turn's radius.
-        };
+        let geared = turn.radius_m().unwrap_or(f32::NAN); // No gear sets this turn's radius.
         let radius = if w.abs() > 1e-4 {
             v / w.abs()
         } else {

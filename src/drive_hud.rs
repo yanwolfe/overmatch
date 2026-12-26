@@ -11,9 +11,8 @@ use bevy::prelude::*;
 use crate::flow::{Flow, FlowScoped, InMatchSystems, MatchResourceExt};
 use crate::kind::Kind;
 use crate::tank::Controlled;
-use crate::track::side::Side;
 use crate::track::sim::{DriveSignal, TankTransmission, TrackDrive};
-use crate::track::transmission::{Detent, DriveReadout, TransmissionState, Turn, readout};
+use crate::track::transmission::{DriveReadout, TransmissionState, readout};
 use crate::ui_font::{UiFonts, set_text};
 
 /// HUD look is authored data; positions and colours are tastes, never drivetrain parameters.
@@ -288,36 +287,6 @@ pub(crate) fn horizontal_ground_speed(velocity: Vec3) -> f32 {
     Vec3::new(velocity.x, 0.0, velocity.z).length()
 }
 
-/// The turn the tank makes: its fixed radius, or the pulled side with the shares of its clutch
-/// still closed and of its brake applied.
-fn steering_hud_line(turn: Turn) -> String {
-    match turn {
-        Turn::Straight => String::new(),
-        Turn::Radius { detent, metres } => {
-            let detent = match detent {
-                Detent::Wide => "I",
-                Detent::Tight => "II",
-            };
-            format!("STEER {detent} R~{metres:.0}m")
-        }
-        Turn::Lever {
-            side,
-            clutch,
-            brake,
-        } => {
-            let side = match side {
-                Side::Left => "L",
-                Side::Right => "R",
-            };
-            format!(
-                "LEVER {side} clutch {:.0}% brake {:.0}%",
-                100.0 * clutch,
-                100.0 * brake
-            )
-        }
-    }
-}
-
 /// Rebuild both shared HUD surfaces from the controlled tank's server-stream components.
 /// The standard row is always visible once a controlled body exists; detailed formatting is skipped
 /// entirely while F3 is closed.
@@ -382,7 +351,7 @@ fn update_drive_hud(
     let projected = horizontal.dot(forward_horizontal);
     let signed_ground = horizontal.length() * projected.signum();
     let speeds = [drive.sides[0].speed, drive.sides[1].speed];
-    let steering = steering_hud_line(params.turn(&transmission.0));
+    let steering = params.turn(&transmission.0).line();
 
     let debug = format!(
         "hull {signed_ground:+5.2} m/s ({:+6.1} km/h)\n\

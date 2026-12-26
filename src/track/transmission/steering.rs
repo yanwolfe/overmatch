@@ -101,6 +101,46 @@ pub enum Turn {
     },
 }
 
+impl Turn {
+    /// The turn as a readout's line, empty going straight.
+    pub(crate) fn line(&self) -> String {
+        match self {
+            Self::Straight => String::new(),
+            Self::Radius { detent, metres } => {
+                let detent = match detent {
+                    Detent::Wide => "I",
+                    Detent::Tight => "II",
+                };
+                format!("STEER {detent} R~{metres:.0}m")
+            }
+            Self::Lever {
+                side,
+                clutch,
+                brake,
+            } => {
+                let side = match side {
+                    Side::Left => "L",
+                    Side::Right => "R",
+                };
+                format!(
+                    "LEVER {side} clutch {:.0}% brake {:.0}%",
+                    100.0 * clutch,
+                    100.0 * brake
+                )
+            }
+        }
+    }
+
+    /// The radius (m) the steering sets, where it sets one.
+    #[cfg(test)]
+    pub(crate) fn radius_m(&self) -> Option<f32> {
+        match self {
+            Self::Radius { metres, .. } => Some(*metres),
+            Self::Straight | Self::Lever { .. } => None,
+        }
+    }
+}
+
 /// What steering asks of the shared hardware.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct SteerOrder {
