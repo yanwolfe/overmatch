@@ -21,7 +21,7 @@ DERIVED ratio 2.000000. Driving laws and their material values were unchanged by
 
 | ID | Disposition | Current seam and remaining work |
 | --- | --- | --- |
-| V1 | Fixed | `camera::TurretPivot` caches the controlled entity with its offset and clears in the tankless gap. A different possessed rig recomputes from its complete skeleton. An ordered PostUpdate chain runs after every Update handoff and before orbit/captive readers. |
+| V1 | Fixed | `tank::CommanderView` holds the turret's place on the tank, built at spawn. The orbit and captive cameras read the controlled tank's own, so nothing is cached between possessions, and a launched turret changes nothing. |
 | V2 | Fixed | Required sourced round `effects.ember` states presence, radius, base offset, burn, fade and linear HDR colour. `FlightEffects` is present at shell spawn; `vfx::ember` consumes it independently of scene/calibre. |
 | V3 | Fixed | Required sourced `effects.smoke` states presence, width, growth, lifetime, drift and birth taper. `vfx::trail` carries each emission through the existing path/bounce renderer. |
 | V4 | Fixed (lane 2), replaced by the muzzle law | One view consumer, `vfx::muzzle`, reads the emission each shot carries (`Round::muzzle`, `FireShell::muzzle`); no calibre split or seed-calibre scale remains. The per-gun `muzzle` blocks are gone: the emission is the muzzle law's, from the shot's energy and the gun's muzzle shape (see "The muzzle law" below). |
@@ -46,7 +46,8 @@ All four view P2s are fixed:
 - Complete optic views: playable spec sheets require every `ViewKind`; runtime `TankViews` has
   named gunner/commander fields. Unarmed structural tooling fixtures do not instantiate a rig.
   Only named pre-spawn/target-sizing states retain a temporary view/aspect.
-- `reticle::mask_rim` enforces its geometric invariant in every build.
+- The optic surround's geometric invariant was enforced in every build; the glass that replaced it
+  has none to break (`gunner-sight.md`).
 - An unusable `SPIKE_RENDER_COST` output path refuses startup with the path and exit status.
 
 The P3s, identified by the inventory's symbol/location:

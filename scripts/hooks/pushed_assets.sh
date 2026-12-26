@@ -128,7 +128,8 @@ assets_changed_trios() {   # <changed-paths-file>; stems on stdin
 #
 #   tank  `scripts/tank/{build,trio,chains,asset_door,glb_ktx2}.py` and `scripts/lod/{config,
 #         measure,generate}.py` (the build, its door and its search); `scripts/encode-tank-ktx2.sh`
-#         and `.agents/blender/export_tank.py` (the door's encoder and source pass); `src/map.rs`
+#         and `.agents/blender/export_tank.py` (the door's encoder and source pass);
+#         `scripts/serial-cargo` (the door compiles the contract through it); `src/map.rs`
 #         and every map's `level.json` (`scripts/lod/config.py` parses `RIGHT_WALL_M` from them).
 #   tree  `scripts/prop/` (the build, the exporter it runs in Blender, the generator, and
 #         `test_prop.py`, which runs in this lane and nowhere else) and `assets/trees/species.ron`
@@ -162,7 +163,7 @@ assets_changed_trios() {   # <changed-paths-file>; stems on stdin
 #
 # The map pattern takes every map's `level.json` rather than resolving the default: which map is
 # default is `src/map.rs`'s answer, and this predicate refuses to be a second reader of it.
-ASSETS_SURFACE_TANK='^(assets/maps/[^/]+/level\.json$|scripts/encode-tank-ktx2\.sh$|scripts/tank/(build|trio|chains|asset_door|glb_ktx2)\.py$|scripts/lod/(config|measure|generate)\.py$|\.agents/blender/export_tank\.py$|src/map\.rs$)'
+ASSETS_SURFACE_TANK='^(assets/maps/[^/]+/level\.json$|scripts/encode-tank-ktx2\.sh$|scripts/serial-cargo$|scripts/tank/(build|trio|chains|asset_door|glb_ktx2)\.py$|scripts/lod/(config|measure|generate)\.py$|\.agents/blender/export_tank\.py$|src/map\.rs$)'
 ASSETS_SURFACE_TREE='^(scripts/prop/|assets/trees/species\.ron$)'
 ASSETS_SURFACE_BOTH='^(assets/materials/|scripts/toolchain\.py$|scripts/tank/report\.py$|src/(bake|spec|exact|substances)|src/bin/asset_verify\.rs$)'
 

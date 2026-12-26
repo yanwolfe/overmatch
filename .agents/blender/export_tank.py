@@ -139,7 +139,8 @@ def check_unresolved_library() -> List[Finding]:
 # ── the canon file ───────────────────────────────────────────────────────────────────────────────
 
 #: What writes the canon file, named in the refusal when there is none.
-CANON_COMMAND = "cargo run --quiet --bin asset_verify -- --canon assets/<id>/<id>.tank.ron"
+CANON_COMMAND = ("scripts/serial-cargo run --quiet --bin asset_verify -- "
+                 "--canon assets/<id>/<id>.tank.ron")
 
 #: Why there is no canon, when nobody asked for one.
 CANON_ABSENT = "no --canon file was given"

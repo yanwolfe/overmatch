@@ -349,17 +349,17 @@ fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
             let finest = meshes.rung(frames.count(), 0, side, look.shoe());
             assert_eq!(Some(&mesh.0), finest, "{id}: its {side:?} belt's shoes");
 
-            // As `track::wrap` holds it of a tank that drives.
+            // As `track::wrap` holds it of a tank that drives. Resolution: a millimetre of rounding;
+            // farther off, the belt's straight run has left the teeth.
             let gear = kind.running_gear().geometry();
             let tooth = TAU / gear.teeth as f32;
-            let circles = gear.rest.get(side);
-            let hub = circles.sprocket().0;
-            let outward = (hub.x - circles.idler().0.x).signum();
+            let (hub, radius) = gear.rest.get(side).sprocket();
+            let riding = radius + 1e-3;
             let tip = tooth_tip(world, tank, kind, side);
             let mut seated = 0;
             for link in 0..frames.count() {
                 let arm = frames.span(link).joints()[0] - hub;
-                if arm.x * outward <= 0.0 {
+                if arm.length() > riding {
                     continue;
                 }
                 seated += 1;
@@ -369,7 +369,10 @@ fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
                     "{id}: a pin of its {side:?} belt sits {off} of a tooth from a tip"
                 );
             }
-            assert!(seated > 0, "the belt wraps the sprocket's outer half");
+            assert!(
+                seated > 0,
+                "{id}: no pin of its {side:?} belt rides the sprocket"
+            );
         }
     });
     assert!(
@@ -480,7 +483,7 @@ fn named(world: &World, node: Entity) -> impl Iterator<Item = &str> {
 
 /// The node that turns with `kind`'s gun.
 fn gun(kind: &Kind) -> Option<&str> {
-    kind.sheet().gunner_aim().map(|(_, pitch)| pitch)
+    (kind.sheet().gunner.as_ref()).map(|gunner| gunner.pitch.as_str())
 }
 
 /// Every mesh of `tank` the player can see, its belts aside.

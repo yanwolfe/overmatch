@@ -94,27 +94,28 @@ A cast turret has no planes to compute. The owner's eye and hands shape it, in t
 **Then the sheet:**
 
 - `volumes` lists every plate and casting, hatches and covers included, the wheels, sprockets, idlers, swing arms, cranks and shafts (`external: true`), and the modules and crew. A part that is not listed is only drawn, and rounds pass through it.
-- Put a listed part behind every opening in the armour: periscopes, sight holes, the slit over the gun, louvres, hatch gaps, shaft holes. The engine room needs a listed wall towards the crew. Then list the `.sim.glb` nodes that wear a registry substance and are not in `volumes`, and account for each. `the_union_field_contract_holds_at_ci_scale` is the check. A round under 20 mm flies as one line (`DISC_MIN_CALIBER`), so a slit of 1 mm lets it through. The check's 10,000 lines find little: the T-34-85 passed them, and of a million with one seed 12 still reached a crew or ammunition box, 7 of them after a bounce (MEASURED). So fly a million with each of several seeds (`scripts/ballistics/fuzz.sh --tank <id> --rays 1000000 --seed 7`), and close each route with the part the real tank has there. A line or two in several million through a real clearance may stay.
+- Put a listed part behind every opening in the armour: periscopes, sight holes, the slit over the gun, louvres, hatch gaps, shaft holes. The engine room needs a listed wall towards the crew. Then list the `.sim.glb` nodes that wear a registry substance and are not in `volumes`, and account for each. `the_union_field_contract_holds_at_ci_scale` is the check. A round under 20 mm flies as one line (`DISC_MIN_CALIBER`), so a slit of 1 mm lets it through. The check's 10,000 lines find little: the T-34-85 passed them, and of a million with one seed 12 still reached a crew or ammunition box, 7 of them after a bounce (MEASURED). So fly a million with each of several seeds (`scripts/ballistics/fuzz.sh --tank <id> --rays 1000000 --seed 7`), and close each route with the part the real tank has there. A line or two in several million may stay under the one rule of `src/ballistics/fuzz.rs`: the clearance is real, and the tank's notes name the ray.
 - Measure again whatever the sheet or its comments take from the old body: both inertia boxes, the moment about the ring, the pin plane, sprocket and idler radii, the tooth datum, tread radius and spans, bore lengths, the angle the idler asks of a link. Pivots and wheel stations are read from the model itself.
 - The tooth datum is the angle that lands on the middle of a shoe. A tooth that enters a shoe's window seats there, so its tip is the datum. A roller that drives a horn does not seat: it touches the horn's flank, off the horn's middle. Where only every second shoe has a horn, the datum is the angle at which the roller just clears it. Where the single drawn shoe puts a horn on all of them, no angle may clear; take the one that cuts least and call it a StandIn.
 - Where the model and a manual disagree, the sheet keeps the manual's number.
 
-**Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`; never edit those. It compiles the game's checks, so it needs a machine that may compile. Cutting the detail levels takes longest, and a shape cut once is not cut again until it changes. MEASURED: 17 minutes for the turret casting of 6,448 triangles, 5 for a wheel of 4,620, one shape at a time.
+**Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`; never edit those. A tank whose certificate names the track shoe alone is built with `--only 'Link#0'` added, and not from Blender's export menu: without it the build cuts every part and gives a different set of files. It compiles the game's checks, so it needs a machine that may compile. Before that, run `tools/tank-modelling/shells.py` on an exported `.glb`: it needs no compiler and finds the shapes that pass through themselves, which the game refuses at load. The Tiger's upper side plate did, by 2 mm, and every test that loads the Tiger failed (MEASURED). Cutting the detail levels takes longest, and a shape cut once is not cut again until it changes. MEASURED: 17 minutes for the turret casting of 6,448 triangles, 5 for a wheel of 4,620, one shape at a time.
 
-## Applying it to the Tiger
+## Replacing a tank that is already in the game
+
+Done once, with the Tiger. The present model is one more source to measure, and usually the weakest: the Tiger's track stood 117 mm too far out on each side (MEASURED), and its turret's weight was a placeholder.
 
 | Must stay | Changes, and must be redone |
 |---|---|
-| The fixed names of step 8 | The three products, the certificate `tiger_1.lod.json` included: it holds hashes of the old model, so it is reissued by `build.py`, never carried over |
-| Linked substances on armour; the textured materials of show parts that stay | The sheet values step 8 has measured again |
-| Pivot positions, unless measured wrong | Texture layout of new show parts. Plates are painted by their material and `tiger_1.livery.ron`, and need none |
-| Credits in `cc.txt` for whatever is still used | The owner's judgement of look and driving |
+| The fixed names of step 8, and every node name the sheet uses for something that turns | The three products. The certificate holds hashes of the old model, so it is written anew with them, never carried over |
+| Linked substances on armour; the textured materials of show parts that stay | The sheet's numbers that step 8 has measured again, and the comments that quote them |
+| Credits in `cc.txt` for whatever is still used | Pivots and wheel stations, where a source says otherwise |
 
-1. Do steps 1 to 3 with the present model as one more source. The tools find its interleaved wheels: 8 axles, 515 mm apart, 3605 in all (MEASURED). Check 3605 against a manual first: it is the model's number, not a source's.
-2. List the differences and let the owner choose what to remodel. Replace one group of parts at a time and rebuild after each.
-3. Read "Faults that cost the Tiger repeated repairs" in the T-34-85 model-sources note: 17 of 44 Tiger model commits were repairs (READ).
-
-**Unproven:** whether plates from a script can replace the Tiger's without breaking its sheet, how its driving and armour results move, and how long one round takes.
+- Crew, engine, gearbox and ammunition boxes may come over from the old model until the inside is made. Move them with the hull or the turret and cut them back where the measured hull is smaller.
+- Until [#507](https://github.com/yanwolfe/overmatch/issues/507) decides how detail levels are made, a certificate may name the track shoe's alone (step 8 has the command). Every other part is then drawn whole at every distance. The tests ask each tank for its shoe's chain.
+- Count the rays that get in on the old model too, with the same seeds. That is the yardstick for the new one.
+- A gun that swings in a port: turn it through the sheet's whole range in small steps and look for contact, as with the main gun and its recoil. If the port stops it sooner, the sheet's range is wrong or the port is.
+- Expect the drive to feel different. The Tiger's centre of mass rose from 0.88 to 1.13 m, and its turret's moment about the ring grew. Show the owner a drive before and after.
 
 ## Blender traps
 

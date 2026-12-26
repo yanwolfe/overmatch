@@ -2,8 +2,8 @@
 // The file's fields are `src/guns.rs`'s module doc.
 (
     names: [
-        ("MG 34", Unknown("the machine gun the Tiger's mounts carry, an MG 34 in the tank's model
-            (assets/tiger_1/cc.txt); no armament table in the repo names it")),
+        ("MG 34", Unknown("the machine gun the Tiger's mounts carry; no armament table in the repo
+            names it, and one that does would settle it")),
     ],
     caliber: (0.00792, Measured("the gun's nominal 7.92 mm calibre designation, the cartridge of
         the S.m.K. (panzerworld.com/german-ammunition-nomenclature)")),

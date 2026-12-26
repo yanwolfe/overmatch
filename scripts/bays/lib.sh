@@ -55,7 +55,7 @@
 # LFS: git runs with GIT_LFS_SKIP_SMUDGE=1, so a lease never touches the network, and then
 # `git lfs checkout` writes every asset whose object is already in the shared store.
 #
-# macOS only, like scripts/serial-cargo: the lock is /usr/bin/lockf.
+# macOS only: the lock is /usr/bin/lockf.
 
 BAYS_COUNT=3
 # A lane's scratch inside its bay, ignored by the repository's .gitignore.

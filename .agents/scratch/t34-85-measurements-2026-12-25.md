@@ -141,4 +141,17 @@ Also: the base has late fuel drums on the stern, its hatches are modelled open, 
 - **The joining beam and the flat loader's hatch** each rest on one scan and one drawing.
 - **The front top edge of the turret:** only Zdbice is clean there.
 
+## 10. The turret corrected, 2026-12-26
+
+Measured after the model was first in the game. Heights are over the hull roof, Y ahead of the middle of the wheelbase.
+"Guide" is the set of turret drawings by factory and date at missing-lynx.com (rpt34).
+
+| What | Value | From |
+|---|---|---|
+| Gun sleeve | 170 in radius, four channels 11 deep and about 45 wide at the bolts, a rounded nose | M, sections of two scans at Y 1300 to 1500 with the gun laid level; the third shows the same four |
+| Swelling for the turret motor | left wall, 39 out at Y 415, height 355; Y 203 to 627, height 213 to 497; the wall keeps its thickness | M, Zdbice and Lubecki less the bare wall; the third scan's turret has none. Dated late summer 1944 by the guide |
+| Swelling under the cupola | left wall, 18 out below the roof's edge, Y -705 to -475 | M, the same two scans, left wall less right wall |
+| Pistol ports | one in each wall, Y 172, height 368; a hole of 62, a plug with a head of 72 standing 35 out | M, the hole on one scan, the plug on another |
+| Vision slit | right wall only | M, all three scans. The guide has a left one only on Factory 112's first turrets, with the D-5T gun |
+
 Pictures, drawings and the Blender file are not in the repository: they stay on the machine that made them, under `tmp/art/t34/`.

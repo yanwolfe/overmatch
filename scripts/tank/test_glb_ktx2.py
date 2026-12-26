@@ -67,7 +67,7 @@ def pair():
     canon = os.path.join(_WORK, "canon.json")
     with open(canon, "wb") as handle:
         written = subprocess.run(
-            ["cargo", "run", "--quiet", "--bin", "asset_verify", "--", "--canon", spec],
+            [asset_door.SERIAL_CARGO, "run", "--quiet", "--bin", "asset_verify", "--", "--canon", spec],
             cwd=ROOT, stdout=handle,
         )
     assert written.returncode == 0, "the canon file could not be written"

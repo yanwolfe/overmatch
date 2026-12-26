@@ -71,6 +71,9 @@ from report import Check, Finding, Severity, Stage, Subject, SubjectKind  # noqa
 #: certified candidate and is reachable only through `chain(..., stage_to=)` — `build.py`'s call.
 MODES = ("lint", "verify")
 
+#: The build queue, which every compile goes through. Absolute: a stage runs from the root it is given.
+SERIAL_CARGO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "serial-cargo")
+
 #: The Blender half, run once per invocation.
 SOURCE_PASS = os.path.join(".agents", "blender", "export_tank.py")
 
@@ -267,8 +270,12 @@ def ktx2_facts(parsed) -> dict:
     }
 
 
-REBUILD = ("run `scripts/tank/build.py build` and commit the trio — the tracked model is not what "
-           "this source, this spec sheet and this toolchain produce")
+#: Said wherever a rebuild is advised: without it `build` cuts every part's chain, which takes hours
+#: and gives such a tank another trio.
+SHOE_ONLY = "with `--only 'Link#0'` for a tank whose certificate names the track shoe's chain alone"
+
+REBUILD = ("run `scripts/tank/build.py build`, {}, and commit the trio — the tracked model is not "
+           "what this source, this spec sheet and this toolchain produce".format(SHOE_ONLY))
 
 
 def mismatch(subject: Subject, evidence: str) -> Finding:
@@ -531,7 +538,7 @@ def registry_of(blend: str) -> str:
 
 def contract(registry: str, *arguments) -> List[str]:
     """The consumer contract's command line, with the registry it reads substances from."""
-    return ["cargo", "run", "--quiet", "--bin", "asset_verify", "--",
+    return [SERIAL_CARGO, "run", "--quiet", "--bin", "asset_verify", "--",
             "--registry", registry] + list(arguments)
 
 

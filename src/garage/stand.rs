@@ -124,9 +124,9 @@ impl Reach {
     fn of(kind: &Kind) -> Self {
         let geometry = kind.body().geometry();
         let gear = kind.running_gear().geometry();
-        let (_, pitch) = (kind.sheet().gunner_aim())
+        let gunner = (kind.sheet().gunner.as_ref())
             .expect("`Kind::build` admits only a tank with a gunner's yaw and pitch");
-        let gun = geometry.by_name[pitch];
+        let gun = geometry.by_name[&gunner.pitch];
 
         let (mut half_width, mut height) = (0.0_f32, 0.0_f32);
         // From the hull's origin.

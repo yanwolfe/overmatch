@@ -20,7 +20,7 @@ pub(super) enum AimChainFault {
 impl std::fmt::Display for AimChainFault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NoGunner => f.write_str("gunner_yaw / views[Gunner].node: no gunner's rig"),
+            Self::NoGunner => f.write_str("gunner: no station to aim from"),
             Self::Unstreamed {
                 field,
                 axis,
@@ -35,16 +35,16 @@ impl std::fmt::Display for AimChainFault {
 
 /// Admit `spec`'s aim chain over the hierarchy of its model.
 pub(super) fn admit(spec: &TankSpec, geometry: &TankGeometry) -> Result<(), AimChainFault> {
-    let (yaw, pitch) = spec.gunner_aim().ok_or(AimChainFault::NoGunner)?;
+    let gunner = spec.gunner.as_ref().ok_or(AimChainFault::NoGunner)?;
     let moving: BTreeSet<_> = spec.articulated_nodes().collect();
-    for (field, axis) in [("gunner_yaw", yaw), ("views[Gunner].node", pitch)] {
+    for (field, axis) in [("gunner.yaw", &gunner.yaw), ("gunner.pitch", &gunner.pitch)] {
         let mut parent = geometry.nodes[geometry.by_name[axis]].parent;
         while let Some(index) = parent {
             let node = &geometry.nodes[index];
             if moving.contains(node.name.as_str()) && !spec.servos.contains_key(&node.name) {
                 return Err(AimChainFault::Unstreamed {
                     field,
-                    axis: axis.to_owned(),
+                    axis: axis.clone(),
                     ancestor: node.name.clone(),
                 });
             }
@@ -60,7 +60,6 @@ mod tests {
 
     use super::*;
     use crate::bake::NodeGeometry;
-    use crate::spec::ViewKind;
 
     /// A client can compose static frames and streamed servos, and cannot invent a road wheel's
     /// motion: a gate that let one stand over an aim axis would draw the gun off its true line.
@@ -109,8 +108,8 @@ mod tests {
         } else {
             spec.roadwheels[0].node.clone()
         };
-        let yaw = spec.gunner_yaw.as_ref().unwrap();
-        let pitch = &spec.views[&ViewKind::Gunner].node;
+        let gunner = spec.gunner.as_ref().unwrap();
+        let (yaw, pitch) = (&gunner.yaw, &gunner.pitch);
         let node = |name: &str, parent| NodeGeometry {
             name: name.into(),
             parent,

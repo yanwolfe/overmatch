@@ -540,6 +540,9 @@ pub fn run() -> AppExit {
     let lineup = app.world().resource::<crate::battle_mode::Lineup>();
     let file = crate::settings::location(crate::garage::FILE);
     let garage = garage(script, file, lineup).unwrap_or_else(harness::refuse_script);
+    if let Some(script) = script {
+        (script.admit_range(garage.tank())).unwrap_or_else(harness::refuse_script);
+    }
     app.insert_resource(garage);
     // Windowed devices snapshot before the fixed loop and send once after it. Scripts own the
     // frame input in headless and windowed automation alike.
@@ -2375,7 +2378,7 @@ mod tests {
     fn attach_control_fixture(world: &mut World, root: Entity) {
         let turret = world.spawn((ChildOf(root), Transform::IDENTITY)).id();
         // Fixture: any admitted optic; the ownership contract is independent of vehicle data.
-        let views = crate::tests::tank_views(crate::spec::Optics::Unaided(60.0).vertical_fov());
+        let views = crate::tests::tank_views(60_f32.to_radians());
         world.entity_mut(root).insert((
             Transform::IDENTITY,
             views,

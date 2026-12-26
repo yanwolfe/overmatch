@@ -78,16 +78,6 @@ fn assert_tank_state_at_add(
     }
 }
 
-fn assert_range_table_at_add(
-    add: On<Add<crate::tank::Weapon>>,
-    weapons: Query<Has<crate::firecontrol::RangeTable>>,
-) {
-    assert!(
-        weapons.get(add.entity).is_ok_and(|present| present),
-        "RangeTable must exist in the same insertion that adds Weapon",
-    );
-}
-
 /// A booted headless sim, plus the lease that serialized its boot. Derefs to the [`App`], so tests
 /// use it exactly like one; keep it alive for the whole test (dropping it early releases the lease).
 pub(crate) struct BootedSim {
@@ -145,8 +135,7 @@ fn headless_app_on(world: Option<crate::terrain_grid::HeightGrid>) -> App {
         crate::tank::sp_spawn_plugin,
         crate::damage_cam::delivery::offline_clock,
     ))
-    .add_observer(assert_tank_state_at_add)
-    .add_observer(assert_range_table_at_add);
+    .add_observer(assert_tank_state_at_add);
 
     finish_plugins(&mut app);
     app
@@ -252,6 +241,9 @@ pub(crate) fn booted_sim_on(world: Option<crate::terrain_grid::HeightGrid>) -> B
 
 /// Fixture: an uninterrupted plane tilted along Z. Its declared height interval encloses
 /// both ends, so the admitted map floor is below the whole surface for either slope sign.
+/// Resolution: 16 m cells. On one cell a kilometre wide, the contact of a sliding tank's stop kicks
+/// the hull off the plane now and then (MEASURED on 41° gravel: 7.5 m/s to 1.3 in a quarter of a
+/// second; none on 16 m or 1 m cells). The cause is open: #516.
 pub(crate) fn driving_plane(angle: f32) -> crate::terrain_grid::HeightGrid {
     let base = crate::terrain_grid::FIXTURE_EXTENT;
     let height = base.half_extent() * angle.tan();
@@ -261,7 +253,11 @@ pub(crate) fn driving_plane(angle: f32) -> crate::terrain_grid::HeightGrid {
         height_span_m: (2.0 * height.abs()).max(base.height_span_m),
         ..base
     };
-    crate::terrain_grid::HeightGrid::new(vec![height, height, -height, -height].into(), 2, extent)
+    let nodes = 65;
+    let samples: Vec<f32> = (0..nodes * nodes)
+        .map(|node| height * (1.0 - 2.0 * (node / nodes) as f32 / (nodes - 1) as f32))
+        .collect();
+    crate::terrain_grid::HeightGrid::new(samples.into(), nodes, extent)
 }
 
 /// Analytical driving worlds declare an empty placement as well as their surface. Unrelated
@@ -367,17 +363,9 @@ fn booted_sim_on_map(
         .iter(world)
         .filter(|(command, drive, elements)| !command || !drive || !elements)
         .count();
-    let weapon_tables: Vec<bool> = world
-        .query_filtered::<Has<crate::firecontrol::RangeTable>, With<crate::tank::Weapon>>()
-        .iter(world)
-        .collect();
     assert_eq!(
         incomplete_tanks, 0,
         "a spawned Tank lacks command or drive state"
-    );
-    assert!(
-        !weapon_tables.is_empty() && weapon_tables.iter().all(|present| *present),
-        "a spawned Weapon lacks its RangeTable",
     );
 
     BootedSim { app, _lease: lease }

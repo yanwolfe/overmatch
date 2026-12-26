@@ -1295,7 +1295,7 @@ mod tests {
     #[test]
     fn the_adaptive_layer_rewrites_thresholds_when_the_view_changes() {
         // Fixture optics: the gunner field is strictly narrower than the commander's.
-        let commander_fov = crate::spec::Optics::Unaided(60.0).vertical_fov();
+        let commander_fov = 60_f32.to_radians();
         let optic_fov = commander_fov / 2.0;
         let mut app = App::new();
         // Mount the shared reader: this module consumes view facts, not cameras or windows.

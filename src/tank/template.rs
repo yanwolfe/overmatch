@@ -16,10 +16,11 @@ use std::sync::Arc;
 use avian3d::prelude::{AngularInertia, Collider, CollisionLayers, Friction, LayerMask};
 use bevy::prelude::*;
 
+use super::gunner::GunnerView;
 use super::integrity::authored_attachment;
 use super::model::{
-    EngineSound, Gun, GunBarrel, Hull, HullBody, Muzzle, Rig, Roadwheel, TankRoot, TankServos,
-    TankSim, TankViews, TrackSide, Turret, TurretBody, ViewConfig, Weapon, WeaponGate,
+    CommanderView, EngineSound, Gun, GunBarrel, Hull, HullBody, Muzzle, Rig, Roadwheel, TankRoot,
+    TankServos, TankSim, TankViews, TrackSide, Turret, TurretBody, Weapon, WeaponGate,
     WeaponGateState, WeaponIndex, WeaponLoad, WeaponLoads, WeaponState, explicit_mass,
 };
 use super::servo::{ServoCommand, ServoIndex, ServoMechanism, ServoRest, ServoSpec};
@@ -32,9 +33,8 @@ use crate::ballistics::{
     ExternalArmour, VolumeMaterial, WitnessVolume,
 };
 use crate::damage::{Ammo, Crewman, TankCapabilities, VolumeOf};
-use crate::firecontrol::RangeTable;
 use crate::shooting::RecoilParams;
-use crate::spec::{ComponentSpec, TankSpec, Trigger, ViewKind, VolumeSpec, WeaponSpec};
+use crate::spec::{ComponentSpec, TankSpec, Trigger, VolumeSpec, WeaponSpec};
 use crate::substances::Matter;
 use crate::track::contact::bump_stop::TrackColliders;
 use crate::track::driver::DriverSense;
@@ -69,7 +69,7 @@ pub(crate) struct Body {
     turret: usize,
     turret_body: TurretBody,
     gunner_yaw: usize,
-    /// The gunner view's node: the main mount's Pitch servo, anchor of the gun chain.
+    /// The Gunner's Pitch servo, anchor of the gun chain.
     gun: usize,
     /// The single `Primary` weapon's muzzle: the rig's main bore.
     muzzle: usize,
@@ -122,8 +122,6 @@ struct WeaponEntry {
     /// The weapon as every instance carries it but for [`Weapon::barrel`], the instance's barrel
     /// entity.
     weapon: Weapon,
-    /// Graduated for the weapon's default round.
-    range_table: RangeTable,
 }
 
 /// A weapon's recoiling barrel node, and its recoil where the weapon reciprocates; the rest is
@@ -236,7 +234,6 @@ impl Body {
                          round"
                     )
                 });
-                let default = &built.rounds[0].round;
                 WeaponEntry {
                     muzzle: at(muzzle),
                     barrel: barrel.map(|index| BarrelEntry {
@@ -248,7 +245,6 @@ impl Body {
                             max_length: recoil.max_length.0,
                         }),
                     }),
-                    range_table: RangeTable::for_weapon(default.muzzle_speed, default.drag_k),
                     weapon: built,
                 }
             })
@@ -342,11 +338,7 @@ impl Body {
                 requirements: spec.capabilities.clone(),
                 drive_controls: spec.drive_controls.clone(),
             },
-            // Per-view FOV + gating requirement (camera FOV, view-death gate).
-            views: TankViews {
-                gunner: authored_view(spec, ViewKind::Gunner),
-                commander: authored_view(spec, ViewKind::Commander),
-            },
+            views: views(file, spec, geometry, assembly.root_position),
             sim: TankSim {
                 weapons: vec![WeaponState::default(); rig.weapon_entries.len()],
             },
@@ -384,6 +376,10 @@ impl Body {
             height,
             stance_points,
         }
+    }
+
+    pub(crate) fn views(&self) -> &TankViews {
+        &self.root.views
     }
 
     /// The model's nodes and the surfaces the simulation reads of them.
@@ -491,7 +487,6 @@ impl Body {
                     barrel: weapon.barrel.as_ref().map(|barrel| members[barrel.node]),
                     ..weapon.weapon.clone()
                 },
-                weapon.range_table.clone(),
             ));
             if let Some(barrel) = &weapon.barrel {
                 let entity = members[barrel.node];
@@ -643,7 +638,7 @@ struct RigNodes<'a> {
     /// Every ballistic volume the MATERIAL rule found, name-sorted, paired with its spec entry
     /// where the spec declares one (`None` = main armour, which is most of the tank).
     volume_nodes: Vec<(&'a str, Option<&'a VolumeSpec>, usize)>,
-    /// The gunner view's node — the main mount's Pitch servo, anchor of the gun chain.
+    /// The Gunner's Pitch servo, anchor of the gun chain.
     gunner_pitch: usize,
     gunner_yaw: usize,
     hull: usize,
@@ -715,8 +710,8 @@ fn resolve_rig_nodes<'a>(
          of theirs wears a registry substance material, so the march can never reach them): \
          {inert:?} — give each a substance material in the model or remove its entry"
     );
-    let (gunner_yaw, gunner_pitch) = match spec.gunner_aim() {
-        Some((yaw, pitch)) => (resolve(yaw), resolve(pitch)),
+    let (gunner_yaw, gunner_pitch) = match &spec.gunner {
+        Some(gunner) => (resolve(&gunner.yaw), resolve(&gunner.pitch)),
         None => (None, None),
     };
     let turret_index = resolve(&spec.turret.node);
@@ -724,8 +719,8 @@ fn resolve_rig_nodes<'a>(
     let com_index = resolve("Center_Of_Mass");
 
     // The single `Primary` weapon supplies the rig's main bore (`Rig.muzzle`) — what the bore HUD
-    // reads and LMB fires. Trigger never speaks to aiming; the chain handles come from the gunner
-    // view above.
+    // reads and LMB fires. Trigger never speaks to aiming; the chain handles come from the
+    // gunner's station above.
     let primary_muzzle_index = weapon_entries
         .iter()
         .zip(&weapon_nodes)
@@ -1069,15 +1064,25 @@ fn spawn_proxy_parts(
     }
 }
 
-/// The complete rig's camera record: the spec gate requires every kind before spawn.
-fn authored_view(spec: &TankSpec, kind: ViewKind) -> ViewConfig {
-    let view = spec
-        .views
-        .get(&kind)
-        .expect("the spec gate certifies every playable view");
-    ViewConfig {
-        fov: view.optics.vertical_fov(),
-        requires: view.requires.clone(),
+/// Both player views, the Commander's about `pivot`. The bake builds the Gunner's as its gate
+/// (`bake::aim_chain_contract`).
+fn views(file: &str, spec: &TankSpec, geometry: &TankGeometry, pivot: Vec3) -> TankViews {
+    let gunner = spec
+        .gunner
+        .as_ref()
+        .expect("resolve_rig_nodes admits a tank with its Gunner's station");
+    TankViews {
+        gunner: GunnerView::shipped(spec, gunner, geometry).unwrap_or_else(|fault| {
+            panic!(
+                "{file}: {}: {}, yet the bake certified it",
+                fault.field, fault.evidence
+            )
+        }),
+        commander: CommanderView {
+            fov: spec.commander.field_deg.0.to_radians(),
+            pivot,
+            requires: spec.commander.requires.clone(),
+        },
     }
 }
 
@@ -1187,10 +1192,8 @@ mod tests {
         spec.turret.node = name.into();
         let nodes = resolve_rig_nodes("fixture", &geometry, &spec);
         assert_eq!(nodes.turret, geometry.by_name[&spec.turret.node]);
-        assert_eq!(
-            nodes.gunner_yaw,
-            geometry.by_name[spec.gunner_yaw.as_ref().unwrap()]
-        );
+        let gunner = spec.gunner.as_ref().unwrap();
+        assert_eq!(nodes.gunner_yaw, geometry.by_name[&gunner.yaw]);
         assert_ne!(nodes.turret, nodes.gunner_yaw);
     }
 

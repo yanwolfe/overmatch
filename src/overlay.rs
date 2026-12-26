@@ -61,7 +61,7 @@ impl Overlay {
     /// player can leave immediately. No `OverlayNode`; shown only over `Menu` or `ConnectStatus`.
     pub(crate) const MATCH_ACTIONS_Z: i32 = Overlay::ConnectStatus.zindex() + 1;
 
-    /// Optic surround with glass cut out (`sight::reticle`): below world labels, fixed HUD, graticule,
+    /// Optic surround with glass cut out (`sight::glass`) and its plates: below world labels, fixed HUD,
     /// intent cursor and every overlay, so overlays cover it whole. Keep its rung here, like
     /// [`Self::MENU_CONTENT_Z`], rather than in the consumer. Part of the view, not an overlay:
     /// no [`OverlayNode`], presence, input capture or scrim; the one-scrim rule never suppresses it.

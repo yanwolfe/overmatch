@@ -579,6 +579,7 @@ mod tests {
                 spawn_battle_hud,
                 crate::crew_ui::spawn_status_panel,
                 crate::crew_ui::spawn_crew_bar,
+                crate::sight::spawn_range_readout,
                 |mut commands: Commands| {
                     commands.spawn(Camera2d);
                 },
@@ -766,6 +767,40 @@ mod tests {
                 assert!(
                     !overlaps(clock, status),
                     "{width}x{height} scale {scale}, results={results}: timer {clock:?} overlaps status {status:?}"
+                );
+            }
+        }
+    }
+
+    /// The gunner sets the range and reads the drive in one picture, so the two may not print over
+    /// each other, nor over another panel. A mutant that parks the range in the drive readout's
+    /// corner does. Fixture: the longest range a shipped scale has, in a small window at the largest
+    /// UI scale and in a common one.
+    #[test]
+    fn the_range_readout_stands_clear_of_every_panel() {
+        use crate::settings::UiScalePercent;
+        let largest = UiScalePercent(UiScalePercent::max()).factor();
+        for (width, height, scale) in [(1280, 720, largest), (1920, 1080, 1.0)] {
+            let mut app = hud_layout_app(width, height, scale);
+            let world = app.world_mut();
+            let range = world
+                .query_filtered::<Entity, With<crate::sight::RangeReadout>>()
+                .single(world)
+                .unwrap();
+            world.get_mut::<Text>(range).unwrap().0 = "RANGE 5200 m".to_owned();
+            settle_hud(&mut app);
+            let world = app.world_mut();
+            let panels: Vec<_> = world
+                .query_filtered::<Entity, With<crate::hud::HudDock>>()
+                .iter(world)
+                .collect();
+            let range = hud_rect(world, range);
+            assert!(range.size().min_element() > 0.0);
+            for panel in panels {
+                let panel = hud_rect(world, panel);
+                assert!(
+                    !overlaps(range, panel),
+                    "{width}x{height} scale {scale}: the range {range:?} overlaps {panel:?}"
                 );
             }
         }

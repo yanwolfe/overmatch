@@ -624,9 +624,9 @@ impl RigGeom {
 
     /// Hull-local `x` and load share, inboard → centre → outboard. Width enters only here and
     /// [`Self::link_center_x`], through the true [`DerivedModel::lateral_min`]/[`DerivedModel::lateral_max`]
-    /// rather than `plane_x ± width/2`. MEASURED seed-shoe bias: ~17 mm outboard, flush with the wheel
-    /// pack inboard and overhanging outboard. Symmetric placement shifts both edges by 17 mm,
-    /// over-reporting inboard contact and under-reporting the overhang that catches rut lips.
+    /// rather than `plane_x ± width/2`: a shoe need not be centred on its pins, and a symmetric
+    /// placement would shift both edges by its bias, over-reporting contact on one side and
+    /// under-reporting the overhang that catches rut lips on the other.
     ///
     /// DERIVED Simpson shares reproduce a uniform strip's second moment:
     /// `2·w_e·(w/2)² = w²/12` → `w_e = 1/6`. Translation moves all columns without changing that
@@ -1502,7 +1502,7 @@ mod tests {
             pin_to_inner: 0.025,
             pin_to_outer: 0.030,
             plane_x: 1.30,
-            // An ASYMMETRIC shoe like the real one: 0.72 wide, centred 0.02 outboard of the pin
+            // FIXTURE: an ASYMMETRIC shoe, 0.72 wide, centred 0.02 outboard of the pin
             // plane. Anything that reconstructs the edges as `plane_x ± width/2` gets caught.
             width: 0.72,
             lateral_min: 0.96,

@@ -19,6 +19,9 @@
 # limit ends it, exit 69 (EX_UNAVAILABLE). Before the queue it refuses a build under a profile that runs
 # whole-program LTO, exit 78 (EX_CONFIG). It owns the limit and its reasons.
 #
+# The queue, the warm-up and the guard are macOS only. Elsewhere, on a hosted Linux runner that has its
+# machine to itself, cargo starts at once with the same arguments, so a script names one way to compile.
+#
 # `test` builds under the `edit` profile (Cargo.toml) unless the caller names a profile, so every
 # edit loop shares one build of the crate. scripts/build-lock owns the lock and its wait timeout.
 #
@@ -36,7 +39,7 @@ if [[ "${1:-}" == "--holding-lock" ]]; then
   top=$(git rev-parse --show-toplevel)
   if [[ ! -e "$top/target" &&
         "$(git rev-parse --path-format=absolute --git-dir)" != "$(git rev-parse --path-format=absolute --git-common-dir)" ]]; then
-    (cd "$top" && "$here/disk/warm-target.sh")
+    (cd "$top" && "$here/disk/warm-target.sh") >&2
   fi
   # Resolution: how soon a wait in the lock sees its condition clear. It delays a start by at most
   # one interval per wait against a median run (finished minus started) of 32 s (DERIVED: the 13,109
@@ -44,8 +47,7 @@ if [[ "${1:-}" == "--holding-lock" ]]; then
   poll_s=2
   while pgrep -f '^[^ ]*rustc( |$)' >/dev/null; do sleep "$poll_s"; done
   # xnu's sysctl_memorystatus_vm_pressure_level returns libdispatch's levels
-  # (DISPATCH_MEMORYPRESSURE_* in <dispatch/source.h>): 1 normal, 2 warning, 4 critical. The
-  # script runs only on macOS (build-lock's /usr/bin/lockf), where the key exists.
+  # (DISPATCH_MEMORYPRESSURE_* in <dispatch/source.h>): 1 normal, 2 warning, 4 critical.
   read_pressure() {
     level=$(sysctl -n kern.memorystatus_vm_pressure_level) && [[ $level =~ ^[124]$ ]] && return
     echo "serial-cargo: \`sysctl -n kern.memorystatus_vm_pressure_level\` failed or printed '$level', not 1, 2 or 4; cargo did not start" >&2
@@ -57,7 +59,7 @@ if [[ "${1:-}" == "--holding-lock" ]]; then
   while [[ $level == 4 ]]; do sleep "$poll_s"; read_pressure; done
   started=$(date +%s)
   status=0
-  # The guard writes both peaks to fd 3; cargo keeps this script's stdout.
+  # The guard writes both peaks to fd 3; this script's stdout is cargo's alone, as callers parse it.
   exec 4>&1
   peaks_mb=$("$here/build_guard.py" watch "$@" 3>&1 >&4 4>&-) || status=$?
   exec 4>&-
@@ -71,6 +73,7 @@ fi
 if [[ "${1:-}" == "test" ]] && ! printf '%s\n' "$@" | grep -qE '^(--profile|--release|-r)(=|$)'; then
   set -- test --profile edit "${@:2}"
 fi
+[[ $(uname -s) == Darwin ]] || exec cargo "$@"
 "$here/build_guard.py" profile "$@"
 
 OVERMATCH_CARGO_QUEUED_AT=$(date +%s)

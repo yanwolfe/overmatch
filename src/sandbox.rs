@@ -285,9 +285,6 @@ pub fn plugin(app: &mut App) {
         pen_cam_corner: PenCamCorner::Off,
         ..default()
     })
-    // The kill cam's pose reads the orbit camera's turret pivot. This root mounts no orbit camera and
-    // the kill cam stands aside for a free shooter, so the pivot stays unset.
-    .init_resource::<crate::camera::TurretPivot>()
     // The weapon clock, one tick per fixed step as the game advances it: the offline delivery
     // publishes it as the shot clock, so each range round's `ShotId` names its tick. This root
     // mounts no `shooting::plugin`: the target's own gun is a passive test article, never armed.

@@ -61,7 +61,7 @@ The doorway shows from the rear 40% of the walk, not the opening view: at most 1
 
 Holds (unsourced: chosen here):
 
-- Frame, LOW, 1080p, M4: 7.6 ms; 4.7 ms a CPU thread [`preset-tiers-research.md:63-65`]. Yard and rain 0.2 ms of it at worst, rain half of that [M in a browser].
+- Ceiling for a frame on LOW, 1080p, M4: 7.6 ms; 4.7 ms a CPU thread; both DERIVED from the target, LOW itself is not timed yet [`preset-tiers-research.md:63-65`]. Yard and rain 0.2 ms of it at worst, rain half of that [M in a browser].
 - Room 60k triangles, 40 draws; yard 10k, 2. Live shadowed lamps 2 [`spot_light.rs:61-63`], each at the player's Shadow resolution, 1024 to 4096.
 - GPU textures 50 MB [D 44, yard 3.5]; files 50 MB [D 47]. Start-up +1 s; longest swap frame 50 ms.
 
