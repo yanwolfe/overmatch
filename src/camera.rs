@@ -546,7 +546,7 @@ mod tests {
     use super::*;
     use crate::firecontrol::{RangeTable, lay::SightLine};
     use crate::sight::instrument::Instrument;
-    use crate::tank::GunnerView;
+    use crate::tank::{GunnerView, shortest_angle};
     use bevy::ecs::system::RunSystemOnce;
 
     fn optic_placement_world(cameras: usize) -> World {
