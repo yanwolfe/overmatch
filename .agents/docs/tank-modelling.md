@@ -3,7 +3,7 @@
 For a new tank or a remodel. Tools: `tools/tank-modelling/`; each script's head says how to call it.
 Worked example: the T-34-85 hull (`t34_85/` there; findings in `.agents/scratch/t34-85-*-2026-12-25.md`).
 
-**Proven:** steps 1 to 6, once, on that hull and running gear. **Not done yet:** a turret (step 7) and the step into the game (step 8).
+**Proven:** steps 1 to 6, once, on that hull and running gear; step 8, once, on the whole T-34-85, short of the stages that compile the game and of a drive. **Unproven:** step 7 as written.
 
 Numbers below are MEASURED with our tools, READ in a source, or a CHOICE.
 
@@ -55,7 +55,7 @@ Prefer the written number to a sagged scan: our roof stands at its written heigh
 - Real plates: closed solids of true thickness that meet at their joints. The game reads thickness from the shape.
 - Armour is armour by its **material**: link substances from `assets/materials/materials.blend`. Show parts wear local ones.
 - Split parts where the game needs it: by plate, by substance, and by what moves. An object is wholly armour or wholly show. Pivots are empties on the true axis.
-- Name parts as the tank's `.tank.ron` will (compare a tank already in `assets/`). Names must match both ways.
+- Name each part for what it is. The tank's `.tank.ron` takes its names from the model, never the model from the sheet.
 - Scale 1, no rotation, no modifiers. Repeated parts share one mesh. Many small show objects rather than one ornate one: a single ornate mesh once took most of an hour-long build (READ).
 - Trace no face of a source into armour. Credit every CC BY model used, in the file and later in the tank's `cc.txt`.
 
@@ -79,17 +79,25 @@ A cast turret has no planes to compute. The owner's eye and hands shape it, in t
 
 **Done when** `slices` through our casting lie between the scans, and the owner likes it. (Unproven: we have done this for no turret.)
 
-## 8. Into the game: not done yet
+## 8. Into the game
 
-What the docs require (READ: `sim-view-split-and-tank-bake.md`, `tank-surfaces.md`, ADR 0034, `scripts/tank/build.py`):
+`assets/<id>/<id>.blend` is the only geometric source, and everything in its active scene ships: references and the laid-out track stay in the workbench file. Write it with a script that opens a copy of the finished model and adds what follows, so that a change to the model costs one rerun.
 
-- `assets/<id>/<id>.blend` is the only geometric source. `python3 scripts/tank/build.py build <that file>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`. Never edit those.
-- Every mesh and empty in the active scene is exported: move references to another scene.
-- Fixed names in code: `Hull`, `Center_Of_Mass`, `Link`, `Link_Box`, `Pin_Start`, `Pin_End`, material `Mat_Track_Link`.
+**Add to the model:**
 
-The T-34-85 hull is not ready for that. MEASURED against the rough tank's sheet: 24 of 76 named parts exist under that name, 52 do not. Many are turret and gun; the rest are bow, stern, floor and roof plates under other names, crew stations, colliders, ammunition and engine. The laid-out track (72 shoes a side) must become one `Link`.
+- `Center_Of_Mass`, and one shoe, `Link`, with `Link_Box`, `Pin_Start` and `Pin_End`. The code fixes these names, `Hull` and the material `Mat_Track_Link`. The door refuses a file with no packed image; tyres in `Rubber` bring some.
+- A box for each crew station, engine, transmission and ammunition rack, clear of the armour, of each other, and of the gun through its elevation and recoil. Boxes that turn with the turret pass over those in the hull.
+- Collision outlines for hull and turret, and the barrel's shadow: a few closed convex pieces each.
+- One UV layer on every mesh, painted or not: the detail levels are cut from it.
+- A `Dimensions` text saying where the added parts sit and why.
 
-Whoever does this first replaces this section with what happened.
+**Then the sheet:**
+
+- `volumes` lists every plate and casting, hatches and covers included, and the modules and crew. A part that wears armour steel and is not listed is only drawn: swing arms, cranks, shafts.
+- Measure again whatever the sheet or its comments take from the old body: both inertia boxes, the moment about the ring, the tooth datum, tread spans, bore lengths, the angle the idler asks of a link. Pivots and wheel stations are read from the model itself.
+- Where the model and a manual disagree, the sheet keeps the manual's number.
+
+**Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`; never edit those. It compiles the game's checks, so it needs a machine that may compile.
 
 ## Applying it to the Tiger
 
