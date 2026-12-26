@@ -1,5 +1,5 @@
 {
-  "view_glb_sha": "4b804491842c979afe1ea7b35598840f45739b749752816225ba6289fb259076",
+  "view_glb_sha": "82705e746a39a9477d08d55d111adff660477d77226b0c2340d90afae1a3e6e9",
   "sim_glb_sha": "7578d870d40ea183f23d6906d6e43e59ba01407bd76af502b4d38ce9e2c10441",
   "mesh_count": 204,
   "chains": {
@@ -8,11 +8,79 @@
       "rungs": [
         {
           "mesh": "Link#0_LOD1",
-          "deviation_mm": 3.828507
-        },
+          "deviation_mm": 31.218757
+        }
+      ]
+    },
+    "Wheel_A_L#0": {
+      "radius_m": 0.47829,
+      "rungs": [
         {
-          "mesh": "Link#0_LOD2",
-          "deviation_mm": 6.528705
+          "mesh": "Wheel_A_L#0_LOD1",
+          "deviation_mm": 13.092935
+        }
+      ]
+    },
+    "Wheel_A_L#1": {
+      "radius_m": 0.500046,
+      "rungs": [
+        {
+          "mesh": "Wheel_A_L#1_LOD1",
+          "deviation_mm": 13.092935
+        }
+      ]
+    },
+    "Wheel_A_R#0": {
+      "radius_m": 0.47829,
+      "rungs": [
+        {
+          "mesh": "Wheel_A_R#0_LOD1",
+          "deviation_mm": 13.092935
+        }
+      ]
+    },
+    "Wheel_A_R#1": {
+      "radius_m": 0.500046,
+      "rungs": [
+        {
+          "mesh": "Wheel_A_R#1_LOD1",
+          "deviation_mm": 13.092935
+        }
+      ]
+    },
+    "Wheel_B_L#0": {
+      "radius_m": 0.480363,
+      "rungs": [
+        {
+          "mesh": "Wheel_B_L#0_LOD1",
+          "deviation_mm": 13.09292
+        }
+      ]
+    },
+    "Wheel_B_L#1": {
+      "radius_m": 0.499261,
+      "rungs": [
+        {
+          "mesh": "Wheel_B_L#1_LOD1",
+          "deviation_mm": 13.09292
+        }
+      ]
+    },
+    "Wheel_B_R#0": {
+      "radius_m": 0.480363,
+      "rungs": [
+        {
+          "mesh": "Wheel_B_R#0_LOD1",
+          "deviation_mm": 13.09292
+        }
+      ]
+    },
+    "Wheel_B_R#1": {
+      "radius_m": 0.499261,
+      "rungs": [
+        {
+          "mesh": "Wheel_B_R#1_LOD1",
+          "deviation_mm": 13.09292
         }
       ]
     }
