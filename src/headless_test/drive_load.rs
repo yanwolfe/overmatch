@@ -434,14 +434,12 @@ pub(super) fn place(
         side.speed = speed;
         side.phase = 0.0;
     }
-    for side in &mut e
-        .get_mut::<crate::track::sim::TrackGripElements>()
-        .unwrap()
-        .sides
-    {
-        side.strain.fill(Vec3::ZERO);
-        side.dwell.fill(0);
-    }
+    let resolution = crate::track::contact::forces::CONTACT_RESOLUTION;
+    *e.get_mut::<crate::track::sim::TrackGripElements>().unwrap() =
+        crate::track::sim::TrackGripElements::for_links(
+            resolution.stations,
+            resolution.lateral_points,
+        );
 }
 
 /// The Driver's ledger on each declared ground's flat, from rest and from top gear, printed beside

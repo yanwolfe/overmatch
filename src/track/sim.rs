@@ -217,7 +217,7 @@ pub(crate) enum DriveKind {
     Resting(DriveSignal),
 }
 
-/// Simulation per-element shear and loss dwell, one field per side, built at spawn
+/// Simulation per-element shear, slide and loss dwell, one field per side, built at spawn
 /// ([`GripElements::for_stations`]). Clients render the server stream.
 #[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[component(on_add = crate::kind::admit_tank)]
@@ -244,7 +244,7 @@ impl TrackGripElements {
     }
 }
 
-/// Coarse diagnostic field digest used by [`TrackGripEffect`]. Strain axes are
+/// Coarse diagnostic field digest used by [`TrackGripEffect`]. Strain axes and the slide are
 /// projected to signed logarithmic bins before FNV-1a. Four bins per octave at a
 /// 0.5 mm Resolution distinguish recoverable shear without coupling to solver compliance.
 /// Determinism traces retain raw-bit state.
@@ -257,15 +257,17 @@ pub(crate) fn coarse_grip_digest(elements: &TrackGripElements) -> u32 {
     };
     for (side_index, side) in elements.sides.iter().enumerate() {
         write(side_index as u8);
-        for (element, (&strain, &dwell)) in side.strain.iter().zip(&side.dwell).enumerate() {
+        for (element, ((&strain, &slid), &dwell)) in
+            (side.strain.iter().zip(&side.slid).zip(&side.dwell)).enumerate()
+        {
             for byte in (element as u16).to_le_bytes() {
                 write(byte);
             }
-            for axis in strain.to_array() {
+            for length in strain.to_array().into_iter().chain([slid]) {
                 // Resolution: diagnostic quantization, independent of constitutive stiffness.
                 const DIGEST_STEP_M: f32 = 0.0005;
                 const BINS_PER_OCTAVE: f32 = 4.0;
-                let bin = (axis.signum() * (axis.abs() / DIGEST_STEP_M).ln_1p()
+                let bin = (length.signum() * (length.abs() / DIGEST_STEP_M).ln_1p()
                     / std::f32::consts::LN_2
                     * BINS_PER_OCTAVE)
                     .round()
@@ -3581,7 +3583,8 @@ mod tests {
         );
     }
 
-    /// Diagnostics distinguish recoverable shear states within one ground's shear length.
+    /// Diagnostics distinguish recoverable shear states within one ground's shear length, and
+    /// shoes at one shear that have slid unequal distances, so at unequal strengths.
     #[test]
     fn diagnostic_digest_distinguishes_recoverable_shear() {
         let shear = super::super::drive_fixture::ground().shear_length_m;
@@ -3589,7 +3592,10 @@ mod tests {
         elements.sides[0].strain[0] = Vec3::X * shear * 0.2; // FIXTURE capacity shares.
         let first = coarse_grip_digest(&elements);
         elements.sides[0].strain[0] = Vec3::X * shear * 0.4;
-        assert_ne!(first, coarse_grip_digest(&elements));
+        let further = coarse_grip_digest(&elements);
+        assert_ne!(first, further);
+        elements.sides[0].slid[0] = shear;
+        assert_ne!(further, coarse_grip_digest(&elements));
     }
 
     /// A tank owns its drive result: adding unrelated tanks or moving it to another query batch

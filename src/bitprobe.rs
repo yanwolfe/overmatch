@@ -96,6 +96,7 @@ const ELEMENT_FIELDS: &[(&str, &str)] = &[
     ("strain.x", "f32"),
     ("strain.y", "f32"),
     ("strain.z", "f32"),
+    ("slid", "f32"),
     ("dwell", "u32"),
 ];
 
@@ -251,6 +252,7 @@ pub(crate) struct ElementOutputProbe {
     pub f_long: f32,
     pub f_lat: f32,
     pub strain: Vec3,
+    pub slid: f32,
     pub dwell: u32,
 }
 
@@ -765,6 +767,7 @@ fn element_payload(capture: &BitprobeCapture) -> Vec<u32> {
                 f32_word(&mut output, value);
             }
             vec3_words(&mut output, record.strain);
+            f32_word(&mut output, record.slid);
             output.push(record.dwell);
         }
     }
