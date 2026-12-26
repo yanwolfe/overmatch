@@ -6449,9 +6449,10 @@ pub(crate) mod march_tests {
     /// and the round must still resume past the first plate without meeting its exit again.
     ///
     /// The far arm is an end-to-end guard and states neither bound of the collector's reach behind
-    /// a start (`collect::sitting_reach`). The collector's own tests hold them:
+    /// a start (`collect::sitting_reach`). In the collector's own tests,
     /// `a_face_the_origin_sits_a_hair_past_is_still_collected` starts up to 64 ULP past a face, and
-    /// `the_face_the_march_stepped_past_is_not_re_collected` one nudge past an exit.
+    /// `the_face_the_march_stepped_past_is_not_re_collected` one nudge past an exit. The reach's
+    /// CEILING is untested: no test's scale is large enough for it to bind.
     #[test]
     fn plates_across_a_900_mm_gap_are_two_crossings_and_both_perforate() {
         // (round origin, first plate's centre along -Z from it); the second sits 950 mm further.

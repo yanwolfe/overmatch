@@ -1907,13 +1907,14 @@ mod tests {
     /// THE SEED AND THE CORRIDOR OWN EVERY BOUNDARY AT A HAND-OFF EXACTLY ONCE.
     ///
     /// A restarted sample's face at progress `handoff + δ` on the ray its seed was read on is
-    /// re-measured by this corridor at `δ + e`, `|e|` up to the band of the corridor's own scale (the
-    /// larger of the anchor-relative and the collider-local origin, as [`sitting_reach`] reads it),
-    /// in EITHER direction. Between them the seed ([`super::super::walk::RayWalk::inside_at`]) and
-    /// [`admit`] must count an entry exactly once wherever it lies, and an exit exactly when the
-    /// seed says the sample is still inside at the hand-off. Nobody counting an entry is
-    /// `UnexpectedExit`; both counting it is `UnexpectedEntry`; an exit counted against a closed
-    /// seed is `UnexpectedExit`, and one dropped against an open seed never closes.
+    /// re-measured by this corridor at `δ + e`. The ALLOWANCE for `|e|`, in either direction, is the
+    /// band of the corridor's own scale (the larger of the anchor-relative and the collider-local
+    /// origin); the two readings differ by f64 rounding alone ([`sitting_reach`]). Between them the
+    /// seed ([`super::super::walk::RayWalk::inside_at`]) and [`admit`] must count an entry exactly
+    /// once wherever it lies, and an exit exactly when the seed says the sample is still inside at
+    /// the hand-off. Nobody counting an entry is `UnexpectedExit`; both counting it is
+    /// `UnexpectedEntry`; an exit counted against a closed seed is `UnexpectedExit`, and one dropped
+    /// against an open seed never closes.
     #[test]
     fn the_seed_and_the_corridor_own_every_boundary_at_a_hand_off_once() {
         use super::super::walk::{RayWalk, ShellPresence, topology_band};

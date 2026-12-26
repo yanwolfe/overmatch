@@ -2035,9 +2035,10 @@ per 240 s at 30 bots, MEASURED 2026-10-31 on the build after the turret-scale fi
 - **The transit crossing** is the transit corridor's crossing, by the same rule, and it begins at
   the hand-off. The flight resumes past the crossing's end, so a run that began inside it and was
   resolved apart from it would be skipped, or charged only from the resume point on.
-- **The game's damage model refuses contradictions.** A transit corridor that is not the one its
-  entrance asked for is a broken invariant and panics in every build, naming the invariant and
-  structured diagnostic (`WalkError::kind`). Invalid geometry is refused at load. Neither case
+- **The game's damage model refuses contradictions.** A transit in which no sample opens at its
+  hand-off is a broken invariant and panics in every build, naming the invariant and structured
+  diagnostic (`WalkError::kind`). Only the earliest start is checked: one sample's run lost or moved
+  passes while another sample's opens there. Invalid geometry is refused at load. Neither refusal
   becomes an armour verdict or a skipped dose.
 
 Rejected: extending the entrance walk until it covers the shared plane wherever it lands (no less

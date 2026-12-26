@@ -523,9 +523,10 @@ pub enum WalkError {
         volume: Entity,
         reason: &'static str,
     },
-    /// The transit handed to [`finish`] does not open on the run its entrance handed off on: a
-    /// second collection of the entrance's rays lost that run or moved it. Accepting it would
-    /// resolve one contact's geometry under another contact's read.
+    /// No sample of the transit handed to [`finish`] opens at its cut: the second collection of the
+    /// entrance's rays lost or moved every run they handed off on. Accepting it would resolve one
+    /// contact's geometry under another contact's read. Only the earliest start is checked, so one
+    /// sample's run lost or moved passes while another sample's opens at zero.
     CorridorMismatch,
     /// The covered samples' entry normals cancelled, so no aggregate `n̄` exists.
     ///
@@ -3095,9 +3096,9 @@ impl TransitRequest {
     /// contact. As far as both collections reach, which is past every cut, they hold the same
     /// crossings to the bit: those before a cut are its [`RayCut::inside`], the rest are the
     /// transit's, and the run a sample hands off on opens its transit at zero however short its
-    /// chord ([`finish`] refuses another start). A transit cast from the hand-off point is another
-    /// line, because that point is rounded to f32: within that rounding of a part's edge it misses
-    /// what the entrance met.
+    /// chord. [`finish`] checks the earliest start alone ([`WalkError::CorridorMismatch`]). A
+    /// transit cast from the hand-off point is another line, because that point is rounded to f32:
+    /// within that rounding of a part's edge it misses what the entrance met.
     ///
     /// The corridor starts at the AXIS sample's cut, never at the covered samples' centroid, which
     /// would kick the round's line sideways toward whatever part of the disc met geometry (§13.5).

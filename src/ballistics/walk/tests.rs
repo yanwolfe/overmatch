@@ -1567,7 +1567,8 @@ fn every_sample_hands_off_on_the_face_it_crossed() {
 
 /// The game's damage model: a transit opens at exactly zero, on the run its entrance handed off on.
 /// The driver collects the entrance's rays a second time and relies on the refusal: a collection
-/// that lost that run, or moved it one f32 step, would resolve another contact under this read.
+/// that lost that run on every sample, or moved it one f32 step, would resolve another contact
+/// under this read.
 #[test]
 fn finish_refuses_a_transit_that_does_not_open_at_its_cut() {
     let laws = WalkLaws::default();
@@ -1593,10 +1594,13 @@ fn finish_refuses_a_transit_that_does_not_open_at_its_cut() {
     }
 }
 
-/// The game's damage model: a stretch one f64 step long is resisted, charged and dosed. The driver
-/// panics on a contact it enters without a dose. Its rounded midpoint is its own end when its
-/// start's significand is odd, so half of all such stretches are lost by the mutant that places a
-/// stretch by its midpoint.
+/// The game's damage model: a stretch one f64 step long is read and charged wherever it starts. It
+/// is dosed at a transit's start, and past it at a charge of one; the driver panics on a contact it
+/// enters without a dose. Not covered: past the start, a charge under a half can round the
+/// stretch's charged length to zero, which leaves no dose.
+///
+/// Mutant: place a stretch by its midpoint. Rounded, that is the stretch's own end when its start's
+/// significand is odd, so half of all such stretches are lost.
 ///
 /// FIXTURE DATA: a plate one step thick, met at a start of either parity; and a softer layer one
 /// step thick behind a metre of a soft one, whose transit starts at an odd significand.
