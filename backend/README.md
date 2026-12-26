@@ -165,7 +165,8 @@ shows on `/admin`. **A deployment no production Registry owns is stopped**, so o
 handler locally against the real token would stop production servers: never trigger it outside
 tests.
 
-**Failure reasons** shown to clients and on `/admin` come from a fixed list (`src/reasons.ts`);
+**Failure reasons** sent to clients, which log them and tell the player in words of their own
+(`src/net/matchmaking/failure.rs`), and shown on `/admin` come from a fixed list (`src/reasons.ts`);
 provider error text is never read, stored or logged.
 
 **Locations.** The account's full Edgegap list (every page), cached `LOCATIONS_CACHE_S` per version

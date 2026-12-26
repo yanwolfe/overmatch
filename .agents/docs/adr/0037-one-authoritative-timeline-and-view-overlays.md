@@ -121,9 +121,9 @@ fork were deleted in demolition pass 2 — along with every mode lever (`OVERMAT
   interpolated" generalized to all tanks.
 - **0027**: the disclosure boundary survives — the private element field never leaves the
   server, now trivially (clients simulate no elements). The convergence machinery dissolves.
-- **0029**: the wire shape survives verbatim — one atomic `WeaponGate`, absolute `ready_tick`,
-  arrival never writes live sim. The owner-prediction/rollback-restore half dissolves; the
-  client reads the gate as a legality report.
+- **0029**: one atomic, owner-private `WeaponGate` whose arrival never writes live sim survives
+  (what it holds: `src/tank/loading.rs`). The owner-prediction/rollback-restore half dissolves;
+  the client reads the gate at its clock.
 - **0030**: the atomic `TankServos` component and its determinism-trace role survive; owner
   reconciliation dissolves. The own turret is click-immediate client view state; remotes drive
   from replicated `ServoAngles`.

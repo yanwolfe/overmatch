@@ -12,7 +12,7 @@ use bevy_seedling::prelude::{AudioSample, SeedlingStartupSystems};
 
 use super::output::{BLOCK, EARS, Engine, RATE};
 use crate::battle_mode::Lineup;
-use crate::settings::Settings;
+use crate::settings::{Settings, VolumePercent};
 
 #[derive(Resource)]
 struct Tape(SyncCell<Engine>);
@@ -41,7 +41,7 @@ impl Studio {
         ))
         .insert_resource(Lineup::of_every_shipped_kind())
         .insert_resource(Settings {
-            volume: volume.try_into().unwrap(),
+            volume: VolumePercent(volume),
             ..default()
         })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(

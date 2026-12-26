@@ -27,9 +27,10 @@ pub struct TankCommand {
     pub aim: Option<AimIntent>,
     /// Crew-swap edge, validated against the tank's seats by simulation authority.
     pub crew_swap: Option<CrewSwap>,
-    /// Round-selection edge, validated against the weapon's round list by simulation authority.
+    /// Round-pick edge, validated against the weapon's round list by simulation authority.
     pub select_round: Option<RoundSelect>,
-    /// The game's damage model: toggle the selected round type's fuze mode, addressed by weapon.
+    /// The game's damage model: toggle the fuze mode of the round the next load takes, addressed by
+    /// weapon.
     pub toggle_fuze: Option<u8>,
     /// Respawn edge; authority validates that this tank is knocked out.
     pub respawn: bool,
@@ -247,38 +248,17 @@ pub enum CrewSwap {
     Cancel,
 }
 
-/// One round-selection step for one weapon, addressed by its slot ([`WeaponIndex`], the name-sorted
-/// order). The step is relative and wraps through the weapon's round list, so steps authored before
-/// the first is confirmed each count; the authority applies it to the weapon's selection
-/// (`tank::WeaponLoads`), which takes effect at the weapon's next load.
+/// One pick among one weapon's rounds: its slot ([`WeaponIndex`], the name-sorted order) and the
+/// round's index in [`Weapon::rounds`]. What it does is the authority's to say
+/// ([`crate::tank::WeaponGateState::picked`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Reflect)]
 pub struct RoundSelect {
     pub weapon: u8,
-    pub step: RoundStep,
+    pub round: u8,
 }
 
-/// A step through a weapon's round list, wrapping at either end.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Reflect)]
-pub enum RoundStep {
-    Next,
-    Previous,
-}
-
-impl RoundStep {
-    /// The index one step from `from` in a list of `count` rounds, wrapping; `from` past the end is
-    /// first taken modulo `count`. `None` for an empty list or a result past `u8`.
-    pub fn apply(self, from: u8, count: usize) -> Option<u8> {
-        if count == 0 {
-            return None;
-        }
-        let from = usize::from(from) % count;
-        let to = match self {
-            Self::Next => (from + 1) % count,
-            Self::Previous => (from + count - 1) % count,
-        };
-        u8::try_from(to).ok()
-    }
-}
+/// How many rounds have a key of their own ([`Bindings::rounds`]).
+pub(crate) const ROUND_KEYS: usize = 9;
 
 /// The player's device→action map — pure data, no UI. A rebinding screen later just edits this
 /// resource; nothing else in the game knows which physical key means "forward".
@@ -298,10 +278,11 @@ pub struct Bindings {
     /// binding. Esc skips the run (`state::EscapeAction`), unbound here.
     pub kill_cam_hold: ButtonBinding,
     pub kill_cam_replay: ButtonBinding,
-    /// Step the main gun's (the `Primary` trigger's weapon) round selection forward or back
-    /// through its round list ([`RoundSelect`]); the selection is loaded at the next load.
-    pub round_next: ButtonBinding,
-    pub round_previous: ButtonBinding,
+    /// Pick the main gun's (the `Primary` trigger's weapon) first, second, … round
+    /// ([`RoundSelect`]), unless [`Self::crew_modifier`] is held.
+    pub rounds: [ButtonBinding; ROUND_KEYS],
+    /// Held, either of these turns the number row to the crew's seats (`crew_ui`).
+    pub crew_modifier: [KeyCode; 2],
     pub fuze_mode: ButtonBinding,
     pub repair: ButtonBinding,
 }
@@ -552,6 +533,22 @@ impl ButtonBinding {
     }
 }
 
+impl Bindings {
+    /// The round picked in this frame, by index; the lowest when several keys go down at once.
+    pub(crate) fn picked_round(
+        &self,
+        keys: &ButtonInput<KeyCode>,
+        mouse: &ButtonInput<MouseButton>,
+    ) -> Option<u8> {
+        if keys.any_pressed(self.crew_modifier) {
+            return None;
+        }
+        (0..)
+            .zip(&self.rounds)
+            .find_map(|(index, key)| key.just_pressed(keys, mouse).then_some(index))
+    }
+}
+
 impl Default for Bindings {
     fn default() -> Self {
         Self {
@@ -570,9 +567,19 @@ impl Default for Bindings {
             // TUNED: the kill cam's keys.
             kill_cam_hold: ButtonBinding::Key(KeyCode::KeyC),
             kill_cam_replay: ButtonBinding::Key(KeyCode::Space),
-            // TUNED: the round selector's keys.
-            round_next: ButtonBinding::Key(KeyCode::KeyE),
-            round_previous: ButtonBinding::Key(KeyCode::KeyQ),
+            rounds: [
+                KeyCode::Digit1,
+                KeyCode::Digit2,
+                KeyCode::Digit3,
+                KeyCode::Digit4,
+                KeyCode::Digit5,
+                KeyCode::Digit6,
+                KeyCode::Digit7,
+                KeyCode::Digit8,
+                KeyCode::Digit9,
+            ]
+            .map(ButtonBinding::Key),
+            crew_modifier: [KeyCode::AltLeft, KeyCode::AltRight],
             // ASSUMED minimal fuze-mode binding.
             fuze_mode: ButtonBinding::Key(KeyCode::KeyV),
             repair: ButtonBinding::Key(KeyCode::KeyF),
@@ -760,10 +767,10 @@ pub(crate) fn gather_commands(
     // `aim` is written by the per-view commit systems.
 }
 
-/// Latch a round-selection step for the controlled tank's weapon on the `Primary` trigger from the
-/// `round_next`/`round_previous` bindings. Only the step goes on the command: the authority applies
-/// it (`shooting::apply_round_selection`), and the HUD shows the replicated choice, never this
-/// latch. Pressing both in one frame latches nothing. In [`TankDeviceSet`].
+/// Latch a round pick and a fuze toggle for the controlled tank's weapon on the `Primary` trigger.
+/// A key past the weapon's rounds picks nothing. Only the pick goes on the command: the authority
+/// applies it (`shooting::apply_picks`), and the HUD shows the replicated state, never this latch.
+/// In [`TankDeviceSet`].
 fn select_round_input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -772,27 +779,20 @@ fn select_round_input(
     weapons: Query<(&Weapon, &WeaponIndex, &TankRoot), With<Muzzle>>,
 ) {
     let toggle = bindings.fuze_mode.just_pressed(&keys, &mouse);
-    let step = match (
-        bindings.round_next.just_pressed(&keys, &mouse),
-        bindings.round_previous.just_pressed(&keys, &mouse),
-    ) {
-        (true, false) => Some(RoundStep::Next),
-        (false, true) => Some(RoundStep::Previous),
-        _ => None,
-    };
-    if step.is_none() && !toggle {
+    let round = bindings.picked_round(&keys, &mouse);
+    if round.is_none() && !toggle {
         return;
     }
     for (tank, mut command) in &mut tanks {
-        let primary = weapons.iter().find_map(|(weapon, slot, root)| {
-            (root.0 == tank && weapon.trigger == Trigger::Primary).then_some(slot.0)
-        });
+        let primary = weapons
+            .iter()
+            .find(|(weapon, _, root)| root.0 == tank && weapon.trigger == Trigger::Primary);
         // A vehicle without a primary trigger has no primary selection action.
-        if let Some(slot) = primary {
-            let weapon = u8::try_from(slot)
+        if let Some((gun, slot, _)) = primary {
+            let weapon = u8::try_from(slot.0)
                 .expect("the tank load gate limits weapon slots to the wire's u8");
-            if let Some(step) = step {
-                command.select_round = Some(RoundSelect { weapon, step });
+            if let Some(round) = round.filter(|&round| usize::from(round) < gun.rounds.len()) {
+                command.select_round = Some(RoundSelect { weapon, round });
             }
             if toggle {
                 command.toggle_fuze = Some(weapon);
@@ -913,7 +913,7 @@ mod tests {
             |c| {
                 c.select_round = Some(RoundSelect {
                     weapon: 0,
-                    step: RoundStep::Next,
+                    round: 1,
                 })
             },
             |c| c.toggle_fuze = Some(0),
@@ -938,7 +938,7 @@ mod tests {
             crew_swap: Some(CrewSwap::Cancel),
             select_round: Some(RoundSelect {
                 weapon: 1,
-                step: RoundStep::Previous,
+                round: 0,
             }),
             toggle_fuze: Some(0),
             respawn: true,

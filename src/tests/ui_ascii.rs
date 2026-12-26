@@ -52,6 +52,8 @@ fn is_font_covered(c: char, allow_typographic: bool) -> bool {
 const BARLOW_TEXT_FILES: &[&str] = &[
     "src/hud.rs",
     "src/crew_ui.rs",
+    "src/loading_hud/reticle.rs",
+    "src/loading_hud/card.rs",
     "src/drive_hud.rs",
     // The turn line the drive HUD renders.
     "src/track/transmission/steering.rs",
@@ -78,13 +80,13 @@ const BARLOW_TEXT_FILES: &[&str] = &[
     "src/net/hit_feel.rs",
     "src/net/input_feedback.rs",
     "src/net/spawn_map.rs",
-    // The Garage: its own labels, and the reasons the other files compose for it.
+    // The Garage: its own labels, and the words the other files compose for it.
     "src/net/matchmaking/lobby_ui.rs",
     "src/garage.rs",
     "src/net/matchmaking/picker.rs",
     "src/net/matchmaking/ticket.rs",
-    "src/net/matchmaking/worker.rs",
-    "src/net/matchmaking/contract.rs",
+    "src/net/matchmaking/failure.rs",
+    "src/net/matchmaking/mod.rs",
     "src/net/matchmaking/leave_ui.rs",
 ];
 

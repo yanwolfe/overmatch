@@ -419,9 +419,9 @@ pub(crate) mod tests {
     use super::*;
     use crate::settings::{
         BloomLevel, DebugPanel, DisplaySelection, FrameCap, KillCam, MsaaLevel, PenCamCorner,
-        PixelBudget, ReduceMotion, RenderScaleLevel, ShadowCascades, ShadowDistance,
-        ShadowResolution, TrackPrintRange, TrackPrintRelief, UiScalePercent, VolumePercent,
-        VsyncMode, WindowModeSetting,
+        PixelBudget, ReduceMotion, RenderScaleLevel, ReticleSizePercent, ShadowCascades,
+        ShadowDistance, ShadowResolution, TrackPrintRange, TrackPrintRelief, UiScalePercent,
+        VolumePercent, VsyncMode, WindowModeSetting,
     };
 
     /// Each platform lands on its own convention — and NEVER beside the executable, which is
@@ -634,6 +634,7 @@ pub(crate) mod tests {
                 lod_pixel_budget: PixelBudget(2.5),
                 frame_cap: FrameCap(120),
                 ui_scale: UiScalePercent(125),
+                reticle_size: ReticleSizePercent(125),
                 volume: VolumePercent(0),
                 debug_panel: DebugPanel::Off,
                 pen_cam_corner: PenCamCorner::ThroughOnly,
@@ -802,14 +803,6 @@ pub(crate) mod tests {
         assert!(matches!(parse("(shadow_distance: M100)"), Parsed::Ok(_)));
     }
 
-    /// A volume there is not reads as a broken file, which the player is told of and keeps: a slider
-    /// that stands at 100 % while the file says 500 would lie to them.
-    #[test]
-    fn a_volume_over_the_most_is_refused() {
-        assert!(matches!(parse("(volume: 100)"), Parsed::Ok(_)));
-        assert!(matches!(parse("(volume: 101)"), Parsed::Corrupt(_)));
-    }
-
     /// A scratch config directory, removed on drop. The tests hand [`ScratchDir::file`] to the store
     /// directly, so nothing here touches the process environment.
     pub(crate) struct ScratchDir {
@@ -871,6 +864,7 @@ pub(crate) mod tests {
             lod_pixel_budget: PixelBudget(3.0),
             frame_cap: FrameCap(60),
             ui_scale: UiScalePercent(110),
+            reticle_size: ReticleSizePercent(110),
             volume: VolumePercent(35),
             debug_panel: DebugPanel::Off,
             pen_cam_corner: PenCamCorner::Off,

@@ -701,7 +701,6 @@ fn mount_device(app: &mut App) {
     .insert_resource(Time::<Fixed>::from_duration(
         crate::sim_tick::SIM_STEP.timestep,
     ))
-    .init_resource::<crate::WeaponClock>()
     .init_resource::<crate::firecontrol::Ranging>()
     .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
     .init_resource::<bevy::input::mouse::AccumulatedMouseScroll>();
@@ -725,7 +724,7 @@ fn mount_device(app: &mut App) {
 }
 
 /// The world of [`mount_device`]'s systems: a window and the player's camera to pick through, and
-/// a player tank whose views are all open and whose first two crew bar keys are the commander's
+/// a player tank whose views are all open and whose first two crew bar cells are the commander's
 /// and the gunner's seats (fixture data).
 fn device(app: &mut App, player: Entity, camera: Entity) {
     let world = app.world_mut();
@@ -769,7 +768,7 @@ fn device(app: &mut App, player: Entity, camera: Entity) {
 struct Held(usize);
 
 /// Every drive, fire and view key down for `frames` frames, the view key pressed anew on each, and
-/// the crew bar's `1` and `2` tapped in turn: a swap from the first seat to the second every two
+/// the crew bar's Alt + `1` and `2` tapped in turn: a swap from the first seat to the second every two
 /// frames the swap is read.
 fn hold_all(app: &mut App, frames: usize, each: impl Fn(&App)) {
     for _ in 0..frames {
@@ -785,6 +784,7 @@ fn hold_all(app: &mut App, frames: usize, each: impl Fn(&App)) {
             KeyCode::KeyD,
             KeyCode::Space,
             KeyCode::ShiftLeft,
+            KeyCode::AltLeft,
             tap,
         ] {
             keys.press(key);

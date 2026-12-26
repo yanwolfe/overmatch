@@ -20,8 +20,8 @@ use bevy::tasks::ComputeTaskPool;
 use serde_json::{Value, json};
 
 use crate::tank::{
-    Controlled, Rig, StreamedServoPose, Tank, TankServos, TankSim, ViewNode, WeaponGate,
-    WeaponLoads, rig_world_pose, selected,
+    Controlled, Rig, StreamedServoPose, Tank, TankServos, TankSim, ViewNode, WeaponFuzes,
+    WeaponGate, rig_world_pose, selected,
 };
 use crate::track::sim::{
     DriveSignal, TankTransmission, TrackContacts, TrackDrive, TrackGrip, TrackGripElements,
@@ -449,7 +449,7 @@ fn record_tick(
             &TrackGrip,
             Option<&TrackGripElements>,
             Option<&TankTransmission>,
-            (Option<&WeaponGate>, Option<&WeaponLoads>),
+            (Option<&WeaponGate>, Option<&WeaponFuzes>),
             Option<&TankServos>,
             Option<&StreamedServoPose>,
             &TrackContacts,
@@ -498,7 +498,7 @@ fn record_tick(
             grip,
             elements,
             transmission,
-            (weapon_gate, weapon_loads),
+            (weapon_gate, weapon_fuzes),
             servos,
             streamed_servos,
             track_contacts,
@@ -561,7 +561,7 @@ fn record_tick(
                 elements,
                 transmission,
                 weapon_gate,
-                loads: weapon_loads,
+                fuzes: weapon_fuzes,
                 servos: servo_states,
                 sim,
             });
@@ -634,13 +634,9 @@ fn record_tick(
                     .map(|(slot, w)| {
                         let gate = weapon_gate.and_then(|gate| gate.weapons.get(slot));
                         Value::Array(vec![
-                            gate.and_then(|gate| gate.ready_tick())
-                                .map_or(Value::Null, |tick| Value::from(tick.raw())),
-                            gate.and_then(|gate| gate.paused_at_tick())
-                                .map_or(Value::Null, |tick| Value::from(tick.raw())),
+                            json!(gate),
                             num(w.recoil_offset),
                             num(w.recoil_velocity),
-                            gate.map_or(Value::Null, |gate| Value::from(gate.belt_remaining)),
                         ])
                     })
                     .collect();

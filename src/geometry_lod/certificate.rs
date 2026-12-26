@@ -18,7 +18,7 @@
 //!
 //! A CHAIN ABSENT FROM THE CERTIFICATE IS NOT A FAILURE — that primitive renders at source detail.
 //! Coverage is the build's own (`mesh_count` is its tripwire), and a runtime refusal there would
-//! turn "this mesh earned no rung" into a crash.
+//! turn "this mesh declares no far shape" into a crash.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -114,14 +114,9 @@ pub(crate) fn member_path(root: &Path, id: &str, member: TrioMember) -> PathBuf 
     root.join(folder_file(id, member.suffix()))
 }
 
-/// The command that makes a tank's trio, for the refusals that ask for a rebuild. Without `--only`
-/// it cuts every part's chain, and a tank that ships its track shoes' alone would get another trio.
+/// The command that makes a tank's trio, for the refusals that ask for a rebuild.
 pub(crate) fn rebuild_command(id: &str) -> String {
-    format!(
-        "`python3 scripts/tank/build.py build assets/{id}/{id}.blend`, with `--only '<mesh>#0'` \
-         for each shoe the sheet's `track.shoes` lists, for a tank whose certificate names its track \
-         shoes' chains alone"
-    )
+    format!("`python3 scripts/tank/build.py build assets/{id}/{id}.blend`")
 }
 
 /// Read and parse `<id>.lod.json`, or abort naming it.
@@ -507,10 +502,8 @@ mod tests {
         }
     }
 
-    /// THE CERTIFICATE'S OWN REFERENCE PROBE, through [`Chain::bands`]: the shoe's rung at the view
-    /// the corpus was cut in. `0.027841808 m × 2160 / (2·tan(0.06)) + 0.380365 = 500.9314 m` — the
-    /// same arithmetic `scripts/lod/config.py::switch_distance_m` applies on the build side, so the
-    /// metres a rung was certified against and the metres it is selected at agree. The chain's own
+    /// One rung's band through [`Chain::bands`], DERIVED by hand at the corpus view:
+    /// `0.027841808 m × 2160 / (2·tan(0.06)) + 0.380365 = 500.9314 m`. The chain's own
     /// `radius_m` is the slack term: a band that dropped it opens 0.38 m early. (The projection
     /// itself is pinned in `crate::view`; this pins the MILLIMETRE seam feeding it.)
     #[test]

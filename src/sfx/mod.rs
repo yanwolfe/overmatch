@@ -432,8 +432,9 @@ mod tests {
     fn fire(studio: &mut Studio, origin: Vec3, late: u32) {
         let world = studio.app.world_mut();
         let weapon = (world.resource::<Lineup>().kinds())
-            .flat_map(|kind| &kind.sheet().weapons)
-            .map(|(name, spec)| Weapon::of_spec(name, spec, None).unwrap())
+            .map(|kind| kind.sheet())
+            .flat_map(|sheet| (sheet.weapons.iter()).map(move |(name, spec)| (sheet, name, spec)))
+            .map(|(sheet, name, spec)| Weapon::of_sheet(sheet, name, spec).unwrap())
             .find(|weapon| !weapon.report_clips.is_empty())
             .expect("a shipped gun has a report");
         let round = weapon.rounds[0].round;

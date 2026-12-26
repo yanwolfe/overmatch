@@ -91,13 +91,14 @@ fn in_the_world() -> SpatialBasicNode {
 fn set_volume(settings: Res<Settings>, mut main: Query<&mut VolumeNode, With<MainBus>>) {
     main.single_mut()
         .expect("`build` spawns the one main volume")
-        .volume = Volume::Linear(settings.volume.fraction());
+        .volume = Volume::Linear(settings.volume.factor());
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::studio::{Studio, peak};
     use super::*;
+    use crate::settings::VolumePercent;
 
     /// Seconds a gain needs to settle: past the library's 62 ms smoothing and the limiter's
     /// release.
@@ -158,7 +159,7 @@ mod tests {
         report(&mut studio, Vec3::NEG_Z);
         studio.roll(SETTLE);
         assert!(peak(&studio.roll(0.1)) > 0.1);
-        studio.app.world_mut().resource_mut::<Settings>().volume = 0.try_into().unwrap();
+        studio.app.world_mut().resource_mut::<Settings>().volume = VolumePercent(0);
         studio.roll(SETTLE);
         assert_eq!(peak(&studio.roll(0.1)), 0.0);
     }

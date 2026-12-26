@@ -73,7 +73,7 @@ Cost: about 20 rays a few times a second and three fixed echoes, whatever the ma
 
 ## Inside the turret: loading
 
-The states come from the thread `reloading` (#492) and are a draft until the owner agrees to them: build nothing on them before that. The way sound follows them holds whatever the list becomes:
+The states are `src/tank/loading.rs`'s (`design/loading.md`): `ShellSupply::view` gives the progress, `ShellSupply::breech` which way a shell goes and whether the loader refills. The way sound follows them:
 
 - **Sound hangs on progress, not on a clock.** A load is a share from 0 to 1 that can run backwards at twice the speed and turn round at any moment. *Marks* are short pieces at a given share (the nose on the ring, the rim, the breech), played when progress crosses them, with a second piece for the way back. *Movers* are scrapes and motors whose loudness follows how fast the progress moves, so they stop and turn with it.
 - **Who does it picks the set.** A person: cloth, breath, hands on steel, never the same twice. A machine: a motor, a step, a lift, a rammer, the same every time. That difference alone should tell a player which kind of tank they are in.

@@ -670,13 +670,7 @@ fn capture(
         cap.switched = true;
     }
     if cap.target.is_none() && t >= first - WARM_UP {
-        cap.target = Some(retarget(
-            &mut commands,
-            &mut images,
-            &mut cameras,
-            cap.size,
-            cap.scale_factor,
-        ));
+        cap.target = Some(offscreen_target(&mut images, cap.size, cap.scale_factor));
         if !cap.gizmos
             && let Some(mut store) = gizmo_store
         {
@@ -686,6 +680,15 @@ fn capture(
     let Some(target) = cap.target.clone() else {
         return;
     };
+    // Every frame: a screen may bring a camera of its own.
+    let moved = retarget_to(&mut commands, &mut cameras, &target);
+    if moved > 0 {
+        let size = cap.size;
+        info!(
+            "capture: {moved} camera(s) retargeted to a {}x{} image",
+            size.x, size.y
+        );
+    }
     if let Some(&due) = cap.at.get(cap.requested)
         && t >= due
     {
@@ -732,25 +735,6 @@ fn save_frame(
     }
 }
 
-/// Point every window-targeting camera at a fresh `size` image and make the highest-order one the
-/// UI's default camera — the one `bevy_ui` picks for the window on its own, but only among window
-/// targets. A camera already marked keeps the role.
-fn retarget(
-    commands: &mut Commands,
-    images: &mut Assets<Image>,
-    cameras: &mut Query<(Entity, &Camera, &mut RenderTarget, Has<IsDefaultUiCamera>)>,
-    size: UVec2,
-    scale_factor: f32,
-) -> ImageRenderTarget {
-    let target = offscreen_target(images, size, scale_factor);
-    let moved = retarget_to(commands, cameras, &target);
-    info!(
-        "capture: {moved} camera(s) retargeted to a {}x{} image",
-        size.x, size.y
-    );
-    target
-}
-
 /// A render-target image of `size` physical pixels whose UI lays out at `size / scale_factor`.
 pub(crate) fn offscreen_target(
     images: &mut Assets<Image>,
@@ -764,8 +748,10 @@ pub(crate) fn offscreen_target(
     }
 }
 
-/// [`retarget`] onto an existing `target`; returns how many cameras moved. Cameras already off the
-/// window are left alone, so calling it every frame moves each camera once, when it first appears.
+/// Point every window-targeting camera at `target` and make the highest-order one the UI's default
+/// camera — the one `bevy_ui` picks for the window on its own, but only among window targets. A camera
+/// already marked keeps the role. Returns how many cameras moved: those already off the window are left
+/// alone, so calling it every frame moves each camera once, when it first appears.
 pub(crate) fn retarget_to(
     commands: &mut Commands,
     cameras: &mut Query<(Entity, &Camera, &mut RenderTarget, Has<IsDefaultUiCamera>)>,

@@ -37,8 +37,11 @@ TankSpec(
     track: (
         // MEASURED: 1949 manual p. 15, 2,450 mm between the tracks' centres.
         pin_plane_x: (left: -1.225, right: 1.225),
-        // StandIn: the model holds the horned shoe alone; the real track alternates it with a plain one.
-        shoes: [(node: "Link", pin_start: "Pin_Start", pin_end: "Pin_End")],
+        // A horned shoe and a plain one in turn, 36 of each a side.
+        shoes: [
+            (node: "Link", pin_start: "Pin_Start", pin_end: "Pin_End"),
+            (node: "Link_Plain", pin_start: "Link_Plain_Pin_Start", pin_end: "Link_Plain_Pin_End"),
+        ],
         substance: "TrackSteel",
         // MEASURED: 1949 manual p. 27, 72 shoes a side.
         link_count: 72,
@@ -48,11 +51,11 @@ TankSpec(
         // UNKNOWN, both: no shoe drawing read. Inward must pass the 37.0 degrees the idler asks for
         // (DERIVED: 0.172 m pitch on the model's 0.271 m pin radius).
         link_angle: ( inward_deg: 45.0, outward_deg: 18.0 ),
-        // Twelve shoes a turn on six rollers. first_shoe_rad is a StandIn for a horn on every shoe, where
-        // the real ones alternate: the rollers then cut least at a pin, half a shoe (15 degrees) from the
-        // model's 57.7, still 11 mm into a horn (DERIVED). On alternating shoes a roller touches the horn
-        // it drives about 17.5 degrees from the horn's middle (DERIVED).
-        sprocket: ( spin_inertia_kgm2: ((left: 7.5, right: 7.5), Derived("a uniform disc of 150 kg (1949 manual) at 0.317 m")), teeth: 12, first_shoe_rad: (left: 1.268522, right: 1.268522), nodes: ( left: "Sprocket_L", right: "Sprocket_R" ) ),
+        // Twelve shoes a turn on six rollers, so each roller pushes one horn. first_shoe_rad is the middle
+        // of the horn pushed as the tank drives forward: 17.5 degrees past the model's roller at 57.7.
+        // DERIVED by cutting the exported wheel and horned shoe on the 332 mm pin circle: at 17 degrees the
+        // roller is 2 mm into the horn, at 18 there are 3 mm of air.
+        sprocket: ( spin_inertia_kgm2: ((left: 7.5, right: 7.5), Derived("a uniform disc of 150 kg (1949 manual) at 0.317 m")), teeth: 12, first_shoe_rad: (left: 1.3122, right: 1.3122), nodes: ( left: "Sprocket_L", right: "Sprocket_R" ) ),
         // MEASURED radius: 1949 manual p. 27, 500 mm across.
         idler: ( spin_inertia_kgm2: ((left: 6.9, right: 6.9), Derived("a uniform disc of 220 kg at 0.25 m; an upper bound, the 1949 manual's weight including the crank")), radius: (left: 0.25, right: 0.25), nodes: ( left: "Idler_L", right: "Idler_R" ) ),
         powertrain: (
@@ -261,12 +264,23 @@ TankSpec(
             bore_length: (4.645, Unknown("1949 manual p. 16: whole barrel, 54.6 calibres; a 1945 test card prints 52")),
             barrel: "Main_Gun_Recoil",
             gun: "s53",
-            stowage: [
-                (round: "85mm_AP", count: (14, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 14 armour-piercing of 55"))),
-                // The same load's 5 sub-calibre rounds are left out: no page read gives their numbers.
-                (round: "85mm_HE", count: (36, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 36 high-explosive of 55"))),
-            ],
-            fire_mode: Single(reload_secs: 3.0),
+            fire_mode: Single(
+                stowage: [
+                    (round: "85mm_AP", count: (14, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 14 armour-piercing of 55"))),
+                    // The same load's 5 sub-calibre rounds are left out: no page read gives their numbers.
+                    (round: "85mm_HE", count: (36, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 36 high-explosive of 55"))),
+                ],
+                places: [
+                    // The turret's rear rack, 12, and its right wall, 4: both turn with it.
+                    (count: (16, Derived("the page's 55 shells laid out after the 1949 manual's drawing; the manual gives most tanks 16 in the rear rack alone")),
+                        load_secs: (3.0, StandIn("the game's pace: a trained crew with this gun in the smaller T-34 turret made 5 to 6 shots a minute, laying included, 10 to 12 s each (tankarchives.com/2022/08/big-guns-for-t-34.html)"))),
+                    // Five boxes of 6 across the hull floor, 5 low on its right side, 2 upright in the bow and
+                    // 2 in the rear corner.
+                    (count: (39, Derived("the rest of the 55, laid out the same way")),
+                        load_secs: (5.5, StandIn("the ready load's pace, slower as 4.6 is to 2.5: the shots a minute, laying included, a 100 mm gun in this turret made from its rear rack and from the others (the same page)"))),
+                ],
+                refill: (secs: (5.5, StandIn("no source: as long as loading from there")), by: [Loader]),
+            ),
             // DERIVED: the continuous spring of this kick, stiffness and damping peaks at 0.30 m, inside the
             // 280 to 320 mm the 1949 manual, p. 16, calls normal; the tick-stepped one peaks well short of
             // it (backlog sim-step-36).
@@ -283,16 +297,11 @@ TankSpec(
             bore_length: (0.312, StandIn("the model's muzzle back to its gun body; no barrel length read")),
             barrel: "Coax_MG_Recoil",
             gun: "mg34",
-            stowage: [
-                (round: "7.9mm_AP", count: (945, StandIn("an even share for each of the two guns of the 1,890 cartridges in 30 magazines, 1949 manual p. 17, which gives no split"))),
-            ],
-            // DERIVED: 1,890 cartridges in 30 magazines.
-            fire_mode: Automatic(belt_size: 63, belt_swap_secs: 3.5),
-            tracer_every: 5,
+            fire_mode: Automatic(change_secs: (3.5, StandIn("a timed change of this gun's magazine"))),
             recoil: (kick: 3.0, stiffness: 240.0, damping: 18.0, max_length: (0.12,
                 StandIn("the stand-in gun's, on its other mounts"))),
             fire: [Backup([(1.0, [Gunner]), (1.0, [Loader])]), CoaxMgBarrel],
-            load: [Backup([(1.0, [Gunner]), (1.0, [Loader])])],
+            load: [Loader],
         ),
         "HullMG": (
             trigger: Secondary,
@@ -300,17 +309,19 @@ TankSpec(
             bore_length: (0.38, StandIn("the model's muzzle back to its gun body; no barrel length read")),
             barrel: "Hull_MG_Recoil",
             gun: "mg34",
-            stowage: [
-                (round: "7.9mm_AP", count: (945, StandIn("an even share for each of the two guns of the 1,890 cartridges in 30 magazines, 1949 manual p. 17, which gives no split"))),
-            ],
-            fire_mode: Automatic(belt_size: 63, belt_swap_secs: 3.5),
-            tracer_every: 5,
+            fire_mode: Automatic(change_secs: (3.5, StandIn("a timed change of this gun's magazine"))),
             recoil: (kick: 3.0, stiffness: 240.0, damping: 18.0, max_length: (0.12,
                 StandIn("the stand-in gun's, on its other mounts"))),
             fire: [BowGunner, BowMgBarrel],
             load: [BowGunner],
         ),
     },
+    belts: (
+        round: "7.9mm_AP",
+        unit: (63, Derived("1,890 cartridges in 30 magazines, 1949 manual p. 17")),
+        spare: (28, Derived("the 30 magazines less the one on each gun")),
+        tracer_every: (5, Unknown("ASSUMED: one round in five; settled by a cited loading order")),
+    ),
     drive_controls: Any([[Driver]]),
     capabilities: {
         Drive: [Driver, Engine, Transmission],

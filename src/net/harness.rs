@@ -891,7 +891,7 @@ fn release_stamp(client_tick: u32, now: Duration, time: &Time<Real>) -> String {
 pub(crate) fn buffer_input(
     mut sim: ResMut<SimulateInput>,
     time: Res<Time<Real>>,
-    timeline: Res<LocalTimeline>,
+    (timeline, weapon_clock): (Res<LocalTimeline>, Res<crate::WeaponClock>),
     battles: Query<&BattleState>,
     (mut state, mut input): (
         ResMut<super::input_arrival::FrameInput>,
@@ -957,7 +957,8 @@ pub(crate) fn buffer_input(
         gate.weapons
             .get(slot.0)
             .expect("weapon and gate slots are built together at spawn")
-            .is_ready()
+            .chambered(weapon_clock.0)
+            .is_some()
     });
     sim.write(t, ready, &mut state.command);
     // A tank not yet assembled has no gun to aim.
@@ -2713,6 +2714,7 @@ mod tests {
         .init_resource::<lightyear::prelude::LocalTimeline>()
         .init_resource::<ClientInput>()
         .init_resource::<FrameInput>()
+        .init_resource::<crate::WeaponClock>()
         .add_systems(FixedPreUpdate, super::buffer_input);
         // A one-weapon fixture tank whose primary is ready.
         let bore = app.world_mut().spawn(crate::tank::WeaponIndex(0)).id();
@@ -2726,7 +2728,8 @@ mod tests {
                 muzzle: bore,
             },
             crate::tank::WeaponGate {
-                weapons: vec![crate::tank::WeaponGateState::default()],
+                weapons: vec![crate::tank::WeaponGateState::belt_of(1)],
+                spare: 0,
             },
             crate::tests::tank_views(1.0),
         ));

@@ -579,7 +579,6 @@ mod tests {
                 spawn_battle_hud,
                 crate::crew_ui::spawn_status_panel,
                 crate::crew_ui::spawn_crew_bar,
-                crate::sight::spawn_range_readout,
                 |mut commands: Commands| {
                     commands.spawn(Camera2d);
                 },
@@ -588,6 +587,7 @@ mod tests {
         app.set_error_handler(bevy::ecs::error::panic);
         crate::hud::mount_layout_test(&mut app);
         crate::drive_hud::mount_layout_test(&mut app);
+        crate::loading_hud::fixture::mount(&mut app);
         super::super::debug_hud::mount_layout_test(&mut app);
         while app.plugins_state() == bevy::app::PluginsState::Adding {
             std::thread::sleep(Duration::from_millis(1));
@@ -613,8 +613,7 @@ mod tests {
             "ALIVE",
             "Crew 5/5",
             "Drive 100%",
-            "Weapons: Coax 150 rds   HullMG 150 rds   MainGun READY",
-            "MainGun round: 8.8 cm Pzgr. 39 ring",
+            "8.8 cm Sprgr. [Delay]",
             "Breech: READY",
             "Coax_MG_Barrel: READY",
             "Engine: READY",
@@ -631,7 +630,8 @@ mod tests {
             .iter_mut(world)
         {
             text.0 = if seats {
-                "1: Commander   2: Gunner   3: Loader   4: Driver   5: Bow gunner"
+                "Alt+1: Commander   Alt+2: Gunner   Alt+3: Loader   Alt+4: Driver   \
+                 Alt+5: Bow gunner"
             } else {
                 "Gear F1P   RPM 0.6k   Speed   0 km/h"
             }
@@ -772,36 +772,65 @@ mod tests {
         }
     }
 
-    /// The gunner sets the range and reads the drive in one picture, so the two may not print over
-    /// each other, nor over another panel. A mutant that parks the range in the drive readout's
-    /// corner does. Fixture: the longest range a shipped scale has, in a small window at the largest
-    /// UI scale and in a common one.
+    /// The player reads the load beside the aim and the shells at the bottom while fighting, so no
+    /// panel may lie over either, nor the card over the glass of the sight. Fixture: a small window
+    /// and a common one, with the reticle as it ships and as large as it goes. The small window at
+    /// the largest UI scale is judged from outside alone: beside the glass it has no room for
+    /// the card or the seconds.
     #[test]
-    fn the_range_readout_stands_clear_of_every_panel() {
-        use crate::settings::UiScalePercent;
+    fn the_loading_display_stands_clear_of_every_panel() {
+        use crate::loading_hud::fixture;
+        use crate::settings::{ReticleSizePercent, UiScalePercent};
+        use crate::sight::SightMode;
         let largest = UiScalePercent(UiScalePercent::max()).factor();
-        for (width, height, scale) in [(1280, 720, largest), (1920, 1080, 1.0)] {
+        let widest = ReticleSizePercent(ReticleSizePercent::max());
+        let both: &[_] = &[SightMode::ThirdPerson, SightMode::Gunner];
+        for (width, height, scale, reticle, modes) in [
+            (
+                1280,
+                720,
+                largest,
+                ReticleSizePercent::default(),
+                &both[..1],
+            ),
+            (1280, 720, 1.0, widest, both),
+            (1920, 1080, 1.0, widest, both),
+        ] {
             let mut app = hud_layout_app(width, height, scale);
-            let world = app.world_mut();
-            let range = world
-                .query_filtered::<Entity, With<crate::sight::RangeReadout>>()
-                .single(world)
-                .unwrap();
-            world.get_mut::<Text>(range).unwrap().0 = "RANGE 5200 m".to_owned();
-            settle_hud(&mut app);
-            let world = app.world_mut();
-            let panels: Vec<_> = world
-                .query_filtered::<Entity, With<crate::hud::HudDock>>()
-                .iter(world)
-                .collect();
-            let range = hud_rect(world, range);
-            assert!(range.size().min_element() > 0.0);
-            for panel in panels {
-                let panel = hud_rect(world, panel);
-                assert!(
-                    !overlaps(range, panel),
-                    "{width}x{height} scale {scale}: the range {range:?} overlaps {panel:?}"
-                );
+            let screen = Vec2::new(width as f32, height as f32);
+            for &mode in modes {
+                fixture::stand(app.world_mut(), mode, reticle, screen / scale);
+                settle_hud(&mut app);
+                let world = app.world_mut();
+                let shown = fixture::boxes(world);
+                let panels = world
+                    .query_filtered::<Entity, With<crate::hud::HudDock>>()
+                    .iter(world)
+                    .filter(|panel| !shown.contains(panel))
+                    .collect::<Vec<_>>();
+                let case = format!("{width}x{height} scale {scale}, {mode:?}");
+                for (nth, &a) in shown.iter().enumerate() {
+                    let at = hud_rect(world, a);
+                    if at.is_empty() {
+                        continue; // A word not shown in this view.
+                    }
+                    assert!(
+                        at.min.min_element() >= 0.0 && at.max.cmple(screen).all(),
+                        "{case}: {at:?} leaves the screen"
+                    );
+                    for &b in shown[..nth].iter().chain(&panels) {
+                        let other = hud_rect(world, b);
+                        assert!(!overlaps(at, other), "{case}: {at:?} overlaps {other:?}");
+                    }
+                }
+                if mode == SightMode::Gunner {
+                    let card = hud_rect(world, shown[0]);
+                    let nearest = (screen / 2.0).clamp(card.min, card.max);
+                    assert!(
+                        nearest.distance(screen / 2.0) > crate::sight::glass::radius(screen),
+                        "{case}: {card:?} lies over the glass"
+                    );
+                }
             }
         }
     }
@@ -856,7 +885,7 @@ mod tests {
     /// clipped columns. FIXTURE DATA: a window narrower than every column, diagnostics shown.
     #[test]
     fn a_narrow_board_keeps_every_column_in_its_scroll_content() {
-        let mut app = hud_layout_app(320, 1600, 2.0);
+        let mut app = hud_layout_app(320, 2000, 2.0);
         // FIXTURE DATA: full-width ids and a results winner keep every rendered column wide,
         // independently of compact typography. An empty combat winner column has no ink.
         {
@@ -1094,8 +1123,9 @@ mod tests {
         let second = crate::sim_tick::seconds(1);
         let long = crate::sim_tick::seconds(900);
         assert_eq!(
-            seconds_left(crate::sim_tick::SimTick::new(second + 10), 10, tick),
-            1
+            seconds_left(crate::sim_tick::SimTick::new(second - 1 + 10), 10, tick),
+            1,
+            "a tick under a second still reads one"
         );
         assert_eq!(
             seconds_left(crate::sim_tick::SimTick::new(long), 0, tick),

@@ -49,6 +49,9 @@ pub(crate) struct CapturePlan {
     /// A tour of the Garage ([`GarageStop`]), in ascending time.
     #[serde(default)]
     pub(crate) garage: Vec<GarageStop>,
+    /// What a hand does over that tour ([`HandCue`]), in ascending time.
+    #[serde(default)]
+    pub(crate) hand: Vec<HandCue>,
     /// What the root sets the scene up as ([`Scene`]).
     #[serde(default)]
     pub(crate) scene: Scene,
@@ -64,6 +67,24 @@ pub(crate) struct GarageStop {
     pub(crate) tank: String,
     #[serde(default)]
     pub(crate) eye: Option<(f32, f32, f32)>,
+}
+
+/// At second `at`, counted as a [`GarageStop`]'s, the player's mouse does `does` over the start screen: it
+/// drags the room and clicks the controls. One cue a frame at most.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HandCue {
+    pub(crate) at: f32,
+    pub(crate) does: Hand,
+}
+
+/// One thing a mouse does, with its left button where it has a choice.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Hand {
+    /// To this many logical pixels right of and below the frame's top left corner.
+    Move(f32, f32),
+    Press,
+    Release,
 }
 
 /// The game's damage-model shader evidence: a recorded report, replayed at anchored second `at`.
@@ -799,6 +820,20 @@ impl CapturePlan {
         {
             return Err("garage.at: each stop comes later than the one before it".into());
         }
+        if self.garage.is_empty() && !self.hand.is_empty() {
+            return Err("hand: it works the start screen; list a garage stop too".into());
+        }
+        for cue in &self.hand {
+            finite_at("hand.at", cue.at)?;
+            if let Hand::Move(right, below) = cue.does
+                && !(right.is_finite() && below.is_finite())
+            {
+                return Err(format!("hand.does: ({right}, {below}) is no place"));
+            }
+        }
+        if !self.hand.is_sorted_by(|before, after| before.at < after.at) {
+            return Err("hand.at: each cue comes later than the one before it".into());
+        }
         let scene = &self.scene;
         if let Some(degrees) = scene.sun_elevation_deg
             && !(degrees > 0.0 && degrees < 90.0)
@@ -1431,6 +1466,13 @@ mod tests {
                     .to_owned(),
                 "garage.at",
             ),
+            (
+                "(garage: [(at: 0.0, tank: \"a\")], \
+                 hand: [(at: 2.0, does: Press), (at: 1.0, does: Release)])"
+                    .to_owned(),
+                "hand.at",
+            ),
+            ("(hand: [(at: 0.0, does: Press)])".to_owned(), "hand"),
             ("(scene: (demo: Spin))".to_owned(), "Spin"),
             (
                 "(scene: (demo: TrackPrints(x: 0.0, z: 0.0, heading_deg: 0.0)))".to_owned(),

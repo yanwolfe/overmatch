@@ -2,7 +2,7 @@
 //!
 //! The scene flattens the shared terrain grid and omits scatter, then stages a controlled tank and
 //! paired fine/coarse rungs. The belt's own selection owns the switches
-//! ([`crate::track::link_view::TrackShoes::switches`]), so a re-cut asset or a moved view profile
+//! ([`crate::track::link_view::TrackShoes::switches`]), so a rebuilt asset or a moved view profile
 //! stages another scene with no edit here; the map extent owns the available range. Unreachable
 //! switches are reported rather than moved.
 //! [`LodClamp`] pins only this instrument's pairs. ADR-0036 owns the re-arm rationale.

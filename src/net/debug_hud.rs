@@ -191,11 +191,12 @@ pub(crate) fn mount_layout_test(app: &mut App) {
 }
 
 fn spawn_debug_hud(mut commands: Commands, fonts: Res<UiFonts>) {
-    // Bottom-right — a subtle dark card mirroring `crew_ui`'s status panel (top-left), so the
-    // corners read as one UI family. Fixed width sized to the widest realistic row
+    // On the right, over the place of the shell card in the gunner's sight: a subtle dark card
+    // mirroring `crew_ui`'s status panel (top-left), so the corners read as one UI family. Fixed width sized to the widest realistic row
     // ("Server tick  client 9999 ms": DERIVED 137 px of the 144 px content box, from the Regular
     // weight's advance widths at 15px plus the column gap); Bevy UI Nodes are border-box, so the
     // width includes the 8px horizontal padding.
+    let edge = crate::hud::look().edge_px.0;
     commands
         .spawn((
             FlowScoped(Flow::InMatch),
@@ -204,8 +205,8 @@ fn spawn_debug_hud(mut commands: Commands, fonts: Res<UiFonts>) {
             Visibility::Hidden,
             Node {
                 position_type: PositionType::Absolute,
-                bottom: Val::Px(10.0),
-                right: Val::Px(10.0),
+                bottom: Val::Px(crate::loading_hud::top_px() + edge),
+                right: Val::Px(edge),
                 width: Val::Px(160.0),
                 padding: UiRect::all(Val::Px(8.0)),
                 border_radius: BorderRadius::all(Val::Px(4.0)),

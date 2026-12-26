@@ -1,1 +1,9 @@
-(2.5, Taste("hull recoil response: scale round momentum so the firing kick reads"))
+// What every gun shares, whatever the tank.
+(
+    recoil_scale: (2.5, Taste("hull recoil response: scale round momentum so the firing kick reads")),
+    loading: (
+        undo_speed: (2.0, Taste("loading: a change of mind costs half of what was done")),
+        rest_secs: (2.0, StandIn("how fast a loader turns from the gun to the ready shells: the crew's skill")),
+        quiet_secs: (4.0, Taste("loading: a machine gun this long without a shot is in a lull, and its half-used belt is changed")),
+    ),
+)

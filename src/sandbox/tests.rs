@@ -139,7 +139,7 @@ fn expected(app: &App, camera: Entity, index: u8, speed: f32, tick: u32) -> Fire
 
 /// The range fires the SELECTED round of its gun as that round's data states, from the camera down
 /// its view axis, named as the free shooter's round on the clock's tick; the override replaces the
-/// muzzle speed and nothing else; a step through the rounds wraps and drops the override. The pen
+/// muzzle speed and nothing else; a pick drops the override. The pen
 /// cam's record of a range round reads its round from `ShotSource::round` and its body from the
 /// shell, so a shell that disagreed with its named round would be explained as a round it was not.
 #[test]
@@ -150,14 +150,16 @@ fn the_range_fires_the_selected_round_as_its_data_states() {
     let last_round = gun.rounds[usize::from(last)].round;
 
     app.world_mut().resource_mut::<ShotParams>().muzzle_speed = Some(500.0);
-    tap(&mut app, |bindings| bindings.round_previous);
+    tap(&mut app, |bindings| {
+        bindings.rounds[range_gun().rounds.len() - 1]
+    });
     assert!(
         *app.world().resource::<ShotParams>()
             == ShotParams {
                 round: last,
                 muzzle_speed: None,
             },
-        "a step back from the first round wraps to the last and drops the override"
+        "the last round's key picks it and drops the override"
     );
 
     app.world_mut().resource_mut::<ShotClock>().0 = crate::sim_tick::SimTick::new(7);

@@ -94,12 +94,12 @@
 //! # Distance LOD: ONE mesh per belt, its handle swapped PER BELT
 //!
 //! The shoes are the largest pool of repeated geometry a tank owns: a shoe for every link of two
-//! belts, times the thirty tanks of a 15v15 frame. The lower-detail shoes are machine reductions of
-//! the authored ones, cut by `scripts/tank/build.py` into the tank's own view glb as rung mesh
-//! records and certified in its `<id>.lod.json`: same mesh-local frame, same material, same vertex
-//! layout. A belt draws one integer RUNG for all its shoes ([`TrackShoes`]), and that rung is a
-//! [`Mesh3d`] HANDLE — the rung's shoes repeated along the belt
-//! ([`super::belt_draw::BeltMeshes`]) — and nothing else about the belt.
+//! belts, times the thirty tanks of a 15v15 frame. The plainer shoes are the far shapes the tank's
+//! `.blend` declares, put into its view glb by `scripts/tank/build.py` as rung mesh records and
+//! certified in its `<id>.lod.json`: same mesh-local frame, same material, same vertex layout. A
+//! belt draws one integer RUNG for all its shoes ([`TrackShoes`]), and that rung is a [`Mesh3d`]
+//! HANDLE — the rung's shoes repeated along the belt ([`super::belt_draw::BeltMeshes`]) — and
+//! nothing else about the belt.
 //!
 //! A belt carries no [`bevy::camera::visibility::VisibilityRange`]. [`select_belt_rungs`] picks the
 //! rung of a [`ShoeBelt`] and writes its mesh:
@@ -2136,8 +2136,8 @@ mod tests {
     }
 
     /// The attributes of a shipped rung, unchanged, as the belt draws it on the right.
-    /// `scripts/lod/generate.py` exports TANGENT; the certificate has no tangent field and ADR-0036
-    /// §4 retires upstream tangent gates, so this is the guard on their values. No material: keep
+    /// `scripts/tank/far_shapes.py` exports TANGENT and the certificate says nothing of tangents, so
+    /// this is the guard on their values. No material: keep
     /// bevy_gltf from generating tangents (its mikktspace can default them on real geometry) and
     /// share the authored shoe's material at every rung.
     fn shipped_reduced_shoe(id: &str, glb: &str) -> Mesh {
@@ -2242,31 +2242,17 @@ mod tests {
     /// mikktspace hands back NO tangent frame for a vertex it cannot solve, and `bevy_mesh`'s
     /// `set_tangent` writes its default — `[0, 0, 0, 1]` — in that case, which the shader treats as
     /// a valid frame and lights garbage from. So "the attribute exists" is not the assertion. A
-    /// quadric collapse leaves such vertices behind on the slivers its edge collapses produce, and
-    /// they light a streak of wrong normal under the track's normal-mapped material with no
-    /// silhouette change and no error message anywhere.
+    /// sliver leaves such a vertex, and it lights a streak of wrong normal under the track's
+    /// normal-mapped material with no silhouette change and no error message anywhere: on a 50 mm
+    /// triangle it drew 16 pixels wide at the 55.9 m that shoe switched at (MEASURED).
     ///
     /// The belt draws the shipped mesh on the right and its analytic reflection on the left
     /// ([`Shoe::level`]), so both are surveyed. No defaulted tangent is allowed, even below a pixel:
     /// the pixel size is reported to explain visibility, never to decide admission.
     ///
-    /// # MEASURED asset counterexamples
-    ///
-    /// | asset | tris | worst defaulted triangle | switches at | px there |
-    /// |---|---|---|---|---|
-    /// | glb-route planar 60° + collapse 400 | 386 | 33.87 mm | 350 m | 1.74 |
-    /// | `.blend` route, planar 10° + collapse | 477 | 50.13 mm | 350 m | 2.58 |
-    /// | pipeline v2 `rung1`, tangents generated at BIND | 855 | 50.16 mm | 55.9 m | **16.15** |
-    /// | pipeline v2 `rung1`, tangents BAKED at export | 854 | none | 55.9 m | — |
-    ///
-    /// Needle cleanup removes slivers (one triangle each in L1/L2/L3: MEASURED
-    /// 855/581/315 → 854/580/314), and baking makes tangents inspectable before shipping.
-    /// Cleanup prevents defective tangents; baking alone can preserve them. The manifest's
-    /// `tangent_default_verts: 0` did not prevent Bevy defaulting a vertex: `scripts/lod/measure.py`
-    /// counts vertices whose faces all have zero UV area, which none of that vertex's faces did.
     /// Source-data numeric checks cannot certify a solver: survey the shipped bytes.
     ///
-    /// If this ever goes red again the FIX IS AN ASSET (or the generator's cleanup), not a number.
+    /// If this ever goes red again the FIX IS AN ASSET, not a number.
     /// If it has to be parked, park it as `#[ignore = "..."]` naming what it waits on — never by
     /// widening a budget.
     #[test]
@@ -2326,9 +2312,8 @@ mod tests {
                         continue;
                     }
                     touching += 1;
-                    // The pipeline's OWN criterion, run here so the two gates can be compared: twice
-                    // the signed area of the triangle's UV image. `measure.py` calls a face
-                    // tangent-defaulting when this is under `uv_area_eps` (1e-12).
+                    // Twice the signed area of the triangle's UV image: without one there is no
+                    // direction to solve a tangent for, which is the commonest cause.
                     let uv = |i: usize| Vec2::from(uvs[tri[i] as usize]);
                     let (a, b) = (uv(1) - uv(0), uv(2) - uv(0));
                     if (a.x * b.y - a.y * b.x).abs() < 1e-12 {
@@ -2365,7 +2350,7 @@ mod tests {
                 failed = true;
                 report.push_str(&format!(
                     "  LOD{level} {what}: {defaulted_verts} defaulted verts on {touching} triangles \
-                     ({uv_degenerate} of them UV-degenerate by measure.py's own test); worst is \
+                     ({uv_degenerate} of them without an area in UV); worst is \
                      {tri:?} at {:.2} mm on its longest edge, and one {:.2} px budget at \
                      the {from_m:.1} m this level takes over is {:.2} mm — {:.2} px of garbage \
                      normal frame; bad tangents {bad:?}\n",
@@ -2381,12 +2366,9 @@ mod tests {
         assert!(
             !failed,
             "a SHIPPED shoe carries a defaulted tangent, under the track's normal-mapped \
-             material:\n{report}\nFIX THE ASSET (weld or drop the degenerate sliver in the \
-             reduction, and bake the tangents at export), never a budget here. The px figures are \
-             how visible it is, not the bar it has to clear — the levels are certified to carry \
-             NONE. Note also that the build's own UV-area check is not this claim: it counts faces \
-             with zero UV AREA, and a mesh has passed that gate while still defaulting a vertex \
-             here.",
+             material:\n{report}\nFIX THE ASSET (give the far shape's faces an area in UV, or drop \
+             the sliver, and build the tank again), never a budget here. The px figures are how \
+             visible it is, not the bar it has to clear: a level carries NONE.",
         );
     }
 

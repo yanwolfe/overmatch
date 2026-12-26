@@ -939,13 +939,9 @@ mod tests {
         world.add_observer(queue_fire);
         let combatant = crate::CombatantId(7);
         let tank = world.spawn(combatant).id();
-        // Fixture data: any validated weapon's first round exercises the route invariant.
-        let round = (crate::kind::fixture().sheet().weapons)
-            .values()
-            .next()
-            .unwrap()
-            .resolved_round()
-            .unwrap();
+        // Fixture data: any weapon's first round exercises the route invariant.
+        let weapon = crate::kind::fixture().body().weapons().next().unwrap();
+        let round = weapon.rounds[0].round;
         let fire = move || {
             FireShell::of_round(
                 &round,
@@ -1022,9 +1018,10 @@ mod tests {
         let rounds = ["88mm_APHE_ring", "88mm_HE"]
             .map(|key| crate::tank::WeaponRound::resolve(key).expect("a shipped round"));
         let fuzed = &rounds[1];
-        let picked = crate::command::RoundStep::Next
-            .apply(fuzed.round.fuze_mode, fuzed.fuze_modes().len())
-            .unwrap();
+        let picked = crate::tank::FuzePicks::of(&rounds)
+            .toggled(&rounds, 1)
+            .expect("fixture: a fuze with several modes")
+            .mode(1);
         let picked_delay = fuzed.fuze_modes()[usize::from(picked)].delay_s;
 
         let mut world = World::new();

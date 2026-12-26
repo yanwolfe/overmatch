@@ -50,7 +50,7 @@ use crate::ballistics::{
     Projectile, ShellPath, ShotSource,
 };
 use crate::battle_mode::Lineup;
-use crate::command::{Bindings, RoundStep};
+use crate::command::Bindings;
 use crate::damage::{self, CookedOff, Dead, LaunchedTurret, TankKnockedOut, VolumeOf};
 use crate::damage_cam::pen_cam::game::{PenCamSet, XRay, XRayRelease, XRaySubject};
 use crate::kind::Kind;
@@ -105,11 +105,10 @@ struct RangeGun;
 
 /// The primary weapon of a tank of `kind`, every round it stows fired from its gun.
 fn primary_weapon(kind: &Kind) -> Weapon {
-    let (name, weapon) = (kind.sheet().weapons.iter())
-        .find(|(_, weapon)| weapon.trigger == spec::Trigger::Primary)
-        .expect("a kind's rig is built on its primary weapon's main bore");
-    Weapon::of_spec(name, weapon, None)
-        .expect("a kind's weapons were assembled when its body was built")
+    (kind.body().weapons())
+        .find(|weapon| weapon.trigger == spec::Trigger::Primary)
+        .expect("a kind's rig is built on its primary weapon's main bore")
+        .clone()
 }
 
 /// Which life of [`RANGE_TARGET`] the standing target is: one more each rebuild, so a record of an
@@ -756,8 +755,8 @@ fn fire_round(
     });
 }
 
-/// The round bindings step the [`RangeGun`]'s selection through its rounds, wrapping, and drop a
-/// speed override: an override is set against one round's own speed.
+/// A round's key picks it on the [`RangeGun`], and drops a speed override: an override is set
+/// against one round's own speed.
 fn select_round(
     bindings: Res<Bindings>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -768,14 +767,10 @@ fn select_round(
     let gun = gun
         .single()
         .expect("the range spawns exactly one camera gun at Startup");
-    let step = if bindings.round_next.just_pressed(&keys, &mouse) {
-        RoundStep::Next
-    } else if bindings.round_previous.just_pressed(&keys, &mouse) {
-        RoundStep::Previous
-    } else {
-        return;
-    };
-    if let Some(round) = step.apply(shot.round, gun.rounds.len()) {
+    if let Some(round) = bindings
+        .picked_round(&keys, &mouse)
+        .filter(|&round| usize::from(round) < gun.rounds.len())
+    {
         *shot = ShotParams {
             round,
             muzzle_speed: None,
@@ -1071,7 +1066,7 @@ fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui_font::UiFonts>) {
         Text::new(
             "WASD / Shift / Ctrl  fly\n\
              LMB  fire\n\
-             E / Q  round\n\
+             1-9  round\n\
              X  x-ray\n\
              F2  armour overlay\n\
              C  clear\n\
@@ -1080,7 +1075,7 @@ fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui_font::UiFonts>) {
              Up / Down  slow-mo\n\
              Esc  free cursor\n\
              H  keys\n\
-             wall: 1-5 law  K cut  N new  B round  F fire\n\
+             wall: K cut  N new  B round  F fire\n\
              wall: P point  [ ] energy  O blast  , . mass  ; ' standoff\n\
              wall: V casing  U structural  J spall  G camera",
         ),

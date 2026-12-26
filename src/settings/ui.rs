@@ -28,13 +28,13 @@ use bevy::ui::{ComputedNode, Overflow, ScrollPosition, UiGlobalTransform};
 use bevy::window::PrimaryWindow;
 
 use super::displays::DisplayLadder;
-use super::look::page as page_look;
+use super::look::{get as settings_look, page as page_look};
 use super::preset::Preset;
 use super::{
     BloomLevel, DebugPanel, FrameCap, KillCam, MsaaLevel, PenCamCorner, PixelBudget, PresentCaps,
     ReduceMotion, RenderScaleLevel, SaveSettings, SaveStatus, Settings, ShadowCascades,
     ShadowDistance, ShadowResolution, SoundDeviceMissing, TrackPrintRange, TrackPrintRelief,
-    UiScalePercent, VolumePercent, VsyncMode, WindowModeSetting,
+    VsyncMode, WindowModeSetting,
 };
 use crate::ui_font::{MODAL_BG, TEXT, TEXT_DIM, UiFonts};
 
@@ -120,6 +120,7 @@ enum Row {
     /// Only conditional row; [`Row::enabled`] owns the gate.
     FrameCap,
     UiScale,
+    ReticleSize,
     /// See `settings::VolumePercent`.
     Volume,
     DebugPanel,
@@ -139,7 +140,7 @@ enum RowKind {
 }
 
 impl Row {
-    const ORDER: [Row; 20] = [
+    const ORDER: [Row; 21] = [
         Row::Preset,
         // Preset-driven rows must sit directly below PRESET, as its hint promises.
         Row::RenderScale,
@@ -157,6 +158,7 @@ impl Row {
         Row::VSync,
         Row::FrameCap,
         Row::UiScale,
+        Row::ReticleSize,
         Row::Volume,
         Row::PenCamCorner,
         Row::KillCam,
@@ -182,7 +184,8 @@ impl Row {
             | Row::Bloom
             | Row::VSync
             | Row::FrameCap
-            | Row::UiScale => Tab::Video,
+            | Row::UiScale
+            | Row::ReticleSize => Tab::Video,
             Row::Volume => Tab::Sound,
             Row::PenCamCorner | Row::KillCam | Row::ReduceMotion | Row::DebugPanel => Tab::Gameplay,
         }
@@ -208,6 +211,7 @@ impl Row {
             Row::VSync => "VSYNC",
             Row::FrameCap => "FRAME CAP",
             Row::UiScale => "UI SCALE",
+            Row::ReticleSize => "RETICLE SIZE",
             Row::Volume => "VOLUME",
             Row::DebugPanel => "DEBUG PANEL",
             Row::PenCamCorner => "PEN CAM CORNER",
@@ -285,6 +289,10 @@ impl Row {
                 "Caps the frame rate to limit heat and power draw. Active only while VSYNC is OFF."
             }
             Row::UiScale => "Scales the HUD and menus. The 3D world is unaffected.",
+            Row::ReticleSize => {
+                "Scales the arcs round the aim that show the gun being loaded. \
+                 In the gunner's sight they always go round the glass."
+            }
             Row::Volume => "How loud the whole game is. 0% is silent.",
             Row::DebugPanel => {
                 "Ping, jitter, frame rate and version in the corner during an online match."
@@ -304,9 +312,12 @@ impl Row {
     /// Scalar rows use scrubbable sliders rather than disguised ladders (owner requirement).
     const fn kind(self) -> RowKind {
         match self {
-            Row::RenderScale | Row::LodPixelBudget | Row::FrameCap | Row::UiScale | Row::Volume => {
-                RowKind::Slider
-            }
+            Row::RenderScale
+            | Row::LodPixelBudget
+            | Row::FrameCap
+            | Row::UiScale
+            | Row::ReticleSize
+            | Row::Volume => RowKind::Slider,
             _ => RowKind::Stepper,
         }
     }
@@ -359,8 +370,11 @@ impl Row {
             Row::Bloom => settings.bloom.label().to_string(),
             Row::VSync => settings.vsync.label().to_string(),
             Row::FrameCap => settings.frame_cap.label(),
-            Row::UiScale => settings.ui_scale.label(),
-            Row::Volume => settings.volume.label(),
+            Row::UiScale => settings_look().ui_scale.percent(settings.ui_scale.0),
+            Row::ReticleSize => settings_look()
+                .reticle_size
+                .percent(settings.reticle_size.0),
+            Row::Volume => settings_look().volume.percent(settings.volume.0),
             Row::DebugPanel => settings.debug_panel.label().to_string(),
             Row::PenCamCorner => settings.pen_cam_corner.label().to_string(),
             Row::KillCam => settings.kill_cam.label().to_string(),
@@ -415,8 +429,18 @@ impl Row {
                 settings.vsync = step_in(&offered, settings.vsync, delta);
             }
             Row::FrameCap => settings.frame_cap = settings.frame_cap.step(delta),
-            Row::UiScale => settings.ui_scale = settings.ui_scale.step(delta),
-            Row::Volume => settings.volume = settings.volume.step(delta),
+            Row::UiScale => {
+                let scale = &mut settings.ui_scale.0;
+                *scale = settings_look().ui_scale.stepped(*scale, delta);
+            }
+            Row::ReticleSize => {
+                let size = &mut settings.reticle_size.0;
+                *size = settings_look().reticle_size.stepped(*size, delta);
+            }
+            Row::Volume => {
+                let volume = &mut settings.volume.0;
+                *volume = settings_look().volume.stepped(*volume, delta);
+            }
             Row::DebugPanel => {
                 settings.debug_panel = step_in(&DebugPanel::ORDER, settings.debug_panel, delta);
             }
@@ -443,8 +467,13 @@ impl Row {
             )),
             Row::LodPixelBudget => Some(settings.lod_pixel_budget.fraction()),
             Row::FrameCap => Some(settings.frame_cap.fraction()),
-            Row::UiScale => Some(settings.ui_scale.fraction()),
-            Row::Volume => Some(settings.volume.fraction()),
+            Row::UiScale => Some(settings_look().ui_scale.fraction(settings.ui_scale.0)),
+            Row::ReticleSize => Some(
+                settings_look()
+                    .reticle_size
+                    .fraction(settings.reticle_size.0),
+            ),
+            Row::Volume => Some(settings_look().volume.fraction(settings.volume.0)),
             _ => None,
         }
     }
@@ -459,8 +488,15 @@ impl Row {
                 settings.lod_pixel_budget = PixelBudget::from_fraction(fraction);
             }
             Row::FrameCap => settings.frame_cap = FrameCap::from_fraction(fraction),
-            Row::UiScale => settings.ui_scale = UiScalePercent::from_fraction(fraction),
-            Row::Volume => settings.volume = VolumePercent::from_fraction(fraction),
+            Row::UiScale => {
+                settings.ui_scale.0 = settings_look().ui_scale.at_fraction(fraction);
+            }
+            Row::ReticleSize => {
+                settings.reticle_size.0 = settings_look().reticle_size.at_fraction(fraction);
+            }
+            Row::Volume => {
+                settings.volume.0 = settings_look().volume.at_fraction(fraction);
+            }
             _ => {}
         }
     }
@@ -1750,8 +1786,9 @@ mod tests {
                         Row::Display => crate::settings::DisplaySelection::ORDER.len(),
                         Row::VSync => VsyncMode::ORDER.len(),
                         Row::FrameCap => usize::from(FrameCap::stops()),
-                        Row::UiScale => usize::from(UiScalePercent::stops()),
-                        Row::Volume => usize::from(VolumePercent::stops()),
+                        Row::UiScale => usize::from(settings_look().ui_scale.stops()),
+                        Row::ReticleSize => usize::from(settings_look().reticle_size.stops()),
+                        Row::Volume => usize::from(settings_look().volume.stops()),
                         Row::PenCamCorner => PenCamCorner::ORDER.len(),
                         Row::KillCam => KillCam::ORDER.len(),
                         Row::ReduceMotion => ReduceMotion::ORDER.len(),
@@ -1884,7 +1921,7 @@ mod tests {
         // VSYNC on disables the cap.
         let settings = Settings {
             vsync: VsyncMode::On,
-            ..default()
+            ..Settings::default()
         };
         let enabled = |row: Row| row.enabled(&settings, ALL_RUNGS);
         let on = |row: Row| Page {

@@ -84,9 +84,14 @@ struct Fit {
     focal: f32,
 }
 
+/// The glass's radius in a view of this size, in the size's unit.
+pub(crate) fn radius(viewport: Vec2) -> f32 {
+    look::get().optic_span_fraction.0 / 2.0 * viewport.min_element()
+}
+
 impl Fit {
     fn of(field: f32, viewport: Vec2) -> Self {
-        let radius = look::get().optic_span_fraction.0 / 2.0 * viewport.min_element();
+        let radius = radius(viewport);
         Self {
             radius,
             focal: radius / (field / 2.0).tan(),
@@ -442,7 +447,7 @@ pub(super) fn fit_glass(
 
 /// The optic's picture on the screen: where the drawn sight's lines fall in it.
 #[derive(SystemParam)]
-pub(super) struct OnScreen<'w, 's> {
+pub(crate) struct OnScreen<'w, 's> {
     mode: Res<'w, SightMode>,
     ranging: Res<'w, Ranging>,
     sight: DrawnSight<'w, 's>,
@@ -479,6 +484,12 @@ impl OnScreen<'_, '_> {
             viewport,
             sight,
         })
+    }
+
+    /// The glass's centre and radius, in physical pixels; `None` as [`Self::picture`].
+    pub(crate) fn rim(&self) -> Option<(Vec2, f32)> {
+        self.picture()
+            .map(|picture| (picture.centre, radius(picture.viewport)))
     }
 
     /// Where the view draws `point`, or `None` for one behind it.
@@ -527,8 +538,7 @@ pub(super) fn place_glass(
         });
     }
 
-    let fit = Fit::of(picture.sight.gunner.instrument.field(), picture.viewport);
-    let radius = fit.radius / picture.viewport.y;
+    let radius = radius(picture.viewport) / picture.viewport.y;
     let (centre, edge) = (
         picture.centre / picture.viewport,
         radius * look::get().optic_feather_fraction.0,

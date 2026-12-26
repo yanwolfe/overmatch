@@ -273,6 +273,20 @@ pub enum Part {
     BowMgBarrel,
 }
 
+impl Part {
+    fn is_crew(self) -> bool {
+        match self {
+            Self::Commander | Self::Gunner | Self::Loader | Self::Driver | Self::BowGunner => true,
+            Self::Engine
+            | Self::Transmission
+            | Self::Breech
+            | Self::GunBarrel
+            | Self::CoaxMgBarrel
+            | Self::BowMgBarrel => false,
+        }
+    }
+}
+
 impl From<CrewStation> for Part {
     fn from(s: CrewStation) -> Self {
         match s {
@@ -707,24 +721,81 @@ pub fn module_share(health: &ComponentHealth) -> f32 {
 /// best alternative (Backup), then minimum across required groups. An empty requirement is
 /// unconditional; an absent part is an unavailable source.
 pub fn evaluate(requirement: &Requirement, quality: &std::collections::HashMap<Part, f32>) -> f32 {
+    rate(requirement, |part| live_quality(quality, part))
+}
+
+fn rate(requirement: &Requirement, quality: impl Fn(Part) -> f32) -> f32 {
     requirement
         .iter()
         .map(|group| match group {
-            Group::Single(part) => live_quality(quality, *part),
+            Group::Single(part) => quality(*part),
             Group::Graded(GradedGroup::Pool(members)) => members
                 .iter()
-                .map(|member| member_quality(member, |part| live_quality(quality, part)))
+                .map(|member| member_quality(member, &quality))
                 .sum::<f32>()
                 .min(1.0),
-            Group::Graded(GradedGroup::Backup(members)) => members
-                .iter()
-                .map(|member| member_quality(member, |part| live_quality(quality, part)))
-                .reduce(f32::max)
-                .expect(
-                    "TankSpec::validate refuses empty Backup member lists in every requirement",
-                ),
+            Group::Graded(GradedGroup::Backup(members)) => {
+                member_quality(best(members, &quality), &quality)
+            }
         })
         .fold(1.0, f32::min)
+}
+
+/// The first of a `Backup`'s members that contributes the most.
+fn best(members: &[Member], quality: impl Fn(Part) -> f32) -> &Member {
+    // `max_by` keeps the last of equals.
+    (members.iter().rev())
+        .max_by(|a, b| member_quality(a, &quality).total_cmp(&member_quality(b, &quality)))
+        .expect("TankSpec::validate refuses empty Backup member lists in every requirement")
+}
+
+/// A tank's crew over one tick of work: each of them serves one job, the first that asks.
+pub(crate) struct CrewAtWork<Q> {
+    /// What each part supplies, a station its occupant's competence.
+    quality: Q,
+    busy: Vec<Part>,
+}
+
+impl<Q: Fn(Part) -> f32> CrewAtWork<Q> {
+    pub(crate) fn new(quality: Q) -> Self {
+        Self {
+            quality,
+            busy: Vec::new(),
+        }
+    }
+
+    /// The rate the job that asks for `requirement` goes on at, 0 when nobody in action can do it;
+    /// `None` when whoever could is at another job.
+    pub(crate) fn serve(&mut self, requirement: &Requirement) -> Option<f32> {
+        let free = |part| {
+            if self.busy.contains(&part) {
+                0.0
+            } else {
+                (self.quality)(part)
+            }
+        };
+        let served = rate(requirement, free);
+        if served == 0.0 {
+            return (rate(requirement, &self.quality) == 0.0).then_some(0.0);
+        }
+        let mut serving = Vec::new();
+        for group in requirement {
+            match group {
+                Group::Single(part) => serving.push(*part),
+                Group::Graded(GradedGroup::Pool(members)) => serving.extend(
+                    (members.iter())
+                        .filter(|member| member_quality(member, free) > 0.0)
+                        .flat_map(|(_, parts)| parts),
+                ),
+                Group::Graded(GradedGroup::Backup(members)) => {
+                    serving.extend(&best(members, free).1)
+                }
+            }
+        }
+        // A module serves everyone who uses it.
+        (self.busy).extend(serving.into_iter().filter(|part| part.is_crew()));
+        Some(served)
+    }
 }
 
 pub(crate) fn live_quality(quality: &std::collections::HashMap<Part, f32>, part: Part) -> f32 {
@@ -1267,6 +1338,31 @@ mod tests {
             vec![Part::Loader],
         )]))];
         assert!((evaluate(&req, &q(&[(Part::Loader, 0.6)])) - 0.6).abs() < 1e-6);
+    }
+
+    /// The game's damage model: within a tick each of the crew serves the first job that asks for
+    /// them, a stand-in takes the next one at their own rate, and a module serves everyone. The
+    /// loading law tells a job whose people are busy, which is dropped, from one whose people are
+    /// out of action, which waits. Fixture: a loader the gunner stands in for at half the rate.
+    #[test]
+    fn each_of_the_crew_serves_one_job_a_tick() {
+        let load = vec![
+            Group::Graded(GradedGroup::Backup(vec![
+                (0.5, vec![Part::Gunner]),
+                (1.0, vec![Part::Loader]),
+            ])),
+            Group::Single(Part::Breech),
+        ];
+        let crew = q(&[
+            (Part::Gunner, 1.0),
+            (Part::Loader, 1.0),
+            (Part::Breech, 1.0),
+        ]);
+        let mut at_work = CrewAtWork::new(|part| live_quality(&crew, part));
+        let served: Vec<_> = (0..3).map(|_| at_work.serve(&load)).collect();
+        assert_eq!(served, [Some(1.0), Some(0.5), None]);
+        let bow = vec![Group::Single(Part::BowGunner)];
+        assert_eq!(at_work.serve(&bow), Some(0.0), "out of action, not busy");
     }
 
     /// The game's damage model: a swap start from a player's command is refused by type when its

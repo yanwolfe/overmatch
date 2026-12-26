@@ -4,23 +4,23 @@
 
 use bevy::prelude::*;
 
-use crate::command::{CrewSwap, TankCommand, TankDeviceSet};
+use crate::command::{Bindings, CrewSwap, TankCommand, TankDeviceSet};
 use crate::damage::{
     Capability, CrewStation, Crewman, Dead, PendingSwap, TankCapabilities, TankKnockedOut,
-    TankVolumes, VolumeFacets, VolumeOf, evaluate, part_facts,
+    TankVolumes, VolumeFacets, VolumeOf,
 };
 use crate::flow::{Flow, FlowScoped, InMatchSystems, MatchResourceExt};
-use crate::spec::FireCycle;
 use crate::tank::{
-    Controlled, TankRoot, Weapon, WeaponIndex, WeaponLoad, WeaponLoads, WeaponRound,
+    Controlled, FuzePicks, TankRoot, Weapon, WeaponFuzes, WeaponGate, WeaponIndex, WeaponRound,
 };
 use crate::ui_font::{PANEL_BG, TEXT, UiFonts, set_text};
 
-/// The controlled tank's crew bar: one cell per seat, driven by the `1`–`5` swap input.
+/// The controlled tank's crew bar: one cell per seat, driven by the Alt + `1`–`5` swap input.
 #[derive(Component)]
 pub(crate) struct CrewBarText;
 
-/// The controlled tank's vitals panel (top-left corner): crew count, capability, and weapon state.
+/// The controlled tank's vitals panel (top-left corner): crew count, capability, fuze mode and
+/// modules. What the guns have to fire is `loading_hud`'s.
 #[derive(Component)]
 pub(crate) struct StatusPanelText;
 
@@ -31,13 +31,6 @@ struct CrewSelect {
 }
 
 /// Mount the crew bar + vitals panel.
-///
-/// CONTRACT: the mounting root owes this plugin a [`crate::WeaponClock`] — [`update_status_panel`]
-/// derives each weapon's countdown against it and takes it as a plain `Res`, so a root that lacks
-/// one dies on its first `Update` with a parameter-validation panic. The game gets it from
-/// `shooting::plugin` and the net client/server from `net::protocol`. It stays a hard requirement
-/// rather than an `Option` on purpose: absent, the panel could only invent a readout, and the tank
-/// whose reload state cannot be told is the one this card exists to report on.
 pub fn plugin(app: &mut App) {
     crate::flow::require(app, "crew_ui");
     app.init_match_resource::<CrewSelect>()
@@ -99,61 +92,12 @@ pub(crate) fn spawn_status_panel(mut commands: Commands, fonts: Res<UiFonts>) {
     ));
 }
 
-/// One weapon's status readout, split out so the precedence is unit-testable without standing up the
-/// whole ECS panel. `no_fire` is the per-weapon fire gate (gunner/breech/barrel out of action) — an *unusable*
-/// weapon. The crew-gate/no-fire state wins over any timer readout: a weapon that can't fire must not
-/// tease a reload or swap countdown. A load pause is explicit even when its remaining work is zero:
-/// the weapon is not ready until a worker resumes it.
-fn weapon_status(
-    fire_cycle: FireCycle,
-    no_fire: bool,
-    remaining_secs: f32,
-    belt_remaining: u32,
-    paused: bool,
-) -> String {
-    if no_fire {
-        return "no-fire".to_string();
-    }
-    if paused {
-        return match fire_cycle {
-            FireCycle::Single { .. } => "LOAD PAUSED".to_string(),
-            FireCycle::Automatic { .. } => "SWAP PAUSED".to_string(),
-        };
-    }
-    match fire_cycle {
-        FireCycle::Single { .. } if remaining_secs > 0.0 => format!("{remaining_secs:.1}s"),
-        FireCycle::Single { .. } => "READY".to_string(),
-        FireCycle::Automatic { .. } if belt_remaining == 0 => format!("SWAP {remaining_secs:.1}s"),
-        FireCycle::Automatic { .. } => format!("{belt_remaining} rds"),
-    }
-}
-
-/// One weapon's round readout: the loaded round's display name, and the selected round's while it
-/// waits for the next load, each with its fuze mode's name in brackets when its fuze lists more
-/// than one mode. `None` for a weapon with nothing to choose: one round, with one fuze mode or none.
-fn round_line(weapon_name: &str, rounds: &[WeaponRound], load: &WeaponLoad) -> Option<String> {
-    let pickable = |round: &WeaponRound| round.fuze_modes().len() > 1;
-    if rounds.len() < 2 && !rounds.iter().any(pickable) {
-        return None;
-    }
-    let name = |index: u8| {
-        let round = rounds
-            .get(usize::from(index))
-            .expect("a weapon load indexes the same stowage built at spawn");
-        let mode = load
-            .fuze_mode(rounds, index)
-            .and_then(|mode| round.fuze_modes().get(usize::from(mode)))
-            .filter(|_| pickable(round));
-        match mode {
-            Some(mode) => format!("{} [{}]", round.name, mode.name),
-            None => round.name.clone(),
-        }
-    };
-    let mut line = format!("{weapon_name} round: {}", name(load.loaded));
-    if load.selected != load.loaded {
-        line.push_str(&format!("   next: {}", name(load.selected)));
-    }
-    Some(line)
+/// The fuze mode of round `index`, by name, while its fuze lists more than one.
+fn fuze_line(rounds: &[WeaponRound], fuzes: &FuzePicks, index: u8) -> Option<String> {
+    let round = &rounds[usize::from(index)];
+    let modes = Some(round.fuze_modes()).filter(|modes| modes.len() > 1)?;
+    let mode = &modes[usize::from(fuzes.mode(index))];
+    Some(format!("{} [{}]", round.name, mode.name))
 }
 
 /// The game's damage model: a reduced module names the rate its consumers use
@@ -193,13 +137,9 @@ fn served_percent(share: f32) -> i32 {
 }
 
 /// Render the controlled tank's vitals card: crew available/total, the served Drive task rate,
-/// each weapon's reload/fire state (`READY` / `x.xs` / `no-fire`), and the round choice of each
-/// weapon that has one ([`round_line`]), plus module repair progress and readiness.
+/// the fuze mode the next load is fired in ([`fuze_line`]), and module
+/// repair progress and readiness.
 /// A pure view over the controlled tank's local components.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a view over the controlled tank's crew, weapons, gates and clocks, writing one panel"
-)]
 fn update_status_panel(
     tank: Query<
         (
@@ -213,11 +153,8 @@ fn update_status_panel(
     >,
     seats: Query<(Option<&Dead>, &VolumeOf), With<CrewStation>>,
     weapons: Query<(&Weapon, &WeaponIndex, &TankRoot)>,
-    gates: Query<&crate::tank::WeaponGate>,
-    // The authority's round choice; on a client, the owner's replicated copy.
-    loads: Query<&WeaponLoads>,
-    weapon_clock: Res<crate::WeaponClock>,
-    fixed_time: Res<Time<Fixed>>,
+    // The authority's state; on a client, the owner's replicated copy.
+    gates: Query<(&WeaponGate, &WeaponFuzes)>,
     modules: Query<
         (
             &Name,
@@ -258,66 +195,23 @@ fn update_status_panel(
 
     // The game's damage model: the selector supplies one task rate to the sim and HUD;
     // served throughput masks unstaffed controls; brake holds remain separate intent facts.
-    let quality = part_facts(volumes, &facets).quality;
     let target = crate::track::sim::drive_target(command, Some(volumes), Some(caps), &facets);
     let drive_line = drive_rate_line(&target);
 
-    // Weapons: name + per-fire-mode state, flagged `no-fire` when the fire gate is unmet (knocked-out
-    // gunner/loader/breech). A `Single` reads as the classic READY / reload countdown; an
-    // `Automatic` shows its belt count, or the swap countdown while the belt is dry.
-    let mut weapon_entries = weapons
-        .iter()
+    let mut armed: Vec<_> = (weapons.iter())
         .filter(|(_, _, root)| root.0 == tank)
-        .map(|(weapon, slot, root)| {
-            // Fire-gate state is the root's tick-correlated `WeaponGate`, addressed by slot.
-            let state = gates
-                .get(root.0)
-                .expect("complete tank roots carry their weapon gate")
-                .weapons
-                .get(slot.0)
-                .copied()
-                .expect("weapon and gate slots are built together at spawn");
-            let remaining_secs =
-                state.remaining_ticks(weapon_clock.0) as f32 * fixed_time.timestep().as_secs_f32();
-            let no_fire = evaluate(&weapon.fire, &quality) <= 0.0;
-            let status = weapon_status(
-                weapon.fire_cycle,
-                no_fire,
-                remaining_secs,
-                state.belt_remaining,
-                state.paused_at_tick().is_some(),
-            );
-            let load = loads
-                .get(root.0)
-                .expect("complete tank roots carry their weapon loads")
-                .weapons
-                .get(slot.0)
-                .expect("weapon and load slots are built together at spawn");
-            let rounds = round_line(&weapon.name, &weapon.rounds, load);
-            (
-                weapon.name.to_string(),
-                format!("{} {}", weapon.name, status),
-                rounds,
-            )
-        })
-        .collect::<Vec<_>>();
-    // Order by weapon name only — not the mutable status text — so rows don't reshuffle as reload
-    // state changes; "-" stands in for a tank with no weapons (the world-space block's placeholder).
-    weapon_entries.sort_by(|a, b| a.0.cmp(&b.0));
-    let round_lines: String = weapon_entries
-        .iter()
-        .filter_map(|(_, _, rounds)| rounds.as_deref())
-        .map(|line| format!("\n{line}"))
         .collect();
-    let weapon_line = if weapon_entries.is_empty() {
-        "-".to_string()
-    } else {
-        weapon_entries
-            .into_iter()
-            .map(|(_, entry, _)| entry)
-            .collect::<Vec<_>>()
-            .join("   ")
-    };
+    armed.sort_by_key(|(_, slot, _)| slot.0);
+    let mut weapon_lines = String::new();
+    for (weapon, slot, _) in armed {
+        let (gate, fuzes) = gates
+            .get(tank)
+            .expect("complete tank roots carry their weapon gate and fuzes");
+        let next = gate.weapons[slot.0].next();
+        if let Some(line) = fuze_line(&weapon.rounds, &fuzes.weapons[slot.0], next) {
+            weapon_lines.push_str(&format!("\n{line}"));
+        }
+    }
 
     let state = knocked_out
         .map(|ko| format!("KNOCKED OUT ({})", ko.reason.label()))
@@ -351,7 +245,7 @@ fn update_status_panel(
     };
     let module_lines: String = module_rows.into_iter().map(|(_, row)| row).collect();
     let card = format!(
-        "{state}\nCrew {alive}/{total}\n{drive_line}\nWeapons: {weapon_line}{round_lines}{repair_line}{module_lines}",
+        "{state}\nCrew {alive}/{total}\n{drive_line}{weapon_lines}{repair_line}{module_lines}",
     );
     set_text(text.reborrow(), &card);
 }
@@ -366,12 +260,14 @@ pub(crate) fn drive_rate_line(target: &crate::track::drive::DriveTarget) -> Stri
     )
 }
 
-/// `1`–`5` crew-bar input for the controlled tank: tap a seat to select it as the swap source, tap
+/// Alt + `1`–`5` crew-bar input for the controlled tank (the bare keys pick shells,
+/// [`Bindings::picked_round`]): tap a seat to select it as the swap source, tap
 /// a second to command the swap; re-tapping the source (or any seat while a swap is mid-flight)
 /// cancels. Selection is client-side state; only the resolved [`CrewSwap`] intent goes on the
 /// command — the sim starts (and validates) the actual swap. In [`TankDeviceSet`].
 fn crew_swap_input(
     keys: Res<ButtonInput<KeyCode>>,
+    bindings: Res<Bindings>,
     mut select: ResMut<CrewSelect>,
     mut tank: Query<(Entity, Option<&PendingSwap>, &mut TankCommand), With<Controlled>>,
     seats: Query<(Entity, &CrewStation, &VolumeOf)>,
@@ -383,6 +279,9 @@ fn crew_swap_input(
         KeyCode::Digit4,
         KeyCode::Digit5,
     ];
+    if !keys.any_pressed(bindings.crew_modifier) {
+        return;
+    }
     let Some(slot) = DIGITS.iter().position(|k| keys.just_pressed(*k)) else {
         return;
     };
@@ -418,7 +317,7 @@ fn crew_swap_input(
     }
 }
 
-/// Render the controlled tank's crew bar: `N: Seat` per seat in enum order, plus the occupant (when
+/// Render the controlled tank's crew bar: `Alt+N: Seat` per seat in enum order, plus the occupant (when
 /// foreign) and an out-of-action mark. The selected source is bracketed `[..]`; a pending swap marks both seats
 /// `~..~` and shows its countdown.
 fn update_crew_bar(
@@ -460,7 +359,7 @@ fn update_crew_bar(
             } else {
                 format!(" ({})", notes.join(", "))
             };
-            let mut cell = format!("{}: {}{}", i + 1, seat.label(), detail);
+            let mut cell = format!("Alt+{}: {}{}", i + 1, seat.label(), detail);
             if select.source == Some(*seat) {
                 cell = format!("[{cell}]");
             }
@@ -496,10 +395,6 @@ mod tests {
         };
         use bevy::ecs::system::RunSystemOnce;
         let mut world = World::new();
-        world.insert_resource(crate::WeaponClock(crate::sim_tick::SimTick::new(0)));
-        world.insert_resource(Time::<Fixed>::from_duration(
-            crate::sim_tick::SIM_STEP.timestep,
-        ));
         // Fixture: capture hides the HUD root; showing its card must inherit that decision.
         let root = world.spawn(Visibility::Hidden).id();
         let panel = world
@@ -650,119 +545,53 @@ mod tests {
             "RATE 99%"
         );
     }
-    const AUTO: FireCycle = FireCycle::Automatic {
-        cyclic: crate::sim_tick::TickSpan::duration(std::time::Duration::from_millis(80)),
-        belt_size: 150,
-        swap: crate::sim_tick::TickSpan::duration(std::time::Duration::from_millis(3500)),
-        tracer_every: 5,
-    };
-    const SINGLE: FireCycle = FireCycle::Single {
-        reload: crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(3)),
-    };
 
-    /// The crew-gate/no-fire state wins over every timer readout, in BOTH fire modes: a weapon that
-    /// can't fire reads `no-fire`, never a (frozen) reload or swap countdown. This is the regression
-    /// guard for the dry-belt MG whose swap timer froze on a gun with its crew out of action and showed a permanently
-    /// stuck `SWAP` countdown instead of `no-fire`.
+    /// One press of a digit does one thing: alone it picks a shell, and with Alt it takes a seat of
+    /// the crew bar. A player loading in a fight must not move the crew, nor the other way round.
     #[test]
-    fn no_fire_wins_over_frozen_timers() {
-        // Automatic, dry belt, gun crew out of action: the swap timer is frozen — must read `no-fire`.
-        assert_eq!(weapon_status(AUTO, true, 2.7, 0, true), "no-fire");
-        // Single, mid-reload, fire crew out of action: the reload is frozen — must read `no-fire`.
-        assert_eq!(weapon_status(SINGLE, true, 1.4, 0, true), "no-fire");
+    fn a_digit_picks_a_shell_or_with_alt_a_seat() {
+        use bevy::ecs::system::RunSystemOnce;
+        for alt in [None, Some(KeyCode::AltLeft), Some(KeyCode::AltRight)] {
+            let mut keys = ButtonInput::<KeyCode>::default();
+            keys.press(KeyCode::Digit2);
+            if let Some(alt) = alt {
+                keys.press(alt);
+            }
+            let round = Bindings::default().picked_round(&keys, &ButtonInput::default());
+            assert_eq!(round, alt.is_none().then_some(1), "{alt:?}");
+
+            let mut world = World::new();
+            world.insert_resource(keys);
+            world.init_resource::<Bindings>();
+            world.init_resource::<CrewSelect>();
+            let tank = world.spawn((Controlled, TankCommand::default())).id();
+            for seat in [CrewStation::Commander, CrewStation::Gunner] {
+                world.spawn((seat, VolumeOf(tank)));
+            }
+            world.run_system_once(crew_swap_input).unwrap();
+            let taken = world.resource::<CrewSelect>().source;
+            let second = CrewStation::Commander.max(CrewStation::Gunner);
+            assert_eq!(taken, alt.map(|_| second), "{alt:?}");
+        }
     }
 
-    /// The game's damage model: a paused gate is unavailable even at zero remaining work.
-    /// The player must never read READY or a running countdown for it. Fixture: a pause on
-    /// the completion boundary, in each mechanism's load phase.
-    #[test]
-    fn a_paused_load_is_explicit_even_at_its_completion_boundary() {
-        assert_eq!(weapon_status(SINGLE, false, 0.0, 0, true), "LOAD PAUSED");
-        assert_eq!(weapon_status(AUTO, false, 0.0, 0, true), "SWAP PAUSED");
-    }
-
-    /// The game's damage model: the readout names the fuze mode the next shot fires with, the
-    /// crew's pick or the default before any, and only for a round whose fuze lists more than one
-    /// mode; a weapon with one such round still shows its line. The crew steers the toggle by it: a
-    /// mutant that showed the default after a pick, bracketed a one-mode fuze, or hid the line of a
-    /// one-round weapon with a mode to pick would show the crew a setting the round does not carry.
+    /// The game's damage model: the crew steers the toggle by the mode this line names, so it
+    /// names the pick, or the default before any, and stays away for a round with one mode.
     #[test]
     fn the_readout_names_a_pickable_fuze_mode() {
-        let round = |key: &str| WeaponRound::resolve(key).expect("a shipped round");
-        let rounds = [round("88mm_APHE_ring"), round("88mm_HE")];
-        let (one_mode, two_modes) = (&rounds[0].name, &rounds[1].name);
+        let rounds = ["88mm_APHE_ring", "88mm_HE"]
+            .map(|key| WeaponRound::resolve(key).expect("a shipped round"));
         assert_eq!(rounds[0].fuze_modes().len(), 1, "fixture: a one-mode fuze");
         let modes = rounds[1].fuze_modes();
-        let line = |load: WeaponLoad| round_line("Gun", &rounds, &load);
+        let named = |mode: usize| Some(format!("{} [{}]", rounds[1].name, modes[mode].name));
+        let picks = FuzePicks::of(&rounds);
+        assert_eq!(fuze_line(&rounds, &picks, 0), None);
+        let default = usize::from(rounds[1].round.fuze_mode);
+        assert_eq!(fuze_line(&rounds, &picks, 1), named(default));
+        let picks = picks.toggled(&rounds, 1).expect("several modes");
         assert_eq!(
-            line(WeaponLoad {
-                loaded: 0,
-                selected: 1,
-                ..default()
-            }),
-            Some(format!(
-                "Gun round: {one_mode}   next: {two_modes} [{}]",
-                modes[usize::from(rounds[1].round.fuze_mode)].name
-            )),
-        );
-        assert_eq!(
-            line(WeaponLoad {
-                loaded: 1,
-                selected: 1,
-                fuze_modes: vec![0, 1],
-            }),
-            Some(format!("Gun round: {two_modes} [{}]", modes[1].name)),
-        );
-        assert!(
-            round_line("Gun", &rounds[1..], &WeaponLoad::default()).is_some(),
-            "a one-round weapon with a mode to pick shows its line"
-        );
-    }
-
-    /// The round readout a player steers the selector by: a weapon with a choice names the loaded
-    /// round, and names the selection only while it differs, i.e. while it waits for the next load.
-    /// A mutant that showed the selection as loaded would tell the player a round is chambered
-    /// that the next shot does not fire; a one-round weapon shows no line at all.
-    #[test]
-    fn a_weapon_with_a_choice_names_the_loaded_round_and_a_pending_selection() {
-        let round = |key: &str| WeaponRound::resolve(key).expect("a shipped round");
-        let choice = [round("88mm_AP"), round("88mm_APCR")];
-        let (first, second) = (&choice[0].name, &choice[1].name);
-        assert_eq!(
-            round_line(
-                "Gun",
-                &choice,
-                &WeaponLoad {
-                    loaded: 0,
-                    selected: 0,
-                    fuze_modes: Vec::new(),
-                }
-            ),
-            Some(format!("Gun round: {first}")),
-        );
-        assert_eq!(
-            round_line(
-                "Gun",
-                &choice,
-                &WeaponLoad {
-                    loaded: 0,
-                    selected: 1,
-                    fuze_modes: Vec::new(),
-                }
-            ),
-            Some(format!("Gun round: {first}   next: {second}")),
-        );
-        assert_eq!(
-            round_line(
-                "Gun",
-                &choice[..1],
-                &WeaponLoad {
-                    loaded: 0,
-                    selected: 0,
-                    fuze_modes: Vec::new(),
-                }
-            ),
-            None,
+            fuze_line(&rounds, &picks, 1),
+            named((default + 1) % modes.len())
         );
     }
 }

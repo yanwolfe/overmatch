@@ -22,6 +22,7 @@
 //!   frame loop only drains finished replies.
 //! - **Contract.** `backend/README.md` and `backend/contract/*.json`, held by [`contract`]'s tests.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use bevy::prelude::*;
@@ -30,6 +31,7 @@ use lightyear::prelude::client::{Connected, NetcodeClient};
 use crate::flow::Flow;
 
 mod contract;
+mod failure;
 mod leave_ui;
 mod lobby_ui;
 mod picker;
@@ -39,18 +41,17 @@ mod worker;
 
 use contract::LocationsResponse;
 pub(super) use lobby_ui::connection_failure_label;
-#[cfg(test)]
-pub(super) use lobby_ui::printable;
 use picker::PingTable;
 pub(super) use ticket::ReadyMatch;
-use ticket::{JoinFlow, Phase, StatusEvent};
+use ticket::{JoinFlow, Phase, StatusEvent, StatusOutcome};
 use worker::{Reply, WorkerLink};
 
 /// A ticket came back ready: connect to this match.
 #[derive(Message, Debug, Clone, Copy)]
 pub(super) struct MatchReady(pub(super) ReadyMatch);
 
-/// `net::client` closed the match's link; the lobby is idle again.
+/// `net::client` closed the match's link; the lobby is idle again. A cause is in the player's words
+/// ([`ServerGone::told`]).
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
 pub(super) enum MatchClosed {
     /// The match never took the player; shown as a failed join.
@@ -61,7 +62,8 @@ pub(super) enum MatchClosed {
     Left,
 }
 
-/// Terminal outside-input and transport causes, retained locally until their presentation.
+/// Terminal outside-input and transport causes, retained locally until their presentation: to the
+/// log by `Display`, to the player by [`ServerGone::told`].
 /// This message is not part of the wire protocol.
 #[derive(Message, Debug, Clone)]
 pub(super) enum ServerGone {
@@ -71,9 +73,34 @@ pub(super) enum ServerGone {
     TickStamp(super::tick_stamp::StampRefusal),
     Stream(super::view_clock::StreamRefusal),
     Admission(super::admission::JoinRefusal),
+    /// The Worker's reason.
     Matchmaking(String),
     Unreachable,
     StoppedAnswering,
+}
+
+impl ServerGone {
+    /// What happened and what to do, in the player's words.
+    pub(super) fn told(&self) -> Cow<'static, str> {
+        match self {
+            Self::Construction(_)
+            | Self::Debris(_)
+            | Self::Tank(_)
+            | Self::TickStamp(_)
+            | Self::Stream(_) => "The server sent something this version of the game can't use. \
+                                  Join another match, and update the game if it happens again."
+                .into(),
+            Self::Admission(cause) => cause.message(),
+            Self::Matchmaking(_) => "The match's server has stopped. Join another match.".into(),
+            Self::Unreachable => {
+                "The match's server does not answer. Try again, or tick another region.".into()
+            }
+            Self::StoppedAnswering => {
+                "The server stopped answering. Check your internet connection, then join again."
+                    .into()
+            }
+        }
+    }
 }
 
 impl std::fmt::Display for ServerGone {
@@ -104,7 +131,8 @@ pub(super) fn leave_ui_plugin(app: &mut App) {
 #[derive(Debug, Clone, PartialEq)]
 enum Locations {
     Loading,
-    Failed(String),
+    /// Why there is no list, in the player's words.
+    Failed(&'static str),
     Loaded(LocationsResponse),
 }
 
@@ -230,38 +258,43 @@ fn receive_replies(
                 }
                 lobby.locations = Locations::Loaded(response);
             }
-            Reply::Locations(Err(reason)) => {
-                warn!("matchmaking: locations unavailable: {reason}");
-                lobby.locations = Locations::Failed(reason);
+            Reply::Locations(Err(failure)) => {
+                warn!("matchmaking: locations unavailable: {failure}");
+                lobby.locations = Locations::Failed(failure.told());
             }
             Reply::Ping { id, estimate } => {
                 lobby.pings.insert(id, estimate);
             }
             Reply::Joined { generation, result } => {
-                if let Err(reason) = &result {
-                    warn!("matchmaking: join refused: {reason}");
+                if let Err(failure) = &result {
+                    warn!("matchmaking: join failed: {failure}");
                 }
                 lobby.flow.joined(generation, result, now);
             }
             Reply::Status {
                 generation,
                 outcome,
-            } => match lobby.flow.status(generation, outcome, now) {
-                StatusEvent::Ready(match_) => {
-                    info!("matchmaking: ticket ready — server {}", match_.addr);
-                    ready.write(MatchReady(match_));
+            } => {
+                if let StatusOutcome::Rejected(failure) | StatusOutcome::Transient(failure) =
+                    &outcome
+                {
+                    warn!("matchmaking: no news of the ticket: {failure}");
                 }
-                StatusEvent::Failed => {
-                    if let Some(reason) = lobby.flow.failure() {
+                match lobby.flow.status(generation, outcome, now) {
+                    StatusEvent::Ready(match_) => {
+                        info!("matchmaking: ticket ready — server {}", match_.addr);
+                        ready.write(MatchReady(match_));
+                    }
+                    StatusEvent::Unplaced(reason) => {
                         warn!("matchmaking: ticket failed: {reason}");
                     }
+                    // Logged where the link is closed.
+                    StatusEvent::ServerGone(reason) => {
+                        gone.write(ServerGone::Matchmaking(reason));
+                    }
+                    StatusEvent::Nothing => {}
                 }
-                StatusEvent::ServerGone(reason) => {
-                    warn!("matchmaking: the match's server is gone: {reason}");
-                    gone.write(ServerGone::Matchmaking(reason));
-                }
-                StatusEvent::Nothing => {}
-            },
+            }
         }
     }
     apply_default_selection(&mut lobby);
@@ -283,8 +316,8 @@ fn apply_default_selection(lobby: &mut Lobby) {
 fn take_closed(mut closed: MessageReader<MatchClosed>, mut lobby: ResMut<Lobby>) {
     for closed in closed.read() {
         match closed {
-            MatchClosed::Unreachable(reason) => lobby.flow.connection_failed(reason.clone()),
-            MatchClosed::Ended(reason) => lobby.flow.match_ended(reason.clone()),
+            MatchClosed::Unreachable(told) => lobby.flow.connection_failed(told),
+            MatchClosed::Ended(told) => lobby.flow.match_ended(told),
             MatchClosed::Left => lobby.flow.left(),
         }
     }
@@ -355,7 +388,7 @@ fn primary_click(entity: Entity) -> PointerClick {
     }
 }
 
-/// Test seam: why the last join failed, if it did.
+/// Test seam: what the lobby says of why the last join failed, if it did.
 #[cfg(test)]
 pub(super) fn join_failure(world: &World) -> Option<String> {
     world.resource::<Lobby>().flow.failure().map(str::to_owned)
@@ -370,7 +403,7 @@ pub(super) fn ready_fixture(world: &mut World, ready: ReadyMatch) {
     let generation = flow.join(0.0).expect("the fixture lobby starts idle");
     flow.joined(generation, Ok("fixture-ticket".into()), 0.0);
     assert_eq!(
-        flow.status(generation, ticket::StatusOutcome::Ready(ready), 0.0),
+        flow.status(generation, StatusOutcome::Ready(ready), 0.0),
         StatusEvent::Ready(ready)
     );
     world.write_message(MatchReady(ready));

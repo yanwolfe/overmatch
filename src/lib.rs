@@ -122,6 +122,9 @@ mod keyed_map;
 /// A kind of tank: everything one tank folder says, finished before play. Every tank carries its
 /// own (`.agents/docs/design/tank-kinds.md`).
 mod kind;
+/// How the player sees the guns being loaded: the reticle's arcs and seconds, the card of shells
+/// with the pile of ready ones, and the machine guns' belts.
+mod loading_hud;
 /// Capture-plan LOD inspection: certified fine/coarse shoe pairs at each reachable switch range.
 mod lod_showcase;
 /// Select/parse `assets/maps/<id>/level.json` once: terrain, placements and export coordinates.
@@ -760,9 +763,8 @@ impl Plugin for ClientPlugin {
             sight::plugin,
             // The range the player has set, kept on the controlled sight's scale.
             firecontrol::client_plugin,
-            // The tank-state HUD and the controlled tank's crew bar + `1`–`5` swap input.
-            hud::plugin,
-            crew_ui::plugin,
+            // The tank-state HUD and the controlled tank's crew bar + its swap input.
+            (hud::plugin, crew_ui::plugin, loading_hud::plugin),
             // Impact dust puffs — every landed round reads at the target (view-only, ADR-0014).
             vfx::plugin,
             // Live tracks: the kinematic-wrap belt + wheel/sprocket animation on the presented
@@ -836,8 +838,7 @@ impl Plugin for NetClientPlugin {
             aim::client_plugin,
             sight::plugin,
             firecontrol::client_plugin,
-            hud::plugin,
-            crew_ui::plugin,
+            (hud::plugin, crew_ui::plugin, loading_hud::plugin),
             // One cursor system; connect/death/sight owners declare presence into the shared
             // overlay priority/z-order and input/scrim rules.
             overlay::plugin,

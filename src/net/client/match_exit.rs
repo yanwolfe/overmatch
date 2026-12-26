@@ -339,10 +339,7 @@ fn an_ended_match_tells_the_player_its_server_was_lost() {
     assert!(
         world.query::<&Text>().iter(world).any(|text| {
             let message = text.0.to_ascii_lowercase();
-            message.contains("match server lost")
-                && text
-                    .0
-                    .contains(&crate::net::matchmaking::printable(&reason))
+            message.contains("match server lost") && text.0.contains(&reason)
         }),
         "the lobby must tell the returning player their match server was lost and why"
     );
@@ -448,10 +445,7 @@ fn a_tank_the_server_does_not_field_is_refused_with_its_cause() {
     }
     assert!(links(&mut client).is_empty(), "the refused link is removed");
     assert_eq!(flow(&client), Flow::Lobby);
-    let shown = format!(
-        "Couldn't join: {}",
-        crate::net::matchmaking::printable(&cause)
-    );
+    let shown = format!("Couldn't join: {cause}");
     let world = client.world_mut();
     assert!(
         world

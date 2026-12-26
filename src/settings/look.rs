@@ -52,7 +52,8 @@ pub(super) struct SettingsLook {
     pub(super) pixel_budget: Ladder<f32>,
     pub(super) frame_cap: Ladder<u16>,
     pub(super) ui_scale: Ladder<u16>,
-    pub(super) volume_step: Sourced<u16>,
+    pub(super) reticle_size: Ladder<u16>,
+    pub(super) volume: Ladder<u16>,
     pub(super) defaults: Defaults,
     pub(super) presets: [Sourced<Look>; 4],
     pub(super) page: PageLook,
@@ -82,6 +83,37 @@ impl Ladder<u16> {
     pub(super) fn stops(&self) -> u16 {
         1 + (self.max.0 - self.min.0) / self.step.0
     }
+
+    /// `value` percent as a multiplier, inside the offered range.
+    pub(super) fn factor(&self, value: u16) -> f32 {
+        f32::from(value.clamp(self.min.0, self.max.0)) / 100.0
+    }
+
+    pub(super) fn percent(&self, value: u16) -> String {
+        format!("{}%", value.clamp(self.min.0, self.max.0))
+    }
+
+    fn at_stop(&self, stop: u16) -> u16 {
+        self.min.0 + stop.min(self.stops() - 1) * self.step.0
+    }
+
+    /// One keyboard step from `value`, saturating at both ends.
+    pub(super) fn stepped(&self, value: u16, delta: i32) -> u16 {
+        let last = i32::from(self.stops()) - 1;
+        let stop = (i32::from(self.nearest_stop(value)) + delta).clamp(0, last);
+        self.at_stop(stop as u16)
+    }
+
+    /// Where the slider's handle sits for `value`, `0.0..=1.0`.
+    pub(super) fn fraction(&self, value: u16) -> f32 {
+        f32::from(self.nearest_stop(value)) / f32::from(self.stops() - 1)
+    }
+
+    /// The value a drag to `fraction` lands on.
+    pub(super) fn at_fraction(&self, fraction: f32) -> u16 {
+        let last = f32::from(self.stops() - 1);
+        self.at_stop((fraction.clamp(0.0, 1.0) * last).round() as u16)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -105,6 +137,7 @@ pub(super) struct Defaults {
     pub(super) lod_pixel_budget: Sourced<PixelBudget>,
     pub(super) frame_cap: Sourced<FrameCap>,
     pub(super) ui_scale: Sourced<UiScalePercent>,
+    pub(super) reticle_size: Sourced<ReticleSizePercent>,
     pub(super) volume: Sourced<VolumePercent>,
 }
 
@@ -262,11 +295,14 @@ impl SettingsLook {
                 "author finite positive min < max and a positive step dividing the span into representable stops",
             ));
         }
-        for (field, ladder, extra_stop) in [
-            ("frame_cap", &self.frame_cap, 1_u32),
-            ("ui_scale", &self.ui_scale, 0_u32),
+        // Only the volume may reach 0: a frame cap of 0 means none, and a page or reticle of 0% is gone.
+        for (field, ladder, least, extra_stop) in [
+            ("frame_cap", &self.frame_cap, 1, 1_u32),
+            ("ui_scale", &self.ui_scale, 1, 0_u32),
+            ("reticle_size", &self.reticle_size, 1, 0_u32),
+            ("volume", &self.volume, 0, 0_u32),
         ] {
-            if ladder.min.0 == 0
+            if ladder.min.0 < least
                 || ladder.max.0 <= ladder.min.0
                 || ladder.step.0 == 0
                 || (ladder.max.0 - ladder.min.0) % ladder.step.0 != 0
@@ -276,16 +312,18 @@ impl SettingsLook {
             {
                 return Err(refuse(
                     field,
-                    "author positive min < max and a positive step dividing the span into representable stops",
+                    &format!(
+                        "author {least} <= min < max and a positive step dividing the span into representable stops"
+                    ),
                 ));
             }
-        }
-        if self.volume_step.0 == 0 || !VolumePercent::FULL.is_multiple_of(self.volume_step.0) {
-            return Err(refuse("volume_step", "author a positive step dividing 100"));
         }
         if !(self.pixel_budget.min.0..=self.pixel_budget.max.0)
             .contains(&self.defaults.lod_pixel_budget.0.0)
             || !(self.ui_scale.min.0..=self.ui_scale.max.0).contains(&self.defaults.ui_scale.0.0)
+            || !(self.reticle_size.min.0..=self.reticle_size.max.0)
+                .contains(&self.defaults.reticle_size.0.0)
+            || !(self.volume.min.0..=self.volume.max.0).contains(&self.defaults.volume.0.0)
             || (self.defaults.frame_cap.0.0 != 0
                 && !(self.frame_cap.min.0..=self.frame_cap.max.0)
                     .contains(&self.defaults.frame_cap.0.0))
@@ -476,8 +514,14 @@ mod tests {
         data.ui_scale.max.0 = data.ui_scale.min.0;
         refused(data, "ui_scale");
         let mut data = decoded();
-        data.volume_step.0 = 30;
-        refused(data, "volume_step");
+        data.reticle_size.step.0 = 0;
+        refused(data, "reticle_size");
+        let mut data = decoded();
+        data.volume.step.0 = data.volume.max.0 - 1;
+        refused(data, "volume");
+        let mut data = decoded();
+        data.defaults.volume.0.0 = data.volume.max.0 + 1;
+        refused(data, "defaults");
         let mut data = decoded();
         data.defaults.lod_pixel_budget.0.0 = f32::NAN;
         refused(data, "defaults");

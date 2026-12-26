@@ -4,7 +4,7 @@
 
 **What goes wrong.** To save work, the game swaps each part of a tank for a simpler copy as it gets farther away. The copies keep the shape to a few millimetres, but nothing checks how light falls on them, and the tool that makes them leaves each small face leaning its own way. That is the crumple. Swaps start at 8 metres, so your own tank wears it.
 
-**What will look different.** Hull, turret, gun and fittings are always drawn as built. Only road wheels and track shoes change, at roughly 80 metres, into plainer shapes built from the same measurements: fewer holes and grooves, never crumpled.
+**What will look different.** Hull, turret, gun and fittings are always drawn as built. Only road wheels and track shoes change, farther out (the distances are below), into plainer shapes built from the same measurements: fewer holes and grooves, never crumpled.
 
 **What it costs.** More work on distant tanks: an estimated half to two milliseconds a frame with thirty tanks in view. Measuring that comes first.
 
@@ -60,4 +60,17 @@ One ADR replaces 0036 once step 3 is judged.
 - *The normal-weighing reducer everywhere:* best on castings, but nothing says where a differently lit level may appear.
 - *Gating normals when cutting:* nothing is cut.
 - *Vanishing fittings:* a bare-steel cable takes its colour with it. *Shadows cut at 40 m:* pays by losing shadows. *Triangle gate, tree levels, crossfade:* no measured need.
-- *LOW at 1 px:* a taste. On LOW the far wheel arrives about 22 m out (DERIVED, 810 lines), just past the player's own tank: judge it in step 3.
+- *LOW at 1 px:* a taste, judged in step 3.
+
+**Where each far shape takes over**
+
+The gap between the two surfaces is MEASURED by the build; the distances are DERIVED from it at 45°, the part's own radius added. LOW draws three quarters of the screen's lines and allows two pixels where the other presets allow one.
+
+| Part | Gap | 1440 lines | 1080 lines | LOW, 1440 | LOW, 1080 |
+|---|---|---|---|---|---|
+| T-34-85, road wheel | 46.3 mm | 81 m | 61 m | 31 m | 23 m |
+| T-34-85, track | 26.4 mm | 46 m | 35 m | 18 m | 13 m |
+| Tiger I, road wheel | 13.1 mm | 23 m | 18 m | 9 m | 6.9 m |
+| Tiger I, track | 31.2 mm | 55 m | 41 m | 21 m | 16 m |
+
+At the 18 m orbit (READ, above) the player's own tank therefore wears far parts on LOW: the track of both tanks at 1080 lines, the T-34-85's at 1440, and the Tiger's wheels at either; the Tiger's wheels at 1080 lines on the other presets as well. Whether that shows is for the owner's eye.

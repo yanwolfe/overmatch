@@ -11,6 +11,7 @@ use bevy::prelude::*;
 pub(crate) mod battle;
 mod gunner;
 mod integrity;
+pub(crate) mod loading;
 mod model;
 // `pub(crate)` for its spawn POINTS: `terrain_grid`'s spawn regression test asserts every
 // shipped spawn point in one place (see `every_shipped_spawn_point_lands_above_the_shipped_terrain`).
@@ -23,6 +24,7 @@ mod view;
 
 pub use gunner::GunnerView;
 pub(crate) use integrity::authored_attachment;
+pub use loading::{WeaponGate, WeaponGateState};
 #[cfg(test)]
 pub use model::WeaponState;
 pub(crate) use model::rig_world_pose;
@@ -31,9 +33,9 @@ pub(crate) use model::rig_world_pose;
     reason = "the model's facade list; each target and feature set reaches a different subset"
 )]
 pub use model::{
-    CommanderView, Controlled, EngineSound, Hull, Muzzle, Rig, Roadwheel, Tank, TankRoot,
-    TankServos, TankSim, TankViews, TrackSide, Turret, TurretBody, ViewKind, Weapon, WeaponGate,
-    WeaponGateState, WeaponIndex, WeaponLoad, WeaponLoads, WeaponRound, WeaponTiming,
+    CommanderView, Controlled, EngineSound, FuzePicks, Hull, Muzzle, Rig, Roadwheel, Tank,
+    TankRoot, TankServos, TankSim, TankViews, TrackSide, Turret, TurretBody, ViewKind, Weapon,
+    WeaponFuzes, WeaponIndex, WeaponRound, WeaponSlots,
 };
 pub(crate) use model::{HullBody, controlled_one, explicit_mass};
 pub use scenario::{client_plugin, sp_spawn_plugin};

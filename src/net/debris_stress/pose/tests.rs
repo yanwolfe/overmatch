@@ -7,7 +7,7 @@ use lightyear::prelude::*;
 
 use super::*;
 use crate::net::debris_stress::debris_pose_lerp;
-use crate::net::matchmaking::MatchClosed;
+use crate::net::matchmaking::{MatchClosed, ServerGone};
 use crate::net::test_harness::lock_real_udp_test;
 
 /// Replica interpolation may only see finite positions and unit rotations. Fixture coordinates
@@ -97,6 +97,7 @@ fn malformed_updates_are_visibly_refused_before_interpolation() {
         .id();
     let mut corrupted = false;
     let mut refused = false;
+    let told = ServerGone::Debris(PoseRefusal::Rotation).told();
     let mut closed = MessageCursor::<MatchClosed>::default();
     for _ in 0..2000 {
         server.update();
@@ -128,10 +129,7 @@ fn malformed_updates_are_visibly_refused_before_interpolation() {
             .collect();
         if !causes.is_empty() {
             assert!(corrupted, "a valid stream must not be refused");
-            assert_eq!(
-                causes,
-                vec![MatchClosed::Ended(PoseRefusal::Rotation.to_string())]
-            );
+            assert_eq!(causes, vec![MatchClosed::Ended(told.to_string())]);
             refused = true;
             break;
         }
@@ -166,17 +164,14 @@ fn malformed_updates_are_visibly_refused_before_interpolation() {
             .world()
             .resource::<crate::net::client::ClosedConnection>()
             .cause,
-        Some(crate::net::matchmaking::ServerGone::Debris(
-            PoseRefusal::Rotation
-        ))
+        Some(ServerGone::Debris(PoseRefusal::Rotation))
     ));
-    let cause = PoseRefusal::Rotation.to_string();
     assert!(
         client
             .world_mut()
             .query::<&Text>()
             .iter(client.world())
-            .any(|text| text.0.contains(&crate::net::matchmaking::printable(&cause))),
-        "the production lobby tells the player why the stream was refused"
+            .any(|text| text.0.contains(&*told)),
+        "the production lobby tells the player what happened"
     );
 }
