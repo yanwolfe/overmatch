@@ -844,12 +844,14 @@ class RefusalsLeaveTheModelAlone(unittest.TestCase):
 
     def test_a_consumer_refusal_on_the_baked_candidate_refuses_after_the_encode(self):
         """The last stage before the candidate is staged. Injected through a `cargo` that
-        refuses its third call — canon, raw candidate, baked candidate."""
+        refuses its third run — canon, raw candidate, baked candidate. The build queue's own
+        questions to cargo are not runs."""
         counter = os.path.join(_WORK, "cargo-calls")
         if os.path.exists(counter):
             os.remove(counter)
         cargo = shim("cargo", (
             "#!/bin/sh\n"
+            "[ \"$1\" = run ] || exec '{cargo}' \"$@\"\n"
             "count=$(cat '{counter}' 2>/dev/null || echo 0)\n"
             "count=$((count + 1))\n"
             "echo \"$count\" > '{counter}'\n"

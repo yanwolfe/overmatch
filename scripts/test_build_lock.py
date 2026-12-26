@@ -260,6 +260,41 @@ class SerialCargoPressureTests(SerialCargoFixture):
                 self.assertFalse(self.log.exists())
 
 
+class SerialCargoStdoutTests(SerialCargoFixture):
+    def test_a_worktree_s_first_build_prints_only_what_cargo_prints(self):
+        # Invariant: the queue adds nothing to cargo's stdout, the warm-up of a new worktree included: the
+        # asset door takes the canon file from it. Mutant killed: the warm-up's report left on stdout.
+        tree = self.root / "tree"
+        for command in (["add", "Cargo.toml"], ["commit", "-qm", "fixture"], ["worktree", "add", "-q", str(tree)]):
+            subprocess.run(["git", "-c", "user.name=f", "-c", "user.email=f", *command], cwd=self.repo,
+                           env=self.env, check=True)
+        warm = self.root / "disk/warm-target.sh"
+        warm.parent.mkdir()
+        warm.write_text("#!/bin/sh\necho warmed\n")
+        warm.chmod(0o755)
+        self.set_level(1)
+        self.set_cargo("echo built")
+        build = subprocess.run([str(self.script), "build"], cwd=tree, env=self.env, capture_output=True,
+                               text=True, timeout=30)
+        self.assertEqual((build.returncode, build.stdout), (0, "built\n"), build.stderr)
+        self.assertIn("warmed", build.stderr)
+
+
+class SerialCargoHostedTests(SerialCargoFixture):
+    def test_off_the_mac_cargo_starts_at_once_with_the_same_arguments(self):
+        # Invariant: a script that compiles through the queue also runs on a hosted Linux runner, which
+        # has no lockf and no memory pressure to read, and builds the same profile there. The asset
+        # check relies on it. Mutants killed: the queue entered on Linux (the pressure is read); the
+        # `test` profile chosen only on the Mac (the arguments differ); cargo's status lost.
+        self.stand_in("uname", "echo Linux")
+        self.set_cargo(f'echo "$@" >"{self.marker}"; exit 3')
+        status, stderr = self.finish("test", "--lib")
+        self.assertEqual((status, stderr), (3, ""))
+        self.assertEqual(self.marker.read_text(), "test --profile edit --lib\n")
+        self.assertEqual(self.read_count(), 0)
+        self.assertFalse(self.log.exists(), "the queue logged a build it did not hold")
+
+
 class SerialCargoMemoryTests(SerialCargoFixture):
     # Fixture numbers: each process of a fake build holds HELD_MB of incompressible memory.
     HELD_MB = 60

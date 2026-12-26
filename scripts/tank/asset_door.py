@@ -71,6 +71,9 @@ from report import Check, Finding, Severity, Stage, Subject, SubjectKind  # noqa
 #: certified candidate and is reachable only through `chain(..., stage_to=)` — `build.py`'s call.
 MODES = ("lint", "verify")
 
+#: The build queue, which every compile goes through. Absolute: a stage runs from the root it is given.
+SERIAL_CARGO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "serial-cargo")
+
 #: The Blender half, run once per invocation.
 SOURCE_PASS = os.path.join(".agents", "blender", "export_tank.py")
 
@@ -535,7 +538,7 @@ def registry_of(blend: str) -> str:
 
 def contract(registry: str, *arguments) -> List[str]:
     """The consumer contract's command line, with the registry it reads substances from."""
-    return ["cargo", "run", "--quiet", "--bin", "asset_verify", "--",
+    return [SERIAL_CARGO, "run", "--quiet", "--bin", "asset_verify", "--",
             "--registry", registry] + list(arguments)
 
 

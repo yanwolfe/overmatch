@@ -329,6 +329,7 @@ src/exact.rs tank tree
 src/substances.rs tank tree
 src/bin/asset_verify.rs tank tree
 scripts/encode-tank-ktx2.sh tank
+scripts/serial-cargo tank
 scripts/tank/asset_door.py tank
 scripts/tank/build.py tank
 scripts/tank/trio.py tank
