@@ -1,5 +1,5 @@
 //! The Garage's eye: a camera of its own that fills the window while the start screen shows, and the
-//! walk a drag takes it on. It looks at the middle of the stand from wherever it stands.
+//! walk a drag takes it on. It looks at the tank from wherever it stands.
 //!
 //! The player's camera is not borrowed: its writers, its captors and its listener stay as they are,
 //! and it goes dark for as long as the Garage shows ([`hand_over`]). It stays the declared
@@ -14,22 +14,33 @@ use bevy::window::PrimaryWindow;
 
 use super::room::{self, Walk, in_game};
 use crate::camera::window_view;
-use crate::flow::Flow;
+use crate::flow::{Flow, FlowScoped};
 use crate::render_policy::CameraProfile;
+use crate::settings::Settings;
 use crate::view::PlayerView;
 
 /// Resolution: how far off an edge of the walk a place still counts as on it, metres.
 const ON_THE_WALK: f32 = 1e-3;
 
-/// Where the eye stands on the walk.
-#[derive(Component, Clone, Copy, Debug)]
+/// Where the eye stands on the walk, kept from one visit to the next.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Eye {
     /// Metres round the rectangle, growing to the eye's own right.
     along: f32,
     height: f32,
 }
 
+/// The eye's camera.
+#[derive(Component)]
+pub(super) struct EyeCamera;
+
 impl Eye {
+    /// The place the Garage first opens at.
+    pub(crate) fn opening() -> Self {
+        Self::at(room::get().walk.opening.0)
+            .expect("the room's data refuses an opening off the walk")
+    }
+
     /// The eye at a place `(x, y, z)` of the room's file; `None` off its walk.
     pub(crate) fn at(place: (f32, f32, f32)) -> Option<Self> {
         Self::on(&room::get().walk, place)
@@ -42,11 +53,11 @@ impl Eye {
         Some(Self { along, height })
     }
 
-    fn pose(self) -> Transform {
+    pub(super) fn pose(self) -> Transform {
         let room = room::get();
         let at = room.walk.place(self.along);
         Transform::from_translation(in_game(at.x, at.y, self.height))
-            .looking_at(room.stand.centre.0.0, Vec3::Y)
+            .looking_at(room.stand.over(room.walk.looks_at.0), Vec3::Y)
     }
 }
 
@@ -63,7 +74,7 @@ impl Walk {
         std::array::from_fn(|edge| (corners[edge], corners[(edge + 1) % 4]))
     }
 
-    fn length(&self) -> f32 {
+    pub(super) fn length(&self) -> f32 {
         self.edges()
             .iter()
             .map(|(from, to)| from.distance(*to))
@@ -95,30 +106,47 @@ impl Walk {
         }
         None
     }
+
+    /// How far it is from `from` to the rectangle's edge toward `way`, metres; below zero from
+    /// outside it.
+    pub(super) fn out(&self, from: Vec2, way: Vec2) -> f32 {
+        let (low, high) = (
+            vec2(self.x.0.low, self.y.0.low),
+            vec2(self.x.0.high, self.y.0.high),
+        );
+        let ahead = Vec2::select(way.cmplt(Vec2::ZERO), from - low, high - from);
+        (ahead / way.abs()).min_element()
+    }
 }
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_systems(Startup, open)
-        .add_systems(OnEnter(Flow::Lobby), hand_over)
+    app.insert_resource(Eye::opening())
+        .add_systems(OnEnter(Flow::Lobby), (hand_over, open))
         .add_systems(OnExit(Flow::Lobby), hand_over)
-        .add_systems(Update, look);
+        .add_systems(Update, look.run_if(resource_changed::<Eye>));
 }
 
-/// The camera waits dark from startup, when the player's settings are first given out.
-fn open(mut images: ResMut<Assets<Image>>, mut commands: Commands) {
+/// The camera lives as long as the start screen shows: one that waited dark would hold the textures
+/// of its last frame through every Battle.
+fn open(
+    eye: Res<Eye>,
+    settings: Res<Settings>,
+    mut images: ResMut<Assets<Image>>,
+    mut commands: Commands,
+) {
     let room = room::get();
-    let eye =
-        Eye::at(room.walk.opening.0).expect("the room's data refuses an opening off the walk");
     commands.spawn((
         Name::new("Garage eye"),
-        window_view(),
+        EyeCamera,
+        FlowScoped(Flow::Lobby),
+        window_view(*settings),
         Camera {
-            is_active: false,
             // Before the player's, so no two cameras of the window tie.
             order: -1,
             clear_color: ClearColorConfig::Custom(Color::BLACK),
             ..default()
         },
+        IsDefaultUiCamera,
         CameraProfile::Garage,
         Exposure {
             ev100: room.exposure_ev100.0,
@@ -129,14 +157,13 @@ fn open(mut images: ResMut<Assets<Image>>, mut commands: Commands) {
         }),
         // Without one its pipelines would be others than the warm-up built (`sky::settled`).
         room.bounce.light(&mut images),
-        // The bounce is all the indirect light there is: without this, Bevy's global 80 cd/m2, nothing
-        // to a Battle's daylight, would drown a night's lamps.
+        // The bounce is all the indirect light there is: Bevy's global 80 cd/m2 would drown a night's
+        // lamps.
         AmbientLight {
             brightness: 0.0,
             ..default()
         },
         eye.pose(),
-        eye,
     ));
 }
 
@@ -145,16 +172,16 @@ fn open(mut images: ResMut<Assets<Image>>, mut commands: Commands) {
 /// where none is marked.
 fn hand_over(
     flow: Res<State<Flow>>,
-    mut views: Query<(Entity, &mut Camera, Has<Eye>), Or<(With<Eye>, With<PlayerView>)>>,
+    mut views: Query<(Entity, &mut Camera), With<PlayerView>>,
     mut commands: Commands,
 ) {
     let garage = *flow.get() == Flow::Lobby;
-    for (view, mut camera, is_eye) in &mut views {
-        camera.is_active = is_eye == garage;
-        if camera.is_active {
-            commands.entity(view).insert(IsDefaultUiCamera);
-        } else {
+    for (view, mut camera) in &mut views {
+        camera.is_active = !garage;
+        if garage {
             commands.entity(view).remove::<IsDefaultUiCamera>();
+        } else {
+            commands.entity(view).insert(IsDefaultUiCamera);
         }
     }
 }
@@ -165,7 +192,7 @@ fn hand_over(
 pub(crate) fn drag(
     drag: On<PointerDrag>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut eyes: Query<&mut Eye>,
+    mut eye: ResMut<Eye>,
 ) {
     if drag.original_event_target() != drag.entity || drag.button != PointerButton::Primary {
         return;
@@ -173,9 +200,6 @@ pub(crate) fn drag(
     let Some(window) = crate::state::primary_window(windows.single()) else {
         return; // The window is closing.
     };
-    let mut eye = eyes
-        .single_mut()
-        .expect("the Garage opens its one eye at startup");
     let room::Room {
         walk, drag: hand, ..
     } = room::get();
@@ -186,8 +210,8 @@ pub(crate) fn drag(
     eye.height = (eye.height + drawn.y * up).clamp(heights.low, heights.high);
 }
 
-fn look(mut eyes: Query<(&Eye, &mut Transform), Changed<Eye>>) {
-    for (eye, mut transform) in &mut eyes {
+fn look(eye: Res<Eye>, mut cameras: Query<&mut Transform, With<EyeCamera>>) {
+    for mut transform in &mut cameras {
         *transform = eye.pose();
     }
 }

@@ -30,7 +30,8 @@ const NOT_FIELDED: &str = "Your saved tank is not in this version.";
 const UNREADABLE: &str = "Your saved tank could not be read.";
 
 /// The room, for [`Flow::Lobby`](crate::flow::Flow). Mounted beside `kind::look::plugin`, whose looks
-/// the stand shows.
+/// the stand shows, by the matchmaking client alone: a direct client's own screen covers the window
+/// there (`net::client::install_direct_connect_screen`).
 pub(crate) fn plugin(app: &mut App) {
     crate::flow::require(app, "garage");
     app.add_plugins((room::plugin, eye::plugin, stand::plugin));
@@ -103,7 +104,7 @@ impl Garage {
         self.notice
     }
 
-    /// Pick the next tank `step`'s way, past the lineup's end from its other end, and keep it.
+    /// [`pick`](Self::pick) the next tank `step`'s way, past the lineup's end from its other end.
     pub(crate) fn step(&mut self, step: Step, lineup: &Lineup) {
         let kinds: Vec<&Kind> = lineup.kinds().collect();
         let held = kinds
@@ -114,7 +115,12 @@ impl Garage {
             Step::Previous => kinds.len() - 1,
             Step::Next => 1,
         };
-        self.tank = kinds[(held + ahead) % kinds.len()].share();
+        self.pick(kinds[(held + ahead) % kinds.len()]);
+    }
+
+    /// Bring `tank`, one of the lineup's, and keep it.
+    pub(crate) fn pick(&mut self, tank: &Kind) {
+        self.tank = tank.share();
         self.notice = None;
         let written = Written {
             tank: self.tank.id().to_owned(),

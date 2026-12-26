@@ -28,7 +28,8 @@ pub(crate) enum Flow {
     /// Before the first derivation and through the start: the offline root's asset load, which
     /// draws nothing over the view, and the net client's warm-up (`crate::warm_up`), which its
     /// loading screen covers. The Garage comes after it, so a slow start holds no seat in a
-    /// match: the backend gives an unclaimed one away.
+    /// match: the backend gives an unclaimed one away. A match left while a warm-up still runs
+    /// comes back through here.
     #[default]
     Boot,
     /// No client link: the Garage, where a player joins, or a direct connection's terminal status.
@@ -46,9 +47,9 @@ pub(crate) enum Flow {
 pub(crate) enum FlowFacts {
     /// The offline root: `playing` is `AppState` past `Loading`.
     Offline { playing: bool },
-    /// The net client: whether the warm-up is still running, whether a link entity exists, whether
-    /// it has connected this session, whether `AppState` is past `Loading`, and whether this link's
-    /// match has presented the client's own tank once. A tank that later leaves (results, a
+    /// The net client: whether a warm-up holds the start screen back, whether a link entity exists,
+    /// whether it has connected this session, whether `AppState` is past `Loading`, and whether this
+    /// link's match has presented the client's own tank once. A tank that later leaves (results, a
     /// respawn) keeps the match on screen.
     Net {
         warming: bool,

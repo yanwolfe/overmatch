@@ -412,7 +412,7 @@ jobs:
   # them, connected to each other on this runner. Nothing here is rebuilt and no path is edited —
   # the shipped server tar boots the shipped server, the shipped client tar runs the shipped
   # client, and the only thing overridden is the server address, so the client dials the local
-  # server instead of opening the Join menu (`scripts/ci/archive-smoke.sh` documents the whole env
+  # server instead of opening the Garage (`scripts/ci/archive-smoke.sh` documents the whole env
   # contract and the assertions, including that the client carries the Worker URL). The Worker and
   # Edgegap are not in this path: `register-edgegap` gates their side.
   #

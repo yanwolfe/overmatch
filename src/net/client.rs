@@ -614,8 +614,11 @@ pub fn run() -> AppExit {
             );
             install_matchmaking_link(&mut app, &api);
             if !headless {
-                app.add_plugins(super::matchmaking::leave_ui_plugin);
-                app.add_plugins(crate::dev_capture::garage_plugin);
+                app.add_plugins((
+                    super::matchmaking::leave_ui_plugin,
+                    crate::garage::plugin,
+                    crate::dev_capture::garage_plugin,
+                ));
             }
         }
     }
@@ -624,7 +627,6 @@ pub fn run() -> AppExit {
     // Connect screens share `NetClientPlugin`'s window gate; headless automation observes
     // `drive_connection` logs instead.
     if !headless {
-        app.add_plugins(crate::garage::plugin);
         app.add_plugins(connect_screen_plugin);
         install_screen_flow(&mut app);
     }
@@ -948,18 +950,24 @@ fn latch_tank_seen(
 }
 
 /// Writes the screen this client is on (`flow::flow_of`) from its warm-up, its link and its match.
+///
+/// With no link, a rig that stands is a warm-up too, one the player's settings raised in the match
+/// they have left: it falls only once the player's camera has drawn it, which the Garage switches
+/// off.
 fn derive_flow(
     warm_up: Option<Res<WarmUp>>,
+    rigs: Query<(), With<crate::warm_up::Rig>>,
     links: Query<(), With<NetcodeClient>>,
     retry: Res<ConnectRetry>,
     state: Res<State<AppState>>,
     mut next: ResMut<NextState<crate::flow::Flow>>,
 ) {
+    let link = !links.is_empty();
     crate::flow::write(
         &mut next,
         crate::flow::FlowFacts::Net {
-            warming: !WarmUp::over(warm_up.as_deref()),
-            link: !links.is_empty(),
+            warming: !WarmUp::over(warm_up.as_deref()) || (!link && !rigs.is_empty()),
+            link,
             connected_once: retry.connected_once,
             playing: *state.get() != AppState::Loading,
             tank_seen: retry.tank_seen,
@@ -1052,7 +1060,7 @@ fn install_direct_link(app: &mut App, template: &ClientLinkTemplate, server_addr
     }
 }
 
-/// A direct window has no lobby card; its no-link screen keeps the terminal cause visible.
+/// A direct window has no JOIN controls; its no-link screen keeps the terminal cause visible.
 /// Requires the connection lifecycle, `flow::plugin` and the shared connect screen.
 fn install_direct_connect_screen(app: &mut App) {
     app.add_systems(OnEnter(crate::flow::Flow::Lobby), spawn_joining_screen);

@@ -782,9 +782,9 @@ mod tests {
         assert!(!f.reaches(lesson, f.shadow_proxy));
     }
 
-    /// The Garage and the battlefield never see each other, so the room needs no spot of its own
-    /// off the map: its camera draws it alone, its lamps light it alone, and no battlefield camera
-    /// or light reaches it. Under a lamp the tank casts and the floor does not.
+    /// The Garage and the battlefield never see each other: its camera draws it alone, its lamps
+    /// light it alone, and no battlefield camera or light reaches it. Under a lamp the tank casts
+    /// and the floor does not.
     #[test]
     fn the_garage_and_the_battlefield_are_disjoint() {
         let mut f = Fixture::new();

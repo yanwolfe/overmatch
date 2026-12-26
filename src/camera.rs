@@ -39,6 +39,7 @@ use bevy::prelude::*;
 
 use crate::aim::CommittedAim;
 use crate::firecontrol::{RangeTable, Ranging};
+use crate::settings::Settings;
 use crate::sight::{
     SightMode, hull_local_dir, in_gunner, in_third_person, sight_line, yaw_pitch_of,
 };
@@ -298,13 +299,18 @@ pub fn view_fov(
 
 /// What every camera that fills the window draws through. One bundle, because a mesh's pipeline is
 /// built for the view it is drawn in: what the warm-up draws in the player's view, a view of the
-/// same bundle finds built.
-pub(crate) fn window_view() -> impl Bundle {
+/// same bundle finds built. `settings` gives a view its rows as it is spawned, and
+/// `settings::apply_settings` each change after that.
+pub(crate) fn window_view(settings: Settings) -> impl Bundle {
     (
         Camera3d::default(),
+        settings.msaa.to_msaa(),
         // Tracer emissive values require HDR and bloom to produce the intended highlight.
         Hdr,
-        Bloom::NATURAL,
+        Bloom {
+            max_mip_dimension: settings.bloom.max_mip_dimension(),
+            ..Bloom::NATURAL
+        },
         // The scene depth the VFX billboards' soft-particle fade and the hull marks' decals read,
         // copied from this camera's main pass rather than drawn by a prepass (`scene_depth`). It
         // requires `DepthPrepass`, without which the DEPTH_PREPASS shader def is absent: every
@@ -315,7 +321,8 @@ pub(crate) fn window_view() -> impl Bundle {
 
 pub(crate) fn spawn_camera(mut commands: Commands) {
     commands.spawn((
-        window_view(),
+        // The shipped rows: the player's are written before it first draws.
+        window_view(Settings::default()),
         Transform::from_translation(Vec3::from_array(INITIAL_EYE))
             .looking_at(Vec3::from_array(INITIAL_LOOK), Vec3::Y),
         OrbitCamera {

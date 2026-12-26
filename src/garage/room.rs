@@ -1,10 +1,10 @@
-//! The Garage's room: the numbers it is lit, laid out and walked by ([`FILE`]), its floor and its
-//! lamps. It stands at the world's origin, in a render channel of its own (`render_policy`), so what
-//! the map has there never meets it.
+//! The Garage's room: the numbers it is lit, laid out and walked by ([`FILE`], which says what each
+//! means), its floor and its lamps. It stands at the world's origin, in `render_policy`'s Garage
+//! channel.
 //!
-//! The file is written in the axes of the room's Blender scene, which its header explains. Places
-//! become the game's as they are read ([`Place`]); the walk alone is kept in the file's plan and
-//! turned by its reader ([`in_game`]).
+//! The file is written in the axes of the room's Blender scene, which its header explains. A lamp's
+//! places become the game's as they are read ([`Place`]); the stand and the walk are kept in the
+//! file's plan and turned by their readers ([`in_game`]).
 
 use std::sync::LazyLock;
 
@@ -15,6 +15,7 @@ use crate::assets::PresentationLoads;
 use crate::flow::{Flow, FlowScoped};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::render_policy::{LightProfile, VisualScope};
+use crate::vfx::billboard::smoothstep;
 use crate::warm_up;
 use crate::world::{MapEncoding, required_map};
 
@@ -36,8 +37,6 @@ pub(super) struct Room {
     floor: Floor,
     pub(super) stand: Stand,
     pub(super) walk: Walk,
-    /// What a drag across the window's height is worth to the player: metres along the walk, metres
-    /// up or down.
     pub(super) drag: Sourced<(f32, f32)>,
 }
 
@@ -45,26 +44,18 @@ pub(super) struct Room {
 #[serde(deny_unknown_fields)]
 struct Lamp {
     name: String,
-    how: How,
     place: Sourced<Place>,
     aim: Sourced<Place>,
     lumens: Sourced<f32>,
     kelvin: Sourced<f32>,
-    /// Degrees across, where the light has fallen to nothing.
+    /// Degrees across.
+    full: Sourced<f32>,
+    /// Degrees across.
     cone: Sourced<f32>,
     /// Metres.
     radius: Sourced<f32>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-enum How {
-    /// Lit by the game, shadowed, at full strength inside `full` degrees across.
-    Live { full: Sourced<f32> },
-}
-
-/// What the tank gets from the lit room: its mean luminance seen upward, level and downward, each
-/// times `nits`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Bounce {
@@ -77,46 +68,55 @@ pub(super) struct Bounce {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Floor {
-    /// Metres to one repeat of the pack.
+    /// Metres.
     repeat: Sourced<f32>,
     tint: Sourced<Tint>,
-    /// Metres from the stand's centre.
+    /// Metres.
     fade: Sourced<Span>,
 }
 
-/// Where the tank stands, and the largest one it takes, in metres from the centre.
+/// In metres and degrees.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Stand {
-    pub(super) centre: Sourced<Place>,
-    /// Where the tank's nose points, degrees about up from the file's Y.
-    pub(super) faces: Sourced<f32>,
+    place: Sourced<Spot>,
+    faces: Sourced<f32>,
     pub(super) half_width: Sourced<f32>,
-    /// Before the nose, the gun aside.
     pub(super) ahead: Sourced<f32>,
-    pub(super) astern: Sourced<f32>,
     pub(super) height: Sourced<f32>,
-    /// Before the nose, the gun.
-    pub(super) gun: Sourced<f32>,
 }
 
-/// Where the eye goes: round a rectangle of the file's plan, between two heights.
+/// In metres and degrees.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Walk {
     pub(super) x: Sourced<Span>,
     pub(super) y: Sourced<Span>,
     pub(super) height: Sourced<Span>,
-    /// The vertical field, degrees.
+    pub(super) looks_at: Sourced<f32>,
+    clear: Sourced<f32>,
     pub(super) lens: Sourced<f32>,
-    /// In the file's axes.
     pub(super) opening: Sourced<(f32, f32, f32)>,
+}
+
+/// A spot on the floor, in the file's plan.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(try_from = "(f32, f32)")]
+struct Spot(Vec2);
+
+impl TryFrom<(f32, f32)> for Spot {
+    type Error = &'static str;
+
+    fn try_from((x, y): (f32, f32)) -> Result<Self, Self::Error> {
+        let spot = Vec2::new(x, y);
+        (spot.is_finite().then_some(Self(spot))).ok_or("a spot is two finite metres")
+    }
 }
 
 /// A place of the file, in the game's axes.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(try_from = "(f32, f32, f32)")]
-pub(super) struct Place(pub(super) Vec3);
+struct Place(Vec3);
 
 impl TryFrom<(f32, f32, f32)> for Place {
     type Error = &'static str;
@@ -191,13 +191,41 @@ pub(super) fn get() -> &'static Room {
     &ROOM
 }
 
+impl Stand {
+    /// How a tank on the stand is turned, in the game's axes.
+    pub(super) fn turned(&self) -> Quat {
+        Quat::from_rotation_y(self.faces.0.to_radians())
+    }
+
+    /// The point `height` metres over the tank's place, in the game's axes.
+    pub(super) fn over(&self, height: f32) -> Vec3 {
+        in_game(self.place.0.0.x, self.place.0.0.y, height)
+    }
+}
+
 impl Room {
+    /// How far the walk leaves a tank to reach each way from its place, ahead and astern, metres.
+    pub(super) fn half_length(&self) -> f32 {
+        let nose = self.nose();
+        self.free(nose).min(self.free(-nose))
+    }
+
+    /// The way a tank on the stand faces, in the file's plan.
+    fn nose(&self) -> Vec2 {
+        let nose = self.stand.turned() * Vec3::NEG_Z;
+        Vec2::new(nose.x, -nose.z)
+    }
+
+    /// How far the walk leaves a tank to reach from its place toward `way`, metres.
+    fn free(&self, way: Vec2) -> f32 {
+        self.walk.out(self.stand.place.0.0, way) - self.walk.clear.0
+    }
+
     fn check(&self) {
         for lamp in &self.lamps {
-            let How::Live { full } = lamp.how;
             assert!(
-                0.0 < full.0 && full.0 < lamp.cone.0 && lamp.cone.0 < 180.0,
-                "{FILE}: {}: needs 0 < how.full < cone < 180 degrees",
+                0.0 < lamp.full.0 && lamp.full.0 < lamp.cone.0 && lamp.cone.0 < 180.0,
+                "{FILE}: {}: needs 0 < full < cone < 180 degrees",
                 lamp.name
             );
             assert!(
@@ -223,9 +251,9 @@ impl Room {
             ("floor.fade", self.floor.fade.0.low),
             ("stand.half_width", stand.half_width.0),
             ("stand.ahead", stand.ahead.0),
-            ("stand.astern", stand.astern.0),
             ("stand.height", stand.height.0),
-            ("stand.gun", stand.gun.0),
+            ("walk.looks_at", walk.looks_at.0),
+            ("walk.clear", walk.clear.0),
             ("walk.lens", walk.lens.0),
             ("drag", along),
             ("drag", up),
@@ -248,6 +276,19 @@ impl Room {
             "{FILE}: walk.opening must lie on the walk: on an edge of its x and y, between its \
              heights"
         );
+        let nose = self.nose();
+        for (field, reach, way) in [
+            ("ahead", stand.ahead.0, nose),
+            ("half_width", stand.half_width.0, nose.perp()),
+            ("half_width", stand.half_width.0, -nose.perp()),
+        ] {
+            let free = self.free(way);
+            assert!(
+                reach <= free,
+                "{FILE}: stand.{field} is {reach} m where the walk, less walk.clear, leaves \
+                 {free:.2} m; move the walk or the stand"
+            );
+        }
     }
 }
 
@@ -320,12 +361,12 @@ fn make_floor(
         alpha_mode: AlphaMode::Blend,
         ..default()
     });
-    let mesh = meshes.add(floor_mesh(&room.floor, room.stand.centre.0.0));
+    let mesh = meshes.add(floor_mesh(&room.floor, room.stand.over(0.0)));
     commands.insert_resource(FloorLook { mesh, material });
 }
 
-/// A square of floor about `centre`, its maps laid by place.
-fn floor_mesh(floor: &Floor, centre: Vec3) -> Mesh {
+/// A square of floor about `middle`, its maps laid by place.
+fn floor_mesh(floor: &Floor, middle: Vec3) -> Mesh {
     let Span { low, high } = floor.fade.0;
     let mut mesh = Plane3d::default()
         .mesh()
@@ -338,16 +379,13 @@ fn floor_mesh(floor: &Floor, centre: Vec3) -> Mesh {
     let laid: Vec<[f32; 2]> = (places.iter())
         .map(|[x, _, z]| {
             [
-                (x + centre.x) / floor.repeat.0,
-                (z + centre.z) / floor.repeat.0,
+                (x + middle.x) / floor.repeat.0,
+                (z + middle.z) / floor.repeat.0,
             ]
         })
         .collect();
     let thinned: Vec<[f32; 4]> = (places.iter())
-        .map(|[x, _, z]| {
-            let out = ((x.hypot(*z) - low) / (high - low)).clamp(0.0, 1.0);
-            [1.0, 1.0, 1.0, 1.0 - out * out * (3.0 - 2.0 * out)]
-        })
+        .map(|[x, _, z]| [1.0, 1.0, 1.0, 1.0 - smoothstep(low, high, x.hypot(*z))])
         .collect();
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, laid);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, thinned);
@@ -357,20 +395,18 @@ fn floor_mesh(floor: &Floor, centre: Vec3) -> Mesh {
 }
 
 fn lay_floor(floor: Res<FloorLook>, mut commands: Commands) {
-    let centre = get().stand.centre.0.0;
     commands.spawn((
         Name::new("Garage floor"),
         FlowScoped(Flow::Lobby),
         VisualScope::GARAGE_SHADOWLESS,
         Mesh3d(floor.mesh.clone()),
         MeshMaterial3d(floor.material.clone()),
-        Transform::from_translation(centre.with_y(0.0)),
+        Transform::from_translation(get().stand.over(0.0)),
     ));
 }
 
 fn light_lamps(mut commands: Commands) {
     for lamp in &get().lamps {
-        let How::Live { full } = lamp.how;
         commands.spawn((
             Name::new(lamp.name.clone()),
             FlowScoped(Flow::Lobby),
@@ -380,8 +416,9 @@ fn light_lamps(mut commands: Commands) {
                 intensity: lamp.lumens.0,
                 range: LAMP_RANGE,
                 radius: lamp.radius.0,
-                inner_angle: full.0.to_radians() / 2.0,
+                inner_angle: lamp.full.0.to_radians() / 2.0,
                 outer_angle: lamp.cone.0.to_radians() / 2.0,
+                // Whatever the player's Shadow distance: it is the sun's alone, OFF included.
                 shadow_maps_enabled: true,
                 ..default()
             },

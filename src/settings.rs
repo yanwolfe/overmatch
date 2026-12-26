@@ -1445,7 +1445,8 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
 }
 
 /// Persisted intent reconciled by [`apply_settings`], sole writer of `Msaa`, `CascadeShadowConfig`,
-/// `DirectionalLightShadowMap`, `Window::present_mode` and battlefield `Bloom::max_mip_dimension`.
+/// `DirectionalLightShadowMap`, `Window::present_mode` and battlefield `Bloom::max_mip_dimension`. A
+/// camera that fills the window is spawned with its two (`camera::window_view`).
 ///
 /// **The file is a SPARSE DIFF against the current defaults**, which is what the per-field
 /// `skip_serializing_if` buys. Writing every field would freeze today's defaults into every player's

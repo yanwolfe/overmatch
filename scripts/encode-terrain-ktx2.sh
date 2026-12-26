@@ -33,9 +33,9 @@
 #
 # Every pack's albedo ships as Poly Haven's `diff`.
 #
-# A construction pack is cut at 1024², from 2k masters: a house face spans metres, not a horizon, and
-# the LOW preset's GPU is a GTX 1650-class part. Two master texels per shipped texel is all the
-# resample's filter uses.
+# A construction pack is cut at 1024²: a house face spans metres, not a horizon, and the LOW preset's
+# GPU is a GTX 1650-class part. A 1024² cut comes from 2k masters: two master texels per shipped
+# texel is all the resample's filter uses.
 set -e
 cd "$(git rev-parse --show-toplevel)"
 
@@ -59,36 +59,33 @@ LAYER_PACKS="$(surface_packs layers)"
 BLEND_DIR="assets/terrain/blend"
 BLEND_RES=2048
 
-# The scatter constructions' packs: standalone maps into `assets/constructions/<pack>/`.
-BUILDING_PACKS="brick_wall_006 dark_planks"
+# The packs cut as standalone maps, each as `pack:texels`: the scatter constructions' into
+# `assets/constructions/<pack>/`, the Garage's into `assets/garage/<pack>/`.
+BUILDING_PACKS="brick_wall_006:1024 dark_planks:1024"
+GARAGE_PACKS="concrete_floor_damaged_01:2048"
 
-# The Garage's packs: standalone maps into `assets/garage/<pack>/`.
-GARAGE_PACKS="concrete_floor_damaged_01"
-
-TARGETS="${*:-$BASE_PACK blend $BUILDING_PACKS $GARAGE_PACKS}"
+TARGETS="${*:-$BASE_PACK blend $(echo "$BUILDING_PACKS $GARAGE_PACKS" | sed 's/:[0-9]*//g')}"
 
 command -v basisu >/dev/null || { echo "need basisu: brew install basis_universal" >&2; exit 1; }
 mkdir -p "$SRC"
 
-# Is $1 one of the scatter constructions' packs?
-is_construction() {
-    case " $BUILDING_PACKS " in
-        *" $1 "*) return 0 ;;
-        *)        return 1 ;;
-    esac
-}
-
-# Is $1 one of the Garage's packs?
-is_garage() {
-    case " $GARAGE_PACKS " in
-        *" $1 "*) return 0 ;;
-        *)        return 1 ;;
-    esac
+# The texels of pack $1 in the list $2; fails for a pack the list does not hold.
+size_in() {
+    for entry in $2; do
+        if [ "${entry%:*}" = "$1" ]; then
+            echo "${entry#*:}"
+            return 0
+        fi
+    done
+    return 1
 }
 
 # The master resolution a pack is cut from (see the table above).
 source_res_of() {
-    if is_construction "$1"; then echo 2k; else echo 4k; fi
+    case "$(size_in "$1" "$BUILDING_PACKS $GARAGE_PACKS")" in
+        1024) echo 2k ;;
+        *)    echo 4k ;;
+    esac
 }
 
 # A source map's path in $SRC. $1 = pack, $2 = map, $3 = extension.
@@ -165,14 +162,13 @@ encode() {
 # One pack, three standalone maps in its own folder.
 encode_pack() {
     pack="$1"
-    out="assets/terrain/$pack"
-    res=4096
-    if is_construction "$pack"; then
+    if res="$(size_in "$pack" "$BUILDING_PACKS")"; then
         out="assets/constructions/$pack"
-        res=1024
-    elif is_garage "$pack"; then
+    elif res="$(size_in "$pack" "$GARAGE_PACKS")"; then
         out="assets/garage/$pack"
-        res=2048
+    else
+        out="assets/terrain/$pack"
+        res=4096
     fi
     mkdir -p "$out"
     stage_sources "$pack"
@@ -210,7 +206,8 @@ for target in $TARGETS; do
     case " $LAYER_PACKS blend " in
         *" $target "*) blend=yes; continue ;;
     esac
-    if [ "$target" != "$BASE_PACK" ] && ! is_construction "$target" && ! is_garage "$target"; then
+    if [ "$target" != "$BASE_PACK" ] &&
+        ! size_in "$target" "$BUILDING_PACKS $GARAGE_PACKS" >/dev/null; then
         echo "unknown target: $target" >&2
         exit 1
     fi

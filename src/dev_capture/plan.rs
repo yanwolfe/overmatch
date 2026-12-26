@@ -46,8 +46,7 @@ pub(crate) struct CapturePlan {
     /// The game's damage-model view: replay a recorded hit through the offline shooter's corner.
     #[serde(default)]
     pub(crate) corner: Option<CornerReplay>,
-    /// A tour of the Garage ([`GarageStop`]), in ascending time; the windowed matchmaking client
-    /// alone mounts it, and the frames' seconds then count from the Garage's opening too.
+    /// A tour of the Garage ([`GarageStop`]), in ascending time.
     #[serde(default)]
     pub(crate) garage: Vec<GarageStop>,
     /// What the root sets the scene up as ([`Scene`]).
@@ -56,13 +55,15 @@ pub(crate) struct CapturePlan {
 }
 
 /// From second `at` after the Garage opens, the tank of folder `tank` stands in it, seen from `eye`:
-/// a place on the room's walk, `(x, y, z)` in the axes of `assets/garage/room.ron`.
+/// a place on the room's walk, `(x, y, z)` in the axes of `assets/garage/room.ron`. Absent, the place
+/// a player's Garage opens at.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GarageStop {
     pub(crate) at: f32,
     pub(crate) tank: String,
-    pub(crate) eye: (f32, f32, f32),
+    #[serde(default)]
+    pub(crate) eye: Option<(f32, f32, f32)>,
 }
 
 /// The game's damage-model shader evidence: a recorded report, replayed at anchored second `at`.
