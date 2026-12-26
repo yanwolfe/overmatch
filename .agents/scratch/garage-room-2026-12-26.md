@@ -1,6 +1,6 @@
 # The Garage room: the design to build (#490)
 
-Subject: the game's start screen and its look. Status: a design. Nothing is built or compiled.
+Subject: the game's start screen and its look. Status: a design. The yard has been drawn in a web page and holds up beside the approved picture; nothing is built in the game.
 
 ## For the owner
 
@@ -42,10 +42,10 @@ New in `render_policy`: `Channel::Garage` with camera and lamp profiles, solid a
 
 The doorway shows from the rear 40% of the walk, not the opening view: at most 11% of the picture past the Tiger [M], 16% past an empty stand [D], nearest ground 10 m off. A metre walked shifts things 5, 15 and 40 m out by 89, 56 and 29 pixels at 1080p [D], so ground is real; houses, 44-52 m out, are painted at 50 m, slipping under 3.
 
-- **Ground:** a fan to 50 m, 9k triangles, dropped onto br2's yard mesh; one 2048x512 texture, light baked in, water in alpha. It needs relief: a 10 cm ridge hides 0.6-1.3 m of water [D].
-- **Houses 5-7, sky:** one 2048x512 Blender picture on a flat card.
-- **Rain, every preset:** one blended doorway quad, its shader crossing four planes: the lintel's drip line and 1.5, 4.5 and 10 m out, one 512x1024 streak tap each.
-- **Puddles need a reflection,** else they are darker than mud [D]. Cheapest: the ground's shader mirrors and jitters the eye's ray into the night picture, one tap. The approved puddles mirror a sky 12.5 times brighter than the visible one [br2:2006]: a `Taste`.
+- **Ground:** a fan to 50 m, 9k triangles, dropped onto br2's yard mesh; one 2048x512 texture, light baked in, water in alpha. It needs relief: a 10 cm ridge hides 0.6-1.3 m of water [D]. Baked straight down, or slopes bend the rails; its shine as seen from (0.4, 11.9, 1.8), the middle of the places that see the doorway; without a tank, so every kind shares it.
+- **Houses 5-7, sky:** one 2048x512 Blender picture on a flat card, 71 x 17.75 m, part of the ground's mesh; its alpha says what is sky.
+- **Rain, every preset:** one blended doorway quad, its shader crossing four planes: the lintel's drip line and 1.5, 4.5 and 10 m out, one 512x1024 streak tap each. The farther a plane, the wider it draws the streaks, or they fall below a pixel and vanish [M]; the nearer, the fewer it keeps. Each falling tile is shifted sideways at random, or the rain repeats twice a second [D]. Drips are looked up by time since the lintel, not height. A hit below the ground draws nothing. Light: the lamp over the doors by distance, plus the night.
+- **Puddles need a reflection,** else they are darker than mud [D]. Cheapest: the ground's shader mirrors and jitters the eye's ray into the night picture, one tap, smeared 0.16 of the card's height and 0.02 of its width through its mips: sharp, a mirrored house is a black hole with a hard edge [M]. Two `Taste`s, set beside the approved picture [M]: the mirrored sky, not the houses, counts 9 times the visible one (br2's own 12.5 [br2:2006] comes out too bright), and houses mirror at two thirds of their height, or the pools by the door go dark. The bake dims each pool's half-wet rim, or a bright line runs round it [M].
 - **Engine:** two draws, two unlit `Material`s like `src/vfx/trail.rs:133`, times `view.exposure`. Ground and card use `AlphaMode::Mask(0.0)`, never discarding: drawn after walls and tank [`main_opaque_pass_3d_node.rs:86-94`].
 - **Bake source only:** br2's yard mesh (232k triangles), mud, rails, boards, both outside lamps (the approved view shows none). Nothing but br2 and CC0 packs.
 
@@ -61,7 +61,7 @@ The doorway shows from the rear 40% of the walk, not the opening view: at most 1
 
 Holds (unsourced: chosen here):
 
-- Frame, LOW, 1080p, M4: 7.6 ms; 4.7 ms a CPU thread [`preset-tiers-research.md:63-65`]. Yard and rain 0.5 ms of it at worst, rain under 0.1 [D].
+- Frame, LOW, 1080p, M4: 7.6 ms; 4.7 ms a CPU thread [`preset-tiers-research.md:63-65`]. Yard and rain 0.2 ms of it at worst, rain half of that [M in a browser].
 - Room 60k triangles, 40 draws; yard 10k, 2. Live shadowed lamps 2 [`spot_light.rs:61-63`], 2048 each.
 - GPU textures 50 MB [D 44, yard 3.5]; files 50 MB [D 47]. Start-up +1 s; longest swap frame 50 ms.
 
