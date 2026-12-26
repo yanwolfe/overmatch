@@ -134,6 +134,15 @@ impl ServoRole {
             ServoRole::Pitch => Vec3::X,
         }
     }
+
+    /// The angle (radians) at which this axis looks along `dir`, in the servo's aim frame
+    /// ([`servo_aim_frame`]).
+    pub(crate) fn toward(self, dir: Vec3) -> f32 {
+        match self {
+            ServoRole::Yaw => (-dir.x).atan2(-dir.z),
+            ServoRole::Pitch => dir.y.atan2(dir.xz().length()),
+        }
+    }
 }
 
 /// One-axis mechanism; authored degrees are converted at deserialization.

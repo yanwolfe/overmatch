@@ -1,0 +1,267 @@
+//! The gunner's lay: where the gun must stand for the sight's mark to lie on a point.
+//!
+//! The sight hangs beside the bore, so a line of sight and the bore meet at one distance only.
+//! This module owns that offset and the superelevation; nothing else adds either.
+//!
+//! Two frames, both with right +X, up +Y and forward −Z. The **gun frame** is the pitch servo's
+//! node: its origin is the pivot and the bore runs along −Z. The **aim frame** is the yaw servo's
+//! rest frame (`tank::servo_aim_frame`): its origin is on the axis the pivot turns about.
+
+use bevy::prelude::*;
+
+/// Where the gunner's two servos stand (radians): `yaw` about the aim frame's up, `pitch` about
+/// the gun's right axis, positive raising the bore.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lay {
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl Lay {
+    /// The gun frame's orientation in the aim frame.
+    pub fn rotation(self) -> Quat {
+        Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch)
+    }
+}
+
+/// How one tank's sight hangs on its gun and is lined up with its bore.
+#[derive(Clone, Copy, Debug)]
+pub struct SightLine {
+    /// The gun's pivot in the aim frame at yaw zero.
+    pivot: Vec3,
+    /// The sight's lens in the gun frame.
+    lens: Vec3,
+    /// The zero line's direction in the gun frame: from the lens to the bore at the distance the
+    /// sight is lined up at.
+    zero: Dir3,
+}
+
+impl SightLine {
+    /// `bore` is where the bore's line passes the pivot, right and up of it.
+    pub fn new(pivot: Vec3, lens: Vec3, bore: Vec2, lined_up_at_m: f32) -> Self {
+        Self {
+            pivot,
+            lens,
+            zero: Dir3::new(bore.extend(-lined_up_at_m) - lens)
+                .expect("a sight is lined up with its bore hundreds of metres ahead of its lens"),
+        }
+    }
+
+    /// The lens in the gun frame.
+    pub fn lens(&self) -> Vec3 {
+        self.lens
+    }
+
+    /// The line `angle` radians below the zero line, in the gun frame: the mark's at a
+    /// superelevation, the glass's axis at the instrument's own angle.
+    pub fn below_zero(&self, angle: f32) -> Dir3 {
+        Quat::from_rotation_x(-angle) * self.zero
+    }
+
+    /// The mark's line of sight in the aim frame, with the gun at `lay` and the mark set down by
+    /// `superelevation`.
+    pub fn mark(&self, lay: Lay, superelevation: f32) -> Ray3d {
+        let pose = self.gun_pose(lay);
+        Ray3d::new(
+            pose.transform_point(self.lens).into(),
+            pose.rotation * self.below_zero(superelevation),
+        )
+    }
+
+    /// The gun frame's pose in the aim frame.
+    fn gun_pose(&self, lay: Lay) -> Isometry3d {
+        Isometry3d::new(Quat::from_rotation_y(lay.yaw) * self.pivot, lay.rotation())
+    }
+
+    /// The lay that puts the mark, set down by `superelevation`, on `point` of the aim frame.
+    /// `None` where no lay does: the point is nearer than the mounting reaches round, or too steep.
+    ///
+    /// It never asks where the gun stands now, so a slewing turret cannot move the answer.
+    pub fn lay_for(&self, point: Vec3, superelevation: f32) -> Option<Lay> {
+        // Resolution: the mark's distance `t` starts at the point's own and settles to under
+        // 1e-8 rad of lay in two rounds from 3 m out (MEASURED over the fixtures below).
+        const ROUNDS: usize = 2;
+
+        let line = *self.below_zero(superelevation);
+        let ground_squared = point.x * point.x + point.z * point.z;
+        let rise = point.y - self.pivot.y;
+        let along = self.lens.dot(line);
+        let mut t = ground_squared.sqrt().hypot(rise);
+        for _ in 0..ROUNDS {
+            // The point seen from the pivot, in the frame the lay's yaw turns the gun into.
+            let right = self.lens.x + t * line.x;
+            let ahead_squared = ground_squared - (self.pivot.x + right).powi(2);
+            if ahead_squared <= 0.0 {
+                return None;
+            }
+            let ahead = -ahead_squared.sqrt() - self.pivot.z;
+            if ahead >= 0.0 {
+                return None;
+            }
+            let short = self.lens.length_squared() - Vec3::new(right, rise, ahead).length_squared();
+            if short >= 0.0 {
+                return None;
+            }
+            t = -along + (along * along - short).sqrt();
+        }
+        let mark = self.lens + t * line;
+        let reach = mark.y.hypot(mark.z);
+        if rise.abs() > reach {
+            return None;
+        }
+        let pitch = (rise / reach).asin() - mark.y.atan2(-mark.z);
+        let forward = self.pivot + Quat::from_rotation_x(pitch) * mark;
+        // The turn about +Y from `forward` to `point`, over the ground.
+        let yaw = (point.x * forward.z - point.z * forward.x)
+            .atan2(point.x * forward.x + point.z * forward.z);
+        Some(Lay { yaw, pitch })
+    }
+
+    /// The point of the aim frame that servos looking at it stand at `lay` for, `ground_m` from
+    /// the aim frame's axis over the ground.
+    pub fn gun_point(&self, lay: Lay, ground_m: f32) -> Vec3 {
+        let climb = lay.pitch.tan() * self.pivot.x.hypot(ground_m + self.pivot.z);
+        Quat::from_rotation_y(lay.yaw) * Vec3::new(0.0, self.pivot.y + climb, -ground_m)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::firecontrol::RangeTable;
+    use crate::tank::ServoRole;
+
+    /// Fixture (m): the distance each fixture sight is lined up at.
+    const LINED_UP_AT: f32 = 1000.0;
+
+    /// Fixture mountings: the pivot off the turret's axis, the bore off the pivot, and a lens on
+    /// either side of the bore, above and below it, ahead of the pivot and behind.
+    fn mountings() -> [(SightLine, Vec3, Vec2); 4] {
+        [
+            (Vec3::ZERO, Vec3::ZERO, Vec2::ZERO),
+            (
+                Vec3::new(0.05, 0.4, -1.0),
+                Vec3::new(-0.4, 0.05, -0.2),
+                Vec2::new(0.0, 0.02),
+            ),
+            (
+                Vec3::new(0.6, 0.4, -1.2),
+                Vec3::new(-0.4, 0.1, -0.4),
+                Vec2::new(0.05, 0.03),
+            ),
+            (
+                Vec3::new(-0.6, 0.4, -1.2),
+                Vec3::new(0.4, -0.1, 0.3),
+                Vec2::new(-0.05, -0.03),
+            ),
+        ]
+        .map(|(pivot, lens, bore)| (SightLine::new(pivot, lens, bore, LINED_UP_AT), pivot, bore))
+    }
+
+    /// Slack (rad) on an angle worked out in `f32`: tens of roundings at half a turn.
+    const ROUND_OFF: f32 = 1e-5;
+
+    /// The gunner relies on both halves: with the gun at the lay for a point, the mark lies on
+    /// that point; and the point the client sends brings the servos to that same lay.
+    ///
+    /// Mutants: the pivot's place left out of either half, the bore taken to pass the pivot, the
+    /// superelevation raised instead of lowered, a sign of the lens.
+    #[test]
+    fn the_mark_lies_on_the_point_its_lay_is_for() {
+        for (sight, pivot, _) in mountings() {
+            for superelevation in [0.0, 0.01, 0.09] {
+                for (bearing, climb) in [(0.0_f32, 0.0_f32), (0.4, 0.2), (-1.7, -0.08), (3.1, 0.3)]
+                {
+                    for distance in [3.0_f32, 30.0, 800.0, 5000.0] {
+                        let case = format!(
+                            "{sight:?} at {superelevation}, {distance} m, bearing {bearing}, \
+                             climb {climb}"
+                        );
+                        let point = Vec3::new(
+                            -bearing.sin() * distance,
+                            pivot.y + climb * distance,
+                            -bearing.cos() * distance,
+                        );
+                        let lay = sight.lay_for(point, superelevation).expect(&case);
+
+                        let ray = sight.mark(lay, superelevation);
+                        let aside = (point - ray.origin).cross(*ray.direction).length();
+                        assert!(
+                            aside < ROUND_OFF * distance,
+                            "{case}: the mark passes {aside} m aside of the point"
+                        );
+
+                        let sent = sight.gun_point(lay, point.xz().length());
+                        let yaw = ServoRole::Yaw.toward(sent);
+                        let from_pivot = Quat::from_rotation_y(-yaw) * sent - pivot;
+                        let pitch = ServoRole::Pitch.toward(from_pivot);
+                        let off = crate::tank::shortest_angle(yaw - lay.yaw)
+                            .abs()
+                            .max((pitch - lay.pitch).abs());
+                        assert!(
+                            off < ROUND_OFF,
+                            "{case}: the servos stand at {yaw}, {pitch} for {lay:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The gun holds where no lay exists, so each such place must answer `None` rather than an
+    /// angle made of a refused root: on the turret's axis, inside the mounting, and overhead.
+    #[test]
+    fn a_point_the_mark_cannot_reach_has_no_lay() {
+        for (sight, pivot, _) in &mountings()[1..] {
+            for point in [
+                Vec3::ZERO,
+                Vec3::new(0.0, pivot.y, -0.5 * pivot.z.abs()),
+                Vec3::new(0.0, 1000.0, -0.3),
+            ] {
+                assert_eq!(sight.lay_for(point, 0.01), None, "{sight:?} for {point}");
+            }
+        }
+    }
+
+    /// The player sets the range and puts the mark on the target. A round then strikes the mark
+    /// at the distance the sight is lined up at; elsewhere it strikes beside it by the lens's
+    /// offset from the bore, less the share of the way to that distance.
+    #[test]
+    fn a_round_at_the_set_range_strikes_the_mark_where_the_sight_is_lined_up() {
+        /// Slack (rad): the superelevation lowers a line that starts off the bore, and the range
+        /// table states level ground. Under a tenth of the offset any fixture lens shows at 2 km.
+        const SLACK: f32 = 4e-5;
+        // Fixture round and the range table's own step.
+        let (speed, drag_k) = (773.0, crate::ballistics::fixture_drag_k(0.088, 10.2));
+        const DT: f32 = 0.005;
+        let table = RangeTable::for_weapon(speed, drag_k);
+
+        for (sight, pivot, bore) in mountings() {
+            for range in [100.0_f32, 500.0, LINED_UP_AT, 2000.0, 3000.0] {
+                // Fixture target: level with the bore, straight ahead of the turret's axis.
+                let point = Vec3::new(0.0, pivot.y + bore.y, -range);
+                let lay = sight
+                    .lay_for(point, table.superelevation(range))
+                    .expect("a target straight ahead has a lay");
+                let gun = sight.gun_pose(lay);
+                let mut at = Vec3::from(gun.transform_point(bore.extend(0.0)));
+                let mut velocity = gun.rotation * Vec3::NEG_Z * speed;
+                let struck = loop {
+                    velocity = crate::ballistics::freeflight_step(velocity, drag_k, DT);
+                    let next = at + velocity * DT;
+                    if next.z <= point.z {
+                        break at.lerp(next, (at.z - point.z) / (at.z - next.z));
+                    }
+                    at = next;
+                };
+                let beside = (struck - point).xy();
+                let want = (bore - sight.lens.xy()) * (1.0 - range / LINED_UP_AT);
+                assert!(
+                    (beside - want).length() < SLACK * range,
+                    "{sight:?} at {range} m: the round strikes {beside} m beside the mark, \
+                     against {want}"
+                );
+            }
+        }
+    }
+}

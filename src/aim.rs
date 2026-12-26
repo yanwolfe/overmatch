@@ -430,10 +430,7 @@ fn drive_aim_servos(
             &locals,
         );
         let dir = frame.inverse() * (tank.point - servo_position);
-        servo_command.target = match role {
-            ServoRole::Yaw => (-dir.x).atan2(-dir.z),
-            ServoRole::Pitch => dir.y.atan2((dir.x * dir.x + dir.z * dir.z).sqrt()),
-        };
+        servo_command.target = role.toward(dir);
     }
 }
 

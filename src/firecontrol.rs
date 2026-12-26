@@ -26,6 +26,12 @@ use crate::flow::MatchResourceExt;
 use crate::sight::in_gunner;
 use crate::state::{GameplaySet, PlayerInputSet};
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no sheet names a sight's place yet")
+)]
+pub mod lay;
+
 /// The player-dialed range to the target (m). The Tiger has no rangefinder, so ranging is a *skill*:
 /// the player estimates and scrolls this in the optic, and the gun lobs for it — dial wrong and the
 /// shot falls short or long. One shared value drives the superelevation in both views.
