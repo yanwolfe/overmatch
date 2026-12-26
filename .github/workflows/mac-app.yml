@@ -1,0 +1,90 @@
+name: Mac app (never merged)
+on:
+  push:
+    branches: [try/mac-t34]
+permissions:
+  contents: read
+jobs:
+  build-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    permissions:
+      contents: read
+    runs-on: ${{ matrix.os }}
+    steps:
+      # LFS on R2 via `.lfsconfig` — pull after checkout (checkout `lfs: true` hits GitHub).
+      # With a `tag` input, THAT tag's tree is what is built and signed — not the dispatched ref.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+          lfs: false
+      - name: Git LFS pull (R2)
+        run: |
+          git lfs install --local
+          git lfs pull
+
+      # Apple-Silicon-ONLY (2026-07-11, was universal): Intel Macs are <0.5% of Steam and macOS 26
+      # is the last Intel macOS; dropping the x86_64 slice + lipo halves this job (~1h25m → one
+      # arch). Steamworks depot config: "Apple Silicon Binaries Included" only.
+      #
+      # The channel the built tree pins. Read here rather than through `.github/actions/rust-toolchain`,
+      # because a `./` action resolves from the checkout, which is the tag's tree: a tag cut before
+      # that action existed has neither it nor `rust-toolchain.toml`, and builds on `stable`.
+      - name: Read the pinned channel
+        id: pin
+        run: |
+          set -euo pipefail
+          channel=stable
+          if [[ -f rust-toolchain.toml ]]; then
+            channel="$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)"
+          fi
+          if [[ -z "${channel}" ]]; then
+            echo "::error::rust-toolchain.toml pins no channel"
+            exit 1
+          fi
+          echo "channel=${channel}" >> "${GITHUB_OUTPUT}"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.pin.outputs.channel }}
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-aarch64
+
+      # With a `tag` input the bundle version is that tag; without one VERSION stays unset and the
+      # script falls back to the Cargo.toml version. The Worker URL (`scripts/default-api.sh`, which
+      # the packaging script also sources) is checked on both sides of the build: non-blank before
+      # it, present in the bundled binary after.
+      - name: Build the unsigned .app (arm64)
+        env:
+          TAG: ''
+        run: |
+          set -euo pipefail
+          source scripts/default-api.sh
+          if [[ -n "${TAG}" ]]; then
+            export VERSION="${TAG#v}"
+          fi
+          ./scripts/package-macos.sh --build-only
+          if ! grep -q -a -F "${OVERMATCH_DEFAULT_API}" dist/Overmatch.app/Contents/MacOS/overmatch; then
+            echo "::error::the bundled client does not carry the Worker URL ${OVERMATCH_DEFAULT_API}"
+            exit 1
+          fi
+
+      # actions/upload-artifact zips its input and drops the executable bit + mac metadata, which
+      # corrupts a .app bundle. Pack the bundle with `ditto -c -k --keepParent` first — a ditto zip
+      # preserves the bundle structure, exec bit, and resource forks — and upload that single file;
+      # sign-macos re-extracts it with `ditto -x -k`.
+      - name: Pack the .app for transport
+        run: ditto -c -k --keepParent dist/Overmatch.app dist/Overmatch-app.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: overmatch-macos-app-${{ matrix.os }}
+          path: dist/Overmatch-app.zip
+          retention-days: 1
+          if-no-files-found: error
+
