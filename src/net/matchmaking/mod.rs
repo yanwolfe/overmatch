@@ -1,4 +1,4 @@
-//! Matchmaking mode: the pre-connect Join menu that asks the matchmaking Worker for a match.
+//! Matchmaking mode: the start screen's controls, which ask the matchmaking Worker for a match.
 //!
 //! Mounted by `net::client` only when the client runs against a Worker (`OVERMATCH_API`, or the
 //! build-time `OVERMATCH_DEFAULT_API`); `OVERMATCH_SERVER` never mounts it.
@@ -14,9 +14,10 @@
 //!   ([`leave_ui`], sent as [`LeaveMatch`]), or a match whose server is gone (shown as the match's
 //!   end). While the match's link is down the ticket is polled again; its `failed` is sent as
 //!   [`ServerGone`].
-//! - **Presence.** The lobby is the `Flow::Lobby` screen (no client link): its card is spawned on
-//!   entering it and leaves with it, and its view systems run only there. [`Lobby`] persists, so a
-//!   return to the lobby keeps the selection and the pings.
+//! - **Presence.** The lobby is the `Flow::Lobby` screen (no client link), over the Garage's room
+//!   ([`crate::garage`]): its controls are spawned on entering it and leave with it, and its view
+//!   systems run only there. [`Lobby`] persists, so a return to the lobby keeps the selection and
+//!   the pings.
 //! - **Threads.** Every HTTP call, DNS lookup and probe runs on its own thread ([`worker`]); the
 //!   frame loop only drains finished replies.
 //! - **Contract.** `backend/README.md` and `backend/contract/*.json`, held by [`contract`]'s tests.
@@ -197,7 +198,7 @@ pub(super) fn install(app: &mut App, api: &str) {
                 (
                     lobby_ui::refresh_tank,
                     lobby_ui::refresh_list,
-                    lobby_ui::refresh_footer,
+                    lobby_ui::refresh_strip,
                 )
                     .after(poll_ticket)
                     .run_if(in_state(Flow::Lobby)),

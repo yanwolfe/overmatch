@@ -5,7 +5,7 @@
 //! client compositions only — the dedicated server runs without an audio device.
 //!
 //! Every world-placed emitter is spatial and shares the mix's distance scale; the
-//! listener rides the one 3-D camera (`camera::spawn_camera`).
+//! listener rides the player's camera (`camera::spawn_camera`).
 //!
 //! No tank fact lives here. Clips, the recording's measured pop rate, cylinder count and the crank
 //! band are all authored in `<tank>.tank.ron` and reach this layer on the spec-derived components

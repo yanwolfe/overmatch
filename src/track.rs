@@ -32,6 +32,7 @@ pub(crate) mod gear_phase;
 pub(crate) mod link_view;
 pub(crate) mod loop_geom;
 pub(crate) mod marker_model;
+pub(crate) mod resting;
 pub(crate) mod rig_geom;
 pub mod route;
 pub(crate) mod running_gear;

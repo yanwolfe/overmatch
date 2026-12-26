@@ -105,7 +105,7 @@ fn client_app(api: &str, log: bool, brought: &Kind) -> App {
     let lineup = app.world().resource::<Lineup>();
     let garage = garage(Some(&script), None, lineup).expect("a tank of the lineup");
     app.insert_resource(garage);
-    // The Join menu's state lives beside its UI tree, which needs the fonts and the overlay set.
+    // The matchmaker's state lives beside the Garage's controls, which needs the fonts and the overlay set.
     app.add_plugins((
         crate::ui_font::plugin,
         crate::flow::plugin,

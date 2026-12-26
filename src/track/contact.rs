@@ -292,7 +292,7 @@ impl BeltLoad {
                 soft: reports
                     .each_ref()
                     .map(|report| report.contacts.iter().map(|c| c.traction).sum()),
-                grip: reports.iter().map(|report| report.grip_budget).sum(),
+                grip: reports.each_ref().map(|report| report.grip_budget),
                 rolling: (reports.iter().flat_map(|report| &report.contacts))
                     .map(|c| c.rolling_force)
                     .sum(),

@@ -2044,7 +2044,7 @@ fn a_released_tank_parks_on_a_slope_whichever_way_it_rolls() {
                             slope != 0.0
                                 || lever != 0.0
                                 || rolling < idle_speed
-                                || state.brake_pedal == 0.0,
+                                || state.brake_pedal <= PEDAL_ROUNDING,
                             "the foot is down on the level at {rolling} m/s"
                         );
                         state.park
@@ -3544,6 +3544,238 @@ fn only_the_key_against_the_motion_lifts_the_turns_limit() {
     }
 }
 
+/// Under a travel key a turn's brake takes only what the belt it goes round with has left once it
+/// carries the load along travel; where that is nothing, the brake stays off and the pulled side's
+/// clutch makes up what is missing. A tank turning uphill keeps climbing relying on it, on ground that
+/// grips one belt less than the other, on worn clutches, and through a gear change, when neither belt
+/// is driven; so does one at a part of the pedal, whose engine pulls less than its belt grips. With no
+/// travel key the turn brakes harder, and with an engine that pulls nothing, which a held travel key
+/// cannot keep going, so that a coasting tank still steers. Mutants: half of both belts' grip in place of the driven belt's
+/// own, and a clutch's rating or the engine's pull left out. Fixture: first gear, belts at one speed so
+/// that a turn must slow one, a whole pedal or one notch of it, grips in shares of the weight, a clutch
+/// whole or worn to pass half of what its belt grips, and loads in shares of what the driven belt pushes
+/// once cornering has its share of the grip.
+#[test]
+fn a_turn_takes_only_the_push_the_tank_can_spare() {
+    let (fp, tp) = side_clutch_drivetrain();
+    let omega_e = tp.peak_torque_rpm * RPM_TO_RAD;
+    let cruise = omega_e * tp.sprocket_radius / tp.ratio(false, 1);
+    let capacity_n = side_clutch_n(&tp);
+    let notch = super::super::drive::drive_feel().notch_step();
+    let grounds = [(0.25, 0.25), (0.25, 0.05), (0.05, 0.05), (0.05, 0.25)];
+    for (driven, held) in grounds.map(|(driven, held)| {
+        let weight = 2.0 * fp.grip.side_weight;
+        (driven * weight, held * weight)
+    }) {
+        let along = driven * (1.0 - corner_share() * corner_share()).sqrt();
+        let conditions = [1.0, 0.5 * along / capacity_n];
+        for (pulled, condition, pedal) in Side::ALL
+            .into_iter()
+            .flat_map(|side| {
+                conditions.map(|condition| [1.0, notch].map(|pedal| (side, condition, pedal)))
+            })
+            .flatten()
+        {
+            let supply = DriveSupply {
+                transmission_condition: condition,
+                ..DriveSupply::WHOLE
+            };
+            let first = tp.gears_fwd[0];
+            let engine = price_driver_force(&tp, supply, 0.0, first, pedal, ClutchState::Slip);
+            let push = along.min(capacity_n * condition).min(engine);
+            // What the pulled side's clutch gives its belt, and what its brake takes off it (N).
+            let works = |supply: DriveSupply, throttle: f32, load: f32, cut: u8| {
+                let mut st = TransmissionState {
+                    shift_ticks: cut,
+                    ..locked_in(&tp, 1, omega_e)
+                };
+                let mut inp = input(throttle, pulled.sign(), [cruise; 2], [0.5 * load; 2]);
+                inp.supply = supply;
+                let belt = pulled.index();
+                let mut sensed = Sensed::steady(cruise, load, 2.0 * driven);
+                sensed.grip[belt] = held;
+                inp.sensed = Some(sensed);
+                let report = step(&fp, &tp, &mut st, &inp);
+                let drive = report.gear_forces[belt];
+                (drive, drive - report.forces[belt])
+            };
+            // Resolution: a few f32 roundings of the fixture's forces.
+            let slack = 16.0 * f32::EPSILON * tp.brake_capacity_n;
+            for share in [-0.5, 0.25, 0.75] {
+                let (_, taken) = works(supply, pedal, share * push, 0);
+                let spare = ((1.0 - share) * push).min(tp.brake_capacity_n);
+                assert!(
+                    taken > 0.0 && taken <= spare + slack,
+                    "{pulled:?} at {pedal} pedal: takes {taken} N of {spare} spare"
+                );
+                let out = DriveSupply {
+                    engine_in_action: false,
+                    ..supply
+                };
+                for (supply, throttle) in [(supply, 0.0), (out, pedal)] {
+                    let (_, free) = works(supply, throttle, share * push, 0);
+                    assert!(
+                        free > spare + slack || spare == tp.brake_capacity_n,
+                        "{pulled:?} on {supply:?}: takes {free} N, no more than {spare}"
+                    );
+                }
+            }
+            let (drive, taken) = works(supply, pedal, 1.25 * push, 0);
+            assert!(
+                taken.abs() <= slack && drive > 0.0 && drive <= 0.25 * push + slack,
+                "{pulled:?}: gives {drive} N and takes {taken} of a push short by {}",
+                0.25 * push
+            );
+            let (_, taken) = works(supply, pedal, 0.25 * push, 2);
+            assert!(taken.abs() <= slack, "{pulled:?}: takes {taken} N in a cut");
+        }
+    }
+}
+
+/// On side clutches a tank sets off in a turn up a slope it sets off up straight, forward and in
+/// reverse. One belt cannot push it there alone, so a turn that leaves the other undriven, or brakes
+/// it, stands still with both keys held. Fixture: a hull at rest on slopes to either side of what one
+/// belt's grip carries beside cornering, and twenty seconds.
+#[test]
+fn a_tank_sets_off_in_a_turn_up_a_slope_it_climbs_straight() {
+    let (fp, tp) = side_clutch_drivetrain();
+    for dir in [1.0, -1.0] {
+        for share in [0.7, 1.05] {
+            for steer in [0.0, 1.0, -1.0] {
+                let mut state = fresh(&tp);
+                let mut hull = RidingHull::new(&fp, 0.0);
+                let along = (1.0 - corner_share() * corner_share()).sqrt();
+                hull.slope_n = dir * share * 0.5 * hull.grip_n * along;
+                for _ in 0..crate::sim_tick::seconds(20) {
+                    hull.drive(&fp, &tp, &mut state, dir, steer);
+                }
+                let speed = dir * hull.speed;
+                assert!(
+                    speed > park_engage_speed(),
+                    "dir={dir} slope={share} of a belt's push, steer={steer}: {speed} m/s"
+                );
+            }
+        }
+    }
+}
+
+/// On side clutches, where a turn alone drives in first gear, a travel key added to it within a gear
+/// change's length ends in the gear both keys together give, and pays no change; one added later still
+/// leaves first gear. A player who comes round on the turn key and then asks for speed relies on it; a
+/// tank that keeps the turn's own first gear crawls for as long as they turn, and one that pays a cut
+/// for two keys a hair apart stands for a second. Which gear a later key ends in is not held: a tight
+/// turn may use a lower one than a start does. Mutant: the push a turn alone needs against the belt it
+/// holds counted as a load of travel, which keeps a lower gear. Fixture: a hull at rest on the level and
+/// on slopes of half and nine tenths of what its top launch gear holds, the turn alone for none, a few or
+/// enough ticks to come round, and twenty seconds of both keys.
+#[test]
+fn a_travel_key_added_to_a_turn_leaves_first_gear() {
+    let (fp, tp) = side_clutch_drivetrain();
+    let highest = tp.gears_fwd[usize::from(tp.launch_gears - 1)];
+    let holds = price_driver_force(
+        &tp,
+        DriveSupply::WHOLE,
+        0.0,
+        highest,
+        1.0,
+        ClutchState::Slip,
+    );
+    for slope in [0.0, 0.5, 0.9] {
+        // The gear it ends in, and whether it paid a cut under both keys.
+        let turns = |alone: u32| {
+            let mut state = fresh(&tp);
+            let mut hull = RidingHull::new(&fp, 0.0);
+            hull.slope_n = slope * holds;
+            let mut cut = false;
+            for tick in 0..alone + crate::sim_tick::seconds(20) {
+                let throttle = if tick < alone { 0.0 } else { 1.0 };
+                hull.drive(&fp, &tp, &mut state, throttle, 1.0);
+                cut |= state.shift_ticks > 0;
+            }
+            (state.gear, cut)
+        };
+        let together = turns(0);
+        for lead in [1, u32::from(tp.shift_ticks.get())] {
+            assert_eq!(turns(lead), together, "slope={slope}, {lead} ticks apart");
+        }
+        let (gear, _) = turns(crate::sim_tick::seconds(5));
+        assert!(gear > 1, "slope={slope}: left in the turn's own gear");
+    }
+}
+
+/// A first gear the travel key chose for a hill is the tank's own: it stays in while the tank turns on
+/// where the hill eases, and letting the travel key go for a tick buys the next choice for a cut, never
+/// free. A player's gears then follow the ground and not how the keys are tapped. Mutants: a choice that
+/// ends only in a higher gear, and a gear taken for a turn's fresh one each time the travel key lifts.
+/// Fixture: a hull at rest on a slope half way between what the first two gears launch, the turn alone
+/// for none, a few or enough ticks to try, both keys until first gear carries it, and then the level.
+#[test]
+fn a_first_gear_chosen_for_a_hill_is_left_for_a_cut() {
+    use crate::sim_tick::seconds;
+    let (fp, tp) = side_clutch_drivetrain();
+    let [first, second] = [tp.gears_fwd[0], tp.gears_fwd[1]].map(|ratio| {
+        price_driver_force(&tp, DriveSupply::WHOLE, 0.0, ratio, 1.0, ClutchState::Slip)
+    });
+    for alone in [0, u32::from(tp.shift_ticks.get()), seconds(5)] {
+        let mut state = fresh(&tp);
+        let mut hull = RidingHull::new(&fp, 0.0);
+        let mut cuts = 0;
+        // The gear `ticks` of the turn key and `throttle` up `slope_n` end in, and the changes paid.
+        let mut drive = |throttle: f32, slope_n: f32, ticks: u32| {
+            hull.slope_n = slope_n;
+            for _ in 0..ticks {
+                let cutting = state.shift_ticks > 0;
+                hull.drive(&fp, &tp, &mut state, throttle, 1.0);
+                cuts += u32::from(state.shift_ticks > 0 && !cutting);
+            }
+            (state.gear, cuts)
+        };
+        let steep = 0.5 * (first + second);
+        drive(0.0, steep, alone);
+        let climbs = drive(1.0, steep, seconds(20));
+        assert_eq!(climbs, (1, 0), "{alone} ticks of a turn");
+        let eased = drive(1.0, 0.0, seconds(10));
+        assert_eq!(eased, (1, 0), "{alone} ticks of a turn, eased");
+        drive(0.0, 0.0, 1);
+        let (gear, cuts) = drive(1.0, 0.0, seconds(10));
+        assert!(
+            gear > 1 && cuts > 0,
+            "{alone} ticks of a turn, tapped: gear {gear}, {cuts} cuts"
+        );
+    }
+}
+
+/// A travel key pressed as a turn from speed gets its first gear pays no second gear change: the cut to
+/// that gear is no time the gear has been in. A player who comes round and asks for speed relies on it,
+/// or stands for two changes in a row. Mutant: a turn's gear whose age counts the cut to it. Fixture: the
+/// top gear near its governed speed on the level, and the key two ticks after the cut.
+#[test]
+fn a_travel_key_after_a_turns_cut_pays_no_second() {
+    let (fp, tp) = side_clutch_drivetrain();
+    let omega_e = 0.9 * tp.engine.governed_rpm * RPM_TO_RAD;
+    let top = tp.gears_fwd.len() as u8;
+    let mut st = locked_in(&tp, top, omega_e);
+    let mut hull = RidingHull::new(&fp, omega_e * tp.sprocket_radius / tp.ratio(false, top));
+    let mut turn_until = |cutting: bool| {
+        (0..crate::sim_tick::seconds(60)).any(|_| {
+            hull.drive(&fp, &tp, &mut st, 0.0, 1.0);
+            (st.shift_ticks > 0) == cutting
+        })
+    };
+    assert!(
+        turn_until(true) && turn_until(false),
+        "no cut to first gear"
+    );
+    hull.drive(&fp, &tp, &mut st, 0.0, 1.0);
+    hull.drive(&fp, &tp, &mut st, 1.0, 1.0);
+    assert!(
+        st.gear > 1 && st.shift_ticks == 0,
+        "gear {}, {} ticks of a cut",
+        st.gear,
+        st.shift_ticks
+    );
+}
+
 /// Positive steer yaws the hull right, its left belt outrunning its right, whichever way the tank
 /// drives and whatever mechanism turns it: one key means one yaw to a player changing tanks. A
 /// belt held on its key's side yaws the other way in reverse, and a display naming the key instead of
@@ -3594,7 +3826,7 @@ fn a_full_turn_at_low_speed_goes_about_the_inner_belt() {
     let mut speeds = [0.0; 2];
     let mut drive = |seconds, throttle, steer, intent| {
         for _ in 0..crate::sim_tick::seconds(seconds) {
-            let mut inp = felt_free_at_rest(input(throttle, steer, speeds, [0.0; 2]));
+            let mut inp = felt_at_rest(input(throttle, steer, speeds, [0.0; 2]));
             inp.intent = intent;
             speeds = step(&fp, &tp, &mut st, &inp).next_speeds;
         }
@@ -3668,7 +3900,7 @@ fn a_turn_held_from_speed_comes_round_about_one_belt() {
             cuts += usize::from(report.shifting && !cutting);
             cutting = report.shifting;
             assert!(
-                st.brake_pedal == 0.0 && (!st.park || cutting),
+                st.brake_pedal <= PEDAL_ROUNDING && (!st.park || cutting),
                 "gear {gear}: the Driver stopped a turning tank at {:?}",
                 hull.belts
             );

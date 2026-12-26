@@ -1,6 +1,6 @@
 # The Garage room: the design to build (#490)
 
-Subject: the game's start screen and its look. Status: a design. The yard has been drawn in a web page and holds up beside the approved picture; nothing is built in the game.
+Subject: the game's start screen and its look. Status: commit 1 is built; the rest is a design. The yard has been drawn in a web page and holds up beside the approved picture.
 
 ## For the owner
 
@@ -20,10 +20,10 @@ The light will differ from the Blender pictures, so judge it afresh.
 
 ### The Garage has its own camera
 
-Spawned at Startup, because `apply_settings` runs only on changed settings [`src/settings.rs:1727-1732`], from the game camera's bundle (`src/camera.rs:299`), inactive, order -1, without `PlayerView`, like the pen cam's [`src/damage_cam/pen_cam/stage.rs:294-303`]. `OnEnter(Flow::Lobby)` turns it on and the game's off; `OnExit` reverses.
+Spawned `OnEnter(Flow::Lobby)` from the game camera's bundle (`camera::window_view`), which takes the player's settings, since `apply_settings` runs only when they change [`src/settings.rs:1727-1732`]; order -1, without `PlayerView`. The game's camera goes dark meanwhile. It leaves with the screen: one kept dark holds the textures of its last frame through every Battle, 134 MB of shadow maps at 4096 [D]. Where it stands is a resource, so the next visit finds it there.
 
 - The environment map keeps the view key: no new tank pipelines [D, `pbr/render/mesh.rs:411-500`].
-- `bevy_ui` picks the highest order, even inactive [`ui_node.rs:3459-3477`]; the strip sets `UiTargetCamera`.
+- `bevy_ui` picks the highest order, even inactive [`ui_node.rs:3459-3477`]; the camera that draws carries `IsDefaultUiCamera`.
 - Detail levels follow the game's camera, so the tank carries `SourceDetail` (`src/geometry_lod.rs:134`) and belts stay on rung 0 (`src/track/link_view.rs:608`).
 
 New in `render_policy`: `Channel::Garage` with camera and lamp profiles, solid and shadowless scopes, and `CameraProfile::takes_player_settings` for `settings.rs:1834`. Lights reach only views on their layers [`cluster_assign.rs:491`, `pbr/render/light.rs:1459`].
@@ -53,7 +53,7 @@ The doorway shows from the rear 40% of the walk, not the opening view: at most 1
 
 - **Live, with shadows:** both work lamps [br2:1442-1443], cones cut to 120°. Only their bounce is baked; other lamps and the doorway's night are baked whole.
 - **The doorway gets no live lamp:** in the opening view it adds 6% to the hull front, 26% to the near track's, at most 4% elsewhere on the tank [M].
-- **Exposure starts at EV 2.9, not 5.5:** br2 takes 180 lumens a watt, times 1.6 [br2:1384]; Blender's exporter 683 [`exp/lights.py:173`] [D: 9.7-4.25-log2(6.1)].
+- **Exposure** is `exposure_ev100` in `assets/garage/room.ron`, with its sum: br2 takes 180 lumens a watt, times 1.6 [br2:1384]; Blender's exporter 683 [`exp/lights.py:173`].
 - **Colour:** the picture is balanced to 4,000 K [br2:2092], the game to daylight. Lamps start near 4,100 K; the night's grey (.23,.23,.26) becomes (.14,.25,.47) [D].
 - **Bounce on the tank:** `EnvironmentMapLight::hemispherical_gradient` [`probe.rs:150`]; lightmapped walls ignore its diffuse part [`pbr/render/pbr_functions.wesl:695-735`].
 - **Stains go into vertex colours:** a lightmap adds only indirect light.
@@ -62,15 +62,15 @@ The doorway shows from the rear 40% of the walk, not the opening view: at most 1
 Holds (unsourced: chosen here):
 
 - Ceiling for a frame on LOW, 1080p, M4: 7.6 ms; 4.7 ms a CPU thread; both DERIVED from the target, LOW itself is not timed yet [`preset-tiers-research.md:63-65`]. Yard and rain 0.2 ms of it at worst, rain half of that [M in a browser].
-- Room 60k triangles, 40 draws; yard 10k, 2. Live shadowed lamps 2 [`spot_light.rs:61-63`], 2048 each.
+- Room 60k triangles, 40 draws; yard 10k, 2. Live shadowed lamps 2 [`spot_light.rs:61-63`], each at the player's Shadow resolution, 1024 to 4096.
 - GPU textures 50 MB [D 44, yard 3.5]; files 50 MB [D 47]. Start-up +1 s; longest swap frame 50 ms.
 
 ### View and tank
 
-- The eye walks a rectangle: x -3.2..4.0, y 1.2..12.6 (br2's axes), 1.15-2.4 m high, 39.4° vertical lens, always looking at the stand's centre. Sideways drag walks, vertical raises. It opens near br2's Seat, 4° off [D].
-- The tank is a root with `Kind`, `looks.view(kind)` and the Garage scope, never `Tank`, at its `hull_rest_y` (`src/track/rig_geom.rs:85`). A swap respawns; looks exist by then [`src/warm_up.rs:263-266`]. The load refuses, by name, one larger than the stand.
+- The eye walks a rectangle (`walk` in `assets/garage/room.ron`), always looking at the tank. Sideways drag walks, vertical raises. It opens near br2's Seat, 4° off [D].
+- The tank is a root with `Kind`, `looks.view(kind)` and the Garage scope, never `Tank`, at its `hull_rest_y` (`src/track/rig_geom.rs:85`). A swap respawns; looks exist by then [`src/warm_up.rs:263-266`]. It stands by the middle of its length, muzzle to stern: by its hull's origin a long gun would come into the eye while the room behind it stands empty. The load refuses, by name, one larger than the stand and the walk leave room for.
 - Paint: drop the `Tank` filter at `src/tank_surface.rs:781`. Proxies: `src/tank/view.rs:69-71` becomes one function, two callers; shadow proxies hide too.
-- Belts: `wrap::step` once over `FlatRest` (`src/track/wrap.rs:145`, `src/track/contact/envelope.rs:60`), then `spawn_belt`; `tooth_angle` seats the sprocket.
+- Belts: `wrap::step` once over `FlatRest` (`src/track/wrap.rs:145`, `src/track/contact/envelope.rs:60`), then `spawn_belt`; `sprocket_angle` seats the sprocket.
 
 ### Screen and flow
 
@@ -89,7 +89,7 @@ Pictures: hidden client on hosted Mac, `OVERMATCH_API` pointing nowhere. Timing:
 
 ### Traps
 
-A sample-count change in the Lobby strands a warm-up rig on the inactive game camera [D]: fix before settings open there [`src/overlay.rs:262-264`]. Links outlive a Battle [@pick `src/net/server.rs:232-234`]: its end reaches the Garage only with #491.
+A warm-up rig falls only when the game's camera draws it, so without a link the client stays on the loading screen while one stands: after a sample-count change in a match, and in the Lobby once settings open there [`src/overlay.rs:262-264`]. Links outlive a Battle [@pick `src/net/server.rs:232-234`]: its end reaches the Garage only with #491.
 
 ### Lost
 

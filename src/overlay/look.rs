@@ -36,14 +36,16 @@ pub(crate) struct LeaveMatch {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Lobby {
-    pub card_width_px: Sourced<f32>,
-    pub card_max_height_percent: Sourced<f32>,
-    pub card_padding_px: Sourced<f32>,
-    pub card_radius_px: Sourced<f32>,
-    pub card_row_gap_px: Sourced<f32>,
+    pub margin_px: Sourced<f32>,
+    pub strip_padding_y_px: Sourced<f32>,
+    pub strip_gap_px: Sourced<f32>,
+    pub list_width_px: Sourced<f32>,
+    pub list_padding_px: Sourced<f32>,
+    pub list_radius_px: Sourced<f32>,
     pub list_row_gap_px: Sourced<f32>,
-    pub footer_gap_px: Sourced<f32>,
     pub title_px: Sourced<f32>,
+    pub tank_px: Sourced<f32>,
+    pub tank_width_px: Sourced<f32>,
     pub row_px: Sourced<f32>,
     pub small_px: Sourced<f32>,
     pub row_gap_px: Sourced<f32>,
@@ -56,7 +58,6 @@ pub(crate) struct Lobby {
     pub spread_width_px: Sourced<f32>,
     pub matches_width_px: Sourced<f32>,
     pub chevron_width_px: Sourced<f32>,
-    pub scrim_srgba: Sourced<[f32; 4]>,
     pub row_hover_srgba: Sourced<[f32; 4]>,
     pub button_srgba: Sourced<[f32; 4]>,
     pub button_hover_srgba: Sourced<[f32; 4]>,
@@ -77,18 +78,20 @@ pub(crate) fn get() -> &'static Look {
             ("action_button.radius_px", button.radius_px.0, false),
             ("action_button.label_px", button.label_px.0, true),
             ("leave_match.bottom_percent", leave.bottom_percent.0, false),
-            ("lobby.card_width_px", lobby.card_width_px.0, true),
+            ("lobby.margin_px", lobby.margin_px.0, false),
             (
-                "lobby.card_max_height_percent",
-                lobby.card_max_height_percent.0,
-                true,
+                "lobby.strip_padding_y_px",
+                lobby.strip_padding_y_px.0,
+                false,
             ),
-            ("lobby.card_padding_px", lobby.card_padding_px.0, false),
-            ("lobby.card_radius_px", lobby.card_radius_px.0, false),
-            ("lobby.card_row_gap_px", lobby.card_row_gap_px.0, false),
+            ("lobby.strip_gap_px", lobby.strip_gap_px.0, false),
+            ("lobby.list_width_px", lobby.list_width_px.0, true),
+            ("lobby.list_padding_px", lobby.list_padding_px.0, false),
+            ("lobby.list_radius_px", lobby.list_radius_px.0, false),
             ("lobby.list_row_gap_px", lobby.list_row_gap_px.0, false),
-            ("lobby.footer_gap_px", lobby.footer_gap_px.0, false),
             ("lobby.title_px", lobby.title_px.0, true),
+            ("lobby.tank_px", lobby.tank_px.0, true),
+            ("lobby.tank_width_px", lobby.tank_width_px.0, true),
             ("lobby.row_px", lobby.row_px.0, true),
             ("lobby.small_px", lobby.small_px.0, true),
             ("lobby.row_gap_px", lobby.row_gap_px.0, false),
@@ -107,24 +110,15 @@ pub(crate) fn get() -> &'static Look {
                 "{FILE}: {field} needs a finite size, positive for drawn extents and nonnegative for spacing; author a valid presentation size"
             );
         }
-        for (field, percent) in [
-            ("leave_match.bottom_percent", leave.bottom_percent.0),
-            (
-                "lobby.card_max_height_percent",
-                lobby.card_max_height_percent.0,
-            ),
-        ] {
-            assert!(
-                percent <= 100.0,
-                "{FILE}: {field} must be at most 100; author a viewport percentage"
-            );
-        }
+        assert!(
+            leave.bottom_percent.0 <= 100.0,
+            "{FILE}: leave_match.bottom_percent must be at most 100; author a viewport percentage"
+        );
         for (field, channels) in [
             ("connect_scrim_srgba", look.connect_scrim_srgba.0),
             ("joining_scrim_srgba", look.joining_scrim_srgba.0),
             ("leave_match.button_srgba", leave.button_srgba.0),
             ("leave_match.button_hover_srgba", leave.button_hover_srgba.0),
-            ("lobby.scrim_srgba", lobby.scrim_srgba.0),
             ("lobby.row_hover_srgba", lobby.row_hover_srgba.0),
             ("lobby.button_srgba", lobby.button_srgba.0),
             ("lobby.button_hover_srgba", lobby.button_hover_srgba.0),

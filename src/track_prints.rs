@@ -504,7 +504,8 @@ fn snapped(previous: Affine3A, now: Affine3A) -> bool {
 /// A belt is read when one of its inputs moved since the last run: its table, its pose, its
 /// tank's pose, or the ground. With none moved its shoes' contacts are the ones already observed,
 /// and observing a contact again changes no memory and stamps nothing
-/// ([`stamper::ShoeMemory::observe`]), so a settled tank's belts are skipped whole.
+/// ([`stamper::ShoeMemory::observe`]), so a settled tank's belts are skipped whole. A belt that
+/// hangs from no tank (the Garage's) lies on a floor of its own, not on this ground.
 fn stamp_shoes(
     mut prints: ResMut<TrackPrints>,
     grid: Res<HeightGrid>,
@@ -547,10 +548,12 @@ fn stamp_shoes(
             .then(|| grid.height_at(xz.x, xz.y))
     };
     for (entity, belt, frames, parent, at) in &belts {
-        let tank = memory.get_mut(&parent.parent()).expect(
-            "a belt is spawned under its tank's root (track::view::bind_track_rigs), whose memory \
-             the loop above keeps",
-        );
+        if !tanks.contains(parent.parent()) {
+            continue;
+        }
+        let tank = memory
+            .get_mut(&parent.parent())
+            .expect("the loop above keeps every tank's memory");
         if !refit && !tank.moved && !frames.is_changed() && !at.is_changed() {
             continue;
         }
