@@ -1344,11 +1344,12 @@ mod tests {
     fn every_shell_is_fired_once_whatever_is_played() {
         let load = [4, 3, 1];
         let (mut carried, mut broken_off, mut left_in) = (0, 0, 0);
-        for seed in 1..200_u32 {
+        for seed in 1..400_u32 {
             let mut gun = Gun::with(&load);
             let mut fired = [0; 3];
-            let mut state = seed;
-            // Fixture: xorshift32, a fixed play for every seed.
+            // Fixture: xorshift32, a fixed play for every seed. Seeds next to each other start
+            // alike, so they are spread over its states first.
+            let mut state = seed.wrapping_mul(0x9E37_79B9);
             let mut roll = |sides: u32| {
                 state ^= state << 13;
                 state ^= state >> 17;
