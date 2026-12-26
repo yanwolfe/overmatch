@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::num::NonZeroU32;
 use std::sync::{
-    Arc, Mutex, MutexGuard, OnceLock,
+    Arc, Mutex, MutexGuard,
     atomic::{AtomicBool, Ordering},
 };
 use std::thread::{JoinHandle, Thread};
@@ -267,24 +267,57 @@ impl fmt::Display for NoDevice {
     }
 }
 
-/// How an open device tells the keeper it is gone.
+/// How an open device tells the keeper of its trouble.
 #[derive(Clone)]
 struct Lost {
-    cause: Arc<OnceLock<cpal::Error>>,
+    told: Arc<Mutex<Option<cpal::Error>>>,
     keeper: Thread,
 }
 
 impl Lost {
-    /// Called on the device's thread, by a dead sound server without a pause: only the first call
-    /// counts.
+    /// Called on the device's thread, by a dead sound server without a pause.
     fn tell(&self, error: cpal::Error) {
-        // A late block, a default device the system itself followed, a thread like any other.
-        let plays_on = matches!(
-            error.kind(),
-            ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied
-        );
-        if !plays_on && self.cause.set(error).is_ok() {
+        // Poisoned only if the keeper panicked, which ends the game.
+        if let Ok(mut told) = self.told.lock()
+            && (told.is_none() || Self::is_the_end(&error))
+        {
+            *told = Some(error);
             self.keeper.unpark();
+        }
+    }
+
+    /// These two say the device plays no more. After any other it may: a late block, or an I/O error
+    /// PulseAudio gives now and then while it opens.
+    fn is_the_end(error: &cpal::Error) -> bool {
+        matches!(
+            error.kind(),
+            ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated
+        )
+    }
+
+    /// Wait until the device, open since `opened`, plays no more, and say why. `None` when the game
+    /// is over.
+    fn wait(&self, engine: &Shared, opened: Instant) -> Option<String> {
+        loop {
+            let told = (self.told.lock()).expect("telling does not panic").take();
+            if let Some(error) = told.as_ref().filter(|error| Self::is_the_end(error)) {
+                return Some(error.to_string());
+            }
+            let patience = if told.is_some() {
+                // Long enough to see whether it goes on.
+                std::thread::sleep(STALL * 2);
+                STALL
+            } else {
+                DEAD
+            };
+            let until = engine.lock().as_ref()?.device_until;
+            if until.max(opened).elapsed() > patience {
+                return Some(
+                    told.map_or("it takes no sound".to_owned(), |error| error.to_string()),
+                );
+            }
+            // Last: what was told before this wait is read above, not slept through.
+            std::thread::park_timeout(DEAD);
         }
     }
 }
@@ -303,7 +336,7 @@ fn keep_a_device<S>(engine: &Shared, mut open: impl FnMut(Shared, Lost) -> Opene
     while !engine.over() {
         let began = Instant::now();
         let lost = Lost {
-            cause: Arc::default(),
+            told: Arc::default(),
             keeper: std::thread::current(),
         };
         match open(engine.clone(), lost.clone()) {
@@ -312,19 +345,10 @@ fn keep_a_device<S>(engine: &Shared, mut open: impl FnMut(Shared, Lost) -> Opene
                     info!("sound: {plays}");
                 }
                 let opened = Instant::now();
-                let (cause, played) = loop {
-                    let Some(until) = engine.lock().as_ref().map(|engine| engine.device_until)
-                    else {
-                        return;
-                    };
-                    if let Some(cause) = lost.cause.get() {
-                        break (cause.to_string(), until > opened);
-                    }
-                    if until.max(opened).elapsed() > DEAD {
-                        break ("it takes no sound".to_owned(), until > opened);
-                    }
-                    std::thread::park_timeout(DEAD);
+                let Some(cause) = lost.wait(engine, opened) else {
+                    return;
                 };
+                let played = (engine.lock().as_ref()).is_some_and(|it| it.device_until > opened);
                 if played {
                     said.clear();
                 }
@@ -640,8 +664,8 @@ mod tests {
     }
 
     /// The clock keeps its hands off a device that plays: every block it took would be a gap a
-    /// player hears. And when the device goes, the next is opened at once, not when the silence is
-    /// noticed.
+    /// player hears. The device is kept through an error it gets over, and when it stops after one,
+    /// the next is opened at once, not when the silence is noticed.
     #[test]
     fn the_clock_leaves_a_playing_device_alone() {
         let (open, devices) = devices();
@@ -651,6 +675,7 @@ mod tests {
         let computed = || engine.lock().as_ref().unwrap().computed;
         feed.fill(&mut [0.0f32; 480 * EARS]);
         let before = computed();
+        lost.tell(ErrorKind::BackendError.into());
         for _ in 0..100 {
             std::thread::sleep(Duration::from_millis(10));
             feed.fill(&mut [0.0f32; 480 * EARS]);
@@ -662,7 +687,8 @@ mod tests {
             feed.fill(&mut [0.0f32; 480 * EARS]);
             !missing(world)
         });
-        lost.tell(gone());
+        assert!(devices.try_recv().is_err(), "it is not kept");
+        lost.tell(ErrorKind::BackendError.into());
         devices.recv_timeout(DEAD / 2).expect("the next is opened");
     }
 
