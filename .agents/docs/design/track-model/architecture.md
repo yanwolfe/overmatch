@@ -382,6 +382,10 @@ than a tight one; a turn on the spot slides every shoe far beyond `K_s` and meet
   once, `H = 1`. So do the shoes a tank is placed standing on, as if it had driven there; one
   dropped onto its spawn lays its shoes with none, and they gain theirs as it settles.
 - The grip the Driver plans with stays the whole `μN`.
+- The shoes at the rear have slid further than those just laid ahead, so a side load is held behind
+  the middle: a tank crossing a slope turns down it until it is steered (MEASURED on 20° under
+  power, `turn_probe`: 1 to 3° a second from walking pace up; under a strength given at once,
+  under 1°). Let go there, it rolls on down; braked, it stops and holds.
 - MEASURED (`turn_probe`, 17.3 m geared bend at 12 km/h, base ground): the belts' turning moment
   is 0.62 of `μNL/4` and the hull turns about a point 0.03 `L` ahead of its middle; under a
   strength given at once, 0.94 and 0.12 `L`. The fit's own model, DERIVED beforehand, gave 0.53
