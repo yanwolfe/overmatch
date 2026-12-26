@@ -96,8 +96,9 @@ impl RangeTable {
     }
 
     /// Superelevation (rad) to lob over the line of sight for a target at `range` (m). Linear
-    /// interpolation between rows; clamped to the weapon's reach — a range past its max returns the
-    /// max-range angle (the gun saturates rather than the lay jumping).
+    /// interpolation between rows. A range past [`Self::reach`] gets the last row's angle, too little
+    /// for it: the sight's wheel stops at the scale's end, and a script's range is refused past the
+    /// table (`net::harness`).
     pub fn superelevation(&self, range: f32) -> f32 {
         let Some(&(first_range, first_angle)) = self.points.first() else {
             return 0.0;

@@ -58,7 +58,9 @@ use serde::Deserialize;
 
 use super::battle::BattleState;
 use crate::aim::laying::ScriptedLay;
+use crate::battle_mode::Lineup;
 use crate::command::{AimIntent, ParsedTankCommand, TankCommand};
+use crate::kind::Kind;
 
 /// Parse authored seconds once; all downstream script arithmetic holds tick spans.
 fn seconds<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
@@ -147,9 +149,9 @@ pub(crate) struct Script {
     pub(crate) drive: Drive,
     /// The point every servo aims at ([`Aim`]), from tick 0, before [`Self::range_m`] raises it.
     pub(crate) aim: Aim,
-    /// The range the aim is raised for (`aim::laying::ScriptedLay`), metres; finite and positive.
-    /// Default 800. A close armour target wants a small one, so the rounds shoot flat into the
-    /// plate.
+    /// The range the aim is raised for (`aim::laying::ScriptedLay`), metres; positive, and within
+    /// the range table of every tank the script aims ([`Self::admit_range`]). Default 800. A close
+    /// armour target wants a small one, so the rounds shoot flat into the plate.
     pub(crate) range_m: f32,
     /// The tick of the one primary click of [`Drive::Arc`] and [`Drive::Straight`], and the
     /// earliest click of a [`Drive::Fire`] primary. Default 5 s, inside either course's drive.
@@ -347,6 +349,12 @@ impl TryFrom<AuthoredSpawnPose> for SpawnPose {
 pub(crate) enum ScriptError {
     Syntax(ron::error::SpannedError),
     ShuttleReach,
+    /// [`Script::range_m`] is farther than `tank`'s range table goes.
+    PastTable {
+        range_m: f32,
+        tank: String,
+        reach_m: f32,
+    },
     Invalid {
         field: &'static str,
         problem: &'static str,
@@ -360,6 +368,16 @@ impl std::fmt::Display for ScriptError {
                 f,
                 "drive.reach_m: a finite reach of more than {} metres",
                 SHUTTLE_ARRIVAL_M + SHUTTLE_OVERSHOOT_M
+            ),
+            Self::PastTable {
+                range_m,
+                tank,
+                reach_m,
+            } => write!(
+                f,
+                "range_m: {range_m} is past the range table of {tank}, which ends with its sight's \
+                 scale; use at most {} metres",
+                reach_m.floor()
             ),
             Self::Invalid { field, problem } => write!(f, "{field}: {problem}"),
         }
@@ -410,6 +428,19 @@ impl Script {
         (self.spawn_poses.iter())
             .map(|&SpawnPose { at, rot }| (at + nudge, rot))
             .collect()
+    }
+
+    /// Refuse a range past `kind`'s table, whose end would raise the aim too little for it.
+    pub(crate) fn admit_range(&self, kind: &Kind) -> Result<(), ScriptError> {
+        let reach_m = kind.body().views().gunner.main.reach();
+        if self.range_m <= reach_m {
+            return Ok(());
+        }
+        Err(ScriptError::PastTable {
+            range_m: self.range_m,
+            tank: kind.id().to_owned(),
+            reach_m,
+        })
     }
 
     fn load(path: &Path) -> Result<Self, ScriptLoadError> {
@@ -1239,9 +1270,12 @@ impl ServerDrive {
 }
 
 /// Installs [`drive_from_server`] and the bots' [`ScriptedBotPoses`] when this server's `script`
-/// asks for them.
+/// asks for them. The script then aims every tank of the lineup.
 pub(crate) fn install_server_drive(app: &mut App, script: Option<&Script>, bots: u32) {
     if let Some(script) = script.filter(|script| script.server_drives) {
+        (app.world().resource::<Lineup>().kinds())
+            .try_for_each(|kind| script.admit_range(kind))
+            .unwrap_or_else(refuse_script);
         let recorded_tanks = (app.world())
             .get_resource::<super::loadtest::Loadtest>()
             .map(super::loadtest::Loadtest::tank_count);
@@ -2022,6 +2056,7 @@ mod tests {
         Aim, BurstSpec, Drive, FireInterval, RUN_LEAD, Script, ScriptTimeout,
         SeededRecvConditioner, SimulateInput, SpawnPose, WATCHDOG_SLACK, parse_env_flag,
     };
+    use crate::battle_mode::Lineup;
     use crate::command::{AimIntent, TankCommand};
 
     /// A scripted round falls short unless every system that sends a script's aim raises it for its
@@ -2087,6 +2122,7 @@ mod tests {
             let script = text.map(|text| Script::parse(&text).unwrap());
             let mut app = bevy::app::App::new();
             super::super::loadtest::admitted_fixture(&mut app, 2);
+            app.insert_resource(Lineup::of_every_shipped_kind());
             super::install_server_drive(&mut app, script.as_ref(), 1);
             let installed = app.world().contains_resource::<super::ScriptedBotPoses>();
             assert_eq!(installed, scripted, "{script:?}");
@@ -2134,6 +2170,7 @@ mod tests {
         assert_eq!(nudged.poses(), moved);
         let mut app = bevy::app::App::new();
         super::super::loadtest::admitted_fixture(&mut app, 2);
+        app.insert_resource(Lineup::of_every_shipped_kind());
         super::install_server_drive(&mut app, Some(&nudged), 1);
         let bots = app.world().resource::<super::ScriptedBotPoses>();
         assert_eq!(bots.poses(), &moved[1..]);
@@ -2431,6 +2468,27 @@ mod tests {
                 error.to_string().contains(field),
                 "{text}: {error:?} names no `{field}`"
             );
+        }
+    }
+
+    /// A range table ends with its sight's scale, and past its end the aim is raised for the end: a
+    /// script that asks for more would shoot short with nothing said. Mutants: no bound; one tank's
+    /// table read for another's.
+    #[test]
+    fn a_script_range_past_its_tanks_table_is_refused_naming_the_limit() {
+        for kind in crate::kind::shipped_kinds() {
+            let reach = kind.body().views().gunner.main.reach();
+            let ranged = |range_m| Script {
+                range_m,
+                ..Script::default()
+            };
+            assert!(ranged(reach).admit_range(kind).is_ok(), "{}", kind.id());
+            let error = (ranged(reach + 1.0).admit_range(kind))
+                .expect_err("a range past the table")
+                .to_string();
+            for named in ["range_m", kind.id(), &reach.floor().to_string()] {
+                assert!(error.contains(named), "{error:?} names no {named}");
+            }
         }
     }
 

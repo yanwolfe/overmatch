@@ -42,7 +42,7 @@ use crate::firecontrol::Ranging;
 use crate::sight::glass::{DrawnSight, lens_fov};
 use crate::sight::{SightMode, in_gunner, in_third_person};
 use crate::state::{GameplaySet, PlayerInputSet};
-use crate::tank::{Controlled, Hull, Rig, Tank, TankViews, rig_world_pose};
+use crate::tank::{CommanderView, Controlled, Hull, Rig, Tank, TankViews};
 use crate::view::PlayerView;
 use crate::world::ground_distance;
 
@@ -145,28 +145,8 @@ pub struct GunnerCameraPlaced;
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OrbitCameraSet;
 
-/// The turret-ring pivot as an offset in the tank root's local frame. The camera orbits
-/// `root · this`, so it reads the body's interpolated root `Transform` rather than the turret's
-/// (one-frame-stale) `GlobalTransform`. Computed once from the sim skeleton's local-transform
-/// chain for the current controlled entity. Possession changes invalidate the cache; `None`
-/// names the gap before spawn or between possessions.
-#[derive(Resource, Default)]
-pub(crate) struct TurretPivot(Option<(Entity, Vec3)>);
-
-impl TurretPivot {
-    /// The offset, once a controlled tank has supplied it.
-    pub(crate) fn offset(&self) -> Option<Vec3> {
-        self.0.map(|(_, offset)| offset)
-    }
-
-    /// A pivot at `offset`, for a test without a tank's skeleton.
-    #[cfg(test)]
-    pub(crate) fn at(offset: Vec3) -> Self {
-        Self(Some((Entity::PLACEHOLDER, offset)))
-    }
-}
-
-/// The orbit pivot in world space: the turret ring (root pose × captured offset), lifted a little.
+/// The orbit pivot in world space: the turret's place on the tank ([`CommanderView::pivot`]), lifted
+/// a little.
 /// THE point the camera body is placed from ([`orbit_camera`]) and the optic-exit re-aim aims from
 /// ([`reaim_orbit_on_optic_exit`]) — one formula, because the re-aim's collinearity guarantee
 /// (pivot, camera body, committed point on one line) holds only if it reconstructs exactly the
@@ -178,8 +158,7 @@ pub(crate) fn orbit_pivot(tank_transform: &Transform, turret_local: Vec3) -> Vec
 pub fn plugin(app: &mut App) {
     // The owner of the camera's `MainPassDepth`, mounted by the module that spawns it.
     app.add_plugins(crate::scene_depth::plugin);
-    app.init_resource::<TurretPivot>()
-        .init_resource::<CameraCaptive>()
+    app.init_resource::<CameraCaptive>()
         .configure_sets(
             PostUpdate,
             CaptiveCameraPlaced
@@ -201,6 +180,16 @@ pub fn plugin(app: &mut App) {
                 .after(PhysicsSystems::Writeback)
                 .before(TransformSystems::Propagate)
                 .before(CameraUpdateSystems),
+        )
+        .add_systems(
+            PostUpdate,
+            // It turns the camera for this frame's look and placement.
+            reaim_orbit_on_optic_exit
+                .run_if(resource_changed::<SightMode>)
+                .in_set(GameplaySet)
+                .before(orbit_look)
+                .before(orbit_camera)
+                .before(CaptiveCameraPlaced),
         )
         .add_systems(
             PostUpdate,
@@ -229,64 +218,16 @@ pub fn plugin(app: &mut App) {
                 .before(CameraUpdateSystems)
                 .before(VisibilitySystems::UpdateFrusta),
         );
-    mount_pivot_tracking(app);
 }
 
-/// All Update handoffs are applied before this chain reads ownership. The exit re-aim consumes
-/// the new pivot, then orbit input/placement and any captive camera consume that same frame.
-fn mount_pivot_tracking(app: &mut App) {
-    app.add_systems(
-        PostUpdate,
-        (
-            capture_turret_pivot,
-            reaim_orbit_on_optic_exit
-                .run_if(resource_changed::<SightMode>)
-                .in_set(GameplaySet),
-        )
-            .chain()
-            .before(orbit_look)
-            .before(orbit_camera)
-            .before(CaptiveCameraPlaced),
-    );
-}
-
-/// Compute the turret's position in the tank root's local frame, once, from the sim skeleton's
-/// local transforms (`rig_world_pose` with an identity root = the root-relative offset). The
-/// chain's translations are static — the turret's own yaw doesn't move its pivot — so this is a
-/// constant, derived from spawn-complete data rather than captured from a live `GlobalTransform`
-/// (the lazy bind-time capture the sim/view split retired).
-fn capture_turret_pivot(
-    mut pivot: ResMut<TurretPivot>,
-    controlled: Query<(Entity, &Rig), With<Controlled>>,
-    parents: Query<&ChildOf>,
-    locals: Query<&Transform>,
-) {
-    let Some((tank, rig)) = crate::tank::controlled_one(controlled.single()) else {
-        pivot.0 = None; // Before spawn or between possessions there is no camera anchor.
-        return;
-    };
-    if pivot.0.is_some_and(|(owner, _)| owner == tank) {
-        return;
-    }
-    let (position, _) = rig_world_pose(
-        rig.turret,
-        tank,
-        Vec3::ZERO,
-        Quat::IDENTITY,
-        &parents,
-        &locals,
-    )
-    .expect("a controlled rig's turret has its complete spawn-time chain to the root");
-    pivot.0 = Some((tank, position));
-}
-
-/// The controlled tank's Commander FOV; absent before spawn or during a possession gap.
-pub fn commander_fov(views: &Query<Option<&TankViews>, With<Controlled>>) -> Option<f32> {
+/// The controlled tank's Commander view; absent before spawn or during a possession gap.
+pub(crate) fn commander_view<'a>(
+    views: &'a Query<Option<&TankViews>, With<Controlled>>,
+) -> Option<&'a CommanderView> {
     crate::tank::controlled_one(views.single()).map(|views| {
-        views
+        &views
             .expect("a controlled tank carries its spawn-built TankViews")
             .commander
-            .fov
     })
 }
 
@@ -330,12 +271,11 @@ fn spawn_camera(mut commands: Commands) {
 fn orbit_look(
     camera: Single<&mut Transform, With<PlayerView>>,
     mouse_motion: Res<AccumulatedMouseMotion>,
-    pivot: Res<TurretPivot>,
     tank: Query<(), (With<Tank>, With<Controlled>)>,
 ) {
-    // Before spawn or between possessions there is no rig to anchor the view. Only mouse-look
+    // Before spawn or between possessions there is no tank to anchor the view. Only mouse-look
     // freezes; placement continues following a controlled tank behind an open menu.
-    if pivot.offset().is_none() || crate::tank::controlled_one(tank.single()).is_none() {
+    if crate::tank::controlled_one(tank.single()).is_none() {
         return;
     }
     let mut transform = camera.into_inner();
@@ -373,7 +313,6 @@ fn orbit_camera(
     spatial: SpatialQuery,
     tank: Query<&Transform, (With<Tank>, With<Controlled>, Without<PlayerView>)>,
     views: Query<Option<&TankViews>, With<Controlled>>,
-    pivot: Res<TurretPivot>,
     mouse_scroll: Res<AccumulatedMouseScroll>,
     time: Res<Time>,
 ) {
@@ -384,11 +323,11 @@ fn orbit_camera(
         orbit.expect("the player camera carries OrbitCamera while orbit placement is active");
 
     // Restore the wide commander-view FOV when returning from the gunner optic (which narrows it).
+    let view = commander_view(&views);
     if let Projection::Perspective(p) = projection.as_mut() {
-        p.fov = commander_fov(&views).unwrap_or(COMMANDER_FOV_BEFORE_BIND);
+        p.fov = view.map_or(COMMANDER_FOV_BEFORE_BIND, |view| view.fov);
     }
-    let (Some(turret_local), Some(tank_transform)) =
-        (pivot.offset(), crate::tank::controlled_one(tank.single()))
+    let (Some(view), Some(tank_transform)) = (view, crate::tank::controlled_one(tank.single()))
     else {
         return;
     };
@@ -404,7 +343,7 @@ fn orbit_camera(
     orbit.zoom += (orbit.target_zoom - orbit.zoom) * ease;
 
     // Share `orbit_pivot` with optic-exit re-aim.
-    let pivot_point = orbit_pivot(tank_transform, turret_local);
+    let pivot_point = orbit_pivot(tank_transform, view.pivot);
     let distance = orbit.radius();
     transform.translation = orbit_body(pivot_point, transform.forward(), distance, |ray, max| {
         ground_distance(&spatial, ray, max)
@@ -421,7 +360,7 @@ fn reaim_orbit_on_optic_exit(
     controlled: Query<(Entity, &Rig), With<Controlled>>,
     tank: Query<&Transform, (With<Tank>, With<Controlled>, Without<PlayerView>)>,
     hull: Query<&GlobalTransform, With<Hull>>,
-    pivot: Res<TurretPivot>,
+    views: Query<Option<&TankViews>, With<Controlled>>,
     camera: Single<&mut Transform, With<PlayerView>>,
 ) {
     // Only the exit direction re-aims; entering the optic needs nothing (`place_optic_camera` owns the
@@ -435,9 +374,10 @@ fn reaim_orbit_on_optic_exit(
     let Some(local) = committed.get(tank_entity) else {
         return;
     };
-    let (Some(turret_local), Some(tank_transform)) =
-        (pivot.offset(), crate::tank::controlled_one(tank.single()))
-    else {
+    let (Some(view), Some(tank_transform)) = (
+        commander_view(&views),
+        crate::tank::controlled_one(tank.single()),
+    ) else {
         return;
     };
     let hull_transform = hull
@@ -447,7 +387,7 @@ fn reaim_orbit_on_optic_exit(
     // The target uses the propagated hull pose while the pivot uses the current rendered root pose;
     // this view-only transition can therefore span one render frame while moving.
     let target = hull_transform.affine().transform_point3(local);
-    let pivot_point = orbit_pivot(tank_transform, turret_local);
+    let pivot_point = orbit_pivot(tank_transform, view.pivot);
     let span = target - pivot_point;
     assert!(
         span.is_finite(),
@@ -545,7 +485,7 @@ mod tests {
     };
     use crate::sight::instrument::Instrument;
     use crate::tank::{
-        CommanderView, GunnerView, ServoIndex, ServoRest, ServoRole, ServoSpec, TankServos,
+        GunnerView, ServoIndex, ServoRest, ServoRole, ServoSpec, TankServos, rig_world_pose,
         shortest_angle,
     };
     use bevy::ecs::system::RunSystemOnce;
@@ -720,13 +660,16 @@ mod tests {
     #[test]
     fn commander_fov_tracks_control_and_names_the_tankless_gap() {
         let mut world = World::new();
-        let read = |views: Query<Option<&TankViews>, With<Controlled>>| commander_fov(&views);
+        let read = |views: Query<Option<&TankViews>, With<Controlled>>| {
+            commander_view(&views).map(|view| view.fov)
+        };
         assert_eq!(world.run_system_once(read).unwrap(), None);
         // Fixture: an arbitrary admitted view, independent of any kind's sheet.
         let fov = 60_f32.to_radians();
         let views = TankViews {
             commander: CommanderView {
                 fov,
+                pivot: Vec3::ZERO,
                 requires: Vec::new(),
             },
             ..crate::tests::tank_views(1.0)
@@ -745,7 +688,7 @@ mod tests {
         world.spawn(Controlled);
         world
             .run_system_once(|views: Query<Option<&TankViews>, With<Controlled>>| {
-                commander_fov(&views)
+                commander_view(&views).map(|view| view.fov)
             })
             .unwrap();
     }
@@ -758,7 +701,6 @@ mod tests {
     fn orbit_placement_requires_the_declared_cameras_orbit_state() {
         let mut app = App::new();
         app.init_resource::<avian3d::collider_tree::ColliderTrees>()
-            .init_resource::<TurretPivot>()
             .init_resource::<AccumulatedMouseScroll>()
             .init_resource::<Time>()
             .add_systems(Update, orbit_camera);
@@ -766,124 +708,48 @@ mod tests {
         app.update();
     }
 
-    /// A possession write at the end of Update must reach every camera reader this frame. A
-    /// capture in Update could precede that write and retain the previous construction's pivot.
+    /// The orbit turns about the place the controlled tank's turret was built at. In the game's damage
+    /// model a turret can be launched off its tank, and the player may take that tank over; its turret
+    /// then hangs on no tank. Mutants: a place read from the live hierarchy, which has none to give;
+    /// another node's place.
     #[test]
-    fn a_late_update_handoff_reaches_the_post_update_pivot() {
-        let mut app = App::new();
-        app.init_resource::<TurretPivot>()
-            .init_resource::<SightMode>()
-            .init_resource::<CommittedAim>();
-        mount_pivot_tracking(&mut app);
-        let mut rig = |height| {
-            let root = app
-                .world_mut()
-                .spawn((
-                    Transform::IDENTITY,
-                    crate::tests::tank_views(COMMANDER_FOV_BEFORE_BIND),
-                ))
-                .id();
-            let turret = app
-                .world_mut()
-                .spawn((ChildOf(root), Transform::from_xyz(0.0, height, 0.0)))
-                .id();
-            app.world_mut().entity_mut(root).insert(Rig {
-                hull: root,
-                turret,
-                gunner_yaw: turret,
-                gun: turret,
-                muzzle: turret,
-            });
-            root
-        };
-        let old = rig(1.0); // FIXTURE DATA: different construction offsets, metres.
-        let new = rig(5.0);
-        app.world_mut().entity_mut(old).insert(Controlled);
-        app.update();
-        assert_eq!(
-            app.world().resource::<TurretPivot>().offset(),
-            Some(Vec3::Y)
-        );
-        app.add_systems(
-            Update,
-            (move |mut commands: Commands| {
-                commands.entity(old).remove::<Controlled>();
-                commands.entity(new).insert(Controlled);
+    fn the_orbit_turns_about_where_the_turret_was_built() {
+        let mut world = World::new();
+        world.init_resource::<avian3d::collider_tree::ColliderTrees>();
+        world.init_resource::<AccumulatedMouseScroll>();
+        world.init_resource::<Time>();
+        let camera = world
+            .spawn((
+                PlayerView,
+                OrbitCamera {
+                    zoom: 0.0,
+                    target_zoom: 0.0,
+                },
+                Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, 0.4, -0.2, 0.0)),
+                Projection::default(),
+            ))
+            .id();
+        // Fixture: a tank turned, off the world's origin.
+        let at = Transform::from_xyz(40.0, 2.0, -70.0).with_rotation(Quat::from_rotation_y(0.6));
+        let tank = crate::kind::fixture().spawn(&mut world.commands(), (Controlled, at));
+        world.flush();
+        let turret = world.get::<Rig>(tank).unwrap().turret;
+        let (built, _) = world
+            .run_system_once(move |parents: Query<&ChildOf>, locals: Query<&Transform>| {
+                rig_world_pose(turret, tank, at.translation, at.rotation, &parents, &locals)
             })
-            .after(capture_turret_pivot),
-        );
-        app.update();
-        assert_eq!(
-            app.world().resource::<TurretPivot>().offset(),
-            Some(Vec3::Y * 5.0)
-        );
-    }
+            .unwrap()
+            .expect("a fresh tank's turret hangs on it");
+        (world.entity_mut(turret))
+            .remove::<ChildOf>()
+            .insert(LaunchedTurret);
 
-    /// Camera anchoring belongs to the currently possessed construction, and must be cleared in
-    /// the tankless gap. Reusing the first tank's offset breaks respawn on a different rig.
-    #[test]
-    fn the_orbit_pivot_follows_possession_and_clears_between_tanks() {
-        let mut app = App::new();
-        app.init_resource::<TurretPivot>()
-            .add_systems(Update, capture_turret_pivot);
-        let root = app
-            .world_mut()
-            .spawn((
-                Controlled,
-                Transform::IDENTITY,
-                crate::tests::tank_views(COMMANDER_FOV_BEFORE_BIND),
-            ))
-            .id();
-        let turret = app
-            .world_mut()
-            .spawn((Transform::from_xyz(0.0, 2.0, 0.0), ChildOf(root)))
-            .id();
-        app.world_mut().entity_mut(root).insert(Rig {
-            hull: root,
-            turret,
-            gunner_yaw: turret,
-            gun: turret,
-            muzzle: turret,
-        });
-        app.update();
-        assert_eq!(
-            app.world().resource::<TurretPivot>().offset(),
-            Some(Vec3::Y * 2.0)
-        );
-        app.world_mut().entity_mut(root).remove::<Controlled>();
-        app.update();
-        assert_eq!(app.world().resource::<TurretPivot>().offset(), None);
-        let other = app
-            .world_mut()
-            .spawn((
-                Controlled,
-                Transform::IDENTITY,
-                crate::tests::tank_views(COMMANDER_FOV_BEFORE_BIND),
-            ))
-            .id();
-        let turret = app
-            .world_mut()
-            .spawn((Transform::from_xyz(1.0, 4.0, 0.0), ChildOf(other)))
-            .id();
-        app.world_mut().entity_mut(other).insert(Rig {
-            hull: other,
-            turret,
-            gunner_yaw: turret,
-            gun: turret,
-            muzzle: turret,
-        });
-        app.update();
-        assert_eq!(
-            app.world().resource::<TurretPivot>().offset(),
-            Some(Vec3::new(1.0, 4.0, 0.0))
-        );
-        app.world_mut().entity_mut(other).remove::<Controlled>();
-        app.world_mut().entity_mut(root).insert(Controlled);
-        app.update();
-        assert_eq!(
-            app.world().resource::<TurretPivot>().offset(),
-            Some(Vec3::Y * 2.0)
-        );
+        world.run_system_once(orbit_camera).unwrap();
+        let body = world.get::<Transform>(camera).unwrap();
+        let centre = body.translation + ORBIT_FAR * *body.forward();
+        let off = centre.distance(built + Vec3::Y * PIVOT_LIFT);
+        // Slack: `f32` roundings at a hundred metres from the origin.
+        assert!(off < 1e-3, "the orbit turns about a place {off} m off");
     }
 
     /// A duplicate control owner must fail, because treating it as a tankless gap would silently
@@ -891,23 +757,18 @@ mod tests {
     #[test]
     #[should_panic(expected = "a player controls at most one tank")]
     fn duplicate_control_is_not_a_tankless_camera_state() {
-        let mut app = App::new();
-        app.init_resource::<TurretPivot>()
-            .add_systems(Update, capture_turret_pivot);
+        let mut world = World::new();
         for _ in 0..2 {
-            app.world_mut().spawn((
+            world.spawn((
                 Controlled,
                 crate::tests::tank_views(COMMANDER_FOV_BEFORE_BIND),
-                Rig {
-                    hull: Entity::PLACEHOLDER,
-                    turret: Entity::PLACEHOLDER,
-                    gunner_yaw: Entity::PLACEHOLDER,
-                    gun: Entity::PLACEHOLDER,
-                    muzzle: Entity::PLACEHOLDER,
-                },
             ));
         }
-        app.update();
+        world
+            .run_system_once(|views: Query<Option<&TankViews>, With<Controlled>>| {
+                commander_view(&views).map(|view| view.fov)
+            })
+            .unwrap();
     }
 
     /// The placement law: the body sits `distance` behind the pivot along the view axis, unless the

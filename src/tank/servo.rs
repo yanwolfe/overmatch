@@ -184,6 +184,16 @@ impl ServoSpec {
         }
     }
 
+    /// The turn (radians) from `from` to where this servo comes to rest when commanded to `target`, an
+    /// angle of −π..π. A servo with stops never turns through the seam behind it: it takes the target
+    /// as it reads, held to its stops, though the other stop may stand nearer the target.
+    pub(crate) fn turn_to(&self, target: f32, from: f32) -> f32 {
+        match self.travel {
+            Travel::Limited { min, max } => target.clamp(min, max) - from,
+            Travel::Continuous => shortest_angle(target - from),
+        }
+    }
+
     /// Why this servo's drive facts or travel violate admission, or `None` when they hold.
     /// The contract: a `Limited` window is finite with `min <= 0 <= max` (a servo spawns at angle 0,
     /// so the window holds its own start), and `drive_servos` never lets `current` leave it.
@@ -572,10 +582,7 @@ fn advance_servo(
         // No elapsed simulation time, including a fresh test world.
         return;
     }
-    let error = match spec.travel {
-        Travel::Limited { min, max } => target.clamp(min, max) - state.current,
-        Travel::Continuous => shortest_angle(target - state.current),
-    };
+    let error = spec.turn_to(target, state.current);
     let hand_rate = match spec.drive {
         ServoDrive::Hand { hand_rate } | ServoDrive::Powered { hand_rate, .. } => hand_rate.0,
     };

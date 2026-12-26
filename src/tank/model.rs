@@ -191,6 +191,9 @@ impl ViewKind {
 pub struct CommanderView {
     /// Vertical field of view (radians).
     pub fov: f32,
+    /// Where the turret was built on the tank (m, in the root's frame), which the camera turns about.
+    /// It holds for a launched turret too, which hangs on the tank no more.
+    pub pivot: Vec3,
     pub requires: Requirement,
 }
 

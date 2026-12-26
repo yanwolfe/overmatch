@@ -64,8 +64,7 @@ use super::super::timeline;
 use super::super::{Corner, CornerRig, Exhibit, WorldViewer};
 use super::{CloseCorner, Rig as SlotRig, Slot};
 use crate::camera::{
-    CameraCaptive, CaptiveCameraPlaced, OrbitCamera, TurretPivot, commander_fov, orbit_body,
-    orbit_pivot,
+    CameraCaptive, CaptiveCameraPlaced, OrbitCamera, commander_view, orbit_body, orbit_pivot,
 };
 use crate::command::{Bindings, ButtonBinding, TankCommand};
 use crate::damage::TankKnockedOut;
@@ -786,13 +785,12 @@ fn end_run(
 /// profile in the lesson.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the captive camera's pose: the run, the settings, the turret pivot, the ground query, the victim and the other tanks, the views and the camera"
+    reason = "the captive camera's pose: the run, the settings, the ground query, the victim and the other tanks, the views and the camera"
 )]
 fn place(
     captive: Res<CameraCaptive>,
     victim: Res<Victim>,
     settings: Option<Res<Settings>>,
-    pivot: Res<TurretPivot>,
     spatial: SpatialQuery,
     tank: Query<&Transform, (With<Tank>, With<Controlled>, Without<PlayerView>)>,
     others: Query<&Transform, (With<Tank>, Without<PlayerView>)>,
@@ -803,7 +801,7 @@ fn place(
     if !captive.0 {
         return;
     }
-    let (Some(run), Some(turret)) = (victim.run(), pivot.offset()) else {
+    let Some(run) = victim.run() else {
         return;
     };
     let Some(tank) = crate::tank::controlled_one(tank.single()) else {
@@ -811,6 +809,9 @@ fn place(
     };
     let (entity, mut transform, mut projection, profile) = camera.single_mut().expect(
         "the game's damage-model captive view has exactly one player camera while its tank remains",
+    );
+    let view = commander_view(&views).expect(
+        "the game's damage-model captive camera has a controlled tank with spawn-built views",
     );
     let reduce = settings.as_deref().is_some_and(|s| s.reduce_motion.on());
     let shooter_pivot = run.shooter.and_then(|shooter| match shooter {
@@ -821,7 +822,7 @@ fn place(
         ShooterAt::Point(point) => Some(point),
     });
     let rig = demo::Rig {
-        victim_pivot: orbit_pivot(tank, turret),
+        victim_pivot: orbit_pivot(tank, view.pivot),
         shooter_pivot,
         impact: run.impact,
         muzzle: run.muzzle,
@@ -838,13 +839,10 @@ fn place(
     if *transform != want {
         *transform = want;
     }
-    let fov = commander_fov(&views).expect(
-        "the game's damage-model captive camera has a controlled tank with spawn-built views",
-    );
     if let Projection::Perspective(p) = projection.as_mut()
-        && p.fov != fov
+        && p.fov != view.fov
     {
-        p.fov = fov;
+        p.fov = view.fov;
     }
     let want = if run.beat() == Beat::Lesson {
         CameraProfile::KillCamLesson

@@ -49,8 +49,8 @@ stands.
 ## The picture
 
 - The camera stands at the lens on the **drawn** gun and looks along the glass's axis, turned
-  `gunner_blend` (0.8) of the way from the gun's lay toward the lay asked for, or toward the nearest
-  one the servos' travel holds. So at rest, at a stop too, the glass is centred and the mark stands
+  `gunner_blend` (0.8) of the way from the gun's lay toward the lay asked for, or toward the stop a
+  servo meets on its way there, always the way the servo turns. So at rest, at a stop too, the glass is centred and the mark stands
   where the range puts it; while the gun turns, the view leads it. It looks for that lay no farther
   from the drawn gun than the glass's reach, the share of its radius that bounds the mouse, so the
   glass's centre is never more than 0.8 of that reach off the view's, however far round the point
@@ -64,9 +64,11 @@ stands.
 ## An instrument is a file
 
 `assets/sights/<id>.ron` states the glass, the mark's shapes and how the range is read, in the
-instrument's own mils; several tanks may carry one. A tank's sheet states only where the lens stands,
-at the front of the gun's shield so that no part of the mounting is before it, and the instrument's
-name. Two ways of reading exist:
+instrument's own mils; several tanks may carry one. A tank's sheet states only the instrument's name
+and where the lens stands: on the Tiger midway between its mantlet's two openings, at their front
+face; on the T-34-85 at the front of the telescope's shade, inside the mantlet's opening, whose rim
+reaches 7 to 14 cm farther ahead (MEASURED on the model) and stays outside the glass's field. Two
+ways of reading exist:
 
 - **`Thread`** (TSh-16): a scale for the main gun and one for the weapon beside it slide with the
   mark past a thread fixed on the glass.

@@ -656,7 +656,6 @@ fn esc_skips_the_run_before_it_reaches_the_menu() {
 fn each_beats_channels_resolve_on_its_first_frame() {
     let (mut app, player, camera) = app(replay_settings());
     crate::render_policy::plugin(&mut app);
-    app.insert_resource(TurretPivot::at(Vec3::Y));
     app.world_mut().entity_mut(player).insert((
         Tank,
         Transform::IDENTITY,

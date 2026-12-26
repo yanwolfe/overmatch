@@ -9,7 +9,7 @@
 
 use bevy::prelude::*;
 
-use crate::tank::{ServoRole, shortest_angle};
+use crate::tank::ServoRole;
 
 /// Where the gunner's two servos stand (radians): `yaw` about the aim frame's up, `pitch` about
 /// the gun's right axis, positive raising the bore.
@@ -33,31 +33,32 @@ impl Lay {
         Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch)
     }
 
-    /// `wanted`, or as far toward it from this lay as a line of the glass, `above_axis` radians over
-    /// its axis, goes within `reach` radians of where that axis stands at this lay.
-    ///
-    /// The two turns count as a flat pair of angles, which is never less than the angle they make
-    /// on the sphere, so the bound holds everywhere. The line itself is within reach: the gate keeps
-    /// the mark so (`tank::GunnerView::shipped`).
-    pub fn within_reach(self, wanted: Lay, above_axis: f32, reach: f32) -> Lay {
-        let line = Vec2::new(0.0, above_axis);
-        let turn = Vec2::new(
-            shortest_angle(wanted.yaw - self.yaw),
-            wanted.pitch - self.pitch,
-        );
-        if (line + turn).length() <= reach {
-            return wanted;
-        }
-        // The share of the turn at which `|line + share turn| = reach`.
-        let along = line.dot(turn);
-        let room = (reach * reach - line.length_squared()).max(0.0);
-        let square = turn.length_squared();
-        let share = ((along * along + square * room).sqrt() - along) / square;
-        Lay {
-            yaw: self.yaw + share * turn.x,
-            pitch: self.pitch + share * turn.y,
+    /// This lay after a turn of `turn` radians, yaw and pitch.
+    pub fn turned(self, turn: Vec2) -> Self {
+        Self {
+            yaw: self.yaw + turn.x,
+            pitch: self.pitch + turn.y,
         }
     }
+}
+
+/// `turn` (yaw and pitch, radians), or as much of it as a line of the glass, `above_axis` radians over
+/// its axis, makes within `reach` radians of where that axis stands before the turn.
+///
+/// The two angles count as a flat pair, which is never less than the angle they make on the sphere,
+/// so the bound holds everywhere. The line itself is within reach: the gate keeps the mark so
+/// (`tank::GunnerView::shipped`).
+pub fn within_reach(turn: Vec2, above_axis: f32, reach: f32) -> Vec2 {
+    let line = Vec2::new(0.0, above_axis);
+    if (line + turn).length() <= reach {
+        return turn;
+    }
+    // The share of the turn at which `|line + share turn| = reach`.
+    let along = line.dot(turn);
+    let room = (reach * reach - line.length_squared()).max(0.0);
+    let square = turn.length_squared();
+    let share = ((along * along + square * room).sqrt() - along) / square;
+    share * turn
 }
 
 /// How one tank's sight hangs on its gun and is lined up with its bore.
@@ -189,6 +190,7 @@ impl SightLine {
 mod tests {
     use super::*;
     use crate::firecontrol::RangeTable;
+    use crate::tank::shortest_angle;
 
     /// Fixture (m): the distance each fixture sight is lined up at.
     const LINED_UP_AT: f32 = 1000.0;

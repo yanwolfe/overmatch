@@ -540,6 +540,9 @@ pub fn run() -> AppExit {
     let lineup = app.world().resource::<crate::battle_mode::Lineup>();
     let file = crate::settings::location(crate::garage::FILE);
     let garage = garage(script, file, lineup).unwrap_or_else(harness::refuse_script);
+    if let Some(script) = script {
+        (script.admit_range(garage.tank())).unwrap_or_else(harness::refuse_script);
+    }
     app.insert_resource(garage);
     // Windowed devices snapshot before the fixed loop and send once after it. Scripts own the
     // frame input in headless and windowed automation alike.

@@ -338,7 +338,7 @@ impl Body {
                 requirements: spec.capabilities.clone(),
                 drive_controls: spec.drive_controls.clone(),
             },
-            views: views(file, spec, geometry),
+            views: views(file, spec, geometry, assembly.root_position),
             sim: TankSim {
                 weapons: vec![WeaponState::default(); rig.weapon_entries.len()],
             },
@@ -376,6 +376,10 @@ impl Body {
             height,
             stance_points,
         }
+    }
+
+    pub(crate) fn views(&self) -> &TankViews {
+        &self.root.views
     }
 
     /// The model's nodes and the surfaces the simulation reads of them.
@@ -1060,8 +1064,9 @@ fn spawn_proxy_parts(
     }
 }
 
-/// Both player views. The bake builds the Gunner's as its gate (`bake::aim_chain_contract`).
-fn views(file: &str, spec: &TankSpec, geometry: &TankGeometry) -> TankViews {
+/// Both player views, the Commander's about `pivot`. The bake builds the Gunner's as its gate
+/// (`bake::aim_chain_contract`).
+fn views(file: &str, spec: &TankSpec, geometry: &TankGeometry, pivot: Vec3) -> TankViews {
     let gunner = spec
         .gunner
         .as_ref()
@@ -1075,6 +1080,7 @@ fn views(file: &str, spec: &TankSpec, geometry: &TankGeometry) -> TankViews {
         }),
         commander: CommanderView {
             fov: spec.commander.field_deg.0.to_radians(),
+            pivot,
             requires: spec.commander.requires.clone(),
         },
     }

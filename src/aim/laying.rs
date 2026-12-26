@@ -9,7 +9,10 @@ use bevy::prelude::*;
 
 use crate::command::AimIntent;
 use crate::damage::LaunchedTurret;
-use crate::firecontrol::{lay::Lay, lob};
+use crate::firecontrol::{
+    lay::{Lay, within_reach},
+    lob,
+};
 use crate::tank::{
     Controlled, GunnerView, Rig, ServoIndex, ServoRest, ServoSpec, StreamedServoPose, TankServos,
     TankViews, controlled_one, registered_angle, rig_world_pose, servo_aim_frame, shortest_angle,
@@ -101,11 +104,10 @@ impl GunnerPost<'_, '_> {
         let gunner = &views
             .expect("a controlled tank carries its spawn-built TankViews")
             .gunner;
-        let travel = |servo| {
+        let servo = |servo| {
             self.specs
                 .get(servo)
                 .expect("the rig's gunner servos are declared ones")
-                .travel_limits()
         };
         let rest = self
             .rests
@@ -132,8 +134,8 @@ impl GunnerPost<'_, '_> {
                 yaw: self.servos.angle(tank, rig.gunner_yaw),
                 pitch: self.servos.angle(tank, rig.gun),
             },
-            yaw_travel: travel(rig.gunner_yaw),
-            pitch_travel: travel(rig.gun),
+            yaw: servo(rig.gunner_yaw),
+            pitch: servo(rig.gun),
         })
     }
 }
@@ -147,8 +149,8 @@ pub(crate) struct Laying<'a> {
     aim_frame: Isometry3d,
     /// Where the gun stands now.
     pub(crate) present: Lay,
-    yaw_travel: Option<(f32, f32)>,
-    pitch_travel: Option<(f32, f32)>,
+    yaw: &'a ServoSpec,
+    pitch: &'a ServoSpec,
 }
 
 impl Laying<'_> {
@@ -178,51 +180,40 @@ impl Laying<'_> {
     }
 
     /// The turn, in the gun's own frame, that takes the view `share` of the way from the gun, drawn
-    /// at `drawn` in the hull's frame, to where the mark lies on `point`, or as near it as the servos'
-    /// travel lets the gun come: no turn where no lay puts the mark there.
+    /// at `drawn` in the hull's frame, to where the gun comes to rest for the mark on `point`: no turn
+    /// where no lay puts the mark there.
     ///
-    /// Worked on the two servos' angles, each the short way round, so the view leads on both by the
-    /// same share, never swings through the hull, and holds no state to lag or overshoot. It leads no
-    /// farther than that share of the glass's reach, so a gun with long to turn never leaves the
+    /// Worked on the two servos' angles, each the way its servo turns, so the view leads on both by
+    /// the same share, never swings through the hull, and holds no state to lag or overshoot. It leads
+    /// no farther than that share of the glass's reach, so a gun with long to turn never leaves the
     /// player without the glass.
     pub(crate) fn lead(&self, drawn: Quat, point: Vec3, range_m: f32, share: f32) -> Quat {
         let Some(wanted) = self.lay_for(point, range_m) else {
             return Quat::IDENTITY;
         };
-        let drawn = Lay::along(self.aim_frame.rotation.inverse() * drawn * Vec3::NEG_Z);
+        let mut drawn = Lay::along(self.aim_frame.rotation.inverse() * drawn * Vec3::NEG_Z);
+        // On the yaw servo's side of the seam behind it, where a stop may stand.
+        drawn.yaw = self.present.yaw + shortest_angle(drawn.yaw - self.present.yaw);
         // The line held to the reach is the glass's axis, not the mark.
-        let wanted = drawn.within_reach(self.in_travel(wanted), 0.0, self.gunner.reach());
-        let led = Lay {
-            yaw: drawn.yaw + share * shortest_angle(wanted.yaw - drawn.yaw),
-            pitch: drawn.pitch + share * (wanted.pitch - drawn.pitch),
-        };
-        drawn.rotation().inverse() * led.rotation()
+        let turn = within_reach(self.turn(drawn, wanted), 0.0, self.gunner.reach());
+        drawn.rotation().inverse() * drawn.turned(share * turn).rotation()
     }
 
-    /// `lay` turned by the mouse, `turn` radians right and down, kept inside the servos' travel
-    /// and the glass.
+    /// `lay` turned by the mouse, `turn` radians right and down, kept to where the servos can stand
+    /// and inside the glass.
     pub(crate) fn steered(&self, lay: Lay, turn: Vec2, range_m: f32) -> Lay {
-        let turned = Lay {
-            yaw: lay.yaw - turn.x,
-            pitch: lay.pitch - turn.y,
-        };
         let mark = (self.gunner.sight).mark_above_axis(self.gunner.superelevation(range_m));
+        let turn = self.turn(self.present, lay.turned(-turn));
         self.present
-            .within_reach(self.in_travel(turned), mark, self.gunner.reach())
+            .turned(within_reach(turn, mark, self.gunner.reach()))
     }
 
-    /// The nearest lay to `lay` that the servos' travel holds.
-    fn in_travel(&self, lay: Lay) -> Lay {
-        let within = |angle: f32, travel: Option<(f32, f32)>| match travel {
-            Some((min, max)) => angle.clamp(min, max),
-            None => angle,
-        };
-        // The travel is stated on the servo's own count of turns, the lay on the nearest one.
-        let yaw = self.present.yaw + shortest_angle(lay.yaw - self.present.yaw);
-        Lay {
-            yaw: within(yaw, self.yaw_travel),
-            pitch: within(lay.pitch, self.pitch_travel),
-        }
+    /// The turn, yaw and pitch, from `from` to where the servos come to rest when sent to `to`.
+    fn turn(&self, from: Lay, to: Lay) -> Vec2 {
+        Vec2::new(
+            self.yaw.turn_to(to.yaw, from.yaw),
+            self.pitch.turn_to(to.pitch, from.pitch),
+        )
     }
 }
 
@@ -295,6 +286,7 @@ mod tests {
             Instrument::test(16.0, 0.04_f32.to_degrees(), 4000.0),
             RangeTable::test_fixed(0.02),
         );
+        let yaw = ServoSpec::test_continuous(ServoRole::Yaw, 1.0);
         let drawn = Lay {
             yaw: std::f32::consts::PI - 0.02,
             pitch: 0.01,
@@ -303,9 +295,10 @@ mod tests {
             yaw: drawn.yaw + 0.06,
             pitch: 0.05,
         };
-        // Fixture travels: none, one that ends short of the lay asked for, and one that ends where
-        // the gun stands.
-        for (stop, climb) in [(None, 0.04), (Some(0.03), 0.02), (Some(0.01), 0.0)] {
+        // Fixture travels: one that holds the lay asked for, one that ends short of it, and one that
+        // ends where the gun stands.
+        for (stop, climb) in [(0.1_f32, 0.04), (0.03, 0.02), (0.01, 0.0)] {
+            let pitch = ServoSpec::test_limited(ServoRole::Pitch, 1.0, -8.0, stop.to_degrees());
             // Fixture: an aim frame turned and set off on its hull, and a simulated gun elsewhere.
             let laying = Laying {
                 tank: Entity::PLACEHOLDER,
@@ -316,8 +309,8 @@ mod tests {
                     yaw: 0.0,
                     pitch: 0.0,
                 },
-                yaw_travel: None,
-                pitch_travel: stop.map(|stop| (-0.1, stop)),
+                yaw: &yaw,
+                pitch: &pitch,
             };
             let point = laying.mark(asked, 800.0).get_point(900.0);
             let gun = laying.aim_frame.rotation * drawn.rotation();
@@ -332,7 +325,7 @@ mod tests {
                     Vec2::new(shortest_angle(led.yaw - drawn.yaw), led.pitch - drawn.pitch);
                 assert!(
                     turned.distance(share * Vec2::new(0.06, climb)) < 1e-5,
-                    "with a stop at {stop:?}, at {share} the view turned {turned}"
+                    "with a stop at {stop}, at {share} the view turned {turned}"
                 );
             }
         }
@@ -370,8 +363,8 @@ mod tests {
                 yaw: 0.0,
                 pitch: 0.0,
             },
-            yaw_travel: None,
-            pitch_travel: None,
+            yaw: &ServoSpec::test_continuous(ServoRole::Yaw, 1.0),
+            pitch: &ServoSpec::test_limited(ServoRole::Pitch, 1.0, -40.0, 40.0),
         };
         let drawn = Lay {
             yaw: 0.4,
@@ -457,9 +450,49 @@ mod tests {
         }
     }
 
-    /// The mouse stops the gun's lay, not the line of sight, at the servos' travel, and on the
-    /// servo's own count of turns: a mutant that lowers the window by the superelevation, or takes
-    /// a yaw a turn away for one outside the window, holds a gun off a target it can reach.
+    /// A servo with stops turns to a point behind it on the side the point's bearing reads, never
+    /// through the seam, though its other stop may stand nearer the point. A view that takes the short
+    /// way round looks away from where the gun goes, and jumps across once the gun has gone far enough.
+    /// Mutant: the short way round, held to the stops after.
+    #[test]
+    fn the_view_leads_a_stopped_gun_the_way_it_turns() {
+        let rig = placeholder_rig();
+        let deg = f32::to_radians;
+        // Fixture sight and glass, wide enough that the whole turn is within its reach.
+        let gunner = GunnerView::test(
+            SightLine::new(Vec3::ZERO, Vec3::ZERO, Vec2::ZERO, 1000.0, 0.0),
+            Instrument::test(90.0, 0.0, 4000.0),
+            RangeTable::test_fixed(0.0),
+        );
+        // Fixture: a gun standing off its travel's middle, and points on either side of the seam.
+        let drawn = Lay {
+            yaw: deg(10.0),
+            pitch: 0.0,
+        };
+        let laying = Laying {
+            tank: Entity::PLACEHOLDER,
+            rig: &rig,
+            gunner: &gunner,
+            aim_frame: Isometry3d::IDENTITY,
+            present: drawn,
+            yaw: &ServoSpec::test_limited(ServoRole::Yaw, 1.0, -15.0, 15.0),
+            pitch: &ServoSpec::test_limited(ServoRole::Pitch, 1.0, -8.0, 15.0),
+        };
+        for (bearing, turn) in [(-175.0, -25.0), (175.0, 5.0)] {
+            let point = Quat::from_rotation_y(deg(bearing)) * Vec3::new(0.0, 0.0, -900.0);
+            let led = drawn.rotation() * laying.lead(drawn.rotation(), point, 800.0, 1.0);
+            let turned = Lay::along(led * Vec3::NEG_Z).yaw - drawn.yaw;
+            assert!(
+                (turned - deg(turn)).abs() < 1e-5,
+                "toward {bearing} degrees the view turned {} degrees",
+                turned.to_degrees()
+            );
+        }
+    }
+
+    /// The mouse stops the gun's lay, not the line of sight, at the servos' travel. Mutants: a window
+    /// lowered by the superelevation, which holds a gun off a target it can reach; a lay past the stop,
+    /// which the mouse must first wind back.
     #[test]
     fn the_mouse_stops_at_the_servos_travel() {
         let rig = placeholder_rig();
@@ -470,29 +503,26 @@ mod tests {
             Instrument::test(60.0, 0.0, 4000.0),
             RangeTable::test_fixed(0.02),
         );
+        let present = Lay {
+            yaw: deg(10.0),
+            pitch: deg(14.0),
+        };
         let laying = Laying {
             tank: Entity::PLACEHOLDER,
             rig: &rig,
             gunner: &gunner,
             aim_frame: Isometry3d::IDENTITY,
-            present: Lay {
-                yaw: deg(190.0),
-                pitch: deg(14.0),
-            },
-            yaw_travel: Some((deg(-200.0), deg(200.0))),
-            pitch_travel: Some((deg(-8.0), deg(15.0))),
+            present,
+            yaw: &ServoSpec::test_limited(ServoRole::Yaw, 1.0, -15.0, 15.0),
+            pitch: &ServoSpec::test_limited(ServoRole::Pitch, 1.0, -8.0, 15.0),
         };
-        let same_bearing = Lay {
-            yaw: deg(-170.0),
-            pitch: deg(14.0),
-        };
-        let nudged = laying.steered(same_bearing, Vec2::new(deg(-5.0), 0.0), 800.0);
-        assert!((nudged.yaw - deg(195.0)).abs() < 1e-5, "{nudged:?}");
-        let stopped = laying.steered(same_bearing, Vec2::splat(deg(-20.0)), 800.0);
-        let limit = Lay {
-            yaw: deg(200.0),
-            pitch: deg(15.0),
-        };
-        assert_eq!(stopped, limit);
+        for (mouse, turn) in [(-3.0, Vec2::new(3.0, 1.0)), (-20.0, Vec2::new(5.0, 1.0))] {
+            let lay = laying.steered(present, Vec2::splat(deg(mouse)), 800.0);
+            let turned = Vec2::new(lay.yaw - present.yaw, lay.pitch - present.pitch);
+            assert!(
+                turned.distance(turn.map(deg)) < 1e-5,
+                "the mouse's {mouse} degrees turned the gun {turned}"
+            );
+        }
     }
 }
