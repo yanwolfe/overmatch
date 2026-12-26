@@ -8,10 +8,9 @@
 
 **What it costs.** More work on distant tanks: an estimated half to two milliseconds a frame with thirty tanks in view. Measuring that comes first.
 
-**Questions**
+**Decided by the owner, 2026-12-26,** after comparing both sides on `tmp/art/lod/index.html`: the tank's own model is never reduced; only wheels and track shoes get a plainer far form. The cost is measured before the build. (`detail.html` beside the page keeps every trial and control, for the builder.)
 
-1. Is a plainer, clean wheel acceptable far away? I recommend yes. Open `tmp/art/lod/index.html` and drag Distance: today on the left, this idea on the right, at any distance, enlarged or at the size a screen shows. The wheel changes at about 80 metres. (`detail.html` beside it keeps every trial and control, for the builder.)
-2. If the cost passes one millisecond on the lowest setting, may tanks beyond 100 metres wear one simpler body? I recommend yes.
+**Still open, and only if the cost passes one millisecond on the lowest setting:** may tanks beyond 100 metres wear one simpler body? It goes to the owner with the measured numbers.
 
 ## For the builder
 
