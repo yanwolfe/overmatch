@@ -747,26 +747,50 @@ mod tests {
         faces: Vec<(usize, ClippedFace)>,
     }
 
-    /// The first threshold capture in the 30-tank rest-3 rehearsal: one tank's running gear
-    /// under another's belt, rebuilt through the production collider constructor.
+    /// FIXTURE: the first threshold capture in the 30-tank rest-3 rehearsal, one tank's running gear
+    /// under another's belt. The gear is the two hulls the column met, the belt's body and the strip
+    /// along its outer edge, as the captured tank's corner points (m, its own frame) to 0.1 mm.
     fn captured_column() -> Column {
-        use crate::track::contact::bump_stop::{TrackColliders, spawn_replica_track_colliders};
-        // FIXTURE DATA: the tank the capture is of.
-        let kind = crate::kind::shipped()
-            .named("tiger_1")
-            .unwrap_or_else(|unknown| panic!("the captured column: {unknown}"));
-        let track = &kind.sheet().track;
-        let shapes = TrackColliders::new(
-            kind.running_gear().geometry(),
-            &track.suspension.params(),
-            track.friction(),
-        );
-        let mut world = World::new();
-        let body = world.spawn_empty().id();
-        spawn_replica_track_colliders(&mut world.commands(), body, &shapes);
-        world.flush();
-        // Fixture: first threshold capture in the 30-tank rest-3 rehearsal. Coordinates and
-        // profiles are captured f32 values; shapes come from the production data constructor.
+        // Across the hull, and the side outline as `(y, z)`: the arc round the rear wheel, which the
+        // column meets, then the few corners that close the hull below and in front.
+        let pieces: [([f32; 2], &[(f32, f32)]); 2] = [
+            (
+                [-1.9069, -1.1822],
+                &[
+                    (0.8029, -3.0383),
+                    (0.9491, -3.0049),
+                    (1.0782, -2.9286),
+                    (1.1781, -2.8167),
+                    (1.2392, -2.6798),
+                    (1.2559, -2.5307),
+                    (1.2043, 1.7433),
+                    (0.3452, 2.7396),
+                    (0.2133, -1.8665),
+                    (0.3205, -2.7445),
+                ],
+            ),
+            (
+                [-1.9069, -1.8114],
+                &[
+                    (0.8029, -3.0383),
+                    (0.8688, -3.0291),
+                    (0.9491, -3.0049),
+                    (0.9974, -2.9825),
+                    (1.0782, -2.9286),
+                    (1.1080, -2.9020),
+                    (1.1781, -2.8167),
+                    (1.1919, -2.7940),
+                    (1.2392, -2.6798),
+                    (1.2426, -2.6669),
+                    (1.2559, -2.5307),
+                    (1.2043, 1.7433),
+                    (0.3452, 2.7396),
+                    (0.0226, 1.8391),
+                    (0.0133, -1.8617),
+                    (0.3205, -2.7445),
+                ],
+            ),
+        ];
         let slab = Slab {
             origin: Vec3::new(31.904072, 33.64055, -0.7934673),
             axis: Vec3::new(-0.9512535, -0.02233869, -0.30760053),
@@ -784,12 +808,14 @@ mod tests {
         let position = Vec3::new(30.766592, 32.89622, 2.4966617);
         let rotation = Quat::from_xyzw(-0.044458035, -0.41336578, -0.019702647, 0.90926576);
         let mut faces = Vec::new();
-        for (index, collider) in world
-            .query::<&avian3d::prelude::Collider>()
-            .iter(&world)
-            .enumerate()
-        {
-            let triangles: Vec<_> = triangles(collider, rotation)
+        for (index, (across, outline)) in pieces.into_iter().enumerate() {
+            let corners: Vec<Vec3> = across
+                .iter()
+                .flat_map(|&x| outline.iter().map(move |&(y, z)| Vec3::new(x, y, z)))
+                .collect();
+            let hull = avian3d::prelude::Collider::convex_hull(&corners)
+                .expect("the captured corners span a hull");
+            let triangles: Vec<_> = triangles(&hull, rotation)
                 .into_iter()
                 .map(|tri| tri.map(|p| p + position))
                 .collect();
@@ -817,6 +843,7 @@ mod tests {
 
     /// Suspension must integrate the captured upper surface independently of face order.
     /// A mutant retaining hidden crossings or assigning a remote plane breaks coverage or moments.
+    /// The scene has to hold such crossings: the edge strip hides part of the belt's body.
     #[test]
     fn captured_running_gear_envelope() {
         let Column {
@@ -830,6 +857,7 @@ mod tests {
         let width = slab.lateral.1 - slab.lateral.0;
         let mut expected_patches = None;
         let mut expected: Option<(f32, f32, Vec3)> = None;
+        let mut hidden = 0;
         for ordered in [faces.clone(), faces.iter().rev().copied().collect()] {
             let mut patches = 0;
             let cells: Vec<_> = (0..2)
@@ -875,11 +903,19 @@ mod tests {
                     );
                     let half = usize::from(p.x > slab.len / 2.0);
                     let free = half_plane(slab.len, travel, half);
-                    let expected = ordered
-                        .iter()
-                        .filter(|(_, f)| f.planes.iter().all(|plane| plane.dot(p) >= 0.0))
-                        .map(|(_, f)| (f.depth + free).dot(p))
-                        .fold(half_plane(slab.len, pen, half).dot(p), f32::max);
+                    let mut tops = [f32::NEG_INFINITY; 2];
+                    for (piece, face) in &ordered {
+                        if face.planes.iter().all(|plane| plane.dot(p) >= 0.0) {
+                            tops[*piece] = tops[*piece].max((face.depth + free).dot(p));
+                        }
+                    }
+                    let [body, strip_top] = tops;
+                    // Resolution: a millimetre, far above the pieces' shared faces and f32 noise.
+                    hidden += usize::from(body.is_finite() && strip_top > body + 1e-3);
+                    let expected = half_plane(slab.len, pen, half)
+                        .dot(p)
+                        .max(body)
+                        .max(strip_top);
                     let actual = cells
                         .iter()
                         .filter(|c| contains_point(&c.polygon, p, 1e-6))
@@ -893,6 +929,7 @@ mod tests {
                 }
             }
         }
+        assert!(hidden > 0, "no piece hides part of the other");
     }
 
     fn triangles(collider: &avian3d::prelude::Collider, rotation: Quat) -> Vec<[Vec3; 3]> {

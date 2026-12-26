@@ -1238,10 +1238,8 @@ impl SideNodes {
 /// kept because it is a fact about the vehicle, not a solver knob), so nothing downstream holds
 /// either form.
 ///
-/// Hand-measured per vehicle, deliberately: the shoe MESH is only an upper bound (real
-/// articulation also spends clearance in the pin/bushing and the end connectors), and an
-/// automatic mesh sweep on the Tiger proved threshold-dependent on a shoe modelled with
-/// near-zero clearance. See the RON's comment for the numbers and the rejected experiment.
+/// Hand-measured per vehicle: the shoe MESH is only an upper bound. [`crate::track::derive`]'s
+/// module doc says why, and holds the rejected automatic sweep.
 #[derive(Deserialize, Clone, Copy)]
 #[serde(deny_unknown_fields)]
 pub struct LinkAngleSpec {

@@ -903,25 +903,23 @@ mod tests {
     fn a_live_ninth_field_is_named_in_the_corner() {
         let (mut app, _) = corner_app(Settings::default());
         let mut report = report("s1_through_crew");
-        let field = report.spall[0].clone();
-        // Fixture: nine admitted fields, the last strongest.
-        report.spall = (0..=super::super::picture::PICTURE_FIELDS)
-            .map(|i| {
-                let mut field = field.clone();
-                let scale = if i == 0 {
-                    0.5
-                } else if i == super::super::picture::PICTURE_FIELDS {
-                    2.0
-                } else {
-                    1.0
-                };
-                field.strength *= scale;
-                for fragment in &mut field.fragments {
-                    fragment.strength *= scale;
-                }
-                field
+        let last = super::super::picture::PICTURE_FIELDS;
+        let mut strongest = report.spall[0].clone();
+        // Fixture: nine admitted fields, the record's own first, the last strongest.
+        report.spall.resize(last, strongest.clone());
+        strongest.strength *= 2.0;
+        for fragment in &mut strongest.fragments {
+            fragment.strength *= 2.0;
+        }
+        report.spall.push(strongest);
+        let weakest = (0..report.spall.len())
+            .min_by(|&a, &b| {
+                report.spall[a]
+                    .strength
+                    .total_cmp(&report.spall[b].strength)
             })
-            .collect();
+            .expect("nine fields");
+        let note = format!("omitted: spall {}. Dose includes all fields.", weakest + 1);
         let vocabulary = vocabulary(&report);
         let record = recorded(
             &report,
@@ -949,9 +947,7 @@ mod tests {
                 .query::<(&Text, &Visibility)>()
                 .iter(world)
                 .any(|(text, visibility)| {
-                    text.0
-                        .contains("omitted: spall 1. Dose includes all fields.")
-                        && *visibility == Visibility::Inherited
+                    text.0.contains(&note) && *visibility == Visibility::Inherited
                 });
         }
         assert!(

@@ -14,6 +14,7 @@ geometry. A law proven on a document only this suite can make is a law about not
 
 import ast
 import fcntl
+import glob
 import io
 import json
 import os
@@ -304,35 +305,27 @@ class CensusLaw(unittest.TestCase):
         self.assertNotIn("digest", wheel)
 
 
-class TigerCensus(unittest.TestCase):
-    """The shipped tank, which is the census the projection was cut against.
+class ShippedCensus(unittest.TestCase):
+    """Every shipped tank, over the DOOR-OWNED PREFIX of its view artifact: its rung records are
+    meshes too, and the source census is what `strip_rungs` returns."""
 
-    Over the DOOR-OWNED PREFIX of the tracked model: the tiger is a view artifact now, so its rung
-    records are meshes too and the source census is what `strip_rungs` returns.
-    """
-
-    @unittest.skipUnless(os.path.isfile(TIGER), "the tracked tiger glb is not hydrated")
-    def test_every_tiger_primitive_is_eligible_and_the_wheels_are_one_chain_each(self):
-        with open(TIGER, "rb") as handle:
-            blob = handle.read()
-        cert_path = TRIO.paths(TIGER)[2]
-        certified = None
-        if os.path.isfile(cert_path):
-            with open(cert_path, encoding="utf-8") as handle:
-                certified = json.load(handle)["mesh_count"]
-            blob = TRIO.strip_rungs(blob, certified)
-        js, binary = measure.glb_chunks_from_bytes(blob, TIGER)
-        rows = TRIO.census(js, binary)
-        if certified is not None:
-            self.assertEqual(len(js["meshes"]), certified, "the stripped prefix is the certified source")
-        self.assertEqual(
-            len(rows), sum(len(mesh["primitives"]) for mesh in js["meshes"]),
-            "the census holds one row per primitive of every mesh",
-        )
-        self.assertEqual([row["chain"] for row in rows if "refusal" in row], [])
-        for name in ("Wheel_L#0", "Wheel_L#1", "Wheel_R#0", "Wheel_R#1"):
-            row = next(r for r in rows if r["chain"] == name)
-            self.assertEqual(row["nodes"], 8, "{} is one chain for eight nodes".format(name))
+    def test_every_shipped_primitive_is_eligible(self):
+        for cert_path in sorted(glob.glob(os.path.join(ROOT, "assets", "*", "*.lod.json"))):
+            with self.subTest(os.path.basename(cert_path)):
+                with open(cert_path, encoding="utf-8") as handle:
+                    certified = json.load(handle)["mesh_count"]
+                view_path = cert_path.replace(".lod.json", ".glb")
+                with open(view_path, "rb") as handle:
+                    blob = TRIO.strip_rungs(handle.read(), certified)
+                js, binary = measure.glb_chunks_from_bytes(blob, view_path)
+                rows = TRIO.census(js, binary)
+                self.assertEqual(len(js["meshes"]), certified,
+                                 "the stripped prefix is the certified source")
+                self.assertEqual(
+                    len(rows), sum(len(mesh["primitives"]) for mesh in js["meshes"]),
+                    "the census holds one row per primitive of every mesh",
+                )
+                self.assertEqual([row["chain"] for row in rows if "refusal" in row], [])
 
 
 # ── embedding and stripping ──────────────────────────────────────────────────────────────────────
@@ -811,6 +804,16 @@ class PartitionLaw(unittest.TestCase):
     def test_the_split_is_a_function_of_the_inputs_and_not_of_their_order(self):
         self.assertEqual(build.partition(self.digests, self.sizes, 4),
                          build.partition(self.digests[::-1], self.sizes, 4))
+
+    def test_only_the_named_chains_are_cut_and_an_unknown_name_refuses(self):
+        """A misspelt `--only` would otherwise ship a tank whose certificate lacks the chain asked for."""
+        groups = {"b": ["Link#0"], "a": ["Wheel#0", "Wheel#1"], "c": ["Hull#0"]}
+        self.assertEqual(build.to_cut(groups, []), ["a", "b", "c"])
+        self.assertEqual(build.to_cut(groups, ["Link#0", "Wheel#1"]), ["a", "b"])
+        with self.assertRaises(build.Refused) as raised:
+            build.to_cut(groups, ["Link#0", "Lnik#0"])
+        self.assertEqual({row.check.id for row in raised.exception.findings},
+                         {"build.unknown-chain"})
 
     def test_assembly_reads_the_representative_name_and_never_the_split(self):
         rows, records, directory = cut_corpus()
@@ -1380,16 +1383,20 @@ class ShippedTrio(unittest.TestCase):
         self.assertEqual(TRIO.geometry_payloads(self.view, self.cert["mesh_count"]),
                          TRIO.geometry_payloads(self.sim, self.cert["mesh_count"]))
 
-    def test_the_wheel_nodes_resolve_to_one_chain(self):
-        js, _ = measure.glb_chunks_from_bytes(self.view, self.view_path)
-        nodes = [node for node in js["nodes"]
-                 if "mesh" in node and js["meshes"][node["mesh"]].get("name") == "Wheel_L"]
-        self.assertEqual(len(nodes), 8)
-        self.assertEqual(len({node["mesh"] for node in nodes}), 1, "eight nodes, one mesh")
-        self.assertIn("Wheel_L#0", self.cert["chains"])
-        # Geometry that ships twice names ONE set of rung records.
-        self.assertEqual(self.cert["chains"]["Ammo_L_0#0"]["rungs"],
-                         self.cert["chains"]["Ammo_L_1#0"]["rungs"])
+    def test_a_geometry_that_ships_twice_names_one_set_of_rungs(self):
+        """On every shipped tank: two meshes of one geometry switch to the same records, or neither
+        switches. Otherwise a pair of equal parts is drawn at two levels at one distance."""
+        for cert_path in sorted(glob.glob(os.path.join(ROOT, "assets", "*", "*.lod.json"))):
+            with self.subTest(os.path.basename(cert_path)):
+                with open(cert_path, encoding="utf-8") as handle:
+                    cert = json.load(handle)
+                view_path = cert_path.replace(".lod.json", ".glb")
+                with open(view_path, "rb") as handle:
+                    blob = TRIO.strip_rungs(handle.read(), cert["mesh_count"])
+                rows = TRIO.census(*measure.glb_chunks_from_bytes(blob, view_path))
+                for names in TRIO.chains_by_digest(rows).values():
+                    held = [cert["chains"].get(name, {}).get("rungs") for name in names]
+                    self.assertEqual(held, held[:1] * len(held), names)
 
     def test_every_rung_record_is_referenced_by_no_scene_node(self):
         js, _ = measure.glb_chunks_from_bytes(self.view, self.view_path)

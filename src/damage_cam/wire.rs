@@ -69,32 +69,32 @@
 //!
 //! | scenario | total B | shooter B | fields B | cones | rays | hits | B per cone | burst B |
 //! |---|---|---|---|---|---|---|---|---|
-//! | s1_through_crew | 665 | 617 | 287 | 1 | 32 | 32 | 287 | – |
+//! | s1_through_crew | 860 | 804 | 497 | 2 | 64 | 50 | 248 | – |
 //! | s2_stopped_mantlet | 217 | 141 | 0 | 0 | 0 | 0 | – | – |
 //! | s3_ricochet | 226 | 150 | 0 | 0 | 0 | 0 | – | – |
-//! | s4_spaced_then_stopped | 707 | 631 | 364 | 4 | 128 | 0 | 91 | – |
+//! | s4_spaced_then_stopped | 595 | 519 | 241 | 3 | 96 | 0 | 80 | – |
 //! | s5_oblique_through | 553 | 481 | 283 | 1 | 32 | 32 | 283 | – |
-//! | s6_overpen | 455 | 379 | 181 | 2 | 64 | 0 | 90 | – |
-//! | s7_engine_shadow | 520 | 452 | 243 | 1 | 32 | 25 | 243 | – |
+//! | s6_overpen | 912 | 836 | 547 | 7 | 224 | 0 | 78 | – |
+//! | s7_engine_shadow | 514 | 442 | 252 | 1 | 32 | 23 | 252 | – |
 //! | s8a_mg_ricochet | 224 | 148 | 0 | 0 | 0 | 0 | – | – |
 //! | s8b_mg_stopped | 215 | 139 | 0 | 0 | 0 | 0 | – | – |
-//! | s9_breech_and_loader | 887 | 835 | 555 | 3 | 96 | 55 | 185 | – |
-//! | s10_gun_barrel_struck | 619 | 547 | 373 | 2 | 64 | 32 | 186 | – |
+//! | s9_breech_and_loader | 744 | 688 | 385 | 1 | 32 | 57 | 385 | – |
+//! | s10_gun_barrel_struck | 605 | 533 | 373 | 2 | 64 | 32 | 186 | – |
 //! | s11_mg_barrel_struck | 218 | 145 | 0 | 0 | 0 | 0 | – | – |
-//! | s12_apcr_through_crew | 654 | 606 | 287 | 1 | 32 | 32 | 287 | – |
-//! | s13_ring_through_crew | 1023 | 983 | 287 | 1 | 32 | 32 | 287 | 310 |
-//! | s15_unarmed_overpen | 455 | 379 | 181 | 2 | 64 | 0 | 90 | – |
-//! | s16_side_burst | 1082 | 1022 | 385 | 3 | 96 | 16 | 128 | 297 |
+//! | s12_apcr_through_crew | 860 | 804 | 496 | 2 | 64 | 50 | 248 | – |
+//! | s13_ring_through_crew | 1148 | 1104 | 497 | 2 | 64 | 50 | 248 | 226 |
+//! | s15_unarmed_overpen | 912 | 836 | 547 | 7 | 224 | 0 | 78 | – |
+//! | s16_side_burst | 1185 | 1117 | 471 | 4 | 128 | 20 | 117 | 312 |
 //!
 //! The DERIVED estimate `41 + 2 + 2N` per cone (107 B at N = 32) counts a cone's metadata, its
 //! field descriptor's law byte and `f32` ratio among it, and its reaches; a cone that reaches no
-//! component measures 90–91 B on average per scenario (a reach under 128 mm takes one varint
+//! component measures 78–80 B on average per scenario (a reach under 128 mm takes one varint
 //! byte, one of 16.4 m or more three). Each hit adds about three bytes (ray skip, volume, dose
 //! palette index, a varint each) and each distinct dose four. Under the ball every direction is
-//! thrown at its own strength, so nearly every hit's dose is distinct. MEASURED: s9's three cones
-//! total 555 B and its message without a burst is 887 B. A burst's field at its 64 directions
-//! is 310 B in s13 and 297 B in s16, whose band reaches the transmission and compartment's
-//! boxes. The largest recorded message is s16's 1082 B. The library has no at-rest burst.
+//! thrown at its own strength, so nearly every hit's dose is distinct. MEASURED: s12's two cones
+//! total 496 B and its message without a burst is 860 B. A burst's field at its 64 directions
+//! is 226 B in s13 and 312 B in s16, which bursts beside the transmission. The largest recorded
+//! message is s16's 1185 B. The library has no at-rest burst.
 
 use std::collections::BTreeMap;
 
