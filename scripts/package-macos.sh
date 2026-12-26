@@ -81,6 +81,7 @@ chmod +x "$APP/Contents/MacOS/$BIN_NAME"
 cp "$ICON" "$APP/Contents/Resources/$BIN_NAME.icns"
 # Runtime assets in Resources/assets (matches asset_root() in net::client). Prune sources.
 cp -R assets "$APP/Contents/Resources/assets"
+cp CREDITS.md "$APP/Contents/Resources/CREDITS.md"
 find "$APP/Contents/Resources/assets" -type f \
   \( -name '*.blend' -o -name '*.blend1' -o -name '.DS_Store' \) -delete
 

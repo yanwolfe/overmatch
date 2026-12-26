@@ -33,8 +33,8 @@ use super::preset::Preset;
 use super::{
     BloomLevel, DebugPanel, FrameCap, KillCam, MsaaLevel, PenCamCorner, PixelBudget, PresentCaps,
     ReduceMotion, RenderScaleLevel, SaveSettings, SaveStatus, Settings, ShadowCascades,
-    ShadowDistance, ShadowResolution, TrackPrintRange, TrackPrintRelief, UiScalePercent, VsyncMode,
-    WindowModeSetting,
+    ShadowDistance, ShadowResolution, TrackPrintRange, TrackPrintRelief, UiScalePercent,
+    VolumePercent, VsyncMode, WindowModeSetting,
 };
 use crate::ui_font::{MODAL_BG, TEXT, TEXT_DIM, UiFonts};
 
@@ -55,17 +55,20 @@ enum Tab {
     /// Display and graphics: what the window shows and what a frame costs.
     #[default]
     Video,
+    /// What the player hears.
+    Sound,
     /// How the game shows the player's own hits and knockout, plus the online debug card.
     Gameplay,
 }
 
 impl Tab {
-    const ORDER: [Tab; 2] = [Tab::Video, Tab::Gameplay];
+    const ORDER: [Tab; 3] = [Tab::Video, Tab::Sound, Tab::Gameplay];
 
     /// ASCII only — it reaches `Text`.
     const fn label(self) -> &'static str {
         match self {
             Tab::Video => "VIDEO",
+            Tab::Sound => "SOUND",
             Tab::Gameplay => "GAMEPLAY",
         }
     }
@@ -77,7 +80,7 @@ impl Tab {
 
 /// The footer hint while the tab strip is selected. ASCII only — it reaches `Text`.
 const TAB_STRIP_HINT: &str = "Left and right switch tabs. VIDEO holds display and graphics; \
-     GAMEPLAY holds the pen cam, the kill cam and the debug panel.";
+     SOUND holds the volume; GAMEPLAY holds the pen cam, the kill cam and the debug panel.";
 
 /// [`Row::ORDER`] drives tab layout. Add rows there and to tab/label/hint/value/step; scalars also
 /// need kind and both slider mappings. Settings accepts new fields without migration.
@@ -113,6 +116,8 @@ enum Row {
     /// Only conditional row; [`Row::enabled`] owns the gate.
     FrameCap,
     UiScale,
+    /// See `settings::VolumePercent`.
+    Volume,
     DebugPanel,
     /// Which of the player's hits open the pen cam's corner — see `settings::PenCamCorner`.
     PenCamCorner,
@@ -130,7 +135,7 @@ enum RowKind {
 }
 
 impl Row {
-    const ORDER: [Row; 19] = [
+    const ORDER: [Row; 20] = [
         Row::Preset,
         // Preset-driven rows must sit directly below PRESET, as its hint promises.
         Row::RenderScale,
@@ -148,6 +153,7 @@ impl Row {
         Row::VSync,
         Row::FrameCap,
         Row::UiScale,
+        Row::Volume,
         Row::PenCamCorner,
         Row::KillCam,
         Row::ReduceMotion,
@@ -173,6 +179,7 @@ impl Row {
             | Row::VSync
             | Row::FrameCap
             | Row::UiScale => Tab::Video,
+            Row::Volume => Tab::Sound,
             Row::PenCamCorner | Row::KillCam | Row::ReduceMotion | Row::DebugPanel => Tab::Gameplay,
         }
     }
@@ -197,6 +204,7 @@ impl Row {
             Row::VSync => "VSYNC",
             Row::FrameCap => "FRAME CAP",
             Row::UiScale => "UI SCALE",
+            Row::Volume => "VOLUME",
             Row::DebugPanel => "DEBUG PANEL",
             Row::PenCamCorner => "PEN CAM CORNER",
             Row::KillCam => "KILL CAM",
@@ -273,6 +281,7 @@ impl Row {
                 "Caps the frame rate to limit heat and power draw. Active only while VSYNC is OFF."
             }
             Row::UiScale => "Scales the HUD and menus. The 3D world is unaffected.",
+            Row::Volume => "How loud the whole game is. 0% is silent.",
             Row::DebugPanel => {
                 "Ping, jitter, frame rate and version in the corner during an online match."
             }
@@ -291,7 +300,7 @@ impl Row {
     /// Scalar rows use scrubbable sliders rather than disguised ladders (owner requirement).
     const fn kind(self) -> RowKind {
         match self {
-            Row::RenderScale | Row::LodPixelBudget | Row::FrameCap | Row::UiScale => {
+            Row::RenderScale | Row::LodPixelBudget | Row::FrameCap | Row::UiScale | Row::Volume => {
                 RowKind::Slider
             }
             _ => RowKind::Stepper,
@@ -347,6 +356,7 @@ impl Row {
             Row::VSync => settings.vsync.label().to_string(),
             Row::FrameCap => settings.frame_cap.label(),
             Row::UiScale => settings.ui_scale.label(),
+            Row::Volume => settings.volume.label(),
             Row::DebugPanel => settings.debug_panel.label().to_string(),
             Row::PenCamCorner => settings.pen_cam_corner.label().to_string(),
             Row::KillCam => settings.kill_cam.label().to_string(),
@@ -401,7 +411,12 @@ impl Row {
                 settings.vsync = step_in(&offered, settings.vsync, delta);
             }
             Row::FrameCap => settings.frame_cap = settings.frame_cap.step(delta),
-            Row::UiScale => settings.ui_scale = settings.ui_scale.step(delta),
+            Row::UiScale => {
+                settings.ui_scale.0 = UiScalePercent::ladder().stepped(settings.ui_scale.0, delta);
+            }
+            Row::Volume => {
+                settings.volume.0 = VolumePercent::ladder().stepped(settings.volume.0, delta);
+            }
             Row::DebugPanel => {
                 settings.debug_panel = step_in(&DebugPanel::ORDER, settings.debug_panel, delta);
             }
@@ -428,7 +443,8 @@ impl Row {
             )),
             Row::LodPixelBudget => Some(settings.lod_pixel_budget.fraction()),
             Row::FrameCap => Some(settings.frame_cap.fraction()),
-            Row::UiScale => Some(settings.ui_scale.fraction()),
+            Row::UiScale => Some(UiScalePercent::ladder().fraction(settings.ui_scale.0)),
+            Row::Volume => Some(VolumePercent::ladder().fraction(settings.volume.0)),
             _ => None,
         }
     }
@@ -443,7 +459,10 @@ impl Row {
                 settings.lod_pixel_budget = PixelBudget::from_fraction(fraction);
             }
             Row::FrameCap => settings.frame_cap = FrameCap::from_fraction(fraction),
-            Row::UiScale => settings.ui_scale = UiScalePercent::from_fraction(fraction),
+            Row::UiScale => {
+                settings.ui_scale.0 = UiScalePercent::ladder().at_fraction(fraction);
+            }
+            Row::Volume => settings.volume.0 = VolumePercent::ladder().at_fraction(fraction),
             _ => {}
         }
     }
@@ -1726,7 +1745,8 @@ mod tests {
                         Row::Display => crate::settings::DisplaySelection::ORDER.len(),
                         Row::VSync => VsyncMode::ORDER.len(),
                         Row::FrameCap => usize::from(FrameCap::stops()),
-                        Row::UiScale => usize::from(UiScalePercent::stops()),
+                        Row::UiScale => usize::from(UiScalePercent::ladder().stops()),
+                        Row::Volume => usize::from(VolumePercent::ladder().stops()),
                         Row::PenCamCorner => PenCamCorner::ORDER.len(),
                         Row::KillCam => KillCam::ORDER.len(),
                         Row::ReduceMotion => ReduceMotion::ORDER.len(),
@@ -1856,8 +1876,11 @@ mod tests {
     /// VSYNC lands on UI SCALE, walking back up from UI SCALE lands on VSYNC.
     #[test]
     fn the_selection_skips_disabled_rows() {
-        let settings = Settings::default();
-        assert_eq!(settings.vsync, VsyncMode::On, "the premise: cap disabled");
+        // VSYNC on disables the cap.
+        let settings = Settings {
+            vsync: VsyncMode::On,
+            ..default()
+        };
         let enabled = |row: Row| row.enabled(&settings, ALL_RUNGS);
         let on = |row: Row| Page {
             tab: row.tab(),
@@ -1906,7 +1929,7 @@ mod tests {
     }
 
     /// Every row must render on exactly one nonempty tab. GAMEPLAY's four rows are the owner's
-    /// split; AUDIO/CONTROLS must wait for their own rows.
+    /// split; CONTROLS must wait for its own rows.
     #[test]
     fn the_tabs_partition_the_rows() {
         for tab in Tab::ORDER {

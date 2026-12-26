@@ -829,12 +829,7 @@ fn the_death_flow_owns_the_device() {
         app.world_mut().resource_mut::<Bindings>().kill_cam_replay = replay;
         let command = |app: &App| *app.world().get::<TankCommand>(player).unwrap();
         let mode = |app: &App| *app.world().resource::<SightMode>();
-        let clicks = |app: &mut App| {
-            app.world_mut()
-                .query_filtered::<(), With<AudioPlayer>>()
-                .iter(app.world())
-                .count()
-        };
+        let clicks = |app: &mut App| crate::sfx::clicks(app.world_mut());
 
         hold_all(&mut app, 1, |_| {});
         assert_eq!(clicks(&mut app), 1, "{replay:?}: the trigger clicked");

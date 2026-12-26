@@ -59,8 +59,8 @@ Rejected alternatives:
   payloads `IDENTICAL` for all 3,072 ticks across all seven seams, macOS aarch64 vs Linux x86_64.
 - The cost is negligible in the validating measurement. The full probe including dump took
   MEASURED 18.2 s with scalar math vs 20.3 s with SIMD; the difference is within measurement noise.
-- `deny.toml` and `tests::determinism_deps` refuse a second glam instance, which would escape
-  the scalar feature pin. GPU data copied as Rust bytes must still match its shader layout;
+- `deny.toml` refuses a second built glam instance, which would escape the scalar feature pin;
+  `tests::determinism_deps` holds the pin itself. GPU data copied as Rust bytes must still match its shader layout;
   `tests::gpu_layout` guards those uploads.
 - `scripts/bitprobe` is the verification instrument for cross-target raw-bit behavior. Dependency,
   compiler, or profile changes touching math or physics must rerun the macOS-aarch64/Linux-x86_64

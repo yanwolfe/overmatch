@@ -191,9 +191,6 @@ fn primary_window(app: &mut App) -> Mut<'_, Window> {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "audio")]
-    use bevy::audio::{GlobalVolume, Volume};
-
     use super::*;
 
     /// EVERY MODE PARSES FROM ITS OWN NAME, AND NOTHING ELSE DOES: the frame-cost runners write
@@ -272,10 +269,6 @@ mod tests {
                     .add(WindowPlugin::default())
                     .add(before_winit),
             );
-            // What a later `AudioPlugin` build writes; unattended policy applies in PreStartup.
-            #[cfg(feature = "audio")]
-            app.insert_resource(GlobalVolume::new(Volume::Linear(1.0)));
-            app.world_mut().run_schedule(PreStartup);
             let window = primary_window(&mut app);
             assert!(!window.visible, "{mode:?}");
             assert!(!window.focused, "{mode:?}");
@@ -288,10 +281,9 @@ mod tests {
                 app.world()
                     .contains_resource::<crate::state::FocusPauseSuppressed>()
             );
-            #[cfg(feature = "audio")]
-            assert_eq!(
-                app.world().resource::<GlobalVolume>().volume.to_linear(),
-                0.0
+            assert!(
+                app.world()
+                    .contains_resource::<crate::unattended::Unattended>()
             );
         }
     }

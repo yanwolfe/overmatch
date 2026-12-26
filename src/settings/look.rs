@@ -52,6 +52,7 @@ pub(super) struct SettingsLook {
     pub(super) pixel_budget: Ladder<f32>,
     pub(super) frame_cap: Ladder<u16>,
     pub(super) ui_scale: Ladder<u16>,
+    pub(super) volume: Ladder<u16>,
     pub(super) defaults: Defaults,
     pub(super) presets: [Sourced<Look>; 4],
     pub(super) page: PageLook,
@@ -81,6 +82,26 @@ impl Ladder<u16> {
     pub(super) fn stops(&self) -> u16 {
         1 + (self.max.0 - self.min.0) / self.step.0
     }
+
+    fn at(&self, stop: u16) -> u16 {
+        self.min.0 + stop.min(self.stops() - 1) * self.step.0
+    }
+
+    /// `delta` keyboard steps from `value`, saturating at both ends.
+    pub(super) fn stepped(&self, value: u16, delta: i32) -> u16 {
+        let stop = i32::from(self.nearest_stop(value)) + delta;
+        self.at(stop.clamp(0, i32::from(self.stops()) - 1) as u16)
+    }
+
+    /// Where the slider handle sits, `0.0..=1.0`.
+    pub(super) fn fraction(&self, value: u16) -> f32 {
+        f32::from(self.nearest_stop(value)) / f32::from(self.stops() - 1)
+    }
+
+    /// The value a drag to `fraction` lands on, snapped to the ladder.
+    pub(super) fn at_fraction(&self, fraction: f32) -> u16 {
+        self.at((fraction.clamp(0.0, 1.0) * f32::from(self.stops() - 1)).round() as u16)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -104,6 +125,7 @@ pub(super) struct Defaults {
     pub(super) lod_pixel_budget: Sourced<PixelBudget>,
     pub(super) frame_cap: Sourced<FrameCap>,
     pub(super) ui_scale: Sourced<UiScalePercent>,
+    pub(super) volume: Sourced<VolumePercent>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -260,11 +282,13 @@ impl SettingsLook {
                 "author finite positive min < max and a positive step dividing the span into representable stops",
             ));
         }
-        for (field, ladder, extra_stop) in [
-            ("frame_cap", &self.frame_cap, 1_u32),
-            ("ui_scale", &self.ui_scale, 0_u32),
+        for (field, ladder, extra_stop, zero) in [
+            ("frame_cap", &self.frame_cap, 1_u32, false),
+            ("ui_scale", &self.ui_scale, 0_u32, false),
+            // From silence to a sound as loud as the mix makes it.
+            ("volume", &self.volume, 0_u32, true),
         ] {
-            if ladder.min.0 == 0
+            if (ladder.min.0 == 0) != zero
                 || ladder.max.0 <= ladder.min.0
                 || ladder.step.0 == 0
                 || (ladder.max.0 - ladder.min.0) % ladder.step.0 != 0
@@ -274,13 +298,14 @@ impl SettingsLook {
             {
                 return Err(refuse(
                     field,
-                    "author positive min < max and a positive step dividing the span into representable stops",
+                    "author min < max, min 0 for the volume and positive for the others, and a positive step dividing the span into representable stops",
                 ));
             }
         }
         if !(self.pixel_budget.min.0..=self.pixel_budget.max.0)
             .contains(&self.defaults.lod_pixel_budget.0.0)
             || !(self.ui_scale.min.0..=self.ui_scale.max.0).contains(&self.defaults.ui_scale.0.0)
+            || !(self.volume.min.0..=self.volume.max.0).contains(&self.defaults.volume.0.0)
             || (self.defaults.frame_cap.0.0 != 0
                 && !(self.frame_cap.min.0..=self.frame_cap.max.0)
                     .contains(&self.defaults.frame_cap.0.0))
@@ -470,6 +495,9 @@ mod tests {
         let mut data = decoded();
         data.ui_scale.max.0 = data.ui_scale.min.0;
         refused(data, "ui_scale");
+        let mut data = decoded();
+        data.volume.min.0 = data.volume.step.0;
+        refused(data, "volume");
         let mut data = decoded();
         data.defaults.lod_pixel_budget.0.0 = f32::NAN;
         refused(data, "defaults");

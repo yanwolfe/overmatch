@@ -1379,51 +1379,66 @@ impl Default for UiScalePercent {
 }
 
 impl UiScalePercent {
-    pub(crate) fn min() -> u16 {
-        look::get().ui_scale.min.0
-    }
-    pub(crate) fn max() -> u16 {
-        look::get().ui_scale.max.0
-    }
-    pub(crate) fn step_size() -> u16 {
-        look::get().ui_scale.step.0
-    }
-    pub(crate) fn stops() -> u16 {
-        look::get().ui_scale.stops()
+    fn ladder() -> &'static look::Ladder<u16> {
+        &look::get().ui_scale
     }
 
-    /// The multiplier written to [`UiScale`]. Clamped — see the type doc.
+    pub(crate) fn min() -> u16 {
+        Self::ladder().min.0
+    }
+    pub(crate) fn max() -> u16 {
+        Self::ladder().max.0
+    }
+
+    /// Clamped to the ladder; see the type doc.
+    fn percent(self) -> u16 {
+        self.0.clamp(Self::min(), Self::max())
+    }
+
+    /// The multiplier written to [`UiScale`].
     pub(crate) fn factor(self) -> f32 {
-        f32::from(self.0.clamp(Self::min(), Self::max())) / 100.0
+        f32::from(self.percent()) / 100.0
     }
 
     pub(crate) fn label(self) -> String {
-        format!("{}%", self.0.clamp(Self::min(), Self::max()))
+        format!("{}%", self.percent())
+    }
+}
+
+/// How loud the whole game is, in percent: a slider's scale, 0 silence and 100 the mix as authored.
+/// `sfx::graph` owns what a step means to the ear.
+///
+/// Stored as the bare `u16`, and clamped to the ladder like [`UiScalePercent`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct VolumePercent(pub(crate) u16);
+
+impl Default for VolumePercent {
+    fn default() -> Self {
+        look::get().defaults.volume.0
+    }
+}
+
+impl VolumePercent {
+    fn ladder() -> &'static look::Ladder<u16> {
+        &look::get().volume
     }
 
-    fn stop(self) -> u16 {
-        look::get().ui_scale.nearest_stop(self.0)
+    fn percent(self) -> u16 {
+        self.0.clamp(Self::ladder().min.0, Self::ladder().max.0)
     }
 
-    fn from_stop(stop: u16) -> Self {
-        Self(Self::min() + stop.min(Self::stops() - 1) * Self::step_size())
+    /// `0.0..=1.0` up the slider's scale.
+    #[cfg_attr(
+        not(feature = "audio"),
+        expect(dead_code, reason = "read by the sound layer alone")
+    )]
+    pub(crate) fn factor(self) -> f32 {
+        f32::from(self.percent()) / 100.0
     }
 
-    /// One keyboard step along the ladder, saturating at both ends.
-    pub(crate) fn step(self, delta: i32) -> Self {
-        let stop = (i32::from(self.stop()) + delta).clamp(0, i32::from(Self::stops()) - 1);
-        Self::from_stop(stop as u16)
-    }
-
-    /// Where the slider handle sits, `0.0..=1.0`.
-    pub(crate) fn fraction(self) -> f32 {
-        f32::from(self.stop()) / f32::from(Self::stops() - 1)
-    }
-
-    /// The value a drag to `fraction` lands on, snapped to the ladder.
-    pub(crate) fn from_fraction(fraction: f32) -> Self {
-        let stops = f32::from(Self::stops() - 1);
-        Self::from_stop((fraction.clamp(0.0, 1.0) * stops).round() as u16)
+    pub(crate) fn label(self) -> String {
+        format!("{}%", self.percent())
     }
 }
 
@@ -1512,6 +1527,9 @@ pub(crate) struct Settings {
     /// UI scale percent — a multiplier on [`UiScale`]; see [`UiScalePercent`].
     #[serde(skip_serializing_if = "is_default")]
     pub(crate) ui_scale: UiScalePercent,
+    /// See [`VolumePercent`].
+    #[serde(skip_serializing_if = "is_default")]
+    pub(crate) volume: VolumePercent,
     /// The online debug card — see [`DebugPanel`].
     #[serde(skip_serializing_if = "is_default")]
     pub(crate) debug_panel: DebugPanel,
@@ -1549,6 +1567,7 @@ impl Default for Settings {
             lod_pixel_budget: PixelBudget::default(),
             frame_cap: FrameCap::default(),
             ui_scale: UiScalePercent::default(),
+            volume: VolumePercent::default(),
             debug_panel: DebugPanel::default(),
             pen_cam_corner: PenCamCorner::default(),
             kill_cam: KillCam::default(),
@@ -3813,6 +3832,7 @@ mod tests {
         assert!(is_default(&settings.lod_pixel_budget));
         assert!(is_default(&settings.frame_cap));
         assert!(is_default(&settings.ui_scale));
+        assert!(is_default(&settings.volume));
         assert!(is_default(&settings.debug_panel));
         assert!(is_default(&settings.pen_cam_corner));
         assert!(is_default(&settings.kill_cam));

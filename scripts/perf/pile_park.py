@@ -144,7 +144,7 @@ def wait_quiet(limit_s):
 def local_env():
     """No inherited measurement lever, window or sound enters a local run."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("OVERMATCH_", "SPIKE_"))}
-    env.update(OVERMATCH_UNATTENDED="1", OVERMATCH_MUTE="1", NO_COLOR="1", BEVY_ASSET_ROOT=str(ROOT))
+    env.update(OVERMATCH_UNATTENDED="1", NO_COLOR="1", BEVY_ASSET_ROOT=str(ROOT))
     return env
 
 

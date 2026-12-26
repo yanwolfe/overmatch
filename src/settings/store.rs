@@ -420,8 +420,8 @@ pub(crate) mod tests {
     use crate::settings::{
         BloomLevel, DebugPanel, DisplaySelection, FrameCap, KillCam, MsaaLevel, PenCamCorner,
         PixelBudget, ReduceMotion, RenderScaleLevel, ShadowCascades, ShadowDistance,
-        ShadowResolution, TrackPrintRange, TrackPrintRelief, UiScalePercent, VsyncMode,
-        WindowModeSetting,
+        ShadowResolution, TrackPrintRange, TrackPrintRelief, UiScalePercent, VolumePercent,
+        VsyncMode, WindowModeSetting,
     };
 
     /// Each platform lands on its own convention — and NEVER beside the executable, which is
@@ -634,6 +634,7 @@ pub(crate) mod tests {
                 lod_pixel_budget: PixelBudget(2.5),
                 frame_cap: FrameCap(120),
                 ui_scale: UiScalePercent(125),
+                volume: VolumePercent(0),
                 debug_panel: DebugPanel::Off,
                 pen_cam_corner: PenCamCorner::ThroughOnly,
                 kill_cam: KillCam::Off,
@@ -862,6 +863,7 @@ pub(crate) mod tests {
             lod_pixel_budget: PixelBudget(3.0),
             frame_cap: FrameCap(60),
             ui_scale: UiScalePercent(110),
+            volume: VolumePercent(35),
             debug_panel: DebugPanel::Off,
             pen_cam_corner: PenCamCorner::Off,
             kill_cam: KillCam::Off,

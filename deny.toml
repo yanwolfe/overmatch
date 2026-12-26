@@ -38,6 +38,16 @@ allow = [
 exceptions = [
     # egui's bundled default fonts, linked by the `dev_ui` panel only.
     { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+    # MPL-2.0 asks for the source of its own files alone, unchanged here; `CREDITS.md`, in every
+    # client archive, says where it is. The Ogg Vorbis decoder under `bevy_seedling`:
+    { crate = "symphonia", allow = ["MPL-2.0"] },
+    { crate = "symphonia-core", allow = ["MPL-2.0"] },
+    { crate = "symphonia-common", allow = ["MPL-2.0"] },
+    { crate = "symphonia-codec-vorbis", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-ogg", allow = ["MPL-2.0"] },
+    { crate = "symphonia-metadata", allow = ["MPL-2.0"] },
+    # What Firewheel hands the sound thread's clock over with.
+    { crate = "triple_buffer", allow = ["MPL-2.0"] },
 ]
 
 [licenses.private]
@@ -48,9 +58,9 @@ ignore = true
 # Duplicate versions are banned only where they break an invariant: the glam entries below.
 multiple-versions = "allow"
 wildcards = "warn"
-# The glam split guard, the rule `src/tests/determinism_deps.rs` also asserts: the glam that carries
-# Cargo.toml's `scalar-math` pin (0.33.12) is the one glam the graph may hold. A glam bump moves both
-# version bounds here.
+# The glam split guard (`src/tests/determinism_deps.rs` says why): the glam that carries Cargo.toml's
+# `scalar-math` pin (0.33.12) is the one glam the built graph may hold. A glam bump moves both version
+# bounds here.
 deny = [
     { crate = "glam:<0.33.12", reason = "a second glam escapes the scalar-math pin" },
     { crate = "glam:>0.33.12", reason = "a second glam escapes the scalar-math pin" },

@@ -79,9 +79,8 @@ its parameters are. The two nursery lints were enabled on their findings, MEASUR
 `nursery`, `restriction` and `cargo` stay off. (VERIFIED against the clippy lint index — §E.)
 
 **cargo-deny** (`deny.toml`, job `deny`): a vulnerability advisory fails; an unmaintained or yanked
-crate warns; a license outside the allow-list fails; a second glam fails (the same rule
-`src/tests/determinism_deps.rs` asserts; the two must agree); an unknown registry or
-git source fails. Mutation testing (`.github/workflows/mutants.yml`) is an on-demand instrument,
+crate warns; a license outside the allow-list fails; a second glam in the built graph fails; an
+unknown registry or git source fails. Mutation testing (`.github/workflows/mutants.yml`) is an on-demand instrument,
 never a gate.
 
 Two binding consequences:
@@ -335,7 +334,7 @@ Several look redundant or tautological *on purpose*. Deleting one removes an ala
 | `net_boundary.rs` | nothing outside `net` may name the netcode layer |
 | `flow_boundary.rs` | no fixed-clock registration may name the `Flow` screen state |
 | `gpu_layout.rs` | Rust ↔ shader struct layout contract |
-| `determinism_deps.rs` | **tripwire** — fails if a dep bump splits `glam` and silently drops the `scalar-math` pin |
+| `determinism_deps.rs` | **tripwire** — fails if `Cargo.toml` drops the `scalar-math` pin on `glam`; `deny.toml` refuses the split that would escape it |
 | `net_input_buffer_wrap.rs` | **tripwire** — pins the inverted-range input encoding (bounded but mislabeled in lightyear 0.31.0) and its two enablers behind the connect-hang guard |
 | `view_clock.rs` and `view_clock/udp.rs` | Completed-stamp cursor and real-UDP buffering proofs |
 | `bevy_shadow_view_render_layers.rs` | guard — every shadow view carries the light's `RenderLayers` in the linked `bevy_pbr` (upstream #24797, shipped 0.19.1) |

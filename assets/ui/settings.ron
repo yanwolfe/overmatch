@@ -7,6 +7,7 @@
     pixel_budget: (min: (0.5, Taste("detail slider: finest offered pixel error")), max: (8.0, Taste("detail slider: coarsest offered pixel error")), step: (0.5, Taste("detail slider: perceptible error increments"))),
     frame_cap: (min: (30, Taste("frame cap: slowest offered frame rate")), max: (240, Taste("frame cap: highest offered frame rate")), step: (10, Taste("frame cap: keyboard increments"))),
     ui_scale: (min: (75, Taste("UI scale: smallest readable page")), max: (150, Taste("UI scale: largest offered page")), step: (5, Taste("UI scale: keyboard increments in percent"))),
+    volume: (min: (0, Taste("volume: silence")), max: (100, Taste("volume: the mix as authored")), step: (5, Taste("volume: keyboard increments in percent"))),
     defaults: (
         shadow_cascades: (Three, Taste("settings defaults: shadow cascades")),
         shadow_distance: (M350, Taste("settings defaults: shadow distance")),
@@ -26,6 +27,7 @@
         lod_pixel_budget: (1.0, Taste("settings defaults: lod pixel budget")),
         frame_cap: (0, Taste("settings defaults: frame cap")),
         ui_scale: (100, Taste("settings defaults: ui scale")),
+        volume: (100, Taste("settings defaults: volume")),
     ),
     presets: (
         ((render_scale: Percent75,
