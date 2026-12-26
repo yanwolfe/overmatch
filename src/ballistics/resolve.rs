@@ -2472,8 +2472,8 @@ pub(super) fn closing_walk(
 }
 
 /// The transit corridor `request` asks for, over `length` metres: the rays `entrance` walked from
-/// `seeds`, collected again as far as every sample needs and cut at the hand-offs
-/// ([`walk::TransitRequest::cut`]).
+/// `seeds`, collected again and cut at the hand-offs ([`walk::TransitRequest::cut`]). It can reach
+/// less far than `entrance` did; [`closed`] extends it until its crossing closes.
 fn transit_corridor(
     context: &ResolveContext<'_, '_, '_>,
     not_own: &dyn Fn(Entity) -> bool,
@@ -2482,14 +2482,13 @@ fn transit_corridor(
     request: &walk::TransitRequest,
     length: f32,
 ) -> Result<DiscCorridor, WalkError> {
-    let deepest = request.cuts.iter().map(|cut| cut.at).fold(0.0, f64::max);
     let rays = build_corridor(
         context,
         not_own,
         entrance.anchor,
         entrance.origin,
         entrance.axis,
-        ((deepest + f64::from(length)) as f32).next_up(),
+        request.reach(length),
         entrance.frame,
         entrance.radius,
         seeds,

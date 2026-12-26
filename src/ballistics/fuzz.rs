@@ -318,7 +318,7 @@ fn blamed_volume(error: &WalkError) -> Option<Entity> {
         }
         WalkError::IncompleteCorridor { open, .. } => open.first().map(|key| key.volume),
         WalkError::BadCorridor { .. }
-        | WalkError::CorridorMismatch { .. }
+        | WalkError::CorridorMismatch
         | WalkError::UnattributedRun { .. }
         | WalkError::DegenerateEntryNormal { .. }
         | WalkError::DrainExhausted { .. } => None,

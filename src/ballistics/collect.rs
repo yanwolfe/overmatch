@@ -115,7 +115,7 @@ pub(crate) struct Corridor<'a> {
     /// (the entry of a seeded shell, the exit of an unseeded one) is dropped, and every other one is
     /// the corridor's, clamped to `t = 0` when it lies behind. The rules are complements — so every
     /// boundary is counted exactly once — only because that reach covers everything the seed
-    /// declined to own and every re-measurement error; see there.
+    /// declined to own; see there.
     pub seeded: &'a [ShellKey],
     /// Progress along the probe the seed was READ on ([`super::walk::SampleSeed::t`]), the line this
     /// corridor casts, or `None` for a corridor no seed hands off to. It is the scale
@@ -278,23 +278,19 @@ pub(super) fn collect_collider(
 /// A start's seed and this clamp are the two halves of one decision about an entry face beside the
 /// start. [`super::walk::RayWalk::inside_at`] owns an entry only when it lies more than
 /// `topology_band(handoff)` behind the `t` it read the seed at; nearer than that it is "at the
-/// restart" and left to the corridor. A transit has no start of its own: it is its entrance's rays,
-/// cut ([`super::walk::TransitRequest::cut`]). So the reach is the SUM of two bands:
+/// restart" and left to the corridor. So the reach is the SUM of two bands:
 ///
 /// - `topology_band(handoff)` — everything the seed declined. An entry it declined and this clamp
 ///   then dropped as already traversed is counted by nobody: the shell's exit arrives with nothing
-///   open, `UnexpectedExit`, and the round panics on a plate it bit into. MEASURED: a sample whose
-///   ray entered 1.72e-6 behind the `t` its seed was read at, 10.585 m from its anchor (band
-///   5.23e-6), re-measured that face 1.42e-6 behind its start — beyond `topology_abs`, so a reach
-///   without this term dropped it.
-/// - `topology_band(scale)` — the corridor re-measures that face from an origin rounded at its own
-///   scale: the larger of the anchor-relative origin and the collider-local origin the crossing
-///   arithmetic runs in. The anchor is where the march segment started, not first contact, and a
-///   continuation keeps its anchor while an immutable crossing is decided. The contact adapter
-///   bounds each corridor; a chain can reach farther, so the ceiling below is still required.
+///   open, `UnexpectedExit`, and the round panics on a plate it bit into.
+/// - `topology_band(scale)` — how far rounding can put a start formed on a face off that face, at
+///   the larger of the anchor-relative origin and the collider-local origin the crossing arithmetic
+///   runs in. It is the whole reach of a corridor with no hand-off. Behind a seed it has no known
+///   work: the probe that read the seed and the corridor cast from it read one line in one
+///   arithmetic (`resolve::certified_samples`), so they place a face within f64 rounding of each
+///   other. Whether a seeded corridor can do without it is not measured.
 ///
-/// A corridor with no hand-off carries only the second band. Neither covers a membership read on
-/// another line (`resolve::next_starts`).
+/// Neither covers a membership read on another line (`resolve::next_starts`).
 ///
 /// # The ceiling
 ///
@@ -302,7 +298,7 @@ pub(super) fn collect_collider(
 /// whole nudge would re-collect the EXIT face of the plate just perforated — an exit for a primitive
 /// the walk is not inside, `UnexpectedExit`, and a round stopped dead in mid-air one millimetre past
 /// the plate it punched through. DERIVED: the two bands reach a quarter of the nudge only past
-/// ~310 m of scale (DERIVED). An immutable discovery chain can extend farther than one corridor,
+/// ~310 m of scale. An immutable discovery chain can extend farther than one corridor,
 /// so the ceiling remains defence in depth, independent of the tick's playback duration.
 fn sitting_reach(handoff: Option<f64>, origin: Vec3, local_origin: Vec3, laws: &WalkLaws) -> f32 {
     let declined = handoff.map_or(0.0, |t| super::walk::topology_band(t.abs(), laws));
@@ -924,9 +920,9 @@ fn admit_shell(boundaries: &[Boundary], length: f32, seeded: bool, reach: f32) -
 /// So the clamp reaches exactly as far as "on the face" means — [`sitting_reach`], which is also
 /// as far as the seed declined to own. Anything farther behind is already traversed and is dropped.
 ///
-/// The band is SYMMETRIC because the re-measurement error is: a face the seed judged is re-measured
-/// here up to `topology_band(scale)` either side of where the seed saw it, so a seed-owned entry can
-/// land a hair AHEAD of the origin as easily as behind it.
+/// The band is SYMMETRIC because the seed's is: it counts an exit within its band as passed on
+/// either side of the start ([`super::walk::RayWalk::inside_at`]), so an exit the seed owns can lie
+/// a hair AHEAD of the origin as easily as behind it.
 fn admit(t: f64, length: f32, entry: bool, inside: bool, reach: f32) -> Option<f64> {
     if !t.is_finite() || t >= length as f64 {
         return None;

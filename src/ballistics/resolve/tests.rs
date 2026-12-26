@@ -3380,7 +3380,7 @@ fn a_convex_solid_is_crossed_with_a_chord_at_any_offset_and_incidence() {
 }
 
 /// The crossing [`decide`] makes of `flight`, `contact` metres short of first contact and its starts
-/// read first, beside the length of the first run its entrance reads on the axis.
+/// read first, beside the longest first run its entrance reads on a sample.
 fn beside_its_entrance(
     context: &ResolveContext<'_, '_, '_>,
     mut flight: Flight,
@@ -3404,7 +3404,12 @@ fn beside_its_entrance(
         &start.seeds,
         contact + ENTRANCE_SPAN,
     )?;
-    let read = entrance.walks[0].runs.first();
+    let read = entrance
+        .walks
+        .iter()
+        .filter_map(|walk| walk.runs.first())
+        .map(|run| run.end - run.start)
+        .reduce(f64::max);
     let decision = decide(
         context,
         &|_| true,
@@ -3414,7 +3419,7 @@ fn beside_its_entrance(
         &flight,
         contact,
     )?;
-    Ok((read.map(|run| run.end - run.start), decision))
+    Ok((read, decision))
 }
 
 /// The game's damage model: ONE ANSWER AT AN EDGE. A round that meets a part exactly at its edge
@@ -3424,13 +3429,15 @@ fn beside_its_entrance(
 ///
 /// A line round skids off a steel face and flies on in the plane half a calibre and
 /// [`REST_CLEARANCE`] off it, which holds the edge where a neighbour's level top meets its slanted
-/// side. The round is moved across that edge by eighths of the f32 spacing of the edge's own
-/// coordinates, six spacings to either side, from sixteen distances short of it, so that its
-/// start's rounding varies too. Five spacings off, more than every rounding between the round and
-/// the edge (DERIVED: under 4e-7 m), the geometry alone says which answer it is.
+/// side. That round, and a full disc whose lowest ring sample alone flies the same line, are moved
+/// across the edge by eighths of the f32 spacing of the edge's own coordinates, six spacings to
+/// either side, from sixteen distances short of it, so that the start's rounding varies too. Five
+/// spacings off, more than every rounding between the sample and the edge (DERIVED: under 5e-7 m),
+/// the geometry alone says which answer it is.
 ///
-/// Mutant: cast the transit again from the hand-off point. Its f32 origin is another line, so its
-/// run is another length, and within a rounding of the edge it is none (`BadCorridor`).
+/// Mutant: cast the transit again from the hand-off points, the axis's or a ring sample's. An f32
+/// origin is another line, so its run is another length, and within a rounding of the edge it is
+/// none (`CorridorMismatch`).
 ///
 /// FIXTURE DATA: the 60° skid, the neighbour's shape (as armour's trimesh and as a construction's
 /// convex solid) and its place 0.5 m down the slide.
@@ -3473,23 +3480,32 @@ fn a_round_on_an_edge_crosses_the_run_its_entrance_read_or_misses() {
                     world: &world,
                     laws: WalkLaws::default(),
                 };
-                for (short, step) in (1..=16).flat_map(|short| (-48..=48).map(move |k| (short, k)))
+                let frame = DiscFrame::anchored(*heading).expect("a unit heading");
+                let poses = (1..=16).flat_map(|short| (-48..=48).map(move |step| (short, step)));
+                for (body, (short, step)) in [FIXTURE_MG, FIXTURE_88]
+                    .into_iter()
+                    .flat_map(|body| poses.clone().map(move |pose| (body, pose)))
                 {
+                    let lowest = layout(&frame, disc_radius(body.caliber))
+                        .into_iter()
+                        .min_by(|a, b| a.dot(normal).total_cmp(&b.dot(normal)))
+                        .expect("a disc has its axis sample");
                     let contact = CONTACT_STAND_OFF * short as f32 / 16.0;
                     let off = spacing * step as f32 / 8.0;
-                    let pose = format!("{name}, {off:e} m off the edge, {contact} m short of it");
-                    let position = met + normal * off - heading * contact;
+                    let pose = format!(
+                        "{name}, {} m round, {off:e} m off the edge, {contact} m short of it",
+                        body.caliber
+                    );
                     let flight = Flight {
-                        position,
+                        position: met - lowest + normal * off - heading * contact,
                         direction: heading,
                         speed,
-                        frame: DiscFrame::anchored(*heading).expect("a unit heading"),
+                        frame,
                         continuation: None,
                         membership: Membership::Required,
                     };
-                    let (read, decision) =
-                        beside_its_entrance(&context, flight, FIXTURE_MG, contact)
-                            .unwrap_or_else(|error| panic!("{pose}: {error:?}"));
+                    let (read, decision) = beside_its_entrance(&context, flight, body, contact)
+                        .unwrap_or_else(|error| panic!("{pose}: {error:?}"));
                     let crossed = match &decision {
                         Decision::Clear { .. } => None,
                         Decision::Bite(bite) if matches!(bite.end, BiteEnd::Perforated { .. }) => {
