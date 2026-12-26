@@ -96,20 +96,20 @@ plus the 1024² camouflage pattern ≈ 1.3 MiB.
 ## 4. Worked example: the Tiger I
 
 The fixture tank's view glb wears these materials (MEASURED, parsing `assets/tiger_1/tiger_1.glb`'s
-JSON, 2026-10-31). Blender is not touched in stage 1, so this is today's assignment.
+JSON, 2026-12-26).
 
 | Part (primitives) | Material today | Visual | The research's verdict |
 |---|---|---|---|
-| hull plates, turret plates, cupola, commander's hatch (19) | `RHA` | rolled | rolled plate (A/B) |
-| gun mantlet, gun mask, hull MG ball and mantlet (4) | `Cast` | cast | **open:** mantlet cast per Tank Encyclopedia (B), unresolved against Tank Archives; Jentz & Doyle or the Tigerfibel decides. MG ball: no source (GAP) |
+| hull and turret plates, deck panels and grilles, cupola, hatches (42) | `RHA` | rolled | rolled plate (A/B) |
+| gun mantlet and shield, hull MG ball, mantlet and seat, deck caps, covers and hoods (21) | `Cast` | cast | mantlet cast: "robust cast steel mantlet", the British report on the captured tank (1943), with Tank Encyclopedia (B). MG ball and the small covers: no source (GAP) |
 | barrels, breech, MG bodies (6) | `GunSteel` | machined | forged and machined (B/C) |
-| road-wheel discs (16), sprockets (2), idlers (2), smoke launchers (6) | `MildSteel` | rolled | discs pressed or welded (C). **Sprocket and idler: unverified** (C: cast or forged) — `CastMild` once a source settles it |
+| road-wheel discs, sprockets, idlers, arms, final drives, smoke launchers, fenders, skirts, bin, tools, hoses and fittings, the steel behind the vision slits, sight and gun, engine bulkhead (132) | `MildSteel` | rolled | discs pressed or welded (C). **Sprocket and idler: unverified** (C: cast or forged) — `CastMild` once a source settles it |
 | road-wheel tyres (16) | `Rubber` | rubber | solid rubber tyre (B) |
 | engine, transmission (2) | `EngineBlock` | cast | interior |
 | ammunition racks (4) | `Ammunition` | machined | interior |
 | crew stations (5) | `Flesh` (witness) | none | — |
 | track link | `Mat_Track_Link` (not a material) | — | **unverified** (C: cast steel; pins forged). `TrackSteel` once the link wears a material; the belt keeps its own textured look until then |
-| decor: tools, grilles, lights, fenders (`Mat_Visual`, `Mat_RunningGear_Paint`) | not a material | — | keeps its atlas until its faces get materials (stage 3) |
+| glass, cables, wooden handles, dark openings (21) | `Mat_Glass`, `Mat_Cable`, `Mat_Wood`, `Mat_Dark` (not materials) | — | one flat colour each, no texture |
 
 The early drum cupola was rolled, the later one cast (B); the model's cupola wears `RHA`.
 
@@ -175,7 +175,6 @@ livery becomes a component on the tank root that rides the wire; the dress then 
   which needs an unwrap.
 - **The unwrap and baked masks** (scout's stage 2): a unique UV1 per tank with AO and curvature bakes,
   camouflage coverage per pixel, edge wear.
-- **Decor** (stage 3): the `Mat_Visual` atlas's faces get materials, and its 64 MiB atlas goes.
 - **The pen cam's own views** (the stage, the kill cam's shooter, the demo) are separate scene
   instances and keep the glb's flat colours.
 - **The glb's rubber textures** (BlenderKit, 2K) still ship inside the glb and load, unused, until the

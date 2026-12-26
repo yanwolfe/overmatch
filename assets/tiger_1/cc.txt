@@ -1,7 +1,11 @@
 Models
 ------
-"WW2 German Tiger" (https://skfb.ly/pzQxu) by gabriel.pronovost09 is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
-"Mg34" (https://skfb.ly/oFApR) by Defroing is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
+The model is our own, built from drawings; the sizes and where each comes from:
+.agents/scratch/tiger-measurements-2026-12-26.md. Two models were measured where the drawings leave a size open. Sizes
+were read off them; no shape of theirs is in this folder:
+
+"Tank Tiger Ausf. E 1:16" (https://sketchfab.com/3d-models/tank-tiger-ausf-e-116-9bb284efd5d24717bcd5e9a505d9cec9) by T-FLEX CAD ST (Free), author Mikhail Verevkin, is licensed under Creative Commons Attribution-NonCommercial (http://creativecommons.org/licenses/by-nc/4.0/).
+"Pz.Kpfw. VI Ausf. H1 Tiger with full interior" (https://sketchfab.com/3d-models/x-b86bbbc8eb8a40368a96d09725f381fc) by 610member is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
 
 Textures
 --------
@@ -14,25 +18,9 @@ Used for the track-link material `Mat_Track_Link` embedded in tiger_1.glb. Sourc
 Metal046B_1K-PNG; the Color, Roughness, Metalness and NormalGL maps are downscaled to 512x512
 and packed into the material. Displacement is unused; the pack ships no ambient-occlusion map.
 
-License note (2026-07-27)
--------------------------
-The track-link material previously used FreePBR "worn-metal4", which is not CC0 and carried a
-paid-license obligation. Those maps have been fully removed and replaced by the CC0 Metal046B
-pack above. No FreePBR content remains anywhere in this repository:
-
-  * the exported tiger_1.glb embeds only the Metal046B-derived payloads (verified by decoding
-    every embedded image in the glb, not just by name);
-  * the FreePBR image datablocks were deleted from the authoring file assets/tiger_1/tiger_1.blend;
-  * git history and LFS are clean by construction -- the FreePBR-textured glb was never committed
-    (the last committed revision of tiger_1.glb predates the track-link material entirely: it has
-    15 materials, no Mat_Track_Link, and the Link primitive has neither UVs nor a material).
-
-The remaining embedded textures in tiger_1.glb come from the CC-BY Sketchfab models credited
-above.
-
 "Black rubber" (BlenderKit, assetBaseId c63361f1-a404-4c34-baf3-da38b95232f6) by antoine f
 (https://www.antoine-fraysse.fr/) is licensed under the BlenderKit Royalty Free license
 (https://www.blenderkit.com/docs/licenses/), free tier. NOT CC0: commercial use in a shipped
 game build is permitted; redistribution of the asset as an asset is not. Accepted by the
-project owner 2026-07-27. Used for the road-wheel tyre-band material `Black rubber` embedded
-in tiger_1.glb (BaseColor/Roughness/Normal at 2048x2048; Displacement unused).
+project owner 2026-07-27. Used for the road wheels' tyres, the material `Rubber`, embedded
+in tiger_1.glb (BaseColor/Roughness/Normal; Displacement unused).

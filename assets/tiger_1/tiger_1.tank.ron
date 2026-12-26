@@ -3,19 +3,21 @@ TankSpec(
     // The name a player reads for this vehicle (knockout feed, pen cam).
     display_name: "Tiger I",
     mass: 57_000.0,
-    inertia_extents: (3.0, 2.0, 6.3),
+    // DERIVED: the box whose moments the vehicle has: this model's listed solids as steel (40.8 t), the links
+    // (5.8 t) where they lie, and the 10.3 t not modelled as an even block filling the lower hull, a StandIn.
+    // The model's Center_Of_Mass follows from the same three. Weighing would settle both.
+    inertia_extents: (3.5, 2.3, 5.7),
     // The game's damage model (game state only): the detached assembly's free body, mass in kg
-    // and full inertia-box extents in m. Unknown provisional mass and dimensions; assembly
-    // weighing and moment measurements would settle them.
+    // and full inertia-box extents in m.
     turret: (
         node: "Turret_Yaw",
-        mass: (8_000.0, Unknown("provisional assembly kg; weighing the complete assembly would settle it")),
-        inertia_extents: ((3.0, 1.2, 2.4), Unknown("provisional full inertia-box metres; assembly moment measurements would settle them")),
+        mass: (8_800.0, Derived("the model's listed turret and gun solids as steel; one solid block stands for breech, cradle and recoil gear, and the bin, the fittings, the crew and what is stowed are left out. Weighing the complete assembly would settle it")),
+        inertia_extents: ((2.1, 0.8, 3.9), Derived("the box whose moments the same solids have about their own middle")),
     ),
     gunner_yaw: Some("Turret_Yaw"),
-    // Continuous track (track architecture §7). link_count 97 = the marker-derived window's
-    // lowest SPRING-limited count (window 95..96 at ride_frequency 1.2 Hz): full suspension
-    // travel with the minimum slack that permits it — playtest-confirmed 2026-07-24. The real
+    // Continuous track (track architecture §7). link_count 97 = the lowest count that
+    // leaves the springs their whole 173 mm of droop at ride_frequency 1.2 Hz (DERIVED: 96 leaves 99 mm):
+    // full suspension travel with the minimum slack that permits it — playtest-confirmed 2026-07-24. The real
     // Tiger ran 96/side (chain-limited, as a tensioned track is); revisit if belt-tension
     // forces ever land. Window recomputes when ride_frequency moves — recheck after retuning.
     // This block is authored VEHICLE DATA: link count, link physicals, articulation limits, the
@@ -25,7 +27,7 @@ TankSpec(
     // declared nodes' positions (see track::rig_geom / track::marker_model).
     track: (
         // MEASURED from the sim artifact's pin markers; the shared shoe template is mirrored on the left.
-        pin_plane_x: (left: -1.5283124446868896, right: 1.5283124446868896),
+        pin_plane_x: (left: -1.411, right: 1.411),
         // The `materials.ron` row the links are of: its friction is the track's side of every
         // contact pair, the belt on the ground or a piece, and its bump stops and side plates.
         substance: "TrackSteel",
@@ -40,14 +42,12 @@ TankSpec(
         // magnitudes named for their direction — a signed pair here is a sign convention waiting
         // to be read backwards.
         //   inward  40° — the WRAP direction: every wheel the belt bends around costs a fold this
-        //           way (the tightest, the idler, demands 20.44°).
+        //           way (the tightest, the idler, demands 19.67°).
         //   outward 18° — a return run sagging, a shoe cresting a rock.
-        // HAND-MEASURED in Blender, not derived. An automatic mesh sweep was built and rejected:
-        // the shoe is modelled with near-zero clearance (~18 µm at the outward faces), so the
-        // first-contact angle it reported moved with the penetration threshold (17.7° at 0.1 mm,
-        // 42.9° at 0.5 mm, 46.0° at 2 mm) — an arbitrary number wearing a measurement's clothes.
-        // And the mesh is only ever an UPPER BOUND anyway: real articulation is also limited by
-        // pin/bushing clearance and the end connectors, none of which the shoe mesh models.
+        // HAND-MEASURED in Blender on an earlier shoe. This one, turned about the shared pin in steps of
+        // 3°, first meets its neighbour between 42° and 45° inward and between 18° and 21° outward, so the
+        // shape allows both. Pin and bushing clearance and the end connectors, which it does not model,
+        // could stop a real one sooner.
         link_angle: ( inward_deg: 40.0, outward_deg: 18.0 ),
         // 20 teeth (model-verified count). The pitch radius is chord-exact from the MEASURED
         // pitch × teeth (marker-derived, ~0.4155 m); the sprocket centre is its declared node's.
@@ -55,10 +55,10 @@ TankSpec(
         // for the transmission.
         //
         // MEASURED from each sim sprocket's reference tooth in the hull side plane (rad).
-        sprocket: ( spin_inertia_kgm2: ((left: 26.0, right: 26.0), Unknown("No assembly axial moment measured; provisional rounded uniform-disc estimate from assumed 300 kg and 0.416 m radius. Settle with the complete sprocket mass distribution or a spin test")), teeth: 20, tooth_tip_rad: (left: 0.001790004, right: 0.002023177), nodes: ( left: "Sprocket_L", right: "Sprocket_R" ) ),
+        sprocket: ( spin_inertia_kgm2: ((left: 26.0, right: 26.0), Unknown("No assembly axial moment measured; provisional rounded uniform-disc estimate from assumed 300 kg and 0.416 m radius. Settle with the complete sprocket mass distribution or a spin test")), teeth: 20, tooth_tip_rad: (left: 0.05797, right: 0.05797), nodes: ( left: "Sprocket_L", right: "Sprocket_R" ) ),
         // The idler meshes' view nodes, one per side.
         // MEASURED contact radii from the sim artifact's two idlers (m).
-        idler: ( spin_inertia_kgm2: ((left: 12.0, right: 12.0), Unknown("No assembly axial moment measured; provisional rounded uniform-disc estimate from assumed 200 kg and 0.34 m radius. Settle with complete idler mass distribution or a spin test")), radius: (left: 0.34000003, right: 0.34000003), nodes: ( left: "Idler_L", right: "Idler_R" ) ),
+        idler: ( spin_inertia_kgm2: ((left: 12.0, right: 12.0), Unknown("No assembly axial moment measured; provisional rounded uniform-disc estimate from assumed 200 kg and 0.35 m radius. Settle with complete idler mass distribution or a spin test")), radius: (left: 0.35, right: 0.35), nodes: ( left: "Idler_L", right: "Idler_R" ) ),
         // Belt inertia is DERIVED from the links and every declared rotating wheel assembly.
         // The crank/flywheel inertia remains engine-side in the transmission below.
         powertrain: (
@@ -105,10 +105,10 @@ TankSpec(
                     ], Derived("the published corners 3.44 m (first gear, tight) and 165 m (eighth, wide) with R proportional to 1/G within each detent, tight:wide 2.958 in every gear; tiger-transmission-data.md, The ladder")),
                     reverse_radii: ([(3.44, 10.2), (5.28, 15.6), (7.62, 22.5), (11.30, 33.4)], Derived("the reverse gears have the speed anchors of the first four forward gears, so their radii")),
                     // The gear drives one belt on and holds the other back, so the belts'
-                    // difference is bounded by 2× this: DERIVED 500 kN → 745 kN·m of yaw moment
-                    // against ~478 kN·m footprint scrub, breakaway ratio 1.56.
+                    // difference is bounded by 2× this: DERIVED 500 kN → 705 kN·m of yaw moment
+                    // against a footprint scrub of ~478 kN·m, read on an earlier body with its track middles at 1.528 m.
                     // Treating capacity as the total difference-axis bound instead yields
-                    // DERIVED 373 kN·m, below scrub.
+                    // DERIVED 353 kN·m, below scrub.
                     capacity: (250_000.0, Unknown("steering-gear torque rating: sized at the grip limit of one track, about mu W / 2; settled by a published rating")),
                     radius_rounding_share: (0.01, Resolution("relative radius-table rounding bound: one percent")),
                     // This gearbox brake acts on the belts' mean in the neutral turn; parking clamps
@@ -148,7 +148,7 @@ TankSpec(
                 power: Engine(share: (0.01, Unknown("provisional crank-power share; traverse pump pressure, flow and efficiency versus crank rpm would settle it"))),
                 stall_torque: (16_000.0, Unknown("provisional output N m; hydraulic motor stall pressure, displacement and reduction data would settle it")),
                 bearing_friction: (8_000.0, Unknown("provisional running N m; unpowered assembly bearing-drag measurements would settle it")),
-                moving_inertia_kgm2: (9_840.0, StandIn("the turret assembly's moment about the ring axis; none measured. Stand-in: the turret block's provisional 8,000 kg box, 3.0 x 2.4 m in plan, as a uniform cuboid about its vertical centre axis, m (x^2 + z^2) / 12. A measured moment about the ring axis settles it")),
+                moving_inertia_kgm2: (16_650.0, Derived("the same solids about the ring axis")),
                 hand_rate: (1.0, Unknown("provisional degrees/s; handwheel ratio and sustained operator turn-rate measurements would settle it")),
             ),
             travel: Continuous,
@@ -160,7 +160,7 @@ TankSpec(
                 power: Engine(share: (0.002, Unknown("provisional crank-power share; elevation-drive pressure, flow and efficiency data would settle it"))),
                 stall_torque: (5_000.0, Unknown("provisional output N m; elevation-drive stall torque and reduction data would settle it")),
                 bearing_friction: (2_500.0, Unknown("provisional running N m; unpowered elevation bearing-drag measurements would settle it")),
-                moving_inertia_kgm2: (4_600.0, StandIn("the elevating assembly's moment about the trunnions; no weighed gun, cradle or mantlet in the repo. Rounded stand-in for a mount balanced on its trunnions, as the drive law's missing gravity torque already treats it: the barrel a uniform GunSteel tube (7,800 kg/m^3) from trunnions to muzzle, MainGun bore_length L = 4.149 m and calibre 0.088 m with an ASSUMED 0.18 m mean outer diameter, m = 627 kg; the breech and recoil system balance it at an ASSUMED r = 0.8 m behind; I = m L (L/3 + r/2) = 4,636. The mantlet near the axis is neglected. Weighing the assembly and its distribution about the trunnions settles it")),
+                moving_inertia_kgm2: (4_490.0, Derived("the model's listed gun, mantlet and breech solids as steel about the trunnions; one solid block stands for breech, cradle and recoil gear. Weighing the assembly and its distribution would settle it")),
                 hand_rate: (0.5, Unknown("provisional degrees/s; elevation handwheel ratio and operator turn-rate measurements would settle it")),
             ),
             travel: Limited(min: -8.0, max: 15.0),
@@ -169,12 +169,15 @@ TankSpec(
         "Hull_MG_Yaw": (
             role: Yaw,
             drive: Hand(hand_rate: (45.0, Unknown("provisional degrees/s; operator ball-mount sweep measurements would settle it"))),
-            travel: Limited(min: -30.0, max: 30.0),
+            // 15 degrees to each side: Tank Encyclopedia's page on the captured T-VI-100 and ArmorSite's Tiger table.
+            // DERIVED from the drawn opening: the barrel meets its edge at about 17 on the gun's own side.
+            travel: Limited(min: -15.0, max: 15.0),
             requires: [BowGunner],
         ),
         "Hull_MG_Pitch": (
             role: Pitch,
             drive: Hand(hand_rate: (45.0, Unknown("provisional degrees/s; operator ball-mount sweep measurements would settle it"))),
+            // ArmorSite gives 20 up and 10 down, Tank Encyclopedia 20 and 7.
             travel: Limited(min: -10.0, max: 20.0),
             requires: [BowGunner],
         ),
@@ -194,31 +197,68 @@ TankSpec(
         // no hp: its pool is the shared crew pool (assets/ballistics/box_classes.ron). Every other
         // pool is authored here by hand and tuned in play; no rule ties it to the box's size.
         // --- Main armour: plates and shells with nothing to declare beyond resisting a round ---
-        "Coax_MG_Body":      (main: true),
-        "Commander_Cupola":  (main: true),
-        "Commander_Hatch":   (main: true),
-        "Gun_Mantlet":       (main: true),
-        "Gun_Mask":          (main: true),
-        "Hull_Bottom":       (main: true),
-        "Hull_LFP_Lower":    (main: true),
-        "Hull_LFP_Upper":    (main: true),
-        "Hull_MG_Ball":      (main: true),
-        "Hull_MG_Body":      (main: true),
-        "Hull_MG_Mantlet":   (main: true),
-        "Hull_Rear":         (main: true),
-        "Hull_Side_Lower_L": (main: true),
-        "Hull_Side_Lower_R": (main: true),
-        "Hull_Side_Track_L": (main: true),
-        "Hull_Side_Track_R": (main: true),
-        "Hull_Side_Upper_L": (main: true),
-        "Hull_Side_Upper_R": (main: true),
-        "Hull_Top":          (main: true),
-        "Hull_UFP_Lower":    (main: true),
-        "Hull_UFP_Upper":    (main: true),
-        "Turret_Bottom":     (main: true),
-        "Turret_Mask":       (main: true),
-        "Turret_Side":       (main: true),
-        "Turret_Top":        (main: true),
+        "Coax_MG_Body":            (main: true),
+        "Coax_MG_Holder":          (main: true),
+        "Commander_Cupola":        (main: true),
+        "Commander_Hatch":         (main: true),
+        "Cupola_Backing":          (main: true),
+        "Gun_Mantlet":             (main: true),
+        "Gun_Mask":                (main: true),
+        "Gunner_Telescope":        (main: true),
+        "Hull_Bottom":             (main: true),
+        "Hull_Breather":           (main: true),
+        "Hull_Cap_Fan_L":          (main: true),
+        "Hull_Cap_Fan_R":          (main: true),
+        "Hull_Cap_Intake_L":       (main: true),
+        "Hull_Cap_Intake_R":       (main: true),
+        "Hull_Cap_Water":          (main: true),
+        "Hull_Engine_Bulkhead":    (main: true),
+        "Hull_Engine_Cover":       (main: true),
+        "Hull_Engine_Hatch":       (main: true),
+        "Hull_Fan_Cover_L":        (main: true),
+        "Hull_Fan_Cover_R":        (main: true),
+        "Hull_Grille_Exit_L":      (main: true),
+        "Hull_Grille_Exit_R":      (main: true),
+        "Hull_Grille_Intake_L":    (main: true),
+        "Hull_Grille_Intake_R":    (main: true),
+        "Hull_Hatch_L":            (main: true),
+        "Hull_Hatch_R":            (main: true),
+        "Hull_LFP_Lower":          (main: true),
+        "Hull_LFP_Upper":          (main: true),
+        "Hull_MG_Ball":            (main: true),
+        "Hull_MG_Body":            (main: true),
+        "Hull_MG_Mantlet":         (main: true),
+        "Hull_MG_Socket":          (main: true),
+        "Hull_Rear":               (main: true),
+        "Hull_Rear_Deck":          (main: true),
+        "Hull_Rear_Lower":         (main: true),
+        "Hull_Side_Lower_L":       (main: true),
+        "Hull_Side_Lower_R":       (main: true),
+        "Hull_Side_Track_L":       (main: true),
+        "Hull_Side_Track_R":       (main: true),
+        "Hull_Side_Upper_L":       (main: true),
+        "Hull_Side_Upper_R":       (main: true),
+        "Hull_Top":                (main: true),
+        "Hull_Turret_Ring":        (main: true),
+        "Hull_UFP_Lower":          (main: true),
+        "Hull_UFP_Upper":          (main: true),
+        "Hull_Vent":               (main: true),
+        "Hull_Visor_Backing":      (main: true),
+        "Hull_Visor_Lower":        (main: true),
+        "Hull_Visor_Upper":        (main: true),
+        "Jack_Block_Holder":       (main: true),
+        "Loader_Hatch":            (main: true),
+        "Loader_Hatch_Frame":      (main: true),
+        "Turret_Bottom":           (main: true),
+        "Turret_Escape_Hatch":     (main: true),
+        "Turret_Fan_Cover":        (main: true),
+        "Turret_Front_Bars":       (main: true),
+        "Turret_Mask":             (main: true),
+        "Turret_Pistol_Port":      (main: true),
+        "Turret_Side":             (main: true),
+        "Turret_Top":              (main: true),
+        "Turret_Vision_Backing_L": (main: true),
+        "Turret_Vision_Backing_R": (main: true),
         // --- Modules (hp = integrity; the substance carries resistance, independently) ---
         // `supply` is what the HP pool lets the module supply its consumers: its held share, or
         // all of it until knocked out. The engine's `Whole` is provisional (playtest fork F20).
@@ -251,9 +291,41 @@ TankSpec(
         "Smoke_Launcher_3": (hp:  11),
         "Smoke_Launcher_4": (hp:  13),
         "Smoke_Launcher_5": (hp:  14),
-        // --- External armour: the running gear outside the hull sides. It resists like any armour;
+        // --- External armour: covers and guards that lie on unbroken plate, and the
+        // running gear outside the hull sides. It resists like any armour;
         // perforating it is not a penetration of the tank (the pen cam's shot verdict). The track
-        // links wear no substance and are not volumes; the Tiger carries no skirts.
+        // links wear no substance and are not volumes; the skirts are thin sheet and only drawn.
+        "Final_Drive_L":           (external: true),
+        "Final_Drive_R":           (external: true),
+        "Hull_Exhaust_Hood_L":     (external: true),
+        "Hull_Exhaust_Hood_R":     (external: true),
+        "Hull_Idler_Cover_L":      (external: true),
+        "Hull_Idler_Cover_R":      (external: true),
+        "Hull_MG_Collar":          (external: true),
+        "Hull_Starter_Cover":      (external: true),
+        "Hull_Stern_Plug":         (external: true),
+        "Hull_Visor_Deflector":    (external: true),
+        "Hull_Visor_Frame":        (external: true),
+        "Idler_Crank_L":           (external: true),
+        "Idler_Crank_R":           (external: true),
+        "Swing_Arm_L_0":           (external: true),
+        "Swing_Arm_L_1":           (external: true),
+        "Swing_Arm_L_2":           (external: true),
+        "Swing_Arm_L_3":           (external: true),
+        "Swing_Arm_L_4":           (external: true),
+        "Swing_Arm_L_5":           (external: true),
+        "Swing_Arm_L_6":           (external: true),
+        "Swing_Arm_L_7":           (external: true),
+        "Swing_Arm_R_0":           (external: true),
+        "Swing_Arm_R_1":           (external: true),
+        "Swing_Arm_R_2":           (external: true),
+        "Swing_Arm_R_3":           (external: true),
+        "Swing_Arm_R_4":           (external: true),
+        "Swing_Arm_R_5":           (external: true),
+        "Swing_Arm_R_6":           (external: true),
+        "Swing_Arm_R_7":           (external: true),
+        "Turret_Vision_Port_L":    (external: true),
+        "Turret_Vision_Port_R":    (external: true),
         "Sprocket_L":       (external: true),
         "Sprocket_R":       (external: true),
         "Idler_L":          (external: true),
@@ -289,29 +361,29 @@ TankSpec(
     // recoiling barrel node, stands in for the barrel (authored by .agents/blender/shadow_tube.py).
     shadow_proxies: ["Hull_Collider", "Turret_Collider", "Main_Gun_Barrel_Shadow"],
     // Roadwheel stations — DECLARED, replacing the `Wheel_{L,R}_{n}` pattern match. The SAME node is
-    // the suspension station and its own armour volume: each wheel is one object holding five closed
-    // shells — two MildSteel bodies, two Rubber rims, one axle — declared armour in `volumes`
+    // the suspension station and its own armour volume: each wheel is one object holding closed
+    // shells of MildSteel and three Rubber rims, declared armour in `volumes`
     // above, and it needs its station role and side stated here. ORDER IS LOAD-BEARING: this is
     // the `WheelIndex` slot order both wire ends derive.
-    // MEASURED per-station tread radius and the two Rubber-shell lateral spans in the sim artifact.
+    // MEASURED per-station tread radius and the three Rubber rims' flat treads, their bevelled edges left out, in the sim artifact.
     // Spans are hull-X offsets from the station's authored axle, in metres.
     roadwheels: [
-        (node: "Wheel_L_0", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.17056572, -0.07175010), (0.18154858, 0.28036344)])),
-        (node: "Wheel_L_1", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.17056572, -0.07175010), (0.18154858, 0.28036344)])),
-        (node: "Wheel_L_2", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.17056572, -0.07175010), (0.18154858, 0.28036344)])),
-        (node: "Wheel_L_3", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.17056572, -0.07175010), (0.18154858, 0.28036344)])),
-        (node: "Wheel_L_4", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.17056572, -0.07175010), (0.18154858, 0.28036344)])),
-        (node: "Wheel_L_5", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.17056572, -0.07175010), (0.18154858, 0.28036344)])),
-        (node: "Wheel_L_6", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.17056572, -0.07175010), (0.18154858, 0.28036344)])),
-        (node: "Wheel_L_7", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.17056572, -0.07175010), (0.18154858, 0.28036344)])),
-        (node: "Wheel_R_0", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28036344, -0.18154858), (0.07175010, 0.17056572)])),
-        (node: "Wheel_R_1", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28036344, -0.18154858), (0.07175010, 0.17056572)])),
-        (node: "Wheel_R_2", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28036344, -0.18154858), (0.07175010, 0.17056572)])),
-        (node: "Wheel_R_3", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28036344, -0.18154858), (0.07175010, 0.17056572)])),
-        (node: "Wheel_R_4", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28036344, -0.18154858), (0.07175010, 0.17056572)])),
-        (node: "Wheel_R_5", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28036344, -0.18154858), (0.07175010, 0.17056572)])),
-        (node: "Wheel_R_6", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28036344, -0.18154858), (0.07175010, 0.17056572)])),
-        (node: "Wheel_R_7", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28036344, -0.18154858), (0.07175010, 0.17056572)])),
+        (node: "Wheel_L_0", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28850, -0.22450), (0.04450, 0.10850), (0.15850, 0.22250)])),
+        (node: "Wheel_L_1", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.21617, -0.15217), (-0.10217, -0.03817), (0.23283, 0.29683)])),
+        (node: "Wheel_L_2", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28850, -0.22450), (0.04450, 0.10850), (0.15850, 0.22250)])),
+        (node: "Wheel_L_3", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.21617, -0.15217), (-0.10217, -0.03817), (0.23283, 0.29683)])),
+        (node: "Wheel_L_4", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28850, -0.22450), (0.04450, 0.10850), (0.15850, 0.22250)])),
+        (node: "Wheel_L_5", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.21617, -0.15217), (-0.10217, -0.03817), (0.23283, 0.29683)])),
+        (node: "Wheel_L_6", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28850, -0.22450), (0.04450, 0.10850), (0.15850, 0.22250)])),
+        (node: "Wheel_L_7", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.21617, -0.15217), (-0.10217, -0.03817), (0.23283, 0.29683)])),
+        (node: "Wheel_R_0", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.22250, -0.15850), (-0.10850, -0.04450), (0.22450, 0.28850)])),
+        (node: "Wheel_R_1", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.29683, -0.23283), (0.03817, 0.10217), (0.15217, 0.21617)])),
+        (node: "Wheel_R_2", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.22250, -0.15850), (-0.10850, -0.04450), (0.22450, 0.28850)])),
+        (node: "Wheel_R_3", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.29683, -0.23283), (0.03817, 0.10217), (0.15217, 0.21617)])),
+        (node: "Wheel_R_4", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.22250, -0.15850), (-0.10850, -0.04450), (0.22450, 0.28850)])),
+        (node: "Wheel_R_5", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.29683, -0.23283), (0.03817, 0.10217), (0.15217, 0.21617)])),
+        (node: "Wheel_R_6", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.22250, -0.15850), (-0.10850, -0.04450), (0.22450, 0.28850)])),
+        (node: "Wheel_R_7", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.29683, -0.23283), (0.03817, 0.10217), (0.15217, 0.21617)])),
     ],
     weapons: {
         // Each mount names its gun (assets/guns/), whose ammunition table gives every stowed round
@@ -323,7 +395,7 @@ TankSpec(
         "MainGun": (
             trigger: Primary,
             muzzle: "Main_Gun_Muzzle",
-            bore_length: (4.1488614, Derived("DERIVED from the battery muzzle-to-Main_Gun_Pitch
+            bore_length: (4.095, Derived("DERIVED from the battery muzzle-to-Main_Gun_Pitch
                 bore projection in tiger_1.sim.glb; ASSUMED that this pivot locates the bore start.
                 The start moves with barrel recoil; replace this construction assumption with a
                 measured breech-to-muzzle distance when available")),
@@ -358,7 +430,7 @@ TankSpec(
         "Coax": (
             trigger: Secondary,
             muzzle: "Coax_MG_Muzzle",
-            bore_length: (0.4525745, Derived("DERIVED from the battery muzzle-to-Main_Gun_Pitch
+            bore_length: (0.243, Derived("DERIVED from the battery muzzle-to-Main_Gun_Pitch
                 bore projection in tiger_1.sim.glb; ASSUMED that this pivot locates the bore start.
                 The start moves with barrel recoil; replace this construction assumption with a
                 measured breech-to-muzzle distance when available")),
@@ -383,7 +455,7 @@ TankSpec(
         "HullMG": (
             trigger: Secondary,
             muzzle: "Hull_MG_Muzzle",
-            bore_length: (0.22281814, Derived("DERIVED from the battery muzzle-to-Hull_MG_Pitch
+            bore_length: (0.3552, Derived("DERIVED from the battery muzzle-to-Hull_MG_Pitch
                 bore projection in tiger_1.sim.glb; ASSUMED that this pivot locates the bore start.
                 The start moves with barrel recoil; replace this construction assumption with a
                 measured breech-to-muzzle distance when available")),
