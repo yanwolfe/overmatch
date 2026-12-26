@@ -219,7 +219,7 @@ TankSpec(
     inertia_extents: (20.0, 40.0, 20.0),
     turret: (node: \"Hull\", mass: (1.0, Fixture(\"fixture assembly mass\")), inertia_extents: ((1.0, 1.0, 1.0), Fixture(\"fixture assembly box\"))),
     gunner: None,
-    commander: (field_deg: 60.0, requires: []),
+    commander: (field_deg: (60.0, Fixture(\"view\")), requires: []),
     track: (
         pin_plane_x: (left: -1.3, right: 1.3),
         substance: \"TrackSteel\",

@@ -741,7 +741,7 @@ pub struct LensPlace {
 #[serde(deny_unknown_fields)]
 pub struct CommanderSpec {
     /// Vertical field of view (degrees).
-    pub field_deg: f32,
+    pub(crate) field_deg: Sourced<f32>,
     /// Gates the view, as [`GunnerSpec::requires`].
     pub requires: Requirement,
 }
@@ -1937,18 +1937,42 @@ impl TankSpec {
         }
         self.check_seats_and_gates()?;
         self.check_armament()?;
+        self.check_views()?;
+        Ok(transmission)
+    }
+
+    fn check_views(&self) -> Result<(), String> {
         // The field is a DIVISOR downstream: the LOD ladders derive every switch distance through
         // `2·tan(fov/2)` (`view::ViewFacts::sub_pixel_distance_m`). A NaN there compares false
         // against every distance and draws no ground, and a negative inverts the ladder.
-        let field = self.commander.field_deg;
+        let field = self.commander.field_deg.0;
         if !(field > 0.0 && field < 180.0) {
             return Err(format!(
                 "commander.field_deg must lie in (0, 180) degrees, short of a perspective's half \
                  circle (got {field})"
-            )
-            .into());
+            ));
         }
-        Ok(transmission)
+        // The sight's zero line runs from its lens to the bore this far ahead
+        // (`firecontrol::lay::SightLine::new`), so from a lens as far off it has no direction.
+        let lined_up_at = crate::sight::look::get().lined_up_at_m.0;
+        if let Some(gunner) = &self.gunner {
+            let lens = &gunner.sight.lens;
+            for (field, place) in [
+                ("left_m", lens.left_m.0),
+                ("up_m", lens.up_m.0),
+                ("ahead_m", lens.ahead_m.0),
+            ] {
+                // Never so of a NaN.
+                let short = place.abs() < lined_up_at;
+                if !short {
+                    return Err(format!(
+                        "gunner.sight.lens.{field} must be finite and short of the {lined_up_at} m \
+                         its sight is lined up at (got {place}); author the lens's place on the gun"
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -2057,7 +2081,7 @@ TankSpec(
         ),
         requires: [Gunner, Breech],
     )),
-    commander: (field_deg: 60.0, requires: []),
+    commander: (field_deg: (60.0, Fixture("view")), requires: []),
     track: (
         pin_plane_x: (left: -1.3, right: 1.3),
         substance: "TrackSteel",
@@ -2319,9 +2343,34 @@ TankSpec(
     fn validate_rejects_a_field_that_is_not_a_view() {
         for field in [0.0, -45.0, 180.0, f32::INFINITY, f32::NAN] {
             let mut spec = fixture();
-            spec.commander.field_deg = field;
+            spec.commander.field_deg.0 = field;
             let error = spec.validate().unwrap_err().to_string();
             assert!(error.contains("commander.field_deg"), "{field}: {error}");
+        }
+    }
+
+    /// The sight's zero line starts at the lens, so a lens nowhere, or past where the sight is lined
+    /// up, is refused by file and field rather than by the panic where the line is drawn.
+    #[test]
+    fn validate_rejects_a_lens_off_its_gun() {
+        type Field = fn(&mut LensPlace) -> &mut Sourced<f32>;
+        let fields: [(&str, Field); 3] = [
+            ("left_m", |lens| &mut lens.left_m),
+            ("up_m", |lens| &mut lens.up_m),
+            ("ahead_m", |lens| &mut lens.ahead_m),
+        ];
+        let lined_up_at = crate::sight::look::get().lined_up_at_m.0;
+        for (name, field) in fields {
+            for place in [f32::NAN, f32::INFINITY, f32::MAX, lined_up_at] {
+                let mut spec = fixture();
+                let gunner = spec.gunner.as_mut().expect("the fixture is armed");
+                field(&mut gunner.sight.lens).0 = place;
+                let error = spec.validate().unwrap_err().to_string();
+                assert!(
+                    error.contains(&format!("gunner.sight.lens.{name}")),
+                    "{place}: {error}"
+                );
+            }
         }
     }
 

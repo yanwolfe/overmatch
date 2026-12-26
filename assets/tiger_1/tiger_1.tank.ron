@@ -26,7 +26,7 @@ TankSpec(
         requires: [Gunner],
     ),
     // Through a hatch, unaided.
-    commander: (field_deg: 45.0, requires: [Commander]),
+    commander: (field_deg: (45.0, Taste("commander view: a naked-eye frame that holds the own tank with ground on both sides of it")), requires: [Commander]),
     // Continuous track (track architecture §7). link_count 97 = the marker-derived window's
     // lowest SPRING-limited count (window 95..96 at ride_frequency 1.2 Hz): full suspension
     // travel with the minimum slack that permits it — playtest-confirmed 2026-07-24. The real

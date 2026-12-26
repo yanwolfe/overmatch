@@ -33,7 +33,7 @@ TankSpec(
         ),
         requires: [Gunner],
     ),
-    commander: (field_deg: 45.0, requires: [Commander]),
+    commander: (field_deg: (45.0, Taste("commander view: a naked-eye frame that holds the own tank with ground on both sides of it")), requires: [Commander]),
     track: (
         // MEASURED: 1949 manual p. 15, 2,450 mm between the tracks' centres.
         pin_plane_x: (left: -1.225, right: 1.225),

@@ -60,8 +60,10 @@ impl SightLine {
         Self {
             pivot,
             lens,
-            zero: Dir3::new(bore.extend(-lined_up_at_m) - lens)
-                .expect("a sight is lined up with its bore hundreds of metres ahead of its lens"),
+            zero: Dir3::new(bore.extend(-lined_up_at_m) - lens).expect(
+                "the sheet's gate keeps a lens finite and short of the distance its sight is \
+                 lined up at",
+            ),
             axis_below_zero,
         }
     }

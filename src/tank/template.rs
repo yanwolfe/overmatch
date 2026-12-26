@@ -1074,7 +1074,7 @@ fn views(file: &str, spec: &TankSpec, geometry: &TankGeometry) -> TankViews {
             )
         }),
         commander: CommanderView {
-            fov: spec.commander.field_deg.to_radians(),
+            fov: spec.commander.field_deg.0.to_radians(),
             requires: spec.commander.requires.clone(),
         },
     }
