@@ -42,7 +42,7 @@ use crate::terrain_grid::{HeightGrid, TerrainExtent};
 use crate::track::contact::bump_stop::{BumpStop, SidePlate};
 use crate::track::rig_geom::{RigGeom, road_wheel_reach, road_wheel_span};
 use crate::track::side::Side;
-use crate::track::sim::TrackContacts;
+use crate::track::sim::{TrackContacts, TrackRise};
 use crate::track::terrain::TrackField;
 use crate::track::transmission::Turn;
 
@@ -2832,7 +2832,6 @@ fn standing(bed: &mut Bed, span: (f32, f32), height: f32, (z, length): (f32, f32
 /// The left side's band (`sim::TrackRise`) has risen past `depth` under both edges, each at some
 /// link.
 fn risen_past(bed: &Bed, depth: f32) -> bool {
-    use crate::track::sim::TrackRise;
     let rise = bed
         .app
         .world()
@@ -2846,7 +2845,6 @@ fn risen_past(bed: &Bed, depth: f32) -> bool {
 /// hook read in this tick's step (`sim::TrackRise`), at `hull`, the pose the step began from.
 fn bears_in_band(bed: &Bed, hull: &Hull, slices: &[Entity]) -> bool {
     use crate::track::contact::stop_contacts::BeltFace;
-    use crate::track::sim::TrackRise;
     let world = bed.app.world();
     let rise = world.get::<TrackRise>(bed.tank).expect("a driving tank");
     let (band, points) = (&rise.0[Side::Left.index()], bed.solver_points());
@@ -3025,7 +3023,6 @@ fn no_side_slice_bears_a_row_in_its_vacated_band() {
 #[test]
 fn a_vacated_band_is_read_stale_only_in_the_step_that_wakes_its_tank() {
     use crate::track::contact::stop_contacts::BeltFace;
-    use crate::track::sim::TrackRise;
     /// How the resting tank learns its block went. Past the index, the index forgets the tank, as
     /// when the pass it rested under clipped the block's damped load to zero: the going wakes
     /// nothing, and the tank rests half a second first.
@@ -3232,16 +3229,19 @@ fn a_body_arriving_under_a_resting_shoe_wakes_it_and_stays_out_of_its_band() {
     assert!(woke, "the arriving body left the tank asleep");
 }
 
-/// A HULL ON ONE LONG LOOSE PIECE COMES TO THE LAW'S PITCH, HOWEVER IT ARRIVED: the pitch it takes
-/// on the same piece fixed, which the sampled support bears. The support law presses a piece harder
-/// where the belt lies deeper on it, which levels the hull; the run's rows keep to that split at
-/// rest too (`avian_ext::reaction_bound`, a load). A player's tank on a slab or a fallen wall would
-/// else stand at whatever tilt it came down with, and creep. Mutant: a load's rows needing what
-/// they hold, not what their overlap asks for: any split that balances the hull is then a rest.
-/// FIXTURE DATA: a slab shorter than the belt's flat run, centred under the hull, come down on nose
-/// up and nose down; the tank is kept awake, for it may else sleep before it levels (#478).
+/// A HULL ON ONE LONG LOOSE PIECE COMES TO THE LAW'S PITCH AND HEIGHT, HOWEVER IT ARRIVED: those it
+/// takes on the same piece fixed, which the sampled support bears. The support law presses a piece
+/// harder where the belt lies deeper on it, which levels the hull; the run's rows keep to that
+/// split at rest too (`avian_ext::reaction_bound`, a load), and return the law's whole load once. A
+/// player's tank on a slab or a fallen wall would else stand at whatever tilt it came down with,
+/// and creep, or stand too high or too low. Mutants: a load's rows needing what they hold, not what
+/// their overlap asks for (any split that balances the hull is then a rest); each run handed both
+/// sides' loads (the hull stands too high); the settled lift not written for the faces
+/// ([`TrackRise`]). FIXTURE DATA: a slab shorter than the belt's flat run, centred under the hull,
+/// come down on nose up and nose down; the tank is kept awake, for it may else sleep before it
+/// levels (#478).
 #[test]
-fn a_hull_on_a_long_loose_piece_settles_at_the_laws_pitch_however_it_arrived() {
+fn a_hull_on_a_long_loose_piece_settles_at_the_laws_pitch_and_height_however_it_arrived() {
     let size = Vec3::new(8.0, 0.4, 3.0);
     let start = 3.0_f32.to_radians();
     let settle = |loose: bool, pitch: f32| {
@@ -3268,19 +3268,37 @@ fn a_hull_on_a_long_loose_piece_settles_at_the_laws_pitch_however_it_arrived() {
             loose,
             "fixture: the run carries the hull on the loose slab, the support on the fixed one"
         );
-        bed.hull().pitch().to_degrees()
+        let rise = bed
+            .app
+            .world()
+            .get::<TrackRise>(tank)
+            .expect("a driving tank");
+        assert_eq!(
+            rise.0.iter().flatten().any(|link| link.lift > 0.0),
+            !loose,
+            "the matter the support bears on lifts the belt, and a loose slab does not"
+        );
+        let sag = bed.kind().running_gear().params().free_travel;
+        let height = bed.center_of_mass().y;
+        (bed.hull().pitch().to_degrees(), height, sag)
     };
-    let law = settle(false, start);
-    let [up, down] = [start, -start].map(|pitch| settle(true, pitch));
+    let (law, stands, sag) = settle(false, start);
+    let loose = [start, -start].map(|pitch| settle(true, pitch));
     println!(
-        "MEASURED rest pitch {up} deg come down nose up, {down} deg nose down, {law} deg fixed"
+        "MEASURED rest pitch (deg) and height (m) come down nose up and nose down {loose:?}, \
+         fixed {law} and {stands}, sag {sag} m"
     );
-    // An expectation, not a value: a fifth of the tilt it came down with is out of sight.
+    // Expectations, not values: a fifth of the tilt it came down with is out of sight, and so is a
+    // fifth of the springs' sag. A load returned twice raises the hull by half the sag or more, and
+    // half a load lowers it by the whole or more (DERIVED, a linear spring).
     let sight = start.to_degrees() / 5.0;
-    assert!(
-        [up, down].iter().all(|rest| (rest - law).abs() < sight),
-        "the hull rests at {up} deg or {down} deg by how it came down, at {law} deg on a fixed slab"
-    );
+    for (pitch, height, _) in loose {
+        assert!(
+            (pitch - law).abs() < sight && (height - stands).abs() < sag / 5.0,
+            "the hull rests at {pitch} deg and {height} m, at {law} deg and {stands} m on a fixed \
+             slab"
+        );
+    }
 }
 
 /// The belts account for the hull's momentum on loose matter: over a one-second pull on a broad

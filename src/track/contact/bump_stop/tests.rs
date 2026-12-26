@@ -4,9 +4,9 @@ use avian3d::collision::collider::contact_query::intersection_test;
 use avian3d::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 
-use super::super::LooseLoads;
 use super::super::forces::{LinkRise, LoosePatch};
 use super::super::run_face::RunFace;
+use super::super::{LooseLoads, Step};
 use super::*;
 use crate::contact_transfer::{ContactTransfers, StructureBody};
 
@@ -22,6 +22,7 @@ fn physics(gravity: Vec3) -> App {
         crate::contact_transfer::sim_plugin,
     ))
     .init_asset::<Mesh>()
+    .init_resource::<Step>()
     .init_resource::<LooseLoads>()
     .insert_resource(Gravity(gravity))
     .insert_resource(TimeUpdateStrategy::ManualDuration(
@@ -384,6 +385,8 @@ impl OverBoxes {
     const SPEED: f32 = 0.25;
     /// How far a box starts clear of the run, m.
     const GAP: f32 = 1e-3;
+    /// The steps [`Self::steps`] takes.
+    const STEPS: u8 = 4;
 
     fn new() -> Self {
         let (geom, shapes, clearance) = rig();
@@ -428,8 +431,8 @@ impl OverBoxes {
         }
     }
 
-    /// Four steps over `boxes`, the belt settled on `links`, with `patches` on the boxes: each a
-    /// box's index, the patch's place in plan and the impulse its load gives over a step (N·s).
+    /// [`Self::STEPS`] over `boxes`, the belt settled on `links`, with `patches` on the boxes: each
+    /// a box's index, the patch's place in plan and the impulse its load gives over a step (N·s).
     /// Returns what the run returned in each step that met a box.
     fn steps(
         &self,
@@ -473,7 +476,7 @@ impl OverBoxes {
             .collect();
         app.insert_resource(LooseLoads::fixture(tank, settled));
         let to_hull = self.pose.inverse();
-        (0..4)
+        (0..Self::STEPS)
             .map(|_| {
                 app.update();
                 let world = app.world();
@@ -682,10 +685,12 @@ fn a_piece_under_a_lifted_link_returns_its_load_at_its_other_rows() {
 /// A loose piece's rows return its load along its link's outward normal, and a hull-fixed face is
 /// rigid steel (`run_face`'s carrying rows): a piece on the belt's sloped run up to a wheel holds
 /// the hull up by what the support would, and one at the sprocket or the idler is pushed though the
-/// law loads it with nothing. Mutants: the lean taken from the hull's down, not the link's normal
-/// (the sloped link's rows return only the load); the spring band not asked for (the hull-fixed
-/// link's rows return nothing). Fixture: a box under one link, half a right angle off the face the
-/// box meets, then flat and hull-fixed.
+/// law loads it with nothing. A lifted link's rows start clear by the part of the lift along their
+/// normal, so a piece met at a slant does not sink the whole lift into the belt first. Mutants: the
+/// lean taken from the hull's down, not the link's normal (the sloped link's rows return only the
+/// load); a lift taken whole, or not at all; the spring band not asked for (the hull-fixed link's
+/// rows return nothing). Fixture: a box under one link, half a right angle off the face the box
+/// meets, then lifted by a fifth more than the box closes in the steps, then flat and hull-fixed.
 #[test]
 fn a_loose_piece_is_carried_along_its_link_and_met_rigidly_where_no_spring_is() {
     let rig = OverBoxes::new();
@@ -700,7 +705,8 @@ fn a_loose_piece_is_carried_along_its_link_and_met_rigidly_where_no_spring_is() 
         ],
         ..rig.link([0.0, 0.0])
     };
-    let steps = rig.steps(&[sloped], &under, &[(0, Vec2::new(middle, 0.0), held)]);
+    let loaded = [(0, Vec2::new(middle, 0.0), held)];
+    let steps = rig.steps(&[sloped], &under, &loaded);
     assert!(!steps.is_empty(), "fixture: the box meets the run");
     for points in &steps {
         let along = total(points) * std::f32::consts::FRAC_1_SQRT_2;
@@ -709,6 +715,21 @@ fn a_loose_piece_is_carried_along_its_link_and_met_rigidly_where_no_spring_is() 
             "the run returns {along} N s along a sloped link against a load of {held}"
         );
     }
+    let step = crate::sim_tick::SIM_STEP.dt();
+    let closes = f32::from(OverBoxes::STEPS) * OverBoxes::SPEED * step - OverBoxes::GAP;
+    let lifted = LinkRise {
+        lift: 1.2 * closes,
+        ..sloped
+    };
+    let took: Vec<f32> = (rig.steps(&[lifted], &under, &loaded).iter())
+        .map(|points| total(points))
+        .collect();
+    println!("MEASURED returned under a lifted sloped link, by step: {took:?} N s");
+    assert!(
+        took.first() == Some(&0.0) && took.last().is_some_and(|&last| last > 0.0),
+        "a box closing {closes} m on a sloped link lifted {} m is returned {took:?} N s by step",
+        lifted.lift
+    );
     let fixed = LinkRise {
         sprung: false,
         ..rig.link([-10.0, 10.0])

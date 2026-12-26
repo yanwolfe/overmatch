@@ -1149,8 +1149,10 @@ mod tests {
     /// one's get (`debris::press`); and by its tracks, whose rows on a loose body return the belt's
     /// whole load on it, what one clear of the belt leaves with the rest
     /// (`track::contact::run_face`). What no point needs goes by weight, so a load lands where its
-    /// law presses it before any solve has asked. Fixture: what four points need of a bound of 8,
-    /// even, weighted and with one of no weight. Mutants: what is left handed whole to each short
+    /// law presses it before any solve has asked; a body the law does not load, a bound of nothing
+    /// over points of no weight, is returned nothing. Fixture: what four points need of a bound of
+    /// 8, even, weighted and with one of no weight. Mutants: a spare split by weights that sum to
+    /// none, whose share is no number and bounds nothing; what is left handed whole to each short
     /// point (the sum passes the bound); the spare shared evenly whatever the weights; every point
     /// cut alike past the bound (one that needs little goes short beside one that gets more); the
     /// level left where the first pass puts it, or what the weighted points leave kept from the one
@@ -1214,6 +1216,11 @@ mod tests {
                     }
                 }
             }
+        }
+        for needs in [[0.0; 4], [6.0, 0.0, 3.0, 0.1]] {
+            let claims = needs.map(|need| Claim { need, weight: 0.0 });
+            let dealt: Vec<f32> = shares(&claims, 0.0).collect();
+            assert_eq!(dealt, [0.0; 4], "{claims:?} share a bound of nothing");
         }
     }
 }

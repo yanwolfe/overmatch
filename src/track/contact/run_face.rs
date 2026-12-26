@@ -40,9 +40,9 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 
-use super::LooseLoads;
 use super::forces::{LinkRise, LoosePatch};
 use super::stop_contacts::{Bearing, BeltFace, ShoeFace};
+use super::{LooseLoads, Step};
 use crate::Layer;
 use crate::avian_ext::reaction_bound::{At, Bounds, Member};
 use crate::cost::stages::{Stage, Stages};
@@ -241,6 +241,7 @@ pub(crate) struct Faces<'w, 's> {
     faces: Query<'w, 's, (Entity, &'static BeltFace, &'static ColliderOf), With<RunFace>>,
     tanks: Query<'w, 's, (&'static Position, &'static Rotation, &'static TrackRise)>,
     owners: Owners<'w, 's>,
+    step: Res<'w, Step>,
     loads: Res<'w, LooseLoads>,
     stages: Option<Res<'w, Stages>>,
 }
@@ -257,7 +258,7 @@ impl Faces<'_, '_> {
         let read = faces.par_splat_map(ComputeTaskPool::get(), None, |_, faces| {
             (faces.iter())
                 .flat_map(|&(face, belt, of)| {
-                    let Some(patches) = self.loads.get(of.body, belt.side) else {
+                    let Some(patches) = self.loads.get(*self.step, of.body, belt.side) else {
                         return Vec::new(); // Not settled in this step: asleep, or a replica.
                     };
                     let (position, rotation, rise) = self

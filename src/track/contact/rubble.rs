@@ -1472,6 +1472,50 @@ mod tests {
             .unwrap();
     }
 
+    /// ONE LAW LOADS WHAT THE SUPPORT KEEPS AND WHAT IT SETS ASIDE, spring and damper: a hull that
+    /// comes down on rubble is damped as it is on the ground. Mutant: the closing speed left out of
+    /// the load on a loose body. FIXTURE DATA: a pad over one piece, driven down into it.
+    #[test]
+    fn a_patch_set_aside_is_loaded_as_a_kept_one() {
+        let hull = Affine3A::from_translation(Vec3::Y);
+        let size = Vec3::new(1.0, 0.1, 1.0);
+        let mut app = physics();
+        piece_box(&mut app, Vec3::Y * (1.0 - size.y / 2.0), size);
+        app.update();
+        app.world_mut()
+            .run_system_once(move |rubble: RubbleQuery, bodies: Query<PieceData>| {
+                let near = rubble.near(hull.translation.into(), 3.0);
+                let pieces = RubbleBodies::gather(&rubble, &near, &bodies);
+                let load = |loose: fn(Entity) -> Option<Entity>, closing: f32| {
+                    let vel = |_: Vec3| Vec3::NEG_Y * closing;
+                    let mut reading = pad_reading(
+                        pad_grip(contact_friction(0.9)),
+                        &ground(),
+                        &pieces,
+                        hull,
+                        SideState::default(),
+                    );
+                    let aside = reading.set_aside(loose, vel);
+                    let kept = reading.settle(DT, vel, &mut GripElements::for_stations(30, 3));
+                    [
+                        aside.iter().map(|patch| patch.load).sum::<f32>(),
+                        kept.contacts.iter().map(|contact| contact.load).sum(),
+                    ]
+                };
+                let (still, closing) = (load(|_| None, 0.0)[1], load(|_| None, 0.05));
+                assert!(
+                    closing[0] == 0.0 && closing[1] > still && still > 0.0,
+                    "fixture: the pad bears {still} N on the kept piece, {closing:?} N closing"
+                );
+                assert_eq!(
+                    load(Some, 0.05),
+                    [closing[1], 0.0],
+                    "the same piece set aside is loaded otherwise"
+                );
+            })
+            .unwrap();
+    }
+
     /// WHAT THE SUPPORT KEEPS LIFTS THE BELT, AND WHAT IT SETS ASIDE DOES NOT. A loose body beside
     /// taller standing matter meets the run where that matter holds the belt (`run_face`'s row
     /// starts); lifted by the loose body itself, the belt would stand clear of it and carry

@@ -452,21 +452,32 @@ impl Supports {
 }
 
 /// The support law's load on the loose bodies under each side of each tank settled in this step,
-/// patch by patch: the most the belt's face returns to them (`run_face`). Written at Settle; a tank
-/// with no entry was not settled in this step.
+/// patch by patch: the most the belt's face returns to them (`run_face`). Written at Settle for its
+/// `step`; a tank with no entry was not settled in it.
 #[derive(Resource, Default)]
-pub(crate) struct LooseLoads(bevy::ecs::entity::EntityHashMap<[Vec<LoosePatch>; 2]>);
+pub(crate) struct LooseLoads {
+    step: Step,
+    tanks: bevy::ecs::entity::EntityHashMap<[Vec<LoosePatch>; 2]>,
+}
 
 impl LooseLoads {
-    /// `tank`'s patches on `side`; `None` for a tank not settled in this step.
-    pub(crate) fn get(&self, tank: Entity, side: Side) -> Option<&[LoosePatch]> {
-        (self.0.get(&tank)).map(|sides| sides[side.index()].as_slice())
+    /// `tank`'s patches on `side` in `step`; `None` for a tank not settled in it. A face that read
+    /// another step's would leave the rows of a tank woken in this one without a bound.
+    pub(crate) fn get(&self, step: Step, tank: Entity, side: Side) -> Option<&[LoosePatch]> {
+        assert_eq!(
+            self.step, step,
+            "the faces read what the BeltStep of their own step set aside"
+        );
+        (self.tanks.get(&tank)).map(|sides| sides[side.index()].as_slice())
     }
 
-    /// Fixture: `tank` settled, with its patches by side.
+    /// Fixture: `tank` settled in the first [`Step`], with its patches by side.
     #[cfg(test)]
     pub(crate) fn fixture(tank: Entity, patches: [Vec<LoosePatch>; 2]) -> Self {
-        Self([(tank, patches)].into_iter().collect())
+        Self {
+            step: Step::default(),
+            tanks: [(tank, patches)].into_iter().collect(),
+        }
     }
 }
 
@@ -815,8 +826,9 @@ pub(crate) fn settle<M: SystemParam + 'static>(
     let mut all = Vec::new();
     settled.drain_into(&mut all);
     all.sort_unstable_by_key(|(tank, _)| *tank);
-    loose.0.clear();
-    (loose.0).extend(
+    loose.step = step;
+    loose.tanks.clear();
+    (loose.tanks).extend(
         (all.iter_mut()).map(|(tank, outcome)| (*tank, std::mem::take(&mut outcome.loose))),
     );
     commit(&all, &mut matter, &mut bodies, &mut supports);
