@@ -5,9 +5,9 @@ use super::contact::forces;
 use super::drive::{DriveAxes, DriveIntent};
 use super::driver::Sensed;
 use super::transmission::{
-    ClutchState, DriveConstruction, DriveMount, DriveSupply, SteeringSpec, TransmissionInput,
-    TransmissionParams, TransmissionReport, TransmissionState, drag_throttle_release,
-    motoring_drag_base_share, price_driver_force,
+    ClutchState, DriveConstruction, DriveMount, DriveSupply, LaunchState, SteeringSpec,
+    TransmissionInput, TransmissionParams, TransmissionReport, TransmissionState,
+    drag_throttle_release, motoring_drag_base_share, price_driver_force,
 };
 use crate::provenance::{Provenance, Sourced};
 use crate::spec::{BrakeRating, BrakesSpec, EngineSpec, GearboxSpec, TransmissionSpec};
@@ -468,6 +468,17 @@ pub(crate) fn fresh(tp: &TransmissionParams) -> TransmissionState {
     TransmissionState {
         park: false,
         ..TransmissionState::from_spec(tp)
+    }
+}
+
+/// Fixture: `gear` launched and driven through its held clutch, the crank at `omega_e` (rad/s).
+pub(crate) fn locked_in(tp: &TransmissionParams, gear: u8, omega_e: f32) -> TransmissionState {
+    TransmissionState {
+        gear,
+        clutch: ClutchState::In,
+        launch: LaunchState::Locked,
+        omega_e,
+        ..fresh(tp)
     }
 }
 

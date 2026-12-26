@@ -668,9 +668,8 @@ within the ladder; `max_step` is a fact about one selector event, not a reach to
 
 The clauses of `driver::choose`:
 
-1. No gear chosen yet, at spawn, after a change of ladder or for a tank come to rest: the highest
-   viable launch gear, else the launch gear that holds most; at a stall the launch gear that holds
-   most. Free.
+1. No gear chosen yet, for a tank come to rest: the highest viable launch gear, else the launch gear
+   that holds most; at a stall the launch gear that holds most. Free.
 2. The hull stalls now under the gear's drive: the gear in reach that holds most. Or the engaged
    gear is short: the highest viable gear in reach, else the one that holds most.
 3. The order straight, the clutch in, a held window driven straight and the hull moving where the

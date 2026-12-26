@@ -726,8 +726,8 @@ pub(super) fn choose(
             st.gear = gear;
             st.launch = LaunchState::TakingUp;
         }
-        // Beyond the top gear's crank-safe shaft speed no ratio can land, so the clutch stays
-        // open. Play cannot reach that case: Unchosen is entered only at rest.
+        // None lands past the top gear's crank-safe speed, which a tank shoved or sliding from its
+        // rest can reach before a pull is asked: it coasts, the clutch open, until one can.
         return;
     }
     // A hull the cut brings to rest is held there by the park latch, so no cut lands below rest.
@@ -1271,17 +1271,6 @@ mod tests {
                 // DERIVED: no push and no change of velocity close every sample at zero.
                 assert_eq!(reading.resistance, 0.0, "tick {tick}");
             }
-        }
-    }
-
-    /// Fixture: `gear` launched and driven through its held clutch, the crank at `omega_e` (rad/s).
-    fn locked_in(tp: &TransmissionParams, gear: u8, omega_e: f32) -> TransmissionState {
-        TransmissionState {
-            gear,
-            clutch: ClutchState::In,
-            launch: LaunchState::Locked,
-            omega_e,
-            ..fresh(tp)
         }
     }
 

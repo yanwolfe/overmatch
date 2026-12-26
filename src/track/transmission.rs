@@ -1854,7 +1854,6 @@ fn swap_ladder_direction(
         st.reverse = command < 0.0;
         st.gear = 1;
         st.shift_ticks = tp.shift_ticks.get();
-        st.launch = LaunchState::Unchosen;
     }
 }
 
@@ -1925,7 +1924,7 @@ fn driver(
     // A braked tank steers until then; both belts must land at rest for park and a reversal.
     if (landing && against) || (st.steer.holds_mean() && mean == 0.0 && requested) {
         input.steer = 0.0;
-        order = order.straightened();
+        order = tp.steer_order(0.0, st.reverse, TurnLimit::Unfelt);
     }
     // Without a pedal, only a turn that asks something of the engine moves the tank: the crank's own
     // turn, or a drive in first gear, which the Driver works as it does a travel key.

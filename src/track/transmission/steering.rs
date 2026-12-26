@@ -83,6 +83,16 @@ pub enum Detent {
     Tight,
 }
 
+impl Detent {
+    /// Its number on a readout.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Wide => "I",
+            Self::Tight => "II",
+        }
+    }
+}
+
 /// The turn a tank makes, for a display.
 #[derive(Clone, Copy, PartialEq, Debug, serde::Serialize)]
 pub enum Turn {
@@ -91,6 +101,10 @@ pub enum Turn {
     Radius {
         detent: Detent,
         metres: f32,
+    },
+    /// An engaged detent before the Driver has chosen the gear that gives it a radius.
+    Ungeared {
+        detent: Detent,
     },
     /// One side's belt held behind the other by `metres_per_second`.
     Held {
@@ -104,13 +118,8 @@ impl Turn {
     pub(crate) fn line(&self) -> String {
         match self {
             Self::Straight => String::new(),
-            Self::Radius { detent, metres } => {
-                let detent = match detent {
-                    Detent::Wide => "I",
-                    Detent::Tight => "II",
-                };
-                format!("STEER {detent} R~{metres:.0}m")
-            }
+            Self::Radius { detent, metres } => format!("STEER {} R~{metres:.0}m", detent.name()),
+            Self::Ungeared { detent } => format!("STEER {}", detent.name()),
             Self::Held {
                 side,
                 metres_per_second,
@@ -129,7 +138,7 @@ impl Turn {
     pub(crate) fn radius_m(&self) -> Option<f32> {
         match self {
             Self::Radius { metres, .. } => Some(*metres),
-            Self::Straight | Self::Held { .. } => None,
+            Self::Straight | Self::Ungeared { .. } | Self::Held { .. } => None,
         }
     }
 }
@@ -225,28 +234,6 @@ pub(crate) struct CrankLoad {
 }
 
 impl SteerOrder {
-    /// The same order with its turn dropped.
-    pub(super) fn straightened(self) -> Self {
-        Self {
-            path: match self.path {
-                DrivePath::Tied {
-                    capacity_n,
-                    mean_stop_n,
-                    ..
-                } => DrivePath::Tied {
-                    ratio: 0.0,
-                    capacity_n,
-                    mean_stop_n,
-                },
-                DrivePath::Sided { capacity_n, .. } => DrivePath::Sided {
-                    capacity_n,
-                    pulled: None,
-                },
-            },
-            power: TurnPower::None,
-        }
-    }
-
     /// The pulled side, of a turn that holds a belt.
     pub(super) fn pulled(&self) -> Option<Pulled> {
         match self.path {
@@ -459,15 +446,19 @@ impl TransmissionParams {
         }
     }
 
-    /// The turn `st` makes in its engaged gear.
+    /// The turn `st` makes in its engaged gear, or by its steering alone before one is chosen.
     pub(crate) fn turn(&self, st: &TransmissionState) -> Turn {
         match (&self.steering, st.steer) {
-            (Steering::Geared(gear), SteerState::Geared { detent, .. }) => {
-                detent.map_or(Turn::Straight, |detent| Turn::Radius {
+            (Steering::Geared(gear), SteerState::Geared { detent, .. }) => match detent {
+                None => Turn::Straight,
+                Some(detent) if st.launch == super::LaunchState::Unchosen => {
+                    Turn::Ungeared { detent }
+                }
+                Some(detent) => Turn::Radius {
                     detent,
                     metres: gear.radius_m(detent, st.reverse, st.gear),
-                })
-            }
+                },
+            },
             (Steering::ClutchBrake(_), SteerState::ClutchBrake { behind }) => {
                 clutch_brake::turn(behind)
             }

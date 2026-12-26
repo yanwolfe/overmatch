@@ -9,7 +9,13 @@ use std::path::Path;
 use super::flow_boundary::{collect_rs_files, names, strip_comments};
 
 /// The mechanisms, and the turns a display would tell them apart by.
-const MECHANISMS: &[&str] = &["Geared", "ClutchBrake", "Turn::Radius", "Turn::Held"];
+const MECHANISMS: &[&str] = &[
+    "Geared",
+    "ClutchBrake",
+    "Turn::Radius",
+    "Turn::Ungeared",
+    "Turn::Held",
+];
 
 /// The steering files, and the test files and fixtures that build one of each, this list among them.
 const CHOOSERS: &[&str] = &[

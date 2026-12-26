@@ -57,19 +57,19 @@ fn rung(kind: &Kind, eighths: u8) -> u8 {
 }
 
 #[cfg(all(feature = "bitprobe", feature = "dev_ui"))]
-pub(super) fn measure_drive_cost(run: usize) {
-    let kind = crate::kind::fixture();
+pub(super) fn measure_drive_cost(kind: &Kind, run: usize) {
     let (low, mid) = (rung(kind, 2), rung(kind, 4));
     for case in [
-        flat_case(kind, Some(low), 1.0, &format!("cost g{low} tight")),
-        flat_case(kind, Some(mid), 1.0 / 3.0, &format!("cost g{mid} wide")),
-        flat_case(kind, None, 1.0, "cost neutral pivot"),
+        flat_case(Some(low), 1.0, &format!("cost g{low} tight")),
+        flat_case(Some(mid), 1.0 / 3.0, &format!("cost g{mid} wide")),
+        flat_case(None, 1.0, "cost neutral pivot"),
     ] {
-        let mut bed = settled(case.kind, &case.ground);
+        let mut bed = settled(kind, &case.ground);
         if let Some(gear) = case.gear {
             run_up_to(&mut bed, gear, |_| {});
         }
-        bed.measure_drive_cost(&case.label, run, case.throttle, case.steer);
+        let label = format!("{} {}", kind.id(), case.label);
+        bed.measure_drive_cost(&label, run, case.throttle, case.steer);
     }
 }
 
@@ -114,7 +114,6 @@ enum Arrival {
 }
 
 struct Case {
-    kind: &'static Kind,
     label: String,
     ground: Ground,
     /// Full-throttle run-up until this forward gear has held half a second; `None` starts at rest.
@@ -398,9 +397,10 @@ pub(super) fn alternation(x: &[f32]) -> Option<f32> {
     })
 }
 
-fn run(case: &Case, hold_s: usize) {
+/// Drive a tank of `kind` through `case`, its steer held for `hold_s` seconds.
+fn run(kind: &Kind, case: &Case, hold_s: usize) {
     let ground = base_ground();
-    let mut bed = settled(case.kind, &case.ground);
+    let mut bed = settled(kind, &case.ground);
 
     let geom = bed.geom().clone();
     let (z_c, span) = contact_center_z(&geom);
@@ -467,7 +467,7 @@ fn run(case: &Case, hold_s: usize) {
     let hold_travel = (bed.hull().position - hold_origin).with_y(0.0).length();
     println!(
         "TURNPROBE-RELEASE MEASURED kind={} label={} heading_rad={release_heading:.9} hold_travel_m={hold_travel:.9}",
-        case.kind.id(),
+        kind.id(),
         case.label
     );
     for _ in 0..RELEASE_S * TICKS {
@@ -494,7 +494,7 @@ fn run(case: &Case, hold_s: usize) {
         })
         .collect();
     let line = json!({
-        "kind": case.kind.id(),
+        "kind": kind.id(),
         "label": case.label,
         "steer": case.steer,
         "throttle": case.throttle,
@@ -860,9 +860,8 @@ fn shipped_sites() -> Vec<(Vec2, f32, f32)> {
     sites
 }
 
-fn flat_case(kind: &'static Kind, gear: Option<u8>, steer: f32, name: &str) -> Case {
+fn flat_case(gear: Option<u8>, steer: f32, name: &str) -> Case {
     Case {
-        kind,
         label: format!("flat {name}"),
         ground: Ground::Flat,
         gear,
@@ -878,42 +877,31 @@ fn detents() -> [(f32, &'static str); 2] {
 }
 
 /// Every turn the probe asks of a tank of `kind`.
-fn turn_cases(kind: &'static Kind) -> Vec<Case> {
-    let mut cases = vec![flat_case(kind, None, 1.0, "neutral pivot")];
+fn turn_cases(kind: &Kind) -> Vec<Case> {
+    let mut cases = vec![flat_case(None, 1.0, "neutral pivot")];
     let (low, mid) = (rung(kind, 2), rung(kind, 4));
     for gear in 1..=rung(kind, 8) {
         for (steer, name) in detents() {
-            cases.push(flat_case(
-                kind,
-                Some(gear),
-                steer,
-                &format!("g{gear} {name}"),
-            ));
+            cases.push(flat_case(Some(gear), steer, &format!("g{gear} {name}")));
         }
     }
     // Mirror, coasting and lifted-throttle turns at two gears.
     for gear in [rung(kind, 3), rung(kind, 5)] {
         cases.push(flat_case(
-            kind,
             Some(gear),
             -1.0,
             &format!("g{gear} mirrored tight"),
         ));
         cases.push(Case {
             throttle: 0.0,
-            ..flat_case(kind, Some(gear), 1.0, &format!("g{gear} lifted tight"))
+            ..flat_case(Some(gear), 1.0, &format!("g{gear} lifted tight"))
         });
     }
     // Part lever travel at low gears.
     for gear in 1..=rung(kind, 3) {
         cases.push(Case {
             throttle: 1.0 / 3.0,
-            ..flat_case(
-                kind,
-                Some(gear),
-                1.0,
-                &format!("g{gear} third-throttle tight"),
-            )
+            ..flat_case(Some(gear), 1.0, &format!("g{gear} third-throttle tight"))
         });
     }
     for (gear, steer, turn) in [
@@ -922,7 +910,6 @@ fn turn_cases(kind: &'static Kind) -> Vec<Case> {
         (mid, 1.0 / 3.0, "wide"),
     ] {
         cases.push(Case {
-            kind,
             label: format!("one-cell g{gear} {turn}"),
             ground: Ground::FlatOneCell,
             gear: Some(gear),
@@ -931,7 +918,6 @@ fn turn_cases(kind: &'static Kind) -> Vec<Case> {
         });
     }
     cases.push(Case {
-        kind,
         label: "one-cell neutral pivot".into(),
         ground: Ground::FlatOneCell,
         gear: None,
@@ -946,7 +932,6 @@ fn turn_cases(kind: &'static Kind) -> Vec<Case> {
             };
             for steer in [1.0, -1.0] {
                 cases.push(Case {
-                    kind,
                     label: format!("slope{degrees} {name} neutral pivot steer{steer}"),
                     ground: ground.clone(),
                     gear: None,
@@ -961,7 +946,6 @@ fn turn_cases(kind: &'static Kind) -> Vec<Case> {
                     (mid, 1.0 / 3.0, "wide"),
                 ] {
                     cases.push(Case {
-                        kind,
                         label: format!("slope{degrees} {name} g{gear} {turn}"),
                         ground: ground.clone(),
                         gear: Some(gear),
@@ -973,7 +957,6 @@ fn turn_cases(kind: &'static Kind) -> Vec<Case> {
         }
     }
     cases.push(Case {
-        kind,
         label: "pieces neutral pivot".into(),
         ground: Ground::Pieces,
         gear: None,
@@ -1010,7 +993,6 @@ fn turn_cases(kind: &'static Kind) -> Vec<Case> {
             (mid, 1.0 / 3.0, "wide"),
         ] {
             cases.push(Case {
-                kind,
                 label: format!("{name} g{gear} {turn}"),
                 ground: Ground::Shipped(at),
                 gear: Some(gear),
@@ -1019,7 +1001,6 @@ fn turn_cases(kind: &'static Kind) -> Vec<Case> {
             });
         }
         cases.push(Case {
-            kind,
             label: format!("{name} neutral pivot"),
             ground: Ground::Shipped(at),
             gear: None,
@@ -1036,7 +1017,7 @@ fn turn_cases(kind: &'static Kind) -> Vec<Case> {
 fn turn_probe() {
     for kind in crate::kind::shipped_kinds() {
         for case in &turn_cases(kind) {
-            run(case, HOLD_S);
+            run(kind, case, HOLD_S);
         }
         straight_run_up(kind);
         pull_table(kind);
@@ -1072,10 +1053,9 @@ const PIVOT_TURN_S: usize = 64;
 #[test]
 #[ignore = "the turn probe, run on demand"]
 fn pivot_probe() {
-    let kind = crate::kind::fixture();
     let mut cases = vec![Case {
         label: "pivot flat".into(),
-        ..flat_case(kind, None, 1.0, "neutral pivot")
+        ..flat_case(None, 1.0, "neutral pivot")
     }];
     // Fixture: slopes in degrees; the steepest exceed the hull's longitudinal holds.
     for degrees in [5.0_f32, 10.0, 15.0, 25.0, 35.0] {
@@ -1085,7 +1065,6 @@ fn pivot_probe() {
             (degrees, false, "across"),
         ] {
             cases.push(Case {
-                kind,
                 label: format!("pivot slope{degrees} {facing}"),
                 ground: Ground::Slope {
                     angle: angle.to_radians(),
@@ -1098,6 +1077,6 @@ fn pivot_probe() {
         }
     }
     for case in &cases {
-        run(case, PIVOT_TURN_S);
+        run(crate::kind::fixture(), case, PIVOT_TURN_S);
     }
 }

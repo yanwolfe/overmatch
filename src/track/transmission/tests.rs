@@ -57,7 +57,8 @@ fn felt_free_at_rest(mut inp: TransmissionInput) -> TransmissionInput {
 /// crank's geared speed with the R label; back-driven forward while in R, the crank cannot
 /// follow the negative shaft — the stall guard keeps ω_e
 /// idle-ish, and the readout shows exactly that state, never a fake forward rpm. Until the Driver
-/// chooses a gear it names none, not the one the state still holds.
+/// chooses a gear it names none, not the one the state still holds, nor that gear's radius beside an
+/// engaged detent.
 #[test]
 fn readout_reports_crank_state() {
     let (fp, tp) = (lab_fp(), lab_tp());
@@ -73,7 +74,18 @@ fn readout_reports_crank_state() {
         r.rpm, tp.engine.idle_rpm,
         "fresh spec state must read authored idle"
     );
-    assert_eq!(readout(&fresh(&tp), &tp).gear_label, None);
+    let unchosen = TransmissionState {
+        steer: SteerState::Geared {
+            detent: Some(Detent::Tight),
+            neutral_hold: false,
+        },
+        ..fresh(&tp)
+    };
+    assert_eq!(readout(&unchosen, &tp).gear_label, None);
+    let turn = Turn::Ungeared {
+        detent: Detent::Tight,
+    };
+    assert_eq!(tp.turn(&unchosen), turn);
     // Fixture: reverse crank rotation, independent of the selected ladder.
     let backward = TransmissionState {
         omega_e: -tp.engine.idle_rpm * RPM_TO_RAD,
@@ -350,11 +362,8 @@ fn top_gear_wide_steer_preserves_the_outer_belt_differential() {
 
     let top = tp.gears_fwd.len() - 1;
     let cruise_m = 0.999 * tp.governed_speed(false);
-    let mut st = TransmissionState {
-        gear: (top + 1) as u8,
-        omega_e: cruise_m * tp.gears_fwd[top] / tp.sprocket_radius,
-        ..fresh(&tp)
-    };
+    let omega_e = cruise_m * tp.gears_fwd[top] / tp.sprocket_radius;
+    let mut st = locked_in(&tp, (top + 1) as u8, omega_e);
     let wide = detents().wide_travel();
     let rep = step(
         &fp,
@@ -375,9 +384,8 @@ fn top_gear_wide_steer_preserves_the_outer_belt_differential() {
     );
     let m = (rep.next_speeds[0] + rep.next_speeds[1]) / 2.0;
     let d = (rep.next_speeds[0] - rep.next_speeds[1]) / 2.0;
-    // The tie couples the differential to the crank, not to the belts' mean, which the fixture's
-    // clutch does not hold to the crank within the tick. The radius that ratio makes is the
-    // table's, refused at load past its rounding share.
+    // The tie couples the differential to the crank, not to the belts' mean. The radius that ratio
+    // makes is the table's, refused at load past its rounding share.
     let expected_d = gear_of(&tp).crank_ratio.1 * st.omega_e;
     assert!(
         rep.next_speeds[0] > tp.governed_speed(false),
@@ -1994,13 +2002,10 @@ fn coasting(
     };
     let gear = ladder.len() as u8;
     let speed = 0.9 * tp.governed_speed(reverse);
+    let omega_e = speed * tp.ratio(reverse, gear) / tp.sprocket_radius;
     let state = TransmissionState {
-        gear,
         reverse,
-        omega_e: speed * tp.ratio(reverse, gear) / tp.sprocket_radius,
-        launch: LaunchState::Locked,
-        clutch: ClutchState::In,
-        ..fresh(tp)
+        ..locked_in(tp, gear, omega_e)
     };
     let weight = 2.0 * fp.grip.side_weight;
     let mut hull = RidingHull::new(fp, dir * speed);
@@ -3302,12 +3307,8 @@ fn locked_rows_reproduce_authored_radii_within_the_rounding_bound() {
                     let omega = tp.engine.governed_rpm * RPM_TO_RAD;
                     let mean = dir * omega / (tp.ratio(reverse, gear) / tp.sprocket_radius);
                     let mut st = TransmissionState {
-                        gear,
                         reverse,
-                        omega_e: omega,
-                        launch: LaunchState::Locked,
-                        clutch: ClutchState::In,
-                        ..fresh(&tp)
+                        ..locked_in(&tp, gear, omega)
                     };
                     let inp = input(dir, steer, [mean + c * omega, mean - c * omega], [0.0; 2]);
                     let rep = step(&fp, &tp, &mut st, &inp);
@@ -3354,18 +3355,11 @@ fn cruising_turn(
     let gear = tp.gears_fwd.len() as u8;
     let omega_e = tp.peak_torque_rpm * RPM_TO_RAD;
     let cruise = omega_e * tp.sprocket_radius / tp.ratio(false, gear);
-    let state = TransmissionState {
-        gear,
-        omega_e,
-        launch: LaunchState::Locked,
-        clutch: ClutchState::In,
-        ..fresh(tp)
-    };
     let sensed = Sensed::steady(cruise, 0.0, grip * 2.0 * fp.grip.side_weight);
     let gauge = 2.0 * lab_drivetrain().mount.half_tread_m;
     let widest = corner_share() * grip * super::super::derive::G * gauge / cruise;
     assert!(widest < cruise, "the grip, not the belt's rest, bounds it");
-    (state, cruise, sensed, widest)
+    (locked_in(tp, gear, omega_e), cruise, sensed, widest)
 }
 
 /// A moving turn holds the pulled belt its share of the Driver's limit behind the other, whichever
@@ -3660,13 +3654,7 @@ fn a_turn_held_from_speed_comes_round_about_one_belt() {
     let (fp, tp) = side_clutch_drivetrain();
     let omega_e = 0.9 * tp.engine.governed_rpm * RPM_TO_RAD;
     for gear in 2..=tp.gears_fwd.len() as u8 {
-        let mut st = TransmissionState {
-            gear,
-            omega_e,
-            launch: LaunchState::Locked,
-            clutch: ClutchState::In,
-            ..fresh(&tp)
-        };
+        let mut st = locked_in(&tp, gear, omega_e);
         let mut hull = RidingHull::new(&fp, omega_e * tp.sprocket_radius / tp.ratio(false, gear));
         let (mut cuts, mut cutting) = (0, false);
         for _ in 0..crate::sim_tick::seconds(60) {
@@ -4267,13 +4255,7 @@ fn a_tank_at_rest_launches_alike_after_every_stop() {
         let load = 0.1 * fp.grip.side_weight;
         let top = tp.gears_fwd.len() as u8;
         let governed = tp.engine.governed_rpm * RPM_TO_RAD;
-        let coasting = TransmissionState {
-            gear: top,
-            omega_e: governed,
-            launch: LaunchState::Locked,
-            clutch: ClutchState::In,
-            ..fresh(&tp)
-        };
+        let coasting = locked_in(&tp, top, governed);
         let cutting = TransmissionState {
             launch: LaunchState::TakingUp,
             shift_ticks: tp.shift_ticks.get(),
