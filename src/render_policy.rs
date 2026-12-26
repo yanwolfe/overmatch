@@ -17,7 +17,7 @@
 //!   1. A layer carries a stable rendering DOMAIN — a fact about the world, not about this frame.
 //!   2. Cast-versus-draw is PER-OBJECT policy, not a layer.
 //!
-//! So: four semantic [`Channel`]s that never change meaning, chosen per-object through
+//! So: semantic [`Channel`]s that never change meaning, chosen per-object through
 //! [`VisualScope`]; cameras and lights subscribe to sets of channels through named profiles; and
 //! the shadow half of the decision rides the same component instead of a second bitmask.
 //!
@@ -31,12 +31,13 @@
 //! | `PenCamStage`      | the pen cam inset's own stage: the struck tank as the record draws it |
 //! | `PenCamHullMask`   | the stage's hull as the glass looks' mask camera draws it           |
 //! | `PenCamPartMask`   | the stage's components and round as the part mask camera draws them |
+//! | `Garage`           | the start screen's room and the picked tank standing in it          |
 //!
 //! `ViewSubjectBody` is deliberately NOT called `Self` or `Local`: the channel means "the body this
 //! camera is riding", which is the right answer for a future spectator or replay camera too, and
 //! the wrong-but-tempting name would quietly assume the local player.
 //!
-//! There are no channels reserved for a garage, an x-ray view, an outline pass or a minimap. A
+//! There are no channels reserved for an x-ray view, an outline pass or a minimap. A
 //! channel with no camera behind it is a bitmask waiting to be misused; they get added when a real
 //! camera or pass exists to draw them.
 //!
@@ -50,8 +51,9 @@
 //! carries [`VisualScope::WORLD_EFFECT`] to stay out of the shadow passes: a mesh with no scope
 //! casts, and resolving it removes a `NotShadowCaster` set by hand.
 //!
-//! The one camera that is not a battlefield camera is the pen cam inset
-//! ([`CameraProfile::PenCamInset`]): it draws `PenCamStage` alone, so the record's picture never
+//! Two cameras are not battlefield cameras. The Garage's ([`CameraProfile::Garage`]) draws `Garage`
+//! alone, so the room stands wherever its own axes put it, whatever the map has there. The pen cam
+//! inset ([`CameraProfile::PenCamInset`]) draws `PenCamStage` alone, so the record's picture never
 //! sees the battlefield. One battlefield view draws the stage: the victim kill cam's lesson
 //! ([`CameraProfile::KillCamLesson`]) lays the record's glass over the live world in place of the
 //! body it rides, which is how that body "turns to glass" — one camera's mask changing.
@@ -63,7 +65,7 @@
 //! layer-0-only and will not shadow anything this module has moved off
 //! `BattlefieldWorld`.
 //!
-//! That is why [`LightProfile`] exists and why the sun's profile covers all three channels: it is
+//! That is why [`LightProfile`] exists and why the sun's profile covers every battlefield channel: it is
 //! the single point of failure for the local tank's shadow AND for the track ribbon's. Both are
 //! pinned by tests below.
 //!
@@ -103,6 +105,8 @@ enum Channel {
     PenCamHullMask,
     /// The stage's components and round, drawn into the glass looks' part mask alone.
     PenCamPartMask,
+    /// The Garage: its room and the picked tank, drawn by the Garage's camera alone.
+    Garage,
 }
 
 impl Channel {
@@ -115,6 +119,7 @@ impl Channel {
             Self::PenCamStage => 3,
             Self::PenCamHullMask => 4,
             Self::PenCamPartMask => 5,
+            Self::Garage => 6,
         }
     }
 
@@ -137,6 +142,7 @@ pub(crate) fn is_channel_layer(layer: usize) -> bool {
         Channel::PenCamStage,
         Channel::PenCamHullMask,
         Channel::PenCamPartMask,
+        Channel::Garage,
     ];
     // A new channel fails this match until it is listed in `every`.
     let _every_channel = |channel: Channel| match channel {
@@ -145,7 +151,8 @@ pub(crate) fn is_channel_layer(layer: usize) -> bool {
         | Channel::ShadowOnly
         | Channel::PenCamStage
         | Channel::PenCamHullMask
-        | Channel::PenCamPartMask => (),
+        | Channel::PenCamPartMask
+        | Channel::Garage => (),
     };
     every.into_iter().any(|channel| channel.bit() == layer)
 }
@@ -277,6 +284,19 @@ impl VisualScope {
         channel: Some(Channel::PenCamPartMask),
         shadow: ShadowRole::Neither,
     };
+
+    /// The tank on the Garage's stand, and whatever of the room shades it: casts and receives.
+    pub(crate) const GARAGE_SOLID: Self = Self {
+        channel: Some(Channel::Garage),
+        shadow: ShadowRole::CastAndReceive,
+    };
+
+    /// Garage geometry with nothing behind it to shade (the floor): lit and shaded, casting into no
+    /// shadow pass.
+    pub(crate) const GARAGE_SHADOWLESS: Self = Self {
+        channel: Some(Channel::Garage),
+        shadow: ShadowRole::ReceiveOnly,
+    };
 }
 
 /// Which half of a CASTER SWAP carries an assembly's shadow: its drawn geometry, or the shadow
@@ -329,17 +349,24 @@ pub(crate) enum CameraProfile {
     PenCamHullMask,
     /// The pen cam glass looks' part mask: the copies of the stage's components and round alone.
     PenCamPartMask,
+    /// The start screen: the Garage and nothing of the battlefield.
+    Garage,
 }
 
 impl CameraProfile {
     /// Whether the camera draws the battlefield: the player's view in each of its modes. The
-    /// player's render settings and the world's environment light are the battlefield's; a pen
-    /// cam camera keeps its own.
+    /// world's environment light is the battlefield's; every other camera brings its own.
     pub(crate) const fn draws_battlefield(self) -> bool {
         matches!(
             self,
             Self::BattlefieldThirdPerson | Self::BattlefieldOptic | Self::KillCamLesson
         )
+    }
+
+    /// Whether the player's render settings (samples, bloom) are the camera's: every view that
+    /// fills the window. A pen cam camera keeps its own.
+    pub(crate) const fn takes_player_settings(self) -> bool {
+        self.draws_battlefield() || matches!(self, Self::Garage)
     }
 
     pub(crate) fn mask(self) -> RenderLayers {
@@ -354,19 +381,19 @@ impl CameraProfile {
             }
             Self::PenCamHullMask => Channel::mask(&[Channel::PenCamHullMask]),
             Self::PenCamPartMask => Channel::mask(&[Channel::PenCamPartMask]),
+            Self::Garage => Channel::mask(&[Channel::Garage]),
         }
     }
 }
 
 /// Which channels a light illuminates and casts from.
 ///
-/// Both variants currently resolve to the SAME mask — every channel, shadow-only geometry included
-/// — and that is the correct answer for every light on a battlefield: a shadow proxy is a caster
-/// stand-in for ALL lights, not just the sun, and a light that skipped `ViewSubjectBody` would stop
-/// lighting the player's own hull. They are two names rather than one because the call sites read
-/// as declarations of what the light IS, and because the first light that legitimately needs a
-/// narrower set (a garage key, a UI rig) should get its own variant instead of silently widening
-/// one of these.
+/// Both battlefield variants resolve to the SAME mask — every battlefield channel, shadow-only
+/// geometry included — and that is the correct answer for every light on a battlefield: a shadow
+/// proxy is a caster stand-in for ALL lights, not just the sun, and a light that skipped
+/// `ViewSubjectBody` would stop lighting the player's own hull. They are two names rather than one
+/// because the call sites read as declarations of what the light IS. A light that needs another set
+/// gets its own variant instead of silently widening one of these.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum LightProfile {
     /// The scene's key light. Its mask is load-bearing: with the vendored shadow-view patch live,
@@ -376,6 +403,8 @@ pub(crate) enum LightProfile {
     BattlefieldMuzzleFlash,
     /// The pen cam stage's key light: the stage alone.
     PenCamKey,
+    /// A lamp of the Garage: the room and its tank alone.
+    GarageLamp,
 }
 
 impl LightProfile {
@@ -392,6 +421,7 @@ impl LightProfile {
                 Channel::ShadowOnly,
             ]),
             Self::PenCamKey => Channel::mask(&[Channel::PenCamStage]),
+            Self::GarageLamp => Channel::mask(&[Channel::Garage]),
         }
     }
 }
@@ -690,7 +720,7 @@ mod tests {
         );
     }
 
-    /// The sun reaches all three channels. With the vendored shadow-view patch live this is the
+    /// The sun reaches every battlefield channel. With the vendored shadow-view patch live this is the
     /// single point of failure for the local tank's shadow AND the track ribbon's — the ribbon
     /// half is the regression that shipped once already (the shoes go `NotShadowCaster` on the
     /// frame the ribbon appears, so if the sun cannot see the ribbon, BOTH halves go silent). No
@@ -750,6 +780,45 @@ mod tests {
         }
         assert!(!f.reaches(lesson, f.view_subject));
         assert!(!f.reaches(lesson, f.shadow_proxy));
+    }
+
+    /// The Garage and the battlefield never see each other: its camera draws it alone, its lamps
+    /// light it alone, and no battlefield camera or light reaches it. Under a lamp the tank casts
+    /// and the floor does not.
+    #[test]
+    fn the_garage_and_the_battlefield_are_disjoint() {
+        let mut f = Fixture::new();
+        let world = f.app.world_mut();
+        let camera = world.spawn(CameraProfile::Garage).id();
+        let lamp = world.spawn(LightProfile::GarageLamp).id();
+        let tank = world.spawn(VisualScope::GARAGE_SOLID).id();
+        let hull = world.spawn((Mesh3d(Handle::default()), ChildOf(tank))).id();
+        let floor = world
+            .spawn((Mesh3d(Handle::default()), VisualScope::GARAGE_SHADOWLESS))
+            .id();
+        f.app.update();
+        for target in [hull, floor] {
+            assert!(f.reaches(camera, target));
+            assert!(f.reaches(lamp, target));
+            for viewer in [f.third_person, f.optic, f.sun] {
+                assert!(
+                    !f.reaches(viewer, target),
+                    "the battlefield sees the Garage"
+                );
+            }
+        }
+        for target in [f.world_solid, f.view_subject, f.effect, f.unscoped] {
+            assert!(
+                !f.reaches(camera, target),
+                "the Garage draws the battlefield"
+            );
+            assert!(
+                !f.reaches(lamp, target),
+                "a lamp of the Garage lights the battlefield"
+            );
+        }
+        assert!(casts_shadow(f.app.world(), hull));
+        assert!(!casts_shadow(f.app.world(), floor));
     }
 
     /// The shadow roles land as bevy markers.

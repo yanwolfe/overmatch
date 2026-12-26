@@ -677,14 +677,15 @@ pub(crate) struct ShoeBelt {
     look: Look,
     /// Which side's meshes this belt wears — the left ones are the right's genuine mirrors.
     side: Side,
-    /// A dev instrument's override ([`crate::lod_showcase`]) — the rung this belt draws at every
-    /// distance. `None` on every production belt; nothing else writes it.
+    /// The rung this belt draws at every distance ([`Self::pin`]). `None` on every belt of a tank
+    /// in play.
     pin: Option<usize>,
 }
 
 impl ShoeBelt {
-    /// Pin this belt to one rung whatever distance it is at — [`crate::lod_showcase`]'s clamp, and
-    /// the one thing in the tree that overrides the selection.
+    /// Pin this belt to one rung whatever distance it is at: [`crate::lod_showcase`]'s clamp, and a
+    /// belt no player's view looks at, which the selection would measure from the wrong eye
+    /// ([`super::resting`]).
     pub(crate) fn pin(&mut self, rung: usize) {
         self.pin = Some(rung);
     }

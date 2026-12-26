@@ -43,7 +43,7 @@ where
     (type_name::<M>, Pipeline::of::<M>)
 }
 
-/// The materials a battle draws with, each of which this test's battle must show.
+/// The materials the game's worlds draw with, each of which this module's battle must show.
 const MATERIALS: [Known; 8] = [
     known::<StandardMaterial>(),
     known::<TankSurfaceMaterial>(),
@@ -55,14 +55,14 @@ const MATERIALS: [Known; 8] = [
     known::<MarkMaterial>(),
 ];
 
-/// What a mesh asks the player's view and the lights for.
+/// What a mesh asks a view and the lights for.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-struct Asked {
-    pipeline: Pipeline,
+pub(crate) struct Asked {
+    pub(crate) pipeline: Pipeline,
     /// It fades between levels of detail, which is a key of its own.
     fades: bool,
-    /// The player's view draws it.
-    seen: bool,
+    /// The view draws it.
+    pub(crate) seen: bool,
     /// The lights draw it.
     casts: bool,
 }
@@ -81,12 +81,41 @@ impl Asked {
     }
 
     /// Whether drawing this one builds everything `other` asks for.
-    fn covers(&self, other: &Self) -> bool {
+    pub(crate) fn covers(&self, other: &Self) -> bool {
         self.pipeline == other.pipeline
             && self.fades == other.fades
             && (self.seen || !other.seen)
             && (self.casts || !other.casts)
     }
+}
+
+/// What the specimens that stand ask `camera`, the player's, and the lights for.
+pub(crate) fn warm(world: &mut World, camera: Entity) -> HashSet<Asked> {
+    let specimens: Vec<Entity> = world
+        .query_filtered::<Entity, With<Specimen>>()
+        .iter(world)
+        .collect();
+    (specimens.into_iter())
+        .filter_map(|mesh| Asked::of(world, camera, mesh))
+        .collect()
+}
+
+/// Every visible mesh that is no specimen, with what it asks `camera` and the lights for.
+pub(crate) fn shown(world: &mut World, camera: Entity) -> Vec<(Entity, Asked)> {
+    let shown: Vec<Entity> = world
+        .query_filtered::<(Entity, &InheritedVisibility), (With<Mesh3d>, Without<Specimen>)>()
+        .iter(world)
+        .filter(|(_, visibility)| visibility.get())
+        .map(|(mesh, _)| mesh)
+        .collect();
+    (shown.into_iter())
+        .filter_map(|mesh| {
+            let material = worn(world, mesh)?; // A mesh with no material is not drawn.
+            let asked = Asked::of(world, camera, mesh)
+                .unwrap_or_else(|| panic!("add {material} to `MATERIALS`"));
+            Some((mesh, asked))
+        })
+        .collect()
 }
 
 /// The material component `mesh` wears, as the log would name it; `None` draws nothing.
@@ -101,7 +130,7 @@ fn worn(world: &World, mesh: Entity) -> Option<String> {
 }
 
 /// `mesh`'s name, or its nearest named ancestor's.
-fn name(world: &World, mesh: Entity) -> Option<&str> {
+pub(crate) fn name(world: &World, mesh: Entity) -> Option<&str> {
     std::iter::successors(Some(mesh), |&node| {
         world.get::<ChildOf>(node).map(ChildOf::parent)
     })
@@ -272,8 +301,8 @@ fn fire_every_round(app: &mut App) {
 /// AND EVERY TANK LANDS WHOLE: a surface whose maps have not loaded is not drawn, and the player sees
 /// a tank without its plates. Mutant: a map asked for as a tank is dressed.
 ///
-/// Not held here: what a construction draws as it breaks and what the damage camera draws, which
-/// are held against their specimens beside them, and the optic's glass, UI nodes.
+/// Not held here: what a construction draws as it breaks and what the damage camera and the Garage
+/// draw, which are held against their specimens beside them, and the optic's glass, UI nodes.
 #[test]
 fn a_battle_draws_nothing_the_warm_up_lacks() {
     let _lease = BOOT_LEASE
@@ -334,10 +363,7 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
         }),
         "the shadows of a muzzle's light are pipelines of their own, and it has no specimen"
     );
-    let warm: HashSet<Asked> = specimens
-        .iter()
-        .filter_map(|&mesh| Asked::of(world, camera, mesh))
-        .collect();
+    let warm = warm(world, camera);
 
     start_fixed_clock(&mut app);
     let mut drawn = HashSet::new();
@@ -349,21 +375,10 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
         }
         app.update();
         let world = app.world_mut();
-        let shown: Vec<Entity> = world
-            .query_filtered::<(Entity, &InheritedVisibility), (With<Mesh3d>, Without<Specimen>)>()
-            .iter(world)
-            .filter(|(_, visibility)| visibility.get())
-            .map(|(mesh, _)| mesh)
-            .collect();
-        for mesh in shown {
-            let Some(material) = worn(world, mesh) else {
-                continue; // A mesh with no material is not drawn.
-            };
-            let asked = Asked::of(world, camera, mesh)
-                .unwrap_or_else(|| panic!("add {material} to `MATERIALS`"));
+        for (mesh, asked) in shown(world, camera) {
             if drawn.insert(asked.clone()) && !warm.iter().any(|specimen| specimen.covers(&asked)) {
                 let named = name(world, mesh).map(str::to_owned);
-                cold.insert(format!("{material} at tick {tick}: {asked:?}"), named);
+                cold.insert(format!("at tick {tick}: {asked:?}"), named);
             }
         }
     }
@@ -392,7 +407,7 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
 }
 
 /// Everything hanging under `root`, itself included.
-fn under(world: &World, root: Entity) -> Vec<Entity> {
+pub(crate) fn under(world: &World, root: Entity) -> Vec<Entity> {
     let mut nodes = vec![root];
     let mut next = 0;
     while let Some(&node) = nodes.get(next) {
@@ -403,7 +418,7 @@ fn under(world: &World, root: Entity) -> Vec<Entity> {
 }
 
 /// The paints of those surfaces of `nodes` that wear one.
-fn paints(world: &World, nodes: &[Entity]) -> Vec<Vec4> {
+pub(crate) fn paints(world: &World, nodes: &[Entity]) -> Vec<Vec4> {
     let surfaces = world.resource::<Assets<TankSurfaceMaterial>>();
     (nodes.iter())
         .filter_map(|&node| world.get::<MeshMaterial3d<TankSurfaceMaterial>>(node))

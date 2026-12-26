@@ -1,0 +1,75 @@
+// The Garage: what the game lights, places and walks in its start screen. Read by `src/garage/room.rs`.
+// Every number carries its job (`src/provenance.rs`). br2 is overmatch-art's `garage/build_room_2.py`, the
+// script of the room's Blender scene; the design is `.agents/scratch/garage-room-2026-12-26.md`.
+//
+// AXES. Metres: X right and Y into the building for someone in the yard facing the doors, Z up. The front
+// wall's outer face is y = 0, the floor z = 0. A point (x, y, z) here is (x, z, -y) in the game.
+//
+// COLOUR. Linear Rec.709, white at daylight like the rest of the game. The approved pictures balance white
+// to 4,000 K; here the lamps are written as they look after that, so nothing is balanced again.
+//
+// LIGHT. Photometric: a lamp of `lumens` shines lumens / 4 pi candela along its axis, as Bevy counts it,
+// shadowed, at full strength inside `full` degrees and falling to nothing at `cone`, squared, as Bevy falls.
+// Angles are across the cone.
+(
+    // `bounce` was baked under these: change one and it is stale.
+    lamps: [
+        (
+            name: "Work lamp left",
+            place: ((-2.60, 1.84, 2.02), Taste("room light: br2's work lamp by the doorway, .15 m further in to clear the walk")),
+            aim: ((-1.5, 5.4, 1.4), Taste("room light: the tank's left front, br2")),
+            lumens: (5000.0, Taste("room light: br2")),
+            kelvin: (4100.0, Derived("br2's 2,950 K after the 4,000 K balance: nearest black body 4,080 K; the design's 4,100")),
+            full: (92.0, Derived("closest squared falloff to br2's 160 degree lamp inside the cut cone; 0.99 of its light there")),
+            cone: (120.0, Resolution("one shadow map at the player's Shadow resolution covers the cone: 4 m off, a texel is 3 mm across at 4096 and 14 mm at 1024, the coarsest; at br2's 160 degrees 44 mm")),
+            radius: (0.09, Taste("room light: softness, br2")),
+        ),
+        (
+            name: "Work lamp right",
+            place: ((4.48, 8.64, 2.02), Taste("room light: br2's work lamp by the right wall, .11 m nearer it to clear the walk")),
+            aim: ((1.6, 6.9, 1.5), Taste("room light: the tank's right flank, br2")),
+            lumens: (4600.0, Taste("room light: br2")),
+            kelvin: (4100.0, Derived("br2's 2,950 K after the 4,000 K balance: nearest black body 4,080 K; the design's 4,100")),
+            full: (92.0, Derived("closest squared falloff to br2's 160 degree lamp inside the cut cone; 0.99 of its light there")),
+            cone: (120.0, Resolution("as the left lamp's")),
+            radius: (0.09, Taste("room light: softness, br2")),
+        ),
+    ],
+    exposure_ev100: (2.30, Derived("matches the pictures the owner approved: log2(180 / (1.6 x 1.2 x 2^4.25)), br2's lumens a watt, spot factor and exposure, Bevy's 1.2")),
+    // What the tank gets from the lit room, for a hemispherical gradient: the room's mean luminance as a face looking up,
+    // level or down 1.4 m over the stand's place gathers it, over `nits`. The tank is not in it: its shadow is the game's
+    // to add. The bake is Blender's, of overmatch-art's `garage/room-2.blend`: the two lamps above at 5,000 and 4,600
+    // lumens, br2's other seven and its night.
+    bounce: (
+        up: ((0.135, 0.061, 0.025), Measured("that bake: roof and upper walls")),
+        level: ((0.491, 0.251, 0.113), Measured("that bake: the mean of four sides, the doorway's night among them")),
+        down: ((1.0, 0.528, 0.237), Measured("that bake: the lit floor")),
+        nits: (1.46, Measured("that bake: the brightest channel of the three")),
+    ),
+    // The floor's pack is assets/garage/concrete_floor_damaged_01.
+    floor: (
+        repeat: (5.0, Measured("metres, the pack's published size")),
+        tint: ((1.5, 1.607, 1.837), Derived("br2's floor where nothing stains it, over the pack's mean colour, after the 4,000 K balance")),
+        fade: ((7.0, 12.0), StandIn("the walls: the floor thins into the dark from this many metres off the stand's place to this many")),
+    ),
+    stand: (
+        place: ((0.0, 7.1), Taste("stand: where on the floor the middle of a tank's length stands, muzzle to stern; br2's Tiger has its hull's origin there")),
+        faces: (180.0, Taste("stand: the tank's nose to the doorway, br2; degrees about up, from facing into the building")),
+        // The largest tank the furniture leaves room for, from `place`, its height from the floor. The walk limits its length.
+        half_width: (2.2, Measured("a box grown 5 cm at a time in the exported room, which prints it: then the boots")),
+        ahead: (4.4, Measured("the same box, before the nose, the gun aside: then the table crate")),
+        height: (4.2, Measured("the same box: then the hall lamp")),
+    ),
+    // Where the eye goes: round a rectangle of the plan, between two heights over the floor.
+    walk: (
+        x: ((-3.2, 4.0), Taste("view: the rectangle the eye walks")),
+        y: ((1.2, 12.6), Taste("view: the rectangle the eye walks")),
+        height: ((1.15, 2.4), Taste("view: from a crouch to a step up")),
+        looks_at: (1.4, Taste("view: how high over the stand's place the eye always looks, metres")),
+        clear: (0.4, Taste("view: how far inside the rectangle a tank has to end, metres, so that none comes into the eye")),
+        lens: (39.4, Taste("view: vertical degrees")),
+        opening: ((4.0, 1.9, 1.2), Derived("on the walk beside br2's Seat (4.42, 1.22, 1.18): .8 m from it, view turned 4 degrees")),
+    ),
+    // The player's hand, whatever the room: how far a drag across the window's height takes the eye, in metres.
+    drag: ((12.0, 2.5), Taste("view: along the walk, a third of the way round this one, and up or down, past both ends")),
+)

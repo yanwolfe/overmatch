@@ -4,9 +4,9 @@
 //! simulation state; the report's variant roll is view-local randomness. Mounted by the windowed
 //! client compositions only: the dedicated server is built without the sound engine.
 //!
-//! The sound library's types stay in this folder. The rest of the game asks for a [`Click`] and
-//! wears the [`listener`]. [`graph`] is the way a sound takes, [`output`] what pulls it. The design
-//! is `.agents/docs/design/sound.md`.
+//! The sound library's types stay in this folder. The rest of the game asks for a [`Click`], and the
+//! player's camera wears the [`listener`]. [`graph`] is the way a sound takes, [`output`] what pulls
+//! it. The design is `.agents/docs/design/sound.md`.
 //!
 //! No tank fact lives here. Clips, the recording's measured pop rate, cylinder count and the crank
 //! band are all authored in `<tank>.tank.ron` and reach this layer on the spec-derived components

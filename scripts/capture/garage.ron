@@ -1,0 +1,30 @@
+// A capture plan (`dev_capture::plan::CapturePlan`): the Tiger and the T-34-85 in the Garage, from the
+// place it opens at (a stop with no `eye`) and from the walk's two rear corners, then four swaps for
+// `SPIKE_FRAME_COST` to time, and a last frame that ends the run. A tank new to the lineup needs stops
+// and frames of its own here. Hidden and silent, with no matchmaker to ask:
+//
+//   OVERMATCH_CAPTURE=scripts/capture/garage.ron OVERMATCH_API=http://127.0.0.1:9 \
+//     SPIKE_FRAME_COST=tmp/capture/garage/frames.jsonl overmatch
+//
+// Times, size and places are capture configuration (ASSUMED), not game data.
+(
+    frames: (
+        out: "tmp/capture/garage/garage.png",
+        at: [2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 22.0],
+        size: (1920, 1080),
+        scale_factor: 1.0,
+        gizmos: false,
+    ),
+    garage: [
+        (at: 0.0, tank: "tiger_1"),
+        (at: 3.0, tank: "tiger_1", eye: (4.0, 12.6, 1.8)),
+        (at: 5.0, tank: "tiger_1", eye: (-3.2, 12.6, 1.8)),
+        (at: 7.0, tank: "t_34_85"),
+        (at: 9.0, tank: "t_34_85", eye: (4.0, 12.6, 1.8)),
+        (at: 11.0, tank: "t_34_85", eye: (-3.2, 12.6, 1.8)),
+        (at: 13.0, tank: "tiger_1", eye: (-3.2, 11.2, 2.4)),
+        (at: 15.0, tank: "t_34_85", eye: (-3.2, 11.2, 2.4)),
+        (at: 17.0, tank: "tiger_1", eye: (-3.2, 11.2, 2.4)),
+        (at: 19.0, tank: "t_34_85", eye: (-3.2, 11.2, 2.4)),
+    ],
+)

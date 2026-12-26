@@ -1,0 +1,215 @@
+//! The Garage's eye: a camera of its own that fills the window while the start screen shows, and the
+//! walk a drag takes it on. It looks at the tank from wherever it stands.
+//!
+//! The player's camera is not borrowed: its writers, its captors and its listener stay as they are,
+//! and it goes dark for as long as the Garage shows ([`hand_over`]). It stays the declared
+//! `PlayerView`, so the levels of detail are still chosen for it, and what stands in the Garage opts
+//! out of them.
+
+use bevy::camera::Exposure;
+use bevy::math::vec2;
+use bevy::prelude::*;
+use bevy::ui::IsDefaultUiCamera;
+use bevy::window::PrimaryWindow;
+
+use super::room::{self, Walk, in_game};
+use crate::camera::window_view;
+use crate::flow::{Flow, FlowScoped};
+use crate::render_policy::CameraProfile;
+use crate::settings::Settings;
+use crate::view::PlayerView;
+
+/// Resolution: how far off an edge of the walk a place still counts as on it, metres.
+const ON_THE_WALK: f32 = 1e-3;
+
+/// Where the eye stands on the walk, kept from one visit to the next.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Eye {
+    /// Metres round the rectangle, growing to the eye's own right.
+    along: f32,
+    height: f32,
+}
+
+/// The eye's camera.
+#[derive(Component)]
+pub(super) struct EyeCamera;
+
+impl Eye {
+    /// The place the Garage first opens at.
+    pub(crate) fn opening() -> Self {
+        Self::at(room::get().walk.opening.0)
+            .expect("the room's data refuses an opening off the walk")
+    }
+
+    /// The eye at a place `(x, y, z)` of the room's file; `None` off its walk.
+    pub(crate) fn at(place: (f32, f32, f32)) -> Option<Self> {
+        Self::on(&room::get().walk, place)
+    }
+
+    pub(super) fn on(walk: &Walk, (x, y, z): (f32, f32, f32)) -> Option<Self> {
+        let heights = walk.height.0;
+        let height = (heights.low..=heights.high).contains(&z).then_some(z)?;
+        let along = walk.along(vec2(x, y))?;
+        Some(Self { along, height })
+    }
+
+    pub(super) fn pose(self) -> Transform {
+        let room = room::get();
+        let at = room.walk.place(self.along);
+        Transform::from_translation(in_game(at.x, at.y, self.height))
+            .looking_at(room.stand.over(room.walk.looks_at.0), Vec3::Y)
+    }
+}
+
+impl Walk {
+    /// The rectangle's edges, in the order an eye that steps to its own right meets them.
+    fn edges(&self) -> [(Vec2, Vec2); 4] {
+        let (x, y) = (self.x.0, self.y.0);
+        let corners = [
+            vec2(x.high, y.low),
+            vec2(x.high, y.high),
+            vec2(x.low, y.high),
+            vec2(x.low, y.low),
+        ];
+        std::array::from_fn(|edge| (corners[edge], corners[(edge + 1) % 4]))
+    }
+
+    pub(super) fn length(&self) -> f32 {
+        self.edges()
+            .iter()
+            .map(|(from, to)| from.distance(*to))
+            .sum()
+    }
+
+    fn place(&self, along: f32) -> Vec2 {
+        let mut left = along.rem_euclid(self.length());
+        let edges = self.edges();
+        for (from, to) in edges {
+            let edge = from.distance(to);
+            if left <= edge {
+                return from.lerp(to, left / edge);
+            }
+            left -= edge;
+        }
+        // Rounding alone gets here: the edges sum to the length.
+        edges[0].0
+    }
+
+    fn along(&self, at: Vec2) -> Option<f32> {
+        let mut walked = 0.0;
+        for (from, to) in self.edges() {
+            let (edge, done) = (from.distance(to), from.distance(at));
+            if (done + at.distance(to) - edge).abs() <= ON_THE_WALK {
+                return Some(walked + done);
+            }
+            walked += edge;
+        }
+        None
+    }
+
+    /// How far inside the rectangle `at` lies, metres; below zero outside it.
+    pub(super) fn inside(&self, at: Vec2) -> f32 {
+        let (low, high) = (
+            vec2(self.x.0.low, self.y.0.low),
+            vec2(self.x.0.high, self.y.0.high),
+        );
+        (at - low).min(high - at).min_element()
+    }
+}
+
+pub(super) fn plugin(app: &mut App) {
+    app.insert_resource(Eye::opening())
+        .add_systems(OnEnter(Flow::Lobby), (hand_over, open))
+        .add_systems(OnExit(Flow::Lobby), hand_over)
+        .add_systems(Update, look.run_if(resource_changed::<Eye>));
+}
+
+/// The camera lives as long as the start screen shows: one that waited dark would hold the textures
+/// of its last frame through every Battle.
+fn open(
+    eye: Res<Eye>,
+    settings: Res<Settings>,
+    mut images: ResMut<Assets<Image>>,
+    mut commands: Commands,
+) {
+    let room = room::get();
+    commands.spawn((
+        Name::new("Garage eye"),
+        EyeCamera,
+        FlowScoped(Flow::Lobby),
+        window_view(*settings),
+        Camera {
+            // Before the player's, so no two cameras of the window tie.
+            order: -1,
+            clear_color: ClearColorConfig::Custom(Color::BLACK),
+            ..default()
+        },
+        IsDefaultUiCamera,
+        CameraProfile::Garage,
+        Exposure {
+            ev100: room.exposure_ev100.0,
+        },
+        Projection::Perspective(PerspectiveProjection {
+            fov: room.walk.lens.0.to_radians(),
+            ..default()
+        }),
+        // Without one its pipelines would be others than the warm-up built (`sky::settled`).
+        room.bounce.light(&mut images),
+        // The bounce is all the indirect light there is: Bevy's global 80 cd/m2 would drown a night's
+        // lamps.
+        AmbientLight {
+            brightness: 0.0,
+            ..default()
+        },
+        eye.pose(),
+    ));
+}
+
+/// The window and its UI belong to the Garage's eye in the start screen and to the player's view on
+/// every other. Bevy lays the UI out for the marked camera, and for the topmost one, dark or not,
+/// where none is marked.
+fn hand_over(
+    flow: Res<State<Flow>>,
+    mut views: Query<(Entity, &mut Camera), With<PlayerView>>,
+    mut commands: Commands,
+) {
+    let garage = *flow.get() == Flow::Lobby;
+    for (view, mut camera) in &mut views {
+        camera.is_active = !garage;
+        if garage {
+            commands.entity(view).remove::<IsDefaultUiCamera>();
+        } else {
+            commands.entity(view).insert(IsDefaultUiCamera);
+        }
+    }
+}
+
+/// A drag that begins on the bare room, which the start screen's root covers, takes hold of it: drawn
+/// right, it turns right and the eye goes left; drawn down, the eye rises. One that begins on a
+/// panel is the panel's.
+pub(crate) fn drag(
+    drag: On<PointerDrag>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut eye: ResMut<Eye>,
+) {
+    if drag.original_event_target() != drag.entity || drag.button != PointerButton::Primary {
+        return;
+    }
+    let Some(window) = crate::state::primary_window(windows.single()) else {
+        return; // The window is closing.
+    };
+    let room::Room {
+        walk, drag: hand, ..
+    } = room::get();
+    let drawn = drag.delta / window.height();
+    let (along, up) = hand.0;
+    eye.along = (eye.along - drawn.x * along).rem_euclid(walk.length());
+    let heights = walk.height.0;
+    eye.height = (eye.height + drawn.y * up).clamp(heights.low, heights.high);
+}
+
+fn look(eye: Res<Eye>, mut cameras: Query<&mut Transform, With<EyeCamera>>) {
+    for mut transform in &mut cameras {
+        *transform = eye.pose();
+    }
+}

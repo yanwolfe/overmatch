@@ -18,6 +18,7 @@ use bevy::ecs::error::BevyError;
 
 use super::contact::forces::GripParams;
 use super::drive::DriveIntent;
+use super::driver::{Travel, TurnGear};
 use super::side::Side;
 use crate::spec::TransmissionSpec;
 
@@ -745,7 +746,8 @@ pub enum ClutchState {
 /// A free choice, at spawn and whenever a staffed tank has come to rest, is distinct from take-up of
 /// an already selected ratio. A paid shift keeps its selected gear through closing, unless the tank
 /// comes to rest in it. Only a lock under propulsive demand ends the launch floor; an idle lock leaves a
-/// free choice free.
+/// free choice free. The other free choice, a travel key's in the gear a turn alone has just put in, is
+/// [`super::driver::TurnGear`]'s.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum LaunchState {
     Unchosen,
@@ -1000,6 +1002,12 @@ pub struct TransmissionReport {
     pub shifting: bool,
     /// This tick asked the engaged ladder for drive: a propulsive pedal past the dead band.
     pub pulling: bool,
+    /// First gear drove a turn with no travel key this tick, or was put in for one.
+    pub(super) turns_alone: Option<TurnGear>,
+    /// The turn held a belt back with no travel key to let it go.
+    pub(super) drags_belt: bool,
+    /// The Driver judged the gears for a travel key, whatever came of it.
+    pub(super) judged: bool,
     /// The clutch sent drive to the belts this tick: torque along the engaged ladder. A crank
     /// spooling to its launch rpm, an open clutch and overrun send none.
     pub driving: bool,
@@ -1013,6 +1021,24 @@ pub struct TransmissionReport {
     /// The last mechanical interval; its named work counters cover the enclosing tick.
     #[cfg(feature = "bitprobe")]
     pub(crate) bitprobe: TransmissionProbe,
+}
+
+impl TransmissionReport {
+    /// The turn's own gear the next tick finds ([`super::driver::Sensed`]), given what this one `found`:
+    /// until the Driver has judged the gears for a travel key, once. A cut, the brake and a moment let go
+    /// end nothing, since none of them judges a gear.
+    pub(super) fn leaves_turned_alone(&self, found: Option<TurnGear>) -> Option<TurnGear> {
+        let gear = match (self.turns_alone, found) {
+            (Some(TurnGear::Put(ticks)), _) => TurnGear::Put(ticks),
+            (Some(TurnGear::Kept), found) => found.unwrap_or(TurnGear::Kept),
+            (None, _) if self.judged => return None,
+            (None, found) => found?,
+        };
+        Some(match gear {
+            TurnGear::Put(ticks) if !self.shifting => TurnGear::Put(ticks + 1),
+            gear => gear,
+        })
+    }
 }
 
 /// Authored Coulomb share of the motoring-drag anchor, shared with the law's instruments.
@@ -1256,6 +1282,9 @@ pub(super) fn candidate_pull(
         hold_back: false,
         ceiling: false,
         shifting: false,
+        turns_alone: None,
+        drags_belt: false,
+        judged: false,
         order: tp.steer_order(0.0, false, TurnLimit::Unfelt),
         clutch_open: false,
         ratio,
@@ -1402,27 +1431,33 @@ fn mean_stop(st: &TransmissionState, order: &SteerOrder) -> Option<f32> {
 enum Hold {
     /// The clutch drives the belt up to `behind` the shaft (m/s).
     Drive { behind: f64 },
-    /// The brake slows the belt to this speed along travel (m/s).
-    Slow { to: f64 },
-    /// The brake holds the belt at rest.
-    Rest,
+    /// The brake slows the belt to the speed `to` along travel (m/s), taking no more than `most` (N s)
+    /// off it.
+    Slow { to: f64, most: f64 },
+    /// The brake holds the belt at rest, taking no more than this impulse off it (N s).
+    Rest { most: f64 },
+    /// The clutch passes the belt up to this impulse (N s), what the other cannot push alone.
+    Share { most: f64 },
 }
 
 impl Hold {
-    /// The hold on `pulled` of `belts`, left then right, travelling along `dir`: the clutch's where the
-    /// ground and the foot, which takes `slowing` (N s) off the belt, would leave it slower than its
-    /// hold.
-    fn of(pulled: Pulled, belts: &[super::block::Speed], slowing: f64, dir: f64) -> Self {
+    /// The hold on `pulled` of `belts`, left then right, travelling along `dir`, over `dt` s: the
+    /// clutch's where the ground and the foot, which takes `slowing` (N s) off the belt, would leave it
+    /// slower than its hold, or where the other belt cannot push the tank on alone.
+    fn of(pulled: Pulled, belts: &[super::block::Speed], slowing: f64, dir: f64, dt: f64) -> Self {
         let belt = &belts[pulled.side.index()];
         let other = dir * belts[1 - pulled.side.index()].value;
         let behind = f64::from(pulled.behind(other as f32));
         let to = other - behind;
-        if to <= 0.0 {
-            Self::Rest
-        } else if dir * belt.value + (dir * belt.free_impulse - slowing) / belt.inertia < to {
+        let most = f64::from(pulled.spare_n) * dt;
+        if to > 0.0 && dir * belt.value + (dir * belt.free_impulse - slowing) / belt.inertia < to {
             Self::Drive { behind }
+        } else if most < 0.0 {
+            Self::Share { most: -most }
+        } else if to <= 0.0 {
+            Self::Rest { most }
         } else {
-            Self::Slow { to }
+            Self::Slow { to, most }
         }
     }
 }
@@ -1604,10 +1639,14 @@ fn prepare_rows(
     let mut shares = order.foot(st.brake_pedal, inp.speeds.map(|speed| controls.dir * speed));
     let hold = order.pulled().map(|pulled| {
         let slowing = f64::from(shares[pulled.side.index()]) * capacity;
-        (pulled.side, Hold::of(pulled, &speeds[1..], slowing, dir))
+        (
+            pulled.side,
+            Hold::of(pulled, &speeds[1..], slowing, dir, dt),
+        )
     });
-    if let Some((side, Hold::Rest)) = hold {
-        shares[side.index()] = 1.0;
+    if let Some((side, Hold::Rest { most })) = hold {
+        let share = &mut shares[side.index()];
+        *share = share.max((most / capacity).min(1.0) as f32);
     }
     // The drive's own rows, what bounds the crank's impulse through them, and each output the crank
     // can overrun with the share of its brakes in use.
@@ -1643,7 +1682,14 @@ fn prepare_rows(
                             ..row(tie_row(0.0).map(|w| ahead * w), only(2.0 * passes))
                         });
                     }
-                    Some((_, Hold::Slow { .. } | Hold::Rest)) => {}
+                    Some((side, Hold::Share { most })) => {
+                        let ahead = dir * f64::from(side.sign());
+                        rows.push(row(
+                            tie_row(0.0).map(|w| ahead * w),
+                            only(2.0 * passes.min(most)),
+                        ));
+                    }
+                    Some((_, Hold::Slow { .. } | Hold::Rest { .. })) => {}
                 }
             } else {
                 for side in Side::ALL {
@@ -1655,6 +1701,10 @@ fn prepare_rows(
                                 target: k * behind,
                                 ..row(jacobian, only(passes / k))
                             });
+                        }
+                        Some((pulled, Hold::Share { most })) if pulled == side => {
+                            clutches.push((rows.len(), false));
+                            rows.push(row(jacobian, only(passes.min(most) / k)));
                         }
                         Some((pulled, _)) if pulled == side => {}
                         _ => {
@@ -1691,13 +1741,13 @@ fn prepare_rows(
     let slowed = outputs
         .into_iter()
         .filter(|_| ceiling)
-        .map(|(output, used)| (output, used, limit));
+        .map(|(output, used)| (output, used, limit, capacity));
     let held = hold.and_then(|(side, hold)| match hold {
-        Hold::Slow { to } => Some((SIDES[side.index()], shares[side.index()], to)),
-        Hold::Drive { .. } | Hold::Rest => None,
+        Hold::Slow { to, most } => Some((SIDES[side.index()], shares[side.index()], to, most)),
+        Hold::Drive { .. } | Hold::Rest { .. } | Hold::Share { .. } => None,
     });
-    for (output, used, target) in slowed.chain(held) {
-        let spare = capacity * (1.0 - f64::from(used));
+    for (output, used, target, most) in slowed.chain(held) {
+        let spare = (capacity * (1.0 - f64::from(used))).min(most);
         if spare > 0.0 {
             rows.push(Row {
                 target,
@@ -1804,6 +1854,9 @@ fn finish_rows(
             reverse: st.reverse,
             shifting: controls.shifting,
             pulling: controls.propulsive >= dead(),
+            turns_alone: controls.turns_alone,
+            drags_belt: controls.drags_belt,
+            judged: controls.judged,
             driving,
             locked,
             straight: controls.order.straight(),
@@ -1878,6 +1931,9 @@ struct Controls {
     hold_back: bool,
     ceiling: bool,
     shifting: bool,
+    turns_alone: Option<TurnGear>,
+    drags_belt: bool,
+    judged: bool,
     order: SteerOrder,
     clutch_open: bool,
     ratio: f32,
@@ -1909,10 +1965,33 @@ fn driver(
     // The tick's one order. A swap of ladders, below, needs both belts parked at rest, where no turn
     // moves them.
     let against = brake || requests_other_ladder(command, st.reverse);
+    let dir = if st.reverse { -1.0 } else { 1.0 };
+    // What first gear pulls from rest on the pedal, the most of any gear: the engaged one's own would
+    // change the tank's arc with every gear change.
+    let pull = {
+        let pedal = command.abs().min(1.0);
+        let launch = tp.launch_omega(pedal);
+        let ratio = tp.ratio(st.reverse, 1);
+        pedal_pull(tp, input.supply, pedal, launch..=launch, ratio)
+    };
+    let travel = if against {
+        Travel::Against
+    } else if requested && pull > 0.0 {
+        Travel::Onward {
+            dir,
+            passes_n: if st.shift_ticks > 0 {
+                0.0
+            } else {
+                pull.min((tp.steering).side_passes_n(input.supply.transmission_condition))
+            },
+        }
+    } else {
+        Travel::Free
+    };
     let mut order = tp.steer_order(
         input.steer,
         st.reverse,
-        super::driver::turn_limit(fp, input.sensed, against),
+        super::driver::turn_limit(fp, input.sensed, travel),
     );
     // The last of a stop: the slower belt of a geared turn, or the faster on side clutches, which tie
     // no difference, runs below first gear's idle speed. A tank going straight is refused a geared
@@ -1944,8 +2023,8 @@ fn driver(
     if staffed && at_rest && !taking_up {
         st.launch = LaunchState::Unchosen;
     }
-    let low = low.filter(|_| super::driver::low_gear(st, tp, input.speeds));
-    let dir = if st.reverse { -1.0 } else { 1.0 };
+    let turns_alone = low.and_then(|_| super::driver::low_gear(st, tp, input.speeds));
+    let low = low.filter(|_| turns_alone.is_some() && st.shift_ticks == 0);
     // A turn on the spot: the crank turns a tank that no longer rolls on along its gear, or goes round
     // a belt already at rest.
     let slower = (dir * input.speeds[0]).min(dir * input.speeds[1]);
@@ -2016,8 +2095,9 @@ fn driver(
         low.unwrap_or(input.throttle * dir).clamp(0.0, 1.0)
     };
     st.steer.follow(input.steer, &order, along);
+    let mut judged = false;
     if work && let Some(sensed) = input.sensed {
-        super::driver::choose(
+        judged = super::driver::choose(
             st,
             tp,
             fp,
@@ -2045,6 +2125,9 @@ fn driver(
         hold_back: asked > 0.0 || (travels && !shifting),
         ceiling: staffed,
         shifting,
+        turns_alone,
+        drags_belt: order.pulled().is_some() && !matches!(travel, Travel::Onward { .. }),
+        judged,
         order,
         clutch_open,
         ratio: tp.ratio(st.reverse, st.gear),
@@ -2221,8 +2304,7 @@ pub(crate) fn prepare_advance(
     });
     let inp = &controls.input;
     let st = &state.transmission;
-    let [left, right] = controls.order.shaft().map(|weight| weight as f32);
-    let shaft = controls.dir * (left * inp.speeds[0] + right * inp.speeds[1]);
+    let shaft = (controls.order).shaft_speed(controls.dir, inp.speeds);
     #[cfg(feature = "bitprobe")]
     let mut probe = input_probe(
         st,

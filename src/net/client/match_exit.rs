@@ -6,6 +6,7 @@
 //! - **LEAVE MATCH.** A [`LeaveMatch`] disconnects the link — the server sees the client go well
 //!   inside netcode's timeout, so the disconnect was delivered — the link is removed, and the
 //!   client is on the lobby screen with [`MatchClosed::Left`].
+//!   A warm-up rig that still stands then holds the loading screen until it falls.
 //! - **Server gone.** The server's app is dropped; the client keeps reconnecting until a retry
 //!   fired past the [`client_policy`] real-time reconnect budget fails, then closes the match as
 //!   ended on the lobby screen. Each client frame advances real time by [`SLOW_FRAME`] —
@@ -78,7 +79,7 @@ pub(super) fn client_app() -> App {
     crate::net::debris_stress::install_client(&mut app);
     // The tests mark the attempt initiated, so what the loading screen waits for never lands.
     hold_loading(&mut app);
-    // The lobby screen's card draws with the bundled font.
+    // The lobby's controls draw with the bundled font.
     app.add_plugins((crate::ui_font::plugin, crate::flow::plugin))
         .insert_state(AppState::Playing);
     install_connection_lifecycle(&mut app);
@@ -271,6 +272,36 @@ fn leave_match_disconnects_drops_the_link_and_returns_to_the_lobby() {
                 .is_none()
         );
     }
+}
+
+/// The rig a changed setting raises covers nothing in the match, and a player who leaves before it
+/// falls waits for it on the loading screen. In the Garage, which switches the camera that draws it
+/// off, it would never fall, and the next JOIN would build all it had left in one frame. Mutant: a
+/// screen derived from the first warm-up alone.
+#[test]
+fn a_rig_still_standing_holds_the_garage_back_and_never_the_match() {
+    let _udp = lock_real_udp_test();
+    let (mut server, mut client) = in_match();
+    let rig = client
+        .world_mut()
+        .spawn(crate::warm_up::Rig::fixture())
+        .id();
+    for _ in 0..LEAVE_FRAMES {
+        step(Some(&mut server), &mut client);
+        assert_eq!(flow(&client), Flow::InMatch);
+    }
+    client.world_mut().write_message(LeaveMatch);
+    for _ in 0..LEAVE_FRAMES {
+        step(Some(&mut server), &mut client);
+        assert_ne!(flow(&client), Flow::Lobby, "the rig still stands");
+    }
+    assert!(links(&mut client).is_empty(), "the left link is removed");
+    assert_eq!(flow(&client), Flow::Boot);
+    client.world_mut().despawn(rig);
+    for _ in 0..2 {
+        step(Some(&mut server), &mut client);
+    }
+    assert_eq!(flow(&client), Flow::Lobby);
 }
 
 /// A returning player must be told that the match's server was lost. Drive the shipped client
