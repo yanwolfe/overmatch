@@ -960,9 +960,9 @@ fn lane_offset(lane: u32, spacing: f32) -> Vec2 {
 }
 
 /// Why a tank a link states is not the one it brings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum StatementFault {
-    Refused(LoadoutRefusal),
+    Refused,
     AfterAdmission,
 }
 
@@ -984,43 +984,36 @@ fn receive_loadouts(
     >,
     lineup: Res<Lineup>,
     mut pending: ResMut<PendingClients>,
-    mut logged: Local<bevy::platform::collections::HashMap<Entity, StatementFault>>,
+    // Each fault is logged once per link: a peer can state tanks without end.
+    mut logged: Local<bevy::platform::collections::HashSet<(Entity, StatementFault)>>,
     mut commands: Commands,
 ) {
-    logged.retain(|link, _| links.contains(*link));
+    logged.retain(|(link, _)| links.contains(*link));
     for (link, remote) in &opened {
         info!("server: link {link} opened by {remote}; it has brought no tank yet");
     }
     for (link, remote, mut admitted, mut receiver, mut answer) in &mut links {
         for join in receiver.receive() {
-            let fault = if admitted {
-                StatementFault::AfterAdmission
-            } else {
-                match Loadout::admit(join, &lineup) {
-                    Ok(loadout) => {
-                        let tank = loadout.kind().id();
-                        info!("server: client connected: {remote} (link {link}), bringing {tank}");
-                        commands.entity(link).insert(loadout);
-                        pending.0.push(PendingJoin::new(link, remote.0));
-                        admitted = true;
-                        continue;
-                    }
-                    Err(refusal) => {
-                        answer.send::<SpawnChannel>(refusal);
-                        StatementFault::Refused(refusal)
-                    }
+            if admitted {
+                if logged.insert((link, StatementFault::AfterAdmission)) {
+                    warn!(
+                        "server: ignored a further tank of client {remote} (link {link}), which has brought one"
+                    );
                 }
-            };
-            // A peer that repeats itself is logged once.
-            if logged.insert(link, fault) != Some(fault) {
-                match fault {
-                    StatementFault::Refused(refusal) => {
+                continue;
+            }
+            match Loadout::admit(join, &lineup) {
+                Ok(loadout) => {
+                    let tank = loadout.kind().id();
+                    info!("server: client connected: {remote} (link {link}), bringing {tank}");
+                    commands.entity(link).insert(loadout);
+                    pending.0.push(PendingJoin::new(link, remote.0));
+                    admitted = true;
+                }
+                Err(refusal) => {
+                    answer.send::<SpawnChannel>(refusal);
+                    if logged.insert((link, StatementFault::Refused)) {
                         warn!("server: refused client {remote} (link {link}): {refusal}");
-                    }
-                    StatementFault::AfterAdmission => {
-                        warn!(
-                            "server: ignored a further tank of client {remote} (link {link}), which has brought one"
-                        );
                     }
                 }
             }
@@ -3305,9 +3298,19 @@ mod tests {
     #[test]
     fn initial_snapshots_cover_every_servo_before_first_publication() {
         let mut app = placement_app();
+        // As shipped, a frame's bots stand after its players: a bot first would keep the player
+        // waiting for the fixture's one spawn point. The order names the players' evaluation, since
+        // their commit is twice in this schedule and Bevy refuses an order against such a system.
         app.insert_resource(BotCount(1))
             .init_resource::<BotSpawns>()
-            .add_systems(Update, (spawn_bots, commit_bot_spawns).chain());
+            .add_systems(
+                Update,
+                (
+                    spawn_bots,
+                    commit_bot_spawns.after_ignore_deferred(spawn_pending_tanks),
+                )
+                    .chain(),
+            );
         join(&mut app, 1, crate::kind::fixture());
         app.update();
         let mut poses = app
