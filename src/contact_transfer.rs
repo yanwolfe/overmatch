@@ -91,6 +91,21 @@ pub(crate) struct ContactTransfer {
     pub(crate) friction: f32,
 }
 
+impl ContactTransfer {
+    /// The same point, read from its other body.
+    fn turned(self) -> Self {
+        Self {
+            reference: self.other,
+            reference_collider: self.other_collider,
+            other: self.reference,
+            other_collider: self.reference_collider,
+            normal: -self.normal,
+            impulse: -self.impulse,
+            ..self
+        }
+    }
+}
+
 /// A structural side's allocation-free view of a canonical solver manifold.
 #[derive(Clone, Copy)]
 pub(crate) struct ContactGroup<'a> {
@@ -125,19 +140,7 @@ impl Iterator for ContactGroup<'_> {
         let (&point, rest) = self.points.split_first()?;
         self.points = rest;
         self.running = &self.running[1..];
-        Some(if self.reversed {
-            ContactTransfer {
-                reference: point.other,
-                reference_collider: point.other_collider,
-                other: point.reference,
-                other_collider: point.reference_collider,
-                normal: -point.normal,
-                impulse: -point.impulse,
-                ..point
-            }
-        } else {
-            point
-        })
+        Some(if self.reversed { point.turned() } else { point })
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -369,6 +372,18 @@ impl ContactTransfers {
     /// Every solver constraint once, oriented from Avian's first body into its second.
     pub(crate) fn solver_groups(&self) -> impl Iterator<Item = &[ContactTransfer]> {
         (0..self.kept.len()).map(move |index| &self.points[self.points_of(index)])
+    }
+
+    /// Every solver point on a collider `face` admits, read from that collider's body, in solver
+    /// order: what a track's faces moved into what they met. A point between two such colliders is
+    /// read from each, its reference's body first.
+    pub(crate) fn on(
+        &self,
+        face: impl Fn(Entity) -> bool,
+    ) -> impl Iterator<Item = ContactTransfer> {
+        (self.solver_groups().flatten())
+            .flat_map(|&point| [point, point.turned()])
+            .filter(move |end| face(end.reference_collider))
     }
 }
 

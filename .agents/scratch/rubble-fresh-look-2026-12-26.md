@@ -2,6 +2,8 @@
 
 Subject: how loose pieces behave under a tank in the game; game state only.
 
+**Since proven:** the held pieces were what trapped the tanks. With every piece let go at 90 s, all four stuck tanks drove off within a second (#504). The branch is on `main`.
+
 ## For the owner
 
 **Land the branch as it is, and stop redesigning the contact.**

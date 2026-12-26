@@ -15,9 +15,9 @@
 //!   authored course geometry in fixture worlds.
 //!
 //! Standing solids outside TerrainMap (grayboxes, standing construction) are Avian colliders that
-//! [`super::contact::rubble::RubbleBodies`] snapshots for the sampled support, beside this field, loose
-//! pieces included (`super::contact::pin` judges which hold). The view's belt reads their drawn hulls
-//! through [`HullField`].
+//! [`super::contact::rubble::RubbleBodies`] snapshots for the sampled support, beside this field,
+//! loose pieces included (the belt's face carries those, `super::contact::run_face`). The view's
+//! belt reads their drawn hulls through [`HullField`].
 
 use bevy::math::{Dir3, Mat3, Quat, Vec2, Vec3};
 use bevy::prelude::Transform;

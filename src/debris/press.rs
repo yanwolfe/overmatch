@@ -12,9 +12,7 @@
 //! - a piece of one chunk whose material states its units (`fracture::Material::units`); a chunk
 //!   of other matter carries any press, and a piece of several breaks at its joints
 //!   ([`super::crumble`]);
-//! - in a step some body that moves presses it down: nothing else is ever let into it;
-//! - never in a step the pin holds it, or a pinned body presses it down: a pinned body gives
-//!   nothing back, so its contacts state no load (`track::contact::pin`).
+//! - in a step some body that moves presses it down: nothing else is ever let into it.
 //!
 //! * [`name`], inside the physics step: a yielding chunk's one group and one budget, over the
 //!   points that push it down from bodies that move. What it rests on stays rigid, so it is never
@@ -48,7 +46,6 @@ use crate::construction::breakage::{Breakage, LandingSet, PendingSplit, Piece};
 use crate::construction::fracture::sections::{Contact, Point};
 use crate::contact_transfer::{ContactGroup, ContactTransfers};
 use crate::cost::stages::{Stage, Stages, Work};
-use crate::track::contact::pin::Pins;
 
 /// How far a press has broken a piece's one chunk.
 #[derive(Component, Debug, Default)]
@@ -107,36 +104,25 @@ fn pushes_down(normal: Vec3) -> bool {
 /// The bodies a chunk meets, as its reading tells them apart.
 #[derive(bevy::ecs::system::SystemParam)]
 struct Others<'w, 's> {
-    pins: Res<'w, Pins>,
     bodies: Query<'w, 's, &'static RigidBody>,
     loose: Query<'w, 's, (), With<Piece>>,
 }
 
 impl Others<'_, '_> {
-    /// Whether the solver holds `body` still against the bodies it meets for the step.
-    fn pinned(&self, body: Entity) -> bool {
-        self.pins.get(body).is_some()
-    }
-
     /// Whether `body` moves as it is pushed.
     fn moves(&self, body: Entity) -> bool {
-        !self.pinned(body) && self.bodies.get(body).is_ok_and(RigidBody::is_dynamic)
+        self.bodies.get(body).is_ok_and(RigidBody::is_dynamic)
     }
 }
 
 /// What the bodies that move pressed a chunk down with through the step, along the normals of its
-/// contacts `groups`, N·s; `None` where none did, or a pinned body pressed it too (module doc).
+/// contacts `groups`, N·s; `None` where none did.
 fn pressed<'a>(groups: impl Iterator<Item = ContactGroup<'a>>, others: &Others) -> Option<f32> {
     let mut pressed = 0.0;
     for group in groups {
         for (point, held) in group.iter().zip(group.held()) {
-            if held > 0.0 && pushes_down(point.normal) {
-                if others.pinned(point.other) {
-                    return None;
-                }
-                if others.moves(point.other) {
-                    pressed += held;
-                }
+            if held > 0.0 && pushes_down(point.normal) && others.moves(point.other) {
+                pressed += held;
             }
         }
     }
@@ -281,7 +267,7 @@ fn read(mut p: Reading, mut pieces: Query<Loose, (With<DebrisPiece>, Without<Pen
             if let Strength::Yielding(yielding) = &mut *strength {
                 yielding.count(bounds);
             }
-            let chunk = lone(piece, breakage).filter(|_| !others.pinned(entity))?;
+            let chunk = lone(piece, breakage)?;
             let pressed = pressed(transfers.touching(entity), others)?;
             Some((entity, chunk, breakage, spin, pressed, strength))
         })
@@ -348,8 +334,8 @@ fn name(
             unreachable!("the yielding were kept");
         };
         yielding.named = None;
-        let Some(most) = yielding.most.filter(|_| !others.pinned(*entity)) else {
-            continue; // Its presses are not what asks too much, or the solver holds it still.
+        let Some(most) = yielding.most else {
+            continue; // Its presses are not what asks too much.
         };
         let mut points = Vec::new();
         for collider in &**colliders {
@@ -387,23 +373,21 @@ fn name(
 }
 
 pub(crate) fn sim_plugin(app: &mut App) {
-    // Without the belts' pass nothing is pinned, and the verdicts stay empty.
-    app.init_resource::<Pins>()
-        .add_systems(
-            PhysicsSchedule,
-            // After the bounds' other writers, so a step names its groups in one order.
-            name.in_set(PhysicsStepSystems::Solver)
-                .after(bound_contacts)
-                .before(SolverSystems::PrepareContactConstraints)
-                .run_if(not(resource_exists::<crate::ClientReplica>)),
-        )
-        .add_systems(
-            FixedPostUpdate,
-            // Before the landings, which write the pieces' seams: a lone chunk has none.
-            read.in_set(LandingSet)
-                .before(crumble_landings)
-                .run_if(not(resource_exists::<crate::ClientReplica>)),
-        );
+    app.add_systems(
+        PhysicsSchedule,
+        // After the bounds' other writers, so a step names its groups in one order.
+        name.in_set(PhysicsStepSystems::Solver)
+            .after(bound_contacts)
+            .before(SolverSystems::PrepareContactConstraints)
+            .run_if(not(resource_exists::<crate::ClientReplica>)),
+    )
+    .add_systems(
+        FixedPostUpdate,
+        // Before the landings, which write the pieces' seams: a lone chunk has none.
+        read.in_set(LandingSet)
+            .before(crumble_landings)
+            .run_if(not(resource_exists::<crate::ClientReplica>)),
+    );
 }
 
 #[cfg(test)]

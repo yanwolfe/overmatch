@@ -2124,23 +2124,24 @@ fn a_tank_too_soft_for_its_springs_rests_on_its_bump_stops() {
     );
 }
 
-/// Belt support lifts a driving hull onto loose pieces and carries it after stopping: a piece flat
-/// on the ground under its stations is pinned (`track::contact::pin`), and the sampled support
-/// bears on it as on ground, and on no piece the pin left free in that step: the belt's face meets
-/// a free one, and the support with it would carry the piece's share twice. A resting tank reads no
-/// support: it keeps its last contacts while the pin goes on judging, so its steps make no claim.
-/// Fails if a step's support bears on a free piece, or never on a piece. The pieces lie between the
-/// rigid side slices, so neither the slices nor the compression stops may supply their lift.
-/// FIXTURE DATA: two long pieces, height 0.1 m, each one eighth of the hull's mass; dimensions and
-/// positions otherwise come from its running gear. The lift magnitude remains an observation.
+/// The run faces lift a driving hull onto loose pieces and carry it after stopping
+/// (`track::contact::run_face`), and the sampled support bears on none of them in any step: with it
+/// the hull would take a piece's share twice. A piece spans many links and touches the run at few
+/// points. Mutant: rows that return only the load of the links they lie under, on which the hull
+/// stood 0.086 m below its height on the ground (MEASURED,
+/// `.agents/scratch/pin-need-verdict-2026-12-25.md`). The pieces lie between the shoe's rigid edges,
+/// so neither the edges nor the compression stops may supply their lift. FIXTURE DATA: two long
+/// pieces, height 0.1 m, each one eighth of the hull's mass; dimensions and positions otherwise
+/// come from its running gear. The lift magnitude remains an observation.
 #[test]
-fn a_driving_tank_rides_onto_loose_pieces_through_its_belt_support() {
-    use crate::track::contact::pin::Pins;
+fn a_driving_tank_rides_onto_loose_pieces_through_its_run_faces() {
+    use crate::contact_transfer::ContactTransfers;
+    use crate::track::contact::run_face::RunFace;
     use crate::track::side::Side;
     use crate::track::sim::TrackContacts;
     use avian3d::prelude::{
         AngularInertia, CenterOfMass, Collider, LinearVelocity, Mass, NoAutoAngularInertia,
-        NoAutoCenterOfMass, NoAutoMass, Position, RigidBody, Rotation, Sleeping,
+        NoAutoCenterOfMass, NoAutoMass, Position, RigidBody, Rotation,
     };
 
     let (mut app, tank) = booted_offline_sim();
@@ -2167,7 +2168,7 @@ fn a_driving_tank_rides_onto_loose_pieces_through_its_belt_support() {
         let width = (columns[2].0 - columns[0].0).abs() - geom.thickness * 4.0;
         assert!(
             width > 0.0,
-            "the fixture must fit between the rigid shoe-edge slices"
+            "the fixture must fit between the shoe's rigid edges"
         );
         let x = (columns[0].0 + columns[2].0) / 2.0;
         let center = at + rotation * Vec3::X * x;
@@ -2196,29 +2197,27 @@ fn a_driving_tank_rides_onto_loose_pieces_through_its_belt_support() {
             ))
             .id()
     });
-    // The last step's support on the pieces: whether it bore on one, after asserting it bore on
-    // none the pin left free in that step.
-    let carried_on_pieces = |app: &App| {
+    // The last step's upward momentum into the hull from the pieces through its run faces (N·s),
+    // after asserting that the sampled support bore on neither.
+    let lifted = |app: &App| {
         let world = app.world();
-        if world.get::<Sleeping>(tank).is_some() {
-            return false;
-        }
-        let pins = world.resource::<Pins>();
-        let on: Vec<Entity> = (world.get::<TrackContacts>(tank).unwrap().0.iter().flatten())
-            .filter_map(|c| c.collider.filter(|e| pieces.contains(e)))
-            .collect();
         assert!(
-            on.iter().all(|&piece| pins.get(piece).is_some()),
-            "the support carried the tank on a piece the pin left free in that step"
+            (world.get::<TrackContacts>(tank).unwrap().0.iter().flatten())
+                .all(|contact| contact.collider.is_none_or(|on| !pieces.contains(&on))),
+            "the sampled support bore on a loose piece"
         );
-        !on.is_empty()
+        (world.resource::<ContactTransfers>())
+            .on(|collider| world.get::<RunFace>(collider).is_some())
+            .filter(|point| pieces.contains(&point.other))
+            .map(|point| -point.impulse.y)
+            .sum::<f32>()
     };
-    let mut carried = false;
+    let mut carried = 0.0;
     let mut arrived = false;
     for _ in 0..(20 * FIXED_TICKS_PER_SECOND) {
         // Full requested power gives this support fixture its declared launch capability.
         drive_tick(&mut app, tank, 1.0, 0.0);
-        carried |= carried_on_pieces(&app);
+        carried += lifted(&app);
         let world = app.world();
         if world.get::<Position>(tank).unwrap().0.z > front + span {
             arrived = true;
@@ -2232,7 +2231,7 @@ fn a_driving_tank_rides_onto_loose_pieces_through_its_belt_support() {
         let moving_forward = app.world().get::<LinearVelocity>(tank).unwrap().0.z
             > crate::track::transmission::park_engage_speed();
         drive_tick(&mut app, tank, if moving_forward { -1.0 } else { 0.0 }, 0.0);
-        carried_on_pieces(&app);
+        carried += lifted(&app);
     }
     let settled = app.world().get::<Position>(tank).unwrap().0;
     assert!(
@@ -2242,7 +2241,10 @@ fn a_driving_tank_rides_onto_loose_pieces_through_its_belt_support() {
     );
     let rise = settled.y - at.y;
     println!("MEASURED driven hull rise {rise:.6} m over {height} m pieces");
-    assert!(carried, "the support never carried the tank on a piece");
+    assert!(
+        carried > 0.0,
+        "the run faces moved {carried} N s up into the hull"
+    );
     // Resolution: 0.1% of the raised surface's height excludes position roundoff.
     // A settled hull with no demand sleeps with the pieces and transfers nothing, so the rise is
     // the witness that the pieces still carry it.
@@ -3970,16 +3972,17 @@ fn stamp_drive_phase_end(mut clock: ResMut<DrivePhaseClock>) {
 /// the same sim without them. Windows, in order: the controlled tank parked on flat ground; parked
 /// beside a settled, sleeping pile 40 m ahead (200 pieces, then 1000); parked again after each pile
 /// is despawned; then driving at a fixed throttle over a one-layer carpet of pieces, every tick
-/// classed by whether a belt bore on a piece; then parked on that carpet. FIXTURE DATA: each piece
-/// a 0.5 × 0.25 × 0.5 m box at 1800 kg/m³, the rubble yard's brick density. Tick times (µs) are
-/// the whole `App::update`, with the driving phase's share ([`DrivePhaseClock`]); a window's price
-/// is its difference from the parked baseline. It asserts nothing about time; run it under the
-/// `perf` profile with the machine quiet.
+/// classed by whether a run face pressed a piece; then parked on that carpet. FIXTURE DATA: each
+/// piece a 0.5 × 0.25 × 0.5 m box at 1800 kg/m³, the rubble yard's brick density. Tick times (µs)
+/// are the whole `App::update`, with the driving phase's share ([`DrivePhaseClock`]); a window's
+/// price is its difference from the parked baseline. It asserts that the carpet was met and nothing
+/// about time; run it under the `perf` profile with the machine quiet.
 #[test]
 #[ignore = "a pricing bed, run on demand"]
 fn loose_pieces_priced_per_tick() {
+    use crate::contact_transfer::ContactTransfers;
     use crate::state::SimPhase;
-    use crate::track::sim::TrackContacts;
+    use crate::track::contact::run_face::RunFace;
     use avian3d::prelude::{
         AngularInertia, CenterOfMass, Collider, Mass, NoAutoAngularInertia, NoAutoCenterOfMass,
         NoAutoMass, Position, RigidBody, Rotation, Sleeping,
@@ -4124,7 +4127,7 @@ fn loose_pieces_priced_per_tick() {
         asleep(&app, &pieces),
         pieces.len()
     );
-    // Per class (flat before, a belt on a piece, flat after): tick and driving-phase times.
+    // Per class (flat before, a run on a piece, flat after): tick and driving-phase times.
     let mut classes: [(Vec<f64>, Vec<f64>); 3] = Default::default();
     let mut contacts = Vec::new();
     let end = at.z + 10.0 + 15.0 * 0.55 + 12.0;
@@ -4132,14 +4135,10 @@ fn loose_pieces_priced_per_tick() {
         let start = Instant::now();
         drive_tick(&mut app, tank, 0.35, 0.0);
         let micros = start.elapsed().as_secs_f64() * 1e6;
-        let bearing = app
-            .world()
-            .get::<TrackContacts>(tank)
-            .unwrap()
-            .0
-            .iter()
-            .flatten()
-            .filter(|c| c.collider.is_some_and(|e| pieces.contains(&e)) && c.load > 0.0)
+        let world = app.world();
+        let bearing = (world.resource::<ContactTransfers>())
+            .on(|collider| world.get::<RunFace>(collider).is_some())
+            .filter(|point| pieces.contains(&point.other) && point.impulse != Vec3::ZERO)
             .count();
         let class = if bearing > 0 {
             contacts.push(bearing as f64);
@@ -4155,9 +4154,10 @@ fn loose_pieces_priced_per_tick() {
             break;
         }
     }
+    assert!(!contacts.is_empty(), "the tank drove onto the carpet");
     for (label, (ticks, driving)) in [
         "driving on flat ground before the carpet",
-        "driving with a belt on a piece",
+        "driving with a run face on a piece",
         "driving on flat ground after the carpet",
     ]
     .iter()
@@ -4170,7 +4170,7 @@ fn loose_pieces_priced_per_tick() {
         );
     }
     println!(
-        "MEASURED belt contacts on pieces per tick on the carpet: {}",
+        "MEASURED run face points on pieces per tick on the carpet: {}",
         tick_price(&contacts)
     );
 

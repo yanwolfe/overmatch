@@ -89,7 +89,7 @@ COUNTS = ("awake", "avian.pairs", "avian.touching_pairs", "avian.points", "avian
           "work.belt_dispatches", "work.belt_partition_faces", "work.belt_partition_cells",
           "work.belt_partition_patches", "work.belt_terrain_samples")
 TIMES = ("tick_us", "net_us", "physics_us", "sleep_us", "tick_cpu_us", "belt_read_us",
-         "belt_settle_us", "belt_close_us", "pin_us",
+         "belt_settle_us", "belt_close_us", "belt_faces_us",
          "contacts_us", "bound_us", "contact_census_us", "phases_us.driving_us",
          "phases_us.physics_step_us", "phases_us.post_physics_us", "phases_us.fixed_update_us",
          "phases_us.fixed_gameplay_us", "avian.narrow_phase_us", "avian.broad_phase_us",
@@ -97,7 +97,7 @@ TIMES = ("tick_us", "net_us", "physics_us", "sleep_us", "tick_cpu_us", "belt_rea
          "avian.relax_velocities_us", "avian.integrate_velocities_us",
          "avian.integrate_positions_us", "avian.collider_tree_update_us", "avian.finalize_us")
 # Every quantity a trace tick must carry: the producer serializes each one, zero included.
-# The census's tanks held up by pieces through either belt channel, and that upward momentum
+# The census's tanks held up by pieces through their run faces, and that upward momentum
 # (src/net/contact_census.rs, `PieceLift`).
 PIECE_LIFT = ("contacts.piece_lift.tanks", "contacts.piece_lift.impulse_ns")
 READ = tuple(dict.fromkeys(("elapsed_s", "tanks") + PIECE_LIFT + COUNTS + CENSUS_LEAVES
