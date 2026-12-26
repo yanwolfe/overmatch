@@ -93,9 +93,10 @@
 //! An occluded-from-birth window can pass negative gates while never acquiring a swapchain texture
 //! or `ViewTarget`; its camera is skipped. MEASURED diagnosis and alternatives:
 //! `.agents/scratch/perf-2026-10-29/focus-gap-diagnosis.md`.
-//! [`count_drawn`] counts render frames with a `Camera3d` `ViewTarget`; frame rows carry that
-//! running `drawn` count via `Arc<AtomicU64>`. Analysis requires advancement on nearly every row.
-//! Pipelined rendering puts the count a frame behind, shifting the window without changing its rate.
+//! [`count_drawn`] counts render frames in which a 3D camera that is on has its `ViewTarget`; frame
+//! rows carry that running `drawn` count via `Arc<AtomicU64>`. Analysis requires advancement on
+//! nearly every row. Pipelined rendering puts the count a frame behind, shifting the window without
+//! changing its rate.
 //!
 //! # Offscreen mode (`OVERMATCH_WINDOW=offscreen`)
 //!
@@ -113,6 +114,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use bevy::camera::{Camera3d, ImageRenderTarget, RenderTarget};
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
+use bevy::render::camera::ExtractedCamera;
 use bevy::render::view::{ViewTarget, prepare_view_targets};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::ui::IsDefaultUiCamera;
@@ -252,7 +254,11 @@ pub fn client_plugin(app: &mut App) {
 }
 
 /// After `prepare_view_targets` inserts/removes `ViewTarget`; the module doc owns the drawn-frame gate.
-fn count_drawn(drawn: Res<DrawnFrames>, views: Query<(), (With<Camera3d>, With<ViewTarget>)>) {
+/// A camera that is off is not extracted, and keeps the target of its last frame.
+fn count_drawn(
+    drawn: Res<DrawnFrames>,
+    views: Query<(), (With<Camera3d>, With<ExtractedCamera>, With<ViewTarget>)>,
+) {
     if !views.is_empty() {
         drawn.0.fetch_add(1, Ordering::Relaxed);
     }

@@ -1,6 +1,7 @@
 //! The Garage's plugin in an app with no renderer, beside the player's camera and the plugins that
 //! draw a tank.
 
+use std::collections::HashSet;
 use std::f32::consts::TAU;
 use std::sync::MutexGuard;
 use std::time::Instant;
@@ -189,12 +190,14 @@ fn the_eye_opens_with_the_settings_changed_in_a_match() {
 /// on the stand, has its pipelines among the specimens, and the eye's own share of a pipeline's key is
 /// the player's view's, which the specimens are drawn in. The player relies on it: a pipeline that is
 /// not there is a freeze, or a missing floor or tank, as the start screen opens. Mutants: a part of the
-/// room with no specimen, an eye that is no `camera::window_view`, or one with no light of a sky.
+/// room with no specimen, an eye that is no `camera::window_view`, one with no light of a sky, or one
+/// whose light is made as the screen opens, which its first frame is drawn without.
 #[test]
 fn the_garage_draws_nothing_the_warm_up_lacks() {
     let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
+    let loaded: HashSet<_> = app.world().resource::<Assets<Image>>().ids().collect();
     app.world_mut().spawn(Rig::fixture());
     let mut drawn = Vec::new();
     for_each_tank(&mut app, |world, _, kind| {
@@ -205,10 +208,11 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
             key(world, view),
             "the eye's view, and the player's"
         );
-        assert!(
-            world.get::<EnvironmentMapLight>(eye).is_some(),
-            "no rig stands before the player's view has the sky's (`sky::settled`)"
-        );
+        let light = (world.get::<EnvironmentMapLight>(eye))
+            .expect("no rig stands before the player's view has the sky's (`sky::settled`)");
+        for map in [&light.diffuse_map, &light.specular_map] {
+            assert!(loaded.contains(&map.id()), "made as the screen opens");
+        }
         let warm = warm(world, view);
         for (mesh, asked) in shown(world, eye) {
             if !asked.seen {

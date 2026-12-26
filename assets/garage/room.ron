@@ -37,7 +37,7 @@
     ],
     exposure_ev100: (2.30, Derived("matches the pictures the owner approved: log2(180 / (1.6 x 1.2 x 2^4.25)), br2's lumens a watt, spot factor and exposure, Bevy's 1.2")),
     // What the tank gets from the lit room, for a hemispherical gradient: the room's mean luminance as a face looking up,
-    // level or down 1.4 m over the stand's place gathers it, over `nits`. The tank is not in it: its shadow is the game's
+    // level or down where the eye looks gathers it, over `nits`. The tank is not in it: its shadow is the game's
     // to add. The bake is Blender's, of overmatch-art's `garage/room-2.blend`: the two lamps above at 5,000 and 4,600
     // lumens, br2's other seven and its night.
     bounce: (
@@ -53,11 +53,11 @@
         fade: ((7.0, 12.0), StandIn("the walls: the floor thins into the dark from this many metres off the stand's place to this many")),
     ),
     stand: (
-        place: ((0.0, 7.1), Taste("stand: where on the floor the middle of a tank's length stands, muzzle to stern; br2's Tiger has its hull's origin there")),
+        place: ((0.0, 6.1), Taste("stand: where on the floor the middle of a tank's length stands, muzzle to stern; br2's Tiger, which the lamps are aimed at, has its own there")),
         faces: (180.0, Taste("stand: the tank's nose to the doorway, br2; degrees about up, from facing into the building")),
         // The largest tank the furniture leaves room for, from `place`, its height from the floor. The walk limits its length.
-        half_width: (2.2, Measured("a box grown 5 cm at a time in the exported room, which prints it: then the boots")),
-        ahead: (4.4, Measured("the same box, before the nose, the gun aside: then the table crate")),
+        half_width: (2.2, Measured("a box grown 5 cm at a time in the room with br2's furniture in it: then the boots")),
+        ahead: (3.4, Measured("the same box, before the nose, the gun aside: then the table crate")),
         height: (4.2, Measured("the same box: then the hall lamp")),
     ),
     // Where the eye goes: round a rectangle of the plan, between two heights over the floor.
@@ -65,7 +65,7 @@
         x: ((-3.2, 4.0), Taste("view: the rectangle the eye walks")),
         y: ((1.2, 12.6), Taste("view: the rectangle the eye walks")),
         height: ((1.15, 2.4), Taste("view: from a crouch to a step up")),
-        looks_at: (1.4, Taste("view: how high over the stand's place the eye always looks, metres")),
+        looks_at: ((0.0, 7.1, 1.4), Taste("view: the point the eye always looks at, amid the hull of br2's Tiger: its gun reaches a metre farther out than its stern")),
         clear: (0.4, Taste("view: how far inside the rectangle a tank has to end, metres, so that none comes into the eye")),
         lens: (39.4, Taste("view: vertical degrees")),
         opening: ((4.0, 1.9, 1.2), Derived("on the walk beside br2's Seat (4.42, 1.22, 1.18): .8 m from it, view turned 4 degrees")),

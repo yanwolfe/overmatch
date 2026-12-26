@@ -1175,14 +1175,14 @@ fn close_lost_match(
         "client: closing the link after {} attempts: {cause}",
         retry.attempts
     );
-    let reason = cause.to_string();
+    let told = cause.told().into_owned();
     // A refused join is a failed one, whatever its link reached before.
     let lost =
         retry.connected_once && !matches!(cause, super::matchmaking::ServerGone::Admission(_));
     let verdict = if lost {
-        super::matchmaking::MatchClosed::Ended(reason)
+        super::matchmaking::MatchClosed::Ended(told)
     } else {
-        super::matchmaking::MatchClosed::Unreachable(reason)
+        super::matchmaking::MatchClosed::Unreachable(told)
     };
     terminal.cause = Some(cause);
     terminal.lost = lost;
@@ -1281,9 +1281,7 @@ fn joining_label(attempts: u32) -> String {
 /// Terminal causes use the same label as connection progress, with network text sanitized.
 fn connection_label(retry: &ConnectRetry, terminal: &ClosedConnection) -> String {
     match &terminal.cause {
-        Some(cause) => {
-            super::matchmaking::connection_failure_label(&cause.to_string(), terminal.lost)
-        }
+        Some(cause) => super::matchmaking::connection_failure_label(&cause.told(), terminal.lost),
         None => screen_label(retry),
     }
 }

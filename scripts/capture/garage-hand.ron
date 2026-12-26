@@ -1,0 +1,53 @@
+// A capture plan (`dev_capture::plan::CapturePlan`): a hand works the start screen. It drags the room, picks
+// the next tank and the one before, ticks a region, joins, cancels, and joins again on a ticket that fails.
+// Hidden and silent, beside a matchmaker that answers so:
+//
+//   scripts/capture/garage-worker.py 8787 &
+//   OVERMATCH_CAPTURE=scripts/capture/garage-hand.ron OVERMATCH_API=http://127.0.0.1:8787 overmatch
+//
+// Times, size and places are capture configuration (ASSUMED), not game data: the places are the controls' in a
+// frame of this size.
+(
+    frames: (
+        out: "tmp/capture/garage-hand/hand.png",
+        at: [2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 24.0],
+        size: (1920, 1080),
+        scale_factor: 1.0,
+        gizmos: false,
+    ),
+    garage: [(at: 0.0, tank: "tiger_1")],
+    hand: [
+        // Take the room and draw it right, then down.
+        (at: 2.5, does: Move(700.0, 300.0)),
+        (at: 2.7, does: Press),
+        (at: 2.9, does: Move(900.0, 300.0)),
+        (at: 3.1, does: Move(1200.0, 300.0)),
+        (at: 3.3, does: Move(1200.0, 600.0)),
+        (at: 3.5, does: Release),
+        // The same on the region list, which must leave the room where it is.
+        (at: 4.5, does: Move(1500.0, 60.0)),
+        (at: 4.7, does: Press),
+        (at: 4.9, does: Move(1100.0, 300.0)),
+        (at: 5.1, does: Release),
+        // The next tank, and the one before.
+        (at: 6.5, does: Move(405.0, 1045.0)),
+        (at: 6.7, does: Press),
+        (at: 6.8, does: Release),
+        (at: 8.5, does: Move(55.0, 1045.0)),
+        (at: 8.7, does: Press),
+        (at: 8.8, does: Release),
+        // The first region's box.
+        (at: 10.3, does: Move(1386.0, 52.0)),
+        (at: 10.5, does: Press),
+        (at: 10.6, does: Release),
+        // JOIN, and CANCEL, which stands in its place.
+        (at: 12.3, does: Move(1851.0, 1045.0)),
+        (at: 12.5, does: Press),
+        (at: 12.6, does: Release),
+        (at: 14.5, does: Press),
+        (at: 14.6, does: Release),
+        // JOIN again, and wait for the ticket to fail.
+        (at: 16.5, does: Press),
+        (at: 16.6, does: Release),
+    ],
+)

@@ -93,7 +93,7 @@ pub(super) struct Walk {
     pub(super) x: Sourced<Span>,
     pub(super) y: Sourced<Span>,
     pub(super) height: Sourced<Span>,
-    pub(super) looks_at: Sourced<f32>,
+    pub(super) looks_at: Sourced<Place>,
     clear: Sourced<f32>,
     pub(super) lens: Sourced<f32>,
     pub(super) opening: Sourced<(f32, f32, f32)>,
@@ -116,7 +116,7 @@ impl TryFrom<(f32, f32)> for Spot {
 /// A place of the file, in the game's axes.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(try_from = "(f32, f32, f32)")]
-struct Place(Vec3);
+pub(super) struct Place(pub(super) Vec3);
 
 impl TryFrom<(f32, f32, f32)> for Place {
     type Error = &'static str;
@@ -255,7 +255,6 @@ impl Room {
             ("stand.half_width", stand.half_width.0),
             ("stand.ahead", stand.ahead.0),
             ("stand.height", stand.height.0),
-            ("walk.looks_at", walk.looks_at.0),
             ("walk.clear", walk.clear.0),
             ("walk.lens", walk.lens.0),
             ("drag", along),
@@ -273,6 +272,11 @@ impl Room {
         assert!(
             walk.lens.0 < 180.0,
             "{FILE}: walk.lens must be under 180 degrees"
+        );
+        let looks_at = walk.looks_at.0.0;
+        assert!(
+            walk.inside(Vec2::new(looks_at.x, -looks_at.z)) > 0.0,
+            "{FILE}: walk.looks_at must lie inside the walk"
         );
         assert!(
             super::eye::Eye::on(walk, walk.opening.0).is_some(),
@@ -442,13 +446,14 @@ mod tests {
         let file = include_str!("../../assets/garage/room.ron");
         let square = "faces: (180.0";
         assert!(file.contains(square), "fixture: {square}");
-        // FIXTURE: 10 m by 4.4 m stand square in the shipped room. Turned by 20 degrees a stern corner
-        // lies 5 sin 20 + 2.2 cos 20 = 3.78 m aside of the place, where the walk's edge is 3.2 m off,
-        // while the middles of that side and end lie 2.07 m and 1.71 m aside.
+        // FIXTURE: 4 m before the place, 5 m behind and 2.2 m to each side stand square in the
+        // shipped room. Turned by 20 degrees a stern corner lies 5 sin 20 + 2.2 cos 20 = 3.78 m
+        // aside of the place, where the walk's edge is 3.2 m off, while the middles of that side
+        // and end lie 2.07 m and 1.71 m aside.
         for (faces, crowds) in [(square, false), ("faces: (200.0", true)] {
             let room: Room = from_shipped_str(FILE, &file.replacen(square, faces, 1))
                 .unwrap_or_else(|error| panic!("{error}"));
-            let corner = room.crowding_corner(5.0, 5.0, 2.2);
+            let corner = room.crowding_corner(4.0, 5.0, 2.2);
             assert_eq!(corner.is_some(), crowds, "{faces}: {corner:?}");
         }
     }

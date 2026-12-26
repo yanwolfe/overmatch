@@ -7,8 +7,8 @@
 //! reconciled every frame with change-guarded writes. Clicks are one `PointerClick` observer over
 //! [`Target`]; hover is picking's own [`Hovered`].
 //!
-//! Strings from the network (city names, failure reasons) pass through [`printable`] before they
-//! reach `Text`: the bundled font has no fallback glyphs.
+//! City names, which come from the network, pass through [`printable`] before they reach `Text`: the
+//! bundled font has no fallback glyphs.
 
 use std::collections::BTreeSet;
 
@@ -68,7 +68,7 @@ pub(super) struct StatusLine;
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ListView {
     Loading,
-    Failed(String),
+    Failed(&'static str),
     Groups {
         groups: Vec<GroupView>,
         selection: BTreeSet<String>,
@@ -79,7 +79,7 @@ pub(super) enum ListView {
 
 /// Replace every character outside printable ASCII: common Latin-1 letters by their base letter,
 /// anything else by `?`.
-pub(in crate::net) fn printable(text: &str) -> String {
+fn printable(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             ' '..='~' => c,
@@ -475,7 +475,7 @@ fn spawn_group(
 fn list_view(lobby: &Lobby) -> ListView {
     match &lobby.locations {
         Locations::Loading => ListView::Loading,
-        Locations::Failed(reason) => ListView::Failed(reason.clone()),
+        Locations::Failed(told) => ListView::Failed(told),
         Locations::Loaded(response) => ListView::Groups {
             groups: picker::groups(response, &lobby.pings),
             selection: lobby.selection.clone(),
@@ -511,9 +511,9 @@ pub(super) fn refresh_list(
                 TextColor(TEXT_DIM),
             ));
         }
-        ListView::Failed(reason) => {
+        ListView::Failed(told) => {
             list.spawn((
-                Text::new(printable(reason)),
+                Text::new(*told),
                 font(&fonts.body, look.row_px.0),
                 TextColor(look::color(look.warn_srgba)),
             ));
@@ -552,13 +552,13 @@ pub(super) fn refresh_list(
 }
 
 /// Failed joins and lost servers share their wording across the lobby and direct screen.
-pub(in crate::net) fn connection_failure_label(reason: &str, lost: bool) -> String {
+pub(in crate::net) fn connection_failure_label(told: &str, lost: bool) -> String {
     let heading = if lost {
         "Match server lost"
     } else {
         "Couldn't join"
     };
-    format!("{heading}: {}", printable(reason))
+    format!("{heading}: {told}")
 }
 
 /// The status line's text and colour for the current lobby state.
@@ -571,14 +571,14 @@ fn status(lobby: &Lobby, now: f64) -> (String, Color) {
     if let (Some(label), Some(elapsed)) = (flow.progress_label(), flow.elapsed(now)) {
         return (format!("{label}  {}", ticket::clock_label(elapsed)), TEXT);
     }
-    if let Some(reason) = flow.failure() {
+    if let Some(told) = flow.failure() {
         return (
-            connection_failure_label(reason, false),
+            connection_failure_label(told, false),
             look::color(look.warn_srgba),
         );
     }
-    if let Some(reason) = flow.ended() {
-        return (connection_failure_label(reason, true), TEXT);
+    if let Some(told) = flow.ended() {
+        return (connection_failure_label(told, true), TEXT);
     }
     match &lobby.locations {
         Locations::Loaded(_) if lobby.selection.is_empty() => {
