@@ -1310,99 +1310,89 @@ fn contact_law_service_stop_publishes_capacity_and_reports_rollback() {
     );
 }
 
-/// Probe: a tank under W and a turn key from 25 km/h up a slope.
+/// Probe: each shipped tank sets off up a slope on every ground, straight and in a turn.
 #[test]
-fn climbing_turn_probe() {
+fn added_key_probe() {
     use avian3d::prelude::{Position, Rotation};
     for kind in crate::kind::shipped_kinds() {
         let name = kind.sheet().display_name.clone();
         for degrees in [0.0_f32, 5.0, 8.0, 10.0, 12.0, 15.0] {
-            for (keys, steer) in [("W+D", 1.0), ("W", 0.0)] {
-                let angle = degrees.to_radians();
-                let mut app =
-                    booted_driving_grid_dealing(driving_plane(angle), Some(Lineup::of(kind)));
-                start_fixed_clock(&mut app);
-                app.update();
-                let tank = app
-                    .world_mut()
-                    .query_filtered::<Entity, (With<Tank>, With<Controlled>)>()
-                    .single(app.world())
-                    .expect("one controlled tank");
-                {
+            let angle = degrees.to_radians();
+            let mut app = booted_driving_grid_dealing(driving_plane(angle), Some(Lineup::of(kind)));
+            start_fixed_clock(&mut app);
+            app.update();
+            let tank = app
+                .world_mut()
+                .query_filtered::<Entity, (With<Tank>, With<Controlled>)>()
+                .single(app.world())
+                .expect("one controlled tank");
+            for ground in ["sandy loam", "dirt", "sand", "mud"] {
+                for (keys, steer) in [("D,W", 1.0_f32), ("both", 1.0)] {
                     let types = crate::ground_types::GroundTypes::load_shipped();
-                    let ground = types
-                        .get(crate::terrain_surface::surface().base.ground.as_str())
-                        .contact();
+                    let contact = types.get(ground).contact();
                     let mut track = app
                         .world_mut()
                         .resource_mut::<crate::track::terrain::TrackField>();
                     let field = track.field.take().expect("boot builds terrain");
                     track.field = Some(
-                        field.with_ground(Some(crate::ground_field::GroundField::uniform(ground))),
+                        field.with_ground(Some(crate::ground_field::GroundField::uniform(contact))),
+                    );
+                    let rotation = Quat::from_rotation_x(angle);
+                    let rest = rest_height(app.world(), tank);
+                    let start = Vec3::new(100.0, 0.0, 0.0) + rotation * Vec3::Y * rest;
+                    drive_load::place(&mut app, tank, start, rotation, 0.0, 1);
+                    let read = |app: &BootedSim| {
+                        let world = app.world();
+                        let q = world.get::<Rotation>(tank).unwrap().0;
+                        let v = hull_motion(world, tank).dot(q * Vec3::NEG_Z) * 3.6;
+                        let st = &world
+                            .get::<crate::track::sim::TankTransmission>(tank)
+                            .unwrap()
+                            .0;
+                        let up = (world.get::<Position>(tank).unwrap().0 - start)
+                            .dot(rotation * Vec3::NEG_Z);
+                        (v, st.gear, st.shift_ticks, up, st.launch)
+                    };
+                    let mut line = String::new();
+                    let mut cuts = 0;
+                    let mut was = read(&app);
+                    for tick in 0..17 * FIXED_TICKS_PER_SECOND {
+                        let go = tick >= FIXED_TICKS_PER_SECOND;
+                        let w = go && (keys == "both" || tick >= 5 * FIXED_TICKS_PER_SECOND);
+                        let (thr, str) = (if w { 1.0 } else { 0.0 }, if go { steer } else { 0.0 });
+                        drive_tick(&mut app, tank, thr, str);
+                        let now = read(&app);
+                        if was.4 == crate::track::transmission::LaunchState::Unchosen
+                            && now.4 != was.4
+                        {
+                            println!(
+                                "TAKES {name} {ground} {degrees} {keys} gear {} at {:.2}: {:?}",
+                                now.1,
+                                tick as f32 / FIXED_TICKS_PER_SECOND as f32,
+                                app.world()
+                                    .get::<crate::track::driver::DriverSense>(tank)
+                                    .unwrap()
+                                    .reading
+                            );
+                        }
+                        cuts += u32::from(
+                            was.2 == 0 && now.2 > 0 && tick >= 9 * FIXED_TICKS_PER_SECOND,
+                        );
+                        if tick % (FIXED_TICKS_PER_SECOND / 2) == 0 {
+                            line += &format!(
+                                "{:.1}/{}{} ",
+                                now.0,
+                                now.1,
+                                if now.2 > 0 { "*" } else { "" }
+                            );
+                        }
+                        was = now;
+                    }
+                    println!(
+                        "ADDW {name} | {ground} | {degrees} | {keys} | up {:.1} m | {:.1} km/h | gear {} | {cuts} late cuts | {line}",
+                        was.3, was.0, was.1
                     );
                 }
-                let rotation = Quat::from_rotation_x(angle);
-                let rest = rest_height(app.world(), tank);
-                let start = Vec3::new(100.0, 0.0, 0.0) + rotation * Vec3::Y * rest;
-                let tp = kind_of(app.world(), tank).drivetrain().trans();
-                let speed = 25.0 / 3.6;
-                let gear = (1..=tp.gears_fwd.len() as u8)
-                    .rev()
-                    .find(|&g| {
-                        speed * tp.gears_fwd[usize::from(g - 1)] / tp.sprocket_radius
-                            > tp.peak_torque_rpm * crate::track::transmission::RPM_TO_RAD
-                    })
-                    .unwrap_or(1);
-                drive_load::place(&mut app, tank, start, rotation, speed, gear);
-                let read = |app: &BootedSim| {
-                    let world = app.world();
-                    let q = world.get::<Rotation>(tank).unwrap().0;
-                    let ahead = q * Vec3::NEG_Z;
-                    let v = hull_motion(world, tank).dot(ahead) * 3.6;
-                    let local = rotation.inverse() * ahead;
-                    let yaw = (-local.x).atan2(-local.z).to_degrees();
-                    let st = &world
-                        .get::<crate::track::sim::TankTransmission>(tank)
-                        .unwrap()
-                        .0;
-                    let up = (world.get::<Position>(tank).unwrap().0 - start)
-                        .dot(rotation * Vec3::NEG_Z);
-                    (v, -yaw, st.gear, st.shift_ticks, up)
-                };
-                let (mut slowest, mut cut) = (f32::INFINITY, None);
-                let mut line = String::new();
-                for tick in 0..14 * FIXED_TICKS_PER_SECOND {
-                    let before = read(&app);
-                    let settled = tick >= FIXED_TICKS_PER_SECOND;
-                    drive_tick(&mut app, tank, 1.0, if settled { steer } else { 0.0 });
-                    let now = read(&app);
-                    let t = tick as f32 / FIXED_TICKS_PER_SECOND as f32;
-                    if now.3 > 0 && cut.is_none() {
-                        cut = Some((t, before));
-                    }
-                    if now.3 == 0
-                        && let Some((at, was)) = cut.take()
-                    {
-                        println!(
-                            "CUT {name} {degrees} {keys} t={at:.2}..{t:.2} gear {} -> {} v {:.1} -> {:.1} yaw {:.0} -> {:.0}",
-                            was.2, now.2, was.0, now.0, was.1, now.1
-                        );
-                    }
-                    slowest = slowest.min(now.0);
-                    if tick % (FIXED_TICKS_PER_SECOND / 4) == 0 {
-                        line += &format!(
-                            "{:.0}/{}{} ",
-                            now.0,
-                            now.2,
-                            if now.3 > 0 { "*" } else { "" }
-                        );
-                    }
-                }
-                let end = read(&app);
-                println!(
-                    "CLIMB {name} {degrees} {keys}: slowest {slowest:.1} km/h, ends {:.1} km/h gear {} yaw {:.0} up {:.0} m | {line}",
-                    end.0, end.2, end.1, end.4
-                );
             }
         }
     }
