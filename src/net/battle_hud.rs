@@ -774,8 +774,9 @@ mod tests {
 
     /// The player reads the load beside the aim and the shells at the bottom while fighting, so no
     /// panel may lie over either, nor the card over the glass of the sight. Fixture: a small window
-    /// and a common one, with the reticle as it ships and as large as it goes. At the largest UI
-    /// scale the small window has no room for the card beside the glass.
+    /// and a common one, with the reticle as it ships and as large as it goes. The small window at
+    /// the largest UI scale is judged from outside alone: beside the glass it has no room for
+    /// the card or the seconds.
     #[test]
     fn the_loading_display_stands_clear_of_every_panel() {
         use crate::loading_hud::fixture;
@@ -783,14 +784,21 @@ mod tests {
         use crate::sight::SightMode;
         let largest = UiScalePercent(UiScalePercent::max()).factor();
         let widest = ReticleSizePercent(ReticleSizePercent::max());
-        for (width, height, scale, reticle) in [
-            (1280, 720, largest, ReticleSizePercent::default()),
-            (1280, 720, 1.0, widest),
-            (1920, 1080, 1.0, widest),
+        let both: &[_] = &[SightMode::ThirdPerson, SightMode::Gunner];
+        for (width, height, scale, reticle, modes) in [
+            (
+                1280,
+                720,
+                largest,
+                ReticleSizePercent::default(),
+                &both[..1],
+            ),
+            (1280, 720, 1.0, widest, both),
+            (1920, 1080, 1.0, widest, both),
         ] {
             let mut app = hud_layout_app(width, height, scale);
             let screen = Vec2::new(width as f32, height as f32);
-            for mode in [SightMode::ThirdPerson, SightMode::Gunner] {
+            for &mode in modes {
                 fixture::stand(app.world_mut(), mode, reticle, screen / scale);
                 settle_hud(&mut app);
                 let world = app.world_mut();
@@ -815,7 +823,7 @@ mod tests {
                         assert!(!overlaps(at, other), "{case}: {at:?} overlaps {other:?}");
                     }
                 }
-                if mode == SightMode::Gunner && scale == 1.0 {
+                if mode == SightMode::Gunner {
                     let card = hud_rect(world, shown[0]);
                     let nearest = (screen / 2.0).clamp(card.min, card.max);
                     assert!(

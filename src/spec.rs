@@ -2905,8 +2905,8 @@ TankSpec(
             ("Cannon", "refill.by names Gunner", |weapon| {
                 refilled_by(weapon, vec![Group::Single(Part::Gunner)]);
             }),
-            ("Cannon", "refill.by names Commander", |weapon| {
-                refilled_by(weapon, vec![Group::Single(Part::Commander)]);
+            ("Cannon", "refill.by names Engine", |weapon| {
+                refilled_by(weapon, vec![Group::Single(Part::Engine)]);
             }),
             ("Cannon", "56 shells for 55 places", |weapon| {
                 weapon.stowage[0].count = Sourced(46);
@@ -3615,7 +3615,7 @@ TankSpec(
             ),
             ("drive_controls", "drive_controls: NotRequired,", ""),
             ("fire", "fire: [Gunner, Breech],", ""),
-            ("load", "load: [Gunner],", ""),
+            ("load", "load: [Driver],", ""),
             (
                 "requires",
                 "travel: Continuous, requires: [Gunner]",

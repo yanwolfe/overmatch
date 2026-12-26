@@ -851,7 +851,7 @@ const WIRE_SURFACE: &[&str] = &[
 ];
 
 /// Pinned hash for the ordered wire surface and a direct handshake-fingerprint input.
-const WIRE_SURFACE_HASH: u64 = 0x4796bc1629d6d9db;
+const WIRE_SURFACE_HASH: u64 = 0xfcd710365a7cba43;
 
 // Wire coverage: `plugin_registrations_match_wire_surface` binds registration order and channel
 // semantics to `WIRE_SURFACE`; `wire_surface_is_pinned` binds that list to the handshake. Neither
@@ -866,7 +866,7 @@ const WIRE_SURFACE_HASH: u64 = 0x4796bc1629d6d9db;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0x1a37612ac661257a;
+const WIRE_TYPES_HASH: u64 = 0x0e237ee3844699a7;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's
@@ -1667,7 +1667,6 @@ mod tests {
         ("src/tank/loading.rs", "WeaponGate"),
         ("src/tank/loading.rs", "WeaponGateState"),
         ("src/tank/loading.rs", "ShellSupply"),
-        ("src/tank/loading.rs", "ShellSupplyWire"),
         ("src/tank/loading.rs", "Breech"),
         ("src/tank/loading.rs", "Loader"),
         ("src/tank/loading.rs", "Shell"),

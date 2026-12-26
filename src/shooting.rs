@@ -765,22 +765,18 @@ mod tests {
     }
 
     /// The game's damage model: every authority tank carries its weapons' state from its spawn on.
-    /// One without it must fail before it silently holds fire.
+    /// One without it must fail before it silently holds fire, even with no trigger held: `fire`
+    /// asks for the gate of every weapon on every tick, and the crew's work relies on it.
     #[test]
     fn a_tank_without_its_weapon_state_is_a_bug() {
-        for working in [false, true] {
-            let mut world = test_world();
-            let root = spawn_main_gun_rig(&mut world);
-            world.entity_mut(root).remove::<(WeaponGate, WeaponFuzes)>();
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if working {
-                    world.run_system_once(work_weapons).unwrap();
-                } else {
-                    world.run_system_once(fire).unwrap();
-                }
-            }));
-            assert!(result.is_err());
-        }
+        let mut world = test_world();
+        let root = spawn_main_gun_rig(&mut world);
+        *world.get_mut::<TankCommand>(root).unwrap() = TankCommand::default();
+        world.entity_mut(root).remove::<(WeaponGate, WeaponFuzes)>();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            world.run_system_once(fire).unwrap();
+        }));
+        assert!(result.is_err());
     }
 
     fn pause_test_app() -> App {

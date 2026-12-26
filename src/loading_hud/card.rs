@@ -735,7 +735,11 @@ pub(super) fn spawn_fixture(
     commands
         .spawn((
             root(),
-            root_node(block.size()),
+            place(
+                &root_node(block.size()),
+                SightMode::ThirdPerson,
+                block.width(),
+            ),
             Card {
                 fitted: Some(fitted),
             },
