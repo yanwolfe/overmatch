@@ -13,7 +13,7 @@ _Avoid_: match, game (when referring to the contest itself)
 The policy governing a Battle's teams, admission, spawn and respawn rules, eligible content, and victory condition.
 
 **Garage**:
-The persistent player context between Battles, where tanks and crews are configured and Progression is presented.
+The persistent player context between Battles, where tanks and crews are configured and Progression is presented. Today it is one row on the start screen that remembers the player's tank.
 
 **Progression**:
 Durable player advancement across Battles: unlocked tanks, tank improvements, crew development, currency, and tech-tree advancement.
@@ -74,7 +74,11 @@ One kind of tank: everything its folder says, read and checked before play. Ever
 _Avoid_: "the tank's sheet" for a build-wide one (no such tank exists; a sheet is one file of a kind)
 
 **Lineup**:
-The kinds a Battle deals to its tanks, in order. The game mode names them, and a client takes no tank of another.
+The kinds a Battle may field, in order. The game mode names them; players pick from them, bots are dealt them in turn, and a client takes no tank of another.
+
+**Loadout**:
+What a player brings to a match: today, the kind of their tank. The server admits it against the lineup once for each connection, and every tank it gives that player is of it.
+_Avoid_: garage (that is where the player chooses it)
 
 **Look**:
 What a client draws a kind with: its model, shoe, levels of detail and livery. The simulation reads none of it.

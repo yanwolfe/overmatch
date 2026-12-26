@@ -6,9 +6,9 @@ The owner chose the provisional mode in #220; #240 supplies its authority clock.
 ## Boundary decisions
 
 - An empty server is `BattlePhase::WaitingForPlayer`, with no deadline. The first
-  authenticated connection starts combat on that authority tick (#271). This is the
-  same connected-link arrival that previously started the fill-up clock.
-- A joining player gets one tank as soon as placement permits. Bots can already be
+  player admitted with the tank they bring starts combat on that authority tick (#271).
+  A connection that has brought none starts nothing (#489).
+- A joining player gets the tank they brought as soon as placement permits. Bots can already be
   present while the server waits; the first player releases them too. Late joins
   during open combat use the same placement rule. Instrument placement remains explicit.
 - Connections after late join closes are refused at the handshake
@@ -21,8 +21,8 @@ The owner chose the provisional mode in #220; #240 supplies its authority clock.
 - Results select the authority's winner, draw or no contest, remove tanks and flying
   rounds, and freeze the score. Connected links remain.
 - The results deadline increments the Battle number, resets score and spawn picks,
-  rebuilds the world and queues every connected player for a fresh life. With anyone
-  connected, that tick is already combat. Otherwise the new Battle waits for a player.
+  rebuilds the world and queues every admitted player for a fresh life in the tank they brought.
+  With one admitted, that tick is already combat. Otherwise the new Battle waits for a player.
   Combatant identities and life counters retain their server lifetime.
 
 Durations remain required mode data in `assets/modes/battle.ron`: combat, late join
@@ -120,6 +120,9 @@ retains the authenticated refusal through the terminal client state, so the
 joining screen or reconnect overlay shows its cause and stops retries. A
 matchmaking client returns to its lobby with that cause. A new connection after
 closure is refused even if it previously occupied this server.
+
+A connected client states its tank first (`src/net/admission/loadout.rs`). A tank outside the
+server's lineup is refused with `JoinRefusal::Loadout`, shown the same way.
 
 The Worker must deploy its `closed` support before a server using this cycle ships.
 The lane performs no deployment.

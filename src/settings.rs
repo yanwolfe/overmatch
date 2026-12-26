@@ -64,6 +64,11 @@ mod store;
 /// The page itself. Private to this module: composition roots reach it only through [`plugin`],
 /// which is what makes mounting the page without its entry declarer unrepresentable.
 mod ui;
+/// A scratch config directory, for a test of a file kept in it.
+#[cfg(test)]
+pub(crate) use store::tests::ScratchDir;
+/// Where the player's files are, and their write, for a file another module owns.
+pub(crate) use store::{location, save};
 /// The page's root, which the UI-ownership audit counts as an owner (`net::ui_ownership`).
 #[cfg(test)]
 pub(crate) use ui::SettingsCard;
@@ -2255,7 +2260,7 @@ fn save_on_request(
     if requests.read().count() == 0 {
         return;
     }
-    match store::save(path.0.as_deref(), &settings) {
+    match store::save(path.0.as_deref(), &*settings) {
         Ok(saved_path) => {
             status.0 = None;
             info!("settings: saved {}", saved_path.display());

@@ -549,6 +549,7 @@ fn a_destroyed_world_is_startup_again_at_next_battle_over_real_udp() {
     mode.combat = std::time::Duration::from_secs(8);
     mode.late_join = mode.combat;
     crate::net::server::install_battle(&mut server, mode);
+    server.add_observer(crate::net::admission::loadout::bring_fixture);
     finish(&mut server);
     let mut clients = vec![network_client(port, 1)];
     let mut fresh = None;

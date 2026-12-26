@@ -1,7 +1,8 @@
 //! The Battle mode's data, `assets/modes/battle.ron`: the one home of the mode's tunables, parsed
-//! and checked while an app is composed, so bad data stops startup. The game deals its tanks from
-//! the mode's [`Lineup`], offline and online; the server alone runs the mode's clock, its spawn
-//! distances and its respawn wait. A dev tool's lineup is the one kind its own data file names.
+//! and checked while an app is composed, so bad data stops startup. Every tank of the game is of the
+//! mode's [`Lineup`]: a player picks theirs, bots and offline scenes are dealt theirs. The server
+//! alone runs the mode's clock, its spawn distances and its respawn wait. A dev tool's lineup is the
+//! one kind its own data file names.
 
 use std::time::Duration;
 
@@ -25,7 +26,7 @@ struct Written {
 /// The checked mode.
 #[derive(Debug)]
 pub(crate) struct BattleMode {
-    /// The folder of each kind a Battle deals, in order.
+    /// The folder of each kind a Battle may field, in order.
     lineup: Vec<String>,
     pub(crate) spawn: SpawnRule,
     /// From a tank's knockout until its player's respawn opens.
@@ -43,7 +44,7 @@ pub(crate) struct SpawnRule {
     pub(crate) minimum_distance_m: f32,
 }
 
-/// The kinds this app deals, in its data's order; at least one. A client takes no tank of another
+/// The kinds this app may field, in its data's order; at least one. A client takes no tank of another
 /// kind: it asks for the views and sounds of these alone, before the first frame.
 #[derive(Resource)]
 pub(crate) struct Lineup(Vec<Kind>);
@@ -71,12 +72,19 @@ impl Lineup {
         Self(self.0.iter().map(Kind::share).collect())
     }
 
-    /// The kind of the `nth` tank, counted from 0. Past the last kind the order starts over.
+    /// The `nth` kind in order, counted from 0; past the last the order starts over. It is a tank
+    /// nobody picked: a bot's, an offline scene's, a new player's first.
     pub(crate) fn deal(&self, nth: usize) -> &Kind {
         &self.0[nth % self.0.len()]
     }
 
-    /// Each kind it deals, once.
+    /// The kind it fields at `place` among the shipped ones ([`Kind::place`]), which is what a peer
+    /// sends of one.
+    pub(crate) fn at_place(&self, place: u8) -> Option<&Kind> {
+        self.0.iter().find(|kind| kind.place() == place)
+    }
+
+    /// Each kind it fields, once.
     pub(crate) fn kinds(&self) -> impl Iterator<Item = &Kind> {
         let earlier =
             move |nth: usize, kind: &Kind| self.0[..nth].iter().any(|k| k.id() == kind.id());
@@ -85,7 +93,7 @@ impl Lineup {
             .map(|(_, kind)| kind)
     }
 
-    /// The contact radius (m) of the widest kind it deals: tanks set twice this apart clear each
+    /// The contact radius (m) of the widest kind it fields: tanks set twice this apart clear each
     /// other whichever kinds they are.
     pub(crate) fn contact_radius(&self) -> f32 {
         (self.0.iter())
@@ -112,7 +120,7 @@ impl Lineup {
     }
 }
 
-/// Deal every tank of this app from the shipped mode's lineup. Mounted after [`crate::kind::plugin`].
+/// Field every tank of this app from the shipped mode's lineup. Mounted after [`crate::kind::plugin`].
 pub(crate) fn plugin(app: &mut App) {
     let lineup = BattleMode::shipped().lineup(app.world().resource::<Kinds>());
     app.insert_resource(lineup);
@@ -180,12 +188,12 @@ impl BattleMode {
 mod tests {
     use super::*;
 
-    /// A Battle deals the kinds its mode names, each in its turn and from the first again after the
-    /// last. One it cannot deal is refused saying the file, the field and the folders there are:
+    /// A lineup deals the kinds its mode names, each in its turn and from the first again after the
+    /// last. One it cannot field is refused saying the file, the field and the folders there are:
     /// one that dropped or replaced a name would field other tanks than its data says. Fixture
     /// lineup: every shipped folder.
     #[test]
-    fn a_lineup_deals_the_named_kinds_in_order_and_refuses_one_it_cannot_deal() {
+    fn a_lineup_deals_the_named_kinds_in_order_and_refuses_one_it_cannot_field() {
         let kinds = crate::kind::shipped();
         let ids: Vec<&str> = crate::kind::shipped_ids().collect();
         assert!(ids.len() > 1, "the fixture needs two kinds");
@@ -201,7 +209,7 @@ mod tests {
         let refusal = |ids: &[&str]| {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| naming(ids).lineup(kinds)))
                 .err()
-                .expect("a lineup that cannot be dealt stops startup")
+                .expect("a lineup that cannot be fielded stops startup")
                 .downcast_ref::<String>()
                 .expect("a formatted refusal")
                 .clone()

@@ -37,6 +37,7 @@ use crate::{
         stages::{self, NamedCounts, NamedTimes},
     },
     debris::DebrisPiece,
+    kind::Kind,
     map::{InstanceRecord, MapManifest, Prototype},
     provenance::{Labelled, Provenance, with_shipped_policy},
     scatter::MapInstance,
@@ -172,6 +173,8 @@ impl Recipe {
 
 #[derive(Serialize)]
 struct Plan {
+    /// The kind it is made for, by its folder.
+    tank: String,
     spawn: [f32; 3],
     rotation: [f32; 4],
     /// DERIVED: how far the hull's nearest point stands from the face it meets, along the
@@ -187,13 +190,18 @@ struct Plan {
     panel: structure::Panel,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum End {
     Rest,
     Deadline,
     /// The target or the ram's one tank went, or another tank joined.
     WorldChanged,
+    /// The client brought a tank the plan is not made for, both by their folders.
+    OtherTank {
+        planned: String,
+        brought: String,
+    },
     ApproachTimeout,
 }
 
@@ -354,6 +362,15 @@ fn install_recipe(app: &mut App, recipe: Recipe) {
     app.add_systems(PostStartup, prepare);
 }
 
+/// The shipped pass at the fixture manifest's construction, installed as a server's is.
+#[cfg(test)]
+pub(super) fn install_fixture(app: &mut App) {
+    let mut recipe = shipped_recipe("governed");
+    recipe.instance = "brick_0001".into(); // Fixture construction in the manifest below.
+    app.insert_resource(crate::map::tests::construction_fixture_manifest());
+    install_recipe(app, recipe);
+}
+
 /// The tank's governed speed, m/s, and its ideal top-gear acceleration, m/s²:
 /// a = T_peak * top_reduction / (r * mass). DERIVED ideal run-up to a speed v: d = v²/(2a), which
 /// excludes terrain and rolling losses and, below top gear, overstates the distance; the recipe's
@@ -374,10 +391,11 @@ fn top_gear(spec: &TankSpec) -> (f32, f32) {
 }
 
 impl Recipe {
-    /// The run's plan for a tank of `spec` whose collision construction, posed at a spawn turn
-    /// about its root, has the points `points` gives.
+    /// The run's plan for the tank of the folder `tank`, of `spec`, whose collision construction,
+    /// posed at a spawn turn about its root, has the points `points` gives.
     fn plan(
         &self,
+        tank: &str,
         spec: &TankSpec,
         points: impl Fn(Quat) -> Vec<Vec3>,
         manifest: &MapManifest,
@@ -451,6 +469,7 @@ impl Recipe {
         }
         let spawn = spawn_pos(height, xz, stance);
         Ok(Plan {
+            tank: tank.to_owned(),
             spawn: spawn.to_array(),
             rotation: rotation.to_array(),
             runup_m,
@@ -462,7 +481,7 @@ impl Recipe {
     }
 }
 
-/// Plan for the tank the capture drives: the lineup's first, dealt to the first link to join. The
+/// Plan for the lineup's first kind, which the capture's client must bring ([`Ram::admit_tank`]). The
 /// map's synchronous publishers have flushed before PostStartup; no client is admitted yet.
 pub(super) fn prepare(
     mut ram: ResMut<Ram>,
@@ -474,6 +493,7 @@ pub(super) fn prepare(
     ram.plan = Some(
         ram.recipe
             .plan(
+                kind.id(),
                 kind.sheet(),
                 |turn| kind.body().collision_points(turn).collect(),
                 &manifest,
@@ -516,6 +536,24 @@ impl Ram {
             .expect("PostStartup checks the ram plan before the server admits clients");
         self.started = true;
         (plan.spawn.into(), Quat::from_array(plan.rotation))
+    }
+
+    /// A tank of another kind than the plan's ends the capture: its run-up and its stance were
+    /// derived for a tank that is not there.
+    pub(super) fn admit_tank(&mut self, brought: &Kind) {
+        let plan = (self.plan.as_ref())
+            .expect("PostStartup checks the ram plan before the server admits clients");
+        if plan.tank != brought.id() && self.done.is_none() {
+            error!(
+                "ram: planned for {}, and the client brought {}",
+                plan.tank,
+                brought.id()
+            );
+            self.done = Some(End::OtherTank {
+                planned: plan.tank.clone(),
+                brought: brought.id().to_owned(),
+            });
+        }
     }
 
     pub(super) fn json(&mut self) -> Value {
@@ -1017,7 +1055,7 @@ mod tests {
             // Fixture: absent and graybox targets.
             recipe.instance = instance.into();
             let error = recipe
-                .plan(&spec, fixture_points, &manifest, None)
+                .plan("fixture", &spec, fixture_points, &manifest, None)
                 .err()
                 .expect("unusable target refused")
                 .to_string();
@@ -1027,14 +1065,18 @@ mod tests {
             );
         }
         recipe.instance = "brick_0001".into(); // Fixture construction from the manifest owner.
-        assert!(recipe.plan(&spec, fixture_points, &manifest, None).is_ok());
+        assert!(
+            recipe
+                .plan("fixture", &spec, fixture_points, &manifest, None)
+                .is_ok()
+        );
         // Fixture: finite input whose derived run-up cannot fit.
         recipe.contact = Contact::Governed {
             minimum_fraction: 0.95,
             runup_margin: f64::MAX,
         };
         let error = recipe
-            .plan(&spec, fixture_points, &manifest, None)
+            .plan("fixture", &spec, fixture_points, &manifest, None)
             .err()
             .expect("unreachable route refused")
             .to_string();
@@ -1062,7 +1104,9 @@ mod tests {
             at_most_m_s: 1.0,
         };
         let turned = |turn: Quat| (fixture_points(turn).into_iter().map(|p| turn * p)).collect();
-        let plan = recipe.plan(&spec, turned, &manifest, None).unwrap();
+        let plan = recipe
+            .plan("fixture", &spec, turned, &manifest, None)
+            .unwrap();
         let (instance, _) = recipe.construction(&manifest).unwrap();
         let pose = Transform::from_isometry(instance.pose.at_height(0.0));
         let direction = recipe.rotation() * Vec3::NEG_Z;
@@ -1082,7 +1126,7 @@ mod tests {
             within_m_s: 0.5,
             runup_margin: 1.0,
         };
-        let error = recipe.plan(&spec, turned, &manifest, None).err();
+        let error = recipe.plan("fixture", &spec, turned, &manifest, None).err();
         let error = error
             .expect("an unreachable held speed is refused")
             .to_string();
@@ -1094,15 +1138,12 @@ mod tests {
     #[test]
     fn startup_retains_the_plan_without_starting_capture() {
         let mut app = App::new();
-        let mut recipe = shipped_recipe("governed");
-        recipe.instance = "brick_0001".into(); // Fixture construction in the manifest below.
         // Route admission reads the tank's kind for its spawn stance; no rig is spawned.
         let lineup = crate::battle_mode::BattleMode::shipped().lineup(crate::kind::shipped());
-        app.insert_resource(crate::map::tests::construction_fixture_manifest())
-            .insert_resource(lineup)
+        app.insert_resource(lineup)
             .init_resource::<ContactTransfers>()
             .init_resource::<BoundAccount>();
-        install_recipe(&mut app, recipe);
+        install_fixture(&mut app);
         app.world_mut().run_schedule(PostStartup);
         let ram = app.world().resource::<Ram>();
         assert!(ram.plan.is_some());
@@ -1170,6 +1211,7 @@ mod tests {
     fn armed() -> Ram {
         let mut ram = Ram::new(shipped_recipe("governed"));
         ram.plan = Some(Plan {
+            tank: "fixture".into(),
             spawn: [0.0; 3],
             rotation: [0.0, 0.0, 0.0, 1.0],
             runup_m: 1.0,

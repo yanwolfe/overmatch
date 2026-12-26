@@ -71,8 +71,8 @@ start_server() {
 
 # Start a direct child so cleanup owns the actual client PID, including the second client.
 start_client() {
-  local base="$1" duration_s="$2" fields="$3"
-  printf '(duration_s: %s, %s)\n' "$duration_s" "$fields" >"$OUT/$base.harness.ron" || return 1
+  local base="$1" tank="$2" duration_s="$3" fields="$4"
+  printf '(tank: "%s", duration_s: %s, %s)\n' "$tank" "$duration_s" "$fields" >"$OUT/$base.harness.ron" || return 1
   env SPIKE_WORKLOAD_READY="$READY" OVERMATCH_HARNESS="$OUT/$base.harness.ron" SPIKE_LATENCY_MS=80 SPIKE_JITTER_MS=10 \
     SPIKE_COST_TRACE="$OUT/$base.jsonl" SPIKE_COST_WARMUP_S="$WARMUP_S" \
     "$CLIENT" >"$OUT/$base.client.log" 2>&1 &
@@ -90,7 +90,7 @@ for scenario in "${SCENARIOS[@]}"; do
   fi
   duration_s="$DURATION_S"
   fields='drive: Fire(secondary: true)'
-  second=
+  second= tank=tiger_1
   case "$scenario" in
     idle1) fields='drive: Idle' ;;
     fire2) second='drive: Fire(secondary: true)' ;;
@@ -99,11 +99,12 @@ for scenario in "${SCENARIOS[@]}"; do
   esac
   scenario_failed=0
   if [[ -n "$second" ]]; then
-    if start_client "${scenario}b" "$duration_s" "$second"; then CB=$CLIENT_PID
+    tank=t_34_85
+    if start_client "${scenario}b" tiger_1 "$duration_s" "$second"; then CB=$CLIENT_PID
     else scenario_failed=1; fi
     [[ "$scenario" != armor1 ]] || sleep 1 # ASSUMED target admission lead.
   fi
-  if start_client "$scenario" "$duration_s" "$fields"; then CA=$CLIENT_PID
+  if start_client "$scenario" "$tank" "$duration_s" "$fields"; then CA=$CLIENT_PID
   else scenario_failed=1; fi
   if [[ "$scenario_failed" -ne 0 ]] || ! await_harness_slots "$READY" "$CA" "$OUT/$scenario.client.log" "$CB" "$OUT/${scenario}b.client.log"; then
     failed=1

@@ -155,7 +155,7 @@ fn foreign_tank_state_ends_the_match_with_its_cause() {
     assert_eq!(refusal, TankRefusal::Transmission(ForeignState::Steering));
 }
 
-/// A client takes a tank only of a kind its lineup deals, stated before the tank's other parts and
+/// A client takes a tank only of a kind its lineup fields, stated before the tank's other parts and
 /// never changed: it has loaded no view and no sounds for another, a tank of no kind answers no
 /// reader, and a changed one would index its first body by another's servos and gears.
 #[test]
@@ -172,7 +172,7 @@ fn a_tank_whose_kind_does_not_hold_ends_the_match_with_its_cause() {
     });
     assert_eq!(
         refusal,
-        TankRefusal::Undealt {
+        TankRefusal::NotFielded {
             place: other.place(),
         }
     );

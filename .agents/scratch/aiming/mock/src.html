@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Real tank sights</title>
+<meta name="claude:search" content="An interactive mock of five tank gunner's sights: T-34-85, Tiger I, M60A1, Leopard 2 and the one in the game today. Drag to aim, scroll or use the laser for the range, fire, and see where the round lands, standing or driving. Dark green page with a round glass, side and top drawings. Also: gunsight simulator, reticle demo.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=PT+Sans+Narrow:wght@700&family=PT+Sans:wght@400;700&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#28311f;--deep:#1a2014;--ink:#f1eedd;--soft:#c5c9ad;--hot:#ff8f3a;--line:#56623f}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "PT Sans",system-ui,sans-serif;overflow-x:clip}
+header,main>*{max-width:1240px;margin-inline:auto;padding-inline:max(16px,3vw)}
+header{padding-block:18px 12px}
+h1,h2{font-family:"PT Sans Narrow","Arial Narrow",sans-serif;line-height:1.05;margin:0}
+h1{font-size:clamp(30px,4vw,42px)}h2{font-size:28px}
+header p{margin:6px 0 0;max-width:70ch;color:var(--soft)}
+#wrap{position:relative;background:#000;max-width:none;padding:0}
+#v{display:block;width:100%;height:min(calc(100vh - 320px),62vw);min-height:320px;touch-action:none;cursor:grab}
+#wrap:fullscreen #v{height:100vh}#v:active{cursor:grabbing}#v:focus-visible{outline:3px solid var(--hot);outline-offset:-3px}
+#say{position:absolute;left:0;right:0;bottom:10px;text-align:center;font-weight:700;pointer-events:none;text-shadow:0 0 4px #000,0 0 8px #000;padding-inline:16px}
+#bar{display:flex;flex-wrap:wrap;gap:12px 26px;padding-block:14px;align-items:end}
+fieldset{border:0;margin:0;padding:0}legend{padding:0 0 4px;font-size:14px;color:var(--soft)}
+.seg{display:flex;flex-wrap:wrap}
+button{font:700 16px/1 "PT Sans",sans-serif;min-height:44px;padding:0 14px;border:1px solid var(--line);background:var(--deep);color:var(--ink);cursor:pointer;margin:0 -1px 0 0}
+button[aria-pressed=true]{background:var(--ink);color:var(--deep);border-color:var(--ink)}
+button:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+[hidden]{display:none!important}#las{color:#ff6a55}#ready{position:absolute;top:10px;left:0;right:0;text-align:center;font-weight:700;color:var(--hot);pointer-events:none;text-shadow:0 0 4px #000,0 0 8px #000}#fire{background:var(--hot);border-color:var(--hot);color:#1d1206;padding-inline:26px}
+#rng{min-width:92px;display:grid;place-items:center;border:1px solid var(--line);font-weight:700;margin-right:-1px;font-variant-numeric:tabular-nums}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:22px 32px;padding-block:20px 26px}
+.two svg{display:block;width:100%;height:170px;background:var(--deep)}
+.two p{margin:8px 0 0;color:var(--soft)}.two h2{font-size:22px;margin-bottom:8px}
+text{font:14px "PT Sans",sans-serif;fill:var(--ink)}
+#more{background:var(--deep);max-width:none}#more>div{max-width:1240px;margin:auto;padding:28px max(16px,3vw) 40px}
+table{border-collapse:collapse;width:100%;margin-top:14px}td,th{text-align:left;vertical-align:top;padding:10px 14px 10px 0;border-top:1px solid var(--line)}th{color:var(--soft);font-weight:400;font-size:14px;border:0}
+@media(max-width:600px){thead{display:none}tr{display:block;border-top:1px solid var(--line);padding:8px 0}td{display:block;border:0;padding:2px 0}td:first-child{font-weight:700}}
+#src{color:var(--soft);font-size:14px;margin:18px 0 0;max-width:90ch}a{color:var(--ink)}
+</style></head><body>
+<header><h1>Aiming through the tank's own sight</h1><p id="how"></p></header>
+<main>
+<div id="wrap"><canvas id="v" tabindex="0" aria-label="View through the gunner's sight. Arrow keys aim, plus and minus set the range, L fires the laser, Z changes the lens, space fires."></canvas><div id="ready"></div><div id="say" aria-live="polite"></div></div>
+<div id="bar">
+<fieldset><legend>Sight</legend><div class="seg" id="sys"></div></fieldset>
+<fieldset id="lensF"><legend>Look through (Z)</legend><div class="seg" id="lens"></div></fieldset>
+<fieldset><legend>Range set</legend><div class="seg"><button id="dn" aria-label="Less range">−</button><span id="rng"></span><button id="up" aria-label="More range">+</button><button id="las">Laser (L)</button></div></fieldset>
+<fieldset><legend>Target is at</legend><div class="seg" id="dist"></div></fieldset>
+<fieldset><legend>Target</legend><div class="seg" id="foe"></div></fieldset>
+<fieldset><legend>Your tank</legend><div class="seg" id="me"></div></fieldset>
+<div class="seg"><button id="fire">Fire</button><button id="full">Full screen</button></div>
+</div>
+<div class="two">
+<div><h2>From the side</h2><svg id="side"></svg><p id="sideT"></p></div>
+<div><h2>From above</h2><svg id="top"></svg><p id="topT"></p></div>
+</div>
+<div id="more"><div><h2>What each step added</h2>
+<table><thead><tr><th>Sight</th><th>Who finds the range</th><th>What setting it does</th><th>While driving</th></tr></thead><tbody>
+<tr><td>T-34-85 and Tiger I telescope</td><td>Your eye, against the size of the target</td><td>The marks move. You lift the gun.</td><td>Everything bounces with the hull.</td></tr>
+<tr><td>M60A1, two lenses 2 m apart</td><td>You turn a knob until the double image is one</td><td>Shafts and cams lift the gun. The mark stays on the target.</td><td>Still bounces. Stop to range and fire.</td></tr>
+<tr><td>Leopard 2, laser and computer</td><td>A laser, in an instant</td><td>The computer lifts the gun, turns it for the sight's offset and leads a moving target.</td><td>You steer a steadied mirror. The gun follows, and the round leaves only when it has caught up.</td></tr>
+<tr><td>Roof periscopes of the T-34's crew</td><td colspan="2">Nobody: they are for looking around, wide and without magnification.</td><td>Turned by hand.</td></tr>
+<tr><td>Backup telescope of a modern tank</td><td>Your eye</td><td>The marks move, as in the T-34.</td><td>For when the main sight is out.</td></tr>
+</tbody></table>
+<p id="src">T-34: marks, range scale, offset (355 mm left, 20 mm up) and way of working are from the 1944 T-34 manual, for the TSh-15; the TSh-16 is taken to work alike. Tiger: moving marks, turning ring and 4-mil spacing are from a study of its manual D 656/22; the offset (40 cm) and ring layout are guesses. Both are lined up at 1000 m here. M60A1: the double image, the shafts to the computer and the 2.1 m between the lenses are from crew and collector accounts; magnifications, fields and marks are guesses, and in the real tank the commander ranged while the gunner fired. Leopard 2: the steered mirror, 12 times and 5 degrees, and the laser's 10 m steps to 9990 m are from published descriptions; the 4 times heat picture, the marks and the offsets are guesses. Rounds of the later two are from general knowledge. The mock leads by the target's true speed once you laser it.</p>
+</div></div>
+</main>
+<script>
+{
+const IMG={tiger:"@@tiger@@",t34:"@@t34@@"};
+const $=i=>document.getElementById(i),rad=Math.PI/180,deg=180/Math.PI,MIL=.06;
+const SYS={
+ t34:{name:"T-34-85, 1944",v:792,k:1.02e-4,off:.355,up:.02,hold:"gun",a0:2.1,trav:25,elev:1.5,foe:"tiger",d:600,r:0,step:50,lens:[["4×",16]],how:"Drag to aim, scroll to set the range, space fires. Set 600, watch the marks sink, then lift the gun until the big mark is back on the tank."},
+ tiger:{name:"Tiger I, 1942",v:773,k:.99e-4,off:.40,up:.05,hold:"gun",a0:0,trav:12,elev:1.5,foe:"t34",d:600,r:0,step:50,lens:[["2.5×",25]],how:"Drag to aim, scroll to set the range, space fires. The ring turns to the range you set, and the triangles sink with it."},
+ m60:{name:"M60A1, 1960s",v:1478,k:.7e-4,off:-.6,up:.5,hold:"view",trav:24,elev:4,foe:"t34",d:1000,r:400,step:20,base:2.13,lens:[["Rangefinder",4,"rf"],["Gun sight 8×",8]],how:"You see the tank twice, once through each of two lenses. Scroll until the two pictures are one: that is the range. Then press Z for the gun sight, put the cross on the tank and fire."},
+ leo:{name:"Leopard 2, 1979",v:1650,k:.35e-4,off:-.7,up:.7,hold:"view",steady:1,trav:40,elev:30,foe:"t34",d:2000,r:1000,step:50,lens:[["Day 12×",5],["Heat 4×",15,"th"],["Heat 12×",5,"th"]],how:"Put the cross on the tank, press L for the laser, then fire. Let both tanks drive: the view stays calm, and the gun does the work."},
+ now:{name:"Game today",v:792,k:1.02e-4,off:0,up:0,hold:"view",wide:1,trav:25,elev:1.5,foe:"tiger",d:600,r:600,step:50,lens:[["4×",16]],how:"Scroll and the gun moves while the view stays put. The sight looks straight out of the gun."}};
+const Z=1000,EYE=2.05,DT=1/64,DISTS=[100,300,600,1000,1500,2000,3000],FACE={tiger:1,t34:-1};
+const S={sys:"t34",lens:0,d:600,range:0,aim:{y:0,p:0},gun:{y:0,p:0},me:"still",foe:"still",tx:0,dir:1,om:0,shell:null,holes:[],kick:0,ready:0,wait:0,flash:0,t:0};
+const T=()=>SYS[S.sys],L=()=>T().lens[S.lens],gunHeld=()=>T().hold==="gun";
+const step=(s,k)=>{s.vy-=9.81*DT;const v=Math.hypot(s.vx,s.vy,s.vz),f=1/(1+k*v*DT);s.vx*=f;s.vy*=f;s.vz*=f;s.x+=s.vx*DT;s.y+=s.vy*DT;s.z+=s.vz*DT};
+for(const t of Object.values(SYS)){t.tab=[[0,0,0]];for(let a=.03;a<9&&t.tab.at(-1)[0]<5200;a+=.03){const s={x:0,y:0,z:0,vx:0,vy:t.v*Math.sin(a*rad),vz:t.v*Math.cos(a*rad)};let p,n=0;do{p={...s};step(s,t.k);n++}while(s.y>0);const f=p.y/(p.y-s.y);t.tab.push([p.z+(s.z-p.z)*f,a,(n-1+f)*DT])}}
+const look=(t,r,c)=>{const b=t.tab;for(let i=1;i<b.length;i++)if(r<=b[i][0]){const p=b[i-1],q=b[i];return p[c]+(q[c]-p[c])*(r-p[0])/(q[0]-p[0])}return b.at(-1)[c]},theta=(t,r)=>look(t,r,1);
+const bump=t=>S.me==="still"?{y:0,p:0}:{y:.3*Math.sin(t*2.7),p:.75*Math.sin(t*4.1)+.4*Math.sin(t*7.7+1)};
+const corr=()=>{const t=T(),r=gunHeld()?Z:Math.max(200,S.range);return{y:-t.off/r*deg+(t.steady?S.om*look(t,S.range,2):0),p:t.up/r*deg+theta(t,S.range)}};
+const want=()=>{const q=corr();return{y:S.aim.y+q.y,p:S.aim.p+q.p}};
+const gunW=()=>{const b=T().steady?{y:0,p:0}:bump(S.t);return{y:S.gun.y+b.y,p:S.gun.p+b.p}};
+const mark=()=>{if(T().steady)return{...S.aim};const g=gunW(),q=corr();return{y:g.y-q.y,p:g.p-q.p}};
+const say=m=>{$("say").textContent=m},LY=()=>EYE+T().up;
+const foeAt=()=>({y:Math.atan((S.tx+T().off)/S.d)*deg,p:Math.atan((1.3-LY())/S.d)*deg});
+function reset(){S.tx=0;S.dir=FACE[T().foe];S.om=0;S.aim=foeAt();S.gun=want();S.holes=[];S.shell=null;S.wait=0}
+function pick(k){S.sys=k;const t=T();S.lens=0;S.d=t.d;S.range=t.r;reset();say("");ui()}
+function setRange(r){r=Math.max(0,Math.min(5000,r));if(gunHeld())S.aim.p-=theta(T(),r)-theta(T(),S.range);S.range=r;ui()}
+const pics={};for(const n in IMG){const i=new Image();i.src=IMG[n];i.onload=()=>{const mk=()=>{const c=document.createElement("canvas");c.width=1080;c.height=420;return c},a=mk(),g=a.getContext("2d");g.drawImage(i,0,0);const q=g.getImageData(0,0,1080,420),al=q.data.slice(),h=mk();for(let j=0;j<q.data.length;j+=4){const y=Math.floor(j/4320),l=Math.min(255,130+(q.data[j]+q.data[j+1]+q.data[j+2])*.42+(y>240?45:0));q.data[j]=q.data[j+1]=q.data[j+2]=l}h.getContext("2d").putImageData(q,0,0);pics[n]={i,h,a:al}}}
+const flip=()=>S.dir!==FACE[T().foe];
+const solid=(x,y)=>{const p=pics[T().foe];if(!p)return false;const u=Math.round(((x-S.tx)*(flip()?-1:1)+4.5)*120),v=Math.round(210-(y-1.35)*120);return u>=0&&u<1080&&v>=0&&v<420&&p.a[(v*1080+u)*4+3]>90};
+function laser(){if(!T().steady)return;const m=mark(),x=-T().off+Math.tan(m.y*rad)*S.d,y=LY()+Math.tan(m.p*rad)*S.d;S.flash=1;S.om=0;
+ if(solid(x,y)){if(S.foe==="drive")S.om=S.dir*8*S.d/(S.d*S.d+S.tx*S.tx)*deg;setRange(Math.round(S.d/10)*10);say("")}else if(m.p<-.02){const z=LY()/Math.tan(-m.p*rad);if(z<9990){setRange(Math.round(z/10)*10);say("The laser hit the ground, not the tank")}else say("No echo")}else say("No echo: the cross is on the sky")}
+const err=()=>{const w=want(),g=S.gun;return Math.hypot(w.y-g.y,w.p-g.p)};
+function fire(){if(S.shell&&!S.shell.done||performance.now()<S.ready)return;if(T().steady&&err()>.02){S.wait=1;return}S.wait=0;S.ready=performance.now()+700;const t=T(),g=gunW(),cp=Math.cos(g.p*rad),m=mark();
+ S.shell={x:0,y:EYE,z:0,vx:t.v*Math.sin(g.y*rad)*cp,vy:t.v*Math.sin(g.p*rad),vz:t.v*Math.cos(g.y*rad)*cp,trail:[],mx:-t.off+Math.tan(m.y*rad)*S.d,my:LY()+Math.tan(m.p*rad)*S.d,left:0,fade:0};S.kick=1;say("")}
+const dist=m=>m<1?Math.round(m*100)+" cm":m.toFixed(1)+" m";
+function fly(dt){const s=S.shell;if(!s||s.done)return;s.left+=dt;while(s.left>=DT&&!s.done){s.left-=DT;const p={x:s.x,y:s.y,z:s.z};step(s,T().k);s.trail.push([s.x,s.y,s.z]);
+ if(p.z<S.d&&s.z>=S.d){const f=(S.d-p.z)/(s.z-p.z),x=p.x+(s.x-p.x)*f,y=p.y+(s.y-p.y)*f,mv=S.foe==="drive",dx=x-(mv?S.tx:s.mx),dy=y-s.my,ht=Math.abs(dy)<.1?"":`${dist(Math.abs(dy))} ${dy>0?"above":"below"}`,side=Math.abs(dx)<.05?"":`${dist(Math.abs(dx))} ${dx>0?"right":"left"}${ht?"":" of"}`,o=[side,ht].filter(Boolean).join(" and ");
+  if(y>0&&solid(x,y)){s.done=1;S.holes.push([x-S.tx,y,S.dir]);say(mv?"Hit on the move":o?`Hit, ${o} the mark`:"Hit, exactly on the mark");s.end=[x,y,S.d]}
+  else if(y>0)say(mv?(Math.abs(dx)>1?`Missed: ${dist(Math.abs(dx))} ${dx*S.dir>0?"ahead of":"behind"} the tank`:"Missed: over the tank"):`Missed: it passed ${o||"exactly on"} the mark`)}
+ if(!s.done&&s.y<=0){s.done=1;s.end=[s.x,0,s.z];if(s.z<S.d)say(`Fell ${Math.round(S.d-s.z)} m short`)}
+ if(s.z>6000)s.done=1}}
+const cv=$("v"),c=cv.getContext("2d");let W=0,H=0;
+const size=()=>{const r=devicePixelRatio||1;W=cv.clientWidth;H=cv.clientHeight;cv.width=W*r;cv.height=H*r;c.setTransform(r,0,0,r,0,0)};new ResizeObserver(size).observe(cv);size();
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const trees=[...Array(170)].map(()=>{const d=250+rnd()**1.4*3400;return{d,x:(rnd()-.5)*d*1.5,h:5+rnd()*8,s:rnd()}}).filter(t=>Math.abs(t.x)>16+t.d*.012).sort((a,b)=>b.d-a.d);
+const scaleNow=()=>T().wide?H/L()[1]:Math.min(H,W)*.485/(L()[1]/2);
+/* One picture from one lens: `eye` metres right of the main lens, turned in by `toe` degrees. */
+function scene(cam,k,eye,toe){const t=T(),ly=LY(),X=y=>W/2+(y-cam.y)*k,Y=p=>H/2-(p-cam.p)*k,P=(x,y,z)=>[X(Math.atan((x+t.off-eye)/z)*deg+toe),Y(Math.atan((y-ly)/z)*deg)],hot=L()[2]==="th";
+ const hz=Y(0);let G=c.createLinearGradient(0,hz-12*k,0,hz);G.addColorStop(0,"#7fa3c0");G.addColorStop(1,"#e6e3cf");c.fillStyle=G;c.fillRect(0,0,W,H);
+ [[.95,"#a9b7b4",.33,1],[.55,"#8a9c86",.71,4]].forEach(([h,col,f,q])=>{c.fillStyle=col;c.beginPath();c.moveTo(0,H);for(let x=0;x<=W+5;x+=6){const y=cam.y-toe+(x-W/2)/k;c.lineTo(x,Y(h*(.55+.3*Math.sin(y*f+q)+.2*Math.sin(y*f*2.7+q*3)+.05*Math.sin(y*11+q))))}c.lineTo(W,H);c.fill()});
+ G=c.createLinearGradient(0,hz,0,hz+6*k);G.addColorStop(0,"#a3a06b");G.addColorStop(.12,"#8c9355");G.addColorStop(1,"#5d6b36");c.fillStyle=G;c.fillRect(0,hz-1,W,H+Math.abs(hz)+9);
+ [[2600,1900,"#b9ab6a"],[1450,1150,"#7c8a4b"],[860,700,"#b0a463"],[480,400,"#788648"],[260,215,"#a29a58"],[140,120,"#6c7b3f"]].forEach(([a,b,col])=>{c.fillStyle=col;const y0=Y(Math.atan(-ly/a)*deg),y1=Y(Math.atan(-ly/b)*deg);c.fillRect(0,y0,W,Math.max(.6,y1-y0))});
+ const foe=pic=>{const p=pics[t.foe];if(!p)return;const[a,b]=P(S.tx,1.35+1.75,S.d),q=k*deg/S.d,[gx,gy]=P(S.tx,0,S.d);if(!pic){c.fillStyle="#2b301c88";c.beginPath();c.ellipse(gx,gy,4*q,.35*q,0,0,7);c.fill()}
+  c.save();c.translate(a,b);if(flip())c.scale(-1,1);c.drawImage(pic?p.h:p.i,-4.5*q,0,9*q,3.5*q);c.restore();
+  for(const[x,y,d]of S.holes){const[u,v]=P(S.tx+x*(d===S.dir?1:-1),y,S.d);c.fillStyle="#1a1008";c.strokeStyle="#ff8f3a";c.lineWidth=q>12?2:.8;c.beginPath();c.arc(u,v,Math.max(q>12?2.5:1,.06*q),0,7);c.fill();c.stroke()}};
+ let drawn=false;for(const r of trees){if(!drawn&&r.d<S.d){foe();drawn=true}const[x,y]=P(r.x,0,r.d),q=k*deg/r.d,h=r.h*q;if(x<-h||x>W+h)continue;const f=Math.min(1,r.d/2600),mix=(a,b)=>Math.round(a+(b-a)*f*.7),col=(a,b,d)=>`rgb(${mix(a,150)},${mix(b,165)},${mix(d,150)})`;
+  c.fillStyle=col(62,50,34);c.fillRect(x-h*.03,y-h*.35,h*.06,h*.35);for(const[u,v,z,l]of[[-.16,.45,.2,0],[.17,.5,.2,0],[0,.72,.24,0],[-.07,.55,.2,1],[.04,.8,.14,1]]){c.fillStyle=l?col(98,118,58):col(66,86,42);c.beginPath();c.ellipse(x+u*h*(1+r.s*.4),y-v*h,z*h,z*h*.85,0,0,7);c.fill()}}
+ if(!drawn)foe();
+ if(hot){c.globalCompositeOperation="saturation";c.fillStyle="#808080";c.fillRect(0,0,W,H);c.globalCompositeOperation="difference";c.fillStyle="#fff";c.fillRect(0,0,W,H);c.globalCompositeOperation="multiply";c.fillStyle="#c4ccc4";c.fillRect(0,0,W,H);c.globalCompositeOperation="source-over";foe(1)}
+ const s=S.shell;if(s){c.lineCap="butt";for(let i=1;i<s.trail.length;i++){const a=s.trail[i-1],b=s.trail[i];if(a[2]<60)continue;const[u,v]=P(...a),[m,n]=P(...b),age=(s.trail.length-i)/50+s.fade;if(age>1)continue;c.strokeStyle=`rgba(240,238,225,${.4*(1-age)})`;c.lineWidth=Math.min(16,Math.max(1,.2*(1+age*2)*k*deg/a[2]));c.beginPath();c.moveTo(u,v);c.lineTo(m,n);c.stroke()}
+  if(!s.done&&s.z>10){const[u,v]=P(s.x,s.y,s.z),r=Math.max(2.4,.12*k*deg/s.z);c.fillStyle="#ff8f3a66";c.beginPath();c.arc(u,v,r*2.2,0,7);c.fill();c.fillStyle="#fff0c8";c.beginPath();c.arc(u,v,r,0,7);c.fill()}
+  if(s.end&&s.fade<1){const[u,v]=P(...s.end),r=Math.max(7,2.4*k*deg/s.end[2])*(.4+s.fade),al=`${.95*(1-s.fade)})`,rg=c.createRadialGradient(u,v,0,u,v,r);rg.addColorStop(0,"rgba(255,236,180,"+al);rg.addColorStop(.35,"rgba(255,143,58,"+al);rg.addColorStop(1,"rgba(90,60,40,0)");c.fillStyle=s.end[1]>0?rg:`rgba(120,98,66,${.9*(1-s.fade)})`;c.beginPath();c.arc(u,v-(s.end[1]>0?0:r*.7),r,0,7);c.fill()}}}
+let ghost;
+function draw(){const t=T(),k=scaleNow(),th=theta(t,S.range),g=gunW(),w=want(),e=.8,mk=mark(),field=L()[1];
+ const ax=gunHeld()?{y:g.y+t.off/Z*deg,p:g.p-t.a0}:mk,cam=t.steady?{y:ax.y,p:ax.p+S.kick*.05}:{y:ax.y+e*(w.y-S.gun.y),p:ax.p+e*(w.p-S.gun.p)+S.kick*.25*field/16};
+ scene(cam,k,0,0);
+ if(L()[2]==="rf"){const main=c.getTransform();ghost??=document.createElement("canvas");if(ghost.width!==cv.width||ghost.height!==cv.height){ghost.width=cv.width;ghost.height=cv.height}const gc=ghost.getContext("2d");gc.setTransform(1,0,0,1,0,0);gc.drawImage(cv,0,0);scene(cam,k,t.base,t.base/Math.max(300,S.range)*deg);c.setTransform(1,0,0,1,0,0);c.globalAlpha=.55;c.drawImage(ghost,0,0);c.globalAlpha=1;c.setTransform(main)}
+ const X=y=>W/2+(y-cam.y)*k,Y=p=>H/2-(p-cam.p)*k,mx=X(mk.y),my=Y(mk.p),gx=X(ax.y),gy=Y(ax.p),R=t.wide?.45*Math.max(W,H):field/2*k,m=MIL*k;
+ c.save();c.beginPath();c.arc(gx,gy,R,0,7);c.clip();c.lineCap="butt";c.strokeStyle=c.fillStyle=L()[2]==="th"?"#f4f6f0":"#0d0f0a";
+ const line=(a,b,d,f,l=1.4)=>{c.lineWidth=l;c.beginPath();c.moveTo(a,b);c.lineTo(d,f);c.stroke()},F=(z,al)=>{c.font=`700 ${z}px "PT Sans",sans-serif`;c.textAlign=al;c.textBaseline="middle"};
+ if(t.wide){line(mx-46,my,mx+46,my);F(12,"left");let ly=-99;for(let r=200;r<=4000;r+=200){const yy=my+(theta(t,r)-th)*k,M=r%400===0;line(mx-(M?16:8),yy,mx+(M?16:8),yy,1);if(M&&Math.abs(yy-my)>7&&Math.abs(yy-ly)>11){c.fillText(r/100,mx+22,yy);ly=yy}}}
+ else if(S.sys==="t34"){const ch=(x,z,l)=>{c.lineWidth=l;c.beginPath();c.moveTo(x-z*.62,my+z);c.lineTo(x,my);c.lineTo(x+z*.62,my+z);c.stroke()};ch(mx,4*m,2.6);for(let i=1;i<=8;i++)for(const q of[-1,1]){const x=mx+q*i*4*m;i%2?line(x,my,x,my+1.6*m,1.5):ch(x,2*m,1.6)}line(mx,my+4*m,mx,my+34*m,2.2);
+  const ty=gy-4.1*k;line(gx-R,ty,gx+R,ty,1.6);const z0=ty+th*k,sc=(x,max,st,nm,al)=>{const fs=Math.max(11,R*.042);let ly=1e4;F(fs,al);for(let r=0;r<=max;r+=st){const y=z0-theta(t,r)*k,M=r%(st*2)===0,l=(M?16:9)*(al==="right"?-1:1);line(x,y,x+l,y,1.4);if(M&&ly-y>fs*1.02&&y<z0-3){c.fillText(r/100,x+l*1.4,y);ly=y}}c.fillText(nm,x,z0+R*.05)};sc(gx-R*.3,5000,100,"БРОГ","right");sc(gx+R*.3,1500,100,"ДТ","left")}
+ else if(S.sys==="tiger"){const tr=(x,h,z)=>{c.beginPath();c.moveTo(x-z/2,my+h);c.lineTo(x,my);c.lineTo(x+z/2,my+h);c.closePath();c.fill()};tr(mx,4*m,3.2*m);for(let i=1;i<=3;i++)for(const q of[-1,1])tr(mx+q*4*i*m,2*m,1.6*m);
+  const rot=S.range/4000*170;F(Math.max(11,R*.05),"center");for(let r=0;r<=4000;r+=100){const a=(-90+rot-r/4000*170)*rad,ca=Math.cos(a),sa=Math.sin(a);c.beginPath();c.arc(gx+ca*R*.93,gy+sa*R*.93,r%200?1.4:2.6,0,7);c.fill();if(r%400===0)c.fillText(r/100,gx+ca*R*.86,gy+sa*R*.86)}c.beginPath();c.moveTo(gx-7,gy-R);c.lineTo(gx+7,gy-R);c.lineTo(gx,gy-R*.955);c.fill()}
+ else if(S.sys==="m60"){const u=R*.02;if(L()[2]!=="rf")line(mx-u*5,my,mx-u*1.2,my,1.8),line(mx+u*1.2,my,mx+u*5,my,1.8),line(mx,my+u*1.2,mx,my+u*6,1.8),line(mx,my-u*3,mx,my-u*1.2,1.8);
+  if(L()[2]==="rf"){c.fillStyle="#0009";c.fillRect(gx-54,gy+R*.7,108,34);c.fillStyle="#f1eedd";F(20,"center");c.fillText(S.range+" m",gx,gy+R*.7+18)}}
+ else{const u=R*.02;for(const[a,b,d,f]of[[-26,0,-3,0],[3,0,26,0],[0,3,0,22],[0,-10,0,-3]])line(mx+a*u,my+b*u,mx+d*u,my+f*u,1.5);c.beginPath();c.arc(mx,my,1.8,0,7);c.fill();c.fillStyle="#0009";c.fillRect(gx-54,gy+R*.72,108,34);c.fillStyle=S.flash>.02?"#ff6a55":"#ffb27a";F(22,"center");c.fillText(S.range,gx,gy+R*.72+18)}
+ c.restore();
+ if(!t.steady){const b=bump(S.t),ix=X(S.aim.y+b.y),iy=Y(S.aim.p+b.p);c.globalAlpha=Math.max(0,Math.min(1,(Math.hypot(ix-mx,iy-my)-2)/5));c.fillStyle="#ffffffd0";c.strokeStyle="#0008";c.lineWidth=1;c.beginPath();c.arc(ix,iy,3.5,0,7);c.fill();c.stroke();c.globalAlpha=1}
+ const G=c.createRadialGradient(gx,gy,R*(t.wide?.9:.97),gx,gy,R);G.addColorStop(0,"#0000");G.addColorStop(1,"#000");c.fillStyle=G;c.fillRect(0,0,W,H);
+ const rd=t.steady?(err()<.02?"Gun ready":"Gun catching up"):"";if($("ready").textContent!==rd)$("ready").textContent=rd}
+const put=(i,v)=>{if($(i).textContent!==v)$(i).textContent=v};
+function schem(){const t=T(),far=Math.max(700,S.d*1.3),th=theta(t,S.range),g=gunW(),m=mark(),nm=t.foe==="tiger"?"Tiger":"T-34";
+ {const el=$("side"),w=el.clientWidth,x=z=>34+z/far*(w-50),pts=[],s={x:0,y:0,z:0,vx:0,vy:t.v*Math.sin(g.p*rad),vz:t.v*Math.cos(g.p*rad)};let i=0;while(s.z<far&&i++<900){if(i%4===1)pts.push([s.z,s.y]);step(s,t.k)}pts.push([s.z,s.y]);
+ const span=Math.max(6,theta(t,S.d)*rad*S.d*1.15),q=74/span,y=v=>96-v*q,mp=z=>t.up+Math.tan(m.p*rad)*z,hh=Math.max(8,2.7*q);
+ el.innerHTML=`<rect x="${x(S.d)-9}" y="${y(-EYE)-hh}" width="18" height="${hh}" fill="#a9ad85"/><text x="${x(S.d)}" y="${Math.max(38,y(-EYE)-hh-7)}" text-anchor="middle">${nm}, ${S.d} m</text><path d="M${x(0)} ${y(mp(0))}L${x(far)} ${y(mp(far))}" stroke="#f1eedd" stroke-dasharray="6 5" fill="none"/><path d="M${pts.map(p=>x(p[0]).toFixed(1)+" "+y(p[1]).toFixed(1)).join("L")}" stroke="#ff8f3a" stroke-width="2.5" fill="none"/><g transform="rotate(${-Math.atan(Math.tan(g.p*rad)*q/((w-50)/far))*deg} ${x(0)} ${y(0)})"><rect x="${x(0)-10}" y="${y(0)-5}" width="44" height="10" fill="#7d8a5a"/></g><circle cx="${x(0)-6}" cy="${y(0)}" r="11" fill="#7d8a5a"/><text x="12" y="20" style="fill:#ff8f3a">Path of the round</text><text x="150" y="20">- - Line through the mark</text>`;
+ put("sideT",(gunHeld()?(S.range?`Set to ${S.range} m, the mark points ${th.toFixed(2)}° below the barrel. You lift the gun.`:"Set to 0, the mark points straight along the barrel."):`Set to ${S.range} m, the gun is lifted ${th.toFixed(2)}° for you and the mark stays where it was.`)+" Heights are drawn much too tall.")}
+ {const el=$("top"),w=el.clientWidth,q=t.steady&&S.om?7:34,x=z=>34+z/far*(w-50),y=v=>90+v*q,rel=z=>-t.off+Math.tan((m.y-g.y)*rad)*z,tx=S.tx-Math.tan(g.y*rad)*S.d,lead=t.steady?S.om*look(t,S.range,2)*rad*S.d:0,ty=Math.max(-2.6*34/q,Math.min(2.4*34/q,tx));
+ el.innerHTML=`<rect x="${x(S.d)-9}" y="${y(ty-1.6)}" width="18" height="${3.2*q}" fill="#a9ad85"/><path d="M${x(0)} ${y(0)}H${x(far)}" stroke="#ff8f3a" stroke-width="2.5"/><path d="M${x(0)} ${y(rel(0))}L${x(far)} ${y(rel(far))}" stroke="#f1eedd" stroke-dasharray="6 5"/><rect x="${x(0)-20}" y="${y(0)-5}" width="44" height="10" fill="#7d8a5a"/>${t.off?`<circle cx="${x(0)}" cy="${y(rel(0))}" r="6" fill="#f1eedd"/>`:""}<text x="12" y="20">${t.off?`Sight, ${Math.round(Math.abs(t.off)*100)} cm ${t.off>0?"left":"right"} of the gun`:"Sight inside the gun"}</text><text x="12" y="160" style="fill:#ff8f3a">Gun</text>`;
+ const o=Math.abs(rel(S.d));put("topT",!t.off?"Today the sight looks straight out of the gun, so there is no sideways error at any distance.":gunHeld()?(o<.02?"At 1000 m the two lines cross, so the round lands on the mark.":`At ${S.d} m the round passes ${Math.round(o*100)} cm to the ${rel(S.d)<0?"right":"left"} of the mark. The lines cross at 1000 m.`):Math.abs(lead)>.5?`The gun points ${Math.abs(lead).toFixed(1)} m ahead of the moving tank, while the cross stays on it.`:"The gun is turned so that the two lines always meet at the range that is set.")}}
+const seg=(id,list,get,set)=>{const el=$(id);el.onclick=e=>{const b=e.target.closest("button");if(b){set(b.dataset.v);ui()}};let was="";return()=>{const h=list().map(([v,n])=>`<button data-v="${v}">${n}</button>`).join("");if(h!==was)el.innerHTML=was=h;for(const b of el.children)b.setAttribute("aria-pressed",b.dataset.v===String(get()))}};
+const go2=[["still","Stands"],["drive","Drives"]];
+const segs=[seg("sys",()=>Object.entries(SYS).map(([k,t])=>[k,t.name]),()=>S.sys,pick),seg("lens",()=>T().lens.map((l,i)=>[i,l[0]]),()=>S.lens,v=>S.lens=+v),seg("dist",()=>DISTS.map(d=>[d,d+" m"]),()=>S.d,v=>{S.d=+v;reset();say("")}),seg("foe",()=>go2,()=>S.foe,v=>{S.foe=v;S.om=0;if(v==="still")reset();say("")}),seg("me",()=>go2,()=>S.me,v=>{S.me=v})];
+function ui(){segs.forEach(f=>f());put("rng",S.range+" m");put("how",T().how);$("las").hidden=!T().steady;$("lensF").hidden=T().lens.length<2}
+$("up").onclick=()=>setRange(S.range+T().step*2);$("dn").onclick=()=>setRange(S.range-T().step*2);$("fire").onclick=fire;$("las").onclick=laser;$("full").onclick=()=>{$("wrap").requestFullscreen?.().then(()=>cv.focus(),()=>{})};
+let wheel=0;cv.addEventListener("wheel",e=>{e.preventDefault();wheel+=e.deltaMode?e.deltaY*30:e.deltaY;const n=Math.trunc(wheel/30);if(n){wheel-=n*30;setRange(S.range-Math.sign(n)*Math.min(4,Math.abs(n))*T().step)}},{passive:false});
+const move=(dx,dy)=>{S.aim.y+=dx;S.aim.p+=dy;const w=want(),g=S.gun,l=L()[1]*.42,y=w.y-g.y,p=w.p-g.p,r=Math.hypot(y,p);if(r>l&&!T().steady){S.aim.y-=y*(1-l/r);S.aim.p-=p*(1-l/r)}const q=want();S.aim.p-=Math.max(0,q.p-14)+Math.min(0,q.p+5)};
+let last=null;cv.onpointerdown=e=>{last=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)};cv.onpointermove=e=>{if(!last)return;const k=scaleNow();move((e.clientX-last[0])/k,-(e.clientY-last[1])/k);last=[e.clientX,e.clientY]};cv.onpointerup=cv.onpointercancel=()=>last=null;
+addEventListener("keydown",e=>{const a={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,1],ArrowDown:[0,-1]}[e.key],K=e.key.toLowerCase();if(e.metaKey||e.ctrlKey)return;if(a&&document.activeElement===cv){e.preventDefault();const q=(e.shiftKey?.3:.04)*L()[1]/16;move(a[0]*q,a[1]*q)}else if(e.key===" "){e.preventDefault();fire()}else if(K==="l")laser();else if(K==="z"){S.lens=(S.lens+1)%T().lens.length;ui()}else if(e.key==="+"||e.key==="=")setRange(S.range+T().step);else if(e.key==="-")setRange(S.range-T().step)});
+let t0=performance.now();
+function loop(n){const dt=Math.min(.05,(n-t0)/1000);t0=n;const t=T(),b0=bump(S.t);S.t+=dt;const b1=bump(S.t);
+ if(S.foe==="drive"){S.tx+=S.dir*8*dt;if(Math.abs(S.tx)>40&&S.tx*S.dir>0){S.dir=-S.dir;S.om=0}}
+ if(t.steady){S.aim.y+=S.om*dt;S.gun.y+=b1.y-b0.y;S.gun.p+=b1.p-b0.p}
+ const w=want(),gain=t.steady?45:14,go=(a,b,r)=>a+Math.max(-r*dt,Math.min(r*dt,(b-a)*Math.min(1,dt*gain)));S.gun.y=go(S.gun.y,w.y,t.trav);S.gun.p=go(S.gun.p,w.p,t.elev);
+ if(S.wait)fire();S.kick*=Math.exp(-dt*9);S.flash*=Math.exp(-dt*3);fly(dt);if(S.shell?.done)S.shell.fade+=dt*1.1;draw();schem();requestAnimationFrame(loop)}
+window.__S=S;window.__api={setRange,fire,laser,pick,mark,want,move,ui,foeAt,err};
+pick("t34");requestAnimationFrame(loop);
+}
+</script></body></html>

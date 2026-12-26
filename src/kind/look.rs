@@ -205,7 +205,7 @@ pub(crate) fn plugin(app: &mut App) {
         );
 }
 
-/// Ask for every kind the lineup can deal.
+/// Ask for every kind the lineup fields.
 fn ask_for_the_lineup(
     lineup: Res<Lineup>,
     server: Res<AssetServer>,

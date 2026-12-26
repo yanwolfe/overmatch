@@ -80,6 +80,7 @@ const BARLOW_TEXT_FILES: &[&str] = &[
     "src/net/spawn_map.rs",
     // The Join menu: its own labels, and the reasons the other files compose for it.
     "src/net/matchmaking/lobby_ui.rs",
+    "src/garage.rs",
     "src/net/matchmaking/picker.rs",
     "src/net/matchmaking/ticket.rs",
     "src/net/matchmaking/worker.rs",

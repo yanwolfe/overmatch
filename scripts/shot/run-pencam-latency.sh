@@ -71,13 +71,13 @@ for _ in {1..150}; do
 done
 grep -q "listening" "$OUT/server.log"
 
-# One scripted client: $1 trace/log name, $2 hull-local aim point, $3 first primary tick.
+# One scripted client: $1 trace/log name, $2 hull-local aim point, $3 first primary second, $4 its tank.
 # The aims are fixture data: a's at b's engine bay (1.2 m up, 2.2 m rearward of its origin,
 # as the offline target-fires scenario lays it), b's at a's front hull, so a round costs a
 # component, not the tank.
 client() {
-  printf '(drive: Fire(primary: true, secondary: true), fire_at_s: %s, fire_interval: Every(4), fire_until_s: %s, aim: Point((%s)), range_m: 12, duration_s: %s)\n' \
-    "$3" "$RUN_S" "$2" "$CAPTURE_SECONDS" >"$OUT/$1.harness.ron"
+  printf '(tank: "%s", drive: Fire(primary: true, secondary: true), fire_at_s: %s, fire_interval: Every(4), fire_until_s: %s, aim: Point((%s)), range_m: 12, duration_s: %s)\n' \
+    "$4" "$3" "$RUN_S" "$2" "$CAPTURE_SECONDS" >"$OUT/$1.harness.ron"
   exec env SPIKE_WORKLOAD_READY="$READY" OVERMATCH_WINDOW=hidden \
     OVERMATCH_HARNESS="$OUT/$1.harness.ron" OVERMATCH_SERVER=127.0.0.1:5888 \
     SPIKE_LATENCY_MS="$LAT" SPIKE_JITTER_MS="$JIT" SPIKE_JITTER_SEED="$SEED" \
@@ -92,11 +92,11 @@ client() {
 # command, returns.
 # Both scripts share the barrier, trigger end and capture end. Their primaries are two seconds
 # (half an interval, DERIVED) apart so the two main guns do not fire together.
-client a "8,1.2,2.2" 5 &
+client a "8,1.2,2.2" 5 tiger_1 &
 FIRST_PID=$!
 await_first_connection "$OUT/server.log" "$FIRST_PID" "$OUT/a.log" || exit 1
 
-client b "-8,0.8,-2.2" 7 &
+client b "-8,0.8,-2.2" 7 t_34_85 &
 SECOND_PID=$!
 await_harness_slots "$READY" "$FIRST_PID" "$OUT/a.log" "$SECOND_PID" "$OUT/b.log" || exit 1
 wait "$SECOND_PID"

@@ -46,14 +46,14 @@ OBSERVER_CLEAR_DEG = 40.0
 FIRST_CLICK = 1.0
 # Taste: seconds with no clicks after the fire window, to observe the last shot's delivery.
 TAIL = 2.5
-FIRE = "(drive: Fire(primary: true), aim: Sweep(radius_m: {radius_m}, rate_rad_s: {rate_rad_s}), " \
+FIRE = '(tank: "t_34_85", drive: Fire(primary: true), aim: Sweep(radius_m: {radius_m}, rate_rad_s: {rate_rad_s}), ' \
        "range_m: 800.0, fire_at_s: {first}, fire_interval: EveryTick, fire_until_s: {until}, duration_s: {seconds})"
 # Taste: the comparison's coverage, in shots mid-traverse, whatever the tank's reload.
 SHOTS = 10
 # Resolution: a shot leaves mid-traverse when the server's bore turned faster than this.
 TRAVERSING_DEG_S = 1.0
-PIVOT = "(drive: Pivot(steer: {steer}), aim: World((688.0, 12.0, -920.0)), duration_s: {seconds})"
-OBSERVE = "(drive: Idle, aim: Point((0.0, 0.0, -800.0)), duration_s: {seconds})"
+PIVOT = '(tank: "t_34_85", drive: Pivot(steer: {steer}), aim: World((688.0, 12.0, -920.0)), duration_s: {seconds})'
+OBSERVE = '(tank: "tiger_1", drive: Idle, aim: Point((0.0, 0.0, -800.0)), duration_s: {seconds})'
 # The seeded receive conditioner every client runs through (`net::harness`).
 CONDITIONER = {"SPIKE_LATENCY_MS": "80", "SPIKE_JITTER_MS": "10"}
 

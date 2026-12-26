@@ -25,7 +25,7 @@ pub(crate) struct BattleState {
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BattlePhase {
-    /// An empty server has no clock to advance until a player connects.
+    /// An empty server has no clock to advance until a player brings a tank.
     WaitingForPlayer,
     Combat {
         ends_at: SimTick,
@@ -121,7 +121,7 @@ impl BattleState {
         )
     }
 
-    /// The first connected player starts combat on this tick. Occupancy never ends combat early;
+    /// The first player to bring a tank (`occupied`) starts combat on this tick. Occupancy never ends combat early;
     /// `Boundary::NextBattle` resets the world and score, with combat already live if occupied.
     pub(super) fn advance(
         &mut self,

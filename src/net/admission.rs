@@ -1,5 +1,6 @@
 //! The Battle's netcode handshake gate. The authority publishes admission once per tick; both
-//! handshake stages consult it. Refusals cross netcode as authenticated denial reasons.
+//! handshake stages consult it. Refusals cross netcode as authenticated denial reasons. A connected
+//! player is admitted to the match by the tank they bring ([`loadout`]).
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use lightyear::prelude::PeerId;
 use super::compatibility::{Compatibility, Incompatibility};
 
 mod denial;
+pub(super) mod loadout;
 
 /// A terminal admission refusal. The client shows this cause and stops retrying this server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +22,8 @@ pub(super) enum JoinRefusal {
     ServerFull,
     /// The server runs another build: its record against the one this link's token states.
     Incompatible(Incompatibility),
+    /// The server's lineup does not hold the tank this player brought.
+    Loadout,
     Rejected,
 }
 
@@ -59,6 +63,7 @@ impl JoinRefusal {
             }
             Self::ServerFull => "This server is full. Join another server.".into(),
             Self::Incompatible(cause) => cause.message().into(),
+            Self::Loadout => "This server does not field the tank you picked. Pick another.".into(),
             Self::Rejected => "The server refused this connection. Join another server.".into(),
         }
     }
