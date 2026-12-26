@@ -1,6 +1,8 @@
 # The versions inside the Tiger I and the T-34-85
 
-26 December 2026. A proposal for the owner; nothing is built from it. A version is a configuration of a tank you own. Working rule until a
+26 December 2026. **Accepted by the owner the same evening, for this stage:** versions are named by year (Tiger I 1942, 1943, 1944;
+T-34-85 1943, 1944, 1945, the three rows of each table in order). A player starts with the first and unlocks and selects the newer ones.
+Left to discovery: whether researching smaller modules sits beside it. Nothing is built from it yet. A version is a configuration of a tank you own. Working rule until a
 Sherman breaks it: the same lower hull and turret ring may be one tank, and an upgrade is a version you would not go back from for another job.
 All dates READ, mostly from enthusiast sites; † = from memory.
 
