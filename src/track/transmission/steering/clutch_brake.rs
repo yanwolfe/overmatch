@@ -150,15 +150,34 @@ mod tests {
     }
 
     /// The foot and a turn work one brake a side: the held belt keeps the pedal whole and the other
-    /// is let off by the turn's share, so a braking tank goes round. A foot that presses both alike
-    /// takes the turn out of a stop; one that lets off the held belt turns it the other way.
+    /// is let off by the share of its speed the turn holds, so a braking tank goes round, and one
+    /// turning a little at speed keeps both brakes. A foot that presses both alike takes the turn
+    /// out of a stop; one that lets off the held belt turns it the other way; one that lets off by
+    /// the key's travel leaves a tank coasting round down a hill on one brake. Fixture: ground that
+    /// lets the belts part by half their speed.
     #[test]
-    fn a_turn_takes_its_share_of_the_foot_off_the_belt_it_goes_round_with() {
+    fn a_turn_takes_the_share_it_holds_off_the_belt_it_goes_round_with() {
         let (_, tp) = side_clutch_drivetrain();
-        for (steer, expected) in [(0.0, [0.8, 0.8]), (0.75, [0.2, 0.8]), (-1.0, [0.8, 0.0])] {
-            let order = tp.steer_order(steer, false, TurnLimit::Hardest);
-            for (share, expected) in order.foot(0.8).into_iter().zip(expected) {
-                assert!((share - expected).abs() <= f32::EPSILON, "{steer}: {share}");
+        let speed = 8.0;
+        let bounded = TurnLimit::Grip {
+            lateral_m_s2: 0.5 * speed * speed / levers(&tp).gauge_m,
+            speed_m_s: speed,
+        };
+        for (steer, limit, other, expected) in [
+            (0.0, TurnLimit::Hardest, speed, [0.8, 0.8]),
+            (0.75, TurnLimit::Hardest, speed, [0.2, 0.8]),
+            (-1.0, TurnLimit::Hardest, speed, [0.8, 0.0]),
+            (1.0, bounded, speed, [0.4, 0.8]),
+            (-0.5, bounded, speed, [0.8, 0.6]),
+            (1.0, bounded, 0.0, [0.0, 0.8]),
+        ] {
+            let order = tp.steer_order(steer, false, limit);
+            for (share, expected) in order.foot(0.8, [other; 2]).into_iter().zip(expected) {
+                // Resolution: a few f32 roundings.
+                assert!(
+                    (share - expected).abs() <= 4.0 * f32::EPSILON,
+                    "{steer} at {other} m/s: {share}, not {expected}"
+                );
             }
         }
     }

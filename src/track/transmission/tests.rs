@@ -2092,6 +2092,21 @@ fn a_turn_held_on_a_slope_gives_back_the_slope_until_it_drives() {
     }
 }
 
+/// Down a slope steeper than one brake holds, a tank coasting round does not run away: at speed its
+/// turn holds one belt a little behind the other, so it keeps both brakes but for that little. A player
+/// relies on it to come round on a steep hill. Mutant: the belt a turn goes round with let off by the
+/// key's travel, which leaves one brake for the tank. Fixture: a slope pulling one and a half times what
+/// a brake slides at, and two minutes.
+#[test]
+fn a_turn_down_a_steep_slope_keeps_both_brakes() {
+    let (fp, tp) = side_clutch_drivetrain();
+    let (mut state, mut hull, fastest) = coasting(&fp, &tp, false, -1.5 * tp.brake_capacity_n);
+    for _ in 0..crate::sim_tick::seconds(120) {
+        hull.drive(&fp, &tp, &mut state, 0.0, 1.0);
+        assert!(hull.speed <= fastest, "ran on at {} m/s", hull.speed);
+    }
+}
+
 /// Released between solver rest and first-gear idle, the Driver's foot stops the hull and park
 /// latches at that rest. Without the construction-derived settling ask this entry coasts on; a
 /// lever thrown on the rolling hull is the whole brake at once.
@@ -3424,6 +3439,54 @@ fn a_hold_brakes_or_drives_and_never_the_other_way() {
     }
 }
 
+/// Where the foot alone slows a turn's held belt past its hold, the clutch carries it there and the
+/// lever leaves the brake to the foot, interval after interval: once the foot is down, the device does
+/// not change. Without that a held turn down a slope hunts between the two, and every change drops the
+/// solve's start. Mutant: a hold chosen by the ground alone, which brakes a belt the foot already slows
+/// too far and then drives it back. Fixture: the cruising turn at its hold, on ground that lets the belts
+/// part by a third of their speed and a slope worth a side brake that pushes both alike, for two seconds.
+#[test]
+fn the_foot_and_a_turns_lever_share_a_belt_without_hunting() {
+    let (fp, tp) = side_clutch_drivetrain();
+    let (grip, slope) = (2.0, tp.brake_capacity_n);
+    let (transmission, cruise, _, widest) = cruising_turn(&fp, &tp, grip);
+    let sensed = Sensed::steady(cruise, -slope, grip * 2.0 * fp.grip.side_weight);
+    let construction = construction(&fp);
+    let h = crate::sim_tick::SIM_STEP.solver_dt();
+    for pulled in Side::ALL {
+        let mut speeds = [cruise; 2];
+        speeds[pulled.index()] -= widest;
+        let mut state = DriveState {
+            transmission,
+            speeds,
+            phases: [0.0; 2],
+        };
+        let mut by_clutch = Vec::new();
+        for _ in 0..crate::sim_tick::seconds(2) {
+            let mut inp = input(0.0, pulled.sign(), state.speeds, [-0.5 * slope; 2]);
+            inp.sensed = Some(sensed);
+            let orders = prepare_orders(&construction, &tp, &mut state.transmission, &inp);
+            for _ in 0..crate::sim_tick::SIM_STEP.substeps.get() {
+                let prepared = prepare_advance(&construction, &tp, &state, &orders, h);
+                let solved = (prepared.mechanical).solve([0.0; 2], &mut WarmStart::default());
+                by_clutch.push(
+                    prepared
+                        .mechanical
+                        .clutches
+                        .iter()
+                        .any(|&(_, closed)| !closed),
+                );
+                finish_advance(&tp, &mut state, &prepared, &solved, h);
+            }
+        }
+        let changes = by_clutch.windows(2).filter(|pair| pair[0] != pair[1]);
+        assert!(
+            changes.count() <= 1 && by_clutch.last() == Some(&true),
+            "{pulled:?}: the hold hunts between clutch and brake"
+        );
+    }
+}
+
 /// The key against the motion asks for the hardest turn, in either ladder and with the brake key as
 /// with the opposite one; every other turn stays inside the grip. A player brakes round a corner
 /// relying on the first and keeps the path relying on the second. Fixture: ground slippery enough to
@@ -4115,7 +4178,9 @@ fn an_overloaded_sliding_hold_returns_every_driver_authority() {
                                 &tp,
                                 &st,
                                 &orders,
-                                orders.order.foot(st.brake_pedal),
+                                orders
+                                    .order
+                                    .foot(st.brake_pedal, inp.speeds.map(|speed| dir * speed)),
                                 f64::from(tp.brake_capacity_n * DT),
                                 f64::from(DT),
                             )

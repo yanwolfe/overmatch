@@ -971,17 +971,16 @@ yaws every tank the same way.
   a turn tightens as the tank slows, down to one about a belt at rest, and the hull keeps up with its
   belts. The key against the motion lifts the bound: a player who brakes into a turn has asked for the
   hardest one, and may slide.
-- **One device at a time.** Each interval the hold is the clutch's where the ground alone would leave
-  the belt slower than its hold, else the brake's. The clutch's row reads the shaft, whose speed the
-  same solve finds; the brake's reads the other belt at the interval's start. Both at once would pin
+- **One device at a time.** Each interval the hold is the clutch's where the ground and the foot
+  would leave the belt slower than its hold, else the brake's. The clutch's row reads the shaft, whose
+  speed the same solve finds; the brake's reads the other belt at the interval's start. Both at once would pin
   an accelerating tank against its own brake (DERIVED in a copy of the block's law: the outer belt
   stood at 3.0 m/s for a second at 78 kN of brake).
 - **On the spot.** The turn asks for its share of the pedal in first gear, and the Driver works a
   tank its turn drives as one under a travel key: park released, no settling foot, no rolling back.
   One belt rests and the other goes round it. From speed the tank coasts round first, the foot
   giving back a slope; the one cut to first gear begins once that gear can turn the faster belt
-  inside the crank limit. It reaches first from any gear, as a change of ladder does: `max_step`
-  bounds a change at speed.
+  inside the crank limit (`driver::low_gear`).
 - **Gears.** The crank rides the outer belt, carrying its whole load and of the inner's what its
   clutch drives. The Driver judges gears by that load at the hull's speed over that belt, and credits
   none with more pull than the outer's clutch passes. The grip it caps them by is still both belts',
@@ -1029,12 +1028,14 @@ asked for, never past it, and the side stops slow the hull with that share of th
 - **One device, used once**: the crank ceiling and a turn's hold brake with the capacity the pedal
   leaves.
 - **Steering lasts to the landing**: a braked Driver, by either request, steers until the slower belt
-  of the turn asked for would run below first gear's idle speed. Then the steering centres, and both
-  belts land at the rest that park and a reversal wait for. The band is the fastest belt under that
-  idle speed plus the turn's belt difference at the crank speed its pedal asks for; going straight it
-  is the released Driver's sub-idle band. Geared steering keeps its turn at any pedal, both sides
-  braking alike. On side clutches the held belt has the pedal whole and the other is let off by the
-  turn's share of it, so a full pedal with the turn key held goes round the held belt.
+  of a geared turn, or the faster of one on side clutches, would run below first gear's idle speed.
+  Then the steering centres, and both belts land at the rest that park and a reversal wait for. The
+  band is the fastest belt under that idle speed plus the difference a geared turn ties its belts by at
+  the crank speed its pedal asks for; otherwise it is the released Driver's sub-idle band. Geared
+  steering keeps its turn at any pedal, both sides braking alike. On side clutches the held belt has
+  the pedal whole and the other is let off by the share of its speed the turn holds the first behind.
+  So a full pedal with the turn key held goes round the held belt, and a tank coasting round down a
+  hill, its belts a little apart, keeps both brakes.
 - **No pull against the foot**: propulsion and gear choice wait until the pedal is up, since the
   pull would only work the brake. Engine drag still flows through the closed clutch.
 

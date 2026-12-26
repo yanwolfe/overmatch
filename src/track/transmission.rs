@@ -1395,10 +1395,9 @@ fn mean_stop(st: &TransmissionState, order: &SteerOrder) -> Option<f32> {
     })
 }
 
-/// What holds a turn's pulled belt over one interval. A side's lever frees its clutch before it
-/// brakes, so one of the two works at a time. Together they would fight: the clutch follows the
-/// shaft through the interval and the brake the other belt's speed at its start, so an accelerating
-/// drivetrain would pull against its own brake.
+/// What holds a turn's pulled belt over one interval: its clutch or its brake, since a side's lever
+/// frees the one before it works the other. The clutch follows the shaft through the interval and the
+/// brake the other belt's speed at its start, so together they would fight.
 #[derive(Clone, Copy, Debug)]
 enum Hold {
     /// The clutch drives the belt up to `behind` the shaft (m/s).
@@ -1411,15 +1410,16 @@ enum Hold {
 
 impl Hold {
     /// The hold on `pulled` of `belts`, left then right, travelling along `dir`: the clutch's where the
-    /// ground alone would leave the belt slower than its hold.
-    fn of(pulled: Pulled, belts: &[super::block::Speed], dir: f64) -> Self {
+    /// ground and the foot, which takes `slowing` (N s) off the belt, would leave it slower than its
+    /// hold.
+    fn of(pulled: Pulled, belts: &[super::block::Speed], slowing: f64, dir: f64) -> Self {
         let belt = &belts[pulled.side.index()];
         let other = dir * belts[1 - pulled.side.index()].value;
         let behind = f64::from(pulled.behind(other as f32));
         let to = other - behind;
         if to <= 0.0 {
             Self::Rest
-        } else if dir * (belt.value + belt.free_impulse / belt.inertia) < to {
+        } else if dir * belt.value + (dir * belt.free_impulse - slowing) / belt.inertia < to {
             Self::Drive { behind }
         } else {
             Self::Slow { to }
@@ -1600,10 +1600,12 @@ fn prepare_rows(
         upper: 0.0,
     };
     let order = &controls.order;
-    let hold = order
-        .pulled()
-        .map(|pulled| (pulled.side, Hold::of(pulled, &speeds[1..], dir)));
-    let mut shares = order.foot(st.brake_pedal);
+    let capacity = f64::from(tp.brake_capacity_n) * dt;
+    let mut shares = order.foot(st.brake_pedal, inp.speeds.map(|speed| controls.dir * speed));
+    let hold = order.pulled().map(|pulled| {
+        let slowing = f64::from(shares[pulled.side.index()]) * capacity;
+        (pulled.side, Hold::of(pulled, &speeds[1..], slowing, dir))
+    });
     if let Some((side, Hold::Rest)) = hold {
         shares[side.index()] = 1.0;
     }
@@ -1679,7 +1681,6 @@ fn prepare_rows(
             )
         }
     };
-    let capacity = f64::from(tp.brake_capacity_n) * dt;
     let first_stop = rows.len();
     rows.extend(passive_rows(tp, st, controls, shares, capacity, dt));
     let stops = first_stop..rows.len();
@@ -1914,10 +1915,11 @@ fn driver(
         st.reverse,
         super::driver::turn_limit(fp, input.sensed, against),
     );
-    // The last of a stop: a turning tank's slower belt runs below first gear's idle speed. One going
-    // straight is refused the turn at a speed higher by half its belt difference, so steering that
-    // has centred, which evens the belts, does not flicker back. Without that difference a tight
-    // turn never gets here: its inner belt rests against the stop while the crank drives the outer.
+    // The last of a stop: the slower belt of a geared turn, or the faster on side clutches, which tie
+    // no difference, runs below first gear's idle speed. A tank going straight is refused a geared
+    // turn at a speed higher by half its belt difference, so steering that has centred, which evens
+    // the belts, does not flicker back. Without that difference a tight geared turn never gets here:
+    // its inner belt rests against the stop while the crank drives the outer.
     let landing = input.speeds[0].abs().max(input.speeds[1].abs()) - order.tied_difference()
         < tp.engine.idle_rpm * RPM_TO_RAD * tp.sprocket_radius / tp.ratio(st.reverse, 1);
     // A braked tank steers until then; both belts must land at rest for park and a reversal.
@@ -1986,8 +1988,10 @@ fn driver(
     let stopping = staffed && !drives && !st.park && !pivots && !st.steer.holds_mean();
     // It gives back what pushes the tank on, so a slope slows it as the level does. The share is of
     // what the whole pedal brakes under this order: a turn lets one belt off.
+    let along = input.speeds.map(|speed| dir * speed);
     let given_back = input.sensed.filter(|_| stopping).map_or(0.0, |sensed| {
-        sensed.pushes_on(dir) / (order.foot(1.0).iter().sum::<f32>() * tp.brake_capacity_n)
+        let whole = order.foot(1.0, along).iter().sum::<f32>();
+        sensed.pushes_on(dir) / (whole * tp.brake_capacity_n)
     });
     // Released while landing, the Driver brakes to rest: a lever holds, a foot stops, so park
     // waits for that rest.
@@ -2010,8 +2014,7 @@ fn driver(
     } else {
         low.unwrap_or(input.throttle * dir).clamp(0.0, 1.0)
     };
-    st.steer
-        .follow(input.steer, &order, input.speeds.map(|speed| dir * speed));
+    st.steer.follow(input.steer, &order, along);
     if work && let Some(sensed) = input.sensed {
         super::driver::choose(
             st,

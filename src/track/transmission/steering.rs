@@ -198,10 +198,20 @@ pub(super) struct Pulled {
 }
 
 impl Pulled {
+    /// The share of the other belt's speed, `other` along travel (m/s), that the belt is held behind
+    /// it: all the turn asks for up to `most_m_s`, and round a belt at rest.
+    fn held(&self, other: f32) -> f32 {
+        if other > self.most_m_s {
+            self.share * (self.most_m_s / other)
+        } else {
+            self.share
+        }
+    }
+
     /// How far (m/s) the belt is held behind the other, moving at `other` along travel. It is never
     /// asked to run backward, so a turn is tightest about a belt at rest.
     pub(super) fn behind(&self, other: f32) -> f32 {
-        self.share * other.max(0.0).min(self.most_m_s)
+        self.held(other) * other.max(0.0)
     }
 }
 
@@ -245,12 +255,15 @@ impl SteerOrder {
         }
     }
 
-    /// The share of its capacity the Driver's `pedal` puts on each side brake. A turn that holds a
-    /// belt relieves the other by its share, so a braking tank goes round the held one.
-    pub(super) fn foot(&self, pedal: f32) -> [f32; 2] {
+    /// The share of its capacity the Driver's `pedal` puts on each side brake, the belts at `along`
+    /// travel (m/s). A turn lets off the belt it goes round with by the share of that belt's speed
+    /// it holds the other behind: a braking tank goes round a belt at rest, and one that turns a
+    /// little at speed keeps both brakes.
+    pub(super) fn foot(&self, pedal: f32, along: [f32; 2]) -> [f32; 2] {
         let mut shares = [pedal; 2];
-        if let Some(Pulled { side, share, .. }) = self.pulled() {
-            shares[1 - side.index()] *= 1.0 - share;
+        if let Some(pulled) = self.pulled() {
+            let outer = 1 - pulled.side.index();
+            shares[outer] *= 1.0 - pulled.held(along[outer]);
         }
         shares
     }
