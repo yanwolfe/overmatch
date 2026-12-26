@@ -43,10 +43,15 @@ impl ClutchBrake {
             TurnLimit::Grip {
                 lateral_m_s2,
                 speed_m_s,
+                ..
             } if speed_m_s > 0.0 => Some(lateral_m_s2 * self.gauge_m / speed_m_s),
             // Turning on the spot takes no lateral acceleration.
             TurnLimit::Grip { .. } | TurnLimit::Hardest => Some(f32::INFINITY),
             TurnLimit::Unfelt => None,
+        };
+        let spare_n = match limit {
+            TurnLimit::Grip { spare_n, .. } => spare_n,
+            TurnLimit::Hardest | TurnLimit::Unfelt => f32::INFINITY,
         };
         let pulled = most_m_s
             .filter(|_| steer.abs() >= dead())
@@ -58,6 +63,7 @@ impl ClutchBrake {
                 },
                 share: steer.abs().min(1.0),
                 most_m_s,
+                spare_n,
             });
         SteerOrder {
             path: self.path(pulled),
@@ -116,6 +122,7 @@ mod tests {
             let limit = TurnLimit::Grip {
                 lateral_m_s2: lateral,
                 speed_m_s: speed,
+                spare_n: f32::INFINITY,
             };
             let behind = |steer: f32| {
                 let pulled = levers.order(steer, false, limit).pulled();
@@ -141,6 +148,7 @@ mod tests {
         let at_rest = TurnLimit::Grip {
             lateral_m_s2: 0.0,
             speed_m_s: 0.0,
+            spare_n: f32::INFINITY,
         };
         for limit in [TurnLimit::Hardest, at_rest] {
             let pulled = levers.order(1.0, false, limit).pulled();
@@ -162,6 +170,7 @@ mod tests {
         let bounded = TurnLimit::Grip {
             lateral_m_s2: 0.5 * speed * speed / levers(&tp).gauge_m,
             speed_m_s: speed,
+            spare_n: f32::INFINITY,
         };
         for (steer, limit, other, expected) in [
             (0.0, TurnLimit::Hardest, speed, [0.8, 0.8]),

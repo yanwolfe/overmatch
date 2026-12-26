@@ -147,8 +147,15 @@ impl Turn {
 /// do not: their radius is the gear's.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum TurnLimit {
-    /// The hull, moving at `speed_m_s`, turns with no more than this lateral acceleration.
-    Grip { lateral_m_s2: f32, speed_m_s: f32 },
+    /// The hull, moving at `speed_m_s`, turns with no more than this lateral acceleration, and the
+    /// turn takes no more than `spare_n` off the belt it goes round with.
+    Grip {
+        lateral_m_s2: f32,
+        speed_m_s: f32,
+        /// What that belt can still push once it carries the tank's whole load along travel (N):
+        /// negative where it cannot carry that load, infinite where no travel key asks the tank on.
+        spare_n: f32,
+    },
     /// As hard as the mechanism turns.
     Hardest,
     /// The Driver has read nothing of the hull yet, as in a tank's first ticks, and holds it
@@ -204,6 +211,9 @@ pub(super) struct Pulled {
     share: f32,
     /// The belts' speed difference in that turn (m/s), short of the pulled belt's rest.
     most_m_s: f32,
+    /// The most the belt may drag for the turn (N), [`TurnLimit::Grip`]'s; where negative, what its
+    /// clutch adds to the other belt's push.
+    pub(super) spare_n: f32,
 }
 
 impl Pulled {

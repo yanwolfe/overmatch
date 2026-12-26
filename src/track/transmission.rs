@@ -1406,21 +1406,27 @@ enum Hold {
     Slow { to: f64 },
     /// The brake holds the belt at rest.
     Rest,
+    /// The clutch passes the belt this much (N s) of what the other cannot push alone.
+    Share { most: f64 },
 }
 
 impl Hold {
     /// The hold on `pulled` of `belts`, left then right, travelling along `dir`: the clutch's where the
     /// ground and the foot, which takes `slowing` (N s) off the belt, would leave it slower than its
     /// hold.
-    fn of(pulled: Pulled, belts: &[super::block::Speed], slowing: f64, dir: f64) -> Self {
+    fn of(pulled: Pulled, belts: &[super::block::Speed], slowing: f64, dir: f64, dt: f64) -> Self {
         let belt = &belts[pulled.side.index()];
         let other = dir * belts[1 - pulled.side.index()].value;
         let behind = f64::from(pulled.behind(other as f32));
         let to = other - behind;
-        if to <= 0.0 {
-            Self::Rest
-        } else if dir * belt.value + (dir * belt.free_impulse - slowing) / belt.inertia < to {
+        if to > 0.0 && dir * belt.value + (dir * belt.free_impulse - slowing) / belt.inertia < to {
             Self::Drive { behind }
+        } else if pulled.spare_n < 0.0 {
+            Self::Share {
+                most: -f64::from(pulled.spare_n) * dt,
+            }
+        } else if to <= 0.0 {
+            Self::Rest
         } else {
             Self::Slow { to }
         }
@@ -1604,10 +1610,19 @@ fn prepare_rows(
     let mut shares = order.foot(st.brake_pedal, inp.speeds.map(|speed| controls.dir * speed));
     let hold = order.pulled().map(|pulled| {
         let slowing = f64::from(shares[pulled.side.index()]) * capacity;
-        (pulled.side, Hold::of(pulled, &speeds[1..], slowing, dir))
+        (
+            pulled.side,
+            Hold::of(pulled, &speeds[1..], slowing, dir, dt),
+        )
     });
+    // The most a turn's brake takes off the belt it holds.
+    let drag = order
+        .pulled()
+        .map_or(0.0, |pulled| f64::from(pulled.spare_n.max(0.0)) * dt)
+        .min(capacity);
     if let Some((side, Hold::Rest)) = hold {
-        shares[side.index()] = 1.0;
+        let share = &mut shares[side.index()];
+        *share = share.max((drag / capacity) as f32);
     }
     // The drive's own rows, what bounds the crank's impulse through them, and each output the crank
     // can overrun with the share of its brakes in use.
@@ -1643,6 +1658,13 @@ fn prepare_rows(
                             ..row(tie_row(0.0).map(|w| ahead * w), only(2.0 * passes))
                         });
                     }
+                    Some((side, Hold::Share { most })) => {
+                        let ahead = dir * f64::from(side.sign());
+                        rows.push(row(
+                            tie_row(0.0).map(|w| ahead * w),
+                            only(2.0 * passes.min(most)),
+                        ));
+                    }
                     Some((_, Hold::Slow { .. } | Hold::Rest)) => {}
                 }
             } else {
@@ -1655,6 +1677,10 @@ fn prepare_rows(
                                 target: k * behind,
                                 ..row(jacobian, only(passes / k))
                             });
+                        }
+                        Some((pulled, Hold::Share { most })) if pulled == side => {
+                            clutches.push((rows.len(), false));
+                            rows.push(row(jacobian, only(passes.min(most) / k)));
                         }
                         Some((pulled, _)) if pulled == side => {}
                         _ => {
@@ -1691,13 +1717,13 @@ fn prepare_rows(
     let slowed = outputs
         .into_iter()
         .filter(|_| ceiling)
-        .map(|(output, used)| (output, used, limit));
+        .map(|(output, used)| (output, used, limit, capacity));
     let held = hold.and_then(|(side, hold)| match hold {
-        Hold::Slow { to } => Some((SIDES[side.index()], shares[side.index()], to)),
-        Hold::Drive { .. } | Hold::Rest => None,
+        Hold::Slow { to } => Some((SIDES[side.index()], shares[side.index()], to, drag)),
+        Hold::Drive { .. } | Hold::Rest | Hold::Share { .. } => None,
     });
-    for (output, used, target) in slowed.chain(held) {
-        let spare = capacity * (1.0 - f64::from(used));
+    for (output, used, target, most) in slowed.chain(held) {
+        let spare = (capacity * (1.0 - f64::from(used))).min(most);
         if spare > 0.0 {
             rows.push(Row {
                 target,
@@ -1912,7 +1938,15 @@ fn driver(
     let mut order = tp.steer_order(
         input.steer,
         st.reverse,
-        super::driver::turn_limit(fp, input.sensed, against),
+        super::driver::turn_limit(
+            fp,
+            input.sensed,
+            against,
+            (requested && !against).then_some(super::driver::Onward {
+                dir: if st.reverse { -1.0 } else { 1.0 },
+                shifting: st.shift_ticks > 0,
+            }),
+        ),
     );
     // The last of a stop: the slower belt of a geared turn, or the faster on side clutches, which tie
     // no difference, runs below first gear's idle speed. A tank going straight is refused a geared
