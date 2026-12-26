@@ -795,6 +795,12 @@ pub(super) fn choose(
             .filter(|&gear| gear != st.gear)
             .find(|&gear| viable(gear, buys(gear)))
             .or_else(stronger)
+    } else if !order.straight() && sensed.pulled && st.clutch == ClutchState::In {
+        // The gear a start in this turn would take, whichever key came first. A launch gear takes up
+        // from any speed down to rest, so it needs no forecast of what the cut leaves the hull.
+        (st.gear + 1..=tp.launch_gears.min(*reach.end()))
+            .rev()
+            .find(|&gear| viable(gear, buys(gear)))
     } else if sensed.observed
         && order.straight()
         && st.clutch == ClutchState::In
