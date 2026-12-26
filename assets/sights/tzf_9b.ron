@@ -1,0 +1,27 @@
+// The Tiger's telescopic sight TZF 9b.
+//   panzerfibel   a study of the sight's manual D 656/22, sites.google.com/view/panzerfibel/study-of-tzf-9b-gun-sight
+(
+    magnification: (2.5, Measured("the instrument's data sheet: 2.5-fold")),
+    field_deg: (25.0, Measured("the instrument's data sheet: 25 degree field")),
+    glass_axis_below_zero_deg: (0.0, StandIn("the height of the mark on the glass at range zero, which no source read gives: the glass's centre")),
+    mils_in_circle: (6400.0, Measured("the German artillery mil, a 6400th of the circle")),
+    mark: [
+        (
+            shape: (Triangle((0.0, 0.0), (1.6, -4.0), (-1.6, -4.0)), Taste("sight marks: size of the main triangle")),
+            at: ([(0.0, 0.0)], Measured("panzerfibel: the main triangle's tip is laid on the target")),
+        ),
+        (
+            shape: (Triangle((0.0, 0.0), (0.8, -2.0), (-0.8, -2.0)), Taste("sight marks: size of the side triangles")),
+            at: ([(-12.0, 0.0), (-8.0, 0.0), (-4.0, 0.0), (4.0, 0.0), (8.0, 0.0), (12.0, 0.0)],
+                Measured("panzerfibel: three small marks each side, 4 mils apart")),
+        ),
+    ],
+    reading: Ring(
+        end_m: (4000.0, Unknown("where the main gun's scale ends; a photograph of the range plate, or D 656/22 itself, would settle it")),
+        ring: ((
+            turn_deg_per_km: 42.5, dot_every_m: 100.0, large: 2, numbered: 4,
+            dots_out_mil: 206.7, small_radius_mil: 1.1, large_radius_mil: 2.1,
+            numbers_out_mil: 191.0, digit_mil: 7.8, line_mil: 1.4, index_mil: (5.5, 10.0),
+        ), Unknown("the layout of the turning range plate; a photograph of it, or D 656/22 itself, would settle it")),
+    ),
+)

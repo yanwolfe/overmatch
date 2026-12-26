@@ -13,9 +13,10 @@ use serde::{Deserialize, Serialize};
 
 mod aim;
 mod avian_ext;
-/// The embedded armament files, written by `build.rs`: `ROUND_FILES` (`assets/rounds/`) and
-/// `GUN_FILES` (`assets/guns/`), each `(file stem, file text)` in byte order of the stem. The round
-/// and gun registries parse from these alone; no armament file is read at runtime.
+/// The embedded armament files, written by `build.rs`: `ROUND_FILES` (`assets/rounds/`),
+/// `GUN_FILES` (`assets/guns/`) and `SIGHT_FILES` (`assets/sights/`), each `(file stem, file text)`
+/// in byte order of the stem. Their registries parse from these alone; no armament file is read at
+/// runtime.
 mod armaments_index {
     include!(concat!(env!("OUT_DIR"), "/armaments_index.rs"));
 }

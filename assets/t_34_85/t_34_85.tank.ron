@@ -20,7 +20,20 @@ TankSpec(
         mass: (5_915.0, Derived("US analysis: 13,040 lb stripped with its gun; crew and rounds excluded")),
         inertia_extents: ((1.9, 0.9, 3.2), Derived("the box whose moments the model's turret and gun solids have at that mass, taken as of one density; as steel they weigh 5,900 kg")),
     ),
-    gunner_yaw: Some("Turret_Yaw"),
+    gunner: (
+        yaw: "Turret_Yaw",
+        pitch: "Main_Gun_Pitch",
+        sight: (
+            lens: (
+                left_m: (0.355, Measured("1944 manual fig. 188, the sight's line from the bore on the lining-up board")),
+                up_m: (0.020, Measured("1944 manual fig. 188, as left_m")),
+                ahead_m: (0.118, Derived("the model's sight node, ahead of the gun's pivot")),
+            ),
+            instrument: "tsh_16",
+        ),
+        requires: [Gunner],
+    ),
+    commander: (field_deg: 45.0, requires: [Commander]),
     track: (
         // MEASURED: 1949 manual p. 15, 2,450 mm between the tracks' centres.
         pin_plane_x: (left: -1.225, right: 1.225),
@@ -293,11 +306,6 @@ TankSpec(
             fire: [BowGunner, BowMgBarrel],
             load: [BowGunner],
         ),
-    },
-    views: {
-        // MEASURED: 1949 manual p. 19: sight TSh-16, four-fold, 16 degree field.
-        Gunner:    (node: "Main_Gun_Pitch", optics: Magnified(magnification: 4.0, field_deg: 16.0), requires: [Gunner]),
-        Commander: (node: "Turret_Yaw",     optics: Unaided(45.0), requires: [Commander]),
     },
     drive_controls: Any([[Driver]]),
     capabilities: {

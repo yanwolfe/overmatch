@@ -5,11 +5,12 @@ use avian3d::prelude::{
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::gunner::GunnerView;
 use super::servo::ServoState;
 use crate::command::TankCommand;
 use crate::damage::Requirement;
 use crate::sim_tick::{SimTick, TickSpan};
-use crate::spec::{FireCycle, RecoilSpec, Trigger, ViewKind};
+use crate::spec::{FireCycle, RecoilSpec, Trigger};
 use crate::track::sim::{TrackContacts, TrackDrive, TrackGrip};
 
 /// The game's damage model: explicit and solver mass properties change in the same transaction.
@@ -169,27 +170,43 @@ pub struct Rig {
     pub muzzle: Entity,
 }
 
-/// Runtime camera configuration and availability gate for one authored view.
+/// A crewman's viewpoint a player can take.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ViewKind {
+    Gunner,
+    Commander,
+}
+
+impl ViewKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            ViewKind::Gunner => "Gunner sight",
+            ViewKind::Commander => "Commander view",
+        }
+    }
+}
+
+/// The Commander's view on the orbit camera.
 #[derive(Clone)]
-pub struct ViewConfig {
-    /// Vertical field of view (RADIANS), taken from the authored [`crate::spec::Optics`] at spawn —
-    /// the authored degrees have already become radians by the time they reach a camera.
+pub struct CommanderView {
+    /// Vertical field of view (radians).
     pub fov: f32,
     pub requires: Requirement,
 }
 
-/// Both player views, complete at spawn. A missing authored kind is refused by the spec gate.
+/// Both player views, complete at spawn.
 #[derive(Component, Clone)]
 pub struct TankViews {
-    pub gunner: ViewConfig,
-    pub commander: ViewConfig,
+    pub gunner: GunnerView,
+    pub commander: CommanderView,
 }
 
 impl TankViews {
-    pub fn get(&self, kind: ViewKind) -> &ViewConfig {
+    /// The gate that decides whether the view is open.
+    pub fn requires(&self, kind: ViewKind) -> &Requirement {
         match kind {
-            ViewKind::Gunner => &self.gunner,
-            ViewKind::Commander => &self.commander,
+            ViewKind::Gunner => &self.gunner.requires,
+            ViewKind::Commander => &self.commander.requires,
         }
     }
 }

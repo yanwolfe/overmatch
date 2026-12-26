@@ -26,10 +26,7 @@ use crate::flow::MatchResourceExt;
 use crate::sight::in_gunner;
 use crate::state::{GameplaySet, PlayerInputSet};
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no sheet names a sight's place yet")
-)]
+#[expect(dead_code, reason = "the client does not lay the gun by it yet")]
 pub mod lay;
 
 /// The player-dialed range to the target (m). The Tiger has no rangefinder, so ranging is a *skill*:
@@ -46,9 +43,8 @@ impl Default for Ranging {
     }
 }
 
-/// A weapon's precomputed range table: ascending `(range_m, superelevation_rad)` rows. Built once per
-/// speed/drag bit pattern and shared on weapon muzzles at spawn; the aim commit looks up the
-/// dialed range to lob the aim point.
+/// A round's precomputed range table: ascending `(range_m, superelevation_rad)` rows, built once per
+/// speed/drag bit pattern and shared by every tank whose sight reads it.
 #[derive(Component, Clone)]
 pub struct RangeTable {
     /// `(range, superelevation)`, ascending by range. Monotonic by construction: only the rising
@@ -81,7 +77,9 @@ impl RangeTable {
         const DT: f32 = 0.005;
         const ANGLE_STEP: f32 = 0.000_2; // ~0.01° — fine range resolution near flat fire
         const MAX_ANGLE: f32 = std::f32::consts::FRAC_PI_4; // past 45° range only falls
-        const MAX_RANGE: f32 = 5_000.0; // engagement envelope; the 88 reaches it, the coax peaks first
+        // Past the longest scale of any instrument; a tank whose own ends beyond its table is refused
+        // (`tank::GunnerView::shipped`).
+        const MAX_RANGE: f32 = 6_000.0;
         const MAX_TIME: f32 = 30.0; // flight-time guard against a degenerate near-vertical shot
 
         let mut points = Vec::new();
@@ -103,6 +101,11 @@ impl RangeTable {
         Self {
             points: points.into(),
         }
+    }
+
+    /// The farthest range solved (m): the sweep's end, or the round's own reach short of it.
+    pub fn reach(&self) -> f32 {
+        self.points.last().map_or(0.0, |&(range, _)| range)
     }
 
     /// Superelevation (rad) to lob over the line of sight for a target at `range` (m). Linear

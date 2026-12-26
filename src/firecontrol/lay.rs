@@ -9,6 +9,8 @@
 
 use bevy::prelude::*;
 
+use crate::tank::shortest_angle;
+
 /// Where the gunner's two servos stand (radians): `yaw` about the aim frame's up, `pitch` about
 /// the gun's right axis, positive raising the bore.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,16 +36,25 @@ pub struct SightLine {
     /// The zero line's direction in the gun frame: from the lens to the bore at the distance the
     /// sight is lined up at.
     zero: Dir3,
+    /// How far below the zero line the glass's axis runs (radians).
+    axis_below_zero: f32,
 }
 
 impl SightLine {
     /// `bore` is where the bore's line passes the pivot, right and up of it.
-    pub fn new(pivot: Vec3, lens: Vec3, bore: Vec2, lined_up_at_m: f32) -> Self {
+    pub fn new(
+        pivot: Vec3,
+        lens: Vec3,
+        bore: Vec2,
+        lined_up_at_m: f32,
+        axis_below_zero: f32,
+    ) -> Self {
         Self {
             pivot,
             lens,
             zero: Dir3::new(bore.extend(-lined_up_at_m) - lens)
                 .expect("a sight is lined up with its bore hundreds of metres ahead of its lens"),
+            axis_below_zero,
         }
     }
 
@@ -52,9 +63,18 @@ impl SightLine {
         self.lens
     }
 
-    /// The line `angle` radians below the zero line, in the gun frame: the mark's at a
-    /// superelevation, the glass's axis at the instrument's own angle.
-    pub fn below_zero(&self, angle: f32) -> Dir3 {
+    /// The glass's axis in the gun frame.
+    pub fn axis(&self) -> Dir3 {
+        self.below_zero(self.axis_below_zero)
+    }
+
+    /// The angle from the glass's axis up to the mark (radians).
+    pub fn mark_above_axis(&self, superelevation: f32) -> f32 {
+        self.axis_below_zero - superelevation
+    }
+
+    /// The line `angle` radians below the zero line, in the gun frame.
+    fn below_zero(&self, angle: f32) -> Dir3 {
         Quat::from_rotation_x(-angle) * self.zero
     }
 
@@ -62,10 +82,7 @@ impl SightLine {
     /// `superelevation`.
     pub fn mark(&self, lay: Lay, superelevation: f32) -> Ray3d {
         let pose = self.gun_pose(lay);
-        Ray3d::new(
-            pose.transform_point(self.lens).into(),
-            pose.rotation * self.below_zero(superelevation),
-        )
+        Ray3d::new(pose * self.lens, pose * self.below_zero(superelevation))
     }
 
     /// The gun frame's pose in the aim frame.
@@ -117,6 +134,32 @@ impl SightLine {
         Some(Lay { yaw, pitch })
     }
 
+    /// `wanted`, or as far toward it from `present` as the mark goes within `reach` radians of the
+    /// glass's axis while the gun still stands at `present`.
+    ///
+    /// The two turns count as a flat pair of angles, which is never less than the angle they make
+    /// on the sphere, so the bound holds everywhere. The gate keeps the mark itself within reach
+    /// (`tank::GunnerView::shipped`).
+    pub fn within_reach(&self, present: Lay, wanted: Lay, superelevation: f32, reach: f32) -> Lay {
+        let mark = Vec2::new(0.0, self.mark_above_axis(superelevation));
+        let turn = Vec2::new(
+            shortest_angle(wanted.yaw - present.yaw),
+            wanted.pitch - present.pitch,
+        );
+        if (mark + turn).length() <= reach {
+            return wanted;
+        }
+        // The share of the turn at which `|mark + share turn| = reach`.
+        let along = mark.dot(turn);
+        let room = (reach * reach - mark.length_squared()).max(0.0);
+        let square = turn.length_squared();
+        let share = ((along * along + square * room).sqrt() - along) / square;
+        Lay {
+            yaw: present.yaw + share * turn.x,
+            pitch: present.pitch + share * turn.y,
+        }
+    }
+
     /// The point of the aim frame that servos looking at it stand at `lay` for, `ground_m` from
     /// the aim frame's axis over the ground.
     pub fn gun_point(&self, lay: Lay, ground_m: f32) -> Vec3 {
@@ -155,7 +198,13 @@ mod tests {
                 Vec2::new(-0.05, -0.03),
             ),
         ]
-        .map(|(pivot, lens, bore)| (SightLine::new(pivot, lens, bore, LINED_UP_AT), pivot, bore))
+        .map(|(pivot, lens, bore)| {
+            (
+                SightLine::new(pivot, lens, bore, LINED_UP_AT, 0.03),
+                pivot,
+                bore,
+            )
+        })
     }
 
     /// Slack (rad) on an angle worked out in `f32`: tens of roundings at half a turn.
@@ -195,7 +244,7 @@ mod tests {
                         let yaw = ServoRole::Yaw.toward(sent);
                         let from_pivot = Quat::from_rotation_y(-yaw) * sent - pivot;
                         let pitch = ServoRole::Pitch.toward(from_pivot);
-                        let off = crate::tank::shortest_angle(yaw - lay.yaw)
+                        let off = shortest_angle(yaw - lay.yaw)
                             .abs()
                             .max((pitch - lay.pitch).abs());
                         assert!(
@@ -244,7 +293,7 @@ mod tests {
                     .lay_for(point, table.superelevation(range))
                     .expect("a target straight ahead has a lay");
                 let gun = sight.gun_pose(lay);
-                let mut at = Vec3::from(gun.transform_point(bore.extend(0.0)));
+                let mut at = gun * bore.extend(0.0);
                 let mut velocity = gun.rotation * Vec3::NEG_Z * speed;
                 let struck = loop {
                     velocity = crate::ballistics::freeflight_step(velocity, drag_k, DT);

@@ -832,7 +832,7 @@ pub(crate) mod tests {
                     Tank,
                     Controlled,
                     // Fixture optic; use the authored degrees-to-radians conversion.
-                    crate::tests::tank_views(crate::spec::Optics::Unaided(60.0).vertical_fov()),
+                    crate::tests::tank_views(60_f32.to_radians()),
                     TankCommand::default(),
                     Position(ROOT),
                     Rotation::default(),

@@ -168,13 +168,12 @@ pub(super) fn spec(
         roadwheels,
         volumes,
         armour,
-        "servos: {}, weapons: {}, views: {},",
+        "servos: {}, weapons: {},",
     )
 }
 
-/// The same sheet with `declarations` standing in for the empty `servos`, `weapons` and `views`
-/// blocks — where a test that needs the roles a bare vehicle does not declare authors them. It
-/// authors all three.
+/// The same sheet with `declarations` standing in for the empty `servos` and `weapons` blocks —
+/// where a test that needs the roles a bare vehicle does not declare authors them. It authors both.
 pub(super) fn spec_with(
     colliders: &[&str],
     roadwheels: &[(&str, &str)],
@@ -219,7 +218,8 @@ TankSpec(
     // Fixture: contains the synthetic solids deliberately spread apart for role checks.
     inertia_extents: (20.0, 40.0, 20.0),
     turret: (node: \"Hull\", mass: (1.0, Fixture(\"fixture assembly mass\")), inertia_extents: ((1.0, 1.0, 1.0), Fixture(\"fixture assembly box\"))),
-    gunner_yaw: None,
+    gunner: None,
+    commander: (field_deg: 60.0, requires: []),
     track: (
         pin_plane_x: (left: -1.3, right: 1.3),
         substance: \"TrackSteel\",

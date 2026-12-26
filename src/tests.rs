@@ -39,14 +39,22 @@ mod solid_ground;
 mod steering_boundary;
 mod ui_ascii;
 
-/// Open view gates for controlled-rig fixtures; commander framing stays owned by camera data.
+/// Open view gates for controlled-rig fixtures; commander framing stays owned by camera data. The
+/// sight looks out of the bore through a glass of `gunner_fov` radians, for a round that flies flat.
 pub(crate) fn tank_views(gunner_fov: f32) -> crate::tank::TankViews {
     crate::tank::TankViews {
-        gunner: crate::tank::ViewConfig {
-            fov: gunner_fov,
-            requires: Vec::new(),
-        },
-        commander: crate::tank::ViewConfig {
+        gunner: crate::tank::GunnerView::test(
+            crate::firecontrol::lay::SightLine::new(
+                Vec3::ZERO,
+                Vec3::ZERO,
+                Vec2::ZERO,
+                1000.0,
+                0.0,
+            ),
+            crate::sight::instrument::Instrument::test(gunner_fov.to_degrees(), 0.0, 4000.0),
+            crate::firecontrol::RangeTable::test_fixed(0.0),
+        ),
+        commander: crate::tank::CommanderView {
             fov: crate::camera::COMMANDER_FOV_BEFORE_BIND,
             requires: Vec::new(),
         },

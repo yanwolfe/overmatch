@@ -1,16 +1,16 @@
 //! The game's damage-model authoring data; game state and presentation only.
 //!
-//! Writes `$OUT_DIR/armaments_index.rs`: every round file (`assets/rounds/<key>.round.ron`) and
-//! every gun file (`assets/guns/<key>.gun.ron`) as `(file stem, include_str!(absolute path))`, one
-//! `&[(&str, &str)]` per directory in byte order of the stem (`LC_ALL=C` order). The crate parses
-//! its round and gun registries from that index, so every table is embedded and nothing is read
-//! from disk at run time.
+//! Writes `$OUT_DIR/armaments_index.rs`: every round file (`assets/rounds/<key>.round.ron`), gun
+//! file (`assets/guns/<key>.gun.ron`) and gunner's instrument (`assets/sights/<key>.ron`) as `(file
+//! stem, include_str!(absolute path))`, one `&[(&str, &str)]` per directory in byte order of the stem
+//! (`LC_ALL=C` order). The crate parses its registries from that index, so every table is embedded
+//! and nothing is read from disk at run time.
 //!
 //! Also admits the game damage-model crew-line unit and fire-cue age from required sourced data,
 //! writing their constant interfaces to `$OUT_DIR/ballistics_authored.rs`. Camera and UI styling
 //! are admitted into `camera_authored.rs` and `ui_style_authored.rs` by the same build gate.
 //!
-//! A file in either directory that is not `<stem><suffix>` with a non-empty stem fails the build,
+//! A file in any of these directories that is not `<stem><suffix>` with a non-empty stem fails the build,
 //! naming the file: a stray file there is an authoring slip, never an ignored one. Dotfiles are
 //! skipped (a platform's folder metadata is not data).
 //!
@@ -34,9 +34,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 /// `(constant, directory relative to the manifest, file suffix)` per index.
-const INDEXES: [(&str, &str, &str); 2] = [
+const INDEXES: [(&str, &str, &str); 3] = [
     ("ROUND_FILES", "assets/rounds", ".round.ron"),
     ("GUN_FILES", "assets/guns", ".gun.ron"),
+    ("SIGHT_FILES", "assets/sights", ".ron"),
 ];
 
 fn main() {

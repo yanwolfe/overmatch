@@ -242,7 +242,7 @@ pub struct ColliderSpec {
 
 /// Which fire input a weapon answers to (design: LMB = the main gun, Spacebar = the MGs). Pure fire
 /// routing — it has *no* bearing on aiming or traverse (servos are weapon-agnostic). The `Primary`
-/// weapon supplies `Rig.muzzle`; the Gunner view and `gunner_yaw` select the aim handles.
+/// weapon supplies `Rig.muzzle`; [`GunnerSpec`] selects the aim handles.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
 pub enum Trigger {
     Primary,
@@ -702,79 +702,47 @@ pub struct RecoilSpec {
     pub max_length: Sourced<f32>,
 }
 
-/// A crew viewpoint — the camera/optic anchor. A closed set of kinds (each its own bespoke camera
-/// behaviour in code), keyed in [`TankSpec::views`]; the *parameters* (which node, later FOV/zoom)
-/// are data. The gunner's view node is also how the binder finds the gunner's chain for the rig.
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum ViewKind {
-    Gunner,
-    Commander,
-}
-
-impl ViewKind {
-    pub const ALL: [Self; 2] = [Self::Gunner, Self::Commander];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ViewKind::Gunner => "Gunner sight",
-            ViewKind::Commander => "Commander view",
-        }
-    }
-}
-
-/// How a view's vertical field is authored — the two kinds of eye a crewman uses.
-///
-/// An OPTIC authors BOTH numbers off the instrument's data sheet: its magnification, which is the
-/// instrument's identity and the seat a selectable ladder sits in, and the field it frames, which is
-/// the camera's. Neither derives the other and nothing cross-checks them. A NAKED EYE has no
-/// magnification to state, so it authors the field alone. No per-vehicle branch either way: which
-/// variant a view uses is a property of the instrument the data names.
-#[derive(Deserialize, Clone, Copy, Debug)]
-pub enum Optics {
-    /// A magnified instrument: its MAGNIFICATION (×) and the vertical field it frames in DEGREES.
-    Magnified { magnification: f32, field_deg: f32 },
-    /// The naked eye, by its vertical field in DEGREES.
-    Unaided(f32),
-}
-
-impl Optics {
-    /// The vertical field of view the camera frames (RADIANS) — where these authored degrees
-    /// convert, once.
-    pub const fn vertical_fov(self) -> f32 {
-        match self {
-            Optics::Magnified { field_deg, .. } | Optics::Unaided(field_deg) => {
-                field_deg.to_radians()
-            }
-        }
-    }
-
-    /// Every authored magnitude with the unit it was typed in, so a rejection quotes the author's
-    /// own number back at them rather than a derived one.
-    fn authored(self) -> impl Iterator<Item = (f32, &'static str)> {
-        match self {
-            Optics::Magnified {
-                magnification,
-                field_deg,
-            } => [
-                Some((magnification, "magnification (×)")),
-                Some((field_deg, "field (degrees)")),
-            ],
-            Optics::Unaided(field_deg) => [Some((field_deg, "field (degrees)")), None],
-        }
-        .into_iter()
-        .flatten()
-    }
-}
-
-/// One view's parameters: the model node the camera bolts to (which rides its servo's lay), the
-/// [`Optics`] the crewman looks through, and the `requires` gate that decides whether the view is
-/// usable (the slew/fire-gate grammar, evaluated against the controlled tank). `requires` is
-/// required: an authored `[]` is a view always available, an omitted one an authoring omission.
+/// The Gunner's station: the two servos they lay the main gun with and the sight they aim through.
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
-pub struct ViewSpec {
-    pub node: String,
-    pub optics: Optics,
+pub struct GunnerSpec {
+    /// The Yaw servo's node, independently of the detachable assembly.
+    pub yaw: String,
+    /// The Pitch servo's node, under `yaw`; the sight hangs on it.
+    pub pitch: String,
+    pub sight: SightSpec,
+    /// Gates the view, in the slew and fire gates' grammar; `[]` is a view always open.
+    pub requires: Requirement,
+}
+
+/// One sight as a tank carries it.
+#[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct SightSpec {
+    pub lens: LensPlace,
+    /// The instrument's file, `assets/sights/<instrument>.ron`.
+    pub instrument: String,
+}
+
+/// Where a sight's front lens stands beside its gun, in metres, the gun lying level.
+#[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct LensPlace {
+    /// From the bore's axis to the gunner's left; negative is right of the bore.
+    pub(crate) left_m: Sourced<f32>,
+    /// Above the bore's axis; negative is below it.
+    pub(crate) up_m: Sourced<f32>,
+    /// From the Pitch servo's pivot toward the muzzle; negative is behind the pivot.
+    pub(crate) ahead_m: Sourced<f32>,
+}
+
+/// The Commander's view: unaided, on the orbit camera.
+#[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct CommanderSpec {
+    /// Vertical field of view (degrees).
+    pub field_deg: f32,
+    /// Gates the view, as [`GunnerSpec::requires`].
     pub requires: Requirement,
 }
 
@@ -1198,10 +1166,10 @@ fn assembly_extents<'de, D: serde::Deserializer<'de>>(
 }
 
 // A required declaration may contain None; omitting the field must not invent that construction.
-fn deserialize_optional_node<'de, D: serde::Deserializer<'de>>(
+pub(crate) fn declared<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
-) -> Result<Option<String>, D::Error> {
-    Option::<String>::deserialize(d)
+) -> Result<Option<T>, D::Error> {
+    Option::<T>::deserialize(d)
 }
 
 /// One model node name per track side.
@@ -1268,10 +1236,11 @@ pub struct TankSpec {
     /// `inertia_extents` describe the full vehicle with this assembly at rest; subtracting it
     /// derives the hull body.
     pub turret: TurretSpec,
-    /// Gunner yaw servo, independently of the detachable assembly. None is for unarmed tooling
-    /// sheets with no Gunner view; playable rigs must name a declared Yaw servo.
-    #[serde(deserialize_with = "deserialize_optional_node")]
-    pub gunner_yaw: Option<String>,
+    /// The Gunner's station; `None` only on an unarmed tooling sheet, since the `Primary` weapon
+    /// and its Gunner need each other.
+    #[serde(deserialize_with = "declared")]
+    pub gunner: Option<GunnerSpec>,
+    pub commander: CommanderSpec,
     /// Continuous-track running gear, material loop, powertrain, and contact law — the
     /// locomotion spec (phase B: the track model IS the driving sim) and the track view's
     /// per-vehicle data.
@@ -1307,10 +1276,6 @@ pub struct TankSpec {
     /// consts. Required; `{}` is an unarmed vehicle.
     #[serde(deserialize_with = "deserialize_weapons")]
     pub weapons: HashMap<String, WeaponSpec>,
-    /// Crew viewpoints (camera/optic anchors) keyed by [`ViewKind`]. The gunner's also identifies
-    /// the gunner's chain for the rig's main-bore handles. Every playable rig states both kinds;
-    /// unarmed structural tooling fixtures may declare none.
-    pub views: HashMap<ViewKind, ViewSpec>,
     /// Per-tank capability requirements (design §7b). Each capability maps to a list of requirement
     /// groups (AND'd): a bare `Part` is mandatory; `Pool(..)`/`Backup(..)` express graded redundancy.
     /// Read by the drive selector, `track::sim::drive_target`.
@@ -1336,8 +1301,6 @@ pub enum NodeRole {
     Roadwheel,
     /// A weapon's bore or its recoiling barrel.
     Weapon,
-    /// A crew viewpoint anchor.
-    View,
     /// A structural assembly root, independent of aiming and optics.
     Assembly,
 }
@@ -1362,7 +1325,7 @@ impl NodeRole {
     /// authored at unit scale or the sim and the view disagree about where the part is.
     pub(crate) fn rigid_pose(self) -> bool {
         match self {
-            Self::Servo | Self::Roadwheel | Self::Weapon | Self::View | Self::Assembly => true,
+            Self::Servo | Self::Roadwheel | Self::Weapon | Self::Assembly => true,
             Self::Volume | Self::Collider | Self::ShadowProxy => false,
         }
     }
@@ -1411,56 +1374,55 @@ impl TankSpec {
         Ok(())
     }
 
-    /// The Gunner's aim handles, the `(yaw, pitch)` servo node names; `None` on an unarmed tooling
-    /// sheet. `validate` refuses a Gunner view without its yaw, and a yaw without its view.
-    pub(crate) fn gunner_aim(&self) -> Option<(&str, &str)> {
-        let view = self.views.get(&ViewKind::Gunner)?;
-        Some((self.gunner_yaw.as_deref()?, view.node.as_str()))
-    }
-
-    /// Structural and aim handles are separate declarations; every player view has both axes.
+    /// The structural assembly and the Gunner's servos are separate declarations, and a `Primary`
+    /// weapon and its Gunner need each other.
     fn check_rig(&self) -> Result<(), String> {
         if self.turret.node.trim().is_empty() {
             return Err("turret.node must name the structural assembly root; author \"node name\" independently of the Gunner yaw servo".into());
         }
-        if let Some(view) = self.views.get(&ViewKind::Gunner) {
-            let yaw = self.gunner_yaw.as_deref().ok_or(
-                "gunner_yaw is required by views[Gunner]; author Some(\"Yaw servo node\")",
-            )?;
-            if !self
-                .weapons
-                .values()
-                .any(|weapon| weapon.trigger == Trigger::Primary)
-            {
-                return Err(
-                    "views[Gunner] needs a `Primary` weapon, the rig's main bore; mark one weapon \
-                     `Primary`, or drop the view for an unarmed tooling sheet"
-                        .into(),
-                );
-            }
-            // A launch detaches the assembly and the aim servos beneath it; the hull cannot leave.
-            if self.turret.node == "Hull" {
-                return Err(
-                    "turret.node names the hull, which a launch cannot detach; author the turret's \
-                     own assembly root"
-                        .into(),
-                );
-            }
-            if self.servos.get(yaw).map(ServoSpec::role) != Some(crate::tank::ServoRole::Yaw) {
+        let armed = self
+            .weapons
+            .values()
+            .any(|weapon| weapon.trigger == Trigger::Primary);
+        let Some(gunner) = &self.gunner else {
+            return if armed {
+                Err("gunner is None beside a `Primary` weapon; author the station that lays it, or \
+                     mark the weapon `Secondary` on an unarmed tooling sheet"
+                    .into())
+            } else {
+                Ok(())
+            };
+        };
+        if !armed {
+            return Err(
+                "gunner needs a `Primary` weapon, the rig's main bore; mark one weapon `Primary`, \
+                 or author None for an unarmed tooling sheet"
+                    .into(),
+            );
+        }
+        // A launch detaches the assembly and the aim servos beneath it; the hull cannot leave.
+        if self.turret.node == "Hull" {
+            return Err(
+                "turret.node names the hull, which a launch cannot detach; author the turret's \
+                 own assembly root"
+                    .into(),
+            );
+        }
+        for (field, node, role, name) in [
+            ("yaw", &gunner.yaw, crate::tank::ServoRole::Yaw, "Yaw"),
+            (
+                "pitch",
+                &gunner.pitch,
+                crate::tank::ServoRole::Pitch,
+                "Pitch",
+            ),
+        ] {
+            if self.servos.get(node).map(ServoSpec::role) != Some(role) {
                 return Err(format!(
-                    "gunner_yaw `{yaw}` must name a declared Yaw servo; select the Gunner's yaw row in servos"
+                    "gunner.{field} `{node}` must name a declared {name} servo; select the \
+                     Gunner's row in servos"
                 ));
             }
-            if self.servos.get(&view.node).map(ServoSpec::role)
-                != Some(crate::tank::ServoRole::Pitch)
-            {
-                return Err(format!(
-                    "views[Gunner].node `{}` must name a declared Pitch servo; select the Gunner's pitch row in servos",
-                    view.node
-                ));
-            }
-        } else if self.gunner_yaw.is_some() {
-            return Err("gunner_yaw names no user without views[Gunner]; author that view or None for an unarmed tooling sheet".into());
         }
         Ok(())
     }
@@ -1563,9 +1525,10 @@ impl TankSpec {
         for (node, servo) in &self.servos {
             requirements.push((format!("servos[\"{node}\"].requires"), &servo.requires));
         }
-        for (kind, view) in &self.views {
-            requirements.push((format!("views[{kind:?}].requires"), &view.requires));
+        if let Some(gunner) = &self.gunner {
+            requirements.push(("gunner.requires".into(), &gunner.requires));
         }
+        requirements.push(("commander.requires".into(), &self.commander.requires));
         for (field, requirement) in &requirements {
             for (index, group) in requirement.iter().enumerate() {
                 if let Group::Graded(GradedGroup::Pool(members) | GradedGroup::Backup(members)) =
@@ -1731,13 +1694,9 @@ impl TankSpec {
                 ));
             }
         }
-        references.extend(
-            self.views.iter().map(|(kind, view)| {
-                at(NodeRole::View, &view.node, format!("views[{kind:?}].node"))
-            }),
-        );
-        if let Some(node) = &self.gunner_yaw {
-            references.push(at(NodeRole::Servo, node, "gunner_yaw".into()));
+        if let Some(gunner) = &self.gunner {
+            references.push(at(NodeRole::Servo, &gunner.yaw, "gunner.yaw".into()));
+            references.push(at(NodeRole::Servo, &gunner.pitch, "gunner.pitch".into()));
         }
         references.push(at(
             NodeRole::Assembly,
@@ -1978,48 +1937,16 @@ impl TankSpec {
         }
         self.check_seats_and_gates()?;
         self.check_armament()?;
-        // A playable rig supplies both camera modes. Unarmed structural tooling fixtures have
-        // no rig and may declare no views; the complete spawn already requires a primary weapon.
-        if self
-            .weapons
-            .values()
-            .any(|weapon| weapon.trigger == Trigger::Primary)
-        {
-            for kind in ViewKind::ALL {
-                if !self.views.contains_key(&kind) {
-                    return Err(format!("views lacks {kind:?} — author every player view with its node, optics and requires").into());
-                }
-            }
-        }
-        // Every view's FOV is a DIVISOR downstream, not merely a camera setting: both LOD ladders
-        // derive every switch distance through `2·tan(fov/2)`
-        // (`view::ViewFacts::sub_pixel_distance_m`) and the sight derives its cursor-travel margin
-        // and sensitivity from it. A NaN authored here propagates into NaN range boundaries, which
-        // compare false against every distance and silently delete the ground; a negative one
-        // inverts the range chain. None is a picture bug that leads back to a spec sheet, so the
-        // sheet refuses them.
-        for (kind, view) in &self.views {
-            // Every authored number, each in its own unit, so the error quotes what the author
-            // typed. A magnification reaches nothing downstream, but a sheet that states an
-            // impossible one is a sheet whose instrument is wrong.
-            for (authored, unit) in view.optics.authored() {
-                if !authored.is_finite() || authored <= 0.0 {
-                    return Err(format!(
-                        "view `{}`: {unit} must be finite and > 0 (got {authored})",
-                        kind.label(),
-                    )
-                    .into());
-                }
-            }
-            let fov = view.optics.vertical_fov();
-            if fov <= 0.0 || fov >= core::f32::consts::PI {
-                return Err(format!(
-                    "view `{}`: the field must be in (0, π) radians — a perspective projection has \
-                     no half-angle at or past 90°, and none at zero (got {fov} rad)",
-                    kind.label(),
-                )
-                .into());
-            }
+        // The field is a DIVISOR downstream: the LOD ladders derive every switch distance through
+        // `2·tan(fov/2)` (`view::ViewFacts::sub_pixel_distance_m`). A NaN there compares false
+        // against every distance and draws no ground, and a negative inverts the ladder.
+        let field = self.commander.field_deg;
+        if !(field > 0.0 && field < 180.0) {
+            return Err(format!(
+                "commander.field_deg must lie in (0, 180) degrees, short of a perspective's half \
+                 circle (got {field})"
+            )
+            .into());
         }
         Ok(transmission)
     }
@@ -2121,7 +2048,16 @@ TankSpec(
     mass: 30_000.0,
     inertia_extents: (3.0, 2.0, 6.0),
     turret: (node: "Turret_Yaw", mass: (5_000.0, Fixture("fixture assembly mass")), inertia_extents: ((2.0, 1.0, 2.0), Fixture("fixture assembly box"))),
-    gunner_yaw: Some("Turret_Yaw"),
+    gunner: Some((
+        yaw: "Turret_Yaw",
+        pitch: "Cannon_Sight",
+        sight: (
+            lens: (left_m: (0.3, Fixture("lens")), up_m: (0.05, Fixture("lens")), ahead_m: (0.1, Fixture("lens"))),
+            instrument: "tsh_16",
+        ),
+        requires: [Gunner, Breech],
+    )),
+    commander: (field_deg: 60.0, requires: []),
     track: (
         pin_plane_x: (left: -1.3, right: 1.3),
         substance: "TrackSteel",
@@ -2220,32 +2156,10 @@ TankSpec(
             load: [],
         ),
     },
-    views: {
-        Gunner: (node: "Cannon_Sight", optics: Magnified(magnification: 2.5, field_deg: 25.0), requires: [Gunner]),
-        Commander: (node: "Cannon_Sight", optics: Unaided(60.0), requires: []),
-    },
     capabilities: { Drive: [Engine, Transmission] },
     drive_controls: NotRequired,
 )
 "#;
-
-    /// Spawned rigs and both camera modes rely on complete authored views; a renamed or omitted
-    /// kind must refuse at load, before a camera could invent its field or availability.
-    #[test]
-    fn a_playable_rig_requires_every_player_view() {
-        for kind in ViewKind::ALL {
-            let mut spec = fixture();
-            spec.views.remove(&kind);
-            let error = spec
-                .validate()
-                .expect_err("a playable view was omitted")
-                .to_string();
-            assert!(
-                error.contains("views") && error.contains(&format!("{kind:?}")),
-                "{error}"
-            );
-        }
-    }
 
     /// The game's damage model: construction must admit the two-crew floor before spawn;
     /// scoring and device ownership rely on a valid sheet starting in action.
@@ -2399,81 +2313,15 @@ TankSpec(
         assert!(spec.validate().is_err());
     }
 
-    /// **A view frames the field it authors, and the magnification is not a term in it.** Both
-    /// variants pass their own degrees through the one conversion; two instruments of different
-    /// power over the same field frame the same angle.
+    /// A field that is no view is refused at the sheet: the terrain ladder divides by it, and a
+    /// NaN there draws no ground with nothing pointing back at this file.
     #[test]
-    fn the_authored_field_is_the_framed_field() {
-        for field_deg in [6.25_f32, 12.5, 25.0, 45.0] {
-            let framed = Optics::Magnified {
-                magnification: 2.5,
-                field_deg,
-            }
-            .vertical_fov()
-            .to_degrees();
-            assert!(
-                (framed - field_deg).abs() < 1e-3,
-                "an optic authoring {field_deg}° frames {framed}°",
-            );
-        }
-        assert_eq!(
-            Optics::Magnified {
-                magnification: 12.0,
-                field_deg: 25.0,
-            }
-            .vertical_fov(),
-            Optics::Magnified {
-                magnification: 2.5,
-                field_deg: 25.0,
-            }
-            .vertical_fov(),
-        );
-        // A naked eye passes its own field through, converted from the authored degrees.
-        assert!((Optics::Unaided(45.0).vertical_fov() - core::f32::consts::FRAC_PI_4).abs() < 1e-6);
-    }
-
-    /// `validate()` rejects optics that would silently delete the picture instead of showing a wrong
-    /// one. The field is a DIVISOR downstream — the terrain LOD ladder derives every switch distance
-    /// from `dev / fov` — so `NaN` propagates into `NaN` range boundaries, which compare false
-    /// against every distance and simply stop drawing the ground, with nothing anywhere pointing
-    /// back at a spec sheet. Negative inverts the chain; a field at or past 180° has no perspective
-    /// half-angle. **Both of a magnified optic's numbers are checked**, the magnification included:
-    /// it reaches nothing downstream, but an impossible one means the sheet's instrument is wrong.
-    #[test]
-    fn validate_rejects_optics_that_are_not_a_view() {
-        let with_optics = |optics: Optics| {
+    fn validate_rejects_a_field_that_is_not_a_view() {
+        for field in [0.0, -45.0, 180.0, f32::INFINITY, f32::NAN] {
             let mut spec = fixture();
-            spec.views.get_mut(&ViewKind::Gunner).unwrap().optics = optics;
-            spec
-        };
-        let magnified = |magnification, field_deg| Optics::Magnified {
-            magnification,
-            field_deg,
-        };
-        for optics in [
-            magnified(0.0, 25.0),
-            magnified(-2.5, 25.0),
-            magnified(f32::NAN, 25.0),
-            magnified(2.5, 0.0),
-            magnified(2.5, -25.0),
-            magnified(2.5, f32::INFINITY),
-            magnified(2.5, 180.0),
-            Optics::Unaided(0.0),
-            Optics::Unaided(f32::INFINITY),
-            Optics::Unaided(180.0),
-        ] {
-            let err = with_optics(optics).validate().unwrap_err().to_string();
-            assert!(err.contains("Gunner"), "{optics:?} was refused with: {err}");
-        }
-        // A magnified optic, a barely-magnified one, and a wide naked eye all pass.
-        for optics in [
-            magnified(2.5, 25.0),
-            magnified(1.0, 60.0),
-            Optics::Unaided(45.0),
-        ] {
-            with_optics(optics)
-                .validate()
-                .unwrap_or_else(|err| panic!("{optics:?} must be accepted: {err}"));
+            spec.commander.field_deg = field;
+            let error = spec.validate().unwrap_err().to_string();
+            assert!(error.contains("commander.field_deg"), "{field}: {error}");
         }
     }
 
@@ -3016,39 +2864,25 @@ TankSpec(
         let mut spec = fixture();
         spec.turret.node = "Hull".into();
         assert!(spec.check_rig().unwrap_err().contains("hull"));
-        // A yaw handle with no Gunner view has no user.
         let mut spec = fixture();
-        spec.views.remove(&ViewKind::Gunner);
-        assert!(spec.check_rig().unwrap_err().contains("names no user"));
+        spec.gunner = None;
+        assert!(spec.check_rig().unwrap_err().contains("gunner is None"));
     }
 
-    /// The optic and angle stream need declared servo roles, independently of assembly identity.
+    /// The optic and the angle stream need declared servos of the right roles, independently of
+    /// the assembly's identity.
     #[test]
     fn validate_requires_the_gunner_aim_handles() {
-        let mut spec = fixture();
-        spec.gunner_yaw = None;
-        assert!(
-            spec.validate()
-                .unwrap_err()
-                .to_string()
-                .contains("gunner_yaw")
-        );
-        let mut spec = fixture();
-        spec.gunner_yaw = Some("Cannon_Sight".into());
-        assert!(
-            spec.validate()
-                .unwrap_err()
-                .to_string()
-                .contains("Yaw servo")
-        );
-        let mut spec = fixture();
-        spec.views.get_mut(&ViewKind::Gunner).unwrap().node = "Turret_Yaw".into();
-        assert!(
-            spec.validate()
-                .unwrap_err()
-                .to_string()
-                .contains("Pitch servo")
-        );
+        let swap: [(&str, fn(&mut GunnerSpec)); 2] = [
+            ("gunner.yaw", |gunner| gunner.yaw = gunner.pitch.clone()),
+            ("gunner.pitch", |gunner| gunner.pitch = gunner.yaw.clone()),
+        ];
+        for (field, swap) in swap {
+            let mut spec = fixture();
+            swap(spec.gunner.as_mut().expect("the fixture is armed"));
+            let error = spec.validate().unwrap_err().to_string();
+            assert!(error.contains(field), "{error}");
+        }
     }
 
     /// Finite positive body fields can still overflow or underflow the cuboid moments. The
@@ -3506,11 +3340,7 @@ TankSpec(
                 "travel: Continuous, requires: [Gunner]",
                 "travel: Continuous",
             ),
-            (
-                "requires",
-                "field_deg: 25.0), requires: [Gunner]",
-                "field_deg: 25.0)",
-            ),
+            ("requires", "requires: [Gunner, Breech],", ""),
         ] {
             let cut = FIXTURE_RON.replacen(authored, kept, 1);
             assert_ne!(cut, FIXTURE_RON, "the fixture authors `{authored}`");

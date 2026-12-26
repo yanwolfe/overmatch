@@ -3,6 +3,8 @@
 //! The presentation half — every HUD widget that draws the sight picture — lives behind
 //! [`reticle`], which this module mounts and otherwise touches only to raise a [`Toast`].
 
+#[expect(dead_code, reason = "no plate is drawn from it yet")]
+pub(crate) mod instrument;
 pub(crate) mod look;
 mod reticle;
 
@@ -19,11 +21,10 @@ use crate::damage::ControlledTank;
 use crate::firecontrol::{RangeTable, Ranging};
 use crate::flow::MatchResourceExt;
 use crate::render_policy::{CameraProfile, VisualScope};
-use crate::spec::ViewKind;
 use crate::state::{GameplaySet, PlayerInputSet};
 use crate::tank::{
     Controlled, ServoIndex, ServoRest, ServoSpec, StreamedServoPose, Tank, TankServos, TankViews,
-    registered_angle, rig_world_pose, shortest_angle,
+    ViewKind, registered_angle, rig_world_pose, shortest_angle,
 };
 use crate::view::PlayerView;
 
@@ -38,7 +39,7 @@ fn view_available(
     kind: ViewKind,
 ) -> bool {
     crate::tank::controlled_one(views.single())
-        .is_some_and(|views| controlled.meets(&views.get(kind).requires))
+        .is_some_and(|views| controlled.meets(views.requires(kind)))
 }
 
 /// Which view the player is in. Default is the third-person commander view.
@@ -628,7 +629,7 @@ mod tests {
             ))
             .id();
         // Fixture authored optic: the complete rig always carries both view records at spawn.
-        let fov = crate::spec::Optics::Unaided(60.0).vertical_fov();
+        let fov = 60_f32.to_radians();
         world.entity_mut(tank).insert(crate::tests::tank_views(fov));
         let hull = world.spawn((Transform::IDENTITY, ChildOf(tank))).id();
         let assembly = world.spawn((Transform::IDENTITY, ChildOf(hull))).id();
@@ -718,7 +719,6 @@ mod tests {
     }
 
     use crate::render_policy;
-    use crate::spec::Optics;
 
     /// The game's shape in miniature: one camera, the sun, two tanks with meshes at two depths, and
     /// both sight systems plus the `render_policy` resolver wired exactly as the client mounts them.
@@ -892,11 +892,7 @@ mod tests {
     /// one is larger — moves a number here.
     #[test]
     fn the_deflection_bound_is_the_projected_fraction_of_the_larger_axis() {
-        let fov = Optics::Magnified {
-            magnification: 2.5,
-            field_deg: 25.0,
-        }
-        .vertical_fov();
+        let fov = 25_f32.to_radians();
         let half = (fov / 2.0).tan();
         for aspect in [16.0 / 9.0, 21.0 / 9.0, 4.0 / 3.0, 0.5625, 1.0] {
             let margin = optic_margin(fov, aspect);
@@ -913,26 +909,15 @@ mod tests {
     /// bound that carried its own constant would sit still through all of it.
     #[test]
     fn the_deflection_bound_follows_the_field() {
-        let bound = |magnification: f32, field_deg: f32| {
-            optic_margin(
-                Optics::Magnified {
-                    magnification,
-                    field_deg,
-                }
-                .vertical_fov(),
-                16.0 / 9.0,
-            )
-        };
+        let bound = |field_deg: f32| optic_margin(field_deg.to_radians(), 16.0 / 9.0);
         let mut widest = 0.0_f32;
         for field_deg in [6.25_f32, 12.5, 25.0, 50.0] {
-            let margin = bound(2.5, field_deg);
+            let margin = bound(field_deg);
             assert!(
                 margin > widest,
                 "a {field_deg}° field must reach further than every narrower one",
             );
             widest = margin;
-            // And the instrument's power is not a term in it.
-            assert_eq!(margin, bound(12.0, field_deg));
         }
     }
 

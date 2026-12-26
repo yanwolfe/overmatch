@@ -42,10 +42,9 @@ use crate::firecontrol::{RangeTable, Ranging};
 use crate::sight::{
     SightMode, hull_local_dir, in_gunner, in_third_person, sight_line, yaw_pitch_of,
 };
-use crate::spec::ViewKind;
 use crate::state::{GameplaySet, PlayerInputSet};
 use crate::tank::{
-    Controlled, Hull, Rig, Tank, TankViews, ViewNode, rig_world_pose, shortest_angle,
+    Controlled, Hull, Rig, Tank, TankViews, ViewKind, ViewNode, rig_world_pose, shortest_angle,
 };
 use crate::view::PlayerView;
 use crate::world::ground_distance;
@@ -289,10 +288,11 @@ pub fn view_fov(
     kind: ViewKind,
 ) -> Option<f32> {
     crate::tank::controlled_one(views.single()).map(|views| {
-        views
-            .expect("a controlled tank carries its spawn-built TankViews")
-            .get(kind)
-            .fov
+        let views = views.expect("a controlled tank carries its spawn-built TankViews");
+        match kind {
+            ViewKind::Gunner => views.gunner.instrument.field(),
+            ViewKind::Commander => views.commander.fov,
+        }
     })
 }
 
@@ -657,7 +657,7 @@ mod tests {
             |views: Query<Option<&TankViews>, With<Controlled>>| view_fov(&views, ViewKind::Gunner);
         assert_eq!(world.run_system_once(read).unwrap(), None);
         // Fixture: an arbitrary admitted optic, independent of any kind's sheet.
-        let fov = crate::spec::Optics::Unaided(60.0).vertical_fov();
+        let fov = 60_f32.to_radians();
         let tank = world
             .spawn((Controlled, crate::tests::tank_views(fov)))
             .id();

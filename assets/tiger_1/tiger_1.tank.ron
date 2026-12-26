@@ -12,7 +12,21 @@ TankSpec(
         mass: (8_000.0, Unknown("provisional assembly kg; weighing the complete assembly would settle it")),
         inertia_extents: ((3.0, 1.2, 2.4), Unknown("provisional full inertia-box metres; assembly moment measurements would settle them")),
     ),
-    gunner_yaw: Some("Turret_Yaw"),
+    gunner: (
+        yaw: "Turret_Yaw",
+        pitch: "Main_Gun_Pitch",
+        sight: (
+            lens: (
+                left_m: (0.458, Measured("the middle of the mantlet's two sight openings from the bore, on the School of Tank Technology's front view of 1944 at 3.565 mm a pixel; good to 10 mm")),
+                up_m: (0.067, Measured("the same openings and drawing; good to 10 mm")),
+                ahead_m: (0.204, StandIn("how far behind the mantlet's front face the lens sits; the face itself, measured on the model along the bore at the openings, good to 10 mm")),
+            ),
+            instrument: "tzf_9b",
+        ),
+        requires: [Gunner],
+    ),
+    // Through a hatch, unaided.
+    commander: (field_deg: 45.0, requires: [Commander]),
     // Continuous track (track architecture §7). link_count 97 = the marker-derived window's
     // lowest SPRING-limited count (window 95..96 at ride_frequency 1.2 Hz): full suspension
     // travel with the minimum slack that permits it — playtest-confirmed 2026-07-24. The real
@@ -405,14 +419,6 @@ TankSpec(
             // Same rule as the coax: the swap needs the gun's crew.
             load: [BowGunner],
         ),
-    },
-    views: {
-        // The gunner's sight is the TZF 9b: 2.5× over a 25° true field, both MEASURED off the
-        // instrument's data sheet. The commander looks through a hatch, so his view has no
-        // magnification to state and authors the field alone. `requires` gates the view — a
-        // knocked-out crewman blacks it out.
-        Gunner:    (node: "Main_Gun_Pitch", optics: Magnified(magnification: 2.5, field_deg: 25.0), requires: [Gunner]),
-        Commander: (node: "Turret_Yaw",     optics: Unaided(45.0), requires: [Commander]),
     },
     drive_controls: Any([[Driver]]),
     capabilities: {

@@ -9,6 +9,8 @@ use bevy::prelude::*;
 
 // The battle scene (`OVERMATCH_BATTLE`): its spawn is the scenario's, its runtime `run_offline`'s.
 pub(crate) mod battle;
+#[expect(dead_code, reason = "the client does not aim through it yet")]
+mod gunner;
 mod integrity;
 mod model;
 // `pub(crate)` for its spawn POINTS: `terrain_grid`'s spawn regression test asserts every
@@ -20,6 +22,7 @@ mod spawn;
 mod template;
 mod view;
 
+pub use gunner::GunnerView;
 pub(crate) use integrity::authored_attachment;
 #[cfg(test)]
 pub use model::WeaponState;
@@ -29,9 +32,9 @@ pub(crate) use model::rig_world_pose;
     reason = "the model's facade list; each target and feature set reaches a different subset"
 )]
 pub use model::{
-    Controlled, EngineSound, Hull, Muzzle, Rig, Roadwheel, Tank, TankRoot, TankServos, TankSim,
-    TankViews, TrackSide, Turret, TurretBody, ViewConfig, Weapon, WeaponGate, WeaponGateState,
-    WeaponIndex, WeaponLoad, WeaponLoads, WeaponRound, WeaponTiming,
+    CommanderView, Controlled, EngineSound, Hull, Muzzle, Rig, Roadwheel, Tank, TankRoot,
+    TankServos, TankSim, TankViews, TrackSide, Turret, TurretBody, ViewKind, Weapon, WeaponGate,
+    WeaponGateState, WeaponIndex, WeaponLoad, WeaponLoads, WeaponRound, WeaponTiming,
 };
 pub(crate) use model::{HullBody, controlled_one, explicit_mass};
 pub use scenario::{client_plugin, sp_spawn_plugin};

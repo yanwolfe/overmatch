@@ -21,9 +21,8 @@ use crate::damage_cam::pen_cam::game::KillCamGate;
 use crate::firecontrol::{RangeTable, Ranging};
 use crate::flow::{Flow, FlowScoped, InMatchSystems, MatchResourceExt};
 use crate::overlay::{self, Overlay, Overlays};
-use crate::spec::ViewKind;
 use crate::state::GameplaySet;
-use crate::tank::{Controlled, Hull, Rig, TankViews, ViewNode};
+use crate::tank::{Controlled, Hull, Rig, TankViews, ViewKind, ViewNode};
 use crate::ui_font::{UiFonts, set_text};
 use crate::view::PlayerView;
 use crate::warm_up;
@@ -938,7 +937,6 @@ mod tests {
 
     use super::*;
     use crate::sight::{BLEND_SAMPLES, hull_local_dir, optic_margin, yaw_pitch_of};
-    use crate::spec::Optics;
 
     fn assert_invariant_failure(failure: std::thread::Result<()>, invariant: &str) {
         let panic = failure.expect_err("a broken widget invariant must stop the update");
@@ -1002,14 +1000,9 @@ mod tests {
 
     /// The fixture's viewport, in px.
     const VIEWPORT: UVec2 = UVec2::new(1280, 720);
-    /// Fixture instrument: a middling gunnery sight.
-    const OPTICS: Optics = Optics::Magnified {
-        magnification: 2.5,
-        field_deg: 25.0,
-    };
-    /// Fixture FOV, rad, through the client conversion. DERIVED on-axis at 720 px / 25°:
-    /// 1 mrad is ~1.62 px; DIALED's 6.4 mrad bore/sight gap is ~10.4 px.
-    const FOV: f32 = OPTICS.vertical_fov();
+    /// Fixture field, rad. DERIVED on-axis at 720 px / 25°: 1 mrad is ~1.62 px; DIALED's 6.4 mrad
+    /// bore/sight gap is ~10.4 px.
+    const FOV: f32 = 25_f32.to_radians();
     /// Where the gun node stands: far from the world origin, so a placement that composes the wrong
     /// frame moves instead of cancelling.
     const GUN: Vec3 = Vec3::new(137.0, 4.6, -512.0);
@@ -1741,13 +1734,12 @@ mod tests {
     impl OpticPicture {
         /// `intent` is the hull-local committed point; `None` is a tank with nothing committed.
         fn new(viewport: UVec2, intent: Option<Vec3>, k: f32) -> Self {
-            Self::through(OPTICS, viewport, intent, k)
+            Self::through(FOV, viewport, intent, k)
         }
 
-        /// Derive projection and sight bound from one `optics` and viewport, as the client does;
+        /// Derive projection and sight bound from one `fov` and viewport, as the client does;
         /// tests can vary only the instrument.
-        fn through(optics: Optics, viewport: UVec2, intent: Option<Vec3>, k: f32) -> Self {
-            let fov = optics.vertical_fov();
+        fn through(fov: f32, viewport: UVec2, intent: Option<Vec3>, k: f32) -> Self {
             let aspect = viewport.x as f32 / viewport.y as f32;
             let hull = hull();
             let rotation = gun_rotation();
@@ -1862,11 +1854,7 @@ mod tests {
             let size = viewport.as_vec2();
             let aspect = size.x / size.y;
             for field_deg in [62.5_f32, 25.0, 15.625, 7.8125, 5.208_333] {
-                let fov = Optics::Magnified {
-                    magnification: 2.5,
-                    field_deg,
-                }
-                .vertical_fov();
+                let fov = field_deg.to_radians();
                 let (rim, _) = mask_rim(size);
                 let bound = 0.5 * optic_margin(fov, aspect).tan() / (fov / 2.0).tan();
                 assert!(

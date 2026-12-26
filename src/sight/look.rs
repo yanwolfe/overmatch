@@ -26,6 +26,10 @@ pub(crate) struct SightLook {
     pub(crate) gunner_blend: Sourced<f32>,
     pub(crate) mouse_sensitivity_per_fov: Sourced<f32>,
     pub(crate) optic_aspect_before_measurement: Sourced<f32>,
+    /// The mouse's reach on the glass, as a share of the glass's radius.
+    pub(crate) cursor_reach_fraction: Sourced<f32>,
+    /// Where every sight's zero line meets the bore (m).
+    pub(crate) lined_up_at_m: Sourced<f32>,
     /// Diameter / larger viewport axis, also cursor reach / projected half-extent.
     pub(crate) optic_span_fraction: Sourced<f32>,
     /// Broad surround blur, as a fraction of radius; distinct edges keep smoothstep defined.
@@ -96,6 +100,12 @@ impl SightLook {
                 "author a finite fraction in (0, 1]",
             ));
         }
+        if !(self.cursor_reach_fraction.0 > 0.0 && self.cursor_reach_fraction.0 < 1.0) {
+            return Err(refuse(
+                "cursor_reach_fraction",
+                "author a share of the glass's radius in (0, 1)",
+            ));
+        }
         let radius = span / 2.0;
         let feather = radius * self.optic_feather_fraction.0;
         if !feather.is_finite()
@@ -111,6 +121,7 @@ impl SightLook {
         }
         for (field, value) in [
             ("toast_seconds", self.toast_seconds.0),
+            ("lined_up_at_m", self.lined_up_at_m.0),
             (
                 "optic_aspect_before_measurement",
                 self.optic_aspect_before_measurement.0,
@@ -186,6 +197,8 @@ mod tests {
             "gunner_blend",
             "mouse_sensitivity_per_fov",
             "optic_aspect_before_measurement",
+            "cursor_reach_fraction",
+            "lined_up_at_m",
             "optic_span_fraction",
             "optic_feather_fraction",
             "optic_surround_linear_rgba",
@@ -213,6 +226,8 @@ mod tests {
             ("gunner_blend", "2.0"),
             ("mouse_sensitivity_per_fov", "0.0"),
             ("optic_aspect_before_measurement", "0.0"),
+            ("cursor_reach_fraction", "1.0"),
+            ("lined_up_at_m", "0.0"),
             ("optic_span_fraction", "0.0"),
             ("optic_feather_fraction", "0.0"),
             ("toast_seconds", "NaN"),

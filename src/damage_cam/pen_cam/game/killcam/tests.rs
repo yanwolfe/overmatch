@@ -753,10 +753,6 @@ fn device(app: &mut App, player: Entity, camera: Entity) {
             crate::damage::VolumeOf(player),
         ));
     }
-    let open = || crate::tank::ViewConfig {
-        fov: 0.8,
-        requires: Vec::new(),
-    };
     world.entity_mut(player).insert((
         crate::tank::Rig {
             hull,
@@ -765,10 +761,7 @@ fn device(app: &mut App, player: Entity, camera: Entity) {
             gun,
             muzzle,
         },
-        TankViews {
-            gunner: open(),
-            commander: open(),
-        },
+        crate::tests::tank_views(0.8),
         TankCommand::default(),
         Transform::IDENTITY,
         avian3d::prelude::Position::default(),

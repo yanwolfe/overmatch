@@ -1,0 +1,48 @@
+#![enable(implicit_some)]
+// The T-34-85's telescopic sight TSh-16. Its marks and scales are the TSh-15's, which the 1944 manual
+// describes and draws; the TSh-16 is taken to be alike.
+//   1949 manual   T-34-85 service manual, 1949, archive.org/details/nikita_201905
+//   1944 manual   T-34 manual, 1944, wio.ru/tank/manual/t34manual9-6.htm
+(
+    magnification: (4.0, Measured("1949 manual p. 19: TSh-16, four-fold")),
+    field_deg: (16.0, Measured("1949 manual p. 19: TSh-16, 16 degree field")),
+    glass_axis_below_zero_deg: (2.1, Measured("1944 manual fig. 182, the TSh-15 at range zero: the big chevron's tip above the glass's centre, read off the figure by eye")),
+    mils_in_circle: (6000.0, Measured("the Soviet artillery mil, a 6000th of the circle")),
+    mark: [
+        (
+            shape: (Stroke(1.2, [(-2.5, -4.0), (0.0, 0.0), (2.5, -4.0)]), Taste("sight marks: size and weight of the big chevron")),
+            at: ([(0.0, 0.0)], Measured("1944 manual, TSh-15: the central chevron's tip is laid on the target")),
+        ),
+        (
+            shape: (Stroke(0.7, [(-1.25, -2.0), (0.0, 0.0), (1.25, -2.0)]), Taste("sight marks: size and weight of the side chevrons")),
+            at: ([(-32.0, 0.0), (-24.0, 0.0), (-16.0, 0.0), (-8.0, 0.0), (8.0, 0.0), (16.0, 0.0), (24.0, 0.0), (32.0, 0.0)],
+                Measured("1944 manual, TSh-15: chevrons every 8 mils out to 32 each side")),
+        ),
+        (
+            shape: (Stroke(0.7, [(0.0, 0.0), (0.0, -1.6)]), Taste("sight marks: length and weight of the strokes")),
+            at: ([(-28.0, 0.0), (-20.0, 0.0), (-12.0, 0.0), (-4.0, 0.0), (4.0, 0.0), (12.0, 0.0), (20.0, 0.0), (28.0, 0.0)],
+                Measured("1944 manual, TSh-15: a stroke halfway between chevrons")),
+        ),
+        (
+            shape: (Stroke(1.0, [(0.0, 0.0), (0.0, -32.0)]), Taste("sight marks: length and weight of the line under the big chevron")),
+            at: ([(0.0, -2.0)], Measured("1944 manual, TSh-15: a vertical line that starts 2 mils under the central tip, the gap a gauge for finding the range of a target of known height")),
+        ),
+    ],
+    reading: Thread(
+        thread_above_centre_deg: (4.1, Measured("1944 manual fig. 182, the TSh-15's fixed thread above the glass's centre, read off the figure by eye")),
+        ticks: ((
+            every_m: 100.0, numbered: 2, short_mil: 4.3, long_mil: 7.6, line_mil: 0.7,
+            digit_mil: 4.0, gap_mil: 3.0, name_below_mil: 6.7,
+        ), Taste("sight marks: how close the ticks stand and how large they and their numbers are drawn; that the numbers count hundreds of metres is the 1944 manual's")),
+        main: (
+            name: ("БРОГ", Measured("1944 manual, TSh-15: the letters on the left scale, for the armour-piercing tracer round and the fragmentation shell")),
+            right_mil: (-40.0, Taste("sight marks: how far left the scale stands, clear of the side chevrons")),
+            end_m: (5200.0, Measured("1944 manual, TSh-15: the main gun's scale ends at 5,200 m")),
+        ),
+        coaxial: (
+            name: ("ДТ", Measured("1944 manual, TSh-15: the letters on the right scale, for the DT machine gun")),
+            right_mil: (40.0, Taste("sight marks: how far right the scale stands, clear of the side chevrons")),
+            end_m: (1500.0, Measured("1944 manual, TSh-15: the scale is used to 1,500 m")),
+        ),
+    ),
+)

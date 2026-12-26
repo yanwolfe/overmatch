@@ -63,7 +63,8 @@ TankSpec(
     mass: 1000.0,
     inertia_extents: (2.0, 1.0, 3.0),
     turret: (node: "Hull", mass: (100.0, Derived("nominal cuboid design: 100 kg/m^3 density x 1 m^3 volume = 100 kg")), inertia_extents: ((1.0, 1.0, 1.0), Derived("nominal uniform one-metre cube"))),
-    gunner_yaw: None,
+    gunner: None,
+    commander: (field_deg: 60.0, requires: []),
     track: (
         pin_plane_x: (left: -1.0, right: 1.0),
         substance: "RHA",
@@ -144,7 +145,6 @@ TankSpec(
         (node: "Wheel_R", side: Right, spin_inertia_kgm2: (8.0, Derived("nominal rotating design: two 16 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 8 kg m^2")), tread: (radius: 0.5, spans: [(-0.5, 0.5)])),
     ],
     weapons: {},
-    views: {},
     capabilities: {Drive: [Engine, Transmission]},
     drive_controls: NotRequired,
 )

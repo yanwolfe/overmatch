@@ -1228,10 +1228,11 @@ fn capture_tank_geometry(
     Ok(geometry)
 }
 
-/// Playable handles must resolve before spawn. The structural assembly is independent of the
-/// Gunner chain; yaw must be above pitch so a parent-local yaw actually turns that sight.
+/// Playable handles must resolve before spawn, and the Gunner must be able to aim through the
+/// declared sight ([`crate::tank::GunnerView::shipped`]). The structural assembly is independent of the
+/// Gunner chain.
 fn aim_chain_contract(path: &Path, geometry: &TankGeometry, spec: &TankSpec) -> Vec<Finding> {
-    let Some((yaw, pitch)) = spec.gunner_aim() else {
+    let Some(gunner) = &spec.gunner else {
         return Vec::new(); // Unarmed tooling sheets have no player rig.
     };
     let refuse = |field: &str, evidence: String, repair: &str| {
@@ -1252,23 +1253,13 @@ fn aim_chain_contract(path: &Path, geometry: &TankGeometry, spec: &TankSpec) -> 
             ));
         }
     }
-    if let (Some(&yaw), Some(&pitch)) = (geometry.by_name.get(yaw), geometry.by_name.get(pitch)) {
-        let mut walk = geometry.nodes[pitch].parent;
-        let mut found = false;
-        while let Some(index) = walk {
-            if index == yaw {
-                found = true;
-                break;
-            }
-            walk = geometry.nodes[index].parent;
-        }
-        if !found {
-            findings.push(refuse(
-                "gunner_yaw / views[Gunner].node",
-                "the declared yaw is not an ancestor of the Gunner pitch servo".into(),
-                "parent the Gunner pitch under its declared yaw, or select its actual yaw servo",
-            ));
-        }
+    // A name the model lacks is `declared_roles_resolve`'s finding.
+    let resolved = spec
+        .node_references()
+        .iter()
+        .all(|reference| geometry.by_name.contains_key(reference.node));
+    if resolved && let Err(fault) = crate::tank::GunnerView::shipped(spec, gunner, geometry) {
+        findings.push(refuse(&fault.field, fault.evidence, fault.repair));
     }
     findings
 }
@@ -1818,7 +1809,6 @@ fn transform_bits_eq(a: &Transform, b: &Transform) -> bool {
 mod tests {
     use super::*;
     use crate::geometry_lod::certificate::{TrioMember, member_path};
-    use crate::spec::ViewKind;
     use fixture::{CLOSED, Node, Primitive, pierced, solid};
 
     /// A registry substance, and a material name that is not one. Which two does not matter — what
@@ -1887,15 +1877,7 @@ mod tests {
             geometry.by_name.get(&spec.turret.node).copied(),
             Some(expected)
         );
-        // Fixture sight is elsewhere and need not have a servo ancestor.
-        spec.views.insert(
-            ViewKind::Gunner,
-            crate::spec::ViewSpec {
-                node: "Plate".into(),
-                optics: crate::spec::Optics::Unaided(60.0),
-                requires: Vec::new(),
-            },
-        );
+        // Fixture traverse is elsewhere and need not have a servo ancestor.
         spec.servos.insert(
             "Plate".into(),
             crate::tank::ServoSpec::test_continuous(crate::tank::ServoRole::Yaw, 1.0),
@@ -1921,24 +1903,23 @@ mod tests {
             Node::new("Muzzle").child_of("SightPitch"),
         ]);
         let sheet = sheet.replace("node: \"Hull\", mass:", "node: \"Assembly\", mass:")
-            .replace("gunner_yaw: None", "gunner_yaw: Some(\"SightYaw\")")
-            .replace("servos: {}, weapons: {}, views: {},", r#"
+            .replace("gunner: None", SIGHT)
+            .replace("servos: {}, weapons: {},", r#"
                 servos: {
                     "BodyYaw": (role: Yaw, drive: Hand(hand_rate: (1.0, Fixture("rate"))), travel: Continuous, requires: []),
                     "SightYaw": (role: Yaw, drive: Hand(hand_rate: (2.0, Fixture("rate"))), travel: Continuous, requires: []),
                     "SightPitch": (role: Pitch, drive: Hand(hand_rate: (3.0, Fixture("rate"))), travel: Continuous, requires: []),
-                }, weapons: {"Main": (
-                    trigger: Primary,
-                    muzzle: "Muzzle",
-                    bore_length: (1.0, Fixture("fixture construction")),
-                    gun: "kwk36_l56",
-                    stowage: [(round: "88mm_AP", count: (1, Fixture("fixture")))],
-                    fire_mode: Single(reload_secs: 1.0),
-                    fire: [],
-                    load: [],
-                )}, views: {
-                    Gunner: (node: "SightPitch", optics: Unaided(60.0), requires: []),
-                    Commander: (node: "SightPitch", optics: Unaided(60.0), requires: []),
+                }, weapons: {
+                    "Main": (
+                        trigger: Primary,
+                        muzzle: "Muzzle",
+                        bore_length: (1.0, Fixture("fixture construction")),
+                        gun: "kwk36_l56",
+                        stowage: [(round: "88mm_AP", count: (1, Fixture("fixture")))],
+                        fire_mode: Single(reload_secs: 1.0),
+                        fire: [],
+                        load: [],
+                    ),
                 },"#);
         let asset = fixture::write("independent-sight", &nodes, &sheet);
         let registry = SubstanceRegistry::shipped();
@@ -1955,20 +1936,12 @@ mod tests {
                 "node: \"\", mass:",
                 "turret.node",
             ),
+            ("yaw: \"SightYaw\"", "yaw: \"SightPitch\"", "gunner.yaw"),
+            ("yaw: \"SightYaw\"", "yaw: \"Hull\"", "gunner.yaw"),
             (
-                "gunner_yaw: Some(\"SightYaw\")",
-                "gunner_yaw: None",
-                "gunner_yaw",
-            ),
-            (
-                "gunner_yaw: Some(\"SightYaw\")",
-                "gunner_yaw: Some(\"SightPitch\")",
-                "Yaw servo",
-            ),
-            (
-                "gunner_yaw: Some(\"SightYaw\")",
-                "gunner_yaw: Some(\"Hull\")",
-                "Yaw servo",
+                "instrument: \"tzf_9b\"",
+                "instrument: \"none such\"",
+                "gunner.sight.instrument",
             ),
         ] {
             let report = render(
@@ -1983,10 +1956,7 @@ mod tests {
                 "{report}"
             );
         }
-        let unrelated = sheet.replace(
-            "gunner_yaw: Some(\"SightYaw\")",
-            "gunner_yaw: Some(\"BodyYaw\")",
-        );
+        let unrelated = sheet.replace("yaw: \"SightYaw\"", "yaw: \"BodyYaw\"");
         let index = nodes
             .iter()
             .position(|node| node.name == "SightPitch")
@@ -1999,10 +1969,21 @@ mod tests {
                 .expect("yaw must turn its declared sight"),
         );
         assert!(
-            report.contains("gunner_yaw") && report.contains("ancestor"),
+            report.contains("gunner.yaw") && report.contains("ancestor"),
             "{report}"
         );
     }
+
+    /// A Gunner's station for the bare fixture sheet's `gunner: None`.
+    const SIGHT: &str = r#"gunner: (
+        yaw: "SightYaw",
+        pitch: "SightPitch",
+        sight: (
+            lens: (left_m: (0.3, Fixture("lens")), up_m: (0.1, Fixture("lens")), ahead_m: (0.2, Fixture("lens"))),
+            instrument: "tzf_9b",
+        ),
+        requires: [],
+    )"#;
 
     /// `spec` with `node` also declared main armour.
     fn declaring(spec: &str, node: &str) -> String {
@@ -2520,12 +2501,12 @@ mod tests {
         recoil: (kick: 1.0, stiffness: 1.0, damping: 1.0, max_length: (1.0, Fixture("fixture"))),
         fire: [],
         load: [],
-    )},
-    views: {Gunner: (node: "Sight", optics: Magnified(magnification: 2.0, field_deg: 30.0),
-        requires: []), Commander: (node: "Sight", optics: Unaided(60.0), requires: [])},"#,
+    )},"#,
         );
         let declared = declared
-            .replace("gunner_yaw: None", "gunner_yaw: Some(\"Turret_Yaw\")")
+            .replace("gunner: None", SIGHT)
+            .replace("yaw: \"SightYaw\"", "yaw: \"Turret_Yaw\"")
+            .replace("pitch: \"SightPitch\"", "pitch: \"Sight\"")
             .replace("node: \"Hull\", mass:", "node: \"Turret_Yaw\", mass:");
         let asset = fixture::write("canon", &nodes, &declared);
         let json = canon_lists_in_policy(Path::new(&spec_ron_name(&asset.glb)), None)
@@ -2547,8 +2528,9 @@ mod tests {
         assert_eq!(
             references,
             [
+                ("gunner.pitch", "Sight"),
                 ("servos", "Sight"),
-                ("gunner_yaw", "Turret_Yaw"),
+                ("gunner.yaw", "Turret_Yaw"),
                 ("servos", "Turret_Yaw"),
                 ("volumes", "Fixture_Engine"),
                 ("volumes", "Fixture_SeatA"),
@@ -2560,8 +2542,6 @@ mod tests {
                 ("roadwheels[1].node", "Station_R"),
                 ("weapons[\"Main\"].muzzle", "Muzzle"),
                 ("weapons[\"Main\"].barrel", "Recoil"),
-                ("views[Commander].node", "Sight"),
-                ("views[Gunner].node", "Sight"),
                 ("turret.node", "Turret_Yaw"),
             ]
         );
