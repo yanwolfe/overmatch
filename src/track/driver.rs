@@ -659,12 +659,13 @@ pub(super) fn low_gear(
 /// `L` is a mean over driven ticks, known to their sample standard error `u`
 /// ([`Spread::error`]). A gear is *viable* when it holds at least `L + u` and *short* when it
 /// holds less than `L − u`; between them its verdict is open, and an engaged gear whose verdict is
-/// open is not stepped down. The engaged gear is judged as it runs, at `v` with its clutch as it
-/// is, over a window it pulled whole ([`Sensed::pulled`]), holding the most it nets lugging down
-/// ([`viable_pull`]). Any other gear is judged where its clutch closes from out, at the crank speed
-/// it lands on ([`landing_pull`]): where the cut lands, `v − R·t_cut/M_c` and no lower than rest,
-/// or at its belts' own speed for free selection. No clause admits a gear whose crank lands past the
-/// engine's crank limit. Reach is `max_step` either way, within the ladder.
+/// open is not stepped down. The engaged gear is judged as it runs, at its belts' own speed, which
+/// slip on the ground carries past `v`, with its clutch as it is, over a window it pulled whole
+/// ([`Sensed::pulled`]), holding the most it nets lugging down ([`viable_pull`]). Any other gear is
+/// judged where its clutch closes from out, at the crank speed it lands on ([`landing_pull`]): where
+/// the cut lands, `v − R·t_cut/M_c` and no lower than rest, or at its belts' own speed for free
+/// selection. No clause admits a gear whose crank lands past the engine's crank limit. Reach is
+/// `max_step` either way, within the ladder.
 ///
 /// 1. Clutch ordered open, or a turn's own gear that has been in for no longer than a cut takes, since
 ///    two keys pressed that close start as one: free choice among safe gears in the launch range, at
@@ -782,7 +783,7 @@ pub(super) fn choose(
     .max(0.0);
     let reach =
         st.gear.saturating_sub(tp.max_step).max(1)..=st.gear.saturating_add(tp.max_step).min(top);
-    let held = viable_pull(tp, inp.supply, speed, ratio(st.gear), command, st.clutch).min(taken);
+    let held = viable_pull(tp, inp.supply, runs, ratio(st.gear), command, st.clutch).min(taken);
     // The design's "A cut buys drive, never less braking" (section 5a) says why.
     let buys = |gear: u8| lands(gear, landing).filter(|&pull| pull > 0.0);
     let offer = |gear: u8| {
@@ -2135,12 +2136,56 @@ mod tests {
                     });
                 }
                 let mut state = locked_in(&tp, gear, rpm * RPM_TO_RAD);
-                let inp = input(1.0, steer, [0.0; 2], push);
+                let inp = input(
+                    1.0,
+                    steer,
+                    push.map(|push| if push > 0.0 { outer } else { 0.0 }),
+                    push,
+                );
                 let sensed = sense.reading.expect("a closed window");
                 choose(&mut state, &tp, &construction(&fp), &inp, 1.0, sensed);
                 assert_eq!(
                     state.gear, landed,
                     "gear {gear} at {rpm} rpm, steer {steer}"
+                );
+            }
+        }
+    }
+
+    /// A gear whose belts slip on soft ground is judged at the crank they turn: it holds a climb that
+    /// it could not hold at the crawling hull's speed, and stays in. A player setting off up a soft hill
+    /// relies on it; a Driver who reads the hull's speed calls the gear short, cuts, comes to rest in
+    /// the cut and starts again, for as long as the key is held. Fixture: the top launch gear of each
+    /// class drivetrain's ladders at its best crank, the hull at a fifth of the belts' speed, against a
+    /// load half way between what the gear holds at each.
+    #[test]
+    fn slipping_belts_keep_the_gear_they_run_in() {
+        for (fp, tp) in class_drivetrains() {
+            for (reverse, dir, ladder) in [(false, 1.0, &tp.gears_fwd), (true, -1.0, &tp.gears_rev)]
+            {
+                let gear = tp.launch_gears.min(ladder.len() as u8);
+                let ratio = ladder[usize::from(gear - 1)];
+                let omega = tp.peak_torque_rpm * RPM_TO_RAD;
+                let belts = omega * tp.sprocket_radius / ratio;
+                let hull = 0.2 * belts;
+                let holds =
+                    |at| viable_pull(&tp, DriveSupply::WHOLE, at, ratio, 1.0, ClutchState::In);
+                let load = 0.5 * (holds(belts) + holds(hull));
+                assert!(
+                    holds(hull) < load,
+                    "the fixture's slip costs the gear nothing"
+                );
+                let mut inp = driver_input(dir * hull, dir * load, dir);
+                inp.speeds = [dir * belts; 2];
+                let mut state = TransmissionState {
+                    reverse,
+                    ..locked_in(&tp, gear, omega)
+                };
+                choose(&mut state, &tp, &construction(&fp), &inp, 1.0, felt(&inp));
+                assert_eq!(
+                    (state.gear, state.shift_ticks),
+                    (gear, 0),
+                    "reverse={reverse} against {load} N"
                 );
             }
         }

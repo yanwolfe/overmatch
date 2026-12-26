@@ -997,9 +997,10 @@ yaws every tank the same way.
   giving back a slope; the one cut to first gear begins once that gear can turn the faster belt
   inside the crank limit (`driver::low_gear`).
 - **Gears.** The crank rides the outer belt, carrying its whole load and of the inner's what its
-  clutch drives. The Driver judges gears by that load at the hull's speed over that belt, and credits
-  none with more than the belts it drives put on the ground, each within its own grip and its clutch:
-  the outer alone, and both where the outer cannot carry the load (`SteerOrder::puts_down_n`).
+  clutch drives. The Driver judges gears by that load, the engaged one at that belt's speed and the
+  others at the hull's over it, and credits none with more than the belts it drives put on the ground,
+  each within its own grip and its clutch: the outer alone, and both where the outer cannot carry the
+  load (`SteerOrder::puts_down_n`).
 
 Whichever way a tank steers, the Driver buys no higher gear for its pull in a turn, nor until it has
 driven straight for a whole window. A travel key added to a turn alone chooses as a start does

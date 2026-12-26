@@ -595,9 +595,13 @@ fuel, the clutch capping its torque and the grip budget its push. A slipping clu
 crank at the launch rpm, so a gear below its launch speed holds its slip pull. The engaged gear's
 held clutch keeps the crank on the shaft as the hull slows, lugging down to the idle guard, so it
 holds the most its pedal nets at any crank speed from there up to where it runs
-(`transmission::viable_pull`). Any other gear holds what its pedal nets at the crank speed its
-clutch closes on (`transmission::landing_pull`): it reaches a slower crank only once the hull has
-slowed. No clause admits a gear whose crank is forecast to land past the engine's crank limit.
+(`transmission::viable_pull`). Where it runs is its belts' speed: on soft ground they turn well past
+the hull, and a gear read at the hull's speed there is called short while it climbs. The Driver then
+cut, came to rest in the cut and started again (MEASURED on a Tiger from rest: 15 to 17 changes in 11 s
+up 10 degrees of the map's soft soil, 20 of sand and 25 of loam, gaining 0.5 to 1.3 m; read at the
+belts it changes no gear and gains 10.7 to 11.7 m). Any other gear holds what its pedal nets at the
+crank speed its clutch closes on (`transmission::landing_pull`): it reaches a slower crank only once
+the hull has slowed. No clause admits a gear whose crank is forecast to land past the engine's crank limit.
 The limit is the bound, not the governed speed: a landing on the governor's ramp is partly fueled
 and may pull. The idle catch fuels past the pedal and counts for nothing: a gear the catch
 carries holds less than the load it crawls against.
@@ -623,9 +627,9 @@ drives judged 29,507 ticks with 621 open, the longest run 33 ticks. The pedal mo
 holds, priced afresh each tick, not the load the window estimates. A stall's floor moves `L`,
 not `u`.
 
-**One predicate judges every gear.** The engaged gear is judged as it runs, at `v` with its clutch
-as it is, over a window it pulled whole; a paid cut, another gear or a tick without pull starts
-that run again. `v` is the hull's speed where the belts the gearbox's shaft turns are, since the
+**One predicate judges every gear.** The engaged gear is judged as it runs, at its belts' speed with
+its clutch as it is, over a window it pulled whole; a paid cut, another gear or a tick without pull
+starts that run again. `v` is the hull's speed where the belts the gearbox's shaft turns are, since the
 crank follows those belts: the hull's centre under steering gears, whose shaft turns both, and the
 outer belt while a turn holds the inner (`SteerOrder::shaft`). Any other gear is judged
 where the cut lands, `v − R t_cut / M_c` and no lower than rest (the park latch holds a hull the cut
