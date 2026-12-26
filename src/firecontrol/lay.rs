@@ -9,7 +9,7 @@
 
 use bevy::prelude::*;
 
-use crate::tank::shortest_angle;
+use crate::tank::{ServoRole, shortest_angle};
 
 /// Where the gunner's two servos stand (radians): `yaw` about the aim frame's up, `pitch` about
 /// the gun's right axis, positive raising the bore.
@@ -23,8 +23,8 @@ impl Lay {
     /// The lay whose bore runs along `bore` in the aim frame.
     pub fn along(bore: Vec3) -> Self {
         Self {
-            yaw: (-bore.x).atan2(-bore.z),
-            pitch: bore.y.atan2(bore.x.hypot(bore.z)),
+            yaw: ServoRole::Yaw.toward(bore),
+            pitch: ServoRole::Pitch.toward(bore),
         }
     }
 
@@ -189,7 +189,6 @@ impl SightLine {
 mod tests {
     use super::*;
     use crate::firecontrol::RangeTable;
-    use crate::tank::ServoRole;
 
     /// Fixture (m): the distance each fixture sight is lined up at.
     const LINED_UP_AT: f32 = 1000.0;
@@ -295,18 +294,22 @@ mod tests {
     /// offset from the bore, less the share of the way to that distance.
     #[test]
     fn a_round_at_the_set_range_strikes_the_mark_where_the_sight_is_lined_up() {
-        /// Slack (rad): the superelevation lowers a line that starts off the bore, and the range
-        /// table states level ground. Under a tenth of the offset any fixture lens shows at 2 km.
-        const SLACK: f32 = 4e-5;
+        /// Slack (rad): the superelevation turns the mark about the lens and the bore about the
+        /// pivot, so a lens ahead of the pivot adds its distance ahead times the superelevation.
+        /// DERIVED: at most 0.4 m x 1.3e-5 rad for each metre of range here, 5e-6 rad, and as much
+        /// again for `f32`. A twentieth of the least offset a lens beside the bore shows at 2 km.
+        const SLACK: f32 = 1e-5;
         // Fixture round and the range table's own step.
         let (speed, drag_k) = (773.0, crate::ballistics::fixture_drag_k(0.088, 10.2));
         const DT: f32 = 0.005;
-        let table = RangeTable::for_weapon(speed, drag_k);
+        let ranges = [100.0_f32, 500.0, LINED_UP_AT, 2000.0, 3000.0];
+        let table = RangeTable::for_weapon(speed, drag_k, ranges[4]);
 
         for (sight, pivot, bore) in mountings() {
-            for range in [100.0_f32, 500.0, LINED_UP_AT, 2000.0, 3000.0] {
-                // Fixture target: level with the bore, straight ahead of the turret's axis.
-                let point = Vec3::new(0.0, pivot.y + bore.y, -range);
+            for range in ranges {
+                // Fixture target: level with the bore, straight ahead of the turret's axis, and the
+                // range set away from the gun's pivot.
+                let point = Vec3::new(0.0, pivot.y + bore.y, pivot.z - range);
                 let (lay, _) = sight
                     .lay_for(point, table.superelevation(range))
                     .expect("a target straight ahead has a lay");

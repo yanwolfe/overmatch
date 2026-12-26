@@ -20,7 +20,8 @@ Nothing else adds or subtracts a superelevation, except for an author with no si
 (`aim::laying::ScriptedLay`).
 
 **No lay exists** for a point almost under or over the turret. The one outcome is that the gun holds:
-the client sends no aim, and the servos keep their targets until a point with a lay comes.
+the client sends no aim, and the servos keep their targets until a point with a lay comes. In the
+game's damage model a tank whose turret has been launched has no gun to lay, and nothing is sent.
 
 ## The aim point, and what is sent
 
@@ -41,14 +42,17 @@ scale; third person cannot turn it.
 
 Nudging the mouse turns the lay, not the line of sight. Mouse motion alone is bounded, to a share of
 the glass's radius about its centre; a far aim brought in from third person, or a range set while the
-gun turns, may stand outside until the gun arrives. The servos' travel bounds the lay too.
+gun turns, may stand outside until the gun arrives. The servos' travel bounds the lay too. With no lay
+to turn, on a fresh tank or for a held point that has none, mouse and wheel start from where the gun
+stands.
 
 ## The picture
 
 - The camera stands at the lens on the **drawn** gun and looks along the glass's axis, turned
-  `gunner_blend` (0.8) of the way from the gun's lay toward the lay asked for. At rest the glass is
-  centred and the mark stands where the range puts it; while the gun turns, the view leads it. The
-  blend holds no state, so it cannot overshoot.
+  `gunner_blend` (0.8) of the way from the gun's lay toward the lay asked for, or toward the nearest
+  one the servos' travel holds. So at rest, at a stop too, the glass is centred and the mark stands
+  where the range puts it; while the gun turns, the view leads it. The blend holds no state, so it
+  cannot overshoot.
 - The glass is the instrument's true field, drawn as a circle over nearly all of the view's *smaller*
   side, so every tank's glass is as large and a wider field shows as less magnification.
 - A dot stands where the mark is going and fades as the mark arrives. The bore dot, the crosshair and
@@ -64,8 +68,9 @@ and the instrument's name. Two ways of reading exist:
   mark past a thread fixed on the glass.
 - **`Ring`** (TZF 9b): a ring of dots and numbers turns under a fixed index.
 
-Ticks stand where the range table of the weapon's first round puts them, never typed in. The gate
-(`tank::GunnerView`) refuses a sight that cannot work, by field, before play.
+Ticks stand where the range table of the weapon's first round puts them, never typed in. The table
+runs to the scale's own end. The gate (`tank::GunnerView`) refuses a sight that cannot work, by field,
+before play.
 
 `sight::plate` draws every mark with one UI material: a plate per thing that moves as one, its strokes
 in a buffer made when the tank or the view's size changes. Digits and letters are strokes, from

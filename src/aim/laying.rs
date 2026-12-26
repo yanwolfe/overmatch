@@ -8,6 +8,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::command::AimIntent;
+use crate::damage::LaunchedTurret;
 use crate::firecontrol::{lay::Lay, lob};
 use crate::tank::{
     Controlled, GunnerView, Rig, ServoIndex, ServoRest, ServoSpec, StreamedServoPose, TankServos,
@@ -83,13 +84,20 @@ pub(crate) struct GunnerPost<'w, 's> {
     servos: LiveServos<'w, 's>,
     rests: Query<'w, 's, &'static ServoRest>,
     specs: Query<'w, 's, &'static ServoSpec>,
+    launched: Query<'w, 's, (), With<LaunchedTurret>>,
     pub(crate) hulls: HullPoses<'w, 's>,
 }
 
 impl GunnerPost<'_, '_> {
-    /// `None` before spawn and between possessions, when no tank is controlled.
+    /// `None` before spawn and between possessions, when no tank is controlled, and for a tank whose
+    /// turret is gone.
     pub(crate) fn laying(&self) -> Option<Laying<'_>> {
         let (tank, rig, views) = controlled_one(self.controlled.single())?;
+        // The game's damage model: a launched turret takes the gunner's servos with it, and a frame
+        // can end between the launch and the knockout taking the player's device away.
+        if self.launched.contains(rig.turret) {
+            return None;
+        }
         let gunner = &views
             .expect("a controlled tank carries its spawn-built TankViews")
             .gunner;
@@ -170,8 +178,8 @@ impl Laying<'_> {
     }
 
     /// The turn, in the gun's own frame, that takes the view `share` of the way from the gun, drawn
-    /// at `drawn` in the hull's frame, to where the mark lies on `point`: no turn where no lay puts it
-    /// there.
+    /// at `drawn` in the hull's frame, to where the mark lies on `point`, or as near it as the servos'
+    /// travel lets the gun come: no turn where no lay puts the mark there.
     ///
     /// Worked on the two servos' angles, each the short way round, so the view leads on both by the
     /// same share, never swings through the hull, and holds no state to lag or overshoot.
@@ -179,6 +187,7 @@ impl Laying<'_> {
         let Some(wanted) = self.lay_for(point, range_m) else {
             return Quat::IDENTITY;
         };
+        let wanted = self.in_travel(wanted);
         let drawn = Lay::along(self.aim_frame.rotation.inverse() * drawn * Vec3::NEG_Z);
         let led = Lay {
             yaw: drawn.yaw + share * shortest_angle(wanted.yaw - drawn.yaw),
@@ -190,21 +199,30 @@ impl Laying<'_> {
     /// `lay` turned by the mouse, `turn` radians right and down, kept inside the servos' travel
     /// and the glass.
     pub(crate) fn steered(&self, lay: Lay, turn: Vec2, range_m: f32) -> Lay {
+        let turned = Lay {
+            yaw: lay.yaw - turn.x,
+            pitch: lay.pitch - turn.y,
+        };
+        self.gunner.sight.within_reach(
+            self.present,
+            self.in_travel(turned),
+            self.gunner.superelevation(range_m),
+            self.gunner.reach(),
+        )
+    }
+
+    /// The nearest lay to `lay` that the servos' travel holds.
+    fn in_travel(&self, lay: Lay) -> Lay {
         let within = |angle: f32, travel: Option<(f32, f32)>| match travel {
             Some((min, max)) => angle.clamp(min, max),
             None => angle,
         };
         // The travel is stated on the servo's own count of turns, the lay on the nearest one.
         let yaw = self.present.yaw + shortest_angle(lay.yaw - self.present.yaw);
-        self.gunner.sight.within_reach(
-            self.present,
-            Lay {
-                yaw: within(yaw - turn.x, self.yaw_travel),
-                pitch: within(lay.pitch - turn.y, self.pitch_travel),
-            },
-            self.gunner.superelevation(range_m),
-            self.gunner.reach(),
-        )
+        Lay {
+            yaw: within(yaw, self.yaw_travel),
+            pitch: within(lay.pitch, self.pitch_travel),
+        }
     }
 }
 
@@ -241,6 +259,7 @@ mod tests {
     use super::*;
     use crate::firecontrol::{RangeTable, lay::SightLine};
     use crate::sight::instrument::Instrument;
+    use crate::tank::ServoRole;
 
     /// The mouse's bound follows the replica's live lay. A replica vector missing a declared slot
     /// must fail rather than bound the aim against an angle it does not hold.
@@ -258,10 +277,10 @@ mod tests {
     }
 
     /// The view leads the drawn gun toward the wanted lay by one share on both servos, the short way
-    /// round. At no share it stands on the gun, at the whole share it stands at the lay. Mutants: a
-    /// lead from the simulation's gun, which jerks the picture; a naive turn across the seam, which
-    /// swings it through the hull; the point's own bearing for the lay, which leaves the glass off
-    /// centre at rest by the superelevation.
+    /// round, and no farther than the gun can follow. At no share it stands on the gun, at the whole
+    /// share it stands at the lay. Mutants: a lead from the simulation's gun, which jerks the picture;
+    /// a naive turn across the seam, which swings it through the hull; the point's own bearing for the
+    /// lay, or a lay past the travel, which leave the glass off centre at rest.
     #[test]
     fn the_view_leads_the_drawn_gun_by_one_share() {
         let rig = placeholder_rig();
@@ -276,46 +295,83 @@ mod tests {
             Instrument::test(16.0, 0.04_f32.to_degrees(), 4000.0),
             RangeTable::test_fixed(0.02),
         );
-        // Fixture: an aim frame turned and set off on its hull, and a simulated gun elsewhere.
-        let laying = Laying {
-            tank: Entity::PLACEHOLDER,
-            rig: &rig,
-            gunner: &gunner,
-            aim_frame: Isometry3d::new(Vec3::new(0.1, 1.8, 0.3), Quat::from_rotation_z(0.05)),
-            present: Lay {
-                yaw: 0.0,
-                pitch: 0.0,
-            },
-            yaw_travel: None,
-            pitch_travel: None,
-        };
         let drawn = Lay {
             yaw: std::f32::consts::PI - 0.02,
             pitch: 0.01,
         };
-        let point = laying
-            .mark(
-                Lay {
-                    yaw: drawn.yaw + 0.06,
-                    pitch: 0.05,
+        let asked = Lay {
+            yaw: drawn.yaw + 0.06,
+            pitch: 0.05,
+        };
+        // Fixture travels: none, one that ends short of the lay asked for, and one that ends where
+        // the gun stands.
+        for (stop, climb) in [(None, 0.04), (Some(0.03), 0.02), (Some(0.01), 0.0)] {
+            // Fixture: an aim frame turned and set off on its hull, and a simulated gun elsewhere.
+            let laying = Laying {
+                tank: Entity::PLACEHOLDER,
+                rig: &rig,
+                gunner: &gunner,
+                aim_frame: Isometry3d::new(Vec3::new(0.1, 1.8, 0.3), Quat::from_rotation_z(0.05)),
+                present: Lay {
+                    yaw: 0.0,
+                    pitch: 0.0,
                 },
-                800.0,
-            )
-            .get_point(900.0);
-        let gun = laying.aim_frame.rotation * drawn.rotation();
-        for share in [0.0, 0.8, 1.0] {
-            let led = Lay::along(
-                laying.aim_frame.rotation.inverse()
-                    * gun
-                    * laying.lead(gun, point, 800.0, share)
-                    * Vec3::NEG_Z,
-            );
-            let turned = Vec2::new(shortest_angle(led.yaw - drawn.yaw), led.pitch - drawn.pitch);
-            assert!(
-                turned.distance(share * Vec2::new(0.06, 0.04)) < 1e-5,
-                "at {share} the view turned {turned}"
-            );
+                yaw_travel: None,
+                pitch_travel: stop.map(|stop| (-0.1, stop)),
+            };
+            let point = laying.mark(asked, 800.0).get_point(900.0);
+            let gun = laying.aim_frame.rotation * drawn.rotation();
+            for share in [0.0, 0.8, 1.0] {
+                let led = Lay::along(
+                    laying.aim_frame.rotation.inverse()
+                        * gun
+                        * laying.lead(gun, point, 800.0, share)
+                        * Vec3::NEG_Z,
+                );
+                let turned =
+                    Vec2::new(shortest_angle(led.yaw - drawn.yaw), led.pitch - drawn.pitch);
+                assert!(
+                    turned.distance(share * Vec2::new(0.06, climb)) < 1e-5,
+                    "with a stop at {stop:?}, at {share} the view turned {turned}"
+                );
+            }
         }
+    }
+
+    /// A scripted round lands at the range its script states only while its aim stands higher by what
+    /// the round falls, in the hull's own plane of elevation, whichever frame names the place. Mutants:
+    /// an aim lowered; a world point raised about the world's up, or about its origin.
+    #[test]
+    fn a_scripts_aim_is_raised_in_the_hulls_frame() {
+        let mut world = World::new();
+        // Fixture: a hull rolled and turned, far from the world's origin, and a place off its nose.
+        let at = Vec3::new(137.0, 4.0, -512.0);
+        let turned = Quat::from_euler(EulerRot::YXZ, 0.35, 0.0, 0.45);
+        let point = Vec3::new(90.0, 20.0, -600.0);
+        let tank = world
+            .spawn((Position(at), Rotation(turned), Transform::IDENTITY))
+            .id();
+        crate::tests::rig_on(&mut world, tank);
+        let raised = world
+            .run_system_once(move |lay: ScriptedLay| {
+                [
+                    AimIntent::HullLocal(point),
+                    AimIntent::World(at + turned * point),
+                ]
+                .map(|aim| lay.raised(tank, aim, 800.0))
+            })
+            .unwrap();
+        let [AimIntent::HullLocal(local), AimIntent::World(place)] = raised else {
+            panic!("a raised aim keeps its frame: {raised:?}");
+        };
+        // Slack: `f32` roundings at a kilometre from the origin.
+        assert!(place.distance(at + turned * local) < 1e-2, "{raised:?}");
+        let climbed = |role: ServoRole| role.toward(local) - role.toward(point);
+        assert!(climbed(ServoRole::Yaw).abs() < 1e-5, "{raised:?}");
+        assert!(
+            (climbed(ServoRole::Pitch) - crate::tests::FALL).abs() < 1e-5,
+            "{raised:?}"
+        );
     }
 
     fn placeholder_rig() -> Rig {

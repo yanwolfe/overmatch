@@ -47,9 +47,13 @@ _Avoid_: piece, debris (both are server bodies)
 
 ## Aiming
 
-**Sight** (reticle):
-The camera's view direction, marked by the fixed dot at screen center. Where the player is *looking*.
-_Avoid_: crosshair, cursor
+**Sight** (code: `sight::instrument`, `firecontrol::lay`):
+The instrument the gunner aims through, hung beside the bore: a lens, a round glass, the **mark** on it and a way of reading the range set. Each kind is a file, `assets/sights/<id>.ron`.
+_Avoid_: reticle, optic (the player's view through it)
+
+**Centre dot** (code: `CentreReticle`):
+The fixed dot at screen centre in third person: the camera's view direction. Where the player is *looking*.
+_Avoid_: sight, crosshair, cursor
 
 **Aim point**:
 The point the gunner's **mark** is meant to lie on: picked through screen centre in third person, moved by the mouse in the optic. Intent — where we've told the gunner to aim, not where the gun points. Held in the hull's local frame, so a hold is a bearing off the tank (ADR-0001). It stays with the player: the wire carries the **gun's point** worked out from it.

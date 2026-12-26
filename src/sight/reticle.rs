@@ -502,25 +502,28 @@ mod tests {
     }
 
     /// One coordinate system for the player: laid out by Bevy's own layout, at any window and UI
-    /// scale, each plate's origin stands on the projection of the line it rides, the surround's hole
-    /// on the glass's axis, and the cursor on the committed point. The camera looks away from the gun
-    /// as it does while the gun turns.
+    /// scale, each plate's origin stands on the projection of the line it rides, a ring has the range
+    /// set at its index, the surround's hole stands on the glass's axis, and the cursor on the
+    /// committed point. Third person shows none of it. The camera looks away from the gun as it does
+    /// while the gun turns.
     ///
     /// Mutants: a camera-logical point written to `Val::Px` unconverted; the window's scale without
-    /// `UiScale`; a stale placement; a hole pinned to the screen's centre; a plate's corner
-    /// for its origin; a cursor that stays over the mark it has reached.
+    /// `UiScale`; a stale placement, or the last tank's plates; a hole pinned to the screen's centre;
+    /// a plate's corner for its origin; a ring on the mark, still, or turned the wrong way; a cursor
+    /// that stays over the mark it has reached; a glass left over the third-person view.
     #[test]
     fn the_glass_is_laid_out_on_the_drawn_sight() {
         use crate::settings::UiScalePercent;
         use bevy::window::WindowResolution;
 
+        type SightNodes = Or<(With<glass::Glass>, With<IntentReticle>)>;
         const VIEWPORT: UVec2 = UVec2::new(1280, 720);
         // Fixture: an ordinary display, two fractional desktop scalings and a retina 2x.
         const WINDOW_SCALES: [f32; 5] = [1.0, 1.25, 1.5, 2.0, 1.0];
         /// Fixture: a gun far from the origin.
         const GUN: Vec3 = Vec3::new(137.0, 4.6, -512.0);
-        const RANGE_SET: f32 = 800.0;
         const FIELD_DEG: f32 = 16.0;
+        const AXIS_BELOW_DEG: f32 = 2.0;
         /// Physical pixels of slack for round-off through projection and layout.
         const ROUND_OFF: f32 = 0.02;
 
@@ -531,7 +534,7 @@ mod tests {
             ..default()
         })))
         .insert_resource(SightMode::Gunner)
-        .insert_resource(Ranging { range: RANGE_SET })
+        .init_resource::<Ranging>()
         .add_systems(Startup, (spawn_intent_reticle, spawn_glass))
         .init_resource::<CommittedAim>()
         .add_plugins((
@@ -551,15 +554,9 @@ mod tests {
             Vec3::new(-0.4, 0.1, -0.2),
             Vec2::ZERO,
             1000.0,
-            2.0_f32.to_radians(),
+            AXIS_BELOW_DEG.to_radians(),
         );
-        let superelevation = 0.01;
-        let mut views = crate::tests::tank_views(1.0);
-        views.gunner = GunnerView::test(
-            sight,
-            Instrument::threaded(),
-            RangeTable::test_fixed(superelevation),
-        );
+        let round = RangeTable::test_rows(&[(0.0, 0.0), (1000.0, 0.01), (4000.0, 0.06)]);
         let world = app.world_mut();
         world.spawn((
             Camera3d::default(),
@@ -575,26 +572,31 @@ mod tests {
         ));
         let gun = world.spawn(Transform::from_translation(GUN)).id();
         let hull = world.spawn((Hull, Transform::IDENTITY)).id();
-        let tank = world
-            .spawn((
-                Controlled,
-                views,
-                Rig {
-                    hull,
-                    turret: hull,
-                    gunner_yaw: gun,
-                    gun,
-                    muzzle: gun,
-                },
-            ))
-            .id();
+        // One tank for each way of reading the range.
+        let tanks = [
+            Instrument::threaded(),
+            Instrument::test(FIELD_DEG, AXIS_BELOW_DEG, 4000.0),
+        ]
+        .map(|instrument| {
+            let mut views = crate::tests::tank_views(1.0);
+            views.gunner = GunnerView::test(sight, instrument, round.clone());
+            views.gunner.coaxial = Some(round.clone());
+            let rig = Rig {
+                hull,
+                turret: hull,
+                gunner_yaw: gun,
+                gun,
+                muzzle: gun,
+            };
+            world.spawn((views, rig)).id()
+        });
         world
             .resource_mut::<ButtonInput<MouseButton>>()
             .press(MouseButton::Right);
 
         app.update();
         let ui_scales = [UiScalePercent::min(), 100, 115, UiScalePercent::max()];
-        for window_scale in WINDOW_SCALES {
+        for (window, window_scale) in WINDOW_SCALES.into_iter().enumerate() {
             let world = app.world_mut();
             world
                 .query::<&mut Window>()
@@ -602,8 +604,14 @@ mod tests {
                 .unwrap()
                 .resolution
                 .set_scale_factor_override(Some(window_scale));
-            for percent in ui_scales {
+            for (turn, percent) in ui_scales.into_iter().enumerate() {
                 app.insert_resource(UiScale(UiScalePercent(percent).factor()));
+                let (tank, other) = match (window + turn) % 2 {
+                    0 => (tanks[0], tanks[1]),
+                    _ => (tanks[1], tanks[0]),
+                };
+                app.world_mut().entity_mut(other).remove::<Controlled>();
+                app.world_mut().entity_mut(tank).insert(Controlled);
                 // The plates are made for a size read in the frame before.
                 app.update();
                 for step in 0..4_u8 {
@@ -611,7 +619,9 @@ mod tests {
                     let off = f32::from(step);
                     let rotation = Quat::from_rotation_y(0.01 + 1.7e-4 * off)
                         * Quat::from_rotation_x(0.02 + 1.1e-4 * off);
-                    let mark = rotation * sight.line(superelevation);
+                    // On a dot of the ring.
+                    let range = 300.0 + 400.0 * off;
+                    let mark = rotation * sight.line(round.superelevation(range));
                     // On even steps the mark has arrived.
                     let arrived = step.is_multiple_of(2);
                     let aside = if arrived { 0.0 } else { 0.02 };
@@ -622,6 +632,7 @@ mod tests {
                     world
                         .entity_mut(gun)
                         .insert(Transform::from_translation(GUN).with_rotation(rotation));
+                    world.resource_mut::<Ranging>().range = range;
                     world.resource_mut::<CommittedAim>().set(tank, point);
                     *world.resource_mut::<SightMode>() = SightMode::Gunner;
                     // The first frame of a new pose must already lay out correctly.
@@ -663,6 +674,12 @@ mod tests {
                     let world = app.world_mut();
                     let bore =
                         projected(world, GUN + rotation * Vec3::NEG_Z * *crate::aim::MAX_RANGE);
+                    let shown: Vec<_> = world
+                        .query_filtered::<&Visibility, SightNodes>()
+                        .iter(world)
+                        .copied()
+                        .collect();
+                    assert_eq!(shown, [Visibility::Hidden; 2], "{case}");
                     let dots = crate::aim::tests::laid_out_indicator_centres(world);
                     for ((kind, at), want) in dots.into_iter().zip([bore, committed]) {
                         assert!(

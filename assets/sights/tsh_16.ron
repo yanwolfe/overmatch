@@ -28,12 +28,13 @@
             at: ([(0.0, -2.0)], Measured("1944 manual, TSh-15: a vertical line that starts 2 mils under the central tip, the gap a gauge for finding the range of a target of known height")),
         ),
     ],
+    divisions: ((every_m: 100.0, numbered: 2), Unknown("how the scales are divided and which of their ticks are numbered: the figure in the 1944 manual is too small to read, and its text says only that the numbers count hundreds of metres; a clear photograph of the glass would settle it")),
     reading: Thread(
         thread_above_centre_deg: (4.1, Measured("1944 manual fig. 182, the TSh-15's fixed thread above the glass's centre, read off the figure by eye")),
         ticks: ((
-            every_m: 100.0, numbered: 2, short_mil: 4.3, long_mil: 7.6, line_mil: 0.7,
+            short_mil: 4.3, long_mil: 7.6, line_mil: 0.7,
             digit_mil: 4.0, gap_mil: 3.0, name_below_mil: 6.7,
-        ), Taste("sight marks: how close the ticks stand and how large they and their numbers are drawn; that the numbers count hundreds of metres is the 1944 manual's")),
+        ), Taste("sight marks: how large the ticks and their numbers are drawn")),
         main: (
             name: ("БРОГ", Measured("1944 manual, TSh-15: the letters on the left scale, for the armour-piercing tracer round and the fragmentation shell")),
             right_mil: (-40.0, Taste("sight marks: how far left the scale stands, clear of the side chevrons")),

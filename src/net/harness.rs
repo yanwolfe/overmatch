@@ -495,17 +495,27 @@ impl Script {
                 problem: "a nonzero steer demand within -1..=1",
             });
         }
+        // `ScriptedLay::raised` turns the aim about the hull and keeps its distance from it, so that
+        // distance, not the point's own axes, must fit the command's `AIM_LIMIT` box. A world point
+        // can stand farther from the hull than from the world's origin by the hull's own place, and
+        // the raised point farther from the origin by as much again.
+        let raised_within = |point: (f32, f32, f32), hull_out: f32| {
+            Vec3::from(point).length() + 2.0 * hull_out <= *crate::aim::AIM_LIMIT
+        };
         match self.aim {
-            Aim::Point(_) | Aim::World(_)
-                if crate::command::ParsedAimIntent::try_from(self.aim.at(0)).is_err() =>
-            {
+            Aim::Point(point) if !raised_within(point, 0.0) => {
                 return Err(ScriptError::Invalid {
                     field: "aim",
-                    problem: "use a finite point inside the derived AIM_LIMIT envelope",
+                    problem: "use a finite point within AIM_LIMIT of the hull",
                 });
             }
-            // A swept point's largest component is its radius, met dead ahead, so a radius inside
-            // the command's `AIM_LIMIT` box keeps every point of the sweep inside it.
+            Aim::World(point) if !raised_within(point, crate::world::VIEW_CAST_MAX_M) => {
+                return Err(ScriptError::Invalid {
+                    field: "aim",
+                    problem: "use a finite point nearer the world's origin than AIM_LIMIT, less twice \
+                              VIEW_CAST_MAX_M",
+                });
+            }
             Aim::Sweep { radius_m, .. }
                 if !(radius_m > 0.0 && radius_m <= *crate::aim::AIM_LIMIT) =>
             {
@@ -1160,7 +1170,7 @@ fn drive_from_server(
         *parsed = command.map_or_else(ParsedTankCommand::hold, |command| {
             let aim = command.aim.map(|aim| lay.raised(tank, aim, sim.range));
             ParsedTankCommand::try_from(TankCommand { aim, ..command })
-                .expect("a validated script's drive and aim are inside the command's domain")
+                .expect("the gate keeps a script's drive and raised aim in the command's domain")
         });
         *raw = parsed.command();
     }
@@ -2014,6 +2024,17 @@ mod tests {
     };
     use crate::command::{AimIntent, TankCommand};
 
+    /// A scripted round falls short unless every system that sends a script's aim raises it for its
+    /// range (`aim::laying::ScriptedLay`): the default aim, level with the hull, goes out this much
+    /// higher.
+    fn assert_raised(aim: Option<AimIntent>) {
+        let Some(AimIntent::HullLocal(point)) = aim else {
+            panic!("the script aims off the hull: {aim:?}");
+        };
+        let climb = crate::tank::ServoRole::Pitch.toward(point);
+        assert!((climb - crate::tests::FALL).abs() < 1e-5, "{aim:?}");
+    }
+
     /// The server's player and its recorder open on one population, a pose per tank, clients'
     /// and scripted bots' together (`scripts/aws/drive_price.py` counts both), and combat opens
     /// only on a client: refuse at startup a script with no recorder, a pose count off the
@@ -2241,7 +2262,9 @@ mod tests {
         }
         app.world_mut().run_schedule(FixedUpdate);
         for tank in [bot, first, second] {
-            assert_eq!(app.world().get::<TankCommand>(tank).unwrap().throttle, 1.0);
+            let command = app.world().get::<TankCommand>(tank).unwrap();
+            assert_eq!(command.throttle, 1.0);
+            assert_raised(command.aim);
         }
         for refused in [
             "(server_drives: true)",
@@ -2321,15 +2344,17 @@ mod tests {
     }
 
     /// A SCRIPT THAT CANNOT MEAN WHAT IT SAYS FAILS THE BOOT, NAMING ITS FIELD (ADR-0011): a typo,
-    /// a fire workload with no trigger, a non-finite aim, a sweep with no radius or no rate or
-    /// either past its bound, a range that is not positive, a degenerate spawn rotation, an
-    /// `Every` spacing under two ticks (none, or `EveryTick`'s), a spawn nudge a player could see,
-    /// one that is not finite, or one that moves no spawn coordinate. Each nudge but the last
-    /// stands its pose at the origin, where any nudge moves a coordinate.
+    /// a fire workload with no trigger, a non-finite aim, one inside the command's box that raising it
+    /// could take out, a sweep with no radius or no rate or either past its bound, a range that is not
+    /// positive, a degenerate spawn rotation, an `Every` spacing under two ticks (none, or
+    /// `EveryTick`'s), a spawn nudge a player could see, one that is not finite, or one that moves no
+    /// spawn coordinate. Each nudge but the last stands its pose at the origin, where any nudge moves
+    /// a coordinate.
     #[test]
     fn a_script_outside_its_domain_is_refused_naming_the_field() {
         const ORIGIN: &str = "spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))]";
         let visible = super::super::contact_census::VISIBLE_MOTION_M;
+        let limit = *crate::aim::AIM_LIMIT;
         for (text, field) in [
             ("(tick: 5)", "tick"),
             ("(drive: Fire())", "drive"),
@@ -2350,8 +2375,12 @@ mod tests {
                 "aim.rate_rad_s",
             ),
             ("(aim: Point((1.0, 1e39, 0.0)))", "aim"),
-            ("(aim: Point((1.0, 1e30, 0.0)))", "aim"),
             ("(aim: World((1.0, 1e30, 0.0)))", "aim"),
+            (
+                &format!("(aim: Point(({0}, 0.0, {0})))", 0.8 * limit),
+                "aim",
+            ),
+            (&format!("(aim: World((0.0, 0.0, {})))", 0.8 * limit), "aim"),
             ("(drive: Pivot(steer: 0.0))", "drive.steer"),
             ("(drive: Pivot(steer: 1.5))", "drive.steer"),
             ("(range_m: 0.0)", "range_m"),
@@ -2670,10 +2699,12 @@ mod tests {
             );
         app.world_mut().run_schedule(FixedPreUpdate);
         assert_eq!(app.world().resource::<SimulateInput>().ticks, 1);
+        let command = &app.world().resource::<FrameInput>().command;
         assert!(
-            !app.world().resource::<FrameInput>().command.fire_primary,
+            !command.fire_primary,
             "script clicks are drained directly into the cumulative message queue"
         );
+        assert_raised(command.aim);
         assert!(matches!(
             app.world().resource::<SimulateInput>().clock,
             super::ScriptClock::Released {

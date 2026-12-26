@@ -39,8 +39,11 @@ mod solid_ground;
 mod steering_boundary;
 mod ui_ascii;
 
+/// Fixture (rad): how far the round of [`tank_views`] falls below its bore, at every range.
+pub(crate) const FALL: f32 = 0.02;
+
 /// Open view gates for controlled-rig fixtures; commander framing stays owned by camera data. The
-/// sight looks out of the bore through a glass of `gunner_fov` radians, for a round that flies flat.
+/// sight looks out of the bore through a glass of `gunner_fov` radians.
 pub(crate) fn tank_views(gunner_fov: f32) -> crate::tank::TankViews {
     use bevy::math::{Vec2, Vec3};
     crate::tank::TankViews {
@@ -53,7 +56,7 @@ pub(crate) fn tank_views(gunner_fov: f32) -> crate::tank::TankViews {
                 0.0,
             ),
             crate::sight::instrument::Instrument::test(gunner_fov.to_degrees(), 0.0, 4000.0),
-            crate::firecontrol::RangeTable::test_fixed(0.0),
+            crate::firecontrol::RangeTable::test_fixed(FALL),
         ),
         commander: crate::tank::CommanderView {
             fov: crate::camera::COMMANDER_FOV_BEFORE_BIND,

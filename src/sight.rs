@@ -219,6 +219,7 @@ pub(crate) fn drive_gunner_aim(
         (ranging.range + scroll.delta.y * look.range_step_m.0).clamp(0.0, instrument.scale_end_m());
     let held = committed.get(tank);
     if held.is_none() || motion.delta != Vec2::ZERO || range != ranging.range {
+        // A fresh tank, or a held point no lay reaches, starts from where the gun stands.
         let mut lay = held
             .and_then(|point| laying.lay_for(point, ranging.range))
             .unwrap_or(laying.present);

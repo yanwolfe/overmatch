@@ -13,7 +13,7 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
 use super::glyphs::Glyphs;
-use super::instrument::{Place, Reading, RingLook, Scale, ScaleTicks, Shape};
+use super::instrument::{Divisions, Place, Reading, RingLook, Scale, ScaleTicks, Shape};
 use super::plate::{self, Marks, PlateMaterial};
 use super::{SightMode, look};
 use crate::firecontrol::Ranging;
@@ -131,6 +131,7 @@ fn plates(gunner: &GunnerView, fit: Fit) -> Vec<(Ride, Marks)> {
     }
 
     let mut plates = vec![(Ride::Mark, mark)];
+    let divisions = instrument.divisions.0;
     match &instrument.reading {
         Reading::Thread {
             thread_above_centre_deg,
@@ -155,7 +156,8 @@ fn plates(gunner: &GunnerView, fit: Fit) -> Vec<(Ride, Marks)> {
                     let superelevation = table.superelevation(range_m);
                     up - fit.off(gunner.sight.mark_above_axis(superelevation))
                 };
-                plates.push((Ride::Mark, slide(scale, &ticks.0, mil, above_mark)));
+                let marks = slide(scale, divisions, &ticks.0, mil, above_mark);
+                plates.push((Ride::Mark, marks));
             }
         }
         Reading::Ring { end_m, ring } => {
@@ -167,7 +169,7 @@ fn plates(gunner: &GunnerView, fit: Fit) -> Vec<(Ride, Marks)> {
                 Vec2::new(0.0, deep * mil - fit.radius),
             ]);
             plates.push((Ride::Glass, index));
-            plates.push(turning(&ring.0, end_m.0, mil));
+            plates.push(turning(&ring.0, divisions, end_m.0, mil));
         }
     }
     plates
@@ -175,7 +177,13 @@ fn plates(gunner: &GunnerView, fit: Fit) -> Vec<(Ride, Marks)> {
 
 /// One weapon's scale: ticks and numbers on the side away from the mark, `above_mark` pixels above
 /// it for a range, and the scale's name under its zero.
-fn slide(scale: &Scale, ticks: &ScaleTicks, mil: f32, above_mark: impl Fn(f32) -> f32) -> Marks {
+fn slide(
+    scale: &Scale,
+    divisions: Divisions,
+    ticks: &ScaleTicks,
+    mil: f32,
+    above_mark: impl Fn(f32) -> f32,
+) -> Marks {
     let (right, line, digit) = (
         scale.right_mil.0 * mil,
         ticks.line_mil * mil,
@@ -186,10 +194,10 @@ fn slide(scale: &Scale, ticks: &ScaleTicks, mil: f32, above_mark: impl Fn(f32) -
     let clear = (ticks.digit_mil + ticks.gap_mil / 2.0) * mil;
     let mut marks = Marks::default();
     let mut numbered = f32::NEG_INFINITY;
-    for tick in 0..=(scale.end_m.0 / ticks.every_m) as u32 {
-        let range_m = tick as f32 * ticks.every_m;
+    for tick in 0..=(scale.end_m.0 / divisions.every_m) as u32 {
+        let range_m = tick as f32 * divisions.every_m;
         let up = above_mark(range_m);
-        let long = tick.is_multiple_of(ticks.numbered);
+        let long = tick.is_multiple_of(divisions.numbered);
         let length = if long {
             ticks.long_mil
         } else {
@@ -212,7 +220,7 @@ fn slide(scale: &Scale, ticks: &ScaleTicks, mil: f32, above_mark: impl Fn(f32) -
 
 /// The ring, turned to range zero. A range stands counter-clockwise of the index by what the ring
 /// turns clockwise when it is set; its number is upright there.
-fn turning(ring: &RingLook, end_m: f32, mil: f32) -> (Ride, Marks) {
+fn turning(ring: &RingLook, divisions: Divisions, end_m: f32, mil: f32) -> (Ride, Marks) {
     let turn_per_m = ring.turn_deg_per_km.to_radians() / 1000.0;
     let (line, digit) = (ring.line_mil * mil, ring.digit_mil * mil);
     let numbers_out = ring.numbers_out_mil * mil;
@@ -221,8 +229,8 @@ fn turning(ring: &RingLook, end_m: f32, mil: f32) -> (Ride, Marks) {
         numbers_out - digit / 2.0 - line,
         (dots_out + ring.large_radius_mil * mil).max(numbers_out + digit),
     );
-    for dot in 0..=(end_m / ring.dot_every_m) as u32 {
-        let range_m = dot as f32 * ring.dot_every_m;
+    for dot in 0..=(end_m / divisions.every_m) as u32 {
+        let range_m = dot as f32 * divisions.every_m;
         let turned = -range_m * turn_per_m;
         let outward = Rot2::radians(turned) * Vec2::NEG_Y;
         let radius = if dot.is_multiple_of(ring.large) {
@@ -231,7 +239,7 @@ fn turning(ring: &RingLook, end_m: f32, mil: f32) -> (Ride, Marks) {
             ring.small_radius_mil
         };
         marks.stroke(2.0 * radius * mil, &[outward * dots_out]);
-        if dot.is_multiple_of(ring.numbered) {
+        if dot.is_multiple_of(divisions.numbered) {
             marks.text(
                 &hundreds(range_m),
                 outward * numbers_out,
@@ -543,8 +551,9 @@ pub(super) mod tests {
     use crate::firecontrol::{RangeTable, lay::SightLine};
     use crate::sight::instrument::Instrument;
 
-    /// The laid-out glass: every plate that does not turn has its origin on the line it rides, and
-    /// the surround's hole is about the glass's centre.
+    /// The controlled tank's glass as laid out: shown, every plate's origin on the line it rides, a
+    /// ring turned so that the dot of the range set stands straight above the glass's centre, and the
+    /// surround's hole about that centre.
     pub(in crate::sight) fn assert_laid_out(
         world: &mut World,
         centre: Vec2,
@@ -552,25 +561,57 @@ pub(super) mod tests {
         slack: f32,
         case: &str,
     ) {
-        let mut rides = Vec::new();
+        let shown = world
+            .query_filtered::<&Visibility, With<Glass>>()
+            .single(world)
+            .unwrap();
+        assert_eq!(*shown, Visibility::Visible, "{case}");
+
+        let viewport = world
+            .query_filtered::<&Camera, With<PlayerView>>()
+            .single(world)
+            .unwrap()
+            .physical_viewport_size()
+            .unwrap();
+        let gunner = &world
+            .query_filtered::<&TankViews, With<Controlled>>()
+            .single(world)
+            .unwrap()
+            .gunner;
+        let fit = Fit::of(gunner.instrument.field(), viewport.as_vec2());
+        let drawn = plates(gunner, fit);
+        let dot_set = world.resource::<Ranging>().range / gunner.instrument.divisions.0.every_m;
+        let mut laid_out = 0;
         for (plate, node, at) in world
             .query::<(&GlassPlate, &ComputedNode, &UiGlobalTransform)>()
             .iter(world)
         {
-            let want = match plate.ride {
-                Ride::Glass => centre,
-                Ride::Mark => mark,
-                Ride::Ring(_) => unreachable!("the fixture's instrument has no ring"),
+            let stands =
+                |place: Vec2| at.transform_point2(plate.origin + place - node.size() / 2.0);
+            let want = if plate.ride == Ride::Mark {
+                mark
+            } else {
+                centre
             };
-            let origin = at.translation - node.size() / 2.0 + plate.origin;
+            let origin = stands(Vec2::ZERO);
             assert!(
                 (origin - want).abs().max_element() <= slack,
                 "{case}: a plate on {:?} stands at {origin}, not {want}",
                 plate.ride
             );
-            rides.push(plate.ride);
+            if matches!(plate.ride, Ride::Ring(_)) {
+                let (_, ring) = drawn.iter().find(|(ride, _)| *ride == plate.ride).unwrap();
+                let mut dots = ring.strokes().filter(|(from, to)| from == to);
+                let (dot, _) = dots.nth(dot_set as usize).unwrap();
+                let read = stands(dot) - centre;
+                assert!(
+                    read.x.abs() <= slack && read.y < 0.0,
+                    "{case}: the dot of the range set stands {read} off the glass's centre"
+                );
+            }
+            laid_out += 1;
         }
-        assert_eq!(rides.len(), 3, "{case}: the mark, the thread and one scale");
+        assert_eq!(laid_out, drawn.len(), "{case}: another instrument's plates");
 
         let (surround, node) = world
             .query_filtered::<(&MaterialNode<OpticMaskMaterial>, &ComputedNode), With<Surround>>()
@@ -589,7 +630,7 @@ pub(super) mod tests {
     #[test]
     fn the_true_field_spans_its_share_of_the_smaller_side() {
         // Fixture: a field, and views wide, wider and upright.
-        let field = 25_f32.to_radians();
+        let field = 20_f32.to_radians();
         for view in [
             Vec2::new(1280.0, 720.0),
             Vec2::new(2560.0, 1080.0),
@@ -605,60 +646,46 @@ pub(super) mod tests {
         }
     }
 
-    /// The gunner reads the range off the glass: with it set, its tick stands on the thread, or its
-    /// dot under the index. Mutants: a scale spaced evenly, or by another weapon's fall; a scale that
-    /// counts down; a ring that turns the wrong way.
+    /// The gunner reads the range off the glass: with it set, its tick stands on the thread, for each
+    /// scale by its own weapon's fall. Mutants: a scale spaced evenly, or by the other weapon's fall;
+    /// a scale that counts down.
     #[test]
     fn the_range_set_is_the_range_read() {
-        // Fixture sight, fall and view.
-        let below_zero = 2.0_f32;
+        // Fixture sight, view, and two rounds that fall apart.
         let sight = SightLine::new(
             Vec3::ZERO,
             Vec3::new(-0.4, 0.1, -0.2),
             Vec2::ZERO,
             1000.0,
-            below_zero.to_radians(),
+            2_f32.to_radians(),
         );
-        let table = || RangeTable::test_rows(&[(0.0, 0.0), (1000.0, 0.01), (4000.0, 0.06)]);
+        let main = RangeTable::test_rows(&[(0.0, 0.0), (1000.0, 0.01), (4000.0, 0.06)]);
+        let coaxial = RangeTable::test_rows(&[(0.0, 0.0), (500.0, 0.01), (1500.0, 0.05)]);
         let fit = Fit::of(16_f32.to_radians(), Vec2::new(1280.0, 720.0));
 
-        let threaded = GunnerView::test(sight, Instrument::threaded(), table());
-        let on_glass = plates(&threaded, fit);
-        let thread = on_glass
-            .iter()
-            .find(|(ride, _)| *ride == Ride::Glass)
-            .and_then(|(_, marks)| marks.strokes().next())
-            .unwrap()
-            .0
-            .y;
-        let (ride, scale) = on_glass.last().unwrap();
-        assert_eq!(*ride, Ride::Mark);
-        let foot = scale.strokes().next().unwrap().0.x;
-        let ticks: Vec<f32> = scale
-            .strokes()
-            .filter(|(from, to)| from.x == foot && from.y == to.y)
-            .map(|(from, _)| from.y)
-            .collect();
-        assert_eq!(ticks.len(), 31, "one each 100 m to 3,000 m");
-        for (tick, y) in ticks.into_iter().enumerate() {
-            let set = threaded.superelevation(tick as f32 * 100.0);
-            let mark = -fit.off(sight.mark_above_axis(set));
-            assert!((mark + y - thread).abs() < 1e-2, "tick {tick}");
-        }
-
-        let ringed = GunnerView::test(sight, Instrument::test(16.0, below_zero, 4000.0), table());
-        let Some((Ride::Ring(turn_per_m), ring)) = plates(&ringed, fit).pop() else {
-            panic!("the fixture's instrument has a ring");
+        let mut gunner = GunnerView::test(sight, Instrument::threaded(), main.clone());
+        gunner.coaxial = Some(coaxial.clone());
+        let on_glass = plates(&gunner, fit);
+        let [(Ride::Mark, _), (Ride::Glass, thread), scales @ ..] = &on_glass[..] else {
+            panic!("the mark and the thread stand before the scales");
         };
-        let dots: Vec<Vec2> = ring
-            .strokes()
-            .filter(|(from, to)| from == to)
-            .map(|(at, _)| at)
-            .collect();
-        assert_eq!(dots.len(), 41, "one each 100 m to 4,000 m");
-        for (dot, at) in dots.into_iter().enumerate() {
-            let set = Rot2::radians(turn_per_m * dot as f32 * 100.0) * at;
-            assert!(set.x.abs() < 1e-2 && set.y < 0.0, "dot {dot} at {set}");
+        let thread = thread.strokes().next().unwrap().0.y;
+        assert_eq!(scales.len(), 2);
+        // One tick each 100 m, to 3,000 m and to 1,500 m.
+        for ((ride, scale), (round, count)) in scales.iter().zip([(main, 31), (coaxial, 16)]) {
+            assert_eq!(*ride, Ride::Mark);
+            let foot = scale.strokes().next().unwrap().0.x;
+            let ticks: Vec<f32> = scale
+                .strokes()
+                .filter(|(from, to)| from.x == foot && from.y == to.y)
+                .map(|(from, _)| from.y)
+                .collect();
+            assert_eq!(ticks.len(), count);
+            for (tick, y) in ticks.into_iter().enumerate() {
+                let set = round.superelevation(tick as f32 * 100.0);
+                let mark = -fit.off(sight.mark_above_axis(set));
+                assert!((mark + y - thread).abs() < 1e-2, "tick {tick} of {count}");
+            }
         }
     }
 }

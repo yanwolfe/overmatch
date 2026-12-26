@@ -24,8 +24,8 @@ solution.
 
 ## Why this exists
 
-Today the superelevation solver hard-reads `Rig.muzzle` (the single `Primary` weapon), so "which
-weapon the sight solves for" is frozen at bind and the coax silently rides the gun's θ. That's correct
+Today the gunner's sight solves for the `Primary` weapon's first round alone, so "which weapon the
+sight solves for" is frozen at bind and the coax silently rides the gun's θ. That's correct
 for the Tiger but structurally cannot express a second cannon on the same mount (different
 ballistics), a second turret, or ammunition with different ballistics. This doc is the model those
 need.

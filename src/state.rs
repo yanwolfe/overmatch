@@ -42,7 +42,7 @@ pub(crate) enum SimPhase {
 }
 
 /// The device-reading player-input systems — free-look mouse-orbit, gunner aim, the Lshift view
-/// toggle, the range dial, and the drive/command gather. Grouped so ONE `.run_if(cursor_locked)` in
+/// toggle, and the drive/command gather. Grouped so ONE `.run_if(cursor_locked)` in
 /// the composition root ([`crate::ClientPlugin`]/[`crate::NetClientPlugin`]) arms them all: the
 /// license to consume mouse/gameplay input is `grab_mode == Locked`, and gating the group keeps that
 /// rule in one place instead of scattered per system. Esc/menu/pause toggles stay OUT of the set — a

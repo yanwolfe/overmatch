@@ -30,7 +30,18 @@ pub(crate) struct Instrument {
     mils_in_circle: Sourced<f32>,
     /// The mark, from the point that is laid on the target.
     pub(crate) mark: Vec<Figure>,
+    pub(crate) divisions: Sourced<Divisions>,
     pub(crate) reading: Reading,
+}
+
+/// How the ranges are divided and numbered.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Divisions {
+    /// From one tick, or dot, to the next (m).
+    pub(crate) every_m: f32,
+    /// Every so many of them one carries its range in hundreds of metres.
+    pub(crate) numbered: u32,
 }
 
 /// One shape, drawn once at each of its places.
@@ -95,11 +106,8 @@ pub(crate) struct Scale {
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ScaleTicks {
-    pub(crate) every_m: f32,
-    /// Every so many ticks one is long and carries its range in hundreds of metres, where the
-    /// number before it leaves room.
-    pub(crate) numbered: u32,
     pub(crate) short_mil: f32,
+    /// A tick for a number, which stands by it where the one before leaves room.
     pub(crate) long_mil: f32,
     pub(crate) line_mil: f32,
     pub(crate) digit_mil: f32,
@@ -114,11 +122,8 @@ pub(crate) struct ScaleTicks {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RingLook {
     pub(crate) turn_deg_per_km: f32,
-    pub(crate) dot_every_m: f32,
     /// Every so many dots one is large.
     pub(crate) large: u32,
-    /// Every so many dots one carries its range in hundreds of metres.
-    pub(crate) numbered: u32,
     pub(crate) dots_out_mil: f32,
     pub(crate) small_radius_mil: f32,
     pub(crate) large_radius_mil: f32,
@@ -209,16 +214,18 @@ impl Instrument {
                 return Err(format!("mark[{index}] has a place that is not finite"));
             }
         }
-        // The scales count hundreds of metres, and there is no stroke for a decimal point.
-        let whole_hundreds = |field: &str, every_m: f32, numbered: u32| {
-            let apart = every_m * numbered as f32;
-            if apart % 100.0 == 0.0 {
-                return Ok(());
-            }
-            Err(format!(
-                "{field} puts a number each {apart} m; make it whole hundreds"
-            ))
-        };
+        let Divisions { every_m, numbered } = self.divisions.0;
+        positive(&[
+            ("divisions.every_m", every_m),
+            ("divisions.numbered", numbered as f32),
+        ])?;
+        // The numbers count hundreds of metres, and there is no stroke for a decimal point.
+        let apart = every_m * numbered as f32;
+        if apart % 100.0 != 0.0 {
+            return Err(format!(
+                "divisions puts a number each {apart} m; make it whole hundreds"
+            ));
+        }
         match &self.reading {
             Reading::Thread {
                 thread_above_centre_deg,
@@ -230,8 +237,6 @@ impl Instrument {
                     return Err("reading.thread_above_centre_deg lies outside the glass".into());
                 }
                 positive(&[
-                    ("reading.ticks.every_m", ticks.every_m),
-                    ("reading.ticks.numbered", ticks.numbered as f32),
                     ("reading.ticks.short_mil", ticks.short_mil),
                     ("reading.ticks.long_mil", ticks.long_mil),
                     ("reading.ticks.line_mil", ticks.line_mil),
@@ -250,7 +255,6 @@ impl Instrument {
                         ),
                     ])?;
                 }
-                whole_hundreds("reading.ticks.numbered", ticks.every_m, ticks.numbered)?;
                 for scale in std::iter::once(main).chain(coaxial) {
                     if let Some(missing) = Glyphs::shipped().missing(&scale.name.0) {
                         return Err(format!(
@@ -268,9 +272,7 @@ impl Instrument {
                 positive(&[
                     ("reading.end_m", end_m.0),
                     ("reading.ring.turn_deg_per_km", ring.turn_deg_per_km),
-                    ("reading.ring.dot_every_m", ring.dot_every_m),
                     ("reading.ring.large", ring.large as f32),
-                    ("reading.ring.numbered", ring.numbered as f32),
                     ("reading.ring.dots_out_mil", ring.dots_out_mil),
                     ("reading.ring.small_radius_mil", ring.small_radius_mil),
                     ("reading.ring.large_radius_mil", ring.large_radius_mil),
@@ -280,7 +282,6 @@ impl Instrument {
                     ("reading.ring.index_mil.0", ring.index_mil.0),
                     ("reading.ring.index_mil.1", ring.index_mil.1),
                 ])?;
-                whole_hundreds("reading.ring.numbered", ring.dot_every_m, ring.numbered)?;
             }
         }
         Ok(())
@@ -297,10 +298,11 @@ impl Instrument {
                 glass_axis_below_zero_deg: ({below_zero_deg:?}, Fixture("test")),
                 mils_in_circle: (6000.0, Fixture("test")),
                 mark: [(shape: (Stroke(1.0, [(0.0, 0.0), (0.0, -4.0)]), Fixture("test")), at: ([(0.0, 0.0)], Fixture("test")))],
+                divisions: ((every_m: 100.0, numbered: 4), Fixture("test")),
                 reading: Ring(
                     end_m: ({end_m:?}, Fixture("test")),
                     ring: ((
-                        turn_deg_per_km: 40.0, dot_every_m: 100.0, large: 2, numbered: 4,
+                        turn_deg_per_km: 40.0, large: 2,
                         dots_out_mil: 50.0, small_radius_mil: 1.0, large_radius_mil: 2.0,
                         numbers_out_mil: 45.0, digit_mil: 4.0, line_mil: 0.5, index_mil: (3.0, 5.0),
                     ), Fixture("test")),
@@ -311,7 +313,8 @@ impl Instrument {
     }
 
     /// A 16-degree glass whose axis runs 2 degrees below the zero line, with one tick each 100 m of
-    /// a scale to 3,000 m that is read at a thread 4 degrees up.
+    /// two scales that are read at a thread 4 degrees up: the main gun's to 3,000 m, and one for the
+    /// weapon beside it to 1,500 m.
     #[cfg(test)]
     pub(crate) fn threaded() -> Self {
         Self::parse(tests::THREADED).expect("the fixture instrument is whole")
@@ -376,11 +379,12 @@ mod tests {
             glass_axis_below_zero_deg: (2.0, Fixture("test")),
             mils_in_circle: (6000.0, Fixture("test")),
             mark: [(shape: (Triangle((0.0, 0.0), (1.0, -1.0), (-1.0, -1.0)), Fixture("test")), at: ([(0.0, 0.0)], Fixture("test")))],
+            divisions: ((every_m: 100.0, numbered: 2), Fixture("test")),
             reading: Thread(
                 thread_above_centre_deg: (4.0, Fixture("test")),
-                ticks: ((every_m: 100.0, numbered: 2, short_mil: 4.0, long_mil: 8.0, line_mil: 0.5, digit_mil: 4.0, gap_mil: 3.0, name_below_mil: 7.0), Fixture("test")),
+                ticks: ((short_mil: 4.0, long_mil: 8.0, line_mil: 0.5, digit_mil: 4.0, gap_mil: 3.0, name_below_mil: 7.0), Fixture("test")),
                 main: (name: ("0", Fixture("test")), right_mil: (-40.0, Fixture("test")), end_m: (3000.0, Fixture("test"))),
-                coaxial: None,
+                coaxial: Some((name: ("1", Fixture("test")), right_mil: (40.0, Fixture("test")), end_m: (1500.0, Fixture("test")))),
             ),
         )"#;
 
@@ -390,6 +394,10 @@ mod tests {
     fn a_malformed_instrument_is_refused_by_file_and_field() {
         let whole = THREADED;
         InstrumentRegistry::from_files(&[("whole", whole)]).unwrap();
+        let coaxial = whole
+            .lines()
+            .find(|line| line.contains("coaxial:"))
+            .expect("the fixture has a second scale");
         for (whole_part, part, named) in [
             ("4.0, Fixture", "0.0, Fixture", "magnification"),
             ("(16.0,", "(45.0,", "eyepiece"),
@@ -397,11 +405,11 @@ mod tests {
             ("line_mil: 0.5", "line_mil: 0.0", "ticks.line_mil"),
             ("at: ([(0.0, 0.0)]", "at: ([]", "mark[0]"),
             ("deg: (4.0", "deg: (9.0", "thread_above_centre_deg"),
-            ("numbered: 2", "numbered: 0", "ticks.numbered"),
+            ("numbered: 2", "numbered: 0", "divisions.numbered"),
             ("every_m: 100.0", "every_m: 75.0", "whole hundreds"),
             ("(-40.0,", "(0.0,", "main.right_mil"),
             ("(3000.0,", "(NaN,", "main.end_m"),
-            ("coaxial: None,", "", "coaxial"),
+            (coaxial, "", "coaxial"),
             ("name: (\"0\"", "name: (\"~\"", "no strokes"),
         ] {
             let text = whole.replacen(whole_part, part, 1);

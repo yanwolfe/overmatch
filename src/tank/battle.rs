@@ -1166,7 +1166,8 @@ mod ownership_tests {
     }
 
     /// The scripted driver prices live capacity and delivered rolling when choosing reversal.
-    /// Dropping either input or reversing the rolling projection fails this caller witness.
+    /// Dropping either input or reversing the rolling projection fails this caller witness. Its
+    /// shot's aim, on the ground the hull stands on, goes out raised by what the round falls.
     /// FIXTURE: one slab-lane pose between two capacities' stopping points. Approach speed
     /// fits the lane at any declared brake strength and build-up.
     #[cfg(feature = "bitprobe")]
@@ -1224,10 +1225,19 @@ mod ownership_tests {
                 .id();
             crate::tests::rig_on(app.world_mut(), tank);
             app.world_mut().run_system_once(drive).unwrap();
+            let command = app.world().get::<TankCommand>(tank).unwrap();
             assert_eq!(
-                app.world().get::<TankCommand>(tank).unwrap().throttle,
-                expected_throttle,
+                command.throttle, expected_throttle,
                 "the caller must price the reported {capacity} N capacity"
+            );
+            let Some(AimIntent::World(aim)) = command.aim else {
+                panic!("the battle aims at a place: {:?}", command.aim);
+            };
+            let from_hull = aim - Vec3::new(point.x, 0.0, point.y);
+            let climb = crate::tank::ServoRole::Pitch.toward(from_hull);
+            assert!(
+                (climb - crate::tests::FALL).abs() < 1e-5,
+                "the aim climbs {climb} rad"
             );
             app.world_mut().despawn(tank);
         }

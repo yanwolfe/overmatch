@@ -24,16 +24,11 @@ the point instead of being a convention a consumer has to guess right.
 parent-local, so that conversion belongs to whoever drives the servo, at the tick it drives it — never
 to the author.
 
-**Amended 2026-12-26 (#495): the point is the gun's own, and the client lays.** The gunner's sight
-hangs beside the bore and the range set is the player's private view, so the authority cannot work a
-lay out. Every frame the client does, in the hull's frame (`aim::laying`), from the hull-local aim
-point: it sends the point the bore must look at for the sight's mark to lie there. `TankCommand` has
-no range and `drive_aim_servos` adds no superelevation. The frames stand as ruled above. In the optic
-the gun's point is hull-local, so the lift rides the hull across the delivery gap exactly. In third
-person it is a place, so the lift too is fixed in the world for the delivery delay: a fast roll shows
-that for as long as the delay, and a level hull never. Where no lay puts the mark on the point, the
-client sends `aim: None` and the gun holds. The lob the sections below speak of is now part of the
-client's lay, and `AimIntent::in_hull` is gone; the tables record the net as first built.
+**Amended 2026-12-26 (#495): the point sent is the gun's own**, with the sight's place and the
+superelevation already in it ([design](../design/gunner-sight.md)). The frames stand as ruled above. In
+the optic the lift therefore rides the hull across the delivery gap exactly; in third person it is
+fixed in the world with the place, so a fast roll shows for as long as the delay, and a level hull
+never.
 
 **A hold is a bearing, not a place, in every view.** `aim::CommittedAim` is hull-local, so the moment
 the player stops steering — RMB free-look, an optic with no mouse motion, a pose frame that will not
@@ -75,7 +70,7 @@ Naming it in the world would compose it with the hull the CLIENT is rendering (t
 stream, which lightyear's clamp freezes then steps) and decompose it against the hull the AUTHORITY
 has, importing the difference between the two as noise in the FIRED lay, for nothing. Measured on the
 same fixture at ω = 10 °/s with six-tick freezes: **0.782° peak-to-peak, against 0.000° hull-local.**
-The optic's authored FOV is ~6.9°, so that is over a tenth of its height.
+The optic's field was ~6.9° in that first build, so that is over a tenth of its height.
 
 ## What this does NOT fix
 
@@ -109,7 +104,7 @@ variants — the frame tag is a claim about a frame, never a warrant.
 
 ## The regression net
 
-Ten laws in `aim`, driving the SHIPPED systems — `commit_aim` and `sight::drive_gunner_aim` author,
+As first built, before the client laid the gun (#495): ten laws in `aim`, driving the SHIPPED systems — `commit_aim` and `sight::drive_gunner_aim` author,
 `drive_aim_servos` bridges, `tank::drive_servos` integrates the real
 mechanism at the seed vehicle's authored rates — across the two hulls the seam actually has (the
 client's rendered one authors, the authority's true one lays). Every hull in the net is rotated AND
@@ -145,7 +140,7 @@ Four seam sites convert between the frames, and each is guarded by mutation:
 | site | swapping `transform_point3` / `transform_vector3` | laws red |
 |---|---|---|
 | `aim::drive_aim_servos`'s servo direction | — | 6 |
-| `AimIntent::in_hull` | drops the hull's translation on the way in | 4 + the conversion law |
+| `AimIntent::in_hull` (the first build's) | drops the hull's translation on the way in | 4 + the conversion law |
 | `AimIntent::in_world` | drops it on the way out (view-only) | the conversion law |
 | `aim::commit_aim`'s store into `CommittedAim` | stores a bearing measured from nothing | the held-value law |
 

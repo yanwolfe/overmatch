@@ -763,7 +763,7 @@ impl Plugin for ClientPlugin {
             aim::client_plugin,
             // `sight` owns the gunner-view toggle/mode that `camera` and `aim` branch on.
             sight::plugin,
-            // The player's range dial (rides to the sim inside the command).
+            // The range the player has set, kept on the controlled sight's scale.
             firecontrol::client_plugin,
             // The tank-state HUD and the controlled tank's crew bar + `1`–`5` swap input.
             hud::plugin,

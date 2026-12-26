@@ -321,6 +321,9 @@ fn commit_aim(
 /// Nested mounts (turret/gun, hull MG) converge independently; `drive_servos` owns slew gates.
 /// The point is the gun's own, its sight and superelevation already in it ([`laying`]). A
 /// hull-local one is read through this tick's hull (ADR-0038).
+///
+/// Serial over tanks and servos, though each writes its own target from fixed inputs: what that costs
+/// is unmeasured, and waits on the 30-tank measurement (#306).
 fn drive_aim_servos(
     tanks: Query<(Entity, &ParsedTankCommand, &Rig, &Position, &Rotation), With<TankServos>>,
     hulls: HullPoses,
@@ -583,7 +586,7 @@ pub(crate) mod tests {
     use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 
     use super::*;
-    use crate::damage::VolumeOf;
+    use crate::damage::{LaunchedTurret, VolumeOf};
     use crate::firecontrol::{RangeTable, lay::SightLine};
     use crate::sight::{drive_gunner_aim, instrument::Instrument};
     use crate::tank::{
@@ -983,6 +986,12 @@ pub(crate) mod tests {
                     "the world-locked orbit view must name a place, got the hull-local {point}"
                 ),
             }
+        }
+
+        /// Where the turret and the gun stand (radians).
+        fn stands(&self) -> Vec2 {
+            let servos = &self.world.get::<TankServos>(self.tank).unwrap().states;
+            Vec2::new(servos[0].current(), servos[1].current())
         }
 
         /// Where the turret and the gun are COMMANDED to stand (radians).
@@ -1618,6 +1627,9 @@ pub(crate) mod tests {
         let mut rig = AimRig::sighted();
         let tank = rig.tank;
         let reach = rig.world.get::<TankViews>(tank).unwrap().gunner.reach();
+        // The bound counts the two turns as a flat pair, which the sphere shortens by no more than
+        // the cosine of the steepest line in the glass: from the fixture's axis, out to the reach.
+        let least = reach * (0.04 + reach).cos();
         for toward in [
             Vec2::X,
             Vec2::NEG_X,
@@ -1630,7 +1642,7 @@ pub(crate) mod tests {
             rig.run(drive_gunner_aim);
             let off = rig.mark_off_axis();
             assert!(
-                off < reach + LAY_SLACK && off > 0.98 * reach,
+                off < reach + LAY_SLACK && off > least - LAY_SLACK,
                 "dragged toward {toward}, the mark is asked to stand {off} rad off the glass's \
                  centre, against a reach of {reach}"
             );
@@ -1715,13 +1727,79 @@ pub(crate) mod tests {
             rig.world.entity_mut(rig.turret).insert(ChildOf(ring));
             rig.watch(ROOT + Vec3::new(-60.0, 0.0, -300.0));
             rig.settle(Author::ThirdPerson);
-            let stood = rig.targets();
+            // The servos may rest short of their target; the lay is taken from where they are.
+            let stood = rig.stands();
             rig.world.insert_resource(CommittedAim::default());
             rig.settle(Author::Optic);
             let moved = rig.targets() - stood;
-            // The servos settle a little short of their target, and the lay is taken from there.
-            assert!(moved.length() < 1e-3, "the gun was told to move {moved}");
+            assert!(
+                moved.length() < LAY_SLACK,
+                "the gun was told to move {moved}"
+            );
         }
+    }
+
+    /// The mark is proven inside the glass for the ranges on the instrument's scale alone
+    /// (`tank::GunnerView::shipped`), so neither the wheel nor another tank taken over may leave
+    /// the range set off it. Mutants: a wheel that runs past either end; a possession that keeps the
+    /// last tank's range.
+    #[test]
+    fn the_range_set_stays_on_the_scale() {
+        let range = |world: &World| world.resource::<Ranging>().range;
+        let mut rig = AimRig::sighted();
+        let views = rig.world.get::<TankViews>(rig.tank).unwrap();
+        let end = views.gunner.instrument.scale_end_m();
+        // Fixture: a scroll far past the whole scale, down and up.
+        for (notches, stops_at) in [(-1000.0, 0.0), (1000.0, end)] {
+            rig.world.resource_mut::<AccumulatedMouseScroll>().delta = Vec2::new(0.0, notches);
+            rig.run(drive_gunner_aim);
+            assert_eq!(range(&rig.world), stops_at);
+        }
+
+        let mut app = App::new();
+        app.add_plugins(crate::firecontrol::client_plugin)
+            .insert_resource(Ranging { range: end });
+        // Fixture: a second tank whose scale ends at half the first one's.
+        let [first, second] = [end, end / 2.0].map(|end_m| {
+            let mut views = crate::tests::tank_views(1.0);
+            views.gunner.instrument = Instrument::test(60.0, 0.0, end_m).into();
+            app.world_mut().spawn(views).id()
+        });
+        app.world_mut().entity_mut(first).insert(Controlled);
+        app.world_mut().run_schedule(RunFixedMainLoop);
+        assert_eq!(range(app.world()), end);
+        app.world_mut().entity_mut(first).remove::<Controlled>();
+        app.world_mut().entity_mut(second).insert(Controlled);
+        app.world_mut().run_schedule(RunFixedMainLoop);
+        assert_eq!(range(app.world()), end / 2.0);
+    }
+
+    /// The game's damage model: a turret launched off the player's own tank takes the gunner's
+    /// servos with it, and a frame can end before the knockout takes the player's device away. Both
+    /// commits must run on through it and send nothing new; a mutant that lays the gun all the same
+    /// panics on the first servo it asks for.
+    #[test]
+    fn a_launched_turret_leaves_no_gun_to_lay() {
+        let mut rig = AimRig::sighted();
+        rig.watch(ROOT + Vec3::new(-60.0, 0.0, -300.0));
+        rig.run(commit_aim);
+        let (sent, held) = (
+            rig.command_aim(),
+            rig.world.resource::<CommittedAim>().get(rig.tank),
+        );
+        assert!(sent.is_some() && held.is_some());
+
+        // What `damage::launch_turrets_on_cookoff` and a client's copy of it do to the node.
+        rig.world
+            .entity_mut(rig.turret)
+            .remove::<(ChildOf, ServoCommand, ServoIndex, ServoSpec)>()
+            .insert(LaunchedTurret);
+        rig.watch(ROOT + Vec3::new(60.0, 0.0, -300.0));
+        rig.run(commit_aim);
+        rig.mouse_motion(Vec2::X);
+        rig.run(drive_gunner_aim);
+        assert_eq!(rig.command_aim(), sent);
+        assert_eq!(rig.world.resource::<CommittedAim>().get(rig.tank), held);
     }
 
     /// Entity-keyed memory prevents respawn/SP Tab possession from replaying stale aim on a

@@ -76,15 +76,12 @@ impl GunnerView {
                 evidence,
                 repair: "name an instrument of `assets/sights/`, or add its file",
             })?;
-        let main = range_table(primary, weapon);
-        covers(primary, &main, instrument.scale_end_m())?;
+        let main = range_table(primary, weapon, instrument.scale_end_m())?;
         let coaxial = instrument
             .coaxial_end_m()
             .map(|end| {
                 let (name, weapon) = coaxial(spec, pitch, geometry)?;
-                let table = range_table(name, weapon);
-                covers(name, &table, end)?;
-                Ok(table)
+                range_table(name, weapon, end)
             })
             .transpose()?;
 
@@ -145,21 +142,19 @@ fn cursor_reach(instrument: &Instrument) -> f32 {
     (crate::sight::look::get().cursor_reach_fraction.0 * (instrument.field() / 2.0).tan()).atan()
 }
 
-fn range_table(name: &str, weapon: &WeaponSpec) -> RangeTable {
+/// The table of `weapon`'s first round, for a scale that ends at `end_m`.
+fn range_table(name: &str, weapon: &WeaponSpec, end_m: f32) -> Result<RangeTable, GunnerFault> {
     let weapon = Weapon::of_spec(name, weapon, None)
         .unwrap_or_else(|err| panic!("weapon `{name}`: {err}, yet the sheet's validate() passed"));
     let round = &weapon.rounds[0].round;
-    RangeTable::for_weapon(round.muzzle_speed, round.drag_k)
-}
-
-fn covers(name: &str, table: &RangeTable, end_m: f32) -> Result<(), GunnerFault> {
+    let table = RangeTable::for_weapon(round.muzzle_speed, round.drag_k, end_m);
     if table.reach() >= end_m {
-        return Ok(());
+        return Ok(table);
     }
     Err(GunnerFault {
         field: "gunner.sight.instrument".into(),
         evidence: format!(
-            "its scale ends at {end_m} m and {name:?}'s first round is solved to {} m",
+            "its scale ends at {end_m} m and {name:?}'s first round reaches {} m",
             table.reach()
         ),
         repair: "end the scale where the weapon still reaches, or stow a round that reaches it",
@@ -276,8 +271,8 @@ fn coaxial<'a>(
     })
 }
 
-/// Resolution: the rounding an exported rotation carries, as the distance it moves a unit axis.
-/// Under it an axis stands within half a pixel of true on a 4K view.
+/// Resolution: how far an exported rotation's rounding may move a unit axis: 0.1 mrad, a tenth of a
+/// metre at a kilometre.
 const TURN_SLACK: f32 = 1e-4;
 
 fn turned(rotation: Quat) -> bool {
@@ -311,8 +306,9 @@ mod tests {
     fn instruments() -> InstrumentRegistry {
         InstrumentRegistry::test([
             (PLAIN, Instrument::test(20.0, 1.0, 3000.0)),
-            ("past the table", Instrument::test(20.0, 1.0, 7000.0)),
+            ("past the round", Instrument::test(20.0, 1.0, 100_000.0)),
             ("narrow", Instrument::test(2.0, 0.0, 3000.0)),
+            ("two scales", Instrument::threaded()),
         ])
     }
 
@@ -365,8 +361,8 @@ mod tests {
             ("gunner.sight.instrument", "unknown", |spec, _| {
                 instrument(spec, "none such");
             }),
-            ("gunner.sight.instrument", "solved to", |spec, _| {
-                instrument(spec, "past the table");
+            ("gunner.sight.instrument", "round reaches", |spec, _| {
+                instrument(spec, "past the round");
             }),
             ("gunner.sight.instrument", "cursor's reach", |spec, _| {
                 instrument(spec, "narrow");
@@ -425,26 +421,25 @@ mod tests {
     /// its numbers would be another weapon's.
     #[test]
     fn a_second_scale_needs_one_weapon_beside_the_gun() {
-        let scaled = |spec: &mut TankSpec| {
-            // Fixture: any shipped instrument with a scale for the weapon beside the gun.
-            let (key, _) = crate::armaments_index::SIGHT_FILES
-                .iter()
-                .find(|(key, _)| {
-                    (InstrumentRegistry::shipped().get(key).unwrap())
-                        .coaxial_end_m()
-                        .is_some()
-                })
-                .expect("a shipped instrument has a second scale");
-            spec.gunner.as_mut().unwrap().sight.instrument = (*key).into();
-        };
         let geometry = fixture_geometry(&fixture_sheet());
-        let mut spec = fixture_sheet();
-        scaled(&mut spec);
-        let view =
-            |spec: &TankSpec| GunnerView::shipped(spec, spec.gunner.as_ref().unwrap(), &geometry);
-        assert!(view(&spec).is_ok_and(|view| view.coaxial.is_some()));
+        let mut spec = sheet();
+        let gunner = spec.gunner.as_mut().expect("a playable sheet");
+        gunner.sight.instrument = "two scales".into();
+        let pitch = geometry.by_name[&gunner.pitch];
+        assert!(view(&spec, &geometry).is_ok_and(|view| view.coaxial.is_some()));
+
+        let refused = |spec: &TankSpec| {
+            view(spec, &geometry).is_err_and(|fault| fault.evidence.contains("beside the gun"))
+        };
+        let (_, beside) = coaxial(&spec, pitch, &geometry)
+            .ok()
+            .expect("the fixture has one weapon beside its gun");
+        let twin = beside.clone();
+        let mut two = spec.clone();
+        two.weapons.insert("Fixture_Twin".into(), twin);
+        assert!(refused(&two));
         spec.weapons
             .retain(|_, weapon| weapon.trigger == Trigger::Primary);
-        assert!(view(&spec).is_err_and(|fault| fault.evidence.contains("beside the gun")));
+        assert!(refused(&spec));
     }
 }

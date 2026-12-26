@@ -16,9 +16,9 @@ The plume's numbers come from period gun-camera and range footage of large-calib
 
 The recommendation was a readability target: make the column tall enough to subtend ~10 px at 1000 m, on the grounds that a realistic ~1.5 m puff subtends barely a pixel. The owner rejected readability-tuning outright, and that decision stands on its own — but the arithmetic behind the recommendation was **also** computed against the wrong view, and the correction is worth recording because it removes the temptation to relitigate.
 
-Angular size does not care about the effect; it cares about the optic. Our gunner sight is authored at **2.5×** (`assets/sights/tzf_9b.ron` — the TZF 9b, which frames a 25° field; the commander's naked-eye view is 45°). At 1000 m, on a 1080-px-tall viewport:
+Angular size does not care about the effect; it cares about the optic. Our gunner sight is authored at **2.5×** (`assets/sights/tzf_9b.ron` — the TZF 9b, which frames a 24.6° field; the commander's naked-eye view is 45°). At 1000 m, on a 1080-px-tall viewport:
 
-| | commander (45°) | **gunner optic (2.5×, 25°)** |
+| | commander (45°) | **gunner optic (2.5×, 24.6°)** |
 |---|---|---|
 | a 1.5 m puff | ~2 px | **~4 px** |
 | our honest 7.7 m plume | ~10 px | **~19 px** |

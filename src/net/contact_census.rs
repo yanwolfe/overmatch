@@ -45,7 +45,7 @@ const SEAM_FAR_M: f32 = 5.0e-3;
 /// a tank's ([`super::loadtest::TankRow`]), ignore less, so solver jitter does not look like
 /// visible motion, and a harness spawn nudge stays under it
 /// ([`super::harness::Script::spawn_nudge`]). DERIVED: the perception study's nearest case,
-/// 20 m through a 25-degree optic at 1440p, resolves 2.7 px as 1.7 cm; 1 cm is conservative.
+/// 20 m through a 24.6-degree optic at 1440p, resolves 2.7 px as 1.7 cm; 1 cm is conservative.
 pub(super) const VISIBLE_MOTION_M: f32 = 0.01;
 
 /// One kind's touching pairs: their points, distinct body pairs, and the pairs doing no work.

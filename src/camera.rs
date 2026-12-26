@@ -38,7 +38,6 @@ use bevy::prelude::*;
 
 use crate::aim::CommittedAim;
 use crate::aim::laying::GunnerPost;
-use crate::damage::TurretDetached;
 use crate::firecontrol::Ranging;
 use crate::sight::glass::{DrawnSight, lens_fov};
 use crate::sight::{SightMode, in_gunner, in_third_person};
@@ -482,24 +481,19 @@ struct OpticPose {
 fn gunner_look(
     sight: DrawnSight,
     post: GunnerPost,
-    detached: Query<(), With<TurretDetached>>,
     committed: Res<CommittedAim>,
     ranging: Res<Ranging>,
 ) -> Option<OpticPose> {
     let sight = sight.pose()?;
-    // A turret blown off its hull has no servos left to lay.
-    let intent = committed
-        .get(sight.tank)
-        .filter(|_| !detached.contains(sight.tank));
-    let lead = intent.map_or(Quat::IDENTITY, |point| {
-        post.laying()
-            .expect("the sight drawn is the controlled tank's")
-            .lead(
-                sight.hull.rotation.inverse() * sight.gun.rotation,
-                point,
-                ranging.range,
-                crate::sight::look::get().gunner_blend.0,
-            )
+    // Nothing to lead toward before a tank's first aim, nor with its turret gone.
+    let intent = committed.get(sight.tank).zip(post.laying());
+    let lead = intent.map_or(Quat::IDENTITY, |(point, laying)| {
+        laying.lead(
+            sight.hull.rotation.inverse() * sight.gun.rotation,
+            point,
+            ranging.range,
+            crate::sight::look::get().gunner_blend.0,
+        )
     });
     let facing = sight.gun.rotation * lead;
     Some(OpticPose {
@@ -544,9 +538,16 @@ fn place_optic_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::firecontrol::{RangeTable, lay::SightLine};
+    use crate::damage::LaunchedTurret;
+    use crate::firecontrol::{
+        RangeTable,
+        lay::{Lay, SightLine},
+    };
     use crate::sight::instrument::Instrument;
-    use crate::tank::{CommanderView, GunnerView, shortest_angle};
+    use crate::tank::{
+        CommanderView, GunnerView, ServoIndex, ServoRest, ServoRole, ServoSpec, TankServos,
+        shortest_angle,
+    };
     use bevy::ecs::system::RunSystemOnce;
 
     fn optic_placement_world(cameras: usize) -> World {
@@ -558,7 +559,10 @@ mod tests {
                 PlayerView,
                 Transform::IDENTITY,
                 GlobalTransform::IDENTITY,
-                Projection::default(),
+                Projection::Perspective(PerspectiveProjection {
+                    aspect_ratio: 16.0 / 9.0,
+                    ..default()
+                }),
             ));
         }
         world
@@ -591,13 +595,16 @@ mod tests {
     }
 
     /// The mark is laid by what the player sees, so the picture must be the drawn gun's own glass:
-    /// from the lens, not the pivot, along the glass's axis, not the bore, and rolled with the gun.
-    /// With nothing to lead toward, and with a turret blown off a hull whose player had an aim, that
-    /// is the whole of it.
+    /// from the lens, not the pivot, along the glass's axis, not the bore, rolled with the gun, and
+    /// its true field over its share of the view's smaller side. The view leads the gun by the
+    /// authored blend toward the lay asked for, both taken on the hull. With no aim yet, and in the
+    /// game's damage model with the turret launched off a tank that had one, nothing leads it.
+    ///
+    /// Mutants: the true field written for the camera's own; a lead dropped, or worked from the gun's
+    /// place in the world; the lost turret's servos asked for a lay.
     #[test]
     fn the_optic_looks_through_the_drawn_guns_own_glass() {
-        // Fixture sight: lens and axis off the pivot and the bore; a gun far from the origin,
-        // turned and rolled.
+        // Fixture sight: lens and axis off the pivot and the bore.
         let sight = SightLine::new(
             Vec3::ZERO,
             Vec3::new(-0.4, 0.1, -0.2),
@@ -605,47 +612,107 @@ mod tests {
             1000.0,
             0.04,
         );
-        let gun = Transform::from_xyz(137.0, 4.0, -512.0).with_rotation(Quat::from_euler(
+        const FIELD_DEG: f32 = 16.0;
+        let round = RangeTable::test_fixed(0.01);
+        // Fixture: a hull far from the origin, turned and rolled, and two lays on it.
+        let hull_at = Transform::from_xyz(137.0, 4.0, -512.0).with_rotation(Quat::from_euler(
             EulerRot::YXZ,
             0.7,
             0.11,
             0.23,
         ));
-        for detached in [false, true] {
+        let drawn = Lay {
+            yaw: 0.3,
+            pitch: 0.02,
+        };
+        let asked = Lay {
+            yaw: 0.35,
+            pitch: 0.05,
+        };
+        let look = crate::sight::look::get();
+        for (aimed, launched, share) in [
+            (false, false, 0.0),
+            (true, false, look.gunner_blend.0),
+            (true, true, 0.0),
+        ] {
             let mut world = optic_placement_world(1);
-            let hull = world.spawn(GlobalTransform::IDENTITY).id();
-            let node = world.spawn(GlobalTransform::from(gun)).id();
             let mut views = crate::tests::tank_views(COMMANDER_FOV_BEFORE_BIND);
             views.gunner = GunnerView::test(
                 sight,
-                Instrument::test(16.0, 0.04_f32.to_degrees(), 4000.0),
-                RangeTable::test_fixed(0.0),
+                Instrument::test(FIELD_DEG, 0.04_f32.to_degrees(), 4000.0),
+                round.clone(),
             );
-            let tank = world.spawn((Controlled, views)).id();
+            let tank = world
+                .spawn((
+                    Controlled,
+                    views,
+                    Transform::IDENTITY,
+                    TankServos::for_count(2),
+                ))
+                .id();
+            let gun_at = hull_at * Transform::from_rotation(drawn.rotation());
+            let mut node = |parent: Entity, at: Transform| {
+                let pose = (Transform::IDENTITY, GlobalTransform::from(at));
+                world.spawn((ChildOf(parent), pose)).id()
+            };
+            let hull = node(tank, hull_at);
+            let turret = node(hull, gun_at);
+            let gun = node(turret, gun_at);
+            for (servo, role, slot) in [(turret, ServoRole::Yaw, 0), (gun, ServoRole::Pitch, 1)] {
+                world.entity_mut(servo).insert((
+                    ServoSpec::test_continuous(role, 1.0),
+                    ServoRest(Quat::IDENTITY),
+                    ServoIndex(slot),
+                ));
+            }
             world.entity_mut(tank).insert(Rig {
                 hull,
-                turret: node,
-                gunner_yaw: node,
-                gun: node,
-                muzzle: node,
+                turret,
+                gunner_yaw: turret,
+                gun,
+                muzzle: gun,
             });
-            if detached {
-                world.entity_mut(tank).insert(TurretDetached);
+            if aimed {
+                let mark = sight.mark(asked, round.superelevation(0.0));
+                let mut committed = world.resource_mut::<CommittedAim>();
+                committed.set(tank, mark.get_point(900.0));
+            }
+            if launched {
+                // What both launches take off the turret's node.
                 world
-                    .resource_mut::<CommittedAim>()
-                    .set(tank, Vec3::new(30.0, 2.0, 300.0));
+                    .entity_mut(turret)
+                    .remove::<(ChildOf, ServoIndex, ServoSpec)>()
+                    .insert(LaunchedTurret);
             }
             world
                 .run_system_once(gunner_look.pipe(place_optic_camera))
                 .unwrap();
-            let camera = world
-                .query_filtered::<&GlobalTransform, With<PlayerView>>()
+
+            let (camera, projection) = world
+                .query_filtered::<(&GlobalTransform, &Projection), With<PlayerView>>()
                 .single(&world)
                 .unwrap();
-            // Slack: roundings of a direction and of a place half a kilometre out.
-            assert!(camera.forward().dot(gun.rotation * *sight.axis()) > 1.0 - 1e-6);
-            assert!(camera.right().dot(*gun.right()) > 1.0 - 1e-6);
-            assert!(camera.translation().distance(gun * sight.lens()) < 1e-3);
+            let led = Lay {
+                yaw: drawn.yaw + share * (asked.yaw - drawn.yaw),
+                pitch: drawn.pitch + share * (asked.pitch - drawn.pitch),
+            };
+            let facing = hull_at.rotation * led.rotation();
+            let case = format!("aimed {aimed}, launched {launched}");
+            // Slack: roundings of composed rotations, and of a place half a kilometre out.
+            let off = camera.forward().distance(facing * *sight.axis());
+            assert!(off < 1e-4, "{case}: the view looks {off} rad off");
+            // The zero line crosses the gun by the lens's 0.4 m in a kilometre.
+            assert!(camera.right().distance(facing * Vec3::X) < 1e-3, "{case}");
+            assert!(
+                camera.translation().distance(gun_at * sight.lens()) < 1e-3,
+                "{case}"
+            );
+            let Projection::Perspective(lens) = projection else {
+                panic!("the optic keeps its perspective");
+            };
+            // The view is wider than high, so its height is the smaller side.
+            let span = (FIELD_DEG.to_radians() / 2.0).tan() / (lens.fov / 2.0).tan();
+            assert!((span - look.optic_span_fraction.0).abs() < 1e-5, "{case}");
         }
     }
 

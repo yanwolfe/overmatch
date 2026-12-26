@@ -4,9 +4,10 @@
 //! With air drag there is no closed form, so this is the real-world *range table*: we fire the
 //! round's trajectory — off `ballistics`' shared flight kernel, so the solution matches the actual
 //! shell — at a sweep of launch angles, record where each lands, and invert that to a
-//! `range → angle` lookup. Each round gets its own, swept once per process and shared by every weapon
-//! that fires it; the draggy coax needs far more superelevation than the 88 at equal range, which
-//! *is* the per-ammo ballistic scale on a real sight.
+//! `range → angle` lookup. Each round gets its own, swept once per process as far as a sight's scale
+//! for it runs and shared by every weapon that fires it under such a scale; the draggy coax needs far
+//! more superelevation than the 88 at equal range, which *is* the per-ammo ballistic scale on a real
+//! sight.
 
 use bevy::prelude::*;
 use std::collections::HashMap;
@@ -37,7 +38,7 @@ impl Default for Ranging {
 }
 
 /// A round's precomputed range table: ascending `(range_m, superelevation_rad)` rows, built once per
-/// speed/drag bit pattern and shared by every tank whose sight reads it.
+/// speed, drag and scale end, and shared by every tank whose sight reads it.
 #[derive(Clone)]
 pub struct RangeTable {
     /// `(range, superelevation)`, ascending by range. Monotonic by construction: only the rising
@@ -46,16 +47,17 @@ pub struct RangeTable {
 }
 
 impl RangeTable {
-    /// Resolve synchronously from round data. The process-wide cache retains immutable rows across
-    /// worlds and spawns; neither asset readiness nor tank identity affects the solution.
-    pub fn for_weapon(speed: f32, drag_k: f32) -> Self {
-        static TABLES: LazyLock<Mutex<HashMap<(u32, u32), Arc<[(f32, f32)]>>>> =
+    /// The table for a scale that ends at `end_m`, resolved synchronously from round data. The
+    /// process-wide cache retains immutable rows across worlds and spawns; neither asset readiness nor
+    /// tank identity affects the solution.
+    pub fn for_weapon(speed: f32, drag_k: f32, end_m: f32) -> Self {
+        static TABLES: LazyLock<Mutex<HashMap<[u32; 3], Arc<[(f32, f32)]>>>> =
             LazyLock::new(|| Mutex::new(HashMap::new()));
         let mut tables = TABLES.lock().expect("range table cache lock poisoned");
         // Hold the lock through the sweep so concurrent spawns also build each key only once.
         let points = tables
-            .entry((speed.to_bits(), drag_k.to_bits()))
-            .or_insert_with(|| Self::sweep(speed, drag_k).points);
+            .entry([speed, drag_k, end_m].map(f32::to_bits))
+            .or_insert_with(|| Self::sweep(speed, drag_k, end_m).points);
         Self {
             points: Arc::clone(points),
         }
@@ -64,31 +66,23 @@ impl RangeTable {
     /// Build by sweeping launch angles, simulating each shot with `ballistics`' flight kernel, and
     /// keeping `(range, angle)` along the rising (direct-fire) branch — so the predicted range matches
     /// where the live shell lands. `drag_k` (1/m) is the round's own
-    /// ([`crate::rounds::Round::drag_k`]), the value its shell flies on. Stops at the weapon's max
-    /// range (where range stops increasing) or the engagement envelope.
-    fn sweep(speed: f32, drag_k: f32) -> Self {
-        const DT: f32 = 0.005;
-        const ANGLE_STEP: f32 = 0.000_2; // ~0.01° — fine range resolution near flat fire
+    /// ([`crate::rounds::Round::drag_k`]), the value its shell flies on. Stops at the first row past
+    /// `end_m`, or short of it at the round's max range (where range stops increasing).
+    fn sweep(speed: f32, drag_k: f32, end_m: f32) -> Self {
+        const DT: f32 = 0.005; // Resolution (s): finer than the shell's own tick
+        const ANGLE_STEP: f32 = 0.000_2; // Resolution: ~0.01°, fine near flat fire
         const MAX_ANGLE: f32 = std::f32::consts::FRAC_PI_4; // past 45° range only falls
-        // Past the longest scale of any instrument; a tank whose own ends beyond its table is refused
-        // (`tank::GunnerView::shipped`).
-        const MAX_RANGE: f32 = 6_000.0;
-        const MAX_TIME: f32 = 30.0; // flight-time guard against a degenerate near-vertical shot
 
         let mut points = Vec::new();
         let mut angle = 0.0;
-        let mut last_range = f32::NEG_INFINITY;
-        while angle <= MAX_ANGLE {
-            if let Some(range) = simulate_range(speed, angle, drag_k, DT, MAX_TIME) {
-                if range < last_range {
-                    break; // past the max-range angle — keep only the direct-fire branch
-                }
-                points.push((range, angle));
-                last_range = range;
-                if range >= MAX_RANGE {
-                    break;
-                }
+        let mut last_range = 0.0;
+        while angle <= MAX_ANGLE && last_range < end_m {
+            let range = simulate_range(speed, angle, drag_k, DT);
+            if range < last_range {
+                break; // past the max-range angle — keep only the direct-fire branch
             }
+            points.push((range, angle));
+            last_range = range;
             angle += ANGLE_STEP;
         }
         Self {
@@ -96,7 +90,7 @@ impl RangeTable {
         }
     }
 
-    /// The farthest range solved (m): the sweep's end, or the round's own reach short of it.
+    /// The farthest range solved (m): past the scale's end, or the round's own reach short of it.
     pub fn reach(&self) -> f32 {
         self.points.last().map_or(0.0, |&(range, _)| range)
     }
@@ -132,7 +126,7 @@ impl RangeTable {
     }
 
     /// A table over explicit ascending `(range, superelevation)` rows — for a test whose subject is
-    /// how the lob VARIES with range (the ranging reticle's scale spacing), where the one-row
+    /// how the superelevation VARIES with range (a sight's tick spacing), where the one-row
     /// [`Self::test_fixed`] would collapse every graduation onto one angle.
     #[cfg(test)]
     pub(crate) fn test_rows(rows: &[(f32, f32)]) -> Self {
@@ -144,27 +138,24 @@ impl RangeTable {
 
 /// Simulate one shot in the vertical plane: launch at `angle` above horizontal at `speed`, step the
 /// shared flight kernel until it falls back to firing height (descending through `y = 0`), and return
-/// the horizontal distance at that crossing (interpolated across the final step). `None` if it never
-/// comes down within `max_time` (a degenerate near-vertical or zero-speed shot).
-fn simulate_range(speed: f32, angle: f32, k: f32, dt: f32, max_time: f32) -> Option<f32> {
+/// the horizontal distance at that crossing (interpolated across the final step). Gravity brings
+/// every admitted round down, so the flight ends.
+fn simulate_range(speed: f32, angle: f32, k: f32, dt: f32) -> f32 {
     let (s, c) = angle.sin_cos();
     let mut vel = Vec3::new(speed * c, speed * s, 0.0);
     let mut pos = Vec3::ZERO;
-    let mut t = 0.0;
-    while t < max_time {
+    loop {
         let next_vel = freeflight_step(vel, k, dt);
         let next_pos = pos + next_vel * dt;
         if next_pos.y <= 0.0 && next_vel.y < 0.0 {
             // Interpolate the exact horizontal distance where the path crossed firing height.
             let span = pos.y - next_pos.y;
             let frac = if span > 0.0 { pos.y / span } else { 0.0 };
-            return Some(pos.x + (next_pos.x - pos.x) * frac);
+            return pos.x + (next_pos.x - pos.x) * frac;
         }
         vel = next_vel;
         pos = next_pos;
-        t += dt;
     }
-    None
 }
 
 /// Rotate a vector by `theta` radians in its own vertical plane (about the horizontal axis
@@ -205,33 +196,42 @@ mod tests {
     use crate::ballistics::fixture_drag_k;
 
     /// The aim commit's lookup relies on cached rows preserving every fresh sweep bit for each
-    /// speed/drag key, while repeated spawns share the same rows.
+    /// speed, drag and scale end, while repeated spawns share the same rows. A key without the end
+    /// hands a long scale the rows of a short one.
     #[test]
     fn cached_rows_are_bit_identical_to_fresh_sweep_for_aim_commit() {
-        // Fixture data: vary speed and drag independently to exercise both key fields.
-        for (speed, drag_k) in [(700.0_f32, 0.0001_f32), (710.0, 0.0001), (700.0, 0.0002)] {
-            let first = RangeTable::for_weapon(speed, drag_k);
-            let cached = RangeTable::for_weapon(speed, drag_k);
-            let fresh = RangeTable::sweep(speed, drag_k);
+        // Fixture data: vary each key field alone.
+        for (speed, drag_k, end_m) in [
+            (700.0_f32, 0.0001_f32, 1000.0_f32),
+            (710.0, 0.0001, 1000.0),
+            (700.0, 0.0002, 1000.0),
+            (700.0, 0.0001, 2000.0),
+        ] {
+            let first = RangeTable::for_weapon(speed, drag_k, end_m);
+            let cached = RangeTable::for_weapon(speed, drag_k, end_m);
+            let fresh = RangeTable::sweep(speed, drag_k, end_m);
             assert!(Arc::ptr_eq(&first.points, &cached.points));
-            assert!(!fresh.points.is_empty());
+            assert!(fresh.reach() >= end_m);
             assert_eq!(cached.points.len(), fresh.points.len());
             for (cached_row, fresh_row) in cached.points.iter().zip(fresh.points.iter()) {
                 assert_eq!(
                     (cached_row.0.to_bits(), cached_row.1.to_bits()),
                     (fresh_row.0.to_bits(), fresh_row.1.to_bits()),
-                    "aim commit rows differ for speed={speed}, drag_k={drag_k}"
+                    "aim commit rows differ for speed={speed}, drag_k={drag_k}, end_m={end_m}"
                 );
             }
         }
     }
 
+    /// Fixture (m): a scale's end, past every range asked for below.
+    const END_M: f32 = 2500.0;
+
     /// Fixture rounds on one fixture form, so the coax's lob is its sectional density's alone.
     fn main_gun() -> RangeTable {
-        RangeTable::for_weapon(773.0, fixture_drag_k(0.088, 10.2)) // 88 mm, 10.2 kg
+        RangeTable::for_weapon(773.0, fixture_drag_k(0.088, 10.2), END_M) // 88 mm, 10.2 kg
     }
     fn coax() -> RangeTable {
-        RangeTable::for_weapon(755.0, fixture_drag_k(0.0079, 0.0118)) // 7.9 mm, 11.8 g
+        RangeTable::for_weapon(755.0, fixture_drag_k(0.0079, 0.0118), END_M) // 7.9 mm, 11.8 g
     }
 
     /// The table inverts its own forward simulation: a shell fired at `superelevation(R)` lands at R.
@@ -243,7 +243,7 @@ mod tests {
         let k = fixture_drag_k(0.088, 10.2);
         for &range in &[400.0_f32, 800.0, 1500.0, 2000.0] {
             let theta = table.superelevation(range);
-            let landed = simulate_range(773.0, theta, k, 0.005, 30.0).unwrap();
+            let landed = simulate_range(773.0, theta, k, 0.005);
             assert!(
                 (landed - range).abs() < range * 0.02 + 5.0,
                 "dialed {range} m, shell landed {landed} m"
@@ -260,7 +260,7 @@ mod tests {
             caliber: (0.02, Fixture("fixture"))))"#;
         for (kind, extra) in [("Blunt", ""), ("Capped", ""), ("Discarded", core)] {
             let round = crate::rounds::tests::of_type(kind, "5.0", "0.05", extra);
-            let table = RangeTable::for_weapon(round.muzzle_speed, round.drag_k);
+            let table = RangeTable::for_weapon(round.muzzle_speed, round.drag_k, END_M);
             let fire = crate::ballistics::FireShell::of_round(
                 &round,
                 Vec3::ZERO,
@@ -273,8 +273,7 @@ mod tests {
             );
             for range in [400.0_f32, 800.0, 1500.0, 2000.0] {
                 let angle = table.superelevation(range);
-                let landed = simulate_range(fire.speed, angle, fire.drag_k, 0.016, 30.0)
-                    .expect("the fixture reaches the target plane");
+                let landed = simulate_range(fire.speed, angle, fire.drag_k, 0.016);
                 assert!(
                     (landed - range).abs() < range * 0.02 + 5.0,
                     "{kind}: dialed {range} m, shell landed {landed} m"
