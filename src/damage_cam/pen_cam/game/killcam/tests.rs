@@ -656,7 +656,6 @@ fn esc_skips_the_run_before_it_reaches_the_menu() {
 fn each_beats_channels_resolve_on_its_first_frame() {
     let (mut app, player, camera) = app(replay_settings());
     crate::render_policy::plugin(&mut app);
-    app.insert_resource(TurretPivot::at(Vec3::Y));
     app.world_mut().entity_mut(player).insert((
         Tank,
         Transform::IDENTITY,
@@ -704,12 +703,14 @@ fn mount_device(app: &mut App) {
     ))
     .init_resource::<crate::WeaponClock>()
     .init_resource::<crate::firecontrol::Ranging>()
-    .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>();
+    .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
+    .init_resource::<bevy::input::mouse::AccumulatedMouseScroll>();
     bevy::state::app::StatesPlugin.build(app);
     crate::flow::in_match_plugin(app);
     crate::command::client_plugin(app);
-    // The reticle's optic mask material loads its shader.
-    app.init_asset::<bevy::shader::Shader>();
+    // What the renderer provides the sight's glass: its materials' shaders and a plate's shapes.
+    app.init_asset::<bevy::shader::Shader>()
+        .init_asset::<bevy::render::storage::ShaderBuffer>();
     crate::sight::plugin(app);
     crate::aim::client_plugin(app);
     crate::crew_ui::plugin(app);
@@ -729,23 +730,7 @@ fn mount_device(app: &mut App) {
 fn device(app: &mut App, player: Entity, camera: Entity) {
     let world = app.world_mut();
     world.spawn(Window::default());
-    let [hull, turret, gun, muzzle] = std::array::from_fn(|_| {
-        world
-            .spawn((
-                Transform::IDENTITY,
-                GlobalTransform::IDENTITY,
-                ChildOf(player),
-            ))
-            .id()
-    });
-    world.entity_mut(hull).insert(crate::tank::Hull);
-    // FIXTURE DATA: a complete optic has a range table and propagated hull/gun poses at spawn.
-    world
-        .entity_mut(muzzle)
-        .insert(crate::firecontrol::RangeTable::test_rows(&[
-            (0.0, 0.0),
-            (4000.0, 0.04),
-        ]));
+    crate::tests::rig_on(world, player);
     for seat in [CrewStation::Commander, CrewStation::Gunner] {
         world.spawn((
             seat,
@@ -753,22 +738,7 @@ fn device(app: &mut App, player: Entity, camera: Entity) {
             crate::damage::VolumeOf(player),
         ));
     }
-    let open = || crate::tank::ViewConfig {
-        fov: 0.8,
-        requires: Vec::new(),
-    };
     world.entity_mut(player).insert((
-        crate::tank::Rig {
-            hull,
-            turret,
-            gunner_yaw: gun,
-            gun,
-            muzzle,
-        },
-        TankViews {
-            gunner: open(),
-            commander: open(),
-        },
         TankCommand::default(),
         Transform::IDENTITY,
         avian3d::prelude::Position::default(),

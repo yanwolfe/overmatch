@@ -3227,7 +3227,6 @@ mod tests {
                     fire_primary: true,
                     fire_secondary: true,
                     aim: Some(AimIntent::World(Vec3::new(10.0, 0.0, -40.0))),
-                    range: 400.0,
                     repair: true,
                     ..default()
                 };

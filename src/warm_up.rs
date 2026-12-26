@@ -12,7 +12,7 @@
 //!   view, no pipeline is waiting, and nothing has moved for [`SETTLED_FRAMES`] ([`Quiet`]). Until
 //!   the first one falls the net client is on its loading screen and holds no link and no seat
 //!   ([`WarmUp::over`]). A frame the player's camera does not draw, as in a minimised window, counts
-//!   for nothing. Not checked: a specimen's other views, the optic's mask (a UI node) and the faces
+//!   for nothing. Not checked: a specimen's other views, the optic's glass (UI nodes) and the faces
 //!   of the muzzle light's shadow, which are asked for in the same frames as the rest.
 //! - **A pipeline that cannot be built** while a rig stands is a bug, so the game stops and names it:
 //!   at once when Bevy gives it up, after [`STUCK_AFTER`] when it or a specimen waits for something

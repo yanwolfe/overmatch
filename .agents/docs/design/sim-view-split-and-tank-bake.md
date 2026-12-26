@@ -77,7 +77,7 @@ coordinates).
   `Wheel_L_/R_<n>` name pattern in `bake::roadwheel_side`)
 - `Center_Of_Mass` empty position (resolved in `tank::template::resolve_rig_nodes`, applied to the
   root as pure data — it is deliberately NOT spawned as an entity)
-- turret pivot offset (camera reads it once, `camera::capture_turret_pivot`)
+- turret pivot offset (the orbit camera's, built into `tank::CommanderView`)
 
 **Structural/topology (data, not geometry):** the name→node map, the gun→turret ancestor walk
 (`tank::spawn::first_geometry_ancestor`), volume→owner mapping (`damage::VolumeOf`).

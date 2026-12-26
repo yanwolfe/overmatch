@@ -125,6 +125,27 @@ pub(crate) fn mount_layout_test(app: &mut App) {
     app.add_systems(Startup, spawn_drive_hud);
 }
 
+/// The height of a line of `font_px` text.
+fn line_px(font_px: f32) -> f32 {
+    match bevy::text::LineHeight::default() {
+        bevy::text::LineHeight::Px(px) => px,
+        bevy::text::LineHeight::RelativeToFont(scale) => scale * font_px,
+    }
+}
+
+/// The gauge's lower edge, from the bottom of the screen.
+fn gauge_bottom_px() -> f32 {
+    let look = hud_look();
+    look.standard_bottom_px.0 + line_px(look.standard_font_px.0) + look.gauge_above_row_gap_px.0
+}
+
+/// The top of the bottom-left readouts, from the bottom of the screen (logical px): another readout
+/// on that side stands over it.
+pub(crate) fn top_px() -> f32 {
+    let look = hud_look();
+    gauge_bottom_px() + line_px(look.debug_font_px.0).max(look.gauge_height_px.0)
+}
+
 fn spawn_drive_hud(mut commands: Commands, fonts: Res<UiFonts>) {
     let look = hud_look();
     let [r, g, b] = look.standard_rgb.0;
@@ -183,16 +204,7 @@ fn spawn_drive_hud(mut commands: Commands, fonts: Res<UiFonts>) {
                 position_type: PositionType::Absolute,
                 align_items: AlignItems::Center,
                 left: Val::Px(look.left_px.0),
-                bottom: Val::Px(
-                    look.standard_bottom_px.0
-                        + match bevy::text::LineHeight::default() {
-                            bevy::text::LineHeight::Px(px) => px,
-                            bevy::text::LineHeight::RelativeToFont(scale) => {
-                                scale * look.standard_font_px.0
-                            }
-                        }
-                        + look.gauge_above_row_gap_px.0,
-                ),
+                bottom: Val::Px(gauge_bottom_px()),
                 ..default()
             },
             Visibility::Hidden,

@@ -182,8 +182,8 @@ impl Kind {
             refused(
                 &AIM_CHAIN,
                 fault.to_string(),
-                "author the gunner's yaw and view, and hang both from static frames and declared \
-                 servos alone",
+                "author the gunner's station, and hang its two servos from static frames and \
+                 declared servos alone",
             )
         })?;
         let track = &blueprint.spec.track;
@@ -545,8 +545,9 @@ mod tests {
         let (sheet, substances) = (kind.sheet().clone(), SubstanceRegistry::shipped());
         let mut asset = crate::bake::certify_sheet(&model, sheet, &substances)
             .unwrap_or_else(|findings| panic!("{}", render(&findings)));
-        let (yaw, _) = (kind.sheet().gunner_aim()).expect("a shipped tank has a gunner's rig");
-        let (yaw, wheel) = (asset.geometry.by_name[yaw], asset.geometry.roadwheels[0].0);
+        let gunner = (kind.sheet().gunner.as_ref()).expect("a shipped tank has a gunner");
+        let yaw = asset.geometry.by_name[&gunner.yaw];
+        let wheel = asset.geometry.roadwheels[0].0;
         asset.geometry.nodes[yaw].parent = Some(wheel);
         let refused = Kind::build(kind.id(), &model, asset)
             .err()
