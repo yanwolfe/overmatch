@@ -347,10 +347,11 @@ fn every_root_is_owned_and_each_screen_draws_only_its_own_ui() {
     }
 }
 
-/// The optic mask's specimen, a UI root of its own, falls with the warm-up's rig. The player relies on
-/// it: one that nothing removes stays on every screen after the loading screen.
+/// The specimens of the optic's glass, a plate and the surround, are UI roots of their own and fall
+/// with the warm-up's rig. The player relies on it: one that nothing removes stays on every screen
+/// after the loading screen.
 #[test]
-fn the_warm_ups_ui_specimen_falls_with_its_rig() {
+fn the_warm_ups_ui_specimens_fall_with_its_rig() {
     let mut app = client_ui_app();
     enter(&mut app, Flow::Boot);
     app.world_mut().spawn(crate::warm_up::Rig::fixture());
@@ -361,7 +362,7 @@ fn the_warm_ups_ui_specimen_falls_with_its_rig() {
         .into_iter()
         .filter(|root| owners(world.entity(*root)) == [Owner::WarmUp])
         .count();
-    assert_eq!(falls, 1, "the mask's specimen answers the rig");
+    assert_eq!(falls, 2, "the glass's specimens answer the rig");
 }
 
 /// The match's HUD is real: entering it builds each of its roots, a dead controlled tank puts the
@@ -377,6 +378,7 @@ fn the_match_builds_its_hud_and_leaving_takes_it_away() {
 
     app.world_mut().spawn((
         crate::tank::Controlled,
+        crate::tests::tank_views(0.8),
         crate::damage::TankKnockedOut {
             reason: crate::damage::KnockoutReason::CrewLoss,
         },
@@ -483,6 +485,7 @@ fn a_return_to_the_lobby_leaves_nothing_of_the_match() {
     *app.world_mut().resource_mut::<crate::sight::SightMode>() = crate::sight::SightMode::Gunner;
     app.world_mut().spawn((
         crate::tank::Controlled,
+        crate::tests::tank_views(0.8),
         crate::damage::TankKnockedOut {
             reason: crate::damage::KnockoutReason::CrewLoss,
         },

@@ -84,8 +84,8 @@ mod drive_hud;
 mod exact;
 /// The FNV-1a fold the compatibility tags are made with: the protocol's and the shot vocabulary's.
 mod fingerprint;
-/// Fire control: per-weapon superelevation range tables + the player-dialed range. Sits atop
-/// `ballistics`; the aim commit reads it to lob the aim point so the bore elevates for range.
+/// Fire control: each round's range table, the range the player has set, and the lay that puts a
+/// sight's mark on a point. Sits atop `ballistics`; the aim commit works the gun's point out with it.
 mod firecontrol;
 /// Which screen a windowed client is on (`Flow`): view state that owns the UI trees, never read by
 /// the fixed clock.

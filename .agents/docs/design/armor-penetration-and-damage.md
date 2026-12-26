@@ -1598,9 +1598,9 @@ contract: the client receives `ServoAngles` and never integrates the law.
 
 Ratchet dispositions: `load-07` is fixed by required explicit `turret.node` construction,
 independent of optic ancestry; `None` is refused before play because complete rigs require that
-handle. Required `gunner_yaw` selects the Gunner's Yaw servo separately, resolved into `GunnerYaw`
-at spawn; the Gunner view names a declared Pitch servo below it. Sight input reads that yaw handle; the angle stream carries every slot in rig order. Aim targets and optic working angles use its actual parent/rest frame,
-so an upstream yaw is applied once. Assembly membership follows the authored structural hierarchy, whose role
+handle. The sheet's `gunner` names the Gunner's Yaw servo separately, resolved into `Rig::gunner_yaw`
+at spawn, and a declared Pitch servo below it. The lay is worked out in that yaw servo's actual parent/rest frame,
+so an upstream yaw is applied once; the angle stream carries every slot in rig order. Assembly membership follows the authored structural hierarchy, whose role
 receives the unit-scale gate. Mass and inertia extents carry `Sourced` provenance, with shipped
 `Fixture` labels refused in every build.
 `driving-07` was already admitted in production: the stale shipped-sheet test asserted against

@@ -20,9 +20,20 @@ the point instead of being a convention a consumer has to guess right.
 | third person | the world (the orbit camera does not turn with the hull) | `World` | the lay stays on the place they are looking at, rate-limited by the mount |
 | gunner optic | the hull (camera, working intent and gun all ride it) | `HullLocal` | the lay is hull-rigid: it sweeps with the tank |
 
-`aim::drive_aim_servos` names whichever arrives in the hull frame of the tick it lays, upstream of
-the superelevation lob (which stays a rotation in the hull frame). A servo angle is parent-local, so
-that conversion belongs to whoever drives the servo, at the tick it drives it — never to the author.
+`aim::drive_aim_servos` reads whichever arrives against the hull of the tick it lays. A servo angle is
+parent-local, so that conversion belongs to whoever drives the servo, at the tick it drives it — never
+to the author.
+
+**Amended 2026-12-26 (#495): the point is the gun's own, and the client lays.** The gunner's sight
+hangs beside the bore and the range set is the player's private view, so the authority cannot work a
+lay out. Every frame the client does, in the hull's frame (`aim::laying`), from the hull-local aim
+point: it sends the point the bore must look at for the sight's mark to lie there. `TankCommand` has
+no range and `drive_aim_servos` adds no superelevation. The frames stand as ruled above. In the optic
+the gun's point is hull-local, so the lift rides the hull across the delivery gap exactly. In third
+person it is a place, so the lift too is fixed in the world for the delivery delay: a fast roll shows
+that for as long as the delay, and a level hull never. Where no lay puts the mark on the point, the
+client sends `aim: None` and the gun holds. The lob the sections below speak of is now part of the
+client's lay, and `AimIntent::in_hull` is gone; the tables record the net as first built.
 
 **A hold is a bearing, not a place, in every view.** `aim::CommittedAim` is hull-local, so the moment
 the player stops steering — RMB free-look, an optic with no mouse motion, a pose frame that will not
@@ -56,8 +67,8 @@ flatters it (measured: 0.298° turning one way, 2.089° the other, against the m
 ## Why the optic half had to stay
 
 The gunner optic never had this bug and must not be given one. Its camera is hull-anchored
-(`camera::gunner_camera`), its working intent is a yaw/pitch off the hull
-(`sight::GunnerIntent::local_dir`), and the gun is bolted to the hull — a hull-local point is
+(`camera::gunner_look`), its working lay is a yaw and a pitch off the hull
+(`firecontrol::lay::Lay`), and the gun is bolted to the hull — a hull-local point is
 therefore already invariant across the delivery gap, exactly.
 
 Naming it in the world would compose it with the hull the CLIENT is rendering (the interpolated

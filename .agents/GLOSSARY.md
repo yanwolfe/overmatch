@@ -52,8 +52,16 @@ The camera's view direction, marked by the fixed dot at screen center. Where the
 _Avoid_: crosshair, cursor
 
 **Aim point**:
-The ground point the gun is *commanded* to hit, resolved from the camera's screen-center ray. Intent — where we've told the gun to go, not where it actually points. Held in the hull's local frame, so a hold is a bearing off the tank (ADR-0001); carried on the wire tagged with the frame its authoring view is anchored to, so no latency can rotate it out from under that view (ADR-0038).
+The point the gunner's **mark** is meant to lie on: picked through screen centre in third person, moved by the mouse in the optic. Intent — where we've told the gunner to aim, not where the gun points. Held in the hull's local frame, so a hold is a bearing off the tank (ADR-0001). It stays with the player: the wire carries the **gun's point** worked out from it.
 _Avoid_: target, aim target
+
+**Mark** (the sight's; code: `firecontrol::lay`):
+The figure in a tank's sight that the gunner lays on the target: the tip of its triangle or the head of its line. It sinks below the sight's zero line as the range set grows, so the gun stands higher when it is laid.
+_Avoid_: reticle, crosshair
+
+**Gun's point**:
+The point the bore must look at for the **mark** to lie on the **aim point**, with the sight's place beside the gun and the range set worked in. What the client sends, tagged with the frame its view is anchored to, so no latency can rotate it out from under that view (ADR-0038). Every servo lays itself on it.
+_Avoid_: aim point (the player's, before the sight is worked in)
 
 **Bore axis**:
 The line straight down the barrel (the muzzle's forward direction); shells depart along it.
@@ -158,7 +166,7 @@ e_N = e₁ × 2^(N−1): each level doubles the allowed lie, doubling its switch
 The octaves a ladder can claim are bounded by the *left wall* — the source's intrinsic detail scale, the smallest deviation shedding ~half the triangles; targets below it emit near-copies (pure waste) — and the *right wall* — the map DIAGONAL (not its radius: the far corner is what a camera in the near corner can still see), past which a level never renders and is never generated. Optimal D₁ sits at the left wall, measured once game-wide; bigger maps automatically earn deeper ladders.
 
 **Magnification**:
-(This ladder's sense. An optic's magnification — the `×` a view authors, `spec::Optics` — is a different quantity entirely.)
+(This ladder's sense. A sight's magnification — the `×` an instrument states, `assets/sights/` — is a different quantity entirely.)
 What happens closer than a level's band, including closer than the source's own resolution: nothing swaps in, the asset shows its finite detail — exactly as a texture goes soft inside mip 0. Not a defect. (Escape hatch if an eyeball ever objects: an additive near band rendering the pre-hygiene authored mesh — one chain row, parked.)
 
 **What sub-pixel does NOT cover**:

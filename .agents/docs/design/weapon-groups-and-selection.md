@@ -156,12 +156,12 @@ the Tiger — add one deliberately-weird tank and let it reveal the seams.
 
 ## Migration seam
 
-One hardcode carries the whole thing: today `aim::drive_aim_servos`, `camera::gunner_camera`,
-`sight::drive_gunner_aim` / `toggle_sight`, and `sight::update_ranging_reticle` all read `rig.muzzle`
-for θ. That becomes **"the active group's laid weapon's active-round table."** `Rig.muzzle` stays
-"what LMB fires"; the *laid solution* becomes its own lookup, and `firecontrol::RangeTable` moves from
-per-weapon to per-(weapon, round). The whole feature lands behind that single seam — behaviour is
-identical until a tank has a second selectable weapon or a second round.
+One hardcode carries the whole thing: the lay, the optic's camera and its glass all read θ from
+`tank::GunnerView::superelevation`, which is the `Primary` weapon's first round's table. That becomes
+**"the active group's laid weapon's active-round table."** `Rig.muzzle` stays "what LMB fires"; the
+*laid solution* becomes its own lookup, and the gunner's tables go from one per scale to one per
+(weapon, round). The whole feature lands behind that single seam — behaviour is identical until a tank
+has a second selectable weapon or a second round.
 
 ## Provisional glossary terms (NOT yet promoted)
 

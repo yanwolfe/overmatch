@@ -46,7 +46,8 @@ All four view P2s are fixed:
 - Complete optic views: playable spec sheets require every `ViewKind`; runtime `TankViews` has
   named gunner/commander fields. Unarmed structural tooling fixtures do not instantiate a rig.
   Only named pre-spawn/target-sizing states retain a temporary view/aspect.
-- `reticle::mask_rim` enforces its geometric invariant in every build.
+- The optic surround's geometric invariant was enforced in every build; the glass that replaced it
+  has none to break (`gunner-sight.md`).
 - An unusable `SPIKE_RENDER_COST` output path refuses startup with the path and exit status.
 
 The P3s, identified by the inventory's symbol/location:

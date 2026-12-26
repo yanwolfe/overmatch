@@ -6,15 +6,15 @@ With a tank's parts now enumerable ([[0012-spec-driven-rig-binder]]), the contro
 
 - **Traverse** = `servos` — 1-DOF role-keyed motors; the model hierarchy composes nested mounts.
 - **Firing** = `weapons` — a muzzle + ballistics + `trigger` routing; recoil is a separate translating node.
-- **Viewing** = `views` — a camera/optic anchored to a node, keyed by a closed `ViewKind`.
+- **Viewing** = `gunner` and `commander` — the Gunner's sight, hung on the servo that pitches the main gun, and the Commander's unaided view: the two of the closed `ViewKind`.
 
 No part "owns" another: the coax rides the gun chain by *hierarchy* (it is a child of the gun node), not by code wiring; a weapon names its muzzle, never its servos.
 
 ## Pure servos / one shared aim point
 
-Every servo of the controlled tank autonomously points its forward at a single shared **aim point** (line-of-sight) each frame, by role — Yaw solves azimuth, Pitch elevation, each from its own pose. There is **no "chain" concept in code** and no per-weapon aim: the turret+gun and the hull MG converge on the same point independently, weapon-agnostic. Both view modes write that one point (third-person screen-ray; gunner optic intent), and a single mode-agnostic system (`drive_aim_servos`) drives the servos. `trigger: Primary|Secondary` routes *fire input* only (LMB / Space), never traverse.
+Every servo of a tank autonomously points its forward at a single shared point, the **gun's point**, each tick, by role — Yaw solves azimuth, Pitch elevation, each from its own pose. There is **no "chain" concept in the servos** and no per-weapon aim: the turret+gun and the hull MG converge on the same point independently, weapon-agnostic. Both view modes write one **aim point** (third-person screen-ray; the optic's mark), work the gun's point out from it, and a single mode-agnostic system (`drive_aim_servos`) drives the servos. `trigger: Primary|Secondary` routes *fire input* only (LMB / Space), never traverse.
 
-A consequence forced this shape: **superelevation cannot live in the servo.** It is per-weapon (depends on muzzle velocity) and the servo is shared (the coax rides the gun), so a lob baked into the gun servo would mis-elevate the coax. Servos are therefore pure line-of-sight; the ballistic lob is a deferred **firing-side** concern (the shell launches at bore + per-weapon superelevation; the bore/optic stay LOS). Interim state: the main gun fires flat.
+A consequence forced this shape: **superelevation cannot live in the servo.** It is per-weapon (depends on muzzle velocity) and the servo is shared (the coax rides the gun). Servos are therefore pure line-of-sight, and the superelevation is in the point they are given: the gunner lays the main gun by the sight, for the range set, and the coax fires where that leaves the gun, as beside a real one (amended 2026-12-26, #495; `design/gunner-sight.md`).
 
 ## Layered capability gates
 
@@ -34,13 +34,12 @@ A ballistic volume is `material_factor` + optional facets (`hp`, `crew`, `ammo`,
 ## Considered options
 
 - **Per-weapon aim / weapon selection.** Each weapon aims independently, or the player selects "the active weapon." Rejected: the player already commits one aim point (the existing intent slice); letting every weapon chase it is simpler and matches multi-station tanks firing on one sighted spot. Selection is firing-only (`trigger`).
-- **Servo carries its weapon's superelevation.** Keeps the lob on the gun, but breaks with a shared chain (the coax inherits the main gun's lob) and re-couples servo to weapon. Rejected; superelevation deferred firing-side.
+- **Servo carries its weapon's superelevation.** Keeps the lob on the gun, but breaks with a shared chain (the coax inherits the main gun's lob) and re-couples servo to weapon. Rejected; the superelevation is the gunner's, in the point the servos are given.
 - **One global capability map (status quo).** Could not express "the loader can fire but not traverse the coax," and forced a single requirement per verb across every weapon/mount. Replaced by the per-part gates.
 - **`kind: Armor | Module | Crew` enum on volumes.** Rejected for facets — a volume can be steel-grade *and* damageable; an enum forces false either/ors.
 
 ## Consequences
 
 - Adding a weapon / mount / view to a variant is data, and its gate travels with it.
-- The aim/sight/shooting split is fixed by a **one-writer-per-mode** invariant: third-person `commit_aim` and gunner `drive_gunner_aim` each write the shared aim point, and `drive_aim_servos` (after both) drives the servos — so the same servo logic serves both views.
-- Superelevation owes its own slice; until then ranged main-gun fire is flat.
+- The aim/sight/shooting split is fixed by a **one-writer-per-mode** invariant: third-person `commit_aim` and gunner `drive_gunner_aim` each write the shared aim point and the gun's point for it, and `drive_aim_servos` (after both) drives the servos — so the same servo logic serves both views.
 - The `Capability` glossary term (which listed Traverse / Fire / Load / GunnerSight / CommanderView) is updated: those are no longer global capabilities.
