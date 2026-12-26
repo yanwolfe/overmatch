@@ -159,7 +159,7 @@ impl Pile {
         let (column, row) = (self.columns - 1 - at / self.rows, at % self.rows);
         let height = look::get().card.height_px.0;
         Vec2::new(
-            pictures::shell_size().x / 2.0 + f32::from(column) * look::get().pile.column_px.0,
+            pictures::shell_half_length() + f32::from(column) * look::get().pile.column_px.0,
             height * (1.0 - (f32::from(row) + 0.5) / f32::from(self.rows)),
         )
     }
@@ -383,11 +383,12 @@ fn spawn_pile(
             ..default()
         })
         .with_children(|room| {
+            let size = pictures.shell_size();
             for place in 0..pile.drawn() {
                 room.spawn((
                     Part::Pile(PilePart::Place(place)),
                     ImageNode::new(pictures.shell[0].clone()),
-                    centred(pile.place(place), pictures::shell_size()),
+                    centred(pile.place(place), size),
                 ));
             }
             let aside = pile.width() - look.beside_px.0;
@@ -676,13 +677,11 @@ fn shown_pile<'a>(part: PilePart, gun: &MainGun, pictures: &'a Pictures) -> Opti
     match part {
         PilePart::Place(at) => {
             let place = hidden + at;
-            let fade = if hidden > 0 {
-                (f32::from(at + 1) / f32::from(look::get().pile.fading.0.get())).min(1.0)
-            } else {
-                1.0
-            };
+            let fading = look::get().pile.fading.0;
+            let fade = fading.get(usize::from(at)).filter(|_| hidden > 0);
+            let tint = Color::WHITE.with_alpha(*fade.unwrap_or(&1.0));
             let picture = &pictures.shell[usize::from(place >= ready)];
-            (place < pile.places).then(|| Shown::Picture(picture, Color::WHITE.with_alpha(fade)))
+            (place < pile.places).then_some(Shown::Picture(picture, tint))
         }
         PilePart::Ready => (hidden > 0).then(|| Shown::Words(ready.to_string(), ink(1.0))),
         PilePart::Refill => {

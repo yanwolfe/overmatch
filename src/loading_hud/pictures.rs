@@ -213,15 +213,27 @@ impl Pictures {
             mark: [true, false].map(|full| images.add(mark(full, scale))),
         }
     }
+
+    /// A ready shell's picture, in UI pixels: whole pixels of the screen, so that every shell of a
+    /// pile is drawn alike wherever it lies.
+    pub(super) fn shell_size(&self) -> Vec2 {
+        (shell_room() * self.scale).ceil() / self.scale
+    }
 }
 
-/// A ready shell's picture, in UI pixels.
-pub(super) fn shell_size() -> Vec2 {
+/// From a ready shell's middle to its tip and its side, in UI pixels.
+fn shell_reach() -> Vec2 {
     let corners = &RoundIcons::shipped().ready_shell.0;
-    let reach = corners
-        .iter()
-        .fold(Vec2::ZERO, |reach, corner| reach.max(corner.abs()));
-    2.0 * (reach + rim_room())
+    (corners.iter()).fold(Vec2::ZERO, |reach, corner| reach.max(corner.abs()))
+}
+
+pub(super) fn shell_half_length() -> f32 {
+    shell_reach().x
+}
+
+/// A ready shell with its rim, in UI pixels.
+fn shell_room() -> Vec2 {
+    2.0 * (shell_reach() + rim_room())
 }
 
 /// A mark's picture, in UI pixels.
@@ -251,8 +263,9 @@ impl RoundIcons {
     }
 
     fn ready(&self, full: bool, scale: f32) -> Image {
-        let edge = (!full).then_some(look::get().edge_px.0);
-        shape(shell_size(), &self.ready_shell.0, edge, scale)
+        let look = look::get();
+        let edge = (!full).then_some((look.edge_px.0, look.empty.0));
+        shape(shell_room(), &self.ready_shell.0, edge, scale)
     }
 }
 
@@ -261,18 +274,20 @@ fn mark(full: bool, scale: f32) -> Image {
     let look = &look::get().card;
     let corners = [(-0.5, -0.5), (0.5, -0.5), (0.0, 0.5)];
     let corners = corners.map(|(x, y)| Vec2::new(x, y) * look.mark_px.0);
-    let edge = (!full).then_some(look.mark_edge_px.0);
+    let edge = (!full).then_some((look.mark_edge_px.0, 1.0));
     shape(mark_size(), &corners, edge, scale)
 }
 
-/// A shape in one colour with a dark rim: whole, or only an `edge` this wide (UI pixels).
-fn shape(size: Vec2, corners: &[Vec2], edge: Option<f32>, scale: f32) -> Image {
+/// A shape in one colour with a dark rim: whole, or only an `edge` this wide (UI pixels) and this
+/// opaque.
+fn shape(size: Vec2, corners: &[Vec2], edge: Option<(f32, f32)>, scale: f32) -> Image {
     let look = look::get();
     picture(size * scale, |at| {
         let off = distance(at / scale, [corners]) * scale;
         let along = |width: f32| cover(off.abs() - width * scale / 2.0);
         let rim = Ink::CLEAR.under(Vec3::ZERO, look.rim.0 * along(2.0 * look.rim_px.0));
-        rim.under(look.ink.0, edge.map_or(cover(off), along))
+        let ink = edge.map_or(cover(off), |(width, tone)| tone * along(width));
+        rim.under(look.ink.0, ink)
     })
 }
 

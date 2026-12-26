@@ -78,6 +78,19 @@ impl TryFrom<Sourced<f32>> for Tone {
     }
 }
 
+/// Opacities as authored, one after another: each in (0, 1].
+#[derive(Clone, Copy, Deserialize)]
+#[serde(try_from = "Sourced<[f32; 4]>")]
+pub(super) struct Tones(pub(super) [f32; 4]);
+
+impl TryFrom<Sourced<[f32; 4]>> for Tones {
+    type Error = String;
+    fn try_from(Sourced(tones): Sourced<[f32; 4]>) -> Result<Self, String> {
+        let hold = tones.iter().all(|&tone| tone > 0.0 && tone <= 1.0);
+        checked(tones, hold, "opacities in (0, 1]").map(Self)
+    }
+}
+
 /// A colour as authored: sRGB channels in [0, 1].
 #[derive(Clone, Copy, Deserialize)]
 #[serde(try_from = "Sourced<Vec3>")]
@@ -105,6 +118,7 @@ pub(super) struct Look {
     pub(super) rim: Tone,
     pub(super) rim_px: Size,
     pub(super) edge_px: Size,
+    pub(super) empty: Tone,
     pub(super) word_shade: Tone,
     pub(super) word_shade_px: Size,
     pub(super) outside: ArcLook,
@@ -118,7 +132,6 @@ pub(super) struct Look {
     pub(super) kick_secs: Size,
     pub(super) kick_px: Size,
     pub(super) seconds_px: Size,
-    pub(super) next_px: Size,
     pub(super) next: Tone,
     pub(super) range_px: Size,
     pub(super) range: Tone,
@@ -137,6 +150,7 @@ pub(super) struct ArcLook {
     pub(super) track_px: Size,
     pub(super) filled_px: Size,
     pub(super) words_gap_px: Size,
+    pub(super) next_px: Size,
     pub(super) message_at: FromAim,
 }
 
@@ -180,7 +194,8 @@ pub(super) struct PileLook {
     pub(super) rows: Sourced<std::num::NonZeroU16>,
     pub(super) columns: Sourced<std::num::NonZeroU16>,
     pub(super) column_px: Size,
-    pub(super) fading: Sourced<std::num::NonZeroU16>,
+    /// From the hindmost shell drawn on.
+    pub(super) fading: Tones,
     pub(super) number_px: Size,
     pub(super) seconds_px: Size,
     pub(super) beside_px: Size,

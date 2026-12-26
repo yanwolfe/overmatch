@@ -279,7 +279,7 @@ fn draw(
     reticle.last = Some(last);
     let frame = Frame {
         stretches: stretches(&gun, stand.look, flare, outside),
-        seconds: seconds(&gun),
+        seconds: seconds(&gun, stand.look),
         // The glass shows its own range.
         range: range(outside.then_some(ranging.range)),
         message: message(&gun),
@@ -380,11 +380,11 @@ fn load_arc(gun: &MainGun, place: &ArcLook, flare: f32) -> Vec<Stretch> {
 
 /// The seconds until the gun is ready, or what the next load will take while it is: amber while a
 /// shell from further back is what takes long.
-fn seconds(gun: &MainGun) -> Word {
+fn seconds(gun: &MainGun, place: &ArcLook) -> Word {
     let look = look::get();
     let (secs, slow, px, tone) = match gun.view.gun {
         GunView::Loaded { next: Some(next) } if gun.can_fire => {
-            (Some(next.secs), next.fetched, look.next_px.0, look.next.0)
+            (Some(next.secs), next.fetched, place.next_px.0, look.next.0)
         }
         GunView::Loading {
             progress,
@@ -491,7 +491,7 @@ mod tests {
             assert!((arc[0].to - arc[0].from - span).abs() < 1e-5, "the track");
             arc[1..].iter().map(|s| (s.to - s.from) / span).collect()
         };
-        let secs = |gun: &MainGun| seconds(gun).text;
+        let secs = |gun: &MainGun| seconds(gun, place).text;
         let shows = |gun: &MainGun| (done(gun).len(), !secs(gun).is_empty());
 
         let mut gun = GunFixture::new();
