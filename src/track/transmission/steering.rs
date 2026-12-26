@@ -20,6 +20,8 @@ mod geared;
 
 use clutch_brake::ClutchBrake;
 pub(super) use geared::Geared;
+#[cfg(test)]
+pub(crate) use geared::detents;
 
 /// The sheet's steering block.
 #[derive(serde::Deserialize, Clone)]
@@ -212,7 +214,7 @@ impl SteerOrder {
             return 0.0;
         }
         let TurnPower::Crank(crank) = self.power else {
-            panic!("a detent starts past the dead band (`DriveFeel::validate`)")
+            panic!("a detent starts past the dead band (`geared::Detents::validate`)")
         };
         2.0 * ratio * crank
     }

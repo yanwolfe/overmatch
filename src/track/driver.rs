@@ -1810,7 +1810,7 @@ mod tests {
     fn a_higher_gear_waits_for_a_held_window_driven_straight() {
         let (fp, levers) = side_clutch_drivetrain();
         let mass = construction(&fp).weight_n() / super::super::derive::G;
-        let wide = super::super::drive::drive_feel().wide_on.0;
+        let wide = super::super::transmission::detents().wide_on.value;
         // Fixture: a gentle lever is half the travel that frees its clutch.
         for (tp, gentle) in [(lab_tp(), wide), (levers, 0.25)] {
             let window = usize::from(tp.shift_ticks.get());

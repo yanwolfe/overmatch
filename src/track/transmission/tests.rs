@@ -353,8 +353,7 @@ fn top_gear_wide_steer_preserves_the_outer_belt_differential() {
         omega_e: cruise_m * tp.gears_fwd[top] / tp.sprocket_radius,
         ..fresh(&tp)
     };
-    let feel = super::super::drive::drive_feel();
-    let wide = 0.5 * (feel.wide_on.0 + feel.tight_on.0);
+    let wide = detents().wide_travel();
     let rep = step(
         &fp,
         &tp,
@@ -2876,13 +2875,7 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                         2.0 * tp.brake_static_factor,
                     ] {
                         for command in [0.0, dir, -dir] {
-                            for steer in [
-                                0.0,
-                                (super::super::drive::drive_feel().wide_on.0
-                                    + super::super::drive::drive_feel().tight_on.0)
-                                    * 0.5,
-                                1.0,
-                            ] {
+                            for steer in [0.0, detents().wide_travel(), 1.0] {
                                 for window_share in [0.5, 2.0] {
                                     for motion in [dir, -dir] {
                                         covered[class][usize::from(held_mean)] = true;
@@ -3134,8 +3127,7 @@ fn no_fuel_or_external_work_cannot_raise_total_kinetic_energy() {
 /// table is allowed only its declared rounding.
 #[test]
 fn locked_rows_reproduce_authored_radii_within_the_rounding_bound() {
-    let feel = super::super::drive::drive_feel();
-    let wide_steer = (feel.wide_on.0 + feel.tight_on.0) * 0.5;
+    let wide_steer = detents().wide_travel();
     for (fp, drivetrain) in [
         (lab_fp(), lab_drivetrain()),
         (grade_fixture_fp(), tiger_drivetrain()),
@@ -3543,9 +3535,7 @@ fn supported_driver_handover_keeps_support_through_an_unequal_ground_steer_ramp(
                 let mut largest_coupled_load = 0.0_f32;
                 let mut parked = false;
                 for tick in 0..crate::sim_tick::seconds(2) {
-                    let wide = (super::super::drive::drive_feel().wide_on.0
-                        + super::super::drive::drive_feel().tight_on.0)
-                        * 0.5;
+                    let wide = detents().wide_travel();
                     let steer = if tick
                         < crate::sim_tick::ticks(std::time::Duration::from_millis(125))
                     {
@@ -3661,9 +3651,7 @@ fn affine_ground_energy_account_covers_launch_staff_and_latched_states() {
                     };
                     let mut speeds = [1.0, -0.5]; // Fixture incompatible crank/mean/difference entry.
                     for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_millis(750)) {
-                        let wide = (super::super::drive::drive_feel().wide_on.0
-                            + super::super::drive::drive_feel().tight_on.0)
-                            * 0.5;
+                        let wide = detents().wide_travel();
                         let steer = if tick
                             < crate::sim_tick::ticks(std::time::Duration::from_millis(250))
                         {

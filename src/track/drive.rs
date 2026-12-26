@@ -41,8 +41,6 @@ pub(crate) struct DriveFeel {
     pub(crate) tap_window_s: crate::provenance::Sourced<f64>,
     pub(crate) notch_count: crate::provenance::Sourced<u8>,
     pub(crate) rise_per_second: crate::provenance::Sourced<f32>,
-    pub(crate) wide_on: crate::provenance::Sourced<f32>,
-    pub(crate) tight_on: crate::provenance::Sourced<f32>,
 }
 
 impl DriveFeel {
@@ -58,14 +56,6 @@ impl DriveFeel {
         assert!(
             self.rise_per_second.0.is_finite() && self.rise_per_second.0 > 0.0,
             "assets/input/drive.ron: rise_per_second must be finite and positive; author the keyboard rise rate"
-        );
-        assert!(
-            0.0 < self.wide_on.0 && self.wide_on.0 < self.tight_on.0 && self.tight_on.0 < 1.0,
-            "assets/input/drive.ron: author ordered wide_on < tight_on within (0, 1)"
-        );
-        assert!(
-            super::transmission::dead() <= self.wide_on.0,
-            "assets/input/drive.ron: author wide_on at or past assets/driving/actuation.ron's dead, so an engaged detent always asks the engine for its turn"
         );
     }
 
@@ -102,7 +92,7 @@ fn shipped_feel() -> DriveFeel {
         "assets/input/drive.ron",
         include_str!("../../assets/input/drive.ron"),
     )
-    .expect("assets/input/drive.ron: author tap_window_s, notch_count, rise_per_second, wide_on and tight_on with provenance")
+    .expect("assets/input/drive.ron: author tap_window_s, notch_count and rise_per_second with provenance")
 }
 
 /// Move `current` toward `target` by at most `step` — never overshoots, exact at the target.
@@ -255,25 +245,6 @@ mod tests {
         }
         .side_commands();
         assert_eq!(cmds, [1.0, -1.0]);
-    }
-
-    /// Endpoint thresholds are outside the steering detent domain and must be refused before play.
-    #[test]
-    #[should_panic(expected = "author ordered wide_on < tight_on within (0, 1)")]
-    fn endpoint_threshold_is_refused_at_the_domain_gate() {
-        let mut feel = shipped_feel();
-        feel.tight_on.0 = 1.0; // Fixture: the always-reachable full-lever endpoint.
-        feel.validate();
-    }
-
-    /// A detent inside the pedal's dead band would tie the belts to a crank nobody asks to turn:
-    /// the drivetrain takes a crank speed from every tied turn.
-    #[test]
-    #[should_panic(expected = "author wide_on at or past")]
-    fn a_detent_inside_the_dead_band_is_refused() {
-        let mut feel = shipped_feel();
-        feel.wide_on.0 = super::super::transmission::dead().next_down();
-        feel.validate();
     }
 
     /// Command gathering must reach full throttle in exactly the authored count of taps,

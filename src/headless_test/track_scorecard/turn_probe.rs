@@ -458,8 +458,8 @@ fn run(case: &Case, hold_s: usize) {
             "grip": ground.grip,
             "rolling": ground.rolling_resistance,
             "tight_tie_ratio": trans.steer_order(1.0, false).tie_ratio(),
-            "wide_on": crate::track::drive::drive_feel().wide_on.0,
-            "tight_on": crate::track::drive::drive_feel().tight_on.0,
+            "wide_on": crate::track::transmission::detents().wide_on.value,
+            "tight_on": crate::track::transmission::detents().tight_on.value,
             "rise_per_second": crate::track::drive::drive_feel().rise_per_second.0,
         },
         "bins": bins,
@@ -717,11 +717,8 @@ fn flat_case(gear: Option<u8>, steer: f32, name: &str) -> Case {
 
 /// Fixture: mid-wide pedal travel selects the wide detent; full travel selects tight.
 fn detents() -> [(f32, &'static str); 2] {
-    let feel = crate::track::drive::drive_feel();
-    [
-        ((feel.wide_on.0 + feel.tight_on.0) / 2.0, "wide"),
-        (1.0, "tight"),
-    ]
+    let wide = crate::track::transmission::detents().wide_travel();
+    [(wide, "wide"), (1.0, "tight")]
 }
 
 #[test]

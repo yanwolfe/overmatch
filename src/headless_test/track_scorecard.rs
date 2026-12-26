@@ -1108,8 +1108,7 @@ fn slope_hold(card: &mut Card) {
 /// Line 2. Turning: achieved over geared radius, yaw rate, and the yaw-resisting moment against
 /// Steeds' μWL/4 (uniform pressure; L the construction's road-wheel span).
 fn turning(card: &mut Card) {
-    let feel = crate::track::drive::drive_feel();
-    let wide = 0.5 * (feel.wide_on.0 + feel.tight_on.0);
+    let wide = crate::track::transmission::detents().wide_travel();
     let ground = base_ground();
     let mut rows = Vec::new();
     // Fixture: two run-ups give two gears; a pivot is the zero-radius end.
