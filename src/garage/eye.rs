@@ -117,21 +117,27 @@ impl Walk {
     }
 }
 
+/// What the lit room gives the tank and all that shines. Bevy draws a view without its maps until
+/// they are on the GPU, by other pipelines than the warm-up built, so they are made while the game
+/// loads and not as the camera is.
+#[derive(Resource)]
+struct Bounced(EnvironmentMapLight);
+
 pub(super) fn plugin(app: &mut App) {
     app.insert_resource(Eye::opening())
+        .add_systems(Startup, bounce)
         .add_systems(OnEnter(Flow::Lobby), (hand_over, open))
         .add_systems(OnExit(Flow::Lobby), hand_over)
         .add_systems(Update, look.run_if(resource_changed::<Eye>));
 }
 
+fn bounce(mut images: ResMut<Assets<Image>>, mut commands: Commands) {
+    commands.insert_resource(Bounced(room::get().bounce.light(&mut images)));
+}
+
 /// The camera lives as long as the start screen shows: one that waited dark would hold the textures
 /// of its last frame through every Battle.
-fn open(
-    eye: Res<Eye>,
-    settings: Res<Settings>,
-    mut images: ResMut<Assets<Image>>,
-    mut commands: Commands,
-) {
+fn open(eye: Res<Eye>, settings: Res<Settings>, bounced: Res<Bounced>, mut commands: Commands) {
     let room = room::get();
     commands.spawn((
         Name::new("Garage eye"),
@@ -153,8 +159,7 @@ fn open(
             fov: room.walk.lens.0.to_radians(),
             ..default()
         }),
-        // Without one its pipelines would be others than the warm-up built (`sky::settled`).
-        room.bounce.light(&mut images),
+        bounced.0.clone(),
         // The bounce is all the indirect light there is: Bevy's global 80 cd/m2 would drown a night's
         // lamps.
         AmbientLight {
