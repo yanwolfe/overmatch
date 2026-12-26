@@ -229,23 +229,23 @@ fn draw_loop(
     gizmos.linestrip(pts.iter().map(|&p| world(hull, side, p, plane_x)), color);
 }
 
-/// The sprocket pitch circle + its live tooth ring: where a tooth TIP has to be, at this frame's
-/// belt phase.
+/// The sprocket pitch circle + its live ring of link middles, at this frame's belt phase.
 ///
-/// The ticks are TIPS, not gullets — that is what "teeth mesh BETWEEN pins" means, and it is why
-/// they straddle the pitch circle the pin line rides rather than sitting on it. The ring draws the
-/// RULE, live:
+/// The ticks stand halfway between pins, where the tip of a tooth that meshes BETWEEN pins has to be,
+/// which is why they straddle the pitch circle the pin line rides rather than sitting on it. The ring
+/// draws the RULE, live:
 ///
-///   * white ticks at [`crate::track::gear_phase::tooth_tip_angle`] + `k·τ/teeth` — the angles a tooth tip MUST
-///     occupy for a pin to land in a gullet, derived from the belt alone (loop origin + phase),
-///     with no reference to the sprocket mesh;
-///   * the leading tooth in RED, so the ring reads as rotating and its direction is unambiguous;
+///   * white ticks at [`crate::track::gear_phase::first_shoe_angle`] + `k·τ/teeth`, derived from the
+///     belt alone (loop origin + phase), with no reference to the sprocket mesh;
+///   * the middle of a FIRST shoe of the sheet's list in RED, where the sheet's `first_shoe_rad`
+///     lies; it also makes the ring's direction unambiguous;
 ///   * a yellow tick on the pitch circle at [`RigGeom::belt_origin_angle`] — where zero phase seats
 ///     pin 0, i.e. the datum the whole calibration hangs off.
 ///
 /// That makes it a genuine A/B rather than a copy of the wheel layer: turn the running gear on
-/// (`2`) and the glb's own teeth should sit ON the white ticks, and the drawn shoes' pin joints
-/// halfway between them. If a tooth is off a tick, the mesh measurement is wrong; if a pin is off
+/// (`2`) and teeth that mesh between pins should sit ON the ticks, a first shoe on the red one, and
+/// the drawn shoes' pin joints halfway between. If a tooth is off a tick, the sheet's datum is wrong;
+/// if a pin is off
 /// the yellow tick at zero phase, the loop's origin is not where this thinks it is.
 fn draw_sprocket(
     gizmos: &mut Gizmos,
@@ -273,7 +273,7 @@ fn draw_sprocket(
         );
     };
     let origin = geom.belt_origin_angle(side);
-    let lead = crate::track::gear_phase::tooth_tip_angle(travel, geom.pitch, geom.teeth, origin);
+    let lead = crate::track::gear_phase::first_shoe_angle(travel, geom.pitch, geom.teeth, origin);
     let tip = scene().tooth_tick_half_m.0;
     for t in 0..geom.teeth {
         let angle = lead + std::f32::consts::TAU * t as f32 / geom.teeth as f32;

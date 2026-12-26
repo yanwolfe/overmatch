@@ -36,13 +36,15 @@ TankSpec(
     // Tiger ran 96/side (chain-limited, as a tensioned track is); revisit if belt-tension
     // forces ever land. Window recomputes when ride_frequency moves — recheck after retuning.
     // This block is authored VEHICLE DATA: link count, link physicals, articulation limits, the
-    // sprocket teeth and tooth datums, the pin planes, the idler radii and the ride / powertrain
-    // models; each station's tread is in `roadwheels`. The common shoe template (pitch, plate
-    // thickness, shoe faces) is MEASURED off the glb's link markers, and the axle centres are the
+    // sprocket's teeth and datum, the pin planes, the idler radii and the ride / powertrain
+    // models; each station's tread is in `roadwheels`. The shoe's own numbers (pitch, plate
+    // thickness, faces) are MEASURED off the glb's link markers, and the axle centres are the
     // declared nodes' positions (see track::rig_geom / track::marker_model).
     track: (
-        // MEASURED from the sim artifact's pin markers; the shared shoe template is mirrored on the left.
+        // MEASURED from the sim artifact's pin markers; the shoe is mirrored on the left.
         pin_plane_x: (left: -1.411, right: 1.411),
+        // Every shoe is alike.
+        shoes: [(node: "Link", pin_start: "Pin_Start", pin_end: "Pin_End")],
         // The `materials.ron` row the links are of: its friction is the track's side of every
         // contact pair, the belt on the ground or a piece, and its bump stops and side plates.
         substance: "TrackSteel",
@@ -70,8 +72,9 @@ TankSpec(
         // Reductions absorb the radius (speeds are anchored), so the tooth count is feel-neutral
         // for the transmission.
         //
-        // MEASURED from each sim sprocket's reference tooth in the hull side plane (rad).
-        sprocket: ( spin_inertia_kgm2: ((left: 26.0, right: 26.0), Unknown("No assembly axial moment measured; provisional rounded uniform-disc estimate from assumed 300 kg and 0.416 m radius. Settle with the complete sprocket mass distribution or a spin test")), teeth: 20, tooth_tip_rad: (left: 0.05797, right: 0.05797), nodes: ( left: "Sprocket_L", right: "Sprocket_R" ) ),
+        // first_shoe_rad: MEASURED, the tip of one of the model's teeth at rest. One shoe is listed, so
+        // any tip serves.
+        sprocket: ( spin_inertia_kgm2: ((left: 26.0, right: 26.0), Unknown("No assembly axial moment measured; provisional rounded uniform-disc estimate from assumed 300 kg and 0.416 m radius. Settle with the complete sprocket mass distribution or a spin test")), teeth: 20, first_shoe_rad: (left: 0.05797, right: 0.05797), nodes: ( left: "Sprocket_L", right: "Sprocket_R" ) ),
         // The idler meshes' view nodes, one per side.
         // MEASURED contact radii from the sim artifact's two idlers (m).
         idler: ( spin_inertia_kgm2: ((left: 12.0, right: 12.0), Unknown("No assembly axial moment measured; provisional rounded uniform-disc estimate from assumed 200 kg and 0.35 m radius. Settle with complete idler mass distribution or a spin test")), radius: (left: 0.35, right: 0.35), nodes: ( left: "Idler_L", right: "Idler_R" ) ),

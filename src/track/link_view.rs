@@ -1,45 +1,46 @@
-//! The TRACK-LINK RENDER LAYER: a tank's own shoe mesh, instanced onto its belts — shared by the
+//! The TRACK-LINK RENDER LAYER: a tank's own shoe meshes, laid along its belts — shared by the
 //! game's [`super::view`] and the sandbox's `track_sandbox::link_view` adapter.
 //!
-//! Instances the authored rung-0 shoe on the view's pitch-resampled belt stations, so overhang
-//! and articulation are visible. Shared placement keeps the game and sandbox on the same mesh;
+//! The authored shoes stand on the view's pitch-resampled belt stations, so overhang and
+//! articulation are visible. Shared placement keeps the game and sandbox on the same meshes;
 //! procedural `Cuboid` shoes would give them different answers.
 //!
-//! # Where the shoe comes from
+//! # Where the shoes come from
 //!
-//! Each kind's view glb carries one shoe, on its `Link` node, with the `Pin_Start` / `Pin_End`
-//! markers under it and the `Link_Box` volume [`super::marker_model`] measures. The file is checked
-//! before it is loaded ([`verify_template_document`]) and read once it has landed
-//! ([`LinkTemplate::of`]); the kind's [`Look`] holds the result, and a belt holds the look it was
-//! spawned from, so two kinds' belts never read each other's shoe. A drawn tank view hides both
-//! nodes ([`hide_link_template`]): beside the right sprocket the bare shoe would be drawn a second
-//! time, and the material-free box white.
+//! A tank's sheet lists the shoes its track repeats (`track.shoes`), each a mesh node of its view
+//! glb: material link `m` wears shoe `m mod n` of the `n` listed. The file is checked before it is
+//! loaded ([`verify_shoes`]) and read once it has landed ([`TrackShoes::of`]); the kind's [`Look`]
+//! holds the result, and a belt holds the look it was spawned from, so two kinds' belts never read
+//! each other's shoes. A drawn tank view hides the bare shoes ([`hide_bare_shoes`]): beside the right
+//! sprocket a shoe would be drawn a second time, and the material-free marker box that hangs under
+//! one white.
 //!
-//! # The shoe's LOOK is authored, not coded
+//! # The shoes' LOOK is authored, not coded
 //!
-//! The shoe primitive carries `Mat_Track_Link` — a tiling worn-steel set of MEASURED three maps
-//! (albedo, normal, and a packed metalness/roughness) at MEASURED 512² each, with no
-//! `metallicFactor` authored so the glTF default of MEASURED 1.0 leaves the packed map in charge.
-//! The tiling is baked into the UV COORDINATES in the blend, and that part is load-bearing:
-//! `bevy_gltf` 0.20.1 honours `KHR_texture_transform` only on `base_color_texture` (bevy #15310), so a
-//! Blender Mapping node would tile the albedo and leave the other two at DERIVED 1× (the transform
-//! is simply dropped, so those maps keep the authored UVs) — visibly wrong, and awkward to diagnose.
-//! Scaling the UVs themselves keeps every map in step and needs no extension at all. This module
-//! therefore reads a material and never builds one; re-texturing the track is a blend edit plus a
-//! re-export.
+//! The listed shoes wear one glTF material, so a belt is one draw. On the shipped tanks it is a
+//! tiling worn-steel set of MEASURED three maps (albedo, normal, and a packed metalness/roughness)
+//! at MEASURED 512² each, with no `metallicFactor` authored so the glTF default of MEASURED 1.0
+//! leaves the packed map in charge. The tiling is baked into the UV COORDINATES in the blend, and
+//! that part is load-bearing: `bevy_gltf` 0.20.1 honours `KHR_texture_transform` only on
+//! `base_color_texture` (bevy #15310), so a Blender Mapping node would tile the albedo and leave the
+//! other two at DERIVED 1× (the transform is simply dropped, so those maps keep the authored UVs) —
+//! visibly wrong, and awkward to diagnose. Scaling the UVs themselves keeps every map in step and
+//! needs no extension at all. This module therefore reads a material and never builds one;
+//! re-texturing the track is a blend edit plus a re-export.
 //!
 //! # Scale contract
 //!
-//! [`verify_template_document`] refuses a file whose `Link` or `Link_Box` composes to a scale other
-//! than one within [`SCALE_TOLERANCE`]. As in [`super::marker_model`], export faults refuse rather
-//! than carrying a compensating scale in placement math. Counterexample: a MEASURED 0.8079178
-//! authored scale left unapplied produces a DERIVED 23.8 % oversize when ignored.
+//! A shoe's vertices are placed as its mesh stores them, so a scale on its node or above it would be
+//! lost: the bake refuses one (`L2.UNIT_SCALE`). Counterexample: a MEASURED 0.8079178 authored scale
+//! left unapplied draws the shoe a DERIVED 23.8 % oversize.
 //!
 //! # The placement rule: anchor on the PINS, never on the link's origin
 //!
-//! The `Link` node's own origin is an arbitrary geometric centre — nobody placed it meaningfully, and
+//! A shoe mesh's own origin is an arbitrary geometric centre — nobody placed it meaningfully, and
 //! its Y and Z carry no information at all. What IS meaningful is the link's internal geometry, so
-//! the canonical frame is derived from the template's own markers ([`canonical_frame`]):
+//! the canonical frame is derived from the pin markers ([`canonical_frame`]), which stand at one
+//! place in every listed shoe's mesh: one belt has one pin line, and so one frame. They are read
+//! once, from the sim file ([`super::marker_model`]), whose nodes are the view file's own:
 //!
 //!   * ORIGIN — the pin midpoint in the radial/longitudinal axes. That is exactly the point the 2-D
 //!     route describes: the route's radius is the PIN-LINE radius, so a link whose pin midpoint rides
@@ -49,10 +50,10 @@
 //!     [`super::marker_model`] projects x out of the pitch), so the lateral datum comes from the one
 //!     place that measures it: `RigGeom::link_center_x`, the shoe's own centre, which need not lie on
 //!     the pin plane. Anchoring the shoe's centre there reproduces the authored overhang exactly.
-//!   * AXES — longitudinal along `Pin_Start - Pin_End`, lateral along model X, the third by cross
-//!     product. The template node carries no rotation, so this construction is the identity on the
-//!     shipped model: the authored pose IS a valid on-track pose (outer face down, guide horn up),
-//!     which is what makes the derivation checkable rather than merely plausible.
+//!   * AXES — longitudinal along `pin_start - pin_end`, lateral along model X, the third by cross
+//!     product. A shoe authored lying along the belt gets the identity: its authored pose IS a
+//!     valid on-track pose (outer face down, guide horn up), which is what makes the derivation
+//!     checkable rather than merely plausible.
 //!
 //! Per frame each link spans two consecutive stations of the belt the view resampled at the link
 //! pitch — the same stations the drawn line uses, and, everywhere it touches ground, the same
@@ -92,12 +93,13 @@
 //!
 //! # Distance LOD: ONE mesh per belt, its handle swapped PER BELT
 //!
-//! The shoes are the largest pool of repeated geometry a tank owns: one shoe times every link of two
+//! The shoes are the largest pool of repeated geometry a tank owns: a shoe for every link of two
 //! belts, times the thirty tanks of a 15v15 frame. The lower-detail shoes are machine reductions of
-//! the same authored shoe, cut by `scripts/tank/build.py` into the tank's own view glb as rung mesh
-//! records and certified in its `<id>.lod.json`: same mesh-local frame, same material,
-//! same vertex layout, so the rung a belt draws is a [`Mesh3d`] HANDLE — the rung's shoe repeated
-//! once per link ([`super::belt_draw::BeltMeshes`]) — and nothing else about the belt.
+//! the authored ones, cut by `scripts/tank/build.py` into the tank's own view glb as rung mesh
+//! records and certified in its `<id>.lod.json`: same mesh-local frame, same material, same vertex
+//! layout. A belt draws one integer RUNG for all its shoes ([`TrackShoes`]), and that rung is a
+//! [`Mesh3d`] HANDLE — the rung's shoes repeated along the belt
+//! ([`super::belt_draw::BeltMeshes`]) — and nothing else about the belt.
 //!
 //! A belt carries no [`bevy::camera::visibility::VisibilityRange`]. [`select_belt_rungs`] picks the
 //! rung of a [`ShoeBelt`] and writes its mesh:
@@ -109,7 +111,7 @@
 //!     before its own certified distance. Same conservative direction as the `+ radius_m` slack
 //!     inside `ViewProfile::switch_distance_m`.
 //!   * On a TRANSITION only: the steady state is one scan of the belt's table and no write at all.
-//!   * On the certificate's half-open `[start, end)` boundaries
+//!   * On the certificates' half-open `[start, end)` boundaries
 //!     ([`crate::geometry_lod::Chain::level_at`]), derived from this frame's view profile.
 //!
 //! # What the belt selection COSTS
@@ -127,12 +129,12 @@
 //! the near half of every belt coarser than its certified distance, which is the one thing the
 //! ladder may not do.
 //!
-//! Sharing the material has one obligation the assets do not discharge: [`LINK_MATERIAL`] is
+//! Sharing the material has one obligation the assets do not discharge: a track's material may be
 //! NORMAL-MAPPED, and bevy's PBR shader drops normal mapping — silently — on a mesh with no
 //! `ATTRIBUTE_TANGENT`. The reduced primitives carry no material of their own, which is exactly the
-//! case `bevy_gltf` does NOT auto-generate tangents for, so [`lod_shoe_meshes`] builds them as the
-//! shoe is read and refuses the file if it cannot. Otherwise a swap would change the LIGHTING as
-//! well as the silhouette, and the certified deviations bound the silhouette alone.
+//! case `bevy_gltf` does NOT auto-generate tangents for, so the build bakes them into each rung and
+//! [`Shoe::level`] refuses a file whose rung has none. Otherwise a swap would change the LIGHTING
+//! as well as the silhouette, and the certified deviations bound the silhouette alone.
 //!
 //! A mesh handle cannot differ per view (ADR-0035): both LOD ladders select for the declared
 //! [`PlayerView`]. Counting cameras cannot determine whose view a rung serves.
@@ -141,9 +143,10 @@
 //! [`crate::lod_showcase`] is the instrument for judging it by eye, and pins a belt's rung through
 //! [`ShoeBelt::pin`] rather than writing a ladder of its own.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use bevy::asset::AssetEventSystems;
+use bevy::asset::{AssetEventSystems, AssetPath};
 use bevy::ecs::error::BevyError;
 use bevy::gltf::{Gltf, GltfMesh, GltfNode, GltfPrimitive};
 use bevy::math::Affine3A;
@@ -151,18 +154,18 @@ use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldAsset, WorldInstanceReady};
 
-use crate::geometry_lod::{Chains, ResolvedChain};
-use crate::kind::Look;
+use crate::geometry_lod::{Chains, ResolvedChain, certificate};
+use crate::kind::{Kind, Look};
+use crate::spec::ShoeSpec;
 use crate::view::{PlayerView, ViewError, ViewProfile};
 
 use super::contact::forces::{material_link, phase_decompose};
-use super::rig_geom::RigGeom;
 use super::side::{PerSide, Side};
 
 /// Mounted once per binary by the game's `view_plugin` or the sandbox's `link_view` adapter.
-pub(crate) fn template_plugin(app: &mut App) {
+pub(crate) fn plugin(app: &mut App) {
     app.add_plugins(super::belt_draw::plugin);
-    app.add_observer(hide_link_template);
+    app.add_observer(hide_bare_shoes);
     // Select on this frame's poses: camera placement and `PhysicsSystems::Writeback` run in
     // `PostUpdate`. `GunnerCameraPlaced` writes its GlobalTransform after propagation, so order
     // after it too, as HUD reprojection does. Bevy's `CheckVisibility` also runs in `PostUpdate`.
@@ -187,180 +190,275 @@ pub(crate) fn template_plugin(app: &mut App) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The template: one read of the glb's own link
+// The shoes
 // ---------------------------------------------------------------------------------------------
 
-/// The glb nodes this module reads and hides. `Link` is the shoe — and its MESH carries the same
-/// name, which is the ambiguity a name scan has to resolve structurally rather than by string.
-/// `Link_Box` is the marker volume [`super::marker_model`] measures the shoe's faces from — it
-/// carries NO material, which is why it renders as a solid white box until it is hidden.
-pub(crate) const LINK_NODE: &str = "Link";
-const LINK_BOX_NODE: &str = "Link_Box";
-/// The pin markers, parented under `Link`: the only meaningful datums it carries.
-pub(crate) const PIN_START_NODE: &str = "Pin_Start";
-const PIN_END_NODE: &str = "Pin_End";
-/// The material the blend assigns to the shoe primitive. Named here only so the refusal below can
-/// say what is missing — nothing reads it, because the material arrives as an asset handle on the
-/// glb's own primitive rather than by name.
-const LINK_MATERIAL: &str = "Mat_Track_Link";
-
-/// The glTF MESH the shoe primitive belongs to. Mesh and node share the name on this model, and
-/// the certificate keys a chain on `<meshName>#<primitiveIndex>`, so the shoe's chain is `Link#0`.
-const LINK_MESH: &str = "Link";
-
-/// The certificate key of the shoe's chain. [`LinkTemplate::of`] finds the chain by the shoe's MESH
-/// ASSET and checks the answer against this, so the name is a claim it verifies rather than a
-/// lookup it trusts.
-pub(crate) fn shoe_chain_key() -> String {
-    crate::geometry_lod::chain_key(LINK_MESH, 0)
-}
-
-/// Resolution: tolerate the export's `f32` round trip around unit scale. DERIVED: this is about
-/// 192 times smaller than the unit-scale error of the MEASURED 0.8079178 export counterexample.
-const SCALE_TOLERANCE: f32 = 1e-3;
-
-/// Everything needed to instance one kind's shoe, read once off its view glb.
-pub(crate) struct LinkTemplate {
-    /// Authored right shoe and baked left mirror; see [`mirrored_mesh`] for the winding constraint.
-    mesh: PerSide<Handle<Mesh>>,
-    /// Certificate order, exactly the chain's rung count.
-    /// One mirrored pair per level per session, shared by [`super::belt_draw::BeltMeshes`].
-    lods: Vec<PerSide<Handle<Mesh>>>,
-    /// The glb primitive's [`LINK_MATERIAL`]; retexture by re-exporting the blend.
+/// The shoes one kind's belts repeat, read once off its view glb: material link `m` wears shoe
+/// `m mod n` of the `n` its sheet lists. They share one material and, on each side, one frame.
+///
+/// A belt draws one integer RUNG. At rung `r` a shoe draws its own level `r`, or its chain's last
+/// where the chain ends sooner; a shoe with no chain has its authored level alone.
+pub(crate) struct TrackShoes {
+    /// In list order, never empty. A shoe that comes round again shares its first entry's meshes.
+    shoes: Vec<Shoe>,
+    /// The one material the listed primitives wear; retexture by re-exporting the blend.
     material: Handle<StandardMaterial>,
     /// Per side: mesh space → the canonical pin frame.
     frame: PerSide<LinkFrame>,
-    /// The shoe's certified chain. None means source detail at every distance.
+}
+
+/// One listed shoe.
+#[derive(Clone)]
+struct Shoe {
+    /// The model's node that holds it.
+    node: String,
+    /// The authored shoe, then its chain's rungs: each the right shoe and its baked left mirror
+    /// ([`mirrored_mesh`]).
+    levels: Vec<PerSide<Handle<Mesh>>>,
+    /// Its certified chain. `None`: it is drawn at source detail at every distance.
     chain: Option<Arc<ResolvedChain>>,
 }
 
-impl LinkTemplate {
-    /// The shoe of the loaded view glb `glb`, whose scene is `scene`, for tanks whose running gear
-    /// is `gear`. The file's document has passed [`verify_template_document`]; what only its loaded
-    /// meshes show is checked here, for a belt of the gear's link count.
+/// A distance at which the rung a belt draws changes, the eye backing away.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RungSwitch {
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+    /// The nearest shoe's distance from the eye, m.
+    pub(crate) at_m: f32,
+    /// The greatest certified deviation among the shoes that take a coarser level here, mm.
+    pub(crate) deviation_mm: f32,
+}
+
+const LOADED: &str = "a loaded glb's meshes load with it";
+
+impl TrackShoes {
+    /// The shoes `kind`'s sheet lists, off its loaded view glb `glb`, whose scene is `scene`. The
+    /// file's document has passed [`verify_shoes`]; what only its loaded meshes show is checked
+    /// here, for a belt of the kind's link count.
     pub(crate) fn of(
+        kind: &Kind,
         glb: &Gltf,
         scene: &WorldAsset,
         nodes: &Assets<GltfNode>,
         gltf_meshes: &Assets<GltfMesh>,
         chains: &Chains,
-        gear: &RigGeom,
         meshes: &mut Assets<Mesh>,
     ) -> Self {
-        const LOADED: &str = "a loaded glb's meshes load with it";
-        let source = &shoe_primitive(glb, nodes, gltf_meshes).mesh;
+        let listed = &kind.sheet().track.shoes;
+        let source = |shoe: &ShoeSpec| &shoe_primitive(glb, &shoe.node, nodes, gltf_meshes).mesh;
+        let mut shoes: Vec<Shoe> = Vec::with_capacity(listed.len());
+        for shoe in listed {
+            let again = shoes.iter().find(|read| read.node == shoe.node).cloned();
+            shoes.push(
+                again.unwrap_or_else(|| {
+                    Shoe::of(kind.id(), &shoe.node, source(shoe), chains, meshes)
+                }),
+            );
+        }
         // A primitive names its glTF material alone; the scene holds the material Bevy made of it.
+        let first = source(&listed[0]);
         let mut worn = (scene.world)
             .try_query::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>()
             .expect("a view glb's scene draws meshes in its materials");
         let material = (worn.iter(&scene.world))
-            .find(|(mesh, _)| mesh.0 == *source)
+            .find(|(mesh, _)| mesh.0 == *first)
             .map(|(_, material)| material.0.clone())
-            .expect("the scene draws its shoe node's primitive");
-        let left = mirrored_mesh(meshes.get(source).expect(LOADED));
-        let mesh = PerSide::new(meshes.add(left), source.clone());
-        // By mesh asset, since shared meshes share a chain: a wrong join would put another part's
-        // rungs on the belt.
-        let chain = chains.of_mesh(source.id()).cloned();
-        let mut lods = Vec::new();
-        if let Some(chain) = &chain {
-            assert_eq!(
-                chain.key(),
-                shoe_chain_key(),
-                "track links: the `{LINK_NODE}` shoe primitive resolves to another part's certified \
-                 chain; rebuild the LOD certificate so the shoe's mesh keys its own chain"
-            );
-            for (index, rung) in chain.rungs().iter().enumerate() {
-                let pair = lod_shoe_meshes(index + 1, meshes.get(rung).expect(LOADED));
-                lods.push(pair.map(|shoe| meshes.add(shoe)));
+            .expect("the scene draws its shoe nodes' primitives");
+        // Pins cannot locate the shoe laterally. `RigGeom` measures its lateral bias from the box
+        // and the pin plane; at unit scale that difference is already in mesh units.
+        let gear = kind.running_gear().geometry();
+        let pins = gear.model.pins;
+        let shoes = Self {
+            shoes,
+            material,
+            frame: frames(pins.start, pins.end, gear.shoe_center_offset()),
+        };
+        super::belt_draw::certify(&shoes, gear.link_count, meshes);
+        shoes
+    }
+
+    /// Which track this is, for a cache two kinds share: the first shoe's authored mesh, an asset of
+    /// the kind's own view glb.
+    pub(crate) fn id(&self) -> AssetId<Mesh> {
+        self.shoes[0].levels[0].get(Side::Right).id()
+    }
+
+    /// The view glb the shoes were read from, for a refusal; `None` for a fixture's.
+    pub(crate) fn file(&self) -> Option<&AssetPath<'static>> {
+        self.shoes[0].levels[0].get(Side::Right).path()
+    }
+
+    /// Which entry of the list material link `link` wears.
+    pub(crate) fn worn_by(&self, link: usize) -> usize {
+        worn_by(link, self.shoes.len())
+    }
+
+    /// Whether the model's node `node` holds a listed shoe. To be asked of a node alone: Bevy names
+    /// a mesh primitive after its mesh, and another part's mesh may bear a shoe's name.
+    pub(crate) fn lists(&self, node: &str) -> bool {
+        self.shoes.iter().any(|shoe| shoe.node == node)
+    }
+
+    /// How many rungs a belt has: the levels of the shoe that has the most.
+    pub(crate) fn rungs(&self) -> usize {
+        let levels = self.shoes.iter().map(|shoe| shoe.levels.len());
+        levels.max().expect("a track lists at least one shoe")
+    }
+
+    /// The mesh each listed shoe draws at `rung` on `side`, in list order; rung 0 is the authored
+    /// shoes.
+    pub(crate) fn rung_meshes(
+        &self,
+        rung: usize,
+        side: Side,
+    ) -> impl Iterator<Item = &Handle<Mesh>> {
+        (self.shoes.iter()).map(move |shoe| shoe.levels[rung.min(shoe.last())].get(side))
+    }
+
+    /// The rung a belt draws whose nearest shoe is `distance_m` from the eye: the coarsest at which
+    /// NO SHOE IS DRAWN COARSER THAN ITS OWN CHAIN ALLOWS THERE. That is the least own level among
+    /// the shoes not yet at their last, and the last rung once all are: a shoe at its last level
+    /// draws the same mesh at every coarser rung, so it holds the belt back from none.
+    fn rung_at(&self, view: ViewProfile, distance_m: f32) -> usize {
+        (self.shoes.iter())
+            .map(|shoe| (shoe.level_at(view, distance_m), shoe.last()))
+            .filter(|(own, last)| own < last)
+            .map(|(own, _)| own)
+            .min()
+            .unwrap_or(self.rungs() - 1)
+    }
+
+    /// Every distance at which [`Self::rung_at`] changes under `view`, nearest first. A rung no
+    /// distance selects is in none of them.
+    pub(crate) fn switches(&self, view: ViewProfile) -> Vec<RungSwitch> {
+        // The belt's rung can only change where some shoe's own level does.
+        let mut distances: Vec<f32> = (self.shoes.iter())
+            .filter_map(|shoe| shoe.chain.as_ref())
+            .flat_map(|chain| chain.chain().switches(view))
+            .collect();
+        distances.sort_by(f32::total_cmp);
+        let mut switches = Vec::new();
+        let mut from = 0; // Nearer than every switch, each shoe is at its source.
+        for at_m in distances {
+            let to = self.rung_at(view, at_m);
+            if to != from {
+                let coarser = self
+                    .shoes
+                    .iter()
+                    .filter_map(|shoe| shoe.deviation(from, to));
+                switches.push(RungSwitch {
+                    from,
+                    to,
+                    at_m,
+                    deviation_mm: coarser.fold(0.0, f32::max),
+                });
+                from = to;
             }
         }
-        let pin = |name: &str| {
-            (glb.named_nodes.get(name).and_then(|node| nodes.get(node)))
-                .expect("`verify_template_document` refuses a view glb without both pin markers")
-                .transform
-                .translation
-        };
-        // Pins cannot locate the shoe laterally. `RigGeom` measures its lateral bias from
-        // `Link_Box` and the pin plane; at unit scale that difference is already in mesh units.
-        let shoe_offset = gear.shoe_center_offset();
-        let template = Self {
-            mesh,
-            lods,
-            material,
-            frame: frames(pin(PIN_START_NODE), pin(PIN_END_NODE), shoe_offset),
-            chain,
-        };
-        super::belt_draw::certify_template(&template, gear.link_count, meshes);
-        template
-    }
-
-    /// Which shoe this is, for a cache two kinds share: the authored mesh, an asset of the kind's
-    /// own view glb.
-    pub(crate) fn id(&self) -> AssetId<Mesh> {
-        self.mesh.get(Side::Right).id()
-    }
-
-    pub(crate) fn chain(&self) -> Option<&ResolvedChain> {
-        self.chain.as_deref()
-    }
-
-    /// The rung a belt draws whose nearest shoe is `distance_m` from the eye.
-    fn rung_at(&self, view: ViewProfile, distance_m: f32) -> usize {
-        self.chain()
-            .map_or(0, |chain| chain.chain().level_at(view, distance_m))
+        switches
     }
 
     /// This side's mesh→canonical-frame correction, `Copy` so a consumer can capture it at bind and
-    /// never touch the template again in its hot loop.
+    /// never touch the shoes again in its hot loop.
     pub(crate) fn frame(&self, side: Side) -> LinkFrame {
         *self.frame.get(side)
-    }
-
-    /// The authored shoe on `side`, at full detail whatever rung the belts draw: the right side is
-    /// the glb's own mesh, the left its [`mirrored_mesh`].
-    pub(crate) fn shoe_mesh(&self, side: Side) -> &Handle<Mesh> {
-        self.mesh.get(side)
-    }
-
-    /// The shoe one rung draws on `side`: `0` is the authored shoe, `1 + i` the chain's rung `i`.
-    /// A rung past the chain's floor draws the floor — a pin ([`ShoeBelt::pin`]) is the only source
-    /// of one, and a clamped belt showing the coarsest shoe it has beats one showing none.
-    pub(crate) fn rung_mesh(&self, rung: usize, side: Side) -> Handle<Mesh> {
-        match rung.min(self.lods.len()).checked_sub(1) {
-            None => self.mesh.get(side).clone(),
-            Some(index) => self.lods[index].get(side).clone(),
-        }
-    }
-
-    /// How many shoes the ladder holds, the authored one included.
-    pub(crate) fn levels(&self) -> usize {
-        self.lods.len() + 1
     }
 
     pub(crate) fn material(&self) -> &Handle<StandardMaterial> {
         &self.material
     }
 
-    /// A fixture template drawing `levels` (authored shoe first, both sides each) in `material`,
-    /// with identity frames and no chain.
+    /// Fixture shoes, each its node's name and its levels (the authored one first), in `material`,
+    /// with identity frames and no chains.
     #[cfg(test)]
     pub(crate) fn fixture(
-        mut levels: Vec<PerSide<Handle<Mesh>>>,
+        shoes: Vec<(&str, Vec<PerSide<Handle<Mesh>>>)>,
         material: Handle<StandardMaterial>,
     ) -> Self {
-        let mesh = levels.remove(0);
-        Self {
-            mesh,
-            lods: levels,
-            material,
-            frame: PerSide::new(LinkFrame::default(), LinkFrame::default()),
+        let shoe = |(node, levels): (&str, _)| Shoe {
+            node: node.to_owned(),
+            levels,
             chain: None,
+        };
+        Self {
+            shoes: shoes.into_iter().map(shoe).collect(),
+            material,
+            frame: PerSide::default(),
         }
     }
 }
 
-/// The correction that turns the template's arbitrary origin into a frame you can place: a rotation
+/// Which entry of a list of `listed` shoes material link `link` wears.
+pub(crate) fn worn_by(link: usize, listed: usize) -> usize {
+    link % listed
+}
+
+impl Shoe {
+    /// The shoe on node `node` of tank `id`, whose authored mesh is `source`.
+    fn of(
+        id: &str,
+        node: &str,
+        source: &Handle<Mesh>,
+        chains: &Chains,
+        meshes: &mut Assets<Mesh>,
+    ) -> Self {
+        // Joined by mesh asset, as every drawn part's chain is, so no name can put another part's
+        // rungs on the belt.
+        let chain = chains.of_mesh(source.id()).cloned();
+        let rungs = chain.iter().flat_map(|chain| chain.rungs());
+        let levels = (std::iter::once(source).chain(rungs).enumerate())
+            .map(|(rung, right)| Self::level(id, node, rung, right, meshes))
+            .collect();
+        Self {
+            node: node.to_owned(),
+            levels,
+            chain,
+        }
+    }
+
+    /// Level `rung` of the shoe on node `node` of tank `id`: its mesh `right` as the file holds it,
+    /// and the baked left mirror. A reduced one is refused without tangents (module doc).
+    fn level(
+        id: &str,
+        node: &str,
+        rung: usize,
+        right: &Handle<Mesh>,
+        meshes: &mut Assets<Mesh>,
+    ) -> PerSide<Handle<Mesh>> {
+        let shoe = meshes.get(right).expect(LOADED);
+        if rung > 0 && !shoe.contains_attribute(Mesh::ATTRIBUTE_TANGENT) {
+            panic!(
+                "{:?}: rung {rung} of shoe `{node}` has no tangents, and a normal-mapped track would \
+                 light it flat; rebuild the file, which bakes them, with {}",
+                right.path(),
+                certificate::rebuild_command(id),
+            );
+        }
+        let left = mirrored_mesh(shoe);
+        PerSide::new(meshes.add(left), right.clone())
+    }
+
+    /// Its coarsest level.
+    fn last(&self) -> usize {
+        self.levels.len() - 1
+    }
+
+    /// The level its own chain allows at `distance_m`.
+    fn level_at(&self, view: ViewProfile, distance_m: f32) -> usize {
+        (self.chain.as_ref()).map_or(0, |chain| chain.chain().level_at(view, distance_m))
+    }
+
+    /// The certified deviation (mm) of the level it takes as the belt goes from rung `from` to the
+    /// coarser `to`; `None` if it stays at its last.
+    fn deviation(&self, from: usize, to: usize) -> Option<f32> {
+        let level = to.min(self.last());
+        let chain = self.chain.as_ref().filter(|_| level > from)?;
+        Some(chain.chain().rungs[level - 1].deviation_mm)
+    }
+}
+
+/// The correction that turns a shoe mesh's arbitrary origin into a frame you can place: a rotation
 /// that maps MESH axes onto the canonical (lateral, inner, longitudinal) = (x, y, z) triple, and the
 /// mesh-local point that becomes the frame's origin.
 #[derive(Clone, Copy, Debug)]
@@ -575,9 +673,9 @@ impl BeltFrames {
 /// draws is its `Mesh3d` and nothing else.
 #[derive(Component)]
 pub(crate) struct ShoeBelt {
-    /// The look of the tank it hangs from: whose shoe it repeats.
+    /// The look of the tank it hangs from: whose shoes it repeats.
     look: Look,
-    /// Which side's meshes this belt wears — the left is the template's genuine mirror.
+    /// Which side's meshes this belt wears — the left ones are the right's genuine mirrors.
     side: Side,
     /// A dev instrument's override ([`crate::lod_showcase`]) — the rung this belt draws at every
     /// distance. `None` on every production belt; nothing else writes it.
@@ -596,9 +694,9 @@ impl ShoeBelt {
         self.side
     }
 
-    /// The shoe this belt repeats.
-    pub(crate) fn shoe(&self) -> &LinkTemplate {
-        self.look.shoe()
+    /// The shoes this belt repeats.
+    pub(crate) fn shoes(&self) -> &TrackShoes {
+        self.look.shoes()
     }
 }
 
@@ -610,8 +708,8 @@ pub(crate) fn view_document(path: &str) -> gltf::Document {
     use std::io::Read;
     fn refuse(path: &str, why: impl std::fmt::Display) -> ! {
         panic!(
-            "{path}: track shoe template: {why}; export the view as a glTF 2.0 binary (an LFS \
-             pointer needs `git lfs pull`)"
+            "{path}: {why}; export the view as a glTF 2.0 binary (an LFS pointer needs \
+             `git lfs pull`)"
         )
     }
     let resolved = crate::assets::asset_root().join(path);
@@ -642,162 +740,82 @@ pub(crate) fn view_document(path: &str) -> gltf::Document {
     gltf::Document::from_json(root).unwrap_or_else(|error| refuse(path, error))
 }
 
-/// The template contract that can be checked without loaded meshes. [`LinkTemplate::of`] checks the
-/// mesh representation and the certificate join when those arrive.
-pub(crate) fn verify_template_document(document: &gltf::Document, path: &str) {
-    let scene = document.scenes().next().unwrap_or_else(|| {
-        panic!("{path}: track shoe template: scene 0 is missing; export an active scene")
-    });
-    let template = [LINK_NODE, PIN_START_NODE, PIN_END_NODE, LINK_BOX_NODE];
-    let mut found: [Option<(gltf::Node<'_>, Mat4)>; 4] = std::array::from_fn(|_| None);
-    let mut stack: Vec<_> = scene.nodes().map(|node| (node, Mat4::IDENTITY)).collect();
-    while let Some((node, parent)) = stack.pop() {
-        let world = parent * super::marker_model::node_matrix(&node);
-        for (index, name) in template.iter().enumerate() {
-            if node.name() == Some(*name) {
-                assert!(
-                    found[index].is_none(),
-                    "{path}: track shoe template: duplicate `{name}`; export one template in scene 0"
-                );
-                assert!(
-                    world.is_finite(),
-                    "{path}: track shoe template `{name}` has a non-finite transform; repair its authored frame"
-                );
-                found[index] = Some((node.clone(), world));
-            }
+/// Refuse the view file at asset path `path` whose nodes for `shoes`, the sheet's list, cannot be
+/// one belt: each must draw one triangle-list primitive, and they become one mesh in one draw, so
+/// they must wear one material and carry one set of vertex attributes. What the sim file shows of
+/// the same nodes (their pins, places and scale) is checked there ([`super::marker_model`], the
+/// bake), and what only a loaded mesh shows by [`TrackShoes::of`].
+pub(crate) fn verify_shoes(document: &gltf::Document, path: &str, shoes: &[ShoeSpec]) {
+    let scene = (document.scenes().next())
+        .unwrap_or_else(|| panic!("{path}: scene 0 is missing; export an active scene"));
+    let mut drawn = HashMap::new();
+    let mut stack: Vec<_> = scene.nodes().collect();
+    while let Some(node) = stack.pop() {
+        if let (Some(name), Some(mesh)) = (node.name(), node.mesh()) {
+            drawn.insert(name, mesh);
         }
-        stack.extend(node.children().map(|child| (child, world)));
+        stack.extend(node.children());
     }
-    for index in 0..3 {
-        assert!(
-            found[index].is_some(),
-            "{path}: track shoe template is missing `{}`; export `{LINK_NODE}` with both pin markers in scene 0",
-            template[index]
-        );
-    }
-    let (link, _) = found[0]
-        .as_ref()
-        .expect("the required template node was just checked");
-    for index in [1, 2] {
-        let (pin, _) = found[index]
-            .as_ref()
-            .expect("both required pin markers were just checked");
-        assert!(
-            link.children().any(|child| child.index() == pin.index()),
-            "{path}: track shoe template `{}` must be a direct child of `{LINK_NODE}`; apply its parent frame and re-export",
-            template[index]
-        );
-    }
-    let start =
-        super::marker_model::node_matrix(&found[1].as_ref().expect("start pin was required").0)
-            .w_axis
-            .truncate();
-    let end = super::marker_model::node_matrix(&found[2].as_ref().expect("end pin was required").0)
-        .w_axis
-        .truncate();
-    let delta = start - end;
-    assert!(
-        delta.length().is_finite() && delta.with_x(0.0).length() > 0.0,
-        "{path}: track shoe pin markers must define a finite positive pitch in the side plane; separate the pin datums before export"
-    );
-    for index in [0, 3] {
-        // Link_Box is a measurement marker in the sim artifact; the view may omit it.
-        if let Some((node, world)) = &found[index] {
-            let scale = Vec3::new(
-                world.x_axis.truncate().length(),
-                world.y_axis.truncate().length(),
-                world.z_axis.truncate().length(),
-            );
-            assert!(
-                scale.is_finite() && (scale - Vec3::ONE).abs().max_element() <= SCALE_TOLERANCE,
-                "{path}: track shoe template `{}` carries scale {scale}; apply its scale and every ancestor's before export",
-                node.name()
-                    .expect("only named template nodes were retained")
-            );
+    let mut first: Option<(usize, Vec<String>)> = None;
+    for (index, shoe) in shoes.iter().enumerate() {
+        let node = shoe.node.as_str();
+        let refuse =
+            |why: String| -> ! { panic!("{path}: track.shoes[{index}].node `{node}` {why}") };
+        let mesh = (drawn.get(node))
+            .unwrap_or_else(|| refuse("draws no mesh in scene 0; export the shoe on it".into()));
+        let primitives: Vec<_> = mesh.primitives().collect();
+        let [primitive] = primitives.as_slice() else {
+            let count = primitives.len();
+            refuse(format!(
+                "holds {count} primitives, and a belt repeats one; join its geometry under one \
+                 material"
+            ))
+        };
+        if primitive.mode() != gltf::mesh::Mode::Triangles {
+            refuse("is no triangle list; triangulate it before export".into());
+        }
+        let Some(material) = primitive.material().index() else {
+            refuse("has no material; assign the track's".into())
+        };
+        let mut attributes: Vec<String> = (primitive.attributes())
+            .map(|(semantic, _)| semantic.to_string())
+            .collect();
+        attributes.sort();
+        let (shared, carried) = first.get_or_insert_with(|| (material, attributes.clone()));
+        if material != *shared {
+            refuse(format!(
+                "wears glTF material {material}, and track.shoes[0] material {shared}; a belt is one \
+                 draw, so assign every listed shoe the same material"
+            ));
+        }
+        if attributes != *carried {
+            refuse(format!(
+                "carries the vertex attributes {attributes:?}, and track.shoes[0] {carried:?}; a belt \
+                 is one mesh, so export every listed shoe with the same ones"
+            ));
         }
     }
-    let mesh = link.mesh().unwrap_or_else(|| {
-        panic!(
-            "{path}: track shoe template `{LINK_NODE}` has no mesh; export the shoe on that node"
-        )
-    });
-    let primitives: Vec<_> = mesh.primitives().collect();
-    assert_eq!(
-        primitives.len(),
-        1,
-        "{path}: track shoe template `{LINK_NODE}` must have exactly one primitive; join its shoe geometry before export"
-    );
-    let primitive = &primitives[0];
-    assert!(
-        primitive.material().index().is_some(),
-        "{path}: track shoe template `{LINK_NODE}` has no material; assign its shoe material before export"
-    );
-    assert_eq!(
-        primitive.mode(),
-        gltf::mesh::Mode::Triangles,
-        "{path}: track shoe template `{LINK_NODE}` must be a triangle list; triangulate before export"
-    );
 }
 
-/// Hide the template in the flush its scene lands in, a hot reload's included, so that no frame
-/// draws it: the warm-up has no specimen of either in the player's view as the glb dresses it, and
-/// relies on neither being drawn. Both are named, rather than the box left to its parent's
-/// visibility.
-fn hide_link_template(
+/// Hide the bare shoes of a root that shows a tank, and with them all that hangs under them, in the
+/// flush its scene lands in, a hot reload's included, so that no frame draws them: the warm-up has no
+/// specimen of them in the player's view as the glb dresses them, and relies on none being drawn.
+fn hide_bare_shoes(
     landed: On<WorldInstanceReady>,
+    looks: Query<&Look>,
     children: Query<&Children>,
-    names: Query<&Name>,
+    // Nodes alone: a mesh primitive bears its mesh's name ([`TrackShoes::lists`]).
+    nodes: Query<&Name, Without<Mesh3d>>,
     mut commands: Commands,
 ) {
+    let Ok(look) = looks.get(landed.entity) else {
+        return; // A round or a prop: it shows no tank.
+    };
     for node in children.iter_descendants(landed.entity) {
-        let template = names
-            .get(node)
-            .is_ok_and(|name| matches!(name.as_str(), LINK_NODE | LINK_BOX_NODE));
-        if template {
+        if (nodes.get(node)).is_ok_and(|name| look.shoes().lists(name)) {
             commands.entity(node).insert(Visibility::Hidden);
         }
     }
-}
-
-/// The shoe template's node: the nearest [`LINK_NODE`] ancestor of its start pin marker. Bevy also
-/// names the node's mesh primitive `Link`, so a name match alone can land on that childless
-/// primitive, depending on spawn order; pin ancestry cannot, and it keeps the read inside one
-/// instance when several tanks are live. The node's subtree is the track's: the belt draws it.
-pub(crate) fn template_node(
-    pin_start: Entity,
-    parents: &Query<&ChildOf>,
-    names: &Query<&Name>,
-) -> Entity {
-    parents
-        .iter_ancestors(pin_start)
-        .find(|&ancestor| {
-            names
-                .get(ancestor)
-                .is_ok_and(|name| name.as_str() == LINK_NODE)
-        })
-        .unwrap_or_else(|| {
-            panic!(
-                "track links: the pin markers have no `{LINK_NODE}` ancestor; parent \
-                 `{PIN_START_NODE}` and `{PIN_END_NODE}` under the shoe template node and re-export"
-            )
-        })
-}
-
-/// The shoe template's node among `nodes` ([`template_node`]); `None` when none of them is its
-/// start pin.
-pub(crate) fn find_template(
-    nodes: impl IntoIterator<Item = Entity>,
-    parents: &Query<&ChildOf>,
-    names: &Query<&Name>,
-) -> Option<Entity> {
-    nodes
-        .into_iter()
-        .find(|&node| {
-            names
-                .get(node)
-                .is_ok_and(|name| name.as_str() == PIN_START_NODE)
-        })
-        .map(|pin| template_node(pin, parents, names))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -809,11 +827,11 @@ fn mirror(v: Vec3) -> Vec3 {
     Vec3::new(-v.x, v.y, v.z)
 }
 
-/// Both sides' frames from the template's markers. `shoe_offset` is the shoe centre's outboard bias
-/// from the pin plane, in metres (the template is unit-scaled, so mesh units ARE metres).
+/// Both sides' frames from the shoes' shared markers. `shoe_offset` is the shoe centre's outboard
+/// bias from the pin plane, in metres (a shoe is unit-scaled, so mesh units ARE metres).
 ///
 /// The left frame is built from MIRRORED markers rather than by negating something afterwards: run
-/// the identical construction on the mirrored template and the result is the exact conjugate
+/// the identical construction on the mirrored shoe and the result is the exact conjugate
 /// `M·R·M` of the right one, which is what makes the two tracks true mirror images of each other.
 fn frames(pin_start: Vec3, pin_end: Vec3, shoe_offset: f32) -> PerSide<LinkFrame> {
     PerSide::new(
@@ -822,22 +840,21 @@ fn frames(pin_start: Vec3, pin_end: Vec3, shoe_offset: f32) -> PerSide<LinkFrame
     )
 }
 
-/// The canonical link frame of one template: mesh axes → (lateral, inner, longitudinal) = (x, y, z),
+/// The canonical link frame of one side: mesh axes → (lateral, inner, longitudinal) = (x, y, z),
 /// with the origin on the pin line.
 ///
 /// The axis triple is built so that it is RIGHT-HANDED by construction (`lat × inner = long`), which
 /// is what keeps the resulting instance transform a proper rotation. The longitudinal sense is
-/// `Pin_Start - Pin_End`: a template whose node carries no rotation and whose pins run along +z gets
-/// the identity, so its authored pose is already a legal on-track pose (outer face `-y` down, guide
-/// horn `+y` up).
+/// `pin_start - pin_end`: a shoe whose pins run along its mesh's +z gets the identity, so its
+/// authored pose is already a legal on-track pose (outer face `-y` down, guide horn `+y` up).
 fn canonical_frame(pin_start: Vec3, pin_end: Vec3, shoe_offset: f32) -> LinkFrame {
     let long = (pin_start - pin_end)
         .try_normalize()
-        .expect("the template gate certifies a finite positive pin axis");
+        .expect("`marker_model` refuses pins without a finite positive span");
     // Model X, orthogonalised against the pin axis: markers placed by hand are never exactly
     // perpendicular to it, and an un-orthogonalised basis is not a rotation.
     let lat = (Vec3::X - long * Vec3::X.dot(long)).try_normalize().expect(
-        "the template pin axis has a positive side-plane pitch and cannot be parallel to model X",
+        "the pins' span has a positive side-plane part, so it cannot be parallel to model X",
     );
     let inner = long.cross(lat);
     let basis = Mat3::from_cols(lat, inner, long);
@@ -855,7 +872,7 @@ fn canonical_frame(pin_start: Vec3, pin_end: Vec3, shoe_offset: f32) -> LinkFram
 ///
 /// `a`/`b` are side-plane `(z, y)` — the belt line's own coordinates — and `lateral_x` is the shoe
 /// centre's hull-local `x` on this side. The rotation is the route's own tangent angle
-/// (`from_rotation_x(-atan2)` maps local `+z` onto the chord) composed with the template correction,
+/// (`from_rotation_x(-atan2)` maps local `+z` onto the chord) composed with the frame's correction,
 /// so the whole "where is this mesh's nose" question is answered once at build time and never in the
 /// hot loop.
 ///
@@ -899,8 +916,7 @@ fn mirrored_mesh(source: &Mesh) -> Mesh {
             }
         }
     }
-    // Tangents are authored or supplied by the loader / `lod_shoe_meshes`. Reflection
-    // `M = diag(-1, 1, 1)` preserves UVs, so `T = dP/du` becomes `T' = M T`.
+    // Reflection `M = diag(-1, 1, 1)` preserves UVs, so `T = dP/du` becomes `T' = M T`.
     // For `B = (N × T) w`, `M a × M b = −M (a × b)` implies `w' = −w` to get `B' = M B`.
     // Missing that sign lights left-track normal-map details from the opposite side.
     if let Some(VertexAttributeValues::Float32x4(values)) =
@@ -936,44 +952,18 @@ fn mirrored_mesh(source: &Mesh) -> Mesh {
     mesh
 }
 
-/// The shoe's one primitive in the loaded view glb `glb`.
-pub(crate) fn shoe_primitive<'a>(
+/// The one primitive of the shoe on node `node` of the loaded view glb `glb`.
+fn shoe_primitive<'a>(
     glb: &Gltf,
+    node: &str,
     nodes: &Assets<GltfNode>,
     gltf_meshes: &'a Assets<GltfMesh>,
 ) -> &'a GltfPrimitive {
     glb.named_nodes
-        .get(LINK_NODE)
+        .get(node)
         .and_then(|node| nodes.get(node)?.mesh.as_ref())
         .and_then(|mesh| gltf_meshes.get(mesh)?.primitives.first())
-        .expect("`verify_template_document` refuses a view glb whose shoe node draws no primitive")
-}
-
-/// Reduced shoe `rung` as `[left, right]`, both with tangents.
-///
-/// `scripts/lod/generate.py` bakes mikktspace tangents; shipped-byte tests guard that contract.
-/// For an export without them, generate before mirroring: `bevy_gltf` 0.20.1 only generates when
-/// the primitive's own material `needs_tangents` (normal or clearcoat-normal texture), whereas
-/// these bare reductions use glTF's default material. The bound shoe wears [`LINK_MATERIAL`]'s
-/// MEASURED three maps, including a normal map. Bevy PBR requires `VERTEX_TANGENTS` to use it;
-/// Without tangents, normal-map lighting is silently lost; geometry is unchanged.
-///
-/// Generate once on the authored shoe; [`mirrored_mesh`] reflects analytically (`T' = M T`,
-/// `w' = −w`). Generating again after reflection would cost twice and ask mikktspace to rederive
-/// handedness instead of testing that identity per vertex. Existing authored tangents are kept.
-fn lod_shoe_meshes(rung: usize, source: &Mesh) -> PerSide<Mesh> {
-    let mut right = source.clone();
-    if !right.contains_attribute(Mesh::ATTRIBUTE_TANGENT) {
-        right.generate_tangents().unwrap_or_else(|err| {
-            panic!(
-                "track links: the shoe's rung {rung} cannot be given tangents ({err}); it renders \
-                 under the normal-mapped `{LINK_MATERIAL}`, so rebuild the rung with UVs, normals \
-                 and an indexed triangle list"
-            )
-        });
-    }
-    let left = mirrored_mesh(&right);
-    PerSide::new(left, right)
+        .expect("`verify_shoes` refuses a view glb whose shoe node draws no primitive")
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -985,7 +975,7 @@ fn lod_shoe_meshes(rung: usize, source: &Mesh) -> PerSide<Mesh> {
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct ShoeRungSelected;
 
-/// Spawn one side's BELT of `look`'s shoe under `parent` (a hull-local frame in both consumers):
+/// Spawn one side's BELT of `look`'s shoes under `parent` (a hull-local frame in both consumers):
 /// its table, and the GPU draw that reads it (`draw`, [`super::belt_draw::BeltAssets::draw`]), at
 /// rung 0.
 pub(crate) fn spawn_belt(
@@ -1020,7 +1010,7 @@ pub(crate) fn spawn_belt(
 ///
 /// ADR-0035 permits one mesh handle per belt for all views. As with `view::track_view_facts`,
 /// resolve the declaration, never the nearest of all cameras: a mirror, spotter or texture pass
-/// must not retune player LOD. [`template_plugin`] gates on a view existing, so a declaration
+/// must not retune player LOD. [`plugin`] gates on a view existing, so a declaration
 /// that fails to resolve here is a contradiction reported as [`ViewError`], never a silent hold.
 ///
 /// Steady state scans once per belt and writes nothing. Look up by count as well as rung for the
@@ -1058,11 +1048,11 @@ fn select_belt_rungs(
                     );
                     nearest_sq = nearest_sq.min(distance);
                 }
-                belt.shoe().rung_at(*view, nearest_sq.sqrt())
+                belt.shoes().rung_at(*view, nearest_sq.sqrt())
             }
         };
         let handle =
-            cache.rung_or_build(frames.count(), wanted, belt.side, belt.shoe(), &mut assets);
+            cache.rung_or_build(frames.count(), wanted, belt.side, belt.shoes(), &mut assets);
         mesh.set_if_neq(Mesh3d(handle));
     }
     Ok(())
@@ -1073,104 +1063,136 @@ mod tests {
     use std::f32::consts::FRAC_PI_2;
 
     use super::*;
+    use crate::geometry_lod::certificate::Chain;
 
-    /// The bare shoe and its marker box are hidden by the end of the frame their scene lands in. The
-    /// warm-up relies on it, with no specimen of either: drawn for one frame, each would build its
-    /// pipelines as the player's own tank arrives in the match.
+    /// Every bare shoe is hidden by the end of the frame its scene lands in. The warm-up relies on it,
+    /// with no specimen of them: drawn for one frame, each would build its pipelines as the player's own
+    /// tank arrives in the match. A part whose MESH bears a shoe's name stays drawn, as does everything
+    /// under a root that shows no tank.
     #[test]
-    fn the_template_is_hidden_in_the_frame_its_scene_lands() {
+    fn the_bare_shoes_are_hidden_in_the_frame_their_scene_lands() {
         use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldSerializationPlugin};
-        let mut app = App::new();
-        app.add_plugins((
-            TaskPoolPlugin::default(),
-            AssetPlugin::default(),
-            WorldSerializationPlugin,
-        ))
-        .add_observer(hide_link_template);
-        let mut scene = World::new();
-        let shoe = scene
-            .spawn((Name::new(LINK_NODE), Visibility::Inherited))
-            .id();
-        scene.spawn((
-            Name::new(LINK_BOX_NODE),
-            Visibility::Inherited,
-            ChildOf(shoe),
-        ));
-        scene.spawn((Name::new("Hull"), Visibility::Inherited));
-        let scene = app
-            .world_mut()
-            .resource_mut::<Assets<WorldAsset>>()
-            .add(WorldAsset::new(scene));
-        app.world_mut().spawn(WorldAssetRoot(scene));
-
-        let mut nodes = app.world_mut().query::<(&Name, &Visibility)>();
-        let landed = (0..8).find_map(|_| {
-            app.update();
-            let nodes = nodes.iter(app.world());
-            let nodes: Vec<_> = nodes
-                .map(|(name, visibility)| (name.to_string(), *visibility))
-                .collect();
-            (!nodes.is_empty()).then_some(nodes)
-        });
-        let mut landed = landed.expect("the scene lands within a few frames");
-        landed.sort_by(|a, b| a.0.cmp(&b.0));
-        let expected = [
-            ("Hull", Visibility::Inherited),
-            (LINK_NODE, Visibility::Hidden),
-            (LINK_BOX_NODE, Visibility::Hidden),
-        ];
-        assert_eq!(
-            landed,
-            expected.map(|(name, visibility)| (name.to_owned(), visibility))
-        );
+        let landed = |look: Option<Look>| {
+            let mut app = App::new();
+            app.add_plugins((
+                TaskPoolPlugin::default(),
+                AssetPlugin::default(),
+                WorldSerializationPlugin,
+            ))
+            .init_asset::<Mesh>()
+            .register_type::<Mesh3d>()
+            .add_observer(hide_bare_shoes);
+            let mut scene = World::new();
+            scene.spawn((Name::new("Plain"), Visibility::Inherited));
+            scene.spawn((Name::new("Horned"), Visibility::Inherited));
+            let hull = (scene.spawn((Name::new("Hull"), Visibility::Inherited))).id();
+            scene.spawn((
+                Name::new("Horned"),
+                Mesh3d(Handle::default()),
+                Visibility::Inherited,
+                ChildOf(hull),
+            ));
+            let scene = app
+                .world_mut()
+                .resource_mut::<Assets<WorldAsset>>()
+                .add(WorldAsset::new(scene));
+            let mut root = app.world_mut().spawn(WorldAssetRoot(scene));
+            if let Some(look) = look {
+                root.insert(look);
+            }
+            let mut nodes = (app.world_mut()).query::<(&Name, Has<Mesh3d>, &Visibility)>();
+            let landed = (0..8).find_map(|_| {
+                app.update();
+                let hidden: Vec<_> = (nodes.iter(app.world()))
+                    .map(|(name, mesh, &seen)| (name.to_string(), mesh, seen == Visibility::Hidden))
+                    .collect();
+                (!hidden.is_empty()).then_some(hidden)
+            });
+            let mut landed = landed.expect("the scene lands within a few frames");
+            landed.sort();
+            landed
+        };
+        let shoes = ["Plain", "Horned"].map(|node| (node, vec![PerSide::default()]));
+        let shoes = TrackShoes::fixture(shoes.into(), Handle::default());
+        let expected = |tank: bool| {
+            [
+                ("Horned", false, tank),
+                ("Horned", true, false),
+                ("Hull", false, false),
+                ("Plain", false, tank),
+            ]
+            .map(|(name, mesh, hidden)| (name.to_owned(), mesh, hidden))
+        };
+        let look = Look::fixture(Handle::default(), shoes);
+        assert_eq!(landed(Some(look)), expected(true));
+        assert_eq!(landed(None), expected(false));
     }
 
-    /// View admission relies on the file's own template, even when the export omitted all axles.
-    /// Missing nodes, incorrect parenting and a missing material must refuse before instantiation.
+    /// The loading screen relies on it to refuse, naming the file, the field and the node, a view
+    /// file whose listed shoes cannot be one mesh in one draw: found in the draw, each would be a torn
+    /// or a wrongly lit track. A shoe that comes round again is one shoe, listed twice.
     #[test]
-    fn the_template_file_gate_refuses_incomplete_or_misparented_exports() {
+    fn the_view_file_gate_names_the_shoe_it_refuses() {
+        let listed = ["Plain", "Horned", "Plain"].map(ShoeSpec::fixture);
+        let primitive = serde_json::json!({
+            "attributes": {"POSITION": 0, "NORMAL": 0}, "material": 1
+        });
         let sound = serde_json::json!({
             "asset": {"version": "2.0"},
             "scene": 0,
             "scenes": [{"nodes": [0]}],
             "nodes": [
-                {"name": LINK_NODE, "mesh": 0, "children": [1, 2]},
-                {"name": PIN_START_NODE, "translation": [0.0, 0.0, 0.1]},
-                {"name": PIN_END_NODE}
+                {"name": "Hull", "children": [1, 2]},
+                {"name": "Plain", "mesh": 0},
+                {"name": "Horned", "mesh": 1}
             ],
             "buffers": [{"byteLength": 36, "uri": "fixture.bin"}],
             "bufferViews": [{"buffer": 0, "byteLength": 36}],
             "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
                 "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]}],
-            "materials": [{}],
-            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "material": 0}]}]
+            "materials": [{}, {}],
+            "meshes": [{"primitives": [primitive]}, {"primitives": [primitive]}]
         });
         let verify = |json: &serde_json::Value| {
             let gltf = gltf::Gltf::from_slice(&serde_json::to_vec(json).unwrap()).unwrap();
-            verify_template_document(&gltf.document, "fixture.glb");
+            std::panic::catch_unwind(|| verify_shoes(&gltf.document, "fixture.glb", &listed))
+                .map_err(|refusal| *refusal.downcast::<String>().expect("a formatted refusal"))
         };
-        verify(&sound);
-        for index in 0..3 {
+        assert_eq!(verify(&sound), Ok(()));
+
+        type Break = fn(&mut serde_json::Value);
+        let breaks: [(&str, Break); 6] = [
+            ("draws no mesh", |json| {
+                json["nodes"][2]["name"] = "Other".into()
+            }),
+            ("2 primitives", |json| {
+                let primitives = json["meshes"][1]["primitives"].as_array_mut().unwrap();
+                primitives.push(primitives[0].clone());
+            }),
+            ("no triangle list", |json| {
+                json["meshes"][1]["primitives"][0]["mode"] = 1.into();
+            }),
+            ("no material", |json| {
+                let primitive = json["meshes"][1]["primitives"][0].as_object_mut();
+                primitive.unwrap().remove("material");
+            }),
+            ("glTF material 0", |json| {
+                json["meshes"][1]["primitives"][0]["material"] = 0.into();
+            }),
+            ("vertex attributes", |json| {
+                json["meshes"][1]["primitives"][0]["attributes"]["TANGENT"] = 0.into();
+            }),
+        ];
+        for (why, spoil) in breaks {
             let mut broken = sound.clone();
-            broken["nodes"][index]["name"] = "Unrelated".into();
-            assert!(std::panic::catch_unwind(|| verify(&broken)).is_err());
+            spoil(&mut broken);
+            let refusal = verify(&broken).expect_err(why);
+            assert!(
+                refusal.starts_with("fixture.glb: track.shoes[1].node `Horned` ")
+                    && refusal.contains(why),
+                "{why}: {refusal}"
+            );
         }
-        let mut broken = sound.clone();
-        broken["nodes"][0]["children"] = serde_json::json!([1]);
-        broken["scenes"][0]["nodes"] = serde_json::json!([0, 2]);
-        assert!(std::panic::catch_unwind(|| verify(&broken)).is_err());
-        let mut broken = sound.clone();
-        broken["meshes"][0]["primitives"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("material");
-        assert!(std::panic::catch_unwind(|| verify(&broken)).is_err());
-        let mut broken = sound.clone();
-        broken["nodes"][1]["translation"] = serde_json::json!([0.0, 0.0, 0.0]);
-        assert!(std::panic::catch_unwind(|| verify(&broken)).is_err());
-        let mut broken = sound;
-        broken["nodes"][0]["scale"] = serde_json::json!([1.0, 2.0, 1.0]);
-        assert!(std::panic::catch_unwind(|| verify(&broken)).is_err());
     }
 
     /// FIXTURE: an asymmetric shoe, its pin markers in mesh-local metres and its bias
@@ -1186,72 +1208,151 @@ mod tests {
         frames(PIN_START, PIN_END, SHOE_OUTBOARD)
     }
 
-    /// The shoe's chain in the certificate of the tank `id`.
-    fn shoe_chain(id: &str) -> crate::geometry_lod::Chain {
-        crate::geometry_lod::certificate::load(&crate::assets::asset_root(), id)
-            .chains
-            .remove(&shoe_chain_key())
-            .expect("a shipped certificate names its shoe's chain")
+    /// FIXTURE: the chain of a shoe reaching `radius_m` from its origin, reduced once for each of
+    /// `deviations_mm`.
+    fn chain(radius_m: f32, deviations_mm: &[f32]) -> Chain {
+        let rung = |&deviation_mm: &f32| certificate::Rung {
+            mesh: String::new(),
+            deviation_mm,
+        };
+        Chain {
+            radius_m,
+            rungs: deviations_mm.iter().map(rung).collect(),
+        }
     }
 
-    /// A shoe reduced by `chain`, one distinct empty mesh per side and rung: only which handle a
-    /// belt wears is under test.
-    fn fixture_template(
-        assets: &mut Assets<Mesh>,
-        chain: crate::geometry_lod::Chain,
-    ) -> LinkTemplate {
+    /// Shoes reduced by `chains`, one distinct empty mesh per shoe, side and level: only which handle
+    /// a belt wears is under test.
+    fn fixture_shoes(assets: &mut Assets<Mesh>, chains: Vec<Option<Chain>>) -> TrackShoes {
         let mut fresh = || {
             assets.add(Mesh::new(
                 PrimitiveTopology::TriangleList,
                 bevy::asset::RenderAssetUsages::default(),
             ))
         };
-        let mesh = PerSide::new(fresh(), fresh());
-        let lods = chain
-            .rungs
-            .iter()
-            .map(|_| PerSide::new(fresh(), fresh()))
-            .collect();
-        LinkTemplate {
-            mesh,
-            lods,
+        let shoe = |chain: Option<Chain>| {
+            let levels = 1 + chain.as_ref().map_or(0, |chain| chain.rungs.len());
+            Shoe {
+                node: String::new(),
+                levels: (0..levels)
+                    .map(|_| PerSide::new(fresh(), fresh()))
+                    .collect(),
+                chain: chain.map(|chain| Arc::new(ResolvedChain::fixture("", chain))),
+            }
+        };
+        TrackShoes {
+            shoes: chains.into_iter().map(shoe).collect(),
             material: Handle::default(),
             frame: fixture_frames(),
-            chain: Some(Arc::new(ResolvedChain::fixture(&shoe_chain_key(), chain))),
         }
     }
 
-    /// The look of a tank whose shoe the fixture kind's chain reduces.
+    /// The look of a tank of one shoe, reduced more than once.
     fn fixture_look(assets: &mut Assets<Mesh>) -> Look {
-        let chain = shoe_chain(crate::kind::fixture().id());
-        Look::fixture(Handle::default(), fixture_template(assets, chain))
+        let chain = chain(0.3, &[3.0, 9.0, 27.0]);
+        Look::fixture(Handle::default(), fixture_shoes(assets, vec![Some(chain)]))
     }
 
-    /// [`fixture_look`] with its first reduction alone, `coarser` times as far from the source: it
-    /// has one switch, whatever ladder the shipped shoe carries.
-    fn one_switch_look(assets: &mut Assets<Mesh>, coarser: f32) -> Look {
-        let mut chain = shoe_chain(crate::kind::fixture().id());
-        chain.rungs.truncate(1);
-        chain.rungs[0].deviation_mm *= coarser;
-        Look::fixture(Handle::default(), fixture_template(assets, chain))
+    /// The look of a tank of one shoe, reduced once, to `deviation_mm`.
+    fn one_switch_look(assets: &mut Assets<Mesh>, deviation_mm: f32) -> Look {
+        let chain = chain(0.3, &[deviation_mm]);
+        Look::fixture(Handle::default(), fixture_shoes(assets, vec![Some(chain)]))
     }
 
-    /// Where each of `look`'s reduced shoes takes over in the corpus view, nearest first.
+    /// Where each of the rungs of `look`'s belts takes over in the corpus view, nearest first.
     fn switches(look: &Look) -> Vec<f32> {
-        let chain = look.shoe().chain().expect("a fixture shoe has its chain");
-        chain.chain().switches(ViewProfile::corpus())
+        let switches = look.shoes().switches(ViewProfile::corpus());
+        switches.iter().map(|switch| switch.at_m).collect()
+    }
+
+    /// NO SHOE IS DRAWN COARSER THAN ITS OWN CHAIN ALLOWS, at any distance, and a belt is never finer
+    /// than that takes; the switches the showcase stages are where the drawn rung changes, all of
+    /// them. The fixtures cross: chains of unlike length, radius and spacing, one shoe finished long
+    /// before the next has begun, and shoes with no chain. Mutants: the rung of the first shoe's
+    /// chain, or of the longest, which reduces the others early; a shoe at its last level, or with no
+    /// chain, holding the belt at the source; a switch to a rung no distance selects.
+    #[test]
+    fn no_shoe_is_drawn_coarser_than_its_own_chain_allows() {
+        let view = ViewProfile::corpus();
+        let short = || Some(chain(0.2, &[4.0, 40.0]));
+        let long = || Some(chain(0.6, &[2.0, 10.0, 90.0, 200.0]));
+        let late = || Some(chain(0.3, &[60.0]));
+        let lists: [Vec<Option<Chain>>; 6] = [
+            vec![None],
+            vec![short(), long()],
+            vec![long(), short(), short()],
+            vec![late(), short()],
+            vec![long(), late(), None],
+            vec![None, short()],
+        ];
+        for (list, chains) in lists.into_iter().enumerate() {
+            let mut assets = Assets::<Mesh>::default();
+            let shoes = fixture_shoes(&mut assets, chains.clone());
+            // The level of its own a shoe is drawn at when the belt draws `rung`.
+            let drawn = |rung: usize| -> Vec<usize> {
+                (shoes.rung_meshes(rung, Side::Left).zip(&shoes.shoes))
+                    .map(|(mesh, shoe)| {
+                        let is_it = |level: &PerSide<Handle<Mesh>>| level.get(Side::Left) == mesh;
+                        shoe.levels.iter().position(is_it).expect("one of its own")
+                    })
+                    .collect()
+            };
+            let mut distances = vec![0.0, 1.0e6];
+            for at_m in (chains.iter().flatten()).flat_map(|chain| chain.switches(view)) {
+                distances.extend([at_m - 0.01, at_m, at_m + 0.01]);
+            }
+            distances.sort_by(f32::total_cmp);
+
+            let switches = shoes.switches(view);
+            let joined = switches.windows(2).all(|pair| pair[0].to == pair[1].from);
+            assert!(joined, "list {list}: {switches:?}");
+            for distance in distances {
+                let allowed: Vec<usize> = (shoes.shoes.iter())
+                    .map(|shoe| shoe.level_at(view, distance))
+                    .collect();
+                let within = |rung: &usize| {
+                    let drawn = drawn(*rung);
+                    drawn.iter().zip(&allowed).all(|(drawn, own)| drawn <= own)
+                };
+                let coarsest = (0..shoes.rungs()).rev().find(within);
+                let rung = shoes.rung_at(view, distance);
+                assert_eq!(Some(rung), coarsest, "list {list} at {distance} m");
+                let passed = switches.iter().rfind(|switch| switch.at_m <= distance);
+                let staged = passed.map_or(0, |switch| switch.to);
+                assert_eq!(staged, rung, "list {list} at {distance} m: {switches:?}");
+            }
+        }
+    }
+
+    /// A pair the showcase stages is labelled with the certified error a person is asked to judge:
+    /// the greatest of the shoes that change there. FIXTURE: the late shoe holds the belt at its
+    /// source until every rung of the early one is passed, so one switch takes both to their last.
+    #[test]
+    fn a_switch_carries_the_greatest_deviation_it_brings() {
+        let view = ViewProfile::corpus();
+        let (early, late) = (chain(0.3, &[2.0, 10.0]), chain(0.3, &[60.0]));
+        let at_m = late.switches(view)[0];
+        let mut assets = Assets::<Mesh>::default();
+        let shoes = fixture_shoes(&mut assets, vec![Some(early), Some(late)]);
+        let only = RungSwitch {
+            from: 0,
+            to: 2,
+            at_m,
+            deviation_mm: 60.0,
+        };
+        assert_eq!(shoes.switches(view), [only]);
     }
 
     /// The belt meshes a belt of each of `counts` links draws, ALL DISTINCT per count, rung and
     /// side, so a test can tell both the rung and the count a belt landed on.
     fn fixture_belt_meshes(
-        template: &LinkTemplate,
+        shoes: &TrackShoes,
         assets: &mut Assets<Mesh>,
         counts: &[usize],
     ) -> super::super::belt_draw::BeltMeshes {
         let mut belt_meshes = super::super::belt_draw::BeltMeshes::default();
         for &count in counts {
-            let rungs = (0..template.levels())
+            let rungs = (0..shoes.rungs())
                 .map(|_| {
                     PerSide::new(
                         assets.add(Mesh::new(
@@ -1265,7 +1366,7 @@ mod tests {
                     )
                 })
                 .collect();
-            belt_meshes.insert_fixture(count, template, rungs);
+            belt_meshes.insert_fixture(count, shoes, rungs);
         }
         belt_meshes
     }
@@ -1340,7 +1441,7 @@ mod tests {
         mut assets: Assets<Mesh>,
         counts: &[usize],
     ) -> (App, Entity, Entity) {
-        let belt_meshes = fixture_belt_meshes(look.shoe(), &mut assets, counts);
+        let belt_meshes = fixture_belt_meshes(look.shoes(), &mut assets, counts);
         let mut app = App::new();
         app.add_plugins(bevy::transform::TransformPlugin);
         app.insert_resource(Worn(look));
@@ -1362,10 +1463,10 @@ mod tests {
 
     /// The mesh a belt of `count` links draws at `rung` on `side`, in a running [`selector_app`].
     fn belt_mesh(app: &App, count: usize, rung: usize, side: Side) -> bevy::asset::AssetId<Mesh> {
-        let shoe = app.world().resource::<Worn>().0.shoe();
+        let shoes = app.world().resource::<Worn>().0.shoes();
         app.world()
             .resource::<super::super::belt_draw::BeltMeshes>()
-            .rung(count, rung, side, shoe)
+            .rung(count, rung, side, shoes)
             .expect("a fixture count")
             .id()
     }
@@ -1384,23 +1485,23 @@ mod tests {
         let rung0 = app
             .world()
             .resource::<super::super::belt_draw::BeltMeshes>()
-            .rung(frames.count(), 0, side, look.shoe())
+            .rung(frames.count(), 0, side, look.shoes())
             .expect("a fixture count")
             .clone();
         spawn_table(app.world_mut(), &look, side, parent, frames, rung0)
     }
 
-    /// Two kinds' belts of ONE link count, side by side: each is reduced by its own shoe's chain,
-    /// to its own shoe's mesh. The player relies on it wherever two kinds meet. Mutants: a mesh
+    /// Two kinds' belts of ONE link count, side by side: each is reduced by its own shoes' chains,
+    /// to its own shoes' mesh. The player relies on it wherever two kinds meet. Mutants: a mesh
     /// cache keyed by the count alone, which hangs the first tank's shoes on the second; a ladder
     /// shared by every belt.
     #[test]
     fn two_kinds_belts_of_one_count_keep_their_own_shoes_and_switches() {
         const COUNT: usize = 2;
         let mut assets = Assets::<Mesh>::default();
-        let near = one_switch_look(&mut assets, 1.0);
-        // Fixture: a shoe whose reduction is four times as coarse, so it takes over later.
-        let far = one_switch_look(&mut assets, 4.0);
+        let near = one_switch_look(&mut assets, 3.0);
+        // Fixture: a shoe whose reduction is coarser, so it takes over later.
+        let far = one_switch_look(&mut assets, 12.0);
         let between = (switches(&near)[0] + switches(&far)[0]) * 0.5;
 
         let (mut app, camera, parent) = selector_app(near, assets, &[COUNT]);
@@ -1419,7 +1520,7 @@ mod tests {
         let far_ids = far_rungs.clone().map(|rung| rung.get(side).id());
         app.world_mut()
             .resource_mut::<super::super::belt_draw::BeltMeshes>()
-            .insert_fixture(COUNT, far.shoe(), far_rungs.to_vec());
+            .insert_fixture(COUNT, far.shoes(), far_rungs.to_vec());
 
         let table = || table_at(&point_belt(COUNT));
         let near_belt = spawn_table_in(&mut app, side, table(), parent);
@@ -1490,8 +1591,8 @@ mod tests {
                 rungs[index],
                 "with its nearest shoe a hair inside {switch} m the belt must draw rung {index}",
             );
-            // ...and the moment that shoe crosses, the whole belt takes the coarser rung together.
-            look_from(&mut app, camera, switch + SPREAD_M);
+            // ...and a hair past it the whole belt takes the coarser rung together.
+            look_from(&mut app, camera, switch + SPREAD_M + 0.01);
             assert_eq!(
                 mesh_of(app.world(), spread),
                 rungs[index + 1],
@@ -1565,7 +1666,7 @@ mod tests {
     #[test]
     fn a_second_camera_is_not_a_second_view() {
         let mut assets = Assets::<Mesh>::default();
-        let look = one_switch_look(&mut assets, 1.0);
+        let look = one_switch_look(&mut assets, 3.0);
         let side = Side::Right;
         let switch = switches(&look)[0];
         let (mut app, view, parent) = selector_app(look, assets, &[2]);
@@ -1620,10 +1721,10 @@ mod tests {
         let declare_wrongly = |declare: &dyn Fn(&mut World)| -> BevyError {
             let mut assets = Assets::<Mesh>::default();
             let look = fixture_look(&mut assets);
-            let belt_meshes = fixture_belt_meshes(look.shoe(), &mut assets, &[2]);
+            let belt_meshes = fixture_belt_meshes(look.shoes(), &mut assets, &[2]);
             let side = Side::Right;
             let authored = belt_meshes
-                .rung(2, 0, side, look.shoe())
+                .rung(2, 0, side, look.shoes())
                 .expect("a fixture count")
                 .clone();
 
@@ -1759,7 +1860,7 @@ mod tests {
         );
     }
 
-    /// The template's authored pose is a LEGAL on-track pose: `Link` carries no rotation, so a link
+    /// The authored pose is a LEGAL on-track pose: the fixture shoe lies along the belt, so a link
     /// laid on a level, front→rear chord must come out unrotated — outer face down, guide horn up,
     /// lateral axis along the hull's. If the correction were transposed, mis-handed, or built off the
     /// wrong pin end, this is the assertion that would move.
@@ -1768,17 +1869,13 @@ mod tests {
         let frame = *fixture_frames().get(Side::Right);
         assert!(
             frame.correction.angle_between(Quat::IDENTITY) < 0.01,
-            "the template is authored square: {:?}",
+            "the shoe is authored square: {:?}",
             frame.correction,
         );
 
-        // A level chord one pitch long, running front→rear (+z), at the belly. The template is unit
+        // A level chord one pitch long, running front→rear (+z), at the belly. A shoe is unit
         // scale, so the marker span IS the pitch — no factor anywhere.
         let pitch = (PIN_START - PIN_END).with_x(0.0).length();
-        assert!(
-            (pitch - 0.130_43).abs() < 1e-4,
-            "the unit-scale markers must span the measured pitch, got {pitch}",
-        );
         let (a, b) = (Vec2::new(-pitch / 2.0, 0.4), Vec2::new(pitch / 2.0, 0.4));
         let t = link_transform(&frame, LATERAL_X, a, b);
         assert!(t.rotation.angle_between(Quat::IDENTITY) < 0.01);
@@ -1827,7 +1924,7 @@ mod tests {
             "pin axis {pin_axis} is not along the chord {chord}",
         );
         // Model +z lands within that same 0.1° of it — the pins really are near-square to the shoe,
-        // which is why the template reads as unrotated in the first place.
+        // which is why the shoe reads as unrotated in the first place.
         let nose = t.rotation * Vec3::Z;
         assert!(
             nose.angle_between(chord) < 0.01,
@@ -1992,12 +2089,56 @@ mod tests {
         }
     }
 
-    /// Read the shipped attributes unchanged, then use the real [`lod_shoe_meshes`] bind path.
+    /// A rung wears the track's material and brings none of its own, so the loader gives it no
+    /// tangents: a file whose rung lacks them is refused at load, naming the shoe, the rung and the
+    /// rebuild. The authored shoe's are the loader's to make. Mutant: a rung accepted without them,
+    /// which lights the belt flat past its switch.
+    #[test]
+    fn a_rung_without_tangents_is_refused() {
+        let mut meshes = Assets::<Mesh>::default();
+        let bare = meshes.add(tangent_fixture());
+        let mut level = |rung| {
+            let read = || Shoe::level("fixture", "Plain", rung, &bare, &mut meshes);
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(read))
+        };
+        assert!(level(0).is_ok());
+        let refusal = level(1).expect_err("a rung without tangents");
+        let refusal = refusal.downcast::<String>().expect("a formatted refusal");
+        for named in ["rung 1", "`Plain`", "build.py build assets/fixture/"] {
+            assert!(refusal.contains(named), "{refusal}");
+        }
+    }
+
+    /// The chain of every reduced shoe the shipped tanks list, with its tank. A shoe with no chain is
+    /// drawn as authored and has no reduction to read.
+    fn shipped_shoe_chains() -> Vec<(&'static str, Chain)> {
+        use crate::geometry_lod::certificate::TrioMember;
+        let mut reduced = Vec::new();
+        for kind in crate::kind::shipped_kinds() {
+            let id = kind.id();
+            let certificate = certificate::load(&crate::assets::asset_root(), id);
+            let document = view_document(&crate::kind::folder_file(id, TrioMember::View.suffix()));
+            let listed = kind.sheet().track.shoes.iter();
+            let nodes: std::collections::BTreeSet<_> = listed.map(|shoe| &shoe.node).collect();
+            for node in nodes {
+                let mesh = (document.nodes())
+                    .find(|held| held.name() == Some(node.as_str()))
+                    .and_then(|held| held.mesh()?.name())
+                    .expect("a shipped shoe's node holds a named mesh");
+                let key = crate::geometry_lod::chain_key(mesh, 0);
+                if let Some(chain) = certificate.chains.get(&key) {
+                    reduced.push((id, chain.clone()));
+                }
+            }
+        }
+        reduced
+    }
+
+    /// The attributes of a shipped rung, unchanged, as the belt draws it on the right.
     /// `scripts/lod/generate.py` exports TANGENT; the certificate has no tangent field and ADR-0036
-    /// §4 retires upstream tangent gates, so this is the remaining guard against runtime
-    /// mikktspace (which can default tangents on real geometry). Checking regenerated attributes
-    /// would certify different bytes. No material: keep bevy_gltf from generating tangents and
-    /// share the base shoe's [`LINK_MATERIAL`] at every rung.
+    /// §4 retires upstream tangent gates, so this is the guard on their values. No material: keep
+    /// bevy_gltf from generating tangents (its mikktspace can default them on real geometry) and
+    /// share the authored shoe's material at every rung.
     fn shipped_reduced_shoe(id: &str, glb: &str) -> Mesh {
         use crate::geometry_lod::certificate::{TrioMember, member_path};
         let path = member_path(&crate::assets::asset_root(), id, TrioMember::View);
@@ -2013,8 +2154,8 @@ mod tests {
             .unwrap_or_else(|| panic!("{glb}'s mesh carries one primitive"));
         assert!(
             primitive.get(&gltf::Semantic::Tangents).is_some(),
-            "{glb}'s primitive ships NO TANGENT - the build stopped baking them, so the shoe now \
-             relies on a runtime mikktspace pass that nothing certified",
+            "{glb}'s primitive ships NO TANGENT - the build stopped baking them, and the load \
+             refuses the file",
         );
         assert!(
             primitive.material().index().is_none(),
@@ -2073,7 +2214,7 @@ mod tests {
             mesh.attribute(Mesh::ATTRIBUTE_TANGENT)
         else {
             panic!(
-                "{what} has no tangents - it renders under the normal-mapped {LINK_MATERIAL} and \
+                "{what} has no tangents - it renders under the track's normal-mapped material and \
                  would light flat",
             )
         };
@@ -2101,13 +2242,12 @@ mod tests {
     /// `set_tangent` writes its default — `[0, 0, 0, 1]` — in that case, which the shader treats as
     /// a valid frame and lights garbage from. So "the attribute exists" is not the assertion. A
     /// quadric collapse leaves such vertices behind on the slivers its edge collapses produce, and
-    /// they light a streak of wrong normal under the normal-mapped [`LINK_MATERIAL`] with no
+    /// they light a streak of wrong normal under the track's normal-mapped material with no
     /// silhouette change and no error message anywhere.
     ///
-    /// The shipped TANGENT accessor must exist ([`shipped_reduced_shoe`]); binding must leave the
-    /// right tangents unchanged and reflect the left analytically. A runtime pass would certify
-    /// a different mesh. No defaulted tangent is allowed, even below a pixel: report pixel size
-    /// to explain visibility, never to decide admission.
+    /// The belt draws the shipped mesh on the right and its analytic reflection on the left
+    /// ([`Shoe::level`]), so both are surveyed. No defaulted tangent is allowed, even below a pixel:
+    /// the pixel size is reported to explain visibility, never to decide admission.
     ///
     /// # MEASURED asset counterexamples
     ///
@@ -2123,8 +2263,7 @@ mod tests {
     /// Cleanup prevents defective tangents; baking alone can preserve them. The manifest's
     /// `tangent_default_verts: 0` did not prevent Bevy defaulting a vertex: `scripts/lod/measure.py`
     /// counts vertices whose faces all have zero UV area, which none of that vertex's faces did.
-    /// Source-data numeric checks cannot certify the runtime solver: test shipped bytes through
-    /// the real bind path.
+    /// Source-data numeric checks cannot certify a solver: survey the shipped bytes.
     ///
     /// If this ever goes red again the FIX IS AN ASSET (or the generator's cleanup), not a number.
     /// If it has to be parked, park it as `#[ignore = "..."]` naming what it waits on — never by
@@ -2137,23 +2276,19 @@ mod tests {
         let mut report = String::new();
         let mut failed = false;
 
-        let shipped = crate::kind::shipped_ids().flat_map(|id| {
-            let chain = shoe_chain(id);
-            (0..chain.rungs.len()).map(move |index| (id, chain.clone(), index))
-        });
-        for (id, chain, index) in shipped {
+        let shipped = shipped_shoe_chains();
+        assert!(
+            !shipped.is_empty(),
+            "no shipped shoe is reduced: this surveys nothing"
+        );
+        let levels = (shipped.iter())
+            .flat_map(|shoe| (0..shoe.1.rungs.len()).map(move |index| (shoe, index)));
+        for ((id, chain), index) in levels {
             let name = chain.rungs[index].mesh.as_str();
             let glb = &format!("{id} {name}");
             let from_m = chain.switches(ViewProfile::corpus())[index];
             let shoe = shipped_reduced_shoe(id, name);
-            let bound = lod_shoe_meshes(index + 1, &shoe);
-            // Certify shipped bytes, not a runtime re-solve; see the test's bind invariant.
-            let (shipped, ..) = bound_attributes(&shoe, &format!("shipped {glb}"));
-            let (right, ..) = bound_attributes(bound.get(Side::Right), &format!("bound {glb}"));
-            assert_eq!(
-                shipped, right,
-                "{glb}: the bind re-solved tangents the export already baked",
-            );
+            let bound = PerSide::new(mirrored_mesh(&shoe), shoe);
             // What the pixel budget covers, in metres, at the distance this level takes over — the
             // SAME exact projection `ViewProfile::switch_distance_m` inverts, less the bounding
             // radius slack it adds (the conservative direction here: a smaller pixel to clear).
@@ -2161,7 +2296,8 @@ mod tests {
             let pixel_m = (from_m - chain.radius_m) * 2.0 * (view.facts.vfov_rad / 2.0).tan()
                 / view.facts.height_px
                 * view.budget_px;
-            let Some(VertexAttributeValues::Float32x2(uvs)) = shoe.attribute(Mesh::ATTRIBUTE_UV_0)
+            let right = bound.get(Side::Right);
+            let Some(VertexAttributeValues::Float32x2(uvs)) = right.attribute(Mesh::ATTRIBUTE_UV_0)
             else {
                 panic!("{glb} carries TEXCOORD_0")
             };
@@ -2243,8 +2379,8 @@ mod tests {
 
         assert!(
             !failed,
-            "a SHIPPED shoe carries a defaulted tangent, under the normal-mapped \
-             {LINK_MATERIAL}:\n{report}\nFIX THE ASSET (weld or drop the degenerate sliver in the \
+            "a SHIPPED shoe carries a defaulted tangent, under the track's normal-mapped \
+             material:\n{report}\nFIX THE ASSET (weld or drop the degenerate sliver in the \
              reduction, and bake the tangents at export), never a budget here. The px figures are \
              how visible it is, not the bar it has to clear — the levels are certified to carry \
              NONE. Note also that the build's own UV-area check is not this claim: it counts faces \
@@ -2483,7 +2619,7 @@ mod tests {
         for kind in crate::kind::shipped_kinds() {
             let file = crate::kind::folder_file(kind.id(), TrioMember::View.suffix());
             let document = view_document(&file);
-            verify_template_document(&document, &file);
+            verify_shoes(&document, &file, &kind.sheet().track.shoes);
             crate::tank_surface::verify_rest_document(&document, &file, kind.sheet());
         }
     }

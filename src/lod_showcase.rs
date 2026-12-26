@@ -1,14 +1,16 @@
-//! Capture-plan `LodShowcase`: certified shoe LOD pairs at their actual switch distances.
+//! Capture-plan `LodShowcase`: the rungs of a track belt, in pairs, at their actual switch distances.
 //!
 //! The scene flattens the shared terrain grid and omits scatter, then stages a controlled tank and
-//! paired fine/coarse levels. The certificate and live view profile own the switch distances;
-//! the map extent owns the available range. Unreachable switches are reported rather than moved.
+//! paired fine/coarse rungs. The belt's own selection owns the switches
+//! ([`crate::track::link_view::TrackShoes::switches`]), so a re-cut asset or a moved view profile
+//! stages another scene with no edit here; the map extent owns the available range. Unreachable
+//! switches are reported rather than moved.
 //! [`LodClamp`] pins only this instrument's pairs. ADR-0036 owns the re-arm rationale.
 
 use bevy::prelude::*;
 
-use crate::track::link_view::{LinkTemplate, ShoeBelt};
-use crate::view::{PlayerView, ViewProfile};
+use crate::track::link_view::{RungSwitch, ShoeBelt};
+use crate::view::PlayerView;
 
 /// Mount the showcase's runtime half — the shoe clamp and the one-shot camera aim.
 ///
@@ -66,15 +68,15 @@ pub(crate) struct ShowcaseTank {
     /// [`Quat::IDENTITY`] here because the hull's longitudinal axis is its local Z and the sight
     /// line is X.
     pub(crate) yaw: Quat,
-    /// Which shoe level to pin this tank's whole belt to, or `None` for the player (whose shoes
-    /// select normally — the player is the control, and its track is what the ladder does when
-    /// nobody is interfering).
+    /// Which rung to pin this tank's belts to, or `None` for the player (whose belts select
+    /// normally — the player is the control, and its track is what the ladder does when nobody is
+    /// interfering).
     pub(crate) clamp: Option<usize>,
     pub(crate) name: String,
     pub(crate) controlled: bool,
 }
 
-/// Pin every shoe under this tank to one level of the chain, whatever distance it is at.
+/// Pin the belts of this tank to one rung, whatever distance they are at.
 ///
 /// On the tank ROOT, read by [`clamp_showcase_shoes`] through the belt's ancestors — so it survives
 /// the rig binding, rebinding, and the belt's pool being rebuilt, none of which the showcase knows
@@ -82,42 +84,10 @@ pub(crate) struct ShowcaseTank {
 #[derive(Component, Clone, Copy)]
 pub(crate) struct LodClamp(pub(crate) usize);
 
-/// The shoe chain's switch distances under `view`, nearest first — `switches[i]` is where level
-/// `i + 1` takes over from level `i`.
-///
-/// Derived from the certificate through `geometry_lod`'s own projection, so this file is not a
-/// second copy of a ladder: a re-cut asset or a moved view profile stages a different scene with no
-/// edit here. An absent chain stages nothing.
-pub(crate) fn shoe_switches(shoe: &LinkTemplate, view: ViewProfile) -> Vec<f32> {
-    (shoe.chain())
-        .map(|resolved| resolved.chain().switches(view))
-        .unwrap_or_default()
-}
-
-/// The certified deviation each rung carries, millimetres, nearest first — what the legend quotes
-/// in place of a triangle count (the certificate carries deviations; triangles are an output of
-/// generation and are never certified).
-pub(crate) fn shoe_deviations(shoe: &LinkTemplate) -> Vec<f32> {
-    (shoe.chain())
-        .map(|resolved| (resolved.chain().rungs.iter().map(|rung| rung.deviation_mm)).collect())
-        .unwrap_or_default()
-}
-
-/// Stage only switches inside the declared map's interval, at their exact certified distance.
-fn staged_pairs(switches: &[f32], stage: Stage) -> Vec<usize> {
-    (0..switches.len())
-        .filter(|&pair| switches[pair] <= stage.reach)
-        .collect()
-}
-
-/// Report every switch beyond this map's reach.
-fn unstageable_pairs(switches: &[f32], stage: Stage) -> Vec<(usize, f32)> {
-    switches
-        .iter()
-        .copied()
-        .enumerate()
-        .filter(|&(_, range)| range > stage.reach)
-        .collect()
+/// The switches inside the declared map's interval, each staged at its exact distance, and the ones
+/// past its reach.
+fn staged(switches: &[RungSwitch], stage: Stage) -> (Vec<RungSwitch>, Vec<RungSwitch>) {
+    (switches.iter()).partition(|switch| switch.at_m <= stage.reach)
 }
 
 /// Which lane the `slot`-th staged pair stands in, out of `staged`: the world Z its two tanks
@@ -127,7 +97,7 @@ fn unstageable_pairs(switches: &[f32], stage: Stage) -> Vec<(usize, f32)> {
 /// Occlusion is angular: a pair at range R covers `atan((z ± h) / R)` about the sight line, and that
 /// span shrinks as R grows — so two pairs at the same lateral offset on the same side always overlap,
 /// the far one hiding inside the near one's span. Standing the NEAREST pair furthest off the line and
-/// each following one nearer to it is what keeps the intervals disjoint for a chain of any depth.
+/// each following one nearer to it is what keeps the intervals disjoint for any number of pairs.
 fn pair_lane_z(slot: usize, staged: usize) -> f32 {
     let magnitude = 2.0 * LANE_OFFSET_M * (staged - slot) as f32 / staged.max(1) as f32;
     if slot.is_multiple_of(2) {
@@ -137,10 +107,10 @@ fn pair_lane_z(slot: usize, staged: usize) -> f32 {
     }
 }
 
-/// The whole scene: the player first, then two tanks per switch in the chain.
+/// The whole scene: the player first, then two tanks per staged switch.
 ///
-/// A pure function of the chain: no window, world or asset load.
-pub(crate) fn layout(switches: &[f32], stage: Stage) -> Vec<ShowcaseTank> {
+/// A pure function of the switches: no window, world or asset load.
+pub(crate) fn layout(switches: &[RungSwitch], stage: Stage) -> Vec<ShowcaseTank> {
     // Down-range is +X and the camera looks along it, so the hull (whose forward is its local −Z,
     // bevy's convention) has to be yawed a quarter turn. The PAIRS keep the identity rotation on
     // purpose: it leaves their longitudinal axis on Z, broadside to the sight line, which is the
@@ -153,24 +123,19 @@ pub(crate) fn layout(switches: &[f32], stage: Stage) -> Vec<ShowcaseTank> {
         name: "Player".to_string(),
         controlled: true,
     }];
-    // `slot` is the position in the STAGED sequence, not the pair's index in the chain — the lanes
-    // must alternate over the pairs that are actually laid out. Keying the lane off `pair` would
-    // put two consecutive staged pairs in the SAME lane the moment a skipped switch fell between
-    // them, which is the occlusion the alternation exists to prevent.
-    let pairs = staged_pairs(switches, stage);
-    let staged = pairs.len();
-    for (slot, pair) in pairs.into_iter().enumerate() {
-        let range = switches[pair];
-        let lane = pair_lane_z(slot, staged);
-        // LEFT is the FINER level, and left is −Z: with +X forward and +Y up, `left = up × forward`
+    let (pairs, _) = staged(switches, stage);
+    for (slot, pair) in pairs.iter().enumerate() {
+        let lane = pair_lane_z(slot, pairs.len());
+        let range = pair.at_m;
+        // LEFT is the FINER rung, and left is −Z: with +X forward and +Y up, `left = up × forward`
         // = Y × X = −Z. Fine on the left every time, so a sweep down the range is read the same way
         // at every pair rather than remembered per pair.
-        for (side, level) in [(-1.0, pair), (1.0, pair + 1)] {
+        for (side, rung) in [(-1.0, pair.from), (1.0, pair.to)] {
             tanks.push(ShowcaseTank {
                 xz: stage.start + Vec2::new(range, lane + side * LATERAL_HALF_M),
                 yaw: Quat::IDENTITY,
-                clamp: Some(level),
-                name: format!("LOD{level} @ {range:.0} m"),
+                clamp: Some(rung),
+                name: format!("LOD{rung} @ {range:.0} m"),
                 controlled: false,
             });
         }
@@ -178,49 +143,41 @@ pub(crate) fn layout(switches: &[f32], stage: Stage) -> Vec<ShowcaseTank> {
     tanks
 }
 
-/// The legend, one line per pair: where it stands, and which two meshes are standing there.
+/// The legend, one line per switch: where its pair stands and which two rungs are standing there,
+/// with the certified deviation a person is asked to judge.
 ///
 /// Written as text rather than logged here so the spawn can emit it beside the tanks it describes —
 /// a legend in a different part of the log from the scene it labels is a legend nobody reads.
-pub(crate) fn legend(switches: &[f32], deviations: &[f32], stage: Stage) -> Vec<String> {
-    let staged = staged_pairs(switches, stage).len();
-    let mut lines: Vec<String> = staged_pairs(switches, stage)
-        .into_iter()
-        .enumerate()
-        .map(|(slot, pair)| {
-            let range = switches[pair];
-            format!(
-                "lod showcase: L{pair}|L{} pair at {range:.1} m, {} of the sight line — \
-                 LEFT L{pair}, RIGHT L{} ({:.3} mm certified deviation)",
-                pair + 1,
-                if pair_lane_z(slot, staged) < 0.0 {
-                    "left"
-                } else {
-                    "right"
-                },
-                pair + 1,
-                *deviations
-                    .get(pair)
-                    .expect("switches and certified deviations come from the same LOD chain"),
-            )
-        })
-        .collect();
-    lines.extend(
-        unstageable_pairs(switches, stage)
-            .into_iter()
-            .map(|(pair, switch)| {
-                format!(
-                    "lod showcase: L{pair}|L{} switches at {switch:.1} m, past this map's {:.0} m \
-             reach — NOT staged, because standing it at the edge would be a different comparison",
-                    pair + 1,
-                    stage.reach,
-                )
-            }),
-    );
-    lines
+pub(crate) fn legend(switches: &[RungSwitch], stage: Stage) -> Vec<String> {
+    let (pairs, unreachable) = staged(switches, stage);
+    let standing = pairs.iter().enumerate().map(|(slot, pair)| {
+        let RungSwitch {
+            from,
+            to,
+            at_m,
+            deviation_mm,
+        } = pair;
+        let side = if pair_lane_z(slot, pairs.len()) < 0.0 {
+            "left"
+        } else {
+            "right"
+        };
+        format!(
+            "lod showcase: L{from}|L{to} pair at {at_m:.1} m, {side} of the sight line — LEFT \
+             L{from}, RIGHT L{to} ({deviation_mm:.3} mm certified deviation)"
+        )
+    });
+    let missing = unreachable.iter().map(|RungSwitch { from, to, at_m, .. }| {
+        format!(
+            "lod showcase: L{from}|L{to} switches at {at_m:.1} m, past this map's {:.0} m reach — NOT \
+             staged, because standing it at the edge would be a different comparison",
+            stage.reach
+        )
+    });
+    standing.chain(missing).collect()
 }
 
-/// Pin every clamped tank's belts to their tank's level, as they appear.
+/// Pin every clamped tank's belts to their tank's rung, as they appear.
 ///
 /// `Added<ShoeBelt>` rather than a sweep: belts arrive when the rig binds, and a rig rebind despawns
 /// them and spawns fresh ones, so the added filter covers the whole lifetime while costing an empty
@@ -276,8 +233,9 @@ fn aim_camera_down_range(
 mod tests {
     use super::*;
 
-    /// The capture owner needs an exact-range comparison; changing map size must stage newly
-    /// reachable switches without moving any of the certificate's distances to an old map edge.
+    /// The capture owner needs an exact-range comparison: changing map size must stage newly
+    /// reachable switches without moving any distance to an old map edge, and each pair must be the
+    /// two rungs that meet at its switch, a skipped rung staged nowhere.
     #[test]
     fn staging_follows_the_declared_extent_without_moving_switches() {
         let extent = |world_size_m| crate::terrain_grid::TerrainExtent {
@@ -285,15 +243,25 @@ mod tests {
             height_offset_m: 0.0,
             height_span_m: 0.0,
         };
-        let switches = [400.0, 1100.0]; // FIXTURE DATA.
-        let narrow = Stage::new(extent(1000.0));
-        let wide = Stage::new(extent(1500.0));
-        assert_eq!(staged_pairs(&switches, narrow), [0]);
-        assert_eq!(staged_pairs(&switches, wide), [0, 1]);
-        let tanks = layout(&switches, wide);
-        assert_eq!(tanks.len(), 5);
-        for (pair, range) in switches.into_iter().enumerate() {
-            assert_eq!(tanks[1 + 2 * pair].xz.x - tanks[0].xz.x, range);
-        }
+        // FIXTURE DATA: no distance selects rung 1.
+        let switches = [(0, 2, 400.0), (2, 3, 1100.0)].map(|(from, to, at_m)| RungSwitch {
+            from,
+            to,
+            at_m,
+            deviation_mm: 1.0,
+        });
+        let pairs = |world_size_m| {
+            let tanks = layout(&switches, Stage::new(extent(world_size_m)));
+            let start = tanks[0].xz.x;
+            let pinned = tanks
+                .iter()
+                .filter_map(|tank| Some((tank.clamp?, tank.xz.x - start)));
+            pinned.collect::<Vec<_>>()
+        };
+        assert_eq!(pairs(1000.0), [(0, 400.0), (2, 400.0)]);
+        assert_eq!(
+            pairs(1500.0),
+            [(0, 400.0), (2, 400.0), (2, 1100.0), (3, 1100.0)]
+        );
     }
 }

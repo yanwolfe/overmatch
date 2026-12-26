@@ -12,8 +12,8 @@
 //! # What is here, and what is not
 //!
 //! The PHASE LAW is not here. Which angle a road wheel, an idler or a sprocket must carry for a
-//! given belt travel — the three rolling radii, the sprocket's tooth lock, the tooth-tip phase
-//! measured off the mesh, and the pose composition that survives a baked flip — all lives in
+//! given belt travel — the three rolling radii, the sprocket's tooth lock and its seat under the
+//! first shoe, and the pose composition that survives a baked flip — all lives in
 //! [`crate::track::gear_phase`], shared verbatim with the game's `track::view`. Read that module for
 //! the derivation and its receipts; what follows is only what BINDING the sandbox's scene needs.
 //!
@@ -50,10 +50,11 @@
 
 use bevy::prelude::*;
 
-use crate::track::gear_phase::{GearFrame, hull_from_parent, spin_angle, tooth_angle};
+use crate::track::gear_phase::{GearFrame, hull_from_parent, spin_angle, sprocket_angle};
 
 use super::{Hull, ONE_HULL, Side, StationAddress, Suspension, VizLayers};
 use crate::kind::Kind;
+use crate::spec::{RoadwheelSpec, TankSpec};
 
 pub(crate) fn plugin(app: &mut App) {
     app.add_systems(
@@ -74,15 +75,28 @@ pub(crate) fn plugin(app: &mut App) {
 // The bound nodes
 // ---------------------------------------------------------------------------------------------
 
-/// What a bound glb node is, which decides how its rotation is derived.
+/// What the sheet names a running-gear node as.
 ///
 /// Shared with mesh layering so the authored running gear is excluded from static hull layers.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum GearRole {
-    /// A sprung road wheel: rises and falls with its suspension station, rolls on the shoe faces.
-    Road,
-    /// The drive sprocket: hull-fixed, TOOTH-LOCKED to the belt (see the module doc).
+#[derive(Clone, Copy)]
+pub(super) enum AuthoredGear<'a> {
+    Road(&'a RoadwheelSpec),
     Sprocket,
+    Idler,
+}
+
+/// What a bound glb node is, with what its pose is derived from.
+#[derive(Clone, Copy)]
+enum GearRole {
+    /// A sprung road wheel: rises and falls with its suspension carrier `station`, rolls on the shoe
+    /// faces at its tread's radius (m).
+    Road {
+        station: Entity,
+        rolling_radius: f32,
+    },
+    /// The drive sprocket: hull-fixed, TOOTH-LOCKED to the belt (see the module doc), at the sheet's
+    /// place for the list's first shoe (rad).
+    Sprocket { first_shoe: f32 },
     /// The idler: hull-fixed, wrapped, so it turns at the pin-line radius.
     Idler,
 }
@@ -97,30 +111,26 @@ pub(super) struct GearNode {
     role: GearRole,
     /// The checked authored parent-space pose shared with the game's track view.
     frame: GearFrame,
-    /// Road wheels only: the suspension station whose `dy` this node rides.
-    station: Option<Entity>,
-    /// Sprockets only: the side-plane angle at which this mesh carries a tooth TIP in its authored
-    /// rest pose, from the tank sheet. Unused by the rolling roles.
-    tooth_tip: f32,
-    /// A roadwheel's authored rolling radius; unused for hull-fixed roles.
-    rolling_radius: f32,
 }
 
-/// The running-gear role explicitly addressed by the spec, shared with mesh layering.
-pub(super) fn authored_gear(spec: &crate::spec::TankSpec, name: &str) -> Option<(Side, GearRole)> {
+/// The running-gear node explicitly addressed by the spec, shared with mesh layering.
+pub(super) fn authored_gear<'a>(
+    spec: &'a TankSpec,
+    name: &str,
+) -> Option<(Side, AuthoredGear<'a>)> {
     if let Some(wheel) = spec.roadwheels.iter().find(|wheel| wheel.node == name) {
         let side = match wheel.side {
             crate::tank::TrackSide::Left => Side::Left,
             crate::tank::TrackSide::Right => Side::Right,
         };
-        return Some((side, GearRole::Road));
+        return Some((side, AuthoredGear::Road(wheel)));
     }
-    for (nodes, role) in [
-        (&spec.track.sprocket.nodes, GearRole::Sprocket),
-        (&spec.track.idler.nodes, GearRole::Idler),
+    for (nodes, gear) in [
+        (&spec.track.sprocket.nodes, AuthoredGear::Sprocket),
+        (&spec.track.idler.nodes, AuthoredGear::Idler),
     ] {
         if let Some(side) = nodes.side_of(name) {
-            return Some((Side::ALL[side], role));
+            return Some((Side::ALL[side], gear));
         }
     }
     None
@@ -143,59 +153,50 @@ fn bind_gear_nodes(
     let (hull, kind) = hull.single().expect(ONE_HULL);
     let sheet = kind.sheet();
     for (entity, name, local) in &unbound {
-        let Some((side, role)) = authored_gear(sheet, name.as_str()) else {
+        let Some((side, gear)) = authored_gear(sheet, name.as_str()) else {
             continue;
         };
         // The node must live under the hull body — the rig's own frame. A node found anywhere else
-        // is not part of this tank (a stray template, another scene), and writing hull-local travel
+        // is not part of this tank (another scene's), and writing hull-local travel
         // into it would fling it across the world.
         let Some(hull_from_parent) = hull_from_parent(entity, hull, &parents, &transforms) else {
             continue;
         };
         let frame = GearFrame::new(*local, hull_from_parent)
             .unwrap_or_else(|fault| panic!("{}: running-gear node {name}: {fault}", kind.file()));
-        let station = if role == GearRole::Road {
-            let mut matches = stations
-                .iter()
-                .filter(|(_, address, _)| address.0 == name.as_str());
-            let (station, _, suspension) = matches.next().expect(
-                "every spec roadwheel spawns its addressed suspension carrier with the hull",
-            );
-            assert!(
-                matches.next().is_none(),
-                "one suspension carrier is spawned per spec roadwheel address"
-            );
-            // ASSUMED numerical tolerance: a millimetre of slack for the scene/bake f32 transform round trip.
-            let residual = suspension
-                .pivot_local
-                .distance(hull_from_parent.transform_point3(local.translation));
-            assert!(
-                residual <= 1e-3,
-                "running gear: {name} scene/bake station residual {residual} m exceeds the transform round-trip tolerance"
-            );
-            Some(station)
-        } else {
-            None // Hull-fixed sprockets and idlers have no suspension travel.
-        };
-        let tooth_tip = sheet.track.sprocket.tooth_tip_rad.get(side);
-        let rolling_radius = if role == GearRole::Road {
-            (sheet.roadwheels.iter())
-                .find(|wheel| wheel.node == name.as_str())
-                .expect("authored_gear resolved this declared roadwheel")
-                .tread
-                .radius
-        } else {
-            0.0
-        }; // Hull-fixed roles use their own pin/tooth law.
-        commands.entity(entity).insert((
-            GearNode {
-                side,
-                role,
-                frame,
-                station,
-                tooth_tip,
-                rolling_radius,
+        let role = match gear {
+            AuthoredGear::Road(wheel) => {
+                let mut matches = stations
+                    .iter()
+                    .filter(|(_, address, _)| address.0 == name.as_str());
+                let (station, _, suspension) = matches.next().expect(
+                    "every spec roadwheel spawns its addressed suspension carrier with the hull",
+                );
+                assert!(
+                    matches.next().is_none(),
+                    "one suspension carrier is spawned per spec roadwheel address"
+                );
+                // ASSUMED numerical tolerance: a millimetre of slack for the scene/bake f32 transform
+                // round trip.
+                let residual = suspension
+                    .pivot_local
+                    .distance(hull_from_parent.transform_point3(local.translation));
+                assert!(
+                    residual <= 1e-3,
+                    "running gear: {name} scene/bake station residual {residual} m exceeds the transform round-trip tolerance"
+                );
+                GearRole::Road {
+                    station,
+                    rolling_radius: wheel.tread.radius,
+                }
+            }
+            AuthoredGear::Sprocket => GearRole::Sprocket {
+                first_shoe: sheet.track.sprocket.first_shoe_rad.get(side),
             },
+            AuthoredGear::Idler => GearRole::Idler,
+        };
+        commands.entity(entity).insert((
+            GearNode { side, role, frame },
             // EXPLICIT, never `Inherited`: the `2` layer is the running gear's own switch, and it
             // is seeded here as well as in `apply_mesh_visibility` so a freshly-bound node is correct
             // on the very frame it appears — before that every-frame mirror next runs and takes over
@@ -237,19 +238,19 @@ fn drive_running_gear(
         }
         let travel = drive.sides[node.side.index()].phase;
         let (dy, angle) = match node.role {
-            GearRole::Road => (
+            GearRole::Road {
+                station,
+                rolling_radius,
+            } => (
                 stations
-                    .get(
-                        node.station
-                            .expect("a roadwheel binds its authored suspension station"),
-                    )
+                    .get(station)
                     .expect("the sandbox's bound suspension carrier lives with its hull")
                     .dy,
-                spin_angle(travel, node.rolling_radius),
+                spin_angle(travel, rolling_radius),
             ),
-            GearRole::Sprocket => (
+            GearRole::Sprocket { first_shoe } => (
                 0.0,
-                tooth_angle(
+                sprocket_angle(
                     travel,
                     geom.pitch,
                     geom.teeth,
@@ -257,7 +258,7 @@ fn drive_running_gear(
                     // count live, which moves the sprocket's pitch circle and with it the tangent
                     // point zero phase seats pin 0 on.
                     geom.belt_origin_angle(node.side),
-                    node.tooth_tip,
+                    first_shoe,
                 ),
             ),
             // WRAPPED, not rolled over, so it turns at the pin line (see the module doc).
@@ -282,19 +283,19 @@ mod tests {
         spec.roadwheels[0].side = crate::tank::TrackSide::Right;
         spec.track.sprocket.nodes.left = "drive-a".into();
         spec.track.idler.nodes.right = "tension-a".into();
-        assert_eq!(
-            authored_gear(&spec, "axle-a"),
-            Some((Side::Right, GearRole::Road))
-        );
-        assert_eq!(
+        let Some((Side::Right, AuthoredGear::Road(wheel))) = authored_gear(&spec, "axle-a") else {
+            panic!("a right road wheel");
+        };
+        assert_eq!(wheel.node, "axle-a");
+        assert!(matches!(
             authored_gear(&spec, "drive-a"),
-            Some((Side::Left, GearRole::Sprocket))
-        );
-        assert_eq!(
+            Some((Side::Left, AuthoredGear::Sprocket))
+        ));
+        assert!(matches!(
             authored_gear(&spec, "tension-a"),
-            Some((Side::Right, GearRole::Idler))
-        );
-        assert_eq!(authored_gear(&spec, &old), None);
-        assert_eq!(authored_gear(&spec, "decoration"), None);
+            Some((Side::Right, AuthoredGear::Idler))
+        ));
+        assert!(authored_gear(&spec, &old).is_none());
+        assert!(authored_gear(&spec, "decoration").is_none());
     }
 }

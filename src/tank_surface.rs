@@ -18,8 +18,9 @@
 //!   [`MeshTag`] naming its rest frame. A primitive whose material names none (decor, proxies, a
 //!   crew witness), or that glTF leaves unnamed, wears its own look through a surface material too
 //!   ([`own_material`]), so it receives the terrain shadow (`terrain_shadow`) like the rest of the
-//!   tank. The shoe template's subtree is the track's (`link_view::template_node`) and keeps its
-//!   `StandardMaterial`, which the belt reads off it and draws.
+//!   tank. A bare track shoe and all that hangs under it is the track's
+//!   (`track::link_view::TrackShoes`), hidden as it lands, and keeps its `StandardMaterial`: the belt
+//!   draws the shoe.
 //!
 //! # Invariants
 //!
@@ -75,7 +76,7 @@ use serde::de::{self, Deserializer};
 
 use crate::assets::PresentationLoads;
 use crate::keyed_map::KeyedMap;
-use crate::kind::{Kind, Looks};
+use crate::kind::{Kind, Look, Looks};
 use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
 use crate::substances::SubstanceRegistry;
@@ -778,8 +779,16 @@ pub(crate) fn worn_visuals(document: &gltf::Document) -> BTreeMap<&'static str, 
 /// The view tree a dress reads.
 #[derive(SystemParam)]
 pub(crate) struct ViewTree<'w, 's> {
-    roots: Query<'w, 's, (&'static WorldAssetRoot, &'static Kind), With<crate::tank::Tank>>,
-    children: Query<'w, 's, &'static Children>,
+    roots: Query<
+        'w,
+        's,
+        (
+            &'static WorldAssetRoot,
+            &'static Kind,
+            Option<&'static Look>,
+        ),
+        With<crate::tank::Tank>,
+    >,
     parents: Query<'w, 's, &'static ChildOf>,
     names: Query<'w, 's, &'static Name>,
     transforms: Query<'w, 's, &'static Transform>,
@@ -809,25 +818,25 @@ impl Dress<'_, '_> {
     /// Dress the tank view rooted at `root` (module doc), `landed` the entities of its scene: the
     /// game hangs primitives of its own under a root too. Not a tank, or no scene: nothing.
     pub(crate) fn vehicle(&mut self, root: Entity, landed: &[Entity]) {
-        let Ok((scene, kind)) = self.tree.roots.get(root) else {
+        let Ok((scene, kind, look)) = self.tree.roots.get(root) else {
             return;
         };
+        let shoes = look
+            .expect("a tank takes its look with its scene, in one batch (`kind::look`)")
+            .shoes();
         let (scene, kind) = (scene.0.id(), kind.share());
         let articulated: HashSet<&str> = kind.sheet().articulated_nodes().collect();
         let articulated = |name: &str| articulated.contains(name);
 
-        let template: HashSet<Entity> = crate::track::link_view::find_template(
-            landed.iter().copied(),
-            &self.tree.parents,
-            &self.tree.names,
-        )
-        .into_iter()
-        .flat_map(|template| self.tree.children.iter_descendants(template))
-        .collect();
+        let under_a_shoe = |entity: Entity| {
+            (self.tree.parents.iter_ancestors(entity))
+                .take_while(|node| *node != root)
+                .any(|node| (self.tree.names.get(node)).is_ok_and(|name| shoes.lists(name)))
+        };
         let mut worn: Vec<(Entity, Handle<StandardMaterial>, &'static str)> = Vec::new();
         let mut own: Vec<(Entity, Handle<StandardMaterial>)> = Vec::new();
         for &entity in landed {
-            if template.contains(&entity) {
+            if under_a_shoe(entity) {
                 continue;
             }
             let Ok((material, name)) = self.tree.primitives.get(entity) else {
@@ -1139,6 +1148,8 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
+    use crate::track::link_view::TrackShoes;
+    use crate::track::side::PerSide;
 
     /// Equal axis lengths do not imply orthogonal axes. The surface shader relies on a rigid
     /// frame up to uniform scale, or multiplying its normal by the row changes the lighting.
@@ -1567,9 +1578,9 @@ mod tests {
         decor: Entity,
         /// glTF gave its material no name.
         unnamed: Entity,
-        /// The shoe template's primitive, under the template node beside its start pin; its
-        /// material names a visual, as the shoe's might.
-        shoe: Entity,
+        /// A primitive on each listed shoe's node, and one on a node under a shoe; their material
+        /// names a visual, as a shoe's might.
+        shoes: [Entity; 3],
         /// Every entity of the scene.
         landed: Vec<Entity>,
         /// Hung under the root by the game, no part of the scene; its material names a visual.
@@ -1577,8 +1588,8 @@ mod tests {
     }
 
     /// A root with two nodes, the outer moved, the inner holding the worn, decor and unnamed
-    /// primitives; the shoe template beside them; and a primitive that is not the scene's.
-    /// `materials` are the worn, decor, unnamed and shoe primitives' glb materials, in that order.
+    /// primitives; two bare shoes beside them; and a primitive that is not the scene's. `materials`
+    /// are the worn, decor, unnamed and shoe primitives' glb materials, in that order.
     fn spawn_view(
         app: &mut App,
         scene: &Handle<WorldAsset>,
@@ -1592,11 +1603,14 @@ mod tests {
             .find(|name| registry.visual(name).is_some())
             .expect("fixture data: a material naming a visual");
         let world = app.world_mut();
+        let listed = ["Plain", "Horned"].map(|node| (node, vec![PerSide::default()]));
+        let shoes = TrackShoes::fixture(listed.into(), shoe.clone());
         let root = world
             .spawn((
                 crate::tank::Tank,
                 crate::kind::fixture().share(),
                 WorldAssetRoot(scene.clone()),
+                Look::fixture(scene.clone(), shoes),
             ))
             .id();
         let outer = world
@@ -1628,32 +1642,27 @@ mod tests {
             }
             primitive.id()
         };
-        let template = world
-            .spawn((
-                Name::new(crate::track::link_view::LINK_NODE),
-                Transform::IDENTITY,
-                ChildOf(root),
-            ))
-            .id();
-        let pin = world
-            .spawn((
-                Name::new(crate::track::link_view::PIN_START_NODE),
-                Transform::IDENTITY,
-                ChildOf(template),
-            ))
-            .id();
+        let bare = |world: &mut World, name: &'static str, parent: Entity| {
+            let node = (Name::new(name), Transform::IDENTITY, ChildOf(parent));
+            world.spawn(node).id()
+        };
+        let plain = bare(world, "Plain", root);
+        let horned = bare(world, "Horned", root);
+        let nodes = [plain, horned, bare(world, "Lug", plain)];
         let hung = primitive(world, root, worn, Some(worn_name));
         let worn = primitive(world, inner, worn, Some(worn_name));
         let decor = primitive(world, inner, decor, Some("not a material"));
         let unnamed = primitive(world, inner, unnamed, None);
-        let shoe = primitive(world, template, shoe, Some(worn_name));
+        let shoes = nodes.map(|node| primitive(world, node, shoe, Some(worn_name)));
+        let mut landed = vec![outer, inner, worn, decor, unnamed];
+        landed.extend(nodes.into_iter().chain(shoes));
         View {
             root,
             worn,
             decor,
             unnamed,
-            shoe,
-            landed: vec![outer, inner, template, pin, worn, decor, unnamed, shoe],
+            shoes,
+            landed,
             hung,
         }
     }
@@ -1661,14 +1670,14 @@ mod tests {
     /// THE DRESS SWAPS EVERY DRAWN PRIMITIVE, ONCE PER VEHICLE, UNDER THE TERRAIN SHADOW. A
     /// primitive whose material names a visual leaves its standard material for a surface material
     /// and is tagged with its rest row, the node chain's translation; one whose material names none,
-    /// or has no name, wears its own look through a surface material, untagged; the shoe template's
-    /// primitive keeps its standard material, which the belt reads, whatever its material is named,
-    /// and so does a primitive under the root that is not the scene's.
-    /// Every surface binds the world's terrain shadow, so no part of the tank draws lit inside a
-    /// hill's shadow. A second instance of the vehicle shares the first's materials and rest table
-    /// and finds the same row by node path. A mutant that left decor or an unnamed primitive in its
-    /// standard material, dressed the template, bound no shadow, tagged row 0, rebuilt the table per
-    /// instance or minted a material per instance fails here.
+    /// or has no name, wears its own look through a surface material, untagged; every primitive under
+    /// a bare shoe keeps its standard material, whatever that is named, and so does a primitive under
+    /// the root that is not the scene's. Every surface binds the world's terrain shadow, so no part
+    /// of the tank draws lit inside a hill's shadow. A second instance of the vehicle shares the
+    /// first's materials and rest table and finds the same row by node path. A mutant that left decor
+    /// or an unnamed primitive in its standard material, dressed any listed shoe but the first, bound
+    /// no shadow, tagged row 0, rebuilt the table per instance or minted a material per instance
+    /// fails here.
     #[test]
     fn the_dress_swaps_worn_primitives_and_shares_one_material_per_vehicle() {
         let mut app = dress_app();
@@ -1732,10 +1741,9 @@ mod tests {
                 );
                 assert!(world.get::<MeshTag>(own).is_none(), "{what}: untagged");
             }
-            for (kept, what) in [
-                (view.shoe, "the shoe template"),
-                (view.hung, "what the game hung under the tank"),
-            ] {
+            let shoes = view.shoes.map(|shoe| (shoe, "a bare shoe's subtree"));
+            let hung = (view.hung, "what the game hung under the tank");
+            for (kept, what) in shoes.into_iter().chain([hung]) {
                 assert!(
                     world
                         .get::<MeshMaterial3d<StandardMaterial>>(kept)

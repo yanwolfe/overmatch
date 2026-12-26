@@ -20,7 +20,7 @@ use crate::track::transmission::TransmissionParams;
 
 mod embedding;
 #[cfg(test)]
-mod fixture;
+pub(crate) mod fixture;
 /// The one finding shape every stage of the asset door emits.
 mod report;
 
@@ -2540,6 +2540,9 @@ mod tests {
                 ("colliders", "Proxy"),
                 ("roadwheels[0].node", "Station_L"),
                 ("roadwheels[1].node", "Station_R"),
+                ("track.shoes[0].node", "Shoe"),
+                ("track.shoes[0].pin_end", "Shoe_End"),
+                ("track.shoes[0].pin_start", "Shoe_Start"),
                 ("weapons[\"Main\"].muzzle", "Muzzle"),
                 ("weapons[\"Main\"].barrel", "Recoil"),
                 ("turret.node", "Turret_Yaw"),
@@ -3024,6 +3027,26 @@ mod tests {
             render(&findings)
         );
         assert!(findings.iter().any(|f| f.subject.name == "Station_L"));
+
+        // The belt lays a shoe's vertices as its mesh stores them, so a scale above it is lost.
+        let (nodes, spec) = sound_vehicle();
+        let shoes = [
+            Node::new("Rack").scaled([1.0, 1.5, 1.0]),
+            Node::new("Scaled").child_of("Rack"),
+            Node::new("Scaled_Start").child_of("Scaled"),
+            Node::new("Scaled_End").child_of("Scaled"),
+        ];
+        let nodes: Vec<Node> = nodes.into_iter().chain(shoes).collect();
+        let listed = spec.replace("\"Shoe", "\"Scaled");
+        assert_ne!(listed, spec, "the sheet lists a shoe");
+        let findings = verify("scaled-shoe", &nodes, &listed);
+        assert_eq!(
+            refusals(&findings),
+            ["L2.UNIT_SCALE"],
+            "{}",
+            render(&findings)
+        );
+        assert_eq!(findings[0].subject.name, "Rack");
     }
 
     /// A BALLISTIC NODE IS UNIT-SCALE OR IT IS REFUSED, BY NAME.

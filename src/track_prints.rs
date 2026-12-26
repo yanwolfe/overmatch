@@ -9,10 +9,11 @@
 //!
 //! # The pipeline
 //!
-//! 1. **The stamp** ([`stamp`]). Once a kind's look is made (`kind::look`), its authored shoe's
-//!    underside is baked at full detail into a height-and-coverage stamp in its canonical frame,
-//!    then pooled to the near store's texel: one stamp a shoe ([`Shoes`]). The left shoe is the
-//!    right's genuine mirror (`link_view::mirrored_mesh`), so it reads the same stamp mirrored.
+//! 1. **The stamp** ([`stamp`]). Once a kind's look is made (`kind::look`), the underside of each
+//!    authored shoe its track lists is baked at full detail into a height-and-coverage stamp in its
+//!    canonical frame, then pooled to the near store's texel: one stamp a shoe ([`Shoes`]), and each
+//!    link lays the stamp of the shoe it wears. The left shoe is the right's genuine mirror
+//!    (`link_view::mirrored_mesh`), so it reads the same stamp mirrored.
 //! 2. **The stamper** ([`stamper`], [`stamp_shoes`]). Every frame, after transform propagation,
 //!    each shoe of every belt the conformed belt view drew is read at its drawn pose; a grounded
 //!    one is stamped as its press deepens over one pitch of travel, and again whenever it has slid
@@ -65,7 +66,7 @@ use crate::settings::{Settings, TrackPrintRange, TrackPrintRelief};
 use crate::tank::Tank;
 use crate::terrain_blend::{TerrainBlendParams, TerrainMaterial};
 use crate::terrain_grid::HeightGrid;
-use crate::track::link_view::{BeltFrames, LinkTemplate, ShoeBelt};
+use crate::track::link_view::{BeltFrames, LinkFrame, ShoeBelt, TrackShoes};
 use crate::track::side::Side;
 use crate::view::PlayerView;
 
@@ -129,12 +130,12 @@ fn print_appearance() -> &'static PrintAppearance {
     &DATA
 }
 
-/// The baked shoes, pooled to the near store's texel, each found by its authored mesh, which is an
-/// asset of its own kind's view glb: no two kinds share an entry.
+/// The baked shoes, pooled to the near store's texel.
 #[derive(Default)]
 struct Shoes {
     stamps: Vec<ClearanceStamp>,
-    of_mesh: HashMap<AssetId<Mesh>, u8>,
+    /// Per track ([`TrackShoes::id`], which no two kinds share), the stamp of each entry of its list.
+    of_track: HashMap<AssetId<Mesh>, Vec<u8>>,
 }
 
 /// The prints' CPU half: the baked shoes, the stores and each tank's shoe memory, plus the GPU
@@ -383,35 +384,60 @@ pub(crate) fn relief_params(relief: TrackPrintRelief, range: TrackPrintRange) ->
     )
 }
 
-/// Bake the shoe of every look made since the last run, before any belt of it is stamped.
+/// Bake the shoes of every look made since the last run, before any belt of it is stamped.
 fn bake_shoes(mut prints: ResMut<TrackPrints>, looks: Res<Looks>, meshes: Res<Assets<Mesh>>) {
     for (_, look) in looks.made() {
-        let shoe = look.shoe();
-        if prints.shoes.of_mesh.contains_key(&shoe.id()) {
-            continue;
+        let track = look.shoes();
+        if !prints.shoes.of_track.contains_key(&track.id()) {
+            prints.shoes.bake(track, &meshes);
         }
-        let index = u8::try_from(prints.shoes.stamps.len()).expect("fewer than 256 kinds ship");
-        prints.shoes.stamps.push(bake_shoe(shoe, &meshes));
-        prints.shoes.of_mesh.insert(shoe.id(), index);
     }
 }
 
-/// The stamp of `template`'s shoe, which its look's certification found loaded, with finite
-/// `Float32x3` positions and complete triangles indexing only them
-/// (`track::belt_draw::certify_template`). A shoe whose underside covers no print cell is refused
-/// here, the first reader of its underside, in every build.
-fn bake_shoe(template: &LinkTemplate, meshes: &Assets<Mesh>) -> ClearanceStamp {
-    let shoe = template.shoe_mesh(Side::Right);
-    let mesh = meshes
-        .get(shoe)
-        .expect("a made look's shoe was certified loaded, and the look holds it");
-    let frame = template.frame(Side::Right);
+impl Shoes {
+    /// Bake every shoe `track` lists, once however often it comes round.
+    fn bake(&mut self, track: &TrackShoes, meshes: &Assets<Mesh>) {
+        let mut baked: HashMap<AssetId<Mesh>, u8> = HashMap::new();
+        let mut worn = Vec::new();
+        for (index, handle) in track.rung_meshes(0, Side::Right).enumerate() {
+            let stamp = *baked.entry(handle.id()).or_insert_with(|| {
+                let mesh = (meshes.get(handle))
+                    .expect("a made look's shoes were certified loaded, and the look holds them");
+                let stamp = bake_shoe(mesh, track.frame(Side::Right)).unwrap_or_else(|| {
+                    panic!(
+                        "{:?}: track.shoes[{index}]: its underside covers no print cell; export the \
+                         shoe with its ground face toward the canonical outside",
+                        track.file(),
+                    )
+                });
+                self.stamps.push(stamp);
+                u8::try_from(self.stamps.len() - 1).expect("the shipped tanks list at most 256 shoes")
+            });
+            worn.push(stamp);
+        }
+        self.of_track.insert(track.id(), worn);
+    }
+
+    /// The stamp each link of a belt of `track` presses, with its index: the shoe the link wears. The
+    /// track is looked up once for the whole belt.
+    fn pressed_by<'s>(&'s self, track: &TrackShoes) -> impl Fn(usize) -> (u8, &'s ClearanceStamp) {
+        let stamps = (self.of_track.get(&track.id()))
+            .expect("`bake_shoes`, just before, baked the shoes of every look that stands");
+        move |link| {
+            let index = stamps[track.worn_by(link)];
+            (index, &self.stamps[usize::from(index)])
+        }
+    }
+}
+
+/// The stamp of the shoe `mesh`, laid by `frame`, which its look's certification found with finite
+/// `Float32x3` positions and complete triangles indexing only them (`track::belt_draw::certify`);
+/// `None` where its underside covers no print cell.
+fn bake_shoe(mesh: &Mesh, frame: LinkFrame) -> Option<ClearanceStamp> {
     let Some(VertexAttributeValues::Float32x3(positions)) =
         mesh.attribute(Mesh::ATTRIBUTE_POSITION)
     else {
-        panic!(
-            "a certified shoe carries Float32x3 positions (`track::belt_draw::certify_template`)"
-        );
+        panic!("a certified shoe carries Float32x3 positions (`track::belt_draw::certify`)");
     };
     let canonical: Vec<Vec3> = positions
         .iter()
@@ -429,14 +455,7 @@ fn bake_shoe(template: &LinkTemplate, meshes: &Assets<Mesh>) -> ClearanceStamp {
         .map(|tri| tri.map(|i| canonical[i]))
         .collect();
     let started = Instant::now();
-    let Some(baked) = stamp::bake(&triangles) else {
-        panic!(
-            "{:?}: track shoe `{}`: its underside covers no print cell; export the shoe with its \
-             ground face toward the canonical outside",
-            shoe.path(),
-            crate::track::link_view::LINK_NODE,
-        );
-    };
+    let baked = stamp::bake(&triangles)?;
     let pooled = ClearanceStamp::pooled(&baked, NEAR_TEXEL_M);
     let elapsed = started.elapsed();
     let relief = baked
@@ -447,10 +466,9 @@ fn bake_shoe(template: &LinkTemplate, meshes: &Assets<Mesh>) -> ClearanceStamp {
         .map_or(0.0, |h| f32::from(h) * baked.height_scale_m);
     let (low, high) = baked.bounds();
     info!(
-        "track prints: the stamp of shoe {:?} baked from {} triangles into {}x{} cells of {} mm \
+        "track prints: a shoe's stamp baked from {} triangles into {}x{} cells of {} mm \
          ({:.3} x {:.3} m, relief {:.1} mm, {:.0} % covered) and pooled to the near texel in {} µs \
          MEASURED",
-        shoe.path(),
         baked.triangles,
         baked.size.x,
         baked.size.y,
@@ -462,7 +480,7 @@ fn bake_shoe(template: &LinkTemplate, meshes: &Assets<Mesh>) -> ClearanceStamp {
             / baked.coverage.len() as f32,
         elapsed.as_micros(),
     );
-    pooled
+    Some(pooled)
 }
 
 /// Whether a root moved from `previous` to `now` in a way no frame of motion does: the track
@@ -542,20 +560,19 @@ fn stamp_shoes(
             .inverse();
         let side = belt.side();
         let mirrored = side == Side::Left;
-        let to_mesh = belt.shoe().frame(side).canonical_to_mesh();
-        let index = *(shoes.of_mesh.get(&belt.shoe().id()))
-            .expect("`bake_shoes`, just before, baked the shoe of every look that stands");
-        let shoe = &shoes.stamps[usize::from(index)];
-        let bounds = shoe.bounds(mirrored);
+        let track = belt.shoes();
+        let to_mesh = track.frame(side).canonical_to_mesh();
+        let pressed = shoes.pressed_by(track);
         let belt_pose = at.affine();
         for link in 0..frames.count() {
             let key = ShoeKey::new(entity, link);
+            let (index, shoe) = pressed(link);
             // The belt's `GlobalTransform` times the link's table pose: the transform the belt's
             // vertex shader applies to this shoe.
             let global = belt_pose * frames.pose(link);
             let Some(contact) = stamper::contact(
                 global * to_mesh,
-                bounds,
+                shoe.bounds(mirrored),
                 shoe.datum_y(),
                 law.contact_m,
                 ground,
@@ -665,11 +682,11 @@ pub(crate) fn composed(world: &World) -> bool {
         || world.contains_resource::<GroundTypes>()
 }
 
-/// Whether `shoe` is baked, so that a belt of it can press a print.
+/// Whether `track`'s shoes are baked, so that a belt of them can press prints.
 #[cfg(test)]
-pub(crate) fn baked(world: &World, shoe: &LinkTemplate) -> bool {
+pub(crate) fn baked(world: &World, track: &TrackShoes) -> bool {
     let prints = world.resource::<TrackPrints>();
-    prints.shoes.of_mesh.contains_key(&shoe.id())
+    prints.shoes.of_track.contains_key(&track.id())
 }
 
 /// The system set every prints system runs in, in `PostUpdate` after the drawn poses propagate.
@@ -793,8 +810,8 @@ mod tests {
         assert!(world.resource::<PrintWrites>().0.is_empty());
     }
 
-    /// ADR-0034, TANKS ARE DATA: the prints' laws take every vehicle's geometry from its shoe
-    /// template and its mass and footprint from its data, and nothing else, so no line of their
+    /// ADR-0034, TANKS ARE DATA: the prints' laws take every vehicle's geometry from its shoes and
+    /// its mass and footprint from its data, and nothing else, so no line of their
     /// code may name a vehicle. The names are every shipped kind's id and its alphabetic stem, so a
     /// tank joins the check by existing. Comments are prose and are skipped; a string or an
     /// identifier carrying a name — a branch on one, a per-tank constant — fails.
@@ -1113,6 +1130,42 @@ mod tests {
                 "{share} of the way from the {a} m texel to the {b} m one, the shader draws \
                  {drawn} m, not their mix {mixed} m"
             );
+        }
+    }
+
+    /// EACH LINK PRESSES THE SHOE IT WEARS, turn after turn of the list ([`stamp_shoes`]); a shoe
+    /// listed twice is baked once, and a second track's stamps leave the first's alone. Mutant: one
+    /// stamp a track, or a stamp found by the link's number or by the order of baking.
+    #[test]
+    fn every_link_presses_the_stamp_of_its_own_shoe() {
+        use crate::track::side::PerSide;
+
+        let mut meshes = Assets::<Mesh>::default();
+        // FIXTURE: flat soles told apart by the height each is drawn at, m.
+        let mut sole = |height: f32| {
+            let mesh = Plane3d::default().mesh().size(0.2, 0.1).build();
+            let mesh = meshes.add(mesh.translated_by(Vec3::Y * height));
+            vec![PerSide::new(mesh.clone(), mesh)]
+        };
+        let (plain, horned, other) = (sole(0.0), sole(0.5), sole(1.0));
+        let listed = vec![("A", plain.clone()), ("A", plain), ("B", horned)];
+        let mut shoes = Shoes::default();
+        let tracks = [listed, vec![("C", other)]].map(|listed| {
+            let track = TrackShoes::fixture(listed, Handle::default());
+            shoes.bake(&track, &meshes);
+            track
+        });
+        assert_eq!(shoes.stamps.len(), 3, "one stamp a shoe");
+        for (track, heights) in tracks.iter().zip([vec![0.0_f32, 0.0, 0.5], vec![1.0]]) {
+            let pressed = shoes.pressed_by(track);
+            for (link, height) in heights.iter().chain(&heights).enumerate() {
+                let sole = pressed(link).1.datum_y();
+                // Interpolated over the sole's triangles, so equal to rounding alone.
+                assert!(
+                    (sole - height).abs() < 1.0e-3,
+                    "link {link}: {sole} m, not {height} m"
+                );
+            }
         }
     }
 

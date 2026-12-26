@@ -1,7 +1,7 @@
 //! The sandbox's adapter onto the shared TRACK-LINK render layer ([`crate::track::link_view`]).
 //!
-//! Everything about the shoe itself — reading the glb's `Link`, hiding it, the scale
-//! contract, the canonical pin frame, the mirrored left-side mesh, the frame table and its
+//! Everything about the shoes themselves — reading them off the glb, hiding them there, the scale
+//! contract, the canonical pin frame, the mirrored left-side meshes, the frame table and its
 //! phase-rotated link↔station map, and the belt's GPU draw — lives in the shared modules, because
 //! the game draws the SAME shoes from the SAME [`Look`] and two copies of that is two answers to
 //! "what does this tank's track look like".
@@ -22,8 +22,8 @@ use super::{ConformedBelts, Hull, ONE_HULL, PerSide, Side, VizLayers};
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<LinkPool>()
-        // The belts' draw and the glb shoe's hiding: shared with the game, mounted once per binary.
-        .add_plugins(crate::track::link_view::template_plugin)
+        // The belts' draw and the bare shoes' hiding: shared with the game, mounted once per binary.
+        .add_plugins(crate::track::link_view::plugin)
         .add_systems(
             Update,
             (
@@ -59,13 +59,13 @@ fn sync_link_pool(
     let (hull, kind) = hull.single().expect(ONE_HULL);
     let geom = kind.running_gear().geometry();
     let look = (look.single()).expect("the sandbox shows one tank model");
-    let (shoe, want) = (look.shoe(), geom.link_count);
+    let (shoes, want) = (look.shoes(), geom.link_count);
     for side in Side::ALL {
         let slot = pool.0.get_mut(side);
         match *slot {
             None => {
-                let frames = BeltFrames::new(shoe.frame(side), geom.link_center_x(side), want);
-                let draw = assets.draw(shoe, side, &frames);
+                let frames = BeltFrames::new(shoes.frame(side), geom.link_center_x(side), want);
+                let draw = assets.draw(shoes, side, &frames);
                 *slot = Some(spawn_belt(&mut commands, look, side, hull, frames, draw));
             }
             Some(belt) => {
@@ -76,7 +76,7 @@ fn sync_link_pool(
                     continue;
                 }
                 frames.resize(want);
-                let draw = assets.draw(shoe, side, &frames);
+                let draw = assets.draw(shoes, side, &frames);
                 commands.entity(belt).insert(draw);
             }
         }
