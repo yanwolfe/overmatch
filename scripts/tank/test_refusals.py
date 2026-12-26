@@ -129,6 +129,9 @@ COVERAGE = {
     "build.cache-corrupt": (
         BUILD, "test_a_rung_whose_bytes_are_not_the_ones_the_record_measured_is_refused"
     ),
+    "build.unknown-chain": (
+        BUILD, "test_only_the_named_chains_are_cut_and_an_unknown_name_refuses"
+    ),
 }
 
 #: `id: "L2.SOMETHING"` in a Rust `Check { … }` initialiser.

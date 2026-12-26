@@ -810,8 +810,10 @@ class PartitionLaw(unittest.TestCase):
         groups = {"b": ["Link#0"], "a": ["Wheel#0", "Wheel#1"], "c": ["Hull#0"]}
         self.assertEqual(build.to_cut(groups, []), ["a", "b", "c"])
         self.assertEqual(build.to_cut(groups, ["Link#0", "Wheel#1"]), ["a", "b"])
-        with self.assertRaises(build.Refused):
+        with self.assertRaises(build.Refused) as raised:
             build.to_cut(groups, ["Link#0", "Lnik#0"])
+        self.assertEqual({row.check.id for row in raised.exception.findings},
+                         {"build.unknown-chain"})
 
     def test_assembly_reads_the_representative_name_and_never_the_split(self):
         rows, records, directory = cut_corpus()
