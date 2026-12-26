@@ -113,8 +113,8 @@ cleverer. The owner judges by driving.
 3. Built. The kind: every reader, the wire, the look. One merge, because an earlier cut needs a
    temporary "the only kind", which is the thing being removed. 159 lines in 57 files named a
    single-tank value before it (MEASURED by one designer's grep).
-4. Built. The T-34-85 folder with a crude model, the electric turret
-   drive ([the damage design, section 7c](armor-penetration-and-damage.md#7c-powered-servo-drive-257)),
+4. Built. The T-34-85 folder, the electric turret drive
+   ([the damage design, section 7c](armor-penetration-and-damage.md#7c-powered-servo-drive-257)),
    the lineup that deals both kinds, and bots whose one policy turns either.
 
 ## 6. Weakest points
@@ -123,7 +123,6 @@ cleverer. The owner judges by driving.
 - The electric turret has no battery or generator behind it: it turns with the engine out of action.
   The question of tying turrets to engine power (#273) stays open; this design only lets each tank say
   where its power comes from.
-- Every T-34 number is a placeholder labelled `Unknown` until a source is read.
 
 ## 7. More types will come, and each one tests the boundaries
 

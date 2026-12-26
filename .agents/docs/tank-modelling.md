@@ -3,7 +3,7 @@
 For a new tank or a remodel. Tools: `tools/tank-modelling/`; each script's head says how to call it.
 Worked example: the T-34-85 hull (`t34_85/` there; findings in `.agents/scratch/t34-85-*-2026-12-25.md`).
 
-**Proven:** steps 1 to 6, once, on that hull and running gear; step 8, once, on the whole T-34-85, short of the stages that compile the game and of a drive. **Unproven:** step 7 as written.
+**Proven:** steps 1 to 6, once, on that hull and running gear; step 8, once, on the whole T-34-85, short of a drive. **Unproven:** step 7 as written: a script fitted the T-34-85's casting between the scans, and the owner approved it from pictures.
 
 Numbers below are MEASURED with our tools, READ in a source, or a CHOICE.
 
@@ -77,7 +77,7 @@ A cast turret has no planes to compute. The owner's eye and hands shape it, in t
 
 **After the first change by hand, the `.blend` is the source. Running the build script again would throw that work away.** Both scripts refuse to write over an existing file; keep it so.
 
-**Done when** `slices` through our casting lie between the scans, and the owner likes it. (Unproven: we have done this for no turret.)
+**Done when** `slices` through our casting lie between the scans, and the owner likes it.
 
 ## 8. Into the game
 
@@ -93,8 +93,10 @@ A cast turret has no planes to compute. The owner's eye and hands shape it, in t
 
 **Then the sheet:**
 
-- `volumes` lists every plate and casting, hatches and covers included, and the modules and crew. A part that wears armour steel and is not listed is only drawn: swing arms, cranks, shafts.
-- Measure again whatever the sheet or its comments take from the old body: both inertia boxes, the moment about the ring, the tooth datum, tread spans, bore lengths, the angle the idler asks of a link. Pivots and wheel stations are read from the model itself.
+- `volumes` lists every plate and casting, hatches and covers included, the wheels, sprockets, idlers, swing arms, cranks and shafts (`external: true`), and the modules and crew. A part that is not listed is only drawn, and rounds pass through it.
+- Put a listed part behind every opening in the armour: periscopes, sight holes, the slit over the gun, louvres, hatch gaps, shaft holes. The engine room needs a listed wall towards the crew. Then list the `.sim.glb` nodes that wear a registry substance and are not in `volumes`, and account for each. `the_union_field_contract_holds_at_ci_scale` is the check, but its 10,000 lines met only one of the T-34-85's routes. Fly a million once with each of several seeds (`scripts/ballistics/fuzz.sh --tank <id> --rays 1000000 --seed 7`): a model clean on the first seed still let a line through on each of the next two (MEASURED).
+- Measure again whatever the sheet or its comments take from the old body: both inertia boxes, the moment about the ring, the pin plane, sprocket and idler radii, the tooth datum, tread radius and spans, bore lengths, the angle the idler asks of a link. Pivots and wheel stations are read from the model itself.
+- The tooth datum is the angle that lands on the middle of a shoe. A tooth that enters a shoe's window seats there, so its tip is the datum. A roller that drives a horn seats at a pin, beside it: the datum is the roller's angle and half a shoe.
 - Where the model and a manual disagree, the sheet keeps the manual's number.
 
 **Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`; never edit those. It compiles the game's checks, so it needs a machine that may compile. Cutting the detail levels takes longest, and a shape cut once is not cut again until it changes. MEASURED: 17 minutes for the turret casting of 6,448 triangles, 5 for a wheel of 4,620, one shape at a time.
@@ -103,8 +105,8 @@ A cast turret has no planes to compute. The owner's eye and hands shape it, in t
 
 | Must stay | Changes, and must be redone |
 |---|---|
-| Every node name its `tiger_1.tank.ron` uses, and the fixed names above | The three products, the certificate `tiger_1.lod.json` included: it holds hashes of the old model, so it is reissued by `build.py`, never carried over |
-| Linked substances on armour; the textured materials of show parts that stay | Sheet values taken off the model: pin plane, sprocket and idler radii, tread, pivots, colliders |
+| The fixed names of step 8 | The three products, the certificate `tiger_1.lod.json` included: it holds hashes of the old model, so it is reissued by `build.py`, never carried over |
+| Linked substances on armour; the textured materials of show parts that stay | The sheet values step 8 has measured again |
 | Pivot positions, unless measured wrong | Texture layout of new show parts. Plates are painted by their material and `tiger_1.livery.ron`, and need none |
 | Credits in `cc.txt` for whatever is still used | The owner's judgement of look and driving |
 
