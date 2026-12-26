@@ -261,7 +261,11 @@ pub(crate) fn driving_plane(angle: f32) -> crate::terrain_grid::HeightGrid {
         height_span_m: (2.0 * height.abs()).max(base.height_span_m),
         ..base
     };
-    crate::terrain_grid::HeightGrid::new(vec![height, height, -height, -height].into(), 2, extent)
+    let nodes = 65;
+    let samples: Vec<f32> = (0..nodes * nodes)
+        .map(|node| height * (1.0 - 2.0 * (node / nodes) as f32 / (nodes - 1) as f32))
+        .collect();
+    crate::terrain_grid::HeightGrid::new(samples.into(), nodes, extent)
 }
 
 /// Analytical driving worlds declare an empty placement as well as their surface. Unrelated
@@ -1304,6 +1308,104 @@ fn contact_law_service_stop_publishes_capacity_and_reports_rollback() {
         "MEASURED full-app mud service stop: capacity={capacity:.3} N peak={peak:.6} m rollback={:.6} m reverse={reverse:.6} m/s",
         peak - last
     );
+}
+
+/// Probe: a tank under W and a turn key from 25 km/h up a slope.
+#[test]
+fn climbing_turn_probe() {
+    use avian3d::prelude::{Position, Rotation};
+    for kind in crate::kind::shipped_kinds() {
+        let name = kind.sheet().display_name.clone();
+        for degrees in [0.0_f32, 5.0, 8.0, 10.0, 12.0, 15.0] {
+            for (keys, steer) in [("W+D", 1.0), ("W", 0.0)] {
+                let angle = degrees.to_radians();
+                let mut app =
+                    booted_driving_grid_dealing(driving_plane(angle), Some(Lineup::of(kind)));
+                start_fixed_clock(&mut app);
+                app.update();
+                let tank = app
+                    .world_mut()
+                    .query_filtered::<Entity, (With<Tank>, With<Controlled>)>()
+                    .single(app.world())
+                    .expect("one controlled tank");
+                {
+                    let types = crate::ground_types::GroundTypes::load_shipped();
+                    let ground = types
+                        .get(crate::terrain_surface::surface().base.ground.as_str())
+                        .contact();
+                    let mut track = app
+                        .world_mut()
+                        .resource_mut::<crate::track::terrain::TrackField>();
+                    let field = track.field.take().expect("boot builds terrain");
+                    track.field = Some(
+                        field.with_ground(Some(crate::ground_field::GroundField::uniform(ground))),
+                    );
+                }
+                let rotation = Quat::from_rotation_x(angle);
+                let rest = rest_height(app.world(), tank);
+                let start = Vec3::new(100.0, 0.0, 0.0) + rotation * Vec3::Y * rest;
+                let tp = kind_of(app.world(), tank).drivetrain().trans();
+                let speed = 25.0 / 3.6;
+                let gear = (1..=tp.gears_fwd.len() as u8)
+                    .rev()
+                    .find(|&g| {
+                        speed * tp.gears_fwd[usize::from(g - 1)] / tp.sprocket_radius
+                            > tp.peak_torque_rpm * crate::track::transmission::RPM_TO_RAD
+                    })
+                    .unwrap_or(1);
+                drive_load::place(&mut app, tank, start, rotation, speed, gear);
+                let read = |app: &BootedSim| {
+                    let world = app.world();
+                    let q = world.get::<Rotation>(tank).unwrap().0;
+                    let ahead = q * Vec3::NEG_Z;
+                    let v = hull_motion(world, tank).dot(ahead) * 3.6;
+                    let local = rotation.inverse() * ahead;
+                    let yaw = (-local.x).atan2(-local.z).to_degrees();
+                    let st = &world
+                        .get::<crate::track::sim::TankTransmission>(tank)
+                        .unwrap()
+                        .0;
+                    let up = (world.get::<Position>(tank).unwrap().0 - start)
+                        .dot(rotation * Vec3::NEG_Z);
+                    (v, -yaw, st.gear, st.shift_ticks, up)
+                };
+                let (mut slowest, mut cut) = (f32::INFINITY, None);
+                let mut line = String::new();
+                for tick in 0..14 * FIXED_TICKS_PER_SECOND {
+                    let before = read(&app);
+                    let settled = tick >= FIXED_TICKS_PER_SECOND;
+                    drive_tick(&mut app, tank, 1.0, if settled { steer } else { 0.0 });
+                    let now = read(&app);
+                    let t = tick as f32 / FIXED_TICKS_PER_SECOND as f32;
+                    if now.3 > 0 && cut.is_none() {
+                        cut = Some((t, before));
+                    }
+                    if now.3 == 0
+                        && let Some((at, was)) = cut.take()
+                    {
+                        println!(
+                            "CUT {name} {degrees} {keys} t={at:.2}..{t:.2} gear {} -> {} v {:.1} -> {:.1} yaw {:.0} -> {:.0}",
+                            was.2, now.2, was.0, now.0, was.1, now.1
+                        );
+                    }
+                    slowest = slowest.min(now.0);
+                    if tick % (FIXED_TICKS_PER_SECOND / 4) == 0 {
+                        line += &format!(
+                            "{:.0}/{}{} ",
+                            now.0,
+                            now.2,
+                            if now.3 > 0 { "*" } else { "" }
+                        );
+                    }
+                }
+                let end = read(&app);
+                println!(
+                    "CLIMB {name} {degrees} {keys}: slowest {slowest:.1} km/h, ends {:.1} km/h gear {} yaw {:.0} up {:.0} m | {line}",
+                    end.0, end.2, end.1, end.4
+                );
+            }
+        }
+    }
 }
 
 /// A cold contact field must arrest below both moving capacities. Persistent downhill motion
