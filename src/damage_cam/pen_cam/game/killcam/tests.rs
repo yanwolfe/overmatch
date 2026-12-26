@@ -708,8 +708,9 @@ fn mount_device(app: &mut App) {
     bevy::state::app::StatesPlugin.build(app);
     crate::flow::in_match_plugin(app);
     crate::command::client_plugin(app);
-    // The reticle's optic mask material loads its shader.
-    app.init_asset::<bevy::shader::Shader>();
+    // What the renderer provides the sight's glass: its materials' shaders and a plate's shapes.
+    app.init_asset::<bevy::shader::Shader>()
+        .init_asset::<bevy::render::storage::ShaderBuffer>();
     crate::sight::plugin(app);
     crate::aim::client_plugin(app);
     crate::crew_ui::plugin(app);

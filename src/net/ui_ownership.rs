@@ -181,7 +181,7 @@ const MATCH_ROOTS: &[&str] = &[
     "TopHud",
     "StandardDriveHudText",
     "DriveDebugHudText",
-    "OpticMask",
+    "Glass",
     "RangeReadout",
     "IntentReticle",
     "AimIndicator",
