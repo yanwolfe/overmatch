@@ -81,7 +81,7 @@ A cast turret has no planes to compute. The owner's eye and hands shape it, in t
 
 ## 8. Into the game
 
-`assets/<id>/<id>.blend` is the only geometric source, and everything in its active scene ships: references and the laid-out track stay in the workbench file. Write it with a script that opens a copy of the finished model and adds what follows, so that a change to the model costs one rerun.
+`assets/<id>/<id>.blend` is the only geometric source, and everything in its active scene ships: references and the laid-out track stay in the workbench file. Write it with a script that opens a copy of the finished model, adds what follows and writes the sheet's measured numbers. The model will still change, and then one rerun is the whole cost.
 
 **Add to the model:**
 
@@ -97,7 +97,7 @@ A cast turret has no planes to compute. The owner's eye and hands shape it, in t
 - Measure again whatever the sheet or its comments take from the old body: both inertia boxes, the moment about the ring, the tooth datum, tread spans, bore lengths, the angle the idler asks of a link. Pivots and wheel stations are read from the model itself.
 - Where the model and a manual disagree, the sheet keeps the manual's number.
 
-**Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`; never edit those. It compiles the game's checks, so it needs a machine that may compile.
+**Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`; never edit those. It compiles the game's checks, so it needs a machine that may compile. Cutting the detail levels takes longest, and a shape cut once is not cut again until it changes. MEASURED: 17 minutes for the turret casting of 6,448 triangles, 5 for a wheel of 4,620, one shape at a time.
 
 ## Applying it to the Tiger
 
