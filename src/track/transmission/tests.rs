@@ -4238,6 +4238,47 @@ fn a_tank_at_rest_launches_alike_after_every_stop() {
     }
 }
 
+/// The game's damage model: with its engine out of action a tank nose down on a slope rolls off in the
+/// gear it stands in under a held travel key, so the engine drags at its belts and the Driver's ceiling
+/// holds that gear's crank speed. A player whose engine is out relies on it not to run away. Mutant: a
+/// clutch that waits open for a gear nobody can choose. Fixture: a slope pulling a fifth of the weight,
+/// held for as long as takes a free hull to twice the ceiling.
+#[test]
+fn an_engine_out_of_action_holds_the_tank_back_under_a_held_key() {
+    for (fp, tp) in class_drivetrains() {
+        for dir in [1.0, -1.0] {
+            let mut state = TransmissionState {
+                reverse: dir < 0.0,
+                omega_e: 0.0,
+                ..TransmissionState::from_spec(&tp)
+            };
+            let k = tp.ratio(state.reverse, state.gear) / tp.sprocket_radius;
+            let ceiling = tp.engine.crank_limit_rpm * RPM_TO_RAD / k;
+            let mut hull = RidingHull::new(&fp, 0.0);
+            hull.slope_n = -dir * 0.2 * 2.0 * fp.grip.side_weight;
+            hull.supply = DriveSupply {
+                task_rate: 0.0,
+                engine_in_action: false,
+                ..DriveSupply::WHOLE
+            };
+            let free = 2.0 * ceiling / (0.2 * super::super::derive::G);
+            let mut dragged = 0.0;
+            for _ in 0..(free / DT).ceil() as usize {
+                let report = hull.drive(&fp, &tp, &mut state, dir, 0.0);
+                assert_ne!(state.clutch, ClutchState::Out, "at {:?}", hull.belts);
+                dragged += dir * report.gear_forces.iter().sum::<f32>();
+            }
+            assert!(dragged < 0.0, "the engine drove the tank on");
+            // Resolution: a hundredth, for f32 integration at the ceiling.
+            assert!(
+                hull.belts.iter().all(|belt| dir * belt <= 1.01 * ceiling),
+                "{:?} m/s past a ceiling of {ceiling}",
+                hull.belts
+            );
+        }
+    }
+}
+
 /// A tank turning on the spot about its middle is at rest, though its belts move: the travel key that
 /// follows launches in the gear it calls for. Mutant: rest read off the belts alone, which keeps the
 /// gear the tank coasted down in.

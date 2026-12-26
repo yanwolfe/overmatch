@@ -894,7 +894,9 @@ for: a launch in the gear the tank came to rest in crawls, or waits out a window
 rest is both belts at rest, or their mean where a turn holds it. A cut in flight when the tank comes
 to rest runs out and closes on that free choice. Only a gear taking up under a pull keeps its place,
 or a hull an obstacle holds would hunt between gears; a cut such a hull buys closes on the gear it
-bought, because the Driver feels nothing through a cut and chooses on the same reading. The display
+bought, because the Driver feels nothing through a cut and chooses on the same reading. The clutch
+waits open for a pull's gear only where the Driver has Drive work to choose one with: a tank whose
+engine is out of action stays in the gear it stands in, held back by the engine's drag. The display
 names no gear while none is chosen. Free selection admits the authored launch range, ratios whose
 sensed belt speed closes the clutch, and the lowest gear inside the crank limit. That last gear
 bridges steps whose upper gear cannot close yet; hull skid does not stand in for shaft speed.

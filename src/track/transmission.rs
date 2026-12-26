@@ -2029,8 +2029,11 @@ fn driver(
         );
     }
     let shifting = advance_shift_window(st);
-    // No ledger yet is a real initial state. Once a gear is chosen, motion never reopens it.
-    let clutch_open = shifting || (st.launch == LaunchState::Unchosen && propulsive >= dead());
+    // A pull waits with the clutch open for the gear the Driver is about to choose: no ledger yet is
+    // a real state. A tank without Drive work has no choice coming, so it stays in the gear it stands
+    // in, held back by the engine's drag and the crank's ceiling.
+    let clutch_open =
+        shifting || (work && st.launch == LaunchState::Unchosen && propulsive >= dead());
     Controls {
         input,
         dir,

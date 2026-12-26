@@ -407,6 +407,7 @@ pub(crate) struct RidingHull {
     /// The ground's rolling resistance past the fade (N).
     pub(crate) rolling_n: f32,
     pub(crate) belts: [f32; 2],
+    pub(crate) supply: DriveSupply,
 }
 
 impl RidingHull {
@@ -420,6 +421,7 @@ impl RidingHull {
             slope_n: 0.0,
             rolling_n: 0.0,
             belts: [speed; 2],
+            supply: DriveSupply::WHOLE,
         }
     }
 
@@ -442,6 +444,7 @@ impl RidingHull {
         let most = 0.5 * self.grip_n;
         let reactions = slip.map(|slip| (slope * slip).clamp(-most, most));
         let mut inp = input(throttle, steer, self.belts, reactions);
+        inp.supply = self.supply;
         inp.reaction_slopes = reactions.map(|force| if force.abs() < most { slope } else { 0.0 });
         let rolled = forces::rolling_resistance(self.rolling_n, self.speed);
         inp.sensed = Some(
