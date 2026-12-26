@@ -18,10 +18,11 @@ use bevy::prelude::*;
 
 use super::gunner::GunnerView;
 use super::integrity::authored_attachment;
+use super::loading::{WeaponGate, WeaponGateState};
 use super::model::{
-    CommanderView, EngineSound, Gun, GunBarrel, Hull, HullBody, Muzzle, Rig, Roadwheel, TankRoot,
-    TankServos, TankSim, TankViews, TrackSide, Turret, TurretBody, Weapon, WeaponGate,
-    WeaponGateState, WeaponIndex, WeaponLoad, WeaponLoads, WeaponState, explicit_mass,
+    CommanderView, EngineSound, FuzePicks, Gun, GunBarrel, Hull, HullBody, Muzzle, Rig, Roadwheel,
+    TankRoot, TankServos, TankSim, TankViews, TrackSide, Turret, TurretBody, Weapon, WeaponFuzes,
+    WeaponIndex, WeaponSlots, WeaponState, explicit_mass,
 };
 use super::servo::{ServoCommand, ServoIndex, ServoMechanism, ServoRest, ServoSpec};
 use super::view::SimParts;
@@ -96,8 +97,8 @@ struct AuthorityState {
     /// shift cut, a gearbox datum the nominal params carry.
     sense: DriverSense,
     gate: WeaponGate,
-    /// Every weapon slot on its default round, loaded and selected.
-    loads: WeaponLoads,
+    /// Every round on its fuze's default mode.
+    fuzes: WeaponFuzes,
     servos: TankServos,
 }
 
@@ -223,12 +224,12 @@ impl Body {
                 rest: ServoRest(geometry.nodes[index].transform.rotation),
             })
             .collect();
-        let weapons = rig
+        let weapons: Vec<_> = rig
             .weapon_entries
             .iter()
             .zip(&rig.weapon_nodes)
             .map(|(&(name, weapon), &(muzzle, barrel))| {
-                let built = Weapon::of_spec(name, weapon, None).unwrap_or_else(|err| {
+                let built = Weapon::of_sheet(spec, name, weapon).unwrap_or_else(|err| {
                     panic!(
                         "{file}: weapon `{name}`: {err} — the spec's validate() resolves every \
                          round"
@@ -317,14 +318,17 @@ impl Body {
             rpm: EngineRpm::of(&transmission),
             sense: DriverSense::for_cut(params.shift_ticks),
             gate: WeaponGate {
-                weapons: rig
-                    .weapon_entries
-                    .iter()
-                    .map(|(_, weapon)| WeaponGateState::for_cycle(&weapon.fire_cycle))
+                weapons: (weapons.iter().zip(&rig.weapon_entries))
+                    .map(|(entry, (_, spec))| {
+                        WeaponGateState::stowed(&entry.weapon.fire_cycle, &spec.usual_load())
+                    })
                     .collect(),
+                spare: spec.spare_rounds(),
             },
-            loads: WeaponLoads {
-                weapons: vec![WeaponLoad::default(); spec.weapons.len()],
+            fuzes: WeaponFuzes {
+                weapons: (weapons.iter())
+                    .map(|entry| FuzePicks::of(&entry.weapon.rounds))
+                    .collect(),
             },
             servos: TankServos::for_count(spec.servos.len()),
         };
@@ -436,6 +440,17 @@ impl Body {
             .collect()
     }
 
+    /// Its weapons in slot order, each but for its barrel entity.
+    pub(crate) fn weapons(&self) -> impl ExactSizeIterator<Item = &Weapon> {
+        self.weapons.iter().map(|entry| &entry.weapon)
+    }
+
+    /// What each weapon starts a life with, for a root a test puts on the wire by hand.
+    #[cfg(test)]
+    pub(crate) fn weapon_state(&self) -> (WeaponGate, WeaponFuzes) {
+        (self.authority.gate.clone(), self.authority.fuzes.clone())
+    }
+
     /// The authority root's simulation state, inserted with `Tank` before the root can replicate
     /// or simulate. The glb is a view and never initializes replicated state.
     pub(crate) fn authority_state(&self) -> impl Bundle {
@@ -449,7 +464,7 @@ impl Body {
             DriveSignal::default(),
             // Replicated client attachment must preserve the arriving authority value.
             state.gate.clone(),
-            state.loads.clone(),
+            state.fuzes.clone(),
             state.servos.clone(),
             ServoMechanism::new(&self.transmission),
         )
@@ -596,6 +611,11 @@ impl Body {
                 gun: members[self.gun],
                 muzzle: members[self.muzzle],
             },
+            WeaponSlots(
+                (self.weapons.iter())
+                    .map(|weapon| members[weapon.muzzle])
+                    .collect(),
+            ),
             SimParts(
                 self.nodes
                     .iter()

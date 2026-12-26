@@ -1379,51 +1379,41 @@ impl Default for UiScalePercent {
 }
 
 impl UiScalePercent {
+    #[cfg(test)]
     pub(crate) fn min() -> u16 {
         look::get().ui_scale.min.0
     }
+    #[cfg(test)]
     pub(crate) fn max() -> u16 {
         look::get().ui_scale.max.0
-    }
-    pub(crate) fn step_size() -> u16 {
-        look::get().ui_scale.step.0
-    }
-    pub(crate) fn stops() -> u16 {
-        look::get().ui_scale.stops()
     }
 
     /// The multiplier written to [`UiScale`]. Clamped — see the type doc.
     pub(crate) fn factor(self) -> f32 {
-        f32::from(self.0.clamp(Self::min(), Self::max())) / 100.0
+        look::get().ui_scale.factor(self.0)
+    }
+}
+
+/// The size of the reticle outside the gunner's sight, in percent. In the sight it goes round the
+/// glass, whatever this says. Stored and clamped as [`UiScalePercent`] is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct ReticleSizePercent(pub(crate) u16);
+
+impl Default for ReticleSizePercent {
+    fn default() -> Self {
+        look::get().defaults.reticle_size.0
+    }
+}
+
+impl ReticleSizePercent {
+    #[cfg(test)]
+    pub(crate) fn max() -> u16 {
+        look::get().reticle_size.max.0
     }
 
-    pub(crate) fn label(self) -> String {
-        format!("{}%", self.0.clamp(Self::min(), Self::max()))
-    }
-
-    fn stop(self) -> u16 {
-        look::get().ui_scale.nearest_stop(self.0)
-    }
-
-    fn from_stop(stop: u16) -> Self {
-        Self(Self::min() + stop.min(Self::stops() - 1) * Self::step_size())
-    }
-
-    /// One keyboard step along the ladder, saturating at both ends.
-    pub(crate) fn step(self, delta: i32) -> Self {
-        let stop = (i32::from(self.stop()) + delta).clamp(0, i32::from(Self::stops()) - 1);
-        Self::from_stop(stop as u16)
-    }
-
-    /// Where the slider handle sits, `0.0..=1.0`.
-    pub(crate) fn fraction(self) -> f32 {
-        f32::from(self.stop()) / f32::from(Self::stops() - 1)
-    }
-
-    /// The value a drag to `fraction` lands on, snapped to the ladder.
-    pub(crate) fn from_fraction(fraction: f32) -> Self {
-        let stops = f32::from(Self::stops() - 1);
-        Self::from_stop((fraction.clamp(0.0, 1.0) * stops).round() as u16)
+    pub(crate) fn factor(self) -> f32 {
+        look::get().reticle_size.factor(self.0)
     }
 }
 
@@ -1513,6 +1503,9 @@ pub(crate) struct Settings {
     /// UI scale percent — a multiplier on [`UiScale`]; see [`UiScalePercent`].
     #[serde(skip_serializing_if = "is_default")]
     pub(crate) ui_scale: UiScalePercent,
+    /// See [`ReticleSizePercent`].
+    #[serde(skip_serializing_if = "is_default")]
+    pub(crate) reticle_size: ReticleSizePercent,
     /// The online debug card — see [`DebugPanel`].
     #[serde(skip_serializing_if = "is_default")]
     pub(crate) debug_panel: DebugPanel,
@@ -1550,6 +1543,7 @@ impl Default for Settings {
             lod_pixel_budget: PixelBudget::default(),
             frame_cap: FrameCap::default(),
             ui_scale: UiScalePercent::default(),
+            reticle_size: ReticleSizePercent::default(),
             debug_panel: DebugPanel::default(),
             pen_cam_corner: PenCamCorner::default(),
             kill_cam: KillCam::default(),

@@ -76,41 +76,21 @@ Three nested levels; within a group, **two orthogonal axes**:
 
    These are independent: Ontos has trivial laying + rich fire selection; Nb.Fz is the reverse. Do
    not conflate them.
-3. Per weapon — the **round trio** (below).
+3. Per weapon — its **rounds** (below).
 
-MGs (and spotters) drop out of laying and the round trio entirely: single belt, never laid, always
+MGs (and spotters) drop out of laying and the choice of round entirely: single belt, never laid, always
 along-for-the-ride. That is what keeps the UI uncluttered.
 
 ## Ammunition states
 
-Under **Round** (a *type* of ammunition; carries the ballistics that key its range table — distinct
-from **Shell** = a round in flight), each weapon tracks three states:
+Which shell is in the gun, which is on its way and which comes next is the loading rule's
+(`design/loading.md`, `src/tank/loading.rs`): the first press of another shell marks it, the second
+swaps it in, and a load can be undone. What this document adds is the **active** round, the one the
+**fire-control solution + reticle reflect**: the shell in the gun; during a load the incoming one;
+while a shell is taken out still the outgoing one. It is a **projection** of the gun's state, never
+stored beside it.
 
-- **Selected** — the round the player designated to load next; a standing order, no physical cost.
-- **Loaded** — the round seated in the breech; what fires. Swapping costs a reload. May be none.
-- **Active** — the round the **fire-control solution + reticle reflect**. Equals loaded when seated;
-  during a load it is the *incoming*; through an unload it stays the *outgoing*, until the incoming
-  begins loading.
-
-`active` is a **projection** of the reload pipeline, not independent state — derive it from
-`(loaded, selected, phase)`, do not store it separately, or it desyncs.
-
-**Phase machine** (the reload pipeline):
-
-- **Loading** — seating the incoming round (the existing `shooting::Reload` timer). `active` =
-  incoming.
-- **Unloading** — clearing the breech to swap. `active` = outgoing until cleared.
-
-**Reconcile policy** (selected vs loaded):
-
-- Breech empty or mid-load → load `selected` immediately; selecting a different round mid-load
-  **interrupts and redirects** (progress lost — a partial-load penalty).
-- Round seated, `selected` differs → **protect the seated round** (still fireable); a **confirm /
-  second press** commits the swap (unload → load). The game does not dump a loaded round on a whim.
-
-Scenario that justifies three states: *AP loaded, select HE, fire before HE seats* → AP fires
-(loaded ≠ selected), and the reticle showed AP throughout (active = loaded). Two states can't express
-that.
+So with AP in the gun and HE marked next, a shot fires AP and the reticle showed AP throughout.
 
 Consequence for code: the range table becomes per **(weapon, round)**, and the reticle reads the
 **active round's** table. Build a table per loadable round at bind (a handful per weapon).
@@ -148,8 +128,6 @@ the Tiger — add one deliberately-weird tank and let it reveal the seams.
 - **Reticle for MG/spotter members** — draw their marks (informational) or omit them (de-clutter)?
 - **Range: per-group vs shared** — cycling groups: each holds its own dialed range, or one designated
   range broadcast to all (the "commander says 800, each solves" idea)?
-- **Ammo switch cost** — partial-load penalty on interrupt; unload time; confirm / second-press vs a
-  dedicated unload input.
 - **Spotter ranging** — range-by-tracer as a real alternative to the dial, or cosmetic only?
 - **Fire-selection inputs** — mapping single / cycle / salvo to keys without cluttering the common
   (single-weapon) case.
@@ -168,8 +146,7 @@ has a second selectable weapon or a second round.
 Parked here; promote to `GLOSSARY.md` on build, as an "Armament" cluster.
 
 - **Round** / **Shell** — a loadable ammunition *type* / a round in flight.
-- **Selected / Loaded / Active round** — the reload-pipeline states; `active` is the fire-control
-  projection.
+- **Active round** — the one the fire control solves for: a projection of the gun's loading.
 - **Traverse** — azimuth mechanism (yaw servo | hull | fixed); may host several groups.
 - **Group** — weapons on one elevation servo; the laying + fire-selection unit.
 - **Kind** — weapon role (primary / secondary cannon, MG, spotter…).

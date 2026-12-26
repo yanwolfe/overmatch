@@ -33,7 +33,7 @@ pub(crate) fn attach_replicated_tank_body<B: Bundle>(
     pose: StreamedServoPose,
 ) {
     // Replicated authority state (EngineRpm, the public ServoAngles; the owner's TankTransmission,
-    // DriveSignal, WeaponGate, WeaponLoads) arrived in the replication init snapshot. Do not
+    // DriveSignal, WeaponGate, WeaponFuzes) arrived in the replication init snapshot. Do not
     // overwrite it with fresh spec-derived values.
     commands
         .entity(root)
@@ -160,8 +160,7 @@ mod proxy_tests {
     /// a fresh one rebuilt from the spec. Fixture: the shipped tank's spawn state, moved off it.
     #[test]
     fn a_replica_attaches_around_its_join_in_progress_snapshot() {
-        use crate::sim_tick::SimTick;
-        use crate::tank::{TankServos, WeaponGate, WeaponTiming};
+        use crate::tank::{TankServos, WeaponGate, WeaponGateState};
         use crate::track::sim::{EngineRpm, TankTransmission, TrackGripElements};
         use avian3d::prelude::{Position, RigidBody, Rotation};
         let kind = crate::kind::fixture();
@@ -174,11 +173,7 @@ mod proxy_tests {
         let mut transmission = *world.get::<TankTransmission>(authority).unwrap();
         transmission.0.gear += 1;
         let mut gate = world.get::<WeaponGate>(authority).unwrap().clone();
-        for state in &mut gate.weapons {
-            state.timing = WeaponTiming::Interval {
-                ready_tick: SimTick::new(4321),
-            };
-        }
+        gate.weapons.fill(WeaponGateState::belt_of(4321));
         let mut grip = world.get::<TrackGripElements>(authority).unwrap().clone();
         grip.sides[0].strain[0] = Vec3::X;
         let snapshot = (EngineRpm(1234), transmission, gate, grip);

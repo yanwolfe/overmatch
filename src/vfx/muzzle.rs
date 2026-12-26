@@ -29,7 +29,6 @@ use bevy::prelude::*;
 // so the muzzle flash and the impact phantom fall stale together — one constant, no drift.
 use crate::ballistics::{FireShell, STALE_FIRE_TICKS};
 use crate::guns::{CoreSprite, GroundBlast};
-use crate::spec::FireCycle;
 use crate::tank::{TankRoot, Weapon, WeaponIndex};
 use crate::view::PlayerView;
 use crate::warm_up;
@@ -306,13 +305,7 @@ fn refire_interval(
         // or its queued teardown ran. This orphaned flash has no live cadence to repeat at.
         return None;
     };
-    Some(
-        match weapon.fire_cycle {
-            FireCycle::Single { reload } => reload,
-            FireCycle::Automatic { cyclic, .. } => cyclic,
-        }
-        .secs(),
-    )
+    Some(weapon.fire_cycle.least_interval().secs())
 }
 
 /// Spawn a transient light into the shared ring. Its life and minimum refire interval decide
@@ -833,6 +826,7 @@ mod tests {
     use super::*;
     use crate::ballistics::FireShellOrigin;
     use crate::guns::MuzzleEmission;
+    use crate::spec::FireCycle;
     use bevy::render::storage::ShaderBuffer;
 
     use crate::vfx::billboard::{
@@ -914,13 +908,15 @@ mod tests {
     use crate::sim_tick::TickSpan;
 
     /// FIXTURE DATA: a slow single-shot cycle and a rapid belt; no weapon identity is a rule.
-    const SLOW: FireCycle = FireCycle::Single {
-        reload: TickSpan::duration(std::time::Duration::from_secs(1)),
-    };
+    fn slow() -> FireCycle {
+        FireCycle::Single(crate::tank::loading::Racks::one_group(TickSpan::duration(
+            std::time::Duration::from_secs(1),
+        )))
+    }
     const BELT: FireCycle = FireCycle::Automatic {
         cyclic: TickSpan::duration(std::time::Duration::from_millis(80)),
-        belt_size: 100,
-        swap: TickSpan::duration(std::time::Duration::from_secs(1)),
+        unit: 100,
+        change: TickSpan::duration(std::time::Duration::from_secs(1)),
         tracer_every: 1,
     };
 
@@ -950,7 +946,7 @@ mod tests {
                     bore_length: 0.4,
                     name: "fixture".to_owned(),
                     rounds: Vec::new(),
-                    fire_cycle: cycle,
+                    fire_cycle: cycle.clone(),
                     recoil: None,
                     barrel: None,
                     fire: Vec::new(),
@@ -998,7 +994,7 @@ mod tests {
         fire_with(
             app,
             MuzzleEmission::fixture_cannon(),
-            SLOW,
+            slow(),
             CANNON_CALIBER,
             catch_up_ticks,
             true,
@@ -1057,7 +1053,7 @@ mod tests {
         fire_with(
             &mut full,
             MuzzleEmission::fixture_cannon(),
-            SLOW,
+            slow(),
             RIFLE_CALIBER,
             0,
             true,
@@ -1109,7 +1105,7 @@ mod tests {
         };
         let mut seen = std::collections::BTreeSet::new();
         for (emission, cycle) in [
-            (MuzzleEmission::fixture_cannon(), SLOW),
+            (MuzzleEmission::fixture_cannon(), slow()),
             (MuzzleEmission::fixture_rifle(), BELT),
         ] {
             let mut app = harness_ground(0.0);
@@ -1223,7 +1219,7 @@ mod tests {
                 added.flames.side_jets = Some(jets);
                 for emission in [resolved, added] {
                     let mut app = harness();
-                    fire_with(&mut app, emission, SLOW, CANNON_CALIBER, 0, false);
+                    fire_with(&mut app, emission, slow(), CANNON_CALIBER, 0, false);
                     let (mut forward, mut left, mut right) = (0u8, 0u8, 0u8);
                     let world = app.world_mut();
                     for transform in world.query_filtered::<&Transform, (
@@ -1529,7 +1525,7 @@ mod tests {
                             crate::terrain_surface::surface().base.ground.clone(),
                             ground.clone(),
                         );
-                    fire_with(&mut app, muzzle, SLOW, CANNON_CALIBER, 0, true);
+                    fire_with(&mut app, muzzle, slow(), CANNON_CALIBER, 0, true);
                     let puffs = dust_puffs(&mut app);
                     let count = puffs.len();
                     assert!(
@@ -1584,7 +1580,7 @@ mod tests {
         const LIFT_SECS: f32 = 1.0;
         fn puff(muzzle: MuzzleEmission) -> (f32, f32) {
             let mut app = harness_ground(0.0);
-            fire_with(&mut app, muzzle, SLOW, CANNON_CALIBER, 0, true);
+            fire_with(&mut app, muzzle, slow(), CANNON_CALIBER, 0, true);
             let (entity, size, born) = dust_puffs(&mut app)[0];
             // The arming frame, then the drift frame (see `age_billboards`).
             advance(&mut app, 0.0);

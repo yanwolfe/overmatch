@@ -139,13 +139,6 @@ fn gauge_bottom_px() -> f32 {
     look.standard_bottom_px.0 + line_px(look.standard_font_px.0) + look.gauge_above_row_gap_px.0
 }
 
-/// The top of the bottom-left readouts, from the bottom of the screen (logical px): another readout
-/// on that side stands over it.
-pub(crate) fn top_px() -> f32 {
-    let look = hud_look();
-    gauge_bottom_px() + line_px(look.debug_font_px.0).max(look.gauge_height_px.0)
-}
-
 fn spawn_drive_hud(mut commands: Commands, fonts: Res<UiFonts>) {
     let look = hud_look();
     let [r, g, b] = look.standard_rgb.0;

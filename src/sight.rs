@@ -26,8 +26,6 @@ use crate::state::{GameplaySet, PlayerInputSet};
 use crate::tank::{Controlled, Tank, TankViews, ViewKind};
 
 use reticle::Toast;
-#[cfg(test)]
-pub(crate) use reticle::{RangeReadout, spawn_range_readout};
 
 /// Whether the controlled tank's `kind` view is usable — its authored `requires` met (a knocked-out
 /// gunner closes the optic, a knocked-out commander closes third-person). No controlled tank
@@ -71,8 +69,8 @@ pub fn plugin(app: &mut App) {
         .add_plugins(reticle::plugin)
         .add_systems(
             Update,
-            // Only the Lshift view toggle is player input (gated on the cursor); the overlay, toast,
-            // and range readout are presentation and keep updating with the cursor free.
+            // Only the Lshift view toggle is player input (gated on the cursor); the overlay and
+            // toast are presentation and keep updating with the cursor free.
             toggle_sight
                 .in_set(PlayerInputSet)
                 .in_set(TankDeviceSet)

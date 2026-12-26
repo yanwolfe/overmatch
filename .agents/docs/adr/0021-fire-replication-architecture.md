@@ -25,7 +25,7 @@ an asset, or a replicated entity's eventual components.
 
 | Fact | Delivery | Reason |
 |---|---|---|
-| Owner `WeaponGate` and `WeaponLoads` | Ordered reliable replication insertion; unordered unreliable mutations with latest-state acknowledgement | Snapshots converge, but may coalesce several consumptions; they do not identify fires. |
+| Owner `WeaponGate` and `WeaponFuzes` | Ordered reliable replication insertion; unordered unreliable mutations with latest-state acknowledgement | Snapshots converge, but may coalesce several consumptions; they do not identify fires. |
 | Automatic-weapon `FireEvent` | `FireVisualBatch` on `FireChannel` (`UnorderedUnreliable`) | Frequent presentation may expire; it must not create reliable cosmetic debt. |
 | Single-shot `FireEvent` | Individual message on `OutcomeChannel` (`UnorderedReliable`) | Sparse starts are worth repairing; reliability supplies no finite arrival deadline. |
 | Every weapon's `FlightOutcome` (including ricochet and impact) | Individual message on `OutcomeChannel` (`UnorderedReliable`) | An announced round must follow the authority's complete path, including automatic fire; large paths may fragment. |

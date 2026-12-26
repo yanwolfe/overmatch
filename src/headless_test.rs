@@ -542,7 +542,7 @@ fn a_server_composition_dresses_no_round_at_all() {
         .single(world)
         .expect("one controlled tank");
     // FIXTURE DATA: a bounded wait for the manual clock to consume the command. Weapons spawn
-    // loaded (WeaponGateState::for_cycle); this is no per-weapon reload or calibre requirement.
+    // loaded (WeaponGateState::stowed); this is no per-weapon reload or calibre requirement.
     for _ in 0..crate::sim_tick::seconds(3) {
         if app.world().resource::<ServerRoundSamples>().seen {
             break;
@@ -2289,7 +2289,7 @@ fn capture_scripted_determinism_tick(
             &crate::track::sim::TrackGrip,
             &crate::track::sim::TrackGripElements,
             &crate::track::sim::TankTransmission,
-            (&crate::tank::WeaponGate, &crate::tank::WeaponLoads),
+            (&crate::tank::WeaponGate, &crate::tank::WeaponFuzes),
             &crate::track::sim::TrackContacts,
             (&crate::tank::TankServos, &crate::tank::TankSim),
         ),
@@ -2324,7 +2324,7 @@ fn capture_scripted_determinism_tick(
         grip,
         elements,
         transmission,
-        (weapon_gate, weapon_loads),
+        (weapon_gate, weapon_fuzes),
         contacts,
         (servos, sim),
     ) in &roots
@@ -2342,7 +2342,7 @@ fn capture_scripted_determinism_tick(
                 elements: Some(elements),
                 transmission: Some(transmission),
                 weapon_gate: Some(weapon_gate),
-                loads: Some(weapon_loads),
+                fuzes: Some(weapon_fuzes),
                 servos: crate::trace::ServoHashSource::Authority(&servos.states),
                 sim,
             }),
@@ -2407,8 +2407,9 @@ fn assert_simulation_mutators_are_ordered(app: &App) {
         app,
         FixedUpdate,
         &[
-            "shooting::tick_weapon_gate",
+            "shooting::work_weapons",
             "shooting::fire",
+            "shooting::apply_picks",
             "shooting::apply_recoil",
         ],
     );
@@ -2456,8 +2457,9 @@ fn assert_mutators_are_ordered(
         .filter_map(|(left, right, _)| Some((names.get(left)?, names.get(right)?)))
         .filter(|(left, right)| {
             let writes_physical_state = |name: &str| {
-                name.contains("shooting::tick_weapon_gate")
+                name.contains("shooting::work_weapons")
                     || name.contains("shooting::fire")
+                    || name.contains("shooting::apply_picks")
                     || name.contains("shooting::apply_recoil")
                     || name.contains(WALK)
             };

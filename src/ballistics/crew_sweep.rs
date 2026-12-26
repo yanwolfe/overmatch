@@ -283,12 +283,11 @@ fn main_round(app: &App) -> crate::rounds::Round {
         .world()
         .get::<Kind>(tank)
         .expect("a tank carries its kind");
-    (kind.sheet().weapons)
-        .values()
+    (kind.body().weapons())
         .find(|weapon| weapon.trigger == Trigger::Primary)
         .expect("the tank has a weapon on the primary trigger")
-        .resolved_round()
-        .expect("the main gun's round resolves")
+        .rounds[0]
+        .round
 }
 
 /// Restore every hit point in `app`: a fresh tank.

@@ -435,7 +435,7 @@ mod tests {
     use avian3d::prelude::Mass;
 
     use super::*;
-    use crate::tank::{TankServos, WeaponLoads};
+    use crate::tank::{TankServos, WeaponGate, WeaponGateState};
 
     /// Tanks of every shipped kind in one world are each built from their own folder: the body the
     /// root carries, the belt and the gear ladder are the ones that tank's own sheet declares. A
@@ -472,11 +472,25 @@ mod tests {
                 sheet.servos.len(),
                 "{id}"
             );
-            assert_eq!(
-                world.get::<WeaponLoads>(tank).unwrap().weapons.len(),
-                sheet.weapons.len(),
-                "{id}"
-            );
+            let WeaponGate {
+                weapons: gate,
+                spare,
+            } = world.get::<WeaponGate>(tank).unwrap();
+            assert_eq!(gate.len(), sheet.weapons.len(), "{id}");
+            let (unit, units) = (sheet.belts.as_ref()).map_or((0, 0), |belts| {
+                (u32::from(belts.unit.0.get()), u32::from(belts.spare.0))
+            });
+            assert_eq!(*spare, unit * units, "{id}");
+            let mut weapons: Vec<_> = sheet.weapons.iter().collect();
+            weapons.sort_by_key(|(name, _)| *name);
+            for (state, (_, weapon)) in gate.iter().zip(weapons) {
+                match state {
+                    WeaponGateState::Shells(supply) => {
+                        assert_eq!(supply.left(), weapon.usual_load(), "{id}");
+                    }
+                    WeaponGateState::Belt(belt) => assert_eq!(belt.rounds, unit, "{id}"),
+                }
+            }
             assert_eq!(
                 kind.running_gear().geometry().link_count,
                 sheet.track.link_count,

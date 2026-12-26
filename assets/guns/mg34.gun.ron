@@ -1,4 +1,4 @@
-// The 7.92 mm machine gun of the Tiger's coax and hull mounts: belt-fed, its belt the mount's.
+// The 7.92 mm machine gun of the Tiger's coax and hull mounts: belt-fed.
 // The file's fields are `src/guns.rs`'s module doc.
 (
     names: [

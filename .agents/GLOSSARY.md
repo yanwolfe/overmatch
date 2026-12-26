@@ -187,11 +187,11 @@ The barrel's rearward kick on firing and its damped spring back to battery — a
 The barrel's rest (fully forward) position, to which recoil returns. "Return to battery."
 
 **Weapon gate**:
-The complete authority-owned state that decides whether one weapon slot may fire: its absolute
-next-ready simulation tick and, for an automatic weapon, its belt count. The client reads it as a
-legality report; it is not predicted (ADR-0029's wire shape; ADR-0037 dissolved the owner-prediction
-half).
-_Avoid_: reload timer (the gate also covers cyclic readiness and belt swaps), belt snapshot
+The complete authority-owned state that decides whether a tank's weapons may fire and what: for
+each slot a gun's shells, in the gun, in hand and in their places, or a belt and the tick its
+mechanism is ready again, with the crew's work on either; and the spare belts all slots share
+(`src/tank/loading.rs`). The client reads it at its clock; it is not predicted.
+_Avoid_: reload timer (the gate also covers cyclic readiness and belt changes), belt snapshot
 
 **Stabilization**:
 Keeping the gun's lay steady against hull motion. Three regimes, by what is held fixed:
@@ -370,10 +370,14 @@ A gun model's chamber and mechanism, one file per gun (`assets/guns/<key>.gun.ro
 A gun's list of every round it can chamber, each with the muzzle speed the gun gives that round — the one place a round gets a speed. A round no gun's table lists fails the load.
 
 **Mount**:
-A gun on a tank — an entry of the tank file's `weapons`, naming its gun by key: its trigger, its rig handles (muzzle, recoiling barrel), the crew that fire and load it, its reload or belt, its recoil response and its **stowage**. Not a separate entity.
+A gun on a tank — an entry of the tank file's `weapons`, naming its gun by key: its trigger, its rig handles (muzzle, recoiling barrel), the crew that fire and load it, its places for shells or the seconds of a belt change, its recoil response and its **stowage**. Not a separate entity.
 
 **Stowage**:
-The rounds a tank actually carries for a mount, and how many of each; the first is the round loaded at spawn. Every stowed round is one the mount's gun chambers, and a tank has no round it does not stow. The counts are read by no reserve yet.
+The rounds a tank actually carries for a mount, and how many of each; the first is the round loaded at spawn. Every stowed round is one the mount's gun chambers. The gun fires no more than its counts. A belt-fed gun has none of its own: all of a tank's fire from its **belts**.
+
+**Belts**:
+What a tank's belt-fed guns fire: one round, in **units** (a drum, a bag, a box: what the crew loads at once), one unit on each gun and the spare ones shared by all.
+_Avoid_: magazine (of a gun loaded shell by shell), reserve
 
 ## Armor & penetration
 
@@ -470,7 +474,7 @@ A gameplay verb the tank can perform, gated *and graded* by its requirements (cr
 _Avoid_: action (the player-facing intent verb is a Control; the tank-model verb is a Capability)
 
 **Effectiveness**:
-How well a capability is served, ∈ [0, 1] (0 = unavailable, 1 = full): a rate for reload and belt-swap work (`time = base / effectiveness`), servo slew and delivered drive torque. A module contributes its HP pool's held share, except an engine, which contributes whole until its HP pool is emptied (provisional, playtest fork F20); a crewman contributes competence in that station (native full, foreign reduced), independent of remaining HP while in action.
+How well a capability is served, ∈ [0, 1] (0 = unavailable, 1 = full): a rate for loading and belt-change work (`time = base / effectiveness`), servo slew and delivered drive torque. A module contributes its HP pool's held share, except an engine, which contributes whole until its HP pool is emptied (provisional, playtest fork F20); a crewman contributes competence in that station (native full, foreign reduced), independent of remaining HP while in action.
 _Avoid_: efficiency (reserve that for a single requirement member's coefficient)
 
 **Cookoff**:

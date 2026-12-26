@@ -22,8 +22,8 @@
 //! and nominal calibre form its instrument label ([`Gun::display_name`]); nominal calibre is a
 //! designation, not an inferred chamber-fit rule. Every number is authored
 //! `(value, Kind("source or reason"))` ([`crate::provenance`]); a value without one does not load.
-//! A tank's mount names its gun ([`crate::spec::WeaponSpec::gun`]): the mount's reload or belt joins
-//! the gun's mechanism there.
+//! A tank's mount names its gun ([`crate::spec::WeaponSpec::gun`]): the mount's fire mode joins the
+//! gun's mechanism there.
 //!
 //! # What loads
 //!
@@ -76,13 +76,13 @@ enum MechanismFile {
 }
 
 /// A gun's mechanism, validated. A mount's fire mode is of the same family
-/// ([`crate::spec::WeaponSpec::fire_cycle`]).
+/// ([`crate::spec::Feed`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Mechanism {
     /// One round per trigger edge; the reload is the mount's.
     Single,
     /// A belt fired on a held trigger, one round every `60 / cyclic_rpm` s — pure mechanism, never
-    /// gated on crew; the belt is the mount's.
+    /// gated on crew; the belts are the tank's.
     Automatic { cyclic_rpm: f32 },
 }
 
@@ -563,29 +563,6 @@ mod tests {
             err.contains("assets/rounds/Probe.round.ron"),
             "the refusal names the round's file: {err}"
         );
-    }
-
-    /// Every round a shipped sheet stows reads, as spawn resolves it, exactly as its mount's gun
-    /// fires it: the registry-to-mount resolution every shipped sheet relies
-    /// on, a class invariant that names no round and pins no value.
-    #[test]
-    fn every_stowed_round_reads_through_its_mount_gun() {
-        let guns = GunRegistry::shipped();
-        let sheets = crate::kind::shipped_kinds().map(crate::kind::Kind::sheet);
-        for (mount, weapon) in sheets.flat_map(|sheet| &sheet.weapons) {
-            let rounds = weapon
-                .resolved_rounds()
-                .unwrap_or_else(|err| panic!("{mount}: {err}"));
-            assert_eq!(rounds.len(), weapon.stowage.len(), "{mount}");
-            for (stowed, round) in weapon.stowage.iter().zip(rounds) {
-                let key = stowed.round.as_str();
-                assert_eq!(
-                    guns.round(&weapon.gun, key).as_ref(),
-                    Ok(&round),
-                    "{mount}: {key}"
-                );
-            }
-        }
     }
 
     /// Every shipped gun loads, every shipped round is chambered by exactly one of them, and every

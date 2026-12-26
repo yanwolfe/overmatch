@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::protocol::{NetCrew, NetTank};
 use crate::damage::{KnockoutReason, TankKnockedOut};
-use crate::tank::{WeaponGate, WeaponLoads};
+use crate::tank::{WeaponFuzes, WeaponGate};
 use crate::track::sim::{DriveSignal, TankTransmission};
 
 /// Public, server-authored tank-life fact. Detailed damage and ammunition state stay owner-only.
@@ -52,7 +52,7 @@ impl NetTankStatus {
 }
 
 /// Immutable policy attached at tank spawn. It exposes the replicated internal snapshots
-/// (`NetCrew`, `WeaponGate`, `WeaponLoads`, `TankTransmission`, `DriveSignal`) only to `owner`;
+/// (`NetCrew`, `WeaponGate`, `WeaponFuzes`, `TankTransmission`, `DriveSignal`) only to `owner`;
 /// what every client needs of the drivetrain rides public `EngineRpm` and `TrackDrive`.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 #[component(immutable)]
@@ -75,7 +75,7 @@ impl VisibilityFilter for CombatDisclosure {
     type Scope = (
         NetCrew,
         WeaponGate,
-        WeaponLoads,
+        WeaponFuzes,
         TankTransmission,
         DriveSignal,
         RespawnState,
