@@ -1314,13 +1314,9 @@ impl Bot {
     /// Uniform identity slots over the primary cycle prevent a simultaneous spawn/combat release
     /// from inventing a volley, and over the drive cycle they keep a match's bots from all turning
     /// at once. A zero-duration mechanism still fires at most once per tick.
-    fn circling(home: Vec2, index: u32, count: u32, cycle: crate::spec::FireCycle) -> Self {
+    fn circling(home: Vec2, index: u32, count: u32, primary_interval: TickSpan) -> Self {
         assert!(index < count, "a bot index belongs to its spawn cohort");
-        let fire_period = match cycle {
-            crate::spec::FireCycle::Single { reload } => reload,
-            crate::spec::FireCycle::Automatic { cyclic, .. } => cyclic,
-        }
-        .at_least_one();
+        let fire_period = primary_interval.at_least_one();
         let slot = |period: u32| (u64::from(index) * u64::from(period) / u64::from(count)) as u32;
         Self {
             home,
@@ -1334,12 +1330,13 @@ impl Bot {
     }
 }
 
-/// The fire cycle of `kind`'s primary weapon.
-fn primary_cycle(kind: &Kind) -> crate::spec::FireCycle {
+/// The least time between two rounds of `kind`'s primary weapon.
+fn primary_interval(kind: &Kind) -> TickSpan {
     (kind.sheet().weapons.values())
         .find(|weapon| weapon.trigger == crate::spec::Trigger::Primary)
         .expect("the tank load gate requires exactly one primary weapon")
         .fire_cycle
+        .least_interval()
 }
 
 /// `assets/net/bot.ron` as written.
@@ -1512,7 +1509,7 @@ fn spawn_bots(
             let radius = lineup.contact_radius();
             (0..count.0)
                 .map(|index| {
-                    let cycle = primary_cycle(lineup.deal(index as usize));
+                    let cycle = primary_interval(lineup.deal(index as usize));
                     Bot::circling(bot_home_xz(index, radius), index, count.0, cycle)
                 })
                 .collect()
@@ -2171,9 +2168,8 @@ mod tests {
         use crate::tank::TankSim;
         // Fixture: prime reload and a cohort that does not divide it, with a nonzero release phase.
         let (period, count, release) = (31, 7, 13);
-        let cycle = crate::spec::FireCycle::Single {
-            reload: TickSpan::of(period),
-        };
+        let reload = TickSpan::of(period);
+        let cycle = crate::spec::FireCycle::Single(crate::tank::loading::Racks::one_group(reload));
         let mut app = App::new();
         app.add_plugins(TaskPoolPlugin::default())
             .insert_resource(crate::WeaponClock(SimTick::new(release)));
@@ -2181,12 +2177,12 @@ mod tests {
         app.add_systems(Update, drive_bot.before(crate::state::SimPhase::WeaponFire));
         let bots: Vec<_> = (0..count)
             .map(|index| {
-                let root = crate::shooting::spawn_bot_gate_fixture(app.world_mut(), cycle);
+                let root = crate::shooting::spawn_bot_gate_fixture(app.world_mut(), cycle.clone());
                 app.world_mut().entity_mut(root).insert(Bot::circling(
                     Vec2::ZERO,
                     index,
                     count,
-                    cycle,
+                    reload,
                 ));
                 root
             })
@@ -2227,9 +2223,7 @@ mod tests {
                     .insert_resource(crate::WeaponClock(SimTick::new(0)))
                     .add_systems(Update, drive_bot);
                 for index in 0..count {
-                    let fire = crate::spec::FireCycle::Single {
-                        reload: TickSpan::of(period),
-                    };
+                    let fire = TickSpan::of(period);
                     app.world_mut().spawn((
                         facing_away(Bot::circling(Vec2::ZERO, index, count, fire)),
                         TankCommand::default(),
@@ -2278,7 +2272,7 @@ mod tests {
                 .insert_resource(crate::WeaponClock(SimTick::new(0)))
                 .add_systems(Update, drive_bot);
             for index in 0..count {
-                let fire = primary_cycle(crate::kind::fixture());
+                let fire = primary_interval(crate::kind::fixture());
                 app.world_mut().spawn((
                     facing_away(Bot::circling(Vec2::ZERO, index, count, fire)),
                     TankCommand::default(),
@@ -2326,7 +2320,7 @@ mod tests {
             for off_deg in (-18..18).map(|tens| tens as f32 * 10.0 + 3.7) {
                 let bearing = hull * Quat::from_rotation_y(off_deg.to_radians());
                 let home = (at + bearing * Vec3::NEG_Z * 60.0).xz();
-                let bot = Bot::circling(home, 0, 1, primary_cycle(crate::kind::fixture()));
+                let bot = Bot::circling(home, 0, 1, primary_interval(crate::kind::fixture()));
                 let pose = (Position(at), Rotation(hull));
                 let bot = app.world_mut().spawn((bot, pose, TankCommand::default()));
                 bots.push((bot.id(), off_deg));
@@ -2380,7 +2374,7 @@ mod tests {
                 .expect("the scenario's second tank");
             world.despawn(other);
             let home = world.get::<Position>(bot).expect("a tank is posed").0.xz();
-            let brain = Bot::circling(home, 0, 1, primary_cycle(kind));
+            let brain = Bot::circling(home, 0, 1, primary_interval(kind));
             world.entity_mut(bot).insert(brain);
             start_fixed_clock(&mut app);
 
@@ -2456,14 +2450,14 @@ mod tests {
     #[test]
     fn n_bots_spawn_n_tanks_each_its_own_combatant_at_its_own_home() {
         let fixture = crate::kind::fixture();
-        let (reload, _) = cadence(&Bot::circling(Vec2::ZERO, 0, 1, primary_cycle(fixture)));
+        let (reload, _) = cadence(&Bot::circling(Vec2::ZERO, 0, 1, primary_interval(fixture)));
         let mut sheet = fixture.sheet().clone();
         let gun = (sheet.weapons.values_mut())
             .find(|weapon| weapon.trigger == crate::spec::Trigger::Primary)
             .expect("the tank load gate requires exactly one primary weapon");
-        gun.fire_cycle = crate::spec::FireCycle::Single {
-            reload: TickSpan::of(2 * reload),
-        };
+        gun.fire_cycle = crate::spec::FireCycle::Single(crate::tank::loading::Racks::one_group(
+            TickSpan::of(2 * reload),
+        ));
         let slow = crate::kind::on_sheet(sheet);
         let shipped = crate::kind::shipped_kinds().map(Kind::share);
         let kinds = [slow, fixture.share()].into_iter().chain(shipped);
@@ -2482,7 +2476,7 @@ mod tests {
         // primary cycle, its phase the quarter's start rounded down to a tick.
         let mut quarters = Vec::new();
         for (bot, kind) in world.query::<(&Bot, &Kind)>().iter(world) {
-            let own = Bot::circling(bot.home, 0, 4, primary_cycle(kind));
+            let own = Bot::circling(bot.home, 0, 4, primary_interval(kind));
             let (period, phase) = cadence(bot);
             assert_eq!(period, cadence(&own).0, "{}: its own reload", kind.id());
             quarters.push((phase * 4).div_ceil(period));

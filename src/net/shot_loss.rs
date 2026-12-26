@@ -144,9 +144,9 @@ fn arm_fixture_weapons(add: On<Add<NetTank>>, mut commands: Commands) {
                 bore_length: 0.4,
                 name: format!("fixture {slot}"),
                 rounds: rounds.clone(),
-                fire_cycle: crate::spec::FireCycle::Single {
-                    reload: crate::sim_tick::TickSpan::from_secs(1.0).expect("fixture reload"),
-                },
+                fire_cycle: crate::spec::FireCycle::Single(crate::tank::loading::Racks::one_group(
+                    crate::sim_tick::TickSpan::from_secs(1.0).expect("fixture reload"),
+                )),
                 recoil: None,
                 barrel: None,
                 fire: Vec::new(),
@@ -434,10 +434,7 @@ fn spawn_owned_shooter(
                     swap: None,
                 },
                 WeaponGate {
-                    weapons: vec![WeaponGateState {
-                        timing: crate::tank::WeaponTiming::Ready,
-                        belt_remaining: OWNER_BELT,
-                    }],
+                    weapons: vec![WeaponGateState::belt_of(OWNER_BELT)],
                 },
                 TankServos::for_count(2),
                 NetTankStatus::Active,
@@ -1131,11 +1128,7 @@ fn every_shot_spawns_exactly_one_shell_under_ten_percent_loss() {
                     crew: None,
                 }]
                 && crew.swap.is_none()
-                && gate.weapons
-                    == [WeaponGateState {
-                        timing: crate::tank::WeaponTiming::Ready,
-                        belt_remaining: OWNER_BELT,
-                    }]
+                && gate.weapons == [WeaponGateState::belt_of(OWNER_BELT)]
         });
     let observer_has_public_status = observer
         .world_mut()

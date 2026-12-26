@@ -1,7 +1,8 @@
 # Fire mechanism is a spec-level enum
 
 > **Status: accepted. The mechanism decision stands; its original local timer/belt storage was
-> superseded by [[0029-weapon-gate-is-tick-correlated-authority-state]].**
+> superseded by [[0029-weapon-gate-is-tick-correlated-authority-state]], and a `Single`'s one reload
+> time by places with their own load times (`design/loading.md`).**
 
 A weapon's fire mechanism — single-shot with a per-round reload versus belt-fed automatic — is one authored fact, `FireMode`, on `WeaponSpec`:
 

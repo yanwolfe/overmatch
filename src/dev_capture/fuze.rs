@@ -11,7 +11,7 @@ use crate::ballistics::spall_cone::BurstFields;
 use crate::ballistics::{
     ArmourMark, FireShell, PenetrationMarks, RetainSpentShells, ShellPath, SpallMarks,
 };
-use crate::tank::{Controlled, Muzzle, TankRoot, Weapon, WeaponIndex, WeaponLoads};
+use crate::tank::{Controlled, Muzzle, TankRoot, Weapon, WeaponFuzes, WeaponGate, WeaponIndex};
 use bevy::prelude::*;
 
 /// Resolution: bound the wait for a missing burst after its cue, in anchored seconds.
@@ -135,7 +135,7 @@ fn fire_on_cue(
     time: Res<Time>,
     mut cue: ResMut<Cue>,
     mut exit: MessageWriter<bevy::app::AppExit>,
-    mut tanks: Query<(Entity, &mut WeaponLoads), With<Controlled>>,
+    mut tanks: Query<(Entity, &mut WeaponGate, &mut WeaponFuzes), With<Controlled>>,
     weapons: Query<(&Weapon, &WeaponIndex, &TankRoot), With<Muzzle>>,
     mut commands: Commands,
 ) {
@@ -177,15 +177,15 @@ fn viewpoint(at: Vec3) -> Transform {
     Transform::from_translation(at + Vec3::new(14.0, 6.0, 4.0)).looking_at(at, Vec3::Y)
 }
 
-/// The controlled tank's weapon that lists the cue's round selects it, in the cue's fuze mode, as
-/// the crew's round step and fuze toggle would: the next-load rule leaves the chambered round as
-/// it is, so the readout names the cue's round as the next one.
+/// The controlled tank's weapon that lists the cue's round marks it as its next load, in the cue's
+/// fuze mode, as the crew's first pick and fuze toggle would: the shell in the gun stays, and the
+/// readout names the cue's round and mode.
 fn select_on_hud(
     cue: &Cue,
-    tanks: &mut Query<(Entity, &mut WeaponLoads), With<Controlled>>,
+    tanks: &mut Query<(Entity, &mut WeaponGate, &mut WeaponFuzes), With<Controlled>>,
     weapons: &Query<(&Weapon, &WeaponIndex, &TankRoot), With<Muzzle>>,
 ) {
-    let Some((tank, mut loads)) = crate::tank::controlled_one(tanks.single_mut()) else {
+    let Some((tank, mut gate, mut fuzes)) = crate::tank::controlled_one(tanks.single_mut()) else {
         return; // A cue can run before possession; there is no local HUD selection to update.
     };
     for (weapon, slot, root) in weapons {
@@ -196,19 +196,20 @@ fn select_on_hud(
             continue; // This weapon does not chamber the independently cued round.
         };
         let index = u8::try_from(index).expect("WeaponSpec admission bounds round indices to u8");
-        let load = loads
-            .weapons
-            .get_mut(slot.0)
-            .expect("complete tank spawn builds one load entry per weapon slot");
-        load.selected = index;
+        let state = &mut gate.weapons[slot.0];
+        // The shell stays in the gun, so no crew's rate enters.
+        if let Some(next) = state.picked(weapon, crate::sim_tick::SimTick::new(0), index, |_| 0.0) {
+            *state = next;
+        }
+        let picks = &mut fuzes.weapons[slot.0];
         for _ in weapon.rounds[usize::from(index)].fuze_modes() {
-            if load.fuze_mode(&weapon.rounds, index) == Some(cue.round.fuze_mode) {
+            if picks.mode(&weapon.rounds, index) == Some(cue.round.fuze_mode) {
                 break;
             }
-            load.toggle_fuze(&weapon.rounds, index);
+            picks.toggle(&weapon.rounds, index);
         }
         assert_eq!(
-            load.fuze_mode(&weapon.rounds, index),
+            picks.mode(&weapon.rounds, index),
             Some(cue.round.fuze_mode),
             "the game's damage-model cue and its matching HUD round resolve the same registry modes"
         );

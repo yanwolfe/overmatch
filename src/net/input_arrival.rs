@@ -75,7 +75,7 @@ impl InputEdge {
             Self::Respawn => 6,
         }
     }
-    /// Firing reads the loaded round before selection and fuze changes. Other action consumers
+    /// Firing reads the loaded round before a pick and a fuze change. Other action consumers
     /// have no declared mutual order, so a tick boundary preserves their id order.
     fn shares_tick_after(self, previous: Self) -> bool {
         matches!(

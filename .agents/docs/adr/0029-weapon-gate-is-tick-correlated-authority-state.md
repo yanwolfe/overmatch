@@ -5,6 +5,9 @@
 > shape survives verbatim (one atomic gate, absolute `ready_tick`, arrival never writes live
 > sim). The client matures its owner-private copy for the status panel
 > (READY, reload and swap countdowns, belt count); only the server fires.
+> **What the gate holds is now `src/tank/loading.rs`'s** (`PROTOCOL_REV` 118, `design/loading.md`): the
+> gun's shells, or a belt, and the crew's work as what was left of it at one tick and its rate. No
+> deadline is stored; that the gate is one owner-private value, read at the clock, stands.
 
 The complete decision that permits a weapon to fire is one root-resident `WeaponGate`, replicated
 by the authority and predicted by the owner. Its per-slot state is an absolute `ready_tick`, a

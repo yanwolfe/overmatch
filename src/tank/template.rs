@@ -18,10 +18,11 @@ use bevy::prelude::*;
 
 use super::gunner::GunnerView;
 use super::integrity::authored_attachment;
+use super::loading::{WeaponGate, WeaponGateState};
 use super::model::{
-    CommanderView, EngineSound, Gun, GunBarrel, Hull, HullBody, Muzzle, Rig, Roadwheel, TankRoot,
-    TankServos, TankSim, TankViews, TrackSide, Turret, TurretBody, Weapon, WeaponGate,
-    WeaponGateState, WeaponIndex, WeaponLoad, WeaponLoads, WeaponState, explicit_mass,
+    CommanderView, EngineSound, FuzePicks, Gun, GunBarrel, Hull, HullBody, Muzzle, Rig, Roadwheel,
+    TankRoot, TankServos, TankSim, TankViews, TrackSide, Turret, TurretBody, Weapon, WeaponFuzes,
+    WeaponIndex, WeaponState, explicit_mass,
 };
 use super::servo::{ServoCommand, ServoIndex, ServoMechanism, ServoRest, ServoSpec};
 use super::view::SimParts;
@@ -96,8 +97,8 @@ struct AuthorityState {
     /// shift cut, a gearbox datum the nominal params carry.
     sense: DriverSense,
     gate: WeaponGate,
-    /// Every weapon slot on its default round, loaded and selected.
-    loads: WeaponLoads,
+    /// Every round on its fuze's default mode.
+    fuzes: WeaponFuzes,
     servos: TankServos,
 }
 
@@ -320,11 +321,13 @@ impl Body {
                 weapons: rig
                     .weapon_entries
                     .iter()
-                    .map(|(_, weapon)| WeaponGateState::for_cycle(&weapon.fire_cycle))
+                    .map(|(_, weapon)| {
+                        WeaponGateState::stowed(&weapon.fire_cycle, &weapon.usual_load())
+                    })
                     .collect(),
             },
-            loads: WeaponLoads {
-                weapons: vec![WeaponLoad::default(); spec.weapons.len()],
+            fuzes: WeaponFuzes {
+                weapons: vec![FuzePicks::default(); spec.weapons.len()],
             },
             servos: TankServos::for_count(spec.servos.len()),
         };
@@ -449,7 +452,7 @@ impl Body {
             DriveSignal::default(),
             // Replicated client attachment must preserve the arriving authority value.
             state.gate.clone(),
-            state.loads.clone(),
+            state.fuzes.clone(),
             state.servos.clone(),
             ServoMechanism::new(&self.transmission),
         )

@@ -50,7 +50,7 @@ use crate::ballistics::{
     Projectile, ShellPath, ShotSource,
 };
 use crate::battle_mode::Lineup;
-use crate::command::{Bindings, RoundStep};
+use crate::command::Bindings;
 use crate::damage::{self, CookedOff, Dead, LaunchedTurret, TankKnockedOut, VolumeOf};
 use crate::damage_cam::pen_cam::game::{PenCamSet, XRay, XRayRelease, XRaySubject};
 use crate::kind::Kind;
@@ -756,8 +756,8 @@ fn fire_round(
     });
 }
 
-/// The round bindings step the [`RangeGun`]'s selection through its rounds, wrapping, and drop a
-/// speed override: an override is set against one round's own speed.
+/// A round's key picks it on the [`RangeGun`], and drops a speed override: an override is set
+/// against one round's own speed.
 fn select_round(
     bindings: Res<Bindings>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -768,14 +768,10 @@ fn select_round(
     let gun = gun
         .single()
         .expect("the range spawns exactly one camera gun at Startup");
-    let step = if bindings.round_next.just_pressed(&keys, &mouse) {
-        RoundStep::Next
-    } else if bindings.round_previous.just_pressed(&keys, &mouse) {
-        RoundStep::Previous
-    } else {
-        return;
-    };
-    if let Some(round) = step.apply(shot.round, gun.rounds.len()) {
+    if let Some(round) = bindings
+        .picked_round(&keys, &mouse)
+        .filter(|&round| usize::from(round) < gun.rounds.len())
+    {
         *shot = ShotParams {
             round,
             muzzle_speed: None,

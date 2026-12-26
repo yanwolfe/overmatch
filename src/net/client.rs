@@ -2673,9 +2673,9 @@ mod tests {
             bore_length: 0.4,
             name: "MainGun".into(),
             rounds: vec![crate::tank::WeaponRound::resolve("88mm_AP").expect("a shipped round")],
-            fire_cycle: FireCycle::Single {
-                reload: crate::sim_tick::TickSpan::from_secs(8.0).expect("fixture reload"),
-            },
+            fire_cycle: FireCycle::Single(crate::tank::loading::Racks::one_group(
+                crate::sim_tick::TickSpan::from_secs(8.0).expect("fixture reload"),
+            )),
             recoil,
             barrel,
             fire: Vec::new(),
@@ -3198,7 +3198,7 @@ mod tests {
     #[test]
     fn belt_arrival_cannot_discard_an_announced_round_or_its_path() {
         use crate::ballistics::{PathClock, PenetrationMarks, Projectile, Shot};
-        use crate::tank::{WeaponGate, WeaponGateState, WeaponLoad, WeaponLoads};
+        use crate::tank::{FuzePicks, WeaponFuzes, WeaponGate, WeaponGateState};
         use lightyear::core::time::TickInstant;
 
         // Fixture clocks and counts: one consumption at server tick 100, observed at local 116.
@@ -3231,23 +3231,10 @@ mod tests {
                         weapons: vec![crate::tank::WeaponState::default(); 2],
                     },
                     WeaponGate {
-                        weapons: vec![
-                            WeaponGateState {
-                                timing: crate::tank::WeaponTiming::Ready,
-                                belt_remaining: 17,
-                            };
-                            2
-                        ],
+                        weapons: vec![WeaponGateState::belt_of(17); 2],
                     },
-                    WeaponLoads {
-                        weapons: vec![
-                            WeaponLoad {
-                                loaded: 0,
-                                selected: 0,
-                                fuze_modes: Vec::new(),
-                            };
-                            2
-                        ],
+                    WeaponFuzes {
+                        weapons: vec![FuzePicks::default(); 2],
                     },
                 ));
                 let muzzles: Vec<_> = world
@@ -3292,7 +3279,8 @@ mod tests {
                 if announcement_first {
                     consume_and_release(world, event.clone(), Tick(116), Some((Tick(90), 0.0)));
                 }
-                world.get_mut::<WeaponGate>(root).unwrap().weapons[0].belt_remaining -= 1;
+                world.get_mut::<WeaponGate>(root).unwrap().weapons[0] =
+                    WeaponGateState::belt_of(16);
                 world
                     .resource_mut::<ViewClock>()
                     .set_now(TickInstant::from(Tick(105)));

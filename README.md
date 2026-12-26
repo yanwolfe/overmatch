@@ -13,7 +13,7 @@ A realistic 3D multiplayer tank game (Bevy 0.19 + Avian 0.7).
 ## Controls
 
 W/A/S/D drive; left mouse fires the primary weapon; Space fires secondary weapons.
-Q/E choose the primary weapon's round, V changes its fuze, and 1–5 select crew stations.
+The number keys pick the primary weapon's next shell (again to swap the one in the gun), V changes its fuze, and Alt with 1–5 selects crew stations.
 Shift changes view, X toggles x-ray, M opens the spawn map, Tab holds the scoreboard, and Esc opens the menu.
 
 The game's damage model: **F starts or cancels module repair**. The tank brakes and cannot

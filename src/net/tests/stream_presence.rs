@@ -565,7 +565,10 @@ mod tests {
                     .map(|(_, slot, weapon)| {
                         (
                             slot.0,
-                            crate::tank::WeaponGateState::for_cycle(&weapon.fire_cycle),
+                            crate::tank::WeaponGateState::stowed(
+                                &weapon.fire_cycle,
+                                &vec![1; weapon.rounds.len()],
+                            ),
                         )
                     })
                     .collect();

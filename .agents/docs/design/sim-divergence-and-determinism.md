@@ -773,6 +773,6 @@ hull velocity and contact response into MEASURED `demand_n` differences up to 5.
 [[0029-weapon-gate-is-tick-correlated-authority-state]] removes the seed. REV-17 replaces the
 arrival pump with an atomic owner-predicted `WeaponGate`: discrete belt count plus an absolute
 `ready_tick`, restored from confirmed history at the authority sample's producing tick and then
-replayed. `simf.wpn` now exposes each slot as `[ready_tick, paused_at_tick, recoil_offset,
-recoil_velocity, belt_remaining]`; the `hrld` stream hashes both optional ticks and belt count in slot order.
+replayed. `simf.wpn` exposes each slot as `[gate, recoil_offset, recoil_velocity]`; the `hrld` stream
+hashes the whole gate and the fuzes in their wire form.
 The force law, `demand_n`, input delay, recoil impulse, and `TankTransmission` gate remain unchanged.

@@ -1,8 +1,8 @@
-//! The game's damage model: the player's gun control: fire per each weapon's [`FireCycle`] (a `Single`'s click → one shell
-//! plus a crew-gated reload; an `Automatic`'s held trigger → cyclic fire off a finite belt, with a
-//! crew-gated belt swap when it runs dry), raising a `ballistics::FireShell` per round, and recoil
-//! the barrel. The trajectory itself lives in `ballistics` — this module owns only what makes it
-//! the *player's* gun. The armor sandbox drives the same `FireShell` from its free-fly camera
+//! The game's damage model: the player's gun control: fire per each weapon's [`FireCycle`] (a
+//! `Single`'s click → the shell in the gun; an `Automatic`'s held trigger → cyclic fire off a
+//! finite belt), the crew's work on the weapons (`tank::loading`), raising a
+//! `ballistics::FireShell` per round, and recoil the barrel. The trajectory itself lives in
+//! `ballistics` — this module owns only what makes it the *player's* gun. The armor sandbox drives the same `FireShell` from its free-fly camera
 //! instead.
 
 use avian3d::prelude::{Collider, CollisionLayers, Forces, Position, Rotation};
@@ -18,31 +18,42 @@ use crate::sim_tick::TickSpan;
 use crate::spec::{FireCycle, Trigger};
 use crate::state::{AppState, GameplaySet, SimPhase};
 use crate::tank::{
-    Muzzle, Tank, TankRoot, TankSim, Weapon, WeaponGate, WeaponIndex, WeaponLoads, rig_world_pose,
+    Muzzle, Tank, TankRoot, TankSim, Weapon, WeaponFuzes, WeaponGate, WeaponIndex, rig_world_pose,
 };
 use crate::track::sim::apply_explicit_impulse;
 
 pub(crate) const SHOOTING_RON: &str = include_str!("../assets/shooting.ron");
 
-fn recoil_scale() -> f32 {
-    static SCALE: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| {
-        let scale: crate::provenance::Sourced<f32> =
+/// `assets/shooting.ron`: what every gun shares, whatever the tank.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ShootingLaw {
+    recoil_scale: crate::provenance::Sourced<f32>,
+    pub(crate) loading: crate::tank::loading::LoadingLaw,
+}
+
+pub(crate) fn law() -> &'static ShootingLaw {
+    static LAW: std::sync::LazyLock<ShootingLaw> = std::sync::LazyLock::new(|| {
+        let law: ShootingLaw =
             crate::provenance::from_shipped_str("assets/shooting.ron", SHOOTING_RON)
-                .unwrap_or_else(|error| panic!("{error}; fix the required recoil taste"));
+                .unwrap_or_else(|error| panic!("{error}; fix the guns' shared law"));
         assert!(
-            scale.0.is_finite() && scale.0 > 0.0,
-            "assets/shooting.ron: recoil momentum scale must be finite and positive; fix the taste"
+            law.recoil_scale.0.is_finite() && law.recoil_scale.0 > 0.0,
+            "assets/shooting.ron: recoil_scale must be finite and positive; fix the taste"
         );
-        scale.0
+        if let Err(error) = law.loading.check() {
+            panic!("assets/shooting.ron: {error}");
+        }
+        law
     });
-    *SCALE
+    &LAW
 }
 
 /// THE single expression of the recoil reaction a fired round puts on its hull: the shell's
 /// momentum, opposite the bore. Applied at the muzzle point by [`fire`] (the derive-the-consequence
 /// doctrine, ADR-0016; the same rule [`kick_recoil`] states for the barrel).
 pub(crate) fn recoil_impulse(bore: Dir3, mass: f32, speed: f32) -> Vec3 {
-    bore * (-mass * speed * recoil_scale())
+    bore * (-mass * speed * law().recoil_scale.0)
 }
 
 /// Procedural barrel recoil CONFIG: the damped-spring tuning, the recoil stop + the barrel's rest
@@ -99,11 +110,11 @@ pub(crate) fn tracer_round(rounds_fired: u32, tracer_every: u32) -> bool {
 }
 
 pub fn plugin(app: &mut App) {
-    recoil_scale();
+    law();
     // The gun is sim: readiness and firing run on the fixed clock, driven by each tank's
     // `TankCommand` — `fire` consumes the click edge, so it must precede edge clearing, and so does
-    // the authority's round selection, which follows `fire` so a shot in its tick fires the round
-    // chambered before it.
+    // the crew's picks, which follow `fire` so a shot in their tick fires the round chambered
+    // before them. All three are the authority's: a client reads the state it is sent.
     //
     // `SimPhase` owns the cross-feature order: the hull's impulse lands before the physics step,
     // whose belts' pass (`crate::track::contact`) reads the kicked velocity, and recoil springs
@@ -118,12 +129,9 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             FixedUpdate,
             (
-                (
-                    tick_weapon_gate,
-                    fire.run_if(not(resource_exists::<crate::ClientReplica>)),
-                    apply_round_selection.run_if(not(resource_exists::<crate::ClientReplica>)),
-                )
+                (work_weapons, fire, apply_picks)
                     .chain()
+                    .run_if(not(resource_exists::<crate::ClientReplica>))
                     .in_set(SimPhase::WeaponFire)
                     .before(ConsumeCommandEdges),
                 apply_recoil.in_set(SimPhase::Recoil),
@@ -144,72 +152,35 @@ pub(crate) fn advance_weapon_clock(mut clock: ResMut<crate::WeaponClock>) {
 /// never revisits discarded pose history.
 const WEAPON_ROOT_IS_A_TANK: &str =
     "a weapon's TankRoot names its live, posed tank, assembled with it in one construction batch";
-/// Why a weapon's slot indexes its root's per-weapon state: `WeaponGate`, `WeaponLoads` and
+/// Why a weapon's slot indexes its root's per-weapon state: `WeaponGate`, `WeaponFuzes` and
 /// `TankSim::weapons` are each built from the spec's name-sorted weapons, the order that assigns
 /// every `WeaponIndex`.
 const SLOT_IN_GATE: &str = "a weapon's WeaponIndex indexes its root's WeaponGate slots";
-const SLOT_IN_LOADS: &str = "a weapon's WeaponIndex indexes its root's WeaponLoads slots";
+const SLOT_IN_FUZES: &str = "a weapon's WeaponIndex indexes its root's WeaponFuzes slots";
 const SLOT_IN_SIM: &str = "a weapon's WeaponIndex indexes its root's TankSim weapon slots";
+const ROOT_HAS_GATE: &str = "an authority tank carries the WeaponGate and WeaponFuzes its \
+                             construction batch built";
 const ROOT_HAS_SIM: &str = "a weapon's root carries the TankSim built in its construction batch";
 
-/// Mature every weapon's absolute readiness deadline, with the crew gate applied per [`FireCycle`]:
-///
-/// * `Single`: load effectiveness sets the reload rate; zero freezes the remaining work.
-/// * `Automatic`, belt has rounds: the cyclic deadline matures without a crew gate.
-/// * `Automatic`, belt dry: load effectiveness sets the swap rate with the same pause and
-///   rate-change rule; the belt refills only when the work completes.
-///
-/// Per-tank, not controlled-only: a tank keeps loading whether you're in it or it's a network
-/// peer's. Client maturation feeds `crew_ui::update_status_panel`'s READY/reload countdown,
-/// belt count and swap countdown; it grants no local firing authority.
-fn tick_weapon_gate(
+/// One tick of every crew's work on its weapons ([`crate::tank::WeaponGateState::stepped`]): each job goes on
+/// at the rate its requirement is served, and waits where it is while nobody can do it. Per-tank,
+/// not controlled-only: a tank keeps loading whether you are in it or not.
+fn work_weapons(
     clock: Res<crate::WeaponClock>,
     tanks: Query<Option<&TankVolumes>, With<Tank>>,
     volumes: Query<VolumeFacets>,
     weapons: Query<(&Weapon, &WeaponIndex, &TankRoot), With<Muzzle>>,
     mut gates: Query<&mut WeaponGate>,
-    replica: Option<Res<crate::ClientReplica>>,
-    controlled: Query<(), With<crate::tank::Controlled>>,
 ) {
-    let now = clock.0;
     for (weapon, slot, root) in &weapons {
         let tank_volumes = tanks.get(root.0).expect(WEAPON_ROOT_IS_A_TANK);
-        // A client holds no gate for another player's tank: `WeaponGate` is owner-private
-        // (`net::disclosure::CombatDisclosure`), so that tank's readiness is the server's alone.
-        if replica.is_some() && !controlled.contains(root.0) && !gates.contains(root.0) {
-            continue;
-        }
-        let mut gate = gates.get_mut(root.0).expect(
-            "an authority or locally controlled weapon root has its spawn-complete private gate",
-        );
-        let state = gate.weapons.get_mut(slot.0).expect(SLOT_IN_GATE);
-        if state.is_ready() {
-            continue;
-        }
-        match weapon.fire_cycle {
-            FireCycle::Single { reload } => {
-                let rate = requirement_rate(tank_volumes, &weapon.load, &volumes);
-                state.load_at_rate(now, reload, rate);
-                if state.deadline_reached(now) {
-                    state.finish();
-                }
-            }
-            FireCycle::Automatic {
-                belt_size, swap, ..
-            } => {
-                if state.belt_remaining > 0 {
-                    if state.deadline_reached(now) {
-                        state.finish();
-                    }
-                } else {
-                    let rate = requirement_rate(tank_volumes, &weapon.load, &volumes);
-                    state.load_at_rate(now, swap, rate);
-                    if state.deadline_reached(now) {
-                        state.belt_remaining = belt_size;
-                        state.finish();
-                    }
-                }
-            }
+        let mut gate = gates.get_mut(root.0).expect(ROOT_HAS_GATE);
+        let state = gate.weapons.get(slot.0).expect(SLOT_IN_GATE);
+        // Written only on a change: an unchanged gate must not replicate again.
+        if let Some(next) = state.stepped(weapon, clock.0, |requirement| {
+            requirement_rate(tank_volumes, requirement, &volumes)
+        }) {
+            gate.weapons[slot.0] = next;
         }
     }
 }
@@ -220,8 +191,8 @@ fn tick_weapon_gate(
 /// command field the weapon reads); the input *semantics* come from the mode: a `Single` weapon
 /// consumes a latched click edge (`fire_primary`-style, one tick per click), an `Automatic` reads
 /// a held level and cycles at the gun's 60/rpm from a finite belt. Each weapon fires from its *own* muzzle
-/// and ballistics, gated by its `fire` requirement + fire timer (+ belt for an `Automatic`) — the
-/// gate lives here in the sim, where the server will enforce it, not in the input path.
+/// and ballistics, gated by its `fire` requirement and by having a round to fire — the gate lives
+/// here in the sim, where the server will enforce it, not in the input path.
 #[expect(
     clippy::too_many_arguments,
     reason = "the one fire system: tanks, volumes, weapons, sims, gates, bodies, hierarchy, net role and clocks"
@@ -240,7 +211,7 @@ fn fire(
     volumes: Query<VolumeFacets>,
     weapons: Query<(Entity, &Weapon, &WeaponIndex, &TankRoot), With<Muzzle>>,
     mut sims: Query<&mut TankSim>,
-    (mut gates, loads): (Query<&mut WeaponGate>, Query<&WeaponLoads>),
+    (mut gates, fuzes): (Query<&mut WeaponGate>, Query<&WeaponFuzes>),
     mut bodies: Query<Forces, With<Tank>>,
     proxies: Query<(Entity, &Collider, &CollisionLayers)>,
     parents: Query<&ChildOf>,
@@ -260,41 +231,29 @@ fn fire(
             Trigger::Primary => command.fire_primary,
             Trigger::Secondary => command.fire_secondary,
         };
-        let tank_gate = gates.get(root.0).expect(
-            "an authority or locally controlled weapon root has its spawn-complete private gate",
-        );
-        let tank_loads = loads
-            .get(root.0)
-            .expect("a weapon root with a private gate also has its spawn-complete private loads");
-        // Ready = no active absolute deadline, plus rounds for an `Automatic`. A dry belt remains
-        // firm even if malformed state ever carries no deadline.
+        let mut tank_gate = gates.get_mut(root.0).expect(ROOT_HAS_GATE);
         let state = tank_gate.weapons.get(slot.0).expect(SLOT_IN_GATE);
-        let ready = state.is_ready()
-            && match weapon.fire_cycle {
-                FireCycle::Single { .. } => true,
-                FireCycle::Automatic { .. } => state.belt_remaining > 0,
-            };
-        if !triggered || !ready || !requirement_met(tank_volumes, &weapon.fire, &volumes) {
+        let Some(loaded) = state
+            .chambered(weapon_clock.0)
+            .filter(|_| triggered && requirement_met(tank_volumes, &weapon.fire, &volumes))
+        else {
             continue;
-        }
-        // The chambered round ([`crate::tank::WeaponLoad::loaded`]). The fuze mode is read now, at
-        // fire time, so a toggle after loading still applies to the chambered round; whether it
-        // may is a gameplay question still open.
-        let load = tank_loads.weapons.get(slot.0).expect(SLOT_IN_LOADS);
-        let fired = weapon.rounds.get(usize::from(load.loaded)).expect(
-            "a loaded index names one of the weapon's rounds: apply_round_selection steps it \
-             within the list",
+        };
+        // The fuze mode is read now, at fire time, so a toggle after loading still applies to the
+        // chambered round; whether it may is a gameplay question still open.
+        let picks =
+            (fuzes.get(root.0).expect(ROOT_HAS_GATE).weapons.get(slot.0)).expect(SLOT_IN_FUZES);
+        let fired = weapon
+            .rounds
+            .get(usize::from(loaded))
+            .expect("a gate's kinds are its weapon's rounds: it is built from the same stowage");
+        let mode = picks.mode(&weapon.rounds, loaded).expect(
+            "a loaded round's fuze mode is one its fuze lists: FuzePicks::toggle steps within \
+             that list",
         );
-        let mode = load.fuze_mode(&weapon.rounds, load.loaded).expect(
-            "a loaded round's fuze mode is one its fuze lists: WeaponLoad::toggle_fuze steps \
-             within that list",
-        );
-        let (loaded, fired) = (
-            load.loaded,
-            fired
-                .in_mode(mode)
-                .expect("a round fires in a mode its own fuze lists"),
-        );
+        let fired = fired
+            .in_mode(mode)
+            .expect("a round fires in a mode its own fuze lists");
 
         // Tick-truth muzzle pose (`rig_world_pose`, never `GlobalTransform` — see its doc): the
         // muzzle decides where the shell goes, so it must be the pose the server's tick also
@@ -323,10 +282,10 @@ fn fire(
         let tracer = {
             let mut sim = sims.get_mut(root.0).expect(ROOT_HAS_SIM);
             let state = sim.weapons.get_mut(slot.0).expect(SLOT_IN_SIM);
-            let is_tracer = match weapon.fire_cycle {
-                FireCycle::Single { .. } => true,
+            let is_tracer = match &weapon.fire_cycle {
+                FireCycle::Single(_) => true,
                 FireCycle::Automatic { tracer_every, .. } => {
-                    tracer_round(state.rounds_fired, tracer_every)
+                    tracer_round(state.rounds_fired, *tracer_every)
                 }
             };
             state.rounds_fired = state.rounds_fired.wrapping_add(1);
@@ -397,69 +356,63 @@ fn fire(
             let impulse = recoil_impulse(bore, fired.body.mass, fired.muzzle_speed);
             apply_explicit_impulse(forces, impulse, muzzle_position);
         }
-        {
-            let mut gate = gates
-                .get_mut(root.0)
-                .expect("the gate read above for this weapon is still present");
-            let state = gate.weapons.get_mut(slot.0).expect(SLOT_IN_GATE);
-            let delay = match weapon.fire_cycle {
-                FireCycle::Single { reload } => reload,
-                FireCycle::Automatic { cyclic, swap, .. } => {
-                    state.belt_remaining = state.belt_remaining.saturating_sub(1);
-                    if state.belt_remaining == 0 {
-                        swap
-                    } else {
-                        cyclic
-                    }
-                }
-            };
-            if matches!(weapon.fire_cycle, FireCycle::Single { .. }) || state.belt_remaining == 0 {
-                state.arm_load(
-                    weapon_clock.0,
-                    delay,
-                    requirement_rate(tank_volumes, &weapon.load, &volumes),
-                );
-            } else {
-                state.arm(weapon_clock.0, delay);
-            }
-        }
+        tank_gate.weapons[slot.0] =
+            tank_gate.weapons[slot.0].fired(weapon, weapon_clock.0, |requirement| {
+                requirement_rate(tank_volumes, requirement, &volumes)
+            });
     }
 }
 
-/// Apply each tank's round-selection edge, then the next-load rule ([`crate::tank::WeaponLoad`]) —
-/// authority only: a client reads the replicated [`WeaponLoads`] and never writes it.
-///
-/// The edge steps the addressed slot's `selected` through the weapon's round list, wrapping; an edge
-/// naming no weapon slot of the tank changes nothing. The fuze toggle then steps the selected
-/// round's fuze mode ([`crate::tank::WeaponLoad::toggle_fuze`]). Then every slot whose weapon is
-/// loading takes `loaded = selected`. Chained after [`fire`]: a shot in this tick fired the round chambered before
-/// the edge, and the reload it armed loads the selection.
-fn apply_round_selection(
-    mut tanks: Query<(&TankCommand, &WeaponGate, &mut WeaponLoads), With<Tank>>,
+/// Apply each tank's round pick and fuze toggle — authority only: a client reads the replicated
+/// [`WeaponGate`] and [`WeaponFuzes`] and never writes them. A pick is of the round itself, so
+/// what a second press means is decided from the authority's own state
+/// ([`crate::tank::WeaponGateState::picked`]); one that names no round of the tank is the peer's
+/// mistake, refused and logged. The toggle steps the fuze mode of the round the next load takes.
+/// Chained after [`fire`]: a shot in this tick fired the round chambered before the pick, and the
+/// load it began follows it.
+fn apply_picks(
+    clock: Res<crate::WeaponClock>,
+    mut tanks: Query<
+        (
+            Entity,
+            &TankCommand,
+            Option<&TankVolumes>,
+            &mut WeaponGate,
+            &mut WeaponFuzes,
+        ),
+        With<Tank>,
+    >,
+    volumes: Query<VolumeFacets>,
     weapons: Query<(&Weapon, &WeaponIndex, &TankRoot), With<Muzzle>>,
 ) {
-    for (weapon, slot, root) in &weapons {
-        let (command, gate, mut loads) = tanks.get_mut(root.0).expect(
-            "an authority tank carries the WeaponGate and WeaponLoads its construction batch built",
-        );
-        let state = *gate.weapons.get(slot.0).expect(SLOT_IN_GATE);
-        let load = loads.weapons.get(slot.0).expect(SLOT_IN_LOADS);
-        let mut next = load.clone();
-        if let Some(select) = command.select_round
-            && usize::from(select.weapon) == slot.0
-            && let Some(selected) = select.step.apply(load.selected, weapon.rounds.len())
-        {
-            next.selected = selected;
+    for (tank, command, tank_volumes, mut gate, mut fuzes) in &mut tanks {
+        let armed = |slot: u8| {
+            (weapons.iter())
+                .find(|(_, index, root)| root.0 == tank && index.0 == usize::from(slot))
+                .map(|(weapon, index, _)| (weapon, index.0))
+        };
+        if let Some(select) = command.select_round {
+            match armed(select.weapon) {
+                Some((weapon, slot)) if usize::from(select.round) < weapon.rounds.len() => {
+                    if let Some(next) =
+                        gate.weapons[slot].picked(weapon, clock.0, select.round, |requirement| {
+                            requirement_rate(tank_volumes, requirement, &volumes)
+                        })
+                    {
+                        gate.weapons[slot] = next;
+                    }
+                }
+                _ => warn!(%tank, ?select, "pick refused: the tank has no such weapon or round"),
+            }
         }
-        if command.toggle_fuze == u8::try_from(slot.0).ok() {
-            next.toggle_fuze(&weapon.rounds, next.selected);
-        }
-        if weapon.is_loading(state) {
-            next.loaded = next.selected;
-        }
-        // Written only on a change: an unchanged choice must not re-replicate.
-        if next != *load {
-            loads.weapons[slot.0] = next;
+        if let Some(slot) = command.toggle_fuze {
+            match armed(slot) {
+                Some((weapon, slot)) => {
+                    let round = gate.weapons[slot].next();
+                    fuzes.weapons[slot].toggle(&weapon.rounds, round);
+                }
+                None => warn!(%tank, slot, "fuze toggle refused: the tank has no such weapon"),
+            }
         }
     }
 }
@@ -506,9 +459,7 @@ fn apply_recoil(
 pub(crate) fn mount_bot_gate_fixture(app: &mut App) {
     app.add_systems(
         Update,
-        (tick_weapon_gate, fire)
-            .chain()
-            .in_set(SimPhase::WeaponFire),
+        (work_weapons, fire).chain().in_set(SimPhase::WeaponFire),
     );
 }
 
@@ -517,11 +468,11 @@ pub(crate) fn spawn_bot_gate_fixture(world: &mut World, cycle: FireCycle) -> Ent
     let root = tests::spawn_main_gun_rig(world);
     for (mut weapon, tank) in world.query::<(&mut Weapon, &TankRoot)>().iter_mut(world) {
         if tank.0 == root {
-            weapon.fire_cycle = cycle;
+            weapon.fire_cycle = cycle.clone();
         }
     }
     world.get_mut::<WeaponGate>(root).unwrap().weapons[0] =
-        crate::tank::WeaponGateState::for_cycle(&cycle);
+        crate::tank::WeaponGateState::stowed(&cycle, &tests::PLENTY);
     root
 }
 
@@ -532,16 +483,17 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        FireShell, RecoilParams, advance_weapon_clock, apply_recoil, fire, plugin,
-        tick_weapon_gate, tracer_round,
+        FireShell, RecoilParams, apply_picks, apply_recoil, fire, plugin, tracer_round,
+        work_weapons,
     };
-    use crate::command::{RoundSelect, RoundStep, TankCommand};
+    use crate::command::{RoundSelect, TankCommand};
     use crate::damage::{CrewStation, Crewman, Dead, Group, Part, Requirement, VolumeOf};
-    use crate::sim_tick::{SimTick, TickSpan};
+    use crate::sim_tick::TickSpan;
     use crate::spec::{FireCycle, Trigger};
+    use crate::tank::loading::{BeltGate, Racks, ShellSupply};
     use crate::tank::{
-        Muzzle, Tank, TankRoot, TankSim, Weapon, WeaponGate, WeaponGateState, WeaponIndex,
-        WeaponLoad, WeaponLoads, WeaponRound, WeaponState,
+        FuzePicks, Muzzle, Tank, TankRoot, TankSim, Weapon, WeaponFuzes, WeaponGate,
+        WeaponGateState, WeaponIndex, WeaponRound, WeaponState,
     };
 
     /// The game's damage model: hull recoil is opposite the bore and linear in shot momentum.
@@ -594,234 +546,11 @@ mod tests {
         swap: SWAP,
         tracer_every: 5,
     };
-    const MAIN_GUN_CYCLE: FireCycle = FireCycle::Single { reload: RELOAD };
+    /// Fixture: shells of each of the test gun's two kinds, more than any test fires.
+    pub(super) const PLENTY: [u16; 2] = [1000; 2];
 
-    fn at(raw: u32) -> SimTick {
-        SimTick::new(raw)
-    }
-
-    /// The game's damage model: no authored load work must remain no work at every rate.
-    /// The fire consumer still needs one tick between emissions, independently of that rate.
-    #[test]
-    fn zero_load_work_does_not_scale_the_duplicate_emission_guard() {
-        for rate in [0.0, 1.0, 0.5, 0.01] {
-            let mut gate = WeaponGateState::default();
-            gate.arm_load(at(0), TickSpan::of(0), rate);
-            assert!(!gate.deadline_reached(at(0)));
-            assert!(gate.deadline_reached(at(1)), "rate {rate}");
-        }
-    }
-
-    /// The game's damage model: the former peer span is refused at decoding, and a new
-    /// work share can never exceed the local full load. Rescaling must not trust a cached span.
-    #[test]
-    fn peer_work_cannot_panic_when_resumed_at_a_reduced_rate() {
-        let legacy = r#"{"timing":{"Paused":{"work":2147483647,"since":0}},"belt_remaining":0,"load_rate":1.0}"#;
-        assert!(serde_json::from_str::<WeaponGateState>(legacy).is_err());
-        let json = r#"{"timing":{"Paused":{"remaining":2147483647,"since":0,"work":{"share":9223372036854775808,"rate":1.0,"base":2147483647}}},"belt_remaining":0}"#;
-        let mut peer: WeaponGateState = serde_json::from_str(json).unwrap();
-        peer.load_at_rate(at(0), TickSpan::of(32), 0.5); // Fixture local base.
-        assert_eq!(peer.remaining_ticks(at(0)), 64);
-        let bytes = postcard::to_allocvec(&peer).unwrap();
-        assert_eq!(
-            postcard::from_bytes::<WeaponGateState>(&bytes).unwrap(),
-            peer
-        );
-        // DERIVED codec edge cases: positive normal and subnormal retained rates are legal.
-        // Their elapsed-work conversion must stay bounded before a local-rate resume.
-        for rate in [f32::from_bits(1), f32::MIN_POSITIVE, 1.0] {
-            let wire = serde_json::json!({"timing": {"Loading": {
-                "ready_tick": TickSpan::MAX, "since": 0,
-                "work": {"share": 1_u64 << 63, "rate": rate, "base": TickSpan::MAX}
-            }}, "belt_remaining": 0});
-            let mut peer: WeaponGateState = serde_json::from_value(wire).unwrap();
-            peer.pause(at(1));
-            peer.load_at_rate(at(2), TickSpan::of(32), 0.5);
-            assert_eq!(peer.remaining_ticks(at(2)), 64);
-        }
-    }
-
-    /// The game's damage model: the player's frozen readout must equal resumed work at the
-    /// retained rate. Fixture late pauses catch a ceiling tick invented by fractional rounding.
-    #[test]
-    fn pausing_near_completion_never_invents_a_tick_of_work() {
-        for base in [7, 49, 192, 1000, TickSpan::MAX] {
-            let mut gate = WeaponGateState::default();
-            gate.arm_load(at(0), TickSpan::of(base), 1.0);
-            gate.pause(at(base - 1));
-            let displayed = gate.remaining_ticks(at(100));
-            assert_eq!(displayed, 1);
-            gate.load_at_rate(at(u32::MAX), TickSpan::of(base), 1.0);
-            assert_eq!(gate.remaining_ticks(at(u32::MAX)), displayed, "base {base}");
-        }
-    }
-
-    /// The game's damage model: an admitted reload must cross clock wrap without panicking.
-    /// Fire eligibility relies on the deadline maturing on the far side of the counter's end.
-    #[test]
-    fn weapon_deadlines_cross_wrap() {
-        let mut gate = WeaponGateState::default();
-        gate.arm(at(u32::MAX - 1), TickSpan::of(3));
-        assert!(!gate.deadline_reached(at(u32::MAX)));
-        assert_eq!(gate.remaining_ticks(at(u32::MAX)), 2);
-        assert!(gate.deadline_reached(at(1)));
-    }
-
-    /// The game's damage model: malformed shares, references and phases are refused once
-    /// at the JSON/postcard edge, before the owning client's fire ledger can seed them.
-    #[test]
-    fn a_peer_cannot_seed_an_invalid_weapon_phase() {
-        // DERIVED Q63 codec fixtures: unity is 2^63 work units; larger values are refused.
-        for share in [(1_u64 << 63) + 1, u64::MAX] {
-            let bytes =
-                postcard::to_allocvec(&(3_u32, 3_u32, 0_u32, share, 1.0_f32, 32_u32, 0_u32))
-                    .unwrap();
-            assert!(postcard::from_bytes::<WeaponGateState>(&bytes).is_err());
-            let json = format!(
-                r#"{{"timing":{{"Paused":{{"remaining":3,"since":0,"work":{{"share":{share},"rate":1.0,"base":32}}}}}},"belt_remaining":0}}"#
-            );
-            assert!(
-                serde_json::from_str::<WeaponGateState>(&json)
-                    .unwrap_err()
-                    .to_string()
-                    .contains("work units")
-            );
-        }
-        for share in ["-1", "1.1"] {
-            let json = format!(
-                r#"{{"timing":{{"Paused":{{"remaining":3,"since":0,"work":{{"share":{share},"rate":1.0,"base":32}}}}}},"belt_remaining":0}}"#
-            );
-            assert!(serde_json::from_str::<WeaponGateState>(&json).is_err());
-        }
-        for (base, belt, message) in [(0, 0, "positive reference base"), (32, 5, "empty belt")] {
-            let json = format!(
-                r#"{{"timing":{{"Paused":{{"remaining":3,"since":0,"work":{{"share":9223372036854775808,"rate":1.0,"base":{base}}}}}}},"belt_remaining":{belt}}}"#
-            );
-            assert!(
-                serde_json::from_str::<WeaponGateState>(&json)
-                    .unwrap_err()
-                    .to_string()
-                    .contains(message)
-            );
-        }
-        let mut loading = WeaponGateState::default();
-        loading.arm_load(at(0), TickSpan::of(32), 1.0);
-        loading.belt_remaining = 1; // Fixture impossible belt beside load work.
-        let json = serde_json::to_string(&loading).unwrap();
-        assert!(
-            serde_json::from_str::<WeaponGateState>(&json)
-                .unwrap_err()
-                .to_string()
-                .contains("empty belt")
-        );
-        let mut valid = WeaponGateState::default();
-        valid.arm_load(at(u32::MAX), TickSpan::of(TickSpan::MAX), 1.0);
-        valid.pause(at(u32::MAX));
-        let bytes = postcard::to_allocvec(&valid).unwrap();
-        assert_eq!(
-            postcard::from_bytes::<WeaponGateState>(&bytes).unwrap(),
-            valid
-        );
-    }
-
-    /// The game's damage model: rates exist only in work-bearing phases, and malformed peer
-    /// rates must be refused before they can affect elapsed work.
-    #[test]
-    fn a_peer_cannot_seed_an_invalid_load_rate() {
-        for rate in [0.0_f32, -1.0, 1.1, f32::INFINITY, f32::NAN] {
-            let bytes =
-                postcard::to_allocvec(&(3_u32, 3_u32, 0_u32, 1_u64 << 63, rate, 32_u32, 0_u32))
-                    .unwrap();
-            assert!(postcard::from_bytes::<WeaponGateState>(&bytes).is_err());
-            if rate.is_finite() {
-                let json = format!(
-                    r#"{{"timing":{{"Paused":{{"remaining":3,"since":0,"work":{{"share":9223372036854775808,"rate":{rate},"base":32}}}}}},"belt_remaining":0}}"#
-                );
-                assert!(
-                    serde_json::from_str::<WeaponGateState>(&json)
-                        .unwrap_err()
-                        .to_string()
-                        .contains("load rate")
-                );
-            }
-        }
-    }
-
-    /// The game's damage model: every absolute counter value in a valid peer gate is safe at
-    /// the owner boundary. A deadline at the last counter value cannot panic the pause path.
-    #[test]
-    fn a_peer_gate_at_the_last_tick_can_pause() {
-        let mut authority = WeaponGateState::default();
-        authority.arm_load(at(u32::MAX - 1), TickSpan::ONE, 1.0);
-        let wire = serde_json::to_vec(&authority).unwrap();
-        let mut peer: WeaponGateState = serde_json::from_slice(&wire).unwrap();
-        peer.pause(at(u32::MAX - 1));
-        assert_eq!(peer.remaining_ticks(at(u32::MAX - 1)), 1);
-    }
-
-    /// The game's damage model: the published clock is also the UI's legality clock. The
-    /// local fallback must not put it one tick ahead between network publications.
-    /// FIXTURE DATA: the publisher holds both clocks at tick 42 between fixed ticks.
-    #[test]
-    fn a_published_weapon_clock_never_advances_between_network_ticks() {
-        let mut app = pause_test_app();
-        app.insert_resource(crate::PublishedWeaponClock)
-            .insert_resource(crate::WeaponClock(SimTick::new(42)))
-            .insert_resource(crate::ShotClock(SimTick::new(42)));
-        app.world_mut().run_schedule(FixedLast);
-        assert_eq!(
-            app.world().resource::<crate::WeaponClock>().0,
-            app.world().resource::<crate::ShotClock>().0
-        );
-    }
-
-    /// The game's damage model: deadline arming, crew-work pause/resume and the offline clock
-    /// all wrap. An absolute tick's numeric position cannot stop a weapon or panic a client.
-    #[test]
-    fn arming_pausing_resuming_and_the_local_clock_wrap() {
-        let mut gate = WeaponGateState::default();
-        gate.arm_load(at(u32::MAX - 1), TickSpan::of(3), 1.0);
-        gate.pause(at(u32::MAX));
-        assert_eq!(gate.remaining_ticks(at(100)), 2);
-        gate.load_at_rate(at(1), TickSpan::of(3), 1.0);
-        assert_eq!(gate.remaining_ticks(at(1)), 2);
-        assert!(!gate.deadline_reached(at(2)));
-        assert!(gate.deadline_reached(at(3)));
-        let mut world = World::new();
-        world.insert_resource(crate::WeaponClock(crate::sim_tick::SimTick::new(u32::MAX)));
-        world.run_system_once(advance_weapon_clock).unwrap();
-        assert_eq!(world.resource::<crate::WeaponClock>().0.raw(), 0);
-        // A peer's complete typed gate, including the last counter value, is safe to pause.
-        let wire = serde_json::to_vec(&gate).unwrap();
-        let mut peer: WeaponGateState = serde_json::from_slice(&wire).unwrap();
-        peer.arm_load(at(u32::MAX - 1), TickSpan::ONE, 1.0);
-        peer.pause(at(u32::MAX - 1));
-        peer.load_at_rate(at(0), TickSpan::ONE, 1.0);
-        assert_eq!(peer.remaining_ticks(at(0)), 1);
-        assert!(peer.deadline_reached(at(1)));
-    }
-
-    /// The game's damage model: frozen work is a bounded interval, even when a peer's loading
-    /// deadline is already due or a maximum admitted reload pauses at its first tick. The HUD
-    /// must not show almost a full counter of work for a past deadline; resumption uses the same
-    /// remaining work after arbitrarily many clock wraps.
-    #[test]
-    fn paused_work_keeps_the_signed_horizon_and_clamps_an_already_due_deadline() {
-        let mut gate = WeaponGateState::default();
-        gate.arm_load(at(0), TickSpan::of(TickSpan::MAX), 1.0);
-        gate.pause(at(0));
-        assert_eq!(gate.remaining_ticks(at(u32::MAX)), TickSpan::MAX);
-        gate.load_at_rate(at(1), TickSpan::of(TickSpan::MAX), 1.0);
-        assert_eq!(gate.remaining_ticks(at(1)), i32::MAX as u32);
-        gate.arm_load(at(10), TickSpan::ONE, 1.0);
-        gate.pause(at(20));
-        assert_eq!(gate.remaining_ticks(at(20)), 0);
-        gate.load_at_rate(at(25), TickSpan::ONE, 1.0);
-        assert!(gate.deadline_reached(at(25)));
-        gate.arm_load(at(u32::MAX - 1), TickSpan::of(3), 1.0);
-        gate.pause(at(u32::MAX));
-        gate.load_at_rate(at(u32::MAX), TickSpan::of(3), 1.0);
-        assert_eq!(gate.remaining_ticks(at(u32::MAX)), 2);
+    fn main_gun_cycle() -> FireCycle {
+        FireCycle::Single(Racks::one_group(RELOAD))
     }
 
     /// The game's damage model: firing carries the collider-exit birth beside the unchanged
@@ -901,10 +630,10 @@ mod tests {
                     weapons: vec![WeaponState::default()],
                 },
                 WeaponGate {
-                    weapons: vec![WeaponGateState::for_cycle(&MG_CYCLE)],
+                    weapons: vec![WeaponGateState::stowed(&MG_CYCLE, &[1])],
                 },
-                WeaponLoads {
-                    weapons: vec![WeaponLoad::default()],
+                WeaponFuzes {
+                    weapons: vec![FuzePicks::default()],
                 },
                 crate::CombatantId(1),
             ))
@@ -950,10 +679,10 @@ mod tests {
                     weapons: vec![WeaponState::default()],
                 },
                 WeaponGate {
-                    weapons: vec![WeaponGateState::for_cycle(&MAIN_GUN_CYCLE)],
+                    weapons: vec![WeaponGateState::stowed(&main_gun_cycle(), &PLENTY)],
                 },
-                WeaponLoads {
-                    weapons: vec![WeaponLoad::default()],
+                WeaponFuzes {
+                    weapons: vec![FuzePicks::default()],
                 },
                 crate::CombatantId(1),
             ))
@@ -975,7 +704,7 @@ mod tests {
                 rounds: ["88mm_AP", "88mm_APCR"]
                     .map(|key| WeaponRound::resolve(key).expect("a shipped round"))
                     .into(),
-                fire_cycle: MAIN_GUN_CYCLE,
+                fire_cycle: main_gun_cycle(),
                 recoil: None,
                 barrel: None,
                 fire: Vec::new(),
@@ -991,8 +720,22 @@ mod tests {
         world.get::<TankSim>(root).expect("sim on root").weapons[0]
     }
 
-    fn gate_state(world: &World, root: Entity) -> WeaponGateState {
-        world.get::<WeaponGate>(root).expect("gate on root").weapons[0]
+    fn gate_state(world: &World, root: Entity) -> &WeaponGateState {
+        &world.get::<WeaponGate>(root).expect("gate on root").weapons[0]
+    }
+
+    fn belt(world: &World, root: Entity) -> BeltGate {
+        match gate_state(world, root) {
+            WeaponGateState::Belt(belt) => *belt,
+            WeaponGateState::Shells(_) => panic!("fixture: a belt-fed rig"),
+        }
+    }
+
+    fn supply(world: &World, root: Entity) -> &ShellSupply {
+        match gate_state(world, root) {
+            WeaponGateState::Shells(supply) => supply,
+            WeaponGateState::Belt(_) => panic!("fixture: a rig loaded by hand"),
+        }
     }
 
     fn test_world() -> World {
@@ -1026,34 +769,22 @@ mod tests {
         }
     }
 
-    /// The game's damage model: only another player's client replica legitimately lacks private
-    /// weapon state. An authority/controlled root missing it must fail before silently holding fire.
+    /// The game's damage model: every authority tank carries its weapons' state from its spawn on.
+    /// One without it must fail before it silently holds fire.
     #[test]
-    fn missing_private_weapon_state_is_only_a_remote_client_absence() {
-        for (replica, controlled, ticking) in [
-            (false, false, false),
-            (false, false, true),
-            (true, false, true),
-            (true, true, true),
-        ] {
+    fn a_tank_without_its_weapon_state_is_a_bug() {
+        for working in [false, true] {
             let mut world = test_world();
             let root = spawn_main_gun_rig(&mut world);
-            if replica {
-                world.insert_resource(crate::ClientReplica);
-            }
-            if controlled {
-                world.entity_mut(root).insert(crate::tank::Controlled);
-            }
-            world.entity_mut(root).remove::<(WeaponGate, WeaponLoads)>();
+            world.entity_mut(root).remove::<(WeaponGate, WeaponFuzes)>();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if ticking {
-                    world.run_system_once(tick_weapon_gate).unwrap();
+                if working {
+                    world.run_system_once(work_weapons).unwrap();
                 } else {
                     world.run_system_once(fire).unwrap();
                 }
             }));
-            assert_eq!(result.is_ok(), ticking && replica && !controlled);
-            assert_eq!(weapon_state(&mut world, root).rounds_fired, 0);
+            assert!(result.is_err());
         }
     }
 
@@ -1083,47 +814,24 @@ mod tests {
         fired.0.push((source.round, fire.speed));
     }
 
-    /// One fixed tick of the production gun schedule, with this tick's trigger click and
-    /// round-select edge on the rig's command.
-    fn gun_tick(app: &mut App, root: Entity, trigger: bool, select: Option<RoundStep>) {
+    /// One fixed tick of the production gun schedule, with this tick's trigger click and round
+    /// pick on the rig's command.
+    fn gun_tick(app: &mut App, root: Entity, trigger: bool, pick: Option<RoundSelect>) {
         let mut command = app
             .world_mut()
             .get_mut::<TankCommand>(root)
             .expect("command on root");
         command.fire_primary = trigger;
-        command.select_round = select.map(|step| RoundSelect { weapon: 0, step });
+        command.select_round = pick;
         app.world_mut().run_schedule(FixedUpdate);
         app.world_mut().run_schedule(FixedLast);
-    }
-
-    /// Idle gun ticks until the armed reload completes on the next tick.
-    fn idle_until_the_reload_completes_next(app: &mut App, root: Entity) {
-        let ready_tick = gate_state(app.world(), root)
-            .ready_tick()
-            .expect("a reload is armed");
-        while !app
-            .world()
-            .resource::<crate::WeaponClock>()
-            .0
-            .has_reached(ready_tick)
-        {
-            gun_tick(app, root, false, None);
-        }
-    }
-
-    fn load_state(world: &World, root: Entity) -> WeaponLoad {
-        world
-            .get::<WeaponLoads>(root)
-            .expect("loads on root")
-            .weapons[0]
-            .clone()
     }
 
     fn advance(world: &mut World, ticks: u32) {
         for _ in 0..ticks {
             let mut clock = world.resource_mut::<crate::WeaponClock>();
             clock.0 = clock.0.after(TickSpan::ONE);
-            world.run_system_once(tick_weapon_gate).unwrap();
+            world.run_system_once(work_weapons).unwrap();
         }
     }
 
@@ -1137,11 +845,9 @@ mod tests {
             .push((fire.fuze_mode, fire.burst.map(|burst| burst.delay)));
     }
 
-    /// The game's damage model, on the authority's systems: the fuze toggle steps the SELECTED
-    /// round type's mode and no other, a one-mode type has nothing to toggle, and the shot fires
-    /// the chambered type in the mode picked for it, read at fire time, with that mode's delay in
-    /// its burst. A mode the round's fuze does not list is a broken load, never a held shot
-    /// ([`a_load_naming_an_unlisted_fuze_mode_is_a_bug`]): the fire event's mode index relies on it.
+    /// The game's damage model, on the authority's systems: the fuze toggle steps the mode of the
+    /// round the next load takes and no other, a one-mode round has nothing to toggle, and the shot
+    /// fires the round in the gun in the mode picked for it, with that mode's delay in its burst.
     #[test]
     fn the_fuze_toggle_picks_the_mode_a_shot_fires_with() {
         let mut world = test_world();
@@ -1152,52 +858,43 @@ mod tests {
             .query_filtered::<Entity, With<Muzzle>>()
             .single(&world)
             .unwrap();
-        let rounds: Vec<_> = ["88mm_APHE_ring", "88mm_HE"]
-            .map(|key| WeaponRound::resolve(key).unwrap())
-            .into();
-        let (one_mode, two_modes) = (&rounds[0], &rounds[1]);
-        assert_eq!(one_mode.fuze_modes().len(), 1, "fixture: a one-mode fuze");
-        let picked = crate::command::RoundStep::Next
-            .apply(two_modes.round.fuze_mode, two_modes.fuze_modes().len())
-            .unwrap();
-        let picked_delay = two_modes.fuze_modes()[usize::from(picked)].delay_s;
-        let defaults = [one_mode.round.fuze_mode, two_modes.round.fuze_mode];
-        world.get_mut::<Weapon>(muzzle).unwrap().rounds = rounds;
+        // Fixture: a round with two fuze modes first, one with a single mode second.
+        let rounds = ["88mm_HE", "88mm_APHE_ring"].map(|key| WeaponRound::resolve(key).unwrap());
+        assert_eq!(rounds[1].fuze_modes().len(), 1, "fixture: a one-mode fuze");
+        let default = rounds[0].round.fuze_mode;
+        let picked = (default + 1) % u8::try_from(rounds[0].fuze_modes().len()).unwrap();
+        let delay = rounds[0].fuze_modes()[usize::from(picked)].delay_s;
+        world.get_mut::<Weapon>(muzzle).unwrap().rounds = rounds.clone().into();
+        let toggled = |world: &mut World, next: u8| {
+            let mut command = world.get_mut::<TankCommand>(root).unwrap();
+            command.select_round = Some(RoundSelect {
+                weapon: 0,
+                round: next,
+            });
+            command.toggle_fuze = Some(0);
+            world.run_system_once(apply_picks).unwrap();
+            let picks = &world.get::<WeaponFuzes>(root).unwrap().weapons[0];
+            [0, 1].map(|index| picks.mode(&rounds, index).unwrap())
+        };
+        let one_mode = rounds[1].round.fuze_mode;
+        assert_eq!(toggled(&mut world, 1), [default, one_mode]);
+        assert_eq!(toggled(&mut world, 0), [picked, one_mode]);
 
-        world.get_mut::<WeaponLoads>(root).unwrap().weapons[0].selected = 1;
-        world.get_mut::<TankCommand>(root).unwrap().toggle_fuze = Some(0);
-        world.run_system_once(super::apply_round_selection).unwrap();
-        assert_eq!(load_state(&world, root).fuze_modes, [defaults[0], picked]);
-        assert_eq!(
-            load_state(&world, root).loaded,
-            0,
-            "a ready chamber keeps its type"
-        );
-        world.get_mut::<WeaponLoads>(root).unwrap().weapons[0].selected = 0;
-        world.run_system_once(super::apply_round_selection).unwrap();
-        assert_eq!(
-            load_state(&world, root).fuze_modes,
-            [defaults[0], picked],
-            "a one-mode type has nothing to toggle"
-        );
-        world.get_mut::<TankCommand>(root).unwrap().toggle_fuze = None;
-
-        world.get_mut::<WeaponLoads>(root).unwrap().weapons[0].loaded = 1;
         world.run_system_once(fire).unwrap();
         assert_eq!(
             world.resource::<FiredFuzes>().0,
-            [(picked, Some(picked_delay))],
+            [(picked, Some(delay))],
             "the shot carries the picked mode and its delay"
         );
     }
 
     /// The game's damage model: a chambered round whose stored mode its fuze does not list cannot
-    /// fire as a held shot that silently spends nothing; `WeaponLoad::toggle_fuze` steps only
-    /// within the list, so such a load is a bug and panics. FIXTURE DATA: the shipped HE round, its
-    /// stored mode set past every list.
+    /// fire as a held shot that silently spends nothing; `FuzePicks::toggle` steps only within the
+    /// list, so such a pick is a bug and panics. FIXTURE DATA: the shipped HE round, its stored
+    /// mode set past every list.
     #[test]
     #[should_panic(expected = "a round fires in a mode its own fuze lists")]
-    fn a_load_naming_an_unlisted_fuze_mode_is_a_bug() {
+    fn a_pick_naming_an_unlisted_fuze_mode_is_a_bug() {
         let mut world = test_world();
         let root = spawn_main_gun_rig(&mut world);
         let muzzle = world
@@ -1206,446 +903,121 @@ mod tests {
             .unwrap();
         world.get_mut::<Weapon>(muzzle).unwrap().rounds =
             vec![WeaponRound::resolve("88mm_HE").unwrap()];
-        world.get_mut::<WeaponLoads>(root).unwrap().weapons[0].fuze_modes = vec![u8::MAX];
+        world.get_mut::<WeaponFuzes>(root).unwrap().weapons[0] = FuzePicks(vec![u8::MAX]);
         world.run_system_once(fire).unwrap();
     }
 
-    /// The determinism-relevant belt lifecycle, on the real systems: firing walks the belt down,
-    /// a dry belt BLOCKS fire and automatically starts the swap, the swap timer runs it out, the
-    /// belt refills, and fire resumes — the authoritative gate in root-resident `WeaponGate`, with
-    /// cosmetic recoil/tracer phase in `TankSim`.
+    /// The belt lifecycle, on the real systems: firing walks the belt down no faster than the
+    /// mechanism cycles, a dry belt blocks fire and starts its change by itself, and the changed
+    /// belt is full and fires.
     #[test]
-    fn belt_runs_dry_swap_completes_fire_resumes() {
+    fn a_belt_runs_dry_is_changed_and_fires_again() {
         let mut world = test_world();
-        // Ungated swap (`load: []`) — the crew gate has its own test below.
+        // Ungated change (`load: []`) — the crew gate has its own test below.
         let (root, _) = spawn_mg_rig(&mut world, Vec::new());
-
-        // Round 1: belt 2→1, the cyclic interval (60/600 = 0.1 s) arms.
-        world.run_system_once(fire).unwrap();
-        let s = weapon_state(&mut world, root);
-        let gate = gate_state(&world, root);
-        assert_eq!((s.rounds_fired, gate.belt_remaining), (1, 1));
+        let mut shots = Vec::new();
+        for _ in 0..=(CYCLIC.raw() + SWAP.raw() + CYCLIC.raw()) {
+            world.run_system_once(fire).unwrap();
+            let fired = weapon_state(&mut world, root).rounds_fired;
+            if fired as usize > shots.len() {
+                shots.push(world.resource::<crate::WeaponClock>().0.raw());
+            }
+            advance(&mut world, 1);
+        }
+        let dry = CYCLIC.raw();
         assert_eq!(
-            gate.ready_tick(),
-            Some(crate::sim_tick::SimTick::new(CYCLIC.raw())),
-            "the mechanism interval quantizes at the owner"
-        );
-
-        // Held trigger inside the cyclic interval: no shot.
-        world.run_system_once(fire).unwrap();
-        assert_eq!(weapon_state(&mut world, root).rounds_fired, 1);
-
-        // Interval elapses; round 2 empties the belt — the swap starts AUTOMATICALLY (timer
-        // becomes belt_swap_secs, not the cyclic interval).
-        advance(&mut world, CYCLIC.raw());
-        world.run_system_once(fire).unwrap();
-        let s = weapon_state(&mut world, root);
-        let gate = gate_state(&world, root);
-        assert_eq!((s.rounds_fired, gate.belt_remaining), (2, 0));
-        assert_eq!(
-            gate.ready_tick(),
-            Some(crate::sim_tick::SimTick::new(CYCLIC.raw() + SWAP.raw())),
-            "dry belt arms the cycle's swap span"
-        );
-
-        // Dry belt blocks fire mid-swap.
-        world.run_system_once(fire).unwrap();
-        assert_eq!(weapon_state(&mut world, root).rounds_fired, 2);
-
-        // Half the swap: still dry, still blocked.
-        advance(&mut world, RELOAD.raw());
-        let gate = gate_state(&world, root);
-        assert_eq!(gate.belt_remaining, 0);
-        assert_eq!(
-            gate.remaining_ticks(at(CYCLIC.raw() + RELOAD.raw())),
-            SWAP.raw() - RELOAD.raw()
-        );
-        world.run_system_once(fire).unwrap();
-        assert_eq!(weapon_state(&mut world, root).rounds_fired, 2);
-
-        // Swap completes: the belt refills to belt_size and fire resumes.
-        advance(&mut world, RELOAD.raw());
-        let gate = gate_state(&world, root);
-        assert_eq!(gate.belt_remaining, 2, "completed swap refills the belt");
-        assert_eq!(gate.ready_tick(), None);
-        world.run_system_once(fire).unwrap();
-        let s = weapon_state(&mut world, root);
-        assert_eq!(
-            (s.rounds_fired, gate_state(&world, root).belt_remaining),
-            (3, 1)
+            shots,
+            [0, dry, dry + SWAP.raw(), dry + SWAP.raw() + CYCLIC.raw()],
+            "two rounds, the change, and the next belt's two"
         );
     }
 
-    /// The game's damage model: only belt-swap work uses loader competence; the mechanical
-    /// cyclic interval stays fixed. A switch-only swap or scaled cyclic timer fails here.
-    /// Fixture: the two-round automatic rig, a 0.1 s mechanism interval and a 1 s swap.
+    /// The game's damage model: the mechanism's interval runs out with the crew out of action, but
+    /// a dry belt waits for them, its state unchanged however long that takes, so nothing is sent.
     #[test]
-    fn a_backfilled_loader_swaps_belts_at_its_competence() {
+    fn a_belt_change_is_crew_gated_and_the_cyclic_interval_is_not() {
         let mut world = test_world();
         let (root, loader) = spawn_mg_rig(&mut world, vec![Group::Single(Part::Loader)]);
-        world.entity_mut(loader).insert(Crewman {
-            home: CrewStation::Driver,
-        });
+        world.entity_mut(loader).insert(Dead);
+
         world.run_system_once(fire).unwrap();
-        assert_eq!(
-            gate_state(&world, root).ready_tick(),
-            Some(at(CYCLIC.raw()))
-        );
         advance(&mut world, CYCLIC.raw());
         world.run_system_once(fire).unwrap();
-        let rate = crate::damage::competence(CrewStation::Driver, CrewStation::Loader);
-        let swap_ticks = (f64::from(SWAP.raw()) / f64::from(rate)).ceil() as u32;
-        assert_eq!(
-            gate_state(&world, root).ready_tick(),
-            Some(at(CYCLIC.raw() + swap_ticks))
-        );
-        assert_eq!(gate_state(&world, root).belt_remaining, 0);
-        advance(&mut world, swap_ticks - 1);
-        assert_eq!(gate_state(&world, root).belt_remaining, 0);
+        assert_eq!(belt(&world, root).rounds, 0, "the second round fired");
+        let waiting = belt(&world, root);
+        advance(&mut world, 255);
+        assert_eq!(belt(&world, root), waiting);
+
+        world.entity_mut(loader).remove::<Dead>();
+        // The first tick with somebody there starts the change, then its whole span runs.
+        advance(&mut world, SWAP.raw());
+        assert_eq!(belt(&world, root).rounds, 0);
         advance(&mut world, 1);
-        assert_eq!(gate_state(&world, root).belt_remaining, 2);
-        assert!(gate_state(&world, root).is_ready());
+        assert_eq!(belt(&world, root).rounds, 2);
     }
 
-    /// The existing single-shot path uses the same absolute gate without acquiring belt semantics.
+    /// The game's damage model: a load goes on at the rate of the weapon's own `load` requirement,
+    /// the one the evaluator resolves, for shells and belts alike. A mutant that reads the `fire`
+    /// requirement, or treats a foreign loader as a switch, ends on another tick.
     #[test]
-    fn single_weapon_reloads_on_absolute_deadline() {
-        let mut world = test_world();
-        let root = spawn_main_gun_rig(&mut world);
+    fn a_backfilled_loader_works_at_their_competence() {
+        let rate = crate::damage::competence(CrewStation::Driver, CrewStation::Loader);
+        let taking = |span: TickSpan| (f64::from(span.raw()) / f64::from(rate)).ceil() as u32;
+        let gated = vec![Group::Single(Part::Loader)];
 
-        world.run_system_once(fire).unwrap();
-        assert_eq!(weapon_state(&mut world, root).rounds_fired, 1);
-        let mut expected = WeaponGateState::default();
-        expected.arm_load(at(0), RELOAD, 1.0);
-        assert_eq!(gate_state(&world, root), expected);
-
-        world.run_system_once(fire).unwrap();
-        assert_eq!(weapon_state(&mut world, root).rounds_fired, 1);
-        advance(&mut world, RELOAD.raw());
-        assert_eq!(gate_state(&world, root).ready_tick(), None);
-        world.run_system_once(fire).unwrap();
-        assert_eq!(weapon_state(&mut world, root).rounds_fired, 2);
-    }
-
-    /// The game's damage model: the loader's competence is a reload rate, not an on/off gate.
-    /// A fixed-span mutant fails the deadline. Fixture: the half-second main-gun test rig.
-    #[test]
-    fn a_backfilled_loader_reloads_at_its_competence() {
         let mut world = test_world();
         let root = spawn_main_gun_rig(&mut world);
         let loader = world
             .query_filtered::<Entity, With<CrewStation>>()
             .single(&world)
             .unwrap();
-        world.entity_mut(loader).insert(Crewman {
+        let foreign = Crewman {
             home: CrewStation::Driver,
-        });
-        world
-            .query_filtered::<&mut Weapon, With<Muzzle>>()
-            .single_mut(&mut world)
-            .unwrap()
-            .load = vec![crate::damage::Group::Single(crate::damage::Part::Loader)];
-        world.run_system_once(fire).unwrap();
-        let rate = crate::damage::competence(CrewStation::Driver, CrewStation::Loader);
-        let expected = (f64::from(RELOAD.raw()) / f64::from(rate)).ceil() as u32;
-        assert_eq!(gate_state(&world, root).ready_tick(), Some(at(expected)));
-        advance(&mut world, expected - 1);
-        assert!(!gate_state(&world, root).is_ready());
-        advance(&mut world, 1);
-        assert!(gate_state(&world, root).is_ready());
-    }
-
-    /// The game's damage model: reload and belt swap consume the same complete-path task
-    /// rate as the evaluator. Fixture: foreign operator, cooperative/alternative coefficients,
-    /// two reduced module pools, and a separate required group. Cadence remains mechanical.
-    #[test]
-    fn loading_consumes_one_resolved_rate_for_complete_paths_and_required_groups() {
-        use crate::damage::{
-            FunctionRole, GradedGroup, Group, Part, TankVolumes, VolumeFacets, VolumeOf,
-            requirement_rate,
         };
-        for cooperative in [false, true] {
-            for automatic in [false, true] {
-                let mut world = test_world();
-                let members = vec![
-                    (0.8, vec![Part::Loader, Part::Breech]),
-                    (0.2, vec![Part::Commander]),
-                ];
-                let req = vec![
-                    Group::Graded(if cooperative {
-                        GradedGroup::Pool(members)
-                    } else {
-                        GradedGroup::Backup(members)
-                    }),
-                    Group::Single(Part::GunBarrel),
-                ];
-                let (root, loader) = if automatic {
-                    spawn_mg_rig(&mut world, req.clone())
-                } else {
-                    let root = spawn_main_gun_rig(&mut world);
-                    world
-                        .query_filtered::<&mut Weapon, With<Muzzle>>()
-                        .single_mut(&mut world)
-                        .unwrap()
-                        .load = req.clone();
-                    let loader = world
-                        .query_filtered::<Entity, With<CrewStation>>()
-                        .single(&world)
-                        .unwrap();
-                    (root, loader)
-                };
-                world.entity_mut(loader).insert(Crewman {
-                    home: CrewStation::Driver,
-                });
-                world.spawn((
-                    CrewStation::Commander,
-                    Crewman {
-                        home: CrewStation::Commander,
-                    },
-                    VolumeOf(root),
-                ));
-                for (function, held) in [(FunctionRole::Breech, 5), (FunctionRole::GunBarrel, 4)] {
-                    let mut health = crate::ballistics::ComponentHealth::full(10);
-                    health.set_held(held * crate::ballistics::POOL_UNITS_PER_HP);
-                    world.spawn((
-                        function,
-                        crate::damage::ModuleSupply::Held,
-                        health,
-                        VolumeOf(root),
-                    ));
-                }
-                let rate = world
-                    .run_system_once(
-                        move |tanks: Query<&TankVolumes>, facets: Query<VolumeFacets>| {
-                            requirement_rate(Some(tanks.get(root).unwrap()), &req, &facets)
-                        },
-                    )
-                    .unwrap();
-                let competence =
-                    crate::damage::competence(CrewStation::Driver, CrewStation::Loader);
-                let contribution = 0.8 * competence * 0.5;
-                let expected = if cooperative {
-                    (contribution + 0.2).min(0.4)
-                } else {
-                    contribution.clamp(0.2, 0.4)
-                };
-                assert_eq!(rate, expected);
-                if automatic {
-                    world.get_mut::<WeaponGate>(root).unwrap().weapons[0].belt_remaining = 1;
-                }
-                world.run_system_once(fire).unwrap();
-                let state = gate_state(&world, root);
-                let crate::tank::WeaponTiming::Loading {
-                    work, ready_tick, ..
-                } = state.timing
-                else {
-                    panic!("a nonzero fixture load starts work: {state:?}")
-                };
-                assert_eq!(work.rate(), rate);
-                let cycle = if automatic { MG_CYCLE } else { MAIN_GUN_CYCLE };
-                let base = match cycle {
-                    FireCycle::Single { reload } => reload,
-                    FireCycle::Automatic { swap, .. } => swap,
-                };
-                assert_eq!(
-                    ready_tick,
-                    at((f64::from(base.raw()) / f64::from(rate)).ceil() as u32)
-                );
-                advance(&mut world, 1);
-                assert_eq!(gate_state(&world, root).ready_tick(), Some(ready_tick));
-            }
-        }
-    }
-
-    /// The game's damage model: the loader preserves completed work across a pause and each
-    /// rate change. The UI and fire legality rely on one stable deadline between changes.
-    /// Fixture: 32 base ticks; changes after 8 and 4 working ticks, 10 paused ticks.
-    #[test]
-    fn reload_preserves_work_through_pause_and_rate_changes() {
-        let mut world = test_world();
-        let root = spawn_main_gun_rig(&mut world);
-        let loader = world
-            .query_filtered::<Entity, With<CrewStation>>()
-            .single(&world)
-            .unwrap();
+        world.entity_mut(loader).insert(foreign);
         world
             .query_filtered::<&mut Weapon, With<Muzzle>>()
             .single_mut(&mut world)
             .unwrap()
-            .load = vec![crate::damage::Group::Single(crate::damage::Part::Loader)];
-        let native_work = crate::sim_tick::ticks(Duration::from_millis(125));
-        let foreign_work = 4;
-        let paused = crate::sim_tick::ticks(Duration::from_millis(150));
-        let foreign_rate = crate::damage::competence(CrewStation::Driver, CrewStation::Loader);
+            .load = gated.clone();
         world.run_system_once(fire).unwrap();
-        advance(&mut world, native_work);
-        world.entity_mut(loader).insert(Crewman {
-            home: CrewStation::Driver,
-        });
-        world.run_system_once(tick_weapon_gate).unwrap();
-        let deadline = gate_state(&world, root).ready_tick().unwrap();
-        let remaining =
-            (f64::from(RELOAD.raw() - native_work) / f64::from(foreign_rate)).ceil() as u32;
-        assert_eq!(deadline, at(native_work + remaining));
-        advance(&mut world, foreign_work);
-        assert_eq!(gate_state(&world, root).ready_tick(), Some(deadline));
-        world.entity_mut(loader).insert(Dead);
-        world.run_system_once(tick_weapon_gate).unwrap();
-        let frozen = gate_state(&world, root);
-        advance(&mut world, paused);
-        assert_eq!(gate_state(&world, root), frozen);
-        world.entity_mut(loader).remove::<Dead>().insert(Crewman {
-            home: CrewStation::Loader,
-        });
-        world.run_system_once(tick_weapon_gate).unwrap();
-        // DERIVED from work done at each rate; the final ceiling owes at most one tick.
-        let remaining = (f64::from(RELOAD.raw() - native_work)
-            - f64::from(foreign_work) * f64::from(foreign_rate))
-        .ceil() as u32;
-        let now = native_work + foreign_work + paused;
-        assert_eq!(
-            gate_state(&world, root).ready_tick(),
-            Some(at(now + remaining))
-        );
-        advance(&mut world, remaining - 1);
-        assert!(!gate_state(&world, root).is_ready());
+        advance(&mut world, taking(RELOAD) - 1);
+        assert_eq!(supply(&world, root).chambered(), None);
         advance(&mut world, 1);
-        assert!(gate_state(&world, root).is_ready());
+        assert_eq!(supply(&world, root).chambered(), Some(0));
+
+        let mut world = test_world();
+        let (root, loader) = spawn_mg_rig(&mut world, gated);
+        world.entity_mut(loader).insert(foreign);
+        world.run_system_once(fire).unwrap();
+        advance(&mut world, CYCLIC.raw());
+        world.run_system_once(fire).unwrap();
+        advance(&mut world, taking(SWAP) - 1);
+        assert_eq!(belt(&world, root).rounds, 0);
+        advance(&mut world, 1);
+        assert_eq!(belt(&world, root).rounds, 2);
     }
 
-    /// An offline pause freezes every weapon's absolute deadline, the main gun's reload and the
-    /// MG's belt swap alike: the gate and the fallback clock stand still through the pause, and
-    /// nothing fires on the first tick after it.
+    /// An offline pause freezes a load: neither the clock nor the gate moves through it, and the
+    /// load ends as many ticks after the pause as were left before it.
     #[test]
-    fn offline_pause_freezes_mg_belt_swap_deadline() {
-        /// Pause for `paused_ticks` with the gate armed at `clock`, resume, and require nothing
-        /// moved: the gate, the clock, and the `rounds_fired` count.
-        fn assert_frozen(
-            mut app: App,
-            root: Entity,
-            clock: u32,
-            paused_ticks: u32,
-            rounds_fired: u32,
-            what: &str,
-        ) {
-            let paused_gate = gate_state(app.world(), root);
-            assert_eq!(app.world().resource::<crate::WeaponClock>().0.raw(), clock);
-
-            set_app_state(&mut app, crate::state::AppState::Paused);
-            for _ in 0..paused_ticks {
-                app.world_mut().run_schedule(FixedUpdate);
-                app.world_mut().run_schedule(FixedLast);
-            }
-            assert_eq!(gate_state(app.world(), root), paused_gate, "{what}");
-            assert_eq!(
-                app.world().resource::<crate::WeaponClock>().0.raw(),
-                clock,
-                "the fallback clock must not consume {what} time while paused"
-            );
-
-            set_app_state(&mut app, crate::state::AppState::Playing);
-            app.world_mut().run_schedule(FixedUpdate);
-            assert_eq!(gate_state(app.world(), root), paused_gate, "{what}");
-            assert_eq!(
-                weapon_state(app.world_mut(), root).rounds_fired,
-                rounds_fired,
-                "{what}"
-            );
-        }
-
+    fn an_offline_pause_freezes_a_load() {
         let mut app = pause_test_app();
         let root = spawn_main_gun_rig(app.world_mut());
-        app.world_mut().run_schedule(FixedUpdate);
-        app.world_mut().run_schedule(FixedLast);
-        assert_eq!(
-            gate_state(app.world(), root).ready_tick(),
-            Some(crate::sim_tick::SimTick::new(RELOAD.raw()))
-        );
-        assert_frozen(app, root, 1, SWAP.raw(), 1, "reload");
-
-        let mut app = pause_test_app();
-        let (root, _) = spawn_mg_rig(app.world_mut(), Vec::new());
-        app.world_mut().run_schedule(FixedUpdate);
-        for _ in 0..CYCLIC.raw() {
-            app.world_mut().run_schedule(FixedLast);
-            app.world_mut().run_schedule(FixedUpdate);
+        gun_tick(&mut app, root, true, None);
+        let loading = supply(app.world(), root).clone();
+        set_app_state(&mut app, crate::state::AppState::Paused);
+        for _ in 0..2 * RELOAD.raw() {
+            gun_tick(&mut app, root, true, None);
         }
-        let gate = gate_state(app.world(), root);
-        assert_eq!(gate.belt_remaining, 0);
-        assert_eq!(
-            gate.ready_tick(),
-            Some(crate::sim_tick::SimTick::new(CYCLIC.raw() + SWAP.raw()))
-        );
-        assert_frozen(app, root, CYCLIC.raw(), SWAP.raw() * 2, 2, "belt-swap");
-    }
-
-    /// The crew-gate split the redesign exists for: the CYCLIC interval ticks with the gun crew
-    /// dead (a dead loader must not freeze an MG's rate of fire — the old single-path trap), but
-    /// the BELT SWAP is crew-gated like the 88's reload: dead crew = frozen swap = no fire, and a
-    /// revived crew resumes and completes it.
-    #[test]
-    fn belt_swap_is_crew_gated_but_cyclic_interval_is_not() {
-        let mut world = test_world();
-        let (root, loader) = spawn_mg_rig(&mut world, vec![Group::Single(Part::Loader)]);
-
-        // Kill the loader BEFORE anything fires (`fire: []` stays met — only `load` cares).
-        world.entity_mut(loader).insert(Dead);
-
-        // Round 1 fires, and the cyclic interval ticks out DESPITE the dead loader.
-        world.run_system_once(fire).unwrap();
-        assert_eq!(gate_state(&world, root).belt_remaining, 1);
-        advance(&mut world, CYCLIC.raw());
-        assert_eq!(
-            gate_state(&world, root).ready_tick(),
-            None,
-            "the cyclic interval is mechanism, not crew work — it must tick with the crew dead"
-        );
-
-        // Round 2 empties the belt; the swap arms…
-        world.run_system_once(fire).unwrap();
-        let s = weapon_state(&mut world, root);
-        let gate = gate_state(&world, root);
-        assert_eq!((s.rounds_fired, gate.belt_remaining), (2, 0));
-        assert_eq!(
-            gate.ready_tick(),
-            Some(crate::sim_tick::SimTick::new(CYCLIC.raw() + SWAP.raw()))
-        );
-
-        // …and FREEZES: dead gun crew = no swap, however long we wait, and no fire.
-        advance(&mut world, 1);
-        let paused_gate = gate_state(&world, root);
-        assert_eq!(
-            paused_gate.paused_at_tick(),
-            Some(crate::sim_tick::SimTick::new(CYCLIC.raw()))
-        );
-        advance(&mut world, 255);
-        let gate = gate_state(&world, root);
-        assert_eq!(
-            gate, paused_gate,
-            "the replicated gate stays byte-identical throughout a crew-work pause"
-        );
-        assert_eq!(
-            gate.remaining_ticks(at(CYCLIC.raw() + 256)),
-            SWAP.raw(),
-            "out-of-action stations freeze the swap deadline"
-        );
-        assert_eq!(gate.belt_remaining, 0, "no refill while the swap is frozen");
-        world.run_system_once(fire).unwrap();
-        assert_eq!(weapon_state(&mut world, root).rounds_fired, 2);
-
-        // Revive the loader (slice-2 backfill shape): the swap resumes, completes, fire returns.
-        world.entity_mut(loader).remove::<Dead>();
-        // The first eligible tick resumes the frozen interval, then the full work span runs.
-        advance(&mut world, SWAP.raw());
-        assert_eq!(gate_state(&world, root).belt_remaining, 0);
-        advance(&mut world, 1);
-        assert_eq!(
-            gate_state(&world, root).belt_remaining,
-            2,
-            "a backfilled crew member completes the full frozen swap work"
-        );
-        world.run_system_once(fire).unwrap();
-        assert_eq!(weapon_state(&mut world, root).rounds_fired, 3);
+        assert_eq!(*supply(app.world(), root), loading);
+        set_app_state(&mut app, crate::state::AppState::Playing);
+        for _ in 1..RELOAD.raw() {
+            gun_tick(&mut app, root, true, None);
+        }
+        assert_eq!(weapon_state(app.world_mut(), root).rounds_fired, 1);
+        gun_tick(&mut app, root, true, None);
+        assert_eq!(weapon_state(app.world_mut(), root).rounds_fired, 2);
     }
 
     /// The belt cadence is exact: `tracer_every == 1` traces every round; `5` traces exactly rounds
@@ -1725,7 +1097,8 @@ mod tests {
         world.run_system_once(fire).unwrap();
     }
 
-    /// The game's damage model: a replica's device cannot spend rounds or author a shot bundle.
+    /// The game's damage model: a replica's device cannot spend rounds, move the weapon state the
+    /// server sends, or author a shot bundle.
     /// Mount the shipped gun plugin so deleting its authority gate fails this proof.
     #[test]
     fn a_replica_never_fires_from_local_device_commands() {
@@ -1737,21 +1110,25 @@ mod tests {
         app.add_observer(
             |_: On<crate::ballistics::FireShell>, mut fired: ResMut<Fired>| fired.0 += 1,
         );
-        let (root, _) = spawn_mg_rig(app.world_mut(), Vec::new());
-        app.world_mut().run_schedule(FixedUpdate);
+        let root = spawn_main_gun_rig(app.world_mut());
+        let sent = gate_state(app.world(), root).clone();
+        gun_tick(&mut app, root, true, Some(APCR));
         assert_eq!(app.world().resource::<Fired>().0, 0);
         assert_eq!(weapon_state(app.world_mut(), root).rounds_fired, 0);
+        assert_eq!(*gate_state(app.world(), root), sent);
     }
 
-    /// THE NEXT-LOAD RULE (`WeaponLoad`), on the production gun schedule as the authority: a shot
-    /// fires the loaded round, and `loaded` follows `selected` only while the gun is loading. A
-    /// selection never swaps the chambered round; one made during a reload applies to that reload;
-    /// one made in the tick the reload completes waits for the next load. The HUD's `next:` readout
-    /// relies on it, and so does every replica, which binds the fired round by the index this
-    /// yields. A mutant that loads on every tick fires the selection from the chamber; one that
-    /// never loads fires the default round forever.
+    /// Fixture: a pick of the test gun's second round.
+    const APCR: RoundSelect = RoundSelect {
+        weapon: 0,
+        round: 1,
+    };
+
+    /// On the production gun schedule as the authority: a shot fires the round in the gun, the
+    /// first pick of another only marks the next load, and the load the shot begins takes it. Every
+    /// replica binds the fired round by the index this yields.
     #[test]
-    fn a_selection_loads_at_the_next_load_and_the_chambered_round_fires_as_loaded() {
+    fn a_pick_is_loaded_after_the_shot_and_the_shot_fires_what_is_in_the_gun() {
         let mut app = pause_test_app();
         app.init_resource::<FiredRounds>();
         app.add_observer(record_fired_round);
@@ -1764,49 +1141,33 @@ mod tests {
                 .muzzle_speed
         });
         assert_ne!(speeds[0], speeds[1], "the fixture's rounds must differ");
-        let load = |loaded, selected| WeaponLoad {
-            loaded,
-            selected,
-            ..default()
-        };
 
-        gun_tick(&mut app, root, false, Some(RoundStep::Next));
-        assert_eq!(
-            load_state(app.world(), root),
-            load(0, 1),
-            "a ready gun keeps its chambered round",
-        );
-
-        gun_tick(&mut app, root, true, None);
-        assert_eq!(app.world().resource::<FiredRounds>().0, [(0, speeds[0])]);
-        assert_eq!(
-            load_state(app.world(), root),
-            load(1, 1),
-            "the reload the shot armed loads the selection",
-        );
-
-        // Mid-reload, each selection applies to this reload; stepping past either end wraps.
-        gun_tick(&mut app, root, false, Some(RoundStep::Next));
-        assert_eq!(load_state(app.world(), root), load(0, 0));
-        gun_tick(&mut app, root, false, Some(RoundStep::Previous));
-        assert_eq!(load_state(app.world(), root), load(1, 1));
-
-        idle_until_the_reload_completes_next(&mut app, root);
-        gun_tick(&mut app, root, false, Some(RoundStep::Next));
-        assert_eq!(gate_state(app.world(), root).ready_tick(), None);
-        assert_eq!(
-            load_state(app.world(), root),
-            load(1, 0),
-            "a selection in the tick the reload completes waits for the next load",
-        );
-
+        // The click and the pick arrive in one tick: the shot comes first.
+        gun_tick(&mut app, root, true, Some(APCR));
+        for _ in 0..3 * RELOAD.raw() {
+            gun_tick(&mut app, root, false, None);
+        }
         gun_tick(&mut app, root, true, None);
         assert_eq!(
             app.world().resource::<FiredRounds>().0,
-            [(0, speeds[0]), (1, speeds[1])],
-            "the shot fires the loaded round, bound from the weapon's list",
+            [(0, speeds[0]), (1, speeds[1])]
         );
-        assert_eq!(load_state(app.world(), root), load(0, 0));
+    }
+
+    /// Outside input: a pick or a toggle that names no weapon or round of the tank changes
+    /// nothing, and the server goes on.
+    #[test]
+    fn a_pick_of_nothing_the_tank_has_is_refused() {
+        let mut world = test_world();
+        let root = spawn_main_gun_rig(&mut world);
+        let before = gate_state(&world, root).clone();
+        for (weapon, round) in [(0, 2), (0, u8::MAX), (1, 0)] {
+            let mut command = world.get_mut::<TankCommand>(root).unwrap();
+            command.select_round = Some(RoundSelect { weapon, round });
+            command.toggle_fuze = Some(u8::MAX);
+            world.run_system_once(apply_picks).unwrap();
+        }
+        assert_eq!(*gate_state(&world, root), before);
     }
 
     /// Invariant: a recoiling barrel never travels past its recoil stop, however fast it is kicked,

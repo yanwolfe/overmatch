@@ -3,7 +3,7 @@
 
 use super::super::test_harness::{base_app, finish, free_port, lock_real_udp_test};
 use super::*;
-use crate::tank::{TankRoot, Weapon, WeaponLoads};
+use crate::tank::{TankRoot, Weapon, WeaponGate};
 use bevy::time::TimeUpdateStrategy;
 use core::time::Duration;
 use lightyear::link::LinkSystems;
@@ -198,9 +198,9 @@ impl Pair {
         // Fixture: one-tick reload makes a replayed edge observable as a second round.
         let tank = crate::shooting::spawn_bot_gate_fixture(
             server.world_mut(),
-            crate::spec::FireCycle::Single {
-                reload: crate::sim_tick::TickSpan::ONE,
-            },
+            crate::spec::FireCycle::Single(crate::tank::loading::Racks::one_group(
+                crate::sim_tick::TickSpan::ONE,
+            )),
         );
         server.world_mut().entity_mut(tank).insert(ControlledBy {
             owner: up,
@@ -518,9 +518,10 @@ fn a_two_hundred_ms_server_stall_does_not_declare_a_live_client_stale() {
         ));
 }
 
-/// Relative selection steps are requests, so replay and coalescing would both change the result.
+/// A second pick of the marked round takes the shell out of the gun, so replaying a pick and
+/// dropping one both change the result: marked, unmarked and marked again leaves the shell in.
 #[test]
-fn three_round_select_steps_under_loss_apply_exactly_three_steps() {
+fn round_picks_under_loss_apply_once_each_in_order() {
     let _guard = lock_real_udp_test();
     let mut pair = Pair::new();
     pair.server
@@ -533,44 +534,22 @@ fn three_round_select_steps_under_loss_apply_exactly_three_steps() {
         .world()
         .resource::<Time<Real>>()
         .elapsed_secs_f64();
-    for _ in 0..3 {
-        pair.client.world_mut().resource_mut::<ClientInput>().issue(
-            InputEdge::Select(RoundSelect {
-                weapon: 0,
-                step: crate::command::RoundStep::Next,
-            }),
-            now,
-        );
+    for round in [1, 0, 1] {
+        pair.client
+            .world_mut()
+            .resource_mut::<ClientInput>()
+            .issue(InputEdge::Select(RoundSelect { weapon: 0, round }), now);
     }
-    let before = pair
-        .server
-        .world()
-        .get::<WeaponLoads>(pair.tank)
-        .unwrap()
-        .weapons[0]
-        .selected;
     pair.steps(100);
     assert_eq!(pair.server.world().resource::<Observations>().selects, 3);
-    let count = pair
+    let gate = &pair
         .server
-        .world_mut()
-        .query::<&Weapon>()
-        .iter(pair.server.world())
-        .next()
+        .world()
+        .get::<WeaponGate>(pair.tank)
         .unwrap()
-        .rounds
-        .len();
-    assert_eq!(
-        usize::from(
-            pair.server
-                .world()
-                .get::<WeaponLoads>(pair.tank)
-                .unwrap()
-                .weapons[0]
-                .selected
-        ),
-        (usize::from(before) + 3) % count
-    );
+        .weapons[0];
+    assert_eq!(gate.next(), 1);
+    assert_eq!(gate.chambered(crate::sim_tick::SimTick::new(0)), Some(0));
     assert_eq!(pair.state().answer.resolved, 3);
 }
 
@@ -1050,7 +1029,7 @@ fn a_recovery_press_survives_the_authored_lost_or_superseded_copy_budget() {
                 .command
                 .select_round = Some(RoundSelect {
                 weapon: 0,
-                step: crate::command::RoundStep::Next,
+                round: 1,
             });
         }
         let previous = pair.state().seq;
@@ -1183,7 +1162,7 @@ fn combat_release_sends_the_first_scripted_click_over_udp() {
             muzzle: bore,
         },
         crate::tank::WeaponGate {
-            weapons: vec![crate::tank::WeaponGateState::default()],
+            weapons: vec![crate::tank::WeaponGateState::belt_of(1)],
         },
         crate::tests::tank_views(1.0),
     ));

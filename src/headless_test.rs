@@ -542,7 +542,7 @@ fn a_server_composition_dresses_no_round_at_all() {
         .single(world)
         .expect("one controlled tank");
     // FIXTURE DATA: a bounded wait for the manual clock to consume the command. Weapons spawn
-    // loaded (WeaponGateState::for_cycle); this is no per-weapon reload or calibre requirement.
+    // loaded (WeaponGateState::stowed); this is no per-weapon reload or calibre requirement.
     for _ in 0..crate::sim_tick::seconds(3) {
         if app.world().resource::<ServerRoundSamples>().seen {
             break;
@@ -2289,7 +2289,7 @@ fn capture_scripted_determinism_tick(
             &crate::track::sim::TrackGrip,
             &crate::track::sim::TrackGripElements,
             &crate::track::sim::TankTransmission,
-            (&crate::tank::WeaponGate, &crate::tank::WeaponLoads),
+            (&crate::tank::WeaponGate, &crate::tank::WeaponFuzes),
             &crate::track::sim::TrackContacts,
             (&crate::tank::TankServos, &crate::tank::TankSim),
         ),
@@ -2324,7 +2324,7 @@ fn capture_scripted_determinism_tick(
         grip,
         elements,
         transmission,
-        (weapon_gate, weapon_loads),
+        (weapon_gate, weapon_fuzes),
         contacts,
         (servos, sim),
     ) in &roots
@@ -2342,7 +2342,7 @@ fn capture_scripted_determinism_tick(
                 elements: Some(elements),
                 transmission: Some(transmission),
                 weapon_gate: Some(weapon_gate),
-                loads: Some(weapon_loads),
+                fuzes: Some(weapon_fuzes),
                 servos: crate::trace::ServoHashSource::Authority(&servos.states),
                 sim,
             }),

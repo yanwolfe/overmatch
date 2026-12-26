@@ -264,9 +264,21 @@ TankSpec(
             stowage: [
                 (round: "85mm_AP", count: (14, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 14 armour-piercing of 55"))),
                 // The same load's 5 sub-calibre rounds are left out: no page read gives their numbers.
-                (round: "85mm_HE", count: (36, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 36 high-explosive of 55"))),
+                (round: "85mm_HE", count: (36, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 36 high-explosive of 55")),
+                    most: (50, Derived("the model's shells: this one is 947 mm long, and five of the 55 places are made for the 857 mm sub-calibre round; whether it has room there is not checked"))),
             ],
-            fire_mode: Single(reload_secs: 3.0),
+            fire_mode: Single(
+                places: [
+                    // The turret's rear rack, 12, and its right wall, 4: both turn with it.
+                    (count: (16, Measured("the same page's 55 shells, each laid at its place in the model")),
+                        load_secs: (3.0, StandIn("no loading trial of this gun read"))),
+                    // Five boxes of 6 across the hull floor, 5 low on its right side, 2 upright in the bow and
+                    // 2 in the rear corner.
+                    (count: (39, Measured("the same page's 55 shells, each laid at its place in the model")),
+                        load_secs: (5.5, Derived("the ready load times 4.6 / 2.5, the shots a minute one trial of a 100 mm gun in this turret made from the turret and from the hull"))),
+                ],
+                refill: (secs: (5.5, StandIn("no source: as long as loading from there")), by: [Loader]),
+            ),
             // DERIVED: the continuous spring of this kick, stiffness and damping peaks at 0.30 m, inside the
             // 280 to 320 mm the 1949 manual, p. 16, calls normal; the tick-stepped one peaks well short of
             // it (backlog sim-step-36).

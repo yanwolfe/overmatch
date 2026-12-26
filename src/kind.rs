@@ -435,7 +435,7 @@ mod tests {
     use avian3d::prelude::Mass;
 
     use super::*;
-    use crate::tank::{TankServos, WeaponLoads};
+    use crate::tank::{TankServos, WeaponFuzes};
 
     /// Tanks of every shipped kind in one world are each built from their own folder: the body the
     /// root carries, the belt and the gear ladder are the ones that tank's own sheet declares. A
@@ -473,7 +473,7 @@ mod tests {
                 "{id}"
             );
             assert_eq!(
-                world.get::<WeaponLoads>(tank).unwrap().weapons.len(),
+                world.get::<WeaponFuzes>(tank).unwrap().weapons.len(),
                 sheet.weapons.len(),
                 "{id}"
             );

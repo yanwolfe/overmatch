@@ -36,9 +36,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Required debris scenario admission reports the precise field alongside the RON source span.
 serde_path_to_error = "0.1.20"
-# Lightyear's message serializer (`lightyear_serde`'s default), named directly only by
+# Lightyear's message serializer (`lightyear_serde`'s default), named directly by
 # `net::shot_transport`'s batch wire-size bound, which must measure a batch in the exact encoding the
-# wire carries. Already in the tree through lightyear (same locked version).
+# wire carries, and by `trace::state_hash`, which hashes weapon state as those bytes. Already in the tree through lightyear (same locked version).
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 ron = "0.12"
 # Already in the tree through bevy_math (same locked version — this adds no compiled crate); named

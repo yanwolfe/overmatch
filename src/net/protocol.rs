@@ -23,7 +23,7 @@ use crate::fingerprint::{fingerprint_field, fnv1a_64};
 use crate::kind::Kind;
 use crate::sim_tick::{SIM_STEP, SimStep};
 use crate::state::GameplaySet;
-use crate::tank::{Rig, ServoCommand, ServoIndex, ServoSpec, TankServos, WeaponGate, WeaponLoads};
+use crate::tank::{Rig, ServoCommand, ServoIndex, ServoSpec, TankServos, WeaponFuzes, WeaponGate};
 use crate::track::sim::{
     DriveSignal, EngineRpm, TankTransmission, TrackDrive, TrackDriveSide, wrapped_phase_delta,
 };
@@ -42,7 +42,7 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// history; the hull marks replicate whole. A kind crosses the wire as its place among the folders
 /// the compatibility record covers: a tank's before the rest of its root, a player's own from the
 /// client as its link connects.
-pub const PROTOCOL_REV: u32 = 117;
+pub const PROTOCOL_REV: u32 = 118;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
 /// simulation step and the crate version. The step is in it because every tick a peer sends or
@@ -847,7 +847,7 @@ const WIRE_SURFACE: &[&str] = &[
     "TankTransmission",
     "EngineRpm",
     "WeaponGate",
-    "WeaponLoads",
+    "WeaponFuzes",
 ];
 
 /// Pinned hash for the ordered wire surface and a direct handshake-fingerprint input.
@@ -1038,8 +1038,8 @@ pub(crate) fn plugin(app: &mut App) {
     app.component::<EngineRpm>().replicate();
     // Complete weapon eligibility state: one atomic server snapshot.
     app.component::<WeaponGate>().replicate();
-    // Each weapon's loaded and selected round: authority-written, read beside the gate.
-    app.component::<WeaponLoads>().replicate();
+    // Each weapon's fuze modes: authority-written, read beside the gate.
+    app.component::<WeaponFuzes>().replicate();
 
     app.add_systems(
         FixedPostUpdate,
@@ -1662,17 +1662,21 @@ mod tests {
         ("src/track/transmission/steering.rs", "Detent"),
         ("src/track/transmission.rs", "ClutchState"),
         ("src/track/transmission.rs", "LaunchState"),
-        ("src/tank/model.rs", "WeaponGate"),
-        ("src/tank/model.rs", "WeaponGateState"),
-        ("src/tank/model.rs", "LoadRate"),
-        ("src/tank/model.rs", "LoadShare"),
-        ("src/tank/model.rs", "LoadWork"),
-        ("src/tank/model.rs", "LoadWorkWire"),
-        ("src/tank/model.rs", "WeaponTiming"),
+        ("src/tank/loading.rs", "WeaponGate"),
+        ("src/tank/loading.rs", "WeaponGateState"),
+        ("src/tank/loading.rs", "ShellSupply"),
+        ("src/tank/loading.rs", "ShellSupplyWire"),
+        ("src/tank/loading.rs", "Breech"),
+        ("src/tank/loading.rs", "Loader"),
+        ("src/tank/loading.rs", "Shell"),
+        ("src/tank/loading.rs", "Way"),
+        ("src/tank/loading.rs", "CrewWork"),
+        ("src/tank/loading.rs", "LoadRate"),
+        ("src/tank/loading.rs", "LoadShare"),
+        ("src/tank/loading.rs", "BeltGate"),
         ("src/sim_tick.rs", "SimTick"),
-        ("src/sim_tick.rs", "TickSpan"),
-        ("src/tank/model.rs", "WeaponLoads"),
-        ("src/tank/model.rs", "WeaponLoad"),
+        ("src/tank/model.rs", "WeaponFuzes"),
+        ("src/tank/model.rs", "FuzePicks"),
         ("src/net/protocol.rs", "NetBot"),
         ("src/lib.rs", "CombatantId"),
         ("src/lib.rs", "CombatantLife"),
@@ -1762,7 +1766,6 @@ mod tests {
         ("src/command.rs", "AimIntent"),
         ("src/command.rs", "CrewSwap"),
         ("src/command.rs", "RoundSelect"),
-        ("src/command.rs", "RoundStep"),
         ("src/damage.rs", "CrewStation"),
     ];
 
