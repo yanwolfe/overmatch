@@ -53,7 +53,7 @@ Prefer the written number to a sagged scan: our roof stands at its written heigh
 
 - One named value per size at the top, with its label.
 - Real plates: closed solids of true thickness that meet at their joints. The game reads thickness from the shape.
-- Armour is armour by its **material**: link substances from `assets/materials/materials.blend`. Show parts wear local ones.
+- Armour wears a substance linked from `assets/materials/materials.blend`; the sheet's list is what makes it armour. A painted show part wears linked `MildSteel` too, because the livery paints by material name. Other show parts wear local materials.
 - Split parts where the game needs it: by plate, by substance, and by what moves. An object is wholly armour or wholly show. Pivots are empties on the true axis.
 - Name each part for what it is. The tank's `.tank.ron` takes its names from the model, never the model from the sheet.
 - Scale 1, no rotation, no modifiers. Repeated parts share one mesh. Many small show objects rather than one ornate one: a single ornate mesh once took most of an hour-long build (READ).

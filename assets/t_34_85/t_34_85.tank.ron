@@ -18,7 +18,7 @@ TankSpec(
     turret: (
         node: "Turret_Yaw",
         mass: (5_915.0, Derived("US analysis: 13,040 lb stripped with its gun; crew and rounds excluded")),
-        inertia_extents: ((1.9, 0.9, 3.2), Derived("the box whose moments the model's turret and gun solids have at that mass, taken as of one density; as steel they weigh 5,780 kg")),
+        inertia_extents: ((1.9, 0.9, 3.2), Derived("the box whose moments the model's turret and gun solids have at that mass, taken as of one density; as steel they weigh 5,770 kg")),
     ),
     gunner_yaw: Some("Turret_Yaw"),
     track: (
@@ -228,7 +228,7 @@ TankSpec(
         "Coax": (
             trigger: Secondary,
             muzzle: "Coax_MG_Muzzle",
-            bore_length: (0.358, StandIn("the model's muzzle back to its gun body; no barrel length read")),
+            bore_length: (0.312, StandIn("the model's muzzle back to its gun body; no barrel length read")),
             barrel: "Coax_MG_Recoil",
             gun: "mg34",
             stowage: [
