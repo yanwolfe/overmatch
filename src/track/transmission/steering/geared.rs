@@ -144,31 +144,23 @@ impl Geared {
         })
     }
 
-    fn path(&self, ratio: f32, neutral_hold: bool) -> DrivePath {
+    fn path(&self, ratio: f32) -> DrivePath {
         DrivePath::Tied {
             ratio,
             capacity_n: self.capacity_n,
-            mean_stop_n: neutral_hold.then(|| {
-                self.neutral_hold_n
-                    .expect("only a gearbox with a brake of its own latches it")
-            }),
+            mean_stop_n: self.neutral_hold_n,
         }
     }
 
     pub(super) fn paths(&self) -> Vec<DrivePath> {
         [0.0, self.crank_ratio.0, self.crank_ratio.1]
-            .map(|ratio| self.path(ratio, false))
+            .map(|ratio| self.path(ratio))
             .to_vec()
     }
 
     /// The tie follows the steer's own sign in either travel direction: the steering shaft is
     /// independent of the gearbox.
-    pub(super) fn order(
-        &self,
-        tp: &TransmissionParams,
-        steer: f32,
-        neutral_hold: bool,
-    ) -> SteerOrder {
+    pub(super) fn order(&self, tp: &TransmissionParams, steer: f32) -> SteerOrder {
         let ratio = match detent(steer) {
             None => 0.0,
             Some(Detent::Wide) => self.crank_ratio.1,
@@ -176,9 +168,13 @@ impl Geared {
         };
         let travel = steer.abs();
         SteerOrder {
-            path: self.path(steer.signum() * ratio, neutral_hold),
+            path: self.path(steer.signum() * ratio),
             brake: [0.0; 2],
-            crank: (travel >= dead()).then(|| tp.launch_omega(travel.min(1.0))),
+            power: if travel >= dead() {
+                TurnPower::Crank(tp.launch_omega(travel.min(1.0)))
+            } else {
+                TurnPower::None
+            },
         }
     }
 
@@ -250,8 +246,9 @@ mod tests {
         for (tp, fitted) in [(compact_drivetrain().1, true), (lab_tp(), false)] {
             let mut st = fresh(&tp);
             tp.steering.latch_mean(&mut st.steer);
+            assert_eq!(st.steer.holds_mean(), fitted);
             assert_eq!(
-                tp.steer_order(1.0, &st).mean_stop_n(),
+                tp.steer_order(1.0, false).mean_stop_n(),
                 fitted.then_some(2.0 * tp.brake_capacity_n)
             );
         }

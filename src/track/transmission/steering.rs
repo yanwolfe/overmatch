@@ -105,9 +105,16 @@ pub(crate) struct SteerOrder {
     pub(super) path: DrivePath,
     /// The share of each side brake's capacity.
     pub(super) brake: [f32; 2],
-    /// The crank speed the turn asks fuel for (rad/s): a tank whose turn asks the engine for speed
-    /// turns at rest without throttle.
-    pub(super) crank: Option<f32>,
+    pub(super) power: TurnPower,
+}
+
+/// What the turn asks of the engine when no pedal drives the tank: one that asks anything turns a
+/// tank at rest.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum TurnPower {
+    None,
+    /// Fuel for this crank speed (rad/s): the crank turns the belts itself.
+    Crank(f32),
 }
 
 /// How the gearbox reaches the belts.
@@ -118,8 +125,9 @@ pub(super) enum DrivePath {
     Tied {
         ratio: f32,
         capacity_n: f32,
-        /// The latched brake on the belts' mean (N of mean force), in place of the side brakes. The
-        /// tie arrests the belts' difference before that brake hands over.
+        /// The gearbox's own brake on the belts' mean (N of mean force), where it has one: latched
+        /// ([`SteerState::holds_mean`]), it works in place of the side brakes. The tie arrests the
+        /// belts' difference before that brake hands over.
         mean_stop_n: Option<f32>,
     },
     /// Each belt has its own clutch below the gearbox, passing up to `capacity_n` of belt force
@@ -137,6 +145,35 @@ pub(crate) struct CrankLoad {
 }
 
 impl SteerOrder {
+    /// The same order with its turn dropped.
+    pub(super) fn straightened(self) -> Self {
+        Self {
+            path: match self.path {
+                DrivePath::Tied {
+                    capacity_n,
+                    mean_stop_n,
+                    ..
+                } => DrivePath::Tied {
+                    ratio: 0.0,
+                    capacity_n,
+                    mean_stop_n,
+                },
+                DrivePath::Sided { capacity_n, .. } => DrivePath::Sided {
+                    capacity_n,
+                    clutch: [1.0; 2],
+                },
+            },
+            brake: [0.0; 2],
+            power: TurnPower::None,
+        }
+    }
+
+    /// The share of each side brake in use under the Driver's `pedal`: the foot and the turn work
+    /// one device.
+    pub(super) fn foot(&self, pedal: f32) -> [f32; 2] {
+        self.brake.map(|steering| pedal.max(steering))
+    }
+
     /// Nothing in the order turns the tank: no ratio between the belts, no clutch let go and no
     /// brake.
     pub(crate) fn straight(&self) -> bool {
@@ -174,9 +211,9 @@ impl SteerOrder {
         if ratio == 0.0 {
             return 0.0;
         }
-        let crank = self
-            .crank
-            .expect("a detent starts past the dead band (`DriveFeel::validate`)");
+        let TurnPower::Crank(crank) = self.power else {
+            panic!("a detent starts past the dead band (`DriveFeel::validate`)")
+        };
         2.0 * ratio * crank
     }
 
@@ -327,16 +364,11 @@ impl TransmissionParams {
         }
     }
 
-    /// The order the pedal's travel `steer` gives a tank in `st`.
-    pub(crate) fn steer_order(&self, steer: f32, st: &TransmissionState) -> SteerOrder {
-        match (&self.steering, st.steer) {
-            (Steering::Geared(gear), SteerState::Geared { neutral_hold, .. }) => {
-                gear.order(self, steer, neutral_hold)
-            }
-            (Steering::ClutchBrake(levers), SteerState::ClutchBrake { .. }) => {
-                levers.order(clutch_brake::lever(steer, st.reverse))
-            }
-            (steering, state) => steering.mismatched(state),
+    /// The order the pedal's travel `steer` gives a tank on the `reverse` ladder or the forward.
+    pub(crate) fn steer_order(&self, steer: f32, reverse: bool) -> SteerOrder {
+        match &self.steering {
+            Steering::Geared(gear) => gear.order(self, steer),
+            Steering::ClutchBrake(levers) => levers.order(clutch_brake::lever(steer, reverse)),
         }
     }
 

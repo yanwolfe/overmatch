@@ -2283,7 +2283,7 @@ fn rev_match_requires_a_window_or_steering_and_authority() {
             crank_free(
                 &tp,
                 controls.input.supply,
-                controls.order.crank,
+                None, // The input steers nothing.
                 false,
                 shifting,
                 0.0,
@@ -2947,7 +2947,7 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                             {
                                                 if command != 0.0 {
                                                     assert!(
-                                                        orders.order.mean_stop_n().is_none(),
+                                                        !preview.steer.holds_mean(),
                                                         "a breached hold cannot suppress either ladder request"
                                                     );
                                                     if command * dir > 0.0 && !orders.shifting {
@@ -2971,7 +2971,7 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                             let signature = (
                                                 orders.clutch_open,
                                                 preview.park,
-                                                orders.order.mean_stop_n().is_some(),
+                                                preview.steer.holds_mean(),
                                                 orders.hold_back,
                                                 orders.input.steer != 0.0,
                                             );
@@ -3203,7 +3203,7 @@ fn locked_rows_reproduce_authored_radii_within_the_rounding_bound() {
 #[test]
 fn more_lever_turns_a_driven_tank_more() {
     let (fp, tp) = side_clutch_drivetrain();
-    let DrivePath::Sided { capacity_n, .. } = tp.steer_order(0.0, &fresh(&tp)).path else {
+    let DrivePath::Sided { capacity_n, .. } = tp.steer_order(0.0, false).path else {
         panic!("the fixture steers by side clutches")
     };
     let omega = tp.peak_torque_rpm * RPM_TO_RAD;
@@ -3834,7 +3834,7 @@ fn an_overloaded_sliding_hold_returns_every_driver_authority() {
                     _ => unreachable!(),
                 }
                 let orders = driver(&construction(&fp), &tp, &mut st, &inp);
-                let held = orders.order.mean_stop_n().is_some();
+                let held = st.steer.holds_mean();
                 match path {
                     0 => assert!(orders.propulsive > 0.0 && !held),
                     1 | 3 => {

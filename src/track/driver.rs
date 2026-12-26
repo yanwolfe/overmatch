@@ -37,7 +37,7 @@ use bevy::prelude::*;
 
 use super::contact::stop_contacts::HardReaction;
 use super::transmission::{
-    ClutchState, DriveConstruction, LaunchState, TransmissionInput, TransmissionParams,
+    ClutchState, DriveConstruction, LaunchState, SteerOrder, TransmissionInput, TransmissionParams,
     TransmissionReport, TransmissionState, candidate_pull, coupled_mass, force_margin,
     landing_pull, park_engage_speed, viable_pull,
 };
@@ -536,8 +536,8 @@ impl DriverSense {
     }
 }
 
-/// One Driver decision on what it felt, at the requested pedal `command`, inside the transmission's
-/// step.
+/// One Driver decision on what it felt, at the requested pedal `command` and under the tick's
+/// steering `order`, inside the transmission's step.
 ///
 /// Speed `v` (m/s) and resistance `R` (N) read along the engaged ladder; rollback retains its
 /// negative speed. `v` is the hull's where the belts the gearbox's shaft turns are
@@ -579,6 +579,7 @@ pub(super) fn choose(
     tp: &TransmissionParams,
     fp: &DriveConstruction,
     inp: &TransmissionInput,
+    order: &SteerOrder,
     command: f32,
     sensed: Sensed,
 ) {
@@ -591,7 +592,6 @@ pub(super) fn choose(
         (&tp.gears_fwd, 1.0)
     };
     let top = ladder.len() as u8;
-    let order = tp.steer_order(inp.steer, st);
     let [left, right] = order.shaft().map(|weight| weight as f32);
     let speed = dir * (sensed.speed + 0.5 * sensed.speed_difference * (left - right));
     let stall = sensed.stall.filter(|stall| stall.dir == dir);
@@ -765,6 +765,19 @@ mod tests {
     };
     use super::*;
     use crate::provenance::Sourced;
+
+    /// [`super::choose`] under the order `inp`'s steering gives.
+    fn choose(
+        st: &mut TransmissionState,
+        tp: &TransmissionParams,
+        fp: &DriveConstruction,
+        inp: &TransmissionInput,
+        command: f32,
+        sensed: Sensed,
+    ) {
+        let order = tp.steer_order(inp.steer, st.reverse);
+        super::choose(st, tp, fp, inp, &order, command, sensed);
+    }
 
     /// Fixture: a 40 t point hull at the shipped tick, a 20-tick cut from tick 60, and a push of
     /// 45 kN before it and 60 kN after.

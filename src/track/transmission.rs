@@ -25,9 +25,9 @@ mod advance;
 pub(crate) use advance::prepare_orders;
 pub(crate) use advance::{DriveState, DriveTick, Orders};
 mod steering;
-pub(crate) use steering::SteeringSpec;
 pub use steering::{Detent, SteerState, Turn};
-use steering::{DrivePath, Fitting, SteerOrder, Steering};
+use steering::{DrivePath, Fitting, Steering, TurnPower};
+pub(crate) use steering::{SteerOrder, SteeringSpec};
 
 #[cfg(feature = "bitprobe")]
 use crate::bitprobe::TransmissionProbe;
@@ -1242,7 +1242,7 @@ pub(super) fn candidate_pull(
         hold_back: false,
         ceiling: false,
         shifting: false,
-        order: tp.steer_order(0.0, &state),
+        order: tp.steer_order(0.0, false),
         clutch_open: false,
         ratio,
     };
@@ -1371,9 +1371,14 @@ fn belt_row(w: [f64; 2]) -> [f64; 3] {
     [0.0, w[0], w[1]]
 }
 
-/// The share of each side brake in use: the pedal and the steering order work one device.
-fn brake_shares(st: &TransmissionState, order: &SteerOrder) -> [f32; 2] {
-    order.brake.map(|steering| st.brake_pedal.max(steering))
+/// The rating (N of mean force) of the latched brake on the belts' mean, none while the side brakes
+/// work.
+fn mean_stop(st: &TransmissionState, order: &SteerOrder) -> Option<f32> {
+    st.steer.holds_mean().then(|| {
+        order
+            .mean_stop_n()
+            .expect("only a gearbox with a brake of its own latches it")
+    })
 }
 
 /// The brakes' rows over an interval of `dt` s, with their static/dynamic capacity and the
@@ -1387,7 +1392,7 @@ fn passive_rows(
 ) -> Vec<super::block::Row> {
     use super::block::{Bounds, Inline, Row};
     let static_factor = f64::from(tp.brake_static_factor);
-    if let Some(rating_n) = controls.order.mean_stop_n() {
+    if let Some(rating_n) = mean_stop(st, &controls.order) {
         let rating = f64::from(rating_n) * dt;
         return vec![Row {
             jacobian: Inline::from_slice(&belt_row(MEAN)),
@@ -1400,7 +1405,7 @@ fn passive_rows(
     let lever = st.park || controls.hold_back;
     SIDES
         .into_iter()
-        .zip(brake_shares(st, &controls.order))
+        .zip(controls.order.foot(st.brake_pedal))
         .filter(|&(_, share)| lever || share > 0.0)
         .map(|(output, share)| {
             let applied = f64::from(share) * capacity;
@@ -1542,7 +1547,7 @@ fn prepare_rows(
         dynamic: None,
     };
     let order = &controls.order;
-    let shares = brake_shares(st, order);
+    let shares = order.foot(st.brake_pedal);
     // The drive's own rows, what bounds the crank's impulse through them, and each output still
     // connected with the share of its brakes in use.
     let (mut rows, clutches, tie, crank, outputs) = match order.path {
@@ -1598,7 +1603,7 @@ fn prepare_rows(
     let first_stop = rows.len();
     rows.extend(passive_rows(tp, st, controls, capacity, dt));
     let stops = first_stop..rows.len();
-    if controls.ceiling && !controls.clutch_open && order.mean_stop_n().is_none() && !st.park {
+    if controls.ceiling && !controls.clutch_open && !st.steer.holds_mean() && !st.park {
         for (output, used) in outputs {
             // The ceiling brakes with the capacity the pedal and the steering leave: one device,
             // used once.
@@ -1689,7 +1694,7 @@ fn finish_rows(
     let driving = main.lower < 0.0 && through < 0.0;
     let next_speeds = [solved.speeds[1] as f32, solved.speeds[2] as f32];
     let held = [0, 1].map(|side| {
-        controls.order.mean_stop_n().is_none()
+        !st.steer.holds_mean()
             && next_speeds[side] == 0.0
             && stops.clone().any(|i| rows[i].jacobian[side + 1] != 0.0)
     });
@@ -1816,21 +1821,24 @@ fn driver(
     };
     let requested = command.abs() >= dead();
     let mean = (input.speeds[0] + input.speeds[1]) * 0.5;
+    // The tick's one order. A swap of ladders, below, needs both belts parked at rest, where no turn
+    // moves them.
+    let mut order = tp.steer_order(input.steer, st.reverse);
     // The last of a stop: a turning tank's slower belt runs below first gear's idle speed. One going
     // straight is refused the turn at a speed higher by half its belt difference, so steering that
     // has centred, which evens the belts, does not flicker back. Without that difference a tight
     // turn never gets here: its inner belt rests against the stop while the crank drives the outer.
-    let landing = input.speeds[0].abs().max(input.speeds[1].abs())
-        - tp.steer_order(input.steer, st).tied_difference()
+    let landing = input.speeds[0].abs().max(input.speeds[1].abs()) - order.tied_difference()
         < tp.engine.idle_rpm * RPM_TO_RAD * tp.sprocket_radius / tp.ratio(st.reverse, 1);
     // A braked tank steers until then; both belts must land at rest for park and a reversal.
     if (landing && (brake || requests_other_ladder(command, st.reverse)))
         || (st.steer.holds_mean() && mean == 0.0 && requested)
     {
         input.steer = 0.0;
+        order = order.straightened();
     }
-    // Without a pedal, only a turn that asks the engine for speed moves the tank.
-    let steer_only = !brake && !requested && tp.steer_order(input.steer, st).crank.is_some();
+    // Without a pedal, only a turn that asks something of the engine moves the tank.
+    let steer_only = !brake && !requested && order.power != TurnPower::None;
     let dir = if st.reverse { -1.0 } else { 1.0 };
     // Keep a retiring mean hold only while it has static support to preserve. The straight
     // steering tie arrests differential motion before exact-rest transfer to both side discs.
@@ -1894,6 +1902,7 @@ fn driver(
             tp,
             fp,
             &input,
+            &order,
             // A backward crank cannot combust; a paid cut cannot buy that unavailable source.
             if braking || st.omega_e < 0.0 {
                 0.0
@@ -1913,7 +1922,7 @@ fn driver(
         hold_back: asked > 0.0 || (requested && !shifting),
         ceiling: staffed,
         shifting,
-        order: tp.steer_order(input.steer, st),
+        order,
         clutch_open,
         ratio: tp.ratio(st.reverse, st.gear),
     }
@@ -2099,7 +2108,10 @@ pub(crate) fn prepare_advance(
     let (impulse, power) = crank_free(
         tp,
         inp.supply,
-        controls.order.crank,
+        match controls.order.power {
+            TurnPower::Crank(omega) => Some(omega),
+            TurnPower::None => None,
+        },
         !controls.clutch_open,
         controls.shifting,
         controls.propulsive,

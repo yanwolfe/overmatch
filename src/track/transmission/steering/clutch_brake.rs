@@ -67,7 +67,7 @@ impl ClutchBrake {
                 clutch,
             },
             brake,
-            crank: None,
+            power: TurnPower::None,
         }
     }
 
@@ -110,7 +110,7 @@ mod tests {
                 let SteerOrder {
                     path: DrivePath::Sided { clutch, .. },
                     brake,
-                    crank: None,
+                    power: TurnPower::None,
                 } = levers.order(pulled.sign() * travel)
                 else {
                     panic!("levers order side clutches and no crank speed")
