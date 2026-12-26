@@ -57,6 +57,7 @@ use lightyear::prelude::{Link, LocalTimeline};
 use serde::Deserialize;
 
 use super::battle::BattleState;
+use crate::aim::laying::ScriptedLay;
 use crate::command::{AimIntent, ParsedTankCommand, TankCommand};
 
 /// Parse authored seconds once; all downstream script arithmetic holds tick spans.
@@ -144,9 +145,9 @@ pub(crate) struct Script {
     pub(crate) ticks: Option<u32>,
     /// What the tank does ([`Drive`]). Default [`Drive::Arc`].
     pub(crate) drive: Drive,
-    /// Where every servo aims ([`Aim`]), from tick 0.
+    /// The point every servo aims at ([`Aim`]), from tick 0, before [`Self::range_m`] raises it.
     pub(crate) aim: Aim,
-    /// The dialed range for the aim solution's superelevation, metres; finite and positive.
+    /// The range the aim is raised for (`aim::laying::ScriptedLay`), metres; finite and positive.
     /// Default 800. A close armour target wants a small one, so the rounds shoot flat into the
     /// plate.
     pub(crate) range_m: f32,
@@ -855,10 +856,11 @@ pub(crate) fn buffer_input(
         ResMut<super::input_arrival::FrameInput>,
         ResMut<super::input_arrival::ClientInput>,
     ),
-    // The input slot's tank, and the gate slots of its weapons.
-    (slots, weapon_slots): (
+    // The input slot's tank, the gate slots of its weapons, and what raises its aim.
+    (slots, weapon_slots, lay): (
         Query<
             (
+                Entity,
                 Option<&avian3d::prelude::LinearVelocity>,
                 Option<&crate::CombatantId>,
                 Option<(&crate::tank::Rig, &crate::tank::WeaponGate)>,
@@ -866,11 +868,12 @@ pub(crate) fn buffer_input(
             With<lightyear::prelude::Controlled>,
         >,
         Query<&crate::tank::WeaponIndex>,
+        ScriptedLay,
     ),
     mut trace: Option<ResMut<crate::shot_trace::ShotTrace>>,
 ) {
     use bevy::ecs::query::QuerySingleError;
-    let (velocity, combatant, primary) = match slots.single() {
+    let (tank, velocity, combatant, primary) = match slots.single() {
         Ok(slot) => slot,
         // Before tank replication (or between lives), there is no local input slot.
         Err(QuerySingleError::NoEntities(_)) => return,
@@ -916,6 +919,10 @@ pub(crate) fn buffer_input(
             .is_ready()
     });
     sim.write(t, ready, &mut state.command);
+    // A tank not yet assembled has no gun to aim.
+    state.command.aim = (state.command.aim)
+        .filter(|_| primary.is_some())
+        .map(|aim| lay.raised(tank, aim, sim.range));
     let speed = velocity.map(|v| v.length());
     sim.hold(speed, &mut state.command);
     sim.stop(t, speed, &mut state.command);
@@ -944,7 +951,7 @@ pub(crate) fn buffer_input(
 
 impl SimulateInput {
     /// Tick `t`'s scripted drive, aim and triggers into `command`; `primary_ready` is whether the
-    /// own tank's primary reads ready.
+    /// own tank's primary reads ready. The caller raises the aim for the script's range.
     fn write(&mut self, t: u32, primary_ready: bool, command: &mut TankCommand) {
         let driving = t >= RUN_LEAD && self.throttle_ticks.is_none_or(|span| t < RUN_LEAD + span);
         (command.throttle, command.steer) = match self.drive {
@@ -969,7 +976,6 @@ impl SimulateInput {
             _ => (0.0, 0.0),
         };
         command.aim = Some(self.aim.at(t));
-        command.range = self.range;
         let firing = self.fire_until.is_none_or(|until| t < until);
         (command.fire_primary, command.fire_secondary) = match self.drive {
             Drive::Fire { primary, secondary } => (
@@ -987,26 +993,25 @@ impl SimulateInput {
     }
 
     /// Authority command order: turn the leg, write its demand, hold speed, then brake to a stop.
-    /// A shuttle that has lost its hull holds it ([`ParsedTankCommand::hold`]): the run is no
-    /// longer its workload, and any demand would drive the hull over ground the workload does not
-    /// name. The brakes, not a zero demand, which leaves a hull above first gear's idle speed
+    /// `None` for a shuttle that has lost its hull, which the caller holds
+    /// ([`ParsedTankCommand::hold`]): the run is no longer its workload, and any demand would drive
+    /// the hull over ground the workload does not name. The brakes, not a zero demand, which leaves a hull above first gear's idle speed
     /// rolling in gear ([`Drive::Park`]).
     fn drive_tick(
         &mut self,
         tick: u32,
         (at, rotation): (Vec3, Quat),
         speed: Option<f32>,
-    ) -> ParsedTankCommand {
+    ) -> Option<TankCommand> {
         self.turn(tick, at, rotation);
         if self.lost() {
-            return ParsedTankCommand::hold();
+            return None;
         }
         let mut command = TankCommand::default();
         self.write(tick, false, &mut command);
         self.hold(speed, &mut command);
         self.stop(tick, speed, &mut command);
-        ParsedTankCommand::try_from(command)
-            .expect("a validated script's drive and aim are inside the command's domain")
+        Some(command)
     }
 
     /// [`Leg::Lost`].
@@ -1125,6 +1130,7 @@ fn drive_from_server(
     mut drive: ResMut<ServerDrive>,
     mut tick: Local<Option<u32>>,
     recorder: Res<super::loadtest::Loadtest>,
+    lay: ScriptedLay,
     mut tanks: Query<
         (
             Entity,
@@ -1150,7 +1156,12 @@ fn drive_from_server(
     };
     for (tank, velocity, position, rotation, mut raw, mut parsed) in &mut tanks {
         let sim = drive.driver(tank).unwrap_or_else(refuse_start);
-        *parsed = sim.drive_tick(*t, (position.0, rotation.0), Some(velocity.length()));
+        let command = sim.drive_tick(*t, (position.0, rotation.0), Some(velocity.length()));
+        *parsed = command.map_or_else(ParsedTankCommand::hold, |command| {
+            let aim = command.aim.map(|aim| lay.raised(tank, aim, sim.range));
+            ParsedTankCommand::try_from(TankCommand { aim, ..command })
+                .expect("a validated script's drive and aim are inside the command's domain")
+        });
         *raw = parsed.command();
     }
     *t += 1;
@@ -1855,9 +1866,9 @@ mod tests {
         .unwrap();
         let mut sim = SimulateInput::new(&script);
         let mut throttle = |tick, along: f32| {
-            let command = sim.drive_tick(tick, (Vec3::new(0.0, 0.0, -along), Quat::IDENTITY), None);
-            assert!(!command.held(), "tick {tick}, {along} m along: lost");
-            command.throttle
+            sim.drive_tick(tick, (Vec3::new(0.0, 0.0, -along), Quat::IDENTITY), None)
+                .unwrap_or_else(|| panic!("tick {tick}, {along} m along: lost"))
+                .throttle
         };
         let overshoot = super::SHUTTLE_OVERSHOOT_M;
         assert_eq!(throttle(RUN_LEAD, 0.0), 1.0);
@@ -1906,24 +1917,24 @@ mod tests {
                 let command =
                     sim.drive_tick(tick, (Vec3::new(wide, 0.0, -along), Quat::IDENTITY), None);
                 tick += 1;
-                (command.held(), command.throttle)
+                command.map(|command| command.throttle)
             };
-            assert_eq!(drive(0.0, 0.0), (false, 1.0));
-            assert_eq!(drive(20.0, 0.0), (false, -1.0));
+            assert_eq!(drive(0.0, 0.0), Some(1.0));
+            assert_eq!(drive(20.0, 0.0), Some(-1.0));
             for &along in approach {
-                assert_eq!(drive(along, 0.0), (false, -1.0));
+                assert_eq!(drive(along, 0.0), Some(-1.0));
             }
             let nearest = *approach.last().unwrap();
-            assert_eq!(drive(nearest, 0.6 * edge(nearest)), (false, -1.0));
+            assert_eq!(drive(nearest, 0.6 * edge(nearest)), Some(-1.0));
             let rocked = nearest + 0.001;
-            assert_eq!(drive(rocked, 0.6 * edge(nearest)), (false, -1.0));
-            assert_eq!(drive(rocked, 0.99 * edge(nearest)), (false, -1.0));
+            assert_eq!(drive(rocked, 0.6 * edge(nearest)), Some(-1.0));
+            assert_eq!(drive(rocked, 0.99 * edge(nearest)), Some(-1.0));
             let carried = drive(rocked, 1.01 * edge(nearest));
             if lost {
-                assert_eq!(carried, (true, 0.0), "lost past the margin");
-                assert_eq!(drive(5.0, 0.0), (true, 0.0), "held inside its reach");
+                assert_eq!(carried, None, "lost past the margin");
+                assert_eq!(drive(5.0, 0.0), None, "held inside its reach");
             } else {
-                assert_eq!(carried, (false, 1.0), "a miss goes out again");
+                assert_eq!(carried, Some(1.0), "a miss goes out again");
             }
         }
     }
@@ -2627,6 +2638,7 @@ mod tests {
             crate::tank::WeaponGate {
                 weapons: vec![crate::tank::WeaponGateState::default()],
             },
+            crate::tests::tank_views(1.0),
         ));
         let battle = app.world_mut().spawn(BattleState::default()).id();
         for _ in 0..3 {

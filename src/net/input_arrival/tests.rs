@@ -660,7 +660,6 @@ fn measure_input_and_answer_payload_sizes() {
             throttle: 1.0,
             steer: 0.0,
             aim: Some(AimIntent::HullLocal(Vec3::NEG_Z)),
-            range: 100.0,
         },
         0.0,
         Timing::shipped().recovery_fresh_copies,
@@ -1186,6 +1185,7 @@ fn combat_release_sends_the_first_scripted_click_over_udp() {
         crate::tank::WeaponGate {
             weapons: vec![crate::tank::WeaponGateState::default()],
         },
+        crate::tests::tank_views(1.0),
     ));
     let battle = pair
         .client

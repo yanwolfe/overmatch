@@ -25,7 +25,10 @@ pub(crate) struct SightLook {
     /// aiming and servo commands are independent of it.
     pub(crate) gunner_blend: Sourced<f32>,
     pub(crate) mouse_sensitivity_per_fov: Sourced<f32>,
-    pub(crate) optic_aspect_before_measurement: Sourced<f32>,
+    /// The range set when a match starts (m).
+    pub(crate) range_at_start_m: Sourced<f32>,
+    /// What one notch of the wheel adds to the range set (m).
+    pub(crate) range_step_m: Sourced<f32>,
     /// The mouse's reach on the glass, as a share of the glass's radius.
     pub(crate) cursor_reach_fraction: Sourced<f32>,
     /// Where every sight's zero line meets the bore (m).
@@ -122,10 +125,8 @@ impl SightLook {
         for (field, value) in [
             ("toast_seconds", self.toast_seconds.0),
             ("lined_up_at_m", self.lined_up_at_m.0),
-            (
-                "optic_aspect_before_measurement",
-                self.optic_aspect_before_measurement.0,
-            ),
+            ("range_at_start_m", self.range_at_start_m.0),
+            ("range_step_m", self.range_step_m.0),
             (
                 "mouse_sensitivity_per_fov",
                 self.mouse_sensitivity_per_fov.0,
@@ -196,7 +197,8 @@ mod tests {
         for field in [
             "gunner_blend",
             "mouse_sensitivity_per_fov",
-            "optic_aspect_before_measurement",
+            "range_at_start_m",
+            "range_step_m",
             "cursor_reach_fraction",
             "lined_up_at_m",
             "optic_span_fraction",
@@ -225,7 +227,8 @@ mod tests {
         for (field, value) in [
             ("gunner_blend", "2.0"),
             ("mouse_sensitivity_per_fov", "0.0"),
-            ("optic_aspect_before_measurement", "0.0"),
+            ("range_at_start_m", "0.0"),
+            ("range_step_m", "0.0"),
             ("cursor_reach_fraction", "1.0"),
             ("lined_up_at_m", "0.0"),
             ("optic_span_fraction", "0.0"),

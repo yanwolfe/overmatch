@@ -21,7 +21,7 @@
 //!
 //! # Driven like a player
 //!
-//! [`drive`] writes only [`TankCommand`]: throttle, steer, aim, range and the two triggers, after
+//! [`drive`] writes only [`TankCommand`]: throttle, steer, aim and the two triggers, after
 //! the device gather, as `command::auto_fire` does. Nothing writes sim state. The script reads
 //! nothing that names a vehicle: the lanes, the aims and the schedule are the same for any tank.
 //!
@@ -74,6 +74,7 @@ use avian3d::prelude::{LinearVelocity, Position, Rotation};
 use bevy::prelude::*;
 
 use super::model::{Tank, TankRoot, Weapon, WeaponIndex};
+use crate::aim::laying::ScriptedLay;
 use crate::ballistics::{FireShell, Impact, ImpactSurface, ShellStrike};
 use crate::battle_mode::Lineup;
 use crate::command::{AimIntent, TankCommand};
@@ -546,14 +547,16 @@ struct Runs {
 }
 
 /// Write every battle tank's command for this frame from the script, after the device gather: the
-/// leg's throttle and steer, the held shot's aim and range, the main-gun edge when a shot comes
-/// due and the machine-gun level through a burst.
+/// leg's throttle and steer, the held shot's aim raised for its distance, the main-gun edge when a
+/// shot comes due and the machine-gun level through a burst.
 fn drive(
     time: Res<Time<Virtual>>,
     plan: Option<Res<Plan>>,
     grid: Option<Res<HeightGrid>>,
     mut runs: ResMut<Runs>,
+    lay: ScriptedLay,
     mut tanks: Query<(
+        Entity,
         &BattleSlot,
         &Kind,
         &mut TankCommand,
@@ -573,7 +576,7 @@ fn drive(
     let start = *runs.start.get_or_insert(now + SETTLE_S);
     let t = now - start;
     runs.tanks.resize(plan.tanks.len(), Run::default());
-    for (slot, kind, mut command, position, rotation, velocity, grip) in &mut tanks {
+    for (tank, slot, kind, mut command, position, rotation, velocity, grip) in &mut tanks {
         let script = plan
             .tanks
             .get(slot.0)
@@ -595,8 +598,11 @@ fn drive(
             let ground = grid
                 .as_deref()
                 .map_or(0.0, |grid| grid.height_at(aim.x, aim.y));
-            command.aim = Some(AimIntent::World(Vec3::new(aim.x, ground, aim.y)));
-            command.range = aim.distance(script.lane.back.lerp(script.lane.front, 0.5));
+            command.aim = Some(lay.raised(
+                tank,
+                AimIntent::World(Vec3::new(aim.x, ground, aim.y)),
+                aim.distance(script.lane.back.lerp(script.lane.front, 0.5)),
+            ));
         }
         if t < 0.0 {
             command.throttle = 0.0;

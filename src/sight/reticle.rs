@@ -936,7 +936,7 @@ mod tests {
     use bevy::math::Affine3A;
 
     use super::*;
-    use crate::sight::{BLEND_SAMPLES, hull_local_dir, optic_margin, yaw_pitch_of};
+    use crate::sight::{BLEND_SAMPLES, hull_local_dir, yaw_pitch_of};
 
     fn assert_invariant_failure(failure: std::thread::Result<()>, invariant: &str) {
         let panic = failure.expect_err("a broken widget invariant must stop the update");
@@ -1543,7 +1543,6 @@ mod tests {
             .spawn((
                 Controlled,
                 crate::tests::tank_views(FOV),
-                crate::command::TankCommand::default(),
                 Rig {
                     hull,
                     turret: hull,
@@ -1583,10 +1582,6 @@ mod tests {
                     // and world coordinates coincide. The empty collider tree leaves the bore at sky.
                     let point = GUN + sight_line(rotation, table().superelevation(DIALED)) * 100.0;
                     world.resource_mut::<CommittedAim>().set(tank, point);
-                    world
-                        .get_mut::<crate::command::TankCommand>(tank)
-                        .unwrap()
-                        .aim = Some(crate::command::AimIntent::World(point));
                     // The first frame after changing scale and pose must already lay out correctly.
                     app.update();
 
@@ -1766,7 +1761,10 @@ mod tests {
                 ),
                 viewport: viewport.as_vec2(),
                 sight,
-                margin: optic_margin(fov, aspect),
+                margin: (crate::sight::look::get().optic_span_fraction.0
+                    * aspect.max(1.0)
+                    * (fov / 2.0).tan())
+                .atan(),
             }
         }
 
@@ -1841,26 +1839,6 @@ mod tests {
                     drawn > width_basis + EPS,
                     "on a portrait viewport the larger axis is the HEIGHT: a width basis would \
                      draw {width_basis}, and this drew {drawn}",
-                );
-            }
-        }
-    }
-
-    /// Cursor travel and drawn glass share one projected span at every aspect and FOV.
-    /// The projection must cancel the bound's atan; an absolute-angle bound would fail this.
-    #[test]
-    fn the_bound_is_the_drawn_rim() {
-        for viewport in ASPECTS {
-            let size = viewport.as_vec2();
-            let aspect = size.x / size.y;
-            for field_deg in [62.5_f32, 25.0, 15.625, 7.8125, 5.208_333] {
-                let fov = field_deg.to_radians();
-                let (rim, _) = mask_rim(size);
-                let bound = 0.5 * optic_margin(fov, aspect).tan() / (fov / 2.0).tan();
-                assert!(
-                    (rim - bound).abs() < 1e-6,
-                    "on a {viewport} viewport framing {field_deg}° the cursor reaches {bound} of \
-                     the height against a {rim} rim",
                 );
             }
         }

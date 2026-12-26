@@ -29,7 +29,6 @@ pub(super) struct InputLevels {
     pub throttle: f32,
     pub steer: f32,
     pub aim: Option<AimIntent>,
-    pub range: f32,
 }
 
 impl From<TankCommand> for InputLevels {
@@ -38,7 +37,6 @@ impl From<TankCommand> for InputLevels {
             throttle: c.throttle,
             steer: c.steer,
             aim: c.aim,
-            range: c.range,
         }
     }
 }
@@ -48,7 +46,6 @@ impl InputLevels {
             throttle: self.throttle,
             steer: self.steer,
             aim: self.aim,
-            range: self.range,
             ..default()
         })
     }

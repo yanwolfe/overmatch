@@ -9,7 +9,6 @@ use bevy::prelude::*;
 
 // The battle scene (`OVERMATCH_BATTLE`): its spawn is the scenario's, its runtime `run_offline`'s.
 pub(crate) mod battle;
-#[expect(dead_code, reason = "the client does not aim through it yet")]
 mod gunner;
 mod integrity;
 mod model;

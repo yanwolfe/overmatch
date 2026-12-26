@@ -22,6 +22,7 @@ pub struct GunnerView {
     /// The `Primary` weapon's first round, which the set range is for.
     pub(crate) main: RangeTable,
     /// The first round of the weapon beside the gun, for an instrument with a scale for it.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no plate is drawn from it yet"))]
     pub(crate) coaxial: Option<RangeTable>,
     pub requires: Requirement,
 }

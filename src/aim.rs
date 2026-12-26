@@ -1,20 +1,19 @@
-//! Render-rate aim authorship/HUD and fixed-clock [`drive_aim_servos`] for every tank/servo.
-//! Third person picks through screen centre; `sight::drive_gunner_aim` authors optic intent.
-//! RMB free-look re-authors the held bearing; the HUD marks centre, bore and held aim.
+//! Where the gun is told to look: the third-person commit, its HUD dots, and the fixed-clock
+//! [`drive_aim_servos`] every tank's servos follow.
 //!
-//! [`CommittedAim`] holds raw sight-line points hull-locally (ADR-0001: unstabilized lay).
-//! Transport follows the view's frame (ADR-0038): world-locked orbit picks travel as
-//! [`AimIntent::World`]; hull-anchored optic/free-aim picks travel as [`AimIntent::HullLocal`].
-//! The mode-agnostic servo bridge converts either in the hull frame of the consuming tick.
+//! [`CommittedAim`] holds the point the gunner's MARK is meant to lie on, in the hull's frame
+//! (ADR-0001: an unstabilized lay). Each frame the view the player is in ([`commit_aim`] here,
+//! `sight::drive_gunner_aim` in the optic) works the lay out for it ([`laying`]) and sends the
+//! point the GUN must look at, in the frame that view is anchored to (ADR-0038).
 
 mod data;
+pub(crate) mod laying;
 pub(crate) use data::{INPUT_RON, MAX_RANGE};
 
 use std::sync::LazyLock;
 
 use avian3d::prelude::{LayerMask, Position, Rotation, SpatialQuery, SpatialQueryFilter};
 use bevy::ecs::entity::EntityHashMap;
-use bevy::math::Affine3A;
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 
@@ -22,14 +21,13 @@ use crate::Layer;
 use crate::ballistics::armour_set::LiveArmour;
 use crate::camera::GunnerCameraPlaced;
 use crate::command::{AimIntent, ParsedTankCommand, TankCommand, TankDeviceSet};
-use crate::firecontrol::{RangeTable, lob};
+use crate::firecontrol::Ranging;
 use crate::flow::{Flow, FlowScoped, InMatchSystems, MatchResourceExt};
 use crate::sight::{SightMode, SightToggled, in_third_person};
 use crate::state::{GameplaySet, PlayerInputSet};
-use crate::tank::{
-    Controlled, Hull, Rig, ServoCommand, ServoRole, TankRoot, TankServos, ViewNode, rig_world_pose,
-};
+use crate::tank::{Controlled, Hull, Rig, ServoCommand, ServoRole, TankRoot, TankServos, ViewNode};
 use crate::view::PlayerView;
+use laying::{GunnerPost, HullPoses};
 
 /// DERIVED per-axis input bound (`command::ParsedTankCommand`): world's diagonal
 /// ([`crate::world::VIEW_CAST_MAX_M`]) + [`MAX_RANGE`] sky fallback bounds all legitimate picks
@@ -41,7 +39,7 @@ pub(crate) static AIM_LIMIT: LazyLock<f32> =
 /// `Terrain | Armor` mask the live shell marches against (`ballistics::integrate_projectiles`), and
 /// every tank's armour volumes from its armour set posed live ([`LiveArmour`]), so the dots predict
 /// the shell's truth, tanks included. `own` tank's set is excluded: every aim ray legitimately
-/// starts inside or behind its armour (the optic resolve at the gun pivot inside the mantlet, the
+/// starts inside or behind its armour (the optic resolve at the lens inside the mantlet, the
 /// third-person pick behind own turret, the bore ray at the muzzle inside the barrel's
 /// exposed-component volume), and a self-hit would weld the aim to the tank itself. Falls back to
 /// `max` on a miss (sky / above the horizon); the CAST itself is clamped to
@@ -92,8 +90,8 @@ struct CentreReticle;
 #[derive(Component)]
 struct BoreIndicator;
 
-/// HUD: the committed aim point — where the gun is *commanded* to point. Shown only during
-/// free-look, since otherwise it sits exactly under the center reticle.
+/// HUD: the committed aim point, where the mark is meant to lie. Shown only during free-look, since
+/// otherwise it sits exactly under the center reticle.
 #[derive(Component)]
 struct AimIndicator;
 
@@ -104,24 +102,23 @@ pub fn sim_plugin(app: &mut App) {
     app.add_systems(FixedUpdate, drive_aim_servos.in_set(GameplaySet));
 }
 
-/// Shared hull-local RAW sight-line point, before `drive_aim_servos` adds superelevation.
-/// Both modes read/write this memory, so toggles need no seeding handoff (ADR-0001).
+/// The hull-local point the gunner's mark is meant to lie on. Both views read and write this one
+/// memory, so switching between them moves neither the gun nor the mark (ADR-0001).
 ///
 /// Invariants:
-/// - Recirculation: the net input bridge overwrites `command.aim` from buffered input each tick.
-///   Both active-mode authors must re-author memory every frame, including RMB hold; otherwise
-///   stale sweeps recirculate (MEASURED live period ≈ D+1 ticks). The wire echo is not memory.
+/// - Recirculation: the net input bridge overwrites `command.aim` from buffered input each tick, so
+///   the active view sends the gun's point afresh every frame, and `None` where the point has no
+///   lay; a frame left silent would send an old point again (MEASURED live period ≈ D+1 ticks).
+///   The wire echo is not memory.
 /// - Possession: entity-keyed; respawn or SP Tab possession reads no commitment for a new tank.
 /// - Single writer: only the outgoing mode commits on a toggle frame. The optic writes in
 ///   `BeforeFixedMainLoop`; `commit_aim.before(SightToggled)` evaluates before the flip. Without
 ///   that order a gunner→third flip can pick through a still-gunner `GlobalTransform`: exit re-aim
 ///   writes `Transform`, propagation is PostUpdate, so the gun's mid-slew lag point overwrites
 ///   player intent. Incoming mode first writes next frame through its own camera pose.
-/// - Zero-input transition is identity: fresh picks resolve world points before hull-local
-///   storage, never bare directions (avoiding mount parallax). Their origins differ: a crest
-///   can occlude the mount ray but not the elevated camera. `sight::resume_commit` resumes
-///   mount-relative yaw/pitch yet re-authors the original point without moving memory, gun or
-///   reticle until optic input (or a fresh tank) resolves/stores again.
+/// - The optic stores nothing until the player moves the mouse or the range, or a fresh tank has no
+///   commitment: a crest that hides the point from the lens and not from the elevated camera would
+///   otherwise move the gun on a switch of views.
 #[derive(Resource, Default)]
 pub(crate) struct CommittedAim(Option<(Entity, Vec3)>);
 
@@ -131,16 +128,9 @@ impl CommittedAim {
         self.0.and_then(|(e, p)| (e == tank).then_some(p))
     }
 
-    /// Re-author the held bearing through this frame's hull pose (ADR-0038). Fixed hull-local
-    /// storage sweeps the world point as the hull turns, so stopping picks cannot stabilize aim
-    /// (ADR-0001), and fresh world naming avoids delivery-age rotation.
-    pub(crate) fn as_intent(&self, tank: Entity, hull: Affine3A) -> Option<AimIntent> {
-        self.get(tank)
-            .map(|held| AimIntent::World(hull.transform_point3(held)))
-    }
-
     /// The active mode commits/rekeys to `tank`, adopting possession on its first write.
     pub(crate) fn set(&mut self, tank: Entity, point: Vec3) {
+        assert!(point.is_finite(), "a committed aim is a finite point");
         self.0 = Some((tank, point));
     }
 }
@@ -266,37 +256,13 @@ fn update_centre_reticle(
     });
 }
 
-/// A controlled, bound hull has a finite tick-truth frame in its root's hierarchy.
-/// `GlobalTransform` belongs to presentation and cannot supply aim memory's frame.
-fn hull_frame(
-    hull: Entity,
-    tank: Entity,
-    poses: &Query<(&Position, &Rotation)>,
-    parents: &Query<&ChildOf>,
-    locals: &Query<&Transform>,
-) -> Affine3A {
-    let (position, rotation) = poses
-        .get(tank)
-        .expect("a controlled tank with a bound rig carries its physics pose");
-    let (hull_position, hull_rotation) = rig_world_pose(
-        hull, tank, position.0, rotation.0, parents, locals,
-    )
-    .expect("a controlled hull remains in its root hierarchy with complete local transforms");
-    let affine = Affine3A::from_rotation_translation(hull_rotation, hull_position);
-    assert!(
-        affine.matrix3.is_finite() && affine.translation.is_finite(),
-        "a controlled hull frame is finite before aim commitment"
-    );
-    affine
-}
-
-/// Pick a world point through screen centre (orbit camera is world-locked, ADR-0038), storing
-/// its hull-local bearing in [`CommittedAim`]. RMB re-authors [`CommittedAim::as_intent`] instead
-/// of picking; with no commitment (first frame / new possession), author nothing.
-/// [`CommittedAim`] owns recirculation and `drive_aim_servos` owns the shared optic/third-person lay.
+/// Pick a world point through screen centre (the orbit camera is world-locked, ADR-0038) and commit
+/// the gunner's mark to it, or hold the committed point through free-look; then send the gun's
+/// point for it. Stored in the hull's frame, a held point sweeps with the hull, so not picking
+/// never stabilizes the aim (ADR-0001).
 #[expect(
     clippy::too_many_arguments,
-    reason = "a system spanning mouse input, the player camera and window, the controlled tank, aim-ray geometry and the committed aim"
+    reason = "a system spanning mouse input, the player camera and window, the gunner, the range set and aim-ray geometry"
 )]
 fn commit_aim(
     mouse: Res<ButtonInput<MouseButton>>,
@@ -304,76 +270,60 @@ fn commit_aim(
     armour: LiveArmour,
     camera_query: Query<(&Camera, &GlobalTransform), With<PlayerView>>,
     window: Query<&Window>,
-    controlled: Query<(Entity, &Rig), With<Controlled>>,
-    poses: Query<(&Position, &Rotation)>,
-    parents: Query<&ChildOf>,
-    locals: Query<&Transform>,
+    post: GunnerPost,
+    ranging: Res<Ranging>,
     mut tank_commands: Query<&mut TankCommand>,
     mut committed: ResMut<CommittedAim>,
 ) {
-    // No local possession is legitimate before spawn and between controlled tanks.
-    let Some((tank, rig)) = crate::tank::controlled_one(controlled.single()) else {
+    let Some(laying) = post.laying() else {
         return;
     };
-    let hull = hull_frame(rig.hull, tank, &poses, &parents, &locals);
-    let to_local = hull.inverse();
-    assert!(
-        to_local.matrix3.is_finite() && to_local.translation.is_finite(),
-        "a controlled hull frame is invertible before aim commitment"
-    );
+    let tank = laying.tank;
+    let hull = post.hulls.world(tank, laying.rig);
+    if !mouse.pressed(MouseButton::Right) {
+        let (camera, cam_transform) = camera_query
+            .single()
+            .expect("an active aim commitment has exactly one player camera");
+        let window = window
+            .single()
+            .expect("the player input composition has exactly one window");
+        let ray = match camera.viewport_to_world(cam_transform, window.size() / 2.0) {
+            Ok(ray) => ray,
+            // The camera's target may not have been computed on its first frame.
+            Err(bevy::camera::ViewportConversionError::NoViewportSize) => return,
+            Err(error) => panic!("an aim camera with a viewport produces a finite ray: {error}"),
+        };
+        assert!(
+            ray.origin.is_finite(),
+            "an active aim camera has a finite ray origin"
+        );
+        let point = ray.get_point(aim_distance(&spatial, &armour, ray, *MAX_RANGE, tank));
+        committed.set(tank, hull.inverse() * point);
+    }
+    // Free-look before a tank's first commitment holds nothing.
+    let Some(point) = committed.get(tank) else {
+        return;
+    };
+    // World, so the delivery delay does not turn the place with the hull.
+    let aim = laying
+        .gun_point(point, ranging.range)
+        .map(|gun_point| AimIntent::World(hull * gun_point));
     let mut command = tank_commands
         .get_mut(tank)
         .expect("a controlled tank carries its command state from spawn");
-
-    // Free-look holds memory; an empty/new-tank key is the legitimate pre-first-commit state.
-    if mouse.pressed(MouseButton::Right) {
-        if let Some(aim) = committed.as_intent(tank, hull)
-            // Skip equal writes; restore a bridge-overwritten aim before PostUpdate HUD and
-            // next tick's input sample, without at-rest change-detection churn.
-            && command.aim != Some(aim)
-        {
-            command.aim = Some(aim);
-        }
-        return;
-    }
-
-    let (camera, cam_transform) = camera_query
-        .single()
-        .expect("an active aim commitment has exactly one player camera");
-    let window = window
-        .single()
-        .expect("the player input composition has exactly one window");
-    let ray = match camera.viewport_to_world(cam_transform, window.size() / 2.0) {
-        Ok(ray) => ray,
-        // The camera's target may not have been computed on its first frame.
-        Err(bevy::camera::ViewportConversionError::NoViewportSize) => return,
-        Err(error) => panic!("an aim camera with a viewport produces a finite ray: {error}"),
-    };
-    assert!(
-        ray.origin.is_finite(),
-        "an active aim camera has a finite ray origin"
-    );
-
-    let point = ray.get_point(aim_distance(&spatial, &armour, ray, *MAX_RANGE, tank));
-
-    // Store raw sight-line intent; servo-time lob raises the bore above its amber HUD point.
-    let aim = Some(AimIntent::World(point));
-    // A parked player can re-pick the same point; skip equal writes as in the hold arm.
+    // A parked player can re-pick the same point; an equal write is only change-detection churn.
     if command.aim != aim {
         command.aim = aim;
     }
-    committed.set(tank, to_local.transform_point3(point));
 }
 
-/// Lay every tank's yaw/pitch servos from one intention, each at its own composed pose.
+/// Lay every tank's yaw/pitch servos on the point its command names, each at its own composed pose.
 /// Nested mounts (turret/gun, hull MG) converge independently; `drive_servos` owns slew gates.
-/// Apply the primary gun's commanded-range superelevation here so commands/HUD retain raw intent
-/// and `drive_servos` stays a generic point-chaser; coax/hull MG share that lob pending per-weapon lay.
-/// Convert tagged intent at consumption (ADR-0038): parent-local servo angles and the hull-up
-/// elevation plane require this tick's hull frame, regardless of author or view mode.
+/// The point is the gun's own, its sight and superelevation already in it ([`laying`]). A
+/// hull-local one is read through this tick's hull (ADR-0038).
 fn drive_aim_servos(
     tanks: Query<(Entity, &ParsedTankCommand, &Rig, &Position, &Rotation), With<TankServos>>,
-    tables: Query<&RangeTable>,
+    hulls: HullPoses,
     mut servos: Query<(
         Entity,
         &mut ServoCommand,
@@ -381,41 +331,23 @@ fn drive_aim_servos(
         &TankRoot,
         Option<&crate::tank::ServoRest>,
     )>,
-    parents: Query<&ChildOf>,
-    locals: Query<&Transform>,
     mut laid: Local<EntityHashMap<LaidTank>>,
 ) {
     laid.clear();
     for (tank, command, rig, position, rotation) in &tanks {
         let Some(intent) = command.aim() else {
-            continue; // no commitment yet — servos hold
+            continue; // no commitment, or a point with no lay: the servos hold
         };
-        // Use this authority tick's physics pose; GlobalTransforms may still be stale.
-        let (hull_position, hull_rotation) =
-            rig_world_pose(rig.hull, tank, position.0, rotation.0, &parents, &locals)
-                .expect("an assembled tank rig's hull pose composes from its spawn-time hierarchy");
-        let hull_affine = Affine3A::from_rotation_translation(hull_rotation, hull_position);
-        let to_local = hull_affine.inverse();
-        assert!(
-            to_local.matrix3.is_finite() && to_local.translation.is_finite(),
-            "an authority hull pose is finite and invertible before laying servos"
-        );
-
-        let theta = tables
-            .get(rig.muzzle)
-            .expect("the assembled primary muzzle has its range table from spawn-time weapon data")
-            .superelevation(command.range);
-        let point = hull_affine.transform_point3(lob(intent.in_hull(&to_local), theta));
         laid.insert(
             tank,
             LaidTank {
-                point,
+                point: intent.in_world(hulls.world(tank, rig)),
                 position: position.0,
                 rotation: rotation.0,
             },
         );
     }
-    // No entry means no committed aim for this root: retain the servo's target.
+    // No entry means this root's servos keep their targets.
     for (servo, mut servo_command, role, root, rest) in &mut servos {
         let Some(tank) = laid.get(&root.0) else {
             continue;
@@ -426,15 +358,15 @@ fn drive_aim_servos(
             tank.position,
             tank.rotation,
             rest.expect("a registered servo carries its spawn-built rest rotation"),
-            &parents,
-            &locals,
+            &hulls.parents,
+            &hulls.locals,
         );
         let dir = frame.inverse() * (tank.point - servo_position);
         servo_command.target = role.toward(dir);
     }
 }
 
-/// One tank's laid frame for the servo pass of `drive_aim_servos`: the lobbed world point, the
+/// One tank's laid frame for the servo pass of `drive_aim_servos`: the gun's world point, and the
 /// tick-truth root pose its servos compose against.
 struct LaidTank {
     point: Vec3,
@@ -530,7 +462,8 @@ fn update_aim_indicator(
     // Current parentless camera Transform is its world pose (ADR-0003); reproject held aim
     // through it as free-look pans. `commit_aim` picks through GlobalTransform.
     camera_query: Query<(&Camera, &Transform), With<PlayerView>>,
-    controlled: Query<(&Rig, &TankCommand), With<Controlled>>,
+    controlled: Query<(Entity, &Rig), With<Controlled>>,
+    committed: Res<CommittedAim>,
     hull: Query<&GlobalTransform, With<Hull>>,
     mut indicator: Query<
         (&mut Node, &mut Visibility, &ComputedUiRenderTargetInfo),
@@ -550,7 +483,7 @@ fn update_aim_indicator(
         return;
     }
 
-    let Some((rig, command)) = crate::tank::controlled_one(controlled.single()) else {
+    let Some((tank, rig)) = crate::tank::controlled_one(controlled.single()) else {
         *visibility = Visibility::Hidden;
         return;
     };
@@ -560,14 +493,12 @@ fn update_aim_indicator(
     };
 
     // No committed aim yet (before first aim, or free-look from frame one).
-    let Some(intent) = command.aim else {
+    let Some(point) = committed.get(tank) else {
         *visibility = Visibility::Hidden;
         return;
     };
-
-    // The dot marks the intention in whichever frame it was measured; a hull-anchored one rides the
-    // RENDERED hull, the pose the player is looking at.
-    let world = intent.in_world(&hull.affine());
+    // On the RENDERED hull, the pose the player is looking at.
+    let world = hull.transform_point(point);
 
     place_indicator(
         &mut node,
@@ -585,7 +516,7 @@ pub(crate) mod tests {
     /// Aim authorship must expose an internal pose failure before emitting a pick or retaining
     /// an older bearing. A missing local possession is handled before this bound-rig invariant.
     #[test]
-    #[should_panic(expected = "a controlled hull frame is finite before aim commitment")]
+    #[should_panic(expected = "a tank's hull stands at a finite pose")]
     fn aim_commit_refuses_a_nonfinite_hull_frame() {
         let mut rig = AimRig::new();
         rig.world.get_mut::<Position>(rig.tank).unwrap().0 = Vec3::splat(f32::NAN);
@@ -593,9 +524,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[should_panic(
-        expected = "a controlled hull remains in its root hierarchy with complete local transforms"
-    )]
+    #[should_panic(expected = "a tank's hull stays under its root with complete local transforms")]
     fn aim_commit_refuses_a_broken_hull_hierarchy() {
         let mut rig = AimRig::new();
         rig.world.entity_mut(rig.hull).remove::<ChildOf>();
@@ -642,13 +571,15 @@ pub(crate) mod tests {
     use avian3d::collider_tree::ColliderTrees;
     use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
     use bevy::ecs::system::RunSystemOnce;
-    use bevy::input::mouse::AccumulatedMouseMotion;
+    use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 
     use super::*;
     use crate::damage::VolumeOf;
-    use crate::firecontrol::{RangeTable, Ranging};
-    use crate::sight::drive_gunner_aim;
-    use crate::tank::{ServoIndex, ServoRest, ServoSpec, Tank, TankServos, drive_servos};
+    use crate::firecontrol::{RangeTable, lay::SightLine};
+    use crate::sight::{drive_gunner_aim, instrument::Instrument};
+    use crate::tank::{
+        GunnerView, ServoIndex, ServoRest, ServoSpec, Tank, TankViews, drive_servos, rig_world_pose,
+    };
 
     /// A successfully projected point may still be beyond a viewport edge. The aim and bore
     /// widgets share this placer, so neither may show an off-screen dot or clamp it to an edge.
@@ -755,17 +686,17 @@ pub(crate) mod tests {
     const HULL_OFFSET: Vec3 = Vec3::new(0.3, 0.8, -0.4);
     /// Where the third-person camera watches the tank from.
     const EYE: Vec3 = Vec3::new(150.0, 16.0, -496.0);
-    /// The superelevation the fixture's muzzle lobs by, at every range (radians). Non-zero so the
-    /// lob is never the identity and its frame is under measurement in every law below; large
-    /// enough that a lob taken in the wrong frame moves the bore by degrees, not by noise.
+    /// The superelevation of the fixture's round at every range (radians): large enough that one
+    /// taken in the wrong frame moves the bore by degrees, not by noise.
     const SUPERELEVATION: f32 = 0.05;
 
     /// Fixture using `commit_aim` / `sight::drive_gunner_aim`, `drive_aim_servos` and
     /// `tank::drive_servos` at fixture traverse rates; supplies devices, poses and a delivery gap,
     /// not a reimplemented transport. Author against the client-rendered hull, lay against the
     /// authority hull: freeze/step differences expose frame-round-trip noise (ADR-0037).
-    /// Turret/gun/muzzle share an origin, excluding rig parallax from transport/servo residuals;
-    /// hull and root origins differ, and both are away from world zero.
+    /// Turret/gun/muzzle and the sight's lens share an origin, excluding rig parallax from
+    /// transport/servo residuals ([`Self::sighted`] sets them apart); hull and root origins differ,
+    /// and both are away from world zero.
     struct AimRig {
         world: World,
         tank: Entity,
@@ -778,6 +709,8 @@ pub(crate) mod tests {
         in_flight: VecDeque<Option<AimIntent>>,
         /// What the shipped commit system put on the wire this frame, before the gap swallowed it.
         authored: Option<AimIntent>,
+        /// Where the committed point stood in the world as it was authored.
+        place: Option<Vec3>,
     }
 
     impl AimRig {
@@ -792,6 +725,7 @@ pub(crate) mod tests {
             world.init_resource::<Ranging>();
             world.init_resource::<ButtonInput<MouseButton>>();
             world.init_resource::<AccumulatedMouseMotion>();
+            world.init_resource::<AccumulatedMouseScroll>();
             // An empty collider set: every aim ray misses, so `aim_distance` returns the shared sky
             // fallback and the picked point is a pure bearing off the camera.
             world.init_resource::<ColliderTrees>();
@@ -824,15 +758,19 @@ pub(crate) mod tests {
             let hull = world.spawn(Transform::from_translation(HULL_OFFSET)).id();
             let turret = world.spawn(Transform::IDENTITY).id();
             let gun = world.spawn(Transform::IDENTITY).id();
-            let muzzle = world
-                .spawn((Transform::IDENTITY, RangeTable::test_fixed(SUPERELEVATION)))
-                .id();
+            let muzzle = world.spawn(Transform::IDENTITY).id();
             let tank = world
                 .spawn((
                     Tank,
                     Controlled,
-                    // Fixture optic; use the authored degrees-to-radians conversion.
-                    crate::tests::tank_views(60_f32.to_radians()),
+                    TankViews {
+                        gunner: GunnerView::test(
+                            SightLine::new(Vec3::ZERO, Vec3::ZERO, Vec2::ZERO, 1000.0, 0.0),
+                            Instrument::test(60.0, 0.0, 4000.0),
+                            RangeTable::test_fixed(SUPERELEVATION),
+                        ),
+                        ..crate::tests::tank_views(60_f32.to_radians())
+                    },
                     TankCommand::default(),
                     Position(ROOT),
                     Rotation::default(),
@@ -877,12 +815,28 @@ pub(crate) mod tests {
                 camera,
                 in_flight: VecDeque::from(vec![None; DELIVERY_TICKS]),
                 authored: None,
+                place: None,
             }
         }
 
-        /// Set root yaw for authoring or laying, using the pose that pass sees.
-        fn stand_at(&mut self, yaw_deg: f32) {
-            self.stand_with(Quat::from_rotation_y(yaw_deg.to_radians()));
+        /// Fixture: a sight beside, above and ahead of a bore that passes its own pivot, on a pivot
+        /// off the turret's axis, for a round whose superelevation grows with the range.
+        fn sighted() -> Self {
+            let pivot = Vec3::new(0.05, 0.45, -1.0);
+            let mut rig = Self::new();
+            rig.world.get_mut::<Transform>(rig.gun).unwrap().translation = pivot;
+            rig.world.get_mut::<TankViews>(rig.tank).unwrap().gunner = GunnerView::test(
+                SightLine::new(
+                    pivot,
+                    Vec3::new(-0.4, 0.08, -0.2),
+                    Vec2::new(0.0, 0.02),
+                    1000.0,
+                    0.04,
+                ),
+                Instrument::test(15.0, 0.04_f32.to_degrees(), 4000.0),
+                RangeTable::test_rows(&[(0.0, 0.0), (1000.0, 0.01), (4000.0, 0.05)]),
+            );
+            rig
         }
 
         /// Set root attitude; off-level hull up differs from world up.
@@ -939,13 +893,23 @@ pub(crate) mod tests {
         /// renders, the intention crosses the delivery gap, and the shipped servo bridge plus the
         /// real mechanism lay it against the hull the authority has.
         fn frame(&mut self, rendered_yaw: f32, true_yaw: f32, author: Author) {
-            self.stand_at(rendered_yaw);
+            let turned = |yaw: f32| Quat::from_rotation_y(yaw.to_radians());
+            self.frame_with(turned(rendered_yaw), turned(true_yaw), author);
+        }
+
+        /// [`Self::frame`] with both hulls at arbitrary attitudes.
+        fn frame_with(&mut self, rendered: Quat, truth: Quat, author: Author) {
+            self.stand_with(rendered);
             match author {
                 Author::ThirdPerson => self.run(commit_aim),
                 Author::Optic => self.run(drive_gunner_aim),
             }
 
             self.authored = self.command_aim();
+            let (tank, hull) = (self.tank, self.hull);
+            let (position, rotation) = self.pose_of(hull, tank);
+            self.place = (self.world.resource::<CommittedAim>().get(tank))
+                .map(|point| position + rotation * point);
             self.in_flight.push_back(self.authored);
             let delivered = self.in_flight.pop_front().expect("the queue is primed");
             self.world
@@ -954,26 +918,28 @@ pub(crate) mod tests {
                 .expect("the tank carries a command")
                 .aim = delivered;
 
-            self.stand_at(true_yaw);
+            self.stand_with(truth);
             self.run(drive_aim_servos);
             self.run(drive_servos);
+        }
+
+        /// Frames enough for every fixture servo to come to rest on what `author` holds.
+        fn settle(&mut self, author: Author) {
+            for _ in 0..512 {
+                self.frame(0.0, 0.0, author);
+            }
         }
 
         /// Lay an intention that is already standing against a hull at `true_yaw`, with no fresh
         /// authoring — the authority's half alone, which is also what a starved input buffer does
         /// with the last command it received.
         fn relay(&mut self, intent: AimIntent, true_yaw: f32) {
-            self.relay_with(intent, Quat::from_rotation_y(true_yaw.to_radians()));
-        }
-
-        /// [`Self::relay`] against an arbitrary hull attitude.
-        fn relay_with(&mut self, intent: AimIntent, attitude: Quat) {
             self.world
                 .entity_mut(self.tank)
                 .get_mut::<TankCommand>()
                 .expect("the tank carries a command")
                 .aim = Some(intent);
-            self.stand_with(attitude);
+            self.stand_with(Quat::from_rotation_y(true_yaw.to_radians()));
             self.run(drive_aim_servos);
             self.run(drive_servos);
         }
@@ -994,15 +960,45 @@ pub(crate) mod tests {
                 .aim
         }
 
-        /// The world place the last third-person pick named — read back off what the commit system
-        /// authored, so the test never re-implements the camera ray it is measuring.
+        /// The world place the last pick named, read back off the memory the shipped commit wrote,
+        /// so the test never re-implements the camera ray it is measuring.
         fn picked(&self) -> Vec3 {
-            match self.authored.expect("a pick was authored") {
+            self.place.expect("a pick was committed")
+        }
+
+        /// The world point the last third-person frame sent the gun.
+        fn sent(&self) -> Vec3 {
+            match self.authored.expect("an aim was sent") {
                 AimIntent::World(point) => point,
                 AimIntent::HullLocal(point) => panic!(
                     "the world-locked orbit view must name a place, got the hull-local {point}"
                 ),
             }
+        }
+
+        /// Where the turret and the gun are COMMANDED to stand (radians).
+        fn targets(&self) -> Vec2 {
+            let target = |servo| self.world.get::<ServoCommand>(servo).unwrap().target;
+            Vec2::new(target(self.turret), target(self.gun))
+        }
+
+        /// The angle (radians) from the glass's axis to the mark with the gun where the committed
+        /// point asks for it, seen from where the gun stands now.
+        fn mark_off_axis(&mut self) -> f32 {
+            self.world
+                .run_system_once(
+                    |post: GunnerPost, committed: Res<CommittedAim>, ranging: Res<Ranging>| {
+                        let laying = post.laying().unwrap();
+                        let point = committed.get(laying.tank).unwrap();
+                        let lay = laying.lay_for(point, ranging.range).unwrap();
+                        let axis = laying.present.rotation() * laying.gunner.sight.axis();
+                        laying
+                            .mark(lay, ranging.range)
+                            .direction
+                            .angle_between(*axis)
+                    },
+                )
+                .unwrap()
         }
 
         /// The bearing off the hull the turret is COMMANDED to: its parent-local target, degrees.
@@ -1071,19 +1067,19 @@ pub(crate) mod tests {
         let mut rig = AimRig::new();
         rig.watch(target);
         rig.frame(0.0, 0.0, Author::ThirdPerson);
-        let at_rest = rig.picked();
+        let (at_rest, intent) = (rig.picked(), rig.authored.unwrap());
         rig.frame(TURN_DEG, TURN_DEG, Author::ThirdPerson);
         let turned = rig.picked();
 
         let drift = at_rest.distance(turned);
         assert!(
-            drift < 1e-3,
+            // Fixture slack: rounding at the sky point's distance, millimetres.
+            drift < 1e-1,
             "one look must name one place: the same camera ray authored {drift:.3} m apart across \
              a {TURN_DEG}° heading change, so the pick was measured against the hull",
         );
 
         // The value authored before the turn, laid against the turned hull for the whole slew.
-        let intent = AimIntent::World(at_rest);
         for _ in 0..256 {
             rig.relay(intent, TURN_DEG);
         }
@@ -1095,12 +1091,11 @@ pub(crate) mod tests {
              {azimuth:.3}° means the intention rode the hull round (a hull-local transport misses \
              by the full {TURN_DEG}° heading change)",
         );
-        let lobbed = SUPERELEVATION.to_degrees();
+        let raised = SUPERELEVATION.to_degrees();
         assert!(
-            (elevation - lobbed).abs() < 0.02,
-            "the bore must sit exactly the commanded superelevation above the intention — the lob \
-             is the only thing entitled to move it off the line of sight — got {elevation:.3}° \
-             against {lobbed:.3}°",
+            (elevation - raised).abs() < 0.02,
+            "the bore must sit exactly the superelevation above the place the player picked, got \
+             {elevation:.3}° against {raised:.3}°",
         );
 
         let mut rig = AimRig::new();
@@ -1188,7 +1183,7 @@ pub(crate) mod tests {
             let yaws = [a_yaw, b_yaw];
             let pitches = [a_pitch, b_pitch];
             for i in 0..2 {
-                let muzzle = world.spawn(RangeTable::test_fixed(0.0)).id();
+                let muzzle = world.spawn_empty().id();
                 let command = TankCommand {
                     aim: Some(AimIntent::World(positions[i] + rotations[i] * points[i])),
                     ..default()
@@ -1319,7 +1314,7 @@ pub(crate) mod tests {
         rig.world.entity_mut(rig.gun).insert(ChildOf(sight));
         let hull_origin = rig.pose_of(rig.hull, rig.tank).0;
         let desired = 0.9_f32;
-        let point = hull_origin + crate::sight::hull_local_dir(desired, -SUPERELEVATION) * 1000.0;
+        let point = hull_origin + crate::sight::hull_local_dir(desired, 0.0) * 1000.0;
         rig.world.get_mut::<TankCommand>(rig.tank).unwrap().aim = Some(AimIntent::World(point));
         rig.run(drive_aim_servos);
         assert!(
@@ -1490,7 +1485,7 @@ pub(crate) mod tests {
     /// Pin memory VALUE: motion-span tests pass even for a constant bearing CLAIMED hundreds of
     /// metres wrong (`transform_vector3` dropping translation, or a world point stored locally).
     /// Holding at rest must re-author the picked place; pivoting must sweep it hull-rigidly
-    /// (ADR-0001). `sight::resume_commit` consumes this same value; wrong storage jumps on toggle.
+    /// (ADR-0001). The optic consumes this same value; wrong storage jumps on toggle.
     #[test]
     fn a_held_intention_still_names_the_place_it_was_picked_at() {
         const TURN_DEG: f32 = 20.0;
@@ -1504,11 +1499,11 @@ pub(crate) mod tests {
         let mut rig = AimRig::new();
         rig.watch(target);
         rig.frame(0.0, 0.0, Author::ThirdPerson);
-        let place = rig.picked();
+        let place = rig.sent();
 
         rig.right_mouse(true);
         rig.frame(0.0, 0.0, Author::ThirdPerson);
-        let slip = rig.picked().distance(place);
+        let slip = rig.sent().distance(place);
         assert!(
             slip < 1e-2,
             "letting go of the pick may not move the intention: the hold re-authored {slip:.3} m \
@@ -1516,7 +1511,7 @@ pub(crate) mod tests {
         );
 
         rig.frame(TURN_DEG, TURN_DEG, Author::ThirdPerson);
-        let swept = rig.picked();
+        let swept = rig.sent();
         let rigid = Quat::from_rotation_y(TURN_DEG.to_radians()) * (place - hull_origin(0.0))
             + hull_origin(TURN_DEG);
         let error = swept.distance(rigid);
@@ -1527,41 +1522,197 @@ pub(crate) mod tests {
         );
     }
 
-    /// Superelevation rotates in the pitch mount's hull-up plane. Level hulls cannot distinguish
-    /// it from world-up; rolled/pitched hulls separate the answers by degrees, and a world-frame
-    /// lob would require extra traverse.
+    /// The superelevation turns the bore about the gun's own trunnion. Level hulls cannot tell that
+    /// from world-up; a rolled one separates the answers by degrees, and a world-frame lay would put
+    /// the round beside the mark.
     #[test]
-    fn the_superelevation_lob_rides_the_hull_not_the_world() {
-        /// The hull's roll — the whole reason the two frames have different answers. Tilting the
-        /// plane of elevation by this projects the lob onto the world's vertical as `cos ROLL`.
+    fn the_superelevation_rides_the_hull_not_the_world() {
+        /// The hull's roll: tilting the plane of elevation by this projects the superelevation onto
+        /// the world's vertical as `cos ROLL`.
         const ROLL: f32 = 0.45;
         let target = ROOT + Vec3::new(0.0, 0.0, -500.0);
         let attitude = Quat::from_euler(EulerRot::YXZ, 0.35, 0.0, ROLL);
 
         let mut rig = AimRig::new();
+        rig.watch(target);
         for _ in 0..512 {
-            rig.relay_with(AimIntent::World(target), attitude);
+            rig.frame_with(attitude, attitude, Author::ThirdPerson);
         }
 
-        let lobbed = SUPERELEVATION.to_degrees();
-        let hull = rig.hull_attitude();
-        let (azimuth, in_hull) = rig.bore_miss_deg(target, hull);
+        let raised = SUPERELEVATION.to_degrees();
+        let (place, hull) = (rig.picked(), rig.hull_attitude());
+        let (azimuth, in_hull) = rig.bore_miss_deg(place, hull);
         assert!(
-            azimuth.abs() < 0.02 && (in_hull - lobbed).abs() < 0.02,
-            "in the hull's frame a converged bore owes zero bearing error and exactly the \
-             {lobbed:.3}° lob, got {azimuth:.3}° and {in_hull:.3}°",
+            azimuth.abs() < 0.02 && (in_hull - raised).abs() < 0.02,
+            "in the hull's frame a converged bore owes zero bearing error and exactly \
+             {raised:.3}°, got {azimuth:.3}° and {in_hull:.3}°",
         );
 
         // The tilt's own prediction, halved: the sighting geometry perturbs it, so hold the frames
         // to separating by the order the roll demands rather than to a fitted number.
-        let separation = lobbed * (1.0 - ROLL.cos());
-        let (_, in_world) = rig.bore_miss_deg(target, Quat::IDENTITY);
+        let separation = raised * (1.0 - ROLL.cos());
+        let (_, in_world) = rig.bore_miss_deg(place, Quat::IDENTITY);
         assert!(
-            lobbed - in_world > separation * 0.5,
+            raised - in_world > separation * 0.5,
             "the two frames must actually disagree on a hull rolled {ROLL} rad, or the law above \
              proves nothing: the world frame reads {in_world:.3}° against the hull frame's \
              {in_hull:.3}°, a separation of {separation:.3}° short",
         );
+    }
+
+    /// Slack (radians) on a commanded angle that crossed the world and back: tens of `f32`
+    /// roundings at the fixture's distance from the origin.
+    const LAY_SLACK: f32 = 1e-5;
+
+    /// Setting the range moves the mark down the glass and leaves the gun where it is told to
+    /// stand: the player ranges first and then lifts the mark onto the target. A mouse nudge after
+    /// it moves the gun by the nudge alone. Mutants: a point kept while the range changes, and one
+    /// stored for the old range.
+    #[test]
+    fn setting_the_range_leaves_the_gun_where_it_is() {
+        let mut rig = AimRig::sighted();
+        let tank = rig.tank;
+        // Fixture: a point near enough that the sight's offset from the bore is degrees wide.
+        let held = Vec3::new(8.0, 1.0, -40.0);
+        rig.world.resource_mut::<CommittedAim>().set(tank, held);
+        rig.settle(Author::Optic);
+        let (stood, range) = (rig.targets(), rig.world.resource::<Ranging>().range);
+
+        rig.world.resource_mut::<AccumulatedMouseScroll>().delta = Vec2::new(0.0, 6.0);
+        rig.frame(0.0, 0.0, Author::Optic);
+        rig.world.resource_mut::<AccumulatedMouseScroll>().delta = Vec2::ZERO;
+        assert!(rig.world.resource::<Ranging>().range > range);
+        assert_ne!(rig.world.resource::<CommittedAim>().get(tank), Some(held));
+        rig.settle(Author::Optic);
+        let moved = rig.targets() - stood;
+        assert!(
+            moved.length() < LAY_SLACK,
+            "the wheel moved the gun {moved}"
+        );
+
+        rig.mouse_motion(Vec2::X);
+        rig.frame(0.0, 0.0, Author::Optic);
+        rig.mouse_motion(Vec2::ZERO);
+        rig.settle(Author::Optic);
+        let turned = rig.targets() - stood;
+        let count = crate::sight::look::get().mouse_sensitivity_per_fov.0 * 15_f32.to_radians();
+        assert!(
+            (turned - Vec2::new(-count, 0.0)).length() < LAY_SLACK,
+            "one count of mouse turned the gun {turned}, not {count}"
+        );
+    }
+
+    /// The mouse keeps the point it moves on the glass while the gun has yet to follow; only the
+    /// mouse is held so, or a far aim brought in from third person would jump back on entry.
+    #[test]
+    fn only_the_mouse_is_held_to_the_glass() {
+        let mut rig = AimRig::sighted();
+        let tank = rig.tank;
+        let reach = rig.world.get::<TankViews>(tank).unwrap().gunner.reach();
+        for toward in [
+            Vec2::X,
+            Vec2::NEG_X,
+            Vec2::Y,
+            Vec2::NEG_Y,
+            Vec2::new(3.0, -2.0),
+        ] {
+            rig.world.insert_resource(CommittedAim::default());
+            rig.mouse_motion(toward * 1000.0);
+            rig.run(drive_gunner_aim);
+            let off = rig.mark_off_axis();
+            assert!(
+                off < reach + LAY_SLACK && off > 0.98 * reach,
+                "dragged toward {toward}, the mark is asked to stand {off} rad off the glass's \
+                 centre, against a reach of {reach}"
+            );
+        }
+        rig.mouse_motion(Vec2::ZERO);
+        let far = Vec3::new(400.0, 0.0, 20.0);
+        rig.world.resource_mut::<CommittedAim>().set(tank, far);
+        rig.run(drive_gunner_aim);
+        assert_eq!(rig.world.resource::<CommittedAim>().get(tank), Some(far));
+    }
+
+    /// Both views send the gun one lay for one committed point, so a switch moves neither the gun
+    /// nor the mark: a mutant that lays one view without the sight's offset, or re-casts the point
+    /// from the lens on entry, turns the gun as the player looks into the optic.
+    #[test]
+    fn switching_views_moves_neither_gun_nor_mark() {
+        let mut rig = AimRig::sighted();
+        rig.watch(ROOT + Vec3::new(-60.0, 0.0, -300.0));
+        rig.settle(Author::ThirdPerson);
+        let tank = rig.tank;
+        let held = rig.world.resource::<CommittedAim>().get(tank);
+        let stood = rig.targets();
+        assert!(
+            stood.length() > 0.1,
+            "the fixture's aim turns the gun: {stood}"
+        );
+
+        rig.settle(Author::Optic);
+        assert_eq!(rig.world.resource::<CommittedAim>().get(tank), held);
+        let moved = rig.targets() - stood;
+        assert!(
+            moved.length() < LAY_SLACK,
+            "the optic moved the gun {moved}"
+        );
+
+        rig.right_mouse(true);
+        rig.settle(Author::ThirdPerson);
+        assert_eq!(rig.world.resource::<CommittedAim>().get(tank), held);
+        let moved = rig.targets() - stood;
+        assert!(
+            moved.length() < LAY_SLACK,
+            "leaving it moved the gun {moved}"
+        );
+    }
+
+    /// A point no lay reaches holds the gun, in either view, and the next one that has a lay frees
+    /// it. A mutant that skips the frame instead leaves the last point on the command.
+    #[test]
+    fn a_point_with_no_lay_holds_the_gun() {
+        for author in [Author::ThirdPerson, Author::Optic] {
+            let mut rig = AimRig::sighted();
+            let tank = rig.tank;
+            // Free look holds the committed point, as the optic does without the mouse.
+            rig.right_mouse(true);
+            let aim_at = |rig: &mut AimRig, point: Vec3| {
+                rig.world.resource_mut::<CommittedAim>().set(tank, point);
+                rig.settle(author);
+                rig.targets()
+            };
+            let stood = aim_at(&mut rig, Vec3::new(30.0, 0.0, -100.0));
+            // Fixture: on the turret's own axis, under it.
+            let held = aim_at(&mut rig, Vec3::new(0.0, -2.0, 0.0));
+            assert_eq!(rig.authored, None, "{author:?}");
+            assert_eq!(held, stood, "{author:?}");
+            let freed = aim_at(&mut rig, Vec3::new(-30.0, 0.0, -100.0));
+            assert!(
+                freed.x > 0.0 && stood.x < 0.0,
+                "{author:?}: {stood}, {freed}"
+            );
+        }
+    }
+
+    /// A tank just taken over keeps its gun where it stands, whether or not something else turned
+    /// under the gunner's yaw: a mutant that seeds from the hull's front, or reads the carrying
+    /// assembly's turn as the gunner's, swings the gun.
+    #[test]
+    fn a_fresh_tank_is_aimed_where_its_gun_stands() {
+        for carried in [0.0, 0.4] {
+            let mut rig = AimRig::sighted();
+            let ring = Transform::from_rotation(Quat::from_rotation_y(carried));
+            let ring = rig.world.spawn((ring, ChildOf(rig.hull))).id();
+            rig.world.entity_mut(rig.turret).insert(ChildOf(ring));
+            rig.watch(ROOT + Vec3::new(-60.0, 0.0, -300.0));
+            rig.settle(Author::ThirdPerson);
+            let stood = rig.targets();
+            rig.world.insert_resource(CommittedAim::default());
+            rig.settle(Author::Optic);
+            let moved = rig.targets() - stood;
+            // The servos settle a little short of their target, and the lay is taken from there.
+            assert!(moved.length() < 1e-3, "the gun was told to move {moved}");
+        }
     }
 
     /// Entity-keyed memory prevents respawn/SP Tab possession from replaying stale aim on a

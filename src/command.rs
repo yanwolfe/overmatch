@@ -1,12 +1,10 @@
 //! Serializable tank commands and device-to-command translation.
 
 use bevy::ecs::lifecycle::Remove;
-use bevy::math::Affine3A;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::damage::{CrewStation, TankKnockedOut};
-use crate::firecontrol::Ranging;
 use crate::spec::Trigger;
 use crate::state::{GameplaySet, PlayerInputSet};
 use crate::tank::{Controlled, Muzzle, TankRoot, Weapon, WeaponIndex};
@@ -23,11 +21,10 @@ pub struct TankCommand {
     pub fire_primary: bool,
     /// Held secondary trigger. The network authority owns this level.
     pub fire_secondary: bool,
-    /// Aim intention chased by every servo, in the frame its authoring view is anchored to
-    /// ([`AimIntent`]). `None` means no commitment yet.
+    /// The point the gun must look at, chased by every servo, in the frame its authoring view is
+    /// anchored to ([`AimIntent`]). `None` holds the servos: no commitment yet, or a committed
+    /// point no lay reaches (`aim::laying`).
     pub aim: Option<AimIntent>,
-    /// Player-dialed range (m) for superelevation.
-    pub range: f32,
     /// Crew-swap edge, validated against the tank's seats by simulation authority.
     pub crew_swap: Option<CrewSwap>,
     /// Round-selection edge, validated against the weapon's round list by simulation authority.
@@ -79,7 +76,6 @@ impl TankCommand {
 pub(crate) enum CommandError {
     Throttle,
     Steer,
-    Range,
     Aim,
 }
 
@@ -88,7 +84,6 @@ impl std::fmt::Display for CommandError {
         f.write_str(match self {
             Self::Throttle => "throttle must be finite and within [-1, 1]",
             Self::Steer => "steer must be finite and within [-1, 1]",
-            Self::Range => "range must be finite and nonnegative",
             Self::Aim => "aim must be finite and inside the derived AIM_LIMIT envelope",
         })
     }
@@ -116,9 +111,6 @@ impl TryFrom<TankCommand> for ParsedTankCommand {
             if !level.is_finite() || !(-1.0..=1.0).contains(&level) {
                 return Err(error);
             }
-        }
-        if !command.range.is_finite() || command.range < 0.0 {
-            return Err(CommandError::Range);
         }
         let aim = command.aim.map(ParsedAimIntent::try_from).transpose()?;
         Ok(Self {
@@ -153,7 +145,6 @@ impl ParsedTankCommand {
             throttle: self.command.throttle,
             steer: self.command.steer,
             aim: self.command.aim,
-            range: self.command.range,
             ..actions
         };
         self
@@ -184,8 +175,12 @@ impl TryFrom<AimIntent> for ParsedAimIntent {
     }
 }
 impl ParsedAimIntent {
-    pub(crate) fn in_hull(self, to_local: &Affine3A) -> Vec3 {
-        self.0.in_hull(to_local)
+    /// The point this names in the world, given the hull's pose.
+    pub(crate) fn in_world(self, hull: Isometry3d) -> Vec3 {
+        match self.0 {
+            AimIntent::World(point) => point,
+            AimIntent::HullLocal(point) => hull * point,
+        }
     }
 }
 
@@ -239,22 +234,6 @@ impl AimIntent {
     pub fn point(self) -> Vec3 {
         match self {
             Self::World(point) | Self::HullLocal(point) => point,
-        }
-    }
-
-    /// The point this names in the hull's frame, given that hull's inverse.
-    pub fn in_hull(self, to_local: &Affine3A) -> Vec3 {
-        match self {
-            Self::World(point) => to_local.transform_point3(point),
-            Self::HullLocal(point) => point,
-        }
-    }
-
-    /// The point this names in the world, given the hull's pose.
-    pub fn in_world(self, hull: &Affine3A) -> Vec3 {
-        match self {
-            Self::World(point) => point,
-            Self::HullLocal(point) => hull.transform_point3(point),
         }
     }
 }
@@ -345,7 +324,8 @@ enum DeviceOwner {
 }
 
 /// The systems that turn the player's device into the controlled tank's commands and view: the
-/// gather, the range dial, the aim commits, the sight toggle, the crew swap and the trigger click.
+/// gather, the aim commits (the optic's sets the range too), the sight toggle, the crew swap and the
+/// trigger click.
 /// They run only while the tank owns the device ([`DeviceOwner`]).
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct TankDeviceSet;
@@ -753,13 +733,11 @@ fn auto_fire(
 
 /// Translate devices through the bindings into the controlled tank's command. The only place in
 /// the sim path that reads a device. `pub(crate)` so the other `BeforeFixedMainLoop` command
-/// writers (`firecontrol::adjust_range`, `sight::drive_gunner_aim`) can pin an explicit order
-/// against it — both share the `Ranging`/`TankCommand` it touches. In [`TankDeviceSet`].
+/// writer (`sight::drive_gunner_aim`) can pin an explicit order against it. In [`TankDeviceSet`].
 pub(crate) fn gather_commands(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     bindings: Res<Bindings>,
-    ranging: Res<Ranging>,
     time: Res<Time<Real>>,
     mut drive_input: ResMut<DriveInput>,
     mut tanks: Query<(Entity, &mut TankCommand), With<Controlled>>,
@@ -779,9 +757,7 @@ pub(crate) fn gather_commands(
     command.fire_primary |= bindings.fire_primary.just_pressed(&keys, &mouse);
     command.repair |= bindings.repair.just_pressed(&keys, &mouse);
     command.fire_secondary = bindings.fire_secondary.pressed(&keys, &mouse);
-    // The dial itself (`Ranging`, scroll in the optic) is client-side control state; the
-    // command carries its absolute value. `aim` is written by the per-view commit systems.
-    command.range = ranging.range;
+    // `aim` is written by the per-view commit systems.
 }
 
 /// Latch a round-selection step for the controlled tank's weapon on the `Primary` trigger from the
@@ -850,7 +826,7 @@ mod tests {
     use super::*;
     use crate::damage::CrewStation;
 
-    /// The game's damage model: the input boundary refuses malformed levels, range and either
+    /// The game's damage model: the input boundary refuses malformed levels and either
     /// aim frame before drive, servo or action consumers can observe them. The enum names the field.
     #[test]
     fn parsed_commands_refuse_each_malformed_input_field() {
@@ -882,20 +858,6 @@ mod tests {
                     ..default()
                 },
                 CommandError::Steer,
-            ),
-            (
-                TankCommand {
-                    range: f32::NAN,
-                    ..default()
-                },
-                CommandError::Range,
-            ),
-            (
-                TankCommand {
-                    range: -1.0,
-                    ..default()
-                },
-                CommandError::Range,
             ),
         ] {
             assert_eq!(ParsedTankCommand::try_from(command).unwrap_err(), error);
@@ -929,7 +891,8 @@ mod tests {
                 };
                 let parsed = ParsedTankCommand::try_from(command).unwrap();
                 assert_eq!(parsed.command(), command);
-                assert_eq!(parsed.aim().unwrap().in_hull(&Affine3A::IDENTITY), point);
+                let named = parsed.aim().unwrap().in_world(Isometry3d::IDENTITY);
+                assert_eq!(named, point);
             }
         }
     }
@@ -971,7 +934,6 @@ mod tests {
             steer: -0.5,
             fire_secondary: true,
             aim: Some(AimIntent::World(Vec3::X)),
-            range: 800.0,
             fire_primary: true,
             crew_swap: Some(CrewSwap::Cancel),
             select_round: Some(RoundSelect {
@@ -987,7 +949,6 @@ mod tests {
         assert_eq!(command.steer, -0.5);
         assert!(command.fire_secondary);
         assert_eq!(command.aim, Some(AimIntent::World(Vec3::X)));
-        assert_eq!(command.range, 800.0);
         assert!(!command.has_edge(), "all edges cleared");
     }
 
@@ -1004,7 +965,6 @@ mod tests {
         world.insert_resource(bindings);
         world.insert_resource(ButtonInput::<KeyCode>::default());
         world.insert_resource(ButtonInput::<MouseButton>::default());
-        world.insert_resource(Ranging::default());
         world.insert_resource(Time::<Real>::default());
         world.insert_resource(DriveInput::default());
         let tank = world.spawn((Controlled, TankCommand::default())).id();
@@ -1034,7 +994,6 @@ mod tests {
             world.insert_resource(Bindings::default());
             world.insert_resource(ButtonInput::<KeyCode>::default());
             world.insert_resource(ButtonInput::<MouseButton>::default());
-            world.insert_resource(Ranging::default());
             world.insert_resource(Time::<Real>::default());
             world.insert_resource(DriveInput::default());
             let tank = world.spawn((Controlled, TankCommand::default())).id();
@@ -1321,35 +1280,26 @@ mod tests {
         );
     }
 
-    /// One intention, two frames, one point: [`AimIntent`]'s conversions are the seam every
-    /// consumer of the wire goes through, so they must agree exactly with the hull pose they are
-    /// handed — under a hull that is ROTATED AND TRANSLATED, where a `transform_vector3` standing in
-    /// for a `transform_point3` (or the reverse) silently drops or adds the whole translation.
+    /// The servos chase a hull-local aim through the hull's whole pose, and a place as it was named:
+    /// a mutant that drops the hull's translation, or turns a place with the hull, aims elsewhere.
     #[test]
-    fn an_aim_intent_names_the_same_point_in_either_frame() {
-        // A hull well away from the origin and off every axis, so no term can cancel by luck.
-        let hull = Affine3A::from_rotation_translation(
-            Quat::from_euler(EulerRot::YXZ, 0.7, -0.2, 0.13),
-            Vec3::new(137.0, 4.0, -512.0),
-        );
-        let to_local = hull.inverse();
-        let local = Vec3::new(61.0, -3.0, -498.0);
-        let world = hull.transform_point3(local);
-
-        assert!(
-            AimIntent::World(world).in_hull(&to_local).distance(local) < 1e-2,
-            "a world place named in the hull frame is the bearing it stands on",
-        );
-        assert!(
-            AimIntent::HullLocal(local).in_world(&hull).distance(world) < 1e-2,
-            "a hull bearing named in the world is the place it points at",
-        );
-        // The identity arms: an intention already in the frame asked for is handed back untouched,
-        // whatever pose comes with it.
-        assert_eq!(AimIntent::World(world).in_world(&hull), world);
-        assert_eq!(AimIntent::HullLocal(local).in_hull(&to_local), local);
-        assert_eq!(AimIntent::World(world).point(), world);
-        assert_eq!(AimIntent::HullLocal(local).point(), local);
+    fn an_aim_names_one_place_in_the_world() {
+        // Fixture: a hull off every axis and far from the origin, so no term cancels by luck.
+        let hull = Transform::from_xyz(137.0, 4.0, -512.0).with_rotation(Quat::from_euler(
+            EulerRot::YXZ,
+            0.7,
+            -0.2,
+            0.13,
+        ));
+        let point = Vec3::new(61.0, -3.0, -498.0);
+        let named = |aim: AimIntent| {
+            ParsedAimIntent::try_from(aim)
+                .unwrap()
+                .in_world(hull.to_isometry())
+        };
+        let from_hull = named(AimIntent::HullLocal(point));
+        assert!(from_hull.distance(hull.transform_point(point)) < 1e-2);
+        assert_eq!(named(AimIntent::World(point)), point);
     }
 
     /// Every system name registered in `RunFixedMainLoop`, read off the schedule GRAPH so no
@@ -1531,7 +1481,6 @@ mod tests {
             .add_plugins((core_plugin, client_plugin))
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
-            .init_resource::<Ranging>()
             .init_resource::<TickReads>()
             .init_resource::<KnockOutNextTick>()
             .add_systems(FixedUpdate, (read_tick, latch_knockout).chain());

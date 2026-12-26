@@ -1,0 +1,286 @@
+//! One frame's laying of a tank's gun: what the two views' commits ask of the controlled tank's
+//! gunner, and what stands in for a gunner where a script aims.
+//!
+//! Every pose here is the simulation's, never `GlobalTransform`, which belongs to the drawn frame.
+
+use avian3d::prelude::{Position, Rotation};
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+
+use crate::command::AimIntent;
+use crate::firecontrol::{lay::Lay, lob};
+use crate::tank::{
+    Controlled, GunnerView, Rig, ServoIndex, ServoRest, ServoSpec, StreamedServoPose, TankServos,
+    TankViews, controlled_one, registered_angle, rig_world_pose, servo_aim_frame, shortest_angle,
+};
+
+/// Where each tank's hull stands.
+#[derive(SystemParam)]
+pub(crate) struct HullPoses<'w, 's> {
+    roots: Query<'w, 's, (&'static Position, &'static Rotation)>,
+    pub(super) parents: Query<'w, 's, &'static ChildOf>,
+    pub(super) locals: Query<'w, 's, &'static Transform>,
+}
+
+impl HullPoses<'_, '_> {
+    /// `tank`'s hull in the world.
+    pub(crate) fn world(&self, tank: Entity, rig: &Rig) -> Isometry3d {
+        let (position, rotation) = self
+            .roots
+            .get(tank)
+            .expect("an assembled tank carries its physics pose");
+        let hull = self.under(tank, position.0, rotation.0, rig);
+        assert!(
+            hull.rotation.is_finite() && hull.translation.is_finite(),
+            "a tank's hull stands at a finite pose"
+        );
+        hull
+    }
+
+    /// `tank`'s hull, with the tank's root standing at the given pose.
+    fn under(&self, tank: Entity, position: Vec3, rotation: Quat, rig: &Rig) -> Isometry3d {
+        let (position, rotation) = rig_world_pose(
+            rig.hull,
+            tank,
+            position,
+            rotation,
+            &self.parents,
+            &self.locals,
+        )
+        .expect("a tank's hull stays under its root with complete local transforms");
+        Isometry3d::new(position, rotation)
+    }
+}
+
+/// Where a tank's servos stand: the slot each servo entity holds, and the root's servo state those
+/// slots address.
+#[derive(SystemParam)]
+struct LiveServos<'w, 's> {
+    slots: Query<'w, 's, &'static ServoIndex>,
+    states: Query<'w, 's, &'static TankServos>,
+    streamed: Query<'w, 's, &'static StreamedServoPose>,
+}
+
+impl LiveServos<'_, '_> {
+    fn angle(&self, tank: Entity, servo: Entity) -> f32 {
+        let slot = self
+            .slots
+            .get(servo)
+            .expect("every declared rig servo receives its index at complete spawn");
+        let angle = registered_angle(tank, slot.0, &self.states, &self.streamed, None);
+        assert!(
+            angle.is_finite(),
+            "the live servo state holds finite angles"
+        );
+        angle
+    }
+}
+
+/// The controlled tank's gunner, as this frame's aim commit finds them.
+#[derive(SystemParam)]
+pub(crate) struct GunnerPost<'w, 's> {
+    controlled: Query<'w, 's, (Entity, &'static Rig, Option<&'static TankViews>), With<Controlled>>,
+    servos: LiveServos<'w, 's>,
+    rests: Query<'w, 's, &'static ServoRest>,
+    specs: Query<'w, 's, &'static ServoSpec>,
+    pub(crate) hulls: HullPoses<'w, 's>,
+}
+
+impl GunnerPost<'_, '_> {
+    /// `None` before spawn and between possessions, when no tank is controlled.
+    pub(crate) fn laying(&self) -> Option<Laying<'_>> {
+        let (tank, rig, views) = controlled_one(self.controlled.single())?;
+        let gunner = &views
+            .expect("a controlled tank carries its spawn-built TankViews")
+            .gunner;
+        let travel = |servo| {
+            self.specs
+                .get(servo)
+                .expect("the rig's gunner servos are declared ones")
+                .travel_limits()
+        };
+        let rest = self
+            .rests
+            .get(rig.gunner_yaw)
+            .expect("a declared servo has its spawn-built rest");
+        // Both frames under a root at the origin, so where the hull stands leaves no rounding in
+        // the answer.
+        let hull = self.hulls.under(tank, Vec3::ZERO, Quat::IDENTITY, rig);
+        let (position, rotation) = servo_aim_frame(
+            rig.gunner_yaw,
+            tank,
+            Vec3::ZERO,
+            Quat::IDENTITY,
+            rest,
+            &self.hulls.parents,
+            &self.hulls.locals,
+        );
+        Some(Laying {
+            tank,
+            rig,
+            gunner,
+            aim_frame: hull.inverse() * Isometry3d::new(position, rotation),
+            present: Lay {
+                yaw: self.servos.angle(tank, rig.gunner_yaw),
+                pitch: self.servos.angle(tank, rig.gun),
+            },
+            yaw_travel: travel(rig.gunner_yaw),
+            pitch_travel: travel(rig.gun),
+        })
+    }
+}
+
+/// One tank's sight and gun, with every point and ray in its hull's frame.
+pub(crate) struct Laying<'a> {
+    pub(crate) tank: Entity,
+    pub(crate) rig: &'a Rig,
+    pub(crate) gunner: &'a GunnerView,
+    /// The aim frame (`firecontrol::lay`) on the hull.
+    aim_frame: Isometry3d,
+    /// Where the gun stands now.
+    pub(crate) present: Lay,
+    yaw_travel: Option<(f32, f32)>,
+    pitch_travel: Option<(f32, f32)>,
+}
+
+impl Laying<'_> {
+    /// The lay that puts the mark on `point` with the range set at `range_m`.
+    pub(crate) fn lay_for(&self, point: Vec3, range_m: f32) -> Option<Lay> {
+        self.solved(point, range_m).map(|(lay, _)| lay)
+    }
+
+    /// Where the gun must look for the mark to lie on `point`. `None` holds the gun: no lay puts
+    /// the mark there.
+    pub(crate) fn gun_point(&self, point: Vec3, range_m: f32) -> Option<Vec3> {
+        self.solved(point, range_m)
+            .map(|(_, look_at)| self.aim_frame * look_at)
+    }
+
+    fn solved(&self, point: Vec3, range_m: f32) -> Option<(Lay, Vec3)> {
+        self.gunner.sight.lay_for(
+            self.aim_frame.inverse() * point,
+            self.gunner.superelevation(range_m),
+        )
+    }
+
+    /// The mark's line of sight with the gun at `lay`.
+    pub(crate) fn mark(&self, lay: Lay, range_m: f32) -> Ray3d {
+        let ray = (self.gunner.sight).mark(lay, self.gunner.superelevation(range_m));
+        Ray3d::new(self.aim_frame * ray.origin, self.aim_frame * ray.direction)
+    }
+
+    /// `lay` turned by the mouse, `turn` radians right and down, kept inside the servos' travel
+    /// and the glass.
+    pub(crate) fn steered(&self, lay: Lay, turn: Vec2, range_m: f32) -> Lay {
+        let within = |angle: f32, travel: Option<(f32, f32)>| match travel {
+            Some((min, max)) => angle.clamp(min, max),
+            None => angle,
+        };
+        // The travel is stated on the servo's own count of turns, the lay on the nearest one.
+        let yaw = self.present.yaw + shortest_angle(lay.yaw - self.present.yaw);
+        self.gunner.sight.within_reach(
+            self.present,
+            Lay {
+                yaw: within(yaw - turn.x, self.yaw_travel),
+                pitch: within(lay.pitch - turn.y, self.pitch_travel),
+            },
+            self.gunner.superelevation(range_m),
+            self.gunner.reach(),
+        )
+    }
+}
+
+/// Aims a tank for a script, which states a place and a range and looks through no sight.
+#[derive(SystemParam)]
+pub(crate) struct ScriptedLay<'w, 's> {
+    tanks: Query<'w, 's, (&'static Rig, &'static TankViews)>,
+    hulls: HullPoses<'w, 's>,
+}
+
+impl ScriptedLay<'_, '_> {
+    /// `aim` raised by what the main gun's first round drops over `range_m`, in the hull's own
+    /// plane of elevation.
+    pub(crate) fn raised(&self, tank: Entity, aim: AimIntent, range_m: f32) -> AimIntent {
+        let (rig, views) = self
+            .tanks
+            .get(tank)
+            .expect("a script aims an assembled tank");
+        let superelevation = views.gunner.superelevation(range_m);
+        match aim {
+            AimIntent::HullLocal(point) => AimIntent::HullLocal(lob(point, superelevation)),
+            AimIntent::World(point) => {
+                let hull = self.hulls.world(tank, rig);
+                AimIntent::World(hull * lob(hull.inverse() * point, superelevation))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+    use crate::firecontrol::{RangeTable, lay::SightLine};
+    use crate::sight::instrument::Instrument;
+
+    /// The mouse's bound follows the replica's live lay. A replica vector missing a declared slot
+    /// must fail rather than bound the aim against an angle it does not hold.
+    #[test]
+    #[should_panic(
+        expected = "every registered servo slot belongs to its selected mechanism state"
+    )]
+    fn an_incomplete_replica_servo_vector_refuses_the_lay() {
+        let mut world = World::new();
+        let tank = world.spawn(StreamedServoPose(Vec::new())).id();
+        let servo = world.spawn(ServoIndex(0)).id();
+        world
+            .run_system_once(move |live: LiveServos| live.angle(tank, servo))
+            .expect("the fixture supplies every system resource");
+    }
+
+    /// The mouse stops the gun's lay, not the line of sight, at the servos' travel, and on the
+    /// servo's own count of turns: a mutant that lowers the window by the superelevation, or takes
+    /// a yaw a turn away for one outside the window, holds a gun off a target it can reach.
+    #[test]
+    fn the_mouse_stops_at_the_servos_travel() {
+        let rig = Rig {
+            hull: Entity::PLACEHOLDER,
+            turret: Entity::PLACEHOLDER,
+            gunner_yaw: Entity::PLACEHOLDER,
+            gun: Entity::PLACEHOLDER,
+            muzzle: Entity::PLACEHOLDER,
+        };
+        let deg = f32::to_radians;
+        // Fixture sight, superelevation, travels and lays.
+        let gunner = GunnerView::test(
+            SightLine::new(Vec3::ZERO, Vec3::ZERO, Vec2::ZERO, 1000.0, 0.0),
+            Instrument::test(60.0, 0.0, 4000.0),
+            RangeTable::test_fixed(0.02),
+        );
+        let laying = Laying {
+            tank: Entity::PLACEHOLDER,
+            rig: &rig,
+            gunner: &gunner,
+            aim_frame: Isometry3d::IDENTITY,
+            present: Lay {
+                yaw: deg(190.0),
+                pitch: deg(14.0),
+            },
+            yaw_travel: Some((deg(-200.0), deg(200.0))),
+            pitch_travel: Some((deg(-8.0), deg(15.0))),
+        };
+        let same_bearing = Lay {
+            yaw: deg(-170.0),
+            pitch: deg(14.0),
+        };
+        let nudged = laying.steered(same_bearing, Vec2::new(deg(-5.0), 0.0), 800.0);
+        assert!((nudged.yaw - deg(195.0)).abs() < 1e-5, "{nudged:?}");
+        let stopped = laying.steered(same_bearing, Vec2::splat(deg(-20.0)), 800.0);
+        let limit = Lay {
+            yaw: deg(200.0),
+            pitch: deg(15.0),
+        };
+        assert_eq!(stopped, limit);
+    }
+}

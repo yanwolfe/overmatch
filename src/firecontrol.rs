@@ -1,37 +1,28 @@
-//! Fire control: the per-weapon superelevation solution. The bore is laid on the line of sight by the
-//! pure servos; to drop a shell onto a target at the dialed range we lob the *aim point* above that
-//! line by a small angle — the superelevation — so the bore physically elevates and the shell arcs
-//! back down onto the sight line. The servos and the shell never learn about it; only the aim commit
-//! does (`aim::commit_aim`, `sight::drive_gunner_aim`), and the gunner optic depresses its view by the
-//! same angle so the reticle holds the target while the barrel rides above it.
+//! Fire control: how high the bore must stand over the line of sight for a round to come back down
+//! onto it at the set range, and the lay that takes for a sight hung beside the bore ([`lay`]).
 //!
 //! With air drag there is no closed form, so this is the real-world *range table*: we fire the
 //! round's trajectory — off `ballistics`' shared flight kernel, so the solution matches the actual
 //! shell — at a sweep of launch angles, record where each lands, and invert that to a
 //! `range → angle` lookup. Each round gets its own, swept once per process and shared by every weapon
-//! that fires it; the draggy coax needs far more lob than the 88 at equal range, which *is* the
-//! per-ammo ballistic scale on a real sight.
-//!
-//! Deep module: a small interface (`RangeTable::superelevation`, `Ranging`, `lob`) over the
-//! sweep / invert / interpolate inside.
+//! that fires it; the draggy coax needs far more superelevation than the 88 at equal range, which
+//! *is* the per-ammo ballistic scale on a real sight.
 
-use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
+use crate::aim::AimCommit;
 use crate::ballistics::freeflight_step;
-use crate::command::{TankDeviceSet, gather_commands};
 use crate::flow::MatchResourceExt;
-use crate::sight::in_gunner;
-use crate::state::{GameplaySet, PlayerInputSet};
+use crate::state::GameplaySet;
+use crate::tank::{Controlled, TankViews, controlled_one};
 
-#[expect(dead_code, reason = "the client does not lay the gun by it yet")]
 pub mod lay;
 
-/// The player-dialed range to the target (m). The Tiger has no rangefinder, so ranging is a *skill*:
-/// the player estimates and scrolls this in the optic, and the gun lobs for it — dial wrong and the
-/// shot falls short or long. One shared value drives the superelevation in both views.
+/// The range (m) the player has set on the sight. Ranging is a *skill*: the player estimates it and
+/// turns the wheel in the optic; set wrong, the shot falls short or long. It is the player's private
+/// view (ADR-0037): the gun is sent a point with the superelevation already in it (`aim::laying`).
 #[derive(Resource)]
 pub struct Ranging {
     pub range: f32,
@@ -39,7 +30,9 @@ pub struct Ranging {
 
 impl Default for Ranging {
     fn default() -> Self {
-        Self { range: 800.0 }
+        Self {
+            range: crate::sight::look::get().range_at_start_m.0,
+        }
     }
 }
 
@@ -175,13 +168,8 @@ fn simulate_range(speed: f32, angle: f32, k: f32, dt: f32, max_time: f32) -> Opt
 }
 
 /// Rotate a vector by `theta` radians in its own vertical plane (about the horizontal axis
-/// perpendicular to it): positive lobs it up, negative depresses it. The aim commit lobs the aim point
-/// up by the superelevation so the bore elevates; length is preserved, so the point keeps its range.
-///
-/// `sight::sight_line` is the inverse, about the gun node's own +X (the trunnion) instead of
-/// `v × Y`: the two axes coincide in the hull's frame, where the turret's yaw keeps `v × Y` on the
-/// trunnion, and diverge in world space under hull roll — so this form belongs where the aim is
-/// solved (hull-local) and that one where the barrel's physical pitch axis is what matters.
+/// perpendicular to it): positive raises it. Length is preserved, so a point keeps its range. For an
+/// author with no sight to look through (`aim::laying::ScriptedLay`); a gunner's lay is [`lay`]'s.
 pub fn lob(v: Vec3, theta: f32) -> Vec3 {
     match Dir3::new(v.cross(Vec3::Y)) {
         Ok(right) => Quat::from_axis_angle(right.into(), theta) * v,
@@ -189,36 +177,26 @@ pub fn lob(v: Vec3, theta: f32) -> Vec3 {
     }
 }
 
-/// The player's range dial — client-side control state; its value rides to the sim inside the
-/// command (`gather_commands` copies it absolute each frame).
+/// The set range. The optic's commit turns the wheel (`sight::drive_gunner_aim`).
 pub fn client_plugin(app: &mut App) {
-    app.init_match_resource::<Ranging>()
-        // Scroll dials the range in the optic (mutually exclusive with `orbit_camera`'s third-person
-        // zoom, which also reads scroll — they're gated on opposite view modes, so no contention).
-        //
-        // In `BeforeFixedMainLoop`, right before `gather_commands`, so the dial the sim reads is
-        // *this* frame's scroll: `gather_commands` copies `Ranging::range` into the command, so a
-        // dial left in `Update` would only reach the sim one render frame later. `.before` makes the
-        // read-after-write ordering explicit (both touch the `Ranging` resource).
-        .add_systems(
-            RunFixedMainLoop,
-            adjust_range
-                .run_if(in_gunner)
-                .before(gather_commands)
-                .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop)
-                .in_set(PlayerInputSet)
-                .in_set(TankDeviceSet)
-                .in_set(GameplaySet),
-        );
+    app.init_match_resource::<Ranging>().add_systems(
+        RunFixedMainLoop,
+        keep_range_on_scale
+            .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop)
+            .before(AimCommit)
+            .in_set(GameplaySet),
+    );
 }
 
-/// Scroll dials the range in the optic (range, not zoom — the optic's magnification is fixed). The
-/// dialed value persists into third-person, where scroll is the camera dolly.
-fn adjust_range(scroll: Res<AccumulatedMouseScroll>, mut ranging: ResMut<Ranging>) {
-    const STEP: f32 = 50.0;
-    const MIN: f32 = 50.0;
-    const MAX: f32 = 4000.0;
-    ranging.range = (ranging.range + scroll.delta.y * STEP).clamp(MIN, MAX);
+/// Taking over another tank brings the set range onto the scale of that tank's sight.
+fn keep_range_on_scale(mut ranging: ResMut<Ranging>, views: Query<&TankViews, With<Controlled>>) {
+    // No tank before spawn or between possessions.
+    if let Some(views) = controlled_one(views.single()) {
+        let end = views.gunner.instrument.scale_end_m();
+        if ranging.range > end {
+            ranging.range = end;
+        }
+    }
 }
 
 #[cfg(test)]

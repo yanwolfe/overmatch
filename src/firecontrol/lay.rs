@@ -59,11 +59,19 @@ impl SightLine {
     }
 
     /// The lens in the gun frame.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the optic camera does not stand on it yet")
+    )]
     pub fn lens(&self) -> Vec3 {
         self.lens
     }
 
     /// The glass's axis in the gun frame.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the optic camera does not stand on it yet")
+    )]
     pub fn axis(&self) -> Dir3 {
         self.below_zero(self.axis_below_zero)
     }
@@ -90,11 +98,15 @@ impl SightLine {
         Isometry3d::new(Quat::from_rotation_y(lay.yaw) * self.pivot, lay.rotation())
     }
 
-    /// The lay that puts the mark, set down by `superelevation`, on `point` of the aim frame.
-    /// `None` where no lay does: the point is nearer than the mounting reaches round, or too steep.
+    /// The lay that puts the mark, set down by `superelevation`, on `point` of the aim frame, and
+    /// the point there the gun must look at for its servos to stand at that lay. The second is as
+    /// far from the pivot as `point`, so a steep lay never takes it past the wire's bound.
+    ///
+    /// `None` where no lay does: the point is nearer than the mounting reaches round, or the bore
+    /// would have to stand at the vertical or past it, where no point tells the two servos so.
     ///
     /// It never asks where the gun stands now, so a slewing turret cannot move the answer.
-    pub fn lay_for(&self, point: Vec3, superelevation: f32) -> Option<Lay> {
+    pub fn lay_for(&self, point: Vec3, superelevation: f32) -> Option<(Lay, Vec3)> {
         // Resolution: the mark's distance `t` starts at the point's own and settles to under
         // 1e-8 rad of lay in two rounds from 3 m out (MEASURED over the fixtures below).
         const ROUNDS: usize = 2;
@@ -131,7 +143,17 @@ impl SightLine {
         // The turn about +Y from `forward` to `point`, over the ground.
         let yaw = (point.x * forward.z - point.z * forward.x)
             .atan2(point.x * forward.x + point.z * forward.z);
-        Some(Lay { yaw, pitch })
+        let away = mark.length();
+        let level = away * pitch.cos();
+        if level <= self.pivot.x.abs() {
+            return None;
+        }
+        let ahead = (level * level - self.pivot.x * self.pivot.x).sqrt() - self.pivot.z;
+        if ahead <= 0.0 {
+            return None;
+        }
+        let look_at = Vec3::new(0.0, self.pivot.y + away * pitch.sin(), -ahead);
+        Some((Lay { yaw, pitch }, Quat::from_rotation_y(yaw) * look_at))
     }
 
     /// `wanted`, or as far toward it from `present` as the mark goes within `reach` radians of the
@@ -158,13 +180,6 @@ impl SightLine {
             yaw: present.yaw + share * turn.x,
             pitch: present.pitch + share * turn.y,
         }
-    }
-
-    /// The point of the aim frame that servos looking at it stand at `lay` for, `ground_m` from
-    /// the aim frame's axis over the ground.
-    pub fn gun_point(&self, lay: Lay, ground_m: f32) -> Vec3 {
-        let climb = lay.pitch.tan() * self.pivot.x.hypot(ground_m + self.pivot.z);
-        Quat::from_rotation_y(lay.yaw) * Vec3::new(0.0, self.pivot.y + climb, -ground_m)
     }
 }
 
@@ -231,7 +246,7 @@ mod tests {
                             pivot.y + climb * distance,
                             -bearing.cos() * distance,
                         );
-                        let lay = sight.lay_for(point, superelevation).expect(&case);
+                        let (lay, sent) = sight.lay_for(point, superelevation).expect(&case);
 
                         let ray = sight.mark(lay, superelevation);
                         let aside = (point - ray.origin).cross(*ray.direction).length();
@@ -240,7 +255,6 @@ mod tests {
                             "{case}: the mark passes {aside} m aside of the point"
                         );
 
-                        let sent = sight.gun_point(lay, point.xz().length());
                         let yaw = ServoRole::Yaw.toward(sent);
                         let from_pivot = Quat::from_rotation_y(-yaw) * sent - pivot;
                         let pitch = ServoRole::Pitch.toward(from_pivot);
@@ -258,7 +272,8 @@ mod tests {
     }
 
     /// The gun holds where no lay exists, so each such place must answer `None` rather than an
-    /// angle made of a refused root: on the turret's axis, inside the mounting, and overhead.
+    /// angle made of a refused root: on the turret's axis, inside the mounting, and overhead. The
+    /// last would raise the bore past the vertical, where the servos would look down behind it.
     #[test]
     fn a_point_the_mark_cannot_reach_has_no_lay() {
         for (sight, pivot, _) in &mountings()[1..] {
@@ -266,6 +281,7 @@ mod tests {
                 Vec3::ZERO,
                 Vec3::new(0.0, pivot.y, -0.5 * pivot.z.abs()),
                 Vec3::new(0.0, 1000.0, -0.3),
+                Vec3::new(0.0, 1000.0, -5.0),
             ] {
                 assert_eq!(sight.lay_for(point, 0.01), None, "{sight:?} for {point}");
             }
@@ -289,7 +305,7 @@ mod tests {
             for range in [100.0_f32, 500.0, LINED_UP_AT, 2000.0, 3000.0] {
                 // Fixture target: level with the bore, straight ahead of the turret's axis.
                 let point = Vec3::new(0.0, pivot.y + bore.y, -range);
-                let lay = sight
+                let (lay, _) = sight
                     .lay_for(point, table.superelevation(range))
                     .expect("a target straight ahead has a lay");
                 let gun = sight.gun_pose(lay);
