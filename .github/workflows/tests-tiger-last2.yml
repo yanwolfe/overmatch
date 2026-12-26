@@ -1,0 +1,66 @@
+name: Probe (never merged)
+on:
+  push:
+    branches: [try/tiger-last2]
+permissions:
+  contents: read
+jobs:
+  rams:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: c8e8e81a9a4fe064fa801725644dcac2039fb093
+          lfs: false
+      - name: The vendored crates, from outside the workspace root
+        run: bash scripts/ci/vendor-outside-root.sh
+      - name: Git LFS pull (R2)
+        run: |
+          git lfs install --local
+          git lfs pull
+
+      - uses: ./.github/actions/rust-toolchain
+
+      # Bevy needs these to compile on Linux (alsa/udev + windowing), same as the
+      # release build.
+      #
+      # `update` is non-fatal here and in every other workflow: the runner image
+      # ships populated apt indexes, so a mirror that stalls past the 300 s timeout
+      # costs nothing. `install` stays strict — an index too stale to resolve these
+      # packages fails there, naming the package.
+      - name: Install Linux build dependencies
+        run: |
+          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update || echo "apt-get update timed out or failed; installing from the indexes already on the runner image"
+          sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev \
+            libwayland-dev libxkbcommon-dev libx11-dev jq time
+
+      # One entry per cache family, shared by every job of that family on this OS: `shared-key`
+      # replaces the job id rust-cache otherwise puts in the key. clippy is check-only (writes .rmeta,
+      # no codegen); a cache it saves leaves every codegen lane recompiling all deps each run, so the
+      # check-only lane and the codegen lanes never share a family. The vendored crates are cached
+      # with their mtimes pinned (`scripts/ci/vendor-outside-root.sh`), so a change to their content
+      # must change the key.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: codegen-dev-tools-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
+
+      - name: The probe
+        env:
+          OVERMATCH_UNATTENDED: "1"
+          OVERMATCH_WINDOW: headless
+          OVERMATCH_MUTE: "1"
+        run: |
+          set -o pipefail
+          export BEVY_ASSET_ROOT="$PWD"
+          t() { cargo test --locked --lib --features dev_ui,bitprobe -- --nocapture "$@"; }
+          { t track::; t ballistics::resolve; t ballistics::walk; t pen_cam::; t tests::; t tank::scenario; } 2>&1 | tee "$RUNNER_TEMP/probe.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe
+          path: |
+            ${{ runner.temp }}/probe.log
+            assets/dev/pen_cam/scenarios.ron
