@@ -2840,7 +2840,8 @@ fn construction_refuses_an_unresolved_idle_catch() {
 /// fixed intent never selecting alternating active rows or releasing a passive latch: the
 /// orders change at most once in a phase, twice for a release, which brakes and then parks, and
 /// for an opposed turn, which straightens and then parks.
-/// Gear selection is isolated by an absent ledger; a chosen gear and its crank still integrate.
+/// A pedal's gear selection is isolated by an absent ledger; a chosen gear and its crank still
+/// integrate.
 #[test]
 fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
     let classes = class_drivetrains();
@@ -2886,11 +2887,8 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                         if latched {
                                             tp.steering.latch_mean(&mut steering);
                                         }
-                                        // Without throttle only steering gears, which the crank
-                                        // turns, keep a tank working: all else is a release.
-                                        let working = steer != 0.0
-                                            && matches!(tp.steering, Steering::Geared(_));
-                                        let release = command == 0.0 && !working;
+                                        // A turn keeps a tank working without a pedal.
+                                        let release = command == 0.0 && steer == 0.0;
                                         let allowed = 1 + usize::from(opposed_turn || release);
                                         let mut st = TransmissionState {
                                             reverse,
@@ -2918,8 +2916,15 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                             // Fixture: asymmetric loads preserve the total demand.
                                             inp.reactions[0] *= 0.6;
                                             inp.reactions[1] *= 1.4;
-                                            // No ledger: do not manufacture shifting from a synthetic hull reading.
-                                            inp.sensed = None;
+                                            // A reading would have a pedal change gear on this
+                                            // synthetic hull; without a pedal it only frees a turn.
+                                            inp.sensed = (command == 0.0).then(|| {
+                                                Sensed::steady(
+                                                    0.5 * (speeds[0] + speeds[1]),
+                                                    0.0,
+                                                    f32::INFINITY,
+                                                )
+                                            });
                                             let mut preview = st;
                                             let orders =
                                                 driver(&construction(&fp), &tp, &mut preview, &inp);
@@ -3413,28 +3418,86 @@ fn a_full_turn_at_low_speed_goes_about_the_inner_belt() {
     assert_eq!(drive(3, 0.0, 0.0, DriveIntent::Brake), ([0.0; 2], true));
 }
 
-/// Side clutches give the engine nothing to turn the tank with at rest: without throttle a pulled
-/// lever moves nothing and the park lever keeps its hold on a grade. A steering request that
-/// releases park rolls the tank; one that asks the engine for speed creeps it.
+/// The turn key alone turns a parked tank on side clutches the key's way, in first gear of the ladder
+/// it stands in: one belt held at rest, the other driven round it, and neither rolling back on a
+/// grade. A player aims the hull by it. A Driver who parks or brakes the tank under its turn leaves it
+/// standing, and one who takes the launch's gear drives round in a higher one. Fixture: a grade each
+/// way within half of a side brake, and five seconds to spool up and take up.
 #[test]
-fn a_lever_at_rest_without_throttle_moves_nothing() {
+fn the_turn_key_alone_turns_a_tank_at_rest_about_one_belt() {
     let (fp, tp) = side_clutch_drivetrain();
-    for steer in [-1.0, -0.5, 0.25, 1.0] {
-        // Fixture: grades within the side brakes' static hold.
-        for load in [0.0, 0.5 * tp.brake_capacity_n, -0.5 * tp.brake_capacity_n] {
-            let mut st = TransmissionState {
-                park: true,
-                ..fresh(&tp)
-            };
-            for _ in 0..crate::sim_tick::seconds(1) {
-                let report = step(&fp, &tp, &mut st, &input(0.0, steer, [0.0; 2], [load; 2]));
-                assert_eq!(
-                    report.next_speeds, [0.0; 2],
-                    "lever {steer} against {load} N"
+    for reverse in [false, true] {
+        let dir = if reverse { -1.0 } else { 1.0 };
+        for steer in [-1.0, 1.0] {
+            for load in [0.0, 0.5 * tp.brake_capacity_n, -0.5 * tp.brake_capacity_n] {
+                let mut st = TransmissionState {
+                    reverse,
+                    park: true,
+                    ..fresh(&tp)
+                };
+                let mut speeds = [0.0; 2];
+                for _ in 0..crate::sim_tick::seconds(5) {
+                    let mut inp = input(0.0, steer, speeds, [load; 2]);
+                    let mean = 0.5 * (speeds[0] + speeds[1]);
+                    inp.sensed = Some(Sensed::steady(mean, 2.0 * load, f32::INFINITY));
+                    speeds = step(&fp, &tp, &mut st, &inp).next_speeds;
+                    assert!(
+                        speeds.iter().all(|speed| dir * speed >= 0.0),
+                        "reverse={reverse} steer={steer} load={load}: rolled back at {speeds:?}"
+                    );
+                }
+                let held = usize::from((steer > 0.0) != reverse);
+                assert!(
+                    st.gear == 1
+                        && speeds[held] == 0.0
+                        && speeds[1 - held].abs() > park_engage_speed()
+                        && steer * (speeds[0] - speeds[1]) > 0.0,
+                    "reverse={reverse} steer={steer} load={load}: gear {} at {speeds:?}",
+                    st.gear
                 );
-                assert!(st.park && !report.driving);
             }
         }
+    }
+}
+
+/// A turn key held alone from speed is one motion: the tank coasts round, changes down once, and goes
+/// on about a belt at rest. A player comes about on it without a pedal. A Driver who settles or parks
+/// a tank its turn still drives stops it on the way, and one who judges the gear by each tick's speed
+/// changes it again. Fixture: every gear above first near its governed speed, on a hull its belts
+/// carry, and a minute to come round.
+#[test]
+fn a_turn_held_from_speed_comes_round_about_one_belt() {
+    let (fp, tp) = side_clutch_drivetrain();
+    let omega_e = 0.9 * tp.engine.governed_rpm * RPM_TO_RAD;
+    for gear in 2..=tp.gears_fwd.len() as u8 {
+        let mut st = TransmissionState {
+            gear,
+            omega_e,
+            launch: LaunchState::Locked,
+            clutch: ClutchState::In,
+            ..fresh(&tp)
+        };
+        let mut hull = RidingHull::new(&fp, omega_e * tp.sprocket_radius / tp.ratio(false, gear));
+        let (mut cuts, mut cutting) = (0, false);
+        for _ in 0..crate::sim_tick::seconds(60) {
+            let report = hull.drive(&fp, &tp, &mut st, 0.0, 1.0);
+            cuts += usize::from(report.shifting && !cutting);
+            cutting = report.shifting;
+            assert!(
+                st.brake_pedal == 0.0 && (!st.park || cutting),
+                "gear {gear}: the Driver stopped a turning tank at {:?}",
+                hull.belts
+            );
+        }
+        assert!(
+            cuts == 1
+                && st.gear == 1
+                && hull.belts[1] == 0.0
+                && hull.belts[0] > park_engage_speed(),
+            "gear {gear}: {cuts} changes to gear {}, belts at {:?}",
+            st.gear,
+            hull.belts
+        );
     }
 }
 
@@ -3999,45 +4062,50 @@ fn free_belts_gain_force_times_tick_duration_over_inertia() {
     }
 }
 
-/// Initial launch selection belongs to the player's first propulsive demand. The Driver must
-/// see Unchosen after idle settling, including a mechanically locked substep; identical demand
-/// and current load must choose the same ratio after different settle histories.
+/// A driver parked at rest launches in the gear the pedal and the load call for, whatever brought the
+/// tank to rest: a launch in the gear it coasted down in crawls away, and a stop would cost a change
+/// before the next start. Mutant: a rest that keeps the old gear, or an idle lock that chooses one.
 /// The game's damage model: one history settles with its engine knocked out, then repairs it.
+/// Fixture: a grade of a tenth of the weight, which stops the tank coasting in its top gear.
 #[test]
-fn idle_settling_preserves_the_free_launch_choice() {
+fn a_parked_driver_launches_alike_after_every_stop() {
     for (fp, tp) in class_drivetrains() {
-        let mut choices = Vec::new();
-        // Fixture: a resting crank and stored crank/belt motion entering the parked state.
-        for (crank, mut speeds) in [
-            (0.0, [0.0; 2]),
-            (tp.engine.governed_rpm * RPM_TO_RAD, [0.2, -0.1]),
-        ] {
-            let mut state = TransmissionState {
-                omega_e: crank,
-                ..fresh(&tp)
-            };
-            for tick in 0..crate::sim_tick::seconds(4) {
-                let mut idle = input(0.0, 0.0, speeds, [0.0; 2]);
-                idle.supply.engine_in_action = crank != 0.0 || tick >= 128;
-                let report = step(&fp, &tp, &mut state, &idle);
-                speeds = report.next_speeds;
-                assert_eq!(
-                    state.launch,
-                    LaunchState::Unchosen,
-                    "idle mechanical lock cannot select a launch"
-                );
+        let load = 0.1 * fp.grip.side_weight;
+        let top = tp.gears_fwd.len() as u8;
+        let governed = tp.engine.governed_rpm * RPM_TO_RAD;
+        let coasting = TransmissionState {
+            gear: top,
+            omega_e: governed,
+            launch: LaunchState::Locked,
+            clutch: ClutchState::In,
+            ..fresh(&tp)
+        };
+        let crank = |omega_e| TransmissionState {
+            omega_e,
+            ..fresh(&tp)
+        };
+        let choices = [
+            (crank(0.0), [0.0; 2]),
+            (crank(governed), [0.2, -0.1]),
+            (coasting, [tp.governed_speed(false); 2]),
+        ]
+        .map(|(mut state, mut speeds)| {
+            let knocked_out = state.omega_e == 0.0;
+            for tick in 0..crate::sim_tick::seconds(20) {
+                let mut idle = input(0.0, 0.0, speeds, [load; 2]);
+                idle.supply.engine_in_action = !knocked_out || tick >= crate::sim_tick::seconds(4);
+                speeds = step(&fp, &tp, &mut state, &idle).next_speeds;
             }
-            assert!(state.park);
-            assert_eq!(speeds, [0.0; 2]);
-            let demand = felt_at_rest(input(1.0, 0.0, speeds, [0.0; 2]));
+            assert!(state.park && speeds == [0.0; 2], "stopped at {speeds:?}");
+            assert_eq!(state.launch, LaunchState::Unchosen);
+            let mut demand = input(1.0, 0.0, speeds, [load; 2]);
+            demand.sensed = Some(Sensed::steady(0.0, 2.0 * load, f32::INFINITY));
             step(&fp, &tp, &mut state, &demand);
             assert_eq!(state.launch, LaunchState::TakingUp);
-            choices.push(state.gear);
-        }
-        assert_eq!(
-            choices[0], choices[1],
-            "the same throttle and load must choose the same launch after either settle history"
-        );
+            state.gear
+        });
+        assert!(choices[0] < top, "the fixture's top gear is no launch gear");
+        assert_eq!(choices, [choices[0]; 3], "launches after each stop");
     }
 }
 

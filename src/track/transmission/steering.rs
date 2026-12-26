@@ -161,6 +161,8 @@ pub(super) enum TurnPower {
     None,
     /// Fuel for this crank speed (rad/s): the crank turns the belts itself.
     Crank(f32),
+    /// This share of the pedal in first gear, which drives one belt round the other.
+    LowGear(f32),
 }
 
 /// How the gearbox reaches the belts.

@@ -311,20 +311,22 @@ pub(crate) fn compact_sheet() -> (FixtureConstruction, FixtureDrivetrain) {
 }
 
 /// Fixture: the lab's engine and gearbox under side clutches. In first gear one of them passes less
-/// than the main clutch does and both together more (DERIVED 160 and 320 kN against 243 kN); a side
-/// brake is worth about a quarter of the lab's weight.
+/// than the main clutch does and both together more (DERIVED 160 and 320 kN against 243 kN).
 pub(crate) fn side_clutch_drivetrain() -> (FixtureConstruction, TransmissionParams) {
+    (lab_fp(), side_clutched_lab(160_000.0))
+}
+
+/// Fixture: the lab under side clutches passing `clutch_n` of belt force each; a side brake is worth
+/// about a quarter of the lab's weight.
+pub(crate) fn side_clutched_lab(clutch_n: f32) -> TransmissionParams {
     let mut drivetrain = lab_drivetrain();
     drivetrain.spec.steering = SteeringSpec::ClutchBrake {
-        clutch_capacity: Sourced(160_000.0),
+        clutch_capacity: Sourced(clutch_n),
     };
     drivetrain.spec.brakes.rating = BrakeRating::Capacity(Sourced(61_000.0));
-    (
-        lab_fp(),
-        drivetrain
-            .admit()
-            .expect("the side-clutch drivetrain must be admitted"),
-    )
+    drivetrain
+        .admit()
+        .expect("the side-clutch drivetrain must be admitted")
 }
 
 /// Fixture: a tick with no sampled ground load, which the contact solve alone loads, and no
@@ -392,7 +394,7 @@ pub(crate) fn input(
 
 /// Fixture: a hull on level ground that its belts carry, for a test whose belts must move the tank
 /// and answer to it. Each belt grips in proportion to its slip up to half the grip; the hull turns
-/// about its centre with its mass a half-tread out, against a tenth of the grip.
+/// about its centre with its mass a half-tread out, against a seventh of the grip.
 pub(crate) struct RidingHull {
     /// Its centre's speed (m/s), and what its turning adds at the left belt and takes at the right.
     pub(crate) speed: f32,
@@ -442,7 +444,7 @@ impl RidingHull {
         self.belts = report.next_speeds;
         self.speed += (push[0] + push[1]) / self.mass_kg * dt;
         let turned = self.turning + (push[0] - push[1]) / self.mass_kg * dt;
-        let resisted = 0.1 * self.grip_n / self.mass_kg * dt;
+        let resisted = self.grip_n / 7.0 / self.mass_kg * dt;
         self.turning = turned.signum() * (turned.abs() - resisted).max(0.0);
         report
     }

@@ -555,6 +555,32 @@ pub(super) fn turn_limit(
     }
 }
 
+/// First gear is in, for a turn that drives in it ([`super::transmission::SteerOrder`]). A driver who
+/// has chosen no gear takes it at once; else it costs a cut, begun once first gear can turn the
+/// faster belt inside the engine's crank limit. Until then the tank coasts round. The one cut reaches
+/// first from any gear, as a change of ladder does: `max_step` bounds a change at speed.
+pub(super) fn low_gear(
+    st: &mut TransmissionState,
+    tp: &TransmissionParams,
+    speeds: [f32; 2],
+) -> bool {
+    let dir = if st.reverse { -1.0 } else { 1.0 };
+    let crank =
+        (dir * speeds[0]).max(dir * speeds[1]) * tp.ratio(st.reverse, 1) / tp.sprocket_radius;
+    let unchosen = st.launch == LaunchState::Unchosen;
+    if st.shift_ticks == 0
+        && (unchosen || st.gear != 1)
+        && crank <= tp.engine.crank_limit_rpm * super::transmission::RPM_TO_RAD
+    {
+        st.gear = 1;
+        st.launch = LaunchState::TakingUp;
+        if !unchosen {
+            st.shift_ticks = tp.shift_ticks.get();
+        }
+    }
+    st.shift_ticks == 0 && st.gear == 1 && st.launch != LaunchState::Unchosen
+}
+
 /// One Driver decision on what it felt, at the requested pedal `command` and under the tick's
 /// steering `order`, inside the transmission's step.
 ///
@@ -779,11 +805,8 @@ fn verdict(holds: f32, (load, error): (f32, f32)) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::super::drive_fixture::*;
-    use super::super::transmission::{
-        DriveMount, DriveSupply, RPM_TO_RAD, SteeringSpec, price_driver_force,
-    };
+    use super::super::transmission::{DriveMount, DriveSupply, RPM_TO_RAD, price_driver_force};
     use super::*;
-    use crate::provenance::Sourced;
 
     /// [`super::choose`] under the order `inp`'s steering gives.
     fn choose(
@@ -1374,12 +1397,8 @@ mod tests {
     /// second gear launches with, a full turn, and a load on the outer belt no gear holds.
     #[test]
     fn a_launch_takes_the_highest_gear_its_side_clutch_caps() {
-        let mut drivetrain = lab_drivetrain();
         let lab = lab_tp();
-        drivetrain.spec.steering = SteeringSpec::ClutchBrake {
-            clutch_capacity: Sourced(0.5 * (launch_force(&lab, 2) + launch_force(&lab, 3))),
-        };
-        let tp = drivetrain.admit().expect("the lab takes side clutches");
+        let tp = side_clutched_lab(0.5 * (launch_force(&lab, 2) + launch_force(&lab, 3)));
         let load = 2.0 * launch_force(&lab, 1);
         let mut inp = driver_input(0.0, load, 1.0);
         inp.steer = 1.0;

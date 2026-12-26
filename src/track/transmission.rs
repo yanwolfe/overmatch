@@ -742,9 +742,9 @@ pub enum ClutchState {
     In,
 }
 
-/// A free initial choice is distinct from take-up of an already selected ratio. A paid
-/// shift keeps its selected gear through closing. Only a lock under propulsive demand ends
-/// the launch floor; idle settling preserves the free initial choice.
+/// A free choice, at spawn and by a driver parked at rest, is distinct from take-up of an already
+/// selected ratio. A paid shift keeps its selected gear through closing. Only a lock under
+/// propulsive demand ends the launch floor; an idle lock leaves a free choice free.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum LaunchState {
     Unchosen,
@@ -1922,8 +1922,16 @@ fn driver(
         input.steer = 0.0;
         order = order.straightened();
     }
-    // Without a pedal, only a turn that asks something of the engine moves the tank.
-    let steer_only = !brake && !requested && order.power != TurnPower::None;
+    // Without a pedal, only a turn that asks something of the engine moves the tank: the crank's own
+    // turn, or a drive in first gear, which the Driver works as it does a travel key.
+    let unpedalled = !brake && !requested;
+    let steer_only = unpedalled && matches!(order.power, TurnPower::Crank(_));
+    let low = match order.power {
+        TurnPower::LowGear(share) if unpedalled && staffed => Some(share),
+        _ => None,
+    };
+    let travels = requested || low.is_some();
+    let low = low.filter(|_| super::driver::low_gear(st, tp, input.speeds));
     let dir = if st.reverse { -1.0 } else { 1.0 };
     // Keep a retiring mean hold only while it has static support to preserve. The straight
     // steering tie arrests differential motion before exact-rest transfer to both side discs.
@@ -1932,7 +1940,7 @@ fn driver(
         st.steer.release_mean();
     }
     if staffed {
-        if requested {
+        if travels {
             if requests_other_ladder(command, st.reverse) && input.speeds == [0.0; 2] {
                 st.park = true;
             }
@@ -1953,6 +1961,11 @@ fn driver(
             st.park = true;
         }
     }
+    // A driver parked at rest takes the next key in the gear it calls for, not the one the tank
+    // coasted down in.
+    if staffed && st.park && !travels && !steer_only && input.speeds == [0.0; 2] {
+        st.launch = LaunchState::Unchosen;
+    }
     if work {
         swap_ladder_direction(tp, st, &input, command, brake);
     }
@@ -1961,7 +1974,7 @@ fn driver(
     // Released while landing, the Driver brakes to rest: a lever holds, a foot stops, so park
     // waits for that rest.
     let settling =
-        landing && staffed && !requested && !steer_only && !st.park && !st.steer.holds_mean();
+        landing && staffed && !travels && !steer_only && !st.park && !st.steer.holds_mean();
     // A lever pulled against the motion asks for its own share of travel.
     let asked = if brake || settling {
         1.0
@@ -1978,7 +1991,7 @@ fn driver(
     let propulsive = if braking || st.steer.holds_mean() {
         0.0
     } else {
-        (input.throttle * dir).clamp(0.0, 1.0)
+        low.unwrap_or(input.throttle * dir).clamp(0.0, 1.0)
     };
     st.steer
         .follow(input.steer, &order, input.speeds.map(|speed| dir * speed));
@@ -2005,7 +2018,7 @@ fn driver(
         input,
         dir,
         propulsive,
-        hold_back: asked > 0.0 || (requested && !shifting),
+        hold_back: asked > 0.0 || (travels && !shifting),
         ceiling: staffed,
         shifting,
         order,
@@ -2203,7 +2216,7 @@ pub(crate) fn prepare_advance(
         inp.supply,
         match controls.order.power {
             TurnPower::Crank(omega) => Some(omega),
-            TurnPower::None => None,
+            TurnPower::None | TurnPower::LowGear(_) => None,
         },
         !controls.clutch_open,
         controls.shifting,

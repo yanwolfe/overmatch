@@ -61,7 +61,7 @@ impl ClutchBrake {
             });
         SteerOrder {
             path: self.path(pulled),
-            power: TurnPower::None,
+            power: pulled.map_or(TurnPower::None, |pulled| TurnPower::LowGear(pulled.share)),
         }
     }
 
