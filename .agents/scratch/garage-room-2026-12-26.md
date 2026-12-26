@@ -4,96 +4,93 @@ Subject: the game's start screen and its look. Status: a design. Nothing is buil
 
 ## For the owner
 
-**What you will see.** The game opens at night in the brick workshop, under two work lamps. Your tank stands fully inside, a tight fit. The big doors are shut, the windows blue with night. You look from a person's height, always a few steps from the steel, so the tank fills the view.
+**What you will see.** The game opens at night in the brick workshop, your tank inside under two work lamps. The big doors stand open on a dark yard: rain, puddles, a few houses. At first the doorway is behind you. Drag to walk round; from the tank's rear you look out past it.
 
-Drag to look round it. The arrows beside its name swap it on the spot. JOIN looks for a Battle; meanwhile you can still look round and swap. Loading and the Battle follow, as today. If you leave, or cannot join, you are back in the room and read why.
+The arrows beside its name swap the tank. JOIN looks for a Battle; if you leave, or cannot join, you are back in the room and read why.
 
-The light will differ from the Blender pictures, so please judge it afresh.
+**In steps.** The tank under its lamps. Then walls, doorway, yard and rain. Then the room's own light. Once walls, light and yard look right to you, the room is released. Seats, bench and drums follow.
 
-**In steps.** The tank under two lamps in the dark, then the walls, then seats, bench and drums.
+**Left for later.** Sound; reflections on the workshop floor; moving closer; settings in the room; #491 [Back to the Garage after a Battle, with your hits to inspect](https://github.com/yanwolfe/overmatch/issues/491).
 
-**Left for later.** The open doors, yard and rain; sound; reflections on a wet floor; moving closer; settings in the room. Coming back after a finished Battle is the next step, #491 [Back to the Garage after a Battle, with your hits to inspect](https://github.com/yanwolfe/overmatch/issues/491).
-
-**Yours to decide**
-
-1. *Doors shut at first?* The yard is almost half of the scene's detail, the hardest part to bring over, and hardly seen from beside the tank. But the rain you liked goes with it. I recommend shut now, open later if you miss it.
-2. *Release before the furniture is in?* I recommend yes, once the walls and the light look right to you.
+The light will differ from the Blender pictures, so judge it afresh.
 
 ## For the builder
 
-[R] READ, [M] MEASURED, [D] DERIVED; unmarked lines are decisions. Paths: `main` at 69a697341; `@pick` is 15b3e4e7e (#489, which lands first); `br2` is `garage/build_room_2.py` in overmatch-art; `pbr/` is the vendored `bevy_pbr`; other engine files are the tag v0.20.1.
+[path:line] READ, [M] MEASURED, [D] DERIVED; the rest are decisions. `main` is 69a697341; `@pick` is 15b3e4e7e (#489, landed); `br2` is overmatch-art's `garage/build_room_2.py`; `pbr/` is the vendored `bevy_pbr`; other engine files are v0.20.1.
 
 ### The Garage has its own camera
 
-It is spawned at Startup from the bundle the game's camera uses (`src/camera.rs:299`), inactive, order -1, without `PlayerView`. `OnEnter(Flow::Lobby)` turns it on and the game's off; `OnExit` turns them back. The pen cam's inset lives this way [R `src/damage_cam/pen_cam/stage.rs:294-303`].
+Spawned at Startup, because `apply_settings` runs only on changed settings [`src/settings.rs:1727-1732`], from the game camera's bundle (`src/camera.rs:299`), inactive, order -1, without `PlayerView`, like the pen cam's [`src/damage_cam/pen_cam/stage.rs:294-303`]. `OnEnter(Flow::Lobby)` turns it on and the game's off; `OnExit` reverses.
 
-- The game's camera keeps its sky light, lens, exposure and profile: nothing is handed back, and `sky.rs` and `CameraCaptive` stay untouched.
-- Same bundle plus an environment map: the same view key, so the tank needs no new pipelines [D from `pbr/render/mesh.rs:411-500`].
-- It exists from Startup because `apply_settings` runs only when settings change [R `src/settings.rs:1727-1732`].
-- `bevy_ui` picks the highest order, active or not [R `ui_node.rs:3459-3477`]. That stays the game's; the strip names the Garage's with `UiTargetCamera`.
-- Levels of detail follow the game's camera, so the tank's root carries `SourceDetail` (`src/geometry_lod.rs:134`) and its belts are pinned to rung 0 (`src/track/link_view.rs:608`).
+- The environment map keeps the view key: no new tank pipelines [D, `pbr/render/mesh.rs:411-500`].
+- `bevy_ui` picks the highest order, even inactive [`ui_node.rs:3459-3477`]; the strip sets `UiTargetCamera`.
+- Detail levels follow the game's camera, so the tank carries `SourceDetail` (`src/geometry_lod.rs:134`) and belts stay on rung 0 (`src/track/link_view.rs:608`).
 
-New in `render_policy`: `Channel::Garage` with a camera profile, a lamp profile and a solid scope, and `CameraProfile::takes_player_settings` for `settings.rs:1834`. Lamps and sun reach only views that share their layers [R `cluster_assign.rs:491`, `pbr/render/light.rs:1459`].
+New in `render_policy`: `Channel::Garage` with camera and lamp profiles, solid and shadowless scopes, and `CameraProfile::takes_player_settings` for `settings.rs:1834`. Lights reach only views on their layers [`cluster_assign.rs:491`, `pbr/render/light.rs:1459`].
 
 ### Room
 
-`scripts/garage/export.sh` runs Blender headless on `room-2.blend`, never saves it, and writes `assets/garage/`: `room.glb`, `light.ktx2`, `baked.ron`, `cc.txt`.
+`scripts/garage/export.sh` opens `room-2.blend` headless, never saves it, and writes `assets/garage/`: `room.glb`, `light`, `yard`, `night` and `rain.ktx2`, `baked.ron`, `cc.txt`.
 
-- It keeps a named list, shuts both door leaves (the right one lies open against the outside wall [M, tried in a copy]) and closes the 5 to 6 cm gaps, and drops yard, tank and everything fitted to the Tiger.
-- Roof, beams and doors wear `dark_planks`, already shipped. New packs through `scripts/encode-terrain-ktx2.sh`: `whitewashed_brick` at 1k, `concrete_floor_damaged_01` at 2k. Add their LFS line.
-- `assets/garage/room.ron`, handwritten, holds lamps, exposure, bounce colours, stand and walk, every number labelled. Exporter and game read it.
-- `baked.ron` records the lamps used and the digest of `room.glb`. The load refuses a mismatch and names the command.
-- The export stops on a download without a credit, and on an object within 0.4 m of the eye's walk: today the left work lamp and the hoist chain [D].
+- A named list: no tank, Tiger fittings or door leaves (0.15% of a picture at most [D]).
+- Roof and beams wear the shipped `dark_planks`. `scripts/encode-terrain-ktx2.sh` adds `whitewashed_brick` at 1k, `concrete_floor_damaged_01` at 2k; add their LFS line.
+- Handwritten `room.ron`, for exporter and game, holds lamps, exposure, bounce colours, night, rain, stand, walk, all labelled.
+- `baked.ron` holds the baked lamps and `room.glb`'s digest; the load refuses a mismatch, naming the command.
+- The export stops on an uncredited download, an object within 0.4 m of the walk (today left work lamp, hoist chain [D]), or a sightline through the doorway missing the yard.
+
+### Yard
+
+The doorway shows from the rear 40% of the walk, not the opening view: at most 11% of the picture past the Tiger [M], 16% past an empty stand [D], nearest ground 10 m off. A metre walked shifts things 5, 15 and 40 m out by 89, 56 and 29 pixels at 1080p [D], so ground is real; houses, 44-52 m out, are painted at 50 m, slipping under 3.
+
+- **Ground:** a fan to 50 m, 9k triangles, dropped onto br2's yard mesh; one 2048x512 texture, light baked in, water in alpha. It needs relief: a 10 cm ridge hides 0.6-1.3 m of water [D].
+- **Houses 5-7, sky:** one 2048x512 Blender picture on a flat card.
+- **Rain, every preset:** one blended doorway quad, its shader crossing four planes: the lintel's drip line and 1.5, 4.5 and 10 m out, one 512x1024 streak tap each.
+- **Puddles need a reflection,** else they are darker than mud [D]. Cheapest: the ground's shader mirrors and jitters the eye's ray into the night picture, one tap. The approved puddles mirror a sky 12.5 times brighter than the visible one [br2:2006]: a `Taste`.
+- **Engine:** two draws, two unlit `Material`s like `src/vfx/trail.rs:133`, times `view.exposure`. Ground and card use `AlphaMode::Mask(0.0)`, never discarding: drawn after walls and tank [`main_opaque_pass_3d_node.rs:86-94`].
+- **Bake source only:** br2's yard mesh (232k triangles), mud, rails, boards, both outside lamps (the approved view shows none). Nothing but br2 and CC0 packs.
 
 ### Light
 
-- **Live, with shadows:** both work lamps [R br2:1442-1443], cones cut from 160° to 120°. The right one lights the flank the opening view faces [D]. Only their bounce is baked; other lamps are baked whole.
-- **Exposure starts at EV 2.9, not 5.5.** The script turns lumens into watts at 180 to the watt, times 1.6 [R br2:1384]; Blender's exporter counts 683 [R `exp/lights.py:173`]. So the picture is 6.1 times brighter than its lumens say: 9.7 - 4.25 - log2(6.1) [D].
-- **Lamp colour starts near 4,100 K:** the picture is balanced to 4,000 K [R br2:2092], the game's camera to daylight [D].
-- **Bounce on the tank:** `EnvironmentMapLight::hemispherical_gradient` [R `probe.rs:150`]; lightmapped walls ignore its diffuse part [R `pbr/render/pbr_functions.wesl:695-735`].
-- **Stains go into vertex colours.** A lightmap adds only indirect light [R same file:698], so stains in it would vanish under the live lamps.
-- **Under the hull:** a soft dark patch sized from the running gear; the bake knows no tank.
+- **Live, with shadows:** both work lamps [br2:1442-1443], cones cut to 120°. Only their bounce is baked; other lamps and the doorway's night are baked whole.
+- **The doorway gets no live lamp:** in the opening view it adds 6% to the hull front, 26% to the near track's, at most 4% elsewhere on the tank [M].
+- **Exposure starts at EV 2.9, not 5.5:** br2 takes 180 lumens a watt, times 1.6 [br2:1384]; Blender's exporter 683 [`exp/lights.py:173`] [D: 9.7-4.25-log2(6.1)].
+- **Colour:** the picture is balanced to 4,000 K [br2:2092], the game to daylight. Lamps start near 4,100 K; the night's grey (.23,.23,.26) becomes (.14,.25,.47) [D].
+- **Bounce on the tank:** `EnvironmentMapLight::hemispherical_gradient` [`probe.rs:150`]; lightmapped walls ignore its diffuse part [`pbr/render/pbr_functions.wesl:695-735`].
+- **Stains go into vertex colours:** a lightmap adds only indirect light.
+- **Under the hull:** a soft dark patch, sized from the running gear.
 
-| Hold (unsourced ones are chosen here) | Limit |
-|---|---|
-| Whole frame, LOW, 1080p, on the M4 | 7.6 ms; 4.7 ms a CPU thread [R `preset-tiers-research.md:63-65`] |
-| Room | 60k triangles, 40 draws |
-| Live shadowed lamps | 2 [R `spot_light.rs:61-63`]; two 2048 layers, as LOW's cascades take [D] |
-| Textures on the GPU | 50 MB [D 40] |
-| Files | 50 MB [D 43] |
-| Start-up; longest frame in a swap | +1 s; 50 ms |
+Holds (unsourced: chosen here):
+
+- Frame, LOW, 1080p, M4: 7.6 ms; 4.7 ms a CPU thread [`preset-tiers-research.md:63-65`]. Yard and rain 0.5 ms of it at worst, rain under 0.1 [D].
+- Room 60k triangles, 40 draws; yard 10k, 2. Live shadowed lamps 2 [`spot_light.rs:61-63`], 2048 each.
+- GPU textures 50 MB [D 44, yard 3.5]; files 50 MB [D 47]. Start-up +1 s; longest swap frame 50 ms.
 
 ### View and tank
 
-- The eye walks a rectangle round the stand: x -3.2 to 4.0, y 1.2 to 12.6 (br2's axes), 1.15 to 2.4 m high, 39.4° vertical lens, always looking at the stand's centre. Sideways drag walks, vertical drag raises. It opens near br2's Seat, 4° off its bearing [D].
-- The tank is a root with `Kind`, `looks.view(kind)` and the Garage scope, never `Tank`, at its `hull_rest_y` (`src/track/rig_geom.rs:85`). A swap despawns and spawns; every look is made by then [R `src/warm_up.rs:263-266`].
-- Paint: drop the `Tank` filter at `src/tank_surface.rs:781`.
-- Proxies: `src/tank/view.rs:69-71` becomes one function with two callers. The Garage also hides shadow proxies.
-- Belts: fit once with `wrap::step` over `FlatRest` (`src/track/wrap.rs:145`, `src/track/contact/envelope.rs:60`), hang with `spawn_belt`, seat the sprocket with `tooth_angle`.
-- A tank larger than the stand is refused at load, by name.
+- The eye walks a rectangle: x -3.2..4.0, y 1.2..12.6 (br2's axes), 1.15-2.4 m high, 39.4° vertical lens, always looking at the stand's centre. Sideways drag walks, vertical raises. It opens near br2's Seat, 4° off [D].
+- The tank is a root with `Kind`, `looks.view(kind)` and the Garage scope, never `Tank`, at its `hull_rest_y` (`src/track/rig_geom.rs:85`). A swap respawns; looks exist by then [`src/warm_up.rs:263-266`]. The load refuses, by name, one larger than the stand.
+- Paint: drop the `Tank` filter at `src/tank_surface.rs:781`. Proxies: `src/tank/view.rs:69-71` becomes one function, two callers; shadow proxies hide too.
+- Belts: `wrap::step` once over `FlatRest` (`src/track/wrap.rs:145`, `src/track/contact/envelope.rs:60`), then `spawn_belt`; `tooth_angle` seats the sprocket.
 
 ### Screen and flow
 
-A bottom strip: `<` name `>`, its notice, status, JOIN or CANCEL; the region list docks right. The lobby's scrim (`scrim_srgba`) and centred card go. Room, lamps and tank are `FlowScoped(Flow::Lobby)`; files join `PresentationLoads`, meshes the warm-up. Nothing reads the Battle or its mode.
+A bottom strip: `<` name `>`, its notice, status, JOIN or CANCEL; the region list docks right. The lobby's `scrim_srgba` and centred card go. Room, lamps and tank are `FlowScoped(Flow::Lobby)`; files join `PresentationLoads`, meshes and yard materials the warm-up.
 
 ### Commits
 
-0. **overmatch-art:** save the room's `textures/` and `models/`; the only copy is git-ignored [M]. *Proof:* no missing file there.
-1. **Your tank under two lamps:** camera, channel, stand, swap, strip, concrete floor. *Proof:* pictures of every kind; the frame timed; no late pipeline in the log on entry or swap; Battle pictures unchanged by the paint and proxy edits. Tests: exactly one of the two cameras is active in every `Flow`; every shipped kind fits the stand, belts on the floor.
-2. **The room closes:** walls, roof, doors, panes, lightmap, stains, patch. *Proof:* a grey board under one lamp matches, baked and live; a changed lamp is refused; timed again; the owner judges beside the Seat picture. #490 can close here.
-3. **Furniture:** seats, bench, drums. *Proof:* the holds.
-4. **Direct servers:** a player starts in the Garage and connects on JOIN; a scripted client still connects at once. It replaces `install_direct_connect_screen` (@pick `src/net/client.rs:1055`). *Proof:* both paths over UDP.
+0. **overmatch-art:** save `textures/`, `models/`, `doors/`, `outside/` (the yard's sums), git-ignored today.
+1. **Your tank under two lamps:** camera, channel, stand, swap, strip, concrete floor. *Proof:* pictures of every kind; timed; no late pipeline; Battle pictures unchanged. Tests: exactly one camera active in every `Flow`; every kind fits the stand, belts on the floor.
+2. **Walls and open doorway:** walls, roof, panes, yard, rain. The yard's bake tries the exporter; lamp changes are reruns. *Proof:* both rear corners beside `doors/walk-open.png`; timed at (-3.2,11.2,2.4) with and without yard.
+3. **The room's light:** lightmap, stains, patch. *Proof:* a grey board under one lamp matches, baked and live; a changed lamp is refused; timed. Once walls, light and yard look right to the owner, **the room is released**; #490 closes.
+4. **Furniture:** seats, bench, drums. *Proof:* the holds.
+5. **Direct servers:** a player connects on JOIN, a scripted client at once. It replaces `install_direct_connect_screen` (@pick `src/net/client.rs:1055`). *Proof:* both paths over UDP.
 
-Pictures: a hidden client on a hosted Mac, `OVERMATCH_API` pointing nowhere (looks, never cost). Timing: `SPIKE_FRAME_COST` on the M4 with a hosted build, once the owner frees it. Over budget, one lamp loses its shadow, then props go.
+Pictures: hidden client on hosted Mac, `OVERMATCH_API` pointing nowhere. Timing: `SPIKE_FRAME_COST`, hosted build, the M4 when free. Over budget, one lamp loses its shadow, then props go.
 
 ### Traps
 
-- A sample-count change in the Lobby would leave a warm-up rig waiting for the inactive game camera [D]. Settings cannot open there today [R `src/overlay.rs:262-264`]; fix this before they can.
-- Links outlive a Battle [R @pick `src/net/server.rs:232-234`], so its end does not reach the Garage until #491.
+A sample-count change in the Lobby strands a warm-up rig on the inactive game camera [D]: fix before settings open there [`src/overlay.rs:262-264`]. Links outlive a Battle [@pick `src/net/server.rs:232-234`]: its end reaches the Garage only with #491.
 
 ### Lost
 
-- **Borrowing the game's camera:** sky, exposure, lens and profile to hand back at every exit.
-- **Open doors:** 288k of 650k triangles [M], hardly seen from the walk.
-- **Hall lamp live:** it hangs above the tank and cannot light its flank.
-- **Reflection probe, fog:** nobody misses them yet.
+Borrowing the game's camera: too much to hand back. Screen-space reflections: deferred only [`pbr/ssr/mod.rs:59`]. Mirror camera: draws the yard twice. Hall lamp live: cannot light the tank's flank. Probe, fog: unmissed.
