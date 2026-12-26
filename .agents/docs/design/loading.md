@@ -17,7 +17,7 @@ The owner played this on a page and approved it on 2026-12-27 ("gorgeous, it's r
    - *When the refill takes the crew off the gun* (commander and gunner fill the drums or the wheel), it starts on an order, or by itself when nothing is left that can be loaded. No gun in the turret fires meanwhile. Pulling the trigger calls the crew back and does not fire: the progress runs back to 0 at twice the speed, and then the gun works. The order given again turns it round.
 8. **One person does one job at a time**, in this order: the main gun, an empty machine gun, a half-used belt, the ready shells. Firing is no such job (**not played**): a loader who stands in at the coax trigger goes on loading meanwhile.
 
-9. **A job goes as fast as its requirement is served**, and one that nobody can do waits where it is (**not played**; it is the game's rule for crew out of action). Whoever swaps into the loader's seat loads at their own pace.
+9. **A job goes as fast as its requirement is served**, and one that nobody can do waits where it is (**not played**; it is the game's rule for crew out of action). A shell in the gun waits in the gun: with nobody to take it out, the second press does nothing and the gun can still fire. Whoever swaps into the loader's seat loads at their own pace.
 
 Nothing in the law asks which tank it is. Two facts in the data make all the difference: who loads from the first group (a person, or nobody: then it is a machine), and whether the people who refill are also needed to fire.
 

@@ -179,7 +179,7 @@ fn work_weapons(
             let weapons: Vec<_> = (slots.0.iter())
                 .map(|&muzzle| weapons.get(muzzle).expect(SLOT_IS_A_WEAPON))
                 .collect();
-            // Most ticks no gun has work for its crew, and nobody asks what they can do.
+            // Read when the first job asks for it: a tank with no work for its crew never does.
             let quality = LazyCell::new(|| {
                 let own = tank_volumes.expect("a gun that asks for its crew has their volumes");
                 part_facts(own, &volumes).quality

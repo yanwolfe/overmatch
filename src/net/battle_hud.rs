@@ -993,13 +993,17 @@ mod tests {
     /// The game's damage-model view: the live inset is a passing panel. Held Tab keeps clear of it
     /// while the board fits beside it, and covers it only to list more: at the small high-scale
     /// target the real vitals card, clock and diagnostics leave no room beside it, so the board
-    /// lists as many standings with the inset up as without; at 1280x800 / scale 1 it lists all
-    /// thirty beside it. Its public rig marker is the integration seam; world rig entities never
+    /// lists as many standings with the inset up as without; at scale 1 it lists all thirty, over
+    /// the inset at 1280x720, where the shells take the room below, and beside it at 1280x800. Its public rig marker is the integration seam; world rig entities never
     /// dock. FIXTURE DATA: the corner's real spawn, which at both targets is its laid-out width
     /// (DERIVED: 30 % of 640 or 1280 logical px clamps to its 384 px floor).
     #[test]
     fn the_live_corner_yields_to_the_board_only_when_it_must() {
-        for (height, scale, beside) in [(720, 2.0, false), (800, 1.0, true)] {
+        for (height, scale, everybody, beside) in [
+            (720, 2.0, false, false),
+            (720, 1.0, true, false),
+            (800, 1.0, true, true),
+        ] {
             let mut app = hud_layout_app(1280, height, scale);
             let alone = listed(app.world_mut());
             let corner = crate::damage_cam::pen_cam::spawn_corner_for_layout_test(app.world_mut());
@@ -1018,16 +1022,14 @@ mod tests {
             let with_inset = listed(app.world_mut());
             let covers = overlaps(hud_rect(app.world(), card), hud_rect(app.world(), corner));
             eprintln!(
-                "MEASURED inset at scale {scale}: {alone} standings alone, {with_inset} with the inset, covers {covers}"
+                "MEASURED inset at 1280x{height} scale {scale}: {alone} standings alone, {with_inset} with the inset, covers {covers}"
             );
             assert_eq!(
                 with_inset, alone,
                 "the passing inset costs the board no standing"
             );
-            assert_eq!(covers, !beside, "scale {scale}");
-            if beside {
-                assert_eq!(with_inset, 30);
-            }
+            assert_eq!(covers, !beside, "1280x{height} scale {scale}");
+            assert_eq!(with_inset == 30, everybody, "1280x{height} scale {scale}");
         }
     }
 

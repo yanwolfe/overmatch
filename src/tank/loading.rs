@@ -452,20 +452,43 @@ pub enum ForeignGate {
 impl std::fmt::Display for ForeignGate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Weapons { sent, held } => write!(f, "{sent} weapons loaded, of {held}"),
-            Self::Feed => write!(f, "a weapon fed as another is"),
-            Self::Groups { sent, held } => write!(f, "{sent} groups of shells, of {held}"),
-            Self::Kinds { sent, held } => write!(f, "{sent} kinds of shell, of {held}"),
-            Self::Crowded { group } => write!(f, "more shells than places in group {group}"),
-            Self::NoSuchGroup(group) => write!(f, "a shell from group {group}, which it has not"),
-            Self::NoneOfKind(kind) => write!(f, "a shell of kind {kind}, of which none is left"),
+            Self::Weapons { sent, held } => {
+                write!(f, "with {sent} weapons, but this tank has {held}")
+            }
+            Self::Feed => write!(f, "with a belt in a gun that takes shells, or the reverse"),
+            Self::Groups { sent, held } => {
+                write!(f, "with {sent} shell racks, but this tank has {held}")
+            }
+            Self::Kinds { sent, held } => {
+                write!(f, "with {sent} kinds of shell, but its gun takes {held}")
+            }
+            Self::Crowded { group } => {
+                write!(f, "with more shells than places in rack {}", group + 1)
+            }
+            Self::NoSuchGroup(group) => write!(
+                f,
+                "with a shell from rack {}, which this tank does not have",
+                group + 1
+            ),
+            Self::NoneOfKind(kind) => write!(
+                f,
+                "with a shell of kind {} in use, but none of that kind left",
+                kind + 1
+            ),
             Self::Uncounted { lying, out, left } => write!(
                 f,
-                "{lying} shells in their places and {out} out of them where {left} are left"
+                "with {lying} shells in the racks and {out} in use, but {left} left in all"
             ),
-            Self::Belt { rounds, holds } => write!(f, "{rounds} rounds on a belt of {holds}"),
-            Self::Spare { rounds, carried } => write!(f, "{rounds} spare rounds, of {carried}"),
-            Self::NoSuchMode => write!(f, "a fuze on a mode it does not list"),
+            Self::Belt { rounds, holds } => {
+                write!(f, "with {rounds} rounds on a belt that holds {holds}")
+            }
+            Self::Spare { rounds, carried } => {
+                write!(
+                    f,
+                    "with {rounds} spare rounds, but it set out with {carried}"
+                )
+            }
+            Self::NoSuchMode => write!(f, "with a fuze set to a mode it does not have"),
         }
     }
 }
@@ -712,8 +735,8 @@ impl ShellSupply {
     ///
     /// While a shell is on its way, picking another kind takes it back out from where it is, and
     /// picking its own kind again turns it round. With a shell in the gun the first pick only
-    /// marks the next load; the second takes the shell out. A shell goes back where it came from,
-    /// so changing one's mind is never faster than waiting.
+    /// marks the next load; the second takes the shell out, and while nobody can, the gun keeps it.
+    /// A shell goes back where it came from, so changing one's mind is never faster than waiting.
     fn picked(&self, racks: &Racks, now: SimTick, kind: u8, rate: f32) -> Option<Self> {
         if self.left[usize::from(kind)] == 0 {
             return None;
@@ -741,7 +764,9 @@ impl ShellSupply {
                     };
                 }
             }
-            Breech::Loaded { shell, .. } if kind == self.next && kind != shell.kind => {
+            Breech::Loaded { shell, .. }
+                if kind == self.next && kind != shell.kind && rate > 0.0 =>
+            {
                 next.breech = Breech::Loading {
                     shell,
                     was_in: true,
@@ -1227,6 +1252,8 @@ mod tests {
         racks: Racks,
         supply: ShellSupply,
         now: u32,
+        /// What the loader works at: the full rate until a test says otherwise.
+        rate: f32,
     }
 
     impl Gun {
@@ -1236,13 +1263,13 @@ mod tests {
                 supply: ShellSupply::stowed(&racks, load),
                 racks,
                 now: 0,
+                rate: 1.0,
             }
         }
 
-        /// One tick with a loader who works at `rate`.
-        fn tick(&mut self, rate: f32) {
+        fn tick(&mut self) {
             self.now += 1;
-            let (now, mut crew) = (at(self.now), CrewAtWork::new(|_| rate));
+            let (now, mut crew) = (at(self.now), CrewAtWork::new(|_| self.rate));
             let load = only(Part::Loader);
             if let Some(next) = self.supply.loaded(&self.racks, &load, now, &mut crew) {
                 self.supply = next;
@@ -1252,19 +1279,19 @@ mod tests {
             }
         }
 
-        /// At the full rate, as everything below without a rate of its own.
         fn run(&mut self, ticks: u32) {
             for _ in 0..ticks {
-                self.tick(1.0);
+                self.tick();
             }
         }
 
         fn fire(&mut self) {
-            self.supply = self.supply.fired(at(self.now), 1.0);
+            self.supply = self.supply.fired(at(self.now), self.rate);
         }
 
         fn pick(&mut self, kind: u8) {
-            if let Some(next) = self.supply.picked(&self.racks, at(self.now), kind, 1.0) {
+            let now = at(self.now);
+            if let Some(next) = self.supply.picked(&self.racks, now, kind, self.rate) {
                 self.supply = next;
             }
         }
@@ -1278,7 +1305,7 @@ mod tests {
                     "nothing is loaded: {:?}",
                     self.supply
                 );
-                self.tick(1.0);
+                self.tick();
             }
             self.now - from
         }
@@ -1310,13 +1337,13 @@ mod tests {
     }
 
     /// No play of shots, picks, pauses and crews coming and going makes or loses a shell: every
-    /// state is one a client admits, and every shell the tank set out with is fired once. The play
-    /// reaches the refill: shells are carried forward, and some are in hand when the shell in the
-    /// gun is taken out.
+    /// state is one a client admits, and every shell the tank set out with is fired once. A loaded
+    /// gun stays loaded while nobody can load, whatever is picked. The play reaches the refill:
+    /// shells are carried forward, and some are in hand when the shell in the gun is taken out.
     #[test]
     fn every_shell_is_fired_once_whatever_is_played() {
         let load = [4, 3, 1];
-        let (mut carried, mut broken_off) = (0, 0);
+        let (mut carried, mut broken_off, mut left_in) = (0, 0, 0);
         for seed in 1..200_u32 {
             let mut gun = Gun::with(&load);
             let mut fired = [0; 3];
@@ -1328,21 +1355,28 @@ mod tests {
                 state ^= state << 5;
                 state % sides
             };
-            let mut rate = 1.0;
             let mut quiet = 0;
             while gun.supply.breech() != Breech::Empty {
                 assert!(gun.now < 20_000, "seed {seed}: the gun is stuck");
                 let before = gun.supply.clone();
+                let mut shot = false;
                 if quiet > 0 {
                     quiet -= 1;
                 } else {
                     match roll(40) {
-                        0..3 => gun.pick(roll(3) as u8),
-                        3 => rate = [0.0, 0.4, 1.0][roll(3) as usize],
+                        0..3 => {
+                            let kind = roll(3) as u8;
+                            let swap = before.chambered().is_some_and(|loaded| loaded != kind)
+                                && before.next() == kind;
+                            left_in += u32::from(swap && gun.rate == 0.0);
+                            gun.pick(kind);
+                        }
+                        3 => gun.rate = [0.0, 0.4, 1.0][roll(3) as usize],
                         4..8 => {
                             if let Some(kind) = gun.supply.chambered() {
                                 fired[usize::from(kind)] += 1;
                                 gun.fire();
+                                shot = true;
                             }
                         }
                         8 => quiet = law().rest.raw() + roll(80),
@@ -1352,7 +1386,14 @@ mod tests {
                         matches!(gun.supply.breech(), Breech::Loading { was_in, .. } if was_in);
                     broken_off += u32::from(before.refilling() && taken_out);
                 }
-                gun.tick(rate);
+                gun.tick();
+                assert!(
+                    gun.rate > 0.0
+                        || shot
+                        || gun.supply.chambered().is_some() == before.chambered().is_some(),
+                    "seed {seed}: nobody can load, and the gun went from {before:?} to {:?}",
+                    gun.supply
+                );
                 carried +=
                     u32::from(before.refilling() && gun.supply.lying()[0] > before.lying()[0]);
                 gun.supply
@@ -1361,7 +1402,8 @@ mod tests {
             }
             assert_eq!(fired, load, "seed {seed}");
         }
-        assert!(carried > 0 && broken_off > 0, "{carried}, {broken_off}");
+        let reached = [carried, broken_off, left_in];
+        assert!(!reached.contains(&0), "the play misses a case: {reached:?}");
     }
 
     /// Shells lie in the fast group first, and a load takes as long as the group it comes from.
@@ -1546,9 +1588,10 @@ mod tests {
                 if undone {
                     gun.pick(1);
                 }
+                gun.rate = rate;
                 let mut shown = Vec::new();
                 while gun.supply.chambered().is_none() {
-                    gun.tick(rate);
+                    gun.tick();
                     match gun.supply.view(&gun.racks, at(gun.now), rate).gun {
                         GunView::Loading {
                             secs: Some(secs), ..
@@ -1562,9 +1605,10 @@ mod tests {
             let mut gun = Gun::with(&[8]);
             gun.fire();
             gun.ticks_to_load();
+            gun.rate = rate;
             let (ready, mut shown) = (gun.supply.ready(), Vec::new());
             while gun.supply.ready() == ready {
-                gun.tick(rate);
+                gun.tick();
                 let view = gun.supply.view(&gun.racks, at(gun.now), rate);
                 shown.extend(view.refill.map(|secs| (gun.now, secs)));
             }
