@@ -934,9 +934,7 @@ pub(super) mod tests {
             .vehicle
             .as_deref()
             .expect("a recorded scenario names its vehicle");
-        crate::damage_cam::shapes::TankAsset::load(vehicle)
-            .unwrap()
-            .shapes(&report.servo_deg)
+        TankShapes::of(crate::kind::of_sheet(vehicle), &report.servo_deg)
     }
 
     fn record(name: &str) -> PenetrationReport {
@@ -967,8 +965,8 @@ pub(super) mod tests {
     /// or a second vehicle, is a broken fixture.
     pub(in super::super) struct Library {
         pub records: Vec<Record>,
-        /// The struck vehicle's tank file, shared by every record.
-        pub vehicle: String,
+        /// The struck tank's kind, shared by every record.
+        pub tank: &'static crate::kind::Kind,
     }
 
     pub(in super::super) struct Record {
@@ -988,7 +986,6 @@ pub(super) mod tests {
                 .iter()
                 .find_map(|(_, report)| report.vehicle.clone())
                 .expect("a recorded scenario names its vehicle");
-            let asset = crate::damage_cam::shapes::TankAsset::load(&vehicle).unwrap();
             let records = reports
                 .into_iter()
                 .map(|(stem, report)| {
@@ -1001,11 +998,12 @@ pub(super) mod tests {
                         report.synthetic || unresolved.is_empty(),
                         "{stem}: {unresolved:?}"
                     );
-                    let plan = Arc::new(Plan::new(&report, &asset.shapes(&report.servo_deg)));
+                    let plan = Arc::new(Plan::new(&report, &shapes(&report)));
                     Record { stem, report, plan }
                 })
                 .collect();
-            Self { records, vehicle }
+            let tank = crate::kind::of_sheet(&vehicle);
+            Self { records, tank }
         }
 
         /// Every record as the stage draws it, by the library's index.
@@ -1075,12 +1073,8 @@ pub(super) mod tests {
     /// a field the plan drops (a burst's, say) is one the corner never draws.
     #[test]
     fn every_record_plans_a_drawable_picture() {
-        let all = records();
-        let asset =
-            crate::damage_cam::shapes::TankAsset::load(all[0].1.vehicle.as_deref().unwrap())
-                .unwrap();
-        for (name, report) in all {
-            let plan = Plan::new(&report, &asset.shapes(&report.servo_deg));
+        for (name, report) in records() {
+            let plan = Plan::new(&report, &shapes(&report));
             assert!(plan.start_arc <= plan.contact_arc, "{name}");
             assert!(plan.contact_arc <= plan.end_arc + 1e-4, "{name}");
             assert!(plan.end_arc <= plan.line.length() + 1e-4, "{name}");
@@ -1119,12 +1113,8 @@ pub(super) mod tests {
     /// reach with the asset's shapes as with none.
     #[test]
     fn a_components_reach_never_reads_the_assets_geometry() {
-        let all = records();
-        let asset =
-            crate::damage_cam::shapes::TankAsset::load(all[0].1.vehicle.as_deref().unwrap())
-                .unwrap();
         let mut stripped_any = false;
-        for (name, mut report) in all {
+        for (name, mut report) in records() {
             report.synthetic = true;
             for dose in &mut report.doses {
                 stripped_any |= dose.line > 0.0 && dose.entered.is_some();
@@ -1139,7 +1129,7 @@ pub(super) mod tests {
             {
                 fragment.hits.clear();
             }
-            let with = Plan::new(&report, &asset.shapes(&report.servo_deg));
+            let with = Plan::new(&report, &shapes(&report));
             let without = Plan::new(&report, &TankShapes::default());
             for (a, b) in with.boxes.iter().zip(&without.boxes) {
                 assert_eq!(a.reached_at, b.reached_at, "{name}: {}", a.name);

@@ -1,18 +1,17 @@
 //! The game's damage-model view, game state only.
 //!
-//! The struck tank's stage view ([`StageView`]), which the corner draws: the vehicle's view glb,
-//! named by the record's tank file, placed so the hull node sits at the origin (the record's
-//! frame), with collision proxies hidden and every servo the tank file declares turned to the
-//! record's angle for it, posed as the sim poses it ([`servo_pose`] of the node's authored
-//! rotation).
+//! The struck tank's stage view ([`StageView`]), which the corner draws: the view glb of the kind
+//! the record names, placed so the hull node sits at the origin (the record's frame), with
+//! collision proxies hidden and every servo the tank file declares turned to the record's angle for
+//! it, posed as the sim poses it ([`servo_pose`] of the node's authored rotation).
 
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
-use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
 
 use super::{Corner, CornerRig, Exhibits};
 use crate::geometry_lod::SourceDetail;
+use crate::kind::{Kind, Looks};
 use crate::render_policy::VisualScope;
 use crate::spec::TankSpec;
 use crate::tank::{ServoRole, servo_pose};
@@ -81,15 +80,14 @@ struct ServoNode {
     rest: Quat,
 }
 
-/// The stage's view of the struck tank: the vehicle's view glb, named by the record's tank file,
-/// placed so its hull node sits at the origin (the record's frame), drawn by the stage's cameras
-/// alone ([`VisualScope::PEN_CAM_STAGE`]) and at source detail ([`SourceDetail`]): a band derived
-/// from the battlefield's view measures nothing about a tank its own camera frames close.
+/// The stage's view of the struck tank: its kind's view glb, placed so its hull node sits at the
+/// origin (the record's frame), drawn by the stage's cameras alone
+/// ([`VisualScope::PEN_CAM_STAGE`]) and at source detail ([`SourceDetail`]): a band derived from the
+/// battlefield's view measures nothing about a tank its own camera frames close.
 #[derive(Resource)]
 pub struct StageView {
-    /// The tank file it shows.
-    pub vehicle: String,
-    spec: Handle<TankSpec>,
+    /// The kind it shows.
+    pub(super) kind: Kind,
     pub root: Entity,
     servos: Vec<ServoNode>,
     /// The hull node, once placed: its frame is the record's.
@@ -97,12 +95,11 @@ pub struct StageView {
 }
 
 impl StageView {
-    /// Spawn the stage view of the tank file `vehicle` (relative to the asset root).
-    pub fn spawn(commands: &mut Commands, asset_server: &AssetServer, vehicle: &str) -> Self {
-        let (scene, spec) = Self::load(asset_server, vehicle);
+    /// Spawn the stage view of a tank of `kind`.
+    pub(super) fn spawn(commands: &mut Commands, looks: &Looks, kind: Kind) -> Self {
         let root = commands
             .spawn((
-                WorldAssetRoot(scene),
+                looks.view(&kind),
                 Transform::IDENTITY,
                 Visibility::Hidden,
                 VisualScope::PEN_CAM_STAGE,
@@ -111,33 +108,19 @@ impl StageView {
             ))
             .id();
         Self {
-            vehicle: vehicle.to_owned(),
-            spec,
+            kind,
             root,
             servos: Vec::new(),
             hull: None,
         }
     }
 
-    /// The assets a stage view of the tank file `vehicle` is spawned from: its scene and its tank
-    /// file. A holder of these handles keeps them loaded between views.
-    pub fn load(
-        asset_server: &AssetServer,
-        vehicle: &str,
-    ) -> (Handle<WorldAsset>, Handle<TankSpec>) {
-        (
-            asset_server.load(GltfAssetLabel::Scene(0).from_asset(view_glb(vehicle))),
-            asset_server.load(vehicle.to_owned()),
-        )
-    }
-
-    /// The stage view of the tank file `spec` at `root`, for tests that stand a scene in for the
-    /// glb.
+    /// The stage view of the [`fixture`](crate::kind::fixture) kind at `root`, for tests that stand
+    /// a scene in for the glb.
     #[cfg(test)]
-    pub(super) fn standing_in(spec: Handle<TankSpec>, root: Entity) -> Self {
+    pub(super) fn standing_in(root: Entity) -> Self {
         Self {
-            vehicle: String::new(),
-            spec,
+            kind: crate::kind::fixture().share(),
             root,
             servos: Vec::new(),
             hull: None,
@@ -149,12 +132,6 @@ impl StageView {
     pub fn placed(&self) -> bool {
         self.hull.is_some()
     }
-}
-
-/// The view glb beside a tank file: `<dir>/<id>.tank.ron` → `<dir>/<id>.glb`.
-pub(super) fn view_glb(vehicle: &str) -> String {
-    let stem = vehicle.strip_suffix(".tank.ron").unwrap_or(vehicle);
-    format!("{stem}.glb")
 }
 
 /// The pose of `node` under its ancestor `root`, from local transforms (globals lag a frame).
@@ -297,16 +274,11 @@ fn pose_servos(
     }
 }
 
-/// Place the stage view once its scene has spawned and its tank file has loaded: every mesh under
-/// its root classified at once, since a scene spawns whole, and the root placed. Idle once placed.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "places the stage view: its scene's meshes, hierarchy, names, transforms and the tank file are separate reads"
-)]
+/// Place the stage view once its scene has spawned: every mesh under its root classified at once,
+/// since a scene spawns whole, and the root placed. Idle once placed.
 pub fn prepare_stage(
     mut commands: Commands,
     mut view: ResMut<StageView>,
-    specs: Res<Assets<TankSpec>>,
     meshes: Query<
         (
             &MeshMaterial3d<StandardMaterial>,
@@ -322,13 +294,11 @@ pub fn prepare_stage(
     if view.placed() {
         return;
     }
-    let Some(spec) = specs.get(&view.spec) else {
-        return;
-    };
-    let root = view.root;
+    let (root, kind) = (view.root, view.kind.share());
+    let spec = kind.sheet();
     let Some((hull, servos)) = place(
         root,
-        &view.vehicle,
+        kind.file(),
         spec,
         &children,
         &names,
@@ -394,11 +364,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "servos[\"fixture servo\"] has no declared view node")]
     fn a_spawned_stage_requires_its_declared_servo_node() {
-        let text =
-            std::fs::read_to_string(crate::assets::asset_root().join(crate::tank::TANK_SPEC_PATH))
-                .unwrap();
-        let mut spec: TankSpec =
-            crate::provenance::from_shipped_str(crate::tank::TANK_SPEC_PATH, &text).unwrap();
+        let mut spec = crate::track::rig_geom::fixture_sheet();
         let servo = crate::tank::ServoSpec::test_continuous(crate::tank::ServoRole::Yaw, 1.0);
         spec.servos = std::collections::HashMap::from([("fixture servo".to_owned(), servo)]);
         let mut world = World::new();

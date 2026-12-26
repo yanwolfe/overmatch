@@ -319,9 +319,7 @@ fn reconstruction_constructs_only_the_environment_records_installed_at_startup()
         }
         crate::net::server::install_battle(
             &mut server,
-            crate::net::battle_mode::BattleMode::parse(include_str!(
-                "../fixtures/battle-short.ron"
-            )),
+            crate::battle_mode::BattleMode::parse(include_str!("../fixtures/battle-short.ron")),
         );
         finish(&mut server);
         server.update();
@@ -546,11 +544,12 @@ fn a_destroyed_world_is_startup_again_at_next_battle_over_real_udp() {
     crate::net::construction::install_server(&mut server);
     crate::net::debris_stress::install_server(&mut server).unwrap();
     let mut mode =
-        crate::net::battle_mode::BattleMode::parse(include_str!("../fixtures/battle-short.ron"));
+        crate::battle_mode::BattleMode::parse(include_str!("../fixtures/battle-short.ron"));
     // Fixture: allow loopback peers to join throughout this combat window.
     mode.combat = std::time::Duration::from_secs(8);
     mode.late_join = mode.combat;
     crate::net::server::install_battle(&mut server, mode);
+    server.add_observer(crate::net::admission::loadout::bring_fixture);
     finish(&mut server);
     let mut clients = vec![network_client(port, 1)];
     let mut fresh = None;

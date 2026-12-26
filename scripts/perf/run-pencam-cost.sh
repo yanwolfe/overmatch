@@ -204,7 +204,7 @@ for cond in "${CONDITIONS[@]}"; do
     done
     grep -q "listening" "$OUT/$cond.server.log" || invalid "$cond" "the server never listened"
     # The measured client: lane 0, visible, its guns on the opponent's engine bay.
-    printf '(drive: Fire(primary: true, secondary: true), fire_at_s: 5, fire_interval: Every(4), aim: Point((8, 1.2, 2.2)), range_m: 12, duration_s: %s)\n' \
+    printf '(tank: "tiger_1", drive: Fire(primary: true, secondary: true), fire_at_s: 5, fire_interval: Every(4), aim: Point((8, 1.2, 2.2)), range_m: 12, duration_s: %s)\n' \
       "$((seconds + 2))" >"$OUT/$cond.harness.ron"
     env SPIKE_WORKLOAD_READY="$ready" OVERMATCH_UNATTENDED=1 OVERMATCH_CONFIG_DIR="$cfg" \
       OVERMATCH_HARNESS="$OUT/$cond.harness.ron" OVERMATCH_WINDOW=visible OVERMATCH_SERVER=127.0.0.1:5888 \
@@ -217,7 +217,7 @@ for cond in "${CONDITIONS[@]}"; do
     done
     grep -q "client connected" "$OUT/$cond.server.log" || invalid "$cond" "the measured client never connected (see $log)"
     # The opponent: lane 1, hidden (so unattended), its guns on the measured tank's front hull.
-    printf '(drive: Fire(primary: true, secondary: true), fire_at_s: 7, fire_interval: Every(4), aim: Point((-8, 0.8, -2.2)), range_m: 12, duration_s: %s)\n' \
+    printf '(tank: "t_34_85", drive: Fire(primary: true, secondary: true), fire_at_s: 7, fire_interval: Every(4), aim: Point((-8, 0.8, -2.2)), range_m: 12, duration_s: %s)\n' \
       "$run_s" >"$OUT/$cond.opponent.harness.ron"
     env SPIKE_WORKLOAD_READY="$ready" OVERMATCH_WINDOW=hidden \
       OVERMATCH_HARNESS="$OUT/$cond.opponent.harness.ron" OVERMATCH_SERVER=127.0.0.1:5888 \
@@ -273,7 +273,7 @@ for cond in "${CONDITIONS[@]}"; do
     grep -q "simulation script complete" "$OUT/$cond.opponent.log" \
       || invalid "$cond" "the opponent never completed its script (see $OUT/$cond.opponent.log)"
     connects="$(grep -c "client connected" "$OUT/$cond.server.log" || true)"
-    (( connects == 2 )) || invalid "$cond" "$connects client connects for 2 clients — a lane burned (cold shader cache?); rerun warm"
+    (( connects == 2 )) || invalid "$cond" "$connects client connects for 2 clients — a lane burned (see $log and $OUT/$cond.opponent.log)"
   fi
 
   [[ -f "$stream" ]] || invalid "$cond" "no frame stream at $stream"

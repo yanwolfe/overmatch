@@ -13,7 +13,7 @@ _Avoid_: match, game (when referring to the contest itself)
 The policy governing a Battle's teams, admission, spawn and respawn rules, eligible content, and victory condition.
 
 **Garage**:
-The persistent player context between Battles, where tanks and crews are configured and Progression is presented.
+The persistent player context between Battles, where tanks and crews are configured and Progression is presented. Today it is one row on the start screen that remembers the player's tank.
 
 **Progression**:
 Durable player advancement across Battles: unlocked tanks, tank improvements, crew development, currency, and tech-tree advancement.
@@ -68,6 +68,20 @@ A designated thing to engage (a locked-on or selected enemy). Reserved for futur
 _Avoid_: using "target" for the aim point
 
 ## Tank rig
+
+**Kind**:
+One kind of tank: everything its folder says, read and checked before play. Every tank carries its kind, and a fact about a tank is asked of that tank.
+_Avoid_: "the tank's sheet" for a build-wide one (no such tank exists; a sheet is one file of a kind)
+
+**Lineup**:
+The kinds a Battle may field, in order. The game mode names them; players pick from them, bots are dealt them in turn, and a client takes no tank of another.
+
+**Loadout**:
+What a player brings to a match: today, the kind of their tank. The server admits it against the lineup once for each connection, and every tank it gives that player is of it.
+_Avoid_: garage (that is where the player chooses it)
+
+**Look**:
+What a client draws a kind with: its model, shoe, levels of detail and livery. The simulation reads none of it.
 
 **Rig contract**:
 The set of nodes the model must provide for code to bind behaviour to. Only `Hull` and `Center_Of_Mass` are fixed-name singletons; the variable parts (servos, weapons, ballistic volumes, view anchors) are **declared in the per-variant RON, keyed by node name**, and the binder iterates that spec to resolve them (ADR-0012). Plus at least one collision proxy and one roadwheel per side. Absence — a declared node with no matching model node, or a missing fixed node — is a fatal authoring error caught at bind, not a runtime condition.
@@ -229,7 +243,7 @@ _Avoid_: soft run, belt segment, conveyor, track collider
 A material track-link identity crossed with one lateral collocation column. Elements advect with belt phase, so grip state follows the piece of track carrying it instead of whichever geometric station happens to occupy that place.
 
 **Per-element strain grip**:
-The elastic–plastic ground-shear state carried by each belt element: world-space strain develops force, stays elastic below breakaway, saturates into sliding at the available grip budget, and is forgotten only after definitive contact loss. There are no grip anchors and no stick-speed switch.
+The elastic–plastic ground-shear state carried by each belt element: world-space strain develops force elastically up to the strength the element has gained, slides there, and is forgotten only after definitive contact loss. On the ground an element gains strength with the distance it has slid since it was laid; on a solid it has all of it at once. There are no grip anchors and no stick-speed switch.
 _Avoid_: grip anchor, static/kinetic gate
 
 **Belt speed / Belt phase**:
@@ -253,10 +267,10 @@ Counter-rotating the belts at near-zero mean speed so their equal-and-opposite t
 _Avoid_: pivot turn, neutral turn
 
 **Declared transmission**:
-The vehicle-authored engine envelope, gear ladders, steering radii, capacities, brakes, and shift behavior. Speeds and radii are source data; reductions, curvatures, and other coupled quantities derive in one validated constructor.
+The vehicle-authored engine envelope, gear ladders, steering mechanism, brakes, and shift behavior. Speeds and radii are source data; reductions, crank ratios, and other coupled quantities derive in one validated constructor.
 
-**Transmission law**:
-The one drivetrain law behind the joint two-output seam: *fixed radii*, geared regenerative steering constrained to the declared radius detents (the L600 family). A vehicle with another drivetrain family adds it as spec data plus a law; the design doc's architecture menu names the candidates.
+**Steering mechanism**:
+How a tank steers, a type whose variants list their own numbers: *steering gears*, which hold the belts' difference at the declared radius detents (the L600 family), or *a clutch and a brake a side*, worked by one lever each. It orders the shared drivetrain hardware (the **steering order**), which obeys without knowing which mechanism wrote it. The design doc's architecture menu names further candidates.
 
 **Signed shaft**:
 Mean belt motion expressed relative to the engaged forward or reverse ladder. Normal motion in the selected direction is positive; a belt back-driven against that direction is negative. Its reference is the engaged ladder; the crank has its own firing-direction reference.
@@ -265,10 +279,10 @@ Mean belt motion expressed relative to the engaged forward or reverse ladder. No
 The engine-side angular speed, positive in its firing direction and negative when back-driven. Its rotation determines engine rpm; belt speed does not stand in for it while the clutch slips.
 
 **Driver gear law**:
-The Driver's choice of a permitted gear from its spare force after a shift, against the perceived ground, slope and steering load at requested pedal. It never cuts to a gear that only brakes less (on overrun it holds its gear unless a higher one pulls where it lands), permits a lower gear on a deficit or engaged lug, and preselects the highest capable launch gear at rest.
+The Driver's choice of a permitted gear from its spare force after a shift, against the perceived ground, slope and steering load at requested pedal. It never cuts to a gear that only brakes less (on overrun it holds its gear unless a higher one pulls where it lands), buys a higher gear for its pull only after a whole window driven straight, permits a lower gear on a deficit or engaged lug, and preselects the highest capable launch gear at rest.
 
 **Steering detent**:
-A fixed-radii steering state selected by one lever threshold per detent: straight, wide radius, or tight radius. While a turn detent is engaged, the transmission constrains belt-speed difference to the declared curvature and defers predictor-blind upshifts.
+A steering gear's state, selected by one threshold of pedal travel each: straight, wide radius, or tight radius. While a turn detent is engaged, the transmission constrains the belts' speed difference to its crank ratio. Its radius belongs to the engaged gear.
 
 **Hill-hold**:
 The park lever's support against rollback during launch, carrying only the shortfall the engaged gear cannot supply.

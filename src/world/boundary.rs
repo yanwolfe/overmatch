@@ -237,15 +237,10 @@ mod tests {
             tested > 0,
             "the shipped registry supplies contact substances"
         );
-        let path = crate::assets::asset_root().join(crate::tank::TANK_SPEC_PATH);
-        let spec: crate::spec::TankSpec = crate::provenance::from_shipped_str(
-            path.to_str().unwrap(),
-            &std::fs::read_to_string(&path).unwrap(),
-        )
-        .unwrap();
+        let spec = crate::kind::fixture().sheet();
         // Fixture nominal pressure and centre-of-mass height are unused by pair mixing; the
         // track friction comes from data.
-        let grip = crate::track::contact::forces::GripParams::of(&spec, 1.0, 1.0);
+        let grip = crate::track::contact::forces::GripParams::of(spec, 1.0, 1.0);
         no_grip(grip.track);
         assert_eq!(grip.pair(wall), 0.0);
         println!(

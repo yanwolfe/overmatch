@@ -9,80 +9,86 @@ use super::*;
 /// The CI-scale ray count.
 ///
 /// §13.6 asks for 10⁵–10⁶ at bake scale (`cargo run --bin ballistic_fuzzer`); this is the tenth of
-/// that which fits in a test suite. MEASURED on the M4: ~1.0 s for the world plus 10⁴ rays, against
-/// the 30 s budget — the ceiling is the whole suite's patience, not this test's need.
+/// that which fits in a test suite. MEASURED on the M4: ~1.0 s for one tank's world plus 10⁴ rays,
+/// against the 30 s budget — the ceiling is the whole suite's patience, not this test's need.
 const CI_RAYS: u64 = 10_000;
 
-/// A run at CI scale with the shipped defaults.
-fn ci_report() -> Report {
-    fuzz(&FuzzConfig {
-        rays: CI_RAYS,
-        ..default()
-    })
-    .expect("the probe world builds")
+/// A run of `config` at a tank of `kind`.
+fn run_at(kind: &Kind, config: FuzzConfig) -> Report {
+    fuzz(kind, &config).expect("the probe world builds")
 }
 
-/// THE GATE. Every §13.6 invariant, over 10⁴ rays at the bound Tiger, and no corridor reaching crew
-/// or ammunition at all.
+/// A run of `config` at the fixture tank, for a test of the instrument itself.
+fn run(config: FuzzConfig) -> Report {
+    run_at(crate::kind::fixture(), config)
+}
+
+/// THE GATE. Every §13.6 invariant, over 10⁴ rays at every shipped tank, and no corridor reaching
+/// crew or ammunition at all.
 ///
-/// ANTI-VACUITY, on the same run: a gate that never reaches the crew has not cleared them, it has
+/// ANTI-VACUITY, on the same runs: a gate that never reaches the crew has not cleared them, it has
 /// ignored them. Every crew and ammunition volume is crossed and has a cost-to-reach recorded, and
 /// the generator stays on the target.
 #[test]
 fn the_union_field_contract_holds_at_ci_scale() {
-    let report = ci_report();
+    for kind in crate::kind::shipped_kinds() {
+        let tank = kind.id();
+        let report = run_at(
+            kind,
+            FuzzConfig {
+                rays: CI_RAYS,
+                ..default()
+            },
+        );
 
-    assert!(
-        report.violations.is_empty(),
-        "§13.6 invariant violated at seed {} — replay the named ray with that seed, it depends on \
-         nothing else:\n{:#?}",
-        report.seed,
-        report.violations,
-    );
-    assert!(
-        report.duplication_checks > 0,
-        "the idempotence/monotonicity gate never ran — no ray crossed material, or the stride is \
-         larger than the run"
-    );
-    assert!(
-        report.walk_errors.is_empty(),
-        "a corridor through the bound tank failed to walk. Every one of these is a round that stops \
-         dead in mid-armour — re-fire the named ray with `--replay` at this seed, it depends on \
-         nothing else:\n{:#?}",
-        report.walk_errors,
-    );
+        assert!(
+            report.violations.is_empty(),
+            "{tank}: §13.6 invariant violated at seed {} — replay the named ray with that seed, it \
+             depends on nothing else:\n{:#?}",
+            report.seed,
+            report.violations,
+        );
+        assert!(
+            report.duplication_checks > 0,
+            "{tank}: the idempotence/monotonicity gate never ran — no ray crossed material, or the \
+             stride is larger than the run"
+        );
+        assert!(
+            report.walk_errors.is_empty(),
+            "{tank}: a corridor through the tank failed to walk. Every one of these is a round that \
+             stops dead in mid-armour — re-fire the named ray with `--replay` at this seed, it \
+             depends on nothing else:\n{:#?}",
+            report.walk_errors,
+        );
 
-    assert!(
-        report.regions.is_empty(),
-        "a corridor reaches crew or ammunition below the gate floor — an effectively unarmoured \
-         route into the tank. There is no exemption: fix it in the model.\n{}",
-        render(&report),
-    );
+        assert!(
+            report.regions.is_empty(),
+            "{tank}: a corridor reaches crew or ammunition below the gate floor — an effectively \
+             unarmoured route into the tank. There is no exemption: fix it in the model.\n{}",
+            render(&report),
+        );
 
-    for (volume, _) in crate::bake::selected_spec()
-        .volumes
-        .iter()
-        .filter(|(_, volume)| {
+        for (volume, _) in kind.sheet().volumes.iter().filter(|(_, volume)| {
             volume
                 .component()
                 .is_some_and(|component| component.crew.is_some() || component.ammo)
-        })
-    {
+        }) {
+            assert!(
+                report.presence_census.get(volume).is_some_and(|n| *n > 0),
+                "{tank}: no ray crossed `{volume}` in {CI_RAYS} rays — the gate is not covering it",
+            );
+            assert!(
+                report.min_reach.contains_key(volume),
+                "{tank}: `{volume}` was crossed but no cost-to-reach was recorded for it",
+            );
+        }
         assert!(
-            report.presence_census.get(volume).is_some_and(|n| *n > 0),
-            "no ray crossed `{volume}` in {CI_RAYS} rays — the gate is not covering it",
-        );
-        assert!(
-            report.min_reach.contains_key(volume),
-            "`{volume}` was crossed but no cost-to-reach was recorded for it",
+            report.rays_crossing > report.rays / 10,
+            "{tank}: only {} of {} rays met the tank — the generator has drifted off the target",
+            report.rays_crossing,
+            report.rays,
         );
     }
-    assert!(
-        report.rays_crossing > report.rays / 10,
-        "only {} of {} rays met the tank — the generator has drifted off the target",
-        report.rays_crossing,
-        report.rays,
-    );
 }
 
 /// The gate has teeth: raise the finding floor until real corridors appear, and the run must FAIL.
@@ -91,13 +97,12 @@ fn the_union_field_contract_holds_at_ci_scale() {
 /// pass just as happily if the finding path produced nothing at all.
 #[test]
 fn a_corridor_above_the_gate_floor_fails_the_gate() {
-    let report = fuzz(&FuzzConfig {
+    let report = run(FuzzConfig {
         rays: 2_000,
         // Above the tank's thinnest authored plate, so ordinary roof and belly shots qualify.
         finding_floor: Some(60.0),
         ..default()
-    })
-    .expect("the probe world builds");
+    });
     assert!(
         !report.regions.is_empty(),
         "raising the floor to 60 reference-mm found no corridor at all — the finding path is dead"
@@ -153,10 +158,13 @@ fn the_probes_are_the_shipped_rounds_as_fired_in_calibre_order() {
 /// who typed `--rays 0` and the caller who relies on a clean report both see the cause.
 #[test]
 fn a_run_of_no_rays_is_refused() {
-    let error = fuzz(&FuzzConfig {
-        rays: 0,
-        ..default()
-    })
+    let error = fuzz(
+        crate::kind::fixture(),
+        &FuzzConfig {
+            rays: 0,
+            ..default()
+        },
+    )
     .expect_err("a run of no rays exercises no gate");
     assert!(error.contains("rays"), "{error}");
 }
@@ -164,18 +172,17 @@ fn a_run_of_no_rays_is_refused() {
 /// Determinism: the same seed replays exactly, and a different seed does not.
 #[test]
 fn a_run_is_a_pure_function_of_its_seed() {
-    let once = fuzz(&FuzzConfig {
-        rays: 400,
-        ..default()
-    })
-    .expect("world");
-    assert_eq!(once.target, crate::bake::selected_spec().display_name);
+    let of_seed = |seed| {
+        run(FuzzConfig {
+            rays: 400,
+            seed,
+            ..default()
+        })
+    };
+    let once = of_seed(0x0713);
+    assert_eq!(once.target, crate::kind::fixture().sheet().display_name);
     assert!(render(&once).starts_with(&format!("# Ballistic ray fuzzer — {}", once.target)));
-    let again = fuzz(&FuzzConfig {
-        rays: 400,
-        ..default()
-    })
-    .expect("world");
+    let again = of_seed(0x0713);
     assert_eq!(
         once.min_reach, again.min_reach,
         "two runs at one seed must measure the same tank"
@@ -187,35 +194,35 @@ fn a_run_is_a_pure_function_of_its_seed() {
         "even the failures replay"
     );
 
-    let other = fuzz(&FuzzConfig {
-        rays: 400,
-        seed: 0x1234_5678,
-        ..default()
-    })
-    .expect("world");
+    let other = of_seed(0x1234_5678);
     assert_ne!(
         once.presence_census, other.presence_census,
         "a different seed must fire different rays"
     );
 }
 
-/// SURVEY (`cargo test -- --ignored survey --nocapture`): the full report at CI scale, for a human.
+/// SURVEY (`cargo test -- --ignored survey --nocapture`): the full report of every shipped tank at
+/// CI scale, for a human.
 #[test]
 #[ignore]
 fn survey() {
-    let report = fuzz(&FuzzConfig {
-        rays: 20_000,
-        ..default()
-    })
-    .expect("world");
-    println!("{}", render(&report));
+    for kind in crate::kind::shipped_kinds() {
+        let report = run_at(
+            kind,
+            FuzzConfig {
+                rays: 20_000,
+                ..default()
+            },
+        );
+        println!("{}", render(&report));
+    }
 }
 
 /// The game's damage model panics on a broken material binding. The fuzzer must retain each
 /// reproducing ray and continue, so one bug cannot hide the later rays in the same survey.
 #[test]
 fn a_walk_panic_is_reported_per_ray_and_the_hunt_continues() {
-    let mut app = probe_world().expect("the probe world builds");
+    let mut app = probe_world(crate::kind::fixture()).expect("the probe world builds");
     for mut volume in app
         .world_mut()
         .query::<&mut super::super::BallisticVolume>()

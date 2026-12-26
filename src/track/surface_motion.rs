@@ -259,10 +259,10 @@ pub(crate) fn free_fixture(speeds: [f32; 2], inertia: f32) -> Coordinates {
     let mut tp = lab_tp();
     tp.brake_capacity_n = 0.0;
     tp.clutch_capacity = 0.0;
-    tp.steer_capacity_n = 0.0;
     let state = transmission::TransmissionState {
         park: false,
-        ..transmission::TransmissionState::stopped()
+        omega_e: 0.0,
+        ..transmission::TransmissionState::from_spec(&tp)
     };
     let mut tick = unpowered_contact_tick(&fp, &tp, state, speeds, 0.0);
     tick.prepare_contact(&fp, &tp, 1.0, false)
@@ -286,7 +286,8 @@ mod tests {
             for sign in [-1.0, 1.0] {
                 let state = transmission::TransmissionState {
                     park: true,
-                    ..transmission::TransmissionState::stopped()
+                    omega_e: 0.0,
+                    ..transmission::TransmissionState::from_spec(&tp)
                 };
                 let mut tick = unpowered_contact_tick(&fp, &tp, state, [0.0; 2], 0.0);
                 let mut coordinates = tick.prepare_contact(&fp, &tp, h, false);
@@ -314,11 +315,13 @@ mod tests {
     /// same totals, and hold each brake the search holds exactly at its target: the next
     /// interval offers static capacity only then. Fixture: class drivetrains driven, pivoting
     /// and braked, parked or not, from rest and moving, with seeded pushes of up to five brake
-    /// capacities that cross held, sliding and limited faces.
+    /// capacities that cross held, sliding and limited faces, on ground that holds any turn, so
+    /// every mechanism turns.
     #[test]
     fn face_steps_agree_with_a_fresh_search() {
         use crate::track::drive::DriveIntent;
         use crate::track::drive_fixture::{class_drivetrains, construction, input};
+        use crate::track::driver::Sensed;
         use transmission::{
             DriveState, DriveSupply, DriveTick, TransmissionInput, TransmissionState,
         };
@@ -335,7 +338,6 @@ mod tests {
                             transmission: TransmissionState {
                                 omega_e: 100.0,
                                 park,
-                                mean_hold: false,
                                 ..TransmissionState::from_spec(&tp)
                             },
                             speeds,
@@ -351,7 +353,11 @@ mod tests {
                             &fp,
                             &tp,
                             state,
-                            &TransmissionInput { intent, ..driven },
+                            &TransmissionInput {
+                                intent,
+                                sensed: Some(Sensed::steady(0.0, 0.0, f32::INFINITY)),
+                                ..driven
+                            },
                         );
                         // The driven and pivoting cells need the target's supply carried through.
                         assert_eq!(tick.input().supply, DriveSupply::WHOLE);

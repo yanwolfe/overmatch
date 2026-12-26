@@ -13,10 +13,10 @@ use avian3d::prelude::{
 use bevy::prelude::*;
 
 use super::{Hull, mount_harness};
-use crate::bake::TankBlueprint;
 use crate::construction::breakage::ChunkCollider;
 use crate::debris::DebrisPiece;
 use crate::headless_test::{BOOT_LEASE, finish_plugins, headless_shell, start_fixed_clock};
+use crate::kind::Kind;
 use crate::track::contact::bump_stop::{BumpStop, SidePlate};
 
 /// One hull collider's touch in one tick.
@@ -55,32 +55,21 @@ fn run(spec: &str, ticks: usize) -> Run {
     );
     finish_plugins(&mut app);
     start_fixed_clock(&mut app);
-    let started = std::time::Instant::now();
-    while !app
-        .world()
-        .contains_resource::<super::harness::HarnessLog>()
-    {
-        assert!(
-            started.elapsed().as_secs() < 120,
-            "the harness never set up"
-        );
-        app.update();
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    let rest_y = app.world().resource::<super::RigGeom>().hull_rest_y;
+    app.update(); // Startup poses the rig, and the clock's first update runs no tick.
+    let world = app.world_mut();
+    let kind = world
+        .query_filtered::<&Kind, With<Hull>>()
+        .single(world)
+        .expect(super::ONE_HULL);
+    let rest_y = kind.running_gear().geometry().hull_rest_y;
     // The authored proxies are flattened onto the hull at their nodes' root poses.
-    let proxies: Vec<(Vec3, String)> = {
-        let blueprint = app.world().resource::<TankBlueprint>();
-        blueprint
-            .geometry
-            .collision_proxies
-            .iter()
-            .map(|&i| {
-                let node = &blueprint.geometry.nodes[i];
-                (node.root_position, node.name.clone())
-            })
-            .collect()
-    };
+    let geometry = kind.body().geometry();
+    let proxies: Vec<(Vec3, String)> = (geometry.collision_proxies.iter())
+        .map(|&i| {
+            let node = &geometry.nodes[i];
+            (node.root_position, node.name.clone())
+        })
+        .collect();
     let mut out = Run {
         bits: Vec::new(),
         positions: Vec::new(),
@@ -97,7 +86,7 @@ fn run(spec: &str, ticks: usize) -> Run {
             .query_filtered::<(Entity, &Position, &Rotation, &LinearVelocity), With<Hull>>()
             .single(world)
             .map(|(e, p, r, v)| (e, p.0, r.0, v.0))
-            .expect("one hull");
+            .expect(super::ONE_HULL);
         let t = position.to_array().map(f32::to_bits);
         let q = rotation.to_array().map(f32::to_bits);
         out.bits.push([t[0], t[1], t[2], q[0], q[1], q[2], q[3]]);

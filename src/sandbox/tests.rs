@@ -51,7 +51,19 @@ impl Fired {
 #[derive(Resource, Default)]
 struct Shells(Vec<Fired>);
 
-/// The range's trigger and round selector over a free shooter holding the seed gun, its camera
+/// The range's gun here: its last round is not its first and has a penetrator that is not its body,
+/// so a shell tells the selected round from the default one and the penetrator from the body.
+fn range_gun() -> Weapon {
+    crate::kind::shipped_kinds()
+        .map(primary_weapon)
+        .find(|gun| {
+            let last = gun.rounds.last().expect("a gun fires a round");
+            gun.rounds[0] != *last && last.round.penetrator != last.round.body
+        })
+        .expect("the fixture needs a kind whose gun fires such a round")
+}
+
+/// The range's trigger and round selector over a free shooter holding [`range_gun`], its camera
 /// posed off the origin and turned; the shells it fires are collected in [`Shells`].
 fn range() -> (App, Entity) {
     let mut app = App::new();
@@ -75,7 +87,7 @@ fn range() -> (App, Entity) {
         .id();
     app.world_mut().spawn((
         RangeGun,
-        seed_gun(),
+        range_gun(),
         WeaponIndex(0),
         TankRoot(camera),
         ChildOf(camera),
@@ -101,7 +113,7 @@ fn tap(app: &mut App, binding: fn(&Bindings) -> ButtonBinding) {
 /// The shell the range fires for `round` from `camera` at `speed` on `tick`: the round's data,
 /// whole, as the game's mapping makes it.
 fn expected(app: &App, camera: Entity, index: u8, speed: f32, tick: u32) -> Fired {
-    let gun = seed_gun();
+    let gun = range_gun();
     let round = &gun.rounds[usize::from(index)].round;
     let pose = app.world().get::<Transform>(camera).expect("the camera");
     Fired {
@@ -133,14 +145,9 @@ fn expected(app: &App, camera: Entity, index: u8, speed: f32, tick: u32) -> Fire
 #[test]
 fn the_range_fires_the_selected_round_as_its_data_states() {
     let (mut app, camera) = range();
-    let gun = seed_gun();
+    let gun = range_gun();
     let last = u8::try_from(gun.rounds.len() - 1).expect("a u8 round index");
-    // Fixture: the seed gun's first and last rounds differ, and the last has a penetrator that is
-    // not its body, so the assertions below tell the selected round from the default one and the
-    // penetrator from the body.
-    assert_ne!(gun.rounds[0], gun.rounds[usize::from(last)]);
     let last_round = gun.rounds[usize::from(last)].round;
-    assert_ne!(last_round.penetrator, last_round.body);
 
     app.world_mut().resource_mut::<ShotParams>().muzzle_speed = Some(500.0);
     tap(&mut app, |bindings| bindings.round_previous);
@@ -392,7 +399,8 @@ fn the_armour_overlay_copies_the_armour_alone() {
 #[test]
 fn the_free_fly_camera_is_the_one_player_view() {
     let mut app = App::new();
-    app.add_systems(Startup, spawn_camera);
+    app.insert_resource(Lineup::of(crate::kind::fixture()))
+        .add_systems(Startup, spawn_camera);
     app.update();
     let world = app.world_mut();
     let views: Vec<bool> = world
@@ -434,7 +442,7 @@ fn duplicate_camera_guns_are_a_construction_bug() {
 #[test]
 #[should_panic(expected = "selection is an index")]
 fn an_invalid_range_round_selection_is_a_construction_bug() {
-    let mut gun = seed_gun();
+    let mut gun = range_gun();
     gun.rounds.truncate(1); // FIXTURE DATA: one allowed round; the next index is invalid.
     round_line(
         &gun,
@@ -487,34 +495,4 @@ fn clearing_the_range_keeps_a_launched_turret_tank_a_husk() {
                 .is_empty(),
         "a mounted target is refilled and back in action"
     );
-}
-
-/// The game's damage-model sandbox must expose a failed target view at its asset source,
-/// regardless of whether spawn already consumed PendingTarget. Other assets own their reporters.
-#[test]
-fn a_failed_target_view_is_fatal_without_a_pending_spawn() {
-    use bevy::asset::{AssetLoadError, UntypedAssetLoadFailedEvent};
-    for path in ["unrelated.glb", crate::tank::TANK_GLB_PATH] {
-        let mut app = App::new();
-        app.add_message::<UntypedAssetLoadFailedEvent>()
-            .add_systems(Update, report_failed_target);
-        app.world_mut().write_message(UntypedAssetLoadFailedEvent {
-            id: Handle::<Gltf>::default().id().untyped(),
-            path: format!("{path}#Scene0").into(),
-            error: AssetLoadError::AssetReaderError(bevy::asset::io::AssetReaderError::NotFound(
-                path.into(),
-            )),
-        });
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.update()));
-        if path == "unrelated.glb" {
-            assert!(result.is_ok());
-        } else {
-            let error = result.unwrap_err();
-            let message = error.downcast_ref::<String>().unwrap();
-            assert!(
-                message.contains(path) && message.contains("restore or rebuild"),
-                "{message}"
-            );
-        }
-    }
 }

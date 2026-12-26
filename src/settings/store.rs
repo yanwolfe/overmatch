@@ -1,11 +1,12 @@
 //! Persistence seam: [`load`], [`save`], [`location`] hide path, format, serialization, tolerance
-//! and write safety from model, reconcilers and page. Evidence and rejected crates:
+//! and write safety from model, reconcilers and page; `crate::garage` keeps its own file through the
+//! last two. Evidence and rejected crates:
 //! `.agents/docs/design/display/persistence-brief-2026-07.md` (verified against Bevy 0.19.0,
 //! RON 0.12, serde 1.0.229 and Apple/Microsoft docs).
 //!
-//! `video.ron` is machine-local; future keybindings belong in portable `controls.ron`. Split by
-//! filename in one config directory so Steam Cloud can exclude video/GPU/monitor facts. Valve
-//! says "avoid machine-specific configurations such as video settings"; Tunnet hotfixed its video
+//! `video.ron` is machine-local; `garage.ron`, and future keybindings in `controls.ron`, are
+//! portable. Split by filename in one config directory so Steam Cloud can exclude video/GPU/monitor
+//! facts. Valve says "avoid machine-specific configurations such as video settings"; Tunnet hotfixed its video
 //! file out of cloud sync.
 //!
 //! On-disk types use primitives, String and our enums, never Bevy's KeyCode: the 0.12→0.13
@@ -20,7 +21,7 @@
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::Resource;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{SETTINGS_VERSION, Settings};
 
@@ -130,11 +131,11 @@ fn config_dir_from(
     }
 }
 
-/// The `video.ron` path for this process, or `None` when the platform home is unset. The one
-/// reader of the process environment in this module: the production callers resolve it and hand it
-/// to [`load`], [`save`] and [`reset`], which read nothing but their `path`. Every variable is read
-/// as an OS path, so a directory whose name is not UTF-8 is still that directory, never "unset".
-pub(super) fn location() -> Option<PathBuf> {
+/// The path of the player's file `name` for this process, or `None` when the platform home is unset.
+/// The one reader of the process environment in this module: the production callers resolve it and
+/// hand it to [`load`] and [`save`], which read nothing but their `path`. Every variable is read as
+/// an OS path, so a directory whose name is not UTF-8 is still that directory, never "unset".
+pub(crate) fn location(name: &str) -> Option<PathBuf> {
     let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let (env_override, home, app_data, xdg) = (
         var(CONFIG_DIR_ENV),
@@ -149,7 +150,7 @@ pub(super) fn location() -> Option<PathBuf> {
         app_data.as_deref(),
         xdg.as_deref(),
     )
-    .map(|dir| dir.join(CONFIG_FILE_NAME))
+    .map(|dir| dir.join(name))
 }
 
 /// Process config location, resolved once so boot reads and later writes name the same file.
@@ -158,13 +159,13 @@ pub(super) struct StorePath(pub(super) Option<PathBuf>);
 
 impl Default for StorePath {
     fn default() -> Self {
-        Self(location())
+        Self(location(CONFIG_FILE_NAME))
     }
 }
 
 /// Which filesystem step refused a settings save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SaveOperation {
+pub(crate) enum SaveOperation {
     CreateDirectory,
     Write,
     Replace,
@@ -182,7 +183,7 @@ impl std::fmt::Display for SaveOperation {
 
 /// Save refusal with its stage, path and OS cause, retained for logging and the settings page.
 #[derive(Debug)]
-pub(super) enum SaveError {
+pub(crate) enum SaveError {
     NoLocation,
     InvalidPath(PathBuf),
     Io {
@@ -359,14 +360,17 @@ fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Atomically replace settings: serialize, write a pid-unique sibling, sync its bytes, rename,
+/// Atomically replace a player's file: serialize, write a pid-unique sibling, sync its bytes, rename,
 /// then best-effort sync the directory on Unix. Pid uniqueness prevents one instance renaming
 /// another's partial write; last-writer-wins needs no lock. Sync before rename avoids ext4 delayed-allocation
 /// zero-length files after power loss. `F_FULLFSYNC` is deliberately excluded: SQLite measures it
 /// as profoundly slow, while reverting to the previous whole file is acceptable here.
 ///
-/// A failed graphics-preference save must not interrupt play; retain its cause for page and logs.
-pub(super) fn save<'a>(path: Option<&'a Path>, settings: &Settings) -> Result<&'a Path, SaveError> {
+/// A failed save must not interrupt play; its cause is the caller's to show or log.
+pub(crate) fn save<'a>(
+    path: Option<&'a Path>,
+    kept: &impl Serialize,
+) -> Result<&'a Path, SaveError> {
     use std::io::Write;
 
     let path = path.ok_or(SaveError::NoLocation)?;
@@ -375,8 +379,8 @@ pub(super) fn save<'a>(path: Option<&'a Path>, settings: &Settings) -> Result<&'
         .ok_or_else(|| SaveError::InvalidPath(path.to_path_buf()))?;
     std::fs::create_dir_all(dir)
         .map_err(|error| SaveError::io(SaveOperation::CreateDirectory, dir, error))?;
-    let text = ron::ser::to_string_pretty(settings, pretty_config())
-        .expect("Settings contains only RON-serializable fields");
+    let text = ron::ser::to_string_pretty(kept, pretty_config())
+        .expect("a player's file holds only RON-serializable fields");
     let temporary = path.with_extension(format!("ron.{}.tmp", std::process::id()));
     let written = std::fs::File::create(&temporary).and_then(|mut file| {
         file.write_all(text.as_bytes())?;
@@ -411,7 +415,7 @@ pub(super) fn save<'a>(path: Option<&'a Path>, settings: &Settings) -> Result<&'
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::settings::{
         BloomLevel, DebugPanel, DisplaySelection, FrameCap, KillCam, MsaaLevel, PenCamCorner,
@@ -799,12 +803,12 @@ mod tests {
 
     /// A scratch config directory, removed on drop. The tests hand [`ScratchDir::file`] to the store
     /// directly, so nothing here touches the process environment.
-    struct ScratchDir {
-        dir: PathBuf,
+    pub(crate) struct ScratchDir {
+        pub(crate) dir: PathBuf,
     }
 
     impl ScratchDir {
-        fn new(tag: &str) -> Self {
+        pub(crate) fn new(tag: &str) -> Self {
             let dir = std::env::temp_dir().join(format!(
                 "overmatch-settings-{tag}-{}-{}",
                 std::process::id(),

@@ -1,6 +1,6 @@
 //! The bake-scale §13.6 ray fuzzer — a runtime shell, like `bin/bitprobe.rs`.
 //!
-//! `cargo run --bin ballistic_fuzzer -- --rays 1000000 --seed 7 --out tmp/fuzz.md`
+//! `cargo run --bin ballistic_fuzzer -- --tank tiger_1 --rays 1000000 --seed 7 --out tmp/fuzz.md`
 //!
 //! Exit code 1 means the gate did not pass: a violated invariant, a `WalkError`, or a corridor to
 //! crew/ammunition. The report file is written either way.

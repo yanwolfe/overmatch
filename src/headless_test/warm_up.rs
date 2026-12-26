@@ -1,0 +1,511 @@
+//! What a match draws against what the warm-up drew before it ([`crate::warm_up`]).
+
+use std::any::type_name;
+use std::collections::{BTreeMap, HashSet};
+use std::hash::Hash;
+use std::sync::{Arc, Mutex};
+
+use avian3d::prelude::Position;
+use bevy::asset::LoadContext;
+use bevy::camera::visibility::VisibilityRange;
+use bevy::gltf::extensions::{
+    ErasedGltfExtensionHandler, GltfExtensionHandler, GltfExtensionHandlers,
+};
+use bevy::gltf::{GltfLoaderSettings, gltf};
+use bevy::window::PrimaryWindow;
+use bevy::world_serialization::WorldAssetRoot;
+
+use super::*;
+use crate::ballistics::{FireShell, ShotSource};
+use crate::construction_surface::ConstructionMaterial;
+use crate::geometry_lod::GeometryLodLevel;
+use crate::geometry_lod::certificate;
+use crate::kind::{Look, Looks};
+use crate::render_policy::{self, CameraProfile, LightProfile};
+use crate::tank::{TankRoot, Weapon, WeaponIndex};
+use crate::tank_surface::TankSurfaceMaterial;
+use crate::terrain_blend::TerrainMaterial;
+use crate::track::belt_draw::BeltMaterial;
+use crate::track::link_view::ShoeBelt;
+use crate::vfx::billboard::VfxBillboardMaterial;
+use crate::vfx::{MarkMaterial, VfxTrailMaterial};
+use crate::view::PlayerView;
+use crate::warm_up::{self, Pipeline, Rig, Specimen};
+use crate::{CombatantId, ShotId};
+
+/// A material's name, and the pipeline of a mesh if it wears that material.
+type Known = (fn() -> &'static str, fn(&World, Entity) -> Option<Pipeline>);
+
+const fn known<M: Material>() -> Known
+where
+    M::Data: Hash,
+{
+    (type_name::<M>, Pipeline::of::<M>)
+}
+
+/// The materials a battle draws with, each of which this test's battle must show.
+const MATERIALS: [Known; 8] = [
+    known::<StandardMaterial>(),
+    known::<TankSurfaceMaterial>(),
+    known::<BeltMaterial>(),
+    known::<TerrainMaterial>(),
+    known::<ConstructionMaterial>(),
+    known::<VfxBillboardMaterial>(),
+    known::<VfxTrailMaterial>(),
+    known::<MarkMaterial>(),
+];
+
+/// What a mesh asks the player's view and the lights for.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+struct Asked {
+    pipeline: Pipeline,
+    /// It fades between levels of detail, which is a key of its own.
+    fades: bool,
+    /// The player's view draws it.
+    seen: bool,
+    /// The lights draw it.
+    casts: bool,
+}
+
+impl Asked {
+    /// `None` for a material that is none of [`MATERIALS`].
+    fn of(world: &World, camera: Entity, mesh: Entity) -> Option<Self> {
+        let pipeline = MATERIALS.iter().find_map(|(_, of)| of(world, mesh))?;
+        let range = world.get::<VisibilityRange>(mesh);
+        Some(Self {
+            pipeline,
+            fades: range.is_some_and(|range| !range.is_abrupt()),
+            seen: render_policy::reaches(world, camera, mesh),
+            casts: render_policy::casts_shadow(world, mesh),
+        })
+    }
+
+    /// Whether drawing this one builds everything `other` asks for.
+    fn covers(&self, other: &Self) -> bool {
+        self.pipeline == other.pipeline
+            && self.fades == other.fades
+            && (self.seen || !other.seen)
+            && (self.casts || !other.casts)
+    }
+}
+
+/// The material component `mesh` wears, as the log would name it; `None` draws nothing.
+fn worn(world: &World, mesh: Entity) -> Option<String> {
+    let mesh = world.entity(mesh);
+    mesh.archetype()
+        .components()
+        .iter()
+        .filter_map(|id| world.components().get_name(*id))
+        .map(|name| name.shortname().to_string())
+        .find(|name| name.starts_with("MeshMaterial3d<"))
+}
+
+/// `mesh`'s name, or its nearest named ancestor's.
+fn name(world: &World, mesh: Entity) -> Option<&str> {
+    std::iter::successors(Some(mesh), |&node| {
+        world.get::<ChildOf>(node).map(ChildOf::parent)
+    })
+    .find_map(|node| world.get::<Name>(node))
+    .map(Name::as_str)
+}
+
+/// How many times bevy has loaded each glb, by path.
+#[derive(Resource, Clone, Default)]
+struct GlbLoads(Arc<Mutex<BTreeMap<String, u32>>>);
+
+impl GltfExtensionHandler for GlbLoads {
+    fn dyn_clone(&self) -> Box<dyn ErasedGltfExtensionHandler> {
+        Box::new(self.clone())
+    }
+
+    fn on_root(&mut self, load: &mut LoadContext<'_>, _: &gltf::Gltf, _: &GltfLoaderSettings) {
+        let mut loads = self.0.lock().expect("no load panics while it counts");
+        *loads.entry(load.path().to_string()).or_default() += 1;
+    }
+}
+
+/// The offline game's battle, of two tanks of different kinds, and every plugin that draws in it, on
+/// level ground with the construction fixtures, before its first frame. No renderer, and the camera
+/// stands still.
+fn drawn_battle() -> App {
+    let mut app = headless_shell();
+    let loads = GlbLoads::default();
+    app.world_mut()
+        .resource_mut::<GltfExtensionHandlers>()
+        .0
+        .write_blocking()
+        .push(Box::new(loads.clone()));
+    app.insert_resource(loads);
+    let manifest = crate::map::tests::construction_fixture_manifest();
+    let ground = vec![0.0; 81]; // Fixture: 9 by 9 samples.
+    let grid = crate::terrain_grid::HeightGrid::new(ground.into(), 9, manifest.extent);
+    app.insert_resource(manifest)
+        .insert_resource(grid)
+        .add_plugins((
+            crate::offline_physics().disable::<avian3d::prelude::PhysicsInterpolationPlugin>(),
+            SimPlugin,
+            crate::tank::sp_spawn_plugin,
+            crate::damage_cam::delivery::offline_clock,
+            crate::hull_marks::plugin,
+        ))
+        .add_plugins((
+            render_policy::plugin,
+            crate::view::plugin,
+            crate::geometry_lod::plugin,
+            crate::tank_surface::plugin,
+            crate::ballistics::view_plugin,
+            crate::construction::view::plugin,
+            crate::construction::view::crumbs::plugin,
+            crate::track::view_plugin,
+            crate::vfx::plugin,
+            crate::damage_cam::pen_cam::materials,
+            warm_up::glbs::plugin,
+        ))
+        .insert_resource(Lineup::of_every_shipped_kind());
+    let window = Window {
+        visible: false,
+        ..default()
+    };
+    app.world_mut().spawn((window, PrimaryWindow));
+    app.world_mut().spawn((
+        PlayerView,
+        CameraProfile::BattlefieldThirdPerson,
+        Transform::from_xyz(30.0, 12.0, 0.0).looking_at(Vec3::new(10.0, 1.0, -4.0), Vec3::Y),
+    ));
+    finish_plugins(&mut app);
+    app
+}
+
+/// Run `app` with its clock frozen until the tanks stand with their belts drawn and every kind the
+/// lineup fields has its look, by when everything the loading screen waits for has loaded.
+fn load(app: &mut App) {
+    let started = Instant::now();
+    loop {
+        app.update();
+        let world = app.world_mut();
+        let belts = world
+            .query_filtered::<(), With<MeshMaterial3d<BeltMaterial>>>()
+            .iter(world)
+            .count();
+        // Two tanks of two belts.
+        if belts >= 4 && world.resource::<Looks>().all_made() {
+            return;
+        }
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < BOOT_DEADLINE,
+            "{belts} belts drawn; {}",
+            boot_diagnosis(app, elapsed)
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The game's damage model: every round either tank's weapons load, fired as a tracer from above it,
+/// at the other tank and into the sky, where its trail and streak have room to grow. Each is a shot
+/// of its own, as a weapon's are: a round with no identity reports no strike, so it marks nothing.
+fn fire_every_round(app: &mut App) {
+    let world = app.world_mut();
+    let tanks: Vec<(Entity, Vec3)> = world
+        .query_filtered::<(Entity, &Position), With<Tank>>()
+        .iter(world)
+        .map(|(tank, position)| (tank, position.0))
+        .collect();
+    let [first, second] = tanks[..] else {
+        panic!("the offline battle stands two tanks, not {}", tanks.len());
+    };
+    for ((shooter, at), (target, _)) in [(first, second), (second, first)] {
+        let (low, high) = crate::ballistics::armour_set::live_box(world, target)
+            .expect("the target carries its armour set");
+        let muzzle = at + Vec3::Y * 4.0; // Fixture: clear of the shooter.
+        let combatant = *world
+            .get::<CombatantId>(shooter)
+            .expect("a tank stands with its identity");
+        let mut rounds = Vec::new();
+        let mut weapons = world.query::<(&Weapon, &WeaponIndex, &TankRoot)>();
+        for (weapon, slot, _) in weapons.iter(world).filter(|(.., root)| root.0 == shooter) {
+            for (index, loaded) in weapon.rounds.iter().enumerate() {
+                let source = ShotSource {
+                    tank: shooter,
+                    weapon: slot.0,
+                    round: index as u8,
+                };
+                rounds.push((loaded.round, weapon.fire_cycle.mechanism(), source));
+            }
+        }
+        let aims = [(low + high) * 0.5 - muzzle, Vec3::new(1.0, 1.0, 0.0)];
+        let mut fire_tick = 0;
+        for (round, mechanism, source) in &rounds {
+            for aim in aims {
+                fire_tick += 1;
+                world.trigger(FireShell::of_round(
+                    round,
+                    muzzle,
+                    muzzle,
+                    Dir3::new(aim).expect("the tanks stand apart"),
+                    *mechanism,
+                    true,
+                    Some(*source),
+                    Some(ShotId {
+                        combatant,
+                        weapon: source.weapon as u8,
+                        fire_tick,
+                    }),
+                ));
+            }
+        }
+    }
+}
+
+/// A BATTLE DRAWS NOTHING THE WARM-UP LACKS: every mesh a second of one shows (the ground, the
+/// constructions, a tank of every shipped kind at every level of detail, their belts and shadow
+/// ribbons, each round with its flash, smoke, trail and streak, and the marks it leaves) has its
+/// pipelines among the specimens, and every kind's shoe is baked for the prints. The player relies
+/// on it: one that is not there is a freeze, or a missing object, in the middle of a match. Mutant:
+/// a module that no longer observes `Add<Rig>`, a specimen made another way than the live mesh, or
+/// a warm-up of the lineup's first kind alone.
+///
+/// AND IT LOADS EACH VIEW GLB ONCE: a second load replaces the scene of every tank that stands, and
+/// the player sees its view torn down and built again. Mutant: a module that asks for a label of a
+/// glb another asks for whole (`kind::look::ViewGlb`).
+///
+/// AND EVERY TANK LANDS WHOLE: a surface whose maps have not loaded is not drawn, and the player sees
+/// a tank without its plates. Mutant: a map asked for as a tank is dressed.
+///
+/// Not held here: what a construction draws as it breaks and what the damage camera draws, which
+/// are held against their specimens beside them, and the optic's mask, a UI node.
+#[test]
+fn a_battle_draws_nothing_the_warm_up_lacks() {
+    let _lease = BOOT_LEASE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut app = drawn_battle();
+    app.update();
+    let world = app.world_mut();
+    let standing = world.query::<&Tank>().iter(world).count();
+    assert_eq!(standing, 0, "the first frame asks, and no tank stands yet");
+    let waited_for: Vec<_> = (world.resource::<PresentationLoads>().0.iter())
+        .map(|(_, load)| load.clone())
+        .collect();
+    load(&mut app);
+    for (_, look) in app.world().resource::<Looks>().made() {
+        assert!(
+            crate::track_prints::baked(app.world(), look.shoe()),
+            "a kind the lineup fields would bake its shoe in the middle of a match"
+        );
+    }
+    let surfaces = app.world().resource::<Assets<TankSurfaceMaterial>>();
+    let maps: Vec<_> = (surfaces.iter())
+        .flat_map(|(_, surface)| surface.extension.images())
+        .filter(|map| map.path().is_some()) // The stand-in is no file's.
+        .collect();
+    assert!(!maps.is_empty(), "the tanks stand undressed");
+    for map in maps {
+        assert!(
+            waited_for.contains(&map.clone().untyped()),
+            "no tank waits for {:?}, which it wears",
+            map.path()
+        );
+    }
+
+    app.world_mut().spawn(Rig::fixture());
+    app.update();
+    let world = app.world_mut();
+    let camera = world
+        .query_filtered::<Entity, With<PlayerView>>()
+        .single(world)
+        .expect("one player's view");
+    let specimens: Vec<Entity> = world
+        .query_filtered::<Entity, With<Specimen>>()
+        .iter(world)
+        .collect();
+    // Nothing here sheds small rubble or opens the damage camera.
+    for unseen in ["CrumbTable", "GlowMaterial"] {
+        let mut worn = specimens.iter().filter_map(|&mesh| worn(world, mesh));
+        assert!(
+            worn.any(|material| material.contains(unseen)),
+            "no specimen wears a {unseen}"
+        );
+    }
+    let mut lights = world.query::<(&PointLight, &LightProfile)>();
+    assert!(
+        lights.iter(world).any(|(light, &profile)| {
+            light.shadow_maps_enabled && profile == LightProfile::BattlefieldMuzzleFlash
+        }),
+        "the shadows of a muzzle's light are pipelines of their own, and it has no specimen"
+    );
+    let warm: HashSet<Asked> = specimens
+        .iter()
+        .filter_map(|&mesh| Asked::of(world, camera, mesh))
+        .collect();
+
+    start_fixed_clock(&mut app);
+    let mut drawn = HashSet::new();
+    let mut cold: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let settled = crate::sim_tick::ticks(Duration::from_millis(500));
+    for tick in 0..settled + crate::sim_tick::seconds(1) {
+        if tick == settled {
+            fire_every_round(&mut app);
+        }
+        app.update();
+        let world = app.world_mut();
+        let shown: Vec<Entity> = world
+            .query_filtered::<(Entity, &InheritedVisibility), (With<Mesh3d>, Without<Specimen>)>()
+            .iter(world)
+            .filter(|(_, visibility)| visibility.get())
+            .map(|(mesh, _)| mesh)
+            .collect();
+        for mesh in shown {
+            let Some(material) = worn(world, mesh) else {
+                continue; // A mesh with no material is not drawn.
+            };
+            let asked = Asked::of(world, camera, mesh)
+                .unwrap_or_else(|| panic!("add {material} to `MATERIALS`"));
+            if drawn.insert(asked.clone()) && !warm.iter().any(|specimen| specimen.covers(&asked)) {
+                let named = name(world, mesh).map(str::to_owned);
+                cold.insert(format!("{material} at tick {tick}: {asked:?}"), named);
+            }
+        }
+    }
+    assert!(cold.is_empty(), "no specimen has these: {cold:#?}");
+    let loads = app.world().resource::<GlbLoads>().0.lock();
+    let loads = loads.expect("no load panics while it counts");
+    let rounds = crate::rounds::BodyModel::shipped().iter();
+    let rounds = rounds.map(|model| model.scene.to_owned());
+    let tanks = crate::kind::shipped_ids().map(view_file);
+    for glb in rounds.chain(tanks) {
+        assert!(loads.contains_key(&glb), "this battle never loaded {glb}");
+    }
+    assert!(
+        loads.values().all(|&count| count == 1),
+        "each view glb is loaded once: {loads:?}"
+    );
+    for (material, _) in MATERIALS {
+        let material = material();
+        assert!(
+            drawn
+                .iter()
+                .any(|asked| asked.pipeline.material == material),
+            "this battle drew no {material}, so it holds nothing about it"
+        );
+    }
+}
+
+/// Everything hanging under `root`, itself included.
+fn under(world: &World, root: Entity) -> Vec<Entity> {
+    let mut nodes = vec![root];
+    let mut next = 0;
+    while let Some(&node) = nodes.get(next) {
+        nodes.extend(world.get::<Children>(node).into_iter().flatten().copied());
+        next += 1;
+    }
+    nodes
+}
+
+/// The paints of those surfaces of `nodes` that wear one.
+fn paints(world: &World, nodes: &[Entity]) -> Vec<Vec4> {
+    let surfaces = world.resource::<Assets<TankSurfaceMaterial>>();
+    (nodes.iter())
+        .filter_map(|&node| world.get::<MeshMaterial3d<TankSurfaceMaterial>>(node))
+        .map(|worn| surfaces.get(&worn.0).expect("a drawn mesh's material"))
+        .map(|surface| surface.extension.params.paint)
+        .filter(|&paint| paint != Vec4::ZERO)
+        .collect()
+}
+
+/// The view glb of the tank folder `id`, under the asset root.
+fn view_file(id: &str) -> String {
+    crate::kind::folder_file(id, certificate::TrioMember::View.suffix())
+}
+
+/// Two shipped kinds that wear different paints.
+fn two_paints() -> Lineup {
+    let paint = |kind: &Kind| crate::tank_surface::Livery::load(kind.id()).drawn_paint();
+    let first = (crate::kind::shipped_kinds().next()).expect("a tank folder ships");
+    let second = crate::kind::shipped_kinds()
+        .find(|kind| paint(kind) != paint(first))
+        .expect("the fixture needs two kinds of different paint");
+    let ids = [first.id(), second.id()];
+    Lineup::named("fixture", ids, crate::kind::shipped())
+}
+
+/// EACH TANK IS DRAWN FROM ITS OWN KIND'S FILES, with two kinds in one client's world: its scene,
+/// the shoe its belts repeat, its levels of detail and its paint. The player tells one tank from
+/// another by them. Mutant: a view resource that holds one tank's, or a cache keyed by what two
+/// kinds share. What two kinds of one link count would share is held by
+/// `track::belt_draw::tests::two_shoes_of_one_count_share_no_mesh_material_or_eviction`: the
+/// shipped counts differ.
+#[test]
+fn two_kinds_in_one_world_are_each_drawn_from_their_own_file() {
+    let _lease = BOOT_LEASE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut app = drawn_battle();
+    app.insert_resource(two_paints());
+    load(&mut app);
+
+    let world = app.world_mut();
+    let tanks: Vec<(Entity, Kind)> = world
+        .query_filtered::<(Entity, &Kind), With<Tank>>()
+        .iter(world)
+        .map(|(tank, kind)| (tank, kind.share()))
+        .collect();
+    let ids: HashSet<&str> = tanks.iter().map(|(_, kind)| kind.id()).collect();
+    assert_eq!(
+        (tanks.len(), ids.len()),
+        (2, 2),
+        "two tanks of two kinds stand"
+    );
+
+    let world = app.world();
+    let server = world.resource::<AssetServer>();
+    // The file an asset was read from; `None` for one made at runtime.
+    let file_of = |asset: bevy::asset::UntypedAssetId| {
+        let path = server.get_path(asset)?;
+        Some(path.path().to_str().expect("an asset path").to_owned())
+    };
+    for (tank, kind) in &tanks {
+        let id = kind.id();
+        let own = Some(view_file(id));
+        let nodes = under(world, *tank);
+        let scene = world.get::<WorldAssetRoot>(*tank).expect("a shown tank");
+        assert_eq!(file_of(scene.0.id().untyped()), own, "{id}: its scene");
+        let look = world.get::<Look>(*tank).expect("a shown tank has its look");
+        let levels = certificate::load(&crate::assets::asset_root(), id).chains;
+
+        let (mut belts, mut reduced) = (0, 0);
+        for &node in &nodes {
+            if let Some(mesh) = world.get::<Mesh3d>(node)
+                && let Some(file) = file_of(mesh.0.id().untyped())
+            {
+                assert_eq!(Some(file), own, "{id}: a mesh it is drawn with");
+            }
+            if let Some(level) = world.get::<GeometryLodLevel>(node) {
+                let chain = level.chain();
+                let certified = levels.get(chain.key());
+                assert_eq!(
+                    certified.map(|certified| certified.radius_m),
+                    Some(chain.chain().radius_m),
+                    "{id}: `{}`, a level's chain, is its own certificate's",
+                    chain.key()
+                );
+                reduced += 1;
+            }
+            if let Some(belt) = world.get::<ShoeBelt>(node) {
+                let shoe = belt.shoe().id();
+                assert_eq!(file_of(shoe.untyped()), own, "{id}: its belts' shoe");
+                assert_eq!(shoe, look.shoe().id(), "{id}: one shoe for look and belts");
+                belts += 1;
+            }
+        }
+        assert_eq!(belts, 2, "{id}: a belt a side");
+        assert!(reduced > 0, "{id}: no level of detail stands");
+
+        let paint = crate::tank_surface::Livery::load(id).drawn_paint();
+        let drawn = paints(world, &nodes);
+        assert!(
+            !drawn.is_empty() && drawn.iter().all(|&drawn| drawn == paint),
+            "{id}: its painted surfaces wear its own livery"
+        );
+    }
+}

@@ -232,7 +232,8 @@ quadrature.
 Known differences between the channels, none tuned:
 
 - **Friction on a loose piece** is Avian's Coulomb at the pair's μ, not a belt element's strain,
-  and no rolling resistance acts on it.
+  and no rolling resistance acts on it. It gives its whole strength at once, as the solid's
+  `strength_slide_m` of zero does on standing matter; a solid's slide above zero would not reach it.
 - **The load is a ceiling on a loose piece.** The support presses standing matter with the law's
   load; the run's rows return what the contact asks for up to it. A piece clear of the belt at every
   row returns less, and so does a chunk that yields (`debris::press`), whose bound holds all its
@@ -351,6 +352,10 @@ lateral pressure through a cubic profile.
   runners (`.agents/scratch/pin-need-verdict-2026-12-25.md`; the arm without the pin shared the load
   by station, the next entry, except where a line names another; the form that landed is not in
   these figures):
+  - *It trapped tanks for good* (MEASURED, #504). A held piece was ground to the hull too, and the
+    hull's own push was no part of the test, so a tank could keep its own obstacle in place. In the
+    shuttle over the hall's and the house's rubble 4 of 36 tank drives stood 119 to 137 s at full
+    throttle; with every piece let go at 90 s, the same four starts drove off within a second.
   - *The verdict alternated* under a moving track, 7.6 to 17.3 changes a second in the shuttle drive
     (DERIVED from the counts), and a tank waking on rubble was bumped up to 0.211 m, against 0.022.
   - *A held piece resisted the turn.* The pivot that prompted the question reached 0.92 of its angle
@@ -372,8 +377,11 @@ lateral pressure through a cubic profile.
   - *What is worse without it.* The fastest piece on the heap reached 11.2 m/s against 6.5, rigid
     overlap in the yard 0.24 m against 0.08, and the worst shuttle start ran 143 ticks over budget
     against 66.
-  - *Open* until timber breaks under a press (#436): a plank lying on bricks can jump under a
-    creeping tank, and a plank under a parked track buzzes and keeps the tank awake.
+  - *What is left.* A board under a parked track slides 19 cm in 29 s and keeps the tank awake; the
+    owner accepted it on 2026-12-26 as imperceptible in battle. One heap start of nine never rests.
+    Both are MEASURED on this form, on ground that still gave its whole strength at once
+    (`.agents/scratch/rubble-fresh-look-2026-12-26.md`). A plank lying on bricks can jump under a
+    creeping tank until timber breaks under a press (#436).
 - **Other ways to share a piece's load between its rows.** A share fixed for each station before the
   solve, by the lever rule along the hull, was built first: a station whose rows were clear of the
   belt lost its share, up to a third of the load on a tilted piece (DERIVED), and two corners of one
@@ -388,6 +396,11 @@ lateral pressure through a cubic profile.
   asks for, would hold the centre too; it has to carry each row's place and the load's moment into
   every substep and still say what a load outside the bearing feet does, which costs more than the
   centre's error (*Known differences*).
+- **Ground that remembers its force under a long piece.** The engine starts a pair of more than four
+  manifolds from nothing each step, and ground gives one a triangle, so a 29.6 kg board pressed at one
+  end returned 0.12 to 0.18 of the law's load. Two forms that kept the force returned 0.83 to 0.96,
+  and the board's ends moved 32 to 136 mm in 5 s against 34 (MEASURED,
+  `.agents/scratch/rubble-fresh-look-2026-12-26.md`).
 - **Belt segments, with side plates meeting pieces.** 0.3 m sprung slabs over the wheels' travel,
   their outer faces on the droop envelope, the sampled support shadowing the ground beside a piece
   across the whole shoe. On the house heap they shook pieces back and forth under the belt and

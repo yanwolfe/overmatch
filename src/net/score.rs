@@ -149,7 +149,7 @@ fn credit(victim: CombatantId, cause: KnockoutCause) -> Credit {
     }
 }
 
-/// The mode's respawn wait ([`super::battle_mode::BattleMode`]) in authority ticks.
+/// The mode's respawn wait ([`crate::battle_mode::BattleMode`]) in authority ticks.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RespawnWait {
     ticks: TickSpan,
@@ -489,25 +489,33 @@ mod tests {
     /// standings survive tank removal and respawn. Fixture identities distinguish those cases.
     #[test]
     fn standings_start_at_combat_participation_and_outlive_its_tanks() {
+        use super::super::admission::loadout::Loadout;
         use super::super::protocol::NetTank;
         use lightyear::prelude::server::ClientOf;
         let mut app = App::new();
         app.init_resource::<ShotClock>();
-        super::super::server::install_battle(
-            &mut app,
-            super::super::battle_mode::BattleMode::shipped(),
-        );
+        super::super::server::install_battle(&mut app, crate::battle_mode::BattleMode::shipped());
         let board = app
             .world_mut()
             .spawn((Scoreboard::default(), BattleState::default()))
             .id();
         let waiting = app
             .world_mut()
-            .spawn((NetTank, CombatantId(1), CombatantLife(0)))
+            .spawn((
+                NetTank,
+                crate::kind::fixture().share(),
+                CombatantId(1),
+                CombatantLife(0),
+            ))
             .id();
         let present_at_start = app
             .world_mut()
-            .spawn((NetTank, CombatantId(2), CombatantLife(0)))
+            .spawn((
+                NetTank,
+                crate::kind::fixture().share(),
+                CombatantId(2),
+                CombatantLife(0),
+            ))
             .id();
         assert!(
             app.world().get::<Scoreboard>(board).unwrap().0.is_empty(),
@@ -518,8 +526,12 @@ mod tests {
             app.world().get::<Scoreboard>(board).unwrap().outcome(),
             BattleOutcome::NoContest
         );
-        app.world_mut()
-            .spawn((RemoteId(PeerId::Netcode(1)), Connected, ClientOf));
+        app.world_mut().spawn((
+            RemoteId(PeerId::Netcode(1)),
+            Connected,
+            ClientOf,
+            Loadout::of(crate::kind::fixture()),
+        ));
         app.world_mut().run_schedule(FixedUpdate);
         assert_eq!(
             app.world().get::<Scoreboard>(board).unwrap().outcome(),
@@ -528,12 +540,21 @@ mod tests {
         );
         let fighter = app
             .world_mut()
-            .spawn((NetTank, CombatantId(3), CombatantLife(0)))
+            .spawn((
+                NetTank,
+                crate::kind::fixture().share(),
+                CombatantId(3),
+                CombatantLife(0),
+            ))
             .id();
         app.world_mut().despawn(present_at_start);
         app.world_mut().despawn(fighter);
-        app.world_mut()
-            .spawn((NetTank, CombatantId(3), CombatantLife(1)));
+        app.world_mut().spawn((
+            NetTank,
+            crate::kind::fixture().share(),
+            CombatantId(3),
+            CombatantLife(1),
+        ));
         let standings = &app.world().get::<Scoreboard>(board).unwrap().0;
         assert_eq!(
             standings.len(),

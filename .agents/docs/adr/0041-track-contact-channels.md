@@ -48,11 +48,16 @@ in *Why*, of a custom piece reaction law; and that the boundary is a collider's 
 on the run's layer being the exception. The rest stays superseded with the soft run, whose compliant
 contact and fork patch stay deleted.
 
-The verdict alternated under a moving track, and what pinning was kept for, a hull standing at its
-sprung height on a flat bed of loose pieces, the whole load gives (measured with each station's part
-fixed before the solve, the form before this one). On heaps the hull rides lower
-without it, for a cause not traced. The measurements, the costs and two open faults of planks, which
-wait for breaking timber (#436), are the design doc's, under *Pinning*.
+The verdict alternated under a moving track, and a held piece against the hull was a wall the tank
+kept in place itself, which trapped tanks for good (#504). What pinning was kept for, a hull standing
+at its sprung height on a flat bed of loose pieces, the whole load gives (measured with each
+station's part fixed before the solve, the form before this one).
+
+What is left: on heaps the hull rides lower, for a cause not traced; a board under a parked track
+slides about 20 cm in half a minute, which the owner accepted on 2026-12-26 as imperceptible in
+battle; one heap start of nine never rests; and a plank on bricks can jump under a creeping tank
+until timber breaks (#436). The measurements and the costs are the design doc's
+(`.agents/docs/design/track-model/track-contact.md`), under *Pinning*.
 
 ## Decision
 

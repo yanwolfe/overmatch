@@ -292,9 +292,12 @@ pub(super) fn hash_tank_state(state: &TankState) -> TankStateHash {
         for (side_index, side) in elements.sides.iter().enumerate() {
             hel.write_u8(side_index as u8);
             hel.write_u32(side.strain.len() as u32);
-            for (element, (&strain, &dwell)) in side.strain.iter().zip(&side.dwell).enumerate() {
+            for (element, ((&strain, &slid), &dwell)) in
+                (side.strain.iter().zip(&side.slid).zip(&side.dwell)).enumerate()
+            {
                 hel.write_u32(element as u32);
                 hel.write_vec3(strain);
+                hel.write_f32(slid);
                 hel.write_u8(dwell);
             }
         }
@@ -516,6 +519,7 @@ pub(crate) fn canonical_tank_state_digest(state: &TankState) -> CanonicalTankSta
 mod tests {
     use super::*;
     use crate::tank::WeaponState;
+    use crate::track::transmission::{Detent, SteerState};
 
     /// The streaming hasher is FNV-1a 64 over little-endian bytes, so an offline tool re-derives
     /// every trace hash: the published vector for `"a"` (0xaf63dc4c8601ec8c) and a u32 fed as its
@@ -578,14 +582,16 @@ mod tests {
         TankTransmission(crate::track::transmission::TransmissionState {
             gear: 5,
             shift_ticks: 3,
-            steer_step: 2,
+            steer: SteerState::Geared {
+                detent: Some(Detent::Tight),
+                neutral_hold: true,
+            },
             reverse: true,
             park: true,
             brake_pedal: 0.5,
             omega_e: 250.0,
             clutch: crate::track::transmission::ClutchState::Out,
             reversal_hold_ticks: 11,
-            mean_hold: true,
             launch: crate::track::transmission::LaunchState::Locked,
         })
     }
@@ -866,7 +872,7 @@ mod tests {
             (t.drv, t.srv, t.rld, t.rec, t.blt)
         );
 
-        // Elements: strain and force-affecting contact lifetime are exact state, ordered by side
+        // Elements: strain, slide and force-affecting contact lifetime are exact state, ordered by side
         // then flat material `force_cell * lateral_points + column`, and localize to the `elm` stream.
         let elements = TrackGripElements::for_links(2, 3);
         let (gate, servos) = (test_weapon_gate(), test_servos());
@@ -906,6 +912,14 @@ mod tests {
                 strain_hash.trn,
             )
         );
+
+        let mut slid = elements.clone();
+        slid.sides[1].slid[4] = 1.0;
+        let slid_hash = hash_tank_state(&TankState {
+            elements: Some(&slid),
+            ..state
+        });
+        assert_ne!(base.elm, slid_hash.elm);
 
         let mut dwell = elements.clone();
         dwell.sides[0].dwell[0] = 1;
@@ -951,7 +965,8 @@ mod tests {
         assert_ne!(baseline, hash(&gate), "work anchor");
     }
 
-    /// Every field in the authoritative field inventory affects the exact transmission stream.
+    /// Every field in the authoritative field inventory affects the exact transmission stream, how
+    /// far a turn holds a belt behind among them: two runs whose turns alone part have diverged.
     #[test]
     fn transmission_inventory_fields_all_affect_hash() {
         let (p, q, lv, av, drive, sim) = sample();
@@ -961,7 +976,10 @@ mod tests {
         let mut variants = [base; 11];
         variants[0].0.gear = variants[0].0.gear.wrapping_add(1);
         variants[1].0.shift_ticks = variants[1].0.shift_ticks.wrapping_add(1);
-        variants[2].0.steer_step = variants[2].0.steer_step.wrapping_add(1);
+        variants[2].0.steer = SteerState::Geared {
+            detent: Some(Detent::Wide),
+            neutral_hold: true,
+        };
         variants[3].0.reverse = !variants[3].0.reverse;
         variants[4].0.park = !variants[4].0.park;
         variants[5].0.brake_pedal = f32::from_bits(variants[5].0.brake_pedal.to_bits() ^ 1);
@@ -969,7 +987,10 @@ mod tests {
         variants[7].0.clutch = crate::track::transmission::ClutchState::Slip;
         variants[8].0.reversal_hold_ticks = variants[8].0.reversal_hold_ticks.wrapping_add(1);
 
-        variants[9].0.mean_hold = !variants[9].0.mean_hold;
+        variants[9].0.steer = SteerState::Geared {
+            detent: Some(Detent::Tight),
+            neutral_hold: false,
+        };
         variants[10].0.launch = crate::track::transmission::LaunchState::TakingUp;
 
         for (index, variant) in variants.iter().enumerate() {
@@ -979,6 +1000,12 @@ mod tests {
                 "transmission inventory field {index} was not hashed"
             );
         }
+        let [half, more] = [0.5_f32, 0.5_f32.next_up()].map(|behind| {
+            let mut turning = base;
+            turning.0.steer = SteerState::ClutchBrake { behind };
+            hash_sample((p, q, lv, av), &drive, &grip, &turning, &sim).trn
+        });
+        assert_ne!(half, more, "a held belt was not hashed");
     }
 
     /// `rounds_fired` derives tracer cadence and gates no simulation, so the production trace's
@@ -1012,8 +1039,8 @@ mod tests {
         assert_eq!(
             base,
             CanonicalTankStateDigest {
-                simulation: 5_620_450_838_429_598_386,
-                rollback: 3_536_685_054_590_397_164,
+                simulation: 8_840_852_743_195_764_146,
+                rollback: 7_924_967_100_065_183_757,
                 position: 5_276_285_167_157_175_194,
                 rotation: 5_407_327_877_548_523_030,
                 linear_velocity: 8_825_002_124_784_658_797,
@@ -1023,8 +1050,8 @@ mod tests {
                 weapon_gate: 18_442_197_694_147_503_009,
                 recoil: 12_037_784_973_900_930_602,
                 belts: 16_317_528_332_690_472_771,
-                transmission: 642_610_626_414_265_683,
-                elements: 6_815_987_066_798_852_301,
+                transmission: 5_312_485_718_725_361_891,
+                elements: 3_439_894_736_074_931_213,
                 rounds_fired: 17_086_694_953_553_481_862,
             }
         );

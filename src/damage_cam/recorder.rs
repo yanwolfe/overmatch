@@ -13,9 +13,10 @@
 //!
 //! A recorded shell is born with its [`ShotRecording`]. After each march step the shell notes every
 //! tank its new marks touch ([`MarchRecorder::note`]): an encounter opened has the tank's
-//! components' pools read there. Runtime marks carry their immutable contact-time hull frames;
-//! [`pose_struck`] fills frames for standalone static fixtures and reads servo angles before
-//! damage consequences can detach a turret. A shell that despawns hands its
+//! components' pools read there. A mark a crossing's playback logs carries its immutable
+//! contact-time hull frame; [`pose_struck`] gives every other mark (a burst or a witness box met
+//! in open air) the frame its tick ends on, and reads servo angles before damage consequences can
+//! detach a turret. A shell that despawns hands its
 //! logs to the [`ShotRecorder`] ([`keep_spent`]), so a record never depends on how long the shell
 //! lives.
 //!
@@ -49,7 +50,8 @@ use crate::damage::{
     Ammo, CrewStation, DamageConsequences, Dead, KnockoutCause, KnockoutReason, TankKnockedOut,
     TankKnockout, TankVolumes, VolumeOf,
 };
-use crate::spec::{FireMechanism, TankSpecHandle};
+use crate::kind::Kind;
+use crate::spec::FireMechanism;
 use crate::state::{GameplaySet, SimPhase};
 use crate::tank::{Rig, Weapon, rig_world_pose};
 use crate::{ClientReplica, CombatantId, CombatantLife, ShotClock, ShotId};
@@ -150,8 +152,9 @@ struct Struck {
     from: usize,
     /// Its components and the pool units each held when the encounter opened.
     boxes: Vec<(Entity, u32)>,
-    /// `(first mark, hull frame)` per sampled contact; standalone static fixtures are unposed
-    /// until the post-march recorder reads their frame.
+    /// `(first mark, hull frame)` in mark order. A mark logged outside a crossing's playback is
+    /// `None` until [`pose_struck`], in the same tick; one march step can log it before or after a
+    /// framed one.
     frames: Vec<(usize, Option<HullFrame>)>,
     /// `None` until [`pose_struck`] reads the live tank's servos.
     servo_deg: Option<BTreeMap<String, f32>>,
@@ -174,7 +177,6 @@ impl ShotRecording {
                     .zip(fire.shooter)
                     .and_then(|(weapon, source)| weapon.rounds.get(usize::from(source.round)))
                     .map_or_else(String::new, |round| round.key.clone()),
-                vehicle: None,
             },
             shot: fire.shot,
             struck: Vec::new(),
@@ -364,8 +366,8 @@ fn keep_spent(
     });
 }
 
-/// The game's damage model: fill standalone static frames and read each struck tank's servo
-/// angles the first time. Runtime contact frames are already carried by immutable playback.
+/// The game's damage model: fill every frame this tick's marks left open and read each struck
+/// tank's servo angles the first time.
 fn pose_struck(world: &mut World) {
     world.resource_mut::<ShotRecorder>().unposed = false;
     let mut live = world.query::<&ShotRecording>();
@@ -381,7 +383,7 @@ fn pose_struck(world: &mut World) {
         )
         .flat_map(|recording| &recording.struck)
     {
-        if struck.servo_deg.is_none() || matches!(struck.frames.last(), Some((_, None))) {
+        if struck.servo_deg.is_none() || struck.frames.iter().any(|(_, frame)| frame.is_none()) {
             *tanks.entry(struck.tank).or_default() |= struck.servo_deg.is_none();
         }
     }
@@ -404,8 +406,8 @@ fn pose_struck(world: &mut World) {
         else {
             return;
         };
-        if let Some((_, slot @ None)) = struck.frames.last_mut() {
-            *slot = *frame;
+        for (_, slot) in &mut struck.frames {
+            *slot = slot.or(*frame);
         }
         if let Some(servo_deg) = servo_deg {
             struck.servo_deg.get_or_insert_with(|| servo_deg.clone());
@@ -420,9 +422,8 @@ fn pose_struck(world: &mut World) {
     }
 }
 
-/// The game's damage model: the hull frame of `tank` where the march's live clock posed its armour
-/// set (a standalone static fixture, with no interval history): from its body's pose, before
-/// consequences can detach its parts.
+/// The game's damage model: the hull frame of `tank` at the end of the march's tick, from its
+/// body's pose, before consequences can detach its parts.
 fn hull_frame(world: &mut World, tank: Entity) -> Option<HullFrame> {
     let hull = world.get::<Rig>(tank)?.hull;
     let (position, rotation) = (
@@ -549,7 +550,7 @@ fn finish_records(world: &mut World) {
 }
 
 /// The record of `recording`'s round in encounter `struck`, its logs `log`; `None` where the tank
-/// is gone, a frame was never posed, or the encounter opens no pen cam.
+/// is gone or the encounter opens no pen cam.
 fn recorded(
     world: &World,
     recording: &ShotRecording,
@@ -557,11 +558,10 @@ fn recorded(
     log: &ShotLog,
 ) -> Option<RecordedShot> {
     world.get_entity(struck.tank).ok()?;
-    let frames = struck
-        .frames
-        .iter()
+    let frames: Vec<_> = (struck.frames.iter())
         .map(|&(mark, frame)| Some((mark, frame?)))
-        .collect::<Option<Vec<_>>>()?;
+        .collect::<Option<_>>()
+        .expect("the game's damage model poses every mark on a live tank in the tick that logs it");
     let hull = frames.first().map(|(_, frame)| frame.pose());
     let servo_deg = struck
         .servo_deg
@@ -577,12 +577,8 @@ fn recorded(
     );
     let mut report = record::report_from(world, &tank, log, &recording.facts)?;
     report.killed = struck.killed;
-    if report.vehicle.is_none() {
-        report.vehicle = world
-            .get::<TankSpecHandle>(struck.tank)
-            .and_then(|spec| spec.0.path())
-            .map(|path| path.path().to_string_lossy().into_owned());
-    }
+    let kind = (world.get::<Kind>(struck.tank)).expect("a tank comes with its Kind, in one batch");
+    report.vehicle = Some(kind.file().to_owned());
     let life = world
         .get::<CombatantId>(struck.tank)
         .zip(world.get::<CombatantLife>(struck.tank))

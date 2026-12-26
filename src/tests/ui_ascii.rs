@@ -53,6 +53,8 @@ const BARLOW_TEXT_FILES: &[&str] = &[
     "src/hud.rs",
     "src/crew_ui.rs",
     "src/drive_hud.rs",
+    // The turn line the drive HUD renders.
+    "src/track/transmission/steering.rs",
     // Builds the display row's values — the one place a rendered string is derived from an OS
     // string rather than written here, which is why it carries a sanitizer.
     "src/settings/displays.rs",
@@ -78,6 +80,7 @@ const BARLOW_TEXT_FILES: &[&str] = &[
     "src/net/spawn_map.rs",
     // The Join menu: its own labels, and the reasons the other files compose for it.
     "src/net/matchmaking/lobby_ui.rs",
+    "src/garage.rs",
     "src/net/matchmaking/picker.rs",
     "src/net/matchmaking/ticket.rs",
     "src/net/matchmaking/worker.rs",

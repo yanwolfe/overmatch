@@ -4,7 +4,7 @@
 //!
 //! Releases are in tick order, arrival order within a tick. Entries are wire facts rather than
 //! entity mappings, so a despawn cannot strand them: the consumer resolves the subject at release.
-//! `CursorQueue::CAP` bounds retained facts. Public paths use their own buffer on the same cursor;
+//! [`CAP`] bounds retained facts. Public paths use their own buffer on the same cursor;
 //! owner-private hit cues have a separate receiver.
 
 use std::collections::VecDeque;
@@ -16,6 +16,10 @@ use lightyear::core::tick::Tick;
 fn crossed(event: Tick, cursor_tick: Tick, overstep: f64) -> bool {
     f64::from(event - cursor_tick) <= overstep
 }
+
+/// Resolution: the most shots a queue of presentation holds, to bound its memory while the cursor
+/// stalls or a shooter does not arrive. A full queue visibly omits its oldest cosmetic.
+pub(super) const CAP: usize = 256;
 
 /// Bounded hold of tick-stamped announcements awaiting the interpolation cursor.
 #[derive(Debug)]
@@ -32,15 +36,10 @@ impl<T> Default for CursorQueue<T> {
 }
 
 impl<T> CursorQueue<T> {
-    /// Resolution: 256 exceeds a 30-combatant x 2-weapon volley (60 fires, DERIVED),
-    /// below the dedup allocation (`client::SeenShots::CAP`). Eviction visibly omits the oldest
-    /// cosmetic.
-    const CAP: usize = 256;
-
     /// Hold one announcement. Returns the oldest entry evicted when the bound is hit.
     pub(super) fn hold(&mut self, tick: Tick, payload: T) -> Option<(Tick, T)> {
         self.held.push_back((tick, payload));
-        (self.held.len() > Self::CAP)
+        (self.held.len() > CAP)
             .then(|| self.held.pop_front())
             .flatten()
     }
@@ -146,11 +145,11 @@ mod tests {
     #[test]
     fn capacity_evicts_the_oldest_entry_only() {
         let mut queue = CursorQueue::default();
-        for index in 0..CursorQueue::<usize>::CAP {
+        for index in 0..CAP {
             assert!(queue.hold(Tick(1_000 + index as u32), index).is_none());
         }
         let evicted = queue.hold(Tick(9_999), usize::MAX);
         assert_eq!(evicted, Some((Tick(1_000), 0)), "the oldest entry evicts");
-        assert_eq!(queue.len(), CursorQueue::<usize>::CAP);
+        assert_eq!(queue.len(), CAP);
     }
 }

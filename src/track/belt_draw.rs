@@ -46,10 +46,9 @@
 //!
 //! A rung's repeated mesh is its shoe's vertices and indices times the link count: DERIVED ~71 MB
 //! for all five rungs of both sides of a 97-link belt (the shipped shoe's MEASURED vertex and
-//! index counts, an ASSUMED 52-byte vertex), ~26 MB of it rung 0. Every belt of one count shares
-//! them ([`BeltMeshes`]). They are built on the main thread, one rung and side at a time, on the
-//! first frame a belt of that count draws that rung, and dropped with the last table of that
-//! count.
+//! index counts, an ASSUMED 52-byte vertex), ~26 MB of it rung 0. Every belt of one shoe and count
+//! shares them ([`BeltMeshes`]). They are built on the main thread, one rung and side at a time, on
+//! the first frame such a belt draws that rung, and dropped with the last such belt.
 //!
 //! Vertex pulling (the link read as `vertex_index / V` off one copy of the shoe) does not remove
 //! the cost on bevy 0.20.1's material path: `DrawMesh` draws exactly the mesh's own index range
@@ -98,7 +97,9 @@ use bevy::shader::ShaderRef;
 
 use super::link_view::{BeltFrames, LinkTemplate};
 use super::side::{PerSide, Side};
+use crate::render_policy::VisualScope;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
+use crate::warm_up;
 
 /// The record that places a vertex, in the table its material binds: a belt's material link, or a
 /// crumb of small rubble (`construction::view::crumbs`).
@@ -195,6 +196,8 @@ pub(crate) fn bind_record_attribute(
 #[derive(Component)]
 #[component(immutable, on_discard = BeltDraw::release)]
 pub(crate) struct BeltDraw {
+    /// Whose repeated meshes it draws ([`LinkTemplate::id`]).
+    shoe: AssetId<Mesh>,
     page: usize,
     /// Records of `page`: the header, then one span per material link.
     block: Range<u32>,
@@ -308,17 +311,24 @@ impl BeltTable {
         let TablePage { buffer, looks, .. } = &mut self.pages[page];
         looks
             .entry(look.id())
-            .or_insert_with(|| {
-                materials.add(BeltMaterial {
-                    base: base.clone(),
-                    extension: BeltShoes {
-                        table: buffer.clone(),
-                        terrain_shadow_field: terrain_shadow.field.clone(),
-                        terrain_shadow: terrain_shadow.uniform,
-                    },
-                })
-            })
+            .or_insert_with(|| materials.add(belt_material(base, buffer.clone(), terrain_shadow)))
             .clone()
+    }
+}
+
+/// The material of belts whose shoe wears `base` and whose blocks live in `table`.
+fn belt_material(
+    base: &StandardMaterial,
+    table: Handle<ShaderBuffer>,
+    terrain_shadow: &TerrainShadow,
+) -> BeltMaterial {
+    BeltMaterial {
+        base: base.clone(),
+        extension: BeltShoes {
+            table,
+            terrain_shadow_field: terrain_shadow.field.clone(),
+            terrain_shadow: terrain_shadow.uniform,
+        },
     }
 }
 
@@ -358,38 +368,36 @@ fn write_spans(bytes: &mut [u8], block: &Range<u32>, frames: &BeltFrames) {
     }
 }
 
-/// The repeated meshes per admitted link count. Every rung is certified before anything is
-/// built. Loading shoes leave no entry; malformed loaded data refuses. Unused counts are evicted.
+/// The repeated meshes per shoe ([`LinkTemplate::id`]) and link count: two kinds may declare one
+/// count. Every rung is certified before anything is built, and malformed data refuses. Entries no
+/// belt uses are evicted.
 #[derive(Resource, Default)]
-pub(crate) struct BeltMeshes {
-    by_count: HashMap<usize, CountMeshes>,
-}
+pub(crate) struct BeltMeshes(HashMap<(AssetId<Mesh>, usize), CountMeshes>);
 
-/// A certified count and the repeated rungs its belts have drawn.
-struct CountMeshes {
+/// A shoe certified for one count, and the repeated rungs its belts have drawn.
+pub(crate) struct CountMeshes {
     /// Farthest source vertex from the canonical origin, m, for each side's bounds.
     reach: PerSide<f32>,
     rungs: Vec<PerSide<Option<Handle<Mesh>>>>,
 }
 
 impl BeltMeshes {
-    /// The mesh a belt of `count` links draws at `rung` on `side`, if it has been built; a rung
-    /// past the floor draws the floor ([`LinkTemplate::rung_mesh`]).
+    /// The mesh a belt of `count` of `template`'s links draws at `rung` on `side`, if it has been
+    /// built; a rung past the floor draws the floor ([`LinkTemplate::rung_mesh`]).
     #[cfg(test)]
-    pub(crate) fn rung(&self, count: usize, rung: usize, side: Side) -> Option<&Handle<Mesh>> {
-        let CountMeshes { rungs, .. } = self.by_count.get(&count)?;
-        rungs[rung.min(
-            rungs
-                .len()
-                .checked_sub(1)
-                .expect("a certified template includes its base shoe"),
-        )]
-        .get(side)
-        .as_ref()
+    pub(crate) fn rung(
+        &self,
+        count: usize,
+        rung: usize,
+        side: Side,
+        template: &LinkTemplate,
+    ) -> Option<&Handle<Mesh>> {
+        let CountMeshes { rungs, .. } = self.0.get(&(template.id(), count))?;
+        rungs[rung.min(template.levels() - 1)].get(side).as_ref()
     }
 
-    /// The mesh a belt of `count` links draws at `rung` on `side`, built now if no belt of that
-    /// count has drawn it yet. `None` for a count that is not [`Self::ready`].
+    /// The mesh a belt of `count` of `template`'s links draws at `rung` on `side`, built now if no
+    /// such belt has drawn it yet.
     pub(crate) fn rung_or_build(
         &mut self,
         count: usize,
@@ -397,61 +405,42 @@ impl BeltMeshes {
         side: Side,
         template: &LinkTemplate,
         meshes: &mut Assets<Mesh>,
-    ) -> Option<Handle<Mesh>> {
-        let CountMeshes { rungs, .. } = self.by_count.get_mut(&count)?;
-        let rung = rung.min(
-            rungs
-                .len()
-                .checked_sub(1)
-                .expect("a certified template includes its base shoe"),
-        );
+    ) -> Handle<Mesh> {
+        let rung = rung.min(template.levels() - 1);
+        let CountMeshes { rungs, .. } = self.certified(count, template, meshes);
         let slot = rungs[rung].get_mut(side);
         if let Some(built) = slot {
-            return Some(built.clone());
+            return built.clone();
         }
-        let source = meshes
-            .get(&template.rung_mesh(rung, side))
-            .expect("a ready count retains every loaded template shoe");
-        let mesh = repeated_shoe(source, count)
-            .expect("ready certified every rung's repeatability before any mesh was built");
+        let mesh = repeated_shoe(shoe(template, rung, side, meshes), count)
+            .expect("every rung's repeatability is certified before any mesh is built");
         let handle = meshes.add(mesh);
         *slot = Some(handle.clone());
-        Some(handle)
+        handle
     }
 
-    /// Whether belts of `count` links can be drawn: every rung's shoe loaded and repeatable. The
-    /// first answer for a count is kept ([`BeltMeshes`]); nothing is built here.
-    pub(crate) fn ready(
+    /// The entry of belts of `count` of `template`'s links, certified on the first call.
+    fn certified(
         &mut self,
         count: usize,
         template: &LinkTemplate,
         meshes: &Assets<Mesh>,
-    ) -> bool {
-        if !self.by_count.contains_key(&count) {
-            let Some(verdict) = verdict(count, template, meshes) else {
-                return false;
-            };
-            self.by_count.insert(count, verdict);
-        }
-        true
+    ) -> &mut CountMeshes {
+        (self.0.entry((template.id(), count)))
+            .or_insert_with(|| certify_template(template, count, meshes))
     }
 
-    /// Each side's reach for belts of `count` links, once [`Self::ready`].
-    fn reach(&self, count: usize, side: Side) -> Option<f32> {
-        let CountMeshes { reach, .. } = self.by_count.get(&count)?;
-        Some(*reach.get(side))
-    }
-
-    /// Drop every built count `live` does not name, and its meshes with it.
-    fn evict(&mut self, live: impl Fn(usize) -> bool) {
-        self.by_count.retain(|&count, _| live(count));
-    }
-
-    /// A fixture's meshes for belts of `count` links, one per rung, without construction any.
+    /// A fixture's meshes for belts of `count` of `template`'s links, one per rung, built from no
+    /// shoe.
     #[cfg(test)]
-    pub(crate) fn insert_fixture(&mut self, count: usize, rungs: Vec<PerSide<Handle<Mesh>>>) {
-        self.by_count.insert(
-            count,
+    pub(crate) fn insert_fixture(
+        &mut self,
+        count: usize,
+        template: &LinkTemplate,
+        rungs: Vec<PerSide<Handle<Mesh>>>,
+    ) {
+        self.0.insert(
+            (template.id(), count),
             CountMeshes {
                 reach: PerSide::default(),
                 rungs: rungs.into_iter().map(|rung| rung.map(Some)).collect(),
@@ -460,42 +449,48 @@ impl BeltMeshes {
     }
 }
 
-/// Every rung's shoe on both sides checked for belts of `count` links, before anything is built.
-/// `None` while a shoe has not loaded; malformed loaded data refuses before mesh publication.
-fn verdict(count: usize, template: &LinkTemplate, meshes: &Assets<Mesh>) -> Option<CountMeshes> {
+/// `template`'s shoe at `rung` on `side`.
+fn shoe<'a>(
+    template: &LinkTemplate,
+    rung: usize,
+    side: Side,
+    meshes: &'a Assets<Mesh>,
+) -> &'a Mesh {
+    meshes
+        .get(&template.rung_mesh(rung, side))
+        .expect("a template is read from a loaded glb, and holds every shoe it draws")
+}
+
+/// Check every rung's shoe on both sides for belts of `count` links, before anything is built from
+/// them, or refuse the view glb the shoe was read from.
+pub(crate) fn certify_template(
+    template: &LinkTemplate,
+    count: usize,
+    meshes: &Assets<Mesh>,
+) -> CountMeshes {
     let mut reach = PerSide::new(0.0_f32, 0.0_f32);
     for rung in 0..template.levels() {
         for side in Side::ALL {
-            let shoe = meshes.get(&template.rung_mesh(rung, side))?;
+            let shoe = shoe(template, rung, side, meshes);
             let (_, origin) = template.frame(side).correction_and_origin();
-            match repeatable(shoe, count).and_then(|()| canonical_reach(shoe, origin)) {
-                Ok(shoe_reach) => {
-                    let side_reach = reach.get_mut(side);
-                    *side_reach = side_reach.max(shoe_reach);
-                }
-                Err(why) => refuse(format_args!("rung {rung} {side:?}"), count, &why),
-            }
+            let shoe_reach = repeatable(shoe, count)
+                .and_then(|()| canonical_reach(shoe, origin))
+                .unwrap_or_else(|why| {
+                    panic!(
+                        "{:?}: track shoe rung {rung} {side:?} cannot be repeated {count} times \
+                         ({why}); export a CPU-readable triangle list with finite float attributes \
+                         and an addressable link count",
+                        template.shoe_mesh(Side::Right).path(),
+                    )
+                });
+            let side_reach = reach.get_mut(side);
+            *side_reach = side_reach.max(shoe_reach);
         }
     }
-    Some(CountMeshes {
+    CountMeshes {
         reach,
         rungs: vec![PerSide::new(None, None); template.levels()],
-    })
-}
-
-/// Refuse the view glb for its track shoe `which`, which no belt can repeat `count` times.
-fn refuse(which: std::fmt::Arguments<'_>, count: usize, why: &str) -> ! {
-    panic!(
-        "{}: track shoe {which} cannot be repeated {count} times ({why}); \
-         export a CPU-readable triangle list with finite float attributes and an addressable link count",
-        crate::tank::TANK_GLB_PATH,
-    )
-}
-
-/// Certify the complete decoded template before it is published to any draw consumer.
-pub(crate) fn certify_template(template: &LinkTemplate, count: usize, meshes: &Assets<Mesh>) {
-    verdict(count, template, meshes)
-        .expect("template binding waits until all base and reduced shoes have loaded");
+    }
 }
 
 /// Whether [`repeated_shoe`] can repeat `shoe` `count` times: a triangle list whose data the main
@@ -653,6 +648,25 @@ fn repeated_shoe(shoe: &Mesh, count: usize) -> Result<Mesh, String> {
     Ok(mesh)
 }
 
+/// The belts' specimens for the warm-up: every kind's shoe at each level of detail, casting, as a
+/// belt does until its shadow ribbon's first fit ([`super::shadow_proxy::ProxySide::mesh`]).
+fn show_specimens(
+    add: On<Add<warm_up::Rig>>,
+    glbs: warm_up::Glbs,
+    mut assets: BeltAssets,
+    mut commands: Commands,
+) {
+    let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
+    for (shoe, worn) in glbs.shoes(&assets.meshes) {
+        let (belt, table) = specimen(&shoe, &mut assets.buffers);
+        let base = assets.standard.get(&worn);
+        let base = base.expect("a loaded glb's materials load with it");
+        let material = belt_material(base, table, &assets.terrain_shadow);
+        let (belt, material) = (assets.meshes.add(belt), assets.materials.add(material));
+        warm_up::show(&mut commands, group, &belt, &material);
+    }
+}
+
 /// `shoe` as a belt of one link draws it, and a table page whose zero records place it: what a
 /// material that places a belt's shoes is warmed on before any belt exists. The records turn
 /// every vertex into the belt's origin, so it covers no pixel.
@@ -660,9 +674,7 @@ pub(crate) fn specimen(
     shoe: &Mesh,
     buffers: &mut Assets<ShaderBuffer>,
 ) -> (Mesh, Handle<ShaderBuffer>) {
-    let vertices = shoe.count_vertices();
-    let belt = repeated_shoe(shoe, 1)
-        .unwrap_or_else(|why| refuse(format_args!("of {vertices} vertices"), 1, &why));
+    let belt = repeated_shoe(shoe, 1).expect("a shoe is certified for its whole belt");
     let table = buffers.add(ShaderBuffer::new(
         vec![0u8; (HEADER_RECORDS as usize + 1) * RECORD_BYTES],
         RenderAssetUsages::RENDER_WORLD,
@@ -683,18 +695,9 @@ pub(crate) struct BeltAssets<'w> {
 }
 
 impl BeltAssets<'_> {
-    /// Whether a belt of `count` links can be drawn: every rung's shoe checked repeatable and the
-    /// shoe's material loaded. A consumer checks this before spawning anything, so a bind never
-    /// half-lands. Builds nothing.
-    pub(crate) fn ready(&mut self, template: &LinkTemplate, count: usize) -> bool {
-        self.cache.ready(count, template, &self.meshes)
-            && self.standard.contains(template.material())
-    }
-
     /// Everything a belt drawing `frames` on `side` carries, at rung 0: its mesh (built here if no
-    /// belt of its count has drawn rung 0 yet), its look's shared material, its block of the table
-    /// (`MeshTag` and [`BeltDraw`]) written with its header and spans, and its bounds. `None` until
-    /// [`Self::ready`].
+    /// belt of its shoe and count has drawn rung 0 yet), its look's shared material, its block of
+    /// the table (`MeshTag` and [`BeltDraw`]) written with its header and spans, and its bounds.
     ///
     /// The block is lent here and given back when the [`BeltDraw`] leaves an entity, so a caller
     /// spawns or inserts the bundle it is handed.
@@ -703,27 +706,19 @@ impl BeltAssets<'_> {
         template: &LinkTemplate,
         side: Side,
         frames: &BeltFrames,
-    ) -> Option<impl Bundle + use<>> {
-        if !self.ready(template, frames.count()) {
-            return None;
-        }
+    ) -> impl Bundle + use<> {
         let records = HEADER_RECORDS
             .checked_add(
                 u32::try_from(frames.count()).expect("admitted link counts fit the table address"),
             )
             .expect("spec and live rig admission reserve the table header");
-        let mesh = self
-            .cache
-            .rung_or_build(frames.count(), 0, side, template, &mut self.meshes)
-            .expect("ready installed this count before draw");
-        let reach = self
-            .cache
-            .reach(frames.count(), side)
-            .expect("ready installed the count bounds");
+        let mesh = (self.cache).rung_or_build(frames.count(), 0, side, template, &mut self.meshes);
+        let certified = (self.cache).certified(frames.count(), template, &self.meshes);
+        let reach = *certified.reach.get(side);
         let base = self
             .standard
             .get(template.material())
-            .expect("ready checked the retained shoe material");
+            .expect("a template is read from a loaded glb, and holds its shoe's material");
         let (page, block) = self.table.lend(records, &mut self.buffers);
         let material = self.table.material(
             page,
@@ -742,14 +737,19 @@ impl BeltAssets<'_> {
         write_header(bytes, &block, frames);
         write_spans(bytes, &block, frames);
         let (low, high) = frames.bounds(reach);
-        Some((
+        (
             Mesh3d(mesh),
             MeshMaterial3d(material),
             MeshTag::new(block.start),
-            BeltDraw { page, block, reach },
+            BeltDraw {
+                shoe: template.id(),
+                page,
+                block,
+                reach,
+            },
             NoAutoAabb,
             Aabb::from_min_max(low, high),
-        ))
+        )
     }
 }
 
@@ -796,21 +796,23 @@ fn upload_belt_frames(
     }
 }
 
-/// Drop the meshes of every link count no live belt table has: a despawned tank's, or the count
-/// the sandbox's knob left. In `Last`, after every system that spawns or resizes a table this
+/// Drop the meshes of every shoe and link count no live belt draws: a despawned tank's, or the
+/// count the sandbox's knob left. In `Last`, after every system that spawns or resizes a table this
 /// frame, so a count drawn this frame is never dropped under its belt.
-fn evict_unused_counts(mut cache: ResMut<BeltMeshes>, tables: Query<&BeltFrames>) {
-    let live = |count: usize| tables.iter().any(|table| table.count() == count);
-    let stale = cache.by_count.keys().any(|&count| !live(count));
-    if stale {
-        cache.evict(live);
+fn evict_unused_counts(mut cache: ResMut<BeltMeshes>, belts: Query<(&BeltDraw, &BeltFrames)>) {
+    let live = |&(shoe, count): &(AssetId<Mesh>, usize)| {
+        (belts.iter()).any(|(draw, frames)| draw.shoe == shoe && frames.count() == count)
+    };
+    if !cache.0.keys().all(live) {
+        cache.0.retain(|key, _| live(key));
     }
 }
 
 /// The belt draw's material, mesh cache, table and upload. Mounted by
 /// [`super::link_view::template_plugin`].
 pub(crate) fn plugin(app: &mut App) {
-    app.add_plugins(MaterialPlugin::<BeltMaterial>::default());
+    app.add_plugins(MaterialPlugin::<BeltMaterial>::default())
+        .add_observer(show_specimens);
     schedule(app);
 }
 
@@ -865,77 +867,56 @@ mod tests {
     }
 
     /// GPU MEMORY GOES TO WHAT IS DRAWN. A repeated mesh is the shoe times the link count (DERIVED
-    /// ~13 MB per side at rung 0 of a 97-link belt), so a count's rungs are built one at a
-    /// time, the first time a belt of that count draws each, and a count no live table has lets
-    /// go of every one of them. Readiness builds nothing; a rung is built once however many belts
-    /// draw it.
+    /// ~13 MB per side at rung 0 of a 97-link belt), so a belt's rungs are built one at a time, the
+    /// first time a belt of that shoe and count draws each, and once however many belts draw it.
     #[test]
-    fn a_count_builds_only_the_rungs_drawn_and_lets_go_when_no_table_is_left() {
+    fn a_count_builds_only_the_rungs_drawn() {
         const COUNT: usize = 5;
         let mut assets = Assets::<Mesh>::default();
         let template = fixture_template(&mut assets, 3);
         let shoes = assets.len();
         let mut cache = BeltMeshes::default();
-        assert!(cache.ready(COUNT, &template, &assets));
-        assert_eq!(assets.len(), shoes, "readiness builds nothing");
-
-        let far = cache
-            .rung_or_build(COUNT, 2, Side::Left, &template, &mut assets)
-            .expect("a ready count builds its rungs");
+        let far = cache.rung_or_build(COUNT, 2, Side::Left, &template, &mut assets);
         assert_eq!(assets.len(), shoes + 1, "one rung on one side is one mesh");
-        assert!(cache.rung(COUNT, 0, Side::Left).is_none());
-        assert!(cache.rung(COUNT, 2, Side::Right).is_none());
+        assert!(cache.rung(COUNT, 0, Side::Left, &template).is_none());
+        assert!(cache.rung(COUNT, 2, Side::Right, &template).is_none());
         assert_eq!(
             cache.rung_or_build(COUNT, 2, Side::Left, &template, &mut assets),
-            Some(far),
+            far,
             "a built rung is shared, never rebuilt",
         );
         assert_eq!(assets.len(), shoes + 1);
-
-        let mut app = App::new();
-        app.insert_resource(cache)
-            .add_systems(Last, evict_unused_counts);
-        let table = app
-            .world_mut()
-            .spawn(BeltFrames::new(LinkFrame::default(), 0.0, COUNT))
-            .id();
-        app.update();
-        assert!(
-            app.world()
-                .resource::<BeltMeshes>()
-                .rung(COUNT, 2, Side::Left)
-                .is_some(),
-            "a count a live table has keeps its meshes",
-        );
-        app.world_mut().despawn(table);
-        app.update();
-        assert!(
-            app.world()
-                .resource::<BeltMeshes>()
-                .rung(COUNT, 2, Side::Left)
-                .is_none(),
-            "a count no table has lets go of its meshes",
-        );
     }
 
-    /// A world holding every asset store and resource a belt's draw takes, and a template of
-    /// `levels` fixture shoes in a real `StandardMaterial`.
-    fn draw_world(levels: usize) -> World {
-        let mut world = World::new();
-        let mut meshes = Assets::<Mesh>::default();
-        let mut standard = Assets::<StandardMaterial>::default();
-        let look = standard.add(StandardMaterial::default());
+    /// The shoe [`spawn_drawn`] hangs a belt of.
+    #[derive(Resource)]
+    struct Worn(LinkTemplate);
+
+    /// Make the next belts wear a new shoe of `levels` levels, its meshes and its `StandardMaterial`
+    /// its own, as each kind's view glb gives one.
+    fn wear_new_shoe(world: &mut World, levels: usize) {
+        let look = world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
+        let mut meshes = world.resource_mut::<Assets<Mesh>>();
         let shoes = (0..levels)
             .map(|_| PerSide::new(meshes.add(fixture_shoe()), meshes.add(fixture_shoe())))
             .collect();
-        world.insert_resource(LinkTemplate::fixture(shoes, look));
-        world.insert_resource(meshes);
-        world.insert_resource(standard);
+        world.insert_resource(Worn(LinkTemplate::fixture(shoes, look)));
+    }
+
+    /// A world holding every asset store and resource a belt's draw takes, and a shoe of `levels`
+    /// levels to wear.
+    fn draw_world(levels: usize) -> World {
+        let mut world = World::new();
+        world.insert_resource(Assets::<Mesh>::default());
+        world.insert_resource(Assets::<StandardMaterial>::default());
         world.insert_resource(Assets::<BeltMaterial>::default());
         world.insert_resource(Assets::<ShaderBuffer>::default());
         world.init_resource::<BeltMeshes>();
         world.init_resource::<BeltTable>();
         world.init_resource::<TerrainShadow>();
+        wear_new_shoe(&mut world, levels);
         world
     }
 
@@ -945,16 +926,51 @@ mod tests {
         world
             .run_system_once_with(
                 |In((side, frames)): In<(Side, BeltFrames)>,
-                 template: Res<LinkTemplate>,
+                 worn: Res<Worn>,
                  mut assets: BeltAssets,
                  mut commands: Commands| {
-                    let draw = assets.draw(&template, side, &frames)?;
-                    Some(commands.spawn((frames, draw)).id())
+                    let draw = assets.draw(&worn.0, side, &frames);
+                    commands.spawn((frames, draw)).id()
                 },
                 (side, frames),
             )
             .expect("the draw runs")
-            .expect("a ready template draws")
+    }
+
+    /// Two kinds' shoes at ONE link count share nothing: each belt draws its own shoe in its own
+    /// material, and a kind whose last tank has gone lets go of its meshes while the other keeps
+    /// its own. Mutants: a cache keyed by the count alone, which draws the first tank's shoes on the
+    /// second; an eviction by the count alone, which holds a gone kind's meshes for the match.
+    #[test]
+    fn two_shoes_of_one_count_share_no_mesh_material_or_eviction() {
+        use bevy::ecs::system::RunSystemOnce;
+        const COUNT: usize = 5;
+        let side = Side::Left;
+        let table = || BeltFrames::new(LinkFrame::default(), 0.0, COUNT);
+        let mut world = draw_world(1);
+        let gone = spawn_drawn(&mut world, side, table());
+        let first = world.remove_resource::<Worn>().expect("worn").0;
+        wear_new_shoe(&mut world, 1);
+        let stays = spawn_drawn(&mut world, side, table());
+
+        let mesh = |world: &World, belt| world.get::<Mesh3d>(belt).expect("drawn").id();
+        let material = |world: &World, belt| {
+            let material = world.get::<MeshMaterial3d<BeltMaterial>>(belt);
+            material.expect("drawn").id()
+        };
+        assert_ne!(mesh(&world, gone), mesh(&world, stays));
+        assert_ne!(material(&world, gone), material(&world, stays));
+
+        let built = |world: &World, shoe: &LinkTemplate| {
+            let cache = world.resource::<BeltMeshes>();
+            cache.rung(COUNT, 0, side, shoe).is_some()
+        };
+        world.run_system_once(evict_unused_counts).unwrap();
+        assert!(built(&world, &first), "a drawn belt keeps its meshes");
+        world.despawn(gone);
+        world.run_system_once(evict_unused_counts).unwrap();
+        assert!(!built(&world, &first), "no belt wears the first shoe");
+        assert!(built(&world, &world.resource::<Worn>().0));
     }
 
     /// Table record `record` of a page's bytes.
@@ -1109,16 +1125,7 @@ mod tests {
             .init_resource::<Flushed>()
             .add_systems(Last, flushed);
         schedule(&mut app);
-        let world = app.world_mut();
-        let mut meshes = world.resource_mut::<Assets<Mesh>>();
-        let shoes = vec![PerSide::new(
-            meshes.add(fixture_shoe()),
-            meshes.add(fixture_shoe()),
-        )];
-        let look = world
-            .resource_mut::<Assets<StandardMaterial>>()
-            .add(StandardMaterial::default());
-        world.insert_resource(LinkTemplate::fixture(shoes, look));
+        wear_new_shoe(app.world_mut(), 1);
         let belt = spawn_drawn(
             app.world_mut(),
             Side::Right,
@@ -1201,35 +1208,22 @@ mod tests {
         assert!(repeated_shoe(&bad, 4).is_err());
     }
 
-    /// Loading is a temporary absence, while malformed loaded data must refuse before any
-    /// repeated geometry is built. A cached failure state would silently leave belts undrawn.
+    /// A rung a belt cannot repeat refuses the whole shoe as its file is read, however far the rung
+    /// is from what the first belt draws: found at its switch distance, it would stop a match.
     #[test]
-    fn loaded_shoes_refuse_instead_of_becoming_permanently_undrawn() {
+    fn a_malformed_rung_refuses_the_whole_shoe() {
         const COUNT: usize = 4; // FIXTURE DATA: a small repeated mesh.
         let mut assets = Assets::<Mesh>::default();
         let template = fixture_template(&mut assets, 3);
-        let floor = template.rung_mesh(2, Side::Right);
-        let mut cache = BeltMeshes::default();
-        let shoe = assets.remove(&floor).expect("the fixture shoe");
-        assert!(!cache.ready(COUNT, &template, &assets), "a shoe is loading");
-        assets.insert(&floor, shoe).expect("the fixture id");
-        assert!(cache.ready(COUNT, &template, &assets));
+        certify_template(&template, COUNT, &assets);
         let tagged = fixture_shoe().with_inserted_attribute(
             MeshVertexAttribute::new("FixtureTag", 0x0B31_7173, VertexFormat::Uint32),
             vec![0_u32; 4],
         );
+        let floor = template.rung_mesh(2, Side::Right);
         assets.insert(&floor, tagged).expect("the fixture id");
-        let before = assets.len();
-        assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cache.ready(
-                COUNT + 1,
-                &template,
-                &assets
-            )))
-            .is_err()
-        );
-        assert_eq!(assets.len(), before, "refusal builds no repeated meshes");
-        assert!(!cache.by_count.contains_key(&(COUNT + 1)));
+        let certify = || certify_template(&template, COUNT, &assets);
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(certify)).is_err());
     }
 
     /// The repeated mesh is the draw's geometry: copy `k` must be the source shoe exactly, tagged

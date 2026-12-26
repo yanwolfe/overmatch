@@ -1,10 +1,11 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use bevy::prelude::*;
-use bevy::world_serialization::WorldInstanceReady;
+use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
 use super::model::GunBarrel;
 use super::servo::{ServoCommand, ServoSpec};
+use crate::kind::Kind;
 use crate::render_policy::VisualScope;
 
 /// Name-keyed sim part table used to attach a separately loaded view tree.
@@ -34,19 +35,19 @@ pub struct TankViewReady;
 #[derive(Component)]
 pub struct ViewServo;
 
-/// Join an instantiated GLB view to the already-complete sim skeleton by node name. This hides
-/// declared collision proxies, binds declared shadow proxies to the assemblies they stand in for,
-/// seeds moving parts from current sim pose, and repairs a turret view whose sim part detached
-/// before presentation arrived. It never creates simulation state.
+/// Join a tank's instantiated GLB view to its already-complete sim skeleton by node name. This
+/// hides its kind's declared collision proxies, binds declared shadow proxies to the assemblies
+/// they stand in for, seeds moving parts from current sim pose, and repairs a turret view whose sim
+/// part detached before presentation arrived. It never creates simulation state.
 #[expect(
     clippy::too_many_arguments,
     reason = "an observer joining a view to its skeleton: hierarchy, names, transforms and \
               part-role filters"
 )]
-pub fn bind_tank_view(
+fn bind_tank_view(
     ready: On<WorldInstanceReady>,
-    blueprint: Option<Res<crate::bake::TankBlueprint>>,
-    roots: Query<&SimParts>,
+    scenes: Res<WorldInstanceSpawner>,
+    tanks: Query<(&SimParts, &Kind)>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     names: Query<&Name>,
@@ -56,31 +57,22 @@ pub fn bind_tank_view(
     transforms: Query<&Transform>,
     mut commands: Commands,
 ) {
-    let Ok(parts) = roots.get(ready.entity) else {
-        return;
+    let Ok((parts, kind)) = tanks.get(ready.entity) else {
+        return; // A scene that shows no simulated tank.
     };
     // Which glb nodes must not render: the declared collision and shadow proxies, nothing else.
     // The SHEET decides — never a name suffix. The ballistic plates are the vehicle's rendered body
     // since mesh unification, and enclosed component volumes stay because the closed hull
     // occludes them. A shadow proxy is not hidden here: it is bound as a caster, and its scope
     // keeps it out of every camera instead.
-    let geometry = blueprint.as_deref().map(|blueprint| &blueprint.geometry);
-    let spec = blueprint.as_deref().map(|blueprint| &*blueprint.spec);
-    let shadow_proxy =
-        |name: &str| spec.is_some_and(|spec| spec.shadow_proxies.iter().any(|p| p == name));
-    let articulated =
-        |name: &str| spec.is_some_and(|spec| spec.articulated_nodes().any(|node| node == name));
-    let hidden = |name: &str| {
-        !shadow_proxy(name) && geometry.is_some_and(|geometry| geometry.is_collision_proxy(name))
-    };
+    let (geometry, spec) = (kind.body().geometry(), kind.sheet());
+    let shadow_proxy = |name: &str| spec.shadow_proxies.iter().any(|p| p == name);
+    let articulated = |name: &str| spec.articulated_nodes().any(|node| node == name);
+    let hidden = |name: &str| !shadow_proxy(name) && geometry.is_collision_proxy(name);
     let mut proxy_nodes: Vec<(Entity, bool)> = Vec::new();
     let mut articulated_nodes: Vec<Entity> = Vec::new();
-    // Both trees share names; skip sim entities so links cannot point back to themselves.
-    let skeleton: HashSet<Entity> = parts.0.values().copied().collect();
-    for entity in children.iter_descendants(ready.entity) {
-        if skeleton.contains(&entity) {
-            continue;
-        }
+    // The scene that landed and no other entity under the root: the sim skeleton shares its names.
+    for entity in scenes.iter_instance_entities(ready.instance_id) {
         let Ok(name) = names.get(entity) else {
             continue;
         };
@@ -174,17 +166,21 @@ fn detach_view_on_turret_launch(
         .remove::<(ViewOf, ViewServo)>();
 }
 
-/// Install presentation attachment, barrel pose synchronization and the tank caster switch.
+/// Install the view's attachment to its tank, barrel pose synchronization and the tank caster
+/// switch.
 pub fn view_attach_plugin(app: &mut App) {
-    app.add_observer(detach_view_on_turret_launch);
-    app.add_systems(
-        Update,
-        (sync_view_barrels, super::shadow_proxy::switch_tank_casters),
-    );
+    app.add_observer(bind_tank_view)
+        .add_observer(detach_view_on_turret_launch)
+        .add_systems(
+            Update,
+            (sync_view_barrels, super::shadow_proxy::switch_tank_casters),
+        );
 }
 
 #[cfg(test)]
 mod tests {
+    use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
+
     use super::*;
     use crate::render_policy::{self, CameraProfile};
 
@@ -220,6 +216,72 @@ mod tests {
         assert!(
             render_policy::reaches(app.world(), optic, armour),
             "an escaped turret is world geometry — visible from the sight it was blown off in"
+        );
+    }
+
+    /// A VIEW THAT LANDS AFTER ITS TURRET CAME OFF DRAWS THE TURRET WHERE IT WENT: its turret hangs
+    /// from the free body and leaves the view subject, and its hull stays the tank's. Whoever loads
+    /// late relies on it. Mutant: a bind without its `launched` arm, which draws the turret on the
+    /// hull it left. The subject is the game's damage model.
+    #[test]
+    fn a_view_that_lands_after_the_launch_follows_the_turret() {
+        let mut app = App::new();
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            bevy::world_serialization::WorldSerializationPlugin,
+            render_policy::plugin,
+            view_attach_plugin,
+        ))
+        .init_asset::<Mesh>()
+        .register_type::<Mesh3d>();
+
+        // The glb's scene: each part a named node with its mesh under it.
+        let mut scene = World::new();
+        for part in ["Hull", "Turret"] {
+            let node = scene.spawn((Name::new(part), Transform::IDENTITY)).id();
+            scene.spawn((Mesh3d(Handle::default()), ChildOf(node)));
+        }
+        let world = app.world_mut();
+        let scene = world
+            .resource_mut::<Assets<WorldAsset>>()
+            .add(WorldAsset::new(scene));
+
+        let optic = world.spawn(CameraProfile::BattlefieldOptic).id();
+        let tank = world.spawn(VisualScope::VIEW_SUBJECT_BODY).id();
+        let hull = world.spawn((Name::new("Hull"), ChildOf(tank))).id();
+        // Off its tank, as `damage::launch_turrets_on_cookoff` leaves it.
+        let turret = world
+            .spawn((Name::new("Turret"), crate::damage::LaunchedTurret))
+            .id();
+        let parts = [("Hull", hull), ("Turret", turret)];
+        let parts = parts.map(|(name, part)| (name.to_owned(), part));
+        world.entity_mut(tank).insert((
+            crate::kind::fixture().share(),
+            SimParts(parts.into()),
+            WorldAssetRoot(scene),
+        ));
+        app.update();
+        app.update();
+
+        let world = app.world_mut();
+        assert!(world.get::<TankViewReady>(tank).is_some(), "the view bound");
+        let mut meshes = world.query_filtered::<Entity, With<Mesh3d>>();
+        let meshes: Vec<Entity> = meshes.iter(world).collect();
+        let under = |body: Entity| {
+            let up = |&node: &Entity| world.get::<ChildOf>(node).map(ChildOf::parent);
+            let mut meshes = meshes.iter().copied();
+            meshes
+                .find(|&mesh| std::iter::successors(Some(mesh), up).any(|node| node == body))
+                .expect("each body draws its part")
+        };
+        assert!(
+            render_policy::reaches(world, optic, under(turret)),
+            "the escaped turret is world geometry"
+        );
+        assert!(
+            !render_policy::reaches(world, optic, under(tank)),
+            "the hull is still the body the optic drops"
         );
     }
 }

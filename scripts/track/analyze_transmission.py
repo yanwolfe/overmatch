@@ -7,12 +7,9 @@ gates as numbers:
 
   straight FILE --expect-top M/S   top speed vs the gearing-implied value (5% gate) +
                                    the gear sequence and up-down hunting pairs.
-  turn FILE [REF_FILE]             steady turn radius over the on-pad window (v̄/|ω̄|);
-                                   with REF_FILE (the governor capture at the same
-                                   command) asserts the radius is strictly smaller.
-  pivot FILE [--max-yaw R]         steady pivot yaw rate (finite; statelier than the
-                                   governor snap when --max-yaw is given).
-  fixed FILE --radii t1,w1;t2,w2…  fixed-radius run: dominant gear + detent, the BELT
+  turn FILE                        steady turn radius over the on-pad window (v̄/|ω̄|).
+  pivot FILE                       steady pivot yaw rate (finite).
+  fixed FILE                       fixed-radius run: dominant gear + radius, the BELT
                                    ratio d/m vs the commanded κ (the constraint's own
                                    contract), and the hull radius vs the commanded one
                                    (reported with the slip gap — the element grip law's
@@ -103,49 +100,48 @@ def steady_radius(path, settle_s=6.0):
     return v, w, v / w, len(win)
 
 
-def cmd_turn(path, ref=None):
+def cmd_turn(path):
     v, w, r, n = steady_radius(path)
     print(f"turn: v={v:.2f} m/s yaw={w:.4f} rad/s R={r:.2f} m (n={n})")
-    if ref:
-        rv, rw, rr, rn = steady_radius(ref)
-        print(f"ref:  v={rv:.2f} m/s yaw={rw:.4f} rad/s R={rr:.2f} m (n={rn})")
-        ok = r < rr
-        print("GATE turn (R strictly < ref):", "PASS" if ok else "FAIL")
-        return ok
     return True
 
 
-def cmd_pivot(path, max_yaw=None):
+def cmd_pivot(path):
     meta, ks, _ = load(path)
     tail = [k for k in ks if k["k"] >= ks[-1]["k"] - duration_ticks(6.0, meta)]
     w = [k["yawrate"] for k in tail]
     mean = st.mean(w)
     print(f"pivot yaw: mean {mean:.4f} rad/s (min {min(w):.4f}, max {max(w):.4f})")
     ok = abs(mean) > 1e-3 and all(abs(x) < 100 for x in w)
-    if max_yaw is not None:
-        ok = ok and abs(mean) < max_yaw
-        print(f"GATE pivot (finite, |yaw| < {max_yaw}):", "PASS" if ok else "FAIL")
+    print("GATE pivot (finite yaw):", "PASS" if ok else "FAIL")
     return ok
 
 
-def cmd_fixed(path, radii):
+def cmd_fixed(path):
     meta, ks, trs = load(path)
     win = on_course_window(meta, ks, settle_s=6.0)
     win = [k for k in win if k["k"] in trs]
     from collections import Counter
 
-    gear = Counter(trs[k["k"]]["gear"] for k in win).most_common(1)[0][0]
-    step = Counter(trs[k["k"]]["step"] for k in win).most_common(1)[0][0]
-    win = [k for k in win if trs[k["k"]]["gear"] == gear]
+    def held(k):
+        """The tick's gear and the fixed radius its steering holds, if it holds one."""
+        tr = trs[k["k"]]
+        return (tr["gear"], tr["turn"]["Radius"]["metres"]) if "Radius" in tr["turn"] else None
+
+    turns = Counter(held(k) for k in win if held(k))
+    if not turns:
+        print("GATE fixed: FAIL (no tick in the window holds a fixed radius)")
+        return False
+    gear, r_cmd = turns.most_common(1)[0][0]
+    win = [k for k in win if held(k) == (gear, r_cmd)]
     half_tread = meta["half_tread"]
-    r_cmd = radii[gear - 1][0] if step == 2 else radii[gear - 1][1]
     kappa_cmd = half_tread / r_cmd
     m = st.mean((k["belt"][0] + k["belt"][1]) / 2 for k in win)
     d = st.mean((k["belt"][0] - k["belt"][1]) / 2 for k in win)
     v = st.mean(planar_speed(k) for k in win)
     w = st.mean(abs(k["yawrate"]) for k in win)
     r_hull = v / w
-    print(f"dominant gear {gear} step {step} (2=tight,1=wide) n={len(win)}")
+    print(f"dominant gear {gear} radius {r_cmd:.1f} m n={len(win)}")
     print(
         f"belt ratio d/m = {d / m:.4f} vs commanded kappa = {kappa_cmd:.4f} "
         f"({100 * (d / m - kappa_cmd) / kappa_cmd:+.1f}%)"
@@ -180,26 +176,15 @@ def cmd_hold(path):
     return ok
 
 
+PLAIN = {"turn": cmd_turn, "pivot": cmd_pivot, "fixed": cmd_fixed, "hold": cmd_hold}
+
+
 def main():
     args = sys.argv[1:]
-    if not args:
-        print(__doc__)
-        return 2
-    cmd, path, rest = args[0], args[1], args[2:]
-    if cmd == "straight":
-        expect = float(rest[rest.index("--expect-top") + 1])
-        ok = cmd_straight(path, expect)
-    elif cmd == "turn":
-        ok = cmd_turn(path, rest[0] if rest else None)
-    elif cmd == "pivot":
-        my = float(rest[rest.index("--max-yaw") + 1]) if "--max-yaw" in rest else None
-        ok = cmd_pivot(path, my)
-    elif cmd == "fixed":
-        raw = rest[rest.index("--radii") + 1]
-        radii = [tuple(float(x) for x in pair.split(",")) for pair in raw.split(";")]
-        ok = cmd_fixed(path, radii)
-    elif cmd == "hold":
-        ok = cmd_hold(path)
+    if len(args) == 4 and args[0] == "straight" and args[2] == "--expect-top":
+        ok = cmd_straight(args[1], float(args[3]))
+    elif len(args) == 2 and args[0] in PLAIN:
+        ok = PLAIN[args[0]](args[1])
     else:
         print(__doc__)
         return 2

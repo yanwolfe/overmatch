@@ -3538,6 +3538,9 @@ const FIRST_CONTACT_REPLAYS: [(Vec3, Vec3); 3] = [
     ),
 ];
 
+/// The folder of the tank the replays struck: fixture data.
+const REPLAY_TANK: &str = "tiger_1";
+
 /// The round the replays fired, a key in the round registry: fixture data.
 const REPLAY_ROUND: &str = "88mm_APHE_ring";
 
@@ -3547,11 +3550,14 @@ const REPLAY_ROUND: &str = "88mm_APHE_ring";
 /// crossing or bounce. The runtime consumer needs an actual contact; an empty log proves nothing.
 #[test]
 fn the_replayed_first_contact_stops_resolve() {
+    let kind = crate::kind::shipped()
+        .named(REPLAY_TANK)
+        .unwrap_or_else(|unknown| panic!("the replays' tank: {unknown}"));
     let round = crate::guns::GunRegistry::shipped()
         .round_by_key(REPLAY_ROUND)
         .unwrap_or_else(|err| panic!("the replays' round: {err}"));
     for (index, (local, velocity)) in FIRST_CONTACT_REPLAYS.into_iter().enumerate() {
-        let mut app = fuzz::probe_world().expect("the bound tank builds");
+        let mut app = fuzz::probe_world(kind).expect("the replays' tank builds");
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             crate::sim_tick::SIM_STEP.timestep,
         ))

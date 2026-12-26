@@ -4,7 +4,7 @@ The single top-level authority on what this game is, where it stands, and what i
 
 ## Now
 
-Goal: **early access** (#196): one map, a 30-tank Battle played to a result, with an honest world, damage model and driving, at 120 fps on LOW, shipped as a Steam early-access build. After it: the meta loop (Garage, Progression, a line-up of tanks). Before it, the game learns to hold more than one kind of tank in a match, proven by a second vehicle, the T-34-85 (#267).
+Goal: **early access** (#196): one map, a 30-tank Battle played to a result, with an honest world, damage model and driving, at 120 fps on LOW, shipped as a Steam early-access build. With it: the Garage's skeleton, one small loop built in playable slices (pick a tank, stand with it in the Garage, come back to it after a Battle and inspect the hits, choose its ammunition). After it: the rest of the meta loop (Progression, crews, a longer line-up). Before it, the game learns to hold more than one kind of tank in a match, proven by a second vehicle, the T-34-85 (#267).
 
 Tracks, each an epic under #196: the ballistic walk; the damage model (spall fields from material parameters, what knocked-out crew and modules do to a tank); destruction (ramming, structure, collapse, rubble); driving (the track model, sideways push and grind against forward roll); the Battle (teams, spawns, a victory condition, a result); netcode at 30 tanks; performance, client and server; tank surfaces (paint and camouflage); feedback and polish (impact feedback, sound, sky); maps; code quality (the review lenses, error handling); shipping (the release pipeline, the Steam build). Work that serves none of them waits.
 

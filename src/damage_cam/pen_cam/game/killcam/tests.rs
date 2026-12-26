@@ -255,35 +255,22 @@ fn killed_in(
     (app, player, camera)
 }
 
-/// The game's damage-model card uses the live shooter's loaded data, even for a handle with
-/// no disk path. A reparse mutant would lose the in-memory display name this fixture authors.
+/// The game's damage-model card names the killer by its own tank's kind. A mutant that reads the
+/// shipped sheet of the record's vehicle, or another tank's, loses the display name this fixture
+/// authors.
 #[test]
-fn the_killer_card_reads_the_live_shooters_loaded_spec() {
+fn the_killer_card_names_the_live_shooters_kind() {
     let (mut app, player, camera) = app(replay_settings());
-    let record = report(RECORD);
-    let path = crate::assets::asset_root().join(record.vehicle.as_deref().unwrap());
-    let mut spec: TankSpec = crate::provenance::from_shipped_str(
-        crate::tank::TANK_SPEC_PATH,
-        &std::fs::read_to_string(path).unwrap(),
-    )
-    .unwrap();
-    spec.display_name = "Loaded fixture vehicle".to_owned();
-    let handle = app.world_mut().resource_mut::<Assets<TankSpec>>().add(spec);
-    assert!(
-        handle.path().is_none(),
-        "the fixture has no file to reparse"
-    );
+    let mut sheet = crate::track::rig_geom::fixture_sheet();
+    sheet.display_name = "Fixture vehicle".to_owned();
     app.world_mut()
-        .spawn((STRUCK, Tank, TankSpecHandle(handle)));
+        .spawn((STRUCK, Tank, crate::kind::on_sheet(sheet)));
     let (app, _, _) = killed_in((app, player, camera), -1.0);
     let killing = victim(&app)
         .record
         .as_ref()
         .expect("the killing record arrived");
-    assert_eq!(
-        killing.killer.vehicle.as_deref(),
-        Some("Loaded fixture vehicle")
-    );
+    assert_eq!(killing.killer.vehicle.as_deref(), Some("Fixture vehicle"));
 }
 
 /// A knockout plays its killing record whichever arrives first, within the window: the hit beat

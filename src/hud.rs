@@ -18,7 +18,7 @@ use crate::net::NetBot;
 
 use crate::camera::GunnerCameraPlaced;
 use crate::flow::{Flow, FlowScoped, InMatchSystems};
-use crate::spec::{TankSpec, TankSpecHandle};
+use crate::kind::Kind;
 use crate::tank::Tank;
 use crate::ui_font::{UiFonts, set_text};
 use crate::view::PlayerView;
@@ -59,7 +59,8 @@ fn stamp_hud_layer(mut world: DeferredWorld, HookContext { entity, .. }: HookCon
         .insert(GlobalZIndex(layer.zindex()));
 }
 
-/// Appearance shared by the top readouts and modal spacing, in logical UI pixels.
+/// Appearance shared by the top readouts, modal spacing and nameplates, in logical UI pixels but
+/// for the nameplates' rise.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct HudLook {
@@ -70,6 +71,8 @@ pub(crate) struct HudLook {
     pub(crate) status_radius_px: crate::provenance::Sourced<f32>,
     pub(crate) clock_font_px: crate::provenance::Sourced<f32>,
     modal_gap_px: crate::provenance::Sourced<f32>,
+    /// How far (m) a nameplate floats above the top of its tank.
+    nameplate_rise_m: crate::provenance::Sourced<f32>,
 }
 
 pub(crate) fn look() -> &'static HudLook {
@@ -87,6 +90,7 @@ pub(crate) fn look() -> &'static HudLook {
             ("status_radius_px", look.status_radius_px.0),
             ("clock_font_px", look.clock_font_px.0),
             ("modal_gap_px", look.modal_gap_px.0),
+            ("nameplate_rise_m", look.nameplate_rise_m.0),
         ] {
             assert!(
                 value.is_finite() && value > 0.0,
@@ -441,20 +445,11 @@ pub(crate) fn labels_for_test(world: &mut World) -> Vec<Entity> {
 }
 
 /// Float a nameplate over each tank the pool reaches, in query order, reprojected to screen; hide
-/// the leftover plates. Anchored a little above the hull so it clears the model. The controlled
-/// tank's aggregate status is the fixed corner panel's (`crew_ui::update_status_panel`).
+/// the leftover plates. Anchored above the top of the tank's own kind so it clears the model. The
+/// controlled tank's aggregate status is the fixed corner panel's (`crew_ui::update_status_panel`).
 fn update_tank_nameplates(
     camera: Single<(&Camera, &GlobalTransform), With<PlayerView>>,
-    tanks: Query<
-        (
-            Entity,
-            &GlobalTransform,
-            Option<&Name>,
-            Option<&TankSpecHandle>,
-        ),
-        With<Tank>,
-    >,
-    specs: Res<Assets<TankSpec>>,
+    tanks: Query<(Entity, &GlobalTransform, Option<&Name>, &Kind), With<Tank>>,
     // A bot carries the replicated `NetBot` marker (`Name` doesn't ride the wire), so its nameplate
     // is prefixed `[BOT]`.
     bots: Query<(), With<NetBot>>,
@@ -464,24 +459,16 @@ fn update_tank_nameplates(
     let (camera, cam_transform) = *camera;
     let mut tanks = tanks.iter();
     for (mut node, mut text, mut visibility) in &mut labels {
-        let Some((entity, transform, name, spec)) = tanks.next() else {
+        let Some((entity, transform, name, kind)) = tanks.next() else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        let world_point = transform.translation() + Vec3::Y * 4.4;
+        let lift = kind.body().height() + look().nameplate_rise_m.0;
+        let world_point = transform.translation() + Vec3::Y * lift;
         match camera.world_to_viewport(cam_transform, world_point) {
             Ok(screen) => {
-                // `Name` does not ride the wire, so a replicated tank's label is its spec sheet's
-                // `display_name`; a tank with neither (spec still loading) gets no plate rather than
-                // an invented label.
-                let label = name.map(Name::as_str).or_else(|| {
-                    spec.and_then(|handle| specs.get(&handle.0))
-                        .map(|spec| spec.display_name.as_str())
-                });
-                let Some(label) = label else {
-                    visibility.set_if_neq(Visibility::Hidden);
-                    continue;
-                };
+                // `Name` does not ride the wire, so a replicated tank's label is its kind's.
+                let label = name.map_or(kind.sheet().display_name.as_str(), Name::as_str);
                 node.left = Val::Px(screen.x + 12.0);
                 node.top = Val::Px(screen.y - 20.0);
                 scratch.clear();
@@ -502,6 +489,7 @@ fn update_tank_nameplates(
 #[cfg(test)]
 mod tests {
     use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+    use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
 
@@ -516,15 +504,8 @@ mod tests {
         counter.0 += changed.iter().count() as u32;
     }
 
-    /// Invariant: a frame in which no displayed name changes marks no nameplate `Text` changed
-    /// (a changed `Text` is re-measured and re-laid-out by `bevy_ui`), while the plate's screen
-    /// position still follows the tank every frame. The HUD relies on both: the first is its
-    /// layout cost, the second is that a plate never lags the model it labels.
-    #[test]
-    fn nameplate_text_written_only_on_change_but_position_follows_every_frame() {
-        let mut world = World::new();
-        world.init_resource::<Assets<TankSpec>>();
-        world.init_resource::<TextChanges>();
+    /// A player's view from the origin along `-Z`.
+    fn spawn_view(world: &mut World) {
         world.spawn((
             Camera {
                 computed: ComputedCameraValues {
@@ -544,21 +525,38 @@ mod tests {
             PlayerView,
             GlobalTransform::default(),
         ));
-        let tank = world
-            .spawn((
-                Tank,
-                Name::new("Fixture"),
-                GlobalTransform::from_xyz(0.0, 0.0, -30.0),
-            ))
-            .id();
-        let plate = world
+    }
+
+    /// One nameplate of the pool.
+    fn spawn_plate(world: &mut World) -> Entity {
+        world
             .spawn((
                 TankNameplate,
                 Text::new(""),
                 Node::default(),
                 Visibility::Hidden,
             ))
+            .id()
+    }
+
+    /// Invariant: a frame in which no displayed name changes marks no nameplate `Text` changed
+    /// (a changed `Text` is re-measured and re-laid-out by `bevy_ui`), while the plate's screen
+    /// position still follows the tank every frame. The HUD relies on both: the first is its
+    /// layout cost, the second is that a plate never lags the model it labels.
+    #[test]
+    fn nameplate_text_written_only_on_change_but_position_follows_every_frame() {
+        let mut world = World::new();
+        world.init_resource::<TextChanges>();
+        spawn_view(&mut world);
+        let tank = world
+            .spawn((
+                Tank,
+                crate::kind::fixture().share(),
+                Name::new("Fixture"),
+                GlobalTransform::from_xyz(0.0, 0.0, -30.0),
+            ))
             .id();
+        let plate = spawn_plate(&mut world);
         let mut schedule = Schedule::default();
         schedule.add_systems((update_tank_nameplates, count_text_changes).chain());
 
@@ -596,92 +594,21 @@ mod tests {
         assert_eq!(world.get::<Text>(plate).unwrap().0, "Renamed");
     }
 
-    /// A tank with neither `Name` nor spec data gets no plate: the label comes from data, never a literal.
+    /// A replicated tank carries no `Name` (it does not ride the wire): its plate reads its own
+    /// kind's `display_name`, bots prefixed `[BOT]`. Online nameplates rely on this.
     #[test]
-    fn unnamed_tank_without_spec_gets_no_plate() {
+    fn a_nameless_tank_shows_its_kinds_display_name() {
         let mut world = World::new();
-        world.init_resource::<Assets<TankSpec>>();
-        world.spawn((
-            Camera {
-                computed: ComputedCameraValues {
-                    clip_from_view: glam::camera::rh::proj::directx::perspective_infinite_reverse(
-                        1.0,
-                        16.0 / 9.0,
-                        0.1,
-                    ),
-                    target_info: Some(RenderTargetInfo {
-                        physical_size: UVec2::new(1280, 720),
-                        scale_factor: 1.0,
-                    }),
-                    ..default()
-                },
-                ..default()
-            },
-            PlayerView,
-            GlobalTransform::default(),
-        ));
-        world.spawn((Tank, GlobalTransform::from_xyz(0.0, 0.0, -30.0)));
-        let plate = world
-            .spawn((
-                TankNameplate,
-                Text::new(""),
-                Node::default(),
-                Visibility::Visible,
-            ))
-            .id();
-        let mut schedule = Schedule::default();
-        schedule.add_systems(update_tank_nameplates);
-        schedule.run(&mut world);
-        assert_eq!(*world.get::<Visibility>(plate).unwrap(), Visibility::Hidden);
-    }
-
-    /// A replicated tank carries no `Name` (it does not ride the wire) but does carry its spec
-    /// handle: the plate reads the spec sheet's `display_name`, bots prefixed `[BOT]`. Online
-    /// nameplates rely on this.
-    #[test]
-    fn nameless_tank_shows_its_spec_display_name() {
-        let mut world = World::new();
-        world.init_resource::<Assets<TankSpec>>();
-        world.spawn((
-            Camera {
-                computed: ComputedCameraValues {
-                    clip_from_view: glam::camera::rh::proj::directx::perspective_infinite_reverse(
-                        1.0,
-                        16.0 / 9.0,
-                        0.1,
-                    ),
-                    target_info: Some(RenderTargetInfo {
-                        physical_size: UVec2::new(1280, 720),
-                        scale_factor: 1.0,
-                    }),
-                    ..default()
-                },
-                ..default()
-            },
-            PlayerView,
-            GlobalTransform::default(),
-        ));
-        let mut spec: TankSpec = crate::provenance::from_shipped_str(
-            crate::tank::TANK_SPEC_PATH,
-            include_str!("../assets/tiger_1/tiger_1.tank.ron"),
-        )
-        .expect("the shipped sheet parses");
-        spec.display_name = "Fixture Display".to_string();
-        let handle = world.resource_mut::<Assets<TankSpec>>().add(spec);
+        spawn_view(&mut world);
+        let mut sheet = crate::track::rig_geom::fixture_sheet();
+        sheet.display_name = "Fixture Display".to_string();
         world.spawn((
             Tank,
             NetBot,
-            TankSpecHandle(handle),
+            crate::kind::on_sheet(sheet),
             GlobalTransform::from_xyz(0.0, 0.0, -30.0),
         ));
-        let plate = world
-            .spawn((
-                TankNameplate,
-                Text::new(""),
-                Node::default(),
-                Visibility::Hidden,
-            ))
-            .id();
+        let plate = spawn_plate(&mut world);
         let mut schedule = Schedule::default();
         schedule.add_systems(update_tank_nameplates);
         schedule.run(&mut world);
@@ -689,6 +616,37 @@ mod tests {
         assert_eq!(
             *world.get::<Visibility>(plate).unwrap(),
             Visibility::Visible
+        );
+    }
+
+    /// A plate floats over the top of its own tank's kind, so a low tank's name sits as close to it
+    /// as a tall one's: with their tops level, the plates of all kinds are. A lift shared by every
+    /// kind fails here.
+    #[test]
+    fn a_plate_stands_as_far_over_each_kinds_top() {
+        let plates: Vec<f32> = crate::kind::shipped_kinds()
+            .map(|kind| {
+                let mut world = World::new();
+                spawn_view(&mut world);
+                world.spawn((
+                    Tank,
+                    kind.share(),
+                    GlobalTransform::from_xyz(0.0, 3.0 - kind.body().height(), -30.0),
+                ));
+                let plate = spawn_plate(&mut world);
+                world
+                    .run_system_once(update_tank_nameplates)
+                    .expect("the plates are placed");
+                let Val::Px(top) = world.get::<Node>(plate).unwrap().top else {
+                    panic!("a plate is placed in pixels");
+                };
+                top
+            })
+            .collect();
+        // Pixels, for the rounding of a height taken off and put back.
+        assert!(
+            plates.iter().all(|top| (top - plates[0]).abs() < 0.01),
+            "the plates stand on one row: {plates:?}"
         );
     }
 }

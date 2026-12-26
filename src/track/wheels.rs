@@ -81,7 +81,7 @@ pub struct WheelParams<'a> {
     pub ease_omega: f32,
     pub max_lift: f32,
     /// How far BELOW the rest line the wheel may droop (m). REQUIRED to be the caller's real
-    /// chain-clamped droop (`TrackGear::max_droop` / `RigGeom::droop_travel(..).effective`) —
+    /// chain-clamped droop (`RunningGear::max_droop` / `RigGeom::droop_travel(..).effective`) —
     /// there is no lift-only compatibility mode.
     pub max_droop: f32,
     pub lateral_spans: &'a [(f32, f32)],

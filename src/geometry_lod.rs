@@ -1,10 +1,10 @@
-//! GEOMETRY LOD: the tank build's certificate, applied (ADR-0035's Runtime section).
+//! GEOMETRY LOD: a tank build's certificate, applied (ADR-0035's Runtime section).
 //!
-//! One module owns the whole seam. It reads `<id>.lod.json` as data, fingerprints the trio members
-//! this process opens, and — on the render side — gives every spawned scene primitive the
-//! certificate names a [`VisibilityRange`] plus one coincident sibling per rung. Nothing a SCENE
-//! PRIMITIVE draws swaps at runtime: bevy selects per view, and the entities are all present from
-//! the bind.
+//! One module owns the whole seam. It reads `<id>.lod.json` as data ([`certificate`]), joins its
+//! chains to the meshes of the view glb it certifies ([`Chains`], which each kind's
+//! [`Look`] holds), and gives every spawned scene primitive a chain names a [`VisibilityRange`]
+//! plus one coincident sibling per rung. Nothing a SCENE PRIMITIVE draws swaps at runtime: bevy
+//! selects per view, and the entities are all present from the bind.
 //!
 //! # The mechanism: coincident siblings, one placement
 //!
@@ -26,8 +26,8 @@
 //! is drawn by one belt entity whose mesh HANDLE selects the rung for all of them
 //! (`track::link_view`), because a per-shoe sibling for 194 shoes per tank moving every frame would
 //! make the sibling's per-frame cost — propagation, the visibility sweep, the extract scan — the
-//! dominant one. A belt carries no `GeometryLodLevel` and no band; the certificate reaches it as
-//! [`Chain::switches`] instead of as ranges.
+//! dominant one. A belt carries no `GeometryLodLevel` and no band; it asks its shoe's chain for the
+//! level at its own distance ([`Chain::level_at`]).
 //!
 //! # Switch distances are derived, never shipped
 //!
@@ -43,10 +43,9 @@
 //!
 //! # Who mounts what
 //!
-//! [`sim_plugin`] runs on every composition (server, net client, single player): it loads the
-//! certificate and fingerprints `<id>.sim.glb`, the artifact the ballistic walk reads on both ends.
-//! [`view_plugin`] runs on the windowed compositions only: it fingerprints `<id>.glb` and mounts
-//! the chain resolution and the range writers.
+//! [`plugin`] runs on the windowed compositions only. Every composition fingerprints the sim
+//! artifact as it reads its kinds ([`crate::kind::Kinds::load`]); the view artifact is fingerprinted
+//! where a client first asks for it ([`crate::kind::Looks`]).
 
 pub(crate) mod certificate;
 
@@ -58,42 +57,64 @@ use bevy::camera::visibility::VisibilityRange;
 use bevy::gltf::{Gltf, GltfMesh, GltfMeshName};
 use bevy::mesh::MeshTag;
 use bevy::prelude::*;
+use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
-pub(crate) use certificate::{Chain, TrioMember};
+pub(crate) use certificate::Chain;
 
+use crate::kind::Look;
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::view::ViewProfile;
-
-/// The selected tank's asset id ([`crate::assets::TANK_ID`]). The trio lives at
-/// `assets/<id>/<id>.{glb,sim.glb,lod.json}`.
-pub(crate) use crate::assets::TANK_ID;
 
 /// The certificate key of one source primitive: `<meshName>#<primitiveIndex>`.
 pub(crate) fn chain_key(mesh: &str, primitive: usize) -> String {
     format!("{mesh}#{primitive}")
 }
 
-/// The loaded certificate, shared. Present on every composition from `Startup`.
-#[derive(Resource, Clone)]
-pub(crate) struct TankCertificate(pub(crate) Arc<certificate::Certificate>);
+/// Which level of which chain a render entity is: `0` is the source primitive, `1 + i` is the
+/// chain's rung `i`. Written on rung 0 and on every sibling, so the adaptive layer can rewrite a
+/// range without re-deriving which entity is what.
+#[derive(Component, Clone)]
+pub(crate) struct GeometryLodLevel {
+    chain: Arc<ResolvedChain>,
+    level: usize,
+}
 
-impl TankCertificate {
-    /// The chain the certificate names for a key, or `None` — a primitive with no chain renders at
-    /// source detail.
-    pub(crate) fn chain(&self, key: &str) -> Option<&Chain> {
-        self.0.chains.get(key)
+impl GeometryLodLevel {
+    /// The range this level owns under `view`.
+    fn band(&self, view: ViewProfile) -> VisibilityRange {
+        (self.chain.chain.bands(view).into_iter().nth(self.level))
+            .expect("a level is the source or one of its chain's rungs (attach_rungs)")
     }
 }
 
-/// Which level of which chain a render entity is: `0` is the source primitive, `1 + i` is
-/// `chain.rungs[i]`. Written on rung 0 and on every sibling, so the adaptive layer can rewrite a
-/// range without re-deriving which entity is what.
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct GeometryLodLevel {
-    /// Index into [`GeometryLodChains::chains`].
-    pub(crate) chain: usize,
-    /// Position in the chain's ladder, rung 0 included.
-    pub(crate) level: usize,
+#[cfg(test)]
+impl GeometryLodLevel {
+    pub(crate) fn chain(&self) -> &ResolvedChain {
+        &self.chain
+    }
+
+    /// The source and the one rung of a fixture chain.
+    pub(crate) fn fixture() -> [Self; 2] {
+        let chain = Chain {
+            radius_m: 1.0,
+            rungs: vec![certificate::Rung {
+                mesh: "rung".to_owned(),
+                deviation_mm: 10.0,
+            }],
+        };
+        let chain = Arc::new(ResolvedChain::fixture("mesh#0", chain));
+        [0, 1].map(|level| Self {
+            chain: Arc::clone(&chain),
+            level,
+        })
+    }
+}
+
+#[cfg(test)]
+impl PartialEq for GeometryLodLevel {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.chain, &other.chain) && self.level == other.level
+    }
 }
 
 /// What a mesh drawn over a scene primitive takes from it, with `clone_components`, to be drawn at
@@ -133,34 +154,18 @@ pub(crate) struct SourceDetailOnly;
 // The plugins
 // ---------------------------------------------------------------------------------------------
 
-/// Certificate + sim-artifact fingerprint. Mounted on every composition.
-pub(crate) fn sim_plugin(app: &mut App) {
-    app.add_systems(Startup, load_certificate);
-}
-
-/// The render half: the view artifact's fingerprint, the chain resolution, and the two range
-/// writers. Mounted on windowed compositions only.
-pub(crate) fn view_plugin(app: &mut App) {
-    app.add_systems(
-        Startup,
-        (verify_view_artifact, request_tank_gltf).after(load_certificate),
-    );
-    app.add_systems(
+/// The bands' writers. Mounted on windowed compositions only.
+pub(crate) fn plugin(app: &mut App) {
+    app.add_observer(join_chains).add_systems(
         Update,
         (
-            resolve_chains.run_if(
-                resource_exists::<TankCertificate>
-                    .and_then(not(resource_exists::<GeometryLodChains>)),
-            ),
             // THE BIND WAITS FOR THE VIEW. A band is metres derived from the profile, so a
             // primitive bound before there are facts would carry thresholds nobody measured — and
             // there is no profile to derive them from anyway (`crate::view`: no default view). A
             // primitive stays unscanned and at source detail until the frame the profile exists,
             // which is the first frame with a window and a declared camera.
             attach_rungs.run_if(
-                resource_exists::<GeometryLodChains>
-                    .and_then(resource_exists::<ViewProfile>)
-                    .and_then(not(resource_exists::<SourceDetailOnly>)),
+                resource_exists::<ViewProfile>.and_then(not(resource_exists::<SourceDetailOnly>)),
             ),
             compose_view_profile.run_if(resource_exists::<crate::view::ViewFacts>),
             adapt_bands
@@ -174,51 +179,12 @@ pub(crate) fn view_plugin(app: &mut App) {
     );
 }
 
-/// Read `<id>.lod.json` and fingerprint the artifact the walk reads.
-///
-/// The sim artifact is the one file BOTH ends open, so both ends check it. Failure is ADR-0011's:
-/// a panic in every build, naming the file.
-pub(crate) fn load_certificate(mut commands: Commands) {
-    let root = crate::assets::asset_root();
-    let certificate = certificate::load(&root, TANK_ID);
-    certificate::verify_member(&certificate, &root, TANK_ID, TrioMember::Sim);
-    info!(
-        "geometry_lod: certificate loaded — {} chain(s) over {} scene mesh(es), sim artifact \
-         verified",
-        certificate.chains.len(),
-        certificate.mesh_count,
-    );
-    commands.insert_resource(TankCertificate(Arc::new(certificate)));
-}
-
-/// Fingerprint the view artifact. Only a composition that renders opens it.
-fn verify_view_artifact(certificate: Res<TankCertificate>) {
-    let root = crate::assets::asset_root();
-    certificate::verify_member(&certificate.0, &root, TANK_ID, TrioMember::View);
-}
-
-/// The whole-glTF handle the rung meshes are read from — the SAME file the scene is instantiated
-/// from, so the rung records and the primitives they reduce come out of one load.
-#[derive(Resource)]
-struct TankGltf(Handle<Gltf>);
-
-fn request_tank_gltf(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands.insert_resource(TankGltf(
-        asset_server.load(certificate_glb_path(TrioMember::View)),
-    ));
-}
-
-/// `<id>/<id><suffix>` as the asset server addresses it.
-pub(crate) fn certificate_glb_path(member: TrioMember) -> String {
-    format!("{TANK_ID}/{TANK_ID}{}", member.suffix())
-}
-
 // ---------------------------------------------------------------------------------------------
 // Chain resolution
 // ---------------------------------------------------------------------------------------------
 
 /// One chain, joined to the meshes it addresses.
-struct ResolvedChain {
+pub(crate) struct ResolvedChain {
     /// The certificate key, `<meshName>#<primitiveIndex>`.
     key: String,
     /// The certificate's own record: bounding radius and ordered deviations.
@@ -227,154 +193,126 @@ struct ResolvedChain {
     rungs: Vec<Handle<Mesh>>,
 }
 
-/// Every chain the certificate names, joined to the loaded glTF.
-///
-/// The join is by MESH ASSET, not by node name: the certificate keys a chain on the source
-/// primitive, and glTF meshes are shared between nodes (the Tiger's eight road-wheel nodes consume
-/// one wheel chain), so an asset id is exactly the identity a chain is per.
-#[derive(Resource)]
-pub(crate) struct GeometryLodChains {
-    chains: Vec<ResolvedChain>,
-    by_mesh: HashMap<AssetId<Mesh>, usize>,
-}
-
-impl GeometryLodChains {
-    /// The chain a spawned primitive's mesh belongs to, or `None` — source detail.
-    pub(crate) fn of_mesh(&self, mesh: AssetId<Mesh>) -> Option<ChainRef<'_>> {
-        self.by_mesh.get(&mesh).map(|&index| ChainRef {
-            index,
-            resolved: &self.chains[index],
-        })
+impl ResolvedChain {
+    pub(crate) fn key(&self) -> &str {
+        &self.key
     }
 
-    /// The chain at `index` — the value [`GeometryLodLevel::chain`] carries.
-    pub(crate) fn at(&self, index: usize) -> Option<ChainRef<'_>> {
-        self.chains
-            .get(index)
-            .map(|resolved| ChainRef { index, resolved })
-    }
-}
-
-/// One resolved chain, borrowed.
-#[derive(Clone, Copy)]
-pub(crate) struct ChainRef<'a> {
-    index: usize,
-    resolved: &'a ResolvedChain,
-}
-
-impl<'a> ChainRef<'a> {
-    /// Index into the resolved set — what a [`GeometryLodLevel`] records.
-    pub(crate) fn index(self) -> usize {
-        self.index
+    pub(crate) fn chain(&self) -> &Chain {
+        &self.chain
     }
 
-    /// The certificate key.
-    pub(crate) fn key(self) -> &'a str {
-        &self.resolved.key
+    pub(crate) fn rungs(&self) -> &[Handle<Mesh>] {
+        &self.rungs
     }
 
-    /// The certificate's record.
-    pub(crate) fn chain(self) -> &'a Chain {
-        &self.resolved.chain
-    }
-
-    /// One mesh handle per rung, in chain order.
-    pub(crate) fn rungs(self) -> &'a [Handle<Mesh>] {
-        &self.resolved.rungs
-    }
-
-    /// The complementary ranges the levels own under `view`, rung 0 first.
-    pub(crate) fn bands(self, view: ViewProfile) -> Vec<VisibilityRange> {
-        self.resolved.chain.bands(view)
-    }
-}
-
-/// Join the certificate to the loaded glTF, once.
-///
-/// Latches on inserting [`GeometryLodChains`]; retries every frame until the asset lands. A rung
-/// mesh the certificate names and the glb does not hold is fatal: the artifact already reproduced
-/// its recorded sha256, so a missing record means the certificate and the bytes disagree about
-/// what is in the file.
-fn resolve_chains(
-    mut commands: Commands,
-    certificate: Res<TankCertificate>,
-    handle: Res<TankGltf>,
-    asset_server: Res<AssetServer>,
-    gltfs: Res<Assets<Gltf>>,
-    gltf_meshes: Res<Assets<GltfMesh>>,
-) {
-    // A LOAD THAT FAILED IS NOT A LOAD STILL IN FLIGHT. The bytes already reproduced the recorded
-    // sha256, so a refusal here is the loader refusing the artifact itself — and a retry loop would
-    // spend the session waiting for a file that will never arrive, with every chained primitive
-    // silently at source detail. Same law as the certificate (ADR-0011).
-    if let bevy::asset::LoadState::Failed(err) = asset_server.load_state(&handle.0) {
-        panic!(
-            "geometry_lod: {} matched the certificate's view_glb_sha and then failed to load              ({err}) — the file is the certified one and the loader cannot read it",
-            certificate_glb_path(TrioMember::View),
-        );
-    }
-    let Some(gltf) = gltfs.get(&handle.0) else {
-        return;
-    };
-    let mesh_handle = |name: &str| -> Option<Handle<Mesh>> {
-        let gltf_mesh = gltf_meshes.get(gltf.named_meshes.get(name)?)?;
-        gltf_mesh.primitives.first().map(|p| p.mesh.clone())
-    };
-
-    let mut chains: Vec<ResolvedChain> = Vec::new();
-    let mut by_mesh: HashMap<AssetId<Mesh>, usize> = HashMap::new();
-    for source in &gltf.meshes {
-        let Some(source) = gltf_meshes.get(source) else {
-            return;
-        };
-        for primitive in &source.primitives {
-            let key = chain_key(&source.name, primitive.index);
-            let Some(chain) = certificate.chain(&key) else {
-                continue;
-            };
-            let rungs: Vec<Handle<Mesh>> = chain
-                .rungs
-                .iter()
-                .map(|rung| {
-                    mesh_handle(&rung.mesh).unwrap_or_else(|| {
-                        panic!(
-                            "geometry_lod: the certificate's chain `{key}` names the rung mesh \
-                             `{}` and {} holds no such mesh record, though its bytes reproduce the \
-                             recorded sha256 — rebuild the trio",
-                            rung.mesh,
-                            certificate_glb_path(TrioMember::View),
-                        )
-                    })
-                })
-                .collect();
-            by_mesh.insert(primitive.mesh.id(), chains.len());
-            chains.push(ResolvedChain {
-                key,
-                chain: chain.clone(),
-                rungs,
-            });
+    /// `chain` joined to no mesh.
+    #[cfg(test)]
+    pub(crate) fn fixture(key: &str, chain: Chain) -> Self {
+        Self {
+            key: key.to_owned(),
+            rungs: vec![Handle::default(); chain.rungs.len()],
+            chain,
         }
     }
+}
 
-    let rungs: usize = chains.iter().map(|c| c.rungs.len()).sum();
-    info!(
-        "geometry_lod: {} chain(s) resolved against {}, {rungs} rung mesh(es) bound; {} scene \
-         primitive(s) render at source detail",
-        chains.len(),
-        certificate_glb_path(TrioMember::View),
-        gltf.meshes
-            .iter()
-            .filter_map(|m| gltf_meshes.get(m))
-            .map(|m| m.primitives.len())
-            .sum::<usize>()
-            .saturating_sub(chains.len()),
-    );
-    commands.insert_resource(GeometryLodChains { chains, by_mesh });
+/// Every chain one tank's certificate names, joined to its loaded view glb.
+///
+/// The join is by MESH ASSET, not by node name: the certificate keys a chain on the source
+/// primitive, and glTF meshes are shared between nodes (one wheel mesh serves every wheel node), so
+/// an asset id is exactly the identity a chain is per. It is one file's own: no two tanks' chains
+/// share a mesh.
+#[cfg_attr(test, derive(Default))]
+pub(crate) struct Chains(HashMap<AssetId<Mesh>, Arc<ResolvedChain>>);
+
+impl Chains {
+    /// Join `certificate` to `gltf`, the loaded view glb `file`. The file has reproduced the
+    /// certificate's sha256 by now, so a chain or a rung it does not hold is a certificate that
+    /// disagrees with its own bytes about what is in them, and stops the game.
+    pub(crate) fn resolve(
+        certificate: &certificate::Certificate,
+        gltf: &Gltf,
+        gltf_meshes: &Assets<GltfMesh>,
+        file: &str,
+    ) -> Self {
+        let loaded = |mesh: &Handle<GltfMesh>| {
+            gltf_meshes
+                .get(mesh)
+                .expect("a loaded glb's meshes load with it")
+        };
+        let absent = |key: &str, what: &str, name: &str| -> ! {
+            panic!(
+                "geometry_lod: the certificate's chain `{key}` names the {what} `{name}` and \
+                 {file} holds none, though its bytes reproduce the recorded sha256 — rebuild the \
+                 trio"
+            )
+        };
+        let mut sources: HashMap<String, &Handle<Mesh>> = HashMap::new();
+        for mesh in gltf.meshes.iter().map(loaded) {
+            for primitive in &mesh.primitives {
+                sources.insert(chain_key(&mesh.name, primitive.index), &primitive.mesh);
+            }
+        }
+        let join = |(key, chain): (&String, &Chain)| {
+            let source = (sources.get(key))
+                .unwrap_or_else(|| absent(key, "source primitive", key))
+                .id();
+            let rung = |rung: &certificate::Rung| {
+                let mesh = gltf.named_meshes.get(rung.mesh.as_str()).map(loaded);
+                (mesh.and_then(|mesh| mesh.primitives.first()))
+                    .unwrap_or_else(|| absent(key, "rung mesh", &rung.mesh))
+                    .mesh
+                    .clone()
+            };
+            let resolved = ResolvedChain {
+                key: key.clone(),
+                chain: chain.clone(),
+                rungs: chain.rungs.iter().map(rung).collect(),
+            };
+            (source, Arc::new(resolved))
+        };
+        Self(certificate.chains.iter().map(join).collect())
+    }
+
+    /// The chain a spawned primitive's mesh is the source of, or `None` — source detail.
+    pub(crate) fn of_mesh(&self, mesh: AssetId<Mesh>) -> Option<&Arc<ResolvedChain>> {
+        self.0.get(&mesh)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
 // The bind
 // ---------------------------------------------------------------------------------------------
+
+/// The chain of its tank's [`Look`] this scene primitive is the source of. Joined in the flush the
+/// scene lands in, while the primitive still hangs under its tank: a turret that has come off hangs
+/// under a body of its own by the time there is a view to band its primitives for.
+#[derive(Component)]
+struct JoinedChain(Arc<ResolvedChain>);
+
+/// Join every primitive of a landed tank view to its chain. A round's scene lands under no
+/// [`Look`]: no certificate covers it, and it draws at source detail.
+fn join_chains(
+    landed: On<WorldInstanceReady>,
+    looks: Query<&Look>,
+    scenes: Res<WorldInstanceSpawner>,
+    primitives: Query<&Mesh3d, With<GltfMeshName>>,
+    mut commands: Commands,
+) {
+    let Ok(look) = looks.get(landed.entity) else {
+        return;
+    };
+    for entity in scenes.iter_instance_entities(landed.instance_id) {
+        if let Ok(mesh) = primitives.get(entity)
+            && let Some(chain) = look.chains().of_mesh(mesh.0.id())
+        {
+            commands
+                .entity(entity)
+                .insert(JoinedChain(Arc::clone(chain)));
+        }
+    }
+}
 
 /// The material a rung clones off its source primitive.
 enum RungMaterial {
@@ -387,16 +325,14 @@ enum RungMaterial {
 /// `GltfMeshName` is the scene-primitive discriminator: it is written by the glTF loader on
 /// primitive leaves and by nothing else, so a mesh spawned in code (a track belt) and the rung
 /// siblings spawned below are never rescanned. `Without<GeometryLodScanned>` rather than
-/// `Added<Mesh3d>` because the chain resolution and the scene instantiation land on whichever frame
-/// the asset server finishes them.
+/// `Added<Mesh3d>` because a scene may land before there is a view to band it for.
 fn attach_rungs(
     mut commands: Commands,
-    chains: Res<GeometryLodChains>,
     view: Res<ViewProfile>,
     fresh: Query<
         (
             Entity,
-            &Mesh3d,
+            Option<&JoinedChain>,
             Option<&MeshMaterial3d<StandardMaterial>>,
             Option<&MeshMaterial3d<TankSurfaceMaterial>>,
             Option<&MeshTag>,
@@ -407,7 +343,7 @@ fn attach_rungs(
     parents: Query<&ChildOf>,
     source_detail: Query<(), With<SourceDetail>>,
 ) {
-    for (entity, mesh, standard, surface, tag, name) in &fresh {
+    for (entity, joined, standard, surface, tag, name) in &fresh {
         let mut primitive = commands.entity(entity);
         primitive.insert(GeometryLodScanned);
         if parents
@@ -418,7 +354,7 @@ fn attach_rungs(
         }
         // A primitive no chain names is art the certificate does not cover: it draws at source
         // detail and takes no band.
-        let Some(chain) = chains.of_mesh(mesh.0.id()) else {
+        let Some(JoinedChain(chain)) = joined else {
             continue;
         };
         // Bound before the band goes on: a rung carries no material of its own and clones its
@@ -435,27 +371,21 @@ fn attach_rungs(
                 chain.key(),
             ),
         };
-        let mut bands = chain.bands(*view);
-        primitive.insert((
-            GeometryLodLevel {
-                chain: chain.index(),
-                level: 0,
-            },
-            bands.remove(0),
-        ));
+        let level = |level| {
+            let level = GeometryLodLevel {
+                chain: Arc::clone(chain),
+                level,
+            };
+            let band = level.band(*view);
+            (level, band)
+        };
+        primitive.insert(level(0));
         let tag = tag.cloned();
-        let index = chain.index();
-        let rungs: Vec<(Handle<Mesh>, VisibilityRange)> =
-            chain.rungs().iter().cloned().zip(bands).collect();
         primitive.with_children(|parent| {
-            for (level, (mesh, band)) in rungs.into_iter().enumerate() {
+            for (index, mesh) in chain.rungs.iter().enumerate() {
                 let mut rung = parent.spawn((
-                    GeometryLodLevel {
-                        chain: index,
-                        level: level + 1,
-                    },
-                    Mesh3d(mesh),
-                    band,
+                    level(index + 1),
+                    Mesh3d(mesh.clone()),
                     // IDENTITY: every rung is authored in its source primitive's mesh-local frame,
                     // so riding the parent puts it exactly where the source was.
                     Transform::IDENTITY,
@@ -524,25 +454,11 @@ pub(crate) fn compose_view_profile(
 /// its rung is a fact it owns and rewrites (`track::link_view`), and a band on it would be a second
 /// writer of it.
 fn adapt_bands(
-    chains: Option<Res<GeometryLodChains>>,
     view: Res<ViewProfile>,
     mut levels: Query<(&GeometryLodLevel, &mut VisibilityRange)>,
 ) {
-    // No chain table yet: no certificate has resolved, so no entity carries a level either.
-    let Some(chains) = chains else {
-        return;
-    };
     for (level, mut range) in &mut levels {
-        // `attach_rungs` writes every level from the installed table: the chain's own index, and
-        // 0 for the source or 1..=rungs for a rung.
-        let chain = chains
-            .at(level.chain)
-            .expect("a level names a chain of the installed table (attach_rungs)");
-        *range = chain
-            .bands(*view)
-            .into_iter()
-            .nth(level.level)
-            .expect("a level is the source or one of its chain's rungs (attach_rungs)");
+        *range = level.band(*view);
     }
 }
 
@@ -561,29 +477,15 @@ mod tests {
             let facts = ViewFacts::new(1.0, height_px).expect("a measured view");
             ViewProfile::of(facts, 1.0)
         };
-        let chain = Chain {
-            radius_m: 1.0,
-            rungs: vec![certificate::Rung {
-                mesh: "rung".to_owned(),
-                deviation_mm: 10.0,
-            }],
-        };
-        let (before, after) = (chain.bands(view(1080.0)), chain.bands(view(2160.0)));
+        let levels = GeometryLodLevel::fixture();
+        let at = |height_px| levels.each_ref().map(|level| level.band(view(height_px)));
+        let (before, after) = (at(1080.0), at(2160.0));
         assert!(before != after, "the view moves the switch");
         let mut world = World::new();
-        world.insert_resource(GeometryLodChains {
-            chains: vec![ResolvedChain {
-                key: "mesh#0".to_owned(),
-                chain,
-                rungs: vec![Handle::default()],
-            }],
-            by_mesh: HashMap::new(),
-        });
         world.insert_resource(view(2160.0));
-        let drawn = [0, 1].map(|level| {
+        let drawn = [0, 1].map(|index| {
             let over = world.spawn_empty().id();
-            let band = before[level].clone();
-            let mut mesh = world.spawn((GeometryLodLevel { chain: 0, level }, band));
+            let mut mesh = world.spawn((levels[index].clone(), before[index].clone()));
             mesh.clone_components::<LodBand>(over);
             [mesh.id(), over]
         });
@@ -605,9 +507,15 @@ mod tests {
     /// silhouette and the certified deviation is a claim about the silhouette alone.
     #[test]
     fn every_shipped_rung_record_carries_tangents() {
+        for id in crate::kind::shipped_ids() {
+            rung_records_carry_tangents(id);
+        }
+    }
+
+    fn rung_records_carry_tangents(id: &str) {
         let root = crate::assets::asset_root();
-        let certificate = certificate::load(&root, TANK_ID);
-        let path = certificate::member_path(&root, TANK_ID, TrioMember::View);
+        let certificate = certificate::load(&root, id);
+        let path = certificate::member_path(&root, id, certificate::TrioMember::View);
         let gltf::Gltf { document, .. } = gltf::Gltf::open(&path).expect("the view glb opens");
         let named: std::collections::HashMap<&str, gltf::Mesh> = document
             .meshes()

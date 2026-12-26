@@ -45,6 +45,7 @@ pub(crate) struct DriveTick {
     steps: u32,
     elapsed: f64,
     impulse: [f64; 2],
+    gear_impulse: [f64; 2],
     power_time: f64,
     held: [bool; 2],
     locked: bool,
@@ -84,6 +85,7 @@ impl DriveTick {
             steps: 0,
             elapsed: 0.0,
             impulse: [0.0; 2],
+            gear_impulse: [0.0; 2],
             power_time: 0.0,
             held: [true; 2],
             locked: true,
@@ -114,8 +116,9 @@ impl DriveTick {
         let dt = f64::from(h);
         self.elapsed += dt;
         self.steps += 1;
-        for (i, force) in report.forces.into_iter().enumerate() {
-            self.impulse[i] += f64::from(force) * dt;
+        for i in 0..2 {
+            self.impulse[i] += f64::from(report.forces[i]) * dt;
+            self.gear_impulse[i] += f64::from(report.gear_forces[i]) * dt;
             self.held[i] &= report.held[i];
         }
         self.power_time += f64::from(report.power_available) * dt;
@@ -201,7 +204,9 @@ impl DriveTick {
             "a prepared drivetrain advances exactly once per physics substep"
         );
         let mut report = self.last.expect("a physics tick has at least one substep");
-        report.forces = self.impulse.map(|impulse| (impulse / self.elapsed) as f32);
+        let mean = |impulse: f64| (impulse / self.elapsed) as f32;
+        report.forces = self.impulse.map(mean);
+        report.gear_forces = self.gear_impulse.map(mean);
         report.power_available = (self.power_time / self.elapsed) as f32;
         report.held = self.held;
         report.locked = self.locked;

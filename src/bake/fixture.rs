@@ -5,7 +5,9 @@
 //! shipped model can only ever witness the PASSING side of a law — its value is entirely in what it
 //! refuses — and a test that pins a real vehicle's counts makes the second vehicle a gate edit.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+use crate::geometry_lod::certificate::{TrioMember, member_path};
 
 /// A node of the synthetic model: its name, its parent, its local scale, and the mesh it holds.
 pub(super) struct Node {
@@ -229,35 +231,35 @@ TankSpec(
         idler: (spin_inertia_kgm2: ((left: 1.0, right: 1.0), Fixture(\"fixture idlers\")), radius: (left: 0.4, right: 0.4), nodes: (left: \"Idler_L\", right: \"Idler_R\")),
         powertrain: (
             transmission: (
-                couplings: [Clutch(Mean), Steering, Stop(Left), Stop(Right)],
                 engine: (
-                    idle_rpm: 600.0,
-                    governed_rpm: 2000.0,
+                    idle_rpm: (600.0, Fixture(\"fixture idle\")),
+                    governed_rpm: (2000.0, Fixture(\"fixture governor\")),
                     crank_limit_rpm: (2400.0, Fixture(\"fixture crank limit\")),
-                    rated_rpm: 2400.0,
-                    cylinders: 1,
-                    torque_curve: [(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)],
-                    drag_fraction: 0.25,
-                    inertia_kgm2: 4.0,
-                    clutch_capacity_nm: 1600.0,
+                    rated_rpm: (2400.0, Fixture(\"fixture gear-speed anchor\")),
+                    cylinders: (1, Fixture(\"fixture cylinders\")),
+                    torque_curve: ([(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)], Fixture(\"fixture curve\")),
+                    drag_fraction: (0.25, Fixture(\"fixture motoring drag\")),
+                    inertia_kgm2: (4.0, Fixture(\"fixture crank\")),
+                    clutch_capacity_nm: (1600.0, Fixture(\"fixture main clutch\")),
                 ),
                 gearbox: (
-                    forward_speeds_kmh: [5.0, 8.0],
-                    reverse_speeds_kmh: [5.0],
-
+                    forward_speeds_kmh: ([5.0, 8.0], Fixture(\"fixture gear speeds\")),
+                    reverse_speeds_kmh: ([5.0], Fixture(\"fixture gear speeds\")),
                     launch_gears: (4, Fixture(\"fixture launch limit\")),
                     max_step: (3, Fixture(\"fixture shift reach\")),
                     shift_secs: (0.3, Fixture(\"fixture shift interruption\")),
-
                 ),
-                steering: (
-                    radii: [(4.0, 12.0), (6.4, 19.2)],
-                    reverse_radii: [(4.0, 12.0)],
-                    capacity: 1.0,
+                steering: Geared(
+                    radii: ([(4.0, 12.0), (6.4, 19.2)], Fixture(\"fixture radii\")),
+                    reverse_radii: ([(4.0, 12.0)], Fixture(\"fixture radii\")),
+                    capacity: (1.0, Fixture(\"fixture steering gear\")),
                     radius_rounding_share: (0.01, Fixture(\"relative radius-table rounding bound: one percent\")),
+                    neutral_hold: None,
                 ),
-                rated_slope_deg: (30.0, Fixture(\"rated climbing slope\")),
-                brake_static_factor: (1.5, Fixture(\"missing static to dynamic brake ratio; settled by measured breakaway and sliding torque\")),
+                brakes: (
+                    rating: RatedSlope((30.0, Fixture(\"rated climbing slope\"))),
+                    static_factor: (1.5, Fixture(\"fixture breakaway over sliding torque\")),
+                ),
             ),
         ),
         suspension: (
@@ -418,19 +420,10 @@ fn container(json: &[u8], binary: &[u8]) -> Vec<u8> {
     glb
 }
 
-/// Every asset trio the repository ships: a directory under `assets/` holding `<id>.glb` beside
-/// `<id>.tank.ron`. Discovery, never a list — adding a vehicle adds no line of test code.
+/// Every shipped kind's view model.
 pub(super) fn shipped_assets() -> Vec<PathBuf> {
-    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let mut models: Vec<PathBuf> = std::fs::read_dir(&assets)
-        .expect("the repository ships an assets directory")
-        .filter_map(|entry| {
-            let directory = entry.ok()?.path();
-            let id = directory.file_name()?.to_str()?.to_owned();
-            let model = directory.join(format!("{id}.glb"));
-            (model.is_file() && directory.join(format!("{id}.tank.ron")).is_file()).then_some(model)
-        })
-        .collect();
-    models.sort();
-    models
+    let root = crate::assets::asset_root();
+    crate::kind::shipped_ids()
+        .map(|id| member_path(&root, id, TrioMember::View))
+        .collect()
 }

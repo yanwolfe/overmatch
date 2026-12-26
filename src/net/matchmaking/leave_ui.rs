@@ -118,11 +118,6 @@ fn clicked(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::camera::NormalizedRenderTarget;
-    use bevy::picking::{
-        backend::HitData,
-        pointer::{Location, PointerId},
-    };
 
     /// A disconnected player can leave without waiting or opening a menu. The shipped spawner,
     /// visibility system and click observer must all offer the exit above the reconnect scrim.
@@ -156,24 +151,7 @@ mod tests {
             .query_filtered::<Entity, With<LeaveMatchButton>>()
             .single(world)
             .unwrap();
-        // Fixture pointer: no window or renderer is needed to deliver an observer event.
-        world.trigger(PointerClick {
-            entity: button,
-            pointer: Pointer::new(
-                PointerId::Mouse,
-                Location {
-                    target: NormalizedRenderTarget::None {
-                        width: 1,
-                        height: 1,
-                    },
-                    position: Vec2::ZERO,
-                },
-            ),
-            button: PointerButton::Primary,
-            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
-            duration: std::time::Duration::ZERO,
-            count: 1,
-        });
+        world.trigger(super::super::primary_click(button));
         assert_eq!(world.resource::<Messages<LeaveMatch>>().len(), 1);
     }
 }

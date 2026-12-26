@@ -13,6 +13,7 @@ mod boundary;
 pub(crate) struct BoundaryWall;
 
 use crate::Layer;
+use crate::assets::PresentationLoads;
 
 /// The world's construction generation. Streamed environment pieces belong to exactly this
 /// generation; consumers must not resolve an older piece against a newly constructed map.
@@ -93,6 +94,8 @@ const GROUND_SIZE: f32 = crate::terrain_grid::FIXTURE_EXTENT.world_size_m;
 const GROUND_THICKNESS: f32 = 1.0;
 
 pub fn plugin(app: &mut App) {
+    app.init_resource::<PresentationLoads>()
+        .add_systems(Update, crate::assets::report_failed_load);
     // A world with no baked field until `spawn_environment` bakes one (`terrain_shadow`).
     app.init_resource::<crate::terrain_shadow::TerrainShadow>();
     // After the frame's light and transform writes, before the render world extracts them.
@@ -108,7 +111,6 @@ pub fn plugin(app: &mut App) {
         Startup,
         (crate::terrain_grid::decode_height_grid, spawn_environment).chain(),
     );
-    app.add_systems(Update, report_failed_terrain_map);
     app.add_plugins(crate::sky::plugin);
     // The ground material `spawn_environment` builds above. Mounted here rather than in a client
     // composition because `spawn_environment` writes its asset collection on every composition:
@@ -122,7 +124,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(crate::terrain_lod::plugin);
 }
 
-/// How a surface map's bytes (a terrain or construction pack's, or a mask's) must be interpreted at LOAD
+/// How a surface map's bytes (a terrain, construction or tank pack's) must be interpreted at LOAD
 /// time — the one texture decision that cannot be corrected downstream (the sampler hands the
 /// shader whatever the GPU format says). The diffuse carries COLOUR and is authored in sRGB; the
 /// normal and ARM maps carry DATA — a tangent-space direction, and three material scalars — and an
@@ -170,29 +172,6 @@ pub(crate) fn surface_sampler(tiling: MapTiling) -> bevy::image::ImageSamplerDes
     sampler
 }
 
-/// Load one surface image (a terrain or construction pack's map, or a mask) with the sampler its role
-/// needs ([`surface_sampler`]). Async load is fine — this is pure view (ADR-0014), nothing sim-side
-/// reads it — but a FAILED load is fatal, so every caller holds its maps' ids for a reporter
-/// ([`report_failed_terrain_map`], `construction_surface`'s). The sampler is orthogonal to the
-/// container: the same descriptor rides the KTX2 maps exactly as it rode the PNGs.
-pub(crate) fn surface_map(
-    asset_server: &AssetServer,
-    path: &str,
-    encoding: MapEncoding,
-    tiling: MapTiling,
-) -> Handle<Image> {
-    use bevy::image::{ImageLoaderSettings, ImageSampler};
-    let is_srgb = matches!(encoding, MapEncoding::Srgb);
-    let sampler = surface_sampler(tiling);
-    asset_server
-        .load_builder()
-        .with_settings(move |settings: &mut ImageLoaderSettings| {
-            settings.is_srgb = is_srgb;
-            settings.sampler = ImageSampler::Descriptor(sampler.clone());
-        })
-        .load(path.to_owned())
-}
-
 /// GPU view of the one mask decode. File-row order matches the shader's existing mapping.
 fn ground_mask_image(
     field: &crate::ground_field::GroundField,
@@ -217,39 +196,33 @@ fn ground_mask_image(
     image
 }
 
-/// The terrain images whose load must succeed, held by id for [`report_failed_terrain_map`]: the
-/// base pack's three maps and the three blend-layer arrays. The weight mask is uploaded from
-/// the synchronous ground decode. Only inserted
-/// by the heightmap world with a window — the flat slab / authored course and the dedicated server
-/// never load them, so they can never fail there.
-#[derive(Resource)]
-struct TerrainMaps([AssetId<Image>; 6]);
-
-/// Surface a failed terrain-map load instead of swallowing it (ADR-0011, the same stance as
-/// `spec::report_failed_spec`). A texture that fails to decode does NOT draw untextured: bevy
-/// leaves the material unprepared, so the whole ground silently stops rendering — the exact
-/// failure the `jpeg` feature note in `Cargo.toml` records us hitting once already. Required,
-/// in-repo asset ⇒ panic in every build.
-fn report_failed_terrain_map(
-    mut failures: MessageReader<bevy::asset::AssetLoadFailedEvent<Image>>,
-    required: Option<Res<TerrainMaps>>,
-) {
-    let Some(required) = required else {
-        return;
-    };
-    for failure in failures.read() {
-        if required.0.contains(&failure.id) {
-            let (path, err) = (&failure.path, &failure.error);
-            error!("required terrain map {path} failed to load: {err}");
-            panic!("required terrain map {path} failed to load: {err}");
-        }
-    }
+/// Load a repeating map of the ground's, the constructions' or the tanks' surfaces, which the
+/// loading screen waits for ([`PresentationLoads`]): bevy draws nothing in a material that lacks an
+/// image, so without it the ground is not there, or a wall or a tank stands unseen.
+pub(crate) fn required_map(
+    asset_server: &AssetServer,
+    loads: &mut PresentationLoads,
+    path: &str,
+    encoding: MapEncoding,
+) -> Handle<Image> {
+    use bevy::image::{ImageLoaderSettings, ImageSampler};
+    let is_srgb = matches!(encoding, MapEncoding::Srgb);
+    let sampler = surface_sampler(MapTiling::Repeat);
+    let map = asset_server
+        .load_builder()
+        .with_settings(move |settings: &mut ImageLoaderSettings| {
+            settings.is_srgb = is_srgb;
+            settings.sampler = ImageSampler::Descriptor(sampler.clone());
+        })
+        .load(path.to_owned());
+    loads.0.push((path.to_owned(), map.clone().untyped()));
+    map
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "spawns the environment: six asset stores, terrain, map, window, view profile, loader \
-              and the ablation lever"
+    reason = "spawns the environment: six asset stores, terrain, map, window, view profile, loader, \
+              what the loading screen waits for and the ablation lever"
 )]
 pub(crate) fn spawn_environment(
     mut commands: Commands,
@@ -274,6 +247,7 @@ pub(crate) fn spawn_environment(
     // `terrain_lod::adapt_ranges` writes the real thresholds on the first frame with facts.
     view: Option<Res<crate::view::ViewProfile>>,
     asset_server: Res<AssetServer>,
+    mut loads: ResMut<PresentationLoads>,
     ablate: Option<Res<crate::render_cost::Ablate>>,
 ) {
     let mut blocks: Vec<Transform> = Vec::new();
@@ -314,38 +288,18 @@ pub(crate) fn spawn_environment(
             // The BASE ground surface pack (`terrain_surface`; Poly Haven, CC0, see the pack
             // folder's `cc.txt`), world-space tiled by the mesh's UVs at its authored metres.
             let base = &crate::terrain_surface::surface().base;
-            let base_map = |map, encoding| {
-                surface_map(
-                    &asset_server,
-                    &base.map_path(map),
-                    encoding,
-                    MapTiling::Repeat,
-                )
-            };
+            let mut load =
+                |path: &str, encoding| required_map(&asset_server, &mut loads, path, encoding);
             use crate::terrain_surface::PackMap;
-            let diffuse = base_map(PackMap::Albedo, MapEncoding::Srgb);
-            let normal = base_map(PackMap::Normal, MapEncoding::Linear);
-            let arm = base_map(PackMap::Arm, MapEncoding::Linear);
+            let diffuse = load(&base.map_path(PackMap::Albedo), MapEncoding::Srgb);
+            let normal = load(&base.map_path(PackMap::Normal), MapEncoding::Linear);
+            let arm = load(&base.map_path(PackMap::Arm), MapEncoding::Linear);
             // The three BLENDED packs, one 2D array per map type, plus the map's own weight mask
             // (`terrain_blend` — layer order is the mask's channel order).
-            let layer_albedo = surface_map(
-                &asset_server,
-                crate::terrain_blend::LAYER_TEXTURE_PATH,
-                MapEncoding::Srgb,
-                MapTiling::Repeat,
-            );
-            let layer_normal = surface_map(
-                &asset_server,
-                crate::terrain_blend::LAYER_NORMAL_PATH,
-                MapEncoding::Linear,
-                MapTiling::Repeat,
-            );
-            let layer_arm = surface_map(
-                &asset_server,
-                crate::terrain_blend::LAYER_ARM_PATH,
-                MapEncoding::Linear,
-                MapTiling::Repeat,
-            );
+            use crate::terrain_blend::{LAYER_ARM_PATH, LAYER_NORMAL_PATH, LAYER_TEXTURE_PATH};
+            let layer_albedo = load(LAYER_TEXTURE_PATH, MapEncoding::Srgb);
+            let layer_normal = load(LAYER_NORMAL_PATH, MapEncoding::Linear);
+            let layer_arm = load(LAYER_ARM_PATH, MapEncoding::Linear);
             // The same heightfield supplies the baked sun shadow every receiver binds, so it is
             // installed before any of their materials is made. Terrain geometry does not also cast
             // into the cascades.
@@ -359,14 +313,6 @@ pub(crate) fn spawn_environment(
                 .as_ref()
                 .expect("heightmap rendering requires the ground field decoded with its map");
             let masks = images.add(ground_mask_image(field, map.rows));
-            commands.insert_resource(TerrainMaps([
-                diffuse.id(),
-                normal.id(),
-                arm.id(),
-                layer_albedo.id(),
-                layer_normal.id(),
-                layer_arm.id(),
-            ]));
             // The ground-type table every pack's print response is read from; the prints keep it
             // as a resource, the one the owner tunes live (`track_prints::tuning`).
             let ground = crate::ground_types::GroundTypes::load_shipped();
@@ -457,6 +403,7 @@ pub(crate) fn spawn_environment(
                 buffers.as_deref_mut().zip(view_shadow.as_ref()).map(
                     |(buffers, terrain_shadow)| crate::scatter::ViewAssets {
                         server: &asset_server,
+                        loads: &mut loads,
                         materials: &mut materials,
                         construction_materials: &mut construction_materials,
                         buffers,
@@ -650,11 +597,14 @@ mod tests {
         }
     }
 
-    /// Mount the production world installer with a component-only Window and no winit or
-    /// GPU. The rendered material and PrintDepths must receive the exact simulation mask.
+    /// The production world installer with a component-only Window and no winit or GPU, after
+    /// `Startup`; its map's file rows, and its ground.
     /// FIXTURE: a 2x2 asymmetric mask over a small flat grid, without map instances.
-    #[test]
-    fn world_installation_shares_the_simulation_mask_with_material_and_prints() {
+    fn installed() -> (
+        App,
+        crate::terrain_grid::RowOrder,
+        crate::ground_field::GroundField,
+    ) {
         let mut app = crate::headless_test::headless_shell();
         let mut manifest = crate::map::load(&crate::assets::asset_root());
         manifest.instances.clear();
@@ -684,6 +634,57 @@ mod tests {
         });
         crate::headless_test::finish_plugins(&mut app);
         app.world_mut().run_schedule(Startup);
+        (app, rows, expected)
+    }
+
+    /// The loading screen waits for every map the ground and the constructions wear
+    /// ([`PresentationLoads`]). The player relies on it: a map left out is a match with no ground, or
+    /// with walls that cannot be seen, until it has loaded.
+    #[test]
+    fn the_loading_screen_waits_for_every_map_the_world_wears() {
+        let (app, ..) = installed();
+        let world = app.world();
+        let grounds = world.resource::<Assets<crate::terrain_blend::TerrainMaterial>>();
+        let constructions =
+            world.resource::<Assets<crate::construction_surface::ConstructionMaterial>>();
+        let (_, ground) = grounds.iter().next().expect("the ground's material");
+        let (_, wall) = constructions.iter().next().expect("the walls' material");
+        let standard = |base: &StandardMaterial| {
+            [
+                &base.base_color_texture,
+                &base.normal_map_texture,
+                &base.occlusion_texture,
+                &base.metallic_roughness_texture,
+            ]
+            .map(|map| map.clone().expect("a pack fills every slot"))
+        };
+        let (layers, secondary) = (&ground.extension, &wall.extension);
+        let extensions = [
+            &layers.layer_albedo,
+            &layers.layer_normal,
+            &layers.layer_arm,
+            &secondary.secondary_albedo,
+            &secondary.secondary_normal,
+            &secondary.secondary_arm,
+        ];
+        let worn = standard(&ground.base)
+            .into_iter()
+            .chain(standard(&wall.base))
+            .chain(extensions.map(Handle::clone));
+        let loads = &world.resource::<PresentationLoads>().0;
+        for map in worn {
+            assert!(
+                loads.iter().any(|(_, load)| *load == map.clone().untyped()),
+                "nothing waits for {:?}",
+                map.path()
+            );
+        }
+    }
+
+    /// The rendered material and PrintDepths must receive the exact simulation mask.
+    #[test]
+    fn world_installation_shares_the_simulation_mask_with_material_and_prints() {
+        let (app, rows, expected) = installed();
         let materials = app
             .world()
             .resource::<Assets<crate::terrain_blend::TerrainMaterial>>();

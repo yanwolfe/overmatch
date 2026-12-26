@@ -1,0 +1,50 @@
+// Subject: the game's damage model and its view, game state only.
+// The BR-365, the T-34-85's armour-piercing tracer round, as a solid shot. The real one carries a
+// filler and an MD-5 fuze (T-34 manual, 1944, S-53 appendix, wio.ru/tank/manual/t34manual9-6.htm);
+// no page read gives the filler's mass, its cavity or the fuze's delay, so the burst is not authored.
+// The file's fields are `src/rounds.rs`'s module doc.
+(
+    nose: None,
+    penetrator: None,
+    burst: None,
+    fuze: None,
+    name: ("BR-365", Measured("T-34 manual, 1944, S-53 appendix, Ammunition
+        (wio.ru/tank/manual/t34manual9-6.htm): the armour-piercing tracer round of the 85 mm tank gun")),
+    round_type: ("APCBC", StandIn("the manual says only armour-piercing with tracer, and the table has
+        no uncapped main-gun type, so the capped one stands in; settled by a sourced drawing of the
+        round's nose")),
+    core: ("GunSteel", Unknown("provisional material selection: a quenched-and-tempered alloy-steel
+        body. The rigid regime reads no core fact. Settled by a sourced body-alloy specification")),
+    mass: (9.2, Measured("T-34-85 service manual, 1949, p. 17 (archive.org/details/nikita_201905):
+        armour-piercing tracer 9.20 kg; the 1944 manual agrees")),
+    caliber: (0.085, Measured("T-34-85 service manual, 1949, p. 16: calibre 85 mm")),
+    wound: (30.0, Unit("the main-gun crew line rate: a main-gun round empties the 30 HP crew pool at
+        ~10 cm of chord (3 / 0.10)")),
+    effects: (
+        impact: (Layered, Taste("round impact effects: ASSUMED: the main-gun contact-read recipe")),
+        ember: (Some((
+            radius_m: (0.09, Taste("round flight effects: ASSUMED: the main-gun tracer bead's radius")),
+            base_offset_m: (0.35, Taste("round flight effects: ASSUMED: no body is drawn to take it from")),
+            burn_s: (2.0, Taste("round flight effects: ASSUMED: no measured duration read")),
+            fade_s: (0.4, Taste("round flight effects: ASSUMED: burn-out tail")),
+            emissive: ((10.0, 2.5, 0.5), Taste("round flight effects: ASSUMED: red-orange linear HDR
+                output")),
+        )), Taste("round flight effects: ASSUMED: the round carries a tracer; its look is the other
+            main-gun tracers'")),
+        smoke: (Some((
+            lifetime_s: (2.2, Taste("round flight effects: ASSUMED: smoke dissolution time")),
+            width_m: (0.35, Taste("round flight effects: ASSUMED: smoke birth diameter")),
+            growth_mps: (1.3, Taste("round flight effects: ASSUMED: smoke expansion rate")),
+            lateral_accel_mps2: (0.4, Taste("round flight effects: ASSUMED: smoke shear coefficient")),
+            rise_accel_mps2: (0.35, Taste("round flight effects: ASSUMED: smoke rise coefficient")),
+            start_m: (10.0, Taste("round flight effects: ASSUMED: the muzzle cloud occupies the first
+                travelled arc")),
+            fade_m: (20.0, Taste("round flight effects: ASSUMED: birth taper beyond the muzzle cloud")),
+        )), Taste("round flight effects: ASSUMED: the other main-gun tracers' smoke")),
+        body: (None, Taste("round flight effects: undrawn: a drawn body has its round's own diameter,
+            and the one shell model is 88 mm")),
+        streak: (None, Taste("round flight effects: a main-gun round's tracer is its ember; no belt
+            streak")),
+    ),
+
+)

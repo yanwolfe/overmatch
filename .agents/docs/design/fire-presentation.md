@@ -44,7 +44,7 @@ owns delivery guarantees and their rationale.
 
 DERIVED from `net::client` release, `vfx::muzzle`, `sfx`, and `crew_ui`. Ages use the releasing cursor.
 The cue window is owned by `assets/vfx/fire_cues.ron`; the catch-up horizon is owned by
-`ballistics::MAX_COSMETIC_CATCH_UP_TICKS`. A tracer is drawn only if the announced round's visual
+`late_round_s` in `assets/net/client.ron`. A tracer is drawn only if the announced round's visual
 and tracer phase call for it. Reliable paths join independently of announcement arrival order.
 
 | Own-gun case | Machine gun: sees / hears | Main gun: sees / hears |

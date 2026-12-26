@@ -7,18 +7,17 @@
 //!
 //! # Change-tick discipline
 //!
-//! `refresh_envelope` / `refresh_track_colliders` recalibrate on a `RigSuspension` change tick, and
-//! `apply_rig_counts` rebuilds the rig on a `RigCounts` change tick — recalibrating every frame was a
-//! bug we already fixed once. So this panel NEVER hands egui `&mut resource.field`: it copies each
-//! mutable resource into a local, draws every widget against the local, and writes the resource back
-//! only when the local actually differs (the write-backs are guarded by `!=`). Every value this panel
-//! writes — [`RigSuspension`], [`RigCounts`], [`VizLayers`], [`SuspensionViz`] — is
-//! `Copy + PartialEq` for exactly that pattern. The heavy commit path stays OUT of the panel: a count
-//! edit writes the [`RigCounts`] intent (committed by `apply_rig_counts`), so the panel holds no
-//! `ResMut<RigGeom>` / `ResMut<PinBelt>` / belt state and cannot itself trigger a per-frame rebuild.
+//! Systems react to a change of [`VizLayers`], so this panel NEVER hands egui `&mut resource.field`:
+//! it copies each mutable resource into a local, draws every widget against the local, and writes
+//! the resource back only when the local actually differs. Every value it writes is
+//! `Copy + PartialEq` for exactly that pattern.
 //!
-//! The panel runs in `EguiPrimaryContextPass` (mandatory for the multi-pass primary context in
-//! bevy_egui 0.41) and publishes egui's focus state into [`PanelWantsInput`] so `mod.rs` gates the
+//! A tuning is one of those locals. It leaves the panel as [`Retune`], held while a slider or a
+//! text field is in hand. A refused one leaves the rig's kind, and with it the widgets, where they
+//! were.
+//!
+//! The panel runs in `EguiPrimaryContextPass` (mandatory for bevy_egui's multi-pass
+//! primary context) and publishes egui's focus state into [`PanelWantsInput`] so `mod.rs` gates the
 //! driving/camera input off while a widget is focused.
 
 use avian3d::prelude::LinearVelocity;
@@ -28,15 +27,16 @@ use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 
 use super::belt::ViewPerf;
 use super::derive;
-use super::rig_geom::{DroopLimiter, RigGeom};
+use super::rig_geom::DroopLimiter;
 use super::suspension_viz::SuspensionViz;
 use super::{
-    Hull, MeshState, PanelWantsInput, ResetRequested, RigCounts, RigSpec, RigSuspension, VizLayers,
-    VolumeState,
+    Hull, MeshState, ONE_HULL, PanelWantsInput, ResetRequested, Retune, Tuning, VizLayers,
+    VolumeState, weight_n,
 };
-use crate::bake::TankBlueprint;
+use crate::battle_mode::Lineup;
+use crate::kind::Kind;
 use crate::track::side::Side;
-use crate::track::sim::{TrackContacts, TrackDrive, TrackGear};
+use crate::track::sim::{TrackContacts, TrackDrive};
 
 pub(super) fn plugin(app: &mut App) {
     app.add_plugins(EguiPlugin::default())
@@ -44,28 +44,24 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(EguiPrimaryContextPass, panel);
 }
 
-/// The resources the panel WRITES, as one bundle. Every one derives `Copy + PartialEq`, or is a
-/// tiny flag, so the panel edits a local and writes back on change (see the module doc).
+/// The resources the panel WRITES, as one bundle.
 #[derive(SystemParam)]
 struct Write<'w> {
-    knobs: ResMut<'w, RigSuspension>,
-    counts: ResMut<'w, RigCounts>,
+    retune: ResMut<'w, Retune>,
     layers: ResMut<'w, VizLayers>,
     viz: ResMut<'w, SuspensionViz>,
     reset: ResMut<'w, ResetRequested>,
     want: ResMut<'w, PanelWantsInput>,
 }
 
-/// The resources the panel READS. The rig-derived ones are `Option` because they land a flush after
-/// the deferred `build_rig`, so the panel renders a "deriving..." state on the pre-rig frames.
-#[derive(SystemParam)]
-struct Read<'w> {
-    geom: Option<Res<'w, RigGeom>>,
-    gear: Option<Res<'w, TrackGear>>,
-    rig: Option<Res<'w, RigSpec>>,
-    blueprint: Option<Res<'w, TankBlueprint>>,
-    view_perf: Res<'w, ViewPerf>,
-}
+/// The rig as the panel reads it.
+type Rig<'a> = (
+    &'a Transform,
+    &'a LinearVelocity,
+    &'a TrackContacts,
+    &'a TrackDrive,
+    &'a Kind,
+);
 
 const WARN: egui::Color32 = egui::Color32::from_rgb(235, 90, 70);
 const CHAIN: egui::Color32 = egui::Color32::from_rgb(230, 180, 60);
@@ -74,8 +70,9 @@ const OK: egui::Color32 = egui::Color32::from_rgb(120, 210, 140);
 fn panel(
     mut contexts: EguiContexts,
     mut w: Write,
-    r: Read,
-    hull: Query<(&Transform, &LinearVelocity, &TrackContacts, &TrackDrive), With<Hull>>,
+    lineup: Res<Lineup>,
+    view_perf: Res<ViewPerf>,
+    hull: Query<Rig, With<Hull>>,
 ) {
     let ctx = match contexts.ctx_mut() {
         Ok(ctx) => ctx,
@@ -110,13 +107,14 @@ fn panel(
             .max_rect(ctx.viewport_rect()),
     );
 
+    let rig = hull.single().expect(ONE_HULL);
+    let kind = rig.4;
+
     // Local working copies — every widget edits THESE, never the resources (change-tick discipline).
-    let mut knobs = w.knobs.0;
-    let mut counts = *w.counts;
+    let mut tuning = w.retune.shown(kind);
     let mut layers = *w.layers;
     let mut viz = *w.viz;
     let mut do_reset = false;
-    let mut reset_to_ron = false;
 
     egui::Panel::left("track_sandbox_panel")
         .resizable(false)
@@ -128,7 +126,10 @@ fn panel(
                 egui::CollapsingHeader::new("Tune")
                     .default_open(true)
                     .show(ui, |ui| {
-                        tune_section(ui, &r, &mut knobs, &mut counts, &mut reset_to_ron)
+                        tune_section(ui, kind, &mut tuning);
+                        if ui.button("Reset to RON").clicked() {
+                            tuning = Tuning::of(lineup.deal(0).sheet());
+                        }
                     });
 
                 egui::CollapsingHeader::new("Layers")
@@ -137,7 +138,7 @@ fn panel(
 
                 egui::CollapsingHeader::new("Telemetry")
                     .default_open(false)
-                    .show(ui, |ui| telemetry_section(ui, &r, &hull));
+                    .show(ui, |ui| telemetry_section(ui, rig, &view_perf));
 
                 egui::CollapsingHeader::new("Scene")
                     .default_open(false)
@@ -149,30 +150,15 @@ fn panel(
             });
         });
 
-    // Reset-to-RON restores the authored knobs; it wins over any slider edit made the same frame.
-    if reset_to_ron && let Some(bp) = r.blueprint.as_deref() {
-        knobs = bp.spec.track.suspension.params();
-    }
-
-    // Operator tuning is outside input. Refuse an invalid request before replacing accepted data.
-    let tuning_valid = (knobs == w.knobs.0 && counts == *w.counts)
-        || r.geom.as_deref().is_none_or(|geom| {
-            let candidate = geom.rebuild(counts.teeth, counts.link_count);
-            match candidate.validate(&knobs) {
-                Ok(()) => true,
-                Err(error) => {
-                    warn!("track sandbox: refused tuning: {error}");
-                    false
-                }
-            }
-        });
     // Write-backs — resources are touched ONLY on a real change.
-    if tuning_valid && knobs != w.knobs.0 {
-        w.knobs.0 = knobs;
-    }
-    if tuning_valid && counts != *w.counts {
-        *w.counts = counts;
-    }
+    let in_hand = ctx.egui_is_using_pointer() || ctx.text_edit_focused();
+    w.retune.set_if_neq(if tuning == Tuning::of(kind.sheet()) {
+        Retune::Settled
+    } else if in_hand {
+        Retune::Held(tuning)
+    } else {
+        Retune::Asked(tuning)
+    });
     if layers != *w.layers {
         *w.layers = layers;
     }
@@ -185,34 +171,26 @@ fn panel(
 }
 
 /// Ride-frequency / damping / bump-stop sliders, the link-count stepper with its feasible window and
-/// verdict, the read-only derived values, and the Reset-to-RON button.
-fn tune_section(
-    ui: &mut egui::Ui,
-    r: &Read,
-    knobs: &mut derive::SuspensionParams,
-    counts: &mut RigCounts,
-    reset_to_ron: &mut bool,
-) {
+/// verdict, and the read-only derived values, over the panel's LOCAL `tuning` of the rig's `kind`.
+fn tune_section(ui: &mut egui::Ui, kind: &Kind, tuning: &mut Tuning) {
+    let knobs = &mut tuning.suspension;
     ui.add(egui::Slider::new(&mut knobs.ride_frequency, 0.6..=2.5).text("ride freq (Hz)"));
     ui.add(egui::Slider::new(&mut knobs.damping_ratio, 0.1..=1.0).text("damping ratio"));
     ui.add(egui::Slider::new(&mut knobs.bump_stop, 0.05..=0.35).text("bump stop (m)"));
 
-    let Some(geom) = r.geom.as_deref() else {
-        ui.label("deriving rig from glb markers...");
-        return;
-    };
-
-    // Link count: a stepper (the `;`/`'` keys write the SAME intent), with the LIVE knobs' feasible
-    // window beside it and a coloured verdict below. Rig admission refuses a step out of the window.
+    // Link count: a stepper (the `;`/`'` keys write the SAME intent), with the shown knobs' feasible
+    // window beside it and a coloured verdict below. The kind's check refuses a step out of it.
+    let gear = kind.running_gear();
+    let geom = gear.geometry();
     let window = geom.link_window(knobs);
     ui.horizontal(|ui| {
         ui.label("link count");
         if ui.button("-").clicked() {
-            counts.link_count = counts.link_count.saturating_sub(1);
+            tuning.link_count = tuning.link_count.saturating_sub(1);
         }
-        ui.monospace(format!("{:>3}", counts.link_count));
+        ui.monospace(format!("{:>3}", tuning.link_count));
         if ui.button("+").clicked() {
-            counts.link_count += 1;
+            tuning.link_count += 1;
         }
         ui.label(format!("feasible {}..{}", window.n_min, window.n_max));
     });
@@ -233,7 +211,8 @@ fn tune_section(
     ui.colored_label(color, verdict);
 
     ui.separator();
-    // Read-only derived values (mirror the old Suspension page).
+    // Read-only derived values: the travel of the shown knobs, the support law of the rig's kind.
+    let knobs = &tuning.suspension;
     let droop = geom.droop_travel(knobs);
     let tag = if droop.chain_limited() {
         "CHAIN-limited"
@@ -248,25 +227,15 @@ fn tune_section(
         "static defl  {:>5.0} mm",
         derive::static_deflection(knobs.ride_frequency) * 1e3
     ));
-    match r.gear.as_deref().map(TrackGear::params) {
-        Some(law) => {
-            ui.monospace(format!(
-                "stiffness    {:>5.0} kN/m per m",
-                law.support_stiffness_per_m / 1e3
-            ));
-            ui.monospace(format!(
-                "damping      {:>5.2} kN.s/m per m",
-                law.support_damping_per_m / 1e3
-            ));
-        }
-        None => {
-            ui.monospace("stiffness    -- (deriving)");
-        }
-    }
-
-    if r.blueprint.is_some() && ui.button("Reset to RON").clicked() {
-        *reset_to_ron = true;
-    }
+    let law = gear.params();
+    ui.monospace(format!(
+        "stiffness    {:>5.0} kN/m per m",
+        law.support_stiffness_per_m / 1e3
+    ));
+    ui.monospace(format!(
+        "damping      {:>5.2} kN.s/m per m",
+        law.support_damping_per_m / 1e3
+    ));
 }
 
 /// A segmented control row for a [`MeshState`] category — the solid/x-ray/hidden loop as a strip of
@@ -346,34 +315,20 @@ fn layers_section(ui: &mut egui::Ui, layers: &mut VizLayers, viz: &mut Suspensio
 /// %-weight / mean slip. Monospace so the columns line up.
 fn telemetry_section(
     ui: &mut egui::Ui,
-    r: &Read,
-    hull: &Query<(&Transform, &LinearVelocity, &TrackContacts, &TrackDrive), With<Hull>>,
+    (transform, velocity, contacts, drive, kind): Rig,
+    view_perf: &ViewPerf,
 ) {
-    let hull = match hull.single() {
-        Ok(hull) => Some(hull),
-        Err(bevy::ecs::query::QuerySingleError::NoEntities(_)) => None, // The rig has not spawned yet.
-        Err(bevy::ecs::query::QuerySingleError::MultipleEntities(_)) => {
-            panic!("the sandbox builds exactly one hull")
-        }
-    };
-    match hull {
-        Some((tf, lv, _, drive)) => {
-            let fwd = lv.0.dot(tf.forward().into());
-            ui.monospace(format!("speed  {fwd:>6.2} m/s  {:>6.1} km/h", fwd * 3.6));
-            for (label, side) in [("L", Side::Left), ("R", Side::Right)] {
-                let speed = drive.sides[side.index()].speed;
-                ui.monospace(format!("belt {label} {speed:>6.2} m/s"));
-            }
-        }
-        None => {
-            ui.monospace("speed  --");
-        }
+    let speed = velocity.0.dot(transform.forward().into());
+    ui.monospace(format!(
+        "speed  {speed:>6.2} m/s  {:>6.1} km/h",
+        speed * 3.6
+    ));
+    for (label, side) in [("L", Side::Left), ("R", Side::Right)] {
+        let speed = drive.sides[side.index()].speed;
+        ui.monospace(format!("belt {label} {speed:>6.2} m/s"));
     }
 
-    let Some((_, _, contacts, _)) = hull else {
-        return; // The rig has not spawned yet: no belt to read out.
-    };
-    let weight = r.rig.as_deref().map(|s| s.weight_n);
+    let weight = weight_n(kind);
     ui.separator();
     ui.monospace("side  sta   load   %w  slip");
     for side in Side::ALL {
@@ -385,7 +340,7 @@ fn telemetry_section(
         } else {
             0.0
         };
-        let pct = weight.map_or(0.0, |wt| 100.0 * load / wt);
+        let pct = 100.0 * load / weight;
         ui.monospace(format!(
             "{:<5} {n:>2}  {:>5.0}kN {pct:>3.0} {slip:>5.2}",
             format!("{side:?}"),
@@ -397,6 +352,6 @@ fn telemetry_section(
     ui.separator();
     ui.monospace(format!(
         "view cost (1 tank)  {:>6.0} µs/frame",
-        r.view_perf.wrap_us
+        view_perf.wrap_us
     ));
 }

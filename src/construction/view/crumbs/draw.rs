@@ -22,9 +22,11 @@ use bevy::shader::ShaderRef;
 
 use super::beds::Crumbs;
 use super::{CAPACITY, Crumb, Place, Rubble, matter};
+use crate::render_policy::VisualScope;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::track::belt_draw::{ATTRIBUTE_RECORD, bind_record_attribute};
 use crate::vfx::ViewRng;
+use crate::warm_up;
 
 /// Resolution: crumbs one draw holds. Fewer upload less for a crumb that moves and cull tighter;
 /// more make fewer draws: [`BATCHES`] a pass at the most.
@@ -106,7 +108,7 @@ type CrumbMaterial = ExtendedMaterial<StandardMaterial, CrumbTable>;
 
 /// What the crumbs are drawn with.
 #[derive(Resource)]
-pub(crate) struct Kit {
+pub(super) struct Kit {
     mesh: Handle<Mesh>,
     batches: Vec<Batch>,
 }
@@ -118,23 +120,8 @@ struct Batch {
     table: Handle<ShaderBuffer>,
 }
 
-impl Kit {
-    /// Under `rig`, unculled: a batch of empty records, so that the first crumbs seen find their
-    /// pipelines compiled.
-    pub(crate) fn specimen(&self, commands: &mut Commands, rig: Entity) {
-        commands.spawn((
-            ChildOf(rig),
-            Transform::IDENTITY,
-            Mesh3d(self.mesh.clone()),
-            MeshMaterial3d(self.batches[0].material.clone()),
-            crate::render_policy::VisualScope::WORLD_SOLID,
-            bevy::camera::visibility::NoFrustumCulling,
-        ));
-    }
-}
-
 /// The hidden batches, their records empty, that hold [`CAPACITY`] crumbs between them.
-pub(crate) fn setup(
+fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<CrumbMaterial>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
@@ -167,7 +154,7 @@ pub(crate) fn setup(
                     MeshMaterial3d(material.clone()),
                     NoAutoAabb,
                     Aabb::default(),
-                    crate::render_policy::VisualScope::WORLD_SOLID,
+                    VisualScope::WORLD_SOLID,
                 ))
                 .id();
             Batch {
@@ -281,7 +268,14 @@ pub(super) fn upload(
 
 pub(super) fn plugin(app: &mut App) {
     app.add_plugins(MaterialPlugin::<CrumbMaterial>::default())
-        .add_systems(Startup, setup.after(crate::world::spawn_environment));
+        .add_systems(Startup, setup.after(crate::world::spawn_environment))
+        .add_observer(show_specimen);
+}
+
+/// The crumbs' specimen for the warm-up: a batch of empty records.
+fn show_specimen(add: On<Add<warm_up::Rig>>, kit: Res<Kit>, mut commands: Commands) {
+    let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
+    warm_up::show(&mut commands, group, &kit.mesh, &kit.batches[0].material);
 }
 
 #[cfg(test)]

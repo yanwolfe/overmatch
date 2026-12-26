@@ -75,36 +75,37 @@ TankSpec(
         idler: (spin_inertia_kgm2: ((left: 4.0, right: 4.0), Derived("nominal rotating design: two 8 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 4 kg m^2")), radius: (left: 0.5, right: 0.5), nodes: (left: "Idler_L", right: "Idler_R")),
         powertrain: (
             transmission: (
-                couplings: [Clutch(Mean), Steering, Stop(Left), Stop(Right)],
                 engine: (
-                    idle_rpm: 600.0,
-                    governed_rpm: 2000.0,
+                    idle_rpm: (600.0, Derived("nominal engine design: idles at a quarter of its rated speed")),
+                    governed_rpm: (2000.0, Derived("nominal engine design: governed at five sixths of its rated speed")),
                     crank_limit_rpm: (2400.0, Unknown("provisional nominal crank ceiling; a design overspeed limit would settle it")),
-                    rated_rpm: 2400.0,
-                    cylinders: 1,
+                    rated_rpm: (2400.0, Derived("nominal engine design: the speed the gear speeds are quoted at")),
+                    cylinders: (1, Derived("nominal engine design: one cylinder")),
                     sound: None,
-                    torque_curve: [(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)],
-                    drag_fraction: 0.25,
+                    torque_curve: ([(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)], Derived("nominal engine design: 1200 N m at the governor, less on either side")),
+                    drag_fraction: (0.25, Derived("nominal engine design: motoring takes a quarter of peak torque mid-band")),
                     // Synthetic crank admission uses the delivered torque slope, including fuel cut.
-                    inertia_kgm2: 4.0,
-                    clutch_capacity_nm: 1600.0,
+                    inertia_kgm2: (4.0, Derived("nominal rotating design: two 8 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 4 kg m^2")),
+                    clutch_capacity_nm: (1600.0, Derived("nominal clutch design: 1.33 of the 1200 N m peak")),
                 ),
                 gearbox: (
-                    forward_speeds_kmh: [5.0, 8.0],
-                    reverse_speeds_kmh: [5.0],
+                    forward_speeds_kmh: ([5.0, 8.0], Derived("nominal gearbox design: 5 and 8 km/h at the rated engine speed")),
+                    reverse_speeds_kmh: ([5.0], Derived("nominal gearbox design: reverse has first gear's speed")),
                     launch_gears: (2, Derived("nominal gearbox design: either of the two forward gears may start from rest")),
                     max_step: (1, Derived("nominal gearbox design: one selector event moves one gear")),
                     shift_secs: (0.3, Derived("nominal gearbox design: a shift uncouples the drive for 0.3 s")),
                 ),
-                steering: (
-                    radii: [(4.0, 12.0), (6.4, 19.2)],
-                    reverse_radii: [(4.0, 12.0)],
-                    capacity: 1.0,
+                steering: Geared(
+                    radii: ([(4.0, 12.0), (6.4, 19.2)], Derived("nominal steering design: 4 m and 12 m in first gear, scaled by the gear speeds 5 and 8 km/h")),
+                    reverse_radii: ([(4.0, 12.0)], Derived("nominal steering design: reverse has first gear's speed, so its radii")),
+                    capacity: (1.0, Unknown("nominal testbed steering-gear rating; no yaw resistance measured, settled by a rating for a built chassis")),
                     radius_rounding_share: (0.01, Resolution("relative radius-table rounding bound: one percent")),
+                    neutral_hold: None,
                 ),
-                rated_slope_deg: (30.0, Unknown("nominal testbed climbing grade; no physical chassis measurement, settled by a measured climbing rating for a built chassis")),
-                // Static breakaway multiplier for the at-rest parking lever.
-                brake_static_factor: (1.5, Unknown("missing static to dynamic brake ratio; settled by measured breakaway and sliding torque")),
+                brakes: (
+                    rating: RatedSlope((30.0, Unknown("nominal testbed climbing grade; no physical chassis measurement, settled by a measured climbing rating for a built chassis"))),
+                    static_factor: (1.5, Unknown("missing static to dynamic brake ratio; settled by measured breakaway and sliding torque")),
+                ),
             ),
         ),
         suspension: (
@@ -118,7 +119,7 @@ TankSpec(
         "Drive_Test": (
             role: Yaw,
             drive: Powered(
-                power_share: (0.01, Unknown("provisional nominal pump share; pump design data would settle it")),
+                power: Engine(share: (0.01, Unknown("provisional nominal pump share; pump design data would settle it"))),
                 stall_torque: (100.0, Unknown("provisional nominal motor N m; motor design data would settle it")),
                 bearing_friction: (10.0, Unknown("provisional nominal bearing N m; bearing-drag measurements would settle it")),
                 moving_inertia_kgm2: (10.0, Unknown("provisional nominal driven-frame kg m^2; the frame's mass distribution would settle it")),

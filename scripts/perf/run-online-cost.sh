@@ -35,7 +35,7 @@
 #
 # Per condition, frame-run.zsh's gates (settings loaded, uncapped, the analyzer's stream gates
 # including drawn frames) plus this runner's:
-#   * the measured client connected exactly once (a reconnect burns a lane: cold shader cache),
+#   * the measured client connected exactly once (a reconnect burns a lane),
 #     held its input slot and was released into combat before the window opened;
 #   * every load client held its input slot before the window opened, was alive when it closed, and
 #     connected exactly once.
@@ -201,7 +201,7 @@ launch_load() {
   local cond="$1" i
   for (( i = 1; i <= load_count; i++ )); do
     env -u SPIKE_FRAME_COST OVERMATCH_WINDOW=headless \
-      OVERMATCH_HARNESS="$OUT/load.harness.ron" OVERMATCH_SERVER="$ADDR" \
+      OVERMATCH_HARNESS="$OUT/load$i.harness.ron" OVERMATCH_SERVER="$ADDR" \
       BEVY_ASSET_ROOT="$ASSET_ROOT" \
       "$CLIENT" >"$OUT/$cond.load$i.log" 2>&1 &
     LOAD_PIDS+=($!)
@@ -274,7 +274,7 @@ condition_gates() {
   local cond="$1" log="$2" connects i
   [[ -n "$released" ]] || frame_run_invalid "$cond" "the measured client was never released into combat (no '$RELEASED' line; see $log)"
   connects="$(grep -c 'client: connected (entity' "$log" || true)"
-  (( connects == 1 )) || frame_run_invalid "$cond" "$connects connects for the measured client — a reconnect burned a lane (cold shader cache?); rerun warm (see $log)"
+  (( connects == 1 )) || frame_run_invalid "$cond" "$connects connects for the measured client — a reconnect burned a lane (see $log)"
   for (( i = 1; i <= load_count; i++ )); do
     connects="$(grep -c 'client: connected (entity' "$OUT/$cond.load$i.log" || true)"
     (( connects == 1 )) || frame_run_invalid "$cond" "load client $i connected $connects times (see $OUT/$cond.load$i.log)"
@@ -311,8 +311,6 @@ if [[ "$TARGET" == local ]]; then
     || { echo "the local server never listened (see $OUT/server.log)" >&2; exit 1; }
 fi
 
-printf '(duration_s: %s, %s)\n' "$SIM_SECONDS" "$CLIENT_WORKLOAD" >"$OUT/client.harness.ron"
-printf '(duration_s: %s, %s)\n' "$SIM_SECONDS" "$LOAD_WORKLOAD" >"$OUT/load.harness.ron"
 for spec in "${CONDITIONS[@]}"; do
   cond="${spec%%|*}"
   rest="${spec#*|}"
@@ -327,6 +325,12 @@ for spec in "${CONDITIONS[@]}"; do
       LOAD_CLIENTS=*) load_count="${word#*=}" ;;
       *) client_env+=("$word") ;;
     esac
+  done
+  # The condition's scripts, the measured client first, then each load client.
+  tanks=(${(f)"$(python3 "$REPO/scripts/perf/collapse.py" --print-client-tanks $((load_count + 1)))"})
+  printf '(tank: "%s", duration_s: %s, %s)\n' "${tanks[1]}" "$SIM_SECONDS" "$CLIENT_WORKLOAD" >"$OUT/client.harness.ron"
+  for (( i = 1; i <= load_count; i++ )); do
+    printf '(tank: "%s", duration_s: %s, %s)\n' "${tanks[i + 1]}" "$SIM_SECONDS" "$LOAD_WORKLOAD" >"$OUT/load$i.harness.ron"
   done
   frame_run_condition "$cond" "$BASE_FIELDS $fields" \
     OVERMATCH_HARNESS="$OUT/client.harness.ron" OVERMATCH_SERVER="$ADDR" OVERMATCH_UNATTENDED=1 \

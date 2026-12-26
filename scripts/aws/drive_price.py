@@ -93,7 +93,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "perf"))
-from collapse import percentile, ram_parts, read_tick_samples
+from collapse import client_tank, percentile, ram_parts, read_tick_samples
 from pile_park import ENDPOINT, local_env, port_free  # noqa: E402
 
 # The owner's mean-tick target as a share of the tick budget (the tick target the hosted server is
@@ -219,10 +219,11 @@ def targets(workload: dict) -> list[str]:
     return [name for event in workload["events"] for name in event["instances"]]
 
 
-def client_script(workload: dict, slack_s: float) -> str:
-    """The client's script, long enough to outlast the observation by `slack_s`."""
+def client_scripts(workload: dict, slack_s: float) -> list[str]:
+    """Each client's script, long enough to outlast the observation by `slack_s`."""
     duration_s = workload["observe_s"] + slack_s
-    return f"(duration_s: {duration_s}, drive: Idle)"
+    return [f'(tank: "{client_tank(k)}", duration_s: {duration_s}, drive: Idle)'
+            for k in range(workload["clients"])]
 
 
 def server_levers(workload: dict, script_path: str) -> dict[str, str]:
@@ -796,8 +797,6 @@ def cmd_local(args) -> int:
     require_free_port()
     script = out / "server.harness.ron"
     script.write_text(workload["server_script"] + "\n")
-    client_ron = out / "client.harness.ron"
-    client_ron.write_text(client_script(workload, 2 * LOCAL_ADMISSION_S) + "\n")
     env = local_env()
     children, logs = [], []
 
@@ -816,7 +815,9 @@ def cmd_local(args) -> int:
             if children[0].poll() is not None or time.monotonic() > deadline:
                 raise Invalid(f"the server did not listen; see {server_log}")
             time.sleep(0.2)
-        for k in range(workload["clients"]):
+        for k, text in enumerate(client_scripts(workload, 2 * LOCAL_ADMISSION_S)):
+            client_ron = out / f"client{k}.harness.ron"
+            client_ron.write_text(text + "\n")
             spawn("overmatch", out / f"client{k}.log",
                   dict(OVERMATCH_WINDOW="headless", OVERMATCH_SERVER=f"127.0.0.1:{PORT}",
                        OVERMATCH_HARNESS=str(client_ron)))

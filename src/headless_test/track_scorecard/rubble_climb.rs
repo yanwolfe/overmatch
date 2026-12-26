@@ -437,7 +437,7 @@ fn house_bed() -> Bed {
     let manifest = crate::map::tests::construction_fixture_manifest();
     let samples = vec![0.0; (HOUSE_SAMPLES * HOUSE_SAMPLES) as usize];
     let grid = HeightGrid::new(samples.into(), HOUSE_SAMPLES, manifest.extent);
-    let mut app = booted_sim_on_map(Some(grid), Some(manifest));
+    let mut app = booted_sim_on_map(Some(grid), Some(manifest), None);
     app.init_resource::<crate::cost::stages::Stages>();
     let world = app.world_mut();
     let tank = world
@@ -451,7 +451,7 @@ fn house_bed() -> Bed {
     for other in others {
         world.despawn(other);
     }
-    let rest_y = world.resource::<RigGeom>().hull_rest_y;
+    let rest_y = rest_height(world, tank);
     let mut track = world.resource_mut::<TrackField>();
     let field = track
         .field
@@ -557,7 +557,7 @@ pub(super) fn settle(case: &Case) -> (Bed, Site) {
             crate::construction::tests::compute_pool();
             let kind = rubble::yard_source();
             let centre = Vec3::NEG_Z * rubble::spot_ahead_m();
-            let mut bed = Bed::on_ground(Some(base_ground()), flat());
+            let mut bed = Bed::on_ground(base_ground(), flat());
             for piece in rubble::build_yard(&kind, centre).pile {
                 bed.app.world_mut().spawn(piece.body);
             }
@@ -821,11 +821,7 @@ fn flips(after: &[Tick], weight: f32, wheels_per_side: usize) -> Value {
 fn run(case: &Case) {
     let (mut bed, site) = settle(case);
     let wheels_per_side = bed.geom().stations.get(Side::Left).len();
-    let max_droop = bed
-        .app
-        .world()
-        .resource::<crate::track::sim::TrackGear>()
-        .max_droop(Side::Left);
+    let max_droop = bed.kind().running_gear().max_droop(Side::Left);
     let weight = bed.weight();
     let begin_y = bed.hull().position.y;
     let pieces_at_drive = bed.pieces.len();

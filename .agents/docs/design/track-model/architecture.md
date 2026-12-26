@@ -44,7 +44,8 @@ What is true now:
 
 - `src/driving/` is DELETED. Locomotion is `src/track/forces.rs` (pure belt force law — the
   sandbox model, extracted verbatim, bit-parity-proven) + `src/track/sim.rs` (ECS adapter:
-  `TrackDrive`/`TrackContacts`/`TrackGear`, capability gate, `SimPhase::DrivingForces`).
+  `TrackDrive`/`TrackContacts`, the kind's `RunningGear` and `Drivetrain`, capability gate,
+  `SimPhase::DrivingForces`).
 - `DriveState` is gone. `TrackDrive {throttle, steer, [speed, phase f64]×2}` is
   owner-predicted + replicated + rolled back (LinearVelocity pattern, NOT local_rollback);
   `hblt` hash stream; PROTOCOL_REV 12.
@@ -195,11 +196,9 @@ the unsprung sprocket/idler, full droop at every road wheel, linear tapers betwe
 `Option`, no lift-only compatibility mode, and no scalar fallback: the law reads the profile
 unconditionally.
 
-Type mapping from the sandbox: `PinBelt` → `MaterialLoop` (immutable, §7); sandbox `Suspension`
-→ `WheelViewState` (never reuse the game's sim `Suspension` name); `BeltSample` → `LinkPose`
-(one representation, full orthonormal frame — §8); the wrap's filter memory is private inside
-`WrapState`; `ConformedBelts`/`TautReference` stay sandbox debug adapters. `RunningGear` is baked
-synchronously from `TankGeometry + TrackSpec`, born with the root, and holds **no asset
+The wrap's filter memory is private inside `WrapState`; the sandbox's `ConformedBelts` and
+`TautReference` are its debug adapters. `RunningGear` is a part of the tank's `kind::Kind`, built
+synchronously from `TankGeometry + TrackSpec` before any schedule runs, and holds **no asset
 handles**.
 
 Mounting: `view_plugin` in the presentation roots only (like `vfx`); `sim_plugin` (phase B) in
@@ -355,17 +354,61 @@ substance is not yet a ground the belt reads).
   shares this immutable field. The renderer uploads its decoded texels in the manifest row order,
   rather than loading or decoding the mask again; the row-fold test checks upload bytes too.
 
-**Grip strength and shear length per ground.** Every required ground row holds effective grip
-`μ`, shear length `K_ground` (the ground slip that builds the full grip) and reference-pressure
+**Grip and elastic length per ground.** Every required ground row holds effective grip
+`μ`, elastic length `K_ground` (`elastic_length_m`, the recoverable displacement at which a shoe at
+full strength gives all of `μ`) and reference-pressure
 rolling resistance `r_ground`, each a labelled fact or `Unknown`; a missing field is refused at
-load, naming the file and the field. Terrain capacity is `μ N`, where `N` remains the existing
-elastic normal load. It has no area term, soil/rigid selection or terrain material-pair
-multiplier. `TrackSteel.friction` still supplies solid-recipient pairs (rubble and structures),
-using `sqrt(mu_track * mu_recipient)`. The passive terrain collider's `terrain_solver_friction`
-remains the independent Avian stand-in for solid-body contacts without a track footprint.
+load, naming the file and the field. A terrain patch's capacity is `μ H N`: `H` is the strength its
+shoe has reached (below), `N` the existing elastic normal load. It has no area term, soil/rigid
+selection or terrain material-pair multiplier. `TrackSteel.friction` still supplies the solid pairs,
+using `sqrt(mu_track * mu_recipient)`: a solid recipient's here, a loose piece's in the solver. The
+passive terrain collider's `terrain_solver_friction` remains the independent Avian stand-in for
+solid-body contacts without a track footprint.
 
-**The shear length the law reads.** A patch reads `K = max(K_ground, μ·k_step)`. A solid
-recipient (rubble, a structure, a hull) has no ground row and stores no shear of its own, so it
+**The ground's strength comes with the slide.** A shoe carries, beside its stored displacement
+`j`, the distance `s` it has slid since it was laid; both are wiped when it lifts. What it bears on
+gives it `H = 1 − exp(−s/K_s)` of its strength: a patch's capacity is `μ H N` and its elastic
+length `K H`, so its stiffness `μN/K` is the same at any strength. Within the capacity the
+patch is a spring; at it, the shoe slides and the stored displacement follows the slide's
+direction, so a steady slide meets the whole `μN` whichever way it goes. Only displacement the
+elastic length does not hold is slide: a tick of travel `Δ` adds what `|j + Δ|` has beyond the
+`K H` it began with. So a shoe wobbling inside its elastic length gains nothing, however long it
+wobbles, and one sliding steadily gains all it travels. Strength never falls
+while a shoe is down, so a slope is held by sliding until the shoes have gained what it asks, and
+then without creep. A wide bend lifts a shoe before it has slid far, which is why it resists less
+than a tight one; a turn on the spot slides every shoe far beyond `K_s` and meets a full skid.
+
+- `K_s` (`strength_slide_m`, `assets/driving/grip.ron`, which holds its sources) has one value for
+  every ground and one for a solid recipient (a structure, a frozen piece, a hull): zero, a
+  stand-in, so a solid gives its whole strength at once, `H = 1`. A loose piece reads neither: the
+  solver holds it by Coulomb friction (`track-contact.md`, *Known differences*).
+- A shoe starts with none, at spawn too: a tank placed on a slope slides until its shoes hold it, as
+  after a landing.
+- The grip the Driver plans with stays the whole `μN`.
+- The shoes at the rear have slid further than those just laid ahead, so a side load is held behind
+  the middle: a tank crossing a slope turns down it until it is steered (MEASURED on 20° under
+  power, `turn_probe`: 1 to 3° a second from walking pace up; under a strength given at once,
+  under 1°). Let go or braked there, it stops and holds.
+- MEASURED (`turn_probe`, 17.3 m geared bend at 12 km/h, base ground): the belts' turning moment
+  is 0.61 of `μNL/4` and the hull turns about a point 0.03 `L` ahead of its middle; under a
+  strength given at once, 0.94 and 0.12 `L`. The fit's own model, DERIVED beforehand, gave 0.53
+  and 0.02 `L`, and 0.58 at the length the belts were found to bear on.
+
+Rejected, each DERIVED on the fit's model and none in the code:
+
+- *A longer elastic length* (65 mm): the wide bend's resistance is right, but the hull turns about a
+  point 0.15 `L` ahead of its middle, which swings its tail out.
+- *The slide's direction instead of the stored one's above a speed*: the same resistance, and the
+  same point 0.15 `L` ahead.
+- *Strength from the shoe's age and its slip speed*, which needs no stored distance: a parked shoe
+  has no slip speed, so no slope is ever held.
+- *An elastic zone below a breakaway share of the capacity*: with strength gained by sliding it
+  changes no turn, and a park whose belts wobble by 1 mm/s creeps down a 20° slope.
+- *All travel counted as slide*: the part the ground gives back then lends strength, and a wobble
+  makes a shoe hold more than it has slid for.
+
+**The elastic length the law reads.** A patch reads `K = max(K_ground, μ·k_step)`. A solid
+recipient (a structure, a frozen piece, a hull) has no ground row and stores no shear of its own, so it
 reads `K_ground = 0` and the floor governs. `k_step` (`GripParams::step_shear_on`) is a
 `Resolution` length per unit grip, derived from the vehicle's own data and the support's
 response:
@@ -410,7 +453,7 @@ pair. A track-pull and holding-limit test on each representative ground would se
 pressure-varied declutched coast-down tests would settle rolling. Preserving a previous run's
 output is not their justification. The proxy limitations are explicit pending better facts.
 
-| Ground | Grip μ (DERIVED, Unknown) | Grip proxy derivation at 89.5 kPa | Rolling seed at 89.5 kPa (CLAIMED, Unknown) | Rolling at Unit 100 kPa (DERIVED, Unknown) | Shear length `K_ground`, mm (Unknown) |
+| Ground | Grip μ (DERIVED, Unknown) | Grip proxy derivation at 89.5 kPa | Rolling seed at 89.5 kPa (CLAIMED, Unknown) | Rolling at Unit 100 kPa (DERIVED, Unknown) | Elastic length `K_ground`, mm (Unknown) |
 |---|---:|---|---:|---:|---:|
 | concrete | .600 | sqrt(.6 × .6) | .04 | .040000000 | 0 |
 | dirt | .418 | tan(20°) + 4830 / 89500 | .06 | .062346369 | 10 |
@@ -435,12 +478,14 @@ rows' totals: it leaves out bulldozing and slip sinkage, and the coefficient div
 track's length, which the per-weight law does not carry. Gravel stays as a row for real gravel; no
 pack is gravel, and the base-ground measurements in this section were taken while the base was.
 
-The shear lengths are Wong (2001, *Theory of Ground Vehicles*, 3rd ed., §2.4.3) MEASURED values
-standing as proxies: 10 mm for firm sandy terrain carries dirt, gravel and sandy loam, 25 mm for loose sand
+No recoverable length is read for any ground. The rows stand on Wong's MEASURED `K` (2001, *Theory
+of Ground Vehicles*, 3rd ed., §2.4.3), the constant of `1 − exp(−j/K)` over a whole push, as an
+upper bound: that curve's first slope is `μN/K`, and soil unloads no softer than it first loads
+(ASSUMED). 10 mm for firm sandy terrain carries dirt, gravel and sandy loam, 25 mm for loose sand
 carries sand, and mud borrows loose sand's 25 mm because Wong gives no wet-clay value (clay at
-maximum compaction is about 6 mm). Concrete stores no soil shear; the steel link's own shear on
+maximum compaction is about 6 mm). Concrete stores no soil shear; the steel link's own give on
 paving is unsourced (Wong's 75 mm, §6.4.3, is a fit for a rubber-padded track on paved road), so
-the floor governs there. A shear-plate or track-segment shear-displacement test on each
+the floor governs there. The unloading curve of a shear-plate or track-segment test on each
 representative ground would settle them.
 
 The soil proxies were CLAIMED specimen fits reproduced in the stamping note, not measured map
@@ -454,13 +499,12 @@ the model gives up the prior DERIVED 11.4/14.3/1.6/2.1% capacity on dirt/mud/gra
 **Capacity-preserving arithmetic mixing.** Painted weights mix `μ`, `r_ground` and `K_ground`
 directly. Capacity and the pressure-drag law are linear in the first two, so a mixture's
 capacity and drag equal the same weighted sum of its constituents at any common pressure. The
-shear length mixes by the same weights; the blend spans one 1.46 m mask texel, where no player
+elastic length mixes by the same weights; the blend spans one 1.46 m mask texel, where no player
 can tell one mixing rule from another. There is one rule across every ground; angles, cohesion
 and rigid shares have no readers or schema fields. Every patch still projects the shared
-recoverable state into its own surface plane. The shear law, damping, membership, dwell and
-breakaway are otherwise those recorded under “Bounded recoverable shear”, which ran at a common
-75 mm length; that length was a solver floor mislabelled as the hull's stability limit, and it
-overrode every ground's own `K`.
+recoverable state into its own surface plane. Damping, membership and dwell are otherwise those
+recorded under “Bounded recoverable shear”, which ran at a common 75 mm length; that length was a
+solver floor mislabelled as the hull's stability limit, and it overrode every ground's own `K`.
 
 **A surface normal carries its own pressure share.** Where the station or pressure-centroid hit normals differ,
 `terrain_surface_patches` subdivides the profile to half `FIELD_ROUNDING` (DERIVED 0.015 m),
@@ -518,29 +562,31 @@ and stable below two. This replaces the retired belt-inertia slope calculation; 
 certificate for every coupled contact mode or arbitrarily large pressure. At mud's
 DERIVED `r = .1715` at nominal pressure 107 kPa, the 64 Hz scalar ratio is about .105.
 
-**The Driver reads what it feels.** `track::driver::DriverSense` keeps a ledger of the hull over
-the last interruption's worth of driven ticks; cut ticks are not felt. It reads the hull's speed
-along its forward axis and resistance `R = mean push - M_hull mean gain / dt`, `M_hull` the hull
-body's mass; the coupled mass `M_c` prices only the landing. Push is the soft contacts' traction
-plus the solver's hard friction on the hull, and gain is the change of world velocity, each
-projected on the heading its tick opened with; the hard part arrives a tick late and the ledger
-aligns the two. The reading is `None` until two ticks close, since one gives a mean but not its
-error, and a Driver that has felt nothing engages no gear from rest; a one-tick cut's window holds
-those two. Nothing modelled enters `R`: on a rolling incline it closes on
-`(W sin(theta) + c_rr W cos(theta)) cos(delta)`, `delta` the heading's pitch off the plane under
-drive (`headless_test::drive_load`). Beside `R` the ledger carries the engaged gear's drive `D`,
-both sprockets' mean force; the contacts' mean grip budget (the patches' and the solver's); their
-rolling, whole (`rolling(p) N`, unfaded) and as delivered (inside `R`); the belts' push
-difference; each tick's terms of the load a gear carries and their covariance over the window
-(`driver::Evidence`); a stall's bound; and three counts of the engaged gear's run: the ticks it
-pulled, the ticks it drove with the hull at rest, and the ticks its clutch held the crank to the
-belts.
+**The Driver reads what it feels.** `track::driver::DriverSense` keeps a ledger of the hull over the
+last interruption's worth of driven ticks; cut ticks are not felt. It reads the hull's speed along
+its forward axis, at its centre and as yaw changes it at each belt, and resistance `R = mean push -
+M_hull mean gain / dt`, `M_hull` the hull body's mass; the coupled mass `M_c` prices only the
+landing. Push is the soft contacts' traction plus the solver's hard friction on the hull, and gain
+is the change of world velocity, each projected on the heading its tick opened with; the hard part
+arrives a tick late and the ledger aligns the two. The reading is `None` until two ticks close,
+since one gives a mean but not its error, and a Driver that has felt nothing engages no gear from
+rest; a one-tick cut's window holds those two. Nothing modelled enters `R`: on a rolling incline it
+closes on `(W sin(theta) + c_rr W cos(theta)) cos(delta)`, `delta` the heading's pitch off the plane
+under drive (`headless_test::drive_load`). Beside `R` the ledger carries the engaged gear's drive
+`D`, its mean force on both belts without any brake's; the contacts' mean grip budget (the patches'
+and the solver's); their rolling, whole (`rolling(p) N`, unfaded) and as delivered (inside `R`); the
+belts' push difference; each tick's terms of the load a gear carries and their covariance over the
+window (`driver::Evidence`); a stall's bound; and three counts of the engaged gear's run: the ticks
+it pulled, the ticks it drove with the hull at rest, and the ticks its clutch held the crank to the
+belts under an order driving straight.
 
 **What a gear carries and holds.** A gear carries the load `L`: `R` less the rolling the contacts
-delivered, at a stall no less than the stall's bound, plus their whole rolling and the gear's
-detent share of the belt push difference, `s κ ΔR`. The whole rolling replaces the delivered
-share because the contact law fades rolling to nothing at rest (`ROLLING_FADE_SPEED`, 0.25 m/s,
-a Resolution constant): a crawl inside the fade reads part of the rolling a gear meets once it
+delivered, at a stall no less than the stall's bound, plus their whole rolling, as far as the
+steering puts it on the crank. Steering gears add their detent share of the belt push difference,
+`s κ ΔR`; a turn on side clutches leaves the crank the outer belt's part and what the held belt's
+clutch drives of the inner's ([Steering mechanisms](transmission-design.md#steering-mechanisms)). The whole rolling
+replaces the delivered share because the contact law fades rolling to nothing at rest
+(`ROLLING_FADE_SPEED`, 0.25 m/s, a Resolution constant): a crawl inside the fade reads part of the rolling a gear meets once it
 moves, and a gear priced against that reading settles in an equilibrium the fade makes (MEASURED
 when the Driver priced `R` alone, 4° at 0.3 pedal: third's slip pull of 53,619 N met a reading of
 53,620 N at 0.150 m/s, and the hull crept there). A gear *holds* what it pulls on the pedal's own
@@ -556,9 +602,9 @@ and may pull. The idle catch fuels past the pedal and counts for nothing: a gear
 carries holds less than the load it crawls against.
 
 **A comparison is decided beyond the load's standard error.** Each tick reads its own load,
-`L_i = dir (R_i − rolled_i) + rolling_i + s κ ΔR_i`, so the mean `L` is known to the sample
+with steering gears `L_i = dir (R_i − rolled_i) + rolling_i + s κ ΔR_i`, so the mean `L` is known to the sample
 standard error of those loads, `u = √(Σ (L_i − L̄)² / (n (n − 1)))`; the ledger keeps the terms'
-covariance, so each gear's detent share reads its own `u`. A gear is *viable* when it holds at
+covariance, so the load each gear puts on the crank reads its own `u`. A gear is *viable* when it holds at
 least `L + u` and *short* when it holds less than `L − u`; between them its verdict is open, and
 an open engaged gear is not stepped down. The ride sets the error (contact ripple, the hull
 pitching, an impact), no authored number does. MEASURED on the heap at full pedal (seed 0, tick 133): fifth slipped at its
@@ -578,9 +624,12 @@ not `u`.
 
 **One predicate judges every gear.** The engaged gear is judged as it runs, at `v` with its clutch
 as it is, over a window it pulled whole; a paid cut, another gear or a tick without pull starts
-that run again. Any other gear is judged where the cut lands, `v − R t_cut / M_c` and no lower
-than rest (the park latch holds a hull the cut stops), its clutch closing from out
-(`engagement`): below its launch speed it slips at the launch rpm. The bound is read where the
+that run again. `v` is the hull's speed where the belts the gearbox's shaft turns are, since the
+crank follows those belts: the hull's centre under steering gears, whose shaft turns both, and the
+outer belt while a turn holds the inner (`SteerOrder::shaft`). Any other gear is judged
+where the cut lands, `v − R t_cut / M_c` and no lower than rest (the park latch holds a hull the cut
+stops), its clutch closing from out (`engagement`): below its launch speed it slips at the launch
+rpm. The bound is read where the
 clutch closes, not at `v`: the crank turns free through the cut. That landing is a forecast from
 the window's load, so a load that ends inside the cut closes the clutch faster than forecast. One
 that closes it past the crank limit is an engaged over-rev: the clutch's slip guard bounds the
@@ -592,6 +641,10 @@ within the ladder; `max_step` is a fact about one selector event, not a reach to
   crank's stored speed, whatever the gear (MEASURED, flat ground at a third of the pedal, fourth
   to fifth: four ticks at capacity lifted the push to 214 kN against 35 kN once held), so the
   upshift compares a candidate with `D` only over a window the clutch held whole.
+- *Only a window driven straight shows the load after a cut.* In a turn part of the crank's load is
+  what the ground and the brakes answer to the drive itself, and the cut removes it. So the upshift
+  reads a window the order drove straight whole, and none is bought while the order turns the tank;
+  in a turn only clause 2 cuts. After a turn the window fills again before a higher gear is bought.
 - *A stall gives a bound, not a value.* At rest under a push that moved neither the hull nor its
   belts (at rest, or not gaining), the world returned at least that push; less the rolling its
   contacts delivered, it bounds the rest of what the hull meets. The ledger holds the largest such
@@ -617,14 +670,14 @@ within the ladder; `max_step` is a fact about one selector event, not a reach to
 
 The clauses of `driver::choose`:
 
-1. Clutch out at hull rest: the highest viable launch gear, else the launch gear that holds most;
-   at a stall the launch gear that holds most. Free.
+1. No gear chosen yet, for a tank come to rest: the highest viable launch gear, else the launch gear
+   that holds most; at a stall the launch gear that holds most. Free.
 2. The hull stalls now under the gear's drive: the gear in reach that holds most. Or the engaged
    gear is short: the highest viable gear in reach, else the one that holds most.
-3. Straight, the clutch in, a held window and the hull moving where the cut lands: of the higher
-   viable gears in reach, those whose pull where they land (`candidate_pull`: reflected crank
-   inertia on a coupled gear, the clutch and the grip budget capping it) beats `D` by M, the one
-   that pulls hardest, the higher on a tie. Gears landing below their launch speeds slip at the
+3. The order straight, the clutch in, a held window driven straight and the hull moving where the
+   cut lands: of the higher viable gears in reach, those whose pull where they land
+   (`candidate_pull`: reflected crank inertia on a coupled gear, the clutch and the grip budget
+   capping it) beats `D` by M, the one that pulls hardest, the higher on a tie. Gears landing below their launch speeds slip at the
    launch torque, the higher through the smaller ratio, so the highest that qualifies is the
    weakest (MEASURED on rubble: fourth stepped to sixth at 100 kN past fifth at 148 kN and slipped
    for 370 ticks). It reads no verdict of the engaged gear: one not shown short is no reason to
@@ -736,6 +789,12 @@ Rejected forms:
   with `R` (DERIVED: a steady `R` under rolling delivered at 10 and 20 kN of a whole 20 and 40 kN on
   alternate ticks reads no scatter in `R` and 5 kN in the load); and the population deviation over
   `√n` understates the sample standard error by `√((n − 1)/n)`.
+- *An upshift in a turn on a repaired forecast*: each repair left part of what the cut removes in
+  the price. MEASURED in a planar model of the lab drivetrain under side clutches, 240 turns of 14 s
+  with a brake on, counting those with two or more cuts in the last 10 s: 129 priced at the hull's
+  centre; 84 with the price, the ledger's belts, the landing, the grip and the rev match all at the
+  shaft's belts; 70 with the hull's yaw inertia in the ledger too. This law leaves 7, which only cut
+  down.
 - *The hull's or the drivetrain's gain as a verdict*: after a clutch takes up, the hull rings on
   its patches' elastic shear while the belts, carrying the crank's inertia, do not (MEASURED, flat
   ground at a third of the pedal, fourth to fifth: the hull's speed swung 2.235 to 2.201 m/s over
@@ -1176,15 +1235,14 @@ shipped mud, FIXTURE 4 m/s entry, 64 Hz, hull mass derived from elastic support 
 No unloading change is included in `driving: observe soil at nominal pressure and preserve patch shear (#146)`;
 the flat-contact force law is unchanged, so this lane has no improved after-stop measurement.
 
-**Decision: one Dupont elastic-zone/Dahl force-state return for every contact.** Plain Dahl
-with `alpha = 1` preserves Janosi-Hanamoto's monotonic curve (`dz/dt = sdot - |sdot|*z/K`),
-but the controlled closed-slip witness loses holding force; the accepted elastic zone retains it.
-This deliberately changes the soil loading knee, using the existing labelled breakaway stand-in
-rather than adding history or another material switch. An elastic/plastic split with hardening
-was rejected because it needs extra per-element history and mixed-patch ownership rules;
-ground-owned shear was rejected because it needs spatial history and lifetime rules. Neither
-is needed to pass the stop, shove and parking measures. The `16 K` displacement clip and
-soil-share-selected return/readout are deleted; the losing A/B arm survives only in this record.
+**Decision: one elastic, perfectly plastic return for every contact, on a strength the slide
+hardens** (“The ground's strength comes with the slide”, above). Plain Dahl, which flows at every
+force (`dz/dt = sdot - |sdot|*z/K`), loses holding force in the controlled closed-slip witness; a
+spring up to its capacity keeps it. The hardening costs one number of history a shoe, which a wide
+bend's resistance needs and the stop, shove and parking measures alone did not. Patches under one
+shoe share the stored displacement and the slide, each at its own strength. Ground-owned shear was
+rejected because it needs spatial history and lifetime rules. The `16 K` displacement clip and
+soil-share-selected return/readout are deleted.
 
 Baseline MEASURED turning witness before bounded return: FIXTURE uniform 4.27 m pad, 1.4 m half tread, moving material
 links at the pivot's belt speed on shipped gravel, steady final five seconds of a 20-second
@@ -1301,9 +1359,9 @@ were not tuned. Every gameplay choice and pending owner decision is recorded abo
 The force-pad matrix derives slope demand from fixture weight and angle, exercises every
 shipped ground at full and half normal load, and checks both sides of `atan(μ)`. Settlement
 is printed, not pinned. Saturated pull is independently `μ N`; an unrelated track-material
-coefficient cannot change it. The existing closed 32 Hz dither and reversal witnesses retain
-the unchanged shear law's evidence. Linear compliance readout uses sub-breakaway fixture
-strains, rather than a removed per-ground K. Painted blends preserve capacity and drag.
+coefficient cannot change it. Painted blends preserve capacity and drag. A record of that change:
+the shear law of its day, with its elastic zone and its 32 Hz dither witness, gave way to section
+5a's.
 The Driver stiffness witness independently derives grip and rolling load from ground data.
 
 Retired evidence: the soil-angle conversion and mixed soil/rigid tests belonged to the removed
@@ -1645,14 +1703,15 @@ ships. (Grip and support have since settled further: per-element strain grip
 
 ### Bounded recoverable shear (#146)
 
-Subject: the game's driving model; game state only. Every measurement here ran at the common
-75 mm shear length that section 5a's per-ground `K` replaced; rollbacks are now bounded by each
-ground's resolved `K` (mud 25 mm, dirt 10 mm). The before tree is the lane's starting
-main. These are unattended headless measurements, with no captures or pricing. The force-law
+Subject: the game's driving model; game state only. A record: every measurement here ran at the
+common 75 mm shear length that section 5a's per-ground `K` replaced, and column B with an elastic
+zone below half the capacity, which section 5a's strength by slide replaced. What stands is the
+bound: a skid returns at most the ground's resolved `K` (mud 25 mm, dirt 10 mm). The before tree
+is the lane's starting main. These are unattended headless measurements, with no captures or pricing. The force-law
 A/B used identical fixtures: baseline accumulated displacement, A plain Dahl on soil, B the
-shared elastic-zone return. B is the sole shipped path.
+shared elastic-zone return, the shipped path until strength came with the slide.
 
-| witness | baseline (MEASURED) | A: alpha = 1 (MEASURED) | B: kept law (MEASURED) |
+| witness | baseline (MEASURED) | A: alpha = 1 (MEASURED) | B: elastic zone (MEASURED) |
 |---|---:|---:|---:|
 | fixed mud stop rollback, m | 1.199998 | 0.054364 | 0.075001 |
 | fixed mud peak reverse speed, m/s | 0.480283 | 0.226819 | 0.266221 |

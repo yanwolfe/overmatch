@@ -25,8 +25,9 @@
 #   state                 the phases file; the server also its unit state and listening line.
 #   host                  CPU count and model.
 #   uptime-echo           one CLOCK_BOOTTIME reading per stdin line: the operator's clock offset.
-#   start-client <k> <server ip:port> <duration_s>
-#                         client k as transient unit `om-client-<k>`, playing CLIENT_SCRIPT.
+#   start-client <k> <server ip:port> <duration_s> <tank>
+#                         client k as transient unit `om-client-<k>`, playing CLIENT_SCRIPT in the
+#                         lineup's tank of that folder.
 #   client-state <k>      its unit state and the kernel time of its first `input slot` line.
 #   sample <unit>...      start the 1 Hz sampler (unit `om-sampler`) of those units and the host.
 #   samples               the sampler's lines.
@@ -59,7 +60,7 @@ JOURNAL_MAX_LINES=$((JOURNAL_MAX_BYTES + 1))
 
 # The scripted client's session (src/net/harness.rs `Script`): hull parked, never firing, turret
 # sweeping at CLIENT_SCRIPT's taste so every tick carries changing aim, as a scanning player does.
-CLIENT_SCRIPT='(drive: Idle, aim: Sweep(radius_m: 800, rate_rad_s: 1.28), duration_s: %s)'
+CLIENT_SCRIPT='(tank: "%s", drive: Idle, aim: Sweep(radius_m: 800, rate_rad_s: 1.28), duration_s: %s)'
 
 uptime_s() {
   local up _
@@ -305,9 +306,9 @@ cmd_uptime_echo() {
 }
 
 cmd_start_client() {
-  local k="$1" server="$2" duration_s="$3"
+  local k="$1" server="$2" duration_s="$3" tank="$4"
   # shellcheck disable=SC2059 # CLIENT_SCRIPT is the format.
-  printf "$CLIENT_SCRIPT\n" "$duration_s" >"$STATE/client-$k.ron"
+  printf "$CLIENT_SCRIPT\n" "$tank" "$duration_s" >"$STATE/client-$k.ron"
   systemd-run --quiet --unit "om-client-$k" -p User=ubuntu -p WorkingDirectory="$INSTALL" \
     --setenv=OVERMATCH_SERVER="$server" --setenv=OVERMATCH_HARNESS="$STATE/client-$k.ron" \
     --setenv=NO_COLOR=1 "$INSTALL/overmatch"

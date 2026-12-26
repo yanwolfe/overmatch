@@ -364,6 +364,17 @@ fn build_ribbon(stations: &[Vec2], section: Section) -> Mesh {
     mesh
 }
 
+/// The least ribbon, for the warm-up: it stands for every ribbon's vertex layout, whatever its shape.
+pub(crate) fn specimen() -> Mesh {
+    let section = Section {
+        center_x: 0.0,
+        half_width: 1.0,
+        outer: 1.0,
+        inner: -1.0,
+    };
+    RibbonCache::default().build(&[Vec2::ZERO, Vec2::X, Vec2::Y], section)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

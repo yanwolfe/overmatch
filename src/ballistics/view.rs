@@ -15,9 +15,10 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
 use crate::render_policy::VisualScope;
+use crate::warm_up;
 
 use super::{Projectile, ShellPath, TracerRound};
-use crate::rounds::{FlightEffects, StreakEmission};
+use crate::rounds::{FlightEffects, RoundRegistry, StreakEmission};
 
 pub fn plugin(app: &mut App) {
     app.add_systems(Startup, setup_assets)
@@ -25,7 +26,8 @@ pub fn plugin(app: &mut App) {
         // (`FixedUpdate` for local fire, `Update` for the net client's re-raise), and an ordinary
         // system in either one would leave a net-spawned round undressed for a frame — at 755 m/s
         // that is a ~12 m gap between the muzzle and the head of its streak.
-        .add_observer(dress_projectile);
+        .add_observer(dress_projectile)
+        .add_observer(show_specimens);
 }
 
 /// Marks a projectile dressed with its authored body model. Composition tests inspect this identity;
@@ -51,21 +53,6 @@ impl TracerStreak {
             rotation: Quat::from_rotation_arc(Vec3::Y, Vec3::NEG_Z),
             scale: Vec3::new(1.0, len, 1.0),
         }
-    }
-
-    /// A shipped round's streak as drawn ([`TracerAssets::of`]), for the startup prewarm: streaks
-    /// differ only in numbers, so one covers every round's pipeline. `None` when no shipped round
-    /// draws one.
-    pub(crate) fn specimen(
-        meshes: &mut Assets<Mesh>,
-        materials: &mut Assets<StandardMaterial>,
-    ) -> Option<impl Bundle + use<>> {
-        let rounds = crate::rounds::RoundRegistry::shipped();
-        let look = rounds.keys().find_map(|key| {
-            let round = rounds.get(key).expect("a registry holds its own keys");
-            round.effects.streak
-        })?;
-        Some(TracerAssets::default().of(&look, meshes, materials))
     }
 }
 
@@ -211,5 +198,32 @@ fn dress_projectile(
             // The root carries the visibility the streak child inherits.
             .insert(Visibility::Inherited)
             .with_child(tracer_dressing(drawn, streak, flown));
+    }
+}
+
+/// The rounds' specimens for the warm-up: every body model, casting as a live round does, and one
+/// streak, since streaks differ only in numbers.
+fn show_specimens(
+    add: On<Add<warm_up::Rig>>,
+    glbs: warm_up::Glbs,
+    mut tracer_assets: ResMut<TracerAssets>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut commands: Commands,
+) {
+    let bodies = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
+    for round in glbs.rounds(&meshes) {
+        warm_up::show(&mut commands, bodies, &round.mesh, &round.material);
+    }
+    let rounds = RoundRegistry::shipped();
+    let streak = rounds.keys().find_map(|key| {
+        let round = rounds.get(key).expect("a registry holds its own keys");
+        round.effects.streak
+    });
+    // A set of rounds may author none.
+    if let Some(streak) = streak {
+        let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_EFFECT);
+        let drawn = tracer_assets.of(&streak, &mut meshes, &mut materials);
+        commands.spawn((warm_up::specimen(), drawn, ChildOf(group)));
     }
 }

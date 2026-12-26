@@ -1,17 +1,18 @@
 //! The tank surface: every drawn primitive wearing a material that names a visual
 //! (`assets/materials/materials.ron`) draws through ONE generic [`TankSurfaceMaterial`] — the
-//! material's visual from the shared library (`assets/materials/visuals.ron`), then the vehicle's
+//! material's visual from the shared library (`assets/materials/visuals.ron`), then its kind's
 //! livery (`assets/<tank>/<tank>.livery.ron`): its paint and camouflage, where the visual takes
-//! paint. Design, the material table and the library: `.agents/docs/design/tank-surfaces.md`.
+//! paint. Design, the material table and the library:
+//! `.agents/docs/design/tank-surfaces.md`.
 //!
 //! VIEW ONLY (ADR-0014). Nothing here is sim state: the dedicated server reads neither data file,
 //! never builds the material, and parses a material's visual key as text and nothing more.
 //!
 //! # Entry points
 //!
-//! - [`plugin`]: mounted on the windowed roots beside `geometry_lod::view_plugin`. It reads the
-//!   library and the selected vehicle's livery once at build ([`SurfaceData`]; a file that does not
-//!   load panics, ADR-0011) and dresses each tank's view the moment it lands.
+//! - [`plugin`]: mounted on the windowed roots beside `geometry_lod::plugin`. It asks for every map
+//!   of the kinds this client can show at startup ([`ask_for_maps`]) and dresses each tank's view the
+//!   moment it lands.
 //! - The dress ([`Dress::vehicle`]): on a tank's `WorldInstanceReady`, every primitive whose glTF
 //!   material names a visual swaps its `StandardMaterial` for a surface material and takes a
 //!   [`MeshTag`] naming its rest frame. A primitive whose material names none (decor, proxies, a
@@ -30,12 +31,10 @@
 //!   reads row 0. The shader's rest frame (`assets/shaders/tank_surface.wesl`) is the mesh-local
 //!   frame through every node up to, and not including, the first the tank file articulates
 //!   ([`rest_row`]), so plates of one rigid part share it and a moving part carries it.
-//! - A SURFACE IS DRAWN WHILE ITS MAPS LOAD. The dress swaps materials the frame the view lands,
-//!   before the visual's maps and the pattern have loaded, and bevy draws nothing of a material
-//!   whose images are not yet on the GPU. So a fresh surface material wears its glb material's own
-//!   look and binds no image of its own ([`waiting_material`]); [`finish_waiting`] rewrites it in
-//!   place once its images have landed. The handle never changes, so rungs and the x-ray, which
-//!   hold it, follow without a swap of their own.
+//! - A TANK LANDS WHOLE. Bevy draws nothing of a material whose images are not yet on the GPU, so
+//!   every map is among the loads the game waits for before a tank stands ([`ask_for_maps`],
+//!   [`PresentationLoads`]), and a dress asks for none. The armour sandbox waits for no load: its
+//!   target stands from the first frame, each surface undrawn until its maps are in.
 //! - A MAP IS BOUND AS IT WAS PREPARED. A finished surface material's bind group holds its maps'
 //!   GPU textures as they were when it prepared, and nothing here rebinds it. A map reloaded with
 //!   its descriptor unchanged keeps its texture (bevy writes the new texels into it); one whose
@@ -51,7 +50,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use bevy::asset::{AssetLoadFailedEvent, RenderAssetUsages};
+use bevy::asset::RenderAssetUsages;
 use bevy::ecs::schedule::{InternedSystemSet, ScheduleConfigs};
 use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfMaterialName;
@@ -68,15 +67,21 @@ use bevy::render::render_resource::{
 use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
 use bevy::render::{Render, RenderApp};
 use bevy::shader::ShaderRef;
-use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
+use bevy::world_serialization::{
+    WorldAsset, WorldAssetRoot, WorldInstanceReady, WorldInstanceSpawner,
+};
 use serde::Deserialize;
 use serde::de::{self, Deserializer};
 
+use crate::assets::PresentationLoads;
 use crate::keyed_map::KeyedMap;
+use crate::kind::{Kind, Looks};
 use crate::provenance::Sourced;
+use crate::render_policy::VisualScope;
 use crate::substances::SubstanceRegistry;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
-use crate::world::{MapEncoding, MapTiling, surface_map, surface_sampler};
+use crate::warm_up;
+use crate::world::{MapEncoding, MapTiling, required_map, surface_sampler};
 
 /// A tank's drawn surface: bevy's `StandardMaterial` carrying the lighting parameters and, for a
 /// flat visual, its look; extended with [`TankSurface`] (the visual's maps, the livery, the rest
@@ -86,8 +91,6 @@ pub(crate) type TankSurfaceMaterial = ExtendedMaterial<StandardMaterial, TankSur
 const SHADER: &str = "shaders/tank_surface.wesl";
 /// The shared visual library, relative to the asset root.
 const VISUALS_PATH: &str = "materials/visuals.ron";
-/// The selected vehicle's livery, relative to the asset root.
-const LIVERY_PATH: &str = crate::assets::tank_file!(".livery.ron");
 
 /// The extension's flags (`FLAG_*` in the shader). The visual ships maps.
 const FLAG_MAPS: u32 = 1;
@@ -106,7 +109,7 @@ const CAMO_COLOURS: usize = 3;
 /// the axis): under 0.06° here, below anything a pixel shows (ASSUMED).
 const UNIFORM_SCALE_TOLERANCE: f32 = 1e-3;
 
-/// Certify the selected scene before play, using the authored rigid-part boundary the dress
+/// Certify a kind's view scene before play, using the authored rigid-part boundary the dress
 /// uses. An articulated node's own transform is animated and excluded from its part's rest row.
 pub(crate) fn verify_rest_document(
     document: &gltf::Document,
@@ -283,6 +286,12 @@ impl VisualLibrary {
         Ok(Self(file.visuals.0))
     }
 
+    /// The shipped library. Panics on a file that does not load: required, in-repo data (ADR-0011).
+    fn shipped() -> Self {
+        crate::provenance::shipped(VISUALS_PATH, || Self::parse(&shipped_text(VISUALS_PATH)))
+            .unwrap_or_else(|err| panic!("tank surface: {err}"))
+    }
+
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &Visual)> {
         self.0.iter().map(|(key, visual)| (key.as_str(), visual))
     }
@@ -292,7 +301,14 @@ impl VisualLibrary {
     }
 }
 
-/// A vehicle's livery (`assets/<tank>/<tank>.livery.ron`): the paint, and optionally camouflage.
+/// The text of `file`, relative to the asset root.
+fn shipped_text(file: &str) -> String {
+    let full = crate::assets::asset_root().join(file);
+    std::fs::read_to_string(&full)
+        .unwrap_or_else(|err| panic!("tank surface: {} is unreadable: {err}", full.display()))
+}
+
+/// A kind's livery (`assets/<tank>/<tank>.livery.ron`): the paint, and optionally camouflage.
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Livery {
@@ -319,6 +335,20 @@ struct Camouflage {
 }
 
 impl Livery {
+    /// The livery of the tank folder `id`. Panics on a file that does not load, as
+    /// [`VisualLibrary::shipped`] does.
+    pub(crate) fn load(id: &str) -> Self {
+        let file = crate::kind::folder_file(id, ".livery.ron");
+        crate::provenance::shipped(&file, || Self::parse(&shipped_text(&file)))
+            .unwrap_or_else(|err| panic!("tank surface: {err}"))
+    }
+
+    /// The paint as [`TankSurfaceParams::paint`] holds it.
+    pub(crate) fn drawn_paint(&self) -> Vec4 {
+        let Paint { colour, sheen } = &self.paint;
+        colour.0.linear().extend(1.0 - sheen.0)
+    }
+
     /// Parse a livery: a sheen in `0..=1`, a named pattern, a positive repeat, one to three
     /// colours.
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
@@ -354,32 +384,6 @@ impl Camouflage {
     }
 }
 
-/// The library and the selected vehicle's livery, read once at [`plugin`] build.
-#[derive(Resource, Debug)]
-pub(crate) struct SurfaceData {
-    library: VisualLibrary,
-    livery: Livery,
-}
-
-impl SurfaceData {
-    /// The shipped files under the asset root. Panics on a file that does not load: both are
-    /// required, in-repo data (ADR-0011), and a tank drawn without them is a build defect.
-    fn shipped() -> Self {
-        let read = |path: &str| {
-            let full = crate::assets::asset_root().join(path);
-            std::fs::read_to_string(&full).unwrap_or_else(|err| {
-                panic!("tank surface: {} is unreadable: {err}", full.display())
-            })
-        };
-        let library =
-            crate::provenance::shipped(VISUALS_PATH, || VisualLibrary::parse(&read(VISUALS_PATH)))
-                .unwrap_or_else(|err| panic!("tank surface: {VISUALS_PATH} is unusable: {err}"));
-        let livery = crate::provenance::shipped(LIVERY_PATH, || Livery::parse(&read(LIVERY_PATH)))
-            .unwrap_or_else(|err| panic!("tank surface: {LIVERY_PATH} is unusable: {err}"));
-        Self { library, livery }
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // The material
 // ---------------------------------------------------------------------------------------------
@@ -410,9 +414,9 @@ pub(crate) struct TankSurface {
     /// The visual's albedo where the surface shows it, else [`SurfaceVehicles`]'s stand-in. Bevy
     /// binds the image's own sampler beside it, so a finished surface ([`surface_material`]) always
     /// holds an image carrying the repeating surface sampler here: left empty, bevy's fallback would
-    /// clamp every map and the pattern. A waiting surface ([`waiting_material`]) leaves it empty
-    /// and never samples through that fallback: its flags are 0, and the shader reads a map or the
-    /// pattern only under `FLAG_MAPS`, or `FLAG_PAINT` with `FLAG_CAMO`.
+    /// clamp every map and the pattern. A glb material's own look ([`own_material`]) leaves it empty
+    /// and never samples through that fallback: the shader reads a map or the pattern only under
+    /// `FLAG_MAPS`, or `FLAG_PAINT` with `FLAG_CAMO`.
     #[texture(101)]
     #[sampler(102)]
     pub visual_albedo: Option<Handle<Image>>,
@@ -433,9 +437,10 @@ pub(crate) struct TankSurface {
     pub terrain_shadow: TerrainShadowUniform,
 }
 
+#[cfg(test)]
 impl TankSurface {
-    /// Every image the surface binds.
-    fn images(&self) -> impl Iterator<Item = &Handle<Image>> {
+    /// Every image of its visual and livery the surface binds.
+    pub(crate) fn images(&self) -> impl Iterator<Item = &Handle<Image>> {
         [
             &self.visual_albedo,
             &self.visual_normal,
@@ -489,9 +494,18 @@ struct Relief {
     repeats_per_metre: f32,
 }
 
+/// `rows` as the shader reads them.
+fn rest_table(rows: &[RestRow]) -> ShaderBuffer {
+    let lanes = |row: &RestRow| [row.x.to_array(), row.y.to_array(), row.z.to_array()];
+    ShaderBuffer::new(
+        rows.iter().flat_map(lanes).collect(),
+        RenderAssetUsages::default(),
+    )
+}
+
 /// A library visual with the images it binds: the visual's half of a surface.
 #[derive(Clone)]
-enum Look {
+enum VisualLook {
     /// The livery's paint over the visual. A pack's relief shows through; paint covers its albedo
     /// whole, so the albedo is never loaded. A flat visual brings no relief.
     Painted(Option<Relief>),
@@ -531,7 +545,7 @@ struct CamouflageCoat {
 /// shadow. `stand_in` is [`SurfaceVehicles`]'s: binding 101 holds it where no albedo is drawn.
 fn surface_material(
     original: &StandardMaterial,
-    look: &Look,
+    look: &VisualLook,
     coat: &Coat,
     stand_in: &Handle<Image>,
     rest_frames: Handle<ShaderBuffer>,
@@ -553,7 +567,7 @@ fn surface_material(
     let mut albedo = stand_in;
     let mut camo_pattern = None;
     let relief = match look {
-        Look::Painted(relief) => {
+        VisualLook::Painted(relief) => {
             params.flags |= FLAG_PAINT;
             params.paint = coat.paint;
             if let Some(camouflage) = &coat.camouflage {
@@ -564,14 +578,14 @@ fn surface_material(
             }
             relief.as_ref()
         }
-        Look::Pack {
+        VisualLook::Pack {
             albedo: pack,
             relief,
         } => {
             albedo = pack;
             Some(relief)
         }
-        Look::Flat {
+        VisualLook::Flat {
             colour,
             roughness,
             metallic,
@@ -628,37 +642,6 @@ fn own_material(
     }
 }
 
-/// What a surface draws until the images of the material it becomes (`made`) land: its glb
-/// material's own look, binding no image of the surface's own. Its one other binding, the
-/// vehicle's rest table, is made the same frame and prepares first ([`RestTablesFirst`]), so bevy
-/// prepares the material the frame it is made; only the first compile of its pipeline, which bevy
-/// runs asynchronously (`synchronous_pipeline_compilation` is off), still leaves it undrawn while
-/// that compile runs. The glb material's normal map goes: the surface shader draws the geometric normal without maps, and a
-/// normal map flips bevy's pipeline key (`StandardMaterialKey::NORMAL_MAP`), so keeping it would
-/// leave the rewrite waiting on a pipeline of its own. Every other field `made` changes is a factor
-/// or a texture outside the key, so both share one pipeline.
-fn waiting_material(
-    original: &StandardMaterial,
-    made: &TankSurfaceMaterial,
-) -> TankSurfaceMaterial {
-    TankSurfaceMaterial {
-        base: StandardMaterial {
-            normal_map_texture: None,
-            ..original.clone()
-        },
-        extension: TankSurface {
-            params: TankSurfaceParams::default(),
-            visual_albedo: None,
-            visual_normal: None,
-            visual_arm: None,
-            camo_pattern: None,
-            rest_frames: made.extension.rest_frames.clone(),
-            terrain_shadow_field: made.extension.terrain_shadow_field.clone(),
-            terrain_shadow: made.extension.terrain_shadow,
-        },
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // The dress
 // ---------------------------------------------------------------------------------------------
@@ -670,20 +653,20 @@ struct Vehicle {
     rows: HashMap<String, u32>,
     /// glb material → its surface material, of a visual or its own look.
     materials: HashMap<AssetId<StandardMaterial>, Handle<TankSurfaceMaterial>>,
+    /// The folder of its kind, by which its coat is found.
+    kind: String,
 }
 
-/// Every vehicle dressed so far, by its view scene, and the looks and the coat made for them.
+/// Every vehicle dressed so far, by its view scene, an asset of its own kind's view glb, and what
+/// they are dressed in, made at startup ([`ask_for_maps`]).
 #[derive(Resource)]
 pub(crate) struct SurfaceVehicles {
     vehicles: HashMap<AssetId<WorldAsset>, Vehicle>,
-    /// Each library visual's look, by its key, its maps loaded on first use.
-    looks: HashMap<String, Look>,
-    /// The livery's coat, its pattern loaded on first use.
-    coat: Option<Coat>,
-    /// Surface materials wearing their glb look while their images load.
-    waiting: Vec<Waiting>,
-    /// Every map and pattern loaded, held by id for [`report_failed_surface_map`].
-    required: HashSet<AssetId<Image>>,
+    /// The look of each library visual a shown kind wears, by its key. Kinds share them: the library
+    /// is one for every tank.
+    looks: HashMap<&'static str, VisualLook>,
+    /// Each shown kind's livery, by the kind's folder.
+    coats: HashMap<String, Coat>,
     /// A 1×1 white image carrying the surface sampler ([`surface_sampler`]): what binding 101
     /// holds where the surface draws no albedo, so the sampler beside it still repeats.
     stand_in: Handle<Image>,
@@ -706,11 +689,22 @@ impl FromWorld for SurfaceVehicles {
         Self {
             vehicles: HashMap::new(),
             looks: HashMap::new(),
-            coat: None,
-            waiting: Vec::new(),
-            required: HashSet::new(),
+            coats: HashMap::new(),
             stand_in: world.resource_mut::<Assets<Image>>().add(stand_in),
         }
+    }
+}
+
+impl SurfaceVehicles {
+    /// The look of library visual `key`.
+    fn look(&self, key: &str) -> &VisualLook {
+        (self.looks.get(key))
+            .expect("startup asks for every visual the view glb of a shown kind names")
+    }
+
+    /// The livery of the tank folder `id`.
+    fn coat(&self, id: &str) -> &Coat {
+        (self.coats.get(id)).expect("startup asks for the livery of every kind shown")
     }
 }
 
@@ -765,10 +759,26 @@ fn node_path(
     path.join("/")
 }
 
+/// The library visual a glb material of `name` names. One with no name or no visual keeps its own
+/// look.
+fn visual_of(name: Option<&str>) -> Option<&'static str> {
+    SubstanceRegistry::shipped_static().visual(name?)
+}
+
+/// The library visuals the materials of the view glb `document` name, each with such a material.
+pub(crate) fn worn_visuals(document: &gltf::Document) -> BTreeMap<&'static str, String> {
+    (document.materials())
+        .filter_map(|material| {
+            let name = material.name()?;
+            Some((visual_of(Some(name))?, name.to_owned()))
+        })
+        .collect()
+}
+
 /// The view tree a dress reads.
 #[derive(SystemParam)]
 pub(crate) struct ViewTree<'w, 's> {
-    roots: Query<'w, 's, &'static WorldAssetRoot, With<crate::tank::Tank>>,
+    roots: Query<'w, 's, (&'static WorldAssetRoot, &'static Kind), With<crate::tank::Tank>>,
     children: Query<'w, 's, &'static Children>,
     parents: Query<'w, 's, &'static ChildOf>,
     names: Query<'w, 's, &'static Name>,
@@ -787,39 +797,36 @@ pub(crate) struct ViewTree<'w, 's> {
 #[derive(SystemParam)]
 pub(crate) struct Dress<'w, 's> {
     tree: ViewTree<'w, 's>,
-    data: Res<'w, SurfaceData>,
-    blueprint: Res<'w, crate::bake::TankBlueprint>,
     vehicles: ResMut<'w, SurfaceVehicles>,
     standard: Res<'w, Assets<StandardMaterial>>,
     surfaces: ResMut<'w, Assets<TankSurfaceMaterial>>,
     buffers: ResMut<'w, Assets<ShaderBuffer>>,
-    server: Res<'w, AssetServer>,
     terrain_shadow: Res<'w, TerrainShadow>,
     commands: Commands<'w, 's>,
 }
 
 impl Dress<'_, '_> {
-    /// Dress the tank view rooted at `root` (module doc). Not a tank, or no scene: nothing.
-    pub(crate) fn vehicle(&mut self, root: Entity) {
-        let Ok(scene) = self.tree.roots.get(root) else {
+    /// Dress the tank view rooted at `root` (module doc), `landed` the entities of its scene: the
+    /// game hangs primitives of its own under a root too. Not a tank, or no scene: nothing.
+    pub(crate) fn vehicle(&mut self, root: Entity, landed: &[Entity]) {
+        let Ok((scene, kind)) = self.tree.roots.get(root) else {
             return;
         };
-        let scene = scene.0.id();
-        let registry = SubstanceRegistry::shipped_static();
-        let articulated: HashSet<&str> = self.blueprint.spec.articulated_nodes().collect();
+        let (scene, kind) = (scene.0.id(), kind.share());
+        let articulated: HashSet<&str> = kind.sheet().articulated_nodes().collect();
         let articulated = |name: &str| articulated.contains(name);
 
         let template: HashSet<Entity> = crate::track::link_view::find_template(
-            self.tree.children.iter_descendants(root),
+            landed.iter().copied(),
             &self.tree.parents,
             &self.tree.names,
         )
         .into_iter()
         .flat_map(|template| self.tree.children.iter_descendants(template))
         .collect();
-        let mut worn: Vec<(Entity, Handle<StandardMaterial>, &str)> = Vec::new();
+        let mut worn: Vec<(Entity, Handle<StandardMaterial>, &'static str)> = Vec::new();
         let mut own: Vec<(Entity, Handle<StandardMaterial>)> = Vec::new();
-        for entity in self.tree.children.iter_descendants(root) {
+        for &entity in landed {
             if template.contains(&entity) {
                 continue;
             }
@@ -827,17 +834,8 @@ impl Dress<'_, '_> {
                 // No standard material: a node of the tree.
                 continue;
             };
-            let name = name.map(|name| name.0.as_str());
-            match name.and_then(|name| Some((name, registry.visual(name)?))) {
-                Some((name, visual)) => {
-                    if self.data.library.get(visual).is_none() {
-                        panic!(
-                            "tank surface: material {name:?} names visual {visual:?}, which \
-                             {VISUALS_PATH} does not carry"
-                        );
-                    }
-                    worn.push((entity, material.0.clone(), visual));
-                }
+            match visual_of(name.map(|name| name.0.as_str())) {
+                Some(visual) => worn.push((entity, material.0.clone(), visual)),
                 None => own.push((entity, material.0.clone())),
             }
         }
@@ -846,6 +844,7 @@ impl Dress<'_, '_> {
         }
 
         if !self.vehicles.vehicles.contains_key(&scene) {
+            let file = format!("the view glb of {}", kind.file());
             let mut rows = HashMap::new();
             let mut table = vec![RestRow::IDENTITY];
             for (entity, ..) in &worn {
@@ -861,23 +860,18 @@ impl Dress<'_, '_> {
                     &self.tree.names,
                     &self.tree.transforms,
                 );
-                require_uniform_frame(Mat4::from(rest), crate::tank::TANK_GLB_PATH, &path);
+                require_uniform_frame(Mat4::from(rest), &file, &path);
                 rows.insert(path, table.len() as u32);
                 table.push(RestRow::of(rest));
             }
-            let rest_frames = self.buffers.add(ShaderBuffer::new(
-                table
-                    .into_iter()
-                    .flat_map(|row| [row.x.to_array(), row.y.to_array(), row.z.to_array()])
-                    .collect(),
-                RenderAssetUsages::default(),
-            ));
+            let rest_frames = self.buffers.add(rest_table(&table));
             self.vehicles.vehicles.insert(
                 scene,
                 Vehicle {
                     rest_frames,
                     rows,
                     materials: HashMap::new(),
+                    kind: kind.id().to_owned(),
                 },
             );
         }
@@ -942,27 +936,20 @@ impl Dress<'_, '_> {
         if let Some(handle) = self.vehicles.vehicles[&scene].materials.get(&original.id()) {
             return handle.clone();
         }
-        let look = self.look(visual);
-        let coat = self.coat();
-        let base = self.standard.get(original).cloned().expect(
+        let base = self.standard.get(original).expect(
             "a glb's materials are labelled assets of its load, in place before its scene \
              instantiates, and the worn primitive's handle holds its own",
         );
-        let rest_frames = self.vehicles.vehicles[&scene].rest_frames.clone();
+        let vehicle = &self.vehicles.vehicles[&scene];
         let made = surface_material(
-            &base,
-            &look,
-            &coat,
+            base,
+            self.vehicles.look(visual),
+            self.vehicles.coat(&vehicle.kind),
             &self.vehicles.stand_in,
-            rest_frames,
+            vehicle.rest_frames.clone(),
             &self.terrain_shadow,
         );
-        let handle = self.surfaces.add(waiting_material(&base, &made));
-        self.vehicles.waiting.push(Waiting {
-            handle: handle.clone(),
-            made,
-            landed: false,
-        });
+        let handle = self.surfaces.add(made);
         self.vehicles
             .vehicles
             .get_mut(&scene)
@@ -971,164 +958,148 @@ impl Dress<'_, '_> {
             .insert(original.id(), handle.clone());
         handle
     }
+}
 
-    /// The look of library visual `key`, its maps loaded on first use.
-    fn look(&mut self, key: &str) -> Look {
-        if let Some(look) = self.vehicles.looks.get(key) {
-            return look.clone();
+/// Ask for every map the tanks this client can show are drawn with, and hold the loading screen for
+/// them ([`required_map`]).
+fn ask_for_maps(
+    asked: Res<Looks>,
+    server: Res<AssetServer>,
+    mut vehicles: ResMut<SurfaceVehicles>,
+    mut loads: ResMut<PresentationLoads>,
+) {
+    let library = VisualLibrary::shipped();
+    for (kind, livery, visuals) in asked.surfaces() {
+        for (&key, material) in visuals {
+            if vehicles.looks.contains_key(key) {
+                continue; // Another kind wears it too.
+            }
+            let visual = library.get(key).unwrap_or_else(|| {
+                panic!(
+                    "materials/materials.ron substance {material:?}, which {} wears, names visual \
+                     {key:?}, and {VISUALS_PATH} carries none; author it there, or name one it does",
+                    kind.id()
+                )
+            });
+            (vehicles.looks).insert(key, visual_look(visual, &server, &mut loads));
         }
-        let visual = self
-            .data
-            .library
-            .get(key)
-            .expect("the dress checks every worn visual");
-        let look = match visual {
-            Visual::Maps {
-                maps,
-                metres_per_repeat,
-                takes_paint,
-                ..
-            } => {
-                let load = |map: &str, encoding| {
-                    surface_map(
-                        &self.server,
-                        &format!("{maps}_{map}.ktx2"),
-                        encoding,
-                        MapTiling::Repeat,
-                    )
-                };
-                let relief = Relief {
-                    normal: load("nor_gl", MapEncoding::Linear),
-                    arm: load("arm", MapEncoding::Linear),
-                    repeats_per_metre: 1.0 / metres_per_repeat.0,
-                };
-                let albedo = (!takes_paint).then(|| load("diff", MapEncoding::Srgb));
-                let required = &mut self.vehicles.required;
-                required.extend([relief.normal.id(), relief.arm.id()]);
-                required.extend(albedo.as_ref().map(Handle::id));
-                match albedo {
-                    Some(albedo) => Look::Pack { albedo, relief },
-                    None => Look::Painted(Some(relief)),
+        (vehicles.coats).insert(kind.id().to_owned(), coat(livery, &server, &mut loads));
+    }
+}
+
+/// `visual` as a surface binds it, its maps asked for.
+fn visual_look(visual: &Visual, server: &AssetServer, loads: &mut PresentationLoads) -> VisualLook {
+    match visual {
+        Visual::Maps {
+            maps,
+            metres_per_repeat,
+            takes_paint,
+            ..
+        } => {
+            let mut load = |map: &str, encoding| {
+                required_map(server, loads, &format!("{maps}_{map}.ktx2"), encoding)
+            };
+            let relief = Relief {
+                normal: load("nor_gl", MapEncoding::Linear),
+                arm: load("arm", MapEncoding::Linear),
+                repeats_per_metre: 1.0 / metres_per_repeat.0,
+            };
+            if *takes_paint {
+                VisualLook::Painted(Some(relief))
+            } else {
+                VisualLook::Pack {
+                    albedo: load("diff", MapEncoding::Srgb),
+                    relief,
                 }
             }
-            Visual::Flat {
-                takes_paint: true, ..
-            } => Look::Painted(None),
-            Visual::Flat {
-                colour,
-                roughness,
-                metallic,
-                takes_paint: false,
-            } => Look::Flat {
-                colour: colour.0,
-                roughness: roughness.0,
-                metallic: metallic.0,
-            },
-        };
-        self.vehicles.looks.insert(key.to_owned(), look.clone());
-        look
-    }
-
-    /// The livery's coat, its camouflage pattern loaded on first use.
-    fn coat(&mut self) -> Coat {
-        if let Some(coat) = &self.vehicles.coat {
-            return coat.clone();
         }
-        let livery = &self.data.livery;
-        let camouflage = livery.camouflage.as_ref().map(|camouflage| {
-            let mut colours = [Vec4::ZERO; CAMO_COLOURS];
-            for (slot, colour) in colours.iter_mut().zip(&camouflage.colours) {
-                *slot = colour.0.linear().extend(1.0);
-            }
-            CamouflageCoat {
-                colours,
-                repeats_per_metre: 1.0 / camouflage.metres_per_repeat.0,
-                pattern: surface_map(
-                    &self.server,
-                    &camouflage.path(),
-                    MapEncoding::Linear,
-                    MapTiling::Repeat,
-                ),
-            }
-        });
-        let required = &mut self.vehicles.required;
-        required.extend(
-            camouflage
-                .as_ref()
-                .map(|camouflage| camouflage.pattern.id()),
-        );
-        let coat = Coat {
-            paint: livery
-                .paint
-                .colour
-                .0
-                .linear()
-                .extend(1.0 - livery.paint.sheen.0),
-            camouflage,
-        };
-        self.vehicles.coat = Some(coat.clone());
-        coat
+        Visual::Flat {
+            takes_paint: true, ..
+        } => VisualLook::Painted(None),
+        Visual::Flat {
+            colour,
+            roughness,
+            metallic,
+            takes_paint: false,
+        } => VisualLook::Flat {
+            colour: colour.0,
+            roughness: roughness.0,
+            metallic: metallic.0,
+        },
+    }
+}
+
+/// `livery` as a painted surface binds it, its camouflage pattern asked for. Two liveries of one
+/// pattern share its image, which is the pattern library's.
+fn coat(livery: &Livery, server: &AssetServer, loads: &mut PresentationLoads) -> Coat {
+    let camouflage = livery.camouflage.as_ref().map(|camouflage| {
+        let mut colours = [Vec4::ZERO; CAMO_COLOURS];
+        for (slot, colour) in colours.iter_mut().zip(&camouflage.colours) {
+            *slot = colour.0.linear().extend(1.0);
+        }
+        CamouflageCoat {
+            colours,
+            repeats_per_metre: 1.0 / camouflage.metres_per_repeat.0,
+            pattern: required_map(server, loads, &camouflage.path(), MapEncoding::Linear),
+        }
+    });
+    Coat {
+        paint: livery.drawn_paint(),
+        camouflage,
     }
 }
 
 /// Dress a tank's view as it lands.
-fn dress_on_ready(ready: On<WorldInstanceReady>, mut dress: Dress) {
-    dress.vehicle(ready.entity);
+fn dress_on_ready(
+    ready: On<WorldInstanceReady>,
+    scenes: Res<WorldInstanceSpawner>,
+    mut dress: Dress,
+) {
+    let landed: Vec<Entity> = scenes.iter_instance_entities(ready.instance_id).collect();
+    dress.vehicle(ready.entity, &landed);
 }
 
-/// Surface a failed surface-map load (ADR-0011, the stance `world::report_failed_terrain_map`
-/// takes). A map that fails to decode never lands, so its surfaces would wear their glb look for
-/// the rest of the session with nobody told. Required, in-repo asset ⇒ panic.
-fn report_failed_surface_map(
-    mut failures: MessageReader<AssetLoadFailedEvent<Image>>,
+/// The tanks' specimens for the warm-up: each mesh of every kind this client has been asked to show,
+/// at every level of detail, in the material a dress gives it, under a coat of no kind's: every coat
+/// of a surface shares its pipeline.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the glbs, and a store for each kind of asset a specimen reads or makes"
+)]
+fn show_specimens(
+    add: On<Add<warm_up::Rig>>,
+    glbs: warm_up::Glbs,
+    meshes: Res<Assets<Mesh>>,
+    standard: Res<Assets<StandardMaterial>>,
+    terrain_shadow: Res<TerrainShadow>,
     vehicles: Res<SurfaceVehicles>,
-) {
-    for failure in failures.read() {
-        if vehicles.required.contains(&failure.id) {
-            let (path, err) = (&failure.path, &failure.error);
-            error!("required tank surface map {path} failed to load: {err}");
-            panic!("required tank surface map {path} failed to load: {err}");
-        }
-    }
-}
-
-/// A surface material drawing its glb look ([`waiting_material`]) while the images of the material
-/// it becomes load.
-struct Waiting {
-    handle: Handle<TankSurfaceMaterial>,
-    made: TankSurfaceMaterial,
-    /// Every image `made` binds was in the store at the previous check.
-    landed: bool,
-}
-
-/// Rewrite each waiting surface material in place into the one it becomes, at the first check
-/// after the one that found every image it binds in the store. A rewritten material leaves the
-/// render world until it prepares again, and bevy prepares materials and uploads images in one
-/// render step in no set order (`MaterialPlugin` names no dependency on `GpuImage`, bevy_pbr
-/// `material.rs`): rewritten the frame its last image landed, the surface could miss that frame.
-/// An image in the store at one check has been extracted and uploaded by the next, since no
-/// `RenderAssetBytesPerFrame` budget is set and an upload never waits for a later frame.
-fn finish_waiting(
-    mut vehicles: ResMut<SurfaceVehicles>,
-    images: Res<Assets<Image>>,
     mut surfaces: ResMut<Assets<TankSurfaceMaterial>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+    mut commands: Commands,
 ) {
-    if vehicles.waiting.is_empty() {
-        return;
-    }
-    for waiting in std::mem::take(&mut vehicles.waiting) {
-        if waiting.landed {
-            if let Some(mut material) = surfaces.get_mut(&waiting.handle) {
-                *material = waiting.made;
-            }
-        } else {
-            let landed = waiting
-                .made
-                .extension
-                .images()
-                .all(|image| images.contains(image));
-            vehicles.waiting.push(Waiting { landed, ..waiting });
-        }
+    let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
+    let rest_frames = buffers.add(rest_table(&[RestRow::IDENTITY]));
+    let coat = Coat {
+        paint: Vec4::ONE,
+        camouflage: None,
+    };
+    for authored in glbs.tank_body(&meshes) {
+        let original = standard.get(&authored.material);
+        let original = original.expect("a loaded glb's materials load with it");
+        let rest_frames = rest_frames.clone();
+        let material = match visual_of(authored.name.as_deref()) {
+            Some(visual) => surface_material(
+                original,
+                vehicles.look(visual),
+                &coat,
+                &vehicles.stand_in,
+                rest_frames,
+                &terrain_shadow,
+            ),
+            None => own_material(original, rest_frames, &terrain_shadow),
+        };
+        let material = surfaces.add(material);
+        warm_up::show(&mut commands, group, &authored.mesh, &material);
     }
 }
 
@@ -1149,14 +1120,15 @@ fn rest_tables_first() -> ScheduleConfigs<InternedSystemSet> {
         .before(prepare_erased_assets::<MeshMaterial3d<TankSurfaceMaterial>>)
 }
 
-/// Mounted on the windowed roots beside `geometry_lod::view_plugin`: the material's render half is
+/// Mounted on the windowed roots beside `geometry_lod::plugin`: the material's render half is
 /// behind the render app, and the dress only ever runs where a view scene lands.
 pub(crate) fn plugin(app: &mut App) {
     app.add_plugins(MaterialPlugin::<TankSurfaceMaterial>::default())
-        .insert_resource(SurfaceData::shipped())
         .init_resource::<SurfaceVehicles>()
         .add_observer(dress_on_ready)
-        .add_systems(Update, (report_failed_surface_map, finish_waiting));
+        .add_observer(show_specimens)
+        // Every kind this client can show is asked for in `PreStartup` ([`Looks::ask`]).
+        .add_systems(Startup, ask_for_maps);
     if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
         render_app.configure_sets(Render, rest_tables_first());
     }
@@ -1202,7 +1174,7 @@ mod tests {
             .into_iter()
             .find(|name| SubstanceRegistry::shipped_static().visual(name).is_some())
             .unwrap();
-        let spec = crate::bake::selected_spec();
+        let spec = crate::kind::fixture().sheet();
         let articulated = spec.articulated_nodes().next().unwrap();
         let document = |parent: &str, scale: [f32; 3]| {
             let json = serde_json::json!({
@@ -1237,52 +1209,44 @@ mod tests {
         );
     }
 
-    fn shipped() -> SurfaceData {
-        SurfaceData::shipped()
-    }
-
-    /// EVERY WORN MATERIAL HAS A LOOK. The dress panics on a material whose visual the library does
-    /// not carry, so every visual key the shipped registry names must be in the shipped library: a
+    /// EVERY WORN MATERIAL HAS A LOOK. Startup stops on a material whose visual the library does not
+    /// carry, so every visual key the shipped registry names must be in the shipped library: a
     /// renamed visual or a new material with a typo'd key fails here, not on the first tank drawn.
     #[test]
     fn the_shipped_library_carries_every_visual_a_material_names() {
-        let data = shipped();
+        let library = VisualLibrary::shipped();
         let registry = SubstanceRegistry::shipped_static();
         for name in registry.keys() {
             if let Some(visual) = registry.visual(name) {
                 assert!(
-                    data.library.get(visual).is_some(),
+                    library.get(visual).is_some(),
                     "material {name} names visual {visual}, which the library does not carry"
                 );
             }
         }
     }
 
-    /// THE SHIPPED MAPS ARE WHAT THE MATERIAL BINDS. Each pack's three maps and the selected
+    /// THE SHIPPED MAPS ARE WHAT THE MATERIAL BINDS. Each pack's three maps and every shipped
     /// livery's pattern are real KTX2 (not Git LFS pointers) that bevy's own loader transcodes,
     /// 1024² with a full mip chain: a map that fails to load stops the game
-    /// ([`report_failed_surface_map`]), and one without mips shimmers at every range. Pinned against
-    /// `CompressedImageFormats::BC`, as the terrain's maps are.
+    /// ([`crate::assets::report_failed_load`]), and one without mips shimmers at every range. Pinned
+    /// against `CompressedImageFormats::BC`, as the terrain's maps are.
     #[test]
     fn the_shipped_surface_maps_are_mipmapped_1k_ktx2() {
         use bevy::image::{CompressedImageFormats, ktx2_buffer_to_image};
         // DERIVED: 1024² halves to 1×1 in log2(1024) = 10 steps, so 11 levels.
         const FULL_MIP_CHAIN: u32 = 11;
-        let data = shipped();
         let mut files: Vec<(String, bool)> = Vec::new();
-        for visual in data.library.0.values() {
+        for visual in VisualLibrary::shipped().0.values() {
             if let Visual::Maps { maps, .. } = visual {
                 files.push((format!("{maps}_diff.ktx2"), true));
                 files.push((format!("{maps}_nor_gl.ktx2"), false));
                 files.push((format!("{maps}_arm.ktx2"), false));
             }
         }
-        files.extend(
-            data.livery
-                .camouflage
-                .as_ref()
-                .map(|camo| (camo.path(), false)),
-        );
+        for id in crate::kind::shipped_ids() {
+            files.extend((Livery::load(id).camouflage).map(|camo| (camo.path(), false)));
+        }
         assert!(files.len() > 3, "the library ships packs");
         for (path, is_srgb) in files {
             let full = crate::assets::asset_root().join(&path);
@@ -1377,7 +1341,8 @@ mod tests {
         assert!(plain.camouflage.is_none());
     }
 
-    /// The app the dress runs in: the asset stores it writes, the shipped data, no render app.
+    /// The app the dress runs in: the asset stores it writes, a look for every visual a material
+    /// names and the fixture kind's coat, none binding a map, and no render app.
     fn dress_app() -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
@@ -1386,11 +1351,17 @@ mod tests {
             .init_asset::<TankSurfaceMaterial>()
             .init_asset::<ShaderBuffer>()
             .init_asset::<WorldAsset>()
-            .insert_resource(shipped())
-            // The shipped tank's construction: the dress reads which nodes articulate.
-            .insert_resource(crate::tank::shipped_construction().0)
             .init_resource::<SurfaceVehicles>()
             .init_resource::<TerrainShadow>();
+        let registry = SubstanceRegistry::shipped_static();
+        let named = (registry.keys().into_iter()).filter_map(|name| registry.visual(name));
+        let coat = Coat {
+            paint: Vec4::ONE,
+            camouflage: None,
+        };
+        let mut vehicles = app.world_mut().resource_mut::<SurfaceVehicles>();
+        vehicles.looks = named.map(|key| (key, VisualLook::Painted(None))).collect();
+        vehicles.coats = HashMap::from([(crate::kind::fixture().id().to_owned(), coat)]);
         app
     }
 
@@ -1423,7 +1394,7 @@ mod tests {
         };
         let made = surface_material(
             &StandardMaterial::default(),
-            &Look::Painted(None),
+            &VisualLook::Painted(None),
             &coat,
             &stand_in,
             Handle::default(),
@@ -1438,141 +1409,116 @@ mod tests {
     }
 
     /// A PAINTED VISUAL LOADS NO ALBEDO. The shader samples a pack's albedo only where no paint
-    /// covers it, so a pack that takes paint looks [`Look::Painted`] with its normal and ARM alone,
-    /// and its surface binds the stand-in at 101; a bare pack loads all three, and a flat visual
-    /// that takes paint loads nothing. A mutant loading every albedo, or none, fails here.
+    /// covers it, so a pack that takes paint looks [`VisualLook::Painted`] with its normal and ARM
+    /// alone, and its surface binds the stand-in at 101; a bare pack loads all three, and a flat
+    /// visual that takes paint loads nothing. A mutant loading every albedo, or none, fails here.
     #[test]
     fn a_painted_visual_loads_its_relief_and_no_albedo() {
-        let mut app = dress_app();
+        let app = dress_app();
         let pack = |key: &str, takes_paint: bool| {
             format!(
                 r#""{key}": Maps(maps: "fixture/pack", metres_per_repeat: (0.5, Fixture("fixture")), takes_paint: {takes_paint}),"#
             )
         };
         let flat = r##""flat": Flat(colour: ("#202020", Fixture("fixture")), roughness: (0.5, Fixture("fixture")), metallic: (0.0, Fixture("fixture")), takes_paint: true),"##;
-        app.world_mut().resource_mut::<SurfaceData>().library = VisualLibrary::parse(&format!(
+        let library = VisualLibrary::parse(&format!(
             "(visuals: {{ {} {} {flat} }})",
             pack("painted", true),
             pack("bare", false),
         ))
         .expect("the fixture library parses");
-        let looks = app
-            .world_mut()
-            .run_system_once(|mut dress: Dress| {
-                ["painted", "bare", "flat"].map(|key| dress.look(key))
-            })
-            .expect("the looks load");
+        let mut loads = PresentationLoads::default();
+        let looks = ["painted", "bare", "flat"].map(|key| {
+            let visual = library.get(key).expect("a fixture visual");
+            visual_look(visual, app.world().resource::<AssetServer>(), &mut loads)
+        });
         let [
-            Look::Painted(Some(painted)),
-            Look::Pack { relief: bare, .. },
-            Look::Painted(None),
+            VisualLook::Painted(Some(painted)),
+            VisualLook::Pack { relief: bare, .. },
+            VisualLook::Painted(None),
         ] = &looks
         else {
             panic!("a painted pack, a bare pack and a painted flat visual look as such");
         };
         assert_eq!(painted.normal, bare.normal, "one relief, loaded once");
-        let required = &app.world().resource::<SurfaceVehicles>().required;
-        assert_eq!(
-            required.len(),
-            3,
-            "the albedo once, the normal and ARM once"
-        );
+        let albedos = (loads.0.iter()).filter(|(map, _)| map.ends_with("_diff.ktx2"));
+        assert_eq!(albedos.count(), 1, "the bare pack's albedo alone");
     }
 
-    /// A SURFACE IS DRAWN WHILE ITS MAPS LOAD. Bevy leaves a material unprepared, and its meshes
-    /// undrawn, while an image it binds is not on the GPU; the maps start loading only when the
-    /// view lands. So a fresh surface material binds no image of its own and wears its glb
-    /// material's look (less the normal map, which the shader replaces), and is rewritten in place
-    /// into the surface one check after every image it binds is in the store: the render world
-    /// uploads a landed image before it prepares a material rewritten a frame later. A mutant
-    /// binding the maps at once, rewriting the same check the last image lands, or never
-    /// rewriting fails here.
+    /// Surfaces of one glb material ask for the same pipeline whatever their look and coat. The
+    /// warm-up draws one coat, no kind's, and relies on it: a difference is a pipeline built in a
+    /// match, when a tank of another livery lands.
     #[test]
-    fn a_surface_wears_its_glb_look_until_its_images_land() {
-        let mut app = dress_app();
-        let scene: Handle<WorldAsset> = app
-            .world_mut()
-            .resource_mut::<Assets<WorldAsset>>()
-            .add(WorldAsset::new(World::new()));
-        let glb = StandardMaterial {
-            base_color: Color::srgb(0.2, 0.4, 0.6),
-            perceptual_roughness: 0.3,
-            metallic: 0.7,
+    fn every_look_and_coat_of_a_surface_shares_a_pipeline() {
+        let relief = Relief {
+            normal: Handle::default(),
+            arm: Handle::default(),
+            repeats_per_metre: 1.0,
+        };
+        let patterned = Coat {
+            paint: Vec4::ONE,
+            camouflage: Some(CamouflageCoat {
+                colours: [Vec4::ONE; CAMO_COLOURS],
+                repeats_per_metre: 0.25,
+                pattern: Handle::default(),
+            }),
+        };
+        let plain_coat = Coat {
+            camouflage: None,
+            ..patterned
+        };
+        // Fixture: glb materials of every kind of map, one also cut out and two-sided.
+        let plain = StandardMaterial {
+            base_color_texture: Some(Handle::default()),
             normal_map_texture: Some(Handle::default()),
+            metallic_roughness_texture: Some(Handle::default()),
+            occlusion_texture: Some(Handle::default()),
+            emissive_texture: Some(Handle::default()),
             ..default()
         };
-        let materials = {
-            let mut standard = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
-            [glb.clone(), default(), default(), default()].map(|material| standard.add(material))
+        let cut_out = StandardMaterial {
+            alpha_mode: AlphaMode::Mask(0.5),
+            cull_mode: None,
+            double_sided: true,
+            ..plain.clone()
         };
-        let View { root, worn, .. } = spawn_view(&mut app, &scene, &materials);
-        app.world_mut()
-            .run_system_once(move |mut dress: Dress| dress.vehicle(root))
-            .expect("the dress runs");
-        let handle = app
-            .world()
-            .get::<MeshMaterial3d<TankSurfaceMaterial>>(worn)
-            .expect("the worn primitive wears the surface")
-            .0
-            .clone();
-        let material = |app: &App| {
-            app.world()
-                .resource::<Assets<TankSurfaceMaterial>>()
-                .get(&handle)
-                .expect("the surface material")
-                .clone()
-        };
-        let waiting = |material: &TankSurfaceMaterial| {
-            material.extension.images().next().is_none()
-                && material.extension.params.flags == 0
-                && material.base.base_color == glb.base_color
-                && material.base.perceptual_roughness == glb.perceptual_roughness
-                && material.base.metallic == glb.metallic
-                && material.base.normal_map_texture.is_none()
-        };
-        assert!(
-            waiting(&material(&app)),
-            "the glb look while the images load"
-        );
-
-        let finish = |app: &mut App| {
-            app.world_mut()
-                .run_system_once(finish_waiting)
-                .expect("the check runs");
-        };
-        finish(&mut app);
-        assert!(waiting(&material(&app)), "no image has landed");
-
-        let pending: Vec<AssetId<Image>> = app.world().resource::<SurfaceVehicles>().waiting[0]
-            .made
-            .extension
-            .images()
-            .map(Handle::id)
-            .collect();
-        let bound = pending.len();
-        assert!(bound > 1, "fixture data: the worn visual binds maps");
-        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
-        for id in pending {
-            if !images.contains(id) {
-                images
-                    .insert(id, Image::default())
-                    .expect("a live handle's id");
+        let looks = [
+            ("painted", VisualLook::Painted(Some(relief.clone()))),
+            ("painted flat", VisualLook::Painted(None)),
+            (
+                "pack",
+                VisualLook::Pack {
+                    albedo: Handle::default(),
+                    relief,
+                },
+            ),
+            (
+                "flat",
+                VisualLook::Flat {
+                    colour: Srgb([10, 20, 30]),
+                    roughness: 0.5,
+                    metallic: 0.5,
+                },
+            ),
+        ];
+        let shadow = TerrainShadow::default();
+        for original in [&plain, &cut_out] {
+            let made = |look, coat| {
+                let stand_in = Handle::default();
+                surface_material(original, look, coat, &stand_in, Handle::default(), &shadow)
+            };
+            let first = made(&looks[0].1, &plain_coat);
+            for (name, look) in &looks {
+                for coat in [&plain_coat, &patterned] {
+                    let made = made(look, coat);
+                    assert!(
+                        first.bind_group_data() == made.bind_group_data(),
+                        "{name}: another material key"
+                    );
+                    assert_eq!(first.alpha_mode(), made.alpha_mode(), "{name}");
+                }
             }
         }
-        finish(&mut app);
-        assert!(
-            waiting(&material(&app)),
-            "not rewritten the check its images land"
-        );
-        finish(&mut app);
-        let made = material(&app);
-        assert!(!waiting(&made), "rewritten a check after its images land");
-        assert_eq!(
-            made.extension.images().count(),
-            bound,
-            "it binds its images"
-        );
-        assert!(app.world().resource::<SurfaceVehicles>().waiting.is_empty());
     }
 
     /// THE REST TABLE PREPARES BEFORE THE SURFACE THAT BINDS IT. A vehicle's rest table and its
@@ -1624,11 +1570,15 @@ mod tests {
         /// The shoe template's primitive, under the template node beside its start pin; its
         /// material names a visual, as the shoe's might.
         shoe: Entity,
+        /// Every entity of the scene.
+        landed: Vec<Entity>,
+        /// Hung under the root by the game, no part of the scene; its material names a visual.
+        hung: Entity,
     }
 
     /// A root with two nodes, the outer moved, the inner holding the worn, decor and unnamed
-    /// primitives; and the shoe template beside them. `materials` are the worn, decor, unnamed and
-    /// shoe primitives' glb materials, in that order.
+    /// primitives; the shoe template beside them; and a primitive that is not the scene's.
+    /// `materials` are the worn, decor, unnamed and shoe primitives' glb materials, in that order.
     fn spawn_view(
         app: &mut App,
         scene: &Handle<WorldAsset>,
@@ -1643,7 +1593,11 @@ mod tests {
             .expect("fixture data: a material naming a visual");
         let world = app.world_mut();
         let root = world
-            .spawn((crate::tank::Tank, WorldAssetRoot(scene.clone())))
+            .spawn((
+                crate::tank::Tank,
+                crate::kind::fixture().share(),
+                WorldAssetRoot(scene.clone()),
+            ))
             .id();
         let outer = world
             .spawn((
@@ -1681,17 +1635,26 @@ mod tests {
                 ChildOf(root),
             ))
             .id();
-        world.spawn((
-            Name::new(crate::track::link_view::PIN_START_NODE),
-            Transform::IDENTITY,
-            ChildOf(template),
-        ));
+        let pin = world
+            .spawn((
+                Name::new(crate::track::link_view::PIN_START_NODE),
+                Transform::IDENTITY,
+                ChildOf(template),
+            ))
+            .id();
+        let hung = primitive(world, root, worn, Some(worn_name));
+        let worn = primitive(world, inner, worn, Some(worn_name));
+        let decor = primitive(world, inner, decor, Some("not a material"));
+        let unnamed = primitive(world, inner, unnamed, None);
+        let shoe = primitive(world, template, shoe, Some(worn_name));
         View {
             root,
-            worn: primitive(world, inner, worn, Some(worn_name)),
-            decor: primitive(world, inner, decor, Some("not a material")),
-            unnamed: primitive(world, inner, unnamed, None),
-            shoe: primitive(world, template, shoe, Some(worn_name)),
+            worn,
+            decor,
+            unnamed,
+            shoe,
+            landed: vec![outer, inner, template, pin, worn, decor, unnamed, shoe],
+            hung,
         }
     }
 
@@ -1699,7 +1662,8 @@ mod tests {
     /// primitive whose material names a visual leaves its standard material for a surface material
     /// and is tagged with its rest row, the node chain's translation; one whose material names none,
     /// or has no name, wears its own look through a surface material, untagged; the shoe template's
-    /// primitive keeps its standard material, which the belt reads, whatever its material is named.
+    /// primitive keeps its standard material, which the belt reads, whatever its material is named,
+    /// and so does a primitive under the root that is not the scene's.
     /// Every surface binds the world's terrain shadow, so no part of the tank draws lit inside a
     /// hill's shadow. A second instance of the vehicle shares the first's materials and rest table
     /// and finds the same row by node path. A mutant that left decor or an unnamed primitive in its
@@ -1726,9 +1690,12 @@ mod tests {
         };
         app.insert_resource(shadow.clone());
         let views = [(); 2].map(|()| spawn_view(&mut app, &scene, &materials));
-        for root in views.each_ref().map(|view| view.root) {
+        for (root, landed) in views
+            .each_ref()
+            .map(|view| (view.root, view.landed.clone()))
+        {
             app.world_mut()
-                .run_system_once(move |mut dress: Dress| dress.vehicle(root))
+                .run_system_once(move |mut dress: Dress| dress.vehicle(root, &landed))
                 .expect("the dress runs");
         }
 
@@ -1765,13 +1732,18 @@ mod tests {
                 );
                 assert!(world.get::<MeshTag>(own).is_none(), "{what}: untagged");
             }
-            assert!(
-                world
-                    .get::<MeshMaterial3d<StandardMaterial>>(view.shoe)
-                    .is_some()
-                    && surface(view.shoe).is_none(),
-                "the shoe template keeps its standard material"
-            );
+            for (kept, what) in [
+                (view.shoe, "the shoe template"),
+                (view.hung, "what the game hung under the tank"),
+            ] {
+                assert!(
+                    world
+                        .get::<MeshMaterial3d<StandardMaterial>>(kept)
+                        .is_some()
+                        && surface(kept).is_none(),
+                    "{what} keeps its standard material"
+                );
+            }
         }
         for (_, material) in world.resource::<Assets<TankSurfaceMaterial>>().iter() {
             assert_eq!(

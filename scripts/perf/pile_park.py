@@ -72,7 +72,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from trace_timing import positive as finite_positive
 
-from collapse import run_lead_seconds
+from collapse import client_tank, run_lead_seconds
 
 ROOT = Path(__file__).resolve().parents[2]
 # The server binds this host on the game's fixed port (src/net/client.rs, SERVER_PORT).
@@ -280,7 +280,7 @@ def measure(args, name, condition, pose, out, record):
     end_s = start_s + args.park_s
     script = out / f"{name}.harness.ron"
     script.write_text(
-        f"(duration_s: {end_s + 60}, drive: {drive}, "
+        f'(tank: "{client_tank(0)}", duration_s: {end_s + 60}, drive: {drive}, '
         f"spawn_poses: [(at: ({at[0]:.3f}, {at[1]:.3f}), "
         f"rot: ({rot[0]:.6f}, {rot[1]:.6f}, {rot[2]:.6f}, {rot[3]:.6f}))])\n")
     base = dict(local_env(), OVERMATCH_HARNESS=str(script))

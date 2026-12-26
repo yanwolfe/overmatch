@@ -11,7 +11,7 @@ exclude = ["vendor", ".claude"]
 
 [package]
 name = "overmatch"
-version = "0.7.0-alpha.26"
+version = "0.7.0-alpha.29"
 edition = "2024"
 default-run = "overmatch"
 publish = false
@@ -21,7 +21,7 @@ publish = false
 # (`scripts/encode-terrain-ktx2.sh`). `ktx2` + `zstd_rust` are already on through bevy's defaults
 # and handle the container and its supercompression, but the UASTC payload itself is transcoded at
 # load — to ASTC 4x4 on Apple Silicon, BC7 on other desktop GPUs — and THAT transcoder lives
-# behind this feature. Without it the load fails, which (by `world::report_failed_terrain_map`) is
+# behind this feature. Without it the load fails, which (by `assets::report_failed_load`) is
 # now a panic rather than an invisible ground.
 # `jpeg`: not the terrain any more — kept because bevy's default formats stop at PNG/HDR/KTX2 and
 # dropping it would silently break any JPG that shows up in a glTF or a future asset.

@@ -526,10 +526,7 @@ fn run(case: &Case) {
         "steer": case.steer,
         "tick_hz": TICKS,
         "rig": {
-            "belt_inertia_kg": bed
-                .app
-                .world()
-                .resource::<crate::track::sim::TrackGear>()
+            "belt_inertia_kg": bed.kind().drivetrain()
                 .construction()
                 .belt_inertia,
             "hull_mass_kg": bed.mass(),

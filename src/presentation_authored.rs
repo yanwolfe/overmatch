@@ -208,6 +208,10 @@ struct Style {
     net_debug_refresh_s: Sourced<f64>,
     net_warn_excess_ticks: Sourced<u32>,
     net_alarm_excess_ticks: Sourced<u32>,
+    net_warn_jitter_ms: Sourced<u32>,
+    net_alarm_jitter_ms: Sourced<u32>,
+    net_warn_lost_percent: Sourced<f64>,
+    net_alarm_lost_percent: Sourced<f64>,
     panel_srgba: Sourced<[f32; 4]>,
     modal_srgba: Sourced<[f32; 4]>,
     modal_card_srgb: Sourced<[f32; 3]>,
@@ -269,6 +273,33 @@ pub(crate) fn style_constants(text: &str) -> Result<String, String> {
         ));
     }
     writeln!(out, "pub(crate) const NET_DEBUG_REFRESH: std::time::Duration = std::time::Duration::from_nanos({refresh_ns});\npub(crate) const NET_WARN_EXCESS_TICKS: u32 = {warn};\npub(crate) const NET_ALARM_EXCESS_TICKS: u32 = {alarm};").unwrap();
+    let (warn, alarm) = (data.net_warn_jitter_ms.0, data.net_alarm_jitter_ms.0);
+    if warn == 0 || warn > alarm {
+        return Err(refuse(
+            STYLE_FILE,
+            "net_warn_jitter_ms / net_alarm_jitter_ms",
+            "author positive warning milliseconds <= alarm milliseconds",
+        ));
+    }
+    writeln!(
+        out,
+        "pub(crate) const NET_WARN_JITTER: std::time::Duration = std::time::Duration::from_millis({warn});\npub(crate) const NET_ALARM_JITTER: std::time::Duration = std::time::Duration::from_millis({alarm});"
+    )
+    .unwrap();
+    let (warn, alarm) = (data.net_warn_lost_percent.0, data.net_alarm_lost_percent.0);
+    let ordered = 0.0 < warn && warn <= alarm && alarm <= 100.0;
+    if !ordered {
+        return Err(refuse(
+            STYLE_FILE,
+            "net_warn_lost_percent / net_alarm_lost_percent",
+            "author 0 < warning percent <= alarm percent <= 100",
+        ));
+    }
+    writeln!(
+        out,
+        "pub(crate) const NET_WARN_LOST_PERCENT: f64 = {warn:?};\npub(crate) const NET_ALARM_LOST_PERCENT: f64 = {alarm:?};"
+    )
+    .unwrap();
     for (field, constant, channels) in [
         (
             "overlay_text_srgb",
@@ -405,18 +436,25 @@ mod tests {
             ("net_debug_refresh_s", "0.0"),
             ("net_debug_refresh_s", "1e100"),
             ("net_warn_excess_ticks", "0"),
+            ("net_warn_jitter_ms", "0"),
+            ("net_warn_lost_percent", "NaN"),
+            ("net_warn_lost_percent", "0.0"),
+            ("net_warn_lost_percent", "100.5"),
+            ("net_alarm_lost_percent", "100.5"),
         ] {
             let error = style_constants(&replace_value(style, field, value)).unwrap_err();
             assert!(error.contains(field) && error.contains("author"), "{error}");
         }
         // Fixture: reversed bands must be refused independently of the shipped UI tastes.
-        let reversed = replace_value(style, "net_alarm_excess_ticks", "1");
-        let reversed = replace_value(&reversed, "net_warn_excess_ticks", "2");
-        let error = style_constants(&reversed).unwrap_err();
-        assert!(
-            error.contains("net_warn_excess_ticks") && error.contains("author"),
-            "{error}"
-        );
+        for (warn, alarm) in [
+            ("net_warn_excess_ticks", "net_alarm_excess_ticks"),
+            ("net_warn_jitter_ms", "net_alarm_jitter_ms"),
+        ] {
+            let reversed = replace_value(style, alarm, "1");
+            let reversed = replace_value(&reversed, warn, "2");
+            let error = style_constants(&reversed).unwrap_err();
+            assert!(error.contains(warn) && error.contains("author"), "{error}");
+        }
     }
 
     fn replace_value(text: &str, field: &str, value: &str) -> String {

@@ -467,6 +467,21 @@ fn light_battlefield_views(
     }
 }
 
+/// Whether every battlefield view has the sky's light, or goes without it by ablation; not before
+/// there is a view. The light is in the key of every pipeline the view draws with, so the warm-up
+/// waits for it.
+pub(crate) fn settled(
+    ablate: Option<Res<crate::render_cost::Ablate>>,
+    views: Query<(Option<&CameraProfile>, Has<EnvironmentMapLight>), With<Camera3d>>,
+) -> bool {
+    let unlit = ablate.is_some_and(|ablate| ablate.env_light);
+    let mut views = views
+        .iter()
+        .filter(|(profile, _)| draws_battlefield(*profile))
+        .peekable();
+    views.peek().is_some() && views.all(|(_, lit)| lit || unlit)
+}
+
 /// Whether a 3-D view draws the battlefield: a battlefield profile, or none (the armour
 /// sandbox's views). A pen cam view lights and draws its own stage.
 fn draws_battlefield(profile: Option<&CameraProfile>) -> bool {
@@ -898,5 +913,30 @@ mod tests {
             );
             assert_eq!(light.intensity, LIGHTING.sky_intensity_cd_m2.0);
         }
+    }
+
+    /// The warm-up's rig waits for the light: one drawn before it builds pipelines no match draws
+    /// with, and leaves the match's own to it. A view that lights its own stage is not waited for,
+    /// and an ablated light never comes.
+    #[test]
+    fn the_sky_is_settled_once_every_battlefield_view_is_lit() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        let settled = |world: &mut World| world.run_system_once(settled).unwrap();
+        world.spawn((Camera3d::default(), CameraProfile::PenCamInset));
+        assert!(!settled(&mut world), "no battlefield view yet");
+        let view = world
+            .spawn((Camera3d::default(), CameraProfile::BattlefieldThirdPerson))
+            .id();
+        assert!(!settled(&mut world), "an unlit view");
+        world.init_resource::<crate::render_cost::Ablate>();
+        world.resource_mut::<crate::render_cost::Ablate>().env_light = true;
+        assert!(settled(&mut world), "no light is coming");
+        world.remove_resource::<crate::render_cost::Ablate>();
+        world
+            .entity_mut(view)
+            .insert(EnvironmentMapLight::default());
+        assert!(settled(&mut world));
     }
 }

@@ -9,11 +9,12 @@ use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 
 use crate::SimPlugin;
-use crate::bake::TankBlueprint;
+use crate::assets::PresentationLoads;
+use crate::battle_mode::Lineup;
 use crate::command::TankCommand;
-use crate::spec::TankSpec;
+use crate::kind::Kind;
 use crate::state::AppState;
-use crate::tank::{Controlled, PendingTankAssets, TANK_GLB_PATH, Tank};
+use crate::tank::{Controlled, Tank};
 
 /// Resolution: backstop for async asset/state polling after synchronous Startup admission,
 /// never a performance budget. A missing gate fails with its asset diagnosis rather than
@@ -70,8 +71,8 @@ fn assert_tank_state_at_add(
     let expected = resolution.stations * resolution.lateral_points;
     for side in &elements.sides {
         assert_eq!(
-            (side.strain.len(), side.dwell.len()),
-            (expected, expected),
+            [side.strain.len(), side.slid.len(), side.dwell.len()],
+            [expected; 3],
             "a Tank spawned with wrong-sized element slabs (want force stations*columns = {expected})",
         );
     }
@@ -193,70 +194,48 @@ pub(crate) fn finish_plugins(app: &mut App) {
     app.cleanup();
 }
 
-/// Reports each boot gate separately so a timeout identifies the unavailable prerequisite.
+/// Reports each load the boot waits for, so a timeout names the one that never came.
 fn boot_diagnosis(app: &App, elapsed: Duration) -> String {
     let world = app.world();
     let state = *world.resource::<State<AppState>>().get();
     let assets = world.resource::<AssetServer>();
-    let specs = world.resource::<Assets<TankSpec>>();
-    let blueprint = world.get_resource::<TankBlueprint>().is_some();
-
-    // The three gates `tank::spawn_tank_when_loaded` waits on, reported individually.
-    let (spec_state, scene_state, spec_parsed) = match world.get_resource::<PendingTankAssets>() {
-        Some(p) => (
-            format!("{:?}", assets.load_state(&p.spec)),
-            p.scene.as_ref().map_or_else(
-                || "absent (sim-only composition)".to_string(),
-                |scene| format!("{:?}", assets.load_state(scene)),
-            ),
-            specs.get(&p.spec).is_some(),
-        ),
-        // Removed only by the spawn itself, which sets `Playing` in the same run — so if it is gone
-        // while we are still Loading, the state machine, not the assets, is the suspect.
-        None => {
-            let gone = "<resource gone — the spawn already ran>".to_string();
-            (gone.clone(), gone, false)
-        }
-    };
-
-    // Size on disk catches the other way this can break: a Git LFS **pointer file** (~130 bytes of
-    // text) instead of the 65 MB model, which is what a checkout without `lfs: true` leaves behind.
-    let glb = crate::assets::asset_root().join(TANK_GLB_PATH);
-    let glb_report = match std::fs::metadata(&glb) {
-        Ok(m) if m.len() < 1024 => format!(
-            "{} — {} bytes: THIS IS A GIT LFS POINTER, not the model (checkout without `lfs: true`)",
-            glb.display(),
-            m.len()
-        ),
-        Ok(m) => format!("{} — {} bytes", glb.display(), m.len()),
-        Err(e) => format!("{} — CANNOT STAT: {e}", glb.display()),
-    };
-
+    let root = crate::assets::asset_root();
+    let loads = world.resource::<PresentationLoads>().0.iter();
+    let loads: String = loads
+        .map(|(path, load)| {
+            // Size on disk catches the other way this can break: a Git LFS **pointer file** (~130
+            // bytes of text) instead of a 65 MB model, which is what a checkout without `lfs: true`
+            // leaves behind.
+            let on_disk = match std::fs::metadata(root.join(path)) {
+                Ok(m) if m.len() < 1024 => format!("{} bytes: A GIT LFS POINTER", m.len()),
+                Ok(m) => format!("{} bytes", m.len()),
+                Err(e) => format!("CANNOT STAT: {e}"),
+            };
+            let state = assets.load_state(load.id());
+            format!("  {path}: {state:?}, {on_disk}\n")
+        })
+        .collect();
     format!(
-        "sim never reached AppState::Playing headless after {:.1} s (deadline {:?}).\n\
+        "sim never got ready headless after {:.1} s (deadline {BOOT_DEADLINE:?}), in {state:?}.\n\
          \n\
-         The boot waits on three gates (tank::spawn_tank_when_loaded); their state right now:\n  \
-           AppState ............... {state:?}\n  \
-           spec  (tiger_1.tank.ron) {spec_state}\n  \
-           scene (tiger_1.glb) .... {scene_state}\n  \
-           TankSpec parsed ........ {spec_parsed}\n  \
-           TankBlueprint ......... {blueprint}  (bake::extract_at_startup, Startup)\n  \
-           glb on disk ............ {glb_report}\n\
+         The boot waits for these (`PresentationLoads::loaded`), under {}:\n\
+         {loads}\
          \n\
          How to read this:\n  \
-           * still `Loading` + a full-size glb -> the box was too slow or too contended to finish\n    \
-             the asset IO in time. NOT a broken asset. Check whether several full apps booted at\n    \
-             once (see BOOT_LEASE above — they are supposed to take turns).\n  \
+           * `Loading` + a full-size file -> the box was too slow or too contended to finish the\n    \
+             asset IO in time. NOT a broken asset. Check whether several full apps booted at once\n    \
+             (see BOOT_LEASE above — they are supposed to take turns).\n  \
            * `Failed(..)` -> a genuine load failure; the error is printed in the state above.\n  \
-           * a ~130-byte glb -> a Git LFS pointer, not the model: the checkout ran without `lfs: true`.\n  \
-           * `NotLoaded` -> `load_tank_assets` never ran: a plugin-wiring bug, not an asset problem.",
+           * a ~130-byte file -> a Git LFS pointer, not the model: the checkout ran without `lfs: true`.\n  \
+           * no tank's file in the list -> nothing asked for one: a plugin-wiring bug.\n  \
+           * every one `Loaded` -> the state machine, not the assets, is the suspect.",
         elapsed.as_secs_f32(),
-        BOOT_DEADLINE,
+        root.display(),
     )
 }
 
-/// Boot the sim headless and run it to a bound rig: `Playing` reached and both tanks' roadwheels
-/// instantiated from the real Tiger scene. The sim clock is still FROZEN on return — callers start
+/// Boot the sim headless and run it to a bound rig: `Playing` reached and every tank's road wheels
+/// built. The sim clock is still FROZEN on return — callers start
 /// it when they want time to pass.
 ///
 /// Serialized against the other headless boots by [`BOOT_LEASE`]; the returned [`BootedSim`] holds
@@ -268,7 +247,7 @@ fn booted_sim() -> BootedSim {
 
 /// [`booted_sim`] over an explicitly chosen world — see [`headless_app_on`].
 pub(crate) fn booted_sim_on(world: Option<crate::terrain_grid::HeightGrid>) -> BootedSim {
-    booted_sim_on_map(world, None)
+    booted_sim_on_map(world, None, None)
 }
 
 /// Fixture: an uninterrupted plane tilted along Z. Its declared height interval encloses
@@ -289,6 +268,14 @@ pub(crate) fn driving_plane(angle: f32) -> crate::terrain_grid::HeightGrid {
 /// construction dynamics cannot be a premise of a brake, traction or drivetrain witness.
 /// The populated-map composition gates select their own placement through `booted_sim_on`.
 pub(crate) fn booted_driving_grid(grid: crate::terrain_grid::HeightGrid) -> BootedSim {
+    booted_driving_grid_dealing(grid, None)
+}
+
+/// [`booted_driving_grid`] with its tanks dealt from `lineup`, the shipped one when absent.
+pub(crate) fn booted_driving_grid_dealing(
+    grid: crate::terrain_grid::HeightGrid,
+    lineup: Option<Lineup>,
+) -> BootedSim {
     let extent = grid.extent();
     // Synthetic samples are already world metres and can extend beyond the decode interval.
     // The fixture's containment boundary must enclose the entire supplied surface.
@@ -302,14 +289,16 @@ pub(crate) fn booted_driving_grid(grid: crate::terrain_grid::HeightGrid) -> Boot
         }
     }
     let manifest = crate::map::tests::fixture_manifest(extent.half_extent(), low, high - low);
-    booted_sim_on_map(Some(grid), Some(manifest))
+    booted_sim_on_map(Some(grid), Some(manifest), lineup)
 }
 
 /// [`booted_sim_on`] with the map's placement chosen too: a manifest inserted before the first
-/// update is what `terrain_grid::decode_height_grid` publishes in place of the shipped file.
+/// update is what `terrain_grid::decode_height_grid` publishes in place of the shipped file, and a
+/// `lineup` is what the scenario deals its tanks from in place of the shipped mode's.
 fn booted_sim_on_map(
     world: Option<crate::terrain_grid::HeightGrid>,
     manifest: Option<crate::map::MapManifest>,
+    lineup: Option<Lineup>,
 ) -> BootedSim {
     let lease = BOOT_LEASE
         .lock()
@@ -319,8 +308,11 @@ fn booted_sim_on_map(
     if let Some(manifest) = manifest {
         app.insert_resource(manifest);
     }
+    if let Some(lineup) = lineup {
+        app.insert_resource(lineup);
+    }
 
-    // Asset IO is genuinely async on wall-clock IO threads (the spec RON + tiger_1.glb), so poll
+    // Asset IO is genuinely async on wall-clock IO threads (each kind's view glb), so poll
     // until the spawn gate opens and the app enters Playing. Each not-yet-Playing pass yields 1 ms
     // to those IO threads: a bare CPU-bound spin starves them. The sleep is WALL-CLOCK only — the
     // clock is `ManualDuration(ZERO)` here, so no sim tick advances and the frozen-load invariant
@@ -339,25 +331,28 @@ fn booted_sim_on_map(
         app.update();
     }
 
-    // Still real-time asset IO (sim clock frozen): wait for the scene to instantiate and the rigs to
-    // bind. Both tanks together carry 32 roadwheels; the muzzles/weapons land in the same bind, so
-    // this is also what makes a bore available to `fire`.
-    let mut wheels = 0;
+    // Still real-time asset IO (sim clock frozen): wait for the rigs to bind, every wheel each
+    // tank's own sheet declares. The muzzles and weapons land in the same bind, so this is also
+    // what makes a bore available to `fire`.
+    let (mut wheels, mut declared) = (0, 0);
     let started = Instant::now();
     while started.elapsed() < BOOT_DEADLINE {
         app.update();
         let world = app.world_mut();
         wheels = world.query::<&crate::tank::Roadwheel>().iter(world).count();
-        if wheels >= 32 {
+        declared = (world.query_filtered::<&Kind, With<Tank>>().iter(world))
+            .map(|kind| kind.sheet().roadwheels.len())
+            .sum();
+        if declared > 0 && wheels >= declared {
             break;
         }
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(
-        wheels >= 32,
-        "the sim reached Playing but the rigs never bound headless — the Tiger scene instantiated \
-         no roadwheels (expected 32 across the two tanks, saw {wheels}). The spec and scene both \
-         loaded, so this is a scene-bind/spec-match failure, not an asset-IO one.",
+        declared > 0 && wheels >= declared,
+        "the sim reached Playing but the rigs never bound headless: the tanks' sheets declare \
+         {declared} road wheels and the world has {wheels}. Everything the boot waits for loaded, \
+         so this is a scene-bind/spec-match failure, not an asset-IO one.",
     );
 
     // Final census complements the insertion-time observers above and catches any alternate
@@ -389,7 +384,7 @@ fn booted_sim_on_map(
 }
 
 /// [`booted_sim`] with the sim clock started and the tanks settled onto their tracks — the
-/// shared scaffolding for the shooting tests, which need the REAL tiger geometry (a synthetic plate
+/// shared scaffolding for the shooting tests, which need a shipped tank's geometry (a synthetic plate
 /// cannot reproduce a muzzle that recoils behind its own mantlet).
 fn booted_sp_app() -> BootedSim {
     let mut sim = booted_sim();
@@ -631,7 +626,11 @@ fn the_server_round_gate_catches_dressing_after_birth() {
 /// [`booted_sim`] on the vehicle's declared transmission, clock started, tracks grounded and
 /// settled. Returns the sim and the controlled tank.
 fn booted_offline_sim() -> (BootedSim, Entity) {
-    let mut app = booted_sim();
+    grounded(booted_sim())
+}
+
+/// `app` with its clock running and its tanks settled on their belts, and the driven tank.
+fn grounded(mut app: BootedSim) -> (BootedSim, Entity) {
     start_fixed_clock(&mut app);
     let mut grounded = 0;
     for _ in 0..crate::sim_tick::seconds(5) {
@@ -657,18 +656,25 @@ fn booted_offline_sim() -> (BootedSim, Entity) {
     (app, tank)
 }
 
-fn fresh_tank_transmission(app: &BootedSim) -> crate::track::sim::TankTransmission {
-    let params = app
-        .world()
-        .resource::<crate::track::sim::TrackGear>()
-        .trans();
+/// The kind `tank` carries: what every expectation about it is read from.
+fn kind_of(world: &World, tank: Entity) -> &Kind {
+    world.get::<Kind>(tank).expect("a tank carries its kind")
+}
+
+/// How high (m) `tank`'s root stands over level ground at rest.
+fn rest_height(world: &World, tank: Entity) -> f32 {
+    kind_of(world, tank).running_gear().geometry().hull_rest_y
+}
+
+fn fresh_tank_transmission(app: &BootedSim, tank: Entity) -> crate::track::sim::TankTransmission {
+    let params = kind_of(app.world(), tank).drivetrain().trans();
     crate::track::sim::TankTransmission::from_spec(params)
 }
 
 /// Construction pressure used by expected rolling loads in the full-app fixtures.
-fn nominal_pressure(app: &App) -> f32 {
+fn nominal_pressure(app: &App, tank: Entity) -> f32 {
     crate::track::rig_geom::tank_ground_pressure_kpa(
-        app.world().resource::<crate::track::rig_geom::RigGeom>(),
+        kind_of(app.world(), tank).running_gear().geometry(),
     )
 }
 
@@ -730,15 +736,23 @@ fn face_positive_z(app: &mut App, tank: Entity) {
 
 /// A neutral pivot must counter-rotate its belts and deliver an ASSUMED class acceptance
 /// bound: at least half of the commanded belt-kinematic yaw reaches the ground after settling.
-/// The ceiling derives from the vehicle's steering ratio, actual crank and measured half-tread;
-/// driving relies on the steering capacity overcoming the footprint's scrub.
+/// The ceiling is the sheet's: the crank turns the hull on the spot as fast as it does at the
+/// tight radius of first gear, that gear's speed over the radius. Driving relies on the steering
+/// capacity overcoming the footprint's scrub. Only steering gears ask the engine for speed at
+/// rest, so a tank without them has no neutral pivot to gate.
 fn neutral_pivot_gate(app: &mut App, tank: Entity) {
-    let gear = app.world().resource::<crate::track::sim::TrackGear>();
-    let half_tread = app
-        .world()
-        .resource::<crate::track::rig_geom::RigGeom>()
-        .plane_x;
-    let crank_ratio = gear.trans().steer_crank_ratio.0;
+    use crate::track::transmission::{RPM_TO_RAD, SteeringSpec};
+    let sheet = kind_of(app.world(), tank).sheet();
+    let drivetrain = &sheet.track.powertrain.transmission;
+    let SteeringSpec::Geared { radii, .. } = &drivetrain.steering else {
+        return;
+    };
+    let (tight, _) = radii.0[0];
+    // Radians of yaw per radian of crank.
+    let yaw_ratio = drivetrain.gearbox.forward_speeds_kmh.0[0]
+        / 3.6
+        / (drivetrain.engine.rated_rpm.0 * RPM_TO_RAD)
+        / tight;
     let mut ceiling_sum = 0.0;
     let mut yaw_sum = 0.0f32;
     let mut samples = 0u32;
@@ -752,7 +766,7 @@ fn neutral_pivot_gate(app: &mut App, tank: Entity) {
                 .expect("the driven tank has its authoritative crank")
                 .0
                 .omega_e;
-            ceiling_sum += crank_ratio * omega / half_tread;
+            ceiling_sum += yaw_ratio * omega;
             samples += 1;
         }
     }
@@ -794,12 +808,12 @@ fn pivot_clears_its_own_kinematic_yaw_floor() {
 /// hull, belt, support and sleep settling. Terrain grip is a watchdog estimate for every flat
 /// fixture, including slabs and loose pieces; this is not a certificate of their contact force.
 fn rest_tick_budget(app: &App, tank: Entity) -> usize {
-    use crate::track::sim::{TankTransmission, TrackDrive, TrackGear};
+    use crate::track::sim::{TankTransmission, TrackDrive};
     use avian3d::prelude::{AngularVelocity, LinearVelocity, TimeToSleep};
     let world = app.world();
-    let spec = &world.resource::<TankBlueprint>().spec;
-    let gear = world.resource::<TrackGear>();
-    let tp = gear.trans();
+    let kind = kind_of(world, tank);
+    let (spec, drivetrain) = (kind.sheet(), kind.drivetrain());
+    let tp = drivetrain.trans();
     let state = world.get::<TankTransmission>(tank).unwrap().0;
     let drive = world.get::<TrackDrive>(tank).unwrap();
     let k = tp
@@ -812,11 +826,11 @@ fn rest_tick_budget(app: &App, tank: Entity) -> usize {
     let momentum = spec.mass * world.get::<LinearVelocity>(tank).unwrap().length()
         + spec.hull_angular_inertia().principal.max_element()
             * world.get::<AngularVelocity>(tank).unwrap().length()
-            / tp.half_tread_m
-        + gear.belt_inertia() * drive.sides.iter().map(|side| side.speed.abs()).sum::<f32>()
+            / kind.running_gear().geometry().plane_x
+        + drivetrain.belt_inertia() * drive.sides.iter().map(|side| side.speed.abs()).sum::<f32>()
         + tp.engine_inertia * state.omega_e.abs() * k;
     let ground = crate::ground_types::GroundTypes::load_shipped();
-    let mu = gear.grip().pair(ground.terrain_friction());
+    let mu = drivetrain.grip().pair(ground.terrain_friction());
     let resistance = (2.0 * tp.brake_capacity_n).min(mu * spec.mass * crate::track::derive::G);
     assert!(
         resistance > 0.0,
@@ -834,12 +848,23 @@ fn rest_tick_budget(app: &App, tank: Entity) -> usize {
 /// The game's damage model: a Driver knocked out during a pivot leaves a passive mean hold.
 /// The shipped simulation must retain support, transfer to side park at rest, and sleep;
 /// a permanently latched mean that keeps the rest gate false violates that player-visible state.
+/// Fixture: a kind whose gearbox has a brake of its own on the belts' mean.
 #[test]
 fn an_unstaffed_pivot_hands_its_passive_hold_to_park_and_sleeps() {
     use crate::damage::{CrewStation, Dead, VolumeOf};
     use crate::track::sim::TankTransmission;
+    use crate::track::transmission::SteeringSpec;
     use avian3d::prelude::Sleeping;
-    let (mut app, tank) = booted_offline_sim();
+    let kind = crate::kind::shipped_with("a gearbox brake on its belts' mean", |sheet| {
+        matches!(
+            sheet.track.powertrain.transmission.steering,
+            SteeringSpec::Geared {
+                neutral_hold: Some(_),
+                ..
+            }
+        )
+    });
+    let (mut app, tank) = grounded(booted_sim_on_map(None, None, Some(Lineup::of(kind))));
     for _ in 0..FIXED_TICKS_PER_SECOND {
         drive_tick(&mut app, tank, 0.0, 1.0);
     }
@@ -848,7 +873,8 @@ fn an_unstaffed_pivot_hands_its_passive_hold_to_park_and_sleeps() {
             .get::<TankTransmission>(tank)
             .unwrap()
             .0
-            .mean_hold,
+            .steer
+            .holds_mean(),
         "the fixture must enter a constructed pivot hold"
     );
     let drivers: Vec<Entity> = app
@@ -865,7 +891,7 @@ fn an_unstaffed_pivot_hands_its_passive_hold_to_park_and_sleeps() {
     for tick in 0..budget {
         drive_tick(&mut app, tank, 0.0, 0.0);
         let state = app.world().get::<TankTransmission>(tank).unwrap().0;
-        if !state.mean_hold && transition.is_none() {
+        if !state.steer.holds_mean() && transition.is_none() {
             assert!(
                 state.park,
                 "the mean hold must hand support to both side discs"
@@ -881,7 +907,7 @@ fn an_unstaffed_pivot_hands_its_passive_hold_to_park_and_sleeps() {
     }
     let state = app.world().get::<TankTransmission>(tank).unwrap().0;
     assert!(
-        state.park && !state.mean_hold,
+        state.park && !state.steer.holds_mean(),
         "passive support must complete its exact-rest transfer"
     );
     assert!(
@@ -896,9 +922,8 @@ fn an_unstaffed_pivot_hands_its_passive_hold_to_park_and_sleeps() {
 fn full_pedal_reaches_top_within_the_declared_selector_steps() {
     let (mut app, tank) = booted_offline_sim();
     face_positive_z(&mut app, tank);
-    let top = app
-        .world()
-        .resource::<crate::track::sim::TrackGear>()
+    let top = kind_of(app.world(), tank)
+        .drivetrain()
         .trans()
         .gears_fwd
         .len() as u8;
@@ -920,11 +945,7 @@ fn full_pedal_reaches_top_within_the_declared_selector_steps() {
             trace.push(state.gear);
         }
     }
-    let maximum_step = app
-        .world()
-        .resource::<crate::track::sim::TrackGear>()
-        .trans()
-        .max_step;
+    let maximum_step = kind_of(app.world(), tank).drivetrain().trans().max_step;
     println!("MEASURED shipped construction gear walk {trace:?}");
     assert_eq!(
         trace.last(),
@@ -948,7 +969,7 @@ fn full_pedal_reaches_top_within_the_declared_selector_steps() {
 /// The ground takes no rolling resistance, so the governor and the ladder are what this measures:
 /// on a ground that does, the ground's resistance may hold the tank below its governed speed
 /// (design doc, `track-model/architecture.md` §5a). FIXTURE DATA: the base pack's friction, no
-/// rolling resistance.
+/// rolling resistance, and [`flat_run`]'s length of ground.
 #[test]
 fn full_throttle_reaches_and_holds_the_governed_top_speed() {
     let (mut app, tank) = booted_offline_sim();
@@ -959,7 +980,8 @@ fn full_throttle_reaches_and_holds_the_governed_top_speed() {
         // Fixture: invert the pressure law to make this governor witness lossless.
         rolling_resistance: crate::track::contact::forces::rigid_rolling_resistance()
             * (1.0
-                - crate::track::contact::forces::rolling_reference_kpa() / nominal_pressure(&app)),
+                - crate::track::contact::forces::rolling_reference_kpa()
+                    / nominal_pressure(&app, tank)),
         ..base
     };
     {
@@ -973,12 +995,8 @@ fn full_throttle_reaches_and_holds_the_governed_top_speed() {
         track.field =
             Some(field.with_ground(Some(crate::ground_field::GroundField::uniform(road))));
     }
-    face_positive_z(&mut app, tank);
-    let trans = app
-        .world()
-        .resource::<crate::track::sim::TrackGear>()
-        .trans()
-        .clone();
+    let ticks = flat_run(&mut app, tank, false);
+    let trans = kind_of(app.world(), tank).drivetrain().trans().clone();
     let governed = trans.governed_speed(false);
     let governed_rpm = trans.engine.governed_rpm;
     let cut_rpm = (0..10_000)
@@ -988,7 +1006,6 @@ fn full_throttle_reaches_and_holds_the_governed_top_speed() {
     let ceiling = governed * cut_rpm / governed_rpm;
     let top = trans.gears_fwd.len() as u8;
     let mut last_second = vec![];
-    let ticks = 40 * FIXED_TICKS_PER_SECOND;
     for tick in 0..ticks {
         drive_tick(&mut app, tank, 1.0, 0.0);
         let world = app.world();
@@ -1019,7 +1036,7 @@ fn full_throttle_reaches_and_holds_the_governed_top_speed() {
         "full throttle: F{gear}, mean {mean:.3} m/s over the last second (spread {spread:.4}), \
          governed {governed:.3}, cut-off {ceiling:.3}"
     );
-    assert_eq!(gear, top, "40 s of full throttle must reach the top gear");
+    assert_eq!(gear, top, "a full-throttle run must reach the top gear");
     assert!(
         mean >= 0.99 * governed,
         "top speed {mean:.3} m/s short of the governed {governed:.3} m/s"
@@ -1030,10 +1047,39 @@ fn full_throttle_reaches_and_holds_the_governed_top_speed() {
     );
 }
 
+/// Fixture: `tank` at the end of the flat plane with the most ground ahead of it, facing +Z, from
+/// rest in first or `rolling` in its top gear at that gear's governed speed. Returns the ticks its
+/// own governed speed takes to cross that ground, so a slow tank gets the time it needs and a fast
+/// one stays on the plane.
+fn flat_run(app: &mut BootedSim, tank: Entity, rolling: bool) -> usize {
+    // Fixture: the run's ends, and room past the far one for a crank above its governor (m).
+    const START: f32 = 20.0;
+    const RUN_OUT: f32 = 60.0;
+    let kind = kind_of(app.world(), tank);
+    let trans = kind.drivetrain().trans();
+    let governed = trans.governed_speed(false);
+    let (speed, gear) = if rolling {
+        (governed, trans.gears_fwd.len() as u8)
+    } else {
+        (0.0, 1)
+    };
+    let rest = kind.running_gear().geometry().hull_rest_y;
+    let half = crate::terrain_grid::FIXTURE_EXTENT.half_extent();
+    drive_load::place(
+        app,
+        tank,
+        Vec3::new(100.0, rest, START - half),
+        Quat::from_rotation_y(std::f32::consts::PI),
+        speed,
+        gear,
+    );
+    ((2.0 * half - START - RUN_OUT) / governed) as usize * FIXED_TICKS_PER_SECOND
+}
+
 /// Every ground/entry must reach a supported, moving equilibrium before its gear can be
 /// called converged or a vehicle-truth split. Mutants which strand a launch, lose support,
 /// exhaust the plane or retain a force deficit fail independently of the selector's answer.
-/// Fixture: fresh app per entry, a 90-second traverse inside the uninterrupted flat plane.
+/// Fixture: fresh app per entry, over [`flat_run`]'s length of ground.
 #[cfg(feature = "bitprobe")]
 #[test]
 fn contact_law_shipped_ground_speeds() {
@@ -1052,35 +1098,12 @@ fn contact_law_shipped_ground_speeds() {
                     crate::ground_field::GroundField::uniform(ground.contact()),
                 )));
             }
-            let params = app
-                .world()
-                .resource::<crate::track::sim::TrackGear>()
-                .trans();
-            let (speed, gear) = if rolling {
-                (params.governed_speed(false), params.gears_fwd.len() as u8)
-            } else {
-                (0.0, 1)
-            };
-            let rest = app
-                .world()
-                .resource::<crate::track::rig_geom::RigGeom>()
-                .hull_rest_y;
-            // Fixture: the maximum governed traverse fits within the 1 km plane from this end.
-            let start = Vec3::new(100.0, rest, -480.0);
-            drive_load::place(
-                &mut app,
-                tank,
-                start,
-                Quat::from_rotation_y(std::f32::consts::PI),
-                speed,
-                gear,
-            );
-            let weight =
-                app.world().resource::<TankBlueprint>().spec.mass * crate::track::derive::G;
+            let ticks = flat_run(&mut app, tank, rolling);
+            let weight = kind_of(app.world(), tank).sheet().mass * crate::track::derive::G;
             let mut lo = f32::INFINITY;
             let mut hi = f32::NEG_INFINITY;
             let mut sum = 0.0;
-            for tick in 0..90 * FIXED_TICKS_PER_SECOND {
+            for tick in 0..ticks {
                 drive_tick(&mut app, tank, 1.0, 0.0);
                 let position = app
                     .world()
@@ -1097,7 +1120,7 @@ fn contact_law_shipped_ground_speeds() {
                     contacts.iter().any(|side| !side.is_empty()),
                     "{name} rolling={rolling} needs geometric support"
                 );
-                if tick >= 89 * FIXED_TICKS_PER_SECOND {
+                if tick >= ticks - FIXED_TICKS_PER_SECOND {
                     assert!(
                         contacts
                             .iter()
@@ -1119,10 +1142,14 @@ fn contact_law_shipped_ground_speeds() {
             }
             let state = &app.world().get::<TankTransmission>(tank).unwrap().0;
             assert_eq!(state.clutch, crate::track::transmission::ClutchState::In);
-            let construction = app.world().resource::<crate::track::sim::TrackGear>();
             assert!(
                 state.omega_e / crate::track::transmission::RPM_TO_RAD
-                    >= construction.trans().engine.torque_nm[0].0,
+                    >= kind_of(app.world(), tank)
+                        .drivetrain()
+                        .trans()
+                        .engine
+                        .torque_nm[0]
+                        .0,
                 "a settled gear cannot be an engaged lug"
             );
             let mean = sum / FIXED_TICKS_PER_SECOND as f32;
@@ -1142,7 +1169,8 @@ fn contact_law_shipped_ground_speeds() {
                 .map(|c| c.mu * c.load_elastic)
                 .sum();
             let supported_load: f32 = contacts.iter().flatten().map(|c| c.load_elastic).sum();
-            let net_pull = capacity - ground.contact().rolling_at(nominal_pressure(&app)) * weight;
+            let net_pull =
+                capacity - ground.contact().rolling_at(nominal_pressure(&app, tank)) * weight;
             println!(
                 "DERIVED ground={name} rolling={rolling} contact_capacity_n={capacity:.3} supported_elastic_n={supported_load:.3} capacity_less_drag_n={net_pull:.3}"
             );
@@ -1179,13 +1207,9 @@ fn contact_law_service_stop_publishes_capacity_and_reports_rollback() {
         track.field =
             Some(field.with_ground(Some(crate::ground_field::GroundField::uniform(ground))));
     }
-    let rest = app
-        .world()
-        .resource::<crate::track::rig_geom::RigGeom>()
-        .hull_rest_y;
-    let entry_gear = app
-        .world()
-        .resource::<crate::track::sim::TrackGear>()
+    let rest = rest_height(app.world(), tank);
+    let entry_gear = kind_of(app.world(), tank)
+        .drivetrain()
         .trans()
         .gears_fwd
         .len() as u8;
@@ -1207,12 +1231,9 @@ fn contact_law_service_stop_publishes_capacity_and_reports_rollback() {
         .after(crate::command::ParseCommands)
         .before(crate::state::GameplaySet),
     );
-    let grip = app
-        .world()
-        .resource::<crate::track::sim::TrackGear>()
-        .grip();
+    let grip = kind_of(app.world(), tank).drivetrain().grip();
     let step = grip.step_shear_per_grip_m(DT);
-    let maximum_strain = ground.shear_length_m.max(ground.grip * step);
+    let maximum_strain = ground.elastic_length_m.max(ground.grip * step);
     let mut peak = 0.0_f32;
     let mut reverse = 0.0_f32;
     let mut last = 0.0_f32;
@@ -1294,19 +1315,17 @@ fn contact_law_service_stop_publishes_capacity_and_reports_rollback() {
 #[test]
 fn contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistance() {
     use avian3d::prelude::Position;
-    let spec = crate::track::rig_geom::tiger_spec();
-    let tr = &spec.track.powertrain.transmission;
-    let weight = spec.mass * crate::track::derive::G;
-    let brake_limit =
-        (2.0 * tr.brake_capacity_n(spec.mass).unwrap() * tr.brake_static_factor.value / weight)
-            .min(1.0)
-            .asin();
-    let moving_brake_limit = (2.0 * tr.brake_capacity_n(spec.mass).unwrap() / weight)
-        .min(1.0)
-        .asin();
-    let pressure = {
-        let (app, _) = booted_offline_sim();
-        nominal_pressure(&app)
+    let (pressure, brake_limit, moving_brake_limit) = {
+        let (app, tank) = booted_offline_sim();
+        let sheet = kind_of(app.world(), tank).sheet();
+        let brakes = &sheet.track.powertrain.transmission.brakes;
+        let share =
+            2.0 * brakes.capacity_n(sheet.mass).unwrap() / (sheet.mass * crate::track::derive::G);
+        (
+            nominal_pressure(&app, tank),
+            (share * brakes.static_factor.0).min(1.0).asin(),
+            share.min(1.0).asin(),
+        )
     };
     for (name, ground) in crate::ground_types::GroundTypes::load_shipped().types {
         let ground_limit = ground.grip.value.atan();
@@ -1357,10 +1376,7 @@ fn contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistanc
             }
             let rotation = Quat::from_rotation_x(angle);
             let downhill = rotation * Vec3::Z;
-            let rest = app
-                .world()
-                .resource::<crate::track::rig_geom::RigGeom>()
-                .hull_rest_y;
+            let rest = rest_height(app.world(), tank);
             let start = Vec3::new(100.0, 0.0, 0.0) + rotation * Vec3::Y * rest;
             drive_load::place(&mut app, tank, start, rotation, 0.0, 1);
             let (mut last, mut late_start, mut late_max_speed) = (0.0, 0.0, 0.0_f32);
@@ -1421,8 +1437,9 @@ fn contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistanc
 /// its engine's HP pool emptied the crank runs down to a stall (its clutch springing in may slide
 /// the parked brakes and wake the hull); the crew's repair refills the pool while the hull rests,
 /// and with no hull input the crank must catch the idle it parked at with the hull still resting,
-/// and every traverse the stall slowed must regain engine power. Fixture: flat ground; each traverse starts on the hull's axis and is laid a quarter turn
-/// off it for one second; watchdogs 8 s to rest or reach a crank speed, 60 s for the repair.
+/// and every traverse the stall slowed must regain engine power. Fixture: a kind whose engine
+/// powers a traverse, on flat ground; each traverse starts on the hull's axis and is laid a quarter
+/// turn off it for one second; watchdogs 8 s to rest or reach a crank speed, 60 s for the repair.
 #[test]
 fn a_tank_repaired_at_rest_catches_its_idle_and_its_powered_traverse() {
     use crate::ballistics::ComponentHealth;
@@ -1513,7 +1530,11 @@ fn a_tank_repaired_at_rest_catches_its_idle_and_its_powered_traverse() {
         fastest
     }
 
-    let mut app = booted_driving_grid(driving_plane(0.0));
+    let kind = crate::kind::shipped_with("a traverse its engine powers", |sheet| {
+        (sheet.servos.values())
+            .any(|servo| servo.role() == ServoRole::Yaw && servo.engine_powered())
+    });
+    let mut app = booted_driving_grid_dealing(driving_plane(0.0), Some(Lineup::of(kind)));
     start_fixed_clock(&mut app);
     app.update();
     let tank = app
@@ -1521,10 +1542,7 @@ fn a_tank_repaired_at_rest_catches_its_idle_and_its_powered_traverse() {
         .query_filtered::<Entity, (With<Tank>, With<Controlled>)>()
         .single(app.world())
         .expect("one controlled tank");
-    let rest_y = app
-        .world()
-        .resource::<crate::track::rig_geom::RigGeom>()
-        .hull_rest_y;
+    let rest_y = kind.running_gear().geometry().hull_rest_y;
     drive_load::place(
         &mut app,
         tank,
@@ -1635,16 +1653,14 @@ fn a_tank_repaired_at_rest_catches_its_idle_and_its_powered_traverse() {
 /// when a same-tick wake opens a sampled pass, and both paths publish only at PostSubstep.
 /// Witness: an in-flight shift countdown, which every Driver decision
 /// lowers by one tick (`transmission::advance_shift_window`). Fixture: the scenario's two
-/// tanks parked side by side on flat ground, their hulls half Avian's contact tolerance apart so a
-/// touching solver contact joins their islands; an 8-tick shift countdown, so the two ticks read
-/// 6 left from a single step a tick and 5 from a double step; the 8 s rest watchdog.
+/// tanks parked side by side on flat ground, their facing sides half Avian's contact tolerance
+/// apart so a touching solver contact joins their islands; an 8-tick shift countdown, so the two
+/// ticks read 6 left from a single step a tick and 5 from a double step; the 8 s rest watchdog.
 #[test]
 fn a_drivetrain_advances_once_per_tick_whatever_wakes_its_island() {
     use crate::track::sim::TankTransmission;
     use avian3d::dynamics::solver::islands::BodyIslandNode;
-    use avian3d::prelude::{
-        Collider, Position, RigidBodyColliders, Rotation, SimpleCollider, Sleeping,
-    };
+    use avian3d::prelude::Sleeping;
 
     let mut app = booted_driving_grid(driving_plane(0.0));
     start_fixed_clock(&mut app);
@@ -1659,56 +1675,22 @@ fn a_drivetrain_advances_once_per_tick_whatever_wakes_its_island() {
         .query_filtered::<Entity, (With<Tank>, Without<Controlled>)>()
         .single(app.world())
         .expect("the scenario's second tank");
-    let rest_y = app
-        .world()
-        .resource::<crate::track::rig_geom::RigGeom>()
-        .hull_rest_y;
-    drive_load::place(
-        &mut app,
-        a,
-        Vec3::new(100.0, rest_y, 0.0),
-        Quat::IDENTITY,
-        0.0,
-        1,
-    );
-    app.update();
-    // The hull's own bounds: a collider's `ColliderAabb` is grown by the contact tolerance.
+    // How far (m) the tank's collision construction reaches from its root along `side`.
+    let reach = |tank: Entity, side: Vec3| {
+        (kind_of(app.world(), tank).body())
+            .collision_points(Quat::IDENTITY)
+            .map(|point| point.dot(side))
+            .fold(f32::NEG_INFINITY, f32::max)
+    };
     let tolerance = app
         .world()
         .resource::<avian3d::prelude::NarrowPhaseConfig>()
         .contact_tolerance;
-    let (lo, hi) = app
-        .world()
-        .get::<RigidBodyColliders>(a)
-        .expect("a tank carries its colliders")
-        .iter()
-        .map(|collider| {
-            let world = app.world();
-            world
-                .get::<Collider>(collider)
-                .expect("a body's collider membership names live colliders")
-                .aabb(
-                    world
-                        .get::<Position>(collider)
-                        .expect("a collider is posed")
-                        .0,
-                    *world
-                        .get::<Rotation>(collider)
-                        .expect("a collider is posed"),
-                    0.0,
-                )
-        })
-        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), aabb| {
-            (lo.min(aabb.min), hi.max(aabb.max))
-        });
-    drive_load::place(
-        &mut app,
-        b,
-        Vec3::new(100.0 + (hi.x - lo.x) + tolerance / 2.0, rest_y, 0.0),
-        Quat::IDENTITY,
-        0.0,
-        1,
-    );
+    let apart = reach(a, Vec3::X) + reach(b, Vec3::NEG_X) + tolerance / 2.0;
+    for (tank, x) in [(a, 100.0), (b, 100.0 + apart)] {
+        let at = Vec3::new(x, rest_height(app.world(), tank), 0.0);
+        drive_load::place(&mut app, tank, at, Quat::IDENTITY, 0.0, 1);
+    }
     let resting = |app: &App, tank: Entity| app.world().get::<Sleeping>(tank).is_some();
     let mut ticks = 0;
     let budget = rest_tick_budget(&app, a) + rest_tick_budget(&app, b);
@@ -1787,7 +1769,7 @@ fn a_tank_leaves_first_gear_from_rest_on_a_soft_ground() {
                 crate::ground_field::ContactGround {
                     grip: 0.4,
                     rolling_resistance: 0.12,
-                    shear_length_m: 0.010,
+                    elastic_length_m: 0.010,
                 },
             ))),
         );
@@ -1827,13 +1809,15 @@ fn a_tank_leaves_first_gear_from_rest_on_a_soft_ground() {
 /// A parked hull's roll kick must decay rather than sustain a side-swap limit cycle. Drivers
 /// rely on a settled ride. Fixture: 0.3 rad/s about the hull's longitudinal axis, 3 s observation;
 /// third-second RMS must be below 1 % of the kick. Peak side-load change covers all three seconds.
+/// The hull is barred from sleep, so the ride alone decays the kick: a hull that falls asleep on
+/// the way keeps the velocity it had as resume state, which is no motion.
 #[test]
 fn contact_law_roll_kick_decays() {
     let (mut app, tank) = booted_offline_sim();
-    app.world_mut()
-        .get_mut::<avian3d::prelude::AngularVelocity>(tank)
-        .unwrap()
-        .0 = Vec3::Z * 0.3;
+    app.world_mut().entity_mut(tank).insert((
+        avian3d::prelude::SleepingDisabled,
+        avian3d::prelude::AngularVelocity(Vec3::Z * 0.3),
+    ));
     let mut square_sum = 0.0;
     let mut peak_swing = 0.0_f32;
     let mut previous_difference: Option<f32> = None;
@@ -1884,10 +1868,7 @@ fn contact_law_roll_kick_decays() {
 fn contact_law_forward_step_trace() {
     use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
     let (mut app, tank) = booted_offline_sim();
-    let rest_y = app
-        .world()
-        .resource::<crate::track::rig_geom::RigGeom>()
-        .hull_rest_y;
+    let rest_y = rest_height(app.world(), tank);
     {
         let mut e = app.world_mut().entity_mut(tank);
         e.get_mut::<Position>().unwrap().0 = Vec3::new(0.0, rest_y, -63.0);
@@ -1907,8 +1888,8 @@ fn contact_law_forward_step_trace() {
     // longest patch a station can hold, one station pitch along the force loop.
     let damping_rate = {
         use crate::track::side::Side;
-        let geom = app.world().resource::<crate::track::rig_geom::RigGeom>();
-        let gear = app.world().resource::<crate::track::sim::TrackGear>();
+        let gear = kind_of(app.world(), tank).running_gear();
+        let geom = gear.geometry();
         let share = Side::ALL
             .into_iter()
             .flat_map(|side| geom.grip_columns(side))
@@ -2067,10 +2048,9 @@ fn a_tank_too_soft_for_its_springs_rests_on_its_bump_stops() {
             avian3d::prelude::LayerMask::ALL,
         ),
     ));
-    app.world_mut()
-        .resource_mut::<crate::track::sim::TrackGear>()
-        .params_mut()
-        .support_stiffness_per_m *= 0.02;
+    let soft = kind_of(app.world(), tank)
+        .refitted(|running, _| running.params_mut().support_stiffness_per_m *= 0.02);
+    app.world_mut().entity_mut(tank).insert(soft);
     // Dropped from 0.3 m above its rest pose.
     {
         let mut e = app.world_mut().entity_mut(tank);
@@ -2162,7 +2142,7 @@ fn a_driving_tank_rides_onto_loose_pieces_through_its_run_faces() {
     let at = app.world().get::<Position>(tank).unwrap().0;
     let rotation = app.world().get::<Rotation>(tank).unwrap().0;
     let mass = app.world().get::<Mass>(tank).unwrap().0 / 8.0;
-    let geom = app.world().resource::<crate::track::rig_geom::RigGeom>();
+    let geom = kind_of(app.world(), tank).running_gear().geometry();
     let points = &geom.rest.get(Side::Right);
     let z_min = points
         .iter()
@@ -2270,7 +2250,11 @@ struct ScriptedDeterminismRun {
     checkpoints: Vec<ScriptedPose>,
     saw_airborne: bool,
     saw_grounded: bool,
-    saw_steering_slip: bool,
+    /// The controlled tank's shoes' slide on the last tick, by side.
+    slid: [Vec<f32>; 2],
+    /// The most the shoes whose traction points more across the hull than along it slid in one tick
+    /// (m), driving straight and then steering.
+    slid_across: [f32; 2],
     saw_shot: bool,
     fire_shells: usize,
     saw_projectile_spawn: bool,
@@ -2324,11 +2308,22 @@ fn capture_scripted_determinism_tick(
         With<Tank>,
     >,
     projectiles: Query<&crate::ballistics::ShellPath>,
+    touches: Res<avian3d::prelude::ContactGraph>,
     mut run: ResMut<ScriptedDeterminismRun>,
 ) {
     let tick = run.digests.len();
+    let is_tank = |body: Option<Entity>| body.is_some_and(|body| roots.contains(body));
+    assert!(
+        tick > SCRIPT_CHECKPOINTS[2]
+            || !touches
+                .iter_active_touching()
+                .any(|pair| is_tank(pair.body1) && is_tank(pair.body2)),
+        "the duel's tanks met at tick {tick}: until the steered checkpoint the pose and the slip \
+         must be the driven tank's own",
+    );
     let mut digests = Vec::with_capacity(roots.iter().len());
     let mut controlled = None;
+    let mut slid_across = 0.0;
     for (
         _,
         name,
@@ -2365,39 +2360,44 @@ fn capture_scripted_determinism_tick(
             }),
         ));
         if is_controlled {
-            controlled = Some((position.0, rotation.0, signal, contacts, sim));
+            controlled = Some((position.0, rotation.0, contacts, sim));
             run.saw_element_strain |= elements
                 .sides
                 .iter()
                 .flat_map(|side| side.strain.iter())
                 .any(|strain| strain.length() > 0.0);
+            // A shoe slides only under a load, and with its traction, which points along its strain,
+            // at the strength it has.
+            for (side, before) in elements.sides.iter().zip(&run.slid) {
+                for ((slid, strain), before) in side.slid.iter().zip(&side.strain).zip(before) {
+                    let [across, along] =
+                        [Vec3::X, Vec3::Z].map(|axis| strain.dot(rotation.0 * axis).abs());
+                    if slid > before && across > along {
+                        slid_across += slid - before;
+                    }
+                }
+            }
+            run.slid = [0, 1].map(|i| elements.sides[i].slid.clone());
         }
     }
     digests.sort_unstable_by(|left, right| left.0.cmp(&right.0));
     assert_eq!(digests.len(), 2, "the local duel has two simulation tanks");
 
-    let (position, rotation, signal, contacts, sim) = controlled.expect("one controlled tank");
+    let (position, rotation, contacts, sim) = controlled.expect("one controlled tank");
     let grounded = contacts.0.iter().filter(|side| !side.is_empty()).count();
     run.saw_airborne |= grounded == 0;
     run.saw_grounded |= grounded > 0;
 
-    // Slip is witnessed by the contact law's own measure: a gripping patch carries its whole
-    // budget μ·N_elastic only while it slides. Resolution: a 1e-4 share of that budget absorbs the
-    // capped grip vector's roundoff. The witness closes at the steered checkpoint, before the hull
-    // meets the other tank, whose push would slide the belts without any steer.
-    let loaded_contact_is_slipping = contacts.0.iter().flatten().any(|c| {
-        let budget = c.mu * c.load_elastic;
-        budget > 0.0 && c.f_long.hypot(c.f_lat) >= budget * (1.0 - 1e-4)
-    });
-    run.saw_steering_slip |= (SCRIPT_CHECKPOINTS[1] + 1..=SCRIPT_CHECKPOINTS[2]).contains(&tick)
-        && signal.steer.abs() > f32::EPSILON
-        && loaded_contact_is_slipping;
+    // The witness closes at the steered checkpoint: past it the hull may meet the other tank, whose
+    // push would slide the belts without any steer.
+    for (segment, most) in run.slid_across.iter_mut().enumerate() {
+        if (SCRIPT_CHECKPOINTS[segment] + 1..=SCRIPT_CHECKPOINTS[segment + 1]).contains(&tick) {
+            *most = most.max(slid_across);
+        }
+    }
     run.saw_shot |= sim.weapons.iter().any(|weapon| weapon.rounds_fired > 0);
     run.saw_projectile_spawn |= !projectiles.is_empty();
     run.saw_projectile_march |= projectiles.iter().any(|path| path.points.len() > 1);
-    // The steered pose is taken before the hull reaches the duel's other tank, parked in its
-    // path: MEASURED at the 32 Hz step (31.25 ms), the two bodies first touch at tick 201 and stay
-    // touching to the flat script's end.
     if SCRIPT_CHECKPOINTS.contains(&tick) {
         run.checkpoints.push(ScriptedPose {
             tick,
@@ -2537,8 +2537,7 @@ fn scripted_determinism_run() -> ScriptedDeterminismRun {
                 .world_mut()
                 .get_mut::<TankCommand>(tank)
                 .expect("controlled tank carries TankCommand");
-            // The steering-slip witness needs enough run-up for the tight detent to scrub
-            // its loaded contacts past the slip band.
+            // The steering-slip witness needs the run-up to lay fresh shoes.
             command.throttle = if (SCRIPT_CHECKPOINTS[0] + 1
                 ..crate::sim_tick::ticks(Duration::from_millis(7500)) as usize)
                 .contains(&tick)
@@ -2570,7 +2569,7 @@ fn scripted_determinism_run() -> ScriptedDeterminismRun {
         .world()
         .get::<crate::track::sim::TankTransmission>(tank)
         .expect("the controlled tank carries transmission state")
-        != fresh_tank_transmission(&app);
+        != fresh_tank_transmission(&app, tank);
 
     // Fixture: a rolling grade entry exercises support-priced gear choices and paid cuts.
     let rot = Quat::from_rotation_x(20.0_f32.to_radians());
@@ -2580,10 +2579,7 @@ fn scripted_determinism_run() -> ScriptedDeterminismRun {
     // normal, rather than dropping the rig from an unrelated world height.
     use crate::track::oracle::DepthOracle as _;
     let normal = rot * Vec3::Y;
-    let rest_height = app
-        .world()
-        .resource::<crate::track::rig_geom::RigGeom>()
-        .hull_rest_y;
+    let rest_height = rest_height(app.world(), tank);
     // FIXTURE: query seed over the face. Its cast foot lands DERIVED 2.15 m up the face from
     // where the face leaves the slab (`world::spawn_test_course`), and the rest envelope's rear-
     // most loaded contact sits MEASURED 1.88 m behind the foot, so no station starts on the slab.
@@ -2618,8 +2614,11 @@ fn scripted_determinism_run() -> ScriptedDeterminismRun {
     };
     // FIXTURE: a contact point lies on the terrain surface, so only roundoff separates it.
     const ON_FACE_M: f32 = 0.01;
-    let mut transmission = fresh_tank_transmission(&app);
-    transmission.0.gear = 6;
+    let mut transmission = fresh_tank_transmission(&app, tank);
+    // Fixture: the upper-middle gear, too tall for the entry speed on this grade.
+    let ladder = &kind_of(app.world(), tank).drivetrain().trans().gears_fwd;
+    let entry_gear = (ladder.len() * 3 / 4).max(1) as u8;
+    transmission.0.gear = entry_gear;
     {
         let mut e = app.world_mut().entity_mut(tank);
         e.get_mut::<avian3d::prelude::Position>().unwrap().0 = approach;
@@ -2653,7 +2652,7 @@ fn scripted_determinism_run() -> ScriptedDeterminismRun {
                  contacts lie up to {off} m off the face",
             );
         }
-        shifted |= state.gear != 6;
+        shifted |= state.gear != entry_gear;
     }
 
     let mut run = app
@@ -2685,9 +2684,11 @@ fn assert_scripted_determinism_witnesses(run: &ScriptedDeterminismRun, label: &s
         run.saw_slope_shift,
         "{label} slope segment exercised a gear decision"
     );
+    let [straight, steering] = run.slid_across;
     assert!(
-        run.saw_steering_slip,
-        "{label} put a loaded belt contact in the slipping regime while steering",
+        steering > straight,
+        "{label} slid no shoe across the belts by steering: {steering} m in a tick against \
+         {straight} m driving straight",
     );
     assert!(run.saw_shot, "{label} fired at least one weapon");
     assert!(
@@ -2785,16 +2786,14 @@ fn full_simulation_replay_is_bit_exact_through_the_flat_and_slope_scripts() {
 // WHAT THESE GUARD, therefore, is the SHAPE and not that one resource: booting a root and running
 // frames validates the parameters of every system the root schedules, so ANY resource a sandbox
 // forgets to provide for a plugin it borrowed from the game fails here — as does any observer or
-// startup system that faults on the sandbox's world. Frames are run past the deferred build both
-// roots do (`bake` inserts `TankBlueprint` with `Commands` at `Startup`, so the tank/rig only
-// materialize from the next schedule on), because the systems gated on that build are exactly the
-// ones a "did it survive one update" check would never reach.
+// startup system that faults on the sandbox's world. Frames are run past the first, whose `Update`
+// spawns the armour sandbox's target and whose fixed loop runs no tick: the systems that need either
+// are exactly the ones a "did it survive one update" check would never reach.
 //
 // A THIRD windowed root belongs here the day it is added.
 
-/// Frames to run past `Startup`. Both roots need two updates to get their subject up (the `Startup`
-/// command flush, then the `Update` that consumes `TankBlueprint`); the rest are slack, so systems
-/// gated on the built rig/tank run for several ticks rather than once.
+/// Frames to run past `Startup`: the one that has no tick yet, and several that each run one with
+/// the sandbox's tank in place.
 #[cfg(feature = "dev_ui")]
 const SANDBOX_BOOT_FRAMES: usize = 8;
 
@@ -2803,8 +2802,8 @@ const SANDBOX_BOOT_FRAMES: usize = 8;
 /// The clock is the fixed-tick one (one exact fixed loop per update), so `FixedUpdate` — physics,
 /// the belt field, the weapon-shaped systems — is exercised too, not just `Update`.
 ///
-/// Serialized against every other full-app fixture by [`BOOT_LEASE`]: these boots parse the whole
-/// Tiger glb (`bake`) and run Avian, and the suite's rule is that full apps take turns.
+/// Serialized against every other full-app fixture by [`BOOT_LEASE`]: the suite's rule is that full
+/// apps take turns.
 #[cfg(feature = "dev_ui")]
 fn boot_sandbox_headless(root: fn(&mut App)) -> (App, MutexGuard<'static, ()>) {
     let lease = BOOT_LEASE
@@ -2894,18 +2893,23 @@ fn armor_sandbox_boots_headless() {
     );
 }
 
-/// A range round on the armour sandbox's target is explained where the look reads it, and opens no
-/// corner: through the real trigger, the offline delivery stores the shooter's projection of the
-/// round's record for the free shooter, naming its shot, the target's life and the gun's selected
-/// round, and no camera opens beside the range's own while it plays. The subject is the game's
-/// damage-model tooling.
+/// A range round on its way to the armour sandbox's target.
 #[cfg(feature = "dev_ui")]
-#[test]
-fn a_range_round_on_the_target_is_explained_and_opens_no_corner() {
-    use crate::damage_cam::delivery::ShotExplanations;
-    use crate::damage_cam::wire::{Audience, TankLife};
+struct RangeShot {
+    target: Entity,
+    struck: crate::damage_cam::wire::TankLife,
+    /// The free shooter that fired it.
+    shooter: crate::CombatantId,
+    /// Its registry key.
+    round: String,
+}
 
-    let (mut app, _lease) = boot_sandbox_headless(crate::sandbox::plugin);
+/// Fire the range gun's selected round at the armour sandbox's target through the real trigger. The
+/// subject is the game's damage-model tooling.
+#[cfg(feature = "dev_ui")]
+fn shoot_target(app: &mut App) -> RangeShot {
+    use crate::damage_cam::wire::TankLife;
+
     let world = app.world_mut();
     let (struck, target) = {
         let mut targets = world
@@ -2940,10 +2944,6 @@ fn a_range_round_on_the_target_is_explained_and_opens_no_corner() {
     let from = aim + side * ((max - min).length() + 2.0);
     *world.get_mut::<Transform>(shooter).expect("the camera") =
         Transform::from_translation(from).looking_at(aim, Vec3::Y);
-    world.spawn(bevy::window::CursorOptions {
-        grab_mode: bevy::window::CursorGrabMode::Locked,
-        ..default()
-    });
     let crate::command::ButtonBinding::Mouse(button) =
         world.resource::<crate::command::Bindings>().fire_primary
     else {
@@ -2954,6 +2954,37 @@ fn a_range_round_on_the_target_is_explained_and_opens_no_corner() {
         state: bevy::input::ButtonState::Pressed,
         window: shooter,
     });
+    RangeShot {
+        target,
+        struck,
+        shooter: shooter_id,
+        round,
+    }
+}
+
+/// A range round on the armour sandbox's target is explained where the look reads it, and opens no
+/// corner: through the real trigger, the offline delivery stores the shooter's projection of the
+/// round's record for the free shooter, naming its shot, the target's life and the gun's selected
+/// round, and no camera opens beside the range's own while it plays. The subject is the game's
+/// damage-model tooling.
+#[cfg(feature = "dev_ui")]
+#[test]
+fn a_range_round_on_the_target_is_explained_and_opens_no_corner() {
+    use crate::damage_cam::delivery::ShotExplanations;
+    use crate::damage_cam::wire::Audience;
+
+    let (mut app, _lease) = boot_sandbox_headless(crate::sandbox::plugin);
+    app.world_mut().spawn(bevy::window::CursorOptions {
+        grab_mode: bevy::window::CursorGrabMode::Locked,
+        ..default()
+    });
+    let RangeShot {
+        struck,
+        shooter,
+        round,
+        ..
+    } = shoot_target(&mut app);
+    let world = app.world_mut();
     let mut cameras = world.query_filtered::<(), With<Camera>>();
     let range_cameras = cameras.iter(world).count();
 
@@ -2963,7 +2994,7 @@ fn a_range_round_on_the_target_is_explained_and_opens_no_corner() {
             .iter()
             .any(|(_, stored)| {
                 stored.explanation.audience == Audience::Shooter
-                    && stored.explanation.shot.combatant == shooter_id
+                    && stored.explanation.shot.combatant == shooter
                     && stored.explanation.struck == struck
                     && stored.report.round == round
             })
@@ -2985,24 +3016,79 @@ fn a_range_round_on_the_target_is_explained_and_opens_no_corner() {
     );
 }
 
-/// The track-model sandbox boots and keeps running, through the deferred rig build.
-///
-/// `RigGeom` is the root's own "the rig is up" gate — nearly every system it schedules is
-/// `run_if(resource_exists::<RigGeom>)`, so a boot that never reaches it would exercise almost
-/// nothing and this guard would go quietly blind.
+/// A TARGET SHOT BEFORE ITS VIEW HAS LANDED STILL SHOWS IT: the x-ray hangs the round's model under
+/// the hull, and the view that lands after it binds. Who shoots early relies on it. Mutant: a
+/// comparison of view and simulation (`bake`) that reads what hangs on the tank beside its scene,
+/// which stops the sandbox. The subject is the game's damage-model tooling.
+#[cfg(feature = "dev_ui")]
+#[test]
+fn a_target_shot_before_its_view_lands_still_shows_it() {
+    use crate::kind::look::ViewGlb;
+    use crate::tank::TankViewReady;
+    use bevy::window::PrimaryWindow;
+    use bevy::world_serialization::WorldAssetRoot;
+
+    /// The target's view, kept from it until the round's model hangs, however fast the file lands.
+    #[derive(Component)]
+    struct Withheld(Option<ViewGlb>);
+
+    fn withhold(
+        asked: On<Add<ViewGlb>>,
+        fresh: Query<(), (With<Tank>, Without<Withheld>)>,
+        mut commands: Commands,
+    ) {
+        if fresh.contains(asked.entity) {
+            (commands.entity(asked.entity)).queue(|mut target: EntityWorldMut| {
+                let glb = target.take::<ViewGlb>();
+                target.insert(Withheld(glb));
+            });
+        }
+    }
+
+    /// Run `app` until `done`.
+    fn run_until(app: &mut App, what: &str, mut done: impl FnMut(&mut World) -> bool) {
+        let started = Instant::now();
+        while !done(app.world_mut()) {
+            assert!(started.elapsed() < BOOT_DEADLINE, "{what} never came");
+            app.update();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    let (mut app, _lease) = boot_sandbox_headless(|app| {
+        // The x-ray draws for a camera with a window to fill.
+        let window = Window {
+            visible: false,
+            ..default()
+        };
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.add_observer(withhold)
+            .add_plugins(crate::sandbox::plugin);
+    });
+    let RangeShot { target, .. } = shoot_target(&mut app);
+    run_until(&mut app, "the round's model under the target", |world| {
+        let mut scenes = world.query_filtered::<Entity, (With<WorldAssetRoot>, With<Children>)>();
+        scenes.iter(world).any(|scene| {
+            let up = |&node: &Entity| world.get::<ChildOf>(node).map(ChildOf::parent);
+            std::iter::successors(Some(scene), up).any(|node| node == target)
+        })
+    });
+
+    let mut withheld = app.world_mut().get_mut::<Withheld>(target);
+    let glb = withheld.as_mut().and_then(|withheld| withheld.0.take());
+    let glb = glb.expect("the target asked for its view");
+    app.world_mut().entity_mut(target).insert(glb);
+    run_until(&mut app, "the target's view", |world| {
+        world.get::<TankViewReady>(target).is_some()
+    });
+}
+
+/// The track-model sandbox boots and keeps running, its rig standing from `Startup`: every system
+/// it schedules reads the rig's hull each frame, and a missing hull stops them.
 #[cfg(feature = "dev_ui")]
 #[test]
 fn track_sandbox_boots_headless() {
-    let (app, _lease) = boot_sandbox_headless(crate::track_sandbox::plugin);
-
-    assert!(
-        app.world()
-            .get_resource::<crate::track::rig_geom::RigGeom>()
-            .is_some(),
-        "the track sandbox never built its rig within {SANDBOX_BOOT_FRAMES} frames (build_rig \
-         waits on bake's TankBlueprint) — everything downstream is gated on RigGeom, so nothing \
-         past the plugin build was actually exercised",
-    );
+    let _booted = boot_sandbox_headless(crate::track_sandbox::plugin);
 }
 
 /// A STRAIGHT DRIVE ON THE SHIPPED HEIGHTFIELD — a measurement bed, never a gate (`-- --ignored
@@ -3697,11 +3783,6 @@ fn every_collider_carries_its_materials_friction_under_the_one_rule() {
     let mut app = booted_sim_on(Some(crate::terrain_grid::tests::shipped_grid()));
     let registry = SubstanceRegistry::shipped_static();
     let terrain = crate::ground_types::GroundTypes::load_shipped().terrain_friction();
-    let spec = app
-        .world()
-        .resource::<crate::bake::TankBlueprint>()
-        .spec
-        .clone();
     let manifest = app.world().resource::<crate::map::MapManifest>().clone();
     let default = app.world().resource::<DefaultFriction>().0;
     let world = app.world_mut();
@@ -3730,6 +3811,10 @@ fn every_collider_carries_its_materials_friction_under_the_one_rule() {
             )
         })
         .collect();
+    let world = &*world;
+    let sheet = |body: Option<Entity>| {
+        kind_of(world, body.expect("a tank's collider belongs to its body")).sheet()
+    };
     let mut checked = 0;
     for (collider, layers, own, body, substance, parent, scatter, instance) in rows {
         if layers.filters == LayerMask::NONE {
@@ -3758,12 +3843,14 @@ fn every_collider_carries_its_materials_friction_under_the_one_rule() {
                 .get::<crate::track::contact::run_face::RunFace>(collider)
                 .is_some()
         {
-            registry.contact_friction(&spec.track.substance).unwrap()
+            registry
+                .contact_friction(&sheet(body).track.substance)
+                .unwrap()
         } else if layers.memberships.has_all(crate::Layer::Vehicle) {
             let node = parent
                 .and_then(|p| world.get::<Name>(p))
                 .expect("a proxy hull hangs under its named node");
-            crate::tank::proxy_friction(&spec, node.as_str())
+            crate::tank::proxy_friction(sheet(body), node.as_str())
         } else if world.get::<crate::world::BoundaryWall>(collider).is_some() {
             crate::substances::contact_friction(manifest.play_area.friction())
         } else if layers.memberships.has_all(crate::Layer::Terrain) {
@@ -4106,5 +4193,6 @@ mod drive_load;
 mod floor;
 mod frozen_rubble;
 mod track_scorecard;
+mod warm_up;
 #[cfg(feature = "bitprobe")]
 pub(crate) use drive_load::coast_equilibrium;

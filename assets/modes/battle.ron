@@ -1,6 +1,9 @@
 // ASSUMED starting values, provisional and tuned in play (#220): spawn distances in horizontal
 // metres, the respawn wait in seconds from a tank's knockout.
 (
+    // The tanks a Battle fields, by folder name. Players pick from them in this order, a new player
+    // starting at the first; bots are dealt them in turn, past the last from the first again.
+    lineup: ["tiger_1", "t_34_85"],
     target_distance_m: 400.0,
     minimum_distance_m: 200.0,
     respawn_wait_s: 10.0,

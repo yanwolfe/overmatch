@@ -2,6 +2,8 @@
 // chambered round's compiled filler and casing construction. This is a dev-tool input,
 // independent of the firing tool's currently selected round.
 (
+    // The folder under `assets/` of the range's tank: its target, and whose guns it fires.
+    tank: "tiger_1",
     seam_m: (0.004, Taste("wall inspector: visible separation between drawn chunks")),
     puff_life_s: (1.6, Taste("wall inspector dust: visible lifetime in seconds")),
     view_fill: (1.8, Taste("wall inspector framing: camera distance in wall heights")),

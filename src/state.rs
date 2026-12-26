@@ -11,9 +11,9 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowFocused};
 use crate::damage_cam::pen_cam::game::{KillCamGate, KillCamGateSet};
 use crate::ui_font::UiFonts;
 
-/// Top-level app mode. `Loading` gates gameplay until required assets (e.g. the tank's spec
-/// sheet) have loaded, so nothing binds against a half-loaded world (ADR-0011). More variants
-/// (Menu) slot in here later.
+/// Top-level app mode. `Loading` gates gameplay until required assets (e.g. the view glb of each
+/// kind the app fields) have loaded, so nothing binds against a half-loaded world (ADR-0011). More
+/// variants (Menu) slot in here later.
 #[derive(States, Debug, Clone, Copy, Default, Eq, PartialEq, Hash)]
 pub enum AppState {
     #[default]

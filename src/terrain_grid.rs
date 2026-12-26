@@ -104,7 +104,7 @@ pub(crate) const MESH_TILE_CELLS: usize = 128;
 pub struct ForceFlatWorld;
 
 /// How a tank stands over the ground it spawns on, posed as it spawns
-/// ([`crate::tank::TankTemplate::stance`], from its construction).
+/// ([`crate::tank::Body::stance`], from its construction).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Stance {
     /// How far any point of the construction lies from the root's vertical axis, m.
@@ -1469,9 +1469,9 @@ pub(crate) mod tests {
     }
 
     /// CI must catch missing maps, LFS pointers, PNG/JPG single-mip regressions (MEASURED 30 fps),
-    /// and missing `basis-universal` support; `world::report_failed_terrain_map` runs only with a
-    /// window. All three bound maps need mipmapped KTX2 headers; albedo represents their shared
-    /// transcode law through Bevy's loader.
+    /// and missing `basis-universal` support; the game loads these maps only with a window. All
+    /// three bound maps need mipmapped KTX2 headers; albedo represents their shared transcode law
+    /// through Bevy's loader.
     /// Transcode target follows flags, not the host GPU: `CompressedImageFormats::BC` chooses BC7,
     /// Apple Silicon uses ASTC 4x4 (`get_transcoded_formats`), both 8 bpp. Albedo requests sRGB as
     /// `world::MapEncoding` does.
@@ -1550,6 +1550,7 @@ pub(crate) mod tests {
         use crate::tank::scenario::{duel_spawn_xz, probe_spawn_xz};
 
         let grid = shipped_grid();
+        let lineup = crate::battle_mode::BattleMode::shipped().lineup(crate::kind::shipped());
         // The count is capped by `OVERMATCH_PROBE_TANKS`, so a probe INDEX has no upper bound in
         // principle. 28 is the block a 30-tank sweep spawns and the only one anyone places by hand.
         const PROBES: usize = 28;
@@ -1567,7 +1568,7 @@ pub(crate) mod tests {
                 assert_spawn_clears_terrain(
                     &grid,
                     &format!("{placement} probe tank {i}"),
-                    probe_spawn_xz(far, i),
+                    probe_spawn_xz(far, &lineup, i),
                     FIXTURE_STANCE,
                 );
             }

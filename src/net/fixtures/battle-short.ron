@@ -1,5 +1,6 @@
 // ASSUMED fixture seconds and metres: short enough to walk a cycle in the headless UDP probe.
 (
+    lineup: ["tiger_1"],
     target_distance_m: 40.0,
     minimum_distance_m: 20.0,
     respawn_wait_s: 0.125,

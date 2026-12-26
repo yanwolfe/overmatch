@@ -1537,7 +1537,7 @@ class SessionFailures(unittest.TestCase):
             server.ssh.return_value = ""
             client.ssh.return_value = "unit active"
             server.drive_gz.return_value = ""
-            workload = {"observe_s": 10, "server_script": "fixture"}
+            workload = {"clients": 1, "observe_s": 10, "server_script": "fixture"}
             drive = harness.Drive(harness.Arm("a", "fixture", {"server": ("", "fixture"), "client": ("", "fixture")}, {}),
                                   workload, Path(tmp) / "fixture/a-9", 3)
             result = {"valid": False, "invalid": ["fixture no clients"], "span_kernel_s": [0, 10]}

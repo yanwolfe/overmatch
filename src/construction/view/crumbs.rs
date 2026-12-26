@@ -38,18 +38,16 @@ use super::{PieceDressed, ShownOnPieces, ShownShape};
 use crate::construction::ConstructionKind;
 use crate::construction::breakage::{Breakage, Piece, Record};
 use crate::construction::fracture::{Fate, Side};
+use crate::kind::Kind;
 use crate::tank::Tank;
 use crate::terrain_grid::HeightGrid;
 use crate::track::link_view::BeltFrames;
-use crate::track::rig_geom::RigGeom;
 use crate::vfx::{RubbleDust, ViewRng};
 
 mod beds;
 mod draw;
 mod matter;
 mod motion;
-
-pub(crate) use draw::{Kit, setup};
 
 /// Resolution: how many crumbs are kept and drawn, those of five village houses crushed to the last
 /// chunk (DERIVED about 1,600 each). It bounds the table and the vertices drawn. A frame's work is
@@ -348,24 +346,22 @@ impl Rubble {
 
     /// Where every belt near a site is drawn now, and how its shoes move.
     fn follow_belts(&mut self, drawn: &Shown, step: Step) {
-        let Some(geom) = &drawn.geom else {
-            return; // No running gear is built, so no tank drives here.
-        };
-        let (half_width, half_pitch) = (geom.model.width / 2.0, geom.pitch / 2.0);
-        let tread = Tread {
-            half_width,
-            half_pitch,
-            thickness: geom.thickness,
-            reach: half_width.hypot(half_pitch) + geom.thickness + self.crumbs.reach,
-        };
-        let sole = Vec3::NEG_Y * geom.model.pin_to_outer;
         for (entity, frames, parent) in &drawn.belts {
-            let Ok(root) = drawn.tanks.get(parent.parent()) else {
+            let Ok((root, kind)) = drawn.tanks.get(parent.parent()) else {
                 continue; // No tank's belt, so nothing drives it.
             };
             if !(self.sites.iter()).any(|site| site.bounds.distance(root.translation) < NEAR_M) {
                 continue;
             }
+            let geom = kind.running_gear().geometry();
+            let (half_width, half_pitch) = (geom.model.width / 2.0, geom.pitch / 2.0);
+            let tread = Tread {
+                half_width,
+                half_pitch,
+                thickness: geom.thickness,
+                reach: half_width.hypot(half_pitch) + geom.thickness + self.crumbs.reach,
+            };
+            let sole = Vec3::NEG_Y * geom.model.pin_to_outer;
             let belt = self.belts.entry(entity).or_default();
             // A belt read last frame has a sole for every link; a new one's have no past.
             let seen = belt.soles.len() == frames.count();
@@ -672,10 +668,8 @@ struct Shown<'w, 's> {
             Ref<'static, Visibility>,
         ),
     >,
-    tanks: Query<'w, 's, &'static Transform, With<Tank>>,
+    tanks: Query<'w, 's, (&'static Transform, &'static Kind), With<Tank>>,
     belts: Query<'w, 's, (Entity, &'static BeltFrames, &'static ChildOf)>,
-    /// One running gear, every tank's.
-    geom: Option<Res<'w, RigGeom>>,
     eye: Query<'w, 's, &'static GlobalTransform, With<crate::view::PlayerView>>,
 }
 
@@ -765,12 +759,14 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::battle_mode::Lineup;
     use crate::construction::breakage::{Entry, Event, Lay, RecordJoint};
     use crate::construction::fracture::Footing;
     use crate::construction::tests::shipped_house;
     use crate::construction::view::present_record;
     use crate::debris::PresentationClock;
     use crate::scatter::MapInstance;
+    use crate::track::link_view::{LinkFrame, Stragglers};
 
     /// The shipped house in a view that presents its record at a cursor `age_s` past every entry.
     struct View {
@@ -973,6 +969,67 @@ mod tests {
         // Its foot meets the crumb's top first, which it may yet come to rest on.
         assert!(!shoved(down, half.y + 0.03).0);
         assert!(matches!(shoved(down, 0.03).1, Place::Lost));
+    }
+
+    /// EVERY BELT MEETS SMALL RUBBLE WITH ITS OWN TANK'S SHOE. Read off another kind's running gear, a
+    /// narrow belt throws bricks that lie clear of it, a wide one drives over bricks and leaves them
+    /// lying, and a sole meets them higher or lower than it is drawn.
+    #[test]
+    fn every_belt_meets_a_crumb_with_its_own_tanks_shoe() {
+        let house = shipped_house();
+        let mut view = View::new(&house, 0.0);
+        // Fixture: every kind's tank at the house's own root, level, each on a belt of one flat
+        // shoe under it and two that close the loop over it. A belt is read near a broken
+        // construction alone, so a row of tanks would leave its reach.
+        let kinds = Lineup::of_every_shipped_kind();
+        let belts: Vec<(Entity, &Kind)> = (kinds.kinds())
+            .map(|kind| {
+                let half_pitch = kind.running_gear().geometry().pitch / 2.0;
+                let mut frames = BeltFrames::new(LinkFrame::default(), 0.0, 3);
+                frames.fit(
+                    &[
+                        Vec2::new(-half_pitch, 0.0),
+                        Vec2::new(half_pitch, 0.0),
+                        Vec2::Y,
+                    ],
+                    0.0,
+                    2.0 * half_pitch,
+                    Stragglers::Keep,
+                );
+                let tank = (Tank, kind.share(), Transform::IDENTITY);
+                let tank = view.world.spawn(tank).id();
+                (view.world.spawn((frames, ChildOf(tank))).id(), kind)
+            })
+            .collect();
+        let blocks = &house.layout.blocks;
+        let size = |c: usize| (blocks[c].max - blocks[c].min).element_product();
+        let largest = (0..blocks.len())
+            .filter(|&c| {
+                Broke::Chunk(c, Isometry3d::IDENTITY)
+                    .matter(&house)
+                    .is_some()
+            })
+            .max_by(|&a, &b| size(a).total_cmp(&size(b)))
+            .expect("the house has brickwork");
+        let crushed = Event::Crushed(largest as u16, Lay::of(Vec3::Y * 5.0, Quat::IDENTITY));
+        let crumbs = view.show(&[crushed]).0;
+        let half = crumbs.first().expect("it leaves its units").half;
+        view.show(&[]); // A frame reads its belts before its own crumbs fall.
+
+        let rubble = view.world.resource::<Rubble>();
+        for (entity, kind) in belts {
+            let model = &kind.running_gear().geometry().model;
+            // Whether a crumb `aside` of the sole's middle line and `below` it is met.
+            let met = |aside: f32, below: f32| {
+                let at = Vec3::new(aside, -model.pin_to_outer - below, 0.0);
+                rubble.belts[&entity].touch(at, half).is_some()
+            };
+            let (edge, id) = (model.width / 2.0 + half.x, kind.id());
+            assert!(met(edge - 0.001, 0.0), "{id}: at its side edge");
+            assert!(!met(edge + 0.001, 0.0), "{id}: clear of its side edge");
+            assert!(met(0.0, half.y - 0.001), "{id}: under its sole");
+            assert!(!met(0.0, half.y + 0.001), "{id}: clear of its sole");
+        }
     }
 
     /// AN OPENED JOINT RAISES ITS MORTAR'S DUST ONCE, WHICHEVER EVENTS OPENED IT, AND SHEDS NO CRUMB. A

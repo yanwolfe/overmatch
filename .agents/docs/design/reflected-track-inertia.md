@@ -63,7 +63,7 @@ require a DERIVED link assembly mass of about 145.98 kg to recover it, against t
 | Full-service brake deceleration (m/s^2) | 2.15730 | 2.88723 |
 | Full-throttle no-slip acceleration in top gear at peak torque (m/s^2) | 0.50377 | 0.66809 |
 
-Braking follows `TrackGear::braking_deceleration`: the material-pair force cap exceeds the
+Braking follows `Drivetrain::braking_deceleration`: the material-pair force cap exceeds the
 service-brake capacity here, so force is the sheet's two brakes. The DERIVED gain is 33.84%.
 For the acceleration row the straight, flat, no-slip operating point has no rolling or external
 resistance. Full fuel releases compression drag. The crank remains locked to the belt, so
@@ -79,7 +79,7 @@ against 2.88723 m/s^2 before, exactly the change from the added denominator mass
 ## Verification
 
 The class tests isolate every wheel family and link mass, refuse missing/invalid moments and
-unrepresentable side totals, and build the real `TrackGear` from a doubled-link-mass sheet to
+unrepresentable side totals, and build a real kind's `Drivetrain` from a doubled-link-mass sheet to
 check the derived braking change. FIXTURE numbers remain under `cfg(test)`.
 
 MEASURED final batch: **532 passed, 0 failed, 8 ignored**, selected by `track spec headless_test

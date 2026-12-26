@@ -32,6 +32,8 @@ mod ballistics;
 /// The §13.6 ray fuzzer's bake-scale entry point (`cargo run --bin ballistic_fuzzer`). The gate
 /// itself also rides `cargo test` at CI scale — see `ballistics::fuzz`.
 pub use ballistics::fuzz::run_ballistic_fuzzer;
+/// The Battle mode's data and the lineup every composition takes its tanks from.
+mod battle_mode;
 #[cfg(feature = "bitprobe")]
 mod bitprobe;
 #[cfg(feature = "bitprobe")]
@@ -88,6 +90,8 @@ mod firecontrol;
 /// the fixed clock.
 mod flow;
 mod frame_cost;
+/// The tank a player brings to a match, and its file.
+mod garage;
 /// Runtime ADR-0035 certificate: read `<id>.lod.json`, fingerprint the trio, attach coincident
 /// one `VisibilityRange` sibling per certified primitive rung. Belts swap one mesh handle instead
 /// (`track::link_view`). Render selection consumes build measurements without Rust transcription.
@@ -114,6 +118,9 @@ mod hud;
 mod hull_marks;
 /// A data file's table keyed by name, refusing a duplicated key at parse.
 mod keyed_map;
+/// A kind of tank: everything one tank folder says, finished before play. Every tank carries its
+/// own (`.agents/docs/design/tank-kinds.md`).
+mod kind;
 /// Capture-plan LOD inspection: certified fine/coarse shoe pairs at each reachable switch range.
 mod lod_showcase;
 /// Select/parse `assets/maps/<id>/level.json` once: terrain, placements and export coordinates.
@@ -240,8 +247,8 @@ pub mod track;
 /// shader. View only (ADR-0014), client-local, mounted by the track view. See the module doc.
 mod track_prints;
 /// Track/suspension dev tool (`bin/track_sandbox`), public for the binary and outside `GamePlugin`.
-/// Loads the selected tank's real blueprint/marker-derived running gear, then overlays live-tuned
-/// cast/route/contact gizmos on a driving hull. Also owns suspension inspection.
+/// Drives the tank kind its scene file names, live-tuned, under cast/route/contact gizmos. Also owns
+/// suspension inspection.
 #[cfg(feature = "dev_ui")]
 pub mod track_sandbox;
 /// Load both bundled Barlow Condensed weights once into `ui_font::UiFonts` for client `Text` spawners,
@@ -260,6 +267,8 @@ mod vfx;
 /// separate pixel-budget tuning.
 /// Every windowed root mounts it; headless roots have no view.
 mod view;
+/// The warm-up: every pipeline a match draws with, built behind the loading screen.
+mod warm_up;
 mod world;
 
 /// Shared `DefaultPlugins`: [`assets::asset_root`] and [`client_render_plugin`].
@@ -456,8 +465,7 @@ mod drive_row_tests {
     use super::*;
     use track::transmission::{DriveReadout, TransmissionState};
 
-    /// Both clients share this row: `P` means park, missing readout hides gear/rpm but retains
-    /// horizontal ground speed.
+    /// Both clients share this row: a chosen gear, `P` for park, and the horizontal ground speed.
     #[test]
     fn standard_drive_row_format_is_shared_and_compact() {
         fn fields(row: String) -> Vec<String> {
@@ -467,45 +475,38 @@ mod drive_row_tests {
         let mut state = TransmissionState {
             gear: 1,
             park: true,
-            ..TransmissionState::stopped()
+            ..TransmissionState::from_spec(&track::drive_fixture::lab_tp())
         };
         let mut operating = DriveReadout {
             rpm: 2_600.0,
-            gear_label: "F1".to_string(),
+            gear_label: Some("F1".to_string()),
         };
         assert_eq!(
-            fields(drive_hud::standard_drive_row(
-                Some((&state, &operating)),
-                speed_mps
-            )),
+            fields(drive_hud::standard_drive_row(&state, &operating, speed_mps)),
             ["Gear", "F1P", "RPM", "2.6k", "Speed", "45", "km/h"]
         );
 
         state.park = false;
         state.gear = 8;
-        operating.gear_label = "F8".to_string();
+        operating.gear_label = Some("F8".to_string());
         assert_eq!(
-            fields(drive_hud::standard_drive_row(
-                Some((&state, &operating)),
-                speed_mps
-            )),
+            fields(drive_hud::standard_drive_row(&state, &operating, speed_mps)),
             ["Gear", "F8", "RPM", "2.6k", "Speed", "45", "km/h"]
         );
 
         state.gear = 2;
         state.reverse = true;
-        operating.gear_label = "R2".to_string();
+        operating.gear_label = Some("R2".to_string());
         assert_eq!(
-            fields(drive_hud::standard_drive_row(
-                Some((&state, &operating)),
-                speed_mps
-            )),
+            fields(drive_hud::standard_drive_row(&state, &operating, speed_mps)),
             ["Gear", "R2", "RPM", "2.6k", "Speed", "45", "km/h"]
         );
+        // At rest with no gear chosen, the one the tank stopped in is not shown.
+        state.park = true;
+        operating.gear_label = None;
         assert_eq!(
-            fields(drive_hud::standard_drive_row(None, speed_mps)),
-            ["Speed", "45", "km/h"],
-            "with no readout the row retains speed and omits the gear and rpm fields"
+            fields(drive_hud::standard_drive_row(&state, &operating, 0.0)),
+            ["Gear", "P", "RPM", "2.6k", "Speed", "0", "km/h"]
         );
         assert_eq!(
             drive_hud::horizontal_ground_speed(Vec3::new(3.0, 99.0, 4.0)),
@@ -683,12 +684,7 @@ impl Plugin for SimPlugin {
             // Shared oracle built from `TerrainMap` for sim forces and client track views
             // on server, offline and net client.
             track::terrain_plugin,
-            // Register `.tank.ron` loading before `tank` requests it (ADR-0010).
-            spec::plugin,
-            // The trio's certificate, and the fingerprint of the ONE artifact both ends walk
-            // (`<id>.sim.glb`). Mounted before `bake`, which opens that artifact.
-            geometry_lod::sim_plugin,
-            bake::plugin,
+            (bake::plugin, kind::plugin, battle_mode::plugin),
             tank::sim_plugin,
             // Put commands on every tank and consume latched edges each tick.
             command::core_plugin,
@@ -777,8 +773,7 @@ impl Plugin for ClientPlugin {
             // pose (view-only, ADR-0014 — the server never mounts this).
             track::view_plugin,
         ));
-        // The live view, the render half of the certificate (the view artifact's fingerprint, the
-        // chain resolution and the two range writers), and the render half of ballistics (the shell
+        // The live view, the tanks' levels of detail, and the render half of ballistics (the shell
         // glb, the tracer streak, and the visibility a hold draws with — never mounted by
         // `SimPlugin`, which births a bare shell). Separate call — the tuple above is at bevy's
         // 15-plugin arity limit.
@@ -787,7 +782,7 @@ impl Plugin for ClientPlugin {
         // a windowed root that mounts a ladder without it has a terrain layer that never reselects.
         app.add_plugins((
             view::plugin,
-            geometry_lod::view_plugin,
+            geometry_lod::plugin,
             // Each tank's surface: its materials' visuals under the livery (view-only, ADR-0014).
             tank_surface::plugin,
             ballistics::view_plugin,
@@ -796,7 +791,7 @@ impl Plugin for ClientPlugin {
             // The small rubble they shed (view-only, ADR-0014).
             construction::view::crumbs::plugin,
         ));
-        app.add_plugins(drive_hud::plugin);
+        app.add_plugins((drive_hud::plugin, warm_up::plugin));
         // The pen cam's shooter corner over the player's own hits (view-only; the store it reads
         // is mounted by `GamePlugin`).
         app.add_plugins(damage_cam::pen_cam::game::plugin);
@@ -868,8 +863,9 @@ impl Plugin for NetClientPlugin {
         // Both LOD ladders require `view`; see `ClientPlugin`.
         app.add_plugins((
             view::plugin,
-            geometry_lod::view_plugin,
+            geometry_lod::plugin,
             tank_surface::plugin,
+            warm_up::plugin,
         ));
         app.add_plugins((
             // The render half of ballistics (see `ClientPlugin`): the shell glb, the tracer streak

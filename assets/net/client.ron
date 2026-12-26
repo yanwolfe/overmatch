@@ -4,4 +4,5 @@
     reconnect_step_s: (0.5, Taste("connection UX: mild retry growth while a server recovers")),
     reconnect_cap_s: (5.0, Taste("connection UX: keep checking a down server at least this often; direct links retry indefinitely")),
     unanswered_after_attempts: (3, Taste("joining UX: after repeated unanswered connects, report the server as not answering; a server of another build answers with its cause instead, while an undecryptable token still goes unanswered")),
+    late_round_s: (3.0, Taste("the game's damage-model presentation: a round announced later than this is not drawn, as a player no longer ties it to its shot; a younger one is caught up along its path")),
 )

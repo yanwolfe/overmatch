@@ -32,7 +32,7 @@ pub(crate) mod potency;
 mod stage;
 mod timeline;
 mod view;
-pub(crate) mod warm;
+mod warm;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -140,17 +140,18 @@ pub(crate) fn spawn_corner_for_layout_test(world: &mut World) -> Entity {
 #[derive(Component, Default, Clone, Copy)]
 pub struct WorldViewer;
 
-/// The materials the stage draws with, and the render world's pass that draws the fields' depth
-/// pictures they read. Each material's specimens are [`warm`]'s; the pass queues its one pipeline
-/// at startup itself.
-pub(super) fn materials(app: &mut App) {
+/// The materials the stage draws with, their specimens for the warm-up ([`warm`]), and the render
+/// world's pass that draws the fields' depth pictures they read, which queues its one pipeline at
+/// startup itself.
+pub(crate) fn materials(app: &mut App) {
     app.add_plugins((
         MaterialPlugin::<material::GlowMaterial>::default(),
         MaterialPlugin::<material::OutlineMaterial>::default(),
         MaterialPlugin::<material::SliceMaterial>::default(),
         MaterialPlugin::<look::LookMaterial>::default(),
         MaterialPlugin::<look::BeltLookMaterial>::default(),
-    ));
+    ))
+    .add_observer(warm::show_specimens);
     picture::render(app);
 }
 

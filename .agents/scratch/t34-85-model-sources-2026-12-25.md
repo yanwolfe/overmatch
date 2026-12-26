@@ -7,6 +7,10 @@ viewers. Prices are of 25 December 2026.
 **DERIVED** = worked out here or by a checker. **By eye** = read off a picture. Why this tank and what
 it must do in the game: `.agents/scratch/second-tank-2026-12-25.md`.
 
+**Superseded sizes:** where this sheet and `t34-85-measurements-2026-12-25.md` (three scans and the base against the drawings) or
+`t34-85-blueprints-2026-12-25.md` (factory drawings of 1944) differ, those two win. The turret outline and its place on the hull are
+settled there: axis 1257 mm behind the first axle, casting 2735 long, 1950 wide at the gun pivot, roof 840 above the hull roof.
+
 ## 1. Recommendation
 
 **Model a Factory No. 183 (Nizhny Tagil) T-34-85 of January to April 1945.**

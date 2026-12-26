@@ -1,0 +1,175 @@
+# The T-34-85 (Factory No. 183, January to April 1945) for measure.py and show.py: the worked example.
+# Millimetres and degrees. Y ahead, X right, Z up; Y = 0 midway between first and last axle, ground at 0.
+# WRITTEN = on a drawing or in a manual; MEASURED = by these tools; CHOICE = nothing settles it.
+name = "T-34-85"
+roof = 1554                 # WRITTEN (T-34/76 sheet): hull roof above ground; sources are raised to it in the pictures
+ring = [0, 595]             # MEASURED: turret axis, two scans 1 mm apart
+
+[wheels]
+axles = [1852.5, 917.5, -112.5, -982.5, -1852.5]    # WRITTEN gaps 935 / 1030 / 870 / 870. Their sum, 3705, is the one length everything is scaled to
+radius = 415                # WRITTEN
+shoe = 35                   # MEASURED on the base's own track: tyre to ground. No source states it
+tyre_width = 150            # WRITTEN
+tyre_x = [1000, 1480]       # sideways, where the treads are; one pair a wheel when they interleave
+face_x = [1200, 1600]       # sideways, where the tyre's outer face is
+
+# ---- sources. All four CC BY 4.0. `file` is under --sources; the page is where it was downloaded
+[sources.base]              # "T-34-85" by KCISA, a modelled tank: came 7.6 % too big
+page = "https://sketchfab.com/3d-models/t-34-85-687b54c5b6a44a398e2db5afc565819c"
+file = "models/base.glb"
+scan = false
+colour = [0.30, 0.32, 0.30]
+nose_deg = 0                # `look`: the file's own direction of the nose, degrees from its +X
+metres_per_unit = 1.0       # `look`: rough
+guess = { axles = [1.057, 0.037, -1.053, -1.993, -2.933], height = 0.463, middle = 0.0 }     # `wheels`: rough metres
+pitch = 0.35                # nose down: what makes its level turret roof read 0 in `planes`
+roll = 0
+roof = 1525                 # its hull roof above ground
+ring = [0, 592]             # `circles`
+turret_material = "M_T34_Turret"
+
+[sources.scan_a]            # crisp all round, but warped: its right edge runs from 1511 at the bow to 1610 at the stern
+page = "https://sketchfab.com/3d-models/tank-t-34-85-raw-scan-81c27bb3b22b4a0aa329175cd22d6976"
+file = "models/scan_a.glb"
+scan = true
+colour = [0.835, 0.369, 0.0]
+nose_deg = -41
+metres_per_unit = 0.142
+guess = { axles = [2.006, 0.981, -0.154, -1.109, -2.069], height = 0.55, middle = 0.06 }
+fill = 120                  # triangles with a longer edge are holes the scanning program closed by guess
+pitch = 0.95
+roll = 0.36
+roof = 1496
+ring = [8.5, 595.5]
+yaw = -4.5                  # `turn`: its turret stood 4.5 degrees to the left
+
+[sources.scan_b]            # good hull and upper turret walls; no front fenders, guessed turret roof
+page = "https://sketchfab.com/3d-models/t-3485-tank-980b9bf5fc95480bbea21605846a5597"
+file = "models/scan_b.glb"
+scan = true
+colour = [0.0, 0.447, 0.698]
+nose_deg = 90
+metres_per_unit = 16.8
+guess = { axles = [0.837, -0.103, -1.153, -2.023, -2.893], height = 2.29, middle = -1.2 }
+fill = 70
+pitch = 0.10
+roll = -0.20
+roof = 1516
+ring = [10.8, 594.8]
+yaw = 3.0
+
+[sources.scan_c]            # the coarsest; the only one with the joining beam on the nose
+page = "https://sketchfab.com/3d-models/t-34-85-71442c66ad92427c98a14ddd7206cc91"
+file = "models/scan_c.glb"
+scan = true
+colour = [0.0, 0.62, 0.451]
+nose_deg = 180
+metres_per_unit = 0.34
+guess = { axles = [2.303, 1.383, 0.363, -0.49, -1.357], height = 0.80, middle = 0.0 }
+fill = 45
+pitch = 0.35
+roll = 0
+roof = 1518
+ring = [-15, 619.5]
+yaw = -0.7
+
+[sources.ours]              # the hull build_hull.py made, measured like the rest
+file = "hull.blend:Tank"
+true_size = true
+scan = false
+colour = [0.75, 0.1, 0.1]
+roof = 1554
+ring = [0, 595]
+
+# ---- where to look for each plate: x, y, z ranges; `lean` from vertical as expected, + looks up
+[plates]
+upper_bow    = { faces = "front", lean = 60,  box = [[-950, 950], [1620, 2860], [700, 1450]] }
+lower_bow    = { faces = "front", lean = -60, box = [[-850, 850], [2380, 2900], [330, 640]] }
+upper_side_R = { faces = "right", lean = 40,  box = [[900, 1350], [-1900, 1500], [1100, 1450]] }
+upper_side_L = { faces = "left",  lean = 40,  box = [[-1350, -900], [-1900, 1500], [1100, 1450]] }
+upper_rear   = { faces = "rear",  lean = 48,  box = [[-950, 950], [-2920, -2200], [900, 1500]] }
+lower_rear   = { faces = "rear",  lean = -45, box = [[-850, 850], [-2920, -2500], [420, 840]] }
+turret_roof  = { faces = "up", box = [[-620, 620], [-600, 1250], [2250, 2500]] }
+
+[edges]
+roof_front = { plate = "upper_bow", end = "top", box = [[-900, 900], [1300, 2000], [1150, 1620]] }
+
+[corners]                   # two plates that meet
+nose = ["upper_bow", "lower_bow"]
+stern = ["upper_rear", "lower_rear"]
+
+[lengths]
+over_plates = ["nose", "stern"]
+
+[circles]
+ring     = { axis = "z", at = [0, 600], radius = [920, 1020], heights = [1510, 1700, 40] }          # the turret's collar
+idler    = { axis = "x", at = [2570, 700], radius = [200, 290], side = [950, 1500] }
+sprocket = { axis = "x", at = [-2620, 600], radius = [270, 360], side = [950, 1500] }
+
+[widths]
+fenders = { heights = [1000, 1160], within = 1700, stations = [-2600, 2600, 400] }
+
+[turret]                    # heights above the hull roof
+turn_heights = [350, 450, 550, 650, 750]
+heights = [100, 200, 300, 460, 500, 600, 700, 800]
+reach = [500, 1750]         # radii that can be the casting
+gun_half_deg = 10           # bearings either side of the nose left to the gun
+ignore = [
+  { below = 150, behind = 660 },                                                                    # the engine deck stands in front
+  { below = 350, outside = 1070, behind = 1580, sources = ["scan_a", "scan_b", "scan_c"] },         # fuel drums and guessed surface
+  { below = 650, bearings = [252, 288], sources = ["scan_c"] },                                     # a gap
+]
+
+# ---- drawings: `box` the view's pixels on the sheet, `pin` the pixel that belongs at the place `at`, `turn` the sheet's own tilt,
+#      `blank` pixel boxes with lettering, `view` the camera it is laid over in, `height` of a level cut above the hull roof
+[drawings.turret_side_section]
+file = "drawings/turret_183_1944.jpg"       # WRITTEN 1646 and 1742 give the scale; its written 440 asks for 1.7 % more height
+box = [20, 5, 736, 312]
+mm_per_px = 4.21
+pin = [327.3, 265.1]
+at = [0, 595, 1591]                         # the drawn roof on the base's roof, 842 above ours
+right = [0, -1, 0]
+up = [0, 0, 1]
+turn = -0.25
+view = "turret_left"
+
+[drawings.turret_level_section]             # not stretched: `sheet --circle` finds its circles round within 0.3 %
+file = "drawings/turret_183_1944.jpg"
+box = [0, 321, 736, 833]
+mm_per_px = 4.24                            # WRITTEN 1690 bolt circle
+pin = [327.7, 565.2]
+at = [0, 595, 2031]
+right = [0, -1, 0]
+up = [1, 0, 0]
+turn = -0.15
+view = "turret_top"
+height = 460
+
+[drawings.bow_plate]
+file = "drawings/bow_plate_34-28-376.jpg"
+box = [102, 45, 1890, 1160]
+mm_per_px = 1.4262                          # WRITTEN 344 and 390; they differ by 0.8 %
+pin = [996.5, 53]
+at = [0, 1492, 1559]                        # its top edge on the front edge of the roof, 6 clear of the plate
+right = [-1, 0, 0]
+up = [0, -0.8644, 0.5027]
+blank = [[102, 700, 368, 1160], [1625, 690, 1890, 1160], [102, 45, 235, 60]]
+view = "bow_square"
+
+[drawings.later_plan_side]                  # drawn after the war: compare, never trace
+file = "drawings/later_plan_1944-45.jpg"
+box = [600, 118, 2872, 962]
+mm_per_px = 3.5655                          # by the wheelbase
+pin = [1499.8, 955]
+at = [0, 1852.5, 0]
+right = [0, -1, 0]
+up = [0, 0, 1]
+turn = -0.15
+blank = [[950, 118, 1365, 212], [2290, 118, 2872, 452], [2430, 450, 2872, 482], [2230, 118, 2280, 285], [600, 200, 700, 962], [700, 235, 850, 962], [850, 275, 1000, 962], [1000, 312, 1165, 620], [1000, 620, 1140, 962], [1140, 870, 1215, 962]]
+view = "side_left"
+
+# ---- cameras beyond the seven that every tank gets (side, side_left, front, rear, top, three_quarter, rear_three_quarter)
+[views]
+bow_square  = { at = [0, 2130, 1180], from = [0, 0.5, 0.866], width = 3500 }
+turret_left = { at = [0, 1000, 1750], from = [-1, 0, 0], width = 5200 }
+turret_top  = { at = [0, 1000, 2000], from = [0, 0, 1], up = [1, 0, 0], width = 5200 }

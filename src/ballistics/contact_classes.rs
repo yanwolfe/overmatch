@@ -1,9 +1,9 @@
 //! The game's damage model, how a round moves across armour, game state only: what the contact walk
 //! does per geometric class, on real shots through the real march ([`resolve::decide`] behind
 //! [`resolve::at_first_touch`]). A measurement, run on demand; nothing here passes or fails on a
-//! number, and the shipped tank is its fixture, never its spec:
+//! number, and the shipped tanks are its fixtures, never its spec:
 //!
-//! `scripts/serial-cargo test --lib --features dev_ui,bitprobe contact_classes_on_the_shipped_hull -- --ignored --nocapture`
+//! `scripts/serial-cargo test --lib --features dev_ui,bitprobe contact_classes_on_every_shipped_hull -- --ignored --nocapture`
 //!
 //! Its tables replace the block between [`TABLES_BEGIN`] and [`TABLES_END`] of [`RECORD`]; a rerun
 //! reproduces the aims from [`SEED`].
@@ -36,7 +36,6 @@ use super::fuzz::PROBE_TANK_AT;
 use super::mechanism::SolidShot;
 use super::walk::{Begin, DiscFrame, Shot};
 use super::*;
-use crate::tank::{TankTemplate, spawn_headless_tank};
 
 /// The record the sweep's tables land in, from the manifest directory.
 const RECORD: &str = ".agents/scratch/research/contact-classes-2026-11-03.md";
@@ -361,37 +360,11 @@ fn face(sample: usize, hit: &walk::FaceHit, from: Vec3, axis: Vec3, run_primitiv
 
 // --- The range -----------------------------------------------------------------------------------
 
-#[derive(Resource)]
-struct Mount(RigidBody);
-
-#[derive(Resource)]
-struct Mounted(Entity);
-
-fn mount_tank(
-    mut commands: Commands,
-    template: Res<TankTemplate>,
-    mount: Res<Mount>,
-    mounted: Option<Res<Mounted>>,
-) {
-    if mounted.is_some() {
-        return;
-    }
-    let tank = spawn_headless_tank(
-        &mut commands,
-        &template,
-        (
-            Transform::from_translation(PROBE_TANK_AT),
-            Name::new(template.spec().display_name.clone()),
-            mount.0,
-        ),
-    );
-    commands.insert_resource(Mounted(tank));
-}
-
-/// The sim as it ships (march, collider motion, fixed tick) around the shipped tank. No damage
+/// The sim as it ships (march, collider motion, fixed tick) around one shipped tank. No damage
 /// plugin: an emptied pool has no consequence here, and every shot starts from full pools.
 struct Range {
     app: App,
+    tank: &'static crate::kind::Kind,
     mount: RigidBody,
     root: Entity,
     /// The unrelated moving body of a kinematic range.
@@ -399,14 +372,14 @@ struct Range {
 }
 
 impl Range {
-    fn new(mount: RigidBody) -> Self {
-        Self::on(mount, None)
+    fn new(tank: &'static crate::kind::Kind, mount: RigidBody) -> Self {
+        Self::on(tank, mount, None)
     }
 
     /// The range over `ground`, which the march reads as it reads any live map's, or over none.
     /// Only a kinematic range without ground carries the decoy: on a map it would stand in the
     /// shots' way.
-    fn on(mount: RigidBody, ground: Option<HeightGrid>) -> Self {
+    fn on(tank: &'static crate::kind::Kind, mount: RigidBody, ground: Option<HeightGrid>) -> Self {
         let decoyed = mount == RigidBody::Kinematic && ground.is_none();
         let mut app = App::new();
         if let Some(ground) = ground {
@@ -421,24 +394,25 @@ impl Range {
         .init_asset::<Mesh>()
         .insert_resource(TimeUpdateStrategy::ManualDuration(TICK))
         .insert_resource(RetainSpentShells(true))
-        .insert_resource(Mount(mount))
-        .add_plugins((crate::bake::plugin, sim_plugin))
-        .add_systems(Update, mount_tank);
+        .add_plugins(sim_plugin);
         while app.plugins_state() == bevy::app::PluginsState::Adding {
             std::thread::sleep(Duration::from_millis(1));
         }
         app.finish();
         app.cleanup();
-        for _ in 0..16 {
-            app.update();
-            if app.world().get_resource::<Mounted>().is_some() {
-                break;
-            }
-        }
+        let world = app.world_mut();
+        let root = tank.spawn(
+            &mut world.commands(),
+            (
+                Transform::from_translation(PROBE_TANK_AT),
+                Name::new(tank.sheet().display_name.clone()),
+                mount,
+            ),
+        );
+        world.flush();
         for _ in 0..8 {
             app.update();
         }
-        let root = app.world().resource::<Mounted>().0;
         app.insert_resource(ContactLog {
             notes: Mutex::new(Vec::new()),
             restart_disagreements: AtomicUsize::new(0),
@@ -462,6 +436,7 @@ impl Range {
         });
         Self {
             app,
+            tank,
             mount,
             root,
             decoy,
@@ -547,7 +522,7 @@ impl Range {
                         .map(|text| (*text).to_owned())
                 })
                 .unwrap_or_else(|| "a panic with no message".to_owned());
-            *self = Range::new(self.mount);
+            *self = Range::new(self.tank, self.mount);
             return Flown {
                 notes: Vec::new(),
                 burst: false,
@@ -1231,6 +1206,8 @@ const OUTCOME_HEAD: &str = "| | n | no contact | skid | Held | zero-turn rest | 
 
 /// What the sweep gathered, for its tables.
 struct Sweep<'a> {
+    /// The folder of the tank flown at.
+    tank: &'a str,
     rows: &'a [Row],
     arms: &'a [Arm],
     groups: &'a [f32],
@@ -1251,6 +1228,7 @@ struct Sweep<'a> {
 )]
 fn tables(sweep: &Sweep<'_>) -> String {
     let &Sweep {
+        tank,
         rows,
         arms,
         groups,
@@ -1276,9 +1254,9 @@ fn tables(sweep: &Sweep<'_>) -> String {
 
     writeln!(
         w,
-        "All tables MEASURED on the shipped hull (the fixture), edit-profile test binary, seed \
-         `{SEED:#x}`, up to {} aims per class, obliquity and calibre. Calibres fired: {}. Rounds: \
-         {}. Speeds: muzzle and {SPENT_SHARE} of it (fixture). Phase: uniform per aim.\n",
+        "**Hull `{tank}`.** All tables from here to the next hull's MEASURED on it, edit-profile \
+         test binary, seed `{SEED:#x}`, up to {} aims per class, obliquity and calibre. Calibres \
+         fired: {}. Rounds: {}. Speeds: muzzle and {SPENT_SHARE} of it (fixture). Phase: uniform per aim.\n",
         effort.per_cell,
         groups
             .iter()
@@ -2150,13 +2128,14 @@ fn flat_patches(triangles: &[WorldTriangle], calibre: f32, laws: &walk::WalkLaws
 
 /// The moving-target and unrelated-motion arms, as a Markdown section, with the rows they flew.
 fn motion_arms(
+    tank: &'static crate::kind::Kind,
     arms: &[Arm],
     groups: &[f32],
     aims: &[Aim],
     effort: Effort,
     defects: &mut Vec<String>,
 ) -> (String, Vec<Row>) {
-    let mut range = Range::new(RigidBody::Kinematic);
+    let mut range = Range::new(tank, RigidBody::Kinematic);
     let mut out = String::new();
     let mut rows = Vec::new();
     let w = &mut out;
@@ -2366,14 +2345,14 @@ fn repro(arm: &Arm, class: Class, birth: Vec3, post: Vec3, message: &str) -> Str
     )
 }
 
-/// Fly the sweep at `effort` and return its tables.
+/// Fly the sweep at `tank` at `effort` and return its tables.
 #[expect(
     clippy::too_many_lines,
     reason = "one seeded order: the aims, the sweep, the gap's speeds and the motion arms share it"
 )]
-fn measure(effort: Effort) -> String {
+fn measure(tank: &'static crate::kind::Kind, effort: Effort) -> String {
     let began = Instant::now();
-    let mut range = Range::new(RigidBody::Static);
+    let mut range = Range::new(tank, RigidBody::Static);
     let triangles = range
         .app
         .world_mut()
@@ -2581,12 +2560,13 @@ fn measure(effort: Effort) -> String {
         began.elapsed().as_secs_f32()
     );
 
-    let (motion, moving_rows) = motion_arms(&arms, &groups, &aims, effort, &mut defects);
+    let (motion, moving_rows) = motion_arms(tank, &arms, &groups, &aims, effort, &mut defects);
     rows.extend(moving_rows);
     println!("motion arms done: {:.0} s", began.elapsed().as_secs_f32());
 
     let mesh = flat_patches(&triangles, groups[0], &walk::WalkLaws::default());
     let out = tables(&Sweep {
+        tank: tank.id(),
         rows: &rows,
         arms: &arms,
         groups: &groups,
@@ -2628,22 +2608,32 @@ fn write_record(tables: &str) {
 #[test]
 #[ignore = "a measurement's smoke run, run on demand"]
 fn contact_classes_smoke() {
-    measure(Effort {
-        per_cell: 2,
-        candidates: 256,
-        moving: 1,
-    });
+    for tank in crate::kind::shipped_kinds() {
+        measure(
+            tank,
+            Effort {
+                per_cell: 2,
+                candidates: 256,
+                moving: 1,
+            },
+        );
+    }
 }
 
-/// The measurement: real shots through the real march per geometric class, its tables in the record.
+/// The measurement: real shots through the real march per geometric class at every shipped hull, its
+/// tables in the record, hull after hull.
 #[test]
 #[ignore = "a measurement, run on demand"]
-fn contact_classes_on_the_shipped_hull() {
-    write_record(&measure(Effort {
+fn contact_classes_on_every_shipped_hull() {
+    let effort = Effort {
         per_cell: 24,
         candidates: 4096,
         moving: 5,
-    }));
+    };
+    let tables: Vec<String> = crate::kind::shipped_kinds()
+        .map(|tank| measure(tank, effort))
+        .collect();
+    write_record(&tables.join("\n"));
 }
 
 // --- Reach on a real map -------------------------------------------------------------------------
@@ -2896,15 +2886,15 @@ impl Range {
                 *reach.panics.entry(Reach::panic_kind(&message)).or_default() += 1;
                 reach.flights += flown;
                 println!("PANIC\t{stance:?}\t{muzzle:?}\t{headings:?}");
-                *self = Range::on(self.mount, Some(ground.clone()));
+                *self = Range::on(self.tank, self.mount, Some(ground.clone()));
             }
         }
     }
 }
 
 /// How often a player can meet a march panic: every fired round from a muzzle at range over the
-/// shipped ground at a still and a moving hull, seeded by `REACH_SLICE`. A measurement, never a
-/// gate; one line per round and hull state, summed across slices by the record:
+/// shipped ground at each shipped hull, still and moving, seeded by `REACH_SLICE`. A measurement,
+/// never a gate; one line per hull, round and hull state, summed across slices by the record:
 ///
 /// `REACH_SLICE=0 scripts/serial-cargo test --lib --features dev_ui,bitprobe panic_reach_on_shipped_ground -- --ignored --nocapture`
 #[test]
@@ -2915,60 +2905,73 @@ fn panic_reach_on_shipped_ground() {
     });
     let ground = crate::terrain_grid::tests::shipped_grid();
     let registry = crate::guns::GunRegistry::shipped();
-    let mut seed = SEED ^ slice.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    let mut range = Range::on(RigidBody::Kinematic, Some(ground.clone()));
-    for (gun, key, round) in registry.fired_rounds() {
-        let (want, shots) = if round.flying.caliber < resolve::DISC_MIN_CALIBER {
-            REACH_LINE
-        } else {
-            REACH_DISC
-        };
-        for moving in [false, true] {
-            let mut reach = Reach::default();
-            while reach.flights < want {
-                range.volley(&round, moving, shots, &ground, &mut seed, &mut reach);
+    for kind in crate::kind::shipped_kinds() {
+        let tank = kind.id();
+        let mut seed = SEED ^ slice.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut range = Range::on(kind, RigidBody::Kinematic, Some(ground.clone()));
+        for (gun, key, round) in registry.fired_rounds() {
+            let (want, shots) = if round.flying.caliber < resolve::DISC_MIN_CALIBER {
+                REACH_LINE
+            } else {
+                REACH_DISC
+            };
+            for moving in [false, true] {
+                let mut reach = Reach::default();
+                while reach.flights < want {
+                    range.volley(&round, moving, shots, &ground, &mut seed, &mut reach);
+                }
+                let hull = if moving { "moving" } else { "still" };
+                println!(
+                    "MEASURED maximum fields: {} ({tank}, {gun}/{key}, {hull}, {} flights)",
+                    reach.max_fields, reach.flights
+                );
+                println!(
+                    "REACH\t{slice}\t{tank}\t{gun}\t{key}\t{hull}\t{}\t{}\t{:?}",
+                    reach.flights, reach.touched, reach.panics
+                );
             }
-            let hull = if moving { "moving" } else { "still" };
-            println!(
-                "MEASURED maximum fields: {} ({gun}/{key}, {hull}, {} flights)",
-                reach.max_fields, reach.flights
-            );
-            println!(
-                "REACH\t{slice}\t{gun}\t{key}\t{hull}\t{}\t{}\t{:?}",
-                reach.flights, reach.touched, reach.panics
-            );
         }
     }
 }
 
-/// The game's damage model: a cheap field-count sample, one real-muzzle volley per fired round
+/// The game's damage model: a cheap field-count sample, one real-muzzle volley per hull, fired round
 /// and motion arm. Counts are measurements, never pass conditions or per-shot limits.
 #[test]
 #[ignore = "a field-count measurement, run on demand"]
 fn field_counts_from_real_muzzles() {
     let ground = crate::terrain_grid::tests::shipped_grid();
     let registry = crate::guns::GunRegistry::shipped();
-    let mut seed = SEED;
-    let mut range = Range::on(RigidBody::Kinematic, Some(ground.clone()));
-    for (gun, key, round) in registry.fired_rounds() {
-        let shots = if round.flying.caliber < resolve::DISC_MIN_CALIBER {
-            REACH_LINE.1
-        } else {
-            REACH_DISC.1
-        };
-        for moving in [false, true] {
-            let mut reach = Reach::default();
-            range.volley(&round, moving, shots, &ground, &mut seed, &mut reach);
-            println!(
-                "MEASURED field sample: {gun}/{key} moving={moving} flights={} touched={} max_fields={} panics={:?}",
-                reach.flights, reach.touched, reach.max_fields, reach.panics
-            );
+    for kind in crate::kind::shipped_kinds() {
+        let tank = kind.id();
+        let mut seed = SEED;
+        let mut range = Range::on(kind, RigidBody::Kinematic, Some(ground.clone()));
+        for (gun, key, round) in registry.fired_rounds() {
+            let shots = if round.flying.caliber < resolve::DISC_MIN_CALIBER {
+                REACH_LINE.1
+            } else {
+                REACH_DISC.1
+            };
+            for moving in [false, true] {
+                let mut reach = Reach::default();
+                range.volley(&round, moving, shots, &ground, &mut seed, &mut reach);
+                println!(
+                    "MEASURED field sample: {tank} {gun}/{key} moving={moving} flights={} touched={} max_fields={} panics={:?}",
+                    reach.flights, reach.touched, reach.max_fields, reach.panics
+                );
+            }
         }
     }
 }
 
+/// The tank the recorded shots below met: fixture data.
+fn recorded_hull() -> &'static crate::kind::Kind {
+    crate::kind::shipped()
+        .named("tiger_1")
+        .unwrap_or_else(|unknown| panic!("the recorded shots' tank: {unknown}"))
+}
+
 /// Shots that once ended the process, each flown from its birth on its post-step velocity with the
-/// range's tank at its spawn pose. Fixture data.
+/// [`recorded_hull`] at its spawn pose. Fixture data.
 const ONCE_FATAL: &[(&str, [f32; 3], [f32; 3])] = &[
     (
         "kwk36_l56 88mm_AP",
@@ -3094,7 +3097,7 @@ const ONCE_FATAL: &[(&str, [f32; 3], [f32; 3])] = &[
 
 /// A flight frozen at one contact, and the hull's pose under it: ring sample 4 starts inside one
 /// plate, having run 4.06 m in it at 9e-5 rad to its face (MEASURED by trace: two volleys of the
-/// 88 mm AP flown together at the shipped hull on the shipped ground, at 64 Hz, the hull's pose
+/// 88 mm AP flown together at the [`recorded_hull`] on the shipped ground, at 64 Hz, the hull's pose
 /// and the flight read at the contact of the last perforation). Fixture data.
 struct AlongALongFace {
     hull_at: [f32; 3],
@@ -3153,7 +3156,7 @@ fn a_ring_sample_along_a_long_face_restarts_on_its_own_line() {
     // Fixture: metres of flight driven, past the hull from anywhere in it.
     const REACH_M: f32 = 12.0;
     let fixture = &ALONG_A_LONG_FACE;
-    let mut range = Range::new(RigidBody::Kinematic);
+    let mut range = Range::new(recorded_hull(), RigidBody::Kinematic);
     range.stand(Stance {
         at: Vec3::from(fixture.hull_at),
         rotation: Quat::from_array(fixture.hull_rotation),
@@ -3214,7 +3217,7 @@ fn a_ring_sample_along_a_long_face_restarts_on_its_own_line() {
 #[test]
 fn the_shots_that_once_ended_the_process_fly() {
     let registry = crate::guns::GunRegistry::shipped();
-    let mut range = Range::new(RigidBody::Static);
+    let mut range = Range::new(recorded_hull(), RigidBody::Static);
     for (arm, birth, post) in ONCE_FATAL {
         let round = registry
             .fired_rounds()

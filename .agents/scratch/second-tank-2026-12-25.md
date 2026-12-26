@@ -197,7 +197,7 @@ Read directly:
   ancestor; carry-over of each value is an assumption to check. It gives no weight, ratios or speeds.
 
 EXCERPT only, to be opened before any number enters a sheet:
-- [1] Victory Museum, Moscow (weight, crew, five gears): https://victorymuseum.ru/external-navigation/bronetekhnika/38127/
+- [1] Victory Museum, Moscow (opened since: 32 t, crew of five, five gears; 55 rounds, of them 36 high-explosive, 14 armour-piercing, 5 sub-calibre): https://victorymuseum.ru/external-navigation/bronetekhnika/38127/
 - [3] Muzeum Gryf (0.85 kg/cm², 3 850 mm "track length"): https://muzeumgryf.pl/en/eksponaty/t-3485-en/. DERIVED
   check: 32 t over two 500 mm × 3 850 mm tracks is 82 kPa, which agrees.
 - [5] Panther: https://tanks-encyclopedia.com/ww2/germany/panzer-v_panther.php (secondary)

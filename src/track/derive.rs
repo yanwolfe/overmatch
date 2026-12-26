@@ -23,9 +23,8 @@ use bevy::math::Vec3;
 pub const G: f32 = 9.81;
 
 /// The suspension authoring knobs — the runtime mirror of the `.tank.ron` `suspension:`
-/// block (`SuspensionSpec::params` is the seam). The sandbox tweaks these live; the game
-/// reads them once at rig build. Defaults are a plausible Tiger torsion-bar setup (soft,
-/// ~1.2 Hz heave, moderately damped) — the test fixture, not a sourced datum.
+/// block (`SuspensionSpec::params` is the seam). The game reads them once, as a kind is built; the
+/// track sandbox tunes them into another kind.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SuspensionParams {
     /// Heave natural frequency (Hz). The single knob that sets spring softness: lower = softer =
@@ -38,7 +37,9 @@ pub struct SuspensionParams {
     pub bump_stop: f32,
 }
 
+#[cfg(test)]
 impl Default for SuspensionParams {
+    /// FIXTURE DATA: a soft torsion-bar ride, moderately damped.
     fn default() -> Self {
         Self {
             ride_frequency: 1.2,

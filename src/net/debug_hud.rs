@@ -1,5 +1,5 @@
-//! Bottom-right net-client debug panel: ping (RTT), jitter buffer, server tick, FPS, frame time, and the
-//! client's version (`net::CLIENT_VERSION`). Net-only —
+//! Bottom-right net-client debug panel: ping (RTT), jitter, lost ticks, server tick, FPS, frame time,
+//! and the client's version (`net::CLIENT_VERSION`). Net-only —
 //! ping is meaningless in single-player, so this lives in the net module and is mounted solely by
 //! `NetClientPlugin` (never SP, never the headless server). The layout mirrors `crew_ui`'s
 //! top-left status card; colours come from the required UI styling data.
@@ -8,9 +8,10 @@
 //! leaving), shows only over a connected link, and only while the player's `DEBUG PANEL` setting
 //! (`settings::DebugPanel`, on by default during the beta) is on. There is no toggle key.
 //!
-//! Jitter is the completed-tick lateness spread measured by `net::view_clock`.
-//! The placeholder remains until completed stamped ticks exist. Warning/alarm bands are
-//! authored in excess authority tick budgets.
+//! Jitter and lost ticks are the view clock's reading of the ticks that arrived
+//! (`net::view_clock::Delivery`), over the window its own delay is sized on. The placeholder remains
+//! until two ticks have arrived. The worst lateness, which sizes that delay, is not shown: one late
+//! tick would hold it up for the whole window.
 //!
 //! RTT comes from lightyear's `Link::stats` on the connected client entity; FPS/frame time from
 //! `FrameTimeDiagnosticsPlugin`, which is NOT in `DefaultPlugins` and is therefore registered by
@@ -38,8 +39,10 @@ use lightyear_transport::plugin::PacketReceived;
 use crate::flow::{Flow, FlowScoped, InMatchSystems};
 use crate::settings::{DebugPanel, Settings};
 use crate::ui_font::{
-    NET_ALARM, NET_ALARM_EXCESS_TICKS as ALARM_EXCESS_TICKS, NET_DEBUG_REFRESH as REFRESH_INTERVAL,
-    NET_WARN, NET_WARN_EXCESS_TICKS as WARN_EXCESS_TICKS, PANEL_BG, TEXT, TEXT_DIM, UiFonts,
+    NET_ALARM, NET_ALARM_EXCESS_TICKS as ALARM_EXCESS_TICKS, NET_ALARM_JITTER,
+    NET_ALARM_LOST_PERCENT, NET_DEBUG_REFRESH as REFRESH_INTERVAL, NET_WARN,
+    NET_WARN_EXCESS_TICKS as WARN_EXCESS_TICKS, NET_WARN_JITTER, NET_WARN_LOST_PERCENT, PANEL_BG,
+    TEXT, TEXT_DIM, UiFonts,
 };
 
 use super::view_clock::ViewClock;
@@ -145,6 +148,7 @@ fn card_shown(setting: DebugPanel, connected: bool) -> bool {
 enum Metric {
     Ping,
     Jitter,
+    LostTicks,
     ServerTick,
     Fps,
     Frame,
@@ -216,6 +220,7 @@ fn spawn_debug_hud(mut commands: Commands, fonts: Res<UiFonts>) {
             for (metric, label) in [
                 (Metric::Ping, "Ping"),
                 (Metric::Jitter, "Jitter"),
+                (Metric::LostTicks, "Lost ticks"),
                 (Metric::ServerTick, "Server tick"),
                 (Metric::Fps, "FPS"),
                 (Metric::Frame, "Frame"),
@@ -273,42 +278,51 @@ fn spawn_debug_hud(mut commands: Commands, fonts: Res<UiFonts>) {
         });
 }
 
-/// DERIVED excess budgets: jitter uses receipt spread; cadence uses gap less its nominal tick.
-fn excess_colour(excess: Duration, tick: Duration) -> Color {
-    if excess > tick * ALARM_EXCESS_TICKS {
+/// The colour of a value in the band it has reached.
+fn band_colour<T: PartialOrd>(value: T, warn: T, alarm: T) -> Color {
+    if value >= alarm {
         NET_ALARM
-    } else if excess >= tick * WARN_EXCESS_TICKS {
+    } else if value >= warn {
         NET_WARN
     } else {
         TEXT
     }
 }
 
-/// The full buffered receipt spread, without a physics-dependent discount.
-fn jitter_readout(spread: Duration, tick: Duration) -> (String, Color) {
+fn jitter_readout(jitter: Duration) -> (String, Color) {
     (
-        format!("+{:.0} ms", spread.as_secs_f64() * 1000.0),
-        excess_colour(spread, tick),
+        format!("{:.0} ms", jitter.as_secs_f64() * 1000.0),
+        band_colour(jitter, NET_WARN_JITTER, NET_ALARM_JITTER),
     )
 }
 
-/// Jitter and cadence share the authored excess-budget bands. A client frame past the warning
-/// budget that outlasts every watched silence is named as the client's stall: the server's rate
-/// over it is unknown, not low. Otherwise the server's rate, from the watched silence. Cap at the
-/// nominal rate: coalesced arrivals cannot establish a faster server. Never divide a gap by
-/// skipped ticks: catch-up would conceal stalls.
+/// `lost` is a share, 0 to 1.
+fn lost_readout(lost: f64) -> (String, Color) {
+    let percent = lost * 100.0;
+    (
+        format!("{percent:.1}%"),
+        band_colour(percent, NET_WARN_LOST_PERCENT, NET_ALARM_LOST_PERCENT),
+    )
+}
+
+/// A client frame past the warning budget that outlasts every watched silence is named as the
+/// client's stall: the server's rate over it is unknown, not low. Otherwise the server's rate, from
+/// the watched silence. Cap at the nominal rate: coalesced arrivals cannot establish a faster
+/// server. Never divide a gap by skipped ticks: catch-up would conceal stalls. Either is coloured
+/// by its excess over `tick`.
 fn server_tick_readout(cadence: Cadence, tick: Duration) -> (String, Color) {
     let Cadence { watched, frame } = cadence;
+    let (warn, alarm) = (tick * WARN_EXCESS_TICKS, tick * ALARM_EXCESS_TICKS);
     let stall = frame.saturating_sub(tick);
-    if frame > watched && stall >= tick * WARN_EXCESS_TICKS {
+    if frame > watched && stall >= warn {
         (
             format!("client {:.0} ms", frame.as_secs_f64() * 1000.0),
-            excess_colour(stall, tick),
+            band_colour(stall, warn, alarm),
         )
     } else {
         (
             format!("{:.1} Hz", watched.max(tick).as_secs_f64().recip()),
-            excess_colour(watched.saturating_sub(tick), tick),
+            band_colour(watched.saturating_sub(tick), warn, alarm),
         )
     }
 }
@@ -352,9 +366,9 @@ fn update_debug_hud(
             || "--".to_string(),
             |rtt| format!("{:.0} ms", rtt.as_secs_f64() * 1000.0),
         );
-    let jitter = view_clock
-        .lateness_spread()
-        .map(|spread| jitter_readout(spread, tick.0));
+    let delivery = view_clock.delivery();
+    let jitter = delivery.map(|delivery| jitter_readout(delivery.jitter));
+    let lost = delivery.map(|delivery| lost_readout(delivery.lost));
     let server_tick = tick_gaps
         .cadence(time.elapsed())
         .map(|cadence| server_tick_readout(cadence, tick.0));
@@ -373,6 +387,7 @@ fn update_debug_hud(
         let (value, tint) = match metric {
             Metric::Ping => (ping.clone(), TEXT),
             Metric::Jitter => jitter.clone().unwrap_or_else(|| ("--".to_string(), TEXT)),
+            Metric::LostTicks => lost.clone().unwrap_or_else(|| ("--".to_string(), TEXT)),
             Metric::ServerTick => server_tick
                 .clone()
                 .unwrap_or_else(|| ("--".to_string(), TEXT)),
@@ -554,28 +569,19 @@ mod tests {
         assert_eq!(readout(&app).unwrap().1, TEXT);
     }
 
-    /// The panel reports the full buffered spread in milliseconds. Both readouts' colour bands
-    /// follow the session's authority interval; fixture conversions pin the displayed unit.
+    /// The server's rate is coloured by how much longer than one of the session's own ticks the
+    /// longest gap was, whichever side it belongs to.
     #[test]
-    fn jitter_and_cadence_share_excess_budget_bands() {
+    fn a_gap_is_coloured_by_its_excess_over_the_sessions_tick() {
         let (_, _, tick) = tick_app();
-        assert_eq!(jitter_readout(Duration::ZERO, tick), ("+0 ms".into(), TEXT));
-        for (millis, expected) in [(10, "+10 ms"), (68, "+68 ms")] {
-            assert_eq!(
-                jitter_readout(Duration::from_millis(millis), tick).0,
-                expected
-            );
-        }
-        assert_eq!(jitter_readout(tick / 2, tick).1, TEXT);
+        let (warn, alarm) = (tick * WARN_EXCESS_TICKS, tick * ALARM_EXCESS_TICKS);
+        let short = Duration::from_nanos(1);
         for (excess, colour) in [
-            (tick * WARN_EXCESS_TICKS, NET_WARN),
-            (tick * ALARM_EXCESS_TICKS, NET_WARN),
-            (
-                tick * ALARM_EXCESS_TICKS + Duration::from_nanos(1),
-                NET_ALARM,
-            ),
+            (warn - short, TEXT),
+            (warn, NET_WARN),
+            (alarm - short, NET_WARN),
+            (alarm, NET_ALARM),
         ] {
-            assert_eq!(jitter_readout(excess, tick).1, colour);
             for cadence in [
                 Cadence {
                     watched: excess + tick,
@@ -589,5 +595,73 @@ mod tests {
                 assert_eq!(server_tick_readout(cadence, tick).1, colour);
             }
         }
+    }
+
+    /// Each row shows its own reading: a player tells a late link from a lossy one by which of the
+    /// two rows moves. The panel's own nodes, and a link with one tick late and one lost.
+    #[test]
+    fn a_late_tick_and_a_lost_one_show_on_their_own_rows() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let (mut app, link, _) = tick_app();
+        let world = app.world_mut();
+        world.entity_mut(link).insert(Link::default());
+        world.insert_resource(Settings {
+            debug_panel: DebugPanel::On,
+            ..default()
+        });
+        world.insert_resource(UiFonts {
+            hud: Handle::default(),
+            body: Handle::default(),
+        });
+        // Fixture: tick 3 is lost, and tick 4 travels 60 ms longer than tick 2.
+        world.insert_resource(ViewClock::fed(&[(1, 0.040), (2, 0.040), (4, 0.100)]));
+        world.run_system_once(spawn_debug_hud).unwrap();
+        world
+            .resource_mut::<Time<Real>>()
+            .advance_by(REFRESH_INTERVAL);
+        world.run_system_once(update_debug_hud).unwrap();
+
+        let mut texts = world.query::<(&ChildOf, &Text, Has<Metric>)>();
+        let mut text = |label: &str| {
+            let row = texts
+                .iter(world)
+                .find(|(_, text, metric)| !metric && text.0 == label)
+                .map(|(row, ..)| row.parent());
+            texts
+                .iter(world)
+                .find(|(of, _, metric)| *metric && Some(of.parent()) == row)
+                .map(|(_, text, _)| text.0.clone())
+        };
+        // DERIVED: changes of 0 and 60 ms average 30, and one tick of four is missing.
+        assert_eq!(text("Jitter").as_deref(), Some("30 ms"));
+        assert_eq!(text("Lost ticks").as_deref(), Some("25.0%"));
+        assert_eq!(text("Ping").as_deref(), Some("--"), "no pong yet");
+    }
+
+    /// The panel reports jitter in milliseconds, coloured from its own authored bands.
+    #[test]
+    fn jitter_reads_in_milliseconds_and_colours_by_band() {
+        assert_eq!(jitter_readout(Duration::ZERO), ("0 ms".into(), TEXT));
+        assert_eq!(jitter_readout(Duration::from_millis(68)).0, "68 ms");
+        let short = Duration::from_nanos(1);
+        assert_eq!(jitter_readout(NET_WARN_JITTER - short).1, TEXT);
+        assert_ne!(jitter_readout(NET_WARN_JITTER).1, TEXT);
+        assert_ne!(jitter_readout(NET_ALARM_JITTER - short).1, NET_ALARM);
+        assert_eq!(jitter_readout(NET_ALARM_JITTER).1, NET_ALARM);
+    }
+
+    /// The panel reports the share of ticks lost in percent, coloured from the authored bands: a
+    /// player tells a lossy link from a late one by it.
+    #[test]
+    fn lost_ticks_read_in_percent_and_colour_by_band() {
+        assert_eq!(lost_readout(0.0), ("0.0%".into(), TEXT));
+        assert_eq!(lost_readout(0.25).0, "25.0%");
+        // Fixture: a hair to either side of each band's edge.
+        let colour = |percent: f64| lost_readout(percent / 100.0).1;
+        assert_eq!(colour(NET_WARN_LOST_PERCENT * 0.999), TEXT);
+        assert_ne!(colour(NET_WARN_LOST_PERCENT * 1.001), TEXT);
+        assert_ne!(colour(NET_ALARM_LOST_PERCENT * 0.999), NET_ALARM);
+        assert_eq!(colour(NET_ALARM_LOST_PERCENT * 1.001), NET_ALARM);
     }
 }

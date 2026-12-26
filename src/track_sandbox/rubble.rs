@@ -258,10 +258,7 @@ pub(super) struct Pressed<'w, 's> {
 impl Pressed<'_, '_> {
     /// Each point and the body it pressed. The reading may outlive a piece removed since.
     pub(super) fn points(&self) -> impl Iterator<Item = (Vec3, Entity)> {
-        let contacts = self
-            .hull
-            .single()
-            .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+        let contacts = self.hull.single().expect(super::ONE_HULL);
         let sampled = super::all_contacts(contacts).filter_map(move |contact| {
             let collider = contact.collider?; // None: on the terrain field.
             let body = (self.colliders.get(collider)).map_or(collider, |of| of.body);

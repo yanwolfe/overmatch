@@ -41,19 +41,10 @@ pub use servo::{
 pub(crate) use servo::{ServoRest, StreamedServoPose, registered_angle, selected, servo_aim_frame};
 #[cfg(test)]
 pub(crate) use servo::{drive_servos, restore_servo_truth};
-pub(crate) use spawn::TANK_SPEC_PATH;
-#[cfg(feature = "dev_ui")]
-pub(crate) use spawn::TankPresentation;
-pub(crate) use spawn::spawn_headless_tank;
-pub(crate) use spawn::{
-    PendingTankAssets, TANK_GLB_PATH, TANK_SIM_GLB_PATH, attach_replicated_tank_body,
-    load_tank_assets, load_tank_sim_assets, spawn_complete_tank,
-};
-pub(crate) use template::TankTemplate;
+pub(crate) use spawn::{attach_replicated_tank_body, spawn_authority};
+pub(crate) use template::Body;
 #[cfg(any(feature = "dev_ui", test))]
 pub(crate) use template::proxy_friction;
-#[cfg(test)]
-pub(crate) use template::shipped_construction;
 #[cfg(feature = "dev_ui")]
 pub use view::ViewOf;
 pub use view::{SimParts, TankViewReady, ViewNode, view_attach_plugin};

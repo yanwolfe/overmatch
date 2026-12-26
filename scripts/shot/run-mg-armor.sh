@@ -70,7 +70,7 @@ grep -q "listening" "$OUT/server.log"
 # Both clients keep the same script length. The watchdog bounds stalled execution; strict
 # analysis fails loudly if delivery or playback remains unfinished at the capture boundary.
 QUIET_S=2
-printf '(drive: Idle, aim: Point((0, -160, -800)), range_m: 12, duration_s: %s)\n' "$DURATION_S" >"$OUT/target.harness.ron"
+printf '(tank: "tiger_1", drive: Idle, aim: Point((0, -160, -800)), range_m: 12, duration_s: %s)\n' "$DURATION_S" >"$OUT/target.harness.ron"
 env SPIKE_WORKLOAD_READY="$READY" OVERMATCH_HARNESS="$OUT/target.harness.ron" OVERMATCH_WINDOW=hidden OVERMATCH_SERVER=127.0.0.1:5888 \
   SPIKE_LATENCY_MS=80 SPIKE_JITTER_MS=10 SPIKE_SHOT_TRACE="$OUT/target" \
   "$CLIENT" >"$OUT/target.log" 2>&1 &
@@ -79,19 +79,9 @@ TARGET_PID=$!
 # Lane assignment is connect-order: the first client to CONNECT gets lane 0; the fixture aim
 # assumes the target holds lane 0. A fixed sleep raced that under load
 # (shooter connected first, took lane 0, aimed away — zero hits, gate-failed run).
-#
-# COLD-START MODE: the first capture after a rebuild can stall >10 s on Metal pipeline
-# compilation — the client's ESTABLISHED connection dies on keepalive, each auto-reconnect burns
-# a lane, and the run fails the validity gate loudly. The fix is simply to re-run (one throwaway
-# run warms the cache). Deliberately NOT auto-retried here: an evidence pipeline should fail
-# loud, not silently loop.
-for _ in {1..150}; do
-  grep -q "client connected" "$OUT/server.log" 2>/dev/null && break
-  sleep 0.2
-done
-grep -q "client connected" "$OUT/server.log"
+await_first_connection "$OUT/server.log" "$TARGET_PID" "$OUT/target.log" || exit 1
 
-printf '(drive: Fire(secondary: true), fire_until_s: %s, aim: Point((-8.5, 1.6, -8.5)), range_m: 12, duration_s: %s)\n' "$((DURATION_S - QUIET_S))" "$DURATION_S" \
+printf '(tank: "t_34_85", drive: Fire(secondary: true), fire_until_s: %s, aim: Point((-8.5, 1.6, -8.5)), range_m: 12, duration_s: %s)\n' "$((DURATION_S - QUIET_S))" "$DURATION_S" \
   >"$OUT/shooter.harness.ron"
 env SPIKE_WORKLOAD_READY="$READY" OVERMATCH_HARNESS="$OUT/shooter.harness.ron" OVERMATCH_WINDOW=hidden OVERMATCH_SERVER=127.0.0.1:5888 \
   SPIKE_LATENCY_MS=80 SPIKE_JITTER_MS=10 \

@@ -1395,7 +1395,7 @@ resolved task throughput **Drive rate**, independently of holds and current cont
 Net sprocket force also depends on crank speed, gearing, drag and absolute clutch capacity.
 Module rows and simulation read one held-share function: the integer ratio is computed before
 narrowing, and a reduced ratio that rounds to whole is held at the adjacent f32 below whole.
-Servo operator work and engine-powered motion follow §7c. Automatic cyclic cadence, fire eligibility and sight access
+Servo operator work and powered motion follow §7c. Automatic cyclic cadence, fire eligibility and sight access
 keep their mechanism or on/off gates. The panel reports actual weapon deadlines and explicit
 load pauses; the sight-derived Gunner percentage has no rate consumer.
 
@@ -1460,28 +1460,33 @@ tap-target; layer toggles moved to `F1`–`F3`). The sandbox readout shows **sca
 per capability (`Load 60%` when backfilled), not a boolean. GUI-verified. Slice-2 core is complete;
 remaining work is deferred refinements (§9) and the eventual game-side (non-sandbox) crew UI.
 
-### 7c. Engine-powered servo drive (#257)
+### 7c. Powered servo drive (#257)
 
 Subject: the game's tank internals and damage model, game state only. Crew are HP pools
-at stations; an engine out of action removes available power, never aiming intent, and a
+at stations; an engine out of action removes the power it gave, never aiming intent, and a
 reduced one supplies whole (F20).
-`ServoSpec.drive` declares `Powered` or `Hand`; node names select neither law nor limits.
+`ServoSpec.drive` declares `Powered` or `Hand`; node names select neither law nor limits. A
+`Powered` drive states where its motor's power comes from, and everything else about it is common:
+`power: Engine(share: ..)` is a share of what the engine gives, `power: Electric(power_w: ..)` a
+motor's own watts. No battery or generator stands behind the electric one, so it turns with the
+engine out of action; whether a turret should need its engine is open (#273).
 This section owns the servo narrative. The tank sheet owns the facts and their provenance.
 
-**Inputs and law.** `EngineRpm` is published from `TankTransmission`; the drive reads that
-whole-rpm crank magnitude. Accessory capacity uses `TransmissionParams::torque_at` at
-`r = min(rpm, governed_rpm)`, before the governor's fuel cut. Above the governor, capacity
+**Inputs and law.** `EngineRpm` is published from `TankTransmission`; an engine-powered drive reads
+that whole-rpm crank magnitude, an electric one neither it nor the engine. Accessory capacity uses
+`TransmissionParams::torque_at` at `r = min(rpm, governed_rpm)`, before the governor's fuel cut. Above the governor, capacity
 holds the governed power budget: the crank still turns, and a fuel cut is not a lost drive.
 The curve contains higher-rpm engine anchors, but gives no accessory pump regulation map;
 without that map, neither a capability collapse nor an extra high-rpm gain is justified.
 This saturation is a provisional capacity model, not measured pump behavior.
 For engine quality `qe` (1 while the engine's HP pool holds anything, 0 once knocked out),
-operator requirement effectiveness `qo`, declared power share `s`,
+operator requirement effectiveness `qo`, declared share `s` or motor power `Pe`,
 motor stall torque `Ts`, running bearing friction `Tf` and sustained hand rate `vh`:
 
 ```
 Pengine = qe * torque_at(r) * r * (2*pi/60)
-Pmotor  = qo * s * Pengine
+Psupply = s * Pengine   (Engine)   or   Pe   (Electric)
+Pmotor  = qo * Psupply
 Phand   = qo * vh * Tf
 Pdrive  = max(Pmotor, Phand)
 I * domega/dt = commanded_drive_torque - Tf * sign(omega)
@@ -1514,7 +1519,7 @@ inertia: it holds at once and otherwise keeps its kinematic, operator-scaled han
 
 The game's damage model: a Driver out of action on a stopped tank no longer supplies the
 Driver-operated idle catch (`idle_catch_capacity` reads `DriveSupply::served_task_rate`).
-The crank runs down under construction drag (`free_crank_impulse`), reducing powered traverse
+The crank runs down under construction drag (`free_crank_impulse`), reducing engine-powered traverse
 to hand work even with engine and Gunner whole. The missing independent foot actuation is a
 `StandIn` in the driving model; this drive consumes its resulting crank speed unchanged.
 
@@ -1528,11 +1533,10 @@ missing or non-positive moving load, unrepresentable hand work and a coast decel
 
 At sustained demand, with admitted `Ts > Tf`, the steady rate is **DERIVED** from bearing work:
 `omega_inf = max(Pmotor/Tf, qo*vh)`. On the motor path, initial acceleration is **DERIVED**
-as `(Ts - Tf)/I`. There is no separate authored speed or acceleration cap. The motor's
-declared share is an availability budget;
-accessory work is not yet fed back as a load into the crank solver.
+as `(Ts - Tf)/I`. There is no separate authored speed or acceleration cap. The declared share is an
+availability budget; accessory work is not yet fed back as a load into the crank solver.
 
-**Authored facts.** The yaw row declares share 0.01, stall torque 16,000 N m, running friction
+**Authored facts**, the Tiger's. The yaw row declares share 0.01, stall torque 16,000 N m, running friction
 8,000 N m and hand rate 1 degree/s. Pitch declares share 0.002, stall torque 5,000 N m,
 friction 2,500 N m and hand rate 0.5 degree/s. Every drive fact is `Unknown`: the sheet names
 the pump/motor service data or bench measurement which would settle it. The moving loads are
@@ -1578,8 +1582,8 @@ coupling, with the drivetrain implementation unchanged.
 **Evidence and wire contract.** Generic inline fixtures derive steady rate from bearing work,
 startup from torque and the declared moving inertia, and coast-down bounds from friction. They
 cover a reduced and a knocked-out engine, a stopped crank, above-governor rpm, path transitions,
-target jumps, monotone arrival at fixed supply on the motor and hand arms, an unoperated mount
-coasting to rest on the authority, reversal and travel-stop momentum absorption. No expected
+target jumps, an electric drive that moves alike whatever the engine does, monotone arrival at fixed
+supply on the motor and hand arms, an unoperated mount coasting to rest on the authority, reversal and travel-stop momentum absorption. No expected
 rate is copied from a run.
 
 Every attached aim rig, own and remote, presents every declared servo slot from `ServoAngles`
@@ -1666,7 +1670,8 @@ powered actuator frame and passes the same generic spec admission.
 
 An isolated tool to develop and *tune* the march deterministically, decoupled from driving/aiming.
 
-**Binary:** `src/bin/armor_sandbox.rs`, run with `cargo run --bin armor_sandbox`. App composition:
+**Binary:** `src/bin/armor_sandbox.rs`, run with `cargo armor`. The range's one tank is the folder
+the `tank` line of `assets/dev/wall-tool.ron` names. App composition:
 
 ```
 DefaultPlugins + PhysicsPlugins          // runtime + sim

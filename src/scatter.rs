@@ -126,6 +126,7 @@ fn place<'a>(instances: &[Instance<'a>], grid: &HeightGrid) -> Vec<Placement<'a>
 /// The asset server and stores for the constructions' materials.
 pub(crate) struct ViewAssets<'a> {
     pub(crate) server: &'a AssetServer,
+    pub(crate) loads: &'a mut crate::assets::PresentationLoads,
     pub(crate) materials: &'a mut Assets<StandardMaterial>,
     pub(crate) construction_materials: &'a mut Assets<ConstructionMaterial>,
     pub(crate) buffers: &'a mut Assets<bevy::render::storage::ShaderBuffer>,
@@ -158,12 +159,7 @@ pub(crate) struct ScatterScene {
 }
 
 impl ScatterView {
-    fn new(
-        commands: &mut Commands,
-        meshes: &mut Assets<Mesh>,
-        assets: &mut ViewAssets<'_>,
-        manifest: &MapManifest,
-    ) -> Self {
+    fn new(meshes: &mut Assets<Mesh>, assets: &mut ViewAssets<'_>, manifest: &MapManifest) -> Self {
         let library = &manifest.prototypes;
         Self {
             construction: library
@@ -198,8 +194,8 @@ impl ScatterView {
                 .collect(),
             look: crate::construction::view::Look {
                 surface: crate::construction_surface::material(
-                    commands,
                     assets.server,
+                    assets.loads,
                     assets.construction_materials,
                     assets.buffers,
                     assets.terrain_shadow,
@@ -227,7 +223,7 @@ pub(crate) fn spawn(
     clearance::check(manifest, grid);
     let view = view_assets
         .as_mut()
-        .map(|assets| ScatterView::new(commands, meshes, assets, manifest));
+        .map(|assets| ScatterView::new(meshes, assets, manifest));
     let scene = ScatterScene {
         manifest: manifest.clone(),
         grid: grid.clone(),
@@ -429,6 +425,7 @@ mod tests {
         let server = draw.then(|| app.world().resource::<AssetServer>().clone());
         let terrain_shadow = crate::terrain_shadow::TerrainShadow::default();
         let mut materials = Assets::<StandardMaterial>::default();
+        let mut loads = crate::assets::PresentationLoads::default();
         let world = app.world_mut();
         world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
             world.resource_scope(
@@ -444,6 +441,7 @@ mod tests {
                                 &grid,
                                 server.as_ref().map(|server| ViewAssets {
                                     server,
+                                    loads: &mut loads,
                                     materials: &mut materials,
                                     construction_materials: &mut constructions,
                                     buffers: &mut buffers,
@@ -605,7 +603,7 @@ mod tests {
                             crate::ground_field::ContactGround {
                                 grip: soil,
                                 rolling_resistance: soil,
-                                shear_length_m: 0.010,
+                                elastic_length_m: 0.010,
                             },
                         )));
                     let report = read(

@@ -56,8 +56,10 @@ impl Compatibility {
     ///   spawn heights or hull collisions reach play.
     /// * `materials`: embedded `materials.ron` sets every hard body's resistance and is invisible to
     ///   the map digest and the wire manifest.
-    /// * `tank`: the construction digest covers the embedded tank sheet and the adjacent sim
-    ///   artifact, which decide the weapon, stowage and health-volume indices.
+    /// * `tank`: the kinds this build has and the mode that fields them. Every kind's id, embedded
+    ///   sheet and adjacent sim artifact number the kinds and decide each one's weapon, stowage and
+    ///   health-volume indices; the embedded Battle mode's lineup decides which kinds a client is
+    ///   ready to show.
     /// * `armaments`: the game's damage model binds fuze modes and round facts from the embedded
     ///   round-type, round and gun registries, so a handshake-matched receiver can refuse an
     ///   unresolvable index as malformed input rather than wait for data skew to resolve.
@@ -86,7 +88,13 @@ impl Compatibility {
                 content: [
                     ("map", crate::map::content_digest(&root)),
                     ("materials", bytes_digest(crate::substances::MATERIALS_RON)),
-                    ("tank", crate::bake::construction_digest(&root)),
+                    (
+                        "tank",
+                        tank_digest(
+                            crate::kind::content_digest(&root),
+                            crate::battle_mode::BATTLE_RON,
+                        ),
+                    ),
                     (
                         "armaments",
                         armaments_digest(
@@ -237,6 +245,11 @@ fn digest(value: &str) -> Option<u64> {
 
 fn bytes_digest(text: &str) -> u64 {
     fnv1a_64(FNV_OFFSET_BASIS, text.as_bytes())
+}
+
+/// The kinds' own digest with the text of the mode that fields them folded in.
+fn tank_digest(kinds: u64, mode: &str) -> u64 {
+    fingerprint_field(kinds, b"mode", mode.as_bytes())
 }
 
 /// The game's damage model: fingerprint every embedded armament key and source, in the index's
@@ -536,7 +549,13 @@ mod tests {
                 .unwrap_or_else(|| panic!("the record states `{key}`"))
         };
         assert_eq!(stated("map"), crate::map::content_digest(&root));
-        assert_eq!(stated("tank"), crate::bake::construction_digest(&root));
+        assert_eq!(
+            stated("tank"),
+            tank_digest(
+                crate::kind::content_digest(&root),
+                crate::battle_mode::BATTLE_RON,
+            )
+        );
         assert_eq!(stated("ground"), fnv1a_64(FNV_OFFSET_BASIS, &ground));
         assert_eq!(
             stated("materials"),
@@ -555,6 +574,16 @@ mod tests {
                 crate::armaments_index::GUN_FILES,
             )
         );
+    }
+
+    /// A client shows only its lineup's kinds, so another mode or another set of kinds must refuse
+    /// at connect: a mutant that folds one of them away lets a server field a kind the client
+    /// refuses in the match.
+    #[test]
+    fn the_mode_and_the_kinds_each_move_the_tank_digest() {
+        let base = tank_digest(1, "mode source");
+        assert_ne!(base, tank_digest(1, "changed source"));
+        assert_ne!(base, tank_digest(2, "mode source"));
     }
 
     /// The game's damage model: a registry-only fuze or gun edit must refuse at connect even when

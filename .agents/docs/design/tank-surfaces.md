@@ -131,13 +131,13 @@ reconstruction of a documented scheme.
 
 **Per-player liveries later.** Players will choose camouflage, so a livery must one day replicate.
 Stage 1 builds nothing for it, and leaves this room: the livery is plain data the client reads, the
-server never does, and the dress (§6) takes the livery it is handed. A chosen livery becomes a
-component on the tank root that rides the wire; the dress then keys a material on (material, livery)
-instead of material alone.
+server never does, and the dress (§6) reads the coat made at startup for the tank's kind. A chosen
+livery becomes a component on the tank root that rides the wire; the dress then keys a material on
+(material, livery) instead of material alone.
 
 ## 6. The tank surface material
 
-`src/tank_surface.rs` and `assets/shaders/tank_surface.wgsl`: one generic
+`src/tank_surface.rs` and `assets/shaders/tank_surface.wesl`: one generic
 `ExtendedMaterial<StandardMaterial, TankSurface>` (the terrain blend's pattern).
 
 - **Where it goes.** When a tank's view glb lands, every primitive wearing a material whose
@@ -149,12 +149,10 @@ instead of material alone.
   `StandardMaterial`, which the belt reads off it and draws. LOD rungs wear their source primitive's
   material (`geometry_lod`), and the pen cam's x-ray dresses and restores the surface material like
   the standard one.
-- **Loading.** The swap happens the frame the view lands, before the visual's maps and the pattern
-  have loaded, and bevy draws nothing of a material whose images are not yet on the GPU. Until they
-  land, a surface material wears its glb material's own look (less its normal map) and binds no
-  image of its own; it is rewritten in place a frame after the last one lands, so rungs and the
-  x-ray, which hold its handle, follow. A painted visual never loads its pack's albedo: paint
-  covers it whole.
+- **Loading.** The maps and the patterns of every kind a client can show are asked for at startup and
+  are among what the loading screen waits for: bevy draws nothing of a material whose images are not
+  yet on the GPU, and the swap happens the frame the view lands. A painted visual never loads its
+  pack's albedo: paint covers it whole.
 - **Projection.** The plates' UVs are collapsed (scout §1.2), so the shader projects triplanar,
   never through UVs. The projection frame is the vehicle's **rest frame up to the nearest moving
   part**: each primitive's mesh-local position through its node chain, stopping below the first node

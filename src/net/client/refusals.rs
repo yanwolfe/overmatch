@@ -19,20 +19,15 @@ pub(in crate::net) fn direct_app() -> App {
     crate::net::protocol::plugin(&mut app);
     // The explicit direct-screen mount does not depend on Flow already being initialized.
     install_direct_connect_screen(&mut app);
-    app.init_asset::<Font>()
-        .add_plugins((crate::ui_font::plugin, crate::flow::plugin))
+    hold_loading(&mut app);
+    app.add_plugins((crate::ui_font::plugin, crate::flow::plugin))
         .insert_state(AppState::Playing)
-        .init_resource::<crate::overlay::Overlays>()
-        .insert_resource(PendingTankAssets {
-            spec: Handle::default(),
-            scene: None,
-            effects: Vec::new(),
-        });
+        .init_resource::<crate::overlay::Overlays>();
     install_connection_lifecycle(&mut app);
     app.init_resource::<Connects>().add_observer(count_connects);
     app.add_plugins(connect_screen_plugin);
     install_screen_flow(&mut app);
-    // Fixture endpoint and client identity; no Connect is sent while assets are pending.
+    // Fixture endpoint and client identity; no Connect is sent while a load is pending.
     install_direct_link(
         &mut app,
         &ClientLinkTemplate {
@@ -68,6 +63,7 @@ pub(in crate::net) fn refusal_kinds() -> Vec<ServerGone> {
         ServerGone::Matchmaking("fixture server start failed — try again".into()),
         ServerGone::Construction(crate::net::construction::ConstructionRefusal::DuplicateLedgers),
         ServerGone::Debris(crate::net::debris_stress::PoseRefusal::Position),
+        ServerGone::Tank(crate::net::tank_wire::TankRefusal::Kindless { part: "identity" }),
         ServerGone::TickStamp(crate::net::tick_stamp::StampRefusal::invalid_fixture()),
         // Fixture ticks; the stream order and interval checks are also terminal.
         ServerGone::Stream(crate::net::view_clock::StreamRefusal::Order { tick: Tick(4) }),
@@ -75,8 +71,59 @@ pub(in crate::net) fn refusal_kinds() -> Vec<ServerGone> {
     ]
 }
 
+/// A client that connects while its pipelines still build falls silent in a match, and loses the seat
+/// it took; one shown the Join menu then can ask for that seat. Players rely on neither happening:
+/// until the warm-up is over the loading screen stays up and no Connect is sent, and then one is.
+#[test]
+fn the_client_neither_connects_nor_offers_a_match_until_its_warm_up_is_over() {
+    use crate::flow::Flow;
+
+    for (has_link, first_screen) in [(true, Flow::Joining), (false, Flow::Lobby)] {
+        let mut app = direct_app();
+        app.insert_resource(WarmUp::default());
+        if !has_link {
+            let link = app
+                .world_mut()
+                .query_filtered::<Entity, With<NetcodeClient>>()
+                .single(app.world())
+                .unwrap();
+            app.world_mut().despawn(link);
+        }
+        // Every load is in, so that only the warm-up is left to wait for.
+        app.update();
+        app.insert_resource(PresentationLoads::default());
+        // Fixture frames: a Connect could have been sent and a screen could have changed.
+        for _ in 0..8 {
+            app.update();
+        }
+        let world = app.world();
+        assert_eq!(world.resource::<Connects>().0, 0, "link: {has_link}");
+        assert_eq!(*world.resource::<State<Flow>>().get(), Flow::Boot);
+
+        app.insert_resource(WarmUp::finished());
+        // One frame to connect and derive the screen, one to enter it.
+        for _ in 0..2 {
+            app.update();
+        }
+        let world = app.world();
+        assert_eq!(world.resource::<Connects>().0, usize::from(has_link));
+        assert_eq!(*world.resource::<State<Flow>>().get(), first_screen);
+    }
+}
+
+/// What a terminal `cause` is shown under: a refused join is a failed one, even on a link that had
+/// connected.
+fn heading(cause: &ServerGone, connected_once: bool) -> &'static str {
+    if connected_once && !matches!(cause, ServerGone::Admission(_)) {
+        "Match server lost"
+    } else {
+        "Couldn't join"
+    }
+}
+
 /// Direct players rely on every stream refusal surviving the retry reset and message expiry,
-/// closing before a due reconnect, and reaching the direct connection screen.
+/// closing before a due reconnect, and reaching the direct connection screen under the heading of
+/// its cause.
 #[test]
 fn direct_refusals_close_without_reconnect_and_retain_the_typed_cause_until_shown() {
     for (cause, connected_once) in refusal_kinds()
@@ -87,11 +134,7 @@ fn direct_refusals_close_without_reconnect_and_retain_the_typed_cause_until_show
         app.update();
         let expected = format!(
             "{}: {}",
-            if connected_once {
-                "Match server lost"
-            } else {
-                "Couldn't join"
-            },
+            heading(&cause, connected_once),
             printable(&cause.to_string())
         );
         // Fixture: an already initiated retry is due now, so reconnecting would reach netcode.
@@ -264,7 +307,7 @@ fn assert_retained(app: &App, cause: &ServerGone) {
     assert_eq!(retained.to_string(), cause.to_string());
 }
 
-/// Matchmade players rely on the same terminal handler preserving the lobby's match-end notice.
+/// Matchmade players rely on the same terminal handler giving the lobby the cause and its heading.
 #[test]
 fn matchmade_refusals_reach_the_existing_lobby_status() {
     for cause in refusal_kinds() {
@@ -282,7 +325,7 @@ fn matchmade_refusals_reach_the_existing_lobby_status() {
             world
                 .query::<&Text>()
                 .iter(world)
-                .any(|text| text.0.contains("Match server lost")
+                .any(|text| text.0.contains(heading(&cause, true))
                     && text.0.contains(&printable(&cause.to_string())))
         );
         assert!(

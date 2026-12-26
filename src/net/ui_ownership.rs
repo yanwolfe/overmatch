@@ -22,6 +22,7 @@ enum Owner {
     Overlay,
     SettingsPage,
     PauseBanner,
+    WarmUp,
 }
 
 /// The owners `root` carries; a root must carry exactly one.
@@ -38,6 +39,9 @@ fn owners(root: EntityRef) -> Vec<Owner> {
     }
     if root.contains::<DespawnOnExit<AppState>>() {
         found.push(Owner::PauseBanner);
+    }
+    if root.contains::<crate::warm_up::FallsWithRig>() {
+        found.push(Owner::WarmUp);
     }
     found
 }
@@ -204,8 +208,7 @@ fn client_ui_app() -> App {
     .init_resource::<crate::WeaponClock>()
     .init_resource::<crate::firecontrol::Ranging>()
     .init_resource::<avian3d::collider_tree::ColliderTrees>()
-    .init_resource::<bevy::winit::WinitMonitors>()
-    .init_asset::<crate::spec::TankSpec>();
+    .init_resource::<bevy::winit::WinitMonitors>();
     // The one player view `camera::spawn_camera` declares at startup, which the HUD reprojects through.
     app.world_mut().spawn(crate::view::PlayerView);
     super::client::init_connection_state(&mut app);
@@ -231,6 +234,9 @@ fn client_ui_app() -> App {
         .add_plugins(crate::settings::plugin(
             crate::settings::PageEntry::OverlayMenu,
         ));
+    let lineup = crate::battle_mode::Lineup::of_every_shipped_kind();
+    app.insert_resource(crate::garage::Garage::of(lineup.deal(0).share()))
+        .insert_resource(lineup);
     // A closed local port: the location fetch fails at once, and the lobby draws that failure.
     super::matchmaking::install(&mut app, "http://127.0.0.1:9");
     app.add_plugins(super::matchmaking::leave_ui_plugin);
@@ -307,7 +313,7 @@ fn every_root_is_owned_and_each_screen_draws_only_its_own_ui() {
                  hidden until declared"
             );
         }
-        if matches!(flow, Flow::Lobby | Flow::Joining) {
+        if matches!(flow, Flow::Boot | Flow::Lobby | Flow::Joining) {
             assert!(!drawn.is_empty(), "{flow:?}: the screen draws its own root");
         }
         if flow == Flow::Lobby {
@@ -339,6 +345,23 @@ fn every_root_is_owned_and_each_screen_draws_only_its_own_ui() {
             "{flow:?}: the debug card exists in a match and nowhere else"
         );
     }
+}
+
+/// The optic mask's specimen, a UI root of its own, falls with the warm-up's rig. The player relies on
+/// it: one that nothing removes stays on every screen after the loading screen.
+#[test]
+fn the_warm_ups_ui_specimen_falls_with_its_rig() {
+    let mut app = client_ui_app();
+    enter(&mut app, Flow::Boot);
+    app.world_mut().spawn(crate::warm_up::Rig::fixture());
+    let world = app.world_mut();
+    world.flush();
+    assert!(misowned(world).is_empty(), "{:#?}", misowned(world));
+    let falls = roots(world)
+        .into_iter()
+        .filter(|root| owners(world.entity(*root)) == [Owner::WarmUp])
+        .count();
+    assert_eq!(falls, 1, "the mask's specimen answers the rig");
 }
 
 /// The match's HUD is real: entering it builds each of its roots, a dead controlled tank puts the

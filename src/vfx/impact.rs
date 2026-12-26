@@ -51,7 +51,7 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(spawn_impact_read);
 }
 
-/// Shared geometry, atlases and material palettes; the prewarm rig uses the spark material.
+/// Shared geometry, atlases and material palettes.
 #[derive(Resource)]
 pub(super) struct ImpactAssets {
     pub(super) quad: Handle<Mesh>,
@@ -125,7 +125,7 @@ impl ImpactAssets {
 
     /// The spark material template: additive (hot metal never darkens), a 2×2 tapered-streak atlas
     /// (each spark picks a random frame), hard erosion edge so the streak dissolves crisply.
-    pub(super) fn spark_material(&self) -> BillboardLook {
+    fn spark_material(&self) -> BillboardLook {
         BillboardLook {
             params: VfxParams {
                 frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
@@ -258,7 +258,7 @@ impl ImpactAssets {
     }
 }
 
-pub(super) fn setup_impact_assets(
+fn setup_impact_assets(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,

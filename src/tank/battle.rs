@@ -74,11 +74,11 @@ use avian3d::prelude::{LinearVelocity, Position, Rotation};
 use bevy::prelude::*;
 
 use super::model::{Tank, TankRoot, Weapon, WeaponIndex};
-use super::spawn::TankPresentation;
-use super::template::TankTemplate;
 use crate::ballistics::{FireShell, Impact, ImpactSurface, ShellStrike};
+use crate::battle_mode::Lineup;
 use crate::command::{AimIntent, TankCommand};
 use crate::damage::TankKnockedOut;
+use crate::kind::Kind;
 use crate::map::{MapManifest, Prototype};
 use crate::spec::Trigger;
 use crate::state::GameplaySet;
@@ -409,19 +409,18 @@ struct BattleSlot(usize);
 /// plan. Called by the scenario's spawn when [`enabled`].
 pub(super) fn spawn(
     commands: &mut Commands,
-    template: &TankTemplate,
-    presentation: TankPresentation,
+    lineup: &Lineup,
     grid: Option<&HeightGrid>,
     manifest: Option<&MapManifest>,
 ) {
     let plan = Plan::new(SEED);
     for (index, tank) in plan.tanks.iter().enumerate() {
         let turn = tank.lane.spawn_turn();
-        let at = crate::terrain_grid::spawn_pos(grid, tank.lane.back, template.stance(turn));
+        let kind = lineup.deal(index);
+        let at = crate::terrain_grid::spawn_pos(grid, tank.lane.back, kind.body().stance(turn));
         let root = super::scenario::spawn_tank(
             commands,
-            template,
-            presentation.clone(),
+            kind,
             Transform::from_translation(at).with_rotation(turn),
             &format!("Battle tank {index}"),
             index,
@@ -553,11 +552,10 @@ fn drive(
     time: Res<Time<Virtual>>,
     plan: Option<Res<Plan>>,
     grid: Option<Res<HeightGrid>>,
-    geometry: Res<crate::track::rig_geom::RigGeom>,
-    gear: Res<crate::track::sim::TrackGear>,
     mut runs: ResMut<Runs>,
     mut tanks: Query<(
         &BattleSlot,
+        &Kind,
         &mut TankCommand,
         &Position,
         &Rotation,
@@ -575,7 +573,7 @@ fn drive(
     let start = *runs.start.get_or_insert(now + SETTLE_S);
     let t = now - start;
     runs.tanks.resize(plan.tanks.len(), Run::default());
-    for (slot, mut command, position, rotation, velocity, grip) in &mut tanks {
+    for (slot, kind, mut command, position, rotation, velocity, grip) in &mut tanks {
         let script = plan
             .tanks
             .get(slot.0)
@@ -640,7 +638,7 @@ fn drive(
         let speed = Vec2::new(velocity.0.x, velocity.0.z).dot(script.lane.axis());
         let lane_axis = script.lane.axis();
         let hull_axis = rotation.0.inverse() * Vec3::new(lane_axis.x, 0.0, lane_axis.y);
-        let (low, high) = geometry.contact_extent(
+        let (low, high) = kind.running_gear().geometry().contact_extent(
             Dir3::new(hull_axis)
                 .expect("a unit lane direction rotated into the hull remains a finite direction"),
         );
@@ -652,7 +650,7 @@ fn drive(
         let grade_sine = grade / (1.0 + grade * grade).sqrt();
         let stop = stopping_advance(
             speed,
-            gear.braking_deceleration(
+            kind.drivetrain().braking_deceleration(
                 grade_sine,
                 speed.signum(),
                 grip.traction_capacity_n,
@@ -1168,25 +1166,26 @@ mod ownership_tests {
     #[cfg(feature = "bitprobe")]
     #[test]
     fn scripted_reversal_reads_live_contact_capacity() {
-        use crate::track::sim::{TrackGear, TrackGripEffect};
+        use crate::track::sim::TrackGripEffect;
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
-        app.add_plugins((crate::bake::plugin, crate::track::sim::sim_plugin))
-            .init_resource::<Time<Virtual>>();
-        app.world_mut().run_schedule(Startup);
-        app.world_mut().run_schedule(PreUpdate);
+        app.init_resource::<Time<Virtual>>();
         let plan = Plan::new(SEED);
         let lane = plan.tanks[0].lane;
-        let gear = app.world().resource::<TrackGear>();
-        let mass = gear.landing_mass();
-        let available = 2.0 * gear.trans().brake_capacity_n;
+        let kind = crate::kind::fixture();
+        let drivetrain = kind.drivetrain();
+        let mass = drivetrain.landing_mass();
+        let available = 2.0 * drivetrain.trans().brake_capacity_n;
         let capacities = [available * 0.1, available * 0.4]; // FIXTURE brake-limited shares.
         // FIXTURE: stopping and build-up travel each fit a quarter lane.
         let speed = 1.0_f32
             .min((capacities[0] * lane.length() / (2.0 * mass)).sqrt())
             .min(lane.length() / (2.0 * crate::track::transmission::brake_apply_s()));
         let stops = capacities.map(|capacity| {
-            stopping_advance(speed, gear.braking_deceleration(0.0, 1.0, capacity, 0.0))
+            stopping_advance(
+                speed,
+                drivetrain.braking_deceleration(0.0, 1.0, capacity, 0.0),
+            )
         });
         let remaining = (stops[0] + stops[1]) / 2.0;
         let axis = lane.axis();
@@ -1205,6 +1204,7 @@ mod ownership_tests {
                 .world_mut()
                 .spawn((
                     BattleSlot(0),
+                    kind.share(),
                     TankCommand::default(),
                     Position(Vec3::new(point.x, 0.0, point.y)),
                     Rotation(lane.spawn_turn()),

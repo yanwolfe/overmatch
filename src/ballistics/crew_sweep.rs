@@ -1,5 +1,5 @@
-//! The game's damage-model crew-outcome sweep (ADR-0040), game state only: main-gun hits on the
-//! bound tank, counted per station as knocked out, reduced and untouched, and per hit as a tank
+//! The game's damage-model crew-outcome sweep (ADR-0040), game state only: main-gun hits on each
+//! shipped tank, counted per station as knocked out, reduced and untouched, and per hit as a tank
 //! knocked out by the one rule ([`crate::damage::knockout_from_counts`]); over the same random
 //! hits, the crew outcomes that change with the spall cone's direction count; and aimed shots
 //! fired in sequence at one tank until it is knocked out, as shots and pen verdicts to the
@@ -16,12 +16,12 @@
 //! uniformly at random over the rectangle an [`Aim`]'s parts span across the line of fire and
 //! kept when its line meets one of them, so the kept hits are uniform over that silhouette:
 //! [`Aim::Random`] the whole tank's (its hard volumes), [`Aim::Crew`] the union of the crew boxes'
-//! (an aimed shot). The tank stands at its spawn pose, turret and gun at rest; the round is the weapon
-//! on the primary trigger's, at its muzzle speed, with its own crew line rate. Every single hit meets a
-//! whole crew: hit points are restored between hits. A sequence restores them only between trials,
-//! each shot's bearing drawn from [`BEARINGS`]. An ammunition volume left at zero hit points has
-//! cooked off.
-//!
+//! (an aimed shot). The tank stands at its spawn pose, turret and gun at rest; the round is that of
+//! its own weapon on the primary trigger, at its muzzle speed, with its own crew line rate. Every
+//! single hit meets a whole crew: hit points are restored between hits. A sequence restores them
+//! only between trials, each shot's bearing drawn from [`BEARINGS`]. An ammunition volume left at
+//! zero hit points has cooked off.
+
 use bevy::ecs::system::RunSystemOnce;
 use bevy::time::TimeUpdateStrategy;
 use std::collections::BTreeMap;
@@ -31,6 +31,7 @@ use super::pen_cam::{STEP, STEPS};
 use super::*;
 use crate::damage::CrewStation;
 use crate::damage_cam::{ShotVerdict, record};
+use crate::kind::Kind;
 use crate::spec::Trigger;
 
 /// The bearings a hit comes from (degrees clockwise from the tank's front, seen from above):
@@ -135,10 +136,10 @@ pub(super) fn unit(state: &mut u64) -> f32 {
     (next(state) >> 40) as f32 / (1u64 << 24) as f32
 }
 
-/// The probe world with the march driven on [`STEP`], throwing the shipped shape at `directions`
-/// (its own count when `None`).
-fn sweep_world(directions: Option<usize>) -> App {
-    let mut app = probe_world().expect("the bound tank builds");
+/// The probe world of a tank of `kind` with the march driven on [`STEP`], throwing the shipped shape
+/// at `directions` (its own count when `None`).
+fn sweep_world(kind: &Kind, directions: Option<usize>) -> App {
+    let mut app = probe_world(kind).expect("a shipped tank builds");
     app.insert_resource(TimeUpdateStrategy::ManualDuration(STEP))
         .insert_resource(RetainSpentShells(true))
         // Fixture: bounds enclose the analytical flight space independently of the selected map.
@@ -277,8 +278,12 @@ fn world_bounds(app: &mut App, aim: Aim) -> (Vec3, Vec3) {
 
 /// The main gun's round, ready to fire.
 fn main_round(app: &App) -> crate::rounds::Round {
-    let spec = &app.world().resource::<crate::bake::TankBlueprint>().spec;
-    spec.weapons
+    let tank = app.world().resource::<super::fuzz::ProbeTank>().0;
+    let kind = app
+        .world()
+        .get::<Kind>(tank)
+        .expect("a tank carries its kind");
+    (kind.sheet().weapons)
         .values()
         .find(|weapon| weapon.trigger == Trigger::Primary)
         .expect("the tank has a weapon on the primary trigger")
@@ -537,28 +542,35 @@ fn print_flips(label: &str, a: &Outcomes, b: &Outcomes) {
     println!("  all crew     {total:>4}; a tank-knocked_out verdict flipped on {tank} hits");
 }
 
-/// The sweep, random then aimed: a table per law, and for random hits the flips between direction
-/// counts; then the aimed sequences under the witness law.
+/// The sweep of every shipped tank, random then aimed: a table per law, and for random hits the
+/// flips between direction counts; then the aimed sequences under the witness law.
 #[test]
 #[ignore = "a measurement, run on demand"]
 fn crew_outcome_sweep() {
-    sweep(Aim::Random);
-    sweep(Aim::Crew);
     let shipped = spall_cone::ConeShape::shipped().directions_count();
-    print_sequences(
-        &format!("aimed sequences, witness law, N = {shipped} (shipped), seed {SEQUENCE_SEED:#x}"),
-        &sequences(&mut sweep_world(None)),
-    );
+    for kind in crate::kind::shipped_kinds() {
+        sweep(kind, Aim::Random);
+        sweep(kind, Aim::Crew);
+        print_sequences(
+            &format!(
+                "{}: aimed sequences, witness law, N = {shipped} (shipped), seed \
+                 {SEQUENCE_SEED:#x}",
+                kind.id()
+            ),
+            &sequences(&mut sweep_world(kind, None)),
+        );
+    }
 }
 
-/// One aim's sweep, printed.
-fn sweep(aim: Aim) {
+/// One aim's sweep of `kind`, printed.
+fn sweep(kind: &Kind, aim: Aim) {
     let shipped = spall_cone::ConeShape::shipped().directions_count();
-    let mut witness = sweep_world(None);
+    let mut witness = sweep_world(kind, None);
     let hits = draw_hits(&mut witness, aim);
     println!(
-        "\n===== {aim:?}: {} hits, {PER_BEARING} per bearing at {BEARINGS:?} degrees, seed \
+        "\n===== {}, {aim:?}: {} hits, {PER_BEARING} per bearing at {BEARINGS:?} degrees, seed \
          {SEED:#x}, tank at {PROBE_TANK_AT}",
+        kind.id(),
         hits.len()
     );
     let new = fire_hits(&mut witness, &hits);
@@ -567,7 +579,7 @@ fn sweep(aim: Aim) {
         return;
     }
     for directions in RESOLUTIONS {
-        let finer = fire_hits(&mut sweep_world(Some(directions)), &hits);
+        let finer = fire_hits(&mut sweep_world(kind, Some(directions)), &hits);
         print_law(&format!("witness law, N = {directions}"), &finer);
         print_flips(
             &format!("witness law, N = {shipped} vs N = {directions}"),

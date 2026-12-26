@@ -52,7 +52,7 @@ pub(super) struct MatchReady(pub(super) ReadyMatch);
 /// `net::client` closed the match's link; the lobby is idle again.
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
 pub(super) enum MatchClosed {
-    /// The link never connected; shown as a failed join.
+    /// The match never took the player; shown as a failed join.
     Unreachable(String),
     /// The server went away after the player was in the match; shown as the match's end.
     Ended(String),
@@ -66,7 +66,7 @@ pub(super) enum MatchClosed {
 pub(super) enum ServerGone {
     Construction(super::construction::ConstructionRefusal),
     Debris(super::debris_stress::PoseRefusal),
-    Servo(super::protocol::ServoAnglesError),
+    Tank(super::tank_wire::TankRefusal),
     TickStamp(super::tick_stamp::StampRefusal),
     Stream(super::view_clock::StreamRefusal),
     Admission(super::admission::JoinRefusal),
@@ -80,7 +80,7 @@ impl std::fmt::Display for ServerGone {
         match self {
             Self::Construction(cause) => cause.fmt(f),
             Self::Debris(cause) => cause.fmt(f),
-            Self::Servo(cause) => cause.fmt(f),
+            Self::Tank(cause) => cause.fmt(f),
             Self::TickStamp(cause) => cause.fmt(f),
             Self::Stream(cause) => cause.fmt(f),
             Self::Admission(cause) => f.write_str(&cause.message()),
@@ -194,7 +194,11 @@ pub(super) fn install(app: &mut App, api: &str) {
                     poll_ticket,
                 )
                     .chain(),
-                (lobby_ui::refresh_list, lobby_ui::refresh_footer)
+                (
+                    lobby_ui::refresh_tank,
+                    lobby_ui::refresh_list,
+                    lobby_ui::refresh_footer,
+                )
                     .after(poll_ticket)
                     .run_if(in_state(Flow::Lobby)),
             ),
@@ -323,6 +327,31 @@ pub(super) fn try_join(world: &mut World, ids: &[&str]) -> bool {
         lobby.join(world.resource::<WorkerLink>(), now);
         lobby.flow.busy()
     })
+}
+
+/// Fixture pointer: no window or renderer is needed to deliver an observer event.
+#[cfg(test)]
+fn primary_click(entity: Entity) -> PointerClick {
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::pointer::{Location, PointerId};
+    PointerClick {
+        entity,
+        pointer: Pointer::new(
+            PointerId::Mouse,
+            Location {
+                target: NormalizedRenderTarget::None {
+                    width: 1,
+                    height: 1,
+                },
+                position: Vec2::ZERO,
+            },
+        ),
+        button: PointerButton::Primary,
+        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        duration: std::time::Duration::ZERO,
+        count: 1,
+    }
 }
 
 /// Test seam: why the last join failed, if it did.

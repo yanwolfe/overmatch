@@ -22,6 +22,14 @@ fn row(jacobian: &[f64], capacity: f64) -> Row {
     }
 }
 
+/// Fixture generator of numbers in [0, 1].
+fn random(mut seed: u64) -> impl FnMut() -> f64 {
+    move || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (seed >> 32) as f64 / f64::from(u32::MAX)
+    }
+}
+
 /// Cyclic coordinate minimization is independent of the production assignment/elimination
 /// solver. It first solves with every eligible static bound, then shrinks only rows whose slip
 /// cannot be held. The certificate must reject dynamic-only solvers even when their KKT signs fit.
@@ -469,11 +477,7 @@ fn certify_polygon(speeds: &[Speed], rows: &[Row], limits: &[ImpulseLimit], resu
 /// original box assignments misses interior sliding optima on aggregate faces.
 #[test]
 fn combination_faces_have_checker_certified_optima_including_interior_sliding() {
-    let mut seed = 918713_u64; // Fixture generator seed and coefficients.
-    let mut random = || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-        (seed >> 32) as f64 / u32::MAX as f64
-    };
+    let mut random = random(918713);
     for case in 0..600 {
         let speeds = [
             speed(4.0 * random() - 2.0, 0.5 + random() * 5.0, random()),
@@ -545,6 +549,60 @@ fn a_combination_can_resolve_redundant_impulses_without_duplicate_speed_snaps() 
     let result = solve_limited(&speeds, &rows, &limits, &mut WarmStart::default());
     certify_polygon(&speeds, &rows, &limits, &result);
     assert_eq!(result.speeds.as_slice(), [0.0]);
+}
+
+/// Fixture: a crank and two belts at `belts`, one clutch row a belt, every other number random.
+fn crank_and_belts(random: &mut impl FnMut() -> f64, belts: [f64; 2]) -> ([Speed; 3], [Row; 2]) {
+    let ratio = 5.0 + 60.0 * random();
+    let crank = speed(100.0 * random(), 1.0 + 5.0 * random(), 0.0);
+    let [left, right] = belts.map(|value| speed(value, 500.0 + 500.0 * random(), 0.0));
+    (
+        [crank, left, right],
+        [row(&[1.0, -ratio, 0.0], 1e3), row(&[1.0, 0.0, -ratio], 1e3)],
+    )
+}
+
+/// A limit of zero over rows that need no impulse has its face. The drivetrain relies on it where
+/// a released pedal meets a crank its guard loads no further: the two clutches' impulses are then
+/// cancelling roundoff, and a tolerance read off them refuses every face.
+#[test]
+fn a_limit_of_zero_has_its_face_where_its_rows_need_no_impulse() {
+    let mut random = random(72031);
+    for _ in 0..300 {
+        let belts = random();
+        let (speeds, rows) = crank_and_belts(&mut random, [belts; 2]);
+        let limits = [ImpulseLimit {
+            coefficients: smallvec::smallvec![1.0, 1.0],
+            bounds: Bounds::symmetric(0.0),
+        }];
+        let result = solve_limited(&speeds, &rows, &limits, &mut WarmStart::default());
+        certify_polygon(&speeds, &rows, &limits, &result);
+    }
+}
+
+/// Rows under one limit's price hold together what they state together. Park, the reversal and
+/// every landing rely on it: two closed side clutches tie the belts while the crank's bound prices
+/// both, so the one stop their tie leaves independent holds both belts at exactly zero.
+#[test]
+fn rows_sharing_a_limits_price_still_hold_their_combination_exactly() {
+    let mut random = random(72031);
+    for _ in 0..300 {
+        let belts = [random(), random()];
+        let (speeds, [left, right]) = crank_and_belts(&mut random, belts);
+        let rows = [
+            left,
+            right,
+            row(&[0.0, 1.0, 0.0], 1e4),
+            row(&[0.0, 0.0, 1.0], 1e4),
+        ];
+        let limits = [ImpulseLimit {
+            coefficients: smallvec::smallvec![1.0, 1.0, 0.0, 0.0],
+            bounds: Bounds::symmetric(1e-3 * random()),
+        }];
+        let result = solve_limited(&speeds, &rows, &limits, &mut WarmStart::default());
+        assert_ne!(result.multipliers[0], 0.0, "the fixture's limit binds");
+        assert_eq!(result.speeds[1..], [0.0; 2]);
+    }
 }
 
 /// A generic caller whose finite inputs overflow the effective mass has broken the numeric

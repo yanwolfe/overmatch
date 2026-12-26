@@ -34,6 +34,6 @@ the CI test adds the reverse orphan check before launch.
 
 ## Consequences
 
-- A new tank = new `.glb` + `.tank.ron` with no code change, **plus a case in the CI bind test**.
+- A new tank = a new folder with no code change; startup and the tests read every folder ([[0034-tanks-are-data-no-per-tank-overrides]]).
 - `Turret` / `Gun` / `Muzzle` are no longer fixed rig-contract names — they're resolved from the gunner `view` node and the Primary weapon (see [[0013-composable-rig-control]]). The glossary's "Rig contract" entry is updated accordingly.
 - Binding is uniform: servos, weapons, and volumes all resolve via the same index after the descendant walk, so the walk only handles the fixed-name / set-tag nodes. *(The descendant-walk index is superseded by [[0014-sim-view-split]]: the index is now `TankGeometry::by_name`, built by the extractor, not by walking the scene at bind; resolution is otherwise identical.)*

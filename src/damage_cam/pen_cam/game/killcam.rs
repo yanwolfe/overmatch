@@ -63,7 +63,6 @@ use super::super::stage::StageShell;
 use super::super::timeline;
 use super::super::{Corner, CornerRig, Exhibit, WorldViewer};
 use super::{CloseCorner, Rig as SlotRig, Slot};
-use crate::bake::TankBlueprint;
 use crate::camera::{
     CameraCaptive, CaptiveCameraPlaced, OrbitCamera, TurretPivot, orbit_body, orbit_pivot, view_fov,
 };
@@ -72,12 +71,14 @@ use crate::damage::TankKnockedOut;
 use crate::damage_cam::delivery::{
     ExplanationKey, ImpactPresence, ShotExplanations, StoredExplanation,
 };
+use crate::damage_cam::shapes::TankShapes;
 use crate::damage_cam::wire::TankLife;
+use crate::kind::Kind;
 use crate::overlay::{Overlay, OverlaySet, Overlays};
 use crate::render_policy::CameraProfile;
 use crate::settings::{KillCam as KillCamSetting, ReduceMotion, Settings};
 use crate::sight::SightMode;
-use crate::spec::{TankSpec, TankSpecHandle, ViewKind};
+use crate::spec::ViewKind;
 use crate::state::{EscapeAction, EscapeRouted};
 use crate::tank::{Controlled, Tank, TankViews, ViewNode, rig_world_pose};
 use crate::ui_font::UiFonts;
@@ -134,27 +135,19 @@ struct Killing {
 
 impl Killing {
     /// `stored`, the killing record of `life`, taken `since` seconds after the knockout fact: its
-    /// killer named by the shooter's loaded tank data where one stands in `scene`, its range where
-    /// the record has the muzzle.
+    /// killer named by the shooter's kind where one stands in `scene`, its range where the record
+    /// has the muzzle.
     fn taken(stored: &StoredExplanation, scene: &Scene, life: TankLife, since: f32) -> Self {
         let report = &stored.report;
         let range_m = report
             .muzzle
             .map(|muzzle| Vec3::from(muzzle).distance(Vec3::from(report.impact.point)));
-        // A shooter may have left the match before the record arrives. A live shooter's
-        // spawn retains its loaded spec handle, so missing data there is a construction bug.
+        // A shooter may have left the match before the record arrives.
         let vehicle = scene
             .shooters
             .iter()
             .find(|(_, id, _, _)| **id == stored.explanation.shot.combatant)
-            .map(|(_, _, _, handle)| {
-                let handle =
-                    handle.expect("a live shooter carries its tank spec handle from spawn");
-                scene
-                    .specs
-                    .get(&handle.0)
-                    .expect("a live shooter's strong handle retains its loaded tank spec")
-            });
+            .map(|(_, _, _, kind)| kind.sheet());
         Self {
             life,
             stored: stored.clone(),
@@ -457,7 +450,7 @@ pub(super) struct Scene<'w, 's> {
             Entity,
             &'static CombatantId,
             Option<&'static crate::tank::Rig>,
-            Option<&'static TankSpecHandle>,
+            &'static Kind,
         ),
         (With<Tank>, Without<Controlled>),
     >,
@@ -472,7 +465,6 @@ pub(super) struct Scene<'w, 's> {
         ),
         With<PlayerView>,
     >,
-    specs: Res<'w, Assets<TankSpec>>,
     view_nodes: Query<'w, 's, &'static ViewNode>,
     globals: Query<'w, 's, &'static GlobalTransform>,
     parents: Query<'w, 's, &'static ChildOf>,
@@ -499,13 +491,12 @@ fn killing(store: &ShotExplanations, life: TankLife) -> Option<&StoredExplanatio
 /// read the keys, keep the stage for the lesson, and say what the death screen may show.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the kill cam's driver: the clock, the settings, the record store, the blueprint, the keys, the Esc router's decision, the cursor, the run, the gate, the captive camera, the sight, the corner slot and its rig, the own tank and the scene"
+    reason = "the kill cam's driver: the clock, the settings, the record store, the keys, the Esc router's decision, the cursor, the run, the gate, the captive camera, the sight, the corner slot and its rig, the own tank and the scene"
 )]
 pub(super) fn drive(
     time: Res<Time>,
     settings: Option<Res<Settings>>,
     store: Option<Res<ShotExplanations>>,
-    blueprint: Option<Res<TankBlueprint>>,
     keys: Keys,
     mut escape: Option<ResMut<EscapeAction>>,
     cursor: Query<&CursorOptions, With<PrimaryWindow>>,
@@ -628,16 +619,13 @@ pub(super) fn drive(
     if let (Some((run_zero, impact)), Some(record)) = (start, victim.record.as_ref()) {
         let report = &record.stored.report;
         // The lesson's record, for the stage the slot keeps.
-        let plan = report
-            .vehicle
-            .as_deref()
-            .map(|vehicle| slot.tank(vehicle, blueprint.as_deref()))
-            .map(|tank_asset| {
-                let mut plan = Plan::new(report, &tank_asset.shapes(&report.servo_deg));
-                let key = ExplanationKey::of(&record.stored.explanation);
-                rig.pictures.share(key, &mut plan);
-                Arc::new(plan)
-            });
+        let plan = report.vehicle.as_deref().map(|vehicle| {
+            let shapes = TankShapes::of(rig.kind(vehicle), &report.servo_deg);
+            let mut plan = Plan::new(report, &shapes);
+            let key = ExplanationKey::of(&record.stored.explanation);
+            rig.pictures.share(key, &mut plan);
+            Arc::new(plan)
+        });
         let beats = Beats {
             impact,
             shooter: false,

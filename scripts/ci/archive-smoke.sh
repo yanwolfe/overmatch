@@ -128,7 +128,7 @@ fi
 # the server, so the script's path is absolute — and a native Windows process reads it, so it is a
 # Windows path there (`pwd -W` is git-bash's translation of its own POSIX view; elsewhere `pwd`).
 harness="$(cd "$logs" && { pwd -W 2>/dev/null || pwd; })/harness.ron"
-printf '(drive: Idle, duration_s: %s)\n' "$duration_s" > "$logs/harness.ron"
+printf '(tank: "tiger_1", drive: Idle, duration_s: %s)\n' "$duration_s" > "$logs/harness.ron"
 echo "smoke: running $client_bin against 127.0.0.1:5888 for $duration_s seconds"
 (
     cd "$(dirname "$client_bin")" || exit 1

@@ -9,8 +9,9 @@ use avian3d::prelude::{LinearVelocity, Rotation};
 use bevy::prelude::*;
 
 use crate::flow::{Flow, FlowScoped, InMatchSystems, MatchResourceExt};
+use crate::kind::Kind;
 use crate::tank::Controlled;
-use crate::track::sim::{DriveSignal, TankTransmission, TrackDrive, TrackGear};
+use crate::track::sim::{DriveSignal, TankTransmission, TrackDrive};
 use crate::track::transmission::{DriveReadout, TransmissionState, readout};
 use crate::ui_font::{UiFonts, set_text};
 
@@ -263,18 +264,15 @@ fn toggle_drive_debug(keys: Res<ButtonInput<KeyCode>>, mut visible: ResMut<Drive
 }
 
 /// Compact normal-play row: `P` is a latched passive stop (side park or mean hold).
-/// A paid shift has no extra marker. Before construction is ready only speed is shown.
+/// No gear shows while the Driver has chosen none, and a paid shift has no extra marker.
 pub(crate) fn standard_drive_row(
-    transmission: Option<(&TransmissionState, &DriveReadout)>,
+    state: &TransmissionState,
+    operating: &DriveReadout,
     ground_speed_mps: f32,
 ) -> String {
     let speed = format!("Speed {:>3.0} km/h", ground_speed_mps * 3.6);
-    let Some((state, operating)) = transmission else {
-        return speed;
-    };
-
-    let mut gear = operating.gear_label.clone();
-    if state.park || state.mean_hold {
+    let mut gear = operating.gear_label.clone().unwrap_or_default();
+    if state.park || state.steer.holds_mean() {
         gear.push('P');
     }
     let rpm = format!("{:>3.1}k", operating.rpm / 1_000.0);
@@ -289,42 +287,14 @@ pub(crate) fn horizontal_ground_speed(velocity: Vec3) -> f32 {
     Vec3::new(velocity.x, 0.0, velocity.z).length()
 }
 
-/// Fixed-radius steering visibility from the live detent state and the source radius table retained
-/// by [`TransmissionParams`](crate::track::transmission::TransmissionParams).
-fn steering_hud_line(
-    st: &TransmissionState,
-    params: Option<&crate::track::transmission::TransmissionParams>,
-) -> String {
-    steering_detent(st, params).map_or_else(String::new, |(detent, radius)| {
-        format!("STEER {detent} R~{radius:.0}m")
-    })
-}
-
-/// The engaged detent's label and its radius (m) on the engaged ladder's row, or none straight.
-fn steering_detent(
-    st: &TransmissionState,
-    params: Option<&crate::track::transmission::TransmissionParams>,
-) -> Option<(&'static str, f32)> {
-    if st.steer_step == 0 {
-        return None;
-    }
-    // No running gear is built yet: no steering table to read.
-    let (tight, wide) = params?.steering_radii(st.reverse, st.gear);
-    Some(match st.steer_step {
-        1 => ("I", wide),
-        2 => ("II", tight),
-        _ => panic!("the transmission admits only straight, wide and tight detents"),
-    })
-}
-
 /// Rebuild both shared HUD surfaces from the controlled tank's server-stream components.
 /// The standard row is always visible once a controlled body exists; detailed formatting is skipped
 /// entirely while F3 is closed.
 fn update_drive_hud(
-    gear: Option<Res<TrackGear>>,
     debug_visible: Res<DriveDebugVisible>,
     controlled: Query<
         (
+            &Kind,
             &TrackDrive,
             &DriveSignal,
             &TankTransmission,
@@ -348,7 +318,7 @@ fn update_drive_hud(
     let (mut debug_text, mut debug_visibility) = debug_label
         .single_mut()
         .expect("the drive HUD mounts exactly one debug row for this match");
-    let Some((drive, signal, transmission, velocity, rotation)) =
+    let Some((kind, drive, signal, transmission, velocity, rotation)) =
         crate::tank::controlled_one(controlled.single())
     else {
         set_text(standard_text.reborrow(), "");
@@ -358,15 +328,12 @@ fn update_drive_hud(
         return;
     };
 
-    let params = gear.as_deref().map(TrackGear::trans);
-    let operating = params.map(|params| readout(&transmission.0, params));
-    let standard_operating = operating
-        .as_ref()
-        .map(|operating| (&transmission.0, operating));
+    let params = kind.drivetrain().trans();
+    let operating = readout(&transmission.0, params);
     let ground_speed = horizontal_ground_speed(velocity.0);
     set_text(
         standard_text.reborrow(),
-        &standard_drive_row(standard_operating, ground_speed),
+        &standard_drive_row(&transmission.0, &operating, ground_speed),
     );
     standard_visibility.set_if_neq(Visibility::Visible);
 
@@ -377,14 +344,14 @@ fn update_drive_hud(
     debug_visibility.set_if_neq(Visibility::Visible);
 
     // The debug panel preserves the former offline diagnostics: signed hull-forward speed, per-belt
-    // speed/slip, shaped commands, and the authored L600 steering detent/radius.
+    // speed/slip, shaped commands, and the turn the steering makes.
     let forward = rotation.0 * Vec3::NEG_Z;
     let forward_horizontal = Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero();
     let horizontal = Vec3::new(velocity.0.x, 0.0, velocity.0.z);
     let projected = horizontal.dot(forward_horizontal);
     let signed_ground = horizontal.length() * projected.signum();
     let speeds = [drive.sides[0].speed, drive.sides[1].speed];
-    let steering = steering_hud_line(&transmission.0, params);
+    let steering = params.turn(&transmission.0).line();
 
     let debug = format!(
         "hull {signed_ground:+5.2} m/s ({:+6.1} km/h)\n\
@@ -434,62 +401,20 @@ mod tests {
     /// magnitude, while the owner row preserves the signed crank state.
     #[test]
     fn backward_crank_keeps_public_rotation_and_signed_hud_rpm() {
-        let spec: crate::spec::TankSpec = crate::provenance::from_shipped_str(
-            crate::tank::TANK_SPEC_PATH,
-            include_str!("../assets/tiger_1/tiger_1.tank.ron"),
-        )
-        .unwrap();
-        let tp = spec
-            .track
-            .nominal_transmission_params(&spec.roadwheels, spec.mass)
-            .unwrap();
+        let tp = crate::kind::fixture().drivetrain().trans();
         // Fixture: backward rotations covering visible rpm and values rounding to zero.
         for rpm in [-3100.0_f32, -40.0, -0.0] {
             let state = TransmissionState {
                 omega_e: rpm * crate::track::transmission::RPM_TO_RAD,
-                ..TransmissionState::stopped()
+                ..TransmissionState::from_spec(tp)
             };
             let public = crate::track::sim::EngineRpm::of(&TankTransmission(state));
-            let operating = crate::track::transmission::readout(&state, &tp);
-            let row = standard_drive_row(Some((&state, &operating)), 0.0);
+            let operating = crate::track::transmission::readout(&state, tp);
+            let row = standard_drive_row(&state, &operating, 0.0);
             assert_eq!(public.rpm(), operating.rpm.abs());
             assert!(!row.contains("-0.0k"));
             if rpm == -3100.0 {
                 assert!(row.contains("-3.1k"));
-            }
-        }
-    }
-
-    /// The steering readout names the engaged detent's radius on the engaged ladder's own row: the
-    /// tight radius at the second detent, the wide at the first, none straight. Players read the
-    /// radius they turn on from it. Mutant: the forward row read in reverse, or the wide radius at
-    /// the tight detent. Fixture: the selected construction's ladders carrying distinct radii on
-    /// every row of each ladder.
-    #[test]
-    fn the_steering_readout_names_the_engaged_detents_radius() {
-        let mut tp = crate::bake::selected_spec()
-            .validate()
-            .expect("the selected sheet is admitted");
-        let row = |base: f32, gear: u8| (base + f32::from(gear), base + 50.0 + f32::from(gear));
-        let (fwd, rev) = (tp.gears_fwd.len() as u8, tp.gears_rev.len() as u8);
-        tp.steer_radii_m = (1..=fwd).map(|gear| row(0.0, gear)).collect();
-        tp.reverse_steer_radii_m = (1..=rev).map(|gear| row(100.0, gear)).collect();
-        for (reverse, base, gears) in [(false, 0.0, fwd), (true, 100.0, rev)] {
-            for gear in 1..=gears {
-                let (tight, wide) = row(base, gear);
-                for (steer_step, radius) in [(0, None), (1, Some(wide)), (2, Some(tight))] {
-                    let st = TransmissionState {
-                        reverse,
-                        gear,
-                        steer_step,
-                        ..TransmissionState::stopped()
-                    };
-                    assert_eq!(
-                        steering_detent(&st, Some(&tp)).map(|(_, radius)| radius),
-                        radius,
-                        "reverse={reverse} gear={gear} detent={steer_step}"
-                    );
-                }
             }
         }
     }

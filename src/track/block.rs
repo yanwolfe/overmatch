@@ -32,6 +32,20 @@ pub(crate) struct Bounds {
     pub upper: f64,
 }
 
+impl Bounds {
+    /// The same `capacity` either way.
+    pub(crate) fn symmetric(capacity: f64) -> Self {
+        Self {
+            lower: -capacity,
+            upper: capacity,
+        }
+    }
+
+    fn magnitude(self) -> f64 {
+        self.lower.abs().max(self.upper.abs())
+    }
+}
+
 /// Positive impulse adds `jacobian[i] * impulse / inertia[i]` to speed i.
 /// `dynamic` supplies sliding bounds for a static element; static bounds are available only
 /// when its starting row speed equals `target` exactly. Nonstatic elements use `bounds` alone.
@@ -61,6 +75,11 @@ impl Row {
                     .sum::<f64>())
     }
 
+    /// The row's speed leaves its target by more than the solve resolves.
+    pub(crate) fn slips(&self, velocity: &[f64]) -> bool {
+        (dot(&self.jacobian, velocity) - self.target).abs() > self.slip_tolerance(velocity)
+    }
+
     fn regime_bounds(&self, sliding: bool) -> Bounds {
         if sliding {
             self.dynamic
@@ -72,9 +91,7 @@ impl Row {
 
     /// A static element still held whose speeds leave its target breaks to its sliding bounds.
     fn breaks_away(&self, sliding: bool, velocity: &[f64]) -> bool {
-        !sliding
-            && self.dynamic.is_some()
-            && (dot(&self.jacobian, velocity) - self.target).abs() > self.slip_tolerance(velocity)
+        !sliding && self.dynamic.is_some() && self.slips(velocity)
     }
 }
 
@@ -103,8 +120,6 @@ pub(crate) struct Solution {
     assignment: Inline<State>,
     /// One shadow price per limit, zero while the limit is interior.
     multipliers: Inline<f64>,
-    /// Independent zero-multiplier equalities whose targets the speeds satisfy exactly.
-    held: Inline<usize>,
 }
 
 /// Affine response while a bounded block stays on one KKT face.
@@ -115,6 +130,8 @@ pub(crate) struct FaceResponse {
     sensitivity: Inline<Inline<f64>>,
     interior: Inline<usize>,
     active: Inline<usize>,
+    /// What the face holds exactly ([`held_equations`]).
+    held: Inline<Inline<f64>>,
     /// A row broke static capacity within this interval. Our regime rule restarts each search
     /// static against the current totals, so a later search may hold it again; this sliding face
     /// cannot certify that. `track-contact.md` derives the band this rule leaves.
@@ -239,6 +256,7 @@ impl Solution {
         FaceResponse {
             mobility,
             sensitivity,
+            held: held_equations(rows, limits, &interior, &active),
             interior,
             active,
             broke: rows
@@ -292,12 +310,10 @@ impl Solution {
             &speeds,
             &mut impulses,
             &multipliers,
-        ) || physical_equalities(rows, limits, &self.assignment, &multipliers)
-            != physical_equalities(rows, limits, &self.assignment, &self.multipliers)
-        {
+        ) {
             return None;
         }
-        snap(&mut speeds, rows, &self.held);
+        snap(&mut speeds, response.held.clone());
         if rows
             .iter()
             .zip(&self.rows)
@@ -319,20 +335,52 @@ impl Solution {
             assignments_tried: 0,
             assignment: self.assignment.clone(),
             multipliers,
-            held: self.held.clone(),
         })
     }
 }
 
-fn physical_equalities(
+/// What a face holds of the speeds alone, each equation its coefficients then its target. An
+/// interior row slips by the active limits' shadow prices, but rows sharing a price slip together
+/// and hold their combination without it, so the prices are eliminated and the rest is exact.
+/// They are independent: the bordered system the face solved is singular otherwise.
+fn held_equations(
     rows: &[Row],
     limits: &[ImpulseLimit],
-    states: &[State],
-    multipliers: &[f64],
-) -> Inline<usize> {
-    (0..rows.len())
-        .filter(|&i| states[i] == State::Interior && correction(limits, multipliers, i) == 0.0)
-        .collect()
+    interior: &[usize],
+    active: &[usize],
+) -> Inline<Inline<f64>> {
+    let mut equations: Inline<_> = interior
+        .iter()
+        .map(|&i| {
+            let mut line = rows[i].jacobian.clone();
+            line.push(rows[i].target);
+            line.extend(active.iter().map(|&j| limits[j].coefficients[i]));
+            line
+        })
+        .collect();
+    // Each price is the lines' last column once the ones after it are gone.
+    for _ in active {
+        let price = |line: &Inline<f64>| *line.last().expect("a line ends in its active prices");
+        let pivot = (0..equations.len())
+            .max_by(|&a, &b| {
+                let [a, b] = [a, b].map(|i| price(&equations[i]).abs());
+                a.total_cmp(&b)
+            })
+            .expect("an accepted active limit has an interior row");
+        let pivot = equations.remove(pivot);
+        for line in &mut equations {
+            let own = price(line);
+            if own != 0.0 {
+                // Cross-multiplied rather than divided: where the limit repeats a speed's column
+                // ([`ImpulseLimit`]), the two products cancel to exactly zero.
+                for (value, other) in line.iter_mut().zip(&pivot) {
+                    *value = price(&pivot) * *value - own * other;
+                }
+            }
+            line.pop();
+        }
+    }
+    equations
 }
 
 fn check_face(
@@ -354,7 +402,7 @@ fn check_face(
     );
     for (i, row) in rows.iter().enumerate() {
         let bound = bounds[i];
-        let allowance = RESOLUTION * bound.lower.abs().max(bound.upper.abs());
+        let allowance = RESOLUTION * bound.magnitude();
         let correction = correction(limits, multipliers, i);
         let gradient = dot(&row.jacobian, velocity) - row.target + correction;
         let tolerance = row.slip_tolerance(velocity) + RESOLUTION * correction.abs();
@@ -378,13 +426,15 @@ fn check_face(
     }
     for (j, limit) in limits.iter().enumerate() {
         let value = dot(&limit.coefficients, impulses);
+        // A combination is known no better than its terms, each accepted to its own bounds' scale:
+        // the terms' values would leave a limit of zero no allowance as they cancel.
         let tolerance = RESOLUTION
-            * (limit.bounds.lower.abs().max(limit.bounds.upper.abs())
+            * (limit.bounds.magnitude()
                 + limit
                     .coefficients
                     .iter()
-                    .zip(impulses.iter())
-                    .map(|(c, p)| (c * p).abs())
+                    .zip(bounds)
+                    .map(|(c, bound)| c.abs() * bound.magnitude())
                     .sum::<f64>());
         if value < limit.bounds.lower - tolerance || value > limit.bounds.upper + tolerance {
             return false;
@@ -465,6 +515,8 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 
 /// A bound on a linear combination of row impulses. Bounds must admit zero, as must every
 /// row when combinations are supplied, so the feasible polytope is nonempty in every regime.
+/// A bound on one speed's impulse repeats that speed's column of the rows bit for bit: what the
+/// rows hold without its price ([`held_equations`]) then keeps no trace of that speed.
 #[derive(Clone, Debug)]
 pub(crate) struct ImpulseLimit {
     pub coefficients: Inline<f64>,
@@ -718,28 +770,10 @@ impl Search<'_> {
         ) {
             return None;
         }
-        let snapped = physical_equalities(self.rows, self.limits, states, &multipliers);
-        // Only zero-multiplier physical equalities can be snapped. Aggregate-constrained
-        // interior rows may slide; their KKT equality includes the limit's shadow price.
-        let mut independent = Inline::new();
-        for &i in &snapped {
-            independent.push(i);
-            let mut gram: Inline<Inline<f64>> = independent
-                .iter()
-                .map(|&a| {
-                    let mut line: Inline<_> = independent
-                        .iter()
-                        .map(|&b| gram(&self.rows[a], &self.rows[b], self.speeds))
-                        .collect();
-                    line.push(0.0);
-                    line
-                })
-                .collect();
-            if eliminate_bordered(&mut gram, independent.len()).is_none() {
-                independent.pop();
-            }
-        }
-        snap(&mut velocity, self.rows, &independent);
+        snap(
+            &mut velocity,
+            held_equations(self.rows, self.limits, &interior, &active),
+        );
         assert!(
             velocity.iter().chain(&impulses).all(|v| v.is_finite()),
             "an accepted finite independent block produces finite speeds and impulses"
@@ -757,7 +791,6 @@ impl Search<'_> {
                 })
                 .collect(),
             multipliers,
-            held: independent,
         })
     }
 }
@@ -882,17 +915,9 @@ pub(super) fn conditioning_resolvable(
 
 /// Eliminate speed coordinates, then substitute exact targets. In particular a coordinate stop
 /// writes 0.0 directly and an equal-weight zero mean writes one speed as the other's negative.
-fn snap(velocity: &mut [f64], rows: &[Row], stuck: &[usize]) {
+fn snap(velocity: &mut [f64], mut equations: Inline<Inline<f64>>) {
     let n = velocity.len();
-    let mut equations: Inline<_> = stuck
-        .iter()
-        .map(|&i| {
-            let mut line = rows[i].jacobian.clone();
-            line.push(rows[i].target);
-            line
-        })
-        .collect();
-    let mut pivots = Inline::with_capacity(stuck.len());
+    let mut pivots = Inline::with_capacity(equations.len());
     for col in 0..n {
         let at = pivots.len();
         if at == equations.len() {
@@ -917,7 +942,7 @@ fn snap(velocity: &mut [f64], rows: &[Row], stuck: &[usize]) {
     assert_eq!(
         pivots.len(),
         equations.len(),
-        "accepted stuck rows are independent"
+        "an accepted face holds independent equations"
     );
     for (i, &col) in pivots.iter().enumerate().rev() {
         velocity[col] = (equations[i][n] - dot(&equations[i][col + 1..n], &velocity[col + 1..n]))

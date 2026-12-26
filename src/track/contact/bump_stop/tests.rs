@@ -50,8 +50,8 @@ fn points(collider: &Collider) -> &[Vec3] {
 /// FIXTURE: the shipped rig, its track shapes, and the height (m) of the stops' lowest point over
 /// the ground its rest belt kisses: a body wholly below it meets only the runs and the plates.
 fn rig() -> (RigGeom, TrackColliders, f32) {
-    let geom = crate::track::rig_geom::tiger_rig();
-    let spec = crate::track::rig_geom::tiger_spec();
+    let geom = crate::track::rig_geom::fixture_rig();
+    let spec = crate::track::rig_geom::fixture_sheet();
     let shapes = TrackColliders::new(
         &geom,
         &spec.track.suspension.params(),
@@ -74,7 +74,7 @@ fn body(app: &mut App, geom: &RigGeom, shapes: &TrackColliders, role: RigidBody)
 
 /// [`body`], its hull at `pose`.
 fn body_at(app: &mut App, pose: Isometry3d, shapes: &TrackColliders, role: RigidBody) -> Entity {
-    let spec = crate::track::rig_geom::tiger_spec();
+    let spec = crate::track::rig_geom::fixture_sheet();
     let (x, y, z) = spec.inertia_extents;
     let body = app
         .world_mut()
@@ -103,8 +103,8 @@ fn body_at(app: &mut App, pose: Isometry3d, shapes: &TrackColliders, role: Rigid
 /// both faces. Geometry comparisons allow 1e-5 m (Resolution: f32 round-off).
 #[test]
 fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
-    let mut geom = crate::track::rig_geom::tiger_rig();
-    let params = crate::track::rig_geom::tiger_spec()
+    let mut geom = crate::track::rig_geom::fixture_rig();
+    let params = crate::track::rig_geom::fixture_sheet()
         .track
         .suspension
         .params();
@@ -116,7 +116,7 @@ fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
         let shapes = TrackColliders::new(
             &geom,
             &params,
-            crate::track::rig_geom::tiger_spec().track.friction(),
+            crate::track::rig_geom::fixture_sheet().track.friction(),
         );
         for side in Side::ALL {
             for (edge_index, plate) in shapes.side_plates.get(side).iter().enumerate() {
