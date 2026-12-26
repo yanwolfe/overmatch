@@ -11,7 +11,7 @@ TankSpec(
     // and full inertia-box extents in m.
     turret: (
         node: "Turret_Yaw",
-        mass: (8_800.0, Derived("the model's listed turret and gun solids as steel; one solid block stands for breech, cradle and recoil gear, and the bin, the fittings, the crew and what is stowed are left out. Weighing the complete assembly would settle it")),
+        mass: (8_840.0, Derived("the model's listed turret and gun solids as steel; one solid block stands for breech, cradle and recoil gear, and the bin, the fittings, the crew and what is stowed are left out. Weighing the complete assembly would settle it")),
         inertia_extents: ((2.1, 0.8, 3.9), Derived("the box whose moments the same solids have about their own middle")),
     ),
     gunner_yaw: Some("Turret_Yaw"),
@@ -148,7 +148,7 @@ TankSpec(
                 power: Engine(share: (0.01, Unknown("provisional crank-power share; traverse pump pressure, flow and efficiency versus crank rpm would settle it"))),
                 stall_torque: (16_000.0, Unknown("provisional output N m; hydraulic motor stall pressure, displacement and reduction data would settle it")),
                 bearing_friction: (8_000.0, Unknown("provisional running N m; unpowered assembly bearing-drag measurements would settle it")),
-                moving_inertia_kgm2: (16_650.0, Derived("the same solids about the ring axis")),
+                moving_inertia_kgm2: (16_770.0, Derived("the same solids about the ring axis")),
                 hand_rate: (1.0, Unknown("provisional degrees/s; handwheel ratio and sustained operator turn-rate measurements would settle it")),
             ),
             travel: Continuous,
@@ -160,7 +160,7 @@ TankSpec(
                 power: Engine(share: (0.002, Unknown("provisional crank-power share; elevation-drive pressure, flow and efficiency data would settle it"))),
                 stall_torque: (5_000.0, Unknown("provisional output N m; elevation-drive stall torque and reduction data would settle it")),
                 bearing_friction: (2_500.0, Unknown("provisional running N m; unpowered elevation bearing-drag measurements would settle it")),
-                moving_inertia_kgm2: (4_490.0, Derived("the model's listed gun, mantlet and breech solids as steel about the trunnions; one solid block stands for breech, cradle and recoil gear. Weighing the assembly and its distribution would settle it")),
+                moving_inertia_kgm2: (4_510.0, Derived("the model's listed gun, mantlet and breech solids as steel about the trunnions; one solid block stands for breech, cradle and recoil gear. Weighing the assembly and its distribution would settle it")),
                 hand_rate: (0.5, Unknown("provisional degrees/s; elevation handwheel ratio and operator turn-rate measurements would settle it")),
             ),
             travel: Limited(min: -8.0, max: 15.0),

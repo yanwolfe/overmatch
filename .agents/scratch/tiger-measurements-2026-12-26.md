@@ -38,9 +38,9 @@ The captured tank stood about 25 low on its springs: its sheets give 1776 for th
 - Wall 82 (R): radius 1160 about the axis, sides closing to 842 half width at y 1069; cheeks end at y 1180.
 - Roof: 2628 as far as y 196, falling to 2494 at y 1099; 26 thick (R).
 - Gun: pivot y 1050, z 2207; bore 52 right of the hull's middle. Sight openings 417 and 499 left of the bore, 67 above it. Coaxial gun 453 right, 66 above.
-- Mantlet 787 half width, y 1185 to 1277, the middle to 1370. Behind it an open slot about 95 wide; its neck is round about the pivot, 193 radius (M: 197).
+- Mantlet 787 half width, y 1185 to 1277, the middle to 1370. Behind it an open slot about 95 wide; its neck is round about the pivot, 193 radius (M: 197). The barrel slides in the sleeve bolted to it: bore 116.5 round a barrel of 115 (A: a close bearing; 7 of air let rounds slide along the barrel into the turret).
 - Cupola: middle (-535, -555), radius 440, z 2635 to 2905; top 15, wall 50 to 80, 508 inside (R). Hatch radius 280.
-- Loader's hatch: middle (651, -241), 499 by 654, lid 381 by 517. Fan (560, -880), radius 164.
+- Loader's hatch: middle (651, -241), 499 by 654, lid 381 by 517. The lid's plug stands 1.5 off the frame (A). Fan (560, -880), radius 164.
 - Vision slits y 440, z 2285. Pistol port y -932, z 2215. Bin to radius 1576, z 1970 to 2628. Muzzle 8458 ahead of the exhaust shields' rear.
 
 ## Loose equipment
