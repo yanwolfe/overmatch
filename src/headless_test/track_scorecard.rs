@@ -247,7 +247,7 @@ struct Bed {
     pieces: Vec<Entity>,
 }
 
-/// The sheet of the tank a [`Bed`] drives, for a fixture sized before its bed is built.
+/// The sheet of the tank [`Bed::new`] drives, for a fixture sized before its bed is built.
 fn driven_sheet() -> &'static crate::spec::TankSpec {
     crate::kind::fixture().sheet()
 }
@@ -349,7 +349,13 @@ impl Bed {
     }
 
     fn new(grid: HeightGrid) -> Self {
-        let mut app = booted_driving_grid(grid);
+        Self::driving(crate::kind::fixture(), grid)
+    }
+
+    /// A bed whose tank is of `kind`.
+    fn driving(kind: &Kind, grid: HeightGrid) -> Self {
+        let lineup = crate::battle_mode::Lineup::of(kind);
+        let mut app = booted_driving_grid_dealing(grid, Some(lineup));
         app.init_resource::<crate::cost::stages::Stages>();
         let world = app.world_mut();
         let tank = world
@@ -363,12 +369,6 @@ impl Bed {
         for other in others {
             world.despawn(other);
         }
-        let kind = kind_of(world, tank);
-        assert_eq!(
-            kind.id(),
-            crate::kind::fixture().id(),
-            "a bed drives the kind its fixtures were sized for ([`driven_sheet`])"
-        );
         let rest_y = kind.running_gear().geometry().hull_rest_y;
         Self {
             app,
@@ -380,16 +380,22 @@ impl Bed {
     }
 
     fn on_ground(ground: Option<ContactGround>, grid: HeightGrid) -> Self {
-        let mut bed = Self::new(grid);
-        if let Some(ground) = ground {
-            let mut track = bed.app.world_mut().resource_mut::<TrackField>();
-            let field = track
-                .field
-                .take()
-                .expect("the booted world built its track field");
-            track.field = Some(field.with_ground(Some(GroundField::uniform(ground))));
+        let bed = Self::new(grid);
+        match ground {
+            Some(ground) => bed.grounded(ground),
+            None => bed,
         }
-        bed
+    }
+
+    /// The bed with `ground` under its whole world.
+    fn grounded(mut self, ground: ContactGround) -> Self {
+        let mut track = self.app.world_mut().resource_mut::<TrackField>();
+        let field = track
+            .field
+            .take()
+            .expect("the booted world built its track field");
+        track.field = Some(field.with_ground(Some(GroundField::uniform(ground))));
+        self
     }
 
     /// Place the hull at rest over `ground`, before the clock starts.
