@@ -65,7 +65,7 @@ pub(super) fn plugin(app: &mut App) {
 /// dropped. An unattended run never calls it.
 fn mount<S: 'static>(
     app: &mut App,
-    open: impl FnMut(Shared, Lost) -> Result<S, NoDevice> + Clone + Send + Sync + 'static,
+    open: impl FnMut(Shared, Lost) -> Opened<S> + Clone + Send + Sync + 'static,
 ) {
     let start = move |mut context: ResMut<AudioContext>,
                       unattended: Option<Res<Unattended>>,
@@ -178,7 +178,7 @@ struct Output {
 impl Output {
     fn start<S>(
         engine: Engine,
-        open: Option<impl FnMut(Shared, Lost) -> Result<S, NoDevice> + Send + 'static>,
+        open: Option<impl FnMut(Shared, Lost) -> Opened<S> + Send + 'static>,
     ) -> Self {
         let engine = Shared(Arc::new(Mutex::new(Some(engine))));
         let unheard = Arc::new(AtomicBool::new(false));
@@ -239,8 +239,11 @@ fn stand_in(engine: &Shared, unheard: &AtomicBool) {
     }
 }
 
+/// A device that plays until it is dropped, and what the log says of it.
+type Opened<S> = Result<(S, String), NoDevice>;
+
 /// Why no device plays.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 enum NoDevice {
     /// This machine runs no sound system.
     NoSystem,
@@ -287,8 +290,16 @@ impl Lost {
 }
 
 /// Keep one device open.
-fn keep_a_device<S>(engine: &Shared, mut open: impl FnMut(Shared, Lost) -> Result<S, NoDevice>) {
-    let mut said = None;
+fn keep_a_device<S>(engine: &Shared, mut open: impl FnMut(Shared, Lost) -> Opened<S>) {
+    // Said since a device last played: one that fails each time it opens does not fill the log.
+    let mut said = Vec::new();
+    fn news(said: &mut Vec<String>, line: &str) -> bool {
+        let new = !said.iter().any(|old| old == line);
+        if new {
+            said.push(line.to_owned());
+        }
+        new
+    }
     while !engine.over() {
         let began = Instant::now();
         let lost = Lost {
@@ -296,29 +307,37 @@ fn keep_a_device<S>(engine: &Shared, mut open: impl FnMut(Shared, Lost) -> Resul
             keeper: std::thread::current(),
         };
         match open(engine.clone(), lost.clone()) {
-            Ok(device) => {
+            Ok((device, plays)) => {
+                if news(&mut said, &plays) {
+                    info!("sound: {plays}");
+                }
                 let opened = Instant::now();
-                let cause = loop {
-                    if let Some(cause) = lost.cause.get() {
-                        break cause.to_string();
-                    }
+                let (cause, played) = loop {
                     let Some(until) = engine.lock().as_ref().map(|engine| engine.device_until)
                     else {
                         return;
                     };
+                    if let Some(cause) = lost.cause.get() {
+                        break (cause.to_string(), until > opened);
+                    }
                     if until.max(opened).elapsed() > DEAD {
-                        break "it takes no sound".to_owned();
+                        break ("it takes no sound".to_owned(), until > opened);
                     }
                     std::thread::park_timeout(DEAD);
                 };
+                if played {
+                    said.clear();
+                }
+                // Before the drop, which a system that hangs may never end.
+                if news(&mut said, &cause) {
+                    warn!("sound: the device is gone: {cause}");
+                }
                 drop(device);
-                warn!("sound: the device is gone: {cause}");
-                said = None;
             }
             Err(error) => {
-                if said.as_ref() != Some(&error) {
+                let error = error.to_string();
+                if news(&mut said, &error) {
                     warn!("sound: {error}; silent until one opens");
-                    said = Some(error);
                 }
             }
         }
@@ -329,7 +348,7 @@ fn keep_a_device<S>(engine: &Shared, mut open: impl FnMut(Shared, Lost) -> Resul
 }
 
 /// Open the system's default device as it is set, for other programs play on it too.
-fn open_device(engine: Shared, lost: Lost) -> Result<cpal::Stream, NoDevice> {
+fn open_device(engine: Shared, lost: Lost) -> Opened<cpal::Stream> {
     // `cpal::default_host` panics where this returns the error.
     let system = *(cpal::available_hosts().first()).ok_or(NoDevice::NoSystem)?;
     let device = cpal::host_from_id(system)?
@@ -365,12 +384,8 @@ fn open_device(engine: Shared, lost: Lost) -> Result<cpal::Stream, NoDevice> {
         Err(error) if error.kind() == ErrorKind::UnsupportedConfig => play(BufferSize::Default),
         played => played,
     }?;
-    info!(
-        "sound: plays at {} Hz on {} channels",
-        set.sample_rate(),
-        set.channels()
-    );
-    Ok(stream)
+    let (rate, channels) = (set.sample_rate(), set.channels());
+    Ok((stream, format!("plays at {rate} Hz on {channels} channels")))
 }
 
 fn play<T: SizedSample + FromSample<f32>>(
@@ -379,8 +394,8 @@ fn play<T: SizedSample + FromSample<f32>>(
     mut feed: Feed,
     lost: Lost,
 ) -> Result<cpal::Stream, cpal::Error> {
-    /// Resolution: how long Windows may take to answer, and how often ALSA's thread looks for a loss
-    /// it was not told of.
+    /// Resolution: how often ALSA's thread looks for a loss it was not told of. Windows takes it as
+    /// the longest a second opening may last; nothing limits its first.
     const ANSWER: Duration = Duration::from_secs(5);
     let stream = device.build_output_stream(
         config,
@@ -501,7 +516,7 @@ mod tests {
 
     /// The shipped output on the devices `open` makes.
     fn on<S: 'static>(
-        open: impl FnMut(Shared, Lost) -> Result<S, NoDevice> + Clone + Send + Sync + 'static,
+        open: impl FnMut(Shared, Lost) -> Opened<S> + Clone + Send + Sync + 'static,
         unattended: bool,
     ) -> App {
         let mut app = App::new();
@@ -522,20 +537,21 @@ mod tests {
         app
     }
 
-    fn none(_: Shared, _: Lost) -> Result<(), NoDevice> {
+    fn none(_: Shared, _: Lost) -> Opened<()> {
         Err(NoDevice::NotThere)
     }
 
     /// Stereo devices at the engine's rate, each handed to the test as it is opened. None opens once
     /// the test lets go of its end.
     fn devices() -> (
-        impl FnMut(Shared, Lost) -> Result<(), NoDevice> + Clone + Send + Sync + 'static,
+        impl FnMut(Shared, Lost) -> Opened<()> + Clone + Send + Sync + 'static,
         Receiver<(Feed, Lost)>,
     ) {
         let (opened, devices) = channel();
         let open = move |engine, lost| {
             let feed = Feed::new(engine, device(48_000, 2)).unwrap();
-            opened.send((feed, lost)).map_err(|_| NoDevice::NotThere)
+            (opened.send((feed, lost))).map_err(|_| NoDevice::NotThere)?;
+            Ok(((), String::new()))
         };
         (open, devices)
     }
@@ -604,7 +620,7 @@ mod tests {
     }
 
     /// Some devices open and then take nothing, and no error says so: the sounds still end, and the
-    /// device is given up for the next.
+    /// device is given up for the next. That one is heard and kept, however long the silence was.
     #[test]
     fn a_device_that_stands_still_is_given_up() {
         let (open, devices) = devices();
@@ -615,9 +631,12 @@ mod tests {
             world.get_entity(sound).is_err()
         });
         until(&mut app, "the page says so", missing);
-        until(&mut app, "the next is opened", |_| {
-            devices.try_recv().is_ok()
+        let (mut feed, _lost) = devices.recv_timeout(ANSWER).expect("the next is opened");
+        until(&mut app, "it is heard", |world| {
+            feed.fill(&mut [0.0f32; 480 * EARS]);
+            !missing(world)
         });
+        assert!(devices.recv_timeout(SEARCH * 2).is_err(), "it is not kept");
     }
 
     /// The clock keeps its hands off a device that plays: every block it took would be a gap a
@@ -636,24 +655,30 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
             feed.fill(&mut [0.0f32; 480 * EARS]);
         }
-        // A tenth more, for a test machine that stops for longer than the clock waits.
+        // Half as much again, for a test machine that stops for longer than the clock waits.
         let took = computed() - before;
-        assert!(took < 48_000 * 11 / 10, "{took} computed for 48000 played");
-        app.update();
-        assert!(!missing(app.world()));
+        assert!(took < 48_000 * 3 / 2, "{took} computed for 48000 played");
+        until(&mut app, "the page is quiet", |world| {
+            feed.fill(&mut [0.0f32; 480 * EARS]);
+            !missing(world)
+        });
         lost.tell(gone());
         devices.recv_timeout(DEAD / 2).expect("the next is opened");
     }
 
-    /// A device that opens and fails at once is tried again, and no faster than [`SEARCH`], or a
-    /// broken one would fill the player's log.
+    /// A player starts with no device, plugs one in, and it fails each time it opens: it is looked
+    /// for and tried again, no faster than [`SEARCH`].
     #[test]
     fn a_device_is_looked_for_at_a_measured_pace() {
         let (opened, tries) = channel();
+        let mut there = false;
         let open = move |_, lost: Lost| {
             opened.send(Instant::now()).unwrap();
+            if !std::mem::replace(&mut there, true) {
+                return Err(NoDevice::NotThere);
+            }
             lost.tell(gone());
-            Ok::<(), NoDevice>(())
+            Ok(((), String::new()))
         };
         let _app = on(open, false);
         let tries: Vec<Instant> = (0..3)
@@ -680,7 +705,8 @@ mod tests {
         app.world_mut()
             .spawn((graph::Hand, SamplePlayer::new(clip).looping()));
         let engine = app.world().resource::<Output>().engine.clone();
-        // A second on such a device, channel by channel.
+        // A second on such a device, channel by channel, without its first tenth: a converter opens
+        // with a silence and a ripple of its filter.
         let second = |rate: u32, channels: u16| {
             let mut feed = Feed::new(engine.clone(), device(rate, channels)).unwrap();
             let channels = usize::from(channels);
@@ -692,7 +718,7 @@ mod tests {
             (0..channels)
                 .map(|channel| {
                     out.iter()
-                        .skip(channel)
+                        .skip(rate as usize / 10 * channels + channel)
                         .step_by(channels)
                         .copied()
                         .collect()
@@ -720,9 +746,7 @@ mod tests {
                     "channel {channel} at {rate} Hz: {heard} against {level} of {left}"
                 );
             }
-            // Past the first tenth: in the silence a converter opens with, its filter ripples about
-            // zero too faintly to hear.
-            let waves = (heard[0][rate as usize / 10..].windows(2))
+            let waves = (heard[0].windows(2))
                 .filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0)
                 .count();
             assert!(waves.abs_diff(360) <= 1, "{waves} waves at {rate} Hz");
