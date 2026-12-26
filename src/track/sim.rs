@@ -1292,8 +1292,8 @@ mod tests {
     /// The authority and resting trial rely on one call sequence, with no tick-rate speed
     /// landing. A skipped/extra advance, re-decided shift, changed duration or early publication
     /// fails this exact-state witness on every construction. Fixture: asymmetric affine loads,
-    /// moving belts, phase offsets, and a paid cut of two ticks. Contact-solved speeds are inputs
-    /// to the next motor call.
+    /// moving belts, phase offsets, a paid cut of two ticks, and ground that holds any turn, so
+    /// every mechanism turns. Contact-solved speeds are inputs to the next motor call.
     #[test]
     fn scheduled_substeps_replay_contact_prepare_finish_and_publish_only_after_the_loop() {
         use super::super::drive_fixture::{class_drivetrains, construction, input};
@@ -1313,6 +1313,11 @@ mod tests {
             app.update();
             let mut inp = input(1.0, 1.0, [0.7, -0.2], [1200.0, -900.0]);
             inp.reaction_slopes = [3000.0, 7000.0];
+            inp.sensed = Some(super::super::driver::Sensed::steady(
+                0.0,
+                0.0,
+                f32::INFINITY,
+            ));
             let before = DriveState {
                 transmission: TransmissionState {
                     shift_ticks: 2,
@@ -2632,6 +2637,47 @@ mod tests {
                 self.tick(1.0, 0.0);
             }
             panic!("the fixture never reached {speed} m/s: {}", self.speed);
+        }
+    }
+
+    /// Let go down a slope, a tank stops as on the level, but for what it gains before the foot has the
+    /// slope: the Driver's own reading, a mean over one cut, trails a slope that comes at once by half
+    /// that cut, and the foot then travels to the slope's share of the brakes (DERIVED). A player who
+    /// lets go on a hill relies on it. Mutants: a foot that gives back half as much again, one that gives
+    /// back the slope less the rolling and so holds the speed, and one that leaves the slope to the
+    /// player. Fixture: 5 m/s, and a 10 degree along-track gravity share met at the release.
+    #[test]
+    fn a_released_tank_stops_down_a_slope_as_on_the_level() {
+        for kind in crate::kind::shipped_kinds() {
+            let tp = kind.drivetrain().trans();
+            let pull = super::super::derive::G * 10.0_f32.to_radians().sin();
+            let stop = |pull: f32| {
+                let mut hull = DrivenHull::on(Quat::IDENTITY, |app| {
+                    app.insert_resource(FixtureKind(kind.share()));
+                });
+                hull.drive_to(5.0);
+                let entry = hull.speed;
+                let ticks = (1..=crate::sim_tick::seconds(60)).find(|_| {
+                    hull.tick(0.0, pull * hull.mass);
+                    let world = hull.app.world();
+                    world.get::<TankTransmission>(hull.root).unwrap().0.park
+                });
+                let ticks = ticks.unwrap_or_else(|| panic!("never parked, at {} m/s", hull.speed));
+                (entry, ticks as f32 * DT, hull.mass)
+            };
+            let (entry, level, mass) = stop(0.0);
+            let (_, down, _) = stop(pull);
+            let share = pull * mass / (2.0 * tp.brake_capacity_n);
+            let trails =
+                0.5 * f32::from(tp.shift_ticks.get()) * DT + share * transmission::brake_apply_s();
+            let allowed = pull * trails / (entry / level);
+            println!(
+                "MEASURED stop from {entry} m/s: level {level} s, down 10° {down} s, allowed {allowed} s apart"
+            );
+            assert!(
+                (down - level).abs() <= allowed,
+                "down the slope {down} s, on the level {level} s"
+            );
         }
     }
 

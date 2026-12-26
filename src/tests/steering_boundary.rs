@@ -1,8 +1,8 @@
-//! Guard: a tank's steering is an order the Driver and the drivetrain obey, so no code outside the
-//! steering files names a mechanism or a mechanism's own turn. A branch on one would be driving
-//! written for a kind of tank.
+//! Guard: outside the files listed here, no shipped code names a steering mechanism or a mechanism's
+//! own turn. A branch on one would be driving written for a kind of tank. It reads names alone: a
+//! branch on what one mechanism's order carries is a reviewer's to find.
 //!
-//! Only code is scanned (comments stripped).
+//! Only code is scanned: comments are stripped, and a file is read up to its test module.
 
 use std::path::Path;
 
@@ -11,15 +11,12 @@ use super::flow_boundary::{collect_rs_files, names, strip_comments};
 /// The mechanisms, and the turns a display would tell them apart by.
 const MECHANISMS: &[&str] = &["Geared", "ClutchBrake", "Turn::Radius", "Turn::Held"];
 
-/// Where a mechanism is chosen, never asked about: the steering files, the sheet's syntax, and the
-/// tests and fixtures that build one of each, this list among them.
+/// The steering files, and the test files and fixtures that build one of each, this list among them.
 const CHOOSERS: &[&str] = &[
     "src/bake/fixture.rs",
     "src/headless_test.rs",
     "src/net/tank_wire/tests.rs",
-    "src/spec.rs",
     "src/tests/steering_boundary.rs",
-    "src/trace/state_hash.rs",
     "src/track/drive_fixture.rs",
     "src/track/transmission/steering.rs",
     "src/track/transmission/steering/clutch_brake.rs",
@@ -27,8 +24,8 @@ const CHOOSERS: &[&str] = &[
     "src/track/transmission/tests.rs",
 ];
 
-/// A further mechanism relies on this to cost its own file alone. Mutant: a `match` on the
-/// mechanism in the Driver.
+/// A further mechanism relies on it to leave the Driver, the drivetrain's solve and every display as
+/// they are. Mutant: a `match` on the mechanism in the Driver.
 #[test]
 fn no_steering_mechanism_is_named_outside_its_files() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -37,7 +34,9 @@ fn no_steering_mechanism_is_named_outside_its_files() {
     let mut choosers = 0;
     let mut leaks = Vec::new();
     for path in files {
-        let code = strip_comments(&std::fs::read_to_string(&path).expect("readable source"));
+        let source = std::fs::read_to_string(&path).expect("readable source");
+        let shipped = source.split("\n#[cfg(test)]\nmod tests {").next();
+        let code = strip_comments(shipped.expect("a split has a first part"));
         let named: Vec<_> = (MECHANISMS.iter())
             .filter(|mechanism| names(&code, mechanism))
             .collect();

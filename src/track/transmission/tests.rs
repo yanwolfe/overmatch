@@ -2010,14 +2010,15 @@ fn coasting(
     (state, hull, speed + gained)
 }
 
-/// Let go on a slope its brakes hold, a tank slows as it does on the level, parks and stays, whichever
-/// way it points and whichever ladder it rolls in; a light lever stops it sooner, and on the level the
-/// foot stays off until the landing. A player who lets go or brakes a little on a hill relies on it.
-/// Mutants: a foot that leaves the slope to the player, one that gives back the slope less the rolling
-/// and so holds the speed, and a lever's share taken in place of the slope's, which the slope outruns.
-/// Fixture: a slope pulling half of what both brakes slide at, and two minutes.
+/// Let go on a slope its brakes hold, a tank parks and stays, whichever way it points and whichever
+/// ladder it rolls in; a light lever stops it sooner, and on the level the foot stays off until the
+/// landing. A player who lets go or brakes a little on a hill relies on it. Mutants: a foot that leaves
+/// the slope to the player, and a lever's share taken in place of the slope's, which the slope outruns.
+/// How long it takes is `sim::tests::a_released_tank_stops_down_a_slope_as_on_the_level`'s, on the
+/// Driver's own reading. Fixture: a slope pulling half of what both brakes slide at, read exactly, and
+/// two minutes.
 #[test]
-fn a_released_tank_stops_on_a_slope_as_on_the_level() {
+fn a_released_tank_parks_on_a_slope_whichever_way_it_rolls() {
     for (fp, tp) in class_drivetrains() {
         for reverse in [false, true] {
             let dir = if reverse { -1.0 } else { 1.0 };
@@ -2065,29 +2066,33 @@ fn a_released_tank_stops_on_a_slope_as_on_the_level() {
 }
 
 /// With only the turn held on a slope, a tank coasts round as on the level: the foot gives back the
-/// slope until the turn has the tank in hand, about its middle or in first gear, and is off from then
-/// on. A player relies on it to come about on a hill without a pedal. Mutants: a foot kept off a
-/// turning tank, which runs away, and one kept on, which the engine turns against. Fixture: a slope
-/// pulling three quarters of what one brake slides at, and two minutes.
+/// slope until the turn has the tank in hand, about its middle or in first gear, and from then on lifts
+/// and stays off. A player relies on it to come about on a hill without a pedal. Mutants: a foot kept
+/// off a turning tank, which runs away, and one kept on, which the engine turns against. Fixture: a
+/// slope pulling three quarters of what one brake slides at, read exactly, and two minutes.
 #[test]
 fn a_turn_held_on_a_slope_gives_back_the_slope_until_it_drives() {
     for (fp, tp) in mean_hold_drivetrains().chain([side_clutch_drivetrain()]) {
         let slope = -0.75 * tp.brake_capacity_n;
         let (mut state, mut hull, fastest) = coasting(&fp, &tp, false, slope);
+        let mut in_hand = false;
         for _ in 0..crate::sim_tick::seconds(120) {
+            let foot = state.brake_pedal;
             hull.drive(&fp, &tp, &mut state, 0.0, 1.0);
             assert!(hull.speed <= fastest, "ran on at {} m/s", hull.speed);
+            assert!(
+                !in_hand || state.brake_pedal == 0.0 || state.brake_pedal < foot,
+                "the foot brakes the turn at {:?}",
+                hull.belts
+            );
+            in_hand |= state.steer.holds_mean() || (state.gear == 1 && state.shift_ticks == 0);
         }
+        assert!(in_hand, "still coasting at {:?} in {state:?}", hull.belts);
         let [outer, inner] = hull.belts;
         assert!(
             inner <= park_engage_speed() && outer > park_engage_speed(),
             "still coasting round at {:?}",
             hull.belts
-        );
-        let in_hand = state.steer.holds_mean() || state.gear == 1;
-        assert!(
-            !in_hand || state.brake_pedal == 0.0,
-            "the foot brakes the turn"
         );
     }
 }
@@ -2970,10 +2975,10 @@ fn construction_refuses_an_unresolved_idle_catch() {
 /// Fixture: mean/side-clutch constructions, both ladders, subdynamic/static/overload loads,
 /// forward/released/opposing requests, steering, entry windows and motion signs. Players rely on
 /// fixed intent never selecting alternating active rows or releasing a passive latch: the
-/// orders change at most once in a phase, twice for a release, which brakes and then parks, and
-/// for an opposed turn, which straightens and then parks.
-/// A pedal's gear selection is isolated by an absent ledger; a chosen gear and its crank still
-/// integrate.
+/// orders, the foot a slope asks for among them, change at most once in a phase, twice for a release,
+/// which brakes and then parks, and for an opposed turn, which straightens and then parks.
+/// The Driver feels the load that pushes the belts, but for a pull along its gear: that pedal's gear
+/// selection is isolated by an absent ledger; a chosen gear and its crank still integrate.
 #[test]
 fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
     let classes = class_drivetrains();
@@ -3048,12 +3053,13 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                             // Fixture: asymmetric loads preserve the total demand.
                                             inp.reactions[0] *= 0.6;
                                             inp.reactions[1] *= 1.4;
-                                            // A reading would have a pedal change gear on this
-                                            // synthetic hull; without a pedal it only frees a turn.
-                                            inp.sensed = (command == 0.0).then(|| {
+                                            // A reading would have a pull change gear on this
+                                            // synthetic hull.
+                                            let along = if st.reverse { -1.0 } else { 1.0 };
+                                            inp.sensed = (command * along <= 0.0).then(|| {
                                                 Sensed::steady(
                                                     0.5 * (speeds[0] + speeds[1]),
-                                                    0.0,
+                                                    inp.reactions[0] + inp.reactions[1],
                                                     f32::INFINITY,
                                                 )
                                             });
@@ -3096,7 +3102,11 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                                     );
                                                 }
                                             }
+                                            // Pressed or pressing: a foot let off takes its time.
+                                            let foot = preview.brake_pedal > 0.0
+                                                && preview.brake_pedal >= st.brake_pedal;
                                             let signature = (
+                                                foot,
                                                 orders.clutch_open,
                                                 preview.park,
                                                 preview.steer.holds_mean(),
