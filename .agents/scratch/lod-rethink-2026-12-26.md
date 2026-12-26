@@ -1,0 +1,64 @@
+# Tank models at a distance: the decision, 2026-12-26
+
+## For the owner
+
+**What goes wrong.** To save work, the game swaps each part of a tank for a simpler copy as it gets farther away. The copies keep the shape to a few millimetres, but nothing checks how light falls on them, and the tool that makes them leaves each small face leaning its own way. That is the crumple. Swaps start at 8 metres, so your own tank wears it.
+
+**What will look different.** Hull, turret, gun and fittings are always drawn as built. Only road wheels and track shoes change, at roughly 80 metres, into plainer shapes built from the same measurements: fewer holes and grooves, never crumpled.
+
+**What it costs.** More work on distant tanks: an estimated half to two milliseconds a frame with thirty tanks in view. Measuring that comes first.
+
+**Questions**
+
+1. Is a plainer, clean wheel acceptable far away? I recommend yes. Open `tmp/art/lod/index.html`, choose "T-34-85: Road wheel", press **at version 2** first, and compare "C: built by feature" with today's. The game would show it only beyond about 80 metres.
+2. If the cost passes one millisecond on the lowest setting, may tanks beyond 100 metres wear one simpler body? I recommend yes.
+
+## For the builder
+
+**Decision.** Hull, turret, gun and fittings draw their built mesh at every distance. Road wheels and track shoes get one far form each, built by the tank's own script. Nothing is cut from triangles. The certificate keeps its four fields; no Rust changes.
+
+**Why** (MEASURED on the T-34-85 at 1440 lines, 45°, unless marked)
+
+- Levels appear from 8 m. At the 18 m orbit 141k triangles are drawn as 52k, with 15.2 % of the surface lit over 5° wrong. Only position is certified.
+- Near normals on today's triangles remove the false creases (turret level 1: 54 % to 0 %) but leave 4.0 % over 5°. A reducer that weighs normals reaches 0.2 % but moves the surface further and mangles shoe teeth. At coarse counts the built wheel looks best.
+- No law at hand prices lighting: the one proposed scored the crumpled turret and the repaired one alike (47.6 and 48.6 mm).
+- So a far form is a simpler object, correct in itself, switched when what it omits is under the pixel budget. The body is 68k of the tank's 271k triangles (DERIVED from the glb): it gets none unless step 0 shows one pays.
+
+**Measure first: the one open decision**
+
+0. Frame cost of full bodies. In a copy of the assets, delete every chain from `t_34_85.lod.json` except the road wheels' and `Link#0`: an absent chain draws the source (`src/geometry_lod/certificate.rs:19`), and nothing hashes the certificate. Run thirty T-34s (`OVERMATCH_PROBE_TANKS=30`) on an existing binary, LOW and HIGH, near and `OVERMATCH_PROBE_FAR`, A/B/B/A, and film a slow pan at 100-300 m: a night run.
+   - Expectation (DERIVED, weak): past 100 m a T-34 goes from 53k (LOW) or 69k (HIGH) triangles to 114-135k, so thirty add 1.3-2.5 M a pass: 0.5-2.0 ms at August's 0.4-0.8 ms per million on the M4 (READ). No GTX 1650 figure exists.
+   - Line: over 1 ms at p50 on LOW, or hulls sparkling more than today, means step 6; otherwise bodies never reduce. The expectation straddles it: the biggest risk.
+
+**Steps, each with its proof**
+
+1. **Far wheel and far shoe for the T-34**, in `tools/tank-modelling/t34_85`: holes closed with the cavity behind them; grooves, bevels and loose pieces omitted; round outlines kept round; normals from the shape; the near mesh's material split. Proof: a column on `tmp/art/lod/index.html` at its real switch size, the normal-weighing reducer at equal triangles as rival, judged by the owner. Report triangles per shoe: with 144 shoes it is the tank's budget (120 assumed; today's chain ends at 270, READ: 0.6 M triangles apart over thirty tanks).
+2. **Build.** A `.blend` that declares far forms, in data and not by name, gets one-level chains from them. `scripts/tank/build.py` embeds each, measures two-way deviation on the shipped bytes with the existing proof (`measure.certified_deviation`), writes it as `deviation_mm`, and cuts nothing for that tank. The part-count gate does not apply: a built form omits parts on purpose, and deviation prices their stand-off. Proof: `scripts/tank/test_build.py` refuses a far form with another material split or an unprovable deviation; the T-34's certificate names running-gear chains only.
+3. **In play, once.** A labelled clip of the T-34 passing its switch distances, far forms on and off, judged by the owner. Hard swaps stay unless it pops.
+4. **The new Tiger** brings its own far wheel and shoe; the old one stays as it is until replaced.
+5. **Delete**, in the change that lands the new Tiger.
+6. **Only if step 0 crosses its line:** one far body level past about 100 m, cut once per primitive by meshoptimizer 1.3 weighing normals (the trial's column B), no search, certified by the same proof. First proof: identical bytes from the pinned WASM build on two machines.
+
+**Reopened**
+
+- ADR-0033: the headline ("every renderable mesh gets a chain", "no manual LOD steps"), §2 octave grid, §5 search, §7 part-count gate and normals as a diagnostic, "Simplifier choice".
+- ADR-0036: §1-2 go with the search. §3: the owner's report meets the re-arm; steps 1 and 3 answer it, once. §4: "an undeviating one is invisible by definition" is false for lighting. §5: Blender collapse retires; meshoptimizer returns only under step 6. §6 stands.
+
+One ADR replaces 0036 once step 3 is judged.
+
+**Deletes**
+
+- From the 3,786 lines of `scripts/lod/` and `scripts/tank/chains.py` (MEASURED): Blender collapse, bisection, directed search, floor probe, chain cache, octave grid, normal diagnostic, their tests.
+- The reduced meshes: 520 in the T-34's glb, 167 in the old Tiger's (MEASURED).
+- About 15 of the Tiger's 17.9 build minutes (READ).
+- Stays: the deviation proof, rung embedding in `scripts/tank/trio.py`, `src/geometry_lod/certificate.rs`.
+
+**Lost, and why**
+
+- *One error in millimetres covering light:* misses the complaint and gives `deviation_mm` three jobs.
+- *Every builder takes an allowed error:* pays only on running gear; its laws build the two far forms.
+- *Near normals on today's triangles:* castings stay 4-9 % wrong.
+- *The normal-weighing reducer everywhere:* best on castings, but nothing says where a differently lit level may appear.
+- *Gating normals when cutting:* nothing is cut.
+- *Vanishing fittings:* a bare-steel cable takes its colour with it. *Shadows cut at 40 m:* pays by losing shadows. *Triangle gate, tree levels, crossfade:* no measured need.
+- *LOW at 1 px:* a taste. On LOW the far wheel arrives about 22 m out (DERIVED, 810 lines), just past the player's own tank: judge it in step 3.
