@@ -56,7 +56,8 @@ fn felt_free_at_rest(mut inp: TransmissionInput) -> TransmissionInput {
 /// display. Freshly constructed, it reads idle; driving in reverse it reads the
 /// crank's geared speed with the R label; back-driven forward while in R, the crank cannot
 /// follow the negative shaft — the stall guard keeps ω_e
-/// idle-ish, and the readout shows exactly that state, never a fake forward rpm.
+/// idle-ish, and the readout shows exactly that state, never a fake forward rpm. Until the Driver
+/// chooses a gear it names none, not the one the state still holds.
 #[test]
 fn readout_reports_crank_state() {
     let (fp, tp) = (lab_fp(), lab_tp());
@@ -67,11 +68,12 @@ fn readout_reports_crank_state() {
         ..fresh(&tp)
     };
     let r = readout(&st, &tp);
-    assert_eq!(r.gear_label, "R1");
+    assert_eq!(r.gear_label.as_deref(), Some("R1"));
     assert_eq!(
         r.rpm, tp.engine.idle_rpm,
         "fresh spec state must read authored idle"
     );
+    assert_eq!(readout(&fresh(&tp), &tp).gear_label, None);
     // Fixture: reverse crank rotation, independent of the selected ladder.
     let backward = TransmissionState {
         omega_e: -tp.engine.idle_rpm * RPM_TO_RAD,
@@ -97,7 +99,7 @@ fn readout_reports_crank_state() {
         );
     }
     let r = readout(&st, &tp);
-    assert_eq!(r.gear_label, "R1");
+    assert_eq!(r.gear_label.as_deref(), Some("R1"));
     let m_next = (rep.next_speeds[0] + rep.next_speeds[1]) / 2.0;
     let geared = -m_next * tp.gears_rev[0] / tp.sprocket_radius / RPM_TO_RAD;
     assert!(
@@ -123,7 +125,7 @@ fn readout_reports_crank_state() {
         );
     }
     let r = readout(&st, &tp);
-    assert_eq!(r.gear_label, "R1");
+    assert_eq!(r.gear_label.as_deref(), Some("R1"));
     assert!(
         r.rpm >= tp.engine.idle_rpm - engine_control().idle_guard_band_rpm.value - 1.0
             && r.rpm <= tp.engine.governed_rpm,

@@ -264,14 +264,14 @@ fn toggle_drive_debug(keys: Res<ButtonInput<KeyCode>>, mut visible: ResMut<Drive
 }
 
 /// Compact normal-play row: `P` is a latched passive stop (side park or mean hold).
-/// A paid shift has no extra marker.
+/// No gear shows while the Driver has chosen none, and a paid shift has no extra marker.
 pub(crate) fn standard_drive_row(
     state: &TransmissionState,
     operating: &DriveReadout,
     ground_speed_mps: f32,
 ) -> String {
     let speed = format!("Speed {:>3.0} km/h", ground_speed_mps * 3.6);
-    let mut gear = operating.gear_label.clone();
+    let mut gear = operating.gear_label.clone().unwrap_or_default();
     if state.park || state.steer.holds_mean() {
         gear.push('P');
     }

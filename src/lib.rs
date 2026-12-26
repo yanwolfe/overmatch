@@ -463,7 +463,7 @@ mod drive_row_tests {
     use super::*;
     use track::transmission::{DriveReadout, TransmissionState};
 
-    /// Both clients share this row: `P` means park, and the speed is the horizontal ground speed.
+    /// Both clients share this row: a chosen gear, `P` for park, and the horizontal ground speed.
     #[test]
     fn standard_drive_row_format_is_shared_and_compact() {
         fn fields(row: String) -> Vec<String> {
@@ -477,7 +477,7 @@ mod drive_row_tests {
         };
         let mut operating = DriveReadout {
             rpm: 2_600.0,
-            gear_label: "F1".to_string(),
+            gear_label: Some("F1".to_string()),
         };
         assert_eq!(
             fields(drive_hud::standard_drive_row(&state, &operating, speed_mps)),
@@ -486,7 +486,7 @@ mod drive_row_tests {
 
         state.park = false;
         state.gear = 8;
-        operating.gear_label = "F8".to_string();
+        operating.gear_label = Some("F8".to_string());
         assert_eq!(
             fields(drive_hud::standard_drive_row(&state, &operating, speed_mps)),
             ["Gear", "F8", "RPM", "2.6k", "Speed", "45", "km/h"]
@@ -494,10 +494,17 @@ mod drive_row_tests {
 
         state.gear = 2;
         state.reverse = true;
-        operating.gear_label = "R2".to_string();
+        operating.gear_label = Some("R2".to_string());
         assert_eq!(
             fields(drive_hud::standard_drive_row(&state, &operating, speed_mps)),
             ["Gear", "R2", "RPM", "2.6k", "Speed", "45", "km/h"]
+        );
+        // At rest with no gear chosen, the one the tank stopped in is not shown.
+        state.park = true;
+        operating.gear_label = None;
+        assert_eq!(
+            fields(drive_hud::standard_drive_row(&state, &operating, 0.0)),
+            ["Gear", "P", "RPM", "2.6k", "Speed", "0", "km/h"]
         );
         assert_eq!(
             drive_hud::horizontal_ground_speed(Vec3::new(3.0, 99.0, 4.0)),

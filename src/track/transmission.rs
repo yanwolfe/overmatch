@@ -892,8 +892,9 @@ pub struct DriveReadout {
     /// sub-idle lugging and, in the game's damage model, a crank at rest when combustion
     /// cannot sustain idle.
     pub rpm: f32,
-    /// The engaged gear as a display label: `F1..Fn` forward, `R1..Rn` reverse.
-    pub gear_label: String,
+    /// The chosen gear as a display label, `F1..Fn` forward and `R1..Rn` reverse; `None` while the
+    /// Driver has chosen none ([`LaunchState::Unchosen`]).
+    pub gear_label: Option<String>,
 }
 
 /// Read actual crank rpm, including slip, shift matching and backward back-drive, and the
@@ -912,7 +913,8 @@ pub fn readout(st: &TransmissionState, tp: &TransmissionParams) -> DriveReadout 
     let rpm = st.omega_e / RPM_TO_RAD;
     DriveReadout {
         rpm,
-        gear_label: format!("{}{gear}", if st.reverse { 'R' } else { 'F' }),
+        gear_label: (st.launch != LaunchState::Unchosen)
+            .then(|| format!("{}{gear}", if st.reverse { 'R' } else { 'F' })),
     }
 }
 
