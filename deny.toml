@@ -48,6 +48,8 @@ exceptions = [
     { crate = "symphonia-metadata", allow = ["MPL-2.0"] },
     # What Firewheel hands the sound thread's clock over with.
     { crate = "triple_buffer", allow = ["MPL-2.0"] },
+    # What `cpal` puts the device's thread ahead of the game's with, on Windows and Linux.
+    { crate = "audio_thread_priority", allow = ["MPL-2.0"] },
 ]
 
 [licenses.private]

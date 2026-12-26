@@ -477,12 +477,16 @@ mod tests {
         assert_eq!(heard(Vec3::X * 30.0, STALE_FIRE_TICKS + 1), [0.0; 2]);
     }
 
-    /// The switch under the player's own finger sounds the same wherever the camera looks from.
+    /// The switch under the player's own finger sounds the same wherever the camera is. A mutant
+    /// that plays it at a place in the world fails.
     #[test]
     fn a_click_is_heard_alike_in_both_ears() {
         let mut studio = Studio::new(100);
         studio.wait(loaded);
-        studio.app.world_mut().trigger(Click::PRESS);
+        let world = studio.app.world_mut();
+        let mut camera = world.query_filtered::<&mut Transform, With<SpatialListener3D>>();
+        camera.single_mut(world).unwrap().translation = Vec3::X * 100.0;
+        world.trigger(Click::PRESS);
         let [left, right] = peaks(&studio.roll(0.5));
         assert!(left > 0.0);
         assert_eq!(left, right);

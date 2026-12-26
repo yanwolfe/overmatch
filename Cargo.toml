@@ -49,7 +49,9 @@ libm = "0.2.16"
 # place of the library's own, and relies on how these versions are pulled and how a device goes.
 bevy_seedling = { version = "=0.9.0", default-features = false, features = ["ogg"], optional = true }
 firewheel = { version = "=0.15.0", default-features = false, optional = true }
-cpal = { version = "=0.18.2", optional = true }
+# `realtime`: without it Windows and Linux run the device's thread like any other, behind the game's
+# own work.
+cpal = { version = "=0.18.2", features = ["realtime"], optional = true }
 fixed-resample = { version = "0.13", default-features = false, features = ["resampler"], optional = true }
 audioadapter-buffers = { version = "5", optional = true }
 # The sim's one glam (ADR-0028): `deny.toml` holds the built graph to this version. Its scalar

@@ -15,3 +15,4 @@ These parts of the program are under the [Mozilla Public License 2.0](https://ww
 | symphonia-format-ogg | Philip Deljanov | <https://crates.io/crates/symphonia-format-ogg/0.6.1> |
 | symphonia-metadata | Philip Deljanov | <https://crates.io/crates/symphonia-metadata/0.6.1> |
 | triple_buffer | Hadrien G. | <https://crates.io/crates/triple_buffer/9.0.1> |
+| audio_thread_priority | Paul Adenot | <https://crates.io/crates/audio_thread_priority/0.35.1> |

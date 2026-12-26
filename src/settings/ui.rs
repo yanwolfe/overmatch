@@ -83,7 +83,7 @@ const TAB_STRIP_HINT: &str = "Left and right switch tabs. VIDEO holds display an
      SOUND holds the volume; GAMEPLAY holds the pen cam, the kill cam and the debug panel.";
 
 /// VOLUME's hint while there is no device to hear it on.
-const SOUND_MISSING_HINT: &str = "No sound: the game cannot open a sound device. It keeps trying; plug one in, or check the \
+const SOUND_MISSING_HINT: &str = "No sound: the game has no working sound device. It keeps trying; plug one in, or check the \
      sound settings of your system.";
 
 /// [`Row::ORDER`] drives tab layout. Add rows there and to tab/label/hint/value/step; scalars also

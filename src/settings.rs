@@ -1724,7 +1724,7 @@ pub(crate) struct StoreReport(store::LoadNote);
 #[derive(Resource, Default)]
 struct SaveStatus(Option<store::SaveError>);
 
-/// The game plays, and no sound device could be opened. The sound layer writes it; the page shows it
+/// The game plays, and no sound device takes its sound. The sound layer writes it; the page shows it
 /// where the player looks for the volume.
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SoundDeviceMissing(pub(crate) bool);
