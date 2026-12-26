@@ -11,7 +11,7 @@
 //! surface's constitutive facts. Membership and shear capacity use elastic load, so transient
 //! support damping cannot erase stationary strain. Each material element advances once even
 //! when its footprint crosses several surfaces; slip is load-weighted and compliance is shared.
-//! The ground's strength comes with the distance a shoe slides on it, a solid's at once.
+//! A surface's strength comes with the distance a shoe slides past what the surface gives back.
 //!
 //! `SideInput::travel` is the droop profile: zero at unsprung ends, full at road wheels.
 //! An empty profile is a rest-anchored calibration pad. Construction and simulation share
@@ -47,8 +47,16 @@ use crate::track::route::{polyline_len, resample_loop};
 struct GripLaw {
     rigid_rolling_resistance: crate::provenance::Labelled<f32>,
     rolling_reference_kpa: crate::provenance::Labelled<f32>,
-    /// The slide (m) over which a shoe reaches 1 − 1/e of the ground's strength ([`strength_at`]).
-    strength_slide_m: crate::provenance::Labelled<f32>,
+    strength_slide_m: StrengthSlide,
+}
+
+/// The slide (m) over which a shoe reaches 1 − 1/e of a surface's strength ([`Strength::at`]), by
+/// what it bears on. Zero gives the whole strength at once.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrengthSlide {
+    ground: crate::provenance::Labelled<f32>,
+    solid: crate::provenance::Labelled<f32>,
 }
 
 fn grip_law() -> &'static GripLaw {
@@ -59,18 +67,23 @@ fn grip_law() -> &'static GripLaw {
             include_str!("../../../assets/driving/grip.ron"),
         )
         .unwrap_or_else(|error| panic!("{error}"));
-        assert!(
-            data.strength_slide_m.value.is_finite()
-                && data.strength_slide_m.value > 0.0
-                && matches!(
-                    data.strength_slide_m.label,
-                    crate::provenance::Provenance::Measured(_)
-                        | crate::provenance::Provenance::Derived(_)
-                        | crate::provenance::Provenance::Unknown(_)
-                        | crate::provenance::Provenance::Fixture(_)
-                ),
-            "{PATH}: strength_slide_m must be finite, positive and a fact or Unknown; state the slide over which a shoe reaches the ground's strength"
-        );
+        for (row, slide) in [
+            ("ground", &data.strength_slide_m.ground),
+            ("solid", &data.strength_slide_m.solid),
+        ] {
+            assert!(
+                slide.value.is_finite()
+                    && slide.value >= 0.0
+                    && matches!(
+                        slide.label,
+                        crate::provenance::Provenance::Measured(_)
+                            | crate::provenance::Provenance::Derived(_)
+                            | crate::provenance::Provenance::Unknown(_)
+                            | crate::provenance::Provenance::StandIn(_)
+                    ),
+                "{PATH}: strength_slide_m.{row} must be finite, nonnegative and a fact, Unknown or StandIn; state the slide over which a shoe reaches the surface's strength"
+            );
+        }
         assert!(
             data.rigid_rolling_resistance.value.is_finite()
                 && data.rigid_rolling_resistance.value >= 0.0
@@ -79,7 +92,6 @@ fn grip_law() -> &'static GripLaw {
                     crate::provenance::Provenance::Measured(_)
                         | crate::provenance::Provenance::Derived(_)
                         | crate::provenance::Provenance::Unknown(_)
-                        | crate::provenance::Provenance::Fixture(_)
                 ),
             "{PATH}: rigid_rolling_resistance must be finite, nonnegative and a fact or Unknown; state the undeforming-support motion resistance"
         );
@@ -97,16 +109,38 @@ fn grip_law() -> &'static GripLaw {
     &DATA
 }
 
-/// The share of its whole strength the ground gives a shoe that has slid `slid` (m) on it since it
-/// was laid: none when laid, `1 − exp(−slid/K_s)` after.
-fn strength_at(slid: f32) -> f32 {
-    -(-slid / grip_law().strength_slide_m.value).exp_m1()
+/// What a surface gives a shoe that has slid on it since it was laid.
+#[derive(Clone, Copy, Default)]
+struct Strength {
+    /// The share of the surface's whole strength.
+    share: f32,
+    /// How fast that share grows with the slide (1/m).
+    per_m: f32,
 }
 
-/// The slide [`strength_at`] is read against (m), for a test that derives a shortfall from it.
+impl Strength {
+    /// After a slide of `slid` (m) on a surface whose strength comes over `over_m` (m): none when
+    /// laid, `1 − exp(−slid/over_m)` after; the whole from the start where `over_m` is zero.
+    fn at(slid: f32, over_m: f32) -> Self {
+        if over_m == 0.0 {
+            return Self {
+                share: 1.0,
+                per_m: 0.0,
+            };
+        }
+        let share = -(-slid / over_m).exp_m1();
+        Self {
+            share,
+            per_m: (1.0 - share) / over_m,
+        }
+    }
+}
+
+/// The slide the ground's strength is read against (m), for a test that derives a shortfall from
+/// it.
 #[cfg(test)]
 pub(crate) fn strength_slide_m() -> f32 {
-    grip_law().strength_slide_m.value
+    grip_law().strength_slide_m.ground.value
 }
 
 /// Shared running-gear resistance on undeforming support; ground totals already include it.
@@ -194,9 +228,9 @@ impl GripParams {
         self.step_shear_on(dt, 0.0)
     }
 
-    /// The shortest shear length (m) per unit grip coefficient that one explicit tick of `dt`
+    /// The shortest elastic length (m) per unit grip coefficient that one explicit tick of `dt`
     /// resolves for a patch on support of tangent mobility `recipient_mobility` (m/s per N·s,
-    /// [`super::rubble::RubbleBodies::mobility_at`]); its shear length is at least μ times this.
+    /// [`super::rubble::RubbleBodies::mobility_at`]); its elastic length is at least μ times this.
     ///
     /// Resolution. The tick reads slip at its start, sets force from this tick's strain, and
     /// Avian integrates after. A patch's force moves the footprint at κ/m per N·s (m the hull's
@@ -211,7 +245,7 @@ impl GripParams {
     /// footprint's load read as that weight; the margin to the stable bound absorbs the yaw term
     /// a footprint loaded at one end adds to κ (architecture section 5a).
     ///
-    /// The floor follows the tick as dt²; the grip, the load and the ground's own shear length
+    /// The floor follows the tick as dt²; the grip, the load and the ground's own elastic length
     /// do not. The floor per unit grip is logged at load. What it does at the owner's step is
     /// MEASURED in `.agents/scratch/belt-32hz-measure-2026-12-01.md`.
     pub(crate) fn step_shear_on(&self, dt: f32, recipient_mobility: f32) -> f32 {
@@ -358,18 +392,18 @@ pub struct ForceParams {
 }
 
 /// Shear state per advected force station × lateral column (flat index
-/// `station * lateral_points + column`): the displacement the ground under a shoe gives back, and
-/// how far the shoe has slid there, which sets how much of the ground's strength it has reached.
+/// `station * lateral_points + column`): the displacement the surface under a shoe gives back, and
+/// how far the shoe has slid there, which sets how much of the surface's strength it has reached.
 /// Force reads the displacement over the element's elastic length, capped at the strength reached;
-/// slide past that length is plastic. Architecture section 5a owns the constitutive decision.
+/// what passes that length is slide. Architecture section 5a owns the constitutive decision.
 /// Material identity advects with belt phase. Elastic-load hysteresis and contact-loss dwell
 /// preserve a parked pad's state through support flicker; definitive departure forgets it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct GripElements {
     /// Recoverable displacement, world-space m.
     pub strain: Vec<Vec3>,
-    /// Distance slid on the ground since the shoe was laid (m), at least zero and never falling
-    /// while it is down; infinite for one placed standing, at the ground's whole strength.
+    /// Distance slid since the shoe was laid (m), at least zero and never falling while it is
+    /// down. Displacement the surface gives back is no slide.
     pub slid: Vec<f32>,
     /// Ticks of contact-loss grace left per element before its shear state is forgotten. The
     /// slabs are parallel so that this byte adds no padding to each element.
@@ -425,16 +459,15 @@ impl LateralColumns {
 }
 
 impl GripElements {
-    /// The slabs pre-sized for force stations × lateral points, standing: unstrained, and the
-    /// shoes that are down at the ground's whole strength (the first pass forgets the others) —
-    /// the ONLY legal construction for a caller entering the element regime.
+    /// The slabs pre-sized for force stations × lateral points, every shoe just laid: unstrained,
+    /// nothing slid. The ONLY legal construction for a caller entering the element regime.
     /// [`SideReading::settle`] refuses wrong-length slabs in every build; resizing would erase the
     /// state the contact law carries from tick to tick.
     pub fn for_stations(count: usize, lateral_points: usize) -> Self {
         let n = count * lateral_points;
         Self {
             strain: vec![Vec3::ZERO; n],
-            slid: vec![f32::INFINITY; n],
+            slid: vec![0.0; n],
             dwell: vec![0; n],
         }
     }
@@ -787,7 +820,7 @@ struct Bearing {
     /// Flat material-element index (`station * lateral_points + column`).
     element: usize,
     mu: f32,
-    shear_length_m: f32,
+    elastic_length_m: f32,
     mobility: f32,
     rolling: f32,
     #[cfg(feature = "bitprobe")]
@@ -1298,7 +1331,7 @@ fn collect_bearings<O: TerrainOracle>(
                     tan2,
                     element: material(i) * samples.len() + ci,
                     mu: surface.mu,
-                    shear_length_m: surface.shear_length_m,
+                    elastic_length_m: surface.elastic_length_m,
                     mobility: surface.mobility,
                     rolling: surface.rolling,
                     #[cfg(feature = "bitprobe")]
@@ -1425,10 +1458,11 @@ struct ElementLoad {
 /// What one element gives its patches this tick.
 #[derive(Clone, Copy, Default)]
 struct ElementShear {
-    /// The share of the ground's strength its slide has reached, and how that share moves with the
-    /// element's slip (s/m).
-    strength: f32,
-    strength_slope: Vec3,
+    /// What its slide has reached of the ground's strength and of a solid's, and how the slide
+    /// moves with the element's slip (s).
+    ground: Strength,
+    solid: Strength,
+    slide_slope: Vec3,
     /// The force it carries at its elastic length (N) and its stiffness (N/m).
     yields_at: f32,
     stiffness: f32,
@@ -1475,32 +1509,45 @@ impl GripElements {
         } else {
             Vec3::ZERO
         };
-        if load.ground > 0.0 {
-            *slid += slip.length() * dt;
+        let over = &grip_law().strength_slide_m;
+        let strengths = |slid: f32| {
+            (
+                Strength::at(slid, over.ground.value),
+                Strength::at(slid, over.solid.value),
+            )
+        };
+        let budget = |(ground, solid): (Strength, Strength)| {
+            ground.share * load.ground + solid.share * load.solid
+        };
+        // An element with no budget holds no strain, and slides against nothing.
+        let per_stiffness = if load.stiffness > 0.0 {
+            load.stiffness.recip()
+        } else {
+            0.0
+        };
+        let (mut slide_slope, mut strain_slope) = (Vec3::ZERO, Mat3::ZERO);
+        if integrates && per_stiffness > 0.0 {
+            // What passes the length the element holds as the tick begins is slide; a steady slide
+            // so counts all it travels, which is what the strength slide is fitted against.
+            let trial = *strain + slip * dt;
+            let past = trial.length() - budget(strengths(*slid)) * per_stiffness;
+            if past > 0.0 {
+                *slid += past;
+                slide_slope = trial.normalize() * dt;
+            }
         }
-        let strength = strength_at(*slid);
-        // d(1 − exp(−s/K_s))/ds · ds/d(slip), the slide growing by |slip|·dt, which has no gradient
-        // at rest.
-        let strength_slope =
-            slip.normalize_or_zero() * ((1.0 - strength) / grip_law().strength_slide_m.value * dt);
-        let yields_at = strength * load.ground + load.solid;
-        let mut strain_slope = Mat3::ZERO;
+        let (ground, solid) = strengths(*slid);
+        let yields_at = budget((ground, solid));
         if integrates {
-            // An element with no budget holds no strain.
-            let per_stiffness = if load.stiffness > 0.0 {
-                load.stiffness.recip()
-            } else {
-                0.0
-            };
-            let length = (
-                yields_at * per_stiffness,
-                strength_slope * (load.ground * per_stiffness),
-            );
-            (*strain, strain_slope) = advance_element_strain(*strain, slip, dt, length);
+            let lengthening = slide_slope
+                * ((ground.per_m * load.ground + solid.per_m * load.solid) * per_stiffness);
+            (*strain, strain_slope) =
+                advance_element_strain(*strain, slip, dt, (yields_at * per_stiffness, lengthening));
         }
         ElementShear {
-            strength,
-            strength_slope,
+            ground,
+            solid,
+            slide_slope,
             yields_at,
             stiffness: load.stiffness,
             strain_slope,
@@ -1519,13 +1566,12 @@ impl GripElements {
 /// asymmetry and turning resistance are left to emerge from footprint geometry and from how far
 /// each shoe slides while it is down.
 ///
-/// A patch on the ground has the strength its element's slide has reached; one on a solid (a
-/// piece, a structure, a hull) shears no soil and has its whole strength at once. Strength and
+/// A patch has the strength its element's slide has reached on what it bears on. Strength and
 /// elastic length grow together, so the stiffness is one from the first millimetre.
 ///
 /// Advances `elements` in place and returns each contact's [`ContactGrip`] — pass 2 scales it by
 /// that contact's μ × its elastic load. Membership bounds scale with
-/// [`GripParams::side_weight`]. A patch's shear length K is its surface's, floored at its μ times
+/// [`GripParams::side_weight`]. A patch's elastic length K is its surface's, floored at its μ times
 /// [`GripParams::step_shear_on`] its support. An element's patches share one displacement, so
 /// their stiffnesses μN/K add, and it yields where their strengths do: over Σ strength·μN / Σ
 /// μN/K. Each patch's K is at least μ times its floor, so the element is never stiffer than its
@@ -1550,11 +1596,11 @@ fn update_grip_elements(
         element.slip += c.slip() * c.load_elastic;
         let budget = c.bearing.mu * c.load_elastic;
         if budget > 0.0 {
-            let shear_m = c
+            let elastic_m = c
                 .bearing
-                .shear_length_m
+                .elastic_length_m
                 .max(c.bearing.mu * grip.step_shear_on(dt, c.bearing.mobility));
-            element.stiffness += budget / shear_m;
+            element.stiffness += budget / elastic_m;
             if c.on_ground() {
                 element.ground += budget;
             } else {
@@ -1593,7 +1639,7 @@ struct ContactGrip {
 }
 
 impl ColumnContact<'_> {
-    /// The patch lies on the terrain field, which shears as soil; any collider is a solid.
+    /// The patch lies on the terrain field; any collider is a solid.
     fn on_ground(&self) -> bool {
         self.bearing.collider.is_none()
     }
@@ -1610,10 +1656,13 @@ impl ColumnContact<'_> {
         if !self.has_plane || mu * self.load_elastic <= 0.0 {
             return ContactGrip::default();
         }
-        let (strength, strength_slope) = if self.on_ground() {
-            (shear.strength, shear.strength_slope)
+        let Strength {
+            share: strength,
+            per_m,
+        } = if self.on_ground() {
+            shear.ground
         } else {
-            (1.0, Vec3::ZERO)
+            shear.solid
         };
         if strength <= 0.0 {
             // A shoe just laid has nothing to hold with and nothing to spare.
@@ -1644,7 +1693,7 @@ impl ColumnContact<'_> {
             (
                 along * strength,
                 (self.long_dir - along * share) * (strength / size),
-                strength_slope * share,
+                shear.slide_slope * (per_m * share),
             )
         } else {
             (asked, self.long_dir, Vec3::ZERO)
@@ -1750,10 +1799,10 @@ mod tests {
     use super::*;
 
     impl Bearing {
-        /// Fixture: a patch at the origin under `normal`, of friction `mu` and shear length
-        /// `shear_length_m` (m), on fixed support; the loading facts the element regime does not
+        /// Fixture: a patch at the origin under `normal`, of friction `mu` and elastic length
+        /// `elastic_length_m` (m), on fixed support; the loading facts the element regime does not
         /// read are unit or zero.
-        fn fixture(normal: Vec3, mu: f32, shear_length_m: f32) -> Self {
+        fn fixture(normal: Vec3, mu: f32, elastic_length_m: f32) -> Self {
             Self {
                 link: 0,
                 depth: 0.0,
@@ -1768,7 +1817,7 @@ mod tests {
                 tan2: Vec2::X,
                 element: 0,
                 mu,
-                shear_length_m,
+                elastic_length_m,
                 mobility: 0.0,
                 rolling: 0.0,
                 #[cfg(feature = "bitprobe")]
@@ -2033,10 +2082,10 @@ mod tests {
         elems.strain.iter().map(|j| j.length()).sum()
     }
 
-    /// Fixture: a belt of `count` stations whose shoes have not slid since they were laid.
-    fn just_laid(count: usize) -> GripElements {
-        let mut elements = GripElements::for_stations(count, 3);
-        elements.slid.fill(0.0);
+    /// Fixture: a belt whose shoes have slid until the ground gives them its whole strength.
+    fn standing(count: usize, lateral_points: usize) -> GripElements {
+        let mut elements = GripElements::for_stations(count, lateral_points);
+        elements.slid.fill(f32::INFINITY);
         elements
     }
 
@@ -2282,7 +2331,7 @@ mod tests {
     fn strained_pad() -> (Vec<Vec2>, SideState, GripElements, SideReport) {
         let loop_pts = rect_loop(0.02);
         let mut state = SideState::default();
-        let mut elems = just_laid(25);
+        let mut elems = GripElements::for_stations(25, 3);
         let mut report = rig_tick(&loop_pts, &mut state, &mut elems, 0.0, Vec3::ZERO);
         for _ in 0..20 {
             report = rig_tick(
@@ -2345,7 +2394,7 @@ mod tests {
     fn element_state_forgets_on_definitive_departure() {
         let loop_pts = spring_pad(0.02);
         let mut state = SideState::default();
-        let mut elems = just_laid(25);
+        let mut elems = GripElements::for_stations(25, 3);
         for _ in 0..20 {
             rig_tick(
                 &loop_pts,
@@ -2367,7 +2416,11 @@ mod tests {
             "state forgotten before the loss dwell expired"
         );
         rig_tick(&loop_pts, &mut state, &mut elems, -10.0, Vec3::ZERO);
-        assert_eq!(elems, just_laid(25), "a departed shoe's state is forgotten");
+        assert_eq!(
+            elems,
+            GripElements::for_stations(25, 3),
+            "a departed shoe's state is forgotten"
+        );
     }
 
     /// A parked shoe's state must hold while an existing member fades into [leave, enter), even
@@ -2446,7 +2499,7 @@ mod tests {
                 "rig premise: contacts exist and sit below the leave bound"
             );
         }
-        assert_eq!(elems, just_laid(25));
+        assert_eq!(elems, GripElements::for_stations(25, 3));
     }
 
     /// The decomposition contract: offset strictly in `[0, pitch)` — never `pitch` itself,
@@ -2529,7 +2582,7 @@ mod tests {
                 speed,
                 ..Default::default()
             };
-            let mut elems = GripElements::for_stations(input.count, 3);
+            let mut elems = standing(input.count, 3);
             let (mut reaction, mut push, mut load, mut tilted) = (0.0, Vec3::ZERO, 0.0, 0);
             for _ in 0..crate::sim_tick::seconds(1) {
                 let report = read(
@@ -2552,11 +2605,7 @@ mod tests {
                     &crate::track::contact::envelope::FlatRest,
                     &RubbleBodies::default(),
                 )
-                .settle(
-                    DT,
-                    |_| Vec3::ZERO,
-                    &mut GripElements::for_stations(input.count, 3),
-                );
+                .settle(DT, |_| Vec3::ZERO, &mut standing(input.count, 3));
                 assert_eq!(
                     report.contacts.len(),
                     parked.contacts.len(),
@@ -3050,8 +3099,9 @@ mod tests {
     ///
     /// FIXTURE DATA: the rig's 2 m pad 5 mm into flat ground, its 500 kg belt, a hull whose weight
     /// is the pad's support load, from 3 m/s, on two grounds of rolling resistance 0.05 and 0.15
-    /// (grip 0.9). 2 % covers the belt's slip against its hull: the shoes it stood on carry its
-    /// inertia at once, those laid after them only once they have slid.
+    /// (grip 0.9). The allowance is DERIVED: shoes laid without strength slide until they carry the
+    /// belt's inertia, and that slide spends part of the energy; and belt and hull each read a grip
+    /// one tick old, two ticks of entry travel at most.
     #[test]
     fn the_same_vehicle_coasts_to_rest_over_the_distances_its_ground_derives() {
         let coast = |c_rr: f32| {
@@ -3060,7 +3110,7 @@ mod tests {
                 ground: crate::ground_field::ContactGround {
                     grip: 0.9,
                     rolling_resistance: c_rr,
-                    shear_length_m: 0.010,
+                    elastic_length_m: 0.010,
                 },
             };
             let dt = DT;
@@ -3113,31 +3163,40 @@ mod tests {
                     // Travel at each tick's closing speed is half a tick's short of the integral.
                     let derived = (v0 * v0 + ROLLING_FADE_SPEED * ROLLING_FADE_SPEED) / (2.0 * a)
                         - 0.5 * v0 * dt;
-                    return (distance, derived);
+                    // The share of its mass's slowing the belt needs from grip, and the share of its
+                    // speed it leads the hull by to have it from shoes that slide while they are down.
+                    let carried = inertia / (mass + inertia);
+                    let lead =
+                        2.0 * strength_slide_m() * c_rr * carried / (oracle.ground.grip * 2.0);
+                    let allowed = lead * carried * derived + 2.0 * v0 * dt;
+                    return (distance, derived, allowed);
                 }
             }
             panic!("the vehicle on rolling resistance {c_rr} never came to rest");
         };
-        let (firm, firm_derived) = coast(0.05);
-        let (soft, soft_derived) = coast(0.15);
+        let (firm, firm_derived, firm_allowed) = coast(0.05);
+        let (soft, soft_derived, soft_allowed) = coast(0.15);
         println!(
             "coast-down: firm {firm:.3} m (derived {firm_derived:.3}), soft {soft:.3} m \
              (derived {soft_derived:.3})"
         );
-        for (measured, derived) in [(firm, firm_derived), (soft, soft_derived)] {
+        for (measured, derived, allowed) in [
+            (firm, firm_derived, firm_allowed),
+            (soft, soft_derived, soft_allowed),
+        ] {
             assert!(
-                (measured - derived).abs() < 0.02 * derived,
-                "coasted {measured:.3} m, derived {derived:.3} m"
+                (measured - derived).abs() < allowed,
+                "coasted {measured:.3} m, derived {derived:.3} m within {allowed:.3} m"
             );
         }
     }
 
     /// A skid may yield the ground, but cannot store its entire travel as a spring.
     /// Drivers stopping or being pushed rely on recoverable travel being bounded by the
-    /// ground's resolved shear length. FIXTURE: locked 2 m pad on shipped mud, 4 m/s entry;
+    /// ground's resolved elastic length. FIXTURE: locked 2 m pad on shipped mud, 4 m/s entry;
     /// dirt shoved 1.2 m sideways.
     #[test]
-    fn ground_reversal_returns_at_most_one_shear_length() {
+    fn ground_reversal_returns_at_most_one_elastic_length() {
         for sideways in [false, true] {
             let ground = crate::ground_types::GroundTypes::load_shipped()
                 .get(if sideways { "dirt" } else { "mud" })
@@ -3209,7 +3268,7 @@ mod tests {
                 .grip
                 .expect("the rig runs grip")
                 .step_shear_per_grip_m(DT);
-            let k = ground.shear_length_m.max(ground.grip * step);
+            let k = ground.elastic_length_m.max(ground.grip * step);
             // FIXTURE observation precision: f32 position accumulation permits 0.01% of K.
             assert!(
                 rollback <= k * 1.0001,
@@ -3234,77 +3293,106 @@ mod tests {
 
     /// A shoe starts with no grip when it is laid, gains it by sliding, whatever the direction, and
     /// never loses it while it is down; its force never passes the strength reached, and at that
-    /// strength it has none to spare. Every bend, launch and stop relies on it. Mutants: strength
-    /// from the displacement (falls on the way back), from the time down (rises on a still shoe),
-    /// or granted at once. FIXTURE: one patch at the side's weight on ground of friction 0.5,
-    /// still, slid out, still, back, then across, a fifth of the strength slide each time.
+    /// strength it has none to spare. What the ground gives back is no slide: turning round first
+    /// unwinds the strain, two elastic lengths of it, and a wobble inside one gains nothing. Every
+    /// bend, launch, stop and park relies on it. Mutants: strength from the displacement (falls on
+    /// the way back), from the time down (rises on a still shoe), from all travel (rises under the
+    /// wobble), or granted at once. FIXTURE: one patch at the side's weight on ground of friction
+    /// 0.5, still, slid out, still, back, then across, a fifth of the strength slide each time, then
+    /// wobbled by half its elastic length.
     #[test]
     fn a_shoe_gains_grip_by_sliding_and_never_loses_it_while_down() {
         let grip = rig_params().grip.expect("the rig runs grip");
         let ground = Bearing::fixture(Vec3::Y, 0.5, 0.010);
-        let mut elements = just_laid(1);
-        let ticks = 8_u8;
-        let speed = 0.2 * grip_law().strength_slide_m.value / (f32::from(ticks) * DT);
-        let (mut strength, mut slid) = (0.0, 0.0);
-        for leg in [Vec3::ZERO, Vec3::Z, Vec3::ZERO, Vec3::NEG_Z, Vec3::X] {
+        let mut elements = GripElements::for_stations(1, 3);
+        let mut slide = |slip: Vec3| {
+            let patch = sliding(&ground, &grip, slip);
+            let given = update_grip_elements(&[patch], &[], &mut elements, &grip, DT, 3)[0];
+            (given, elements.slid[0])
+        };
+        let strength = |slid: f32| Strength::at(slid, strength_slide_m()).share;
+        let elastic = |slid: f32| 0.010 * strength(slid);
+        let (ticks, travel) = (8_u8, 0.2 * strength_slide_m());
+        let speed = travel / (f32::from(ticks) * DT);
+        // Resolution: f32 sums over a leg's ticks.
+        let rounding = 1e-6 * strength_slide_m();
+        let mut slid = 0.0;
+        // Each leg with the elastic lengths it unwinds before it slides, none where it turns across.
+        for (leg, unwinds) in [
+            (Vec3::ZERO, Some(0.0)),
+            (Vec3::Z, Some(0.0)),
+            (Vec3::ZERO, Some(0.0)),
+            (Vec3::NEG_Z, Some(2.0)),
+            (Vec3::X, None),
+        ] {
+            let started = slid;
+            let mut given = ContactGrip::default();
             for _ in 0..ticks {
-                let patch = sliding(&ground, &grip, leg * speed);
-                let given = update_grip_elements(&[patch], &[], &mut elements, &grip, DT, 3)[0];
-                let reached = strength_at(elements.slid[0]);
-                if leg == Vec3::ZERO {
-                    assert_eq!(reached, strength, "a still shoe's strength is held");
-                } else {
-                    assert!(reached > strength, "a sliding shoe gains strength");
-                }
-                (strength, slid) = (reached, slid + leg.length() * speed * DT);
-                assert!((elements.slid[0] - slid).abs() < 1e-6 * slid.max(1.0));
-                assert!(given.g.length() <= strength * (1.0 + 4.0 * f32::EPSILON));
+                let before = slid;
+                (given, slid) = slide(leg * speed);
+                assert!(slid >= before, "a shoe that is down loses no strength");
+                assert!(given.g.length() <= strength(slid) * (1.0 + 4.0 * f32::EPSILON));
+            }
+            if let Some(lengths) = unwinds {
+                let gained = leg.length() * travel - lengths * elastic(started);
+                assert!(
+                    (slid - started - gained).abs() < rounding,
+                    "the leg {leg} added {} m of slide, not {gained}",
+                    slid - started
+                );
             }
             if leg != Vec3::ZERO {
-                let patch = sliding(&ground, &grip, leg * speed);
-                let given = update_grip_elements(&[patch], &[], &mut elements, &grip, DT, 3)[0];
-                slid += speed * DT;
-                strength = strength_at(elements.slid[0]);
+                assert!(slid > started, "a sliding shoe gains strength");
                 assert!(
                     given.slides,
-                    "a leg longer than the elastic length ends in a slide"
+                    "a leg past the elastic length ends in a slide"
                 );
-                assert!((given.g.length() - strength).abs() < 1e-5);
+                assert!((given.g.length() - strength(slid)).abs() < 1e-5);
             }
         }
+        let wobble = Vec3::X * (0.5 * elastic(slid) / DT);
+        let before = slid;
+        for _ in 0..ticks {
+            slide(-wobble);
+            (_, slid) = slide(wobble);
+        }
+        assert!(
+            (slid - before).abs() < rounding,
+            "a wobble the ground gives back added {} m of slide",
+            slid - before
+        );
     }
 
-    /// Rubble, structures and hulls shear no soil: a shoe on one has the pair's whole grip as soon
-    /// as it has slid the elastic length, while a shoe beside it on the ground has only the
-    /// strength that slide reached. Climbing a heap relies on it. On one shoe across both, each
-    /// patch gives its own. A solid that took the ground's law, or a ground patch that borrowed the
-    /// solid's strength, fails. FIXTURE: patches of friction 0.5 laid the tick before, slid twice
-    /// the step's elastic length in one tick.
+    /// Each patch gives the strength its shoe's slide has reached on what it bears on, by that
+    /// row of the grip data, also where one shoe bears on ground and a solid at once. Climbing a
+    /// heap relies on it. A solid that took the ground's row, or a ground patch that borrowed the
+    /// solid's, fails while the rows differ. FIXTURE: patches of friction 0.5 laid the tick before,
+    /// moved twice the step's elastic length in one tick.
     #[test]
-    fn a_solid_gives_its_whole_grip_at_once() {
+    fn each_patch_gives_the_strength_of_what_it_bears_on() {
         let grip = rig_params().grip.expect("the rig runs grip");
-        let slide = 2.0 * 0.5 * grip.step_shear_per_grip_m(DT);
+        let travel = 2.0 * 0.5 * grip.step_shear_per_grip_m(DT);
+        let over = &grip_law().strength_slide_m;
         let ground = Bearing::fixture(Vec3::Y, 0.5, 0.0);
         let solid = Bearing {
             collider: Some(Entity::PLACEHOLDER),
             ..Bearing::fixture(Vec3::Y, 0.5, 0.0)
         };
-        let shares = |bearings: &[&Bearing]| -> Vec<f32> {
+        for bearings in [vec![&solid], vec![&ground], vec![&ground, &solid]] {
             let patches: Vec<_> = (bearings.iter())
-                .map(|bearing| sliding(bearing, &grip, Vec3::X * (slide / DT)))
+                .map(|bearing| sliding(bearing, &grip, Vec3::X * (travel / DT)))
                 .collect();
-            (update_grip_elements(&patches, &[], &mut just_laid(1), &grip, DT, 3).iter())
-                .map(|given| given.g.length())
-                .collect()
-        };
-        let reached = strength_at(slide);
-        assert!(reached < 0.5, "the fixture's slide leaves the ground weak");
-        for (bearings, expected) in [
-            (vec![&solid], vec![1.0]),
-            (vec![&ground], vec![reached]),
-            (vec![&ground, &solid], vec![reached, 1.0]),
-        ] {
-            for (given, expected) in shares(&bearings).into_iter().zip(expected) {
+            let mut elements = GripElements::for_stations(1, 3);
+            let given = update_grip_elements(&patches, &[], &mut elements, &grip, DT, 3);
+            for (bearing, given) in bearings.iter().zip(given) {
+                let row = match bearing.collider {
+                    None => &over.ground,
+                    Some(_) => &over.solid,
+                };
+                let (given, expected) = (
+                    given.g.length(),
+                    Strength::at(elements.slid[0], row.value).share,
+                );
                 assert!(
                     (given - expected).abs() < 1e-5,
                     "a patch gave {given} of its budget, not {expected}"
@@ -3324,7 +3412,7 @@ mod tests {
         let grip = rig_params().grip.expect("the rig runs grip");
         let ground = Bearing::fixture(Vec3::Y, 0.5, 0.010);
         let elastic = 0.010_f32.max(0.5 * grip.step_shear_per_grip_m(DT));
-        let half = std::f32::consts::LN_2 * grip_law().strength_slide_m.value;
+        let half = std::f32::consts::LN_2 * strength_slide_m();
         for (label, strain, slid, slip) in [
             ("just laid", Vec3::ZERO, 0.0, Vec3::new(0.3, 0.0, 0.4)),
             (
@@ -3353,7 +3441,7 @@ mod tests {
             ),
         ] {
             let given = |slip: Vec3| {
-                let mut elements = just_laid(1);
+                let mut elements = GripElements::for_stations(1, 3);
                 (elements.strain[0], elements.slid[0]) = (strain, slid);
                 let patch = sliding(&ground, &grip, slip);
                 update_grip_elements(&[patch], &[], &mut elements, &grip, DT, 3)[0]
@@ -3379,7 +3467,9 @@ mod tests {
     /// skid's resistance and fails. FIXTURE: a 4.27 m pad on gravel, its belt keeping pace with its
     /// middle at 2 m/s round a centre at the pad's side, from half a tread away outward.
     /// DERIVED: at radius R a shoe slides at most L²/4R before it lifts, and no strength passes
-    /// slide over strength slide, so no share of the skid's moment passes the ratio of the two.
+    /// slide over strength slide, so no share of the skid's moment passes the ratio of the two. On
+    /// the spot the shoes just laid at the pad's end cost the moment that ratio's inverse; the
+    /// allowance is as much again, for the strain turning over under the pad's middle.
     #[test]
     fn turning_resistance_falls_as_the_bend_widens() {
         let oracle = GroundedFlat {
@@ -3404,7 +3494,7 @@ mod tests {
                 speed: -speed,
                 ..Default::default()
             };
-            let mut elements = just_laid(50);
+            let mut elements = GripElements::for_stations(50, 3);
             let (mut moment, mut skid) = (0.0, 0.0);
             for tick in 0..crate::sim_tick::seconds(15) {
                 let report = read(
@@ -3437,13 +3527,14 @@ mod tests {
             }
             moment / skid
         };
-        let strength_slide = grip_law().strength_slide_m.value;
+        let strength_slide = strength_slide_m();
         let on_the_spot = 1.4;
         let slide_at = |radius: f32| length * length / (4.0 * radius);
         let mut previous = share(on_the_spot);
+        let least = 1.0 - 2.0 * strength_slide / slide_at(on_the_spot);
         assert!(
-            (0.9..=1.0).contains(&previous),
-            "a turn on the spot met {previous} of a full skid"
+            (least..=1.0).contains(&previous),
+            "a turn on the spot met {previous} of a full skid, not {least} of it"
         );
         for tenths in [20.0, 10.0, 5.0, 2.0, 1.0] {
             let radius = length * length / (4.0 * strength_slide * tenths / 10.0);
@@ -3485,7 +3576,7 @@ mod tests {
                     travel: TravelField { knots: &PAD_TRAVEL },
                 };
                 for direction in [Vec3::X, Vec3::Z, Vec3::new(0.6, 0.0, -0.8)] {
-                    let mut elements = just_laid(input.count);
+                    let mut elements = GripElements::for_stations(input.count, 3);
                     let mut report = SideReport::default();
                     for _ in 0..crate::sim_tick::seconds(4) {
                         report = read(
@@ -3549,7 +3640,7 @@ mod tests {
                         travel: TravelField { knots: &PAD_TRAVEL },
                     };
                     let pieces = RubbleBodies::default();
-                    let mut elements = just_laid(input.count);
+                    let mut elements = GripElements::for_stations(input.count, 3);
                     let first = read(
                         &input,
                         SideState::default(),
@@ -3569,7 +3660,7 @@ mod tests {
                         2.0 * grip.side_weight / (2.0 * width * length) / 1000.0;
                     let shear = oracle
                         .ground
-                        .shear_length_m
+                        .elastic_length_m
                         .max(ground.grip.value * grip.step_shear_per_grip_m(dt));
                     let pull = mass * crate::track::derive::G * angle.sin();
                     let capacity = ground.grip.value * normal;
@@ -3604,7 +3695,7 @@ mod tests {
                         }
                     }
                     // Resolution: f32 force summation leaves at most this relative residual; one
-                    // minute of it bounds the velocity, and a thousandth of the shear length the
+                    // minute of it bounds the velocity, and a thousandth of the elastic length the
                     // travel its strain rounds away in half a minute.
                     let roundoff_speed = capacity / mass * 1e-5 * 60.0;
                     if sign < 0.0 {
@@ -3640,7 +3731,7 @@ mod tests {
         let ground = crate::ground_field::ContactGround {
             grip: 0.9,
             rolling_resistance: 0.1,
-            shear_length_m: 0.010,
+            elastic_length_m: 0.010,
         };
         let oracle = GroundedFlat {
             surface_y: 0.0,
@@ -3752,7 +3843,7 @@ mod tests {
         assert!(ground_rolling_resistance(rolling, threshold * 2.0) > mu);
     }
 
-    /// The shear law reads strain against the ground's shear length, floored at μ times the
+    /// The shear law reads strain against the ground's elastic length, floored at μ times the
     /// step's resolved length, whatever strength the shoe has reached. Drivers rely on it for where
     /// sticking ends on each ground, the tick for the shortest length it resolves on rigid ground
     /// and for a stiffness it was sized for. An elastic length that did not shorten with the
@@ -3760,8 +3851,8 @@ mod tests {
     /// length, so the readout cannot saturate; fixture grounds store 10 mm and none.
     #[test]
     fn recoverable_shear_reads_effective_compliance_in_the_force_pass() {
-        let laid_lately = grip_law().strength_slide_m.value;
-        for (share, shear_length_m, slid) in [
+        let laid_lately = strength_slide_m();
+        for (share, elastic_length_m, slid) in [
             (0.125, 0.010, f32::INFINITY),
             (0.25, 0.010, f32::INFINITY),
             (0.25, 0.0, f32::INFINITY),
@@ -3772,14 +3863,14 @@ mod tests {
                 ground: crate::ground_field::ContactGround {
                     grip: 0.5,
                     rolling_resistance: rigid_rolling_resistance(),
-                    shear_length_m,
+                    elastic_length_m,
                 },
             };
             let step = rig_params()
                 .grip
                 .expect("the rig runs grip")
                 .step_shear_per_grip_m(DT);
-            let shear = shear_length_m.max(oracle.ground.grip * step);
+            let shear = elastic_length_m.max(oracle.ground.grip * step);
             let loop_pts = spring_pad(0.02);
             let input = SideInput {
                 loop_pts: &loop_pts,
@@ -3809,7 +3900,7 @@ mod tests {
         }
     }
 
-    /// At the step's resolved shear length the hull's grip mode settles without alternating
+    /// At the step's resolved elastic length the hull's grip mode settles without alternating
     /// sign tick after tick (it may overshoot once). A tank parked on ground that stores no shear
     /// (paving, a structure) relies on it: a shorter floor, or one that leaves out the hull's
     /// coupling, rings at half the tick rate. FIXTURE: the rig pad on rigid ground under a hull
@@ -3824,7 +3915,7 @@ mod tests {
                 ground: crate::ground_field::ContactGround {
                     grip: mu,
                     rolling_resistance: 0.0,
-                    shear_length_m: 0.0,
+                    elastic_length_m: 0.0,
                 },
             };
             let mut params = rig_params();
@@ -3840,7 +3931,7 @@ mod tests {
                 columns: TEST_COLUMNS.into(),
                 travel: TravelField { knots: &PAD_TRAVEL },
             };
-            let mut elements = GripElements::for_stations(input.count, 3);
+            let mut elements = standing(input.count, 3);
             let kick = 0.1 * (mu * crate::track::derive::G * shear).sqrt();
             let (mut velocity, mut mass, mut history) = (kick, 0.0, Vec::new());
             for tick in 0..crate::sim_tick::seconds(1) {
@@ -3898,10 +3989,10 @@ mod tests {
             [(Vec3::Z, 1.0), (Vec3::Y, 1000.0)],
             [(Vec3::Y, 1000.0), (Vec3::Z, 1.0)],
         ] {
-            // FIXTURE friction and ground shear length (m).
+            // FIXTURE friction and ground elastic length (m).
             let bearings = normals.map(|(normal, _)| Bearing::fixture(normal, 0.5, 0.025));
             let cols = [0, 1].map(|i| patch(&bearings[i], normals[i].1));
-            let mut elements = GripElements::for_stations(1, 3);
+            let mut elements = standing(1, 3);
             elements.strain[0] = Vec3::Z * 0.02; // FIXTURE elastic displacement.
             let g = update_grip_elements(&cols, &[], &mut elements, &grip, DT, 3);
             let flat = normals.iter().position(|(n, _)| *n == Vec3::Y).unwrap();
@@ -3911,11 +4002,11 @@ mod tests {
         assert!(results[0].length() > 0.0);
     }
 
-    /// Exact capacity is no reserve: a patch whose stored shear sits at its shear length, with no
+    /// Exact capacity is no reserve: a patch whose stored shear sits at its elastic length, with no
     /// slip, carries its whole budget with none to spare, so it slides and its side reports no
     /// [`SideReport::grip_reserve`], which a pass needs to find its tank at rest
-    /// (`track::contact`, Settle). Below its shear length it holds. FIXTURE: one patch at
-    /// the side's weight with a unit shear length along the belt, its stored shear at that length
+    /// (`track::contact`, Settle). Below its elastic length it holds. FIXTURE: one patch at
+    /// the side's weight with a unit elastic length along the belt, its stored shear at that length
     /// and at half of it.
     #[test]
     fn a_patch_at_its_whole_budget_has_none_to_spare() {
@@ -3929,7 +4020,7 @@ mod tests {
             ..ColumnContact::resting(&bearing)
         };
         let slides = |stored: f32| {
-            let mut elements = GripElements::for_stations(1, 1);
+            let mut elements = standing(1, 1);
             elements.strain[0] = Vec3::Z * stored;
             update_grip_elements(&[patch()], &[], &mut elements, &grip, DT, 1)[0].slides
         };

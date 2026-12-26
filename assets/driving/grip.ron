@@ -1,5 +1,8 @@
 (
     rigid_rolling_resistance: (0.04, Unknown("track running-gear motion resistance on an undeforming support; CLAIMED 0.03-0.05 range for tracked vehicles on paving, not independently read; settle with a declutched coast-down on rigid support. Ground rows state total motion resistance including this share")),
     rolling_reference_kpa: (100.0, Unit("common ground rolling-pressure scale, kPa: a round standard independent of any vehicle; excess drag scales with pressure relative to it")),
-    strength_slide_m: (0.090, Unknown("the slide, m, over which a shoe reaches 1-1/e of the ground's strength, on any ground; FITTED to one tracked vehicle's MEASURED turning resistance on paving (Ehlert 1992, 25.5 t; 86-107 mm) and to Nikitin's turning-resistance formula (87-112 mm); steel links and each soil are unread; settle with a track segment slid sideways on each ground, its force read against the distance slid, or a full vehicle's turning resistance against radius there")),
+    strength_slide_m: (
+        ground: (0.090, Unknown("the slide, m, over which a shoe reaches 1-1/e of the ground's strength, on any ground; FITTED to one tracked vehicle's MEASURED turning resistance on paving (Ehlert 1992, 25.5 t; 86-107 mm) and to Nikitin's turning-resistance formula (87-112 mm); shear plates read far shorter (Wong 2001: 10-25 mm), but one plate pushed once is not a track whose shoes are laid, slide across and lift, and a whole track's turning resistance is what this number sets, so tests of a whole track turning outrank them; steel links and each soil are unread; settle with a track segment slid sideways on each ground, its force read against the distance slid, or a full vehicle's turning resistance against radius there")),
+        solid: (0.0, StandIn("no slide-to-strength read for a track on masonry or a hull; whole strength at once")),
+    ),
 )

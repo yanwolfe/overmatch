@@ -3389,7 +3389,7 @@ mod tests {
             let ground = crate::ground_field::ContactGround {
                 grip: mu,
                 rolling_resistance: 1.0,
-                shear_length_m: 0.010,
+                elastic_length_m: 0.010,
             };
             let mut spec = super::super::drive_fixture::compact_spec();
             if case == "engine" {
@@ -3600,18 +3600,18 @@ mod tests {
         );
     }
 
-    /// Diagnostics distinguish recoverable shear states within one ground's shear length, and
+    /// Diagnostics distinguish recoverable shear states within one ground's elastic length, and
     /// shoes at one shear that have slid unequal distances, so at unequal strengths.
     #[test]
     fn diagnostic_digest_distinguishes_recoverable_shear() {
-        let shear = super::super::drive_fixture::ground().shear_length_m;
+        let elastic = super::super::drive_fixture::ground().elastic_length_m;
         let mut elements = TrackGripElements::for_links(1, 3);
-        elements.sides[0].strain[0] = Vec3::X * shear * 0.2; // FIXTURE capacity shares.
+        elements.sides[0].strain[0] = Vec3::X * elastic * 0.2; // FIXTURE capacity shares.
         let first = coarse_grip_digest(&elements);
-        elements.sides[0].strain[0] = Vec3::X * shear * 0.4;
+        elements.sides[0].strain[0] = Vec3::X * elastic * 0.4;
         let further = coarse_grip_digest(&elements);
         assert_ne!(first, further);
-        elements.sides[0].slid[0] = shear;
+        elements.sides[0].slid[0] = elastic;
         assert_ne!(further, coarse_grip_digest(&elements));
     }
 

@@ -1233,7 +1233,7 @@ fn contact_law_service_stop_publishes_capacity_and_reports_rollback() {
     );
     let grip = kind_of(app.world(), tank).drivetrain().grip();
     let step = grip.step_shear_per_grip_m(DT);
-    let maximum_strain = ground.shear_length_m.max(ground.grip * step);
+    let maximum_strain = ground.elastic_length_m.max(ground.grip * step);
     let mut peak = 0.0_f32;
     let mut reverse = 0.0_f32;
     let mut last = 0.0_f32;
@@ -1769,7 +1769,7 @@ fn a_tank_leaves_first_gear_from_rest_on_a_soft_ground() {
                 crate::ground_field::ContactGround {
                     grip: 0.4,
                     rolling_resistance: 0.12,
-                    shear_length_m: 0.010,
+                    elastic_length_m: 0.010,
                 },
             ))),
         );

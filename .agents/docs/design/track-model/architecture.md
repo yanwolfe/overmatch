@@ -354,33 +354,34 @@ substance is not yet a ground the belt reads).
   shares this immutable field. The renderer uploads its decoded texels in the manifest row order,
   rather than loading or decoding the mask again; the row-fold test checks upload bytes too.
 
-**Grip strength and shear length per ground.** Every required ground row holds effective grip
-`μ`, elastic shear length `K_ground` (the recoverable displacement at which a shoe at full
-strength gives all of `μ`) and reference-pressure
+**Grip and elastic length per ground.** Every required ground row holds effective grip
+`μ`, elastic length `K_ground` (`elastic_length_m`, the recoverable displacement at which a shoe at
+full strength gives all of `μ`) and reference-pressure
 rolling resistance `r_ground`, each a labelled fact or `Unknown`; a missing field is refused at
-load, naming the file and the field. Terrain capacity is `μ N`, where `N` remains the existing
-elastic normal load. It has no area term, soil/rigid selection or terrain material-pair
-multiplier. `TrackSteel.friction` still supplies solid-recipient pairs (rubble and structures),
+load, naming the file and the field. A terrain patch's capacity is `μ H N`: `H` is the strength its
+shoe has reached (below), `N` the existing elastic normal load. It has no area term, soil/rigid
+selection or terrain material-pair multiplier. `TrackSteel.friction` still supplies solid-recipient pairs (rubble and structures),
 using `sqrt(mu_track * mu_recipient)`. The passive terrain collider's `terrain_solver_friction`
 remains the independent Avian stand-in for solid-body contacts without a track footprint.
 
-**The ground's strength comes with the slide.** A shoe on the ground carries, beside its stored
-displacement, the distance `s` it has slid since it was laid; both are wiped when it lifts. The
-ground gives it `H = 1 − exp(−s/K_s)` of its strength: a patch's capacity is `μ H N` and its
-elastic length `K H`, so its stiffness `μN/K` is the same at any strength. Within the capacity the
+**The ground's strength comes with the slide.** A shoe carries, beside its stored displacement
+`j`, the distance `s` it has slid since it was laid; both are wiped when it lifts. What it bears on
+gives it `H = 1 − exp(−s/K_s)` of its strength: a patch's capacity is `μ H N` and its elastic
+length `K H`, so its stiffness `μN/K` is the same at any strength. Within the capacity the
 patch is a spring; at it, the shoe slides and the stored displacement follows the slide's
-direction, so a steady slide meets the whole `μN` whichever way it goes. Strength never falls
+direction, so a steady slide meets the whole `μN` whichever way it goes. Only displacement the
+elastic length does not hold is slide: a tick of travel `Δ` adds what `|j + Δ|` has beyond the
+`K H` it began with. So a shoe wobbling inside its elastic length gains nothing, however long it
+wobbles, and one sliding steadily gains all it travels. Strength never falls
 while a shoe is down, so a slope is held by sliding until the shoes have gained what it asks, and
 then without creep. A wide bend lifts a shoe before it has slid far, which is why it resists less
 than a tight one; a turn on the spot slides every shoe far beyond `K_s` and meets a full skid.
 
-- `K_s` (`strength_slide_m`, `assets/driving/grip.ron`) is one `Unknown` number for every ground,
-  0.090 m, FITTED to one vehicle's MEASURED turning resistance on paving (Ehlert 1992, 86 to
-  107 mm) and to Nikitin's formula (87 to 112 mm). Shear-plate lengths are far shorter, so it
-  is a fit to turning and no soil's shear length. Steel links and each soil are unread.
-- A solid recipient (rubble, a structure, a hull) shears no soil and gives its whole strength at
-  once, `H = 1`. So do the shoes a tank is placed standing on, as if it had driven there; one
-  dropped onto its spawn lays its shoes with none, and they gain theirs as it settles.
+- `K_s` (`strength_slide_m`, `assets/driving/grip.ron`, which holds its sources) has one value for
+  every ground and one for a solid recipient (rubble, a structure, a hull): zero, a stand-in, so a
+  solid gives its whole strength at once, `H = 1`.
+- A shoe starts with none, at spawn too: a tank placed on a slope slides until its shoes hold it, as
+  after a landing.
 - The grip the Driver plans with stays the whole `μN`.
 - The shoes at the rear have slid further than those just laid ahead, so a side load is held behind
   the middle: a tank crossing a slope turns down it until it is steered (MEASURED on 20° under
@@ -401,8 +402,10 @@ Rejected, each DERIVED on the fit's model and none in the code:
   has no slip speed, so no slope is ever held.
 - *An elastic zone below a breakaway share of the capacity*: with strength gained by sliding it
   changes no turn, and a park whose belts wobble by 1 mm/s creeps down a 20° slope.
+- *All travel counted as slide*: the part the ground gives back then lends strength, and a wobble
+  makes a shoe hold more than it has slid for.
 
-**The shear length the law reads.** A patch reads `K = max(K_ground, μ·k_step)`. A solid
+**The elastic length the law reads.** A patch reads `K = max(K_ground, μ·k_step)`. A solid
 recipient (rubble, a structure, a hull) has no ground row and stores no shear of its own, so it
 reads `K_ground = 0` and the floor governs. `k_step` (`GripParams::step_shear_on`) is a
 `Resolution` length per unit grip, derived from the vehicle's own data and the support's
@@ -448,7 +451,7 @@ pair. A track-pull and holding-limit test on each representative ground would se
 pressure-varied declutched coast-down tests would settle rolling. Preserving a previous run's
 output is not their justification. The proxy limitations are explicit pending better facts.
 
-| Ground | Grip μ (DERIVED, Unknown) | Grip proxy derivation at 89.5 kPa | Rolling seed at 89.5 kPa (CLAIMED, Unknown) | Rolling at Unit 100 kPa (DERIVED, Unknown) | Shear length `K_ground`, mm (Unknown) |
+| Ground | Grip μ (DERIVED, Unknown) | Grip proxy derivation at 89.5 kPa | Rolling seed at 89.5 kPa (CLAIMED, Unknown) | Rolling at Unit 100 kPa (DERIVED, Unknown) | Elastic length `K_ground`, mm (Unknown) |
 |---|---:|---|---:|---:|---:|
 | concrete | .600 | sqrt(.6 × .6) | .04 | .040000000 | 0 |
 | dirt | .418 | tan(20°) + 4830 / 89500 | .06 | .062346369 | 10 |
@@ -473,12 +476,14 @@ rows' totals: it leaves out bulldozing and slip sinkage, and the coefficient div
 track's length, which the per-weight law does not carry. Gravel stays as a row for real gravel; no
 pack is gravel, and the base-ground measurements in this section were taken while the base was.
 
-The shear lengths are Wong (2001, *Theory of Ground Vehicles*, 3rd ed., §2.4.3) MEASURED values
-standing as proxies: 10 mm for firm sandy terrain carries dirt, gravel and sandy loam, 25 mm for loose sand
+No recoverable length is read for any ground. The rows stand on Wong's MEASURED `K` (2001, *Theory
+of Ground Vehicles*, 3rd ed., §2.4.3), the constant of `1 − exp(−j/K)` over a whole push, as an
+upper bound: that curve's first slope is `μN/K`, and soil unloads no softer than it first loads
+(ASSUMED). 10 mm for firm sandy terrain carries dirt, gravel and sandy loam, 25 mm for loose sand
 carries sand, and mud borrows loose sand's 25 mm because Wong gives no wet-clay value (clay at
-maximum compaction is about 6 mm). Concrete stores no soil shear; the steel link's own shear on
+maximum compaction is about 6 mm). Concrete stores no soil shear; the steel link's own give on
 paving is unsourced (Wong's 75 mm, §6.4.3, is a fit for a rubber-padded track on paved road), so
-the floor governs there. A shear-plate or track-segment shear-displacement test on each
+the floor governs there. The unloading curve of a shear-plate or track-segment test on each
 representative ground would settle them.
 
 The soil proxies were CLAIMED specimen fits reproduced in the stamping note, not measured map
@@ -492,7 +497,7 @@ the model gives up the prior DERIVED 11.4/14.3/1.6/2.1% capacity on dirt/mud/gra
 **Capacity-preserving arithmetic mixing.** Painted weights mix `μ`, `r_ground` and `K_ground`
 directly. Capacity and the pressure-drag law are linear in the first two, so a mixture's
 capacity and drag equal the same weighted sum of its constituents at any common pressure. The
-shear length mixes by the same weights; the blend spans one 1.46 m mask texel, where no player
+elastic length mixes by the same weights; the blend spans one 1.46 m mask texel, where no player
 can tell one mixing rule from another. There is one rule across every ground; angles, cohesion
 and rigid shares have no readers or schema fields. Every patch still projects the shared
 recoverable state into its own surface plane. Damping, membership and dwell are otherwise those
@@ -1353,9 +1358,9 @@ were not tuned. Every gameplay choice and pending owner decision is recorded abo
 The force-pad matrix derives slope demand from fixture weight and angle, exercises every
 shipped ground at full and half normal load, and checks both sides of `atan(μ)`. Settlement
 is printed, not pinned. Saturated pull is independently `μ N`; an unrelated track-material
-coefficient cannot change it. The existing closed 32 Hz dither and reversal witnesses retain
-the unchanged shear law's evidence. Linear compliance readout uses sub-breakaway fixture
-strains, rather than a removed per-ground K. Painted blends preserve capacity and drag.
+coefficient cannot change it. Painted blends preserve capacity and drag. A record of that change:
+the shear law of its day, with its elastic zone and its 32 Hz dither witness, gave way to section
+5a's.
 The Driver stiffness witness independently derives grip and rolling load from ground data.
 
 Retired evidence: the soil-angle conversion and mixed soil/rigid tests belonged to the removed
@@ -1705,7 +1710,7 @@ is the lane's starting main. These are unattended headless measurements, with no
 A/B used identical fixtures: baseline accumulated displacement, A plain Dahl on soil, B the
 shared elastic-zone return, the shipped path until strength came with the slide.
 
-| witness | baseline (MEASURED) | A: alpha = 1 (MEASURED) | B: kept law (MEASURED) |
+| witness | baseline (MEASURED) | A: alpha = 1 (MEASURED) | B: elastic zone (MEASURED) |
 |---|---:|---:|---:|
 | fixed mud stop rollback, m | 1.199998 | 0.054364 | 0.075001 |
 | fixed mud peak reverse speed, m/s | 0.480283 | 0.226819 | 0.266221 |

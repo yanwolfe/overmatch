@@ -515,7 +515,7 @@ fn run(case: &Case, hold_s: usize) {
             "plane_x": [geom.side_plane_x(Side::Left), geom.side_plane_x(Side::Right)],
             "com_local": com_local.to_array(),
             "turret_local": turret_local.to_array(),
-            "shear_length_m": ground.shear_length_m,
+            "elastic_length_m": ground.elastic_length_m,
             "step_shear_m": ground.grip * grip.step_shear_per_grip_m(DT),
             "hull_coupling": grip.hull_coupling,
             "loop_z": [loop_z.0, loop_z.1],

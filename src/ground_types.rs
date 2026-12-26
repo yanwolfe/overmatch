@@ -2,7 +2,7 @@
 //! as data (`assets/terrain/ground_types.ron`). Each terrain pack names the type it is
 //! (`terrain_surface::Pack::ground`, in `assets/terrain/surface.ron`).
 //!
-//! Required, labelled `grip`, `shear_length_m` and reference-pressure `rolling_resistance` become a
+//! Required, labelled `grip`, `elastic_length_m` and reference-pressure `rolling_resistance` become a
 //! [`crate::ground_field::ContactGround`]. `GroundTypes::parse` refuses malformed or incomplete
 //! rows and values outside their domains before publication. `terrain_solver_friction` is
 //! separate: Avian solid-body contacts have no track footprint and read that explicit stand-in.
@@ -128,9 +128,9 @@ pub(crate) struct StrikeSource {
 pub(crate) struct GroundType {
     /// Effective track grip: capacity divided by normal load.
     pub(crate) grip: Labelled<f32>,
-    /// The recoverable shear (m) at which a shoe at the ground's full strength gives all its grip:
-    /// the soil's shear deformation length. Zero is a ground that stores no shear of its own.
-    pub(crate) shear_length_m: Labelled<f32>,
+    /// The recoverable displacement (m) at which a shoe at the ground's full strength gives all its
+    /// grip. Zero is a ground that stores none of its own.
+    pub(crate) elastic_length_m: Labelled<f32>,
     pub(crate) print: PrintResponse,
     /// Total motion resistance quoted at the global reference pressure.
     pub(crate) rolling_resistance: Labelled<f32>,
@@ -144,7 +144,7 @@ impl GroundType {
         crate::ground_field::ContactGround {
             grip: self.grip.value,
             rolling_resistance: self.rolling_resistance.value,
-            shear_length_m: self.shear_length_m.value,
+            elastic_length_m: self.elastic_length_m.value,
         }
     }
 }
@@ -201,7 +201,7 @@ impl GroundTypes {
     }
 
     /// The table `text` holds, or why it is refused: a malformed file, a missing field or one the
-    /// table does not know, a value outside its domain (grip and shear length must be finite and
+    /// table does not know, a value outside its domain (grip and elastic length must be finite and
     /// nonnegative; a darkening outside 0..=1 is an albedo
     /// gain no material holds; a negative depth or softness prints upward), or a table lacking a
     /// ground a terrain pack names ([`crate::terrain_surface::TerrainSurface::grounds`]).
@@ -236,9 +236,9 @@ impl GroundTypes {
                     "measure track pull at a stated pressure",
                 ),
                 (
-                    "shear_length_m",
-                    &ground.shear_length_m,
-                    "measure shear against slip on this ground",
+                    "elastic_length_m",
+                    &ground.elastic_length_m,
+                    "measure the unloading curve of a shear test on this ground",
                 ),
                 (
                     "rolling_resistance",
@@ -261,9 +261,10 @@ impl GroundTypes {
                     "a finite coefficient of 0 or more",
                 ),
                 (
-                    "shear_length_m",
-                    ground.shear_length_m.value,
-                    ground.shear_length_m.value.is_finite() && ground.shear_length_m.value >= 0.0,
+                    "elastic_length_m",
+                    ground.elastic_length_m.value,
+                    ground.elastic_length_m.value.is_finite()
+                        && ground.elastic_length_m.value >= 0.0,
                     "a finite length of 0 m or more",
                 ),
                 (
@@ -443,7 +444,7 @@ mod tests {
     fn table_text(base: &str) -> String {
         let hard = crate::track::contact::forces::rigid_rolling_resistance();
         let block = format!(
-            "grip: (0.5, Fixture(\"fixture\")), shear_length_m: (0.01, Fixture(\"fixture\")), \
+            "grip: (0.5, Fixture(\"fixture\")), elastic_length_m: (0.01, Fixture(\"fixture\")), \
                      print: (softness_mm_per_kpa: 0.5, depth_cap_mm: (50.0, Fixture(\"fixture\")), darkening: 0.2, \
                      roughness_gain: 1.0), rolling_resistance: ({hard}, \
                      Fixture(\"fixture\")), dust: (erodibility: 0.5, colour_srgb: (0.5, 0.4, 0.3)), \
@@ -530,7 +531,7 @@ mod tests {
 
     /// A GROUND THAT STATES TOO LITTLE IS REFUSED AT LOAD: a ground with no `print` block would
     /// take no print, a row with no `grip` would lack a capacity fact, a row with no
-    /// `shear_length_m` would give its grip over a length nobody stated,
+    /// `elastic_length_m` would give its grip over a length nobody stated,
     /// a ground with no `rolling_resistance` (or one with no label) would roll on a
     /// coefficient nobody stated, a ground with no `dust` would lift a cloud nobody stated, a ground
     /// with no `strike` would answer a round with a muzzle number or nothing, and a
@@ -540,7 +541,7 @@ mod tests {
     /// of these. The terrain collider reads the table's explicit solid-body solver stand-in.
     #[test]
     fn a_ground_that_states_too_little_is_refused_at_load() {
-        let shear = "shear_length_m: (0.01, Fixture(\"fixture\")), ";
+        let shear = "elastic_length_m: (0.01, Fixture(\"fixture\")), ";
         let block = format!(
             "grip: (0.5, Fixture(\"fixture\")), {shear}print: (softness_mm_per_kpa: 0.5, depth_cap_mm: (50.0, Fixture(\"fixture\")), darkening: 0.2, \
                      roughness_gain: 1.0)"
@@ -558,12 +559,12 @@ mod tests {
                 format!("grip: (0.5, Fixture(\"fixture\")), {shear}{rolling}, {dust}"),
             ),
             (
-                "shear_length_m",
+                "elastic_length_m",
                 format!("{block}, {rolling}, {dust}").replace(shear, ""),
             ),
             (
                 "provenance",
-                format!("{block}, {rolling}, {dust}").replace(shear, "shear_length_m: 0.01, "),
+                format!("{block}, {rolling}, {dust}").replace(shear, "elastic_length_m: 0.01, "),
             ),
             ("strike", format!("{block}, {rolling}, {bare_dust}")),
             (
@@ -628,12 +629,12 @@ mod tests {
     fn ground_coefficients_require_fact_provenance() {
         let table = GroundTypes::load_shipped();
         let text = table.to_file_text().unwrap();
-        for field in ["grip", "shear_length_m", "rolling_resistance"] {
+        for field in ["grip", "elastic_length_m", "rolling_resistance"] {
             let mut invalid = table.clone();
             let ground = invalid.types.get_mut("gravel").unwrap();
             let number = match field {
                 "grip" => &mut ground.grip,
-                "shear_length_m" => &mut ground.shear_length_m,
+                "elastic_length_m" => &mut ground.elastic_length_m,
                 _ => &mut ground.rolling_resistance,
             };
             number.label = crate::provenance::Provenance::Taste("fixture invalid job".into());
@@ -654,7 +655,7 @@ mod tests {
     /// collider and the prints read the table through [`GroundTypes::parse`]. Mutant: a
     /// parse that skips a field's check, or checks only one of sign and finiteness, loads one of
     /// these. Every soil colour channel is checked independently: lifting dust relies on all of
-    /// them. A zero grip and a zero shear length are in domain and load, and a misspelt field is
+    /// them. A zero grip and a zero elastic length are in domain and load, and a misspelt field is
     /// refused rather than read as a ground that states none.
     #[test]
     fn a_value_out_of_domain_is_refused_at_load_naming_the_ground() {
@@ -674,7 +675,7 @@ mod tests {
             shear,
         ]: [&str; 12]| {
             format!(
-                "grip: ({friction}, Fixture(\"fixture\")), shear_length_m: ({shear}, Fixture(\"fixture\")), \
+                "grip: ({friction}, Fixture(\"fixture\")), elastic_length_m: ({shear}, Fixture(\"fixture\")), \
                  print: (softness_mm_per_kpa: {softness}, depth_cap_mm: ({cap}, Fixture(\"fixture\")), darkening: \
                  {darkening}, roughness_gain: {roughness}), \
                  rolling_resistance: ({rolling}, Fixture(\"fixture\")), \
@@ -712,7 +713,7 @@ mod tests {
             "dust.colour_srgb",
             "dust.colour_srgb",
             "strike.lifted",
-            "shear_length_m",
+            "elastic_length_m",
         ];
         let bad: [&[&str]; 12] = [
             &["-0.1", "inf", "NaN"],
@@ -746,9 +747,9 @@ mod tests {
         zero[4] = "0.0";
         zero[11] = "0.0";
         let zero = GroundTypes::parse(&table_text(&row(zero)))
-            .expect("zero grip and zero shear length are in domain");
+            .expect("zero grip and zero elastic length are in domain");
         assert_eq!(zero.get(base).contact().grip, 0.0);
-        assert_eq!(zero.get(base).contact().shear_length_m, 0.0);
+        assert_eq!(zero.get(base).contact().elastic_length_m, 0.0);
         let mut deepest = ok;
         deepest[1] = "255.0";
         GroundTypes::parse(&table_text(&row(deepest))).expect("a cap at the clearance span loads");

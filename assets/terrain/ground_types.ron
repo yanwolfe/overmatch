@@ -6,7 +6,8 @@
 //   darkening            the share of albedo a print takes away, 0..1
 //   roughness_gain       roughness multiplier under a sole; below 1 reads wet
 //   grip                 effective track capacity / normal load, labelled
-//   shear_length_m       recoverable shear, m, at which the full grip is given, labelled
+//   elastic_length_m     recoverable displacement, m, at which a shoe at full strength gives the full
+//                        grip, labelled
 //   rolling_resistance   total motion resistance at grip.ron rolling_reference_kpa, labelled
 //   dust.erodibility     the share of a gun's muzzle dust cloud this ground lifts, 0..1
 //   dust.colour_srgb     the lifted soil's albedo, sRGB, each channel 0..1
@@ -32,7 +33,7 @@
     types: {
         "concrete": (
             grip: (0.600, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED sqrt(0.6*0.6) = 0.600; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
-            shear_length_m: (0.0, Unknown("rigid paving stores no soil shear, so the step's resolved length governs (track::forces::GripParams::step_shear_per_grip_m); the steel link's own shear on paving is unsourced (Wong's 75 mm, section 6.4.3, is a fit for a rubber-padded track on paved road); settle with a link-on-paving shear-displacement test")),
+            elastic_length_m: (0.0, Unknown("rigid paving stores no soil shear, so the step's resolved length governs (track::contact::forces::GripParams::step_shear_per_grip_m); the steel link's own give on paving is unread (Wong's 75 mm, section 6.4.3, is a K fitted for a rubber-padded track on paved road); settle with the unloading curve of a link-on-paving shear test")),
             print: (
                 softness_mm_per_kpa: 0.0,
                 depth_cap_mm: (0.0, Taste("track prints: intact paving draws no rut")),
@@ -51,7 +52,7 @@
         ),
         "dirt": (
             grip: (0.418, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(20 deg) + 4830/89500, rounded to .418; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
-            shear_length_m: (0.010, Unknown("Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3: MEASURED 10 mm for firm sandy terrain, a proxy for this map's firm dirt; no shear-displacement test on this ground; settle with a shear-plate or track-segment shear-displacement test on representative ground")),
+            elastic_length_m: (0.010, Unknown("no recoverable length read for this ground; Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3's MEASURED K for firm sandy terrain, 10 mm, a proxy for this map's firm dirt (its 1-exp(-j/K) over a whole push), stands as an upper bound; .agents/docs/design/track-model/architecture.md section 5a; settle with the unloading curve of a shear-plate or track-segment test on representative ground")),
             print: (
                 softness_mm_per_kpa: 0.0534,
                 depth_cap_mm: (70.0, Taste("track prints: ASSUMED by eye, the deepest rut drawn in firm dirt; no sinkage limit sourced")),
@@ -70,7 +71,7 @@
         ),
         "gravel": (
             grip: (0.712, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(35 deg) + 1040/89500, rounded to .712; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
-            shear_length_m: (0.010, Unknown("Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3: MEASURED 10 mm for firm sandy terrain, a proxy for gravel; no shear-displacement test on this ground; settle with a shear-plate or track-segment shear-displacement test on representative ground")),
+            elastic_length_m: (0.010, Unknown("no recoverable length read for this ground; Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3's MEASURED K for firm sandy terrain, 10 mm, a proxy for gravel (its 1-exp(-j/K) over a whole push), stands as an upper bound; .agents/docs/design/track-model/architecture.md section 5a; settle with the unloading curve of a shear-plate or track-segment test on representative ground")),
             print: (
                 softness_mm_per_kpa: 0.0685,
                 depth_cap_mm: (60.0, Taste("track prints: ASSUMED by eye, the deepest rut drawn in gravel; no sinkage limit sourced")),
@@ -89,7 +90,7 @@
         ),
         "mud": (
             grip: (0.277, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(13 deg) + 4140/89500, rounded to .277; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
-            shear_length_m: (0.025, Unknown("Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3 gives no wet-clay value (clay at maximum compaction MEASURED about 6 mm); loose sand's MEASURED 25 mm stands as a proxy for soft wet ground; no shear-displacement test on this ground; settle with a shear-plate or track-segment shear-displacement test on representative ground")),
+            elastic_length_m: (0.025, Unknown("no recoverable length read for this ground; Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3's MEASURED K for loose sand, 25 mm, a proxy for soft wet ground, for which Wong gives none (clay at maximum compaction MEASURED about 6 mm) (its 1-exp(-j/K) over a whole push), stands as an upper bound; .agents/docs/design/track-model/architecture.md section 5a; settle with the unloading curve of a shear-plate or track-segment test on representative ground")),
             print: (
                 softness_mm_per_kpa: 1.6,
                 depth_cap_mm: (150.0, Taste("track prints: the ground-stamping note's ASSUMED 0.15 m, the deepest rut drawn in soft mud; no sinkage limit sourced")),
@@ -108,7 +109,7 @@
         ),
         "sand": (
             grip: (0.543, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(28 deg) + 1040/89500, rounded to .543; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
-            shear_length_m: (0.025, Unknown("Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3: MEASURED 25 mm for loose sand; no shear-displacement test on this ground; settle with a shear-plate or track-segment shear-displacement test on representative ground")),
+            elastic_length_m: (0.025, Unknown("no recoverable length read for this ground; Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3's MEASURED K for loose sand, 25 mm (its 1-exp(-j/K) over a whole push), stands as an upper bound; .agents/docs/design/track-model/architecture.md section 5a; settle with the unloading curve of a shear-plate or track-segment test on representative ground")),
             print: (
                 softness_mm_per_kpa: 0.8,
                 depth_cap_mm: (120.0, Taste("track prints: ASSUMED by eye, the deepest rut drawn in loose sand; no sinkage limit sourced")),
@@ -127,7 +128,7 @@
         ),
         "sandy loam": (
             grip: (0.574, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(29 deg) + 1720/89500, rounded to .574, from NASA TM-20250006958 Table 1's sandy loam at 15% moisture (c 1.72 kPa, phi 29 deg), attributed there to Wong 2001 Theory of Ground Vehicles; no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
-            shear_length_m: (0.010, Unknown("Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3: MEASURED 10 mm for firm sandy terrain, a proxy for this map's sandy loam; no shear-displacement test on this ground; settle with a shear-plate or track-segment shear-displacement test on representative ground")),
+            elastic_length_m: (0.010, Unknown("no recoverable length read for this ground; Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3's MEASURED K for firm sandy terrain, 10 mm, a proxy for this map's sandy loam (its 1-exp(-j/K) over a whole push), stands as an upper bound; .agents/docs/design/track-model/architecture.md section 5a; settle with the unloading curve of a shear-plate or track-segment test on representative ground")),
             print: (
                 softness_mm_per_kpa: 0.2138,
                 depth_cap_mm: (60.0, Taste("track prints: ASSUMED by eye, the deepest rut drawn in sandy loam; no sinkage limit sourced")),

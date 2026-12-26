@@ -603,7 +603,7 @@ mod tests {
                             crate::ground_field::ContactGround {
                                 grip: soil,
                                 rolling_resistance: soil,
-                                shear_length_m: 0.010,
+                                elastic_length_m: 0.010,
                             },
                         )));
                     let report = read(
