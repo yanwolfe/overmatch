@@ -6,6 +6,7 @@
     report_level_db: (0.0, Taste("weapon report mix level")),
     engine_level_db: (-9.0, Taste("continuous engine mix level beneath weapon reports")),
     engine_speed_tau: (0.12, Taste("engine playback speed exponential slew time in seconds")),
+    engine_pitch_span: (2.0, Taste("engine pitch at governed crank rate against idle: 2 is an octave")),
     engine_lug_fraction: (0.8, Taste("engine playback floor as a fraction of authored idle crank rate")),
     engine_overshoot_fraction: (1.05, Taste("engine playback ceiling as a fraction of authored governed crank rate")),
 )

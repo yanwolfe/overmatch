@@ -802,6 +802,14 @@ pub(crate) mod tests {
         assert!(matches!(parse("(shadow_distance: M100)"), Parsed::Ok(_)));
     }
 
+    /// A volume there is not reads as a broken file, which the player is told of and keeps: a slider
+    /// that stands at 100 % while the file says 500 would lie to them.
+    #[test]
+    fn a_volume_over_the_most_is_refused() {
+        assert!(matches!(parse("(volume: 100)"), Parsed::Ok(_)));
+        assert!(matches!(parse("(volume: 101)"), Parsed::Corrupt(_)));
+    }
+
     /// A scratch config directory, removed on drop. The tests hand [`ScratchDir::file`] to the store
     /// directly, so nothing here touches the process environment.
     pub(crate) struct ScratchDir {

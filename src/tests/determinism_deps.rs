@@ -9,8 +9,8 @@
 //! but cargo features only UNIFY within one package instance: if a dependency bump ever splits
 //! glam into two versions, the instance parry/bevy compile against silently stops receiving our
 //! scalar pin, and the sim desyncs across platforms with no compile error at all. The pin is held
-//! here; that the built graph holds one glam is `deny.toml`'s (`[bans] deny`), which reads the graph
-//! as built, where `Cargo.lock` also lists every glam a feature nobody turns on would bring.
+//! here, the one glam by `deny.toml`, which reads the graph as built: `Cargo.lock` also lists every
+//! glam that a feature nobody turns on would bring.
 
 use std::path::Path;
 

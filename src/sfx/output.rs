@@ -1,344 +1,659 @@
-//! What the sound engine plays into: the machine's sound device, or a silent clock.
+//! What pulls the sound engine: the machine's sound device, or a silent clock while there is none.
 //!
-//! One of the two always runs. A sound ends because the engine reaches its last sample, so an
-//! engine that nothing drives keeps every player it was ever given. The player is shown nothing
-//! when the device goes or comes back: the sound itself tells them, and the log has a line for
-//! each.
+//! The engine runs at one rate and never restarts; whoever pulls it, the next block follows the
+//! last. A sound ends because the engine reaches its last sample, so an engine nothing pulls keeps
+//! every player it was ever given: the clock stands in whenever no device does. The main thread
+//! never opens a device or waits for one.
 //!
 //! The library's own device part (`CpalPlatformPlugin`) is left out: with no device it ends the
-//! game, and one that goes can leave it logging without end
-//! (`upstream/bevy-seedling-device-loss.md`).
+//! game, one that goes can leave it logging without end (`upstream/bevy-seedling-device-loss.md`),
+//! and a new one stops the game while it opens and loads every clip again at its rate.
 
+use std::collections::VecDeque;
+use std::fmt;
 use std::num::NonZeroU32;
 use std::sync::{
-    Arc,
+    Arc, Mutex, MutexGuard, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
-use std::thread::JoinHandle;
+use std::thread::{JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
 use audioadapter_buffers::direct::InterleavedSlice;
-use bevy::platform::cell::SyncCell;
 use bevy::prelude::*;
-use bevy_seedling::SeedlingSystems;
-use bevy_seedling::context::{AudioContext, PreStreamRestartEvent, SampleRate, StreamRestartEvent};
-use bevy_seedling::platform::{
-    cpal::{CpalConfig, CpalStream},
-    initialize_stream,
-};
+use bevy_seedling::context::{AudioContext, SampleRate};
+use bevy_seedling::platform::initialize_stream;
 use bevy_seedling::prelude::SeedlingStartupSystems;
-use firewheel::backend::BackendProcessInfo;
-use firewheel::cpal::cpal::{
-    default_host,
-    traits::{DeviceTrait, HostTrait},
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{
+    BufferSize, ErrorKind, FromSample, I24, SampleFormat, SizedSample, StreamConfig,
+    SupportedBufferSize,
 };
+use firewheel::ActivateInfo;
+use firewheel::backend::BackendProcessInfo;
 use firewheel::node::StreamStatus;
 use firewheel::processor::FirewheelProcessor;
-use firewheel::{ActivateInfo, FirewheelContext};
+use fixed_resample::{Interleaved, PacketResampler, ResampleQuality, ResamplerConfig};
 
+use crate::settings::SoundDeviceMissing;
 use crate::unattended::Unattended;
 
-/// Resolution: the rate asked of the device, the clips' own, so a device that grants it resamples
-/// none of them.
-const RATE: NonZeroU32 = NonZeroU32::new(48_000).unwrap();
-/// Resolution: samples computed at once. 512 is 10.7 ms at [`RATE`], half the library's own block,
-/// so a press is heard a block sooner; a device that cannot is given the nearest it can.
-const BLOCK: usize = 512;
-/// Resolution: how long between two looks for a device. A person who plugs one in waits this long
+/// Resolution: the engine's rate, twice what a person hears and what most devices run at.
+pub(super) const RATE: NonZeroU32 = NonZeroU32::new(48_000).unwrap();
+pub(super) const EARS: usize = 2;
+/// Resolution: samples a device asks for at once, where it lets us choose, and the most the engine
+/// computes at once. 512 is 10.7 ms, half the library's own block, so a press is heard sooner.
+pub(super) const BLOCK: usize = 512;
+/// Resolution: samples converted at once for a device with a rate of its own. Such a device hears
+/// everything their length (2.7 ms) and the filter's half (2.7 ms) later.
+const CONVERTED: usize = 128;
+/// Resolution: how long a device may be late before the clock stands in. Longer than any hiccup a
+/// listener forgives, and short beside every sound.
+const STALL: Duration = Duration::from_millis(250);
+/// Resolution: at most one device is opened in this time. A person who plugs one in waits this long
 /// for the sound.
 const SEARCH: Duration = Duration::from_secs(1);
-/// Resolution: device messages read in a frame. When a Linux sound server dies the same error comes
-/// without a pause, so reading "all that wait" never ends (MEASURED).
-const MESSAGES: usize = 4;
-/// Resolution: a dropped output gives its processor back within a block; past this it never will.
-const RELEASE: Duration = Duration::from_secs(2);
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_systems(
-        PostStartup,
-        open.in_set(SeedlingStartupSystems::StreamInitialization),
-    )
-    .add_systems(Last, follow.in_set(SeedlingSystems::PollStream));
+    mount(app, open_device);
 }
 
-/// What runs now, from [`open`] on.
-#[derive(Resource)]
-enum Output {
-    Device(SyncCell<CpalStream>),
-    /// Nothing is heard. `search` looks for a device; an unattended run has none, so it never opens
-    /// one.
-    Silent {
-        /// Held only to run: dropping it ends its thread.
-        _clock: SilentClock,
-        search: Option<Search>,
-    },
+/// `open` opens a device on the engine it is given; the device plays until its handle, `S`, is
+/// dropped. An unattended run never calls it.
+fn mount<S: 'static>(
+    app: &mut App,
+    open: impl FnMut(Shared, Lost) -> Result<S, NoDevice> + Clone + Send + Sync + 'static,
+) {
+    let start = move |mut context: ResMut<AudioContext>,
+                      unattended: Option<Res<Unattended>>,
+                      mut commands: Commands| {
+        let engine = Engine::start(&mut context);
+        let open = unattended.is_none().then(|| open.clone());
+        commands.insert_resource(Output::start(engine, open));
+        initialize_stream(SampleRate::new(RATE), commands);
+    };
+    app.init_resource::<SoundDeviceMissing>()
+        .add_systems(
+            PostStartup,
+            start.in_set(SeedlingStartupSystems::StreamInitialization),
+        )
+        .add_systems(Last, watch);
 }
 
-/// Off the main thread: some systems take their time to answer.
-struct Search(JoinHandle<bool>);
-
-impl Search {
-    fn start() -> Self {
-        Self(std::thread::spawn(|| {
-            std::thread::sleep(SEARCH);
-            default_host()
-                .default_output_device()
-                .is_some_and(|device| device.default_output_config().is_ok())
-        }))
-    }
+/// Neither thread ends before the game does.
+fn watch(output: Res<Output>, mut missing: ResMut<SoundDeviceMissing>) {
+    assert!(
+        !std::iter::once(&output.clock)
+            .chain(&output.keeper)
+            .any(JoinHandle::is_finished),
+        "a thread of the sound output ended on the panic logged above"
+    );
+    missing.set_if_neq(SoundDeviceMissing(output.missing.load(Ordering::Relaxed)));
 }
 
-fn open(world: &mut World) {
-    let rate = choose(world, RATE);
-    initialize_stream(SampleRate::new(rate), world.commands());
-    world.flush();
-}
-
-/// Start the device, or the silent clock at `rate` when none opens or nobody sits at this run.
-/// Returns the rate the output runs at.
-fn choose(world: &mut World, rate: NonZeroU32) -> NonZeroU32 {
-    let unattended = world.contains_resource::<Unattended>();
-    let mut context = world.resource_mut::<AudioContext>();
-    let device = (!unattended).then(|| context.with(open_device));
-    if let Some(Ok(stream)) = device {
-        let rate = stream.info().sample_rate;
-        world.insert_resource(Output::Device(SyncCell::new(stream)));
-        return rate;
-    }
-    let search = device.and_then(Result::err).map(|error| {
-        warn!("sound: {error}; silent until a device can be opened");
-        Search::start()
-    });
-    let _clock = SilentClock::start(Driven::start(&mut context, rate));
-    world.insert_resource(Output::Silent { _clock, search });
-    rate
-}
-
-fn open_device(context: &mut FirewheelContext) -> Result<CpalStream, String> {
-    release(context);
-    let mut config = CpalConfig::default();
-    config.output.desired_sample_rate = Some(RATE.get());
-    config.output.desired_block_frames = Some(BLOCK as u32);
-    CpalStream::new(context, config).map_err(|error| error.to_string())
-}
-
-/// Every output starts from here. The update without an output makes the engine forget the last
-/// one's block size: a next one with another size would panic on the sound thread (MEASURED).
-fn release(context: &mut FirewheelContext) {
-    context
-        .deactivate_blocking(RELEASE)
-        .expect("the last output is dropped, and its processor with it");
-    context
-        .update()
-        .expect("the graph compiled for the last output, and no output's queue can be full");
-}
-
-/// Leave a lost device for whatever can be opened now, and the silent clock for a device found.
-fn follow(mut output: ResMut<Output>, mut commands: Commands) {
-    match &mut *output {
-        Output::Device(stream) => {
-            let stream = stream.get();
-            for message in stream.poll_status().take(MESSAGES) {
-                warn!("sound: {message}");
-            }
-            // The stream's own word, not its clock: a device with a long buffer stands still for
-            // seconds and is well (MEASURED).
-            if !stream.output_stream_ok() {
-                warn!("sound: the device is gone");
-                commands.queue(reopen);
-            }
-        }
-        Output::Silent { search, .. } => {
-            if let Some(Search(asked)) = search.take_if(|search| search.0.is_finished()) {
-                if asked
-                    .join()
-                    .expect("asking the system for a device never panics")
-                {
-                    info!("sound: a device is there");
-                    commands.queue(reopen);
-                } else {
-                    *search = Some(Search::start());
-                }
-            }
-        }
-    }
-}
-
-/// Change outputs under the sounds that play. The silent clock keeps the lost device's rate, so
-/// that only a device with another one makes the clips load again.
-fn reopen(world: &mut World) {
-    world.trigger(PreStreamRestartEvent);
-    let last = world
-        .remove_resource::<Output>()
-        .expect("`follow` read the output this replaces");
-    let mut context = world.resource_mut::<AudioContext>();
-    context.with(move |_| {
-        // Dropping a stream logs every message still waiting, and a dead sound server goes on
-        // sending them meanwhile. Unlogged, reading outruns it (MEASURED).
-        tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
-            drop(last);
-        });
-    });
-    let previous_rate = world.resource::<SampleRate>().get();
-    let current_rate = choose(world, previous_rate);
-    world.resource::<SampleRate>().set(current_rate);
-    world.trigger(StreamRestartEvent {
-        previous_rate,
-        current_rate,
-    });
-}
-
-/// The engine with no device under it, computed a block at a time by its owner.
-pub(super) struct Driven {
+/// The engine, computed by whoever pulls it.
+pub(super) struct Engine {
     processor: FirewheelProcessor,
-    rate: NonZeroU32,
-    blocks: u64,
+    /// Samples computed since the start.
+    computed: u64,
+    /// What the device took lasts it until then.
+    device_until: Instant,
 }
 
-impl Driven {
-    const EARS: usize = 2;
-
-    pub(super) fn start(context: &mut AudioContext, rate: NonZeroU32) -> Self {
-        let processor = context.with(move |context| {
-            release(context);
+impl Engine {
+    pub(super) fn start(context: &mut AudioContext) -> Self {
+        let processor = context.with(|context| {
             context
                 .activate(ActivateInfo {
-                    sample_rate: rate,
+                    sample_rate: RATE,
                     max_block_frames: NonZeroU32::new(BLOCK as u32).expect("a block has samples"),
-                    num_stream_in_channels: Self::EARS as u32,
-                    num_stream_out_channels: Self::EARS as u32,
+                    num_stream_in_channels: 0,
+                    num_stream_out_channels: EARS as u32,
                     input_to_output_latency_seconds: 0.0,
                 })
-                .expect("a released engine starts, and `sfx::graph` has no loop")
+                .expect("the engine is started once, and `sfx::graph` has no loop")
         });
         Self {
             processor,
-            rate,
-            blocks: 0,
+            computed: 0,
+            device_until: Instant::now(),
         }
     }
 
-    /// The sound's own time, from this start.
-    fn elapsed(&self) -> Duration {
-        Duration::from_secs_f64(self.blocks as f64 * BLOCK as f64 / f64::from(self.rate.get()))
-    }
-
-    /// The next block, left and right in turn.
-    pub(super) fn block(&mut self) -> [f32; BLOCK * Self::EARS] {
-        let unheard = [0.0; BLOCK * Self::EARS];
-        let mut heard = [0.0; BLOCK * Self::EARS];
-        let sized = "the buffer holds a block for each ear";
+    /// Fill `heard` with what comes next, left and right in turn.
+    pub(super) fn pull(&mut self, heard: &mut [f32]) {
+        let frames = heard.len() / EARS;
         self.processor.process(
-            &InterleavedSlice::new(&unheard, Self::EARS, BLOCK).expect(sized),
-            &mut InterleavedSlice::new_mut(&mut heard, Self::EARS, BLOCK).expect(sized),
+            &InterleavedSlice::new(&[], 0, frames).expect("no channel needs no sample"),
+            &mut InterleavedSlice::new_mut(heard, EARS, frames)
+                .expect("a frame is a sample for each ear"),
             BackendProcessInfo {
-                frames: BLOCK,
+                frames,
                 process_timestamp: Some(Instant::now()),
-                duration_since_stream_start: self.elapsed(),
+                duration_since_stream_start: length(self.computed, RATE),
                 input_stream_status: StreamStatus::empty(),
                 output_stream_status: StreamStatus::empty(),
                 dropped_frames: 0,
                 process_to_playback_delay: None,
             },
         );
-        self.blocks += 1;
-        heard
+        self.computed += frames as u64;
     }
 }
 
-/// Drives the engine in step with the wall clock and throws the sound away.
-struct SilentClock {
-    stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
+fn length(frames: u64, rate: NonZeroU32) -> Duration {
+    Duration::from_secs_f64(frames as f64 / f64::from(rate.get()))
 }
 
-impl SilentClock {
-    fn start(mut driven: Driven) -> Self {
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopped = stop.clone();
-        let thread = std::thread::spawn(move || {
-            let began = Instant::now();
-            while !stopped.load(Ordering::Relaxed) {
-                driven.block();
-                std::thread::sleep(driven.elapsed().saturating_sub(began.elapsed()));
-            }
+/// The engine between its threads. `None` once the game is over: the library waits for its
+/// processor before it goes.
+#[derive(Clone)]
+struct Shared(Arc<Mutex<Option<Engine>>>);
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Option<Engine>> {
+        (self.0.lock()).expect("a thread that panics with the engine in hand ends the game")
+    }
+
+    fn over(&self) -> bool {
+        self.lock().is_none()
+    }
+}
+
+#[derive(Resource)]
+struct Output {
+    engine: Shared,
+    clock: JoinHandle<()>,
+    /// Opens a device, and the next one when it goes. An unattended run has none.
+    keeper: Option<JoinHandle<()>>,
+    /// The last try found no device to open.
+    missing: Arc<AtomicBool>,
+}
+
+impl Output {
+    fn start<S>(
+        engine: Engine,
+        open: Option<impl FnMut(Shared, Lost) -> Result<S, NoDevice> + Send + 'static>,
+    ) -> Self {
+        let engine = Shared(Arc::new(Mutex::new(Some(engine))));
+        let missing = Arc::new(AtomicBool::new(false));
+        let keeper = open.map(|open| {
+            let (engine, missing) = (engine.clone(), missing.clone());
+            std::thread::spawn(move || keep_a_device(&engine, &missing, open))
+        });
+        let clock = std::thread::spawn({
+            let engine = engine.clone();
+            move || stand_in(&engine)
         });
         Self {
-            stop,
-            thread: Some(thread),
+            engine,
+            clock,
+            keeper,
+            missing,
         }
     }
 }
 
-/// The processor is given back before the next output asks for it.
-impl Drop for SilentClock {
+impl Drop for Output {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-        {
-            error!("sound: the silent clock had stopped on a panic of its own");
+        // A poisoned engine is already ending the game.
+        if let Ok(mut engine) = self.engine.0.lock() {
+            *engine = None;
         }
+        for thread in std::iter::once(&self.clock).chain(&self.keeper) {
+            thread.thread().unpark();
+        }
+    }
+}
+
+/// The silent clock: compute, in step with the wall clock, what no device takes, and throw it away.
+fn stand_in(engine: &Shared) {
+    let mut due = Instant::now();
+    loop {
+        let now = Instant::now();
+        let wait = {
+            let mut engine = engine.lock();
+            let Some(engine) = engine.as_mut() else {
+                return;
+            };
+            let turn = engine.device_until + STALL;
+            if now < turn {
+                turn - now
+            } else {
+                // The time a device had, or the machine slept, is not made up for.
+                if now.saturating_duration_since(due) > STALL {
+                    due = now;
+                }
+                engine.pull(&mut [0.0; BLOCK * EARS]);
+                due += length(BLOCK as u64, RATE);
+                due.saturating_duration_since(now)
+            }
+        };
+        std::thread::park_timeout(wait);
+    }
+}
+
+/// Why no device plays.
+#[derive(Debug, Clone, PartialEq)]
+enum NoDevice {
+    /// This machine runs no sound system.
+    NoSystem,
+    NotThere,
+    Refused(cpal::Error),
+    /// It takes samples in a form no device a person listens to asks for.
+    Format(SampleFormat),
+}
+
+impl From<cpal::Error> for NoDevice {
+    fn from(error: cpal::Error) -> Self {
+        Self::Refused(error)
+    }
+}
+
+impl fmt::Display for NoDevice {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSystem => write!(out, "this machine runs no sound system"),
+            Self::NotThere => write!(out, "this machine has no sound device"),
+            Self::Refused(error) => write!(out, "the sound device does not open: {error}"),
+            Self::Format(format) => write!(out, "the sound device takes only {format} samples"),
+        }
+    }
+}
+
+/// How an open device tells the keeper it is gone.
+#[derive(Clone)]
+struct Lost {
+    cause: Arc<OnceLock<cpal::Error>>,
+    keeper: Thread,
+}
+
+impl Lost {
+    /// Called on the device's thread, by a dead sound server without a pause: only the first call
+    /// counts.
+    fn tell(&self, error: cpal::Error) {
+        let gone = match error.kind() {
+            ErrorKind::DeviceNotAvailable
+            | ErrorKind::HostUnavailable
+            | ErrorKind::BackendError
+            | ErrorKind::Other
+            | ErrorKind::PermissionDenied
+            | ErrorKind::StreamInvalidated => true,
+            // A late block, a default device the system itself followed: it plays on.
+            _ => false,
+        };
+        if gone && self.cause.set(error).is_ok() {
+            self.keeper.unpark();
+        }
+    }
+}
+
+/// Keep one device open. The player is shown nothing when it goes or comes back: the sound itself
+/// tells them.
+fn keep_a_device<S>(
+    engine: &Shared,
+    missing: &AtomicBool,
+    mut open: impl FnMut(Shared, Lost) -> Result<S, NoDevice>,
+) {
+    let mut said = None;
+    while !engine.over() {
+        let began = Instant::now();
+        let lost = Lost {
+            cause: Arc::default(),
+            keeper: std::thread::current(),
+        };
+        let device = open(engine.clone(), lost.clone());
+        missing.store(device.is_err(), Ordering::Relaxed);
+        match device {
+            Ok(device) => {
+                while lost.cause.get().is_none() && !engine.over() {
+                    std::thread::park();
+                }
+                drop(device);
+                if let Some(cause) = lost.cause.get() {
+                    warn!("sound: the device is gone: {cause}");
+                }
+                said = None;
+            }
+            Err(error) => {
+                if said.as_ref() != Some(&error) {
+                    warn!("sound: {error}; silent until one opens");
+                    said = Some(error);
+                }
+            }
+        }
+        std::thread::park_timeout(SEARCH.saturating_sub(began.elapsed()));
+    }
+}
+
+/// Open the system's default device as it is set, for other programs play on it too.
+fn open_device(engine: Shared, lost: Lost) -> Result<cpal::Stream, NoDevice> {
+    // `cpal::default_host` panics where this returns the error.
+    let system = *(cpal::available_hosts().first()).ok_or(NoDevice::NoSystem)?;
+    let device = cpal::host_from_id(system)?
+        .default_output_device()
+        .ok_or(NoDevice::NotThere)?;
+    let set = device.default_output_config()?;
+    let config = StreamConfig {
+        channels: set.channels(),
+        sample_rate: set.sample_rate(),
+        buffer_size: match *set.buffer_size() {
+            SupportedBufferSize::Range { min, max } => {
+                BufferSize::Fixed((BLOCK as u32).clamp(min, max))
+            }
+            SupportedBufferSize::Unknown => BufferSize::Default,
+        },
+    };
+    let feed = Feed::new(engine, config);
+    let stream = match set.sample_format() {
+        SampleFormat::F32 => play::<f32>(&device, config, feed, lost),
+        SampleFormat::I32 => play::<i32>(&device, config, feed, lost),
+        SampleFormat::I24 => play::<I24>(&device, config, feed, lost),
+        SampleFormat::I16 => play::<i16>(&device, config, feed, lost),
+        format => return Err(NoDevice::Format(format)),
+    }?;
+    info!(
+        "sound: plays at {} Hz on {} channels",
+        config.sample_rate, config.channels
+    );
+    Ok(stream)
+}
+
+fn play<T: SizedSample + FromSample<f32>>(
+    device: &cpal::Device,
+    config: StreamConfig,
+    mut feed: Feed,
+    lost: Lost,
+) -> Result<cpal::Stream, cpal::Error> {
+    /// Resolution: how long a system may take to answer before the search goes on.
+    const ANSWER: Duration = Duration::from_secs(5);
+    let stream = device.build_output_stream(
+        config,
+        move |out: &mut [T], _: &cpal::OutputCallbackInfo| feed.fill(out),
+        move |error| lost.tell(error),
+        Some(ANSWER),
+    )?;
+    match stream.play() {
+        // It plays all the same, on a thread like any other.
+        Err(error) if error.kind() == ErrorKind::RealtimeDenied => {}
+        played => played?,
+    }
+    Ok(stream)
+}
+
+/// A device's end of the engine: at its rate, on its channels.
+struct Feed {
+    engine: Shared,
+    channels: usize,
+    rate: NonZeroU32,
+    /// `None` at the engine's own rate.
+    converter: Option<Converter>,
+}
+
+impl Feed {
+    fn new(engine: Shared, config: StreamConfig) -> Self {
+        let rate = NonZeroU32::new(config.sample_rate).expect("a device plays some samples");
+        Self {
+            engine,
+            channels: config.channels.into(),
+            rate,
+            converter: (rate != RATE).then(|| Converter::to(rate)),
+        }
+    }
+
+    fn fill<T: SizedSample + FromSample<f32>>(&mut self, out: &mut [T]) {
+        // On the system's thread, where a panic ends the game with no word: the clock, which finds
+        // the same poisoned engine, says it instead.
+        let mut engine = self.engine.0.lock().ok();
+        let Some(engine) = engine.as_mut().and_then(|engine| engine.as_mut()) else {
+            out.fill(T::EQUILIBRIUM);
+            return;
+        };
+        let taken = length((out.len() / self.channels) as u64, self.rate);
+        engine.device_until = engine.device_until.max(Instant::now()) + taken;
+        let mut heard = [0.0; BLOCK * EARS];
+        for out in out.chunks_mut(BLOCK * self.channels) {
+            let heard = &mut heard[..out.len() / self.channels * EARS];
+            match &mut self.converter {
+                None => engine.pull(heard),
+                Some(converter) => converter.pull(engine, heard),
+            }
+            let frames = out.chunks_exact_mut(self.channels);
+            for (frame, &[left, right]) in frames.zip(heard.as_chunks::<EARS>().0) {
+                if let [one] = frame {
+                    *one = T::from_sample((left + right) / 2.0);
+                } else {
+                    // Any device names its front pair first.
+                    let front = [left, right].into_iter().chain(std::iter::repeat(0.0));
+                    for (out, sample) in frame.iter_mut().zip(front) {
+                        *out = T::from_sample(sample);
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct Converter {
+    resampler: PacketResampler<f32, Interleaved<f32>>,
+    /// Converted and not yet taken.
+    ready: VecDeque<f32>,
+}
+
+impl Converter {
+    fn to(rate: NonZeroU32) -> Self {
+        let config = ResamplerConfig {
+            quality: ResampleQuality::HighWithLowLatency,
+            chunk_size: CONVERTED,
+        };
+        let resampler = PacketResampler::new(EARS, RATE.get(), rate.get(), config);
+        // Room for all it ever holds, so the device's thread never asks for memory.
+        let most = (BLOCK + resampler.max_output_block_frames()) * EARS;
+        Self {
+            resampler,
+            ready: VecDeque::with_capacity(most),
+        }
+    }
+
+    fn pull(&mut self, engine: &mut Engine, heard: &mut [f32]) {
+        while self.ready.len() < heard.len() {
+            let mut taken = [0.0; CONVERTED * EARS];
+            engine.pull(&mut taken);
+            self.resampler.process(
+                &InterleavedSlice::new(&taken, EARS, CONVERTED)
+                    .expect("a frame is a sample for each ear"),
+                None,
+                None,
+                |converted, _| self.ready.extend(converted),
+                None,
+                true,
+            );
+        }
+        let converted = self.ready.drain(..heard.len());
+        heard
+            .iter_mut()
+            .zip(converted)
+            .for_each(|(heard, sample)| *heard = sample);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicUsize;
+
     use bevy_seedling::prelude::{AudioSample, SamplePlayer};
 
     use super::super::graph;
     use super::*;
 
-    /// The shipped output in a run nobody sits at.
-    fn unattended() -> App {
+    /// The shipped output on the devices `open` makes.
+    fn on<S: 'static>(
+        open: impl FnMut(Shared, Lost) -> Result<S, NoDevice> + Clone + Send + Sync + 'static,
+        unattended: bool,
+    ) -> App {
         let mut app = App::new();
-        crate::unattended::mount(&mut app);
         app.add_plugins((
             MinimalPlugins,
             AssetPlugin::default(),
             TransformPlugin,
             graph::plugin,
-            plugin,
         ))
         .init_resource::<crate::settings::Settings>();
+        if unattended {
+            crate::unattended::mount(&mut app);
+        }
+        mount(&mut app, open);
         app.finish();
         app.cleanup();
         app.update();
         app
     }
 
-    /// Captures and frame-cost runs share a machine its owner is working at: such a run never opens
-    /// the sound device, and never looks for one. A mutant that tries first fails here on a machine
-    /// without a device too, for it goes on looking.
-    #[test]
-    fn an_unattended_run_never_asks_for_a_device() {
-        let app = unattended();
-        assert!(matches!(
-            app.world().resource::<Output>(),
-            Output::Silent { search: None, .. }
-        ));
+    fn none(_: Shared, _: Lost) -> Result<(), NoDevice> {
+        Err(NoDevice::NotThere)
     }
 
-    /// A player pulls their headphones out in a battle: every sound that was playing still ends and
-    /// is cleared away, or the pools fill with sounds nobody hears.
-    #[test]
-    fn a_sound_outlives_the_output_it_began_on() {
-        let mut app = unattended();
-        let clip = app
-            .world_mut()
-            .resource_mut::<Assets<AudioSample>>()
-            .add(AudioSample::new(vec![vec![0.0f32; 9_600]], RATE));
-        let sound = app
-            .world_mut()
-            .spawn((graph::Hand, SamplePlayer::new(clip)))
-            .id();
-        app.update();
-        reopen(app.world_mut());
+    fn until(app: &mut App, what: &str, mut done: impl FnMut(&World) -> bool) {
+        // Resolution: a thread that never answers fails here rather than at the CI timeout.
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.world().get_entity(sound).is_ok() {
-            assert!(Instant::now() < deadline, "the sound never ended");
+        while !done(app.world()) {
+            assert!(Instant::now() < deadline, "never: {what}");
             std::thread::sleep(Duration::from_millis(5));
             app.update();
         }
+    }
+
+    fn gone() -> cpal::Error {
+        ErrorKind::DeviceNotAvailable.into()
+    }
+
+    fn device(sample_rate: u32, channels: u16) -> StreamConfig {
+        StreamConfig {
+            channels,
+            sample_rate,
+            buffer_size: BufferSize::Default,
+        }
+    }
+
+    /// Captures and frame-cost runs share a machine its owner is working at: such a run never asks
+    /// for the sound device.
+    #[test]
+    fn an_unattended_run_never_asks_for_a_device() {
+        let app = on(none, true);
+        assert!(app.world().resource::<Output>().keeper.is_none());
+    }
+
+    /// A player pulls their headphones out in a battle: every sound that was playing still ends and
+    /// is cleared away, or the pools fill with sounds nobody hears. So it is with a device that opens
+    /// and then takes nothing, and with none.
+    #[test]
+    fn a_sound_ends_whatever_the_device_does() {
+        type Open = fn(Shared, Lost) -> Result<(), NoDevice>;
+        let stands_still: Open = |_, _| Ok(());
+        let goes_mid_sound: Open = |engine, lost| {
+            Feed::new(engine, device(48_000, 2)).fill(&mut [0.0f32; BLOCK * EARS]);
+            lost.tell(gone());
+            Ok(())
+        };
+        for (name, open) in [
+            ("no device", none as Open),
+            ("a device that stands still", stands_still),
+            ("a device that goes", goes_mid_sound),
+        ] {
+            let mut app = on(open, false);
+            let clip = (app.world_mut().resource_mut::<Assets<AudioSample>>())
+                .add(AudioSample::new(vec![vec![0.0f32; 9_600]], RATE));
+            let sound = (app.world_mut())
+                .spawn((graph::Hand, SamplePlayer::new(clip)))
+                .id();
+            until(&mut app, name, |world| world.get_entity(sound).is_err());
+        }
+    }
+
+    /// A player who starts with no device, plugs one in, and loses it: the settings page says so
+    /// while there is none, and the game opens the next by itself.
+    #[test]
+    fn a_device_is_looked_for_until_one_opens_and_again_when_it_goes() {
+        let tries = Arc::new(AtomicUsize::new(0));
+        let tried = tries.clone();
+        let open = move |_, lost: Lost| match tries.fetch_add(1, Ordering::Relaxed) {
+            0 => Err(NoDevice::NotThere),
+            1 => {
+                lost.tell(gone());
+                Ok(())
+            }
+            _ => Ok(()),
+        };
+        let mut app = on(open, false);
+        let missing = |world: &World| world.resource::<SoundDeviceMissing>().0;
+        until(&mut app, "said to be missing", missing);
+        until(&mut app, "opened again after it went", |world| {
+            tried.load(Ordering::Relaxed) == 3 && !missing(world)
+        });
+    }
+
+    /// The sound does not depend on the device a player owns: a tone keeps its pitch and its level at
+    /// any rate, on one channel or six, in any form of sample. Mutants: samples passed on
+    /// unconverted, ears spread over the wrong channels.
+    #[test]
+    fn a_tone_is_the_same_on_every_device() {
+        let mut app = on(none, true);
+        // Fixture: 400 Hz, whole waves to the clip, at half of full scale.
+        let wave = |sample| (sample as f32 / 48_000.0 * 400.0 * std::f32::consts::TAU).sin() / 2.0;
+        let clip = (app.world_mut().resource_mut::<Assets<AudioSample>>()).add(AudioSample::new(
+            vec![(0..48_000).map(wave).collect()],
+            RATE,
+        ));
+        app.world_mut()
+            .spawn((graph::Hand, SamplePlayer::new(clip).looping()));
+        let engine = app.world().resource::<Output>().engine.clone();
+        let second = |rate: u32, channels: u16| {
+            let mut out = vec![0.0f32; rate as usize * usize::from(channels)];
+            let mut feed = Feed::new(engine.clone(), device(rate, channels));
+            // A device's own buffer, no multiple of ours.
+            for out in out.chunks_mut(480 * usize::from(channels)) {
+                feed.fill(out);
+            }
+            out
+        };
+        let peak = |sound: &mut dyn Iterator<Item = f32>| {
+            sound.fold(0.0, |peak: f32, sample| peak.max(sample.abs()))
+        };
+        until(&mut app, "the tone is heard", |_| {
+            peak(&mut second(48_000, 2).into_iter()) > 0.0
+        });
+        let level = peak(&mut second(48_000, 2).into_iter());
+        for (rate, channels) in [
+            (48_000, 2),
+            (44_100, 2),
+            (96_000, 2),
+            (16_000, 1),
+            (48_000, 6),
+        ] {
+            let out = second(rate, channels);
+            let frames = out.chunks_exact(channels.into());
+            let left: Vec<f32> = frames.clone().map(|frame| frame[0]).collect();
+            let waves = (left.windows(2))
+                .filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0)
+                .count();
+            assert!(
+                waves.abs_diff(400) <= 2,
+                "{waves} waves in a second at {rate} Hz"
+            );
+            let heard = peak(&mut left.into_iter());
+            assert!(
+                (heard / level - 1.0).abs() < 0.05,
+                "{heard} against {level} at {rate} Hz on {channels} channels"
+            );
+            let elsewhere = peak(&mut frames.flat_map(|frame| frame.iter().skip(2).copied()));
+            assert_eq!(elsewhere, 0.0, "a sound outside the front pair");
+        }
+        let mut whole = [0i16; 960];
+        Feed::new(engine.clone(), device(48_000, 2)).fill(&mut whole);
+        let heard = peak(&mut whole.iter().map(|&sample| f32::from(sample) / 32_768.0));
+        assert!(
+            (heard / level - 1.0).abs() < 0.05,
+            "{heard} in whole numbers"
+        );
     }
 }

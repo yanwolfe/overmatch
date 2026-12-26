@@ -1,10 +1,8 @@
-//! An unattended run: one nobody sits at, on a machine its owner may be working at. It is silent
-//! for its whole length, and a focus loss never pauses it (`state::FocusPauseSuppressed`), so a
-//! scripted leg never stops halfway. `OVERMATCH_UNATTENDED=1` asks for one on a window somebody can
-//! see (a visible frame-cost measurement); a capture plan's frames imply one (`dev_capture`).
-//!
-//! The silence is a fact, [`Unattended`], which the sound layer reads when it opens its output: such
-//! a run never opens the sound device, whatever the player's volume.
+//! An unattended run: one nobody sits at, on a machine its owner may be working at. It never opens
+//! the sound device (`sfx::output`), and a focus loss never pauses it
+//! (`state::release_on_focus_lost`), so a scripted leg never stops halfway.
+//! `OVERMATCH_UNATTENDED=1` asks for one on a window somebody can see (a visible frame-cost
+//! measurement); a capture plan's frames imply one (`dev_capture`).
 
 use bevy::prelude::*;
 
@@ -19,12 +17,10 @@ pub(crate) fn plugin(app: &mut App) {
     }
 }
 
-/// Nobody sits at this run. Inserted before the app starts, read at its start.
+/// Nobody sits at this run. Inserted before the app starts, never removed.
 #[derive(Resource)]
 pub(crate) struct Unattended;
 
-/// Make this run unattended (module doc).
 pub(crate) fn mount(app: &mut App) {
-    app.insert_resource(Unattended)
-        .insert_resource(crate::state::FocusPauseSuppressed);
+    app.insert_resource(Unattended);
 }

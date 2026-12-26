@@ -279,10 +279,6 @@ mod tests {
             );
             assert!(
                 app.world()
-                    .contains_resource::<crate::state::FocusPauseSuppressed>()
-            );
-            assert!(
-                app.world()
                     .contains_resource::<crate::unattended::Unattended>()
             );
         }
@@ -321,7 +317,7 @@ mod tests {
         );
         assert!(
             !app.world()
-                .contains_resource::<crate::state::FocusPauseSuppressed>()
+                .contains_resource::<crate::unattended::Unattended>()
         );
     }
 }

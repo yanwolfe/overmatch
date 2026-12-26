@@ -1,32 +1,29 @@
-//! The shipped sound layer with its output driven by hand, so a test hears what a player would.
+//! The shipped sound layer with a test for its output, so the test hears what a player would.
 
-use std::num::NonZeroU32;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use bevy::platform::cell::SyncCell;
 use bevy::prelude::*;
+use bevy::time::TimeUpdateStrategy;
 use bevy_seedling::context::{AudioContext, SampleRate};
 use bevy_seedling::platform::initialize_stream;
 use bevy_seedling::prelude::{AudioSample, SeedlingStartupSystems};
 
-use super::output::Driven;
-use crate::settings::{Settings, VolumePercent};
-
-pub(super) const RATE: NonZeroU32 = NonZeroU32::new(48_000).unwrap();
+use super::output::{BLOCK, EARS, Engine, RATE};
+use crate::battle_mode::Lineup;
+use crate::settings::Settings;
 
 #[derive(Resource)]
-struct Tape {
-    driven: SyncCell<Driven>,
-    heard: Vec<[f32; 2]>,
-}
+struct Tape(SyncCell<Engine>);
 
 pub(super) struct Studio {
     pub(super) app: App,
 }
 
 impl Studio {
-    /// The graph as it ships, at `volume` percent, heard from the world's origin facing -Z.
+    /// The layer as it ships with every shipped kind in the battle, at `volume` percent, heard from
+    /// the world's origin facing -Z.
     pub(super) fn new(volume: u16) -> Self {
         Self::reading(&crate::assets::asset_root(), volume)
     }
@@ -41,19 +38,23 @@ impl Studio {
                 ..default()
             },
             TransformPlugin,
-            super::graph::plugin,
         ))
+        .insert_resource(Lineup::of_every_shipped_kind())
         .insert_resource(Settings {
-            volume: VolumePercent(volume),
+            volume: volume.try_into().unwrap(),
             ..default()
         })
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            BLOCK as f64 / f64::from(RATE.get()),
+        )))
+        .init_resource::<crate::command::Bindings>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .add_plugins(super::sounds)
         .add_systems(
             PostStartup,
             (|mut context: ResMut<AudioContext>, mut commands: Commands| {
-                commands.insert_resource(Tape {
-                    driven: SyncCell::new(Driven::start(&mut context, RATE)),
-                    heard: Vec::new(),
-                });
+                commands.insert_resource(Tape(SyncCell::new(Engine::start(&mut context))));
                 initialize_stream(SampleRate::new(RATE), commands);
             })
             .in_set(SeedlingStartupSystems::StreamInitialization),
@@ -67,28 +68,26 @@ impl Studio {
     }
 
     /// Run game frames and the sound that belongs to them in step; return that sound.
-    pub(super) fn roll(&mut self, seconds: f32) -> Vec<[f32; 2]> {
-        let world = self.app.world_mut();
-        world.resource_mut::<Tape>().heard.clear();
+    pub(super) fn roll(&mut self, seconds: f32) -> Vec<[f32; EARS]> {
         let samples = (seconds * RATE.get() as f32) as usize;
-        while self.app.world().resource::<Tape>().heard.len() < samples {
+        let mut heard = Vec::new();
+        while heard.len() < samples {
             self.app.update();
+            let mut block = [0.0; BLOCK * EARS];
             let mut tape = self.app.world_mut().resource_mut::<Tape>();
-            let block = tape.driven.get().block();
-            tape.heard.extend(block.as_chunks::<2>().0);
+            tape.0.get().pull(&mut block);
+            heard.extend(block.as_chunks::<EARS>().0);
         }
-        self.app.world().resource::<Tape>().heard.clone()
+        heard
     }
 
-    /// Run until the game's own loading gate would let `clips` into play. It panics on a clip that
-    /// cannot be read, as the loading screen does.
-    pub(super) fn load(&mut self, clips: &[(String, Handle<AudioSample>)]) {
+    /// Run until `loaded`, a question to the game's own loading gate, lets it play. The gate panics
+    /// on a clip that cannot be read, as the loading screen does.
+    pub(super) fn wait(&mut self, loaded: impl Fn(&World, &AssetServer) -> bool) {
         // Resolution: a stuck load fails here rather than at the CI timeout.
         let deadline = Instant::now() + Duration::from_secs(30);
         let server = self.app.world().resource::<AssetServer>().clone();
-        while !(clips.iter())
-            .all(|(path, clip)| crate::assets::required_loaded(&server, path, clip.id()))
-        {
+        while !loaded(self.app.world(), &server) {
             assert!(Instant::now() < deadline, "the clips never loaded");
             self.app.update();
             std::thread::sleep(Duration::from_millis(1));
@@ -110,6 +109,12 @@ impl Studio {
 }
 
 /// The loudest sample in either ear.
-pub(super) fn peak(sound: &[[f32; 2]]) -> f32 {
-    (sound.iter().flatten()).fold(0.0, |peak, sample| peak.max(sample.abs()))
+pub(super) fn peak(sound: &[[f32; EARS]]) -> f32 {
+    let [left, right] = peaks(sound);
+    left.max(right)
+}
+
+/// The loudest sample in the left ear and in the right.
+pub(super) fn peaks(sound: &[[f32; EARS]]) -> [f32; EARS] {
+    [0, 1].map(|ear| (sound.iter()).fold(0.0, |peak: f32, sample| peak.max(sample[ear].abs())))
 }

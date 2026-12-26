@@ -15,6 +15,8 @@ pub(super) struct Mix {
     pub report_level_db: Sourced<f32>,
     pub engine_level_db: Sourced<f32>,
     pub engine_speed_tau: Sourced<f32>,
+    /// How many times as high the governed crank sounds as the idling one.
+    pub engine_pitch_span: Sourced<f32>,
     pub engine_lug_fraction: Sourced<f32>,
     pub engine_overshoot_fraction: Sourced<f32>,
 }
@@ -29,6 +31,7 @@ pub(super) fn mix() -> &'static Mix {
             ("authored_level_within_m", mix.authored_level_within_m.0),
             ("limiter_release_s", mix.limiter_release_s.0),
             ("engine_speed_tau", mix.engine_speed_tau.0),
+            ("engine_pitch_span", mix.engine_pitch_span.0),
             ("engine_lug_fraction", mix.engine_lug_fraction.0),
             ("engine_overshoot_fraction", mix.engine_overshoot_fraction.0),
         ] {

@@ -1379,39 +1379,78 @@ impl Default for UiScalePercent {
 }
 
 impl UiScalePercent {
-    fn ladder() -> &'static look::Ladder<u16> {
-        &look::get().ui_scale
-    }
-
     pub(crate) fn min() -> u16 {
-        Self::ladder().min.0
+        look::get().ui_scale.min.0
     }
     pub(crate) fn max() -> u16 {
-        Self::ladder().max.0
+        look::get().ui_scale.max.0
+    }
+    pub(crate) fn step_size() -> u16 {
+        look::get().ui_scale.step.0
+    }
+    pub(crate) fn stops() -> u16 {
+        look::get().ui_scale.stops()
     }
 
-    /// Clamped to the ladder; see the type doc.
-    fn percent(self) -> u16 {
-        self.0.clamp(Self::min(), Self::max())
-    }
-
-    /// The multiplier written to [`UiScale`].
+    /// The multiplier written to [`UiScale`]. Clamped — see the type doc.
     pub(crate) fn factor(self) -> f32 {
-        f32::from(self.percent()) / 100.0
+        f32::from(self.0.clamp(Self::min(), Self::max())) / 100.0
     }
 
     pub(crate) fn label(self) -> String {
-        format!("{}%", self.percent())
+        format!("{}%", self.0.clamp(Self::min(), Self::max()))
+    }
+
+    fn stop(self) -> u16 {
+        look::get().ui_scale.nearest_stop(self.0)
+    }
+
+    fn from_stop(stop: u16) -> Self {
+        Self(Self::min() + stop.min(Self::stops() - 1) * Self::step_size())
+    }
+
+    /// One keyboard step along the ladder, saturating at both ends.
+    pub(crate) fn step(self, delta: i32) -> Self {
+        let stop = (i32::from(self.stop()) + delta).clamp(0, i32::from(Self::stops()) - 1);
+        Self::from_stop(stop as u16)
+    }
+
+    /// Where the slider handle sits, `0.0..=1.0`.
+    pub(crate) fn fraction(self) -> f32 {
+        f32::from(self.stop()) / f32::from(Self::stops() - 1)
+    }
+
+    /// The value a drag to `fraction` lands on, snapped to the ladder.
+    pub(crate) fn from_fraction(fraction: f32) -> Self {
+        let stops = f32::from(Self::stops() - 1);
+        Self::from_stop((fraction.clamp(0.0, 1.0) * stops).round() as u16)
     }
 }
 
 /// How loud the whole game is, in percent: a slider's scale, 0 silence and 100 the mix as authored.
-/// `sfx::graph` owns what a step means to the ear.
-///
-/// Stored as the bare `u16`, and clamped to the ladder like [`UiScalePercent`].
+/// `sfx::graph` owns what a step means to the ear. Stored as the bare `u16`; a file that asks for
+/// more than there is, is refused like any other value it cannot mean.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-#[serde(transparent)]
-pub(crate) struct VolumePercent(pub(crate) u16);
+#[serde(try_from = "u16", into = "u16")]
+pub(crate) struct VolumePercent(u16);
+
+impl TryFrom<u16> for VolumePercent {
+    type Error = String;
+
+    fn try_from(percent: u16) -> Result<Self, String> {
+        if percent <= Self::FULL {
+            Ok(Self(percent))
+        } else {
+            Err(format!("a volume of {percent}: 100 is the most"))
+        }
+    }
+}
+
+impl From<VolumePercent> for u16 {
+    fn from(volume: VolumePercent) -> Self {
+        volume.0
+    }
+}
 
 impl Default for VolumePercent {
     fn default() -> Self {
@@ -1420,25 +1459,32 @@ impl Default for VolumePercent {
 }
 
 impl VolumePercent {
-    fn ladder() -> &'static look::Ladder<u16> {
-        &look::get().volume
+    const FULL: u16 = 100;
+
+    pub(crate) fn stops() -> u16 {
+        1 + Self::FULL / look::get().volume_step.0
     }
 
-    fn percent(self) -> u16 {
-        self.0.clamp(Self::ladder().min.0, Self::ladder().max.0)
+    /// One keyboard step up or down, saturating at both ends.
+    pub(crate) fn step(self, delta: i32) -> Self {
+        let step = i32::from(look::get().volume_step.0);
+        let percent = i32::from(self.0) + delta * step;
+        Self(percent.clamp(0, i32::from(Self::FULL)) as u16)
     }
 
     /// `0.0..=1.0` up the slider's scale.
-    #[cfg_attr(
-        not(feature = "audio"),
-        expect(dead_code, reason = "read by the sound layer alone")
-    )]
-    pub(crate) fn factor(self) -> f32 {
-        f32::from(self.percent()) / 100.0
+    pub(crate) fn fraction(self) -> f32 {
+        f32::from(self.0) / f32::from(Self::FULL)
+    }
+
+    /// The stop a drag to `fraction` lands on.
+    pub(crate) fn from_fraction(fraction: f32) -> Self {
+        let stop = (fraction.clamp(0.0, 1.0) * f32::from(Self::stops() - 1)).round() as u16;
+        Self(stop * look::get().volume_step.0)
     }
 
     pub(crate) fn label(self) -> String {
-        format!("{}%", self.percent())
+        format!("{}%", self.0)
     }
 }
 
@@ -1677,6 +1723,11 @@ pub(crate) struct StoreReport(store::LoadNote);
 /// cannot turn a refused write into a success notice.
 #[derive(Resource, Default)]
 struct SaveStatus(Option<store::SaveError>);
+
+/// The game plays, and no sound device could be opened. The sound layer writes it; the page shows it
+/// where the player looks for the volume.
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SoundDeviceMissing(pub(crate) bool);
 
 /// Load settings before `DefaultPlugins` in each windowed root, returning them for primary
 /// `Window` construction as well as inserting them. The present mode must precede surface

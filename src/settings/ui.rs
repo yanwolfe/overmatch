@@ -33,8 +33,8 @@ use super::preset::Preset;
 use super::{
     BloomLevel, DebugPanel, FrameCap, KillCam, MsaaLevel, PenCamCorner, PixelBudget, PresentCaps,
     ReduceMotion, RenderScaleLevel, SaveSettings, SaveStatus, Settings, ShadowCascades,
-    ShadowDistance, ShadowResolution, TrackPrintRange, TrackPrintRelief, UiScalePercent,
-    VolumePercent, VsyncMode, WindowModeSetting,
+    ShadowDistance, ShadowResolution, SoundDeviceMissing, TrackPrintRange, TrackPrintRelief,
+    UiScalePercent, VolumePercent, VsyncMode, WindowModeSetting,
 };
 use crate::ui_font::{MODAL_BG, TEXT, TEXT_DIM, UiFonts};
 
@@ -81,6 +81,10 @@ impl Tab {
 /// The footer hint while the tab strip is selected. ASCII only — it reaches `Text`.
 const TAB_STRIP_HINT: &str = "Left and right switch tabs. VIDEO holds display and graphics; \
      SOUND holds the volume; GAMEPLAY holds the pen cam, the kill cam and the debug panel.";
+
+/// VOLUME's hint while there is no device to hear it on.
+const SOUND_MISSING_HINT: &str = "No sound: the game cannot open a sound device. It keeps trying; plug one in, or check the \
+     sound settings of your system.";
 
 /// [`Row::ORDER`] drives tab layout. Add rows there and to tab/label/hint/value/step; scalars also
 /// need kind and both slider mappings. Settings accepts new fields without migration.
@@ -411,12 +415,8 @@ impl Row {
                 settings.vsync = step_in(&offered, settings.vsync, delta);
             }
             Row::FrameCap => settings.frame_cap = settings.frame_cap.step(delta),
-            Row::UiScale => {
-                settings.ui_scale.0 = UiScalePercent::ladder().stepped(settings.ui_scale.0, delta);
-            }
-            Row::Volume => {
-                settings.volume.0 = VolumePercent::ladder().stepped(settings.volume.0, delta);
-            }
+            Row::UiScale => settings.ui_scale = settings.ui_scale.step(delta),
+            Row::Volume => settings.volume = settings.volume.step(delta),
             Row::DebugPanel => {
                 settings.debug_panel = step_in(&DebugPanel::ORDER, settings.debug_panel, delta);
             }
@@ -443,8 +443,8 @@ impl Row {
             )),
             Row::LodPixelBudget => Some(settings.lod_pixel_budget.fraction()),
             Row::FrameCap => Some(settings.frame_cap.fraction()),
-            Row::UiScale => Some(UiScalePercent::ladder().fraction(settings.ui_scale.0)),
-            Row::Volume => Some(VolumePercent::ladder().fraction(settings.volume.0)),
+            Row::UiScale => Some(settings.ui_scale.fraction()),
+            Row::Volume => Some(settings.volume.fraction()),
             _ => None,
         }
     }
@@ -459,10 +459,8 @@ impl Row {
                 settings.lod_pixel_budget = PixelBudget::from_fraction(fraction);
             }
             Row::FrameCap => settings.frame_cap = FrameCap::from_fraction(fraction),
-            Row::UiScale => {
-                settings.ui_scale.0 = UiScalePercent::ladder().at_fraction(fraction);
-            }
-            Row::Volume => settings.volume.0 = VolumePercent::ladder().at_fraction(fraction),
+            Row::UiScale => settings.ui_scale = UiScalePercent::from_fraction(fraction),
+            Row::Volume => settings.volume = VolumePercent::from_fraction(fraction),
             _ => {}
         }
     }
@@ -782,6 +780,7 @@ pub(super) fn plugin(app: &mut App) {
         .init_resource::<Page>()
         .init_resource::<SliderDrag>()
         .init_resource::<SaveStatus>()
+        .init_resource::<SoundDeviceMissing>()
         .add_systems(Startup, spawn_page)
         .add_systems(Update, refresh_save_notice.after(super::save_on_request))
         // The click path is a `bevy_picking` observer, which runs in `PreUpdate` — ahead of
@@ -1515,6 +1514,7 @@ fn refresh_page(
     // A scrubbing hand is not pointing at anything: an arrow the cursor crosses mid-drag must not
     // light up, the same way hover does not move the selection then.
     drag: Res<SliderDrag>,
+    sound_missing: Res<SoundDeviceMissing>,
     mut card: Query<&mut Visibility, With<SettingsCard>>,
     mut values: Query<
         (&RowValueText, &mut Text, &mut TextColor),
@@ -1605,7 +1605,11 @@ fn refresh_page(
             page_look().row_bg()
         }));
     }
-    let rendered = selected.map_or(TAB_STRIP_HINT, Row::hint);
+    let rendered = match selected {
+        Some(Row::Volume) if sound_missing.0 => SOUND_MISSING_HINT,
+        Some(row) => row.hint(),
+        None => TAB_STRIP_HINT,
+    };
     if hint.0 != rendered {
         hint.0 = rendered.to_string();
     }
@@ -1677,6 +1681,7 @@ mod tests {
                     .init_resource::<DisplayLadder>()
                     .init_resource::<Page>()
                     .init_resource::<SliderDrag>()
+                    .init_resource::<SoundDeviceMissing>()
                     .add_systems(Update, refresh_page);
                 for _ in 0..cards {
                     app.world_mut().spawn((SettingsCard, Visibility::Hidden));
@@ -1745,8 +1750,8 @@ mod tests {
                         Row::Display => crate::settings::DisplaySelection::ORDER.len(),
                         Row::VSync => VsyncMode::ORDER.len(),
                         Row::FrameCap => usize::from(FrameCap::stops()),
-                        Row::UiScale => usize::from(UiScalePercent::ladder().stops()),
-                        Row::Volume => usize::from(VolumePercent::ladder().stops()),
+                        Row::UiScale => usize::from(UiScalePercent::stops()),
+                        Row::Volume => usize::from(VolumePercent::stops()),
                         Row::PenCamCorner => PenCamCorner::ORDER.len(),
                         Row::KillCam => KillCam::ORDER.len(),
                         Row::ReduceMotion => ReduceMotion::ORDER.len(),
@@ -2442,6 +2447,25 @@ mod tests {
         app.world_mut().resource_mut::<SaveStatus>().0 = None;
         app.update();
         assert_eq!(notice(&mut app), SAVE_LEGEND);
+    }
+
+    /// A player who hears nothing looks at the volume: with no device it says so, and says nothing of
+    /// it once one plays.
+    #[test]
+    fn the_volume_says_when_there_is_no_sound_device() {
+        let mut app = headless_card_app(1.0);
+        app.insert_resource(SettingsPageVisible(true))
+            .insert_resource(Page {
+                tab: Tab::Sound,
+                line: Line::Row(Row::Volume),
+            });
+        for (missing, says) in [(true, SOUND_MISSING_HINT), (false, Row::Volume.hint())] {
+            app.insert_resource(SoundDeviceMissing(missing));
+            app.update();
+            let world = app.world_mut();
+            let mut hints = world.query_filtered::<&Text, With<HintText>>();
+            assert_eq!(hints.single(world).unwrap().0, says);
+        }
     }
 
     /// Synthetic PointerInput must step a laid-out arrow through the shipped UiStack/padding/

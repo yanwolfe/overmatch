@@ -190,10 +190,8 @@ mod scene_depth;
 /// Each windowed root mounts `settings::plugin(PageEntry::…)` once, bringing `render_scale` and
 /// the page with its entry declarer. Never mounted on the headless server.
 mod settings;
-/// Ship-facing view-layer audio: render-only subscribers to the device and `FireShell` seams (the
-/// trigger click and each weapon's report) plus the RPM-driven engine loop every tank carries. Owns
-/// the sound engine and its output, the one law of distance and the listener the camera wears.
-/// Mounted by both windowed clients (ADR-0014 — never the server, which is built without it).
+/// What the player hears (module doc). Mounted by both windowed clients, never by the server
+/// (ADR-0014), which is built without it.
 #[cfg(feature = "audio")]
 mod sfx;
 mod shooting;

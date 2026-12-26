@@ -5,18 +5,17 @@
 //! client compositions only: the dedicated server is built without the sound engine.
 //!
 //! The sound library's types stay in this folder. The rest of the game asks for a [`Click`] and
-//! wears the [`listener`]. [`graph`] is the way a sound takes, [`output`] what it plays into. The
-//! design is `.agents/docs/design/sound.md`.
+//! wears the [`listener`]. [`graph`] is the way a sound takes, [`output`] what pulls it. The design
+//! is `.agents/docs/design/sound.md`.
 //!
 //! No tank fact lives here. Clips, the recording's measured pop rate, cylinder count and the crank
 //! band are all authored in `<tank>.tank.ron` and reach this layer on the spec-derived components
 //! ([`Weapon::report_clips`], [`EngineSound`]); what stays is law: the four-stroke firing rate, the
-//! one-octave band, the exponential slew. Levels and tastes are the mix's (`assets/sfx.ron`).
+//! exponential slew. Levels and tastes are the mix's (`assets/sfx.ron`).
 
 use std::collections::{HashMap, hash_map::Entry};
 
 use bevy::prelude::*;
-use bevy_seedling::context::StreamRestartEvent;
 use bevy_seedling::prelude::{
     AudioSample, PlaybackSettings, SamplePlayer, SpatialListener3D, Volume,
 };
@@ -60,15 +59,17 @@ impl Click {
 const CLICK_CLIP: &str = "sfx/click/click_1.ogg";
 
 pub fn plugin(app: &mut App) {
-    app.add_plugins((graph::plugin, output::plugin))
+    app.add_plugins((sounds, output::plugin));
+}
+
+/// Everything up to the output, which [`studio::Studio`] takes the place of.
+fn sounds(app: &mut App) {
+    app.add_plugins((graph::plugin, clicks))
         .init_resource::<ViewRng>()
         .init_resource::<LastReportVariant>()
         .init_resource::<crate::assets::PresentationLoads>()
         .add_systems(PreStartup, setup_sfx_clips)
-        .add_observer(reload_clips)
-        .add_observer(on_click)
         .add_observer(on_weapon_report)
-        .add_systems(Update, fire_click())
         // Attach before drive so a tank that appears this frame is already carrying an emitter.
         .add_systems(Update, (attach_engine_loops, drive_engine_speed).chain());
 }
@@ -119,25 +120,6 @@ fn setup_sfx_clips(
     commands.insert_resource(clips);
 }
 
-/// A clip is decoded to the output's rate when it loads. The library loads the playing ones again
-/// when that rate changes; any other would play off pitch from then on.
-fn reload_clips(
-    restart: On<StreamRestartEvent>,
-    clips: Res<SfxClips>,
-    asset_server: Res<AssetServer>,
-    mut samples: ResMut<Assets<AudioSample>>,
-) {
-    if restart.previous_rate == restart.current_rate {
-        return;
-    }
-    for clip in std::iter::once(&clips.click).chain(clips.tank.values()) {
-        let path = clip.path().expect("every clip is loaded by path");
-        // A sound asked for meanwhile waits for the new one.
-        samples.remove(clip);
-        asset_server.reload(path);
-    }
-}
-
 /// Every clip a tank of `kind` plays, with the field that names it. Gun reports belong to the gun
 /// registry; the engine loop belongs to the tank sheet. An empty report list and an absent engine
 /// sound are authored silence.
@@ -167,30 +149,32 @@ fn clips_of(kind: &Kind) -> Vec<(String, String)> {
     clips
 }
 
-/// [`play_fire_click`], gated exactly as `command::gather_commands` is: a click with the cursor
-/// released is menu input, and one while the death flow owns the device is its key, not a trigger
-/// pull.
-fn fire_click() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
-    play_fire_click
-        .in_set(PlayerInputSet)
-        .in_set(TankDeviceSet)
-        .in_set(GameplaySet)
+/// Every click, and [`play_fire_click`] gated exactly as `command::gather_commands` is: a click
+/// with the cursor released is menu input, and one while the death flow owns the device is its key,
+/// not a trigger pull.
+fn clicks(app: &mut App) {
+    app.add_observer(on_click).add_systems(
+        Update,
+        play_fire_click
+            .in_set(PlayerInputSet)
+            .in_set(TankDeviceSet)
+            .in_set(GameplaySet),
+    );
 }
 
-/// [`play_fire_click`] on its production gate, with a stand-in clip.
+/// [`clicks`] with a stand-in clip and no engine to play it.
 #[cfg(test)]
-pub(crate) fn mount_fire_click(app: &mut App) {
+pub(crate) fn mount_clicks(app: &mut App) {
     app.insert_resource(SfxClips {
         click: Handle::default(),
         tank: HashMap::new(),
     })
-    .add_observer(on_click)
-    .add_systems(Update, fire_click());
+    .add_plugins(clicks);
 }
 
-/// The clicks in the world of [`mount_fire_click`], where nothing ends one.
+/// The clicks in the world of [`mount_clicks`], where nothing ends one.
 #[cfg(test)]
-pub(crate) fn clicks(world: &mut World) -> usize {
+pub(crate) fn count_clicks(world: &mut World) -> usize {
     world.query_filtered::<(), With<Hand>>().iter(world).count()
 }
 
@@ -356,14 +340,12 @@ fn drive_engine_speed(
 
 /// One engine's rpm → playback-speed mapping, resolved from its authored recording and crank band.
 ///
-/// Three laws, no tuned numbers:
 ///   * FOUR-STROKE FIRING RATE — a cylinder fires once every two revolutions, so the crank pops at
 ///     `rpm × cylinders / 2 / 60` Hz. At the idle rpm that is the rate the recording must be played
 ///     at, hence `anchor = pop_hz(idle) / clip_pop_hz`.
-///   * ONE OCTAVE OVER THE BAND — playing at the honest rate across the whole band would tape-shift
-///     the sample by the full rpm ratio; instead the ratio is raised to
-///     `ln 2 / ln(governed/idle)`, which by construction lands the governed crank exactly one
-///     octave above the idle anchor.
+///   * A NARROWED BAND — playing at the honest rate across the whole band would tape-shift the
+///     sample by the full rpm ratio; instead the ratio is raised to `ln span / ln(governed/idle)`,
+///     which lands the governed crank the mix's pitch span above the idle anchor.
 ///   * THE BAND'S EDGES — the speed is clamped to what the law itself yields at
 ///     the mix's lug fraction of idle and the mix's overshoot fraction of governed, so a stalled
 ///     turning crank cannot slide into sub-bass and an over-revved one cannot run away.
@@ -383,7 +365,7 @@ impl EngineSpeedLaw {
         let law = Self {
             idle_rpm: sound.idle_rpm,
             anchor: pop_hz(sound.idle_rpm) / sound.clip_pop_hz,
-            exponent: core::f32::consts::LN_2 / (sound.governed_rpm / sound.idle_rpm).ln(),
+            exponent: mix().engine_pitch_span.0.ln() / (sound.governed_rpm / sound.idle_rpm).ln(),
             // Unbounded while the edges are being measured against the law itself.
             min: f32::NEG_INFINITY,
             max: f32::INFINITY,
@@ -409,23 +391,27 @@ impl EngineSpeedLaw {
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
-    use bevy_seedling::context::SampleRate;
-
-    use super::studio::{self, Studio, peak};
+    use super::studio::{Studio, peak, peaks};
     use super::*;
+    use crate::assets::{PresentationLoads, required_loaded};
+    use crate::ballistics::ShotSource;
+    use crate::settings::ScratchDir;
+    use crate::spec::FireMechanism;
 
-    /// Every shipped kind's recordings exist and decode, whether or not the lineup fields it: a
-    /// kind that enters the lineup must not stop the game at its loading screen.
+    fn loaded(world: &World, server: &AssetServer) -> bool {
+        world.resource::<PresentationLoads>().loaded(server)
+    }
+
+    /// Every shipped kind's recordings exist, decode, and hold the loading screen until they do. One
+    /// it did not wait for would leave a gun silent at the first shot.
     #[test]
-    fn every_shipped_kinds_clips_load() {
+    fn the_loading_screen_waits_for_every_kinds_clips() {
         let mut studio = Studio::new(0);
-        let server = studio.app.world().resource::<AssetServer>().clone();
-        let kinds = Lineup::of_every_shipped_kind();
-        let clips: Vec<_> = std::iter::once(CLICK_CLIP.to_owned())
-            .chain(kinds.kinds().flat_map(clips_of).map(|(path, _)| path))
-            .map(|path| (path.clone(), server.load(path)))
-            .collect();
-        studio.load(&clips);
+        studio.wait(loaded);
+        let world = studio.app.world();
+        let clips = 1 + world.resource::<SfxClips>().tank.len();
+        assert_eq!(world.resource::<PresentationLoads>().0.len(), clips);
+        assert_eq!(world.resource::<Assets<AudioSample>>().len(), clips);
     }
 
     /// A clip that cannot be read stops the game at its loading screen, by name, before the first
@@ -433,58 +419,73 @@ mod tests {
     #[test]
     #[should_panic(expected = "required asset `broken.ogg` failed to load")]
     fn a_broken_clip_is_refused_while_loading() {
-        let root =
-            std::env::temp_dir().join(format!("overmatch-broken-clip-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("broken.ogg"), b"not audio").unwrap();
-        let mut studio = Studio::reading(&root, 0);
-        let clip = studio
-            .app
-            .world()
-            .resource::<AssetServer>()
-            .load("broken.ogg");
-        studio.load(&[("broken.ogg".to_owned(), clip)]);
+        let root = ScratchDir::new("broken-clip");
+        std::fs::create_dir_all(&root.dir).unwrap();
+        std::fs::write(root.dir.join("broken.ogg"), b"not audio").unwrap();
+        let mut studio = Studio::reading(&root.dir, 0);
+        let server = studio.app.world().resource::<AssetServer>();
+        let clip: Handle<AudioSample> = server.load("broken.ogg");
+        studio.wait(|_, server| required_loaded(server, "broken.ogg", clip.id()));
     }
 
-    /// A player's new headphones run at another rate: every clip is ready at that rate, the ones
-    /// that were not playing included, or guns sound off pitch for the rest of the match.
-    #[test]
-    fn a_new_rate_reloads_the_clips_that_are_not_playing() {
-        let mut studio = Studio::new(0);
-        let server = studio.app.world().resource::<AssetServer>().clone();
-        let click: Handle<AudioSample> = server.load(CLICK_CLIP);
-        let clips = [(CLICK_CLIP.to_owned(), click.clone())];
-        studio.app.insert_resource(SfxClips {
-            click: click.clone(),
-            tank: HashMap::new(),
-        });
-        studio.app.add_observer(reload_clips);
-        studio.load(&clips);
-        let length = |studio: &Studio| {
-            let samples = studio.app.world().resource::<Assets<AudioSample>>();
-            samples
-                .get(&click)
-                .expect("a loaded clip")
-                .get()
-                .len_frames() as f64
-        };
-        let before = length(&studio);
-        // Fixture: a device at twice the rate.
-        let previous_rate = studio::RATE;
-        let current_rate = previous_rate.saturating_mul(2.try_into().unwrap());
+    /// The first shipped gun that has a report fires at `origin`, `late` ticks ago.
+    fn fire(studio: &mut Studio, origin: Vec3, late: u32) {
         let world = studio.app.world_mut();
-        world.resource::<SampleRate>().set(current_rate);
-        world.trigger(StreamRestartEvent {
-            previous_rate,
-            current_rate,
+        let weapon = (world.resource::<Lineup>().kinds())
+            .flat_map(|kind| &kind.sheet().weapons)
+            .map(|(name, spec)| Weapon::of_spec(name, spec, None).unwrap())
+            .find(|weapon| !weapon.report_clips.is_empty())
+            .expect("a shipped gun has a report");
+        let round = weapon.rounds[0].round;
+        let tank = world.spawn_empty().id();
+        world.spawn((Muzzle, WeaponIndex(0), TankRoot(tank), weapon));
+        let shooter = ShotSource {
+            tank,
+            weapon: 0,
+            round: 0,
+        };
+        world.trigger(FireShell {
+            catch_up_ticks: late,
+            ..FireShell::of_round(
+                &round,
+                origin,
+                origin,
+                Dir3::NEG_Z,
+                FireMechanism::Single,
+                false,
+                Some(shooter),
+                None,
+            )
         });
-        studio.app.update();
-        studio.load(&clips);
-        let ratio = length(&studio) / before;
-        assert!(
-            (ratio - 2.0).abs() < 0.01,
-            "the clip is {ratio} times as long"
-        );
+    }
+
+    /// A player turns toward the gun they hear: its report comes from its muzzle's side. A shot told
+    /// of too late is not played at all, for it would be a second gun. Mutants: a report placed at
+    /// the listener, ears swapped, a stale one played.
+    #[test]
+    fn a_shot_is_heard_from_its_muzzle_or_not_at_all() {
+        let heard = |origin, late| {
+            let mut studio = Studio::new(100);
+            studio.wait(loaded);
+            fire(&mut studio, origin, late);
+            peaks(&studio.roll(0.5))
+        };
+        let [near, far] = heard(Vec3::NEG_X * 30.0, 0);
+        assert!(near > far && far > 0.0, "at the left: {near}, {far}");
+        let [far, near] = heard(Vec3::X * 30.0, 0);
+        assert!(near > far && far > 0.0, "at the right: {far}, {near}");
+        assert_eq!(heard(Vec3::X * 30.0, STALE_FIRE_TICKS + 1), [0.0; 2]);
+    }
+
+    /// The switch under the player's own finger sounds the same wherever the camera looks from.
+    #[test]
+    fn a_click_is_heard_alike_in_both_ears() {
+        let mut studio = Studio::new(100);
+        studio.wait(loaded);
+        studio.app.world_mut().trigger(Click::PRESS);
+        let [left, right] = peaks(&studio.roll(0.5));
+        assert!(left > 0.0);
+        assert_eq!(left, right);
     }
 
     /// A synthetic engine, so every expectation below is arithmetic on THESE numbers rather than a
@@ -500,10 +501,10 @@ mod tests {
         }
     }
 
-    /// Idle lands the recording on the four-stroke firing rate, the governed crank one octave
+    /// Idle lands the recording on the four-stroke firing rate, the governed crank the mix's span
     /// above it, and the speed rises with rpm across the band between them.
     #[test]
-    fn the_governed_crank_lands_one_octave_above_idle() {
+    fn the_governed_crank_lands_the_pitch_span_above_idle() {
         let sound = fixture();
         let law = EngineSpeedLaw::for_engine(&sound);
         let idle = law.speed(sound.idle_rpm);
@@ -512,8 +513,8 @@ mod tests {
         assert!((idle - firing).abs() < 1e-5, "idle {idle} against {firing}");
         let governed = law.speed(sound.governed_rpm);
         assert!(
-            (governed - 2.0 * idle).abs() < 1e-5,
-            "governed {governed} is not an octave over idle {idle}"
+            (governed - mix().engine_pitch_span.0 * idle).abs() < 1e-5,
+            "governed {governed} is not the span over idle {idle}"
         );
         let steps = 40;
         let mut previous = idle;
@@ -566,39 +567,53 @@ mod tests {
         assert_eq!(count, 2, "each public crank gets one emitter");
     }
 
+    /// A tank with the fixture engine, its recording a tone.
+    fn spawn_engine(studio: &mut Studio, rpm: EngineRpm) -> Entity {
+        let sound = fixture();
+        let clip = studio.tone(1.0);
+        let world = studio.app.world_mut();
+        let mut clips = world.resource_mut::<SfxClips>();
+        clips.tank.insert(sound.clip.clone(), clip);
+        world.spawn((sound, rpm, Transform::default())).id()
+    }
+
     /// The game's damage model: an engine that stops falls silent, and one that starts again is
     /// heard again: its loop is held, not ended.
     #[test]
     fn a_loop_follows_its_crank_to_rest_and_back() {
-        let sound = fixture();
         let mut studio = Studio::new(100);
-        let clip = studio.tone(1.0);
-        studio
-            .app
-            .insert_resource(SfxClips {
-                click: Handle::default(),
-                tank: HashMap::from([(sound.clip.clone(), clip)]),
-            })
-            .add_systems(Update, (attach_engine_loops, drive_engine_speed).chain());
-        let tank = studio
-            .app
-            .world_mut()
-            .spawn((sound, EngineRpm(0), Transform::default()))
-            .id();
+        let tank = spawn_engine(&mut studio, EngineRpm(0));
         for turning in [false, true, false, true] {
             let rpm = EngineRpm(if turning { 1_000 } else { 0 });
             studio.app.world_mut().entity_mut(tank).insert(rpm);
             studio.roll(1.0);
             let heard = peak(&studio.roll(0.2));
-            assert_eq!(heard > 0.05, turning, "{rpm:?} peaks at {heard}");
+            assert_eq!(heard > 0.0, turning, "{rpm:?} peaks at {heard}");
         }
     }
 
-    /// The game's damage model: a crank at rest has no running loop; sound must not hold
-    /// its lug pitch after the engine's HP pool empties and its stored energy runs out.
+    /// A crank that speeds up is heard to: the loop's pitch comes to the law's, and the loop runs on
+    /// under it. Mutants: a pitch that stays, a loop that starts over with every change.
     #[test]
-    fn a_stopped_crank_has_no_running_loop() {
-        assert_eq!(EngineSpeedLaw::for_engine(&fixture()).speed(0.0), 0.0);
+    fn a_loop_rides_its_cranks_speed() {
+        let mut studio = Studio::new(0);
+        let tank = spawn_engine(&mut studio, EngineRpm(500));
+        let mut emitters = (studio.app.world_mut()).query::<(&EngineEmitter, &PlaybackSettings)>();
+        let mut at = |studio: &mut Studio, rpm: u16| {
+            let world = studio.app.world_mut();
+            world.entity_mut(tank).insert(EngineRpm(rpm));
+            studio.roll(10.0 * mix().engine_speed_tau.0);
+            let (emitter, playback) = emitters.single(studio.app.world()).unwrap();
+            let asked = f64::from(emitter.0.speed(rpm.into()));
+            assert!(
+                (playback.speed / asked - 1.0).abs() < 0.01,
+                "at {rpm} rpm the loop plays at {}, and the law says {asked}",
+                playback.speed
+            );
+            playback.play.id()
+        };
+        let started = at(&mut studio, 500);
+        assert_eq!(at(&mut studio, 1_500), started);
     }
 
     #[test]

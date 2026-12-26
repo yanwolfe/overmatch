@@ -253,7 +253,7 @@ fn spawn_camera(mut commands: Commands) {
         // component for the optic's profile and back. That single write is the whole "hide my own
         // tank in the gunner sight" mechanism — see `render_policy`.
         crate::render_policy::CameraProfile::BattlefieldThirdPerson,
-        // WHAT THIS CAMERA HEARS. Every placed sound pans and fades against this one listener.
+        // WHAT THIS CAMERA HEARS: the one listener every placed sound pans and fades against.
         #[cfg(feature = "audio")]
         crate::sfx::listener(),
         // WHAT THE PLAYER LOOKS THROUGH. The one declaration behind every reader of the live view

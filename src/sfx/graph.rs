@@ -26,7 +26,7 @@ pub(super) struct Engines;
 /// Resolution: clicks at once. A finger does not get ahead of eight; a ninth ends the oldest.
 const HAND: usize = 8;
 /// Resolution: reports at once, a bound on what a frame of sound costs. Past it the one that has
-/// played longest gives way, which by then is a tail under thirty-one others.
+/// played longest gives way, by then a tail under all the others.
 const REPORTS: usize = 32;
 /// Resolution: engine places that stand ready, a full battle's; the pool grows past it by itself,
 /// for an engine that found none would stay silent all match.
@@ -91,7 +91,7 @@ fn in_the_world() -> SpatialBasicNode {
 fn set_volume(settings: Res<Settings>, mut main: Query<&mut VolumeNode, With<MainBus>>) {
     main.single_mut()
         .expect("`build` spawns the one main volume")
-        .volume = Volume::Linear(settings.volume.factor());
+        .volume = Volume::Linear(settings.volume.fraction());
 }
 
 #[cfg(test)]
@@ -131,7 +131,7 @@ mod tests {
         assert!((near / ten - 10.0).abs() < 0.3, "{near} against {ten}");
         for (first, settled) in heard {
             assert!(
-                first < 1.1 * settled,
+                (first / settled - 1.0).abs() < 0.1,
                 "a report starts at {first} and settles at {settled}"
             );
         }
@@ -158,8 +158,7 @@ mod tests {
         report(&mut studio, Vec3::NEG_Z);
         studio.roll(SETTLE);
         assert!(peak(&studio.roll(0.1)) > 0.1);
-        studio.app.world_mut().resource_mut::<Settings>().volume =
-            crate::settings::VolumePercent(0);
+        studio.app.world_mut().resource_mut::<Settings>().volume = 0.try_into().unwrap();
         studio.roll(SETTLE);
         assert_eq!(peak(&studio.roll(0.1)), 0.0);
     }

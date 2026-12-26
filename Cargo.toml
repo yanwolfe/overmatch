@@ -45,15 +45,13 @@ ron = "0.12"
 # directly only by `ballistics::spall_cone`, whose direction generator must give the same bits on
 # every shipped target, which the platform's own `sin`/`cos` do not (CI measured Linux differing).
 libm = "0.2.16"
-# The client's sound engine (`src/sfx`). `=`: the two are released together, and `src/sfx/output.rs`
-# relies on how these versions open, lose and reopen an output.
-bevy_seedling = { version = "=0.9.0", default-features = false, features = ["cpal", "ogg"], optional = true }
+# The client's sound engine (`src/sfx`). `=`: `src/sfx/output.rs` is the engine's whole output, in the
+# place of the library's own, and relies on how these versions are pulled and how a device goes.
+bevy_seedling = { version = "=0.9.0", default-features = false, features = ["ogg"], optional = true }
 firewheel = { version = "=0.15.0", default-features = false, optional = true }
-# Already in the tree through firewheel and bevy_log (same locked versions: no added compile). Named
-# directly only by `sfx::output`: the buffers its silent clock plays into, and the quiet it drops a
-# lost stream in.
+cpal = { version = "=0.18.2", optional = true }
+fixed-resample = { version = "0.13", default-features = false, features = ["resampler"], optional = true }
 audioadapter-buffers = { version = "5", optional = true }
-tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 # The sim's one glam (ADR-0028): `deny.toml` holds the built graph to this version. Its scalar
 # `BVec3A`/`BVec4A` implement serde (from 0.33.4), which bevy_reflect's glam registrations need, so
 # bevy_reflect is taken unpatched.
@@ -147,7 +145,13 @@ lightyear_core = { version = "0.31.0", default-features = false }
 [features]
 # The client's sound; the release server recipe uses --no-default-features.
 default = ["audio"]
-audio = ["dep:bevy_seedling", "dep:firewheel", "dep:audioadapter-buffers", "dep:tracing"]
+audio = [
+    "dep:bevy_seedling",
+    "dep:firewheel",
+    "dep:cpal",
+    "dep:fixed-resample",
+    "dep:audioadapter-buffers",
+]
 bitprobe = ["dep:flate2"]
 dev_ui = ["dep:bevy_egui"]
 

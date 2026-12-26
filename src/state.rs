@@ -10,6 +10,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowFocused};
 
 use crate::damage_cam::pen_cam::game::{KillCamGate, KillCamGateSet};
 use crate::ui_font::UiFonts;
+use crate::unattended::Unattended;
 
 /// Top-level app mode. `Loading` gates gameplay until required assets (e.g. the view glb of each
 /// kind the app fields) have loaded, so nothing binds against a half-loaded world (ADR-0011). More
@@ -186,11 +187,6 @@ pub(crate) fn grab_now(window: &mut Window, cursor: &mut CursorOptions) {
     cursor.visible = false;
 }
 
-/// Losing window focus does not pause: an unattended run keeps simulating so it never stops
-/// mid-leg. Inserted at build by `crate::unattended::mount`; nothing removes it.
-#[derive(Resource)]
-pub(crate) struct FocusPauseSuppressed;
-
 /// Collapse a frame's `WindowFocused` messages to the net result — whether the window ended the
 /// frame focused (the last event wins) — or `None` if focus didn't change this frame. Shared by the
 /// focus watchers ([`release_on_focus_lost`] here and `overlay::cursor_owner`), which both need
@@ -214,13 +210,13 @@ fn release_on_focus_lost(
     state: Res<State<AppState>>,
     mut next: ResMut<NextState<AppState>>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
-    suppressed: Option<Res<FocusPauseSuppressed>>,
+    unattended: Option<Res<Unattended>>,
 ) {
     let Some(false) = collapse_focus(&mut focus) else {
         return;
     };
     // The log line lets a capture record count focus losses.
-    if suppressed.is_some() {
+    if unattended.is_some() {
         info!("state: focus lost — pause suppressed (unattended run)");
         return;
     }
@@ -329,17 +325,17 @@ mod tests {
 
     /// Losing focus pauses a played run, unless the run is unattended: a capture or a measurement
     /// window that paused on the first focus change would record a paused scene. Mutant: a
-    /// watcher that ignores [`FocusPauseSuppressed`] pauses the second app.
+    /// watcher that ignores [`Unattended`] pauses the second app.
     #[test]
     fn focus_loss_pauses_unless_the_run_is_unattended() {
-        for suppressed in [false, true] {
+        for unattended in [false, true] {
             let mut app = App::new();
             app.add_plugins(bevy::state::app::StatesPlugin)
                 .init_state::<AppState>()
                 .add_message::<WindowFocused>()
                 .add_systems(Update, release_on_focus_lost);
-            if suppressed {
-                app.insert_resource(FocusPauseSuppressed);
+            if unattended {
+                app.insert_resource(Unattended);
             }
             let window = app
                 .world_mut()
@@ -355,7 +351,7 @@ mod tests {
             });
             app.update();
             app.update();
-            let want = if suppressed {
+            let want = if unattended {
                 AppState::Playing
             } else {
                 AppState::Paused
@@ -363,7 +359,7 @@ mod tests {
             assert_eq!(
                 *app.world().resource::<State<AppState>>().get(),
                 want,
-                "suppressed: {suppressed}"
+                "unattended: {unattended}"
             );
         }
     }
