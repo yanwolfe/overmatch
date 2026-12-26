@@ -3514,7 +3514,7 @@ fn the_main_clutch_bounds_the_sum_of_both_side_clutches() {
     let passed = |steer: f32| {
         let mut st = TransmissionState {
             omega_e: omega,
-            launch: LaunchState::Locked,
+            launch: LaunchState::TakingUp,
             clutch: ClutchState::Slip,
             ..fresh(&tp)
         };
@@ -4062,13 +4062,15 @@ fn free_belts_gain_force_times_tick_duration_over_inertia() {
     }
 }
 
-/// A driver parked at rest launches in the gear the pedal and the load call for, whatever brought the
-/// tank to rest: a launch in the gear it coasted down in crawls away, and a stop would cost a change
-/// before the next start. Mutant: a rest that keeps the old gear, or an idle lock that chooses one.
+/// A tank at rest launches in the gear the pedal and the load call for, whatever brought it there: a
+/// launch in the gear it came to rest in crawls, or waits to buy another. Released, or held up with the
+/// key down, in gear or in the middle of a cut, it takes a fresh tank's gear. Mutants: a rest that keeps
+/// the old gear, always or under a held key, or the gear a cut was buying, and an idle lock that chooses
+/// one.
 /// The game's damage model: one history settles with its engine knocked out, then repairs it.
 /// Fixture: a grade of a tenth of the weight, which stops the tank coasting in its top gear.
 #[test]
-fn a_parked_driver_launches_alike_after_every_stop() {
+fn a_tank_at_rest_launches_alike_after_every_stop() {
     for (fp, tp) in class_drivetrains() {
         let load = 0.1 * fp.grip.side_weight;
         let top = tp.gears_fwd.len() as u8;
@@ -4080,32 +4082,104 @@ fn a_parked_driver_launches_alike_after_every_stop() {
             clutch: ClutchState::In,
             ..fresh(&tp)
         };
+        let cutting = TransmissionState {
+            launch: LaunchState::TakingUp,
+            shift_ticks: tp.shift_ticks.get(),
+            ..coasting
+        };
         let crank = |omega_e| TransmissionState {
             omega_e,
             ..fresh(&tp)
         };
+        let settling = crate::sim_tick::seconds(20);
         let choices = [
-            (crank(0.0), [0.0; 2]),
-            (crank(governed), [0.2, -0.1]),
-            (coasting, [tp.governed_speed(false); 2]),
+            (crank(0.0), [0.0; 2], settling),
+            (crank(governed), [0.2, -0.1], settling),
+            (coasting, [tp.governed_speed(false); 2], settling),
+            (coasting, [0.0; 2], 0),
+            (cutting, [0.0; 2], 0),
         ]
-        .map(|(mut state, mut speeds)| {
+        .map(|(mut state, mut speeds, released)| {
             let knocked_out = state.omega_e == 0.0;
-            for tick in 0..crate::sim_tick::seconds(20) {
+            for tick in 0..released {
                 let mut idle = input(0.0, 0.0, speeds, [load; 2]);
                 idle.supply.engine_in_action = !knocked_out || tick >= crate::sim_tick::seconds(4);
                 speeds = step(&fp, &tp, &mut state, &idle).next_speeds;
             }
-            assert!(state.park && speeds == [0.0; 2], "stopped at {speeds:?}");
-            assert_eq!(state.launch, LaunchState::Unchosen);
+            assert_eq!(speeds, [0.0; 2]);
             let mut demand = input(1.0, 0.0, speeds, [load; 2]);
             demand.sensed = Some(Sensed::steady(0.0, 2.0 * load, f32::INFINITY));
-            step(&fp, &tp, &mut state, &demand);
+            // What is left of a cut runs out before the choice.
+            for _ in 0..=state.shift_ticks {
+                step(&fp, &tp, &mut state, &demand);
+            }
             assert_eq!(state.launch, LaunchState::TakingUp);
             state.gear
         });
         assert!(choices[0] < top, "the fixture's top gear is no launch gear");
-        assert_eq!(choices, [choices[0]; 3], "launches after each stop");
+        assert_eq!(choices, [choices[0]; 5], "launches after each stop");
+    }
+}
+
+/// A tank turning on the spot about its middle is at rest, though its belts move: the travel key that
+/// follows launches in the gear it calls for. Mutant: rest read off the belts alone, which keeps the
+/// gear the tank coasted down in.
+#[test]
+fn a_turn_on_the_spot_ends_the_launch() {
+    for (fp, tp) in mean_hold_drivetrains() {
+        let mut state = TransmissionState {
+            gear: tp.gears_fwd.len() as u8,
+            launch: LaunchState::Locked,
+            steer: HELD,
+            ..fresh(&tp)
+        };
+        let turning = input(0.0, 1.0, [0.2, -0.2], [0.0; 2]); // Fixture: a turn about the middle.
+        step(&fp, &tp, &mut state, &turning);
+        assert!(state.steer.holds_mean());
+        assert_eq!(state.launch, LaunchState::Unchosen);
+    }
+}
+
+/// A pull that has not moved the tank keeps its gear until it buys another, and then keeps that one. A
+/// player pushing an obstacle hears one change down; a free choice reopened at every tick of rest
+/// follows each swing of the load. Fixture: belts an obstacle holds, and a load felt light, then past
+/// what the light load's launch gear holds until the cut closes, as the Driver feels nothing through
+/// one, then light again.
+#[test]
+fn a_pull_held_at_rest_does_not_hunt_between_gears() {
+    for (fp, tp) in class_drivetrains() {
+        let obstacle = [fp.grip.side_weight; 2];
+        let pull = |state: &mut TransmissionState, load: f32| {
+            let mut demand = input(1.0, 0.0, [0.0; 2], obstacle);
+            demand.sensed = Some(Sensed::steady(0.0, load, f32::INFINITY));
+            step(&fp, &tp, state, &demand);
+        };
+        let launched = |load: f32| {
+            let mut state = fresh(&tp);
+            pull(&mut state, load);
+            state
+        };
+        let mut state = launched(0.0);
+        let light = state.gear;
+        // Fixture: loads a hundredth of the weight apart.
+        let heavy = (1..=100_u8)
+            .map(|share| 0.02 * f32::from(share) * fp.grip.side_weight)
+            .find(|&load| launched(load).gear != light)
+            .expect("a load past the light launch gear");
+        pull(&mut state, heavy);
+        assert!(
+            state.gear != light && state.shift_ticks > 0,
+            "a pull at rest changes gear only by a cut"
+        );
+        let bought = state.gear;
+        for _ in 0..=state.shift_ticks {
+            pull(&mut state, heavy);
+        }
+        assert_eq!((state.gear, state.shift_ticks), (bought, 0));
+        for tick in 0..crate::sim_tick::seconds(4) {
+            pull(&mut state, 0.0);
+            assert_eq!(state.gear, bought, "tick {tick}");
+        }
     }
 }
 

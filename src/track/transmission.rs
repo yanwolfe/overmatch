@@ -742,9 +742,10 @@ pub enum ClutchState {
     In,
 }
 
-/// A free choice, at spawn and by a driver parked at rest, is distinct from take-up of an already
-/// selected ratio. A paid shift keeps its selected gear through closing. Only a lock under
-/// propulsive demand ends the launch floor; an idle lock leaves a free choice free.
+/// A free choice, at spawn and whenever a staffed tank has come to rest, is distinct from take-up of
+/// an already selected ratio. A paid shift keeps its selected gear through closing, unless the tank
+/// comes to rest in it. Only a lock under propulsive demand ends the launch floor; an idle lock leaves a
+/// free choice free.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum LaunchState {
     Unchosen,
@@ -1931,6 +1932,15 @@ fn driver(
         _ => None,
     };
     let travels = requested || low.is_some();
+    // Rest ends a launch, so the next pull takes the gear it calls for and not the one the tank came to
+    // rest in, nor the one a cut was buying for a tank that rolled. Only a gear taking up under a pull
+    // keeps its choice: a hull held at rest would otherwise hunt between gears.
+    let at_rest = input.speeds == [0.0; 2] || (st.steer.holds_mean() && mean == 0.0);
+    let taking_up =
+        st.launch == LaunchState::TakingUp && st.shift_ticks == 0 && travels && !against;
+    if staffed && at_rest && !taking_up {
+        st.launch = LaunchState::Unchosen;
+    }
     let low = low.filter(|_| super::driver::low_gear(st, tp, input.speeds));
     let dir = if st.reverse { -1.0 } else { 1.0 };
     // Keep a retiring mean hold only while it has static support to preserve. The straight
@@ -1960,11 +1970,6 @@ fn driver(
         } else if !st.steer.holds_mean() && (input.speeds == [0.0; 2] || mean * dir < 0.0) {
             st.park = true;
         }
-    }
-    // A driver parked at rest takes the next key in the gear it calls for, not the one the tank
-    // coasted down in.
-    if staffed && st.park && !travels && !steer_only && input.speeds == [0.0; 2] {
-        st.launch = LaunchState::Unchosen;
     }
     if work {
         swap_ladder_direction(tp, st, &input, command, brake);

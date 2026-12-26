@@ -708,7 +708,7 @@ pub(super) fn choose(
             st.launch = LaunchState::TakingUp;
         }
         // Beyond the top gear's crank-safe shaft speed no ratio can land, so the clutch stays
-        // open. Play cannot reach that case: Unchosen is entered only with belts at rest.
+        // open. Play cannot reach that case: Unchosen is entered only at rest.
         return;
     }
     // A hull the cut brings to rest is held there by the park latch, so no cut lands below rest.
