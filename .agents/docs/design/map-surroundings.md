@@ -71,7 +71,6 @@ Where code and prose disagree, the code wins, and the row says so.
 | `assets/ballistics/physical_laws.ron:12` | `floor_m: -100`, `StandIn("Finite play boundary until maps author vertical play bounds…")` | **P**, replacement named; W2 retires it into the play area | Read at `src/ballistics.rs:2495`. |
 | `src/aim.rs` | aim distance | **U**: the doc at `:41-42` claims the "same `Terrain \| Armor` mask the live shell marches against", but the march meets only `Armor`-member colliders plus the height grid (`ballistics.rs:747-757`, `:784-789`). Code wins: the aim ray stops on `Terrain`-only colliders that rounds pass through. A1 fixes it. | |
 | `tools/` | offline Rust stages ("the map compiler", `tools/src/construction.rs:1`) | **B**: never shipped; nothing in the game depends on it (`tools/Cargo.toml:1-4`) | |
-| `scripts/lod/config.py:80-124` | reads `MAP_ID` and `level.json` for the LOD certificate's right wall | **B** | |
 | `.github/actions/build-server/action.yml:44-127` | the server's asset allowlist, stated positively: maps' json/png/ron minus `derived/` | **B** | `find … -not -path 'assets/maps/*/derived/*'` (`:114-115`) |
 | `.gitattributes:17-22`, `scripts/hooks/test_pushed_assets.sh:340`, `:382`, `DEPLOY.md:20-45` | LFS rules, pushed-asset binding, packaging prose | **B** | |
 

@@ -12,18 +12,13 @@ tank-shaped scene with a multi-primitive mesh, a mesh eight nodes share, and two
 geometry. A law proven on a document only this suite can make is a law about nothing.
 """
 
-import ast
-import fcntl
 import glob
 import io
 import json
 import os
 import shutil
-import stat
 import sys
 import tempfile
-import threading
-import types
 import unittest
 import unittest.mock
 
@@ -41,14 +36,6 @@ import trio as TRIO  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TIGER = os.path.join(ROOT, "assets", "tiger_1", "tiger_1.glb")
-
-#: `chains.py` runs INSIDE Blender, so importing it here needs the two modules only Blender
-#: provides. Both are imported at its top and used only inside functions, so an empty stand-in is
-#: enough to reach the parts that are ordinary Python — which is the half this suite tests.
-for _blender_only in ("bpy", "bmesh"):
-    sys.modules.setdefault(_blender_only, types.ModuleType(_blender_only))
-
-import chains  # noqa: E402
 
 
 # ── fixtures ─────────────────────────────────────────────────────────────────────────────────────
@@ -210,28 +197,18 @@ def parsed(blob):
     return glb_ktx2.parse_glb(blob, "<test>")
 
 
-def cut_corpus():
-    """A cache the way a worker leaves one: a directory per chain, its record beside its rungs.
-
-    Returns `(census rows, records, cache directory)`.
-    """
+def far_shapes_made():
+    """What `far_shapes.py` leaves for `document`: `(census rows, its list, its directory)`, with a
+    far shape for each of the document's geometries."""
     rows = TRIO.census(*parsed(document()))
-    groups = TRIO.chains_by_digest(rows)
     directory = tempfile.mkdtemp(prefix="trio-assemble-")
-    records = {}
-    for index, digest in enumerate(sorted(groups)):
-        blob = rung(0.9 - 0.01 * index)
-        os.makedirs(os.path.join(directory, digest), exist_ok=True)
-        with open(os.path.join(directory, digest, "rung1.glb"), "wb") as handle:
-            handle.write(blob)
-        records[digest] = {
-            "source": {"origin_radius_m": 1.0 + index},
-            "rungs": [{"rung": 1, "glb": "rung1.glb", "sha256": TRIO.sha256_bytes(blob),
-                       "deviation_mm": 3.9, "origin_radius_m": 1.0 + index}],
-        }
-        with open(os.path.join(directory, digest, build.RECORD), "w", encoding="utf-8") as handle:
-            json.dump(records[digest], handle)
-    return rows, records, directory
+    shapes = {}
+    for index, digest in enumerate(sorted(TRIO.chains_by_digest(rows))):
+        glb = f"{index}.glb"
+        with open(os.path.join(directory, glb), "wb") as handle:
+            handle.write(rung(0.9 - 0.01 * index))
+        shapes[digest] = {"glb": glb, "deviation_mm": 3.9, "radius_m": 1.0 + index}
+    return rows, shapes, directory
 
 
 def certificate_over(view_blob, rungs, chains=None):
@@ -245,26 +222,6 @@ def certificate_over(view_blob, rungs, chains=None):
     }
     cert = TRIO.certificate(TRIO.sha256_bytes(embedded), TRIO.sha256_bytes(sim), mesh_count, chains)
     return embedded, sim, cert
-
-
-# ── the UV convention ────────────────────────────────────────────────────────────────────────────
-
-class UvConventionLaw(unittest.TestCase):
-    """`blender_uv` cancels the exporter's `1 - v`: a decoded rung re-exports with its L0's V.
-    Coordinates are binary fractions, so both flips are exact in float and equality is bitwise."""
-
-    CORNER_UV = np.array([[[0.25, 0.75], [0.5, 0.125], [1.0, 0.0]]], dtype=np.float32)
-
-    def test_the_write_in_cancels_the_exporters_flip(self):
-        written = chains.blender_uv(self.CORNER_UV)
-        exported = written.copy()
-        exported[..., 1] = 1.0 - exported[..., 1]
-        self.assertTrue((exported == self.CORNER_UV).all())
-
-    def test_u_is_untouched_and_v_actually_moves(self):
-        written = chains.blender_uv(self.CORNER_UV)
-        self.assertTrue((written[..., 0] == self.CORNER_UV[..., 0]).all())
-        self.assertTrue((written[..., 1] != self.CORNER_UV[..., 1]).all())
 
 
 # ── the census ───────────────────────────────────────────────────────────────────────────────────
@@ -601,50 +558,6 @@ class CertificateBodyLaw(unittest.TestCase):
             ]}})
 
 
-# ── which of the two causes a certify miss has ───────────────────────────────────────────────────
-
-class CertificationBoundary(unittest.TestCase):
-    """Both sides of `rung_certification`, which no corpus is guaranteed to contain."""
-
-    def bracket(self, lower, upper):
-        return {"mm": lower, "mm_upper": upper, "bracket_mm": upper - lower}
-
-    def test_a_closed_bracket_under_the_rung_is_accepted(self):
-        self.assertEqual(TRIO.rung_certification(self.bracket(7.72, 7.77), [], 7.78), TRIO.ACCEPT)
-
-    def test_an_upper_bound_over_the_rung_costs_the_rung_and_not_the_run(self):
-        # MEASURED on the tiger: 7.7909 mm upper against a 7.7800 mm rung, lower end 7.7272 mm.
-        self.assertEqual(
-            TRIO.rung_certification(self.bracket(7.7272, 7.7909), [], 7.78), TRIO.LOST_TO_BRACKET
-        )
-
-    def test_a_sampled_witness_over_the_rung_fails_the_run(self):
-        self.assertEqual(
-            TRIO.rung_certification(self.bracket(7.7901, 7.7909), [], 7.78), TRIO.FAILS_THE_RUN
-        )
-
-    def test_the_boundary_is_the_lower_end_of_one_bracket(self):
-        target = 7.78
-        just_under = TRIO.rung_certification(self.bracket(target - 1e-9, target + 1.0), [], target)
-        just_over = TRIO.rung_certification(self.bracket(target + 1e-9, target + 1.0), [], target)
-        self.assertEqual((just_under, just_over), (TRIO.LOST_TO_BRACKET, TRIO.FAILS_THE_RUN))
-
-    def test_a_structural_failure_fails_the_run_however_small_the_deviation(self):
-        self.assertEqual(
-            TRIO.rung_certification(self.bracket(0.0, 0.0), ["a part vanished"], 7.78),
-            TRIO.FAILS_THE_RUN,
-        )
-
-    def test_a_non_finite_bound_fails_the_run_rather_than_reading_as_a_pass(self):
-        nan = float("nan")
-        for deviation in (self.bracket(nan, nan), {"mm": nan, "mm_upper": 1.0, "bracket_mm": 0.0},
-                          {"mm": 1.0, "mm_upper": nan, "bracket_mm": 0.0}, {}):
-            with self.subTest(deviation=deviation):
-                self.assertEqual(
-                    TRIO.rung_certification(deviation, [], 7.78), TRIO.FAILS_THE_RUN
-                )
-
-
 # ── the staged publish ───────────────────────────────────────────────────────────────────────────
 
 class PublishLaw(unittest.TestCase):
@@ -786,24 +699,22 @@ class VerifyRefusals(unittest.TestCase):
 # ── the shapes a source declares ─────────────────────────────────────────────────────────────────
 
 class FarShapesOfTheSource(unittest.TestCase):
-    """`verify` holds the shipped far shapes to the ones the source declares, bytes and deviations.
-    The two Blender stages are stood in for by what they hand over: the candidate, and `cut_corpus`,
-    laid out as `far_shapes.py` leaves its directory."""
+    """The trio carries the far shapes the source declares, and `verify` holds it to them. The two
+    Blender stages are stood in for by what they hand over: the candidate and `far_shapes_made`."""
 
     def setUp(self):
-        self.rows, self.records, self.made = cut_corpus()
+        self.rows, self.shapes, self.made = far_shapes_made()
         directory = tempfile.mkdtemp(prefix="trio-far-")
         write_layout(directory, "testbed")
         self.blend = os.path.join(directory, "testbed", "testbed.blend")
         self.glb = os.path.join(directory, "testbed", "testbed.glb")
+        self.source = TRIO.embed_rungs(document(), [])[0]
         self.candidate = os.path.join(directory, "candidate.glb")
         with open(self.candidate, "wb") as handle:
-            handle.write(TRIO.embed_rungs(document(), [])[0])
-        self.publish(self.records)
+            handle.write(self.source)
 
-    def publish(self, records):
-        with open(self.candidate, "rb") as handle:
-            view, count, chains = build.assemble(handle.read(), self.rows, records, self.made)
+    def publish(self, shapes):
+        view, count, chains = build.assemble(self.source, self.rows, shapes, self.made)
         sim = TRIO.sim_bytes(view, count)
         TRIO.publish(self.glb, view, sim, TRIO.certificate(
             TRIO.sha256_bytes(view), TRIO.sha256_bytes(sim), count, chains))
@@ -811,35 +722,40 @@ class FarShapesOfTheSource(unittest.TestCase):
     def verify(self):
         def exported(_root, _blender, _blend, _candidate, out):
             shutil.copytree(self.made, out)
-            return {digest: build.cached_record(out, digest) for digest in sorted(os.listdir(out))}
+            return self.shapes
 
         with unittest.mock.patch.object(build, "staged_candidate", return_value=self.candidate), \
                 unittest.mock.patch.object(build, "far_shapes", exported):
             return build.verify(self.blend, None, self.glb, os.path.dirname(self.glb),
                                 tempfile.mkdtemp(prefix="trio-far-work-"), None, build.Timeline())
 
+    def test_parts_of_one_geometry_share_a_far_shape_and_no_order_moves_a_byte(self):
+        """A pair of equal parts must change at one distance, and two builds must agree."""
+        view, count, chains = build.assemble(self.source, self.rows, self.shapes, self.made)
+        self.assertEqual(chains["Ammo_0#0"], chains["Ammo_1#0"])
+        self.assertEqual(
+            build.assemble(self.source, self.rows[::-1],
+                           dict(reversed(self.shapes.items())), self.made),
+            (view, count, chains))
+
     def test_the_declared_shapes_verify(self):
+        self.publish(self.shapes)
         self.assertEqual(self.verify(), 0)
 
     def test_far_shapes_that_are_not_the_declared_ones_refuse(self):
         """A model whose far shape changed after its last build, or a certificate that promises less
         than was measured, would put the wrong shape on the screen at the wrong distance."""
-        digest = sorted(self.records)[0]
-        promised = json.loads(json.dumps(self.records))
-        promised[digest]["rungs"][0]["deviation_mm"] = 1.0
-        missing = dict(self.records, **{digest: {"rungs": []}})
+        digest = sorted(self.shapes)[0]
+        promised = dict(self.shapes, **{digest: dict(self.shapes[digest], deviation_mm=1.0)})
+        missing = {key: shape for key, shape in self.shapes.items() if key != digest}
         for name, tracked in (("another deviation", promised), ("one left out", missing)):
             with self.subTest(name):
                 self.publish(tracked)
                 self.assert_stale()
         with self.subTest("other bytes"):
-            self.publish(self.records)
-            path = os.path.join(self.made, digest, "rung1.glb")
-            with open(path, "wb") as handle:
+            self.publish(self.shapes)
+            with open(os.path.join(self.made, self.shapes[digest]["glb"]), "wb") as handle:
                 handle.write(rung(0.7))
-            self.records[digest]["rungs"][0]["sha256"] = TRIO.sha256_file(path)
-            with open(os.path.join(self.made, digest, build.RECORD), "w") as handle:
-                json.dump(self.records[digest], handle)
             self.assert_stale()
 
     def assert_stale(self):
@@ -850,581 +766,7 @@ class FarShapesOfTheSource(unittest.TestCase):
                          {"build.far-shapes-stale"})
 
 
-# ── the work split ───────────────────────────────────────────────────────────────────────────────
-
-class PartitionLaw(unittest.TestCase):
-    """A worker pool may not move a byte of the trio."""
-
-    def setUp(self):
-        self.digests = ["d{:02d}".format(index) for index in range(17)]
-        self.sizes = {digest: (index * 37) % 101 for index, digest in enumerate(self.digests)}
-
-    def test_every_digest_lands_in_exactly_one_bucket_at_every_job_count(self):
-        for jobs in (1, 2, 3, 8, 32):
-            with self.subTest(jobs=jobs):
-                buckets = build.partition(self.digests, self.sizes, jobs)
-                flat = [digest for bucket in buckets for digest in bucket]
-                self.assertEqual(sorted(flat), sorted(self.digests))
-                self.assertEqual(len(flat), len(set(flat)))
-                self.assertLessEqual(len(buckets), jobs)
-
-    def test_the_split_is_a_function_of_the_inputs_and_not_of_their_order(self):
-        self.assertEqual(build.partition(self.digests, self.sizes, 4),
-                         build.partition(self.digests[::-1], self.sizes, 4))
-
-    def test_only_the_named_chains_are_cut_and_an_unknown_name_refuses(self):
-        """A misspelt `--only` would otherwise ship a tank whose certificate lacks the chain asked for."""
-        groups = {"b": ["Link#0"], "a": ["Wheel#0", "Wheel#1"], "c": ["Hull#0"]}
-        self.assertEqual(build.to_cut(groups, []), ["a", "b", "c"])
-        self.assertEqual(build.to_cut(groups, ["Link#0", "Wheel#1"]), ["a", "b"])
-        with self.assertRaises(build.Refused) as raised:
-            build.to_cut(groups, ["Link#0", "Lnik#0"])
-        self.assertEqual({row.check.id for row in raised.exception.findings},
-                         {"build.unknown-chain"})
-
-    def test_assembly_reads_the_representative_name_and_never_the_split(self):
-        rows, records, directory = cut_corpus()
-        first = TRIO.embed_rungs(document(), [])[0]
-        view_a, count_a, chains_a = build.assemble(first, rows, records, directory)
-        view_b, count_b, chains_b = build.assemble(first, rows[::-1], records, directory)
-        self.assertEqual(view_a, view_b)
-        self.assertEqual(count_a, count_b)
-        self.assertEqual(chains_a, chains_b)
-        self.assertEqual(chains_a["Ammo_0#0"]["rungs"], chains_a["Ammo_1#0"]["rungs"],
-                         "shared geometry names the same rung records")
-
-
-# ── the fingerprint the cache is keyed by ────────────────────────────────────────────────────────
-
-class FingerprintLaw(unittest.TestCase):
-    """The fingerprint must move exactly when the search's inputs do.
-
-    `scripts/lod/config.py` is a file this hashes; the RIGHT WALL is a value that file reads out of
-    `src/map.rs` and the map's own `level.json`. A world that grows moves every chain's termination
-    without moving one byte of any file in `SEARCH_SOURCES`, so a fingerprint over the files alone
-    would hand back a cached ladder cut for a smaller world.
-    """
-
-    def moved(self, name, value):
-        """The search digest with one resolved constant replaced."""
-        before = getattr(build.CONFIG, name)
-        setattr(build.CONFIG, name, value)
-        try:
-            return build.search_digest()
-        finally:
-            setattr(build.CONFIG, name, before)
-
-    def test_the_right_wall_moves_the_cache_key(self):
-        grown = self.moved("RIGHT_WALL_M", build.CONFIG.RIGHT_WALL_M * 2.0)
-        self.assertNotEqual(build.search_digest(), grown, "a grown world must MISS the cache")
-
-    def test_every_live_input_the_ladder_reads_is_in_the_fingerprint(self):
-        base = build.search_digest()
-        for name, value in (
-            ("MAP_ID", "another_map"),
-            ("WORLD_SIZE_M", build.CONFIG.WORLD_SIZE_M + 1.0),
-            ("RIGHT_WALL_M", build.CONFIG.RIGHT_WALL_M + 1.0),
-            ("E1_MM", build.CONFIG.E1_MM + 0.01),
-            ("OCTAVE", 3.0),
-            ("SKIP_FRACTION", 0.31),
-            ("MAX_RUNGS", 13),
-            ("VERDICT_NODES_PER_SQUARE", 10.4),
-            ("VERDICT_NODES_CAP", 2_000_001),
-            ("NORMAL_DIAGNOSTIC_SAMPLES", 20_001),
-        ):
-            with self.subTest(constant=name):
-                self.assertNotEqual(base, self.moved(name, value))
-
-    def test_a_moved_gate_threshold_moves_the_fingerprint(self):
-        base = build.search_digest()
-        gates = dict(build.CONFIG.GATES)
-        gates["deviation_rel_tol_certify"] = gates["deviation_rel_tol_certify"] * 2.0
-        self.assertNotEqual(base, self.moved("GATES", gates))
-
-    def test_a_moved_reference_view_moves_the_fingerprint(self):
-        base = build.search_digest()
-        view = dict(build.CONFIG.REFERENCE_VIEW)
-        view["vfov_rad"] = view["vfov_rad"] * 2.0
-        self.assertNotEqual(base, self.moved("REFERENCE_VIEW", view))
-
-    def test_the_fingerprint_is_stable_when_nothing_moves(self):
-        self.assertEqual(build.search_digest(), build.search_digest())
-
-    def test_a_non_finite_constant_cannot_be_fingerprinted_silently(self):
-        with self.assertRaises(ValueError):
-            self.moved("RIGHT_WALL_M", float("nan"))
-
-
-# ── the cache, which is written by a program that can be killed ──────────────────────────────────
-
-class CacheIntegrity(unittest.TestCase):
-    """What the build reads out of its own scratch, and what it refuses to read."""
-
-    def setUp(self):
-        self.rows, self.records, self.cache = cut_corpus()
-        self.digest = sorted(self.records)[0]
-        self.candidate = TRIO.embed_rungs(document(), [])[0]
-
-    def assemble(self):
-        return build.assemble(self.candidate, self.rows, self.records, self.cache)
-
-    def rung_path(self, name="rung1.glb"):
-        return os.path.join(self.cache, self.digest, name)
-
-    def test_a_clean_cache_assembles(self):
-        self.assertTrue(self.assemble()[0])
-
-    def test_a_rung_whose_bytes_are_not_the_ones_the_record_measured_is_refused(self):
-        # A mixed-generation cache: the record's deviation_mm belongs to the bytes the cut
-        # measured, and this slot now holds different geometry.
-        with open(self.rung_path(), "wb") as handle:
-            handle.write(rung(0.5))
-        with self.assertRaises(build.Refused) as raised:
-            self.assemble()
-        self.assertEqual({row.check.id for row in raised.exception.findings},
-                         {"build.cache-corrupt"})
-        self.assertTrue(any("sha256" in row.evidence for row in raised.exception.findings))
-
-    def test_one_flipped_byte_in_a_rung_is_refused(self):
-        with open(self.rung_path(), "rb") as handle:
-            blob = bytearray(handle.read())
-        blob[-1] = (blob[-1] + 1) % 256
-        with open(self.rung_path(), "wb") as handle:
-            handle.write(bytes(blob))
-        with self.assertRaises(build.Refused):
-            self.assemble()
-
-    def test_a_missing_rung_is_refused_by_name(self):
-        os.remove(self.rung_path())
-        with self.assertRaises(build.Refused) as raised:
-            self.assemble()
-        self.assertTrue(any(self.digest in row.subject.name
-                            for row in raised.exception.findings))
-
-    def test_an_entry_the_cut_owed_and_did_not_write_is_refused_by_the_tripwire(self):
-        """What is left of the old refusal law. `cut_chains` deletes and re-cuts every entry it
-        cannot read BEFORE any of them is asked for, so the only unreadable entry that can reach
-        `cached_record` is one this build's own cut was supposed to produce and did not — a worker
-        that exited clean having cut nothing. It still names the file rather than raising a
-        `JSONDecodeError` at a line and column of a path nobody printed.
-        """
-        path = os.path.join(self.cache, self.digest, build.RECORD)
-        with open(path, encoding="utf-8") as handle:
-            whole = handle.read()
-        for shape, text in (("absent", None), ("torn", whole[: len(whole) // 2]),
-                            ("not a chain", "[]\n")):
-            with self.subTest(record=shape):
-                if text is None:
-                    os.remove(path)
-                else:
-                    with open(path, "w", encoding="utf-8") as handle:
-                        handle.write(text)
-                with self.assertRaises(build.Refused) as raised:
-                    build.cached_record(self.cache, self.digest)
-                self.assertEqual({row.check.id for row in raised.exception.findings},
-                                 {"build.cache-corrupt"})
-                self.assertIn(path, raised.exception.findings[0].subject.name)
-
-    def test_harvest_moves_a_finished_chain_and_leaves_an_unfinished_one(self):
-        out = tempfile.mkdtemp(prefix="trio-harvest-out-", dir=self.cache)
-        cache = tempfile.mkdtemp(prefix="trio-harvest-cache-", dir=self.cache)
-        for name, finished in (("done", True), ("halfway", False)):
-            os.makedirs(os.path.join(out, name))
-            with open(os.path.join(out, name, "rung1.glb"), "wb") as handle:
-                handle.write(rung())
-            if finished:
-                with open(os.path.join(out, name, build.RECORD), "w", encoding="utf-8") as handle:
-                    handle.write("{}")
-        build.harvest(out, cache)
-        self.assertEqual(sorted(os.listdir(cache)), ["done"])
-        self.assertEqual(sorted(os.listdir(out)), ["halfway"])
-
-    def test_harvest_does_not_replace_a_chain_another_build_already_landed(self):
-        out = tempfile.mkdtemp(prefix="trio-harvest-out-", dir=self.cache)
-        cache = tempfile.mkdtemp(prefix="trio-harvest-cache-", dir=self.cache)
-        os.makedirs(os.path.join(out, "shared"))
-        with open(os.path.join(out, "shared", build.RECORD), "w", encoding="utf-8") as handle:
-            handle.write("{}")
-        os.makedirs(os.path.join(cache, "shared"))
-        with open(os.path.join(cache, "shared", build.RECORD), "w", encoding="utf-8") as handle:
-            handle.write('{"first": true, "rungs": []}')
-        build.harvest(out, cache)
-        with open(os.path.join(cache, "shared", build.RECORD), encoding="utf-8") as handle:
-            self.assertEqual(handle.read(), '{"first": true, "rungs": []}')
-        self.assertEqual(os.listdir(out), [])
-
-    def test_harvest_replaces_a_destination_that_holds_no_record(self):
-        """THE LIVELOCK'S SECOND HALF. A restored cache can hand back a digest directory whose
-        record is gone; the old test was mere existence, so the fresh chain was dropped as a race
-        loser and the recordless entry survived every rerun. A chain crosses into the cache
-        complete, so nothing that landed is ever recordless: what is there is debris, and debris is
-        not bytes a reader can be reading.
-        """
-        out = tempfile.mkdtemp(prefix="trio-harvest-out-", dir=self.cache)
-        cache = tempfile.mkdtemp(prefix="trio-harvest-cache-", dir=self.cache)
-        os.makedirs(os.path.join(out, "shared"))
-        with open(os.path.join(out, "shared", "rung1.glb"), "wb") as handle:
-            handle.write(rung())
-        with open(os.path.join(out, "shared", build.RECORD), "w", encoding="utf-8") as handle:
-            handle.write('{"fresh": true}')
-        os.makedirs(os.path.join(cache, "shared"))
-        with open(os.path.join(cache, "shared", "rung1.glb"), "wb") as handle:
-            handle.write(rung(0.5))
-        build.harvest(out, cache)
-        with open(os.path.join(cache, "shared", build.RECORD), encoding="utf-8") as handle:
-            self.assertEqual(handle.read(), '{"fresh": true}')
-        with open(os.path.join(cache, "shared", "rung1.glb"), "rb") as handle:
-            self.assertEqual(handle.read(), rung(), "the debris' rungs go with its directory")
-        self.assertEqual(os.listdir(out), [])
-
-
-# ── the cache a CI restore hands back ────────────────────────────────────────────────────────────
-
-#: A stand-in for the Blender half of the cut: every `--select` digest written into `--out` the way
-#: a worker leaves one — the rung glbs first, the record last. `{rung}` is the file it copies.
-CUTTING_SHIM = '''#!/usr/bin/env python3
-import hashlib
-import json
-import os
-import sys
-
-argv = sys.argv[sys.argv.index("--") + 1:]
-out = argv[argv.index("--out") + 1]
-with open({rung!r}, "rb") as handle:
-    blob = handle.read()
-for index, argument in enumerate(argv):
-    if argument != "--select":
-        continue
-    directory = os.path.join(out, argv[index + 1])
-    os.makedirs(directory, exist_ok=True)
-    with open(os.path.join(directory, "rung1.glb"), "wb") as handle:
-        handle.write(blob)
-    record = {{
-        "source": {{"origin_radius_m": 7.0}},
-        "rungs": [{{"rung": 1, "glb": "rung1.glb", "sha256": hashlib.sha256(blob).hexdigest(),
-                   "deviation_mm": 3.9, "origin_radius_m": 7.0}}],
-    }}
-    with open(os.path.join(directory, "chain.json"), "w") as handle:
-        json.dump(record, handle)
-'''
-
-
-class CacheSelfHeal(unittest.TestCase):
-    """A RESTORED CACHE NEVER LIVELOCKS THE BUILD, driven end to end: a digest directory whose
-    record is unreadable or gone is cut again, because a refusal over restored scratch repeats
-    identically on every rerun that restores the same scratch.
-
-    The cut is driven with a stand-in for Blender, so what runs here is the whole loop the defect
-    lived in: the miss predicate, the harvest, and the read that assembles. The fresh record is
-    marked (`origin_radius_m` 7.0) so a case can tell a re-cut chain from a survivor.
-    """
-
-    def setUp(self):
-        self.rows = TRIO.census(*parsed(document()))
-        self.digests = sorted(TRIO.chains_by_digest(self.rows))
-        self.candidate = TRIO.embed_rungs(document(), [])[0]
-        self.cache = tempfile.mkdtemp(prefix="trio-selfheal-cache-")
-        work = tempfile.mkdtemp(prefix="trio-selfheal-work-")
-        self.glb = os.path.join(work, "candidate.glb")
-        with open(self.glb, "wb") as handle:
-            handle.write(self.candidate)
-        rung_path = os.path.join(work, "rung.glb")
-        with open(rung_path, "wb") as handle:
-            handle.write(rung())
-        self.blender = os.path.join(work, "blender")
-        with open(self.blender, "w", encoding="utf-8") as handle:
-            handle.write(CUTTING_SHIM.format(rung=rung_path))
-        self.idle = os.path.join(work, "blender-that-cuts-nothing")
-        with open(self.idle, "w", encoding="utf-8") as handle:
-            handle.write("#!/usr/bin/env python3\n")
-        for path in (self.blender, self.idle):
-            os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
-
-    def seed(self, digest, record=None):
-        """A cache entry the way a mangled restore leaves one: rung glbs of an older generation,
-        and a record that is missing (`None`) or whatever text is handed in."""
-        directory = os.path.join(self.cache, digest)
-        os.makedirs(directory, exist_ok=True)
-        with open(os.path.join(directory, "rung1.glb"), "wb") as handle:
-            handle.write(rung(0.5))
-        if record is not None:
-            with open(os.path.join(directory, build.RECORD), "w", encoding="utf-8") as handle:
-                handle.write(record)
-
-    def valid_record(self):
-        """A record measuring the bytes `seed` writes — an entry with nothing wrong with it."""
-        blob = rung(0.5)
-        return json.dumps({
-            "source": {"origin_radius_m": 1.0},
-            "rungs": [{"rung": 1, "glb": "rung1.glb", "sha256": TRIO.sha256_bytes(blob),
-                       "deviation_mm": 3.9, "origin_radius_m": 1.0}],
-        })
-
-    def cut(self, blender=None):
-        """`cut_chains` over the whole census, and everything it printed."""
-        captured, real = io.StringIO(), sys.stdout
-        sys.stdout = captured
-        try:
-            records = build.cut_chains(ROOT, blender or self.blender, self.glb, self.digests, {},
-                                       self.cache, 1)
-        finally:
-            sys.stdout = real
-        return records, captured.getvalue()
-
-    def test_a_restored_entry_whose_record_is_gone_is_a_miss_and_the_build_lands(self):
-        """THE REGRESSION. The entry was neither cut (its directory was there, so `harvest` read
-        the fresh chain as a race loser and dropped it) nor readable, so `assemble` refused."""
-        healed = self.digests[0]
-        self.seed(healed)
-        records, printed = self.cut()
-        self.assertIn("healed", printed)
-        self.assertIn(healed, printed)
-        self.assertEqual(records[healed]["source"]["origin_radius_m"], 7.0,
-                         "the entry is the one this cut wrote")
-        for digest in self.digests:
-            self.assertEqual(records[digest]["source"]["origin_radius_m"], 7.0)
-        view_blob, _mesh_count, chains = build.assemble(self.candidate, self.rows, records,
-                                                        self.cache)
-        self.assertTrue(view_blob)
-        self.assertTrue(chains)
-
-    def test_every_unreadable_shape_is_healed_rather_than_refused(self):
-        """A restore mangles bytes, not only names: the entry is a miss whatever the record is."""
-        for shape, text in (("garbage", "{not json at all"),
-                            ("torn", '{"source": {"origin_radius'),
-                            ("not a chain", "[]\n"),
-                            ("empty", "")):
-            with self.subTest(record=shape):
-                self.seed(self.digests[0], text)
-                records, printed = self.cut()
-                self.assertIn("healed", printed)
-                self.assertEqual(records[self.digests[0]]["source"]["origin_radius_m"], 7.0)
-                build.assemble(self.candidate, self.rows, records, self.cache)
-
-    def test_a_readable_entry_is_never_cut_again(self):
-        """The other half of the predicate: healing reads the record, so an entry that reads is
-        untouched. Blender does not exist here, so a cut of any kind is a `FileNotFoundError`."""
-        for digest in self.digests:
-            self.seed(digest, self.valid_record())
-        records, printed = self.cut(blender=os.path.join(self.cache, "no-blender-here"))
-        self.assertIn("{} cached, 0 to cut".format(len(self.digests)), printed)
-        self.assertNotIn("healed", printed)
-        for digest in self.digests:
-            self.assertEqual(records[digest]["source"]["origin_radius_m"], 1.0)
-
-    def test_a_healed_entry_carries_the_rungs_the_fresh_record_measured(self):
-        """A rung glb of an older generation left beside a fresh record is exactly the
-        mixed-generation cache `assemble` refuses, so the heal must take the entry's whole
-        contents with it."""
-        self.seed(self.digests[0])
-        records, _printed = self.cut()
-        path = os.path.join(self.cache, self.digests[0], "rung1.glb")
-        with open(path, "rb") as handle:
-            self.assertEqual(handle.read(), rung())
-        self.assertEqual(records[self.digests[0]]["rungs"][0]["sha256"],
-                         TRIO.sha256_bytes(rung()))
-
-    def test_a_miss_is_deleted_where_it_is_classified(self):
-        """The heal deletes the ENTRY rather than the record it could not read: a cut that then
-        lands nothing leaves no half of the old chain behind, and the entry the tripwire names is
-        one nothing is in."""
-        self.seed(self.digests[0], "{not json")
-        with self.assertRaises(build.Refused):
-            self.cut(blender=self.idle)
-        self.assertFalse(os.path.exists(os.path.join(self.cache, self.digests[0])))
-
-    def while_another_build_lands(self, digest, run):
-        """Run `run` while another checkout's build holds the cache's lock, land a readable chain of
-        `digest` once `run` waits for that lock, and let it go."""
-        waiting, real, raised = threading.Event(), fcntl.flock, []
-
-        def flock(handle, operation):
-            waiting.set()
-            real(handle, operation)
-
-        def guarded():
-            try:
-                run()
-            except Exception as error:  # reported below, on the test's own thread
-                raised.append(error)
-
-        other = os.open(self.cache, os.O_RDONLY)
-        real(other, fcntl.LOCK_EX)
-        with unittest.mock.patch.object(build.fcntl, "flock", flock):
-            thread = threading.Thread(target=guarded)
-            thread.start()
-            waited = waiting.wait(10)
-            shutil.rmtree(os.path.join(self.cache, digest), ignore_errors=True)
-            self.seed(digest, self.valid_record())
-            os.close(other)
-            thread.join()
-        self.assertTrue(waited, "it never waited for the lock the other build holds")
-        self.assertEqual(raised, [])
-
-    def test_a_chain_another_build_lands_meanwhile_is_neither_healed_away_nor_replaced(self):
-        """The cache is shared between checkouts, and a build that already read an entry's record goes
-        on to read its rungs. Mutants: the heal or the harvest without the lock, or judging the
-        entry before taking it, which deletes the chain the other build has just landed."""
-        digest = self.digests[0]
-        for other in self.digests[1:]:
-            self.seed(other, self.valid_record())
-        out = tempfile.mkdtemp(prefix="trio-race-out-")
-        os.makedirs(os.path.join(out, digest))
-        with open(os.path.join(out, digest, build.RECORD), "w", encoding="utf-8") as handle:
-            handle.write('{"rungs": []}')
-        no_blender = os.path.join(self.cache, "no-blender-here")
-        for step, run in (("heal", lambda: self.cut(blender=no_blender)),
-                          ("harvest", lambda: build.harvest(out, self.cache))):
-            with self.subTest(step=step):
-                self.seed(digest, "{not json")
-                self.while_another_build_lands(digest, run)
-                with open(os.path.join(self.cache, digest, build.RECORD), encoding="utf-8") as handle:
-                    self.assertEqual(handle.read(), self.valid_record())
-
-    def test_no_cut_holds_the_caches_lock(self):
-        """A cut takes minutes, and another checkout's build must not wait it out. Mutant: the lock
-        taken around `cut_chains`."""
-        probe = os.path.join(os.path.dirname(self.glb), "blender-that-probes")
-        with open(self.blender, encoding="utf-8") as handle:
-            shim = handle.read()
-        with open(probe, "w", encoding="utf-8") as handle:
-            handle.write(shim + "\nimport fcntl\nfcntl.flock(os.open({!r}, os.O_RDONLY), "
-                                "fcntl.LOCK_EX | fcntl.LOCK_NB)\n".format(self.cache))
-        os.chmod(probe, 0o755)
-        records, _printed = self.cut(blender=probe)
-        self.assertEqual(sorted(records), self.digests)
-
-
 # ── the shipped trio ─────────────────────────────────────────────────────────────────────────────
-
-class ChainSkipAttribution(unittest.TestCase):
-    """What a lost rung is filed as, and whether the build says so out loud.
-
-    Both halves are about a rung the RUN lost rather than the geometry — the one thing a corpus can
-    quietly trade for wall time. `cut_chain` itself needs Blender, so what is driven here is the
-    rule it applies (`measure.rung_lost_to`) and the announcement it makes, plus a reading of the
-    two skip paths proving they route through that rule instead of spelling an answer.
-    """
-
-    def cut_chain(self):
-        """`cut_chain`'s AST, read out of the file the build actually runs."""
-        with open(chains.__file__, encoding="utf-8") as handle:
-            tree = ast.parse(handle.read())
-        return next(
-            node for node in ast.walk(tree)
-            if isinstance(node, ast.FunctionDef) and node.name == "cut_chain"
-        )
-
-    def test_every_search_skip_takes_its_reason_from_the_shared_rule(self):
-        """THE MISATTRIBUTION THIS CATCHES, read rather than guessed at: the sparse-chain path used
-        to write `"skip_fraction"` outright, so a rung the search had ABSTAINED on was filed as an
-        ordinary skip whenever the shed rule also fired — and the fidelity loss went unannounced on
-        exactly the rungs that earned one. `measure.rung_lost_to` is the precedence, and a path that
-        decides for itself is a second opinion about it.
-
-        IT READS THE ASSIGNMENT, NOT THE RECORD. A record that stores a variable called `lost_to`
-        says nothing about where that variable came from — checking only the record passes a mutant
-        that assigns the literal one line above, which is the exact defect being fixed.
-
-        The certification-bracket path is excluded: it is a verdict on SHIPPED bytes, reached after
-        the search is over, and `trio.LOST_TO_BRACKET` is its own answer.
-        """
-        sources = []
-        for node in ast.walk(self.cut_chain()):
-            if not isinstance(node, ast.Assign):
-                continue
-            if not any(getattr(t, "id", None) == "lost_to" for t in node.targets):
-                continue
-            sources.append(ast.unparse(node.value))
-        self.assertEqual(
-            len(sources), 2,
-            "cut_chain has two search paths that lose a rung — no candidate, and one that sheds "
-            "too little — and each must decide `lost_to` once: found {}".format(sources),
-        )
-        for expression in sources:
-            self.assertTrue(
-                expression.startswith("M.rung_lost_to("),
-                "a search path decides `lost_to` itself ({}) — the precedence lives in "
-                "measure.rung_lost_to, or it is spelled twice and the two will disagree".format(
-                    expression
-                ),
-            )
-        self.assertIn(
-            'M.rung_lost_to(undecided, \'skip_fraction\')', sources,
-            "the SPARSE-CHAIN path is the one that was wrong: a rung that also sheds too little "
-            "must still be filed as budget-lost when the search abstained",
-        )
-
-    def test_every_skip_record_files_the_reason_it_was_handed(self):
-        """The other half: having computed it, each path must RECORD it."""
-        filed = []
-        for node in ast.walk(self.cut_chain()):
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                    and node.func.attr == "append"
-                    and getattr(node.func.value, "id", None) == "skipped"):
-                continue
-            value = next(
-                (v for k, v in zip(node.args[0].keys, node.args[0].values)
-                 if isinstance(k, ast.Constant) and k.value == "lost_to"),
-                None,
-            )
-            self.assertIsNotNone(value, "a skip record files no `lost_to` at all")
-            filed.append(ast.unparse(value))
-        self.assertEqual(
-            sorted(filed), ["TRIO.LOST_TO_BRACKET", "lost_to", "lost_to"],
-            "every skip record carries either the shared rule's answer or the bracket's own",
-        )
-
-    def test_both_search_paths_announce_the_loss_they_recorded(self):
-        """Recording the trade and SAYING it are two acts, and only the first is in the record.
-
-        A path that files `verdict_node_budget` and prints nothing leaves the loss discoverable only
-        by reading a JSON file after the fact — which is what the sparse-chain path did, and what
-        the certification bracket never did. Both search paths announce through one helper, so the
-        volume cannot drift between them.
-        """
-        calls = [
-            node for node in ast.walk(self.cut_chain())
-            if isinstance(node, ast.Call)
-            and getattr(node.func, "id", None) == "log_fidelity_loss"
-        ]
-        self.assertEqual(
-            len(calls), 2,
-            "each of cut_chain's two search paths announces the rung it lost — found {} call(s) to "
-            "log_fidelity_loss".format(len(calls)),
-        )
-
-    def test_an_undecided_rung_is_lost_to_the_budget_even_when_it_also_sheds_too_little(self):
-        """The rule itself, at the value the sparse-chain path hands it."""
-        self.assertEqual(measure.rung_lost_to(1, "skip_fraction"), measure.LOST_TO_BUDGET)
-        self.assertEqual(measure.rung_lost_to(7, "geometry"), measure.LOST_TO_BUDGET)
-        self.assertEqual(measure.rung_lost_to(0, "skip_fraction"), "skip_fraction")
-        self.assertEqual(measure.rung_lost_to(0, "geometry"), "geometry")
-
-    def announced(self, lost_to, undecided=3):
-        captured, real = io.StringIO(), sys.stdout
-        sys.stdout = captured
-        try:
-            chains.log_fidelity_loss("d0e2beef1234", 5, 62.24, lost_to, undecided, 400000)
-        finally:
-            sys.stdout = real
-        return captured.getvalue()
-
-    def test_a_budget_lost_rung_is_announced_as_loudly_as_a_bracket_lost_one(self):
-        """A fidelity loss is loud whatever took the rung. The bracket already said so at build
-        time; the node budget was silent, so a run that traded fidelity for wall time said nothing
-        at the one moment a human is watching."""
-        printed = self.announced(measure.LOST_TO_BUDGET)
-        self.assertIn("rung 5", printed)
-        self.assertIn("400000-node budget", printed)
-        self.assertIn("LOST", printed)
-        self.assertIn("not to the geometry", printed)
-
-    def test_a_rung_lost_to_the_geometry_is_not_announced(self):
-        """No run length recovers it, so it is not a trade and saying so every time is noise."""
-        self.assertEqual(self.announced("geometry", undecided=0), "")
-        self.assertEqual(self.announced("skip_fraction", undecided=0), "")
-
 
 class ShippedTrio(unittest.TestCase):
     """What is in the tree, if a trio has been published into it."""

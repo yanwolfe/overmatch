@@ -103,7 +103,7 @@ def census(gltf, binary):
 
     Each record carries the chain key, the geometry digest that DEDUPS chains, the triangle count
     and how many scene nodes reference the mesh. A primitive this lane cannot certify carries its
-    refusal instead of a digest, and no chain is cut for it.
+    refusal instead of a digest, and it can have no far shape.
     """
     referenced = {}
     for node in gltf.get("nodes", []):
@@ -142,7 +142,7 @@ def chains_by_digest(rows):
     """Digest -> the chain keys that share that source geometry, each list sorted.
 
     The 8 road-wheel nodes reference one mesh, so they are one key already; two meshes that hold
-    the same geometry (the six smoke launchers) are one SEARCH and one set of rung records under
+    the same geometry (the six smoke launchers) have one far shape and one set of rung records under
     two keys. The representative — the key the rung meshes are named after — is the smallest.
     """
     groups = {}
@@ -455,7 +455,7 @@ def coherence(cert, view_blob, sim_blob, source_mesh_count=None):
     an edited `deviation_mm`, a ladder that descends, a radius that is not a number, or a chain key
     naming a primitive the scene does not hold all read as a certified trio. What is re-applied here
     is every CONSTRUCTIVE law — shape, ordering, key form, coverage — and none of the measurements:
-    re-deriving a deviation needs the search, which is the build's job and not a verifier's.
+    those take Blender, and `build.py verify` holds them against the source.
     """
     failures = []
     missing = [field for field in CERTIFICATE_FIELDS if field not in cert]
@@ -498,8 +498,7 @@ def coherence(cert, view_blob, sim_blob, source_mesh_count=None):
 
     # THE CERTIFICATE'S OWN BODY. Its two hashes cover the BINARIES; nothing covered the file they
     # sit in, so an edited deviation, a descending ladder or a chain key naming no primitive read
-    # as a certified trio. Re-deriving a MEASUREMENT needs the search and belongs to the build;
-    # shape, ordering and coverage are free and are asked here.
+    # as a certified trio. Shape, ordering and coverage are asked here.
     for name in sorted(cert["chains"]):
         failures.extend(chain_failures(name, cert["chains"][name]))
 
@@ -544,46 +543,6 @@ def coherence(cert, view_blob, sim_blob, source_mesh_count=None):
                 f"{cert['mesh_count']} the certificate declares are the source's"
             )
     return failures
-
-
-# ── what a certify miss means ────────────────────────────────────────────────────────────────────
-
-#: The three verdicts a certified rung can carry.
-ACCEPT = "accept"
-LOST_TO_BRACKET = "certification_bracket"
-FAILS_THE_RUN = "fails"
-
-
-def rung_certification(deviation, structural, target_mm):
-    """Which of the two causes a certify miss has. `deviation` is `measure.certified_deviation`'s.
-
-    THE SEARCH AND THE CERTIFICATE ASK DIFFERENT QUESTIONS. The directed search answers a budgeted
-    BOOLEAN (ADR 0036 §1); certification BRACKETS the number to `deviation_rel_tol_certify` and
-    gates on the UPPER end. So a candidate the search proved under a rung can carry a certified
-    upper bound just above it while every point sampled on the shipped bytes is under — the bracket
-    did not close, which ADR 0033 §6 prices in triangles and never in honesty. MEASURED on the
-    tiger: 7.7909 mm against a 7.7800 mm rung, a 0.14 % bracket, on three rungs of 180.
-
-    A SAMPLED WITNESS OVER THE TARGET is the other cause, and it is not the same fact: the shipped
-    bytes deviate, so they are not the surface the search measured, and that fails the run
-    (ADR 0033 §10). Any structural failure fails the run for the same reason. The two are separated
-    by the LOWER end of the one bracket.
-
-    A NON-FINITE bound fails the run: `NaN > target` is False, so an unguarded comparison reads an
-    unanswerable measurement as a pass.
-
-    It lives here, away from `bpy`, so BOTH sides of the boundary can be driven by a test.
-    """
-    if structural:
-        return FAILS_THE_RUN
-    lower, upper = deviation.get("mm"), deviation.get("mm_upper")
-    if not _finite(lower) or not _finite(upper) or not _finite(target_mm):
-        return FAILS_THE_RUN
-    if lower > target_mm:
-        return FAILS_THE_RUN
-    if upper > target_mm:
-        return LOST_TO_BRACKET
-    return ACCEPT
 
 
 # ── the staged publish ───────────────────────────────────────────────────────────────────────────

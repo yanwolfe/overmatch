@@ -126,11 +126,10 @@ assets_changed_trios() {   # <changed-paths-file>; stems on stdin
 #
 # Each path sits in the lane whose build READS it — an import, a subprocess, a file opened:
 #
-#   tank  `scripts/tank/{build,trio,chains,far_shapes,asset_door,glb_ktx2}.py` and `scripts/lod/{config,
-#         measure,generate}.py` (the build, its door and its search); `scripts/encode-tank-ktx2.sh`
-#         and `.agents/blender/export_tank.py` (the door's encoder and source pass);
-#         `scripts/serial-cargo` (the door compiles the contract through it); `src/map.rs`
-#         and every map's `level.json` (`scripts/lod/config.py` parses `RIGHT_WALL_M` from them).
+#   tank  `scripts/tank/{build,trio,far_shapes,asset_door,glb_ktx2}.py` and `scripts/lod/measure.py`
+#         (the build and its door); `scripts/encode-tank-ktx2.sh` and
+#         `.agents/blender/export_tank.py` (the door's encoder and source pass);
+#         `scripts/serial-cargo` (the door compiles the contract through it).
 #   tree  `scripts/prop/` (the build, the exporter it runs in Blender, the generator, and
 #         `test_prop.py`, which runs in this lane and nowhere else) and `assets/trees/species.ron`
 #         (the build's species table).
@@ -160,10 +159,7 @@ assets_changed_trios() {   # <changed-paths-file>; stems on stdin
 # `PIPELINE_SOURCES` names what can move its artifacts, and `test_pushed_assets.sh` holds every
 # entry of `scripts/tank/build.py`'s list to the tank lane and of `scripts/prop/build.py`'s to the
 # tree lane.
-#
-# The map pattern takes every map's `level.json` rather than resolving the default: which map is
-# default is `src/map.rs`'s answer, and this predicate refuses to be a second reader of it.
-ASSETS_SURFACE_TANK='^(assets/maps/[^/]+/level\.json$|scripts/encode-tank-ktx2\.sh$|scripts/serial-cargo$|scripts/tank/(build|trio|chains|far_shapes|asset_door|glb_ktx2)\.py$|scripts/lod/(config|measure|generate)\.py$|\.agents/blender/export_tank\.py$|src/map\.rs$)'
+ASSETS_SURFACE_TANK='^(scripts/encode-tank-ktx2\.sh$|scripts/serial-cargo$|scripts/tank/(build|trio|far_shapes|asset_door|glb_ktx2)\.py$|scripts/lod/measure\.py$|\.agents/blender/export_tank\.py$)'
 ASSETS_SURFACE_TREE='^(scripts/prop/|assets/trees/species\.ron$)'
 ASSETS_SURFACE_BOTH='^(assets/materials/|scripts/toolchain\.py$|scripts/tank/report\.py$|src/(bake|spec|exact|substances)|src/bin/asset_verify\.rs$)'
 

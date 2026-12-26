@@ -126,12 +126,6 @@ COVERAGE = {
     "build.sim-not-derived": (
         BUILD, "test_a_sim_artifact_that_hashes_right_and_is_not_the_strip_refuses"
     ),
-    "build.cache-corrupt": (
-        BUILD, "test_a_rung_whose_bytes_are_not_the_ones_the_record_measured_is_refused"
-    ),
-    "build.unknown-chain": (
-        BUILD, "test_only_the_named_chains_are_cut_and_an_unknown_name_refuses"
-    ),
     "build.far-shapes-stale": (
         BUILD, "test_far_shapes_that_are_not_the_declared_ones_refuse"
     ),

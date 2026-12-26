@@ -1,6 +1,11 @@
 # 0036 — The generator proves less: directed search, and the certificate as the only gate
 
-Status: ACCEPTED 2026-08-12. Amends ADR-0033 (§5 search, §7 gates). Grounded in measurement
+Status: ACCEPTED 2026-08-12; mostly retired 2026-12-27 (#507) with the cutter it describes: see
+ADR-0033's amendment. Standing: §6, the convex bound, in `scripts/lod/measure.py`; and §4 without its
+part count, for a far shape leaves parts out on purpose and their distance prices that. §3's re-arm
+was met by the owner's eye, and is answered by shapes that are built, not by a gate.
+
+Amends ADR-0033 (§5 search, §7 gates). Grounded in measurement
 (`.agents/scratch/lod-gen-measure-2026-08-12.md`) and two head-to-head prototypes
 (`lod-directed-prototype-2026-08-12.md`, `lod-meshopt-spike-2026-08-12.md`).
 

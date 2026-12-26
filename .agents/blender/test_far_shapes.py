@@ -66,11 +66,8 @@ class FarShapes(unittest.TestCase):
         bpy.ops.wm.save_as_mainfile(filepath=blend)
         out = os.path.join(self.dir, "out")
         far_shapes.main(["--blend", blend, "--glb", glb, "--out", out])
-        records = {}
-        for digest in os.listdir(out):
-            with open(os.path.join(out, digest, "chain.json"), encoding="utf-8") as handle:
-                records[digest] = json.load(handle)
-        return out, records
+        with open(os.path.join(out, far_shapes.LIST), encoding="utf-8") as handle:
+            return out, json.load(handle)
 
     def refused(self, reason):
         with self.assertRaises(M.Refusal) as raised:
@@ -81,19 +78,21 @@ class FarShapes(unittest.TestCase):
         near = self.drawn(drum("Wheel", 32, ("Steel", "Rubber"), 0.0))
         self.drawn(drum("Hull", 12, ("Steel",), 0.0))
         self.declare(near, drum("Plain", 8, ("Steel", "Rubber")))
-        out, records = self.export()
-        self.assertEqual(sorted((r["source"]["tris"], r["rungs"][0]["tris"])
-                                for r in records.values()), [(30, 6), (94, 22)])
+        out, shapes = self.export()
+        triangles = []
         # DERIVED: at the foot the middle of an edge lies 1 - cos(pi/8) inside the unit circle and
         # `sunk` above it; at the top 0.6 of that. The top carries the larger one too.
-        for record in records.values():
-            self.assertAlmostEqual(record["rungs"][0]["deviation_mm"], 78.70, delta=0.8)
-            with open(os.path.join(out, record["digest"], "rung1.glb"), "rb") as handle:
-                gltf, _ = M.glb_chunks_from_bytes(handle.read(), "rung")
+        for shape in shapes.values():
+            self.assertAlmostEqual(shape["deviation_mm"], 78.70, delta=0.8)
+            path = os.path.join(out, shape["glb"])
+            triangles.append(M.from_glb(path).tri_count)
+            with open(path, "rb") as handle:
+                gltf, _ = M.glb_chunks_from_bytes(handle.read(), path)
             self.assertEqual((len(gltf["scenes"]), len(gltf["meshes"]), len(gltf["nodes"])),
                              (1, 1, 1))
             # The game refuses a track shoe's level without them.
             self.assertIn("TANGENT", gltf["meshes"][0]["primitives"][0]["attributes"])
+        self.assertEqual(sorted(triangles), [6, 22])
 
     def test_a_model_that_declares_none_leaves_none(self):
         self.drawn(drum("Hull", 12, ("Steel",), 0.0))

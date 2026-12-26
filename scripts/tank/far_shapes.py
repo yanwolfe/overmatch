@@ -4,8 +4,8 @@
         --blend <model.blend> --glb <candidate.glb> --out <dir>
 
 NOT AN ENTRY POINT ANYONE RUNS. `scripts/tank/build.py` drives it, over the candidate the door just
-certified, and reads what it writes: per source-geometry digest one directory, holding the far
-shape's glb and its record, named and laid out as `chains.py` lays out a chain.
+certified, and reads what it writes: a glb for each near primitive that has a far shape, and
+`far_shapes.json`, which names it by the primitive's source-geometry digest.
 
 A FAR SHAPE IS DECLARED, never found by its name: the near mesh carries the custom property
 `far_shape`, a pointer to the mesh drawn in its place far away. That mesh stands in a scene of its
@@ -13,12 +13,13 @@ own, for the export takes the active scene alone. It is a simpler object, made b
 script or by hand: nothing here reduces, mends or judges it by eye.
 
 THE SEAM IS THE PRIMITIVE (ADR 0035). A far shape wears its near mesh's materials, no more and no
-fewer, and each primitive gets the faces of its own material. A primitive's deviation is measured on
-the shipped bytes, both ways, by `measure.certified_deviation`; parts it leaves out are priced by
-their distance from what is left, so the part count is not asked.
+fewer, and each primitive gets the faces of its own material. Its deviation is measured on the
+shipped bytes, both ways, by `measure.certified_deviation`: what the far shape leaves out counts by
+its distance from what is left.
 """
 
 import argparse
+import json
 import os
 import sys
 import traceback
@@ -29,9 +30,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import bmesh  # noqa: E402
 import bpy  # noqa: E402
 
-import chains as CHAINS  # noqa: E402
-import config as CONFIG  # noqa: E402
-import generate as GEN  # noqa: E402
 import measure as M  # noqa: E402
 import report  # noqa: E402
 import trio as TRIO  # noqa: E402
@@ -39,8 +37,8 @@ import trio as TRIO  # noqa: E402
 #: The custom property of a near mesh that points to its far mesh.
 FAR_SHAPE = "far_shape"
 
-#: The gates of a far shape: every structural one but the part count.
-GATES = {**CONFIG.GATES, "components_must_match": False}
+#: The list `scripts/tank/build.py` reads: digest -> glb, deviation_mm, radius_m.
+LIST = "far_shapes.json"
 
 
 def declared(scene):
@@ -85,49 +83,45 @@ def faces_of(mesh, material, name):
     return copy
 
 
-def level(digest, far, material, source, chain, out):
-    """One primitive's far shape, exported and measured: `(directory, record)`."""
-    directory = os.path.join(out, digest)
-    if os.path.exists(directory):
-        raise M.Refusal("far-shape-twice", f"{chain} has the triangles of another mesh that declares "
-                                           f"a far shape; let the two objects share one mesh")
-    os.makedirs(directory)
-    node = CHAINS.rung_node_name(digest, 1)
-    path = os.path.join(directory, "rung1.glb")
-    mesh = faces_of(far, material, node)
-    # Until this, the view layer lists an object removed before as None, and the export stops on it.
-    bpy.context.view_layer.update()
-    GEN.write_level_glb(mesh, node, path)
+def write_glb(mesh, path):
+    """Export one mesh alone. It carries no material, for it wears the near primitive's in the game,
+    and it carries its tangents: the loader works out missing ones by itself, and what is measured
+    here has to be what is drawn."""
+    mesh.materials.clear()
+    obj = bpy.data.objects.new(mesh.name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    obj.select_set(True)
+    done = bpy.ops.export_scene.gltf(
+        filepath=path, export_format="GLB", use_selection=True, export_materials="NONE",
+        export_normals=True, export_texcoords=True, export_tangents=True,
+    )
+    assert "FINISHED" in done, f"export_scene.gltf returned {done} for {path}"
+    bpy.data.objects.remove(obj)
+
+
+def measured(near, far, material, chain, path):
+    """The faces of `far` that wear `material`, exported to `path` and measured against `near`:
+    `(deviation in mm, origin radius in m)`."""
+    # The name lands in the file, so it is the near geometry's and not the modeller's.
+    mesh = faces_of(far, material, os.path.splitext(os.path.basename(path))[0])
+    write_glb(mesh, path)
     bpy.data.meshes.remove(mesh)
-
-    shipped = M.from_glb(path, None, chain)
-    validity, near_validity = shipped.validity(), source.validity()
-    failures = M.validity_gate_failures(validity, near_validity, GATES)
-    if shipped.tri_count >= source.tri_count:
-        failures.append(f"{shipped.tri_count} triangle(s) against the near primitive's "
-                        f"{source.tri_count}: it saves nothing")
-    if failures:
-        raise M.Refusal("far-shape", f"{far.name} for {chain}: " + "; ".join(failures))
-    deviation = M.certified_deviation(
-        source, shipped, GATES["deviation_tol_m"], GATES["deviation_max_nodes_certify"],
-        rel_tol=GATES["deviation_rel_tol_certify"],
-    )["mm_upper"]
-    CHAINS.log(f"  {chain}: {source.tri_count} -> {shipped.tri_count} tris, "
-               f"{shipped.vert_count} verts, dev {deviation:.3f} mm")
-    return directory, {
-        "digest": digest,
-        "source": {"tris": source.tri_count, "origin_radius_m": near_validity["origin_radius_m"]},
-        "rungs": [{
-            "rung": 1, "glb": os.path.basename(path), "sha256": GEN.sha256_file(path),
-            "tris": shipped.tri_count, "verts": shipped.vert_count, "deviation_mm": deviation,
-            "origin_radius_m": validity["origin_radius_m"],
-        }],
-    }
+    shipped = M.from_glb(path, chain)
+    faults = shipped.faults()
+    if shipped.tri_count >= near.tri_count:
+        faults.append(f"{shipped.tri_count} triangle(s) against the near primitive's "
+                      f"{near.tri_count}: it saves nothing")
+    if faults:
+        raise M.Refusal("far-shape", f"{far.name} for {chain}: " + "; ".join(faults))
+    deviation = M.certified_deviation(near, shipped)
+    print(f"  {chain}: {near.tri_count} -> {shipped.tri_count} tris, {shipped.vert_count} verts, "
+          f"dev {deviation:.3f} mm", flush=True)
+    return deviation, max(near.origin_radius, shipped.origin_radius)
 
 
-def export(near_name, far, rows, gltf, binary, out):
-    """One near mesh's far shape: a glb and a record for each of its primitives, all carrying the
-    largest of their deviations, so that the object changes as one."""
+def export(near_name, far, rows, gltf, binary, out, shapes):
+    """One near mesh's far shape into `shapes`, a primitive at a time. All of them carry the largest
+    of their deviations, so that the object changes as one."""
     materials = gltf.get("materials", [])
     primitives = gltf["meshes"][rows[0]["mesh_index"]]["primitives"]
     names = [materials[p["material"]]["name"] if "material" in p else None for p in primitives]
@@ -137,30 +131,31 @@ def export(near_name, far, rows, gltf, binary, out):
             f"{far.name} wears {sorted(map(str, worn(far)))} and {near_name} {list(map(str, names))}"
             f"; a far shape wears its near mesh's materials, each in one primitive",
         )
-    written = []
+    made = {}
     for row in rows:
+        chain = row["chain"]
         if "digest" not in row:
-            raise M.Refusal("far-shape-near", f"{row['chain']} cannot be measured: {row['refusal']}")
-        source = TRIO.primitive_surface(
-            gltf, binary, row["mesh_index"], row["primitive"], row["chain"]
+            raise M.Refusal("far-shape-near", f"{chain} cannot be measured: {row['refusal']}")
+        if row["digest"] in shapes:
+            raise M.Refusal("far-shape-twice", f"{chain} has the triangles of another mesh that "
+                                               f"declares a far shape; let the two share one mesh")
+        near = TRIO.primitive_surface(gltf, binary, row["mesh_index"], row["primitive"], chain)
+        glb = f"FAR_{row['digest'][:16]}.glb"
+        made[row["digest"]] = glb, *measured(
+            near, far, names[row["primitive"]], chain, os.path.join(out, glb)
         )
-        written.append(
-            level(row["digest"], far, names[row["primitive"]], source, row["chain"], out)
-        )
-    largest = round(max(record["rungs"][0]["deviation_mm"] for _, record in written), 6)
-    for directory, record in written:
-        record["rungs"][0]["deviation_mm"] = largest
-        CHAINS.write_record(os.path.join(directory, CHAINS.RECORD), record)
+    largest = round(max(deviation for _, deviation, _ in made.values()), 6)
+    for digest, (glb, _, radius) in made.items():
+        shapes[digest] = {"glb": glb, "deviation_mm": largest, "radius_m": round(radius, 6)}
 
 
 def main(argv):
     parser = argparse.ArgumentParser(prog="far_shapes.py", allow_abbrev=False)
     parser.add_argument("--blend", required=True, help="the model whose near meshes declare them")
     parser.add_argument("--glb", required=True, help="the certified candidate they are measured on")
-    parser.add_argument("--out", required=True, help="where the glbs and their records land")
+    parser.add_argument("--out", required=True, help="where the glbs and their list land")
     arguments = parser.parse_args(argv)
 
-    GEN.assert_toolchain()
     with open(arguments.glb, "rb") as handle:
         gltf, binary = M.glb_chunks_from_bytes(handle.read(), arguments.glb)
     rows = {}
@@ -173,11 +168,14 @@ def main(argv):
         bpy.data.scenes.remove(scene)
     bpy.data.batch_remove(list(bpy.data.objects))
     os.makedirs(arguments.out, exist_ok=True)
+    shapes = {}
     for near_name, far in pairs:
         if near_name not in rows:
             raise M.Refusal("far-shape-near", f"the candidate holds no mesh called {near_name}")
-        export(near_name, far, rows[near_name], gltf, binary, arguments.out)
-    CHAINS.log(f"far shapes: {len(pairs)} mesh(es) declare one")
+        export(near_name, far, rows[near_name], gltf, binary, arguments.out, shapes)
+    with open(os.path.join(arguments.out, LIST), "w", encoding="utf-8") as handle:
+        json.dump(shapes, handle, indent=2, allow_nan=False)
+    print(f"far shapes: {len(pairs)} mesh(es) declare one", flush=True)
     return 0
 
 

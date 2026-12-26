@@ -88,7 +88,7 @@ A cast turret has no planes to compute. The owner's eye and hands shape it, in t
 - `Center_Of_Mass`, every shoe the track repeats, once each, and `Link_Box`, the space a shoe fills on the belt: a direct child of the listed shoe it stands about, wherever that shoe is kept, or the game refuses the model. The code fixes these two names and `Hull`; the sheet's `track.shoes` names each shoe and its two pin markers, in belt order. One belt is one mesh in one draw, so the shoes share one material and the same vertex attributes, each is one primitive, and their pins stand at one place in every shoe's own frame. The door refuses a file with no packed image; tyres in `Rubber` bring some.
 - A box for each crew station, engine, transmission and ammunition rack, clear of the armour, of each other, and of the gun through its elevation and recoil. Boxes that turn with the turret pass over those in the hull.
 - Collision outlines for hull and turret, and the barrel's shadow: a few closed convex pieces each.
-- One UV layer on every mesh, painted or not: the detail levels are cut from it.
+- One UV layer on every mesh, painted or not: the far shapes are measured only on parts that have one.
 - A far shape for each road wheel and each track shoe, the parts that repeat most; the rest is drawn as built at every distance. See below.
 - A `Dimensions` text saying where the added parts sit and why.
 
@@ -109,7 +109,7 @@ The T-34-85's wheel has 1,362 triangles for 6,060, its shoes 40 and 20 for 900 a
 - `first_shoe_rad` is the angle on the resting sprocket that lands on the middle of the first shoe the sheet lists; where unlike shoes alternate, a place one tooth away lands on another shoe. A tooth that enters a shoe's window seats there, so its tip is the angle. A roller that drives a horn does not seat: it touches the horn's flank, off the horn's middle. Where only every second shoe has a horn, take the angle at which the roller just clears it. Where the sheet lists one shoe for a track that alternates two, every drawn shoe has a horn and no angle may clear; take the one that cuts least and call it a StandIn.
 - Where the model and a manual disagree, the sheet keeps the manual's number.
 
-**Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`; never edit those. A tank that declares far shapes needs nothing more. One that declares none and whose certificate names its track shoes alone is built with `--only '<mesh>#0'` added for each of them, and not from Blender's export menu: without it the build cuts every part and gives a different set of files. It compiles the game's checks, so it needs a machine that may compile. Before that, run `tools/tank-modelling/shells.py` on an exported `.glb`: it needs no compiler and finds the shapes that pass through themselves, which the game refuses at load. The Tiger's upper side plate did, by 2 mm, and every test that loads the Tiger failed (MEASURED). Cutting the detail levels takes longest, and a shape cut once is not cut again until it changes. MEASURED: 17 minutes for the turret casting of 6,448 triangles, 5 for a wheel of 4,620, one shape at a time.
+**Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`; never edit those. It compiles the game's checks, so it needs a machine that may compile. Before that, run `tools/tank-modelling/shells.py` on an exported `.glb`: it needs no compiler and finds the shapes that pass through themselves, which the game refuses at load. The Tiger's upper side plate did, by 2 mm, and every test that loads the Tiger failed (MEASURED).
 
 ## Replacing a tank that is already in the game
 
@@ -122,7 +122,6 @@ Done once, with the Tiger. The present model is one more source to measure, and 
 | Credits in `cc.txt` for whatever is still used | Pivots and wheel stations, where a source says otherwise |
 
 - Crew, engine, gearbox and ammunition boxes may come over from the old model until the inside is made. Move them with the hull or the turret and cut them back where the measured hull is smaller.
-- A part without a far shape is drawn whole at every distance, a track shoe too. Until the Tiger declares its own ([#507](https://github.com/yanwolfe/overmatch/issues/507)), its shoe's levels are cut (step 8 has the command).
 - Count the rays that get in on the old model too, with the same seeds. That is the yardstick for the new one.
 - A gun that swings in a port: turn it through the sheet's whole range in small steps and look for contact, as with the main gun and its recoil. If the port stops it sooner, the sheet's range is wrong or the port is.
 - Expect the drive to feel different. The Tiger's centre of mass rose from 0.88 to 1.13 m, and its turret's moment about the ring grew. Show the owner a drive before and after.

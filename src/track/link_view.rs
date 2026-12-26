@@ -2135,8 +2135,8 @@ mod tests {
     }
 
     /// The attributes of a shipped rung, unchanged, as the belt draws it on the right.
-    /// `scripts/lod/generate.py` exports TANGENT; the certificate has no tangent field and ADR-0036
-    /// §4 retires upstream tangent gates, so this is the guard on their values. No material: keep
+    /// `scripts/tank/far_shapes.py` exports TANGENT and the certificate says nothing of tangents, so
+    /// this is the guard on their values. No material: keep
     /// bevy_gltf from generating tangents (its mikktspace can default them on real geometry) and
     /// share the authored shoe's material at every rung.
     fn shipped_reduced_shoe(id: &str, glb: &str) -> Mesh {
@@ -2241,31 +2241,17 @@ mod tests {
     /// mikktspace hands back NO tangent frame for a vertex it cannot solve, and `bevy_mesh`'s
     /// `set_tangent` writes its default — `[0, 0, 0, 1]` — in that case, which the shader treats as
     /// a valid frame and lights garbage from. So "the attribute exists" is not the assertion. A
-    /// quadric collapse leaves such vertices behind on the slivers its edge collapses produce, and
-    /// they light a streak of wrong normal under the track's normal-mapped material with no
-    /// silhouette change and no error message anywhere.
+    /// sliver leaves such a vertex, and it lights a streak of wrong normal under the track's
+    /// normal-mapped material with no silhouette change and no error message anywhere: on a 50 mm
+    /// triangle it drew 16 pixels wide at the 55.9 m that shoe switched at (MEASURED).
     ///
     /// The belt draws the shipped mesh on the right and its analytic reflection on the left
     /// ([`Shoe::level`]), so both are surveyed. No defaulted tangent is allowed, even below a pixel:
     /// the pixel size is reported to explain visibility, never to decide admission.
     ///
-    /// # MEASURED asset counterexamples
-    ///
-    /// | asset | tris | worst defaulted triangle | switches at | px there |
-    /// |---|---|---|---|---|
-    /// | glb-route planar 60° + collapse 400 | 386 | 33.87 mm | 350 m | 1.74 |
-    /// | `.blend` route, planar 10° + collapse | 477 | 50.13 mm | 350 m | 2.58 |
-    /// | pipeline v2 `rung1`, tangents generated at BIND | 855 | 50.16 mm | 55.9 m | **16.15** |
-    /// | pipeline v2 `rung1`, tangents BAKED at export | 854 | none | 55.9 m | — |
-    ///
-    /// Needle cleanup removes slivers (one triangle each in L1/L2/L3: MEASURED
-    /// 855/581/315 → 854/580/314), and baking makes tangents inspectable before shipping.
-    /// Cleanup prevents defective tangents; baking alone can preserve them. The manifest's
-    /// `tangent_default_verts: 0` did not prevent Bevy defaulting a vertex: `scripts/lod/measure.py`
-    /// counts vertices whose faces all have zero UV area, which none of that vertex's faces did.
     /// Source-data numeric checks cannot certify a solver: survey the shipped bytes.
     ///
-    /// If this ever goes red again the FIX IS AN ASSET (or the generator's cleanup), not a number.
+    /// If this ever goes red again the FIX IS AN ASSET, not a number.
     /// If it has to be parked, park it as `#[ignore = "..."]` naming what it waits on — never by
     /// widening a budget.
     #[test]
