@@ -933,8 +933,8 @@ speed changes; only intent can release it. Requested motion along the ladder ord
 launch lever; Brake intent or a request against the ladder presses the service pedal. Reversal waits
 for exactly resting belts before its stopped countdown and paid direction cut.
 
-A constructed mean stop can latch on a steer-only request below the authored pivot entry speed or
-on rollback. An active pivot can keep that brake latched while sliding. On a requested exit,
+A constructed mean stop can latch on a steer-only request below the authored pivot entry speed, about
+a belt at rest, or on rollback. An active pivot can keep that brake latched while sliding. On a requested exit,
 retain the mean row only while it has static support to preserve: its mean is exactly stationary
 but its belts still counter-rotate. Centering the steering tie arrests that differential motion;
 exact belt rest then transfers to side park or the along-ladder one-way launch lever. Pending
@@ -1095,7 +1095,7 @@ use Slip or In, and an unstaffed clutch can remain In with park applied.
 The retained `park` bit is the Driver's latch, not proof that a brake is stuck. A breach keeps its
 dynamic capacity. Released rollback and exact rest can latch park; a motion or steering request
 releases it. `dead`, `park_engage_speed` and `neutral_speed_m_s` are tastes in
-`assets/driving/actuation.ron`; only the last admits a passive pivot latch. None chooses static
+`assets/driving/actuation.ron`; only the last bounds a passive pivot latch, while both belts roll. None chooses static
 friction, clutch engagement or completion of a direction swap. The rated-grade rule above owns
 side-brake and stand-in mean capacity; the gearbox-brake torque and reduction remain missing.
 

@@ -2105,16 +2105,21 @@ fn a_turn_held_on_a_slope_gives_back_the_slope_until_it_drives() {
 /// Down a slope steeper than one brake holds, a tank coasting round does not run away: at speed its
 /// turn holds one belt a little behind the other, so it keeps both brakes but for that little. A player
 /// relies on it to come round on a steep hill. Mutant: the belt a turn goes round with let off by the
-/// key's travel, which leaves one brake for the tank. Fixture: a slope pulling one and a half times what
-/// a brake slides at, and two minutes.
+/// key's travel, which leaves one brake for the tank and carries it on to its top gear's crank ceiling.
+/// Fixture: a slope pulling one and a half times what a brake slides at, and two minutes.
 #[test]
 fn a_turn_down_a_steep_slope_keeps_both_brakes() {
     let (fp, tp) = side_clutch_drivetrain();
-    let (mut state, mut hull, fastest) = coasting(&fp, &tp, false, -1.5 * tp.brake_capacity_n);
+    let (mut state, mut hull, _) = coasting(&fp, &tp, false, -1.5 * tp.brake_capacity_n);
+    let entry = hull.speed;
     for _ in 0..crate::sim_tick::seconds(120) {
         hull.drive(&fp, &tp, &mut state, 0.0, 1.0);
-        assert!(hull.speed <= fastest, "ran on at {} m/s", hull.speed);
     }
+    assert!(
+        hull.speed < entry,
+        "ran on at {} m/s from {entry}",
+        hull.speed
+    );
 }
 
 /// Released between solver rest and first-gear idle, the Driver's foot stops the hull and park
