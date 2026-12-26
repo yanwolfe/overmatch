@@ -1,52 +1,3038 @@
 {
-  "view_glb_sha": "7fd093ec481da161b15efeb3d726f0bce16214afd9c222a75ff0bb2fe5da84fd",
-  "sim_glb_sha": "d84ee0697ec6545d849b9dd5021722912c7c9724e24d842bf26fec585171b310",
-  "mesh_count": 57,
+  "view_glb_sha": "e6b079f847838a160ef4cf343175fdfbc66450c2b59b246e3374d7159c20112b",
+  "sim_glb_sha": "0e3a438425749b227188eae05a3be43031b8679cb9bb8b7bdfe8f4ef1f1386ee",
+  "mesh_count": 179,
   "chains": {
+    "Aerial_Base#0": {
+      "radius_m": 0.083638,
+      "rungs": [
+        {
+          "mesh": "Aerial_Base#0_LOD1",
+          "deviation_mm": 3.307722
+        },
+        {
+          "mesh": "Aerial_Base#0_LOD2",
+          "deviation_mm": 8.500332
+        },
+        {
+          "mesh": "Aerial_Base#0_LOD3",
+          "deviation_mm": 14.521667
+        },
+        {
+          "mesh": "Aerial_Base#0_LOD4",
+          "deviation_mm": 30.729346
+        },
+        {
+          "mesh": "Aerial_Base#0_LOD5",
+          "deviation_mm": 41.052923
+        }
+      ]
+    },
+    "Ammo_Bustle#0": {
+      "radius_m": 0.430958,
+      "rungs": [
+        {
+          "mesh": "Ammo_Bustle#0_LOD7",
+          "deviation_mm": 233.66335
+        }
+      ]
+    },
+    "Ammo_Floor_L#0": {
+      "radius_m": 0.737801,
+      "rungs": [
+        {
+          "mesh": "Ammo_Floor_L#0_LOD7",
+          "deviation_mm": 170.000017
+        }
+      ]
+    },
+    "Ammo_Floor_R#0": {
+      "radius_m": 0.737801,
+      "rungs": [
+        {
+          "mesh": "Ammo_Floor_L#0_LOD7",
+          "deviation_mm": 170.000017
+        }
+      ]
+    },
+    "Arm_L_0#0": {
+      "radius_m": 0.512858,
+      "rungs": [
+        {
+          "mesh": "Arm_L_0#0_LOD1",
+          "deviation_mm": 3.688513
+        },
+        {
+          "mesh": "Arm_L_0#0_LOD3",
+          "deviation_mm": 14.156398
+        },
+        {
+          "mesh": "Arm_L_0#0_LOD4",
+          "deviation_mm": 25.862765
+        }
+      ]
+    },
+    "Arm_L_1#0": {
+      "radius_m": 0.517028,
+      "rungs": [
+        {
+          "mesh": "Arm_L_1#0_LOD1",
+          "deviation_mm": 3.494513
+        },
+        {
+          "mesh": "Arm_L_1#0_LOD2",
+          "deviation_mm": 6.811277
+        },
+        {
+          "mesh": "Arm_L_1#0_LOD4",
+          "deviation_mm": 23.000035
+        }
+      ]
+    },
+    "Arm_L_2#0": {
+      "radius_m": 0.517028,
+      "rungs": [
+        {
+          "mesh": "Arm_L_2#0_LOD1",
+          "deviation_mm": 3.569665
+        },
+        {
+          "mesh": "Arm_L_2#0_LOD3",
+          "deviation_mm": 10.296306
+        },
+        {
+          "mesh": "Arm_L_2#0_LOD4",
+          "deviation_mm": 23.633871
+        }
+      ]
+    },
+    "Arm_L_3#0": {
+      "radius_m": 0.512874,
+      "rungs": [
+        {
+          "mesh": "Arm_L_3#0_LOD1",
+          "deviation_mm": 3.561748
+        },
+        {
+          "mesh": "Arm_L_3#0_LOD2",
+          "deviation_mm": 7.001456
+        },
+        {
+          "mesh": "Arm_L_3#0_LOD3",
+          "deviation_mm": 15.472988
+        },
+        {
+          "mesh": "Arm_L_3#0_LOD4",
+          "deviation_mm": 24.933276
+        }
+      ]
+    },
+    "Arm_L_4#0": {
+      "radius_m": 0.512858,
+      "rungs": [
+        {
+          "mesh": "Arm_L_4#0_LOD1",
+          "deviation_mm": 3.555482
+        },
+        {
+          "mesh": "Arm_L_4#0_LOD2",
+          "deviation_mm": 6.974796
+        },
+        {
+          "mesh": "Arm_L_4#0_LOD3",
+          "deviation_mm": 13.937975
+        }
+      ]
+    },
+    "Arm_R_0#0": {
+      "radius_m": 0.510587,
+      "rungs": [
+        {
+          "mesh": "Arm_R_0#0_LOD1",
+          "deviation_mm": 3.688513
+        },
+        {
+          "mesh": "Arm_R_0#0_LOD3",
+          "deviation_mm": 14.25745
+        },
+        {
+          "mesh": "Arm_R_0#0_LOD4",
+          "deviation_mm": 25.759731
+        }
+      ]
+    },
+    "Arm_R_1#0": {
+      "radius_m": 0.515106,
+      "rungs": [
+        {
+          "mesh": "Arm_R_1#0_LOD1",
+          "deviation_mm": 3.554923
+        },
+        {
+          "mesh": "Arm_R_1#0_LOD3",
+          "deviation_mm": 13.849993
+        },
+        {
+          "mesh": "Arm_R_1#0_LOD5",
+          "deviation_mm": 34.926666
+        }
+      ]
+    },
+    "Arm_R_2#0": {
+      "radius_m": 0.515106,
+      "rungs": [
+        {
+          "mesh": "Arm_R_2#0_LOD1",
+          "deviation_mm": 3.56175
+        },
+        {
+          "mesh": "Arm_R_2#0_LOD3",
+          "deviation_mm": 14.060334
+        },
+        {
+          "mesh": "Arm_R_2#0_LOD4",
+          "deviation_mm": 26.909125
+        }
+      ]
+    },
+    "Arm_R_3#0": {
+      "radius_m": 0.512874,
+      "rungs": [
+        {
+          "mesh": "Arm_R_3#0_LOD1",
+          "deviation_mm": 3.554922
+        },
+        {
+          "mesh": "Arm_R_3#0_LOD2",
+          "deviation_mm": 6.966958
+        },
+        {
+          "mesh": "Arm_R_3#0_LOD3",
+          "deviation_mm": 14.060348
+        },
+        {
+          "mesh": "Arm_R_3#0_LOD4",
+          "deviation_mm": 24.362484
+        }
+      ]
+    },
+    "Arm_R_4#0": {
+      "radius_m": 0.510587,
+      "rungs": [
+        {
+          "mesh": "Arm_R_4#0_LOD1",
+          "deviation_mm": 3.561731
+        },
+        {
+          "mesh": "Arm_R_4#0_LOD3",
+          "deviation_mm": 13.81816
+        },
+        {
+          "mesh": "Arm_R_4#0_LOD4",
+          "deviation_mm": 22.023057
+        }
+      ]
+    },
+    "BowGunner#0": {
+      "radius_m": 0.430116,
+      "rungs": [
+        {
+          "mesh": "BowGunner#0_LOD7",
+          "deviation_mm": 236.549369
+        }
+      ]
+    },
+    "Breech#0": {
+      "radius_m": 0.672859,
+      "rungs": [
+        {
+          "mesh": "Breech#0_LOD1",
+          "deviation_mm": 3.307013
+        },
+        {
+          "mesh": "Breech#0_LOD2",
+          "deviation_mm": 7.365989
+        },
+        {
+          "mesh": "Breech#0_LOD3",
+          "deviation_mm": 13.0699
+        },
+        {
+          "mesh": "Breech#0_LOD5",
+          "deviation_mm": 49.86903
+        },
+        {
+          "mesh": "Breech#0_LOD7",
+          "deviation_mm": 126.833711
+        }
+      ]
+    },
+    "Coax_MG_Barrel#0": {
+      "radius_m": 0.151352,
+      "rungs": [
+        {
+          "mesh": "Coax_MG_Barrel#0_LOD1",
+          "deviation_mm": 3.712208
+        }
+      ]
+    },
+    "Coax_MG_Body#0": {
+      "radius_m": 0.307108,
+      "rungs": [
+        {
+          "mesh": "Coax_MG_Body#0_LOD1",
+          "deviation_mm": 3.451394
+        },
+        {
+          "mesh": "Coax_MG_Body#0_LOD4",
+          "deviation_mm": 29.85318
+        }
+      ]
+    },
+    "Coax_MG_Shield#0": {
+      "radius_m": 0.158016,
+      "rungs": [
+        {
+          "mesh": "Coax_MG_Shield#0_LOD1",
+          "deviation_mm": 3.877537
+        },
+        {
+          "mesh": "Coax_MG_Shield#0_LOD3",
+          "deviation_mm": 12.66844
+        },
+        {
+          "mesh": "Coax_MG_Shield#0_LOD5",
+          "deviation_mm": 51.513561
+        }
+      ]
+    },
+    "Commander#0": {
+      "radius_m": 0.430116,
+      "rungs": [
+        {
+          "mesh": "Commander#0_LOD7",
+          "deviation_mm": 236.549348
+        }
+      ]
+    },
+    "Commander_Cupola#0": {
+      "radius_m": 0.451548,
+      "rungs": [
+        {
+          "mesh": "Commander_Cupola#0_LOD1",
+          "deviation_mm": 3.72358
+        },
+        {
+          "mesh": "Commander_Cupola#0_LOD3",
+          "deviation_mm": 13.513338
+        },
+        {
+          "mesh": "Commander_Cupola#0_LOD5",
+          "deviation_mm": 62.670675
+        },
+        {
+          "mesh": "Commander_Cupola#0_LOD6",
+          "deviation_mm": 123.539437
+        }
+      ]
+    },
+    "Commander_Cupola_Race#0": {
+      "radius_m": 0.3478,
+      "rungs": [
+        {
+          "mesh": "Commander_Cupola_Race#0_LOD1",
+          "deviation_mm": 3.101212
+        },
+        {
+          "mesh": "Commander_Cupola_Race#0_LOD2",
+          "deviation_mm": 7.480452
+        },
+        {
+          "mesh": "Commander_Cupola_Race#0_LOD4",
+          "deviation_mm": 24.610896
+        }
+      ]
+    },
+    "Commander_Cupola_Roof#0": {
+      "radius_m": 0.413894,
+      "rungs": [
+        {
+          "mesh": "Commander_Cupola_Roof#0_LOD1",
+          "deviation_mm": 3.511447
+        },
+        {
+          "mesh": "Commander_Cupola_Roof#0_LOD3",
+          "deviation_mm": 12.934834
+        },
+        {
+          "mesh": "Commander_Cupola_Roof#0_LOD4",
+          "deviation_mm": 25.500947
+        },
+        {
+          "mesh": "Commander_Cupola_Roof#0_LOD6",
+          "deviation_mm": 87.176571
+        }
+      ]
+    },
+    "Commander_Cupola_Slit_Glass#0": {
+      "radius_m": 0.427201,
+      "rungs": [
+        {
+          "mesh": "Commander_Cupola_Slit_Glass#0_LOD2",
+          "deviation_mm": 7.506517
+        },
+        {
+          "mesh": "Commander_Cupola_Slit_Glass#0_LOD3",
+          "deviation_mm": 11.672647
+        }
+      ]
+    },
+    "Commander_Cupola_Slits#0": {
+      "radius_m": 0.439335,
+      "rungs": [
+        {
+          "mesh": "Commander_Cupola_Slits#0_LOD1",
+          "deviation_mm": 2.268505
+        },
+        {
+          "mesh": "Commander_Cupola_Slits#0_LOD3",
+          "deviation_mm": 9.551394
+        }
+      ]
+    },
+    "Commander_Hatch#0": {
+      "radius_m": 0.459905,
+      "rungs": [
+        {
+          "mesh": "Commander_Hatch#0_LOD1",
+          "deviation_mm": 3.866152
+        },
+        {
+          "mesh": "Commander_Hatch#0_LOD2",
+          "deviation_mm": 8.242237
+        },
+        {
+          "mesh": "Commander_Hatch#0_LOD3",
+          "deviation_mm": 14.930973
+        },
+        {
+          "mesh": "Commander_Hatch#0_LOD4",
+          "deviation_mm": 28.778757
+        },
+        {
+          "mesh": "Commander_Hatch#0_LOD6",
+          "deviation_mm": 101.791853
+        }
+      ]
+    },
+    "Commander_Hatch_Handle#0": {
+      "radius_m": 0.089417,
+      "rungs": [
+        {
+          "mesh": "Commander_Hatch_Handle#0_LOD1",
+          "deviation_mm": 3.30789
+        },
+        {
+          "mesh": "Commander_Hatch_Handle#0_LOD2",
+          "deviation_mm": 7.475641
+        }
+      ]
+    },
+    "Commander_Hatch_Hinges#0": {
+      "radius_m": 0.252301,
+      "rungs": [
+        {
+          "mesh": "Commander_Hatch_Hinges#0_LOD1",
+          "deviation_mm": 2.905418
+        },
+        {
+          "mesh": "Commander_Hatch_Hinges#0_LOD2",
+          "deviation_mm": 5.883925
+        },
+        {
+          "mesh": "Commander_Hatch_Hinges#0_LOD3",
+          "deviation_mm": 8.775384
+        }
+      ]
+    },
+    "Deck_Fan_Mesh#0": {
+      "radius_m": 0.749257,
+      "rungs": [
+        {
+          "mesh": "Deck_Fan_Mesh#0_LOD1",
+          "deviation_mm": 3.162274
+        }
+      ]
+    },
+    "Deck_Fan_Mesh_Frame#0": {
+      "radius_m": 0.788254,
+      "rungs": [
+        {
+          "mesh": "Deck_Fan_Mesh_Frame#0_LOD2",
+          "deviation_mm": 6.632261
+        }
+      ]
+    },
+    "Deck_Grille_Inner_L#0": {
+      "radius_m": 0.546697,
+      "rungs": [
+        {
+          "mesh": "Deck_Grille_Inner_L#0_LOD1",
+          "deviation_mm": 3.328197
+        }
+      ]
+    },
+    "Deck_Grille_Inner_R#0": {
+      "radius_m": 0.546697,
+      "rungs": [
+        {
+          "mesh": "Deck_Grille_Inner_R#0_LOD1",
+          "deviation_mm": 3.328197
+        }
+      ]
+    },
+    "Deck_Grille_Outer_L#0": {
+      "radius_m": 0.547488,
+      "rungs": [
+        {
+          "mesh": "Deck_Grille_Outer_L#0_LOD1",
+          "deviation_mm": 3.328182
+        }
+      ]
+    },
+    "Deck_Grille_Outer_R#0": {
+      "radius_m": 0.547488,
+      "rungs": [
+        {
+          "mesh": "Deck_Grille_Outer_R#0_LOD1",
+          "deviation_mm": 3.328171
+        }
+      ]
+    },
+    "Deck_Handles#0": {
+      "radius_m": 0.700134,
+      "rungs": [
+        {
+          "mesh": "Deck_Handles#0_LOD1",
+          "deviation_mm": 3.465451
+        },
+        {
+          "mesh": "Deck_Handles#0_LOD3",
+          "deviation_mm": 14.544051
+        },
+        {
+          "mesh": "Deck_Handles#0_LOD5",
+          "deviation_mm": 49.978026
+        }
+      ]
+    },
+    "Deck_Hinges#0": {
+      "radius_m": 0.912012,
+      "rungs": [
+        {
+          "mesh": "Deck_Hinges#0_LOD1",
+          "deviation_mm": 3.5
+        },
+        {
+          "mesh": "Deck_Hinges#0_LOD2",
+          "deviation_mm": 5.471347
+        }
+      ]
+    },
+    "Deck_Louvres#0": {
+      "radius_m": 1.112105,
+      "rungs": [
+        {
+          "mesh": "Deck_Louvres#0_LOD1",
+          "deviation_mm": 2.008611
+        }
+      ]
+    },
+    "Driver#0": {
+      "radius_m": 0.430116,
+      "rungs": [
+        {
+          "mesh": "Driver#0_LOD7",
+          "deviation_mm": 236.549333
+        }
+      ]
+    },
+    "Driver_Hatch#0": {
+      "radius_m": 0.412828,
+      "rungs": [
+        {
+          "mesh": "Driver_Hatch#0_LOD1",
+          "deviation_mm": 3.362922
+        },
+        {
+          "mesh": "Driver_Hatch#0_LOD4",
+          "deviation_mm": 30.910192
+        },
+        {
+          "mesh": "Driver_Hatch#0_LOD5",
+          "deviation_mm": 46.566725
+        }
+      ]
+    },
+    "Driver_Hatch_Hinge#0": {
+      "radius_m": 0.272985,
+      "rungs": [
+        {
+          "mesh": "Driver_Hatch_Hinge#0_LOD1",
+          "deviation_mm": 3.633249
+        },
+        {
+          "mesh": "Driver_Hatch_Hinge#0_LOD4",
+          "deviation_mm": 16.401774
+        }
+      ]
+    },
+    "Driver_Hatch_Locks#0": {
+      "radius_m": 0.219177,
+      "rungs": [
+        {
+          "mesh": "Driver_Hatch_Locks#0_LOD1",
+          "deviation_mm": 2.638855
+        },
+        {
+          "mesh": "Driver_Hatch_Locks#0_LOD2",
+          "deviation_mm": 6.203937
+        },
+        {
+          "mesh": "Driver_Hatch_Locks#0_LOD3",
+          "deviation_mm": 10.551146
+        }
+      ]
+    },
+    "Driver_Hatch_Periscope_Covers#0": {
+      "radius_m": 0.244496,
+      "rungs": [
+        {
+          "mesh": "Driver_Hatch_Periscope_Covers#0_LOD2",
+          "deviation_mm": 5.86395
+        },
+        {
+          "mesh": "Driver_Hatch_Periscope_Covers#0_LOD5",
+          "deviation_mm": 32.983537
+        }
+      ]
+    },
+    "Engine#0": {
+      "radius_m": 0.974439,
+      "rungs": [
+        {
+          "mesh": "Engine#0_LOD8",
+          "deviation_mm": 415.757656
+        }
+      ]
+    },
+    "Engine_Hatch#0": {
+      "radius_m": 0.490432,
+      "rungs": [
+        {
+          "mesh": "Engine_Hatch#0_LOD1",
+          "deviation_mm": 1.951581
+        },
+        {
+          "mesh": "Engine_Hatch#0_LOD2",
+          "deviation_mm": 7.600973
+        },
+        {
+          "mesh": "Engine_Hatch#0_LOD3",
+          "deviation_mm": 10.342459
+        },
+        {
+          "mesh": "Engine_Hatch#0_LOD4",
+          "deviation_mm": 17.140878
+        }
+      ]
+    },
+    "Exhaust_Bolts_L#0": {
+      "radius_m": 0.218028,
+      "rungs": [
+        {
+          "mesh": "Exhaust_Bolts_L#0_LOD2",
+          "deviation_mm": 7.060792
+        },
+        {
+          "mesh": "Exhaust_Bolts_L#0_LOD3",
+          "deviation_mm": 9.133126
+        }
+      ]
+    },
+    "Exhaust_Bolts_R#0": {
+      "radius_m": 0.218028,
+      "rungs": [
+        {
+          "mesh": "Exhaust_Bolts_R#0_LOD2",
+          "deviation_mm": 7.060792
+        },
+        {
+          "mesh": "Exhaust_Bolts_R#0_LOD3",
+          "deviation_mm": 9.133103
+        }
+      ]
+    },
+    "Exhaust_Cover_L#0": {
+      "radius_m": 0.243066,
+      "rungs": [
+        {
+          "mesh": "Exhaust_Cover_L#0_LOD2",
+          "deviation_mm": 7.064328
+        },
+        {
+          "mesh": "Exhaust_Cover_L#0_LOD3",
+          "deviation_mm": 15.542628
+        },
+        {
+          "mesh": "Exhaust_Cover_L#0_LOD4",
+          "deviation_mm": 26.275235
+        },
+        {
+          "mesh": "Exhaust_Cover_L#0_LOD6",
+          "deviation_mm": 83.866182
+        }
+      ]
+    },
+    "Exhaust_Cover_R#0": {
+      "radius_m": 0.243066,
+      "rungs": [
+        {
+          "mesh": "Exhaust_Cover_R#0_LOD2",
+          "deviation_mm": 7.06432
+        },
+        {
+          "mesh": "Exhaust_Cover_R#0_LOD4",
+          "deviation_mm": 26.225383
+        },
+        {
+          "mesh": "Exhaust_Cover_R#0_LOD5",
+          "deviation_mm": 51.279407
+        },
+        {
+          "mesh": "Exhaust_Cover_R#0_LOD7",
+          "deviation_mm": 173.411537
+        }
+      ]
+    },
+    "Exhaust_Pipe_L#0": {
+      "radius_m": 0.165467,
+      "rungs": [
+        {
+          "mesh": "Exhaust_Pipe_L#0_LOD1",
+          "deviation_mm": 2.722295
+        },
+        {
+          "mesh": "Exhaust_Pipe_L#0_LOD3",
+          "deviation_mm": 10.849023
+        },
+        {
+          "mesh": "Exhaust_Pipe_L#0_LOD4",
+          "deviation_mm": 29.679479
+        }
+      ]
+    },
+    "Exhaust_Pipe_R#0": {
+      "radius_m": 0.167762,
+      "rungs": [
+        {
+          "mesh": "Exhaust_Pipe_R#0_LOD1",
+          "deviation_mm": 2.722293
+        },
+        {
+          "mesh": "Exhaust_Pipe_R#0_LOD3",
+          "deviation_mm": 12.630279
+        },
+        {
+          "mesh": "Exhaust_Pipe_R#0_LOD5",
+          "deviation_mm": 47.185007
+        }
+      ]
+    },
+    "Fender_Front_L#0": {
+      "radius_m": 0.595993,
+      "rungs": [
+        {
+          "mesh": "Fender_Front_L#0_LOD1",
+          "deviation_mm": 3.232623
+        },
+        {
+          "mesh": "Fender_Front_L#0_LOD4",
+          "deviation_mm": 27.780845
+        },
+        {
+          "mesh": "Fender_Front_L#0_LOD7",
+          "deviation_mm": 218.492627
+        }
+      ]
+    },
+    "Fender_Front_R#0": {
+      "radius_m": 0.595993,
+      "rungs": [
+        {
+          "mesh": "Fender_Front_R#0_LOD1",
+          "deviation_mm": 3.232623
+        },
+        {
+          "mesh": "Fender_Front_R#0_LOD4",
+          "deviation_mm": 27.745888
+        },
+        {
+          "mesh": "Fender_Front_R#0_LOD7",
+          "deviation_mm": 218.492627
+        }
+      ]
+    },
+    "Fender_Front_Ridge_L#0": {
+      "radius_m": 0.116936,
+      "rungs": [
+        {
+          "mesh": "Fender_Front_Ridge_L#0_LOD3",
+          "deviation_mm": 11.469767
+        }
+      ]
+    },
+    "Fender_Front_Ridge_R#0": {
+      "radius_m": 0.116936,
+      "rungs": [
+        {
+          "mesh": "Fender_Front_Ridge_R#0_LOD3",
+          "deviation_mm": 11.469767
+        }
+      ]
+    },
+    "Fender_Middle_L#0": {
+      "radius_m": 2.401798,
+      "rungs": [
+        {
+          "mesh": "Fender_Middle_L#0_LOD1",
+          "deviation_mm": 2.79733
+        },
+        {
+          "mesh": "Fender_Middle_L#0_LOD3",
+          "deviation_mm": 14.447404
+        }
+      ]
+    },
+    "Fender_Middle_R#0": {
+      "radius_m": 2.401798,
+      "rungs": [
+        {
+          "mesh": "Fender_Middle_R#0_LOD1",
+          "deviation_mm": 2.79733
+        },
+        {
+          "mesh": "Fender_Middle_R#0_LOD3",
+          "deviation_mm": 14.447404
+        }
+      ]
+    },
+    "Fender_Rear_L#0": {
+      "radius_m": 0.361961,
+      "rungs": [
+        {
+          "mesh": "Fender_Rear_L#0_LOD1",
+          "deviation_mm": 3.158283
+        },
+        {
+          "mesh": "Fender_Rear_L#0_LOD3",
+          "deviation_mm": 15.020016
+        },
+        {
+          "mesh": "Fender_Rear_L#0_LOD5",
+          "deviation_mm": 36.739354
+        },
+        {
+          "mesh": "Fender_Rear_L#0_LOD6",
+          "deviation_mm": 89.447364
+        }
+      ]
+    },
+    "Fender_Rear_R#0": {
+      "radius_m": 0.361961,
+      "rungs": [
+        {
+          "mesh": "Fender_Rear_R#0_LOD1",
+          "deviation_mm": 3.158284
+        },
+        {
+          "mesh": "Fender_Rear_R#0_LOD3",
+          "deviation_mm": 15.006045
+        },
+        {
+          "mesh": "Fender_Rear_R#0_LOD5",
+          "deviation_mm": 36.739354
+        },
+        {
+          "mesh": "Fender_Rear_R#0_LOD6",
+          "deviation_mm": 89.447364
+        }
+      ]
+    },
+    "Fender_Seals_L#0": {
+      "radius_m": 2.475957,
+      "rungs": [
+        {
+          "mesh": "Fender_Seals_L#0_LOD1",
+          "deviation_mm": 3.568031
+        },
+        {
+          "mesh": "Fender_Seals_L#0_LOD6",
+          "deviation_mm": 79.342015
+        }
+      ]
+    },
+    "Fender_Seals_R#0": {
+      "radius_m": 2.475957,
+      "rungs": [
+        {
+          "mesh": "Fender_Seals_R#0_LOD1",
+          "deviation_mm": 3.568031
+        },
+        {
+          "mesh": "Fender_Seals_R#0_LOD6",
+          "deviation_mm": 79.34221
+        }
+      ]
+    },
+    "Final_Drive_Bolts_L#0": {
+      "radius_m": 0.261396,
+      "rungs": [
+        {
+          "mesh": "Final_Drive_Bolts_L#0_LOD2",
+          "deviation_mm": 7.45997
+        },
+        {
+          "mesh": "Final_Drive_Bolts_L#0_LOD3",
+          "deviation_mm": 9.498768
+        }
+      ]
+    },
+    "Final_Drive_Bolts_R#0": {
+      "radius_m": 0.261396,
+      "rungs": [
+        {
+          "mesh": "Final_Drive_Bolts_R#0_LOD2",
+          "deviation_mm": 6.924908
+        },
+        {
+          "mesh": "Final_Drive_Bolts_R#0_LOD3",
+          "deviation_mm": 9.498768
+        }
+      ]
+    },
+    "Final_Drive_L#0": {
+      "radius_m": 0.375533,
+      "rungs": [
+        {
+          "mesh": "Final_Drive_L#0_LOD1",
+          "deviation_mm": 3.528977
+        },
+        {
+          "mesh": "Final_Drive_L#0_LOD3",
+          "deviation_mm": 14.238704
+        },
+        {
+          "mesh": "Final_Drive_L#0_LOD4",
+          "deviation_mm": 31.079154
+        },
+        {
+          "mesh": "Final_Drive_L#0_LOD5",
+          "deviation_mm": 59.351899
+        },
+        {
+          "mesh": "Final_Drive_L#0_LOD6",
+          "deviation_mm": 120.846314
+        }
+      ]
+    },
+    "Final_Drive_R#0": {
+      "radius_m": 0.377055,
+      "rungs": [
+        {
+          "mesh": "Final_Drive_R#0_LOD1",
+          "deviation_mm": 3.52851
+        },
+        {
+          "mesh": "Final_Drive_R#0_LOD3",
+          "deviation_mm": 14.229087
+        },
+        {
+          "mesh": "Final_Drive_R#0_LOD4",
+          "deviation_mm": 30.6231
+        },
+        {
+          "mesh": "Final_Drive_R#0_LOD6",
+          "deviation_mm": 118.342607
+        }
+      ]
+    },
+    "Final_Drive_Shaft_L#0": {
+      "radius_m": 0.227419,
+      "rungs": [
+        {
+          "mesh": "Final_Drive_Shaft_L#0_LOD1",
+          "deviation_mm": 2.923277
+        },
+        {
+          "mesh": "Final_Drive_Shaft_L#0_LOD2",
+          "deviation_mm": 7.206772
+        },
+        {
+          "mesh": "Final_Drive_Shaft_L#0_LOD3",
+          "deviation_mm": 15.004842
+        },
+        {
+          "mesh": "Final_Drive_Shaft_L#0_LOD5",
+          "deviation_mm": 59.270628
+        }
+      ]
+    },
+    "Final_Drive_Shaft_R#0": {
+      "radius_m": 0.227419,
+      "rungs": [
+        {
+          "mesh": "Final_Drive_Shaft_R#0_LOD1",
+          "deviation_mm": 2.923277
+        },
+        {
+          "mesh": "Final_Drive_Shaft_R#0_LOD2",
+          "deviation_mm": 7.206772
+        },
+        {
+          "mesh": "Final_Drive_Shaft_R#0_LOD3",
+          "deviation_mm": 15.004841
+        },
+        {
+          "mesh": "Final_Drive_Shaft_R#0_LOD5",
+          "deviation_mm": 59.270632
+        }
+      ]
+    },
+    "Fuel_Tank_Brackets_L_Rear#0": {
+      "radius_m": 0.351347,
+      "rungs": [
+        {
+          "mesh": "Fuel_Tank_Brackets_L_Rear#0_LOD1",
+          "deviation_mm": 3.378985
+        },
+        {
+          "mesh": "Fuel_Tank_Brackets_L_Rear#0_LOD3",
+          "deviation_mm": 13.3838
+        }
+      ]
+    },
+    "Fuel_Tank_Brackets_R_Front#0": {
+      "radius_m": 0.348626,
+      "rungs": [
+        {
+          "mesh": "Fuel_Tank_Brackets_R_Front#0_LOD1",
+          "deviation_mm": 3.378985
+        },
+        {
+          "mesh": "Fuel_Tank_Brackets_R_Front#0_LOD3",
+          "deviation_mm": 13.413938
+        }
+      ]
+    },
+    "Fuel_Tank_Brackets_R_Rear#0": {
+      "radius_m": 0.353164,
+      "rungs": [
+        {
+          "mesh": "Fuel_Tank_Brackets_R_Rear#0_LOD1",
+          "deviation_mm": 3.378985
+        },
+        {
+          "mesh": "Fuel_Tank_Brackets_R_Rear#0_LOD3",
+          "deviation_mm": 13.413935
+        }
+      ]
+    },
+    "Fuel_Tank_L_Rear#0": {
+      "radius_m": 0.539773,
+      "rungs": [
+        {
+          "mesh": "Fuel_Tank_L_Rear#0_LOD1",
+          "deviation_mm": 3.344022
+        },
+        {
+          "mesh": "Fuel_Tank_L_Rear#0_LOD2",
+          "deviation_mm": 7.246417
+        },
+        {
+          "mesh": "Fuel_Tank_L_Rear#0_LOD4",
+          "deviation_mm": 23.214024
+        }
+      ]
+    },
+    "Fuel_Tank_R_Front#0": {
+      "radius_m": 0.554517,
+      "rungs": [
+        {
+          "mesh": "Fuel_Tank_R_Front#0_LOD1",
+          "deviation_mm": 3.212294
+        },
+        {
+          "mesh": "Fuel_Tank_R_Front#0_LOD2",
+          "deviation_mm": 7.244335
+        },
+        {
+          "mesh": "Fuel_Tank_R_Front#0_LOD3",
+          "deviation_mm": 13.57581
+        },
+        {
+          "mesh": "Fuel_Tank_R_Front#0_LOD4",
+          "deviation_mm": 23.271129
+        }
+      ]
+    },
+    "Fuel_Tank_R_Rear#0": {
+      "radius_m": 0.554517,
+      "rungs": [
+        {
+          "mesh": "Fuel_Tank_R_Rear#0_LOD1",
+          "deviation_mm": 2.843973
+        },
+        {
+          "mesh": "Fuel_Tank_R_Rear#0_LOD2",
+          "deviation_mm": 7.244338
+        },
+        {
+          "mesh": "Fuel_Tank_R_Rear#0_LOD3",
+          "deviation_mm": 13.682314
+        },
+        {
+          "mesh": "Fuel_Tank_R_Rear#0_LOD4",
+          "deviation_mm": 23.253194
+        }
+      ]
+    },
+    "Fuel_Tank_Straps_L_Rear#0": {
+      "radius_m": 0.361536,
+      "rungs": [
+        {
+          "mesh": "Fuel_Tank_Straps_L_Rear#0_LOD1",
+          "deviation_mm": 3.531968
+        },
+        {
+          "mesh": "Fuel_Tank_Straps_L_Rear#0_LOD3",
+          "deviation_mm": 8.519776
+        },
+        {
+          "mesh": "Fuel_Tank_Straps_L_Rear#0_LOD5",
+          "deviation_mm": 53.996203
+        },
+        {
+          "mesh": "Fuel_Tank_Straps_L_Rear#0_LOD7",
+          "deviation_mm": 245.753661
+        }
+      ]
+    },
+    "Fuel_Tank_Straps_R_Front#0": {
+      "radius_m": 0.372121,
+      "rungs": [
+        {
+          "mesh": "Fuel_Tank_Straps_R_Front#0_LOD1",
+          "deviation_mm": 3.536155
+        },
+        {
+          "mesh": "Fuel_Tank_Straps_R_Front#0_LOD2",
+          "deviation_mm": 7.300726
+        },
+        {
+          "mesh": "Fuel_Tank_Straps_R_Front#0_LOD5",
+          "deviation_mm": 52.289109
+        },
+        {
+          "mesh": "Fuel_Tank_Straps_R_Front#0_LOD6",
+          "deviation_mm": 102.204155
+        },
+        {
+          "mesh": "Fuel_Tank_Straps_R_Front#0_LOD7",
+          "deviation_mm": 200.301096
+        }
+      ]
+    },
+    "Fuel_Tank_Straps_R_Rear#0": {
+      "radius_m": 0.375551,
+      "rungs": [
+        {
+          "mesh": "Fuel_Tank_Straps_R_Rear#0_LOD1",
+          "deviation_mm": 3.536155
+        },
+        {
+          "mesh": "Fuel_Tank_Straps_R_Rear#0_LOD2",
+          "deviation_mm": 7.300726
+        },
+        {
+          "mesh": "Fuel_Tank_Straps_R_Rear#0_LOD5",
+          "deviation_mm": 52.289109
+        },
+        {
+          "mesh": "Fuel_Tank_Straps_R_Rear#0_LOD6",
+          "deviation_mm": 102.204155
+        },
+        {
+          "mesh": "Fuel_Tank_Straps_R_Rear#0_LOD7",
+          "deviation_mm": 200.301096
+        }
+      ]
+    },
+    "Grab_Rails_L#0": {
+      "radius_m": 1.128019,
+      "rungs": [
+        {
+          "mesh": "Grab_Rails_L#0_LOD1",
+          "deviation_mm": 3.600402
+        },
+        {
+          "mesh": "Grab_Rails_L#0_LOD2",
+          "deviation_mm": 6.204206
+        },
+        {
+          "mesh": "Grab_Rails_L#0_LOD3",
+          "deviation_mm": 10.449502
+        },
+        {
+          "mesh": "Grab_Rails_L#0_LOD4",
+          "deviation_mm": 22.286196
+        }
+      ]
+    },
+    "Grab_Rails_R#0": {
+      "radius_m": 1.127922,
+      "rungs": [
+        {
+          "mesh": "Grab_Rails_R#0_LOD1",
+          "deviation_mm": 3.603023
+        },
+        {
+          "mesh": "Grab_Rails_R#0_LOD2",
+          "deviation_mm": 6.193412
+        },
+        {
+          "mesh": "Grab_Rails_R#0_LOD3",
+          "deviation_mm": 10.449504
+        },
+        {
+          "mesh": "Grab_Rails_R#0_LOD4",
+          "deviation_mm": 22.286189
+        }
+      ]
+    },
+    "Gun_Mantlet#0": {
+      "radius_m": 0.481352,
+      "rungs": [
+        {
+          "mesh": "Gun_Mantlet#0_LOD1",
+          "deviation_mm": 3.13878
+        },
+        {
+          "mesh": "Gun_Mantlet#0_LOD2",
+          "deviation_mm": 6.921653
+        },
+        {
+          "mesh": "Gun_Mantlet#0_LOD3",
+          "deviation_mm": 14.551136
+        },
+        {
+          "mesh": "Gun_Mantlet#0_LOD6",
+          "deviation_mm": 112.124606
+        }
+      ]
+    },
+    "Gun_Mantlet_Bolts#0": {
+      "radius_m": 0.204905,
+      "rungs": [
+        {
+          "mesh": "Gun_Mantlet_Bolts#0_LOD1",
+          "deviation_mm": 1.093678
+        },
+        {
+          "mesh": "Gun_Mantlet_Bolts#0_LOD2",
+          "deviation_mm": 4.600829
+        },
+        {
+          "mesh": "Gun_Mantlet_Bolts#0_LOD3",
+          "deviation_mm": 13.741844
+        }
+      ]
+    },
+    "Gun_Mantlet_Sleeve#0": {
+      "radius_m": 0.262146,
+      "rungs": [
+        {
+          "mesh": "Gun_Mantlet_Sleeve#0_LOD1",
+          "deviation_mm": 3.807323
+        },
+        {
+          "mesh": "Gun_Mantlet_Sleeve#0_LOD3",
+          "deviation_mm": 13.028182
+        },
+        {
+          "mesh": "Gun_Mantlet_Sleeve#0_LOD4",
+          "deviation_mm": 25.548286
+        },
+        {
+          "mesh": "Gun_Mantlet_Sleeve#0_LOD5",
+          "deviation_mm": 49.335616
+        },
+        {
+          "mesh": "Gun_Mantlet_Sleeve#0_LOD6",
+          "deviation_mm": 85.848849
+        }
+      ]
+    },
+    "Gun_Opening_Cover#0": {
+      "radius_m": 0.441432,
+      "rungs": [
+        {
+          "mesh": "Gun_Opening_Cover#0_LOD1",
+          "deviation_mm": 3.406548
+        },
+        {
+          "mesh": "Gun_Opening_Cover#0_LOD2",
+          "deviation_mm": 6.29617
+        },
+        {
+          "mesh": "Gun_Opening_Cover#0_LOD3",
+          "deviation_mm": 8.707843
+        }
+      ]
+    },
+    "Gunner#0": {
+      "radius_m": 0.430116,
+      "rungs": [
+        {
+          "mesh": "Gunner#0_LOD7",
+          "deviation_mm": 236.549355
+        }
+      ]
+    },
+    "Gunner_Telescope#0": {
+      "radius_m": 0.116298,
+      "rungs": [
+        {
+          "mesh": "Gunner_Telescope#0_LOD1",
+          "deviation_mm": 3.306265
+        },
+        {
+          "mesh": "Gunner_Telescope#0_LOD2",
+          "deviation_mm": 6.423941
+        },
+        {
+          "mesh": "Gunner_Telescope#0_LOD3",
+          "deviation_mm": 14.250044
+        },
+        {
+          "mesh": "Gunner_Telescope#0_LOD4",
+          "deviation_mm": 23.262385
+        }
+      ]
+    },
+    "Gunner_Telescope_Glass#0": {
+      "radius_m": 0.020936,
+      "rungs": [
+        {
+          "mesh": "Gunner_Telescope_Glass#0_LOD1",
+          "deviation_mm": 3.132802
+        },
+        {
+          "mesh": "Gunner_Telescope_Glass#0_LOD3",
+          "deviation_mm": 8.090442
+        }
+      ]
+    },
+    "Gunner_Telescope_Shade#0": {
+      "radius_m": 0.164262,
+      "rungs": [
+        {
+          "mesh": "Gunner_Telescope_Shade#0_LOD1",
+          "deviation_mm": 2.892886
+        },
+        {
+          "mesh": "Gunner_Telescope_Shade#0_LOD3",
+          "deviation_mm": 14.100745
+        },
+        {
+          "mesh": "Gunner_Telescope_Shade#0_LOD6",
+          "deviation_mm": 66.678651
+        }
+      ]
+    },
+    "Headlight#0": {
+      "radius_m": 0.125427,
+      "rungs": [
+        {
+          "mesh": "Headlight#0_LOD1",
+          "deviation_mm": 3.061074
+        },
+        {
+          "mesh": "Headlight#0_LOD2",
+          "deviation_mm": 7.634892
+        },
+        {
+          "mesh": "Headlight#0_LOD4",
+          "deviation_mm": 24.359819
+        },
+        {
+          "mesh": "Headlight#0_LOD5",
+          "deviation_mm": 46.917148
+        },
+        {
+          "mesh": "Headlight#0_LOD6",
+          "deviation_mm": 70.07356
+        }
+      ]
+    },
+    "Headlight#1": {
+      "radius_m": 0.118561,
+      "rungs": [
+        {
+          "mesh": "Headlight#1_LOD1",
+          "deviation_mm": 2.48768
+        },
+        {
+          "mesh": "Headlight#1_LOD2",
+          "deviation_mm": 7.385638
+        },
+        {
+          "mesh": "Headlight#1_LOD3",
+          "deviation_mm": 13.276931
+        },
+        {
+          "mesh": "Headlight#1_LOD4",
+          "deviation_mm": 28.20501
+        }
+      ]
+    },
+    "Headlight_Bracket#0": {
+      "radius_m": 0.17781,
+      "rungs": [
+        {
+          "mesh": "Headlight_Bracket#0_LOD1",
+          "deviation_mm": 3.449279
+        },
+        {
+          "mesh": "Headlight_Bracket#0_LOD3",
+          "deviation_mm": 13.765384
+        }
+      ]
+    },
+    "Hull_Bow_Beam#0": {
+      "radius_m": 0.882881,
+      "rungs": [
+        {
+          "mesh": "Hull_Bow_Beam#0_LOD4",
+          "deviation_mm": 22.88921
+        },
+        {
+          "mesh": "Hull_Bow_Beam#0_LOD5",
+          "deviation_mm": 58.573049
+        }
+      ]
+    },
+    "Hull_Bow_Lower#0": {
+      "radius_m": 0.923964,
+      "rungs": [
+        {
+          "mesh": "Hull_Bow_Lower#0_LOD4",
+          "deviation_mm": 29.999986
+        },
+        {
+          "mesh": "Hull_Bow_Lower#0_LOD5",
+          "deviation_mm": 59.991233
+        }
+      ]
+    },
+    "Hull_Bow_Plugs#0": {
+      "radius_m": 0.795104,
+      "rungs": [
+        {
+          "mesh": "Hull_Bow_Plugs#0_LOD1",
+          "deviation_mm": 3.191638
+        },
+        {
+          "mesh": "Hull_Bow_Plugs#0_LOD2",
+          "deviation_mm": 6.312792
+        },
+        {
+          "mesh": "Hull_Bow_Plugs#0_LOD3",
+          "deviation_mm": 12.389442
+        },
+        {
+          "mesh": "Hull_Bow_Plugs#0_LOD4",
+          "deviation_mm": 22.108058
+        }
+      ]
+    },
+    "Hull_Bow_Upper#0": {
+      "radius_m": 1.306361,
+      "rungs": [
+        {
+          "mesh": "Hull_Bow_Upper#0_LOD1",
+          "deviation_mm": 3.425546
+        },
+        {
+          "mesh": "Hull_Bow_Upper#0_LOD4",
+          "deviation_mm": 30.148903
+        },
+        {
+          "mesh": "Hull_Bow_Upper#0_LOD9",
+          "deviation_mm": 498.894474
+        }
+      ]
+    },
+    "Hull_Bump_Stops_L#0": {
+      "radius_m": 1.918774,
+      "rungs": [
+        {
+          "mesh": "Hull_Bump_Stops_L#0_LOD1",
+          "deviation_mm": 3.480824
+        },
+        {
+          "mesh": "Hull_Bump_Stops_L#0_LOD2",
+          "deviation_mm": 4.515189
+        },
+        {
+          "mesh": "Hull_Bump_Stops_L#0_LOD4",
+          "deviation_mm": 28.694073
+        },
+        {
+          "mesh": "Hull_Bump_Stops_L#0_LOD5",
+          "deviation_mm": 53.495549
+        }
+      ]
+    },
+    "Hull_Bump_Stops_R#0": {
+      "radius_m": 1.918774,
+      "rungs": [
+        {
+          "mesh": "Hull_Bump_Stops_R#0_LOD1",
+          "deviation_mm": 3.630654
+        },
+        {
+          "mesh": "Hull_Bump_Stops_R#0_LOD2",
+          "deviation_mm": 4.515188
+        },
+        {
+          "mesh": "Hull_Bump_Stops_R#0_LOD4",
+          "deviation_mm": 28.694076
+        },
+        {
+          "mesh": "Hull_Bump_Stops_R#0_LOD5",
+          "deviation_mm": 53.49556
+        }
+      ]
+    },
+    "Hull_Collider#0": {
+      "radius_m": 3.219203,
+      "rungs": [
+        {
+          "mesh": "Hull_Collider#0_LOD8",
+          "deviation_mm": 451.031387
+        }
+      ]
+    },
+    "Hull_Deck_Centre#0": {
+      "radius_m": 0.700299,
+      "rungs": [
+        {
+          "mesh": "Hull_Deck_Centre#0_LOD1",
+          "deviation_mm": 2.129751
+        },
+        {
+          "mesh": "Hull_Deck_Centre#0_LOD4",
+          "deviation_mm": 18.983313
+        }
+      ]
+    },
+    "Hull_Deck_Fan_Cover#0": {
+      "radius_m": 0.987336,
+      "rungs": [
+        {
+          "mesh": "Hull_Deck_Fan_Cover#0_LOD1",
+          "deviation_mm": 3.41474
+        },
+        {
+          "mesh": "Hull_Deck_Fan_Cover#0_LOD3",
+          "deviation_mm": 12.672694
+        },
+        {
+          "mesh": "Hull_Deck_Fan_Cover#0_LOD4",
+          "deviation_mm": 30.697932
+        },
+        {
+          "mesh": "Hull_Deck_Fan_Cover#0_LOD6",
+          "deviation_mm": 87.769039
+        }
+      ]
+    },
+    "Hull_Deck_Inner#0": {
+      "radius_m": 1.319164,
+      "rungs": [
+        {
+          "mesh": "Hull_Deck_Inner#0_LOD3",
+          "deviation_mm": 14.142156
+        }
+      ]
+    },
+    "Hull_Deck_Side_L#0": {
+      "radius_m": 0.760463,
+      "rungs": [
+        {
+          "mesh": "Hull_Deck_Side_L#0_LOD1",
+          "deviation_mm": 0.240273
+        },
+        {
+          "mesh": "Hull_Deck_Side_L#0_LOD4",
+          "deviation_mm": 30.761079
+        },
+        {
+          "mesh": "Hull_Deck_Side_L#0_LOD7",
+          "deviation_mm": 194.787551
+        }
+      ]
+    },
+    "Hull_Deck_Side_R#0": {
+      "radius_m": 0.760463,
+      "rungs": [
+        {
+          "mesh": "Hull_Deck_Side_R#0_LOD1",
+          "deviation_mm": 0.240273
+        },
+        {
+          "mesh": "Hull_Deck_Side_R#0_LOD4",
+          "deviation_mm": 26.09261
+        },
+        {
+          "mesh": "Hull_Deck_Side_R#0_LOD7",
+          "deviation_mm": 169.727241
+        }
+      ]
+    },
+    "Hull_Engine_Bulkhead#0": {
+      "radius_m": 1.253749,
+      "rungs": [
+        {
+          "mesh": "Hull_Engine_Bulkhead#0_LOD2",
+          "deviation_mm": 6.666667
+        },
+        {
+          "mesh": "Hull_Engine_Bulkhead#0_LOD8",
+          "deviation_mm": 269.04729
+        }
+      ]
+    },
+    "Hull_Floor#0": {
+      "radius_m": 2.577694,
+      "rungs": [
+        {
+          "mesh": "Hull_Floor#0_LOD4",
+          "deviation_mm": 20.167463
+        },
+        {
+          "mesh": "Hull_Floor#0_LOD5",
+          "deviation_mm": 34.490615
+        },
+        {
+          "mesh": "Hull_Floor#0_LOD8",
+          "deviation_mm": 366.033047
+        }
+      ]
+    },
+    "Hull_MG_Ball#0": {
+      "radius_m": 0.148075,
+      "rungs": [
+        {
+          "mesh": "Hull_MG_Ball#0_LOD1",
+          "deviation_mm": 3.692521
+        },
+        {
+          "mesh": "Hull_MG_Ball#0_LOD2",
+          "deviation_mm": 7.232991
+        },
+        {
+          "mesh": "Hull_MG_Ball#0_LOD3",
+          "deviation_mm": 17.089675
+        },
+        {
+          "mesh": "Hull_MG_Ball#0_LOD4",
+          "deviation_mm": 30.017846
+        },
+        {
+          "mesh": "Hull_MG_Ball#0_LOD5",
+          "deviation_mm": 60.158332
+        },
+        {
+          "mesh": "Hull_MG_Ball#0_LOD6",
+          "deviation_mm": 83.788905
+        }
+      ]
+    },
+    "Hull_MG_Barrel#0": {
+      "radius_m": 0.270715,
+      "rungs": [
+        {
+          "mesh": "Hull_MG_Barrel#0_LOD1",
+          "deviation_mm": 3.701223
+        },
+        {
+          "mesh": "Hull_MG_Barrel#0_LOD2",
+          "deviation_mm": 7.371277
+        },
+        {
+          "mesh": "Hull_MG_Barrel#0_LOD4",
+          "deviation_mm": 22.1374
+        }
+      ]
+    },
+    "Hull_MG_Body#0": {
+      "radius_m": 0.263794,
+      "rungs": [
+        {
+          "mesh": "Hull_MG_Body#0_LOD1",
+          "deviation_mm": 3.444425
+        },
+        {
+          "mesh": "Hull_MG_Body#0_LOD4",
+          "deviation_mm": 29.837269
+        }
+      ]
+    },
+    "Hull_MG_Mantlet#0": {
+      "radius_m": 0.33635,
+      "rungs": [
+        {
+          "mesh": "Hull_MG_Mantlet#0_LOD3",
+          "deviation_mm": 12.442259
+        },
+        {
+          "mesh": "Hull_MG_Mantlet#0_LOD4",
+          "deviation_mm": 25.968401
+        },
+        {
+          "mesh": "Hull_MG_Mantlet#0_LOD5",
+          "deviation_mm": 55.29204
+        },
+        {
+          "mesh": "Hull_MG_Mantlet#0_LOD6",
+          "deviation_mm": 84.404143
+        }
+      ]
+    },
+    "Hull_MG_Seat#0": {
+      "radius_m": 0.213581,
+      "rungs": [
+        {
+          "mesh": "Hull_MG_Seat#0_LOD1",
+          "deviation_mm": 2.862352
+        },
+        {
+          "mesh": "Hull_MG_Seat#0_LOD2",
+          "deviation_mm": 7.289552
+        },
+        {
+          "mesh": "Hull_MG_Seat#0_LOD5",
+          "deviation_mm": 50.118635
+        }
+      ]
+    },
+    "Hull_Ring_Guard_L#0": {
+      "radius_m": 0.328912,
+      "rungs": [
+        {
+          "mesh": "Hull_Ring_Guard_L#0_LOD3",
+          "deviation_mm": 14.798665
+        },
+        {
+          "mesh": "Hull_Ring_Guard_L#0_LOD5",
+          "deviation_mm": 57.58537
+        }
+      ]
+    },
+    "Hull_Ring_Guard_R#0": {
+      "radius_m": 0.328912,
+      "rungs": [
+        {
+          "mesh": "Hull_Ring_Guard_R#0_LOD3",
+          "deviation_mm": 14.798665
+        },
+        {
+          "mesh": "Hull_Ring_Guard_R#0_LOD5",
+          "deviation_mm": 57.58537
+        }
+      ]
+    },
+    "Hull_Ring_Race#0": {
+      "radius_m": 0.941555,
+      "rungs": [
+        {
+          "mesh": "Hull_Ring_Race#0_LOD1",
+          "deviation_mm": 3.593781
+        },
+        {
+          "mesh": "Hull_Ring_Race#0_LOD2",
+          "deviation_mm": 8.102575
+        },
+        {
+          "mesh": "Hull_Ring_Race#0_LOD3",
+          "deviation_mm": 14.018725
+        },
+        {
+          "mesh": "Hull_Ring_Race#0_LOD4",
+          "deviation_mm": 28.431733
+        },
+        {
+          "mesh": "Hull_Ring_Race#0_LOD5",
+          "deviation_mm": 53.92241
+        },
+        {
+          "mesh": "Hull_Ring_Race#0_LOD7",
+          "deviation_mm": 240.432564
+        }
+      ]
+    },
+    "Hull_Roof#0": {
+      "radius_m": 1.253488,
+      "rungs": [
+        {
+          "mesh": "Hull_Roof#0_LOD1",
+          "deviation_mm": 2.346277
+        },
+        {
+          "mesh": "Hull_Roof#0_LOD3",
+          "deviation_mm": 13.496276
+        },
+        {
+          "mesh": "Hull_Roof#0_LOD5",
+          "deviation_mm": 56.187417
+        },
+        {
+          "mesh": "Hull_Roof#0_LOD7",
+          "deviation_mm": 217.105799
+        }
+      ]
+    },
+    "Hull_Side_Lower_L#0": {
+      "radius_m": 2.910331,
+      "rungs": [
+        {
+          "mesh": "Hull_Side_Lower_L#0_LOD1",
+          "deviation_mm": 3.878167
+        },
+        {
+          "mesh": "Hull_Side_Lower_L#0_LOD3",
+          "deviation_mm": 14.194178
+        },
+        {
+          "mesh": "Hull_Side_Lower_L#0_LOD5",
+          "deviation_mm": 55.368246
+        }
+      ]
+    },
+    "Hull_Side_Lower_R#0": {
+      "radius_m": 2.910331,
+      "rungs": [
+        {
+          "mesh": "Hull_Side_Lower_R#0_LOD1",
+          "deviation_mm": 1.981783
+        },
+        {
+          "mesh": "Hull_Side_Lower_R#0_LOD2",
+          "deviation_mm": 6.486762
+        },
+        {
+          "mesh": "Hull_Side_Lower_R#0_LOD4",
+          "deviation_mm": 26.884671
+        },
+        {
+          "mesh": "Hull_Side_Lower_R#0_LOD5",
+          "deviation_mm": 53.138438
+        }
+      ]
+    },
+    "Hull_Side_Upper_L#0": {
+      "radius_m": 2.396475,
+      "rungs": [
+        {
+          "mesh": "Hull_Side_Upper_L#0_LOD3",
+          "deviation_mm": 12.007023
+        },
+        {
+          "mesh": "Hull_Side_Upper_L#0_LOD4",
+          "deviation_mm": 29.589444
+        },
+        {
+          "mesh": "Hull_Side_Upper_L#0_LOD8",
+          "deviation_mm": 286.967444
+        }
+      ]
+    },
+    "Hull_Side_Upper_R#0": {
+      "radius_m": 2.396475,
+      "rungs": [
+        {
+          "mesh": "Hull_Side_Upper_R#0_LOD3",
+          "deviation_mm": 12.007023
+        },
+        {
+          "mesh": "Hull_Side_Upper_R#0_LOD4",
+          "deviation_mm": 29.589474
+        },
+        {
+          "mesh": "Hull_Side_Upper_R#0_LOD8",
+          "deviation_mm": 286.967445
+        }
+      ]
+    },
+    "Hull_Splash_Strips#0": {
+      "radius_m": 0.634131,
+      "rungs": [
+        {
+          "mesh": "Hull_Splash_Strips#0_LOD3",
+          "deviation_mm": 12.321957
+        }
+      ]
+    },
+    "Hull_Sponson_Floor_L#0": {
+      "radius_m": 2.395451,
+      "rungs": [
+        {
+          "mesh": "Hull_Sponson_Floor_L#0_LOD3",
+          "deviation_mm": 13.150882
+        },
+        {
+          "mesh": "Hull_Sponson_Floor_L#0_LOD7",
+          "deviation_mm": 163.040219
+        }
+      ]
+    },
+    "Hull_Sponson_Floor_R#0": {
+      "radius_m": 2.395451,
+      "rungs": [
+        {
+          "mesh": "Hull_Sponson_Floor_R#0_LOD3",
+          "deviation_mm": 13.150882
+        },
+        {
+          "mesh": "Hull_Sponson_Floor_R#0_LOD7",
+          "deviation_mm": 162.958175
+        }
+      ]
+    },
+    "Hull_Sponson_Welds#0": {
+      "radius_m": 2.689047,
+      "rungs": [
+        {
+          "mesh": "Hull_Sponson_Welds#0_LOD4",
+          "deviation_mm": 18.275994
+        }
+      ]
+    },
+    "Hull_Stern_Bolts#0": {
+      "radius_m": 1.19611,
+      "rungs": [
+        {
+          "mesh": "Hull_Stern_Bolts#0_LOD2",
+          "deviation_mm": 7.309923
+        },
+        {
+          "mesh": "Hull_Stern_Bolts#0_LOD3",
+          "deviation_mm": 10.830333
+        }
+      ]
+    },
+    "Hull_Stern_Hinges#0": {
+      "radius_m": 0.662417,
+      "rungs": [
+        {
+          "mesh": "Hull_Stern_Hinges#0_LOD1",
+          "deviation_mm": 2.222264
+        },
+        {
+          "mesh": "Hull_Stern_Hinges#0_LOD2",
+          "deviation_mm": 6.000031
+        },
+        {
+          "mesh": "Hull_Stern_Hinges#0_LOD4",
+          "deviation_mm": 24.952959
+        }
+      ]
+    },
+    "Hull_Stern_Lower#0": {
+      "radius_m": 0.948374,
+      "rungs": [
+        {
+          "mesh": "Hull_Stern_Lower#0_LOD4",
+          "deviation_mm": 28.273918
+        },
+        {
+          "mesh": "Hull_Stern_Lower#0_LOD6",
+          "deviation_mm": 108.108163
+        },
+        {
+          "mesh": "Hull_Stern_Lower#0_LOD7",
+          "deviation_mm": 147.392482
+        }
+      ]
+    },
+    "Hull_Stern_Upper#0": {
+      "radius_m": 1.309006,
+      "rungs": [
+        {
+          "mesh": "Hull_Stern_Upper#0_LOD2",
+          "deviation_mm": 7.618995
+        },
+        {
+          "mesh": "Hull_Stern_Upper#0_LOD4",
+          "deviation_mm": 27.228161
+        },
+        {
+          "mesh": "Hull_Stern_Upper#0_LOD6",
+          "deviation_mm": 113.743266
+        }
+      ]
+    },
+    "Idler_Crank_L#0": {
+      "radius_m": 0.249851,
+      "rungs": [
+        {
+          "mesh": "Idler_Crank_L#0_LOD2",
+          "deviation_mm": 7.68923
+        },
+        {
+          "mesh": "Idler_Crank_L#0_LOD3",
+          "deviation_mm": 14.570015
+        },
+        {
+          "mesh": "Idler_Crank_L#0_LOD4",
+          "deviation_mm": 29.190383
+        },
+        {
+          "mesh": "Idler_Crank_L#0_LOD5",
+          "deviation_mm": 56.152861
+        }
+      ]
+    },
+    "Idler_Crank_R#0": {
+      "radius_m": 0.245384,
+      "rungs": [
+        {
+          "mesh": "Idler_Crank_R#0_LOD2",
+          "deviation_mm": 7.692368
+        },
+        {
+          "mesh": "Idler_Crank_R#0_LOD3",
+          "deviation_mm": 14.570015
+        },
+        {
+          "mesh": "Idler_Crank_R#0_LOD5",
+          "deviation_mm": 48.378982
+        }
+      ]
+    },
+    "Idler_L#0": {
+      "radius_m": 0.296022,
+      "rungs": [
+        {
+          "mesh": "Idler_L#0_LOD1",
+          "deviation_mm": 3.289747
+        },
+        {
+          "mesh": "Idler_L#0_LOD5",
+          "deviation_mm": 50.778709
+        }
+      ]
+    },
+    "Idler_R#0": {
+      "radius_m": 0.296022,
+      "rungs": [
+        {
+          "mesh": "Idler_R#0_LOD1",
+          "deviation_mm": 3.289746
+        },
+        {
+          "mesh": "Idler_R#0_LOD5",
+          "deviation_mm": 50.716079
+        }
+      ]
+    },
     "Link#0": {
-      "radius_m": 0.264492,
+      "radius_m": 0.275995,
       "rungs": [
         {
-          "mesh": "Link#0_LOD4",
-          "deviation_mm": 20.960388
+          "mesh": "Link#0_LOD1",
+          "deviation_mm": 3.880321
+        },
+        {
+          "mesh": "Link#0_LOD3",
+          "deviation_mm": 12.370929
         }
       ]
     },
-    "Wheel#0": {
-      "radius_m": 0.410163,
+    "Link_Box#0": {
+      "radius_m": 0.264658,
       "rungs": [
         {
-          "mesh": "Wheel#0_LOD3",
-          "deviation_mm": 11.042143
-        },
-        {
-          "mesh": "Wheel#0_LOD4",
-          "deviation_mm": 28.894147
-        },
-        {
-          "mesh": "Wheel#0_LOD6",
-          "deviation_mm": 108.184225
-        },
-        {
-          "mesh": "Wheel#0_LOD7",
-          "deviation_mm": 207.834677
+          "mesh": "Link_Box#0_LOD4",
+          "deviation_mm": 23.326984
         }
       ]
     },
-    "Wheel#1": {
-      "radius_m": 0.480634,
+    "Loader#0": {
+      "radius_m": 0.430116,
       "rungs": [
         {
-          "mesh": "Wheel#1_LOD4",
-          "deviation_mm": 20.035
+          "mesh": "Loader#0_LOD7",
+          "deviation_mm": 236.549363
+        }
+      ]
+    },
+    "Loader_Hatch#0": {
+      "radius_m": 0.318029,
+      "rungs": [
+        {
+          "mesh": "Loader_Hatch#0_LOD1",
+          "deviation_mm": 3.727473
         },
         {
-          "mesh": "Wheel#1_LOD5",
-          "deviation_mm": 62.230541
+          "mesh": "Loader_Hatch#0_LOD2",
+          "deviation_mm": 7.451149
         },
         {
-          "mesh": "Wheel#1_LOD6",
-          "deviation_mm": 120.19629
+          "mesh": "Loader_Hatch#0_LOD3",
+          "deviation_mm": 14.906176
+        },
+        {
+          "mesh": "Loader_Hatch#0_LOD4",
+          "deviation_mm": 30.798874
+        },
+        {
+          "mesh": "Loader_Hatch#0_LOD5",
+          "deviation_mm": 49.225366
+        },
+        {
+          "mesh": "Loader_Hatch#0_LOD6",
+          "deviation_mm": 94.951063
+        }
+      ]
+    },
+    "Loader_Hatch_Hinge#0": {
+      "radius_m": 0.146108,
+      "rungs": [
+        {
+          "mesh": "Loader_Hatch_Hinge#0_LOD1",
+          "deviation_mm": 3.429077
+        },
+        {
+          "mesh": "Loader_Hatch_Hinge#0_LOD3",
+          "deviation_mm": 14.222011
+        }
+      ]
+    },
+    "Loader_Hatch_Lock#0": {
+      "radius_m": 0.045519,
+      "rungs": [
+        {
+          "mesh": "Loader_Hatch_Lock#0_LOD1",
+          "deviation_mm": 3.532881
+        },
+        {
+          "mesh": "Loader_Hatch_Lock#0_LOD2",
+          "deviation_mm": 5.085657
+        },
+        {
+          "mesh": "Loader_Hatch_Lock#0_LOD3",
+          "deviation_mm": 8.07068
+        },
+        {
+          "mesh": "Loader_Hatch_Lock#0_LOD4",
+          "deviation_mm": 25.95551
+        },
+        {
+          "mesh": "Loader_Hatch_Lock#0_LOD5",
+          "deviation_mm": 31.525865
+        }
+      ]
+    },
+    "Loader_Hatch_Ring#0": {
+      "radius_m": 0.299812,
+      "rungs": [
+        {
+          "mesh": "Loader_Hatch_Ring#0_LOD2",
+          "deviation_mm": 6.29605
+        },
+        {
+          "mesh": "Loader_Hatch_Ring#0_LOD3",
+          "deviation_mm": 16.080802
+        }
+      ]
+    },
+    "Loader_Hatch_Seat#0": {
+      "radius_m": 0.31766,
+      "rungs": [
+        {
+          "mesh": "Loader_Hatch_Seat#0_LOD1",
+          "deviation_mm": 3.509845
+        },
+        {
+          "mesh": "Loader_Hatch_Seat#0_LOD3",
+          "deviation_mm": 15.000671
+        },
+        {
+          "mesh": "Loader_Hatch_Seat#0_LOD5",
+          "deviation_mm": 51.100458
+        }
+      ]
+    },
+    "Main_Gun_Barrel#0": {
+      "radius_m": 1.679022,
+      "rungs": [
+        {
+          "mesh": "Main_Gun_Barrel#0_LOD1",
+          "deviation_mm": 3.652505
+        },
+        {
+          "mesh": "Main_Gun_Barrel#0_LOD2",
+          "deviation_mm": 6.441219
+        },
+        {
+          "mesh": "Main_Gun_Barrel#0_LOD3",
+          "deviation_mm": 14.521653
+        },
+        {
+          "mesh": "Main_Gun_Barrel#0_LOD5",
+          "deviation_mm": 37.305583
+        }
+      ]
+    },
+    "Main_Gun_Barrel_Shadow#0": {
+      "radius_m": 3.580523,
+      "rungs": [
+        {
+          "mesh": "Main_Gun_Barrel_Shadow#0_LOD3",
+          "deviation_mm": 11.336004
+        },
+        {
+          "mesh": "Main_Gun_Barrel_Shadow#0_LOD4",
+          "deviation_mm": 28.463464
+        },
+        {
+          "mesh": "Main_Gun_Barrel_Shadow#0_LOD5",
+          "deviation_mm": 58.788246
+        }
+      ]
+    },
+    "Periscope_Commander#0": {
+      "radius_m": 0.121941,
+      "rungs": [
+        {
+          "mesh": "Periscope_Commander#0_LOD1",
+          "deviation_mm": 3.605498
+        },
+        {
+          "mesh": "Periscope_Commander#0_LOD3",
+          "deviation_mm": 8.019134
+        }
+      ]
+    },
+    "Periscope_Commander_Glass#0": {
+      "radius_m": 0.053759,
+      "rungs": [
+        {
+          "mesh": "Periscope_Commander_Glass#0_LOD4",
+          "deviation_mm": 22.035093
+        }
+      ]
+    },
+    "Periscope_Gunner#0": {
+      "radius_m": 0.123826,
+      "rungs": [
+        {
+          "mesh": "Periscope_Gunner#0_LOD1",
+          "deviation_mm": 3.468026
+        },
+        {
+          "mesh": "Periscope_Gunner#0_LOD3",
+          "deviation_mm": 8.029546
+        }
+      ]
+    },
+    "Periscope_Gunner_Glass#0": {
+      "radius_m": 0.053759,
+      "rungs": [
+        {
+          "mesh": "Periscope_Commander_Glass#0_LOD4",
+          "deviation_mm": 22.035093
+        }
+      ]
+    },
+    "Periscope_Loader#0": {
+      "radius_m": 0.122816,
+      "rungs": [
+        {
+          "mesh": "Periscope_Loader#0_LOD1",
+          "deviation_mm": 3.824878
+        },
+        {
+          "mesh": "Periscope_Loader#0_LOD3",
+          "deviation_mm": 8.029974
+        }
+      ]
+    },
+    "Periscope_Loader_Glass#0": {
+      "radius_m": 0.053759,
+      "rungs": [
+        {
+          "mesh": "Periscope_Commander_Glass#0_LOD4",
+          "deviation_mm": 22.035093
+        }
+      ]
+    },
+    "Roof_Cover_Plates#0": {
+      "radius_m": 1.117621,
+      "rungs": [
+        {
+          "mesh": "Roof_Cover_Plates#0_LOD3",
+          "deviation_mm": 13.805311
+        },
+        {
+          "mesh": "Roof_Cover_Plates#0_LOD4",
+          "deviation_mm": 27.473656
+        }
+      ]
+    },
+    "Saw#0": {
+      "radius_m": 0.525905,
+      "rungs": [
+        {
+          "mesh": "Saw#0_LOD1",
+          "deviation_mm": 3.554047
+        },
+        {
+          "mesh": "Saw#0_LOD3",
+          "deviation_mm": 8.819127
+        },
+        {
+          "mesh": "Saw#0_LOD4",
+          "deviation_mm": 28.783954
+        }
+      ]
+    },
+    "Saw#1": {
+      "radius_m": 0.538762,
+      "rungs": [
+        {
+          "mesh": "Saw#1_LOD1",
+          "deviation_mm": 3.817353
+        },
+        {
+          "mesh": "Saw#1_LOD3",
+          "deviation_mm": 9.880422
+        }
+      ]
+    },
+    "Saw_Clips#0": {
+      "radius_m": 0.323745,
+      "rungs": [
+        {
+          "mesh": "Saw_Clips#0_LOD2",
+          "deviation_mm": 3.905073
+        },
+        {
+          "mesh": "Saw_Clips#0_LOD3",
+          "deviation_mm": 15.062483
+        },
+        {
+          "mesh": "Saw_Clips#0_LOD4",
+          "deviation_mm": 16.863026
+        }
+      ]
+    },
+    "Spare_Shoes#0": {
+      "radius_m": 0.486164,
+      "rungs": [
+        {
+          "mesh": "Spare_Shoes#0_LOD1",
+          "deviation_mm": 3.827644
+        },
+        {
+          "mesh": "Spare_Shoes#0_LOD3",
+          "deviation_mm": 10.351211
+        }
+      ]
+    },
+    "Sprocket_L#0": {
+      "radius_m": 0.340198,
+      "rungs": [
+        {
+          "mesh": "Sprocket_L#0_LOD1",
+          "deviation_mm": 3.215438
+        },
+        {
+          "mesh": "Sprocket_L#0_LOD3",
+          "deviation_mm": 15.256686
+        },
+        {
+          "mesh": "Sprocket_L#0_LOD5",
+          "deviation_mm": 47.144098
+        }
+      ]
+    },
+    "Sprocket_R#0": {
+      "radius_m": 0.340198,
+      "rungs": [
+        {
+          "mesh": "Sprocket_R#0_LOD1",
+          "deviation_mm": 3.215438
+        },
+        {
+          "mesh": "Sprocket_R#0_LOD3",
+          "deviation_mm": 13.934337
+        },
+        {
+          "mesh": "Sprocket_R#0_LOD4",
+          "deviation_mm": 33.439799
+        },
+        {
+          "mesh": "Sprocket_R#0_LOD5",
+          "deviation_mm": 47.331577
+        }
+      ]
+    },
+    "Stern_Access_Hatch#0": {
+      "radius_m": 0.319416,
+      "rungs": [
+        {
+          "mesh": "Stern_Access_Hatch#0_LOD1",
+          "deviation_mm": 3.171421
+        },
+        {
+          "mesh": "Stern_Access_Hatch#0_LOD3",
+          "deviation_mm": 12.295019
+        },
+        {
+          "mesh": "Stern_Access_Hatch#0_LOD4",
+          "deviation_mm": 29.116985
+        },
+        {
+          "mesh": "Stern_Access_Hatch#0_LOD5",
+          "deviation_mm": 55.108039
+        },
+        {
+          "mesh": "Stern_Access_Hatch#0_LOD6",
+          "deviation_mm": 121.955743
+        }
+      ]
+    },
+    "Stern_Hatch_Fittings#0": {
+      "radius_m": 0.299589,
+      "rungs": [
+        {
+          "mesh": "Stern_Hatch_Fittings#0_LOD1",
+          "deviation_mm": 2.986363
+        },
+        {
+          "mesh": "Stern_Hatch_Fittings#0_LOD2",
+          "deviation_mm": 7.500022
+        },
+        {
+          "mesh": "Stern_Hatch_Fittings#0_LOD3",
+          "deviation_mm": 10.255412
+        }
+      ]
+    },
+    "Stowage_Box_L#0": {
+      "radius_m": 0.678344,
+      "rungs": [
+        {
+          "mesh": "Stowage_Box_L#0_LOD1",
+          "deviation_mm": 3.868647
+        }
+      ]
+    },
+    "Stowage_Box_R#0": {
+      "radius_m": 0.532108,
+      "rungs": [
+        {
+          "mesh": "Stowage_Box_R#0_LOD1",
+          "deviation_mm": 3.669254
+        }
+      ]
+    },
+    "Tow_Cable_Clips#0": {
+      "radius_m": 1.301636,
+      "rungs": [
+        {
+          "mesh": "Tow_Cable_Clips#0_LOD1",
+          "deviation_mm": 3.863856
+        },
+        {
+          "mesh": "Tow_Cable_Clips#0_LOD2",
+          "deviation_mm": 7.354752
+        },
+        {
+          "mesh": "Tow_Cable_Clips#0_LOD3",
+          "deviation_mm": 8.853629
+        }
+      ]
+    },
+    "Tow_Cable_Inner#0": {
+      "radius_m": 2.337885,
+      "rungs": [
+        {
+          "mesh": "Tow_Cable_Inner#0_LOD1",
+          "deviation_mm": 3.713236
+        },
+        {
+          "mesh": "Tow_Cable_Inner#0_LOD2",
+          "deviation_mm": 8.609973
+        },
+        {
+          "mesh": "Tow_Cable_Inner#0_LOD4",
+          "deviation_mm": 23.454357
+        }
+      ]
+    },
+    "Tow_Cable_Inner#1": {
+      "radius_m": 1.972605,
+      "rungs": [
+        {
+          "mesh": "Tow_Cable_Inner#1_LOD1",
+          "deviation_mm": 3.810433
+        },
+        {
+          "mesh": "Tow_Cable_Inner#1_LOD2",
+          "deviation_mm": 6.253749
+        },
+        {
+          "mesh": "Tow_Cable_Inner#1_LOD3",
+          "deviation_mm": 14.117082
+        },
+        {
+          "mesh": "Tow_Cable_Inner#1_LOD4",
+          "deviation_mm": 25.284045
+        },
+        {
+          "mesh": "Tow_Cable_Inner#1_LOD5",
+          "deviation_mm": 61.406683
+        },
+        {
+          "mesh": "Tow_Cable_Inner#1_LOD8",
+          "deviation_mm": 444.963236
+        }
+      ]
+    },
+    "Tow_Cable_Outer#0": {
+      "radius_m": 2.338104,
+      "rungs": [
+        {
+          "mesh": "Tow_Cable_Outer#0_LOD1",
+          "deviation_mm": 3.700877
+        },
+        {
+          "mesh": "Tow_Cable_Outer#0_LOD3",
+          "deviation_mm": 14.176187
+        },
+        {
+          "mesh": "Tow_Cable_Outer#0_LOD4",
+          "deviation_mm": 22.904348
+        }
+      ]
+    },
+    "Tow_Cable_Outer#1": {
+      "radius_m": 1.97307,
+      "rungs": [
+        {
+          "mesh": "Tow_Cable_Outer#1_LOD1",
+          "deviation_mm": 3.244297
+        },
+        {
+          "mesh": "Tow_Cable_Outer#1_LOD2",
+          "deviation_mm": 8.378595
+        },
+        {
+          "mesh": "Tow_Cable_Outer#1_LOD3",
+          "deviation_mm": 14.726515
+        },
+        {
+          "mesh": "Tow_Cable_Outer#1_LOD6",
+          "deviation_mm": 68.426493
+        },
+        {
+          "mesh": "Tow_Cable_Outer#1_LOD8",
+          "deviation_mm": 435.954154
+        }
+      ]
+    },
+    "Tow_Hook_Front_L#0": {
+      "radius_m": 0.209115,
+      "rungs": [
+        {
+          "mesh": "Tow_Hook_Front_L#0_LOD1",
+          "deviation_mm": 3.873797
+        },
+        {
+          "mesh": "Tow_Hook_Front_L#0_LOD2",
+          "deviation_mm": 7.775944
+        }
+      ]
+    },
+    "Tow_Hook_Front_R#0": {
+      "radius_m": 0.209115,
+      "rungs": [
+        {
+          "mesh": "Tow_Hook_Front_L#0_LOD1",
+          "deviation_mm": 3.873797
+        },
+        {
+          "mesh": "Tow_Hook_Front_L#0_LOD2",
+          "deviation_mm": 7.775944
+        }
+      ]
+    },
+    "Tow_Hook_Rear_L#0": {
+      "radius_m": 0.209217,
+      "rungs": [
+        {
+          "mesh": "Tow_Hook_Rear_L#0_LOD1",
+          "deviation_mm": 3.878092
+        },
+        {
+          "mesh": "Tow_Hook_Rear_L#0_LOD3",
+          "deviation_mm": 12.888223
+        }
+      ]
+    },
+    "Tow_Hook_Rear_R#0": {
+      "radius_m": 0.209217,
+      "rungs": [
+        {
+          "mesh": "Tow_Hook_Rear_L#0_LOD1",
+          "deviation_mm": 3.878092
+        },
+        {
+          "mesh": "Tow_Hook_Rear_L#0_LOD3",
+          "deviation_mm": 12.888223
+        }
+      ]
+    },
+    "Transmission#0": {
+      "radius_m": 0.817771,
+      "rungs": [
+        {
+          "mesh": "Transmission#0_LOD8",
+          "deviation_mm": 482.659996
+        }
+      ]
+    },
+    "Turret_Casting#0": {
+      "radius_m": 1.684777,
+      "rungs": [
+        {
+          "mesh": "Turret_Casting#0_LOD1",
+          "deviation_mm": 3.702327
+        },
+        {
+          "mesh": "Turret_Casting#0_LOD2",
+          "deviation_mm": 7.394723
+        },
+        {
+          "mesh": "Turret_Casting#0_LOD3",
+          "deviation_mm": 15.613219
+        },
+        {
+          "mesh": "Turret_Casting#0_LOD5",
+          "deviation_mm": 58.66953
+        },
+        {
+          "mesh": "Turret_Casting#0_LOD6",
+          "deviation_mm": 127.634003
+        }
+      ]
+    },
+    "Turret_Collider#0": {
+      "radius_m": 1.677145,
+      "rungs": [
+        {
+          "mesh": "Turret_Collider#0_LOD6",
+          "deviation_mm": 122.284324
+        }
+      ]
+    },
+    "Turret_Fan_Cover_Feet#0": {
+      "radius_m": 0.411996,
+      "rungs": [
+        {
+          "mesh": "Turret_Fan_Cover_Feet#0_LOD3",
+          "deviation_mm": 14.214444
+        }
+      ]
+    },
+    "Turret_Fan_Cover_L#0": {
+      "radius_m": 0.277842,
+      "rungs": [
+        {
+          "mesh": "Turret_Fan_Cover_L#0_LOD1",
+          "deviation_mm": 3.660166
+        },
+        {
+          "mesh": "Turret_Fan_Cover_L#0_LOD2",
+          "deviation_mm": 6.574592
+        },
+        {
+          "mesh": "Turret_Fan_Cover_L#0_LOD3",
+          "deviation_mm": 15.270545
+        },
+        {
+          "mesh": "Turret_Fan_Cover_L#0_LOD4",
+          "deviation_mm": 30.65406
+        },
+        {
+          "mesh": "Turret_Fan_Cover_L#0_LOD6",
+          "deviation_mm": 105.814792
+        },
+        {
+          "mesh": "Turret_Fan_Cover_L#0_LOD7",
+          "deviation_mm": 171.693757
+        }
+      ]
+    },
+    "Turret_Fan_Cover_R#0": {
+      "radius_m": 0.275254,
+      "rungs": [
+        {
+          "mesh": "Turret_Fan_Cover_R#0_LOD1",
+          "deviation_mm": 3.658561
+        },
+        {
+          "mesh": "Turret_Fan_Cover_R#0_LOD2",
+          "deviation_mm": 6.814326
+        },
+        {
+          "mesh": "Turret_Fan_Cover_R#0_LOD3",
+          "deviation_mm": 14.501753
+        },
+        {
+          "mesh": "Turret_Fan_Cover_R#0_LOD4",
+          "deviation_mm": 29.547594
+        },
+        {
+          "mesh": "Turret_Fan_Cover_R#0_LOD5",
+          "deviation_mm": 60.441885
+        },
+        {
+          "mesh": "Turret_Fan_Cover_R#0_LOD6",
+          "deviation_mm": 100.662828
+        },
+        {
+          "mesh": "Turret_Fan_Cover_R#0_LOD7",
+          "deviation_mm": 149.041593
+        }
+      ]
+    },
+    "Turret_Fan_Cover_Ring#0": {
+      "radius_m": 0.460193,
+      "rungs": [
+        {
+          "mesh": "Turret_Fan_Cover_Ring#0_LOD1",
+          "deviation_mm": 3.580978
+        },
+        {
+          "mesh": "Turret_Fan_Cover_Ring#0_LOD2",
+          "deviation_mm": 6.241066
+        },
+        {
+          "mesh": "Turret_Fan_Cover_Ring#0_LOD3",
+          "deviation_mm": 15.368347
+        }
+      ]
+    },
+    "Turret_Fan_Mounts#0": {
+      "radius_m": 0.338845,
+      "rungs": [
+        {
+          "mesh": "Turret_Fan_Mounts#0_LOD1",
+          "deviation_mm": 3.179024
+        },
+        {
+          "mesh": "Turret_Fan_Mounts#0_LOD2",
+          "deviation_mm": 8.698339
+        },
+        {
+          "mesh": "Turret_Fan_Mounts#0_LOD3",
+          "deviation_mm": 13.008013
+        },
+        {
+          "mesh": "Turret_Fan_Mounts#0_LOD5",
+          "deviation_mm": 51.976202
+        }
+      ]
+    },
+    "Turret_Grab_Rails#0": {
+      "radius_m": 0.984662,
+      "rungs": [
+        {
+          "mesh": "Turret_Grab_Rails#0_LOD1",
+          "deviation_mm": 3.616593
+        },
+        {
+          "mesh": "Turret_Grab_Rails#0_LOD2",
+          "deviation_mm": 6.3179
+        },
+        {
+          "mesh": "Turret_Grab_Rails#0_LOD3",
+          "deviation_mm": 14.561075
+        },
+        {
+          "mesh": "Turret_Grab_Rails#0_LOD4",
+          "deviation_mm": 27.5635
+        }
+      ]
+    },
+    "Turret_Gun_Wall#0": {
+      "radius_m": 0.539582,
+      "rungs": [
+        {
+          "mesh": "Turret_Gun_Wall#0_LOD1",
+          "deviation_mm": 3.053205
+        },
+        {
+          "mesh": "Turret_Gun_Wall#0_LOD3",
+          "deviation_mm": 14.075468
+        },
+        {
+          "mesh": "Turret_Gun_Wall#0_LOD4",
+          "deviation_mm": 34.663908
+        },
+        {
+          "mesh": "Turret_Gun_Wall#0_LOD6",
+          "deviation_mm": 124.033675
+        }
+      ]
+    },
+    "Turret_Gun_Wall_Cheeks#0": {
+      "radius_m": 0.673571,
+      "rungs": [
+        {
+          "mesh": "Turret_Gun_Wall_Cheeks#0_LOD1",
+          "deviation_mm": 3.79021
+        },
+        {
+          "mesh": "Turret_Gun_Wall_Cheeks#0_LOD3",
+          "deviation_mm": 15.39079
+        },
+        {
+          "mesh": "Turret_Gun_Wall_Cheeks#0_LOD4",
+          "deviation_mm": 26.516303
+        }
+      ]
+    },
+    "Turret_Lifting_Hooks#0": {
+      "radius_m": 1.312329,
+      "rungs": [
+        {
+          "mesh": "Turret_Lifting_Hooks#0_LOD1",
+          "deviation_mm": 2.702498
+        },
+        {
+          "mesh": "Turret_Lifting_Hooks#0_LOD3",
+          "deviation_mm": 14.638457
+        }
+      ]
+    },
+    "Turret_Ring#0": {
+      "radius_m": 0.983843,
+      "rungs": [
+        {
+          "mesh": "Turret_Ring#0_LOD1",
+          "deviation_mm": 3.578179
+        },
+        {
+          "mesh": "Turret_Ring#0_LOD2",
+          "deviation_mm": 7.094697
+        },
+        {
+          "mesh": "Turret_Ring#0_LOD4",
+          "deviation_mm": 23.036058
+        },
+        {
+          "mesh": "Turret_Ring#0_LOD5",
+          "deviation_mm": 53.695783
+        },
+        {
+          "mesh": "Turret_Ring#0_LOD6",
+          "deviation_mm": 89.726188
+        },
+        {
+          "mesh": "Turret_Ring#0_LOD8",
+          "deviation_mm": 320.795769
+        }
+      ]
+    },
+    "Turret_Roof#0": {
+      "radius_m": 1.145002,
+      "rungs": [
+        {
+          "mesh": "Turret_Roof#0_LOD1",
+          "deviation_mm": 3.169158
+        },
+        {
+          "mesh": "Turret_Roof#0_LOD2",
+          "deviation_mm": 7.577892
+        },
+        {
+          "mesh": "Turret_Roof#0_LOD5",
+          "deviation_mm": 40.979485
+        }
+      ]
+    },
+    "Turret_Roof_Weld#0": {
+      "radius_m": 1.152516,
+      "rungs": [
+        {
+          "mesh": "Turret_Roof_Weld#0_LOD1",
+          "deviation_mm": 2.043977
+        },
+        {
+          "mesh": "Turret_Roof_Weld#0_LOD2",
+          "deviation_mm": 5.735158
+        },
+        {
+          "mesh": "Turret_Roof_Weld#0_LOD3",
+          "deviation_mm": 11.50555
+        }
+      ]
+    },
+    "Turret_Side_Slit_Glass#0": {
+      "radius_m": 0.890118,
+      "rungs": [
+        {
+          "mesh": "Turret_Side_Slit_Glass#0_LOD2",
+          "deviation_mm": 7.000033
+        },
+        {
+          "mesh": "Turret_Side_Slit_Glass#0_LOD3",
+          "deviation_mm": 11.469351
+        }
+      ]
+    },
+    "Turret_Side_Slits#0": {
+      "radius_m": 0.905915,
+      "rungs": [
+        {
+          "mesh": "Turret_Side_Slits#0_LOD1",
+          "deviation_mm": 2.246448
+        },
+        {
+          "mesh": "Turret_Side_Slits#0_LOD3",
+          "deviation_mm": 9.469474
+        }
+      ]
+    },
+    "Turret_Tarpaulin_Loops#0": {
+      "radius_m": 0.456972,
+      "rungs": [
+        {
+          "mesh": "Turret_Tarpaulin_Loops#0_LOD1",
+          "deviation_mm": 3.129471
+        },
+        {
+          "mesh": "Turret_Tarpaulin_Loops#0_LOD2",
+          "deviation_mm": 7.395386
+        },
+        {
+          "mesh": "Turret_Tarpaulin_Loops#0_LOD3",
+          "deviation_mm": 10.956756
+        },
+        {
+          "mesh": "Turret_Tarpaulin_Loops#0_LOD4",
+          "deviation_mm": 30.713693
+        }
+      ]
+    },
+    "Wheel_L#0": {
+      "radius_m": 0.387208,
+      "rungs": [
+        {
+          "mesh": "Wheel_L#0_LOD1",
+          "deviation_mm": 3.168325
+        },
+        {
+          "mesh": "Wheel_L#0_LOD2",
+          "deviation_mm": 7.586526
+        },
+        {
+          "mesh": "Wheel_L#0_LOD3",
+          "deviation_mm": 15.271446
+        },
+        {
+          "mesh": "Wheel_L#0_LOD5",
+          "deviation_mm": 60.817006
+        }
+      ]
+    },
+    "Wheel_L#1": {
+      "radius_m": 0.514382,
+      "rungs": [
+        {
+          "mesh": "Wheel_L#1_LOD1",
+          "deviation_mm": 3.820816
+        },
+        {
+          "mesh": "Wheel_L#1_LOD3",
+          "deviation_mm": 13.956309
+        },
+        {
+          "mesh": "Wheel_L#1_LOD4",
+          "deviation_mm": 27.46247
+        },
+        {
+          "mesh": "Wheel_L#1_LOD6",
+          "deviation_mm": 116.558025
+        }
+      ]
+    },
+    "Wheel_R#0": {
+      "radius_m": 0.387208,
+      "rungs": [
+        {
+          "mesh": "Wheel_R#0_LOD1",
+          "deviation_mm": 3.168325
+        },
+        {
+          "mesh": "Wheel_R#0_LOD2",
+          "deviation_mm": 7.586526
+        },
+        {
+          "mesh": "Wheel_R#0_LOD3",
+          "deviation_mm": 15.271446
+        },
+        {
+          "mesh": "Wheel_R#0_LOD5",
+          "deviation_mm": 61.935737
+        }
+      ]
+    },
+    "Wheel_R#1": {
+      "radius_m": 0.514382,
+      "rungs": [
+        {
+          "mesh": "Wheel_R#1_LOD1",
+          "deviation_mm": 3.820816
+        },
+        {
+          "mesh": "Wheel_R#1_LOD3",
+          "deviation_mm": 13.956309
+        },
+        {
+          "mesh": "Wheel_R#1_LOD4",
+          "deviation_mm": 27.46247
+        },
+        {
+          "mesh": "Wheel_R#1_LOD6",
+          "deviation_mm": 116.558025
         }
       ]
     }
