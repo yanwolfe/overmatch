@@ -973,9 +973,10 @@ yaws every tank the same way.
   hardest one, and may slide.
 - **One device at a time.** Each interval the hold is the clutch's where the ground and the foot
   would leave the belt slower than its hold, else the brake's. The clutch's row reads the shaft, whose
-  speed the same solve finds; the brake's reads the other belt at the interval's start. Both at once would pin
-  an accelerating tank against its own brake (DERIVED in a copy of the block's law: the outer belt
-  stood at 3.0 m/s for a second at 78 kN of brake).
+  speed the same solve finds; the brake's reads the other belt at the interval's start. Both at once
+  would pin an accelerating tank against its own brake (DERIVED in a copy of the block's law: the outer
+  belt stood at 3.0 m/s for a second at 78 kN of brake). So where the other belt gains speed and the
+  held one would gain less, the two take turns, an interval each.
 - **On the spot.** The turn asks for its share of the pedal in first gear, and the Driver works a
   tank its turn drives as one under a travel key: park released, no settling foot, no rolling back.
   One belt rests and the other goes round it. From speed the tank coasts round first, the foot

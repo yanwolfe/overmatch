@@ -3443,12 +3443,12 @@ fn a_hold_brakes_or_drives_and_never_the_other_way() {
     }
 }
 
-/// Where the foot alone slows a turn's held belt past its hold, the clutch carries it there and the
-/// lever leaves the brake to the foot, interval after interval: once the foot is down, the device does
-/// not change. Without that a held turn down a slope hunts between the two, and every change drops the
-/// solve's start. Mutant: a hold chosen by the ground alone, which brakes a belt the foot already slows
-/// too far and then drives it back. Fixture: the cruising turn at its hold, on ground that lets the belts
-/// part by a third of their speed and a slope worth a side brake that pushes both alike, for two seconds.
+/// Where the foot slows a turn's held belt faster than the turn asks, the clutch carries the belt at
+/// its hold, interval after interval, and the lever leaves the brake to the foot. A held turn down a
+/// slope relies on it to keep one device, since every change of device drops the solve's start. Mutant: a
+/// hold chosen by the ground alone, which brakes the belt further and then drives it back. Fixture: the
+/// cruising turn at its hold, on ground that lets the belts part by a third of their speed and a slope
+/// worth a side brake that pushes both alike; a second for the foot to come down, and one more.
 #[test]
 fn the_foot_and_a_turns_lever_share_a_belt_without_hunting() {
     let (fp, tp) = side_clutch_drivetrain();
@@ -3457,6 +3457,7 @@ fn the_foot_and_a_turns_lever_share_a_belt_without_hunting() {
     let sensed = Sensed::steady(cruise, -slope, grip * 2.0 * fp.grip.side_weight);
     let construction = construction(&fp);
     let h = crate::sim_tick::SIM_STEP.solver_dt();
+    let down = crate::sim_tick::seconds(1);
     for pulled in Side::ALL {
         let mut speeds = [cruise; 2];
         speeds[pulled.index()] -= widest;
@@ -3465,29 +3466,22 @@ fn the_foot_and_a_turns_lever_share_a_belt_without_hunting() {
             speeds,
             phases: [0.0; 2],
         };
-        let mut by_clutch = Vec::new();
-        for _ in 0..crate::sim_tick::seconds(2) {
+        for tick in 0..2 * down {
             let mut inp = input(0.0, pulled.sign(), state.speeds, [-0.5 * slope; 2]);
             inp.sensed = Some(sensed);
             let orders = prepare_orders(&construction, &tp, &mut state.transmission, &inp);
             for _ in 0..crate::sim_tick::SIM_STEP.substeps.get() {
                 let prepared = prepare_advance(&construction, &tp, &state, &orders, h);
-                let solved = (prepared.mechanical).solve([0.0; 2], &mut WarmStart::default());
-                by_clutch.push(
-                    prepared
-                        .mechanical
-                        .clutches
-                        .iter()
-                        .any(|&(_, closed)| !closed),
+                let clutches = &prepared.mechanical.clutches;
+                assert!(
+                    tick < down || clutches.iter().any(|&(_, closed)| !closed),
+                    "{pulled:?}: the lever took the brake at tick {tick}, {:?}",
+                    state.speeds
                 );
+                let solved = (prepared.mechanical).solve([0.0; 2], &mut WarmStart::default());
                 finish_advance(&tp, &mut state, &prepared, &solved, h);
             }
         }
-        let changes = by_clutch.windows(2).filter(|pair| pair[0] != pair[1]);
-        assert!(
-            changes.count() <= 1 && by_clutch.last() == Some(&true),
-            "{pulled:?}: the hold hunts between clutch and brake"
-        );
     }
 }
 
