@@ -188,7 +188,8 @@ and a hull wholly on pieces that slides at under those 0.3 m/s² sleeps. Frictio
 limit is no proof that it holds the hull. A piece that goes down the slope with the tank sticks to
 its track, and would put a creeping tank to sleep; and the solver clamps a sliding point's friction
 to its limit, so only rounding tells the two apart. What is missing is whether the piece is itself
-held: a path of contacts that stick, from the track through the pile to fixed matter. A tank
+held (#512): a hull rests only when its load reaches fixed matter through contacts that each stick
+with friction to spare, sampled patches and solver rows being the same kind of link. A tank
 never rests on a support that can move by itself, another tank's hull among them, an admitted
 limit: Avian links bodies into an island only through solver contacts and joints
 (`dynamics/solver/islands`), the sampled support is neither, so that support's motion would wake
@@ -226,7 +227,7 @@ Known differences between the channels, none tuned:
 - **Friction on a loose piece** is Avian's Coulomb at the pair's μ, not a belt element's strain. It
   gives its whole strength at once, as the solid's `strength_slide_m` of zero does on standing
   matter; a solid's slide above zero would not reach it. No rolling resistance acts on it, the
-  running gear's own share included (issue to be filed).
+  running gear's own share included (#509).
 - **The load is a ceiling on a loose piece.** The support presses standing matter with the law's
   load; the run's rows return what the contact asks for up to it. A piece clear of the belt at every
   row returns less, and so does a chunk that yields (`debris::press`), whose bound holds all its

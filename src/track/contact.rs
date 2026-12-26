@@ -30,8 +30,10 @@
 //! patches, whose forces this pass sets, and the solver's faces (the run, the stop, the side
 //! plates), whose answer to a step is found inside it, after Settle.
 //! - *From this pass*: the patches' forces, and the law's load on loose pieces, the most the run
-//!   returns. The hull is predicted to move under both ([`BeltLoad::reaction`]); what the faces'
-//!   friction will be is not known yet, and left out.
+//!   returns. The hull is predicted to move under both ([`BeltLoad::reaction`]). What the solver
+//!   will put on the hull is not known yet, and left out: the faces' friction, the push of the
+//!   stop, the side plates and the run's rigid rows, and the hull's own contacts. So where those
+//!   hold a hull on a slope, the sampled belts answer for a slide it does not make.
 //! - *From the last step's solver*, as history: each side's friction and grip limit
 //!   ([`stop_contacts::reactions`]), for the Driver's sense and the capacity a stop is planned on,
 //!   never for a belt's reaction.
@@ -1130,72 +1132,4 @@ where
                     .before(crate::contact_transfer::PrepareReading),
             ),
         );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::forces::{ForceApp, ReactionSlope};
-    use super::*;
-    use crate::track::derive::G;
-
-    /// A HULL THE LAW HOLDS STILL IS PREDICTED TO STAND STILL, whichever channel carries its
-    /// weight: the sampled patches' reaction is read against the hull's motion over the step, so a
-    /// tank half on ground and half on rubble would otherwise charge its belts for a fall and a turn
-    /// it does not make. Mutants: the load on loose pieces left out; put at the hull's centre.
-    /// Fixture: a 30 t hull, half its weight on one patch behind its centre and half on a loose one
-    /// before it, the reaction falling by 1 N for each m/s and rad/s.
-    #[test]
-    fn a_hull_half_on_loose_pieces_is_predicted_to_stand_still() {
-        const MASS: f32 = 30_000.0;
-        let dt = crate::sim_tick::SIM_STEP.dt();
-        let hull = HullBody {
-            motion: HullMotion {
-                centre: Vec3::ZERO,
-                linear: Vec3::ZERO,
-                angular: Vec3::ZERO,
-            },
-            inverse_mass: 1.0 / MASS,
-            inverse_inertia: Mat3::from_diagonal(Vec3::splat(1.0 / MASS)),
-            gravity: Vec3::NEG_Y * G,
-        };
-        let half = MASS * G / 2.0;
-        let mut reports = [SideReport::default(), SideReport::default()];
-        reports[0].apps.push(ForceApp {
-            force: Vec3::Y * half,
-            point: Vec3::new(0.0, -1.0, 1.5),
-            collider: None,
-        });
-        for report in &mut reports {
-            report.reaction_slope = ReactionSlope {
-                belt: 0.0,
-                linear: Vec3::ONE,
-                angular: Vec3::ONE,
-            };
-        }
-        let ahead = LoosePatch {
-            body: Entity::PLACEHOLDER,
-            place: Vec2::new(0.0, -1.5),
-            load: half,
-            point: Vec3::new(0.0, -1.0, -1.5),
-            normal: Vec3::Y,
-        };
-        let reaction = |loose: [Vec<LoosePatch>; 2]| {
-            let still = [0.0; 2];
-            BeltLoad::of(&reports, &loose, still, &hull, Vec3::ZERO, [None; 2], dt).reaction
-        };
-        // Resolution: f32 round-off of the balance.
-        let rounding = 1e-4 * G * dt;
-        assert!(
-            reaction([vec![ahead], Vec::new()])
-                .iter()
-                .all(|r| r.abs() < rounding),
-            "a balanced hull is predicted to move"
-        );
-        assert!(
-            reaction([Vec::new(), Vec::new()])
-                .iter()
-                .all(|r| r.abs() > rounding),
-            "fixture: the hull falls and turns without its loose support"
-        );
-    }
 }

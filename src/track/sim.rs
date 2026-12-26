@@ -1628,9 +1628,12 @@ mod tests {
                             }
                         }
                         if warm && !overload {
-                            // The hull stands, so its one belt face carries the slope's whole load,
-                            // back along the belt's travel. Resolution: one step's mean of a
-                            // substepped balance.
+                            // The one belt face alone holds the hull, so its mean force over the
+                            // step is the slope's load, back along the belt's travel, but for what
+                            // changes the hull's speed. At either end of the range that is half the
+                            // load: a speed of `g sin θ dt / 2` gained in this one step, at which
+                            // the hull crosses `free_slide` in the next, the travel its whole hold
+                            // stays under below (DERIVED).
                             let load = f64::from(
                                 mass * super::super::derive::G * degrees.to_radians().sin(),
                             );
@@ -3375,6 +3378,83 @@ mod tests {
     fn settled_load(app: &App, root: Entity) -> BeltLoad {
         let step = *app.world().resource::<Step>();
         *app.world().get::<Traction>(root).unwrap().of(step)
+    }
+
+    /// A HULL THE LAW'S LOADS BALANCE IS NOT PREDICTED TO TURN, whichever channel carries them: the
+    /// sampled patches' reaction is read against the hull's motion over the step, so a tank half on
+    /// standing matter and half on rubble would otherwise charge its belts for a turn it does not
+    /// make. Mutants: the pass predicts without the load on loose pieces; that load put at the
+    /// hull's centre. Fixture: a hull held still over a standing slab behind and a loose one ahead,
+    /// its centre of mass over the middle of the loads; then with no slab ahead. No gravity, which
+    /// turns nothing.
+    #[test]
+    fn a_hull_half_on_loose_pieces_is_not_predicted_to_turn() {
+        use super::super::contact::LooseLoads;
+        use avian3d::prelude::*;
+        // The middle of the loads in plan, from the hull's origin (m), and what the belts are
+        // charged for the hull's predicted motion (N).
+        let stand = |ahead: bool, centre: Vec3| {
+            let (mut app, upper_y) = adapter_app();
+            // Each slab's top is at y = 0.25, and they meet under the hull's origin.
+            let slab = |z: f32| {
+                (
+                    Position(Vec3::Z * z),
+                    Rotation::default(),
+                    Collider::cuboid(20.0, 0.5, 20.0),
+                    ColliderDensity(1800.0),
+                )
+            };
+            app.world_mut().spawn((RigidBody::Static, slab(10.0)));
+            if ahead {
+                app.world_mut().spawn((
+                    RigidBody::Dynamic,
+                    slab(-10.0),
+                    crate::construction::breakage::piece_layers(),
+                ));
+            }
+            let root = fixture_tank(&mut app, Vec3::Y * (upper_y + CLEAR));
+            (app.world_mut().entity_mut(root)).insert((Sensor, CenterOfMass(centre)));
+            app.update();
+            app.update();
+            place(&mut app, root, Vec3::Y * upper_y);
+            run_adapter(&mut app, &[(root, Vec3::ZERO)]);
+            let world = app.world();
+            let step = *world.resource::<Step>();
+            let loads = world.resource::<LooseLoads>();
+            let kept: Vec<(Vec3, f32)> = (world.get::<TrackContacts>(root).unwrap().0.iter())
+                .flatten()
+                .map(|contact| (contact.point, contact.load))
+                .collect();
+            let loose: Vec<(Vec3, f32)> = (Side::ALL.into_iter())
+                .flat_map(|side| loads.get(step, root, side).expect("the tank settled"))
+                .map(|patch| (patch.point, patch.load))
+                .collect();
+            assert!(
+                !kept.is_empty() && loose.is_empty() != ahead,
+                "fixture: the support bears behind, and the loose slab is set aside ahead"
+            );
+            let (moment, load) = (kept.iter().chain(&loose))
+                .fold((Vec3::ZERO, 0.0), |(moment, sum), &(at, load)| {
+                    (moment + at * load, sum + load)
+                });
+            let met = world.get::<TrackGripEffect>(root).unwrap().belt_reaction;
+            let charged: f32 = (settled_load(&app, root).reaction.iter().zip(met))
+                .map(|(reaction, met)| (reaction - met).abs())
+                .sum();
+            (moment / load * Vec3::new(1.0, 0.0, 1.0), charged)
+        };
+        let (middle, _) = stand(true, Vec3::ZERO);
+        let (_, balanced) = stand(true, middle);
+        let (_, alone) = stand(false, middle);
+        println!(
+            "MEASURED belts charged for the hull's motion: {balanced} N balanced, {alone} N alone"
+        );
+        // Either mutant charges all of `alone`; a balanced hull only what rounding leaves.
+        assert!(
+            balanced < 0.1 * alone,
+            "a hull the loads balance charges its belts {balanced} N, {alone} N without the loose \
+             slab"
+        );
     }
 
     /// Spec construction, terrain observation and contact must carry a second drivetrain's own
