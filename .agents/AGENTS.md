@@ -18,6 +18,10 @@ Single-context: `.agents/GLOSSARY.md` + `.agents/docs/adr/`. See `.agents/docs/d
 
 Each core principle has a lens in `.agents/lenses/`: the checklist an independent reviewer applies to the diff at each batch boundary and before a release, and to the whole tree in a sweep. See `.agents/lenses/README.md`. The lenses ratchet: a lane leaves every item it edits, and that item's tests, clean under every lens, and closes the rows of `.agents/lenses/backlog.md` that name a file it edits. A change that promises no behaviour change (a port, a rename, a mechanical migration) logs the pre-existing findings it meets and leaves them, so its diff stays the one it promised; the price is paid first: a large project starts from a drained queue, the ratchet backlog of the files it will touch included.
 
+### Tank modelling
+
+Building or remodelling a tank from scans, models and drawings: follow `.agents/docs/tank-modelling.md`; its tools are in `tools/tank-modelling/`.
+
 ### Playtest forks
 
 Design decisions chosen *provisionally*, to be settled by how the slice feels in play —
