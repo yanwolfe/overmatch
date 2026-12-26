@@ -51,8 +51,11 @@ stands.
 - The camera stands at the lens on the **drawn** gun and looks along the glass's axis, turned
   `gunner_blend` (0.8) of the way from the gun's lay toward the lay asked for, or toward the nearest
   one the servos' travel holds. So at rest, at a stop too, the glass is centred and the mark stands
-  where the range puts it; while the gun turns, the view leads it. The blend holds no state, so it
-  cannot overshoot.
+  where the range puts it; while the gun turns, the view leads it. It looks for that lay no farther
+  from the drawn gun than the glass's reach, the share of its radius that bounds the mouse, so the
+  glass's centre is never more than 0.8 of that reach off the view's, however far round the point
+  lies: the gunner sees what the gun sees as it comes round. The blend holds no state, so it cannot
+  overshoot.
 - The glass is the instrument's true field, drawn as a circle over nearly all of the view's *smaller*
   side, so every tank's glass is as large and a wider field shows as less magnification.
 - A dot stands where the mark is going and fades as the mark arrives. The bore dot, the crosshair and

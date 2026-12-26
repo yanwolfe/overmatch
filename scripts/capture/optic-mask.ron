@@ -1,10 +1,10 @@
 // A capture plan (`dev_capture::plan::CapturePlan`): the glass of the lineup's first tank
 // (`assets/modes/battle.ron`), which the offline player starts in, with the UI drawn, since the
 // surround and the plates (`sight::glass`) are UI nodes. `optic-mask-second.ron` is the second
-// tank's. The optic opens two seconds before the first frame. The glass is where the drawn gun
-// points it, and the gun is then still traversing to the camera's aim: the first frame may show the
-// glass at the picture's edge or past it, the second shows it centred. From the checkout root,
-// hidden and silent under the machine's build lock:
+// tank's. The optic opens two seconds before the first frame, while the gun is still traversing to
+// the camera's aim: the first frame may show the whole glass off the picture's centre, by less than
+// its radius, and the second shows it centred. From the checkout root, hidden and silent under the
+// machine's build lock:
 //
 //   /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_START=599.9,-599.9,195 \
 //     OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden \

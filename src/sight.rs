@@ -26,6 +26,8 @@ use crate::state::{GameplaySet, PlayerInputSet};
 use crate::tank::{Controlled, Tank, TankViews, ViewKind};
 
 use reticle::Toast;
+#[cfg(test)]
+pub(crate) use reticle::{RangeReadout, spawn_range_readout};
 
 /// Whether the controlled tank's `kind` view is usable — its authored `requires` met (a knocked-out
 /// gunner closes the optic, a knocked-out commander closes third-person). No controlled tank

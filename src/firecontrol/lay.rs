@@ -32,6 +32,32 @@ impl Lay {
     pub fn rotation(self) -> Quat {
         Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch)
     }
+
+    /// `wanted`, or as far toward it from this lay as a line of the glass, `above_axis` radians over
+    /// its axis, goes within `reach` radians of where that axis stands at this lay.
+    ///
+    /// The two turns count as a flat pair of angles, which is never less than the angle they make
+    /// on the sphere, so the bound holds everywhere. The line itself is within reach: the gate keeps
+    /// the mark so (`tank::GunnerView::shipped`).
+    pub fn within_reach(self, wanted: Lay, above_axis: f32, reach: f32) -> Lay {
+        let line = Vec2::new(0.0, above_axis);
+        let turn = Vec2::new(
+            shortest_angle(wanted.yaw - self.yaw),
+            wanted.pitch - self.pitch,
+        );
+        if (line + turn).length() <= reach {
+            return wanted;
+        }
+        // The share of the turn at which `|line + share turn| = reach`.
+        let along = line.dot(turn);
+        let room = (reach * reach - line.length_squared()).max(0.0);
+        let square = turn.length_squared();
+        let share = ((along * along + square * room).sqrt() - along) / square;
+        Lay {
+            yaw: self.yaw + share * turn.x,
+            pitch: self.pitch + share * turn.y,
+        }
+    }
 }
 
 /// How one tank's sight hangs on its gun and is lined up with its bore.
@@ -156,32 +182,6 @@ impl SightLine {
         }
         let look_at = Vec3::new(0.0, self.pivot.y + away * pitch.sin(), -ahead);
         Some((Lay { yaw, pitch }, Quat::from_rotation_y(yaw) * look_at))
-    }
-
-    /// `wanted`, or as far toward it from `present` as the mark goes within `reach` radians of the
-    /// glass's axis while the gun still stands at `present`.
-    ///
-    /// The two turns count as a flat pair of angles, which is never less than the angle they make
-    /// on the sphere, so the bound holds everywhere. The gate keeps the mark itself within reach
-    /// (`tank::GunnerView::shipped`).
-    pub fn within_reach(&self, present: Lay, wanted: Lay, superelevation: f32, reach: f32) -> Lay {
-        let mark = Vec2::new(0.0, self.mark_above_axis(superelevation));
-        let turn = Vec2::new(
-            shortest_angle(wanted.yaw - present.yaw),
-            wanted.pitch - present.pitch,
-        );
-        if (mark + turn).length() <= reach {
-            return wanted;
-        }
-        // The share of the turn at which `|mark + share turn| = reach`.
-        let along = mark.dot(turn);
-        let room = (reach * reach - mark.length_squared()).max(0.0);
-        let square = turn.length_squared();
-        let share = ((along * along + square * room).sqrt() - along) / square;
-        Lay {
-            yaw: present.yaw + share * turn.x,
-            pitch: present.pitch + share * turn.y,
-        }
     }
 }
 

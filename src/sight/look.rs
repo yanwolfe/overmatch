@@ -28,7 +28,8 @@ pub(crate) struct SightLook {
     pub(crate) range_at_start_m: Sourced<f32>,
     /// What one notch of the wheel adds to the range set (m).
     pub(crate) range_step_m: Sourced<f32>,
-    /// The mouse's reach on the glass, as a share of the glass's radius.
+    /// The glass's reach, as a share of its radius: how far from its centre the mouse takes the
+    /// intended point, and how far off the view looks for it.
     pub(crate) cursor_reach_fraction: Sourced<f32>,
     /// Where every sight's zero line meets the bore (m).
     pub(crate) lined_up_at_m: Sourced<f32>,

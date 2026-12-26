@@ -62,7 +62,7 @@ struct ToastText;
 
 /// HUD dialed-range readout, hidden outside gunner view.
 #[derive(Component)]
-struct RangeReadout;
+pub(crate) struct RangeReadout;
 
 /// Mount the presentation layer: spawn the match's HUD nodes on entering a match (the view-death
 /// black, an overlay, once at startup), then keep them in step with the sight.
@@ -207,8 +207,8 @@ fn spawn_toast(mut commands: Commands, fonts: Res<UiFonts>) {
         });
 }
 
-/// The dialed-range readout, parked bottom-left; populated/shown only in the optic.
-fn spawn_range_readout(mut commands: Commands, fonts: Res<UiFonts>) {
+/// The dialed-range readout, bottom-left over the drive readout; populated/shown only in the optic.
+pub(crate) fn spawn_range_readout(mut commands: Commands, fonts: Res<UiFonts>) {
     let look = crate::sight::look::get();
     commands.spawn((
         FlowScoped(Flow::InMatch),
@@ -223,7 +223,7 @@ fn spawn_range_readout(mut commands: Commands, fonts: Res<UiFonts>) {
         TextColor(look.range.colour()),
         Node {
             position_type: PositionType::Absolute,
-            bottom: Val::Px(look.range_inset_ui_px.0),
+            bottom: Val::Px(crate::drive_hud::top_px() + look.range_inset_ui_px.0),
             left: Val::Px(look.range_inset_ui_px.0),
             ..default()
         },
@@ -495,7 +495,10 @@ mod tests {
             .single(&world)
             .unwrap();
         assert_eq!(readout.left, Val::Px(look.range_inset_ui_px.0));
-        assert_eq!(readout.bottom, Val::Px(look.range_inset_ui_px.0));
+        assert_eq!(
+            readout.bottom,
+            Val::Px(crate::drive_hud::top_px() + look.range_inset_ui_px.0)
+        );
         let mut toast = Toast::default();
         toast.show("fixture");
         assert_eq!(toast.remaining, look.toast_seconds.0);

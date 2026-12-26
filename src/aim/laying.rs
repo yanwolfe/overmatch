@@ -182,13 +182,16 @@ impl Laying<'_> {
     /// travel lets the gun come: no turn where no lay puts the mark there.
     ///
     /// Worked on the two servos' angles, each the short way round, so the view leads on both by the
-    /// same share, never swings through the hull, and holds no state to lag or overshoot.
+    /// same share, never swings through the hull, and holds no state to lag or overshoot. It leads no
+    /// farther than that share of the glass's reach, so a gun with long to turn never leaves the
+    /// player without the glass.
     pub(crate) fn lead(&self, drawn: Quat, point: Vec3, range_m: f32, share: f32) -> Quat {
         let Some(wanted) = self.lay_for(point, range_m) else {
             return Quat::IDENTITY;
         };
-        let wanted = self.in_travel(wanted);
         let drawn = Lay::along(self.aim_frame.rotation.inverse() * drawn * Vec3::NEG_Z);
+        // The line held to the reach is the glass's axis, not the mark.
+        let wanted = drawn.within_reach(self.in_travel(wanted), 0.0, self.gunner.reach());
         let led = Lay {
             yaw: drawn.yaw + share * shortest_angle(wanted.yaw - drawn.yaw),
             pitch: drawn.pitch + share * (wanted.pitch - drawn.pitch),
@@ -203,12 +206,9 @@ impl Laying<'_> {
             yaw: lay.yaw - turn.x,
             pitch: lay.pitch - turn.y,
         };
-        self.gunner.sight.within_reach(
-            self.present,
-            self.in_travel(turned),
-            self.gunner.superelevation(range_m),
-            self.gunner.reach(),
-        )
+        let mark = (self.gunner.sight).mark_above_axis(self.gunner.superelevation(range_m));
+        self.present
+            .within_reach(self.in_travel(turned), mark, self.gunner.reach())
     }
 
     /// The nearest lay to `lay` that the servos' travel holds.
@@ -333,6 +333,79 @@ mod tests {
                 assert!(
                     turned.distance(share * Vec2::new(0.06, climb)) < 1e-5,
                     "with a stop at {stop:?}, at {share} the view turned {turned}"
+                );
+            }
+        }
+    }
+
+    /// A slow turret takes many seconds to bring the gun to a far point, and the player must see the
+    /// glass all the while: its centre stands off the view's by at most the view's share of the
+    /// glass's reach, wherever the point lies, and by the whole share of any smaller turn. Mutants: a
+    /// lead with no bound, which leaves the screen black; one bounded from the simulation's gun, or
+    /// for the mark, which stands off the glass's centre; no lead for a far point.
+    #[test]
+    fn the_view_never_loses_the_glass() {
+        const FIELD: f32 = 16.0;
+        /// Fixture: a mark well above the glass's centre.
+        const AXIS_BELOW: f32 = 0.05;
+        let rig = placeholder_rig();
+        let sight = SightLine::new(
+            Vec3::new(0.05, 0.4, -1.0),
+            Vec3::new(-0.4, 0.05, -0.2),
+            Vec2::ZERO,
+            1000.0,
+            AXIS_BELOW,
+        );
+        let gunner = GunnerView::test(
+            sight,
+            Instrument::test(FIELD, AXIS_BELOW.to_degrees(), 4000.0),
+            RangeTable::test_fixed(0.01),
+        );
+        let laying = Laying {
+            tank: Entity::PLACEHOLDER,
+            rig: &rig,
+            gunner: &gunner,
+            aim_frame: Isometry3d::new(Vec3::new(0.1, 1.8, 0.3), Quat::from_rotation_z(0.05)),
+            present: Lay {
+                yaw: 0.0,
+                pitch: 0.0,
+            },
+            yaw_travel: None,
+            pitch_travel: None,
+        };
+        let drawn = Lay {
+            yaw: 0.4,
+            pitch: 0.02,
+        };
+        let gun = laying.aim_frame.rotation * drawn.rotation();
+        let look = crate::sight::look::get();
+        let share = look.gunner_blend.0;
+        for yaw in [-3.0, -0.6, -0.1, 0.0, 0.05, 1.5, 3.0] {
+            for pitch in [-0.3, -0.05, 0.0, 0.3] {
+                let turn = Vec2::new(yaw, pitch);
+                let asked = Lay {
+                    yaw: drawn.yaw + turn.x,
+                    pitch: drawn.pitch + turn.y,
+                };
+                let point = laying.mark(asked, 800.0).get_point(900.0);
+                let led = gun * laying.lead(gun, point, 800.0, share);
+
+                let [seen, centre] = [led, gun].map(|gun| gun * *sight.axis());
+                let off = seen.cross(centre).length() / seen.dot(centre);
+                let radius = (FIELD.to_radians() / 2.0).tan();
+                assert!(
+                    off <= share * look.cursor_reach_fraction.0 * radius + 1e-5,
+                    "asked {turn} away, the glass stands {} of its radius off",
+                    off / radius
+                );
+
+                let led = Lay::along(laying.aim_frame.rotation.inverse() * led * Vec3::NEG_Z);
+                let turned =
+                    Vec2::new(shortest_angle(led.yaw - drawn.yaw), led.pitch - drawn.pitch);
+                let bound = turn.clamp_length_max(gunner.reach());
+                assert!(
+                    turned.distance(share * bound) < 1e-5,
+                    "asked {turn} away, the view turned {turned}"
                 );
             }
         }

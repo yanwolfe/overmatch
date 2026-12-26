@@ -1,5 +1,5 @@
 // `optic-mask.ron` for the lineup's second tank: Tab takes the offline player over to it. It stands
-// at its own spawn, which `OVERMATCH_START` does not move.
+// at its own spawn, which `OVERMATCH_START` does not move. Its two frames show what that plan's do.
 //
 //   /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env \
 //     OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden \

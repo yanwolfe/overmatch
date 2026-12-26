@@ -40,7 +40,8 @@ impl GunnerView {
         self.main.superelevation(range_m)
     }
 
-    /// How far from the glass's axis the mouse takes the point the mark is meant for (radians).
+    /// How far from the glass's axis the mouse takes the point the mark is meant for, and the most the
+    /// view takes the gun to have left to turn (radians).
     pub(crate) fn reach(&self) -> f32 {
         cursor_reach(&self.instrument)
     }
