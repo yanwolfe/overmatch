@@ -42,8 +42,9 @@
 //! # Staged contact and transit
 //!
 //! The game's damage model reads the entrance with [`begin`], which returns a skid or a straight
-//! [`TransitRequest`]. The caller collects from its per-sample hand-offs; [`finish`] advances the
-//! mechanism through those encounters, charging resistance without changing travelled geometry.
+//! [`TransitRequest`]. The caller extends the entrance's own rays and cuts them at the per-sample
+//! hand-offs ([`TransitRequest::cut`]); [`finish`] advances the mechanism through those encounters,
+//! charging resistance without changing travelled geometry.
 //!
 //! Each sample hands off between the stages on the face of the piece it crossed
 //! ([`DiscWalk::hand_off`]), and each stage's crossing is its first piece plus every piece that
@@ -61,13 +62,12 @@
 //!
 //! # Three tolerance domains, deliberately separate
 //!
-//! [`WalkLaws::topology_abs`]/[`WalkLaws::topology_rel`] relate a corridor RESTART to the face it
-//! hands off on, and have no part in pairing; [`WalkLaws::weld_perp`] is the §13.4 physical
-//! event-topology knob (~2 mm
-//! perpendicular); [`WalkLaws::event_plane_tolerance`] is the lateral surface-patch relation the
-//! disc uses to associate samples. They are three orders of magnitude apart and must never be
-//! collapsed into one "epsilon" — a march/query offset in particular must never reach this module,
-//! since the old marcher's 1 mm nudge alone would eat half the weld budget.
+//! [`WalkLaws::topology_abs`]/[`WalkLaws::topology_rel`] relate a corridor RESTART to a face
+//! beside it, and have no part in pairing; [`WalkLaws::weld_perp`] is the §13.4 physical
+//! event-topology knob (~2 mm perpendicular); [`WalkLaws::event_plane_tolerance`] is the lateral
+//! surface-patch relation the disc uses to associate samples. They are three orders of magnitude
+//! apart and must never be collapsed into one "epsilon" — a march/query offset in particular must
+//! never reach this module, since the old marcher's 1 mm nudge alone would eat half the weld budget.
 
 use bevy::prelude::*;
 use std::borrow::Cow;
@@ -523,11 +523,11 @@ pub enum WalkError {
         volume: Entity,
         reason: &'static str,
     },
-    /// The corridor handed to [`finish`] is not the one [`begin`] asked for. Accepting it silently
-    /// would resolve one contact's geometry against another contact's entrance decision — an
-    /// contact read and a ricochet test all belonging to a surface the
-    /// round never met.
-    CorridorMismatch { reason: Mismatch },
+    /// No sample of the transit handed to [`finish`] opens at its cut: the second collection of the
+    /// entrance's rays lost or moved every run they handed off on. Accepting it would resolve one
+    /// contact's geometry under another contact's read. Only the earliest start is checked, so one
+    /// sample's run lost or moved passes while another sample's opens at zero.
+    CorridorMismatch,
     /// The covered samples' entry normals cancelled, so no aggregate `n̄` exists.
     ///
     /// Defensive: a face is an ENTRY only when `axis · n < 0`, so every contributing normal leans
@@ -567,8 +567,8 @@ impl WalkError {
             Self::CollectorFailed { .. } => {
                 "spawned ballistic colliders carry a resolved pose and certified trimesh or convex geometry"
             }
-            Self::CorridorMismatch { .. } => {
-                "finish receives exactly the corridor requested by begin"
+            Self::CorridorMismatch => {
+                "the transit reads the entrance's own rays, so it opens at their cut"
             }
             Self::DegenerateEntryNormal { .. } => {
                 "entry normals oppose the axis and have a nonzero aggregate"
@@ -581,9 +581,8 @@ impl WalkError {
         );
     }
 
-    /// The stable name of the invariant this error breaks: one per variant, and one per
-    /// [`Mismatch`] for a corridor mismatch. Diagnostics and fuzz reports group by it. A variant carrying a
-    /// `reason` names the variant, and its reason travels beside it as context.
+    /// The stable name of the invariant this error breaks, one per variant. Diagnostics and fuzz
+    /// reports group by it. A variant's `reason` travels beside its name as context.
     pub fn kind(&self) -> &'static str {
         match self {
             WalkError::UnknownVolume { .. } => "unknown_volume",
@@ -593,50 +592,9 @@ impl WalkError {
             WalkError::IncompleteCorridor { .. } => "incomplete_corridor",
             WalkError::UnattributedRun { .. } => "unattributed_run",
             WalkError::CollectorFailed { .. } => "collector_failed",
-            WalkError::CorridorMismatch { reason } => reason.kind(),
+            WalkError::CorridorMismatch => "corridor_mismatch",
             WalkError::DegenerateEntryNormal { .. } => "degenerate_entry_normal",
             WalkError::DrainExhausted { .. } => "drain_exhausted",
-        }
-    }
-}
-
-/// How the corridor handed to [`finish`] departs from the one [`begin`] asked for
-/// ([`WalkError::CorridorMismatch`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mismatch {
-    /// Collected along a different axis than the request names.
-    Axis,
-    /// Collected against a different world anchor.
-    Anchor,
-    /// Starts somewhere other than the axis sample's hand-off.
-    Origin,
-    /// The ring frame was re-derived instead of transported.
-    Frame,
-    /// Samples a different disc radius.
-    Radius,
-    /// Samples a different number of rays than the entrance disc.
-    SampleCount,
-    /// A sample ray resumes somewhere other than where the hand-off put it.
-    SampleOffset,
-    /// No crossing begins at the hand-off.
-    NotAtHandOff,
-    /// The crossing at the hand-off is neither made of the entrance's geometry nor on its surface.
-    NotTheEntrance,
-}
-
-impl Mismatch {
-    /// The stable name [`WalkError::kind`] reports for this mismatch.
-    pub fn kind(self) -> &'static str {
-        match self {
-            Mismatch::Axis => "corridor_mismatch.axis",
-            Mismatch::Anchor => "corridor_mismatch.anchor",
-            Mismatch::Origin => "corridor_mismatch.origin",
-            Mismatch::Frame => "corridor_mismatch.frame",
-            Mismatch::Radius => "corridor_mismatch.radius",
-            Mismatch::SampleCount => "corridor_mismatch.sample_count",
-            Mismatch::SampleOffset => "corridor_mismatch.sample_offset",
-            Mismatch::NotAtHandOff => "corridor_mismatch.not_at_hand_off",
-            Mismatch::NotTheEntrance => "corridor_mismatch.not_the_entrance",
         }
     }
 }
@@ -842,14 +800,11 @@ impl RayWalk {
     /// remainder of the face it just left, while a separate finite interval keeps both faces.
     ///
     /// "AT the restart" is a TOLERANCE, not an equality, and that is the whole reason this takes
-    /// laws. A hand-off on a face reads its seed at exactly that face's `t`, and the transit
-    /// corridor re-measures the face along the ray at `t ≈ 0`; but a second boundary beside that
-    /// face, or any boundary beside a restart read off no boundary at all (a perforation's resume
-    /// point, a hand-off in air), agrees with the restart only to within rounding. Read as an exact
-    /// comparison, that hair decides between "the seed owns this entry" and "the corridor does", and
-    /// getting it wrong is `UnexpectedEntry` and a round stopped dead on a plate it should have
-    /// crossed. [`coincident`] is the module's existing answer to "do these two `t` name one
-    /// boundary", so it is the one used here.
+    /// laws. A boundary beside a restart (a perforation's resume point, a skid's turn) agrees with
+    /// it only to within rounding. Read as an exact comparison, that hair decides between "the seed
+    /// owns this entry" and "the corridor does", and getting it wrong is `UnexpectedEntry` and a
+    /// round stopped dead on a plate it should have crossed. [`coincident`] is the module's existing
+    /// answer to "do these two `t` name one boundary", so it is the one used here.
     pub fn inside_at(&self, t: f64, laws: &WalkLaws) -> Vec<ShellKey> {
         self.shells
             .iter()
@@ -865,6 +820,21 @@ impl RayWalk {
                     let still_inside = t < *close && !coincident(*close, t, laws);
                     entered && still_inside
                 })
+            })
+            .map(|presence| presence.key)
+            .collect()
+    }
+
+    /// The shells this ray holds open as it reaches `t`, before any crossing at `t` itself. Exact,
+    /// because a cut reads on along this very ray ([`TransitRequest::cut`]).
+    fn open_before(&self, t: f64) -> Vec<ShellKey> {
+        self.shells
+            .iter()
+            .filter(|presence| {
+                presence
+                    .spans
+                    .iter()
+                    .any(|&(open, close)| open < t && t <= close)
             })
             .map(|presence| presence.key)
             .collect()
@@ -2128,8 +2098,6 @@ pub struct DiscEvent {
     /// The opening union-field factor (reference-mm per metre): the strongest cofacial material,
     /// independent of the entrance mark's owner. Contact, slope and resistance read this field.
     pub entrance_factor: f32,
-    /// Every primitive this crossing touched, sorted — the identity half of the transit check.
-    pub primitives: Vec<PrimitiveKey>,
     /// `(1/k) Σᵢ costᵢ` (reference-mm) — automatically `η × mean covered chord cost`. A readout:
     /// the entrance rules read it, no mechanism advances on it.
     pub cost: f32,
@@ -2639,16 +2607,6 @@ fn build_event(
     let shares = entity_shares(walks, &by_sample, k);
     let (exits, exit_covered) = body_exits(rays, walks, &by_sample);
 
-    let mut primitives: Vec<PrimitiveKey> = by_sample
-        .iter()
-        .flat_map(|(sample, runs)| {
-            runs.iter()
-                .flat_map(move |run| walks[*sample].runs[*run].primitives.iter().copied())
-        })
-        .collect();
-    primitives.sort();
-    primitives.dedup();
-
     let Some((entrance_sample, entrance_run, entrance_volume)) = entrance_volume else {
         // Defensive: a cluster is built from at least one welded run, and every run names the
         // volume whose shell opens it. A stand-in entity here would be an event with no owner,
@@ -2668,7 +2626,6 @@ fn build_event(
         end,
         entrance_volume,
         entrance_factor,
-        primitives,
         entry_normal,
         entry_position,
         exit_normal,
@@ -2685,7 +2642,8 @@ fn build_event(
 
 /// The disc-mean cost of one crossing over `[start, end]`, accumulated over the union of every
 /// contributing sample's canonical span boundaries; between two of them every sample's factor is
-/// constant, so the mean slope is exact.
+/// constant, so the mean slope is exact. Every run boundary is a break, so a window lies in what
+/// holds its start.
 fn disc_mean_cost(
     walks: &[RayWalk],
     by_sample: &BTreeMap<usize, Vec<usize>>,
@@ -2717,7 +2675,6 @@ fn disc_mean_cost(
     let mut total = 0.0f64;
     for window in breaks.windows(2) {
         let (a, b) = (window[0], window[1]);
-        let mid = 0.5 * (a + b);
         let mut slope = 0.0f64;
         for (&sample, runs) in by_sample {
             // The CANONICAL spans carry the field, welded voids included at factor 0 — reading the
@@ -2725,15 +2682,15 @@ fn disc_mean_cost(
             // faces, never material (§13.4).
             let inside = runs.iter().any(|&run| {
                 let extent = &walks[sample].runs[run];
-                extent.start <= mid && mid < extent.end
+                extent.start <= a && a < extent.end
             });
             if !inside {
                 continue;
             }
             let spans = &walks[sample].spans;
             if let Some(span) = spans
-                .get(spans.partition_point(|span| span.end <= mid))
-                .filter(|span| span.start <= mid && mid < span.end)
+                .get(spans.partition_point(|span| span.end <= a))
+                .filter(|span| span.start <= a)
             {
                 slope += span.factor as f64;
             }
@@ -2911,6 +2868,9 @@ fn layers_over(layers: &[Layer], start: f64, end: f64) -> &[Layer] {
 
 /// The ordered encounters of one disc crossing: `[start, end]` cut at every boundary of every
 /// contributing sample's layers, each stretch listing what each sample inside the crossing meets.
+///
+/// Every run and layer boundary is a cut, so a stretch lies in what holds its start. Its rounded
+/// midpoint would not say: on a stretch one f64 step long that can be the stretch's own end.
 fn encounters(
     walks: &[RayWalk],
     by_sample: &BTreeMap<usize, Vec<usize>>,
@@ -2933,20 +2893,19 @@ fn encounters(
     let mut before: BTreeMap<usize, Vec<SubstanceId>> = BTreeMap::new();
     for window in cuts.windows(2) {
         let (a, b) = (window[0], window[1]);
-        let mid = 0.5 * (a + b);
         let mut samples = Vec::new();
         let mut now: BTreeMap<usize, Vec<SubstanceId>> = BTreeMap::new();
         for (&sample, runs) in by_sample {
             let inside = runs.iter().any(|&run| {
                 let extent = &walks[sample].runs[run];
-                extent.start <= mid && mid < extent.end
+                extent.start <= a && a < extent.end
             });
             if !inside {
                 continue;
             }
             let Some(layer) = layers_over(&walks[sample].layers, a, b)
                 .iter()
-                .find(|layer| layer.start <= mid && mid < layer.end)
+                .find(|layer| layer.start <= a && a < layer.end)
             else {
                 continue;
             };
@@ -3086,14 +3045,15 @@ pub enum Begin {
         /// As [`Begin::Ricochet::hand_offs`].
         hand_offs: Vec<f64>,
     },
-    /// It bit in. The caller must now collect the transit corridor along `request.axis`.
+    /// It bit in. The caller must now extend the entrance's rays and cut them
+    /// ([`TransitRequest::cut`]).
     Transit(TransitRequest),
 }
 
 /// The game's damage model: one ray's certified start and membership.
 ///
-/// Membership is certified on the ray that consumes it. A change of direction needs a fresh
-/// certification; the incoming crossing supplies hand-off geometry only.
+/// Membership is certified on the ray that consumes it: a ray formed at a new start or on a new
+/// direction needs a fresh certification.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SampleSeed {
     pub sample: usize,
@@ -3104,39 +3064,76 @@ pub struct SampleSeed {
     pub inside: Vec<ShellKey>,
 }
 
-/// The query the core needs answered to finish the crossing.
+/// What the core needs to finish the crossing: the read, and where the entrance's rays are cut.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TransitRequest {
     pub entrance: EntranceRead,
-    /// The incoming travel axis, unchanged by a bite.
-    pub axis: Dir3,
-    /// WORLD anchor, carried through unchanged from the entrance corridor — see
-    /// [`RayCorridor::anchor`]. Sharing it is the point: the handoff below is then a LOCAL offset
-    /// from the same origin the entrance's face positions were measured from, so the two agree to
-    /// corridor-scale rounding however far downrange the shot is.
-    pub anchor: Vec3,
-    /// The AXIS sample's hand-off, RELATIVE to [`anchor`](Self::anchor): on the face it crossed, or
-    /// on its own ray at the crossing's depth when it crossed none ([`DiscWalk::hand_off`]).
+    /// One per sample, in canonical sample order.
+    pub cuts: Vec<RayCut>,
+}
+
+/// Where one sample's ray passes from the entrance to the transit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RayCut {
+    /// Progress along the entrance ray, the sample's hand-off ([`DiscWalk::hand_off`]).
+    pub at: f64,
+    /// The shells the ray holds open as it reaches `at`.
+    pub inside: Vec<ShellKey>,
+}
+
+impl TransitRequest {
+    /// How far the entrance's rays must be collected to give every sample `length` metres past its
+    /// cut.
+    pub(super) fn reach(&self, length: f32) -> f32 {
+        let deepest = self.cuts.iter().map(|cut| cut.at).fold(0.0, f64::max);
+        ((deepest + f64::from(length)) as f32).next_up()
+    }
+
+    /// The transit corridor over `length` metres: `rays`, the entrance's own collected again over
+    /// [`reach`](Self::reach), from each sample's cut on.
     ///
-    /// Deliberately NOT the covered-sample centroid. A centroid drags the shell's line of flight
-    /// sideways toward whatever part of the disc happened to touch geometry — a lateral kick, which
-    /// is exactly the asymmetry §13.5 rules out ("lateral asymmetry unmodeled"). The aggregate SURFACE is a mean (`entrance.position`, `n̄`); the shell's AXIS is
-    /// not.
-    pub origin: Vec3,
-    /// The incoming sampling basis, unchanged by a bite.
-    pub frame: DiscFrame,
-    pub radius: f32,
-    /// k — the corridor supplied to [`finish`] must sample the disc the same way.
-    pub samples: usize,
-    /// The primitives the entrance crossing touched, sorted. [`finish`] checks the supplied
-    /// corridor's crossing against these, so a corridor collected for some OTHER contact cannot be
-    /// resolved as if it were this one. Entity identity alone is too coarse for that: one volume can
-    /// present several primitives metres apart, so "the corridor's crossing names a volume the
-    /// entrance also named" is satisfied by a crossing of a completely different part of the same
-    /// hull.
-    pub entrance_primitives: Vec<PrimitiveKey>,
-    /// Each sample's hand-off relative to `origin`; membership is re-read at these hand-offs.
-    pub offsets: Vec<Vec3>,
+    /// INVARIANT: the two stages read one list of crossings, so they cannot disagree about a
+    /// contact. As far as both collections reach, which is past every cut, they hold the same
+    /// crossings to the bit: those before a cut are its [`RayCut::inside`], the rest are the
+    /// transit's, and the run a sample hands off on opens its transit at zero however short its
+    /// chord. [`finish`] checks the earliest start alone ([`WalkError::CorridorMismatch`]). A
+    /// transit cast from the hand-off point is another line, because that point is rounded to f32:
+    /// within that rounding of a part's edge it misses what the entrance met.
+    ///
+    /// The corridor starts at the AXIS sample's cut, never at the covered samples' centroid, which
+    /// would kick the round's line sideways toward whatever part of the disc met geometry (§13.5).
+    pub(super) fn cut(&self, rays: DiscCorridor, length: f32) -> DiscCorridor {
+        assert_eq!(
+            rays.samples.len(),
+            self.cuts.len(),
+            "the game's damage model extends the entrance's own rays, one per sample"
+        );
+        let axis_at = self.cuts[0].at;
+        let samples = rays
+            .samples
+            .into_iter()
+            .zip(&self.cuts)
+            .map(|(ray, cut)| SampleCorridor {
+                offset: ray.offset + rays.axis * (cut.at - axis_at) as f32,
+                initial_presence: cut.inside.clone(),
+                hits: ray
+                    .hits
+                    .into_iter()
+                    .filter(|hit| hit.t >= cut.at)
+                    .map(|hit| FaceHit {
+                        t: hit.t - cut.at,
+                        ..hit
+                    })
+                    .collect(),
+            })
+            .collect();
+        DiscCorridor {
+            origin: rays.origin + rays.axis * axis_at as f32,
+            length,
+            samples,
+            ..rays
+        }
+    }
 }
 
 /// The game's damage model reads contact pressure and the combined capacity/slope work share.
@@ -3199,27 +3196,19 @@ pub fn begin(entrance: &DiscWalk, shot: &Shot, laws: &WalkLaws) -> Result<Begin,
         });
     }
 
-    // Each sample resumes where [`DiscWalk::hand_off`] put it, and the transit ray is the AXIS
-    // sample's: the request's origin is its hand-off, every other sample's offset carries its own.
-    let axis_t = at[0];
-    let origin = entrance.origin + entrance.axis * axis_t as f32;
-    let offsets = entrance
-        .offsets
+    let cuts = entrance
+        .walks
         .iter()
-        .enumerate()
-        .map(|(index, offset)| *offset + entrance.axis * (at[index] - axis_t) as f32)
+        .zip(at)
+        .map(|(walk, at)| RayCut {
+            at,
+            inside: walk.open_before(at),
+        })
         .collect();
 
     Ok(Begin::Transit(TransitRequest {
         entrance: read,
-        axis,
-        anchor: entrance.anchor,
-        origin,
-        frame: entrance.frame,
-        radius: entrance.radius,
-        samples: entrance.samples(),
-        entrance_primitives: event.primitives.clone(),
-        offsets,
+        cuts,
     }))
 }
 
@@ -3287,95 +3276,6 @@ pub struct Motion {
     pub seconds: f64,
 }
 
-/// The corridor [`finish`] was handed must be the corridor [`begin`] asked for; if it is, its
-/// crossing ([`DiscWalk::first_crossing`]).
-///
-/// Between the two stages the caller runs a spatial query, and nothing in the type system stops it
-/// from collecting along a different axis, from the wrong origin, with a re-derived frame, or around
-/// a different contact entirely. Any of those silently resolves one surface's geometry against
-/// another surface's entrance verdict. Tolerances are loose enough for honest f32 round-tripping and
-/// far tighter than any of these mistakes.
-fn validate_transit<'t>(
-    transit: &'t DiscWalk,
-    request: &TransitRequest,
-) -> Result<Cow<'t, DiscEvent>, WalkError> {
-    let mismatch = |reason| Err(WalkError::CorridorMismatch { reason });
-    if (transit.axis - *request.axis).length() > 1.0e-4 {
-        return mismatch(Mismatch::Axis);
-    }
-    if transit.anchor != request.anchor {
-        return mismatch(Mismatch::Anchor);
-    }
-    if (transit.origin - request.origin).length() > 1.0e-4 {
-        return mismatch(Mismatch::Origin);
-    }
-    if (transit.frame.u - request.frame.u).length() > 1.0e-4
-        || (transit.frame.v - request.frame.v).length() > 1.0e-4
-    {
-        return mismatch(Mismatch::Frame);
-    }
-    if (transit.radius - request.radius).abs() > 1.0e-6 {
-        return mismatch(Mismatch::Radius);
-    }
-    if transit.samples() != request.samples {
-        return mismatch(Mismatch::SampleCount);
-    }
-
-    // PER-SAMPLE geometry, not just the disc's. The handoff exports where each ray resumes, and a
-    // caller that laid its ring out freshly — or nudged one origin — produces a corridor whose
-    // aggregate axis, origin, frame and radius all still match while the rays themselves sample
-    // somewhere else entirely. The seeds are only sound for the rays they were read on.
-    for (index, offset) in request.offsets.iter().enumerate() {
-        if (transit.offsets[index] - *offset).length() > SEED_OFFSET_TOLERANCE {
-            return mismatch(Mismatch::SampleOffset);
-        }
-    }
-
-    if transit.events.is_empty() {
-        return Err(WalkError::BadCorridor {
-            sample: 0,
-            reason: "the transit corridor met no material after the entrance decided to enter",
-        });
-    }
-    // Every sample starts at its hand-off, on the face it crossed or in air before the first face
-    // on its ray, so the crossing the entrance decided to enter begins there.
-    if transit.events[0].start > HANDOFF_PROXIMITY as f64 {
-        return mismatch(Mismatch::NotAtHandOff);
-    }
-    let crossing = transit.crossing_of(
-        transit
-            .first_crossing()
-            .iter()
-            .flat_map(|&piece| transit.events[piece].runs.iter().copied())
-            .collect(),
-    )?;
-    // IDENTITY, on the two things that actually name a crossing: the geometry it is made of, and
-    // the surface it presents. Sharing an ENTITY is too coarse — one hull presents primitives
-    // metres apart.
-    let shares_primitive = crossing
-        .primitives
-        .iter()
-        .any(|key| request.entrance_primitives.binary_search(key).is_ok());
-    let same_surface = crossing.entry_normal.dot(request.entrance.normal) >= ENTRANCE_SURFACE_COS;
-    if !(shares_primitive || same_surface) {
-        return mismatch(Mismatch::NotTheEntrance);
-    }
-    Ok(crossing)
-}
-
-/// How far a supplied sample origin may sit from the one the handoff exported. Generous enough for
-/// an honest f32 round-trip of a position through a corridor build, orders below any real re-aim.
-const SEED_OFFSET_TOLERANCE: f32 = 1.0e-4;
-
-/// How far into a transit corridor a crossing may begin and still begin at the hand-off. A sample
-/// that hands off on a face re-measures it at zero; a millimetre covers the rounding of a face
-/// position that was computed, transported and re-collected.
-const HANDOFF_PROXIMITY: f32 = 1.0e-3;
-
-/// Cosine bound for "the transit's crossing is on the surface the entrance read". Shares the
-/// magnitude of the event-plane rule for the same reason: two reads of one surface patch.
-const ENTRANCE_SURFACE_COS: f32 = 0.9;
-
 /// The game's damage model: `moving_mass` is the penetrator mass held by the resistance law.
 /// Resolve the transit corridor into the plan (§3's perforate/embed, §5's spall, §6's deposits):
 /// `mechanism` advances `state` through the crossing's ordered encounters until it stops or the
@@ -3389,7 +3289,20 @@ pub(crate) fn finish<M: Mechanism>(
     limits: &Limits,
     moving_mass: f32,
 ) -> Result<ResolutionPlan<M::State>, WalkError> {
-    let crossing = validate_transit(transit, request)?;
+    if transit
+        .events
+        .first()
+        .is_none_or(|event| event.start != 0.0)
+    {
+        return Err(WalkError::CorridorMismatch);
+    }
+    let crossing = transit.crossing_of(
+        transit
+            .first_crossing()
+            .iter()
+            .flat_map(|&piece| transit.events[piece].runs.iter().copied())
+            .collect(),
+    )?;
     let event = &*crossing;
     let advanced = advance_through(
         &ResistanceCharge {
@@ -3427,7 +3340,7 @@ pub(crate) fn finish<M: Mechanism>(
     let doses = retained_lines(advanced.doses, &advanced.stretches, &carried_out);
     let deposits: Vec<Exchange> = doses
         .into_iter()
-        .filter(|(_, line)| line.chord as f32 > 0.0)
+        .filter(|(_, line)| line.chord > 0.0)
         .map(|(address, line)| Exchange {
             dose: Dose {
                 address,
@@ -3630,9 +3543,8 @@ fn advance_through<M: Mechanism>(
 /// A member is reached when its exit lies at or before the rest point; a body the round stops inside
 /// throws nothing. Body boundaries are run ends or factor drops on their sample, each a change of
 /// substance set, so they are interfaces and every stretch lies wholly inside or wholly outside a
-/// member's body: a stretch belongs to it
-/// when its midpoint does. Plate met integrates real chord and sample resistance; the energy
-/// partition reads the independently addressed work in each stretch.
+/// member's body: a stretch belongs to it when its start does. Plate met integrates real chord and
+/// sample resistance; the energy partition reads the independently addressed work in each stretch.
 ///
 /// Also returns, per `(stretch index, sample)` inside a reached body, the share of the energy lost
 /// there that the body's field carries out ([`SpallSource::field_share`]): the line keeps the
@@ -3659,8 +3571,7 @@ fn spall_sources<M: Mechanism>(
         let mut covered = Vec::new();
         for member in &reached {
             for (index, stretch) in stretches.iter().enumerate() {
-                let mid = 0.5 * (stretch.start + stretch.end);
-                if !(member.start <= mid && mid < member.end) {
+                if !(member.start <= stretch.start && stretch.start < member.end) {
                     continue;
                 }
                 covered.push((index, member.sample));
@@ -3680,7 +3591,7 @@ fn spall_sources<M: Mechanism>(
         let exit_state = stretches
             .iter()
             .rev()
-            .find(|stretch| 0.5 * (stretch.start + stretch.end) < last)
+            .find(|stretch| stretch.start < last)
             .map(|stretch| stretch.after)
             .expect("the game's damage-model reached body exit belongs to an advanced stretch");
         let count = reached.len();

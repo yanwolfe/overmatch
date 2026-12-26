@@ -136,10 +136,8 @@ fn sample(offset: Vec3, hits: Vec<FaceHit>) -> SampleCorridor {
 
 /// A planar slab defined GEOMETRICALLY rather than by `t` values.
 ///
-/// The staged tests need fixtures a ray can be asked about from any origin along any axis — once
-/// each sample hands off at its own reached point, the transit corridor's sample rays
-/// meet the same plate at different places, and a fixture built from hard-coded `t`s can only
-/// describe the entrance.
+/// The staged tests need fixtures a ray can be asked about from any origin: each sample of an
+/// oblique plate meets it at its own place, and so does a disc resumed behind it.
 #[derive(Clone, Copy)]
 struct Slab {
     vol: u32,
@@ -224,78 +222,39 @@ fn entrance_disc(slabs: &[Slab], length: f32) -> DiscCorridor {
     disc_along(Vec3::ZERO, AXIS, frame, 0.044, length, slabs, |_| true)
 }
 
-/// The game's damage model: analytic transit fixtures certify membership on each reached ray.
-/// The production driver performs the same reading through its collider probe.
+/// The transit `request` asks for, when its entrance was [`entrance_disc`] over `slabs`.
 fn transit_disc(request: &TransitRequest, slabs: &[Slab], length: f32) -> DiscCorridor {
-    transit_disc_by(request, length, |_| slabs.to_vec())
+    request.cut(entrance_disc(slabs, request.reach(length)), length)
 }
 
-fn transit_disc_by(
-    request: &TransitRequest,
-    length: f32,
-    slabs_of: impl Fn(usize) -> Vec<Slab>,
-) -> DiscCorridor {
-    let laws = WalkLaws::default();
-    let seeds: Vec<_> = request
-        .offsets
-        .iter()
-        .enumerate()
-        .map(|(sample, &offset)| {
-            let origin = request.origin + offset;
-            let inside = slabs_of(sample)
-                .iter()
-                .filter(|slab| {
-                    let rate = request.axis.dot(slab.normal);
-                    let a = (slab.front - origin).dot(slab.normal) / rate;
-                    let b = (slab.front - slab.normal * slab.thickness - origin).dot(slab.normal)
-                        / rate;
-                    let (enter, exit) = (f64::from(a.min(b)), f64::from(a.max(b)));
-                    enter < 0.0
-                        && !coincident(enter, 0.0, &laws)
-                        && (exit >= 0.0 || coincident(exit, 0.0, &laws))
-                })
-                .map(Slab::key)
-                .collect();
-            SampleSeed {
-                sample,
-                offset,
-                t: 0.0,
-                inside,
-            }
-        })
-        .collect();
-    resumed_disc(request, 0.0, &seeds, length, slabs_of)
-}
-
-/// The disc resumed `from` metres along `request`'s axis past its hand-off, each sample from its
-/// own entry in `seeds` (its offset and what it is inside), meeting the slabs `slabs_of` gives for
-/// its sample index.
+/// The disc resumed `from` metres into `transit`, each sample from its own entry in `seeds` (its
+/// offset and what it is inside), meeting `slabs`.
 fn resumed_disc(
-    request: &TransitRequest,
+    transit: &DiscWalk,
     from: f32,
     seeds: &[SampleSeed],
     length: f32,
-    slabs_of: impl Fn(usize) -> Vec<Slab>,
+    slabs: &[Slab],
 ) -> DiscCorridor {
-    let origin = request.origin + request.axis * from;
+    let origin = transit.origin + transit.axis * from;
     DiscCorridor {
-        anchor: request.anchor,
+        anchor: transit.anchor,
         origin,
-        axis: *request.axis,
+        axis: transit.axis,
         length,
-        radius: request.radius,
-        frame: request.frame,
+        radius: transit.radius,
+        frame: transit.frame,
         samples: seeds
             .iter()
             .map(|seed| SampleCorridor {
                 offset: seed.offset,
                 initial_presence: seed.inside.clone(),
-                hits: slabs_of(seed.sample)
+                hits: slabs
                     .iter()
                     .flat_map(|slab| {
                         slab.hits(
                             origin + seed.offset,
-                            *request.axis,
+                            transit.axis,
                             length,
                             seed.inside.contains(&slab.key()),
                         )
@@ -1511,7 +1470,7 @@ fn a_face_holds_a_skidding_round_within_the_friction_angle_at_full_coverage() {
 
 /// The transit ray is anchored on the DISC AXIS, never on the covered-sample centroid — a centroid
 /// would drag the shell's line of flight sideways toward whatever part of the disc touched geometry,
-/// which is the lateral asymmetry §13.5 rules out (re-affirmed 2026-08-07).
+/// which is the lateral asymmetry §13.5 rules out.
 #[test]
 fn the_transit_ray_is_anchored_on_the_axis_not_the_coverage_centroid() {
     let laws = WalkLaws::default();
@@ -1530,18 +1489,23 @@ fn the_transit_ray_is_anchored_on_the_axis_not_the_coverage_centroid() {
     assert!(event.entry_position.y > 0.01, "{}", event.entry_position);
 
     // …but the shell's own axis is not moved by it.
-    let request = transit_request(&walked, &AP_88, &laws);
-    assert!(
-        request.origin.xy().length() < 1.0e-6,
-        "the transit ray drifted laterally to {}",
-        request.origin
+    let transit = transit_request(&walked, &AP_88, &laws).cut(corridor, 1.0);
+    assert_eq!(
+        transit.samples[0].offset,
+        Vec3::ZERO,
+        "sample 0 IS the axis"
     );
-    assert!((request.origin.z - 0.5).abs() < 1.0e-5);
+    assert!(
+        transit.origin.xy().length() < 1.0e-6,
+        "the transit ray drifted laterally to {}",
+        transit.origin
+    );
+    assert!((transit.origin.z - 0.5).abs() < 1.0e-5);
 }
 
-/// Every sample hands off on the face it crossed, at its own crossing point. The transit relies on each sample starting ON its face, so the entry
-/// is the corridor's and the exit pairs with it; a shared plane puts some samples inside material
-/// and others short of it.
+/// Every sample hands off on the face it crossed, at its own crossing point. The transit relies on
+/// each sample starting ON its face, so the entry is the corridor's and the exit pairs with it; a
+/// shared plane puts some samples inside material and others short of it.
 ///
 /// Two flush plates staggered by 1 mm — the sub-caliber authoring slop §13.7 tolerates — are one
 /// crossing whose mean surface sits between them, half a millimetre inside the nearer plate. Every
@@ -1557,37 +1521,36 @@ fn every_sample_hands_off_on_the_face_it_crossed() {
     let near = Slab::at(1, 0, 0.499, -AXIS, 0.1);
     let far = Slab::at(2, 0, 0.5, -AXIS, 0.1);
     let slab_of = |sample: usize| if offsets[sample].y > 0.0 { near } else { far };
-    let entrance = DiscCorridor {
+    let entrance = |length: f32| DiscCorridor {
         anchor: Vec3::ZERO,
         origin: Vec3::ZERO,
         axis: AXIS,
-        length: 3.0,
+        length,
         radius: 0.044,
         frame,
         samples: offsets
             .iter()
             .enumerate()
-            .map(|(index, offset)| sample(*offset, slab_of(index).hits(*offset, AXIS, 3.0, false)))
+            .map(|(index, offset)| {
+                sample(*offset, slab_of(index).hits(*offset, AXIS, length, false))
+            })
             .collect(),
     };
-    let walked = walk_disc(&entrance, &volumes, &laws).unwrap();
+    let walked = walk_disc(&entrance(3.0), &volumes, &laws).unwrap();
     assert_eq!(walked.events.len(), 1, "1 mm of stagger is one crossing");
     let request = transit_request(&walked, &AP_88, &laws);
 
-    assert_eq!(request.offsets[0], Vec3::ZERO, "sample 0 IS the axis");
-    for (sample, offset) in request.offsets.iter().enumerate() {
-        let crossed = walked.origin
-            + walked.offsets[sample]
-            + walked.axis * walked.walks[sample].runs[0].start as f32;
-        assert!(
-            (request.origin + *offset).distance(crossed) < 1.0e-6,
+    for (sample, cut) in request.cuts.iter().enumerate() {
+        assert_eq!(
+            cut.at, walked.walks[sample].runs[0].start,
             "sample {sample} hands off on its own face"
         );
+        assert!(cut.inside.is_empty(), "sample {sample} is seeded");
     }
 
-    // Each sample from its own hand-off, along the incoming ray: the transit pairs and both plates are
-    // charged.
-    let transit = transit_disc_by(&request, 3.0, |sample| vec![slab_of(sample)]);
+    // Each sample from its own hand-off, along the incoming ray: the transit pairs and both plates
+    // are charged.
+    let transit = request.cut(entrance(request.reach(3.0)), 3.0);
     let transit = walk_disc(&transit, &volumes, &laws).unwrap();
     let plan = finish_at(&transit, &request, AP_88_CAPABILITY).unwrap();
     for plate in [1, 2] {
@@ -1602,102 +1565,77 @@ fn every_sample_hands_off_on_the_face_it_crossed() {
     }
 }
 
-/// `finish` validates the corridor it is handed against the corridor it asked for. Nothing in the
-/// type system stops a caller collecting along a different axis, from the wrong origin, with a
-/// re-derived frame, or around a different contact — and each of those silently resolves one
-/// surface's geometry against another surface's entrance verdict.
+/// The game's damage model: a transit opens at exactly zero, on the run its entrance handed off on.
+/// The driver collects the entrance's rays a second time and relies on the refusal: a collection
+/// that lost that run on every sample, or moved it one f32 step, would resolve another contact
+/// under this read.
 #[test]
-fn finish_rejects_a_corridor_that_is_not_the_one_it_asked_for() {
+fn finish_refuses_a_transit_that_does_not_open_at_its_cut() {
     let laws = WalkLaws::default();
     let volumes = table(&[(1, 1000.0)]);
-    let normal = Vec3::new(0.0, 0.5, -0.866).normalize();
-    let slabs = [Slab::at(1, 0, 0.5, normal, 0.05)];
-    let walked = walk_disc(&entrance_disc(&slabs, 3.0), &volumes, &laws).unwrap();
+    let slab = Slab::at(1, 0, 0.5, -AXIS, 0.05);
+    let walked = walk_disc(&entrance_disc(&[slab], 3.0), &volumes, &laws).unwrap();
     let request = transit_request(&walked, &AP_88, &laws);
-    let honest = walk_disc(&transit_disc(&request, &slabs, 3.0), &volumes, &laws).unwrap();
-    assert!(finish_at(&honest, &request, AP_88_CAPABILITY).is_ok());
+    let resolved = |slabs: &[Slab]| {
+        let transit = walk_disc(&transit_disc(&request, slabs, 3.0), &volumes, &laws).unwrap();
+        finish_at(&transit, &request, AP_88_CAPABILITY)
+    };
+    assert!(resolved(&[slab]).is_ok());
 
-    // The entrance walk itself: right geometry, wrong axis and origin.
-    assert!(matches!(
-        finish_at(&walked, &request, AP_88_CAPABILITY),
-        Err(WalkError::CorridorMismatch { .. })
-    ));
-
-    // A re-derived frame instead of the transported one.
-    let mut rolled = honest;
-    rolled.frame = DiscFrame::from_axis_and_reference(*request.axis, Vec3::X).unwrap();
-    assert!(matches!(
-        finish_at(&rolled, &request, AP_88_CAPABILITY),
-        Err(WalkError::CorridorMismatch { .. })
-    ));
-
-    // A corridor collected around a different contact entirely: right axis and origin, other volume.
-    let elsewhere = Slab::at(9, 0, 1.5, normal, 0.05);
-    let mut unrelated = transit_disc(&request, &[elsewhere], 3.0);
-    for (sample, offset) in unrelated.samples.iter_mut().zip(&request.offsets) {
-        sample.initial_presence.clear();
-        sample.hits = elsewhere.hits(request.origin + *offset, *request.axis, 3.0, false);
+    let moved = Slab {
+        front: AXIS * 0.5_f32.next_up(),
+        ..slab
+    };
+    for collected in [vec![], vec![moved]] {
+        assert!(matches!(
+            resolved(&collected),
+            Err(WalkError::CorridorMismatch)
+        ));
     }
-    let other = walk_disc(&unrelated, &table(&[(9, 1000.0)]), &laws).unwrap();
-    assert!(matches!(
-        finish_at(&other, &request, AP_88_CAPABILITY),
-        Err(WalkError::CorridorMismatch { .. })
-    ));
 }
 
-/// The disc's aggregate geometry matching is not enough: the SAMPLES must resume where the handoff
-/// put them. A corridor can carry the right axis, origin, frame, radius and sample count while one
-/// ray samples 10 mm away — and the seeds are only sound for the rays they were read on.
+/// The game's damage model: a stretch one f64 step long is read and charged wherever it starts. It
+/// is dosed at a transit's start, and past it at a charge of one; the driver panics on a contact it
+/// enters without a dose. Not covered: past the start, a charge under a half can round the
+/// stretch's charged length to zero, which leaves no dose.
+///
+/// Mutant: place a stretch by its midpoint. Rounded, that is the stretch's own end when its start's
+/// significand is odd, so half of all such stretches are lost.
+///
+/// FIXTURE DATA: a plate one step thick, met at a start of either parity; and a softer layer one
+/// step thick behind a metre of a soft one, whose transit starts at an odd significand.
 #[test]
-fn finish_rejects_a_corridor_whose_samples_moved() {
+fn a_stretch_one_step_long_is_charged() {
     let laws = WalkLaws::default();
-    let volumes = table(&[(1, 1000.0)]);
-    let normal = Vec3::new(0.0, 0.5, -0.866).normalize();
-    let slabs = [Slab::at(1, 0, 0.5, normal, 0.05)];
-    let walked = walk_disc(&entrance_disc(&slabs, 3.0), &volumes, &laws).unwrap();
-    let request = transit_request(&walked, &AP_88, &laws);
+    let volumes = table(&[(1, 10.0), (2, 5.0)]);
+    let behind = 1.25_f64.next_up();
+    for hits in [
+        plate(1, 0, 0.5, 0.5_f64.next_up()),
+        plate(1, 0, 0.5_f64.next_up(), 0.5_f64.next_up().next_up()),
+        [
+            plate(1, 0, 0.25, behind),
+            plate(2, 1, behind, behind.next_up()),
+        ]
+        .concat(),
+    ] {
+        let rays = |length: f32| point_disc(length, sample(Vec3::ZERO, hits.clone()));
+        let walked = walk_disc(&rays(2.0), &volumes, &laws).unwrap();
+        let request = transit_request(&walked, &AP_88, &laws);
+        assert!(request.entrance.steel_equivalent > 0.0, "{hits:?}");
+        assert!(request.entrance.resistance_charge > 0.0, "{hits:?}");
 
-    let mut moved = transit_disc(&request, &slabs, 3.0);
-    // One ray, 10 mm across. Everything the aggregate check looks at is untouched.
-    moved.samples[3].offset += Vec3::X * 0.01;
-    let moved = walk_disc(&moved, &volumes, &laws).unwrap();
-    assert_eq!(moved.axis, *request.axis);
-    assert_eq!(moved.origin, request.origin);
-    assert_eq!(moved.samples(), request.samples);
-    assert!(matches!(
-        finish_at(&moved, &request, AP_88_CAPABILITY),
-        Err(WalkError::CorridorMismatch { .. })
-    ));
-}
-
-/// First-crossing identity is checked on the geometry a crossing is MADE of and on where it sits —
-/// not on entity alone. One hull presents primitives metres apart, so "names a volume the entrance
-/// also named" is satisfied by a crossing of a completely different part of the same tank.
-#[test]
-fn finish_rejects_a_far_crossing_of_the_same_entity() {
-    let laws = WalkLaws::default();
-    let volumes = table(&[(1, 1000.0)]);
-    let front = Slab::at(1, 0, 0.5, -AXIS, 0.05);
-    let walked = walk_disc(&entrance_disc(&[front], 3.0), &volumes, &laws).unwrap();
-    let request = transit_request(&walked, &AP_88, &laws);
-
-    // Same VOLUME, a different primitive of it, two metres downrange.
-    let elsewhere = Slab::at(1, 7, 2.5, -AXIS, 0.05);
-    let mut corridor = transit_disc(&request, &[front], 3.0);
-    for (sample, offset) in corridor.samples.iter_mut().zip(&request.offsets) {
-        sample.initial_presence.clear();
-        sample.hits = elsewhere.hits(request.origin + *offset, *request.axis, 3.0, false);
+        let transit = request.cut(rays(request.reach(2.0)), 2.0);
+        let transit = walk_disc(&transit, &volumes, &laws).unwrap();
+        let plan = finish_at(&transit, &request, AP_88_CAPABILITY).unwrap();
+        assert!(matches!(plan.outcome, Outcome::Perforated { .. }));
+        // Two faces a layer: one dose and one body exit for each.
+        assert_eq!(plan.deposits.len(), hits.len() / 2, "{hits:?}");
+        assert_eq!(plan.spall.len(), hits.len() / 2, "{hits:?}");
+        assert!(
+            plan.spall.iter().all(|exit| exit.plate_met > 0.0),
+            "{hits:?}"
+        );
     }
-    let far = walk_disc(&corridor, &volumes, &laws).unwrap();
-    assert_eq!(
-        far.events[0].shares[0].entity,
-        volume(1),
-        "the fixture must keep the entity identical — that is the point"
-    );
-    assert!(matches!(
-        finish_at(&far, &request, AP_88_CAPABILITY),
-        Err(WalkError::CorridorMismatch { .. })
-    ));
 }
 
 /// Capability exhausted partway through a factor CHANGE: the round comes to rest where its state
@@ -3926,13 +3864,10 @@ fn every_hand_off_lies_on_the_span_its_sample_walked() {
         let Begin::Transit(request) = begin(&walked, &AP_88, &laws).unwrap() else {
             panic!("front {front}: the plate is entered")
         };
-        for (sample, offset) in request.offsets.iter().enumerate() {
-            let t = (request.origin + *offset - walked.origin - walked.offsets[sample])
-                .dot(walked.axis);
-            // DERIVED fixture bound: a few f32 operations over the two-metre corridor.
+        for (sample, RayCut { at, .. }) in request.cuts.iter().enumerate() {
             assert!(
-                (-1.0e-6..=length + 1.0e-6).contains(&t),
-                "front {front}: sample {sample} hands off at {t} on [0, {length}]"
+                (0.0..=f64::from(length)).contains(at),
+                "front {front}: sample {sample} hands off at {at} on [0, {length}]"
             );
         }
     }
@@ -3997,12 +3932,12 @@ impl Straddle {
         }
     }
 
-    fn entrance(&self, offsets: &[Vec3]) -> DiscCorridor {
+    fn entrance(&self, offsets: &[Vec3], length: f32) -> DiscCorridor {
         DiscCorridor {
             anchor: Vec3::ZERO,
             origin: Vec3::ZERO,
             axis: AXIS,
-            length: 2.0,
+            length,
             radius: 0.044,
             frame: Self::FRAME,
             samples: offsets
@@ -4013,7 +3948,7 @@ impl Straddle {
                         *offset,
                         self.pieces(offsets, index)
                             .iter()
-                            .flat_map(|piece| piece.hits(*offset, AXIS, 2.0, false))
+                            .flat_map(|piece| piece.hits(*offset, AXIS, length, false))
                             .collect(),
                     )
                 })
@@ -4022,7 +3957,7 @@ impl Straddle {
     }
 
     fn transit(&self, offsets: &[Vec3], request: &TransitRequest) -> DiscCorridor {
-        transit_disc_by(request, 2.0, |sample| self.pieces(offsets, sample))
+        request.cut(self.entrance(offsets, request.reach(2.0)), 2.0)
     }
 }
 
@@ -4045,7 +3980,7 @@ fn a_disc_meeting_two_pieces_at_overlapping_depths_resolves() {
     let mut reads = Vec::new();
     for block in [0.33, 0.35, 0.43] {
         let straddle = Straddle::at(block);
-        let walked = walk_disc(&straddle.entrance(&offsets), &volumes, &laws).unwrap();
+        let walked = walk_disc(&straddle.entrance(&offsets, 2.0), &volumes, &laws).unwrap();
         assert_eq!(
             walked.events.len(),
             2,
@@ -4056,12 +3991,9 @@ fn a_disc_meeting_two_pieces_at_overlapping_depths_resolves() {
             request.entrance.coverage, 1.0,
             "block {block}: the entrance reads both pieces"
         );
-        for (sample, offset) in request.offsets.iter().enumerate() {
-            let crossed = walked.origin
-                + walked.offsets[sample]
-                + walked.axis * walked.walks[sample].runs[0].start as f32;
-            assert!(
-                (request.origin + *offset).distance(crossed) < 1.0e-6,
+        for (sample, cut) in request.cuts.iter().enumerate() {
+            assert_eq!(
+                cut.at, walked.walks[sample].runs[0].start,
                 "block {block}: sample {sample} hands off on its own face"
             );
         }
@@ -4113,7 +4045,7 @@ fn the_entrance_reads_no_material_behind_a_face() {
     let offsets = disc_offsets(&Straddle::FRAME, 0.044, DEFAULT_RING);
     for block in [0.33, 0.35] {
         let read = |straddle: Straddle| {
-            let walked = walk_disc(&straddle.entrance(&offsets), &volumes, &laws).unwrap();
+            let walked = walk_disc(&straddle.entrance(&offsets, 2.0), &volumes, &laws).unwrap();
             assert_eq!(walked.events.len(), 2, "block {block}: two pieces");
             let request = transit_request(&walked, &AP_88, &laws);
             let transit =
@@ -4167,15 +4099,6 @@ impl EdgeAndBehind {
         }
     }
 
-    /// The slabs of `slabs` sample `index` meets: the edged plate only below its edge.
-    fn met(&self, index: usize, slabs: &[Slab]) -> Vec<Slab> {
-        slabs
-            .iter()
-            .copied()
-            .filter(|slab| slab.vol != self.edge.vol || self.offsets[index].y <= 0.0)
-            .collect()
-    }
-
     fn entrance(&self, length: f32) -> DiscCorridor {
         DiscCorridor {
             anchor: Vec3::ZERO,
@@ -4187,13 +4110,13 @@ impl EdgeAndBehind {
             samples: self
                 .offsets
                 .iter()
-                .enumerate()
-                .map(|(index, offset)| {
+                .map(|offset| {
+                    // The edged plate only below its edge.
+                    let edge = (offset.y <= 0.0).then_some(self.edge);
+                    let met = edge.into_iter().chain([self.behind]);
                     sample(
                         *offset,
-                        self.met(index, &[self.edge, self.behind])
-                            .iter()
-                            .flat_map(|slab| slab.hits(*offset, AXIS, length, false))
+                        met.flat_map(|slab| slab.hits(*offset, AXIS, length, false))
                             .collect(),
                     )
                 })
@@ -4220,13 +4143,8 @@ fn a_crossing_resolves_the_same_however_far_its_entrance_was_walked() {
     let resolve = |length: f32| {
         let walked = walk_disc(&fixture.entrance(length), &volumes, &laws).unwrap();
         let request = transit_request(&walked, &AP_88, &laws);
-        let slabs = [fixture.edge, fixture.behind];
-        let transit = walk_disc(
-            &transit_disc_by(&request, 2.0, |sample| fixture.met(sample, &slabs)),
-            &volumes,
-            &laws,
-        )
-        .unwrap();
+        let transit = request.cut(fixture.entrance(request.reach(2.0)), 2.0);
+        let transit = walk_disc(&transit, &volumes, &laws).unwrap();
         let first = finish_at(&transit, &request, AP_88_CAPABILITY).unwrap();
         let Outcome::Perforated { t, .. } = first.outcome else {
             panic!("the {length} m walk: the edged plate is perforated")
@@ -4243,21 +4161,12 @@ fn a_crossing_resolves_the_same_however_far_its_entrance_was_walked() {
                 inside: walk.inside_at(f64::from(resume), &laws),
             })
             .collect();
-        let next = walk_disc(
-            &resumed_disc(&request, resume, &starts, 2.0, |sample| {
-                fixture.met(sample, &[fixture.behind])
-            }),
-            &volumes,
-            &laws,
-        )
-        .unwrap();
+        let onward =
+            |length: f32| resumed_disc(&transit, resume, &starts, length, &[fixture.behind]);
+        let next = walk_disc(&onward(2.0), &volumes, &laws).unwrap();
         let next_request = transit_request(&next, &AP_88, &laws);
-        let next_transit = walk_disc(
-            &transit_disc(&next_request, &[fixture.behind], 2.0),
-            &volumes,
-            &laws,
-        )
-        .unwrap();
+        let next_transit = next_request.cut(onward(next_request.reach(2.0)), 2.0);
+        let next_transit = walk_disc(&next_transit, &volumes, &laws).unwrap();
         let behind = finish_at(&next_transit, &next_request, AP_88_CAPABILITY).unwrap();
         (request, first, behind)
     };
