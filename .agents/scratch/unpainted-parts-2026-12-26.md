@@ -19,6 +19,7 @@ the main gun. Its front face was very likely bare too.
 | Unpainted gun surfaces in general | kept greased; painted ones must not be greased | same practice | T-34: READ [7]. Tiger: UNSOURCED |
 | Exhaust pipes | paint burns off, scale and rust | factory paint on pipes and covers, then heavy rust; disputed | T-34: UNSOURCED. Tiger: EXCERPT, a forum |
 | Tow cables | bare wire, dark with grease, glints | painted once fitted, soon rubbed | T-34: photograph, READ [9]. Tiger: EXCERPT, forums |
+| Tow cable heads | not the tank's paint: a made, replaceable item; bare or a dark factory coat | same | the owner's reading; UNSOURCED, no source for the coat is known |
 | Shackles, tow hooks | painted, rubbed where used | painted: same tone as the hull | T-34: UNSOURCED. Tiger: photograph, READ [10] |
 | Tools | saw as we model it: bare blade, plain wood | hand tools bare steel and wood; jack and track tools painted | T-34: UNSOURCED. Tiger: EXCERPT, forums |
 | Tool clamps, hinges, handles | painted, rubbed: wear | painted, rubbed: wear | UNSOURCED |
@@ -43,17 +44,20 @@ labels are not painted over (READ [15]).
 | Depth, width | 0.85 mm, 7.5 mm: EXCERPT for the 52-K, the 85 mm anti-aircraft gun; using it here is inference | 1.5 mm, 5 mm, READ [6]; Flak 1.0 mm, 5 mm, EXCERPT [16] |
 | Our model's barrel | hollow, 42.5 mm radius, smooth (MEASURED) | open tube, 63 to 78 mm radius inside, so too wide for 44 mm (MEASURED) |
 
-We do not model grooves. A trick is enough: the shader works them out from angle and depth, with no triangles and no
-picture. On the page, turning the tank stays at 60 pictures a second on this Mac (MEASURED).
+We do not model grooves. The page needs no triangles and no picture for them: the shader follows each view ray to the
+true surface (land, side of a groove, or its floor), so the teeth hide what is behind them and notch the front edge.
+At the real 0.85 mm they read as teeth, clear in the sun and fainter in the shade. The 0.5 mm broken edge at the mouth
+is UNSOURCED. Turning stays at 60 pictures a second on this Mac, down the barrel too (MEASURED).
 
 ## What the game would change
 
 - Both tanks: one new visual, blued steel, `takes_paint: false`, and a material key with GunSteel's own facts that wears it.
 - T-34-85: `Hull_MG_Barrel`, `Hull_MG_Body`, `Coax_MG_Barrel`, `Coax_MG_Body` take that key.
 - Tiger I: the same four parts take the same key.
-- T-34-85: exhaust pipes leave the track-steel look for a burnt one; saw and cables are already bare.
-- Tiger I: tools, cables and lamps sit in one picture on `Hull_Decor`, `Turret_Decor`; they wait for that model's own material split.
-- Both guns: groove count, direction, twist, depth and width become gun data; the shader needs barrel axis, muzzle and calibre.
+- T-34-85: exhaust pipes leave the track-steel look for a burnt one; saw and cable wire are already bare.
+- T-34-85: the cable heads (`Tow_Cable_*`, today `MildSteel`, so painted) take a dark coat with `takes_paint: false`.
+- Tiger I: tools, cables with their heads, and lamps sit in one picture on `Hull_Decor`, `Turret_Decor`; they wait for that model's own material split.
+- Both guns: groove count, direction, twist, depth and width become gun data; the shader needs barrel axis, muzzle and calibre too.
 - Both guns: inside and front face are chosen in the shader from that data. Splitting them off as a second material key would cut the barrel's closed volume in two.
 - Tiger I: the barrel needs an inner wall at 44 mm before grooves can show.
 
