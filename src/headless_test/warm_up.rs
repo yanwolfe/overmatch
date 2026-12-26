@@ -18,6 +18,7 @@ use bevy::world_serialization::WorldAssetRoot;
 use super::*;
 use crate::ballistics::{FireShell, ShotSource};
 use crate::construction_surface::ConstructionMaterial;
+use crate::garage::{RainMaterial, YardMaterial};
 use crate::geometry_lod::GeometryLodLevel;
 use crate::geometry_lod::certificate;
 use crate::kind::{Look, Looks};
@@ -55,6 +56,9 @@ const MATERIALS: [Known; 8] = [
     known::<MarkMaterial>(),
 ];
 
+/// The Garage's own, which its test must show (`garage::room_tests`).
+const GARAGE: [Known; 2] = [known::<YardMaterial>(), known::<RainMaterial>()];
+
 /// What a mesh asks a view and the lights for.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Asked {
@@ -68,9 +72,10 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
-    /// `None` for a material that is none of [`MATERIALS`].
+    /// `None` for a material that is none of [`MATERIALS`] and [`GARAGE`].
     fn of(world: &World, camera: Entity, mesh: Entity) -> Option<Self> {
-        let pipeline = MATERIALS.iter().find_map(|(_, of)| of(world, mesh))?;
+        let mut known = MATERIALS.iter().chain(&GARAGE);
+        let pipeline = known.find_map(|(_, of)| of(world, mesh))?;
         let range = world.get::<VisibilityRange>(mesh);
         Some(Self {
             pipeline,

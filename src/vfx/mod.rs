@@ -214,7 +214,7 @@ impl ViewRng {
 }
 
 #[cfg(test)]
-mod gpu_layout_tests {
+pub(crate) mod gpu_layout_tests {
     use std::mem::size_of;
 
     use bevy::math::Vec4;
@@ -239,7 +239,7 @@ mod gpu_layout_tests {
     /// The field names of a derived-`Debug` struct, in DECLARATION order. Neither uniform type is
     /// `Reflect`, and `Debug` is generated from the same field list the uniform is packed from, so
     /// it is the field order — reordering, adding or removing one moves this list.
-    fn rust_lanes<T: std::fmt::Debug>(value: &T) -> Vec<String> {
+    pub(crate) fn rust_lanes<T: std::fmt::Debug>(value: &T) -> Vec<String> {
         let text = format!("{value:?}");
         let body = text
             .split_once('{')
@@ -268,7 +268,7 @@ mod gpu_layout_tests {
     }
 
     /// The `(name, type)` of every field of `struct <name>` in a WGSL source, in declaration order.
-    fn wgsl_lanes(source: &str, name: &str) -> Vec<(String, String)> {
+    pub(crate) fn wgsl_lanes(source: &str, name: &str) -> Vec<(String, String)> {
         let block = source
             .split_once(&format!("struct {name} {{"))
             .and_then(|(_, rest)| rest.split_once('}'))
@@ -288,7 +288,7 @@ mod gpu_layout_tests {
             .collect()
     }
 
-    fn shader(file: &str) -> String {
+    pub(crate) fn shader(file: &str) -> String {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("assets/shaders")
             .join(file);

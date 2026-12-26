@@ -1,7 +1,7 @@
 "concrete_floor_damaged_01" (https://polyhaven.com/a/concrete_floor_damaged_01) by Poly Haven (Rob Tuytel) is licensed under CC0 (https://creativecommons.org/publicdomain/zero/1.0/).
 
-AUTHORED SCALE: 5 x 5 m, stated as `floor.repeat` in `assets/garage/room.ron`.
+AUTHORED SCALE: 5 x 5 m, stated in `scripts/garage/parts.py`, which lays it in `room.glb`.
 
-The Garage's floor (`garage::room`). Shipped as KTX2 (UASTC 4x4 + zstd supercompression, full mip
+The Garage's floor (`garage::building`). Shipped as KTX2 (UASTC 4x4 + zstd supercompression, full mip
 chain) at 2048², cut from the pack's 4k masters by `scripts/encode-terrain-ktx2.sh
 concrete_floor_damaged_01`.

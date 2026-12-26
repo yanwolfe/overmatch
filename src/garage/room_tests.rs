@@ -10,6 +10,7 @@ use bevy::camera::{Hdr, NormalizedRenderTarget};
 use bevy::core_pipeline::prepass::{
     DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass,
 };
+use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::ecs::system::RunSystemOnce;
 use bevy::light::ShadowFilteringMethod;
 use bevy::math::Affine3A;
@@ -20,9 +21,11 @@ use bevy::prelude::*;
 use bevy::ui::DefaultUiCamera;
 use bevy::window::PrimaryWindow;
 
+use super::building::Building;
 use super::eye::{Eye, EyeCamera};
 use super::room::{self, Room};
 use super::stand::OnStand;
+use super::yard::{RainMaterial, YardMaterial};
 use super::{Garage, Step};
 use crate::battle_mode::Lineup;
 use crate::flow::Flow;
@@ -78,15 +81,17 @@ fn garage_app() -> App {
     app
 }
 
-/// Update until every tank of the lineup has its look, by when its scene has loaded, and ask for the
+/// Update until every tank of the lineup has its look and the room's file is read, and ask for the
 /// start screen.
 fn open_garage(app: &mut App) {
     let started = Instant::now();
     app.update();
-    while !app.world().resource::<Looks>().all_made() {
+    while !(app.world().resource::<Looks>().all_made()
+        && app.world().contains_resource::<Building>())
+    {
         assert!(
             started.elapsed() < BOOT_DEADLINE,
-            "a tank's view glb has not landed"
+            "a tank's view glb or the room's has not landed"
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
         app.update();
@@ -190,8 +195,9 @@ fn the_eye_opens_with_the_settings_changed_in_a_match() {
 /// on the stand, has its pipelines among the specimens, and the eye's own share of a pipeline's key is
 /// the player's view's, which the specimens are drawn in. The player relies on it: a pipeline that is
 /// not there is a freeze, or a missing floor or tank, as the start screen opens. Mutants: a part of the
-/// room with no specimen, an eye that is no `camera::window_view`, one with no light of a sky, or one
-/// whose light is made as the screen opens, which its first frame is drawn without.
+/// room with no specimen, an eye that is no `camera::window_view`, one with no light of a sky, one whose
+/// light is made as the screen opens, which its first frame is drawn without, or one with a curve that
+/// no camera of the rig has.
 #[test]
 fn the_garage_draws_nothing_the_warm_up_lacks() {
     let _lease = lease();
@@ -207,6 +213,14 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
             key(world, eye),
             key(world, view),
             "the eye's view, and the player's"
+        );
+        let mut cameras = world.query_filtered::<(Entity, &ChildOf), With<Camera3d>>();
+        let mut rigs =
+            (cameras.iter(world)).filter(|(_, of)| world.entity(of.parent()).contains::<Rig>());
+        assert!(
+            rigs.any(|(camera, _)| last_pass(world, camera) == last_pass(world, eye)),
+            "no camera of the rig ends in the eye's {:?}",
+            last_pass(world, eye)
         );
         let light = (world.get::<EnvironmentMapLight>(eye))
             .expect("no rig stands before the player's view has the sky's (`sky::settled`)");
@@ -231,6 +245,8 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
         std::any::type_name::<StandardMaterial>(),
         std::any::type_name::<TankSurfaceMaterial>(),
         std::any::type_name::<BeltMaterial>(),
+        std::any::type_name::<YardMaterial>(),
+        std::any::type_name::<RainMaterial>(),
     ] {
         assert!(drawn.contains(&material), "the Garage drew no {material}");
     }
@@ -253,6 +269,18 @@ fn key(world: &World, view: Entity) -> impl PartialEq + std::fmt::Debug + use<> 
             view.contains::<DistanceFog>(),
             view.contains::<ScreenSpaceAmbientOcclusion>(),
         ],
+    )
+}
+
+/// What `view` puts into the choice of its last pass, as Bevy reads it
+/// (`bevy_core_pipeline::tonemapping::prepare_view_tonemapping_pipelines`), its colour grading apart,
+/// which no view of the game has.
+fn last_pass(world: &World, view: Entity) -> impl PartialEq + std::fmt::Debug + use<> {
+    let view = world.entity(view);
+    (
+        view.get::<Tonemapping>().copied(),
+        view.get::<DebandDither>().copied(),
+        view.contains::<Hdr>(),
     )
 }
 
@@ -290,7 +318,7 @@ fn every_tank_stands_on_its_belts_in_the_room_the_stand_has() {
                 if let Some(past) = past(room, point, on_gun) {
                     panic!("{id}: {point} lies past {past}");
                 }
-                let ahead = (point - room.stand.over(0.0)).dot(nose);
+                let ahead = (point - room.over(0.0)).dot(nose);
                 (front, stern) = (front.max(ahead), stern.min(ahead));
             }
         }
@@ -409,7 +437,7 @@ fn a_drag_on_the_bare_room_walks_the_eye_round_the_tank() {
     const DRAGS: u32 = 40;
 
     let room = room::get();
-    let walk = &room.walk;
+    let walk = room.walk();
     let mut world = World::new();
     world.insert_resource(Eye::opening());
     world.spawn((Window::default(), PrimaryWindow));
@@ -446,7 +474,7 @@ fn a_drag_on_the_bare_room_walks_the_eye_round_the_tank() {
         moved.dot(*from.left()) > 0.0,
         "the room turns against the hand"
     );
-    let asked = room.drag.0.0 * share;
+    let asked = room.drag.0.0.0 * share;
     assert!(
         (moved.length() - asked).abs() < ROUNDING,
         "{moved} for {asked} m"
@@ -467,7 +495,7 @@ fn a_drag_on_the_bare_room_walks_the_eye_round_the_tank() {
     let start = draw(panel, Vec2::ZERO).1;
     let mut end = start;
     for _ in 0..DRAGS {
-        let (from, to) = draw(bare, Vec2::X * (step / room.drag.0.0));
+        let (from, to) = draw(bare, Vec2::X * (step / room.drag.0.0.0));
         let at = to.translation;
         assert!(
             from.translation.distance(at) < step + ROUNDING,
@@ -536,11 +564,11 @@ fn points(world: &World, node: Entity) -> impl Iterator<Item = Vec3> {
 /// What of `room` a point of the tank lies past.
 fn past(room: &Room, point: Vec3, on_gun: bool) -> Option<&'static str> {
     if room.crowds_the_walk(Vec2::new(point.x, -point.z)) {
-        return Some("walk.clear");
+        return Some("baked.walk.clear");
     }
     let stand = &room.stand;
     let nose = stand.turned() * Vec3::NEG_Z;
-    let out = point - stand.over(0.0);
+    let out = point - room.over(0.0);
     let ahead = if on_gun {
         f32::NEG_INFINITY
     } else {
@@ -550,10 +578,10 @@ fn past(room: &Room, point: Vec3, on_gun: bool) -> Option<&'static str> {
         (
             "stand.half_width",
             out.dot(nose.cross(Vec3::Y)).abs(),
-            stand.half_width.0,
+            stand.half_width.0.0,
         ),
-        ("stand.ahead", ahead, stand.ahead.0),
-        ("stand.height", point.y, stand.height.0),
+        ("stand.ahead", ahead, stand.ahead.0.0),
+        ("stand.height", point.y, stand.height.0.0),
     ]
     .into_iter()
     .find_map(|(field, reached, room)| (reached > room).then_some(field))

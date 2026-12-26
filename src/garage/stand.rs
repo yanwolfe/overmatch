@@ -93,7 +93,7 @@ fn admit(lineup: Res<Lineup>, mut commands: Commands) {
             panic!(
                 "{}: stands by the middle of its length and reaches {half_length:.2} m each way from \
                  there, {half_width:.2} m to each side: {corner:.2} of the plan is nearer the walk \
-                 than walk.clear in {}; move the stand or the walk",
+                 than baked.walk.clear in {}; move the tank's place or the walk",
                 kind.file(),
                 room::FILE
             );
@@ -110,7 +110,7 @@ fn admit(lineup: Res<Lineup>, mut commands: Commands) {
         let turned = room.stand.turned();
         let rest = kind.running_gear().geometry().hull_rest_y;
         // The hull's origin stands off the place by as much as the middle of the tank does off it.
-        let hull = room.stand.over(rest) - turned * (Vec3::NEG_Z * reach.middle);
+        let hull = room.over(rest) - turned * (Vec3::NEG_Z * reach.middle);
         let stands = Transform::from_translation(hull).with_rotation(turned);
         (kind.id().to_owned(), stands)
     };
@@ -180,9 +180,9 @@ impl Reach {
     fn against(&self, room: &Room) -> [(&'static str, f32, f32); 3] {
         let stand = &room.stand;
         [
-            ("stand.half_width", self.half_width, stand.half_width.0),
-            ("stand.ahead", self.ahead, stand.ahead.0),
-            ("stand.height", self.height, stand.height.0),
+            ("stand.half_width", self.half_width, stand.half_width.0.0),
+            ("stand.ahead", self.ahead, stand.ahead.0.0),
+            ("stand.height", self.height, stand.height.0.0),
         ]
     }
 }

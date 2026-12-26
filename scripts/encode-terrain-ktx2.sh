@@ -29,7 +29,8 @@
 #   each of the surface's layers        2048  4k  one slice of the blend arrays
 #   brick_wall_006                      1024  2k  the primary construction lane (visuals.ron "brick")
 #   dark_planks                         1024  2k  the secondary construction lane (visuals.ron "dark_planks")
-#   concrete_floor_damaged_01           2048  4k  the Garage's floor (room.ron)
+#   concrete_floor_damaged_01           2048  4k  the Garage's floor (scripts/garage/parts.py)
+#   whitewashed_brick                   1024  2k  the Garage's walls (scripts/garage/parts.py)
 #
 # Every pack's albedo ships as Poly Haven's `diff`.
 #
@@ -62,7 +63,7 @@ BLEND_RES=2048
 # The packs cut as standalone maps, each as `pack:texels`: the scatter constructions' into
 # `assets/constructions/<pack>/`, the Garage's into `assets/garage/<pack>/`.
 BUILDING_PACKS="brick_wall_006:1024 dark_planks:1024"
-GARAGE_PACKS="concrete_floor_damaged_01:2048"
+GARAGE_PACKS="concrete_floor_damaged_01:2048 whitewashed_brick:1024"
 
 TARGETS="${*:-$BASE_PACK blend $(echo "$BUILDING_PACKS $GARAGE_PACKS" | sed 's/:[0-9]*//g')}"
 

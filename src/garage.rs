@@ -1,10 +1,10 @@
 //! The Garage: the start screen's room, and the tank a player brings to a match, which stands in it.
 //!
 //! The pick ([`Garage`]) is the client's alone until it connects, kept between runs in [`FILE`]. The
-//! room ([`plugin`]) is the view of it on a client with a window: [`room`] lays the floor and lights
-//! the lamps, [`stand`] sets the picked tank down, [`eye`] looks at it and walks. The screen's
-//! controls are the matchmaker's (`net::matchmaking`). The design:
-//! `.agents/scratch/garage-room-2026-12-26.md`.
+//! room ([`plugin`]) is the view of it on a client with a window: [`building`] stands the walls and
+//! the yard before the doors, [`room`] lights the lamps, [`stand`] sets the picked tank down, [`eye`]
+//! looks at it and walks, and [`curve`] makes the screen's colours of what it sees. The screen's controls
+//! are the matchmaker's (`net::matchmaking`). The design: `.agents/scratch/garage-room-2026-12-26.md`.
 
 use std::path::{Path, PathBuf};
 
@@ -14,13 +14,18 @@ use serde::{Deserialize, Serialize};
 use crate::battle_mode::Lineup;
 use crate::kind::Kind;
 
+mod building;
+mod curve;
 mod eye;
 mod room;
 #[cfg(test)]
 mod room_tests;
 mod stand;
+mod yard;
 
 pub(crate) use eye::{Eye, drag};
+#[cfg(test)]
+pub(crate) use yard::{RainMaterial, YardMaterial};
 
 /// The player's file, in the settings directory. It names the tank by folder, since a
 /// [`Kind::place`] moves when a folder is added.
@@ -34,7 +39,13 @@ const UNREADABLE: &str = "Your saved tank could not be read.";
 /// there (`net::client::install_direct_connect_screen`).
 pub(crate) fn plugin(app: &mut App) {
     crate::flow::require(app, "garage");
-    app.add_plugins((room::plugin, eye::plugin, stand::plugin));
+    app.add_plugins((
+        room::plugin,
+        building::plugin,
+        curve::plugin,
+        eye::plugin,
+        stand::plugin,
+    ));
 }
 
 /// A field this build does not know is skipped, so a newer build's file still names its tank.

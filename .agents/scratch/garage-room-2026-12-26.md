@@ -30,12 +30,12 @@ New in `render_policy`: `Channel::Garage` with camera and lamp profiles, solid a
 
 ### Room
 
-`scripts/garage/export.sh` opens `room-2.blend` headless, never saves it, and writes `assets/garage/`: `room.glb`, `light`, `yard`, `night` and `rain.ktx2`, `baked.ron`, `cc.txt`.
+`scripts/garage/export.sh` opens `room-2.blend` headless, never saves it, and writes `assets/garage/`: `room.glb`, `light`, `curve`, `yard`, `night` and `rain.ktx2`, `baked.ron`, `cc.txt`.
 
 - A named list: no tank, Tiger fittings or door leaves (0.15% of a picture at most [D]).
 - Roof and beams wear the shipped `dark_planks`. `scripts/encode-terrain-ktx2.sh` adds `whitewashed_brick` at 1k, `concrete_floor_damaged_01` at 2k; add their LFS line.
 - Handwritten `room.ron`, for exporter and game, holds lamps, exposure, bounce colours, night, rain, stand, walk, all labelled.
-- `baked.ron` holds the baked lamps and `room.glb`'s digest; the load refuses a mismatch, naming the command.
+- `baked.ron` holds what of `room.ron` the files were made of, their digests, and the numbers only a bake can tell; the load refuses a mismatch, naming the command.
 - The export stops on an uncredited download, an object within 0.4 m of the walk (today left work lamp, hoist chain [D]), or a sightline through the doorway missing the yard.
 
 ### Yard
@@ -54,7 +54,8 @@ The doorway shows from the rear 40% of the walk, not the opening view: at most 1
 - **Live, with shadows:** both work lamps [br2:1442-1443], cones cut to 120°. Only their bounce is baked; other lamps and the doorway's night are baked whole.
 - **The doorway gets no live lamp:** in the opening view it adds 6% to the hull front, 26% to the near track's, at most 4% elsewhere on the tank [M].
 - **Exposure** is `exposure_ev100` in `assets/garage/room.ron`, with its sum: br2 takes 180 lumens a watt, times 1.6 [br2:1384]; Blender's exporter 683 [`exp/lights.py:173`].
-- **Colour:** the picture is balanced to 4,000 K [br2:2092], the game to daylight. Lamps start near 4,100 K; the night's grey (.23,.23,.26) becomes (.14,.25,.47) [D].
+- **Colour:** the picture is balanced to 4,000 K [br2:2092], the game to daylight. Lamps start near 4,100 K; the night's grey (.23,.23,.26) becomes (.14,.25,.47) [D]. The pictures went through Blender's AgX. Bevy's `Tonemapping::AgX` is another curve, 6 steps of 255 off on the average [M], so `curve.ktx2` puts Blender's into its table: 0.3 off [M].
+- **The night indoors:** br2's renderer lets the sky in through the walls. With every lamp out it still gives 70 % of the far wall's blue and two thirds of the panes' [M]. The bake lets none in but by the doorway, so `night.indoors` adds an even share to every wall and floor, and `glow.pane` lights the panes. The roof's underside and the tank get none: in br2 they owe it 2 to 9 % of their blue [M].
 - **Bounce on the tank:** `EnvironmentMapLight::hemispherical_gradient` [`probe.rs:150`]; lightmapped walls ignore its diffuse part [`pbr/render/pbr_functions.wesl:695-735`].
 - **Stains go into vertex colours:** a lightmap adds only indirect light.
 - **Under the hull:** a soft dark patch, sized from the running gear.
