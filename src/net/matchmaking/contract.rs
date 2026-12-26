@@ -92,15 +92,39 @@ pub(super) enum TicketAnswer {
     },
 }
 
+/// How a status answer breaks the contract.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum TicketFault {
+    /// `ready` without an address, a port or a key.
+    Incomplete,
+    /// The key's length, which is not 64 characters.
+    KeyLength(usize),
+    KeyNotHex,
+    UnknownState(String),
+}
+
+impl std::fmt::Display for TicketFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Incomplete => f.write_str("a ready ticket without its address, port or key"),
+            Self::KeyLength(length) => {
+                write!(f, "a match key of {length} hex characters, not 64")
+            }
+            Self::KeyNotHex => f.write_str("a match key that is not hex"),
+            Self::UnknownState(state) => write!(f, "unknown ticket state {state:?}"),
+        }
+    }
+}
+
 impl TicketResponse {
     /// A `ready` answer missing its address, port or a well-formed key is an error, not a match.
-    pub(super) fn answer(self) -> Result<TicketAnswer, String> {
+    pub(super) fn answer(self) -> Result<TicketAnswer, TicketFault> {
         match self.state.as_str() {
             "starting" => Ok(TicketAnswer::Starting),
             "ready" => {
                 let (Some(address), Some(port), Some(key)) = (self.address, self.port, self.key)
                 else {
-                    return Err("the matchmaker's ready answer is incomplete".into());
+                    return Err(TicketFault::Incomplete);
                 };
                 Ok(TicketAnswer::Ready {
                     address,
@@ -109,23 +133,18 @@ impl TicketResponse {
                 })
             }
             "failed" => Ok(TicketAnswer::Failed {
-                reason: self
-                    .reason
-                    .unwrap_or_else(|| "the matchmaker gave no reason".into()),
+                reason: self.reason.unwrap_or_else(|| "no reason given".into()),
             }),
-            other => Err(format!("unknown ticket state {other:?}")),
+            _ => Err(TicketFault::UnknownState(self.state)),
         }
     }
 }
 
 /// 64 hex characters → the 32-byte netcode private key.
-pub(super) fn decode_key(hex: &str) -> Result<[u8; 32], String> {
+fn decode_key(hex: &str) -> Result<[u8; 32], TicketFault> {
     let bytes = hex.as_bytes();
     if bytes.len() != 64 {
-        return Err(format!(
-            "the match key is {} hex characters, not 64",
-            bytes.len()
-        ));
+        return Err(TicketFault::KeyLength(bytes.len()));
     }
     let nibble = |c: u8| match c {
         b'0'..=b'9' => Some(c - b'0'),
@@ -137,7 +156,7 @@ pub(super) fn decode_key(hex: &str) -> Result<[u8; 32], String> {
     let (pairs, _) = bytes.as_chunks::<2>();
     for (byte, [high, low]) in key.iter_mut().zip(pairs) {
         let (Some(high), Some(low)) = (nibble(*high), nibble(*low)) else {
-            return Err("the match key is not hex".into());
+            return Err(TicketFault::KeyNotHex);
         };
         *byte = high << 4 | low;
     }
@@ -258,14 +277,17 @@ mod tests {
     #[test]
     fn ready_without_its_fields_or_with_a_bad_key_is_an_error() {
         let incomplete: TicketResponse = serde_json::from_str(r#"{"state":"ready"}"#).unwrap();
-        assert!(incomplete.answer().is_err());
+        assert_eq!(incomplete.answer(), Err(TicketFault::Incomplete));
         let short: TicketResponse = serde_json::from_str(
             r#"{"state":"ready","address":"198.51.100.7","port":1,"key":"00ff"}"#,
         )
         .unwrap();
-        assert!(short.answer().is_err());
+        assert_eq!(short.answer(), Err(TicketFault::KeyLength(4)));
         let unknown: TicketResponse = serde_json::from_str(r#"{"state":"queued"}"#).unwrap();
-        assert!(unknown.answer().is_err());
+        assert_eq!(
+            unknown.answer(),
+            Err(TicketFault::UnknownState("queued".into()))
+        );
     }
 
     #[test]
@@ -273,7 +295,10 @@ mod tests {
         let lower = "00".repeat(31) + "ff";
         assert_eq!(decode_key(&lower).unwrap()[31], 0xff);
         assert_eq!(decode_key(&lower.to_ascii_uppercase()).unwrap()[31], 0xff);
-        assert!(decode_key(&("zz".repeat(32))).is_err());
-        assert!(decode_key(&"ab".repeat(33)).is_err());
+        assert_eq!(decode_key(&"zz".repeat(32)), Err(TicketFault::KeyNotHex));
+        assert_eq!(
+            decode_key(&"ab".repeat(33)),
+            Err(TicketFault::KeyLength(66))
+        );
     }
 }

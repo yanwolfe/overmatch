@@ -14,6 +14,7 @@ use super::contract::{
     Beacon, ErrorResponse, JoinRequest, JoinResponse, LocationsResponse, TicketAnswer,
     TicketRequest, TicketResponse,
 };
+use super::failure::Failure;
 use super::picker::Estimate;
 use super::ping;
 use super::ticket::{ReadyMatch, StatusOutcome};
@@ -24,14 +25,14 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 /// One finished piece of background work.
 #[derive(Debug)]
 pub(super) enum Reply {
-    Locations(Result<LocationsResponse, String>),
+    Locations(Result<LocationsResponse, Failure>),
     Ping {
         id: String,
         estimate: Estimate,
     },
     Joined {
         generation: u64,
-        result: Result<String, String>,
+        result: Result<String, Failure>,
     },
     Status {
         generation: u64,
@@ -48,29 +49,12 @@ pub(super) struct WorkerLink {
     replies: Mutex<Receiver<Reply>>,
 }
 
-/// How an exchange failed: the Worker answered with a status, or it did not answer usably.
-#[derive(Debug)]
-enum HttpError {
-    /// The status and the body's `error`, or the status line when the body has none.
-    Status(u16, String),
-    Transport(String),
-}
-
-impl HttpError {
-    fn reason(self) -> String {
-        match self {
-            HttpError::Status(_, error) => error,
-            HttpError::Transport(error) => format!("can't reach the matchmaker ({error})"),
-        }
-    }
-}
-
 impl WorkerLink {
     /// `api` is the Worker's base URL; a trailing `/` is dropped.
     pub(super) fn new(api: &str) -> Self {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(HTTP_TIMEOUT))
-            // A 4xx carries the Worker's `{error}` body, which is the reason the lobby shows.
+            // A 4xx carries the Worker's `{error}` body, which the log names.
             .http_status_as_error(false)
             .build()
             .into();
@@ -97,12 +81,12 @@ impl WorkerLink {
     }
 
     /// Run `work` on its own thread. An OS refusal to start the thread answers the request with
-    /// `refused(cause)`, so the lobby shows why instead of waiting forever.
+    /// `refused`, so the lobby says so instead of waiting forever.
     fn run(
         &self,
         name: &str,
         work: impl FnOnce(&ureq::Agent, &str) -> Reply + Send + 'static,
-        refused: impl FnOnce(String) -> Reply,
+        refused: impl FnOnce(Failure) -> Reply,
     ) {
         let agent = self.agent.clone();
         let api = self.api.clone();
@@ -116,9 +100,7 @@ impl WorkerLink {
                 }
             });
         if let Err(error) = spawned {
-            let cause = format!("can't start the {name} request ({error})");
-            error!("matchmaking: {cause}");
-            self.answer(refused(cause));
+            self.answer(refused(Failure::Thread(error)));
         }
     }
 
@@ -132,9 +114,9 @@ impl WorkerLink {
                     .get(format!("{api}/v1/locations"))
                     .query("version", &version)
                     .call();
-                Reply::Locations(read_json(response).map_err(HttpError::reason))
+                Reply::Locations(read_json(response))
             },
-            |cause| Reply::Locations(Err(cause)),
+            |failure| Reply::Locations(Err(failure)),
         );
     }
 
@@ -168,9 +150,12 @@ impl WorkerLink {
                 };
                 Reply::Ping { id, estimate }
             },
-            |_| Reply::Ping {
-                id: refused_id,
-                estimate: Estimate::Unavailable,
+            |failure| {
+                warn!("matchmaking: {refused_id}: {failure}");
+                Reply::Ping {
+                    id: refused_id,
+                    estimate: Estimate::Unavailable,
+                }
             },
         );
     }
@@ -182,13 +167,12 @@ impl WorkerLink {
             move |agent, api| {
                 let result =
                     post_json::<_, JoinResponse>(agent, &format!("{api}/v1/join"), &request)
-                        .map(|joined| joined.ticket)
-                        .map_err(HttpError::reason);
+                        .map(|joined| joined.ticket);
                 Reply::Joined { generation, result }
             },
-            move |cause| Reply::Joined {
+            move |failure| Reply::Joined {
                 generation,
-                result: Err(cause),
+                result: Err(failure),
             },
         );
     }
@@ -210,27 +194,27 @@ impl WorkerLink {
                         Ok(TicketAnswer::Ready { address, port, key }) => {
                             match match_addr(&address, port) {
                                 Ok(addr) => StatusOutcome::Ready(ReadyMatch { addr, key }),
-                                Err(error) => StatusOutcome::Rejected(error),
+                                Err(fault) => StatusOutcome::Rejected(Failure::Address(fault)),
                             }
                         }
-                        Err(error) => StatusOutcome::Rejected(error),
+                        Err(fault) => StatusOutcome::Rejected(Failure::Ticket(fault)),
                     },
-                    Err(HttpError::Status(status, error)) if status < 500 => {
-                        StatusOutcome::Rejected(error)
+                    Err(Failure::Refused { status: 404, .. }) => {
+                        StatusOutcome::Rejected(Failure::Lapsed)
                     }
-                    Err(error) => StatusOutcome::Transient(match error {
-                        HttpError::Status(status, _) => format!("HTTP {status}"),
-                        HttpError::Transport(error) => error,
-                    }),
+                    Err(failure @ Failure::Refused { status: ..500, .. }) => {
+                        StatusOutcome::Rejected(failure)
+                    }
+                    Err(failure) => StatusOutcome::Transient(failure),
                 };
                 Reply::Status {
                     generation,
                     outcome,
                 }
             },
-            move |cause| Reply::Status {
+            move |failure| Reply::Status {
                 generation,
-                outcome: StatusOutcome::Transient(cause),
+                outcome: StatusOutcome::Transient(failure),
             },
         );
     }
@@ -240,9 +224,8 @@ fn post_json<B: serde::Serialize, T: DeserializeOwned>(
     agent: &ureq::Agent,
     url: &str,
     body: &B,
-) -> Result<T, HttpError> {
-    let body =
-        serde_json::to_string(body).map_err(|error| HttpError::Transport(error.to_string()))?;
+) -> Result<T, Failure> {
+    let body = serde_json::to_string(body).expect("a request of names and numbers is JSON");
     read_json(
         agent
             .post(url)
@@ -254,37 +237,55 @@ fn post_json<B: serde::Serialize, T: DeserializeOwned>(
 /// A 2xx body parsed as `T`; any other status with the Worker's `{error}` when it sent one.
 fn read_json<T: DeserializeOwned>(
     response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
-) -> Result<T, HttpError> {
-    let mut response = response.map_err(|error| HttpError::Transport(error.to_string()))?;
+) -> Result<T, Failure> {
+    let mut response = response.map_err(Failure::Unanswered)?;
     let status = response.status();
     let text = response
         .body_mut()
         .read_to_string()
-        .map_err(|error| HttpError::Transport(error.to_string()))?;
+        .map_err(Failure::Unanswered)?;
     if !status.is_success() {
-        let error = serde_json::from_str::<ErrorResponse>(&text)
-            .map(|body| body.error)
-            .unwrap_or_else(|_| format!("the matchmaker answered HTTP {}", status.as_u16()));
-        return Err(HttpError::Status(status.as_u16(), error));
+        // What stands before the Worker answers with a body of its own.
+        let said = serde_json::from_str::<ErrorResponse>(&text)
+            .map_or_else(|_| "no reason given".to_owned(), |body| body.error);
+        return Err(Failure::Refused {
+            status: status.as_u16(),
+            said,
+        });
     }
-    serde_json::from_str(&text)
-        .map_err(|error| HttpError::Transport(format!("unreadable answer: {error}")))
+    serde_json::from_str(&text).map_err(Failure::Unreadable)
+}
+
+/// Why a match server's address is of no use to this client.
+#[derive(Debug)]
+pub(super) enum AddressFault {
+    Resolve(std::io::Error),
+    NotIpv4,
+}
+
+impl std::fmt::Display for AddressFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Resolve(cause) => write!(f, "cannot resolve the match server: {cause}"),
+            Self::NotIpv4 => f.write_str("the match server has no IPv4 address"),
+        }
+    }
 }
 
 /// The match server's IPv4 socket address: the UDP transport binds an IPv4 wildcard, so an IPv6
 /// address cannot be reached and a hostname takes its first IPv4 result.
-fn match_addr(address: &str, port: u16) -> Result<SocketAddr, String> {
+fn match_addr(address: &str, port: u16) -> Result<SocketAddr, AddressFault> {
     if let Ok(ip) = address.parse::<IpAddr>() {
         return match ip {
             IpAddr::V4(_) => Ok(SocketAddr::new(ip, port)),
-            IpAddr::V6(_) => Err("the match server has an IPv6 address".into()),
+            IpAddr::V6(_) => Err(AddressFault::NotIpv4),
         };
     }
     (address, port)
         .to_socket_addrs()
-        .map_err(|error| format!("can't resolve the match server ({error})"))?
+        .map_err(AddressFault::Resolve)?
         .find(SocketAddr::is_ipv4)
-        .ok_or_else(|| "the match server has no IPv4 address".into())
+        .ok_or(AddressFault::NotIpv4)
 }
 
 #[cfg(test)]
@@ -298,10 +299,13 @@ mod tests {
     #[test]
     fn match_addr_takes_ipv4_and_refuses_ipv6() {
         assert_eq!(
-            match_addr("198.51.100.7", 31085),
-            Ok(SocketAddr::from(([198, 51, 100, 7], 31085)))
+            match_addr("198.51.100.7", 31085).unwrap(),
+            SocketAddr::from(([198, 51, 100, 7], 31085))
         );
-        assert!(match_addr("2001:db8::1", 1).is_err());
+        assert!(matches!(
+            match_addr("2001:db8::1", 1),
+            Err(AddressFault::NotIpv4)
+        ));
     }
 
     /// Serve one HTTP response per connection from `answers`, in order; returns the base URL.
@@ -373,7 +377,8 @@ mod tests {
         link.join(2, request);
         assert!(matches!(
             wait(&link),
-            Reply::Joined { generation: 2, result: Err(reason) } if reason == "unknown locations: Atlantis"
+            Reply::Joined { generation: 2, result: Err(Failure::Refused { status: 400, said }) }
+                if said == "unknown locations: Atlantis"
         ));
     }
 
@@ -408,20 +413,23 @@ mod tests {
         link.poll(1, "T".into());
         assert!(matches!(
             wait(&link),
-            Reply::Status { outcome: StatusOutcome::Rejected(reason), .. } if reason == "unknown ticket"
+            Reply::Status {
+                outcome: StatusOutcome::Rejected(Failure::Lapsed),
+                ..
+            }
         ));
         link.poll(1, "T".into());
         assert!(matches!(
             wait(&link),
             Reply::Status {
-                outcome: StatusOutcome::Transient(_),
+                outcome: StatusOutcome::Transient(Failure::Refused { status: 503, .. }),
                 ..
             }
         ));
     }
 
     #[test]
-    fn unreachable_worker_fails_locations_with_a_reason() {
+    fn an_unreachable_worker_is_a_request_unanswered() {
         let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let base = format!("http://{}", closed.local_addr().unwrap());
         drop(closed);
@@ -429,7 +437,7 @@ mod tests {
         link.fetch_locations("0.0.0");
         assert!(matches!(
             wait(&link),
-            Reply::Locations(Err(reason)) if reason.starts_with("can't reach the matchmaker")
+            Reply::Locations(Err(Failure::Unanswered(_)))
         ));
     }
 

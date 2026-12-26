@@ -270,18 +270,19 @@ fn refusal_of(spoil: impl FnOnce(&mut App, &mut App, Entity)) -> TankRefusal {
     let connection = client
         .world()
         .resource::<crate::net::client::ClosedConnection>();
-    let Some(ServerGone::Tank(refusal)) = connection.cause.clone() else {
+    let Some(cause @ ServerGone::Tank(refusal)) = &connection.cause else {
         panic!("the match ended for another cause: {:?}", connection.cause);
     };
-    assert_eq!(causes, [MatchClosed::Ended(refusal.to_string())]);
-    let cause = crate::net::matchmaking::printable(&refusal.to_string());
+    let (told, refusal) = (cause.told(), refusal.clone());
+    assert_eq!(causes, [MatchClosed::Ended(told.to_string())]);
+    let told = crate::net::matchmaking::printable(&told);
     assert!(
         client
             .world_mut()
             .query::<&Text>()
             .iter(client.world())
-            .any(|text| text.0.contains(&cause)),
-        "the production lobby tells the player why the tank was refused"
+            .any(|text| text.0.contains(&told)),
+        "the production lobby tells the player what happened"
     );
     refusal
 }

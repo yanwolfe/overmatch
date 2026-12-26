@@ -59,8 +59,7 @@ fn matchmade_app() -> App {
 pub(in crate::net) fn refusal_kinds() -> Vec<ServerGone> {
     vec![
         ServerGone::Admission(crate::net::admission::JoinRefusal::ServerFull),
-        // Fixture Worker diagnostic also exercises sanitization independently of cause wording.
-        ServerGone::Matchmaking("fixture server start failed — try again".into()),
+        ServerGone::Matchmaking("fixture reason".into()),
         ServerGone::Construction(crate::net::construction::ConstructionRefusal::DuplicateLedgers),
         ServerGone::Debris(crate::net::debris_stress::PoseRefusal::Position),
         ServerGone::Tank(crate::net::tank_wire::TankRefusal::Kindless { part: "identity" }),
@@ -135,7 +134,7 @@ fn direct_refusals_close_without_reconnect_and_retain_the_typed_cause_until_show
         let expected = format!(
             "{}: {}",
             heading(&cause, connected_once),
-            printable(&cause.to_string())
+            printable(&cause.told())
         );
         // Fixture: an already initiated retry is due now, so reconnecting would reach netcode.
         let mut retry = app.world_mut().resource_mut::<ConnectRetry>();
@@ -215,7 +214,7 @@ fn a_refusal_without_a_link_survives_until_the_direct_screen_shows_it() {
         world
             .query_filtered::<&Text, With<JoiningText>>()
             .iter(world)
-            .any(|text| text.0 == format!("Couldn't join: {}", printable(&cause.to_string())))
+            .any(|text| text.0 == format!("Couldn't join: {}", printable(&cause.told())))
     );
 }
 
@@ -326,7 +325,7 @@ fn matchmade_refusals_reach_the_existing_lobby_status() {
                 .query::<&Text>()
                 .iter(world)
                 .any(|text| text.0.contains(heading(&cause, true))
-                    && text.0.contains(&printable(&cause.to_string())))
+                    && text.0.contains(&printable(&cause.told())))
         );
         assert!(
             world

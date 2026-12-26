@@ -804,13 +804,13 @@ mod tests {
     /// in the lobby. Merely logging a typed refusal, or leaving reconnect alive, fails this witness.
     #[test]
     fn a_construction_refusal_closes_the_match_and_reaches_the_players_lobby() {
-        use super::super::matchmaking::MatchClosed;
+        use super::super::matchmaking::{MatchClosed, ServerGone};
         use bevy::ecs::message::MessageCursor;
         let _udp = super::super::test_harness::lock_real_udp_test();
         let (mut server, mut client) = super::super::client::match_exit::in_match();
         client.init_resource::<Record>();
         install_client(&mut client);
-        let expected = ConstructionRefusal::DuplicateLedgers.to_string();
+        let expected = ServerGone::Construction(ConstructionRefusal::DuplicateLedgers).told();
         // Fixture: two active peer ledger entities delivered through the installed receive edge.
         for _ in 0..2 {
             client
@@ -827,7 +827,7 @@ mod tests {
                 .cloned()
                 .collect();
             if !causes.is_empty() {
-                assert_eq!(causes, [MatchClosed::Ended(expected.clone())]);
+                assert_eq!(causes, [MatchClosed::Ended(expected.to_string())]);
                 observed = true;
                 break;
             }

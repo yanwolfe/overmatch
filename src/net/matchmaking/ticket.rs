@@ -6,6 +6,8 @@
 
 use std::net::SocketAddr;
 
+use super::failure::{Failure, NO_SERVER};
+
 /// Seconds between two status polls of one ticket.
 pub(super) const POLL_INTERVAL_S: f64 = 1.0;
 /// Consecutive transport failures of status polls after which the ticket is abandoned.
@@ -20,16 +22,16 @@ pub(in crate::net) struct ReadyMatch {
 }
 
 /// One status poll's outcome as the worker thread reports it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) enum StatusOutcome {
     Starting,
     Ready(ReadyMatch),
     /// The Worker's `failed` reason.
     Failed(String),
-    /// A 4xx answer (an unknown or expired ticket): retrying cannot help.
-    Rejected(String),
+    /// A 4xx (an unknown or expired ticket), or an answer of no use: retrying cannot help.
+    Rejected(Failure),
     /// No answer, a 5xx, or an unreadable body: the next poll may succeed.
-    Transient(String),
+    Transient(Failure),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -65,13 +67,11 @@ pub(super) enum StatusEvent {
     Nothing,
     /// The ticket turned ready: connect to this match.
     Ready(ReadyMatch),
-    /// The join failed; [`JoinFlow::failure`] says why.
-    Failed,
-    /// The connected match's server is gone, for this reason.
+    /// The connected match's server is gone, for the Worker's reason.
     ServerGone(String),
 }
 
-/// Why the lobby is idle again, shown until the next join.
+/// Why the lobby is idle again, in the player's words, shown until the next join.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Notice {
     /// The join failed.
@@ -103,7 +103,7 @@ impl JoinFlow {
         &self.phase
     }
 
-    /// Why the last join failed, if it did.
+    /// What the player reads of why the last join failed, if it did.
     pub(super) fn failure(&self) -> Option<&str> {
         match &self.notice {
             Some(Notice::Failed(reason)) => Some(reason),
@@ -111,7 +111,7 @@ impl JoinFlow {
         }
     }
 
-    /// Why the last match ended, if the server went away.
+    /// What the player reads of why the last match ended, if the server went away.
     pub(super) fn ended(&self) -> Option<&str> {
         match &self.notice {
             Some(Notice::Ended(reason)) => Some(reason),
@@ -151,12 +151,12 @@ impl JoinFlow {
         self.notice = notice;
     }
 
-    fn fail(&mut self, reason: String) {
-        self.idle(Some(Notice::Failed(reason)));
+    fn fail(&mut self, told: &str) {
+        self.idle(Some(Notice::Failed(told.to_owned())));
     }
 
-    /// The `POST /v1/join` answer: a ticket to poll at once, or the reason it was refused.
-    pub(super) fn joined(&mut self, generation: u64, result: Result<String, String>, now: f64) {
+    /// The `POST /v1/join` answer: a ticket to poll at once, or why there is none.
+    pub(super) fn joined(&mut self, generation: u64, result: Result<String, Failure>, now: f64) {
         if generation != self.generation {
             return;
         }
@@ -174,7 +174,7 @@ impl JoinFlow {
                     errors: 0,
                 }
             }
-            Err(reason) => self.fail(reason),
+            Err(failure) => self.fail(failure.told()),
         }
     }
 
@@ -248,19 +248,22 @@ impl JoinFlow {
                         };
                         StatusEvent::Ready(ready)
                     }
-                    StatusOutcome::Failed(reason) | StatusOutcome::Rejected(reason) => {
-                        self.fail(reason);
-                        StatusEvent::Failed
+                    StatusOutcome::Failed(_) => {
+                        self.fail(NO_SERVER);
+                        StatusEvent::Nothing
                     }
-                    StatusOutcome::Transient(reason) => {
+                    StatusOutcome::Rejected(failure) => {
+                        self.fail(failure.told());
+                        StatusEvent::Nothing
+                    }
+                    StatusOutcome::Transient(failure) => {
                         *errors += 1;
                         if *errors >= POLL_ERROR_LIMIT {
-                            self.fail(format!("lost contact with the matchmaker ({reason})"));
-                            StatusEvent::Failed
+                            self.fail(failure.told());
                         } else {
                             *next_poll = now + POLL_INTERVAL_S;
-                            StatusEvent::Nothing
                         }
+                        StatusEvent::Nothing
                     }
                 }
             }
@@ -285,16 +288,16 @@ impl JoinFlow {
     }
 
     /// The connection to a ready match gave up before it ever connected.
-    pub(super) fn connection_failed(&mut self, reason: String) {
+    pub(super) fn connection_failed(&mut self, told: &str) {
         if matches!(self.phase, Phase::Connecting { .. }) {
-            self.fail(reason);
+            self.fail(told);
         }
     }
 
     /// The match's server went away after the player was in it.
-    pub(super) fn match_ended(&mut self, reason: String) {
+    pub(super) fn match_ended(&mut self, told: &str) {
         if matches!(self.phase, Phase::Connecting { .. }) {
-            self.idle(Some(Notice::Ended(reason)));
+            self.idle(Some(Notice::Ended(told.to_owned())));
         }
     }
 
@@ -343,6 +346,14 @@ mod tests {
         }
     }
 
+    /// Fixture: a Worker that answers, but not with a ticket.
+    fn busy() -> Failure {
+        Failure::Refused {
+            status: 503,
+            said: "busy".into(),
+        }
+    }
+
     /// Join, receive a ticket, and take the first poll; returns the generation.
     fn waiting(flow: &mut JoinFlow) -> u64 {
         let generation = flow.join(0.0).unwrap();
@@ -375,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_returns_to_idle_with_the_reason() {
+    fn a_failed_join_returns_to_idle_and_says_why() {
         let mut flow = JoinFlow::default();
         let generation = waiting(&mut flow);
         flow.status(
@@ -384,28 +395,21 @@ mod tests {
             3.0,
         );
         assert_eq!(flow.phase(), &Phase::Idle);
-        assert_eq!(
-            flow.failure(),
-            Some("the server did not become ready in time")
-        );
+        assert_eq!(flow.failure(), Some(NO_SERVER));
         assert!(flow.join(4.0).is_some(), "a new join is possible");
-        assert_eq!(flow.failure(), None, "and clears the old reason");
+        assert_eq!(flow.failure(), None, "and clears the old notice");
 
         let mut flow = JoinFlow::default();
         let generation = flow.join(0.0).unwrap();
-        flow.joined(generation, Err("unknown locations: Atlantis".into()), 0.1);
+        flow.joined(generation, Err(busy()), 0.1);
         assert_eq!(flow.phase(), &Phase::Idle);
-        assert_eq!(flow.failure(), Some("unknown locations: Atlantis"));
+        assert_eq!(flow.failure(), Some(busy().told()));
 
         let mut flow = JoinFlow::default();
         let generation = waiting(&mut flow);
-        flow.status(
-            generation,
-            StatusOutcome::Rejected("unknown ticket".into()),
-            1.0,
-        );
+        flow.status(generation, StatusOutcome::Rejected(Failure::Lapsed), 1.0);
         assert_eq!(flow.phase(), &Phase::Idle);
-        assert_eq!(flow.failure(), Some("unknown ticket"));
+        assert_eq!(flow.failure(), Some(Failure::Lapsed.told()));
     }
 
     #[test]
@@ -434,20 +438,20 @@ mod tests {
         let mut generation = waiting(&mut flow);
         let mut now = 0.2;
         for _ in 1..POLL_ERROR_LIMIT {
-            flow.status(generation, StatusOutcome::Transient("timeout".into()), now);
+            flow.status(generation, StatusOutcome::Transient(busy()), now);
             now += POLL_INTERVAL_S;
             generation = flow.due_poll(now).expect("a transient error polls again").0;
         }
-        flow.status(generation, StatusOutcome::Transient("timeout".into()), now);
+        flow.status(generation, StatusOutcome::Transient(busy()), now);
         assert_eq!(flow.phase(), &Phase::Idle);
-        assert!(flow.failure().unwrap().contains("lost contact"));
+        assert_eq!(flow.failure(), Some(busy().told()));
     }
 
     #[test]
     fn a_starting_answer_resets_the_error_streak() {
         let mut flow = JoinFlow::default();
         let generation = waiting(&mut flow);
-        flow.status(generation, StatusOutcome::Transient("x".into()), 0.3);
+        flow.status(generation, StatusOutcome::Transient(busy()), 0.3);
         let (generation, _) = flow.due_poll(2.0).unwrap();
         flow.status(generation, StatusOutcome::Starting, 2.0);
         let Phase::Waiting { errors, .. } = flow.phase() else {
@@ -457,15 +461,15 @@ mod tests {
     }
 
     #[test]
-    fn connection_failure_returns_to_the_menu_with_the_reason() {
+    fn connection_failure_returns_to_the_menu_with_its_words() {
         let mut flow = JoinFlow::default();
         let generation = waiting(&mut flow);
         flow.status(generation, StatusOutcome::Ready(ready()), 1.0);
-        flow.connection_failed("could not reach the match server".into());
+        flow.connection_failed("fixture words");
         assert_eq!(flow.phase(), &Phase::Idle);
-        assert_eq!(flow.failure(), Some("could not reach the match server"));
-        flow.connection_failed("ignored when idle".into());
-        assert_eq!(flow.failure(), Some("could not reach the match server"));
+        assert_eq!(flow.failure(), Some("fixture words"));
+        flow.connection_failed("ignored when idle");
+        assert_eq!(flow.failure(), Some("fixture words"));
     }
 
     /// While the match's link is down the kept ticket is polled once per interval; only `failed`
@@ -491,8 +495,8 @@ mod tests {
         for keep in [
             StatusOutcome::Ready(ready()),
             StatusOutcome::Starting,
-            StatusOutcome::Rejected("unknown ticket".into()),
-            StatusOutcome::Transient("timeout".into()),
+            StatusOutcome::Rejected(Failure::Lapsed),
+            StatusOutcome::Transient(busy()),
         ] {
             assert_eq!(flow.status(generation, keep, 2.0), StatusEvent::Nothing);
             assert!(flow.due_lost_poll(2.0 + POLL_INTERVAL_S).is_some());
@@ -505,9 +509,9 @@ mod tests {
             ),
             StatusEvent::ServerGone("server stopped".into())
         );
-        flow.match_ended("server stopped".into());
+        flow.match_ended("fixture words");
         assert_eq!(flow.phase(), &Phase::Idle);
-        assert_eq!(flow.ended(), Some("server stopped"));
+        assert_eq!(flow.ended(), Some("fixture words"));
         assert_eq!(flow.failure(), None, "an ended match is not a failed join");
         flow.join(4.0).unwrap();
         assert_eq!(flow.ended(), None, "a new join clears the notice");

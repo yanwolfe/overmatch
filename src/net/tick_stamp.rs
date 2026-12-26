@@ -260,7 +260,6 @@ mod tests {
             .get::<wire::StampRefusal>()
             .unwrap();
         assert!(matches!(refusal, wire::StampRefusal::Invalid(_)));
-        let cause = refusal.to_string();
         let mut closed = MessageCursor::<MatchClosed>::default();
         let mut observed = false;
         // Fixture: allow deferred link removal and the lobby transition to settle.
@@ -272,21 +271,23 @@ mod tests {
                 .cloned()
                 .collect();
             if !causes.is_empty() {
-                assert_eq!(causes, [MatchClosed::Ended(cause.clone())]);
+                assert!(matches!(causes[..], [MatchClosed::Ended(_)]), "{causes:?}");
                 observed = true;
                 break;
             }
         }
         assert!(observed, "a refused stamp must close the match visibly");
+        let connection = client
+            .world()
+            .resource::<super::super::client::ClosedConnection>();
+        let cause = connection.cause.as_ref().expect("the cause is kept");
         assert!(matches!(
-            client
-                .world()
-                .resource::<super::super::client::ClosedConnection>()
-                .cause,
-            Some(super::super::matchmaking::ServerGone::TickStamp(
-                StampRefusal(wire::StampRefusal::Invalid(_))
+            cause,
+            super::super::matchmaking::ServerGone::TickStamp(StampRefusal(
+                wire::StampRefusal::Invalid(_)
             ))
         ));
+        let told = super::super::matchmaking::printable(&cause.told());
         super::super::client::match_exit::advance_past_reconnect_window(&mut client);
         for _ in 0..8 {
             server.update();
@@ -310,10 +311,8 @@ mod tests {
                 .world_mut()
                 .query::<&Text>()
                 .iter(client.world())
-                .any(|text| text
-                    .0
-                    .contains(&super::super::matchmaking::printable(&cause))),
-            "the lobby must show the refusal cause"
+                .any(|text| text.0.contains(&told)),
+            "the lobby must say what happened"
         );
     }
 
