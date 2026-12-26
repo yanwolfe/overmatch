@@ -49,7 +49,7 @@ const SERVER_PORT: u16 = 5888;
 const LOCAL_SERVER: &str = "127.0.0.1:5888";
 /// The matchmaking Worker's base URL baked in at build time (the release workflow sets
 /// `OVERMATCH_DEFAULT_API` and refuses to ship a client without it); when set, a client without
-/// `OVERMATCH_SERVER` starts in the Join menu instead of connecting to [`LOCAL_SERVER`].
+/// `OVERMATCH_SERVER` starts in the Garage instead of connecting to [`LOCAL_SERVER`].
 const DEFAULT_API: Option<&str> = option_env!("OVERMATCH_DEFAULT_API");
 
 /// Where the Worker base URL came from.
@@ -68,7 +68,7 @@ impl ApiSource {
     }
 }
 
-/// How this client finds its server: a fixed address, or the Join menu against a Worker.
+/// How this client finds its server: a fixed address, or the Garage's JOIN against a Worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ClientMode<'a> {
     Direct(ServerSelection<'a>),
@@ -256,8 +256,8 @@ fn recv_conditioner_mode(
     }
 }
 
-/// Where the client link goes: a server resolved once at startup, or a Worker whose Join menu
-/// finds one.
+/// Where the client link goes: a server resolved once at startup, or a Worker that finds
+/// one.
 enum LinkTarget {
     Direct {
         server_addr: SocketAddr,
@@ -607,7 +607,7 @@ pub fn run() -> AppExit {
             }
         }
         LinkTarget::Matchmaking { api, source } => {
-            // No link until a ticket is ready: the Join menu owns the screen until then.
+            // No link until a ticket is ready: the Garage owns the screen until then.
             info!(
                 "client: matchmaking via {api} (source: {}), client_id={client_id}",
                 source.label()
@@ -615,6 +615,7 @@ pub fn run() -> AppExit {
             install_matchmaking_link(&mut app, &api);
             if !headless {
                 app.add_plugins(super::matchmaking::leave_ui_plugin);
+                app.add_plugins(crate::dev_capture::garage_plugin);
             }
         }
     }
@@ -623,6 +624,7 @@ pub fn run() -> AppExit {
     // Connect screens share `NetClientPlugin`'s window gate; headless automation observes
     // `drive_connection` logs instead.
     if !headless {
+        app.add_plugins(crate::garage::plugin);
         app.add_plugins(connect_screen_plugin);
         install_screen_flow(&mut app);
     }
@@ -817,7 +819,7 @@ fn drive_connection(
 ) {
     let (entity, connected, connecting, disconnected) = match client.single() {
         Ok(link) => link,
-        // No link to drive: the Join menu before a ticket, or the one link is being left.
+        // No link to drive: the Garage before a ticket, or the one link is being left.
         Err(QuerySingleError::NoEntities(_)) => return,
         Err(error @ QuerySingleError::MultipleEntities(_)) => {
             panic!(

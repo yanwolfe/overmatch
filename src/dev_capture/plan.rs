@@ -46,9 +46,23 @@ pub(crate) struct CapturePlan {
     /// The game's damage-model view: replay a recorded hit through the offline shooter's corner.
     #[serde(default)]
     pub(crate) corner: Option<CornerReplay>,
+    /// A tour of the Garage ([`GarageStop`]), in ascending time; the windowed matchmaking client
+    /// alone mounts it, and the frames' seconds then count from the Garage's opening too.
+    #[serde(default)]
+    pub(crate) garage: Vec<GarageStop>,
     /// What the root sets the scene up as ([`Scene`]).
     #[serde(default)]
     pub(crate) scene: Scene,
+}
+
+/// From second `at` after the Garage opens, the tank of folder `tank` stands in it, seen from `eye`:
+/// a place on the room's walk, `(x, y, z)` in the axes of `assets/garage/room.ron`.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GarageStop {
+    pub(crate) at: f32,
+    pub(crate) tank: String,
+    pub(crate) eye: (f32, f32, f32),
 }
 
 /// The game's damage-model shader evidence: a recorded report, replayed at anchored second `at`.
@@ -775,6 +789,15 @@ impl CapturePlan {
                 return Err("corner: replay uses app time; remove the burst-timed shot cue".into());
             }
         }
+        for stop in &self.garage {
+            finite_at("garage.at", stop.at)?;
+        }
+        if !self
+            .garage
+            .is_sorted_by(|before, after| before.at < after.at)
+        {
+            return Err("garage.at: each stop comes later than the one before it".into());
+        }
         let scene = &self.scene;
         if let Some(degrees) = scene.sun_elevation_deg
             && !(degrees > 0.0 && degrees < 90.0)
@@ -1400,6 +1423,12 @@ mod tests {
             (
                 "(scene: (range_wall: (case: Blast(kg: 0.0, standoff_m: 1.0))))".to_owned(),
                 "scene.range_wall.case",
+            ),
+            (
+                "(garage: [(at: 2.0, tank: \"a\", eye: (0.0, 0.0, 0.0)), \
+                 (at: 1.0, tank: \"b\", eye: (0.0, 0.0, 0.0))])"
+                    .to_owned(),
+                "garage.at",
             ),
             ("(scene: (demo: Spin))".to_owned(), "Spin"),
             (

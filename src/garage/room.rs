@@ -1,0 +1,398 @@
+//! The Garage's room: the numbers it is lit, laid out and walked by ([`FILE`]), its floor and its
+//! lamps. It stands at the world's origin, in a render channel of its own (`render_policy`), so what
+//! the map has there never meets it.
+//!
+//! The file is written in the axes of the room's Blender scene, which its header explains. Places
+//! become the game's as they are read ([`Place`]); the walk alone is kept in the file's plan and
+//! turned by its reader ([`in_game`]).
+
+use std::sync::LazyLock;
+
+use bevy::prelude::*;
+use serde::Deserialize;
+
+use crate::assets::PresentationLoads;
+use crate::flow::{Flow, FlowScoped};
+use crate::provenance::{Sourced, from_shipped_str};
+use crate::render_policy::{LightProfile, VisualScope};
+use crate::warm_up;
+use crate::world::{MapEncoding, required_map};
+
+pub(super) const FILE: &str = "assets/garage/room.ron";
+/// The floor's pack, cut by `scripts/encode-terrain-ktx2.sh`.
+const FLOOR: &str = "garage/concrete_floor_damaged_01/concrete_floor_damaged_01";
+/// Resolution: half-metre squares, so the fade held by the floor's vertices shows no facet.
+const FLOOR_CUTS: u32 = 47;
+/// Resolution: Bevy ends a lamp's light at this distance, metres. Far enough past the room to take
+/// at most a fiftieth of it anywhere on the walk.
+const LAMP_RANGE: f32 = 40.0;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Room {
+    lamps: Vec<Lamp>,
+    pub(super) exposure_ev100: Sourced<f32>,
+    pub(super) bounce: Bounce,
+    floor: Floor,
+    pub(super) stand: Stand,
+    pub(super) walk: Walk,
+    /// What a drag across the window's height is worth to the player: metres along the walk, metres
+    /// up or down.
+    pub(super) drag: Sourced<(f32, f32)>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lamp {
+    name: String,
+    how: How,
+    place: Sourced<Place>,
+    aim: Sourced<Place>,
+    lumens: Sourced<f32>,
+    kelvin: Sourced<f32>,
+    /// Degrees across, where the light has fallen to nothing.
+    cone: Sourced<f32>,
+    /// Metres.
+    radius: Sourced<f32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+enum How {
+    /// Lit by the game, shadowed, at full strength inside `full` degrees across.
+    Live { full: Sourced<f32> },
+}
+
+/// What the tank gets from the lit room: its mean luminance seen upward, level and downward, each
+/// times `nits`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Bounce {
+    up: Sourced<Tint>,
+    level: Sourced<Tint>,
+    down: Sourced<Tint>,
+    nits: Sourced<f32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Floor {
+    /// Metres to one repeat of the pack.
+    repeat: Sourced<f32>,
+    tint: Sourced<Tint>,
+    /// Metres from the stand's centre.
+    fade: Sourced<Span>,
+}
+
+/// Where the tank stands, and the largest one it takes, in metres from the centre.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Stand {
+    pub(super) centre: Sourced<Place>,
+    /// Where the tank's nose points, degrees about up from the file's Y.
+    pub(super) faces: Sourced<f32>,
+    pub(super) half_width: Sourced<f32>,
+    /// Before the nose, the gun aside.
+    pub(super) ahead: Sourced<f32>,
+    pub(super) astern: Sourced<f32>,
+    pub(super) height: Sourced<f32>,
+    /// Before the nose, the gun.
+    pub(super) gun: Sourced<f32>,
+}
+
+/// Where the eye goes: round a rectangle of the file's plan, between two heights.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Walk {
+    pub(super) x: Sourced<Span>,
+    pub(super) y: Sourced<Span>,
+    pub(super) height: Sourced<Span>,
+    /// The vertical field, degrees.
+    pub(super) lens: Sourced<f32>,
+    /// In the file's axes.
+    pub(super) opening: Sourced<(f32, f32, f32)>,
+}
+
+/// A place of the file, in the game's axes.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(try_from = "(f32, f32, f32)")]
+pub(super) struct Place(pub(super) Vec3);
+
+impl TryFrom<(f32, f32, f32)> for Place {
+    type Error = &'static str;
+
+    fn try_from((x, y, z): (f32, f32, f32)) -> Result<Self, Self::Error> {
+        let place = in_game(x, y, z);
+        (place.is_finite().then_some(Self(place))).ok_or("a place is three finite metres")
+    }
+}
+
+/// The file's `(x, y, z)`, X right, Y into the building and Z up, in the game's axes.
+pub(super) fn in_game(x: f32, y: f32, z: f32) -> Vec3 {
+    Vec3::new(x, z, -y)
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(try_from = "(f32, f32)")]
+pub(super) struct Span {
+    pub(super) low: f32,
+    pub(super) high: f32,
+}
+
+impl TryFrom<(f32, f32)> for Span {
+    type Error = &'static str;
+
+    fn try_from((low, high): (f32, f32)) -> Result<Self, Self::Error> {
+        (low.is_finite() && high.is_finite() && low < high)
+            .then_some(Self { low, high })
+            .ok_or("a span is two finite numbers, the lower first")
+    }
+}
+
+/// Linear Rec.709.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(try_from = "(f32, f32, f32)")]
+struct Tint([f32; 3]);
+
+impl TryFrom<(f32, f32, f32)> for Tint {
+    type Error = &'static str;
+
+    fn try_from((r, g, b): (f32, f32, f32)) -> Result<Self, Self::Error> {
+        ([r, g, b]
+            .iter()
+            .all(|part| part.is_finite() && *part >= 0.0))
+        .then_some(Self([r, g, b]))
+        .ok_or("a colour is three finite amounts of light, none below zero")
+    }
+}
+
+impl Tint {
+    fn color(self) -> Color {
+        let [r, g, b] = self.0;
+        Color::linear_rgb(r, g, b)
+    }
+}
+
+impl Bounce {
+    pub(super) fn light(&self, images: &mut Assets<Image>) -> EnvironmentMapLight {
+        let [up, level, down] = [self.up, self.level, self.down].map(|tint| tint.0.color());
+        EnvironmentMapLight::hemispherical_gradient(images, up, level, down)
+            .with_intensity(self.nits.0)
+    }
+}
+
+pub(super) fn get() -> &'static Room {
+    static ROOM: LazyLock<Room> = LazyLock::new(|| {
+        let room: Room = from_shipped_str(FILE, include_str!("../../assets/garage/room.ron"))
+            .unwrap_or_else(|error| panic!("{error}"));
+        room.check();
+        room
+    });
+    &ROOM
+}
+
+impl Room {
+    fn check(&self) {
+        for lamp in &self.lamps {
+            let How::Live { full } = lamp.how;
+            assert!(
+                0.0 < full.0 && full.0 < lamp.cone.0 && lamp.cone.0 < 180.0,
+                "{FILE}: {}: needs 0 < how.full < cone < 180 degrees",
+                lamp.name
+            );
+            assert!(
+                BLACK_BODIES.contains(&lamp.kelvin.0),
+                "{FILE}: {}: kelvin must lie in {BLACK_BODIES:?}, where its colour law holds",
+                lamp.name
+            );
+            assert!(
+                lamp.lumens.0.is_finite()
+                    && lamp.lumens.0 > 0.0
+                    && lamp.radius.0.is_finite()
+                    && lamp.radius.0 >= 0.0
+                    && lamp.place.0.0 != lamp.aim.0.0,
+                "{FILE}: {}: needs positive lumens, a radius, and an aim away from its place",
+                lamp.name
+            );
+        }
+        let (stand, walk) = (&self.stand, &self.walk);
+        let (along, up) = self.drag.0;
+        for (field, size) in [
+            ("bounce.nits", self.bounce.nits.0),
+            ("floor.repeat", self.floor.repeat.0),
+            ("floor.fade", self.floor.fade.0.low),
+            ("stand.half_width", stand.half_width.0),
+            ("stand.ahead", stand.ahead.0),
+            ("stand.astern", stand.astern.0),
+            ("stand.height", stand.height.0),
+            ("stand.gun", stand.gun.0),
+            ("walk.lens", walk.lens.0),
+            ("drag", along),
+            ("drag", up),
+        ] {
+            assert!(
+                size.is_finite() && size > 0.0,
+                "{FILE}: {field} must be finite and positive"
+            );
+        }
+        assert!(
+            self.exposure_ev100.0.is_finite() && stand.faces.0.is_finite(),
+            "{FILE}: exposure_ev100 and stand.faces must be finite"
+        );
+        assert!(
+            walk.lens.0 < 180.0,
+            "{FILE}: walk.lens must be under 180 degrees"
+        );
+        assert!(
+            super::eye::Eye::on(walk, walk.opening.0).is_some(),
+            "{FILE}: walk.opening must lie on the walk: on an edge of its x and y, between its \
+             heights"
+        );
+    }
+}
+
+/// Where the colour law below holds, in kelvin.
+const BLACK_BODIES: std::ops::RangeInclusive<f32> = 1667.0..=25_000.0;
+
+/// The colour of a black body at `kelvin`, linear Rec.709 at luminance 1, so a lamp's colour leaves
+/// its lumens alone. The chromaticity is the cubic fit of Kim et al. 2002 (US 7024034).
+fn black_body(kelvin: f32) -> Color {
+    let t = 1000.0 / kelvin;
+    let x = if kelvin < 4000.0 {
+        ((-0.2661239 * t - 0.2343589) * t + 0.8776956) * t + 0.179910
+    } else {
+        ((-3.025847 * t + 2.1070379) * t + 0.2226347) * t + 0.240390
+    };
+    let y = if kelvin < 2222.0 {
+        ((-1.1063814 * x - 1.3481102) * x + 2.1855583) * x - 0.20219683
+    } else if kelvin < 4000.0 {
+        ((-0.9549476 * x - 1.3741859) * x + 2.09137) * x - 0.16748867
+    } else {
+        ((3.081758 * x - 5.873387) * x + 3.75113) * x - 0.37001483
+    };
+    let xyz = Vec3::new(x / y, 1.0, (1.0 - x - y) / y);
+    // XYZ to linear Rec.709, IEC 61966-2-1.
+    Color::linear_rgb(
+        Vec3::new(3.2404542, -1.5371385, -0.4985314).dot(xyz),
+        Vec3::new(-0.969266, 1.8760108, 0.041556).dot(xyz),
+        Vec3::new(0.0556434, -0.2040259, 1.0572252).dot(xyz),
+    )
+}
+
+/// The floor, made at startup so that its maps are among what the loading screen waits for and the
+/// warm-up draws it.
+#[derive(Resource)]
+struct FloorLook {
+    mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
+}
+
+pub(super) fn plugin(app: &mut App) {
+    app.init_resource::<PresentationLoads>()
+        .add_observer(show_specimen)
+        .add_systems(Startup, make_floor)
+        .add_systems(OnEnter(Flow::Lobby), (lay_floor, light_lamps));
+}
+
+fn make_floor(
+    server: Res<AssetServer>,
+    mut loads: ResMut<PresentationLoads>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut commands: Commands,
+) {
+    let room = get();
+    let mut map = |kind: &str, encoding| {
+        let path = format!("{FLOOR}_{kind}.ktx2");
+        Some(required_map(&server, &mut loads, &path, encoding))
+    };
+    // Occlusion, roughness and metalness, in red, green and blue.
+    let arm = map("arm", MapEncoding::Linear);
+    let material = materials.add(StandardMaterial {
+        base_color: room.floor.tint.0.color(),
+        base_color_texture: map("diff", MapEncoding::Srgb),
+        normal_map_texture: map("nor_gl", MapEncoding::Linear),
+        occlusion_texture: arm.clone(),
+        metallic_roughness_texture: arm,
+        metallic: 1.0,
+        perceptual_roughness: 1.0,
+        // Its vertices thin it into the dark: opaque, its sheen would end at an edge.
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    let mesh = meshes.add(floor_mesh(&room.floor, room.stand.centre.0.0));
+    commands.insert_resource(FloorLook { mesh, material });
+}
+
+/// A square of floor about `centre`, its maps laid by place.
+fn floor_mesh(floor: &Floor, centre: Vec3) -> Mesh {
+    let Span { low, high } = floor.fade.0;
+    let mut mesh = Plane3d::default()
+        .mesh()
+        .size(2.0 * high, 2.0 * high)
+        .subdivisions(FLOOR_CUTS)
+        .build();
+    let places = (mesh.attribute(Mesh::ATTRIBUTE_POSITION))
+        .and_then(|places| places.as_float3())
+        .expect("a plane is built with positions");
+    let laid: Vec<[f32; 2]> = (places.iter())
+        .map(|[x, _, z]| {
+            [
+                (x + centre.x) / floor.repeat.0,
+                (z + centre.z) / floor.repeat.0,
+            ]
+        })
+        .collect();
+    let thinned: Vec<[f32; 4]> = (places.iter())
+        .map(|[x, _, z]| {
+            let out = ((x.hypot(*z) - low) / (high - low)).clamp(0.0, 1.0);
+            [1.0, 1.0, 1.0, 1.0 - out * out * (3.0 - 2.0 * out)]
+        })
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, laid);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, thinned);
+    mesh.generate_tangents()
+        .expect("a plane is an indexed triangle list with normals and the UVs laid above");
+    mesh
+}
+
+fn lay_floor(floor: Res<FloorLook>, mut commands: Commands) {
+    let centre = get().stand.centre.0.0;
+    commands.spawn((
+        Name::new("Garage floor"),
+        FlowScoped(Flow::Lobby),
+        VisualScope::GARAGE_SHADOWLESS,
+        Mesh3d(floor.mesh.clone()),
+        MeshMaterial3d(floor.material.clone()),
+        Transform::from_translation(centre.with_y(0.0)),
+    ));
+}
+
+fn light_lamps(mut commands: Commands) {
+    for lamp in &get().lamps {
+        let How::Live { full } = lamp.how;
+        commands.spawn((
+            Name::new(lamp.name.clone()),
+            FlowScoped(Flow::Lobby),
+            LightProfile::GarageLamp,
+            SpotLight {
+                color: black_body(lamp.kelvin.0),
+                intensity: lamp.lumens.0,
+                range: LAMP_RANGE,
+                radius: lamp.radius.0,
+                inner_angle: full.0.to_radians() / 2.0,
+                outer_angle: lamp.cone.0.to_radians() / 2.0,
+                shadow_maps_enabled: true,
+                ..default()
+            },
+            Transform::from_translation(lamp.place.0.0).looking_at(lamp.aim.0.0, Vec3::Y),
+        ));
+    }
+}
+
+/// The floor's specimen for the warm-up. The warm-up draws in the player's view, whose pipelines are
+/// the Garage's (`camera::window_view`).
+fn show_specimen(add: On<Add<warm_up::Rig>>, floor: Res<FloorLook>, mut commands: Commands) {
+    let group = warm_up::group(&mut commands, add.entity, VisualScope::BAKED_CASTER);
+    warm_up::show(&mut commands, group, &floor.mesh, &floor.material);
+}

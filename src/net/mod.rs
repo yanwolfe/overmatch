@@ -43,7 +43,7 @@ mod ledger_wire;
 mod link_drop;
 /// `pub(crate)` for the frozen-rubble bed (`headless_test`), which fells a house the same way.
 pub(crate) mod loadtest;
-/// The pre-connect Join menu against the matchmaking Worker (matchmaking mode only).
+/// The Garage's controls, against the matchmaking Worker (matchmaking mode only).
 mod matchmaking;
 pub(crate) mod physics;
 mod protocol;

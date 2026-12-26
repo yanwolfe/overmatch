@@ -1,7 +1,8 @@
 #!/bin/sh
 # encode-terrain-ktx2.sh — re-encode the surface packs into the KTX2 files the game actually ships:
-# the terrain's (`assets/terrain/<pack>/<pack>_*.ktx2`, `assets/terrain/blend/blend_*.ktx2`) and
-# the scatter constructions' (`assets/constructions/<pack>/<pack>_*.ktx2`).
+# the terrain's (`assets/terrain/<pack>/<pack>_*.ktx2`, `assets/terrain/blend/blend_*.ktx2`), the
+# scatter constructions' (`assets/constructions/<pack>/<pack>_*.ktx2`) and the Garage's
+# (`assets/garage/<pack>/<pack>_*.ktx2`).
 #
 # WHY KTX2 AND NOT PNG/JPG: bevy's PNG/JPG loaders produce a texture with ONE mip level. A 4k
 # ground texture tiled every 8 m, sampled at grazing angles across the whole horizon, then misses
@@ -28,6 +29,7 @@
 #   each of the surface's layers        2048  4k  one slice of the blend arrays
 #   brick_wall_006                      1024  2k  the primary construction lane (visuals.ron "brick")
 #   dark_planks                         1024  2k  the secondary construction lane (visuals.ron "dark_planks")
+#   concrete_floor_damaged_01           2048  4k  the Garage's floor (room.ron)
 #
 # Every pack's albedo ships as Poly Haven's `diff`.
 #
@@ -60,7 +62,10 @@ BLEND_RES=2048
 # The scatter constructions' packs: standalone maps into `assets/constructions/<pack>/`.
 BUILDING_PACKS="brick_wall_006 dark_planks"
 
-TARGETS="${*:-$BASE_PACK blend $BUILDING_PACKS}"
+# The Garage's packs: standalone maps into `assets/garage/<pack>/`.
+GARAGE_PACKS="concrete_floor_damaged_01"
+
+TARGETS="${*:-$BASE_PACK blend $BUILDING_PACKS $GARAGE_PACKS}"
 
 command -v basisu >/dev/null || { echo "need basisu: brew install basis_universal" >&2; exit 1; }
 mkdir -p "$SRC"
@@ -68,6 +73,14 @@ mkdir -p "$SRC"
 # Is $1 one of the scatter constructions' packs?
 is_construction() {
     case " $BUILDING_PACKS " in
+        *" $1 "*) return 0 ;;
+        *)        return 1 ;;
+    esac
+}
+
+# Is $1 one of the Garage's packs?
+is_garage() {
+    case " $GARAGE_PACKS " in
         *" $1 "*) return 0 ;;
         *)        return 1 ;;
     esac
@@ -157,6 +170,9 @@ encode_pack() {
     if is_construction "$pack"; then
         out="assets/constructions/$pack"
         res=1024
+    elif is_garage "$pack"; then
+        out="assets/garage/$pack"
+        res=2048
     fi
     mkdir -p "$out"
     stage_sources "$pack"
@@ -194,7 +210,7 @@ for target in $TARGETS; do
     case " $LAYER_PACKS blend " in
         *" $target "*) blend=yes; continue ;;
     esac
-    if [ "$target" != "$BASE_PACK" ] && ! is_construction "$target"; then
+    if [ "$target" != "$BASE_PACK" ] && ! is_construction "$target" && ! is_garage "$target"; then
         echo "unknown target: $target" >&2
         exit 1
     fi

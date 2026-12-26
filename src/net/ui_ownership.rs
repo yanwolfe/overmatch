@@ -318,7 +318,7 @@ fn every_root_is_owned_and_each_screen_draws_only_its_own_ui() {
         }
         if flow == Flow::Lobby {
             let lists = entities_named(world, "LobbyList");
-            assert_eq!(lists.len(), 1, "one lobby card");
+            assert_eq!(lists.len(), 1, "one region list");
             assert!(
                 world
                     .get::<Children>(lists[0])

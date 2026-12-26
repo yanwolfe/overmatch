@@ -296,8 +296,11 @@ pub fn view_fov(
     })
 }
 
-fn spawn_camera(mut commands: Commands) {
-    commands.spawn((
+/// What every camera that fills the window draws through. One bundle, because a mesh's pipeline is
+/// built for the view it is drawn in: what the warm-up draws in the player's view, a view of the
+/// same bundle finds built.
+pub(crate) fn window_view() -> impl Bundle {
+    (
         Camera3d::default(),
         // Tracer emissive values require HDR and bloom to produce the intended highlight.
         Hdr,
@@ -307,13 +310,19 @@ fn spawn_camera(mut commands: Commands) {
         // requires `DepthPrepass`, without which the DEPTH_PREPASS shader def is absent: every
         // sprite is hard-edged and no hull mark draws.
         crate::scene_depth::MainPassDepth,
+    )
+}
+
+pub(crate) fn spawn_camera(mut commands: Commands) {
+    commands.spawn((
+        window_view(),
         Transform::from_translation(Vec3::from_array(INITIAL_EYE))
             .looking_at(Vec3::from_array(INITIAL_LOOK), Vec3::Y),
         OrbitCamera {
             zoom: 0.0,
             target_zoom: 0.0,
         },
-        // WHAT THIS CAMERA DRAWS. The game's one 3D camera starts in the commander view, which sees
+        // WHAT THIS CAMERA DRAWS. The player's camera starts in the commander view, which sees
         // the world AND the body it is riding; `sight::apply_sight_camera_profile` swaps this one
         // component for the optic's profile and back. That single write is the whole "hide my own
         // tank in the gunner sight" mechanism — see `render_policy`.

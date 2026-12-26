@@ -35,6 +35,28 @@ pub struct TankViewReady;
 #[derive(Component)]
 pub struct ViewServo;
 
+/// What a view node stands in for, where it is not a part to look at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Proxy {
+    /// A collision shape.
+    Collision,
+    /// A cheap caster of the shadow of the assembly it hangs in.
+    Shadow,
+}
+
+/// The [`Proxy`] of the view node `name`. The sheet decides, never a name suffix, and nothing else
+/// is hidden: the ballistic plates are the vehicle's drawn body, and enclosed component volumes stay
+/// because the closed hull occludes them. A node declared both ways is a caster.
+pub(crate) fn proxy_of(kind: &Kind, name: &str) -> Option<Proxy> {
+    if kind.sheet().shadow_proxies.iter().any(|node| node == name) {
+        Some(Proxy::Shadow)
+    } else if kind.body().geometry().is_collision_proxy(name) {
+        Some(Proxy::Collision)
+    } else {
+        None
+    }
+}
+
 /// Join a tank's instantiated GLB view to its already-complete sim skeleton by node name. This
 /// hides its kind's declared collision proxies, binds declared shadow proxies to the assemblies
 /// they stand in for, seeds moving parts from current sim pose, and repairs a turret view whose sim
@@ -60,15 +82,7 @@ fn bind_tank_view(
     let Ok((parts, kind)) = tanks.get(ready.entity) else {
         return; // A scene that shows no simulated tank.
     };
-    // Which glb nodes must not render: the declared collision and shadow proxies, nothing else.
-    // The SHEET decides — never a name suffix. The ballistic plates are the vehicle's rendered body
-    // since mesh unification, and enclosed component volumes stay because the closed hull
-    // occludes them. A shadow proxy is not hidden here: it is bound as a caster, and its scope
-    // keeps it out of every camera instead.
-    let (geometry, spec) = (kind.body().geometry(), kind.sheet());
-    let shadow_proxy = |name: &str| spec.shadow_proxies.iter().any(|p| p == name);
-    let articulated = |name: &str| spec.articulated_nodes().any(|node| node == name);
-    let hidden = |name: &str| !shadow_proxy(name) && geometry.is_collision_proxy(name);
+    let articulated = |name: &str| kind.sheet().articulated_nodes().any(|node| node == name);
     let mut proxy_nodes: Vec<(Entity, bool)> = Vec::new();
     let mut articulated_nodes: Vec<Entity> = Vec::new();
     // The scene that landed and no other entity under the root: the sim skeleton shares its names.
@@ -77,14 +91,16 @@ fn bind_tank_view(
             continue;
         };
         let name = name.as_str();
-        if hidden(name) {
+        let proxy = proxy_of(kind, name);
+        // A shadow proxy is bound as a caster below, and its scope keeps it out of every camera.
+        if proxy == Some(Proxy::Collision) {
             commands.entity(entity).insert(Visibility::Hidden);
         }
         // Mesh leaves may share object names but are not part anchors.
         if meshes.contains(entity) {
             continue;
         }
-        if shadow_proxy(name) {
+        if proxy == Some(Proxy::Shadow) {
             let draws = children
                 .iter_descendants(entity)
                 .any(|leaf| meshes.contains(leaf));

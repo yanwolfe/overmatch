@@ -1,5 +1,10 @@
-//! The tank a player brings to a match: their choice, the client's alone until it connects, kept
-//! between runs in [`FILE`].
+//! The Garage: the start screen's room, and the tank a player brings to a match, which stands in it.
+//!
+//! The pick ([`Garage`]) is the client's alone until it connects, kept between runs in [`FILE`]. The
+//! room ([`plugin`]) is the view of it on a client with a window: [`room`] lays the floor and lights
+//! the lamps, [`stand`] sets the picked tank down, [`eye`] looks at it and walks. The screen's
+//! controls are the matchmaker's (`net::matchmaking`). The design:
+//! `.agents/scratch/garage-room-2026-12-26.md`.
 
 use std::path::{Path, PathBuf};
 
@@ -9,12 +14,27 @@ use serde::{Deserialize, Serialize};
 use crate::battle_mode::Lineup;
 use crate::kind::Kind;
 
+mod eye;
+mod room;
+#[cfg(test)]
+mod room_tests;
+mod stand;
+
+pub(crate) use eye::{Eye, drag};
+
 /// The player's file, in the settings directory. It names the tank by folder, since a
 /// [`Kind::place`] moves when a folder is added.
 pub(crate) const FILE: &str = "garage.ron";
 
 const NOT_FIELDED: &str = "Your saved tank is not in this version.";
 const UNREADABLE: &str = "Your saved tank could not be read.";
+
+/// The room, for [`Flow::Lobby`](crate::flow::Flow). Mounted beside `kind::look::plugin`, whose looks
+/// the stand shows.
+pub(crate) fn plugin(app: &mut App) {
+    crate::flow::require(app, "garage");
+    app.add_plugins((room::plugin, eye::plugin, stand::plugin));
+}
 
 /// A field this build does not know is skipped, so a newer build's file still names its tank.
 #[derive(Serialize, Deserialize)]
@@ -78,7 +98,7 @@ impl Garage {
     }
 
     /// Why the player's saved tank is not the one they bring, until they pick. The start screen shows
-    /// it; a client on a direct link has no tank row until #490, and its player reads it in the log.
+    /// it; a client on a direct link passes that screen by, and its player reads it in the log.
     pub(crate) fn notice(&self) -> Option<&'static str> {
         self.notice
     }

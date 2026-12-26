@@ -27,11 +27,11 @@ use bevy::prelude::*;
 pub(crate) enum Flow {
     /// Before the first derivation and through the start: the offline root's asset load, which
     /// draws nothing over the view, and the net client's warm-up (`crate::warm_up`), which its
-    /// loading screen covers. The Join menu comes after it, so a slow start holds no seat in a
+    /// loading screen covers. The Garage comes after it, so a slow start holds no seat in a
     /// match: the backend gives an unclaimed one away.
     #[default]
     Boot,
-    /// No client link: the matchmaking Join menu or a direct connection's terminal status.
+    /// No client link: the Garage, where a player joins, or a direct connection's terminal status.
     Lobby,
     /// A link exists whose match has nothing to show yet: the loading screen, which covers the
     /// view through the asset load and the connect until this client's own tank is presented
@@ -201,7 +201,7 @@ mod tests {
         assert_eq!(flow_of(left), Flow::Lobby);
     }
 
-    /// The Join menu, which takes a seat in a match, and the match itself wait for the warm-up,
+    /// The Garage, whose JOIN takes a seat in a match, and the match itself wait for the warm-up,
     /// whatever the link says. The player relies on it: the seat of a client still building its
     /// pipelines is given away, and its first shots would freeze the picture.
     #[test]

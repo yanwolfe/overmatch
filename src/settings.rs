@@ -1801,8 +1801,8 @@ fn apply_settings(
     settings: Res<Settings>,
     shadow_controls: Option<Res<crate::render_cost::ShadowControls>>,
     mut shadow_map: ResMut<DirectionalLightShadowMap>,
-    // A camera or light with a profile that is not the battlefield's (the pen cam's inset, masks
-    // and key lights) keeps its own: the masks must not multisample, and the stage casts nothing.
+    // The pen cam's inset and masks keep their own (`CameraProfile::takes_player_settings`), since
+    // the masks must not multisample; so do the lights of its stage, which casts nothing.
     // `Bloom` is optional: `SPIKE_ABLATE=bloom` removes it (`render_cost`).
     mut cameras: Query<(&mut Msaa, Option<&mut Bloom>, Option<&CameraProfile>), With<Camera3d>>,
     mut lights: Query<(
@@ -1836,7 +1836,7 @@ fn apply_settings(
     let msaa = settings.msaa.to_msaa();
     let bloom_mips = settings.bloom.max_mip_dimension();
     for (mut camera_msaa, bloom, profile) in &mut cameras {
-        if profile.is_none_or(|profile| profile.draws_battlefield()) {
+        if profile.is_none_or(|profile| profile.takes_player_settings()) {
             camera_msaa.set_if_neq(msaa);
             // Compared by hand — `Bloom` derives no `PartialEq`.
             if let Some(mut bloom) = bloom
@@ -2379,10 +2379,11 @@ mod tests {
         }
     }
 
-    /// The profile filter must preserve inset bloom/MSAA while applying battlefield bloom.
+    /// The player's bloom reaches every view that fills the window, the Garage's among them, and the
+    /// pen cam's inset keeps its own.
     /// Every rung must be a power-of-two mip height so Bevy's `ilog2` needs no rounding.
     #[test]
-    fn the_bloom_row_reaches_the_battlefield_camera_only() {
+    fn the_bloom_row_reaches_every_view_that_fills_the_window() {
         let mut app = App::new();
         app.init_resource::<Settings>()
             .init_resource::<DirectionalLightShadowMap>()
@@ -2394,24 +2395,20 @@ mod tests {
             .add_systems(Update, apply_settings);
         // `Msaa` is spelled out because `bevy_render` registers it as `Camera`'s required component,
         // and this bare app mounts no render plugin; without it no camera matches the query.
-        let battlefield = app
-            .world_mut()
-            .spawn((
+        let [battlefield, garage, inset] = [
+            CameraProfile::BattlefieldThirdPerson,
+            CameraProfile::Garage,
+            CameraProfile::PenCamInset,
+        ]
+        .map(|profile| {
+            let view = (
                 Camera3d::default(),
                 Msaa::default(),
                 Bloom::NATURAL,
-                CameraProfile::BattlefieldThirdPerson,
-            ))
-            .id();
-        let inset = app
-            .world_mut()
-            .spawn((
-                Camera3d::default(),
-                Msaa::default(),
-                Bloom::NATURAL,
-                CameraProfile::PenCamInset,
-            ))
-            .id();
+                profile,
+            );
+            app.world_mut().spawn(view).id()
+        });
 
         for level in BloomLevel::ORDER {
             assert!(level.max_mip_dimension().is_power_of_two(), "{level:?}");
@@ -2423,7 +2420,9 @@ mod tests {
                     .expect("the camera keeps its bloom")
                     .max_mip_dimension
             };
-            assert_eq!(mips(battlefield), level.max_mip_dimension(), "{level:?}");
+            for view in [battlefield, garage] {
+                assert_eq!(mips(view), level.max_mip_dimension(), "{level:?}");
+            }
             assert_eq!(
                 mips(inset),
                 Bloom::NATURAL.max_mip_dimension,
