@@ -48,6 +48,7 @@ We do not model grooves. The page needs no triangles and no picture for them: th
 true surface (land, side of a groove, or its floor), so the teeth hide what is behind them and notch the front edge.
 At the real 0.85 mm they read as teeth, clear in the sun and fainter in the shade. The 0.5 mm broken edge at the mouth
 is UNSOURCED. Turning stays at 60 pictures a second on this Mac, down the barrel too (MEASURED).
+The T-34's whip antenna is made of 1 m rods, one to four; two reach 8 km on the move, READ [13]. Whether it was painted is UNSOURCED; the page paints it.
 
 ## What the game would change
 
