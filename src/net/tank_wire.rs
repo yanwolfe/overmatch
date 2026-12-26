@@ -13,6 +13,8 @@ use super::matchmaking::ServerGone;
 use super::protocol::{NetTank, ServoAngles, ServoAnglesError, ServoAnglesWire};
 use crate::battle_mode::Lineup;
 use crate::kind::Kind;
+use crate::tank::WeaponFuzes;
+use crate::tank::loading::{ForeignGate, WeaponGate};
 use crate::track::sim::TankTransmission;
 use crate::track::transmission::ForeignState;
 
@@ -44,6 +46,7 @@ pub(super) enum TankRefusal {
     },
     Servos(ServoAnglesError),
     Transmission(ForeignState),
+    Weapons(ForeignGate),
 }
 
 impl std::fmt::Display for TankRefusal {
@@ -68,6 +71,7 @@ impl std::fmt::Display for TankRefusal {
             }
             Self::Servos(refusal) => refusal.fmt(f),
             Self::Transmission(foreign) => write!(f, "Server sent a tank {foreign}"),
+            Self::Weapons(foreign) => write!(f, "Server sent a tank {foreign}"),
         }
     }
 }
@@ -150,6 +154,28 @@ pub(super) fn transmission() -> RuleFns<TankTransmission> {
             Ok(state)
         });
         keep_refusal(ctx, state)
+    })
+}
+
+pub(super) fn weapon_gate() -> RuleFns<WeaponGate> {
+    RuleFns::new(default_serialize, |ctx, message| {
+        let gate = kind_of(ctx, "weapon gate").and_then(|kind| {
+            let gate: WeaponGate = part(message, "weapon gate")?;
+            (gate.admit(kind.body().weapons())).map_err(TankRefusal::Weapons)?;
+            Ok(gate)
+        });
+        keep_refusal(ctx, gate)
+    })
+}
+
+pub(super) fn weapon_fuzes() -> RuleFns<WeaponFuzes> {
+    RuleFns::new(default_serialize, |ctx, message| {
+        let fuzes = kind_of(ctx, "weapon fuzes").and_then(|kind| {
+            let fuzes: WeaponFuzes = part(message, "weapon fuzes")?;
+            (fuzes.admit(kind.body().weapons())).map_err(TankRefusal::Weapons)?;
+            Ok(fuzes)
+        });
+        keep_refusal(ctx, fuzes)
     })
 }
 

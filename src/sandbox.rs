@@ -1067,7 +1067,7 @@ fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui_font::UiFonts>) {
         Text::new(
             "WASD / Shift / Ctrl  fly\n\
              LMB  fire\n\
-             E / Q  round\n\
+             1-9  round\n\
              X  x-ray\n\
              F2  armour overlay\n\
              C  clear\n\
@@ -1076,7 +1076,7 @@ fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui_font::UiFonts>) {
              Up / Down  slow-mo\n\
              Esc  free cursor\n\
              H  keys\n\
-             wall: 1-5 law  K cut  N new  B round  F fire\n\
+             wall: K cut  N new  B round  F fire\n\
              wall: P point  [ ] energy  O blast  , . mass  ; ' standoff\n\
              wall: V casing  U structural  J spall  G camera",
         ),

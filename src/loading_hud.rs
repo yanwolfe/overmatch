@@ -18,9 +18,10 @@ use bevy::prelude::*;
 use crate::battle_mode::Lineup;
 use crate::damage::{Part, TankKnockedOut, TankVolumes, VolumeFacets, evaluate, part_facts};
 use crate::flow::{Flow, InMatchSystems};
+use crate::kind::Kind;
 use crate::sim_tick::SimTick;
 use crate::spec::FireCycle;
-use crate::tank::loading::{BeltGate, LoadView, Racks, ShellSupply};
+use crate::tank::loading::{BeltGate, LoadView, OF_ITS_CYCLE, Racks, ShellSupply};
 use crate::tank::{Controlled, TankRoot, Weapon, WeaponGate, WeaponGateState, WeaponIndex};
 use crate::ui_font::UiFonts;
 
@@ -35,20 +36,28 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(OnEnter(Flow::InMatch), card::spawn)
         .add_systems(
             Update,
-            (card::fit, card::draw).chain().in_set(InMatchSystems),
+            (card::paint, card::fit, card::draw)
+                .chain()
+                // The view the player has just switched to.
+                .after(crate::command::TankDeviceSet)
+                .in_set(InMatchSystems),
         );
+}
+
+/// The rounds, by key, that a card may have to show, each with a tank that carries it.
+fn shells(lineup: &Lineup) -> impl Iterator<Item = (&Kind, &str)> {
+    lineup.kinds().flat_map(|kind| {
+        (kind.sheet().weapons.values())
+            .filter(|weapon| matches!(weapon.fire_cycle, FireCycle::Single(_)))
+            .flat_map(|weapon| &weapon.stowage)
+            .map(move |entry| (kind, entry.round.as_str()))
+    })
 }
 
 /// Refuse to start with a tank whose shells the card cannot show.
 fn check_icons(lineup: Res<Lineup>) {
-    for kind in lineup.kinds() {
-        let shells = (kind.sheet().weapons.values())
-            .filter(|weapon| matches!(weapon.fire_cycle, FireCycle::Single(_)))
-            .flat_map(|weapon| &weapon.stowage);
-        for entry in shells {
-            pictures::check(&entry.round)
-                .unwrap_or_else(|error| panic!("{}: {error}", kind.file()));
-        }
+    for (kind, round) in shells(&lineup) {
+        pictures::check(round).unwrap_or_else(|error| panic!("{}: {error}", kind.file()));
     }
 }
 
@@ -65,7 +74,6 @@ struct Guns<'w, 's> {
 
 /// One tank's guns at one instant.
 struct Armed<'a> {
-    tank: Entity,
     now: SimTick,
     /// In the order of their gates.
     weapons: Vec<(&'a Weapon, &'a WeaponGateState)>,
@@ -94,8 +102,13 @@ struct Belt<'a> {
 
 impl Guns<'_, '_> {
     /// `None` without a tank in play: before spawn, between possessions, and knocked out.
+    fn tank(&self) -> Option<(Entity, &TankVolumes)> {
+        crate::tank::controlled_one(self.tank.single())
+    }
+
+    /// `None` as [`Self::tank`].
     fn armed(&self) -> Option<Armed<'_>> {
-        let (tank, volumes) = crate::tank::controlled_one(self.tank.single())?;
+        let (tank, volumes) = self.tank()?;
         let gate = self
             .gates
             .get(tank)
@@ -106,7 +119,6 @@ impl Guns<'_, '_> {
             .collect();
         weapons.sort_by_key(|(slot, _)| *slot);
         Some(Armed {
-            tank,
             now: self.clock.0,
             weapons: (weapons.into_iter())
                 .map(|(slot, weapon)| (weapon, &gate.weapons[slot]))
@@ -123,7 +135,29 @@ impl<'a> Armed<'a> {
 
     /// The belt-fed guns, in the order of their gates.
     fn belts(&self) -> impl Iterator<Item = Belt<'a>> {
-        (self.weapons.iter()).filter_map(|&(weapon, gate)| match (gate, &weapon.fire_cycle) {
+        self.weapons
+            .iter()
+            .filter_map(|&(weapon, gate)| Belt::of(weapon, gate, self.now, self.can_fire(weapon)))
+    }
+
+    /// `None` on a tank armed with belts alone. The sheet's gate refuses a second such gun.
+    fn main_gun(&self) -> Option<MainGun<'a>> {
+        self.weapons.iter().find_map(|&(weapon, gate)| {
+            let load = evaluate(&weapon.load, &self.quality);
+            MainGun::of(weapon, gate, self.now, load, self.can_fire(weapon))
+        })
+    }
+}
+
+impl<'a> Belt<'a> {
+    /// `None` for a gun loaded shell by shell.
+    fn of(
+        weapon: &Weapon,
+        gate: &'a WeaponGateState,
+        now: SimTick,
+        can_fire: bool,
+    ) -> Option<Self> {
+        match (gate, &weapon.fire_cycle) {
             (
                 WeaponGateState::Belt(gate),
                 FireCycle::Automatic {
@@ -132,33 +166,39 @@ impl<'a> Armed<'a> {
                     cyclic,
                     ..
                 },
-            ) => Some(Belt {
+            ) => Some(Self {
                 gate,
                 size: *belt_size,
-                change: gate.changed(*swap, self.now),
-                can_fire: self.can_fire(weapon),
-                firing: gate.rounds < *belt_size
-                    && !self.now.has_reached(gate.cycled.after(*cyclic)),
+                change: gate.changed(*swap, now),
+                can_fire,
+                firing: gate.rounds < *belt_size && !now.has_reached(gate.cycled.after(*cyclic)),
             }),
-            _ => None,
-        })
+            (WeaponGateState::Shells(_), FireCycle::Single(_)) => None,
+            _ => panic!("{OF_ITS_CYCLE}"),
+        }
     }
+}
 
-    /// `None` on a tank armed with belts alone. A second such gun is not shown: no tank has one, and
-    /// which of two the reticle speaks of is not decided.
-    fn main_gun(&self) -> Option<MainGun<'a>> {
-        self.weapons
-            .iter()
-            .find_map(|&(weapon, gate)| match (gate, &weapon.fire_cycle) {
-                (WeaponGateState::Shells(supply), FireCycle::Single(racks)) => Some(MainGun {
-                    weapon,
-                    supply,
-                    racks,
-                    view: supply.view(racks, self.now, evaluate(&weapon.load, &self.quality)),
-                    can_fire: self.can_fire(weapon),
-                }),
-                _ => None,
-            })
+impl<'a> MainGun<'a> {
+    /// `None` for a gun fed from a belt. `load` is the rate its load is served at.
+    fn of(
+        weapon: &'a Weapon,
+        gate: &'a WeaponGateState,
+        now: SimTick,
+        load: f32,
+        can_fire: bool,
+    ) -> Option<Self> {
+        match (gate, &weapon.fire_cycle) {
+            (WeaponGateState::Shells(supply), FireCycle::Single(racks)) => Some(Self {
+                weapon,
+                supply,
+                racks,
+                view: supply.view(racks, now, load),
+                can_fire,
+            }),
+            (WeaponGateState::Belt(_), FireCycle::Automatic { .. }) => None,
+            _ => panic!("{OF_ITS_CYCLE}"),
+        }
     }
 }
 
@@ -201,29 +241,95 @@ fn word(fonts: &UiFonts, px: f32, place: Vec2, beside: Beside) -> impl Bundle {
 }
 
 fn ink(tone: f32) -> Color {
-    Color::srgb_from_array(look::get().ink_srgb.0).with_alpha(tone)
+    look::get().ink.toned(tone)
 }
 
 fn amber(tone: f32) -> Color {
-    Color::srgb_from_array(look::get().amber_srgb.0).with_alpha(tone)
+    look::get().amber.toned(tone)
 }
 
-/// Mount the card and the reticle without a tank to show, for the tests that lay the HUD out. The
-/// card is as wide as the widest of the shipped tanks'.
+/// A shipped tank's main gun, put through its states for the tests of what each shows.
 #[cfg(test)]
-pub(crate) fn mount_layout_test(app: &mut App) {
-    app.add_systems(Startup, card::spawn_fixture);
+struct GunFixture {
+    weapon: Weapon,
+    gate: WeaponGateState,
+    now: SimTick,
 }
 
-/// What the arcs and the word under them take of the screen outside the sight, in UI pixels from its
-/// middle, at the player's `size`.
 #[cfg(test)]
-pub(crate) fn reticle_box(size: crate::settings::ReticleSizePercent) -> Rect {
-    reticle::reach(size)
+impl GunFixture {
+    fn new() -> Self {
+        let body = crate::kind::fixture().body();
+        let weapon = (body.weapons())
+            .find(|weapon| matches!(weapon.fire_cycle, FireCycle::Single(_)))
+            .expect("a shipped tank has a gun loaded by shells");
+        let load = vec![2; weapon.rounds.len()];
+        Self {
+            weapon: weapon.clone(),
+            gate: WeaponGateState::stowed(&weapon.fire_cycle, &load),
+            now: SimTick::new(0),
+        }
+    }
+
+    fn racks(&self) -> &Racks {
+        match &self.weapon.fire_cycle {
+            FireCycle::Single(racks) => racks,
+            FireCycle::Automatic { .. } => unreachable!("chosen for its shells"),
+        }
+    }
+
+    fn fire(&mut self) {
+        self.gate = self.gate.fired(&self.weapon, self.now, |_| 1.0);
+    }
+
+    fn pick(&mut self, kind: u8) {
+        self.gate = (self.gate)
+            .picked(&self.weapon, self.now, kind, |_| 1.0)
+            .expect("the pick changes something");
+    }
+
+    fn work(&mut self, ticks: u32, rate: f32) {
+        for _ in 0..ticks {
+            self.now = self.now.after(crate::sim_tick::TickSpan::ONE);
+            if let Some(next) = self.gate.stepped(&self.weapon, self.now, |_| rate) {
+                self.gate = next;
+            }
+        }
+    }
+
+    fn seen(&self, load: f32, can_fire: bool) -> MainGun<'_> {
+        MainGun::of(&self.weapon, &self.gate, self.now, load, can_fire)
+            .expect("chosen for its shells")
+    }
 }
 
-/// Lay the fixture's card out as it stands in `mode`.
+/// The display without a tank, for the tests that lay the HUD out: the card of the widest shipped
+/// tank's, and the reticle with the widest words it shows.
 #[cfg(test)]
-pub(crate) fn stand_in(world: &mut World, mode: crate::sight::SightMode) {
-    card::move_fixture(world, mode);
+pub(crate) mod fixture {
+    use super::*;
+    use crate::settings::ReticleSizePercent;
+    use crate::sight::SightMode;
+
+    pub(crate) fn mount(app: &mut App) {
+        app.init_asset::<arc::ArcMaterial>()
+            .add_systems(Startup, (card::spawn_fixture, reticle::spawn));
+    }
+
+    /// Lay it out as it stands in `mode`, in a view of `view` UI pixels.
+    pub(crate) fn stand(world: &mut World, mode: SightMode, size: ReticleSizePercent, view: Vec2) {
+        card::stand_fixture(world, mode);
+        reticle::stand_fixture(world, mode, size, view);
+    }
+
+    /// Its boxes: the card's, the arcs' and the words'.
+    pub(crate) fn boxes(world: &mut World) -> Vec<Entity> {
+        let card = world
+            .query_filtered::<Entity, With<card::Card>>()
+            .single(world)
+            .expect("one card is mounted");
+        let mut boxes = vec![card];
+        boxes.extend(reticle::boxes(world));
+        boxes
+    }
 }

@@ -3198,7 +3198,7 @@ mod tests {
     #[test]
     fn belt_arrival_cannot_discard_an_announced_round_or_its_path() {
         use crate::ballistics::{PathClock, PenetrationMarks, Projectile, Shot};
-        use crate::tank::{FuzePicks, WeaponFuzes, WeaponGate, WeaponGateState};
+        use crate::tank::{WeaponGate, WeaponGateState};
         use lightyear::core::time::TickInstant;
 
         // Fixture clocks and counts: one consumption at server tick 100, observed at local 116.
@@ -3232,9 +3232,6 @@ mod tests {
                     },
                     WeaponGate {
                         weapons: vec![WeaponGateState::belt_of(17); 2],
-                    },
-                    WeaponFuzes {
-                        weapons: vec![FuzePicks::default(); 2],
                     },
                 ));
                 let muzzles: Vec<_> = world

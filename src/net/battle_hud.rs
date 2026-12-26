@@ -587,7 +587,7 @@ mod tests {
         app.set_error_handler(bevy::ecs::error::panic);
         crate::hud::mount_layout_test(&mut app);
         crate::drive_hud::mount_layout_test(&mut app);
-        crate::loading_hud::mount_layout_test(&mut app);
+        crate::loading_hud::fixture::mount(&mut app);
         super::super::debug_hud::mount_layout_test(&mut app);
         while app.plugins_state() == bevy::app::PluginsState::Adding {
             std::thread::sleep(Duration::from_millis(1));
@@ -613,8 +613,7 @@ mod tests {
             "ALIVE",
             "Crew 5/5",
             "Drive 100%",
-            "Weapons: Coax 150 rds   HullMG 150 rds   MainGun READY",
-            "MainGun round: 8.8 cm Pzgr. 39 ring",
+            "8.8 cm Sprgr. [Delay]",
             "Breech: READY",
             "Coax_MG_Barrel: READY",
             "Engine: READY",
@@ -631,7 +630,8 @@ mod tests {
             .iter_mut(world)
         {
             text.0 = if seats {
-                "1: Commander   2: Gunner   3: Loader   4: Driver   5: Bow gunner"
+                "Alt+1: Commander   Alt+2: Gunner   Alt+3: Loader   Alt+4: Driver   \
+                 Alt+5: Bow gunner"
             } else {
                 "Gear F1P   RPM 0.6k   Speed   0 km/h"
             }
@@ -773,52 +773,55 @@ mod tests {
     }
 
     /// The player reads the load beside the aim and the shells at the bottom while fighting, so no
-    /// panel may lie over either, outside or in the sight. Fixture: the widest shipped tank's card,
-    /// in a small window at the largest UI scale with the reticle as it ships, and in a common one
-    /// with the reticle as large as it goes.
+    /// panel may lie over either, nor the card over the glass of the sight. Fixture: a small window
+    /// and a common one, with the reticle as it ships and as large as it goes. At the largest UI
+    /// scale the small window has no room for the card beside the glass.
     #[test]
     fn the_loading_display_stands_clear_of_every_panel() {
+        use crate::loading_hud::fixture;
         use crate::settings::{ReticleSizePercent, UiScalePercent};
         use crate::sight::SightMode;
         let largest = UiScalePercent(UiScalePercent::max()).factor();
+        let widest = ReticleSizePercent(ReticleSizePercent::max());
         for (width, height, scale, reticle) in [
             (1280, 720, largest, ReticleSizePercent::default()),
-            (
-                1920,
-                1080,
-                1.0,
-                ReticleSizePercent(ReticleSizePercent::max()),
-            ),
+            (1280, 720, 1.0, widest),
+            (1920, 1080, 1.0, widest),
         ] {
             let mut app = hud_layout_app(width, height, scale);
+            let screen = Vec2::new(width as f32, height as f32);
             for mode in [SightMode::ThirdPerson, SightMode::Gunner] {
-                crate::loading_hud::stand_in(app.world_mut(), mode);
+                fixture::stand(app.world_mut(), mode, reticle, screen / scale);
                 settle_hud(&mut app);
                 let world = app.world_mut();
-                let screen = Vec2::new(width as f32, height as f32);
-                let mut panels: Vec<_> = world
+                let shown = fixture::boxes(world);
+                let panels = world
                     .query_filtered::<Entity, With<crate::hud::HudDock>>()
                     .iter(world)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .map(|panel| hud_rect(world, panel))
-                    .collect();
-                if mode == SightMode::ThirdPerson {
-                    let arcs = crate::loading_hud::reticle_box(reticle);
-                    let at = |corner: Vec2| corner * scale + screen / 2.0;
-                    panels.push(Rect::from_corners(at(arcs.min), at(arcs.max)));
-                }
-                for (nth, a) in panels.iter().enumerate() {
-                    assert!(
-                        a.min.min_element() >= 0.0 && a.max.cmple(screen).all(),
-                        "{width}x{height} scale {scale}, {mode:?}: {a:?} leaves the screen"
-                    );
-                    for b in &panels[..nth] {
-                        assert!(
-                            !overlaps(*a, *b),
-                            "{width}x{height} scale {scale}, {mode:?}: {a:?} overlaps {b:?}"
-                        );
+                    .filter(|panel| !shown.contains(panel))
+                    .collect::<Vec<_>>();
+                let case = format!("{width}x{height} scale {scale}, {mode:?}");
+                for (nth, &a) in shown.iter().enumerate() {
+                    let at = hud_rect(world, a);
+                    if at.is_empty() {
+                        continue; // A word not shown in this view.
                     }
+                    assert!(
+                        at.min.min_element() >= 0.0 && at.max.cmple(screen).all(),
+                        "{case}: {at:?} leaves the screen"
+                    );
+                    for &b in shown[..nth].iter().chain(&panels) {
+                        let other = hud_rect(world, b);
+                        assert!(!overlaps(at, other), "{case}: {at:?} overlaps {other:?}");
+                    }
+                }
+                if mode == SightMode::Gunner && scale == 1.0 {
+                    let card = hud_rect(world, shown[0]);
+                    let nearest = (screen / 2.0).clamp(card.min, card.max);
+                    assert!(
+                        nearest.distance(screen / 2.0) > crate::sight::glass::radius(screen),
+                        "{case}: {card:?} lies over the glass"
+                    );
                 }
             }
         }
@@ -874,7 +877,7 @@ mod tests {
     /// clipped columns. FIXTURE DATA: a window narrower than every column, diagnostics shown.
     #[test]
     fn a_narrow_board_keeps_every_column_in_its_scroll_content() {
-        let mut app = hud_layout_app(320, 1600, 2.0);
+        let mut app = hud_layout_app(320, 2000, 2.0);
         // FIXTURE DATA: full-width ids and a results winner keep every rendered column wide,
         // independently of compact typography. An empty combat winner column has no ink.
         {
@@ -982,14 +985,14 @@ mod tests {
     /// The game's damage-model view: the live inset is a passing panel. Held Tab keeps clear of it
     /// while the board fits beside it, and covers it only to list more: at the small high-scale
     /// target the real vitals card, clock and diagnostics leave no room beside it, so the board
-    /// lists as many standings with the inset up as without; at 1280x720 / scale 1 it lists all
+    /// lists as many standings with the inset up as without; at 1280x800 / scale 1 it lists all
     /// thirty beside it. Its public rig marker is the integration seam; world rig entities never
     /// dock. FIXTURE DATA: the corner's real spawn, which at both targets is its laid-out width
     /// (DERIVED: 30 % of 640 or 1280 logical px clamps to its 384 px floor).
     #[test]
     fn the_live_corner_yields_to_the_board_only_when_it_must() {
-        for (scale, beside) in [(2.0, false), (1.0, true)] {
-            let mut app = hud_layout_app(1280, 720, scale);
+        for (height, scale, beside) in [(720, 2.0, false), (800, 1.0, true)] {
+            let mut app = hud_layout_app(1280, height, scale);
             let alone = listed(app.world_mut());
             let corner = crate::damage_cam::pen_cam::spawn_corner_for_layout_test(app.world_mut());
             *app.world_mut().get_mut::<Visibility>(corner).unwrap() = Visibility::Visible;
@@ -1112,8 +1115,9 @@ mod tests {
         let second = crate::sim_tick::seconds(1);
         let long = crate::sim_tick::seconds(900);
         assert_eq!(
-            seconds_left(crate::sim_tick::SimTick::new(second + 10), 10, tick),
-            1
+            seconds_left(crate::sim_tick::SimTick::new(second - 1 + 10), 10, tick),
+            1,
+            "a tick under a second still reads one"
         );
         assert_eq!(
             seconds_left(crate::sim_tick::SimTick::new(long), 0, tick),

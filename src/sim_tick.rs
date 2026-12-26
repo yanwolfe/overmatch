@@ -30,10 +30,8 @@ impl SimTick {
     }
 }
 
-/// A duration whose deadline is unambiguous under the signed wrapped relation. Deserialization
-/// calls the same checked constructor as local code, before a peer value reaches a gate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "u32")]
+/// A duration whose deadline is unambiguous under the signed wrapped relation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TickSpan(u32);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,23 +53,12 @@ impl std::fmt::Display for TickSpanError {
     }
 }
 
-impl TryFrom<u32> for TickSpan {
-    type Error = TickSpanError;
-    fn try_from(ticks: u32) -> Result<Self, Self::Error> {
-        if ticks <= Self::MAX {
-            Ok(Self(ticks))
-        } else {
-            Err(TickSpanError::OutsideHorizon(u128::from(ticks)))
-        }
-    }
-}
-
 impl TickSpan {
     /// DERIVED: the greatest positive signed wrapped difference.
     pub const MAX: u32 = i32::MAX as u32;
     pub const ONE: Self = Self::of(1);
     /// A span named in code. Outside the horizon it fails to compile in a constant, and panics
-    /// as a bug anywhere else; outside input goes through [`TryFrom`].
+    /// as a bug anywhere else; authored input goes through [`Self::from_secs`].
     pub const fn of(ticks: u32) -> Self {
         assert!(ticks <= Self::MAX, "a tick span is under 2^31 ticks");
         Self(ticks)
@@ -233,17 +220,16 @@ mod tests {
     /// largest admitted span. Equality is due, and one tick short is not.
     #[test]
     fn signed_deadlines_cross_wrap_at_every_admitted_span() {
-        let span_of = |ticks| TickSpan::try_from(ticks).expect("fixture span");
         for start in [0, 1, u32::MAX - 1, u32::MAX] {
             for span in [1, 2, 64, i32::MAX as u32] {
                 let now = SimTick::new(start);
-                let end = now.after(span_of(span));
+                let end = now.after(TickSpan::of(span));
                 assert!(!now.has_reached(end));
                 assert_eq!(now.remaining_until(end), span);
-                assert!(!now.after(span_of(span - 1)).has_reached(end));
-                assert!(now.after(span_of(span)).has_reached(end));
+                assert!(!now.after(TickSpan::of(span - 1)).has_reached(end));
+                assert!(now.after(TickSpan::of(span)).has_reached(end));
                 assert!(
-                    now.after(span_of(span))
+                    now.after(TickSpan::of(span))
                         .after(TickSpan::ONE)
                         .has_reached(end)
                 );

@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::gunner::GunnerView;
+use super::loading::ForeignGate;
 use super::servo::ServoState;
 use crate::command::TankCommand;
 use crate::damage::Requirement;
@@ -395,44 +396,49 @@ pub struct WeaponState {
 }
 
 /// The fuze mode the crew picked for each of a weapon's rounds, by index into [`Weapon::rounds`],
-/// each an index into that round's fuze modes. Empty until the crew first toggles one: a round with
-/// no entry is on its fuze's default mode. It is read when the round is fired, not when it is
+/// each an index into that round's fuze modes. It is read when the round is fired, not when it is
 /// loaded.
-#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct FuzePicks(pub Vec<u8>);
 
 impl FuzePicks {
-    /// The fuze mode of round `index` of `rounds`: the crew's pick, or the round's default mode
-    /// while there is none. `None` for an index past the list.
-    pub fn mode(&self, rounds: &[WeaponRound], index: u8) -> Option<u8> {
-        let round = rounds.get(usize::from(index))?;
-        Some(
-            self.0
-                .get(usize::from(index))
-                .copied()
-                .unwrap_or(round.round.fuze_mode),
-        )
+    /// Every round of a weapon on its fuze's default mode.
+    pub(crate) fn of(rounds: &[WeaponRound]) -> Self {
+        Self(rounds.iter().map(|round| round.round.fuze_mode).collect())
     }
 
-    /// Step round `index`'s fuze mode to the next in its fuze's list, wrapping. A round whose fuze
-    /// lists one mode or none, and an index past the list, have nothing to toggle.
-    pub(crate) fn toggle(&mut self, rounds: &[WeaponRound], index: u8) {
-        let Some(round) = rounds.get(usize::from(index)) else {
-            return;
-        };
-        let modes = round.fuze_modes().len();
-        let Some(mode) = self.mode(rounds, index).filter(|_| modes > 1) else {
-            return;
-        };
-        if self.0.len() != rounds.len() {
-            // Every round's mode made explicit, each on what it reads as now.
-            self.0 = (0..=u8::MAX)
-                .take(rounds.len())
-                .map(|i| self.mode(rounds, i).unwrap_or_default())
-                .collect();
+    pub fn mode(&self, index: u8) -> u8 {
+        *(self.0.get(usize::from(index)))
+            .expect("a weapon has a pick for each of its rounds: built from them, or admitted")
+    }
+
+    /// With round `index` of `rounds` on the next mode of its fuze's list, wrapping; `None` where
+    /// the fuze lists one mode or none.
+    pub(crate) fn toggled(&self, rounds: &[WeaponRound], index: u8) -> Option<Self> {
+        let modes = rounds[usize::from(index)].fuze_modes().len();
+        (modes > 1).then(|| {
+            let mut next = self.clone();
+            next.0[usize::from(index)] = u8::try_from((usize::from(self.mode(index)) + 1) % modes)
+                .expect("a fuze's modes are bounded to the wire's u8 where the round loads");
+            next
+        })
+    }
+
+    /// `self`, which a peer sent, picks a mode for each of `rounds`, and one its fuze lists.
+    fn admit(&self, rounds: &[WeaponRound]) -> Result<(), ForeignGate> {
+        let (sent, held) = (self.0.len(), rounds.len());
+        if sent != held {
+            return Err(ForeignGate::Kinds { sent, held });
         }
-        self.0[usize::from(index)] = u8::try_from((usize::from(mode) + 1) % modes)
-            .expect("a fuze's modes are bounded to the wire's u8 where the round loads");
+        let listed = |(round, mode): (&WeaponRound, &u8)| {
+            // An inert round has the one mode it is on.
+            usize::from(*mode) < round.fuze_modes().len().max(1)
+        };
+        if rounds.iter().zip(&self.0).all(listed) {
+            Ok(())
+        } else {
+            Err(ForeignGate::NoSuchMode)
+        }
     }
 }
 
@@ -443,6 +449,25 @@ impl FuzePicks {
 pub struct WeaponFuzes {
     pub weapons: Vec<FuzePicks>,
 }
+
+impl WeaponFuzes {
+    /// `self`, which a peer sent, is one a tank with `weapons`, in slot order, can be in.
+    pub(crate) fn admit<'a>(
+        &self,
+        weapons: impl ExactSizeIterator<Item = &'a Weapon>,
+    ) -> Result<(), ForeignGate> {
+        let (sent, held) = (self.weapons.len(), weapons.len());
+        if sent != held {
+            return Err(ForeignGate::Weapons { sent, held });
+        }
+        (self.weapons.iter().zip(weapons))
+            .try_for_each(|(picks, weapon)| picks.admit(&weapon.rounds))
+    }
+}
+
+/// The muzzle of each of a tank's weapons, in slot order.
+#[derive(Component, Clone, Debug)]
+pub struct WeaponSlots(pub Vec<Entity>);
 
 /// Tick-correlated servo integrator state in deterministic name-sorted [`super::ServoIndex`] order.
 /// This is the complete minimal state needed to replay the fixed-step mechanism: each slot carries

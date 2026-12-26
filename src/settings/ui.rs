@@ -1887,8 +1887,11 @@ mod tests {
     /// VSYNC lands on UI SCALE, walking back up from UI SCALE lands on VSYNC.
     #[test]
     fn the_selection_skips_disabled_rows() {
-        let settings = Settings::default();
-        assert_eq!(settings.vsync, VsyncMode::On, "the premise: cap disabled");
+        // VSYNC on disables the cap.
+        let settings = Settings {
+            vsync: VsyncMode::On,
+            ..Settings::default()
+        };
         let enabled = |row: Row| row.enabled(&settings, ALL_RUNGS);
         let on = |row: Row| Page {
             tab: row.tab(),

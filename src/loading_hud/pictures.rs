@@ -1,7 +1,7 @@
 //! The shells of the loading display as pictures, filled in from the outlines of
 //! `assets/ui/round_icons.ron` for one size of pixel, so that none is ever stretched.
 
-use std::fmt;
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use bevy::asset::RenderAssetUsages;
@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use serde::Deserialize;
 
-use super::look;
+use super::look::{self, Srgb};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::rounds::{RoundFacts, RoundRegistry};
 
@@ -56,9 +56,25 @@ struct Paints {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Paint {
-    srgb: Sourced<Vec3>,
+    srgb: Srgb,
     /// The width of the line a part clears along its edge before it is painted.
-    gap: Sourced<f32>,
+    gap: Gap,
+}
+
+/// In the outlines' unit: finite, and zero for no line.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(try_from = "Sourced<f32>")]
+struct Gap(f32);
+
+impl TryFrom<Sourced<f32>> for Gap {
+    type Error = String;
+    fn try_from(Sourced(gap): Sourced<f32>) -> Result<Self, String> {
+        if gap.is_finite() && gap >= 0.0 {
+            Ok(Self(gap))
+        } else {
+            Err(format!("gap: {gap} must be finite and not negative"))
+        }
+    }
 }
 
 /// A kind of round, cut open.
@@ -110,20 +126,6 @@ impl IconOf {
     }
 }
 
-impl fmt::Display for IconOf {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            round_type,
-            bursts,
-            traced,
-        } = self;
-        write!(
-            f,
-            "(round_type: {round_type:?}, bursts: {bursts}, traced: {traced})"
-        )
-    }
-}
-
 impl RoundIcons {
     fn shipped() -> &'static Self {
         static SHIPPED: LazyLock<RoundIcons> = LazyLock::new(|| {
@@ -137,7 +139,7 @@ impl RoundIcons {
         let table: Self = from_shipped_str(FILE, text)?;
         for (at, icon) in table.icons.iter().enumerate() {
             if table.icons[..at].iter().any(|other| other.of == icon.of) {
-                return Err(format!("{FILE}: icons: {} is drawn twice", icon.of));
+                return Err(format!("{FILE}: icons: {:?} is drawn twice", icon.of));
             }
         }
         let drawn = |corners: &Outline| {
@@ -161,7 +163,7 @@ impl RoundIcons {
             .map_err(|error| error.to_string())?;
         let wanted = IconOf::round(&facts);
         (self.icons.iter().find(|icon| icon.of == wanted))
-            .ok_or_else(|| format!("{FILE}: icons has no {wanted}, which the round {key:?} is"))
+            .ok_or_else(|| format!("{FILE}: icons has no {wanted:?}, which the round {key:?} is"))
     }
 }
 
@@ -170,10 +172,13 @@ pub(super) fn check(key: &str) -> Result<(), String> {
     RoundIcons::shipped().icon(key).map(|_| ())
 }
 
-/// What one tank's card is drawn with, at one size of pixel.
+/// What a card is drawn with, painted for one size of pixel.
+#[derive(Resource)]
 pub(super) struct Pictures {
-    /// One for each kind of shell, in the order of the gun's.
-    pub(super) kinds: Vec<Handle<Image>>,
+    /// Physical pixels to a UI pixel.
+    pub(super) scale: f32,
+    /// Of a kind of shell, by its round's key.
+    pub(super) kinds: HashMap<String, Handle<Image>>,
     /// A ready shell, and its empty place.
     pub(super) shell: [Handle<Image>; 2],
     /// The mark over the kind in the gun, and over the next.
@@ -181,25 +186,29 @@ pub(super) struct Pictures {
 }
 
 /// The room round a shape for its dark rim, in UI pixels on every side.
-const RIM_ROOM: f32 = 2.0;
+fn rim_room() -> f32 {
+    look::get().rim_px.0.ceil()
+}
 
 impl Pictures {
-    /// Of the shipped rounds keyed `kinds`, `scale` physical pixels to a UI pixel.
-    pub(super) fn made<'a>(
-        kinds: impl Iterator<Item = &'a str>,
+    pub(super) fn painted<'a>(
+        rounds: impl Iterator<Item = &'a str>,
         scale: f32,
         images: &mut Assets<Image>,
     ) -> Self {
         let table = RoundIcons::shipped();
+        let mut kinds = HashMap::new();
+        for key in rounds {
+            kinds.entry(key.to_owned()).or_insert_with(|| {
+                let icon = table
+                    .icon(key)
+                    .expect("the plugin checks every shipped round that a card shows");
+                images.add(table.drawn(icon, scale))
+            });
+        }
         Self {
-            kinds: kinds
-                .map(|key| {
-                    let icon = table
-                        .icon(key)
-                        .expect("the plugin checks every shipped round that a card shows");
-                    images.add(table.drawn(icon, scale))
-                })
-                .collect(),
+            scale,
+            kinds,
             shell: [true, false].map(|full| images.add(table.ready(full, scale))),
             mark: [true, false].map(|full| images.add(mark(full, scale))),
         }
@@ -212,12 +221,12 @@ pub(super) fn shell_size() -> Vec2 {
     let reach = corners
         .iter()
         .fold(Vec2::ZERO, |reach, corner| reach.max(corner.abs()));
-    2.0 * (reach + RIM_ROOM)
+    2.0 * (reach + rim_room())
 }
 
 /// A mark's picture, in UI pixels.
 pub(super) fn mark_size() -> Vec2 {
-    Vec2::from(look::get().card.mark_px.0) + 2.0 * RIM_ROOM
+    look::get().card.mark_px.0 + 2.0 * rim_room()
 }
 
 impl RoundIcons {
@@ -225,7 +234,7 @@ impl RoundIcons {
         let look = &look::get().card;
         let unit = look.icon_unit_px.0 * scale;
         let blur = look.icon_shade_px.0 * scale;
-        picture(Vec2::from(look.icon_px.0) * scale, |at| {
+        picture(look.icon_px.0 * scale, |at| {
             let (mut ink, mut nearest) = (Ink::CLEAR, f32::INFINITY);
             for shape in &icon.shapes.0 {
                 let paint = self.paint.of(shape.part);
@@ -250,9 +259,8 @@ impl RoundIcons {
 /// A triangle standing on its tip.
 fn mark(full: bool, scale: f32) -> Image {
     let look = &look::get().card;
-    let [width, height] = look.mark_px.0;
-    let corners = [(-width, -height), (width, -height), (0.0, height)];
-    let corners = corners.map(|(x, y)| Vec2::new(x, y) / 2.0);
+    let corners = [(-0.5, -0.5), (0.5, -0.5), (0.0, 0.5)];
+    let corners = corners.map(|(x, y)| Vec2::new(x, y) * look.mark_px.0);
     let edge = (!full).then_some(look.mark_edge_px.0);
     shape(mark_size(), &corners, edge, scale)
 }
@@ -260,12 +268,11 @@ fn mark(full: bool, scale: f32) -> Image {
 /// A shape in one colour with a dark rim: whole, or only an `edge` this wide (UI pixels).
 fn shape(size: Vec2, corners: &[Vec2], edge: Option<f32>, scale: f32) -> Image {
     let look = look::get();
-    let ink = Vec3::from(look.ink_srgb.0);
     picture(size * scale, |at| {
         let off = distance(at / scale, [corners]) * scale;
         let along = |width: f32| cover(off.abs() - width * scale / 2.0);
         let rim = Ink::CLEAR.under(Vec3::ZERO, look.rim.0 * along(2.0 * look.rim_px.0));
-        rim.under(ink, edge.map_or(cover(off), along))
+        rim.under(look.ink.0, edge.map_or(cover(off), along))
     })
 }
 

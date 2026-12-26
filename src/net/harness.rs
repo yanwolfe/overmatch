@@ -2714,6 +2714,7 @@ mod tests {
         .init_resource::<lightyear::prelude::LocalTimeline>()
         .init_resource::<ClientInput>()
         .init_resource::<FrameInput>()
+        .init_resource::<crate::WeaponClock>()
         .add_systems(FixedPreUpdate, super::buffer_input);
         // A one-weapon fixture tank whose primary is ready.
         let bore = app.world_mut().spawn(crate::tank::WeaponIndex(0)).id();

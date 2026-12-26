@@ -2,6 +2,7 @@
 
 use std::sync::LazyLock;
 
+use bevy::prelude::*;
 use serde::Deserialize;
 
 use crate::provenance::{Sourced, from_shipped_str};
@@ -16,6 +17,18 @@ pub(super) fn get() -> &'static Look {
     &LOOK
 }
 
+fn checked<T: std::fmt::Debug>(value: T, holds: bool, must: &str) -> Result<T, String> {
+    if holds {
+        Ok(value)
+    } else {
+        Err(format!("{value:?} must be {must}"))
+    }
+}
+
+fn is_size(size: f32) -> bool {
+    size.is_finite() && size > 0.0
+}
+
 /// A length, a time or a scale as authored: finite and positive.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(try_from = "Sourced<f32>")]
@@ -24,11 +37,20 @@ pub(super) struct Size(pub(super) f32);
 impl TryFrom<Sourced<f32>> for Size {
     type Error = String;
     fn try_from(Sourced(size): Sourced<f32>) -> Result<Self, String> {
-        if size.is_finite() && size > 0.0 {
-            Ok(Self(size))
-        } else {
-            Err(format!("{size} must be finite and positive"))
-        }
+        checked(size, is_size(size), "finite and positive").map(Self)
+    }
+}
+
+/// Two lengths as authored, right and down: finite and positive.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(try_from = "Sourced<Vec2>")]
+pub(super) struct Sizes(pub(super) Vec2);
+
+impl TryFrom<Sourced<Vec2>> for Sizes {
+    type Error = String;
+    fn try_from(Sourced(sizes): Sourced<Vec2>) -> Result<Self, String> {
+        let hold = sizes.to_array().into_iter().all(is_size);
+        checked(sizes, hold, "finite and positive").map(Self)
     }
 }
 
@@ -40,19 +62,34 @@ pub(super) struct Tone(pub(super) f32);
 impl TryFrom<Sourced<f32>> for Tone {
     type Error = String;
     fn try_from(Sourced(tone): Sourced<f32>) -> Result<Self, String> {
-        if tone > 0.0 && tone <= 1.0 {
-            Ok(Self(tone))
-        } else {
-            Err(format!("{tone} must be an opacity in (0, 1]"))
-        }
+        checked(tone, tone > 0.0 && tone <= 1.0, "an opacity in (0, 1]").map(Self)
+    }
+}
+
+/// A colour as authored: sRGB channels in [0, 1].
+#[derive(Clone, Copy, Deserialize)]
+#[serde(try_from = "Sourced<Vec3>")]
+pub(super) struct Srgb(pub(super) Vec3);
+
+impl TryFrom<Sourced<Vec3>> for Srgb {
+    type Error = String;
+    fn try_from(Sourced(srgb): Sourced<Vec3>) -> Result<Self, String> {
+        let hold = (srgb.to_array().iter()).all(|channel| (0.0..=1.0).contains(channel));
+        checked(srgb, hold, "sRGB channels in [0, 1]").map(Self)
+    }
+}
+
+impl Srgb {
+    pub(super) fn toned(self, tone: f32) -> Color {
+        Color::srgb_from_array(self.0.to_array()).with_alpha(tone)
     }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Look {
-    pub(super) ink_srgb: Sourced<[f32; 3]>,
-    pub(super) amber_srgb: Sourced<[f32; 3]>,
+    pub(super) ink: Srgb,
+    pub(super) amber: Srgb,
     pub(super) rim: Tone,
     pub(super) rim_px: Size,
     pub(super) edge_px: Size,
@@ -96,24 +133,25 @@ pub(super) struct ArcLook {
 pub(super) struct CardLook {
     pub(super) bottom_px: Size,
     pub(super) side_px: Size,
-    pub(super) least_px: Size,
+    pub(super) least_kinds: Sourced<std::num::NonZeroUsize>,
     pub(super) height_px: Size,
     pub(super) inset_px: Size,
     pub(super) cell_px: Size,
-    pub(super) backing_srgba: Sourced<[f32; 4]>,
-    pub(super) icon_at_px: Sourced<[f32; 2]>,
-    pub(super) icon_px: Sourced<[f32; 2]>,
+    pub(super) backing: Srgb,
+    pub(super) backing_tone: Tone,
+    pub(super) icon_at_px: Sizes,
+    pub(super) icon_px: Sizes,
     pub(super) icon_unit_px: Size,
     pub(super) icon_shade: Tone,
     pub(super) icon_shade_px: Size,
     pub(super) filled_px: Size,
-    pub(super) level_px: Sourced<[f32; 2]>,
-    pub(super) key_at_px: Sourced<[f32; 2]>,
+    pub(super) level_px: Sizes,
+    pub(super) key_at_px: Sizes,
     pub(super) key_px: Size,
-    pub(super) count_at_px: Sourced<[f32; 2]>,
+    pub(super) count_at_px: Sizes,
     pub(super) count_px: Size,
-    pub(super) mark_at_px: Sourced<[f32; 2]>,
-    pub(super) mark_px: Sourced<[f32; 2]>,
+    pub(super) mark_at_px: Sizes,
+    pub(super) mark_px: Sizes,
     pub(super) mark_edge_px: Size,
     pub(super) idle_icon: Tone,
     pub(super) waiting_icon: Tone,
@@ -128,7 +166,6 @@ pub(super) struct CardLook {
 pub(super) struct PileLook {
     pub(super) gap_px: Size,
     pub(super) rows: Sourced<std::num::NonZeroU16>,
-    pub(super) row_px: Size,
     pub(super) columns: Sourced<std::num::NonZeroU16>,
     pub(super) column_px: Size,
     pub(super) fading: Sourced<std::num::NonZeroU16>,

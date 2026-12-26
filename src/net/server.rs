@@ -1509,8 +1509,8 @@ fn spawn_bots(
             let radius = lineup.contact_radius();
             (0..count.0)
                 .map(|index| {
-                    let cycle = primary_interval(lineup.deal(index as usize));
-                    Bot::circling(bot_home_xz(index, radius), index, count.0, cycle)
+                    let interval = primary_interval(lineup.deal(index as usize));
+                    Bot::circling(bot_home_xz(index, radius), index, count.0, interval)
                 })
                 .collect()
         }

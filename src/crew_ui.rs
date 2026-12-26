@@ -94,9 +94,9 @@ pub(crate) fn spawn_status_panel(mut commands: Commands, fonts: Res<UiFonts>) {
 
 /// The fuze mode of round `index`, by name, while its fuze lists more than one.
 fn fuze_line(rounds: &[WeaponRound], fuzes: &FuzePicks, index: u8) -> Option<String> {
-    let round = rounds.get(usize::from(index))?;
+    let round = &rounds[usize::from(index)];
     let modes = Some(round.fuze_modes()).filter(|modes| modes.len() > 1)?;
-    let mode = &modes[usize::from(fuzes.mode(rounds, index)?)];
+    let mode = &modes[usize::from(fuzes.mode(index))];
     Some(format!("{} [{}]", round.name, mode.name))
 }
 
@@ -395,7 +395,6 @@ mod tests {
         };
         use bevy::ecs::system::RunSystemOnce;
         let mut world = World::new();
-        world.insert_resource(crate::WeaponClock(crate::sim_tick::SimTick::new(0)));
         // Fixture: capture hides the HUD root; showing its card must inherit that decision.
         let root = world.spawn(Visibility::Hidden).id();
         let panel = world
@@ -547,6 +546,35 @@ mod tests {
         );
     }
 
+    /// One press of a digit does one thing: alone it picks a shell, and with Alt it takes a seat of
+    /// the crew bar. A player loading in a fight must not move the crew, nor the other way round.
+    #[test]
+    fn a_digit_picks_a_shell_or_with_alt_a_seat() {
+        use bevy::ecs::system::RunSystemOnce;
+        for alt in [None, Some(KeyCode::AltLeft), Some(KeyCode::AltRight)] {
+            let mut keys = ButtonInput::<KeyCode>::default();
+            keys.press(KeyCode::Digit2);
+            if let Some(alt) = alt {
+                keys.press(alt);
+            }
+            let round = Bindings::default().picked_round(&keys, &ButtonInput::default());
+            assert_eq!(round, alt.is_none().then_some(1), "{alt:?}");
+
+            let mut world = World::new();
+            world.insert_resource(keys);
+            world.init_resource::<Bindings>();
+            world.init_resource::<CrewSelect>();
+            let tank = world.spawn((Controlled, TankCommand::default())).id();
+            for seat in [CrewStation::Commander, CrewStation::Gunner] {
+                world.spawn((seat, VolumeOf(tank)));
+            }
+            world.run_system_once(crew_swap_input).unwrap();
+            let taken = world.resource::<CrewSelect>().source;
+            let second = CrewStation::Commander.max(CrewStation::Gunner);
+            assert_eq!(taken, alt.map(|_| second), "{alt:?}");
+        }
+    }
+
     /// The game's damage model: the crew steers the toggle by the mode this line names, so it
     /// names the pick, or the default before any, and stays away for a round with one mode.
     #[test]
@@ -556,11 +584,11 @@ mod tests {
         assert_eq!(rounds[0].fuze_modes().len(), 1, "fixture: a one-mode fuze");
         let modes = rounds[1].fuze_modes();
         let named = |mode: usize| Some(format!("{} [{}]", rounds[1].name, modes[mode].name));
-        let mut picks = FuzePicks::default();
+        let picks = FuzePicks::of(&rounds);
         assert_eq!(fuze_line(&rounds, &picks, 0), None);
         let default = usize::from(rounds[1].round.fuze_mode);
         assert_eq!(fuze_line(&rounds, &picks, 1), named(default));
-        picks.toggle(&rounds, 1);
+        let picks = picks.toggled(&rounds, 1).expect("several modes");
         assert_eq!(
             fuze_line(&rounds, &picks, 1),
             named((default + 1) % modes.len())

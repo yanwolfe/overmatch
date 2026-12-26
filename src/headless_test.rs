@@ -2407,8 +2407,9 @@ fn assert_simulation_mutators_are_ordered(app: &App) {
         app,
         FixedUpdate,
         &[
-            "shooting::tick_weapon_gate",
+            "shooting::work_weapons",
             "shooting::fire",
+            "shooting::apply_picks",
             "shooting::apply_recoil",
         ],
     );
@@ -2456,8 +2457,9 @@ fn assert_mutators_are_ordered(
         .filter_map(|(left, right, _)| Some((names.get(left)?, names.get(right)?)))
         .filter(|(left, right)| {
             let writes_physical_state = |name: &str| {
-                name.contains("shooting::tick_weapon_gate")
+                name.contains("shooting::work_weapons")
                     || name.contains("shooting::fire")
+                    || name.contains("shooting::apply_picks")
                     || name.contains("shooting::apply_recoil")
                     || name.contains(WALK)
             };

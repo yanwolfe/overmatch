@@ -768,7 +768,7 @@ impl Plugin for ClientPlugin {
             sight::plugin,
             // The range the player has set, kept on the controlled sight's scale.
             firecontrol::client_plugin,
-            // The tank-state HUD and the controlled tank's crew bar + `1`–`5` swap input.
+            // The tank-state HUD and the controlled tank's crew bar + its swap input.
             (hud::plugin, crew_ui::plugin, loading_hud::plugin),
             // Impact dust puffs — every landed round reads at the target (view-only, ADR-0014).
             vfx::plugin,

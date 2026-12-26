@@ -30,9 +30,7 @@ use crate::ballistics::{
     Shot, ShotSource,
 };
 use crate::damage::VolumeOf;
-use crate::tank::{
-    Muzzle, TankRoot, TankServos, Weapon, WeaponGate, WeaponGateState, WeaponIndex, WeaponRound,
-};
+use crate::tank::{Muzzle, TankRoot, TankServos, Weapon, WeaponGate, WeaponIndex, WeaponRound};
 use crate::{ClientReplica, CombatantId, Layer, ShotId};
 
 /// Configured seeded packet-loss rate on each client's inbound link.
@@ -49,7 +47,6 @@ const OBSERVER_CLIENT_ID: u64 = 2;
 const SHOOTER_COMBATANT: CombatantId = CombatantId(1);
 /// Non-default owner-private snapshots prove the disclosure filter, rather than mere component setup.
 const OWNER_SNAPSHOT_HELD: u32 = 73;
-const OWNER_BELT: u32 = 17;
 
 /// Shots fired by the scripted run: both delivery classes, alternating.
 const SHOTS: u32 = 10;
@@ -403,6 +400,11 @@ struct SustainedStreamShots {
     reliable: Option<ShotId>,
 }
 
+/// The shooter's gate: what its kind spawns with.
+fn owner_gate() -> WeaponGate {
+    crate::kind::fixture().body().weapon_state().0
+}
+
 /// Spawn the shooter with the same ownership bundle as a player tank, after a real client link has a
 /// [`ReplicationSender`]. Lightyear then supplies `Controlled` on that client's mapped replica.
 fn spawn_owned_shooter(
@@ -433,9 +435,7 @@ fn spawn_owned_shooter(
                     }],
                     swap: None,
                 },
-                WeaponGate {
-                    weapons: vec![WeaponGateState::belt_of(OWNER_BELT)],
-                },
+                owner_gate(),
                 TankServos::for_count(2),
                 NetTankStatus::Active,
                 CombatDisclosure::owner(link),
@@ -1128,7 +1128,7 @@ fn every_shot_spawns_exactly_one_shell_under_ten_percent_loss() {
                     crew: None,
                 }]
                 && crew.swap.is_none()
-                && gate.weapons == [WeaponGateState::belt_of(OWNER_BELT)]
+                && *gate == owner_gate()
         });
     let observer_has_public_status = observer
         .world_mut()

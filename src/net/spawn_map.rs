@@ -24,9 +24,9 @@ use crate::tank::Controlled;
 use crate::ui_font::UiFonts;
 
 /// Opens / closes the map. Free in the game client (`command::Bindings` and the screens' own
-/// keys): W/A/S/D drive, Space is the secondary trigger, R respawns, Q/E step the round, V
+/// keys): W/A/S/D drive, Space is the secondary trigger, R respawns, 1–9 pick a shell, V
 /// toggles the fuze, C holds the kill cam, X is the x-ray, Lshift switches view, Tab holds the scoreboard,
-/// G is the dev-tools toggle, 1–5 are crew stations, F3 is the debug panel, Esc is the menu.
+/// G is the dev-tools toggle, Alt with 1–5 the crew stations, F3 is the debug panel, Esc is the menu.
 /// The game's damage model uses F to start/cancel module repair. B and T are unbound.
 /// The offline mode uses Tab for possession; the track sandbox's M is a different binary.
 const SPAWN_MAP_KEY: KeyCode = KeyCode::KeyM;

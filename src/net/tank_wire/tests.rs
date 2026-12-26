@@ -32,6 +32,7 @@ fn sound_tank(kind: &Kind) -> impl Bundle + use<> {
         kind.share(),
         ServoAngles(kind.body().initial_servo_angles()),
         TankTransmission(TransmissionState::from_spec(kind.drivetrain().trans())),
+        kind.body().weapon_state(),
         Replicate::to_clients(NetworkTarget::All),
         InterpolationTarget::to_clients(NetworkTarget::All),
     )
@@ -111,7 +112,7 @@ fn a_client_holds_each_tank_as_its_own_kind() {
 }
 
 /// A client refuses what no tank of the kind can be in, with the cause, before the client holds it:
-/// the drivetrain and the views index a kind's own tables by this state. The match closes, the link
+/// the drivetrain, the loading display and the views index a kind's own tables by this state. The match closes, the link
 /// is not retried, and the lobby says why.
 #[test]
 fn foreign_tank_state_ends_the_match_with_its_cause() {
@@ -153,6 +154,21 @@ fn foreign_tank_state_ends_the_match_with_its_cause() {
         state.0.steer = another_mechanism(state.0.steer);
     });
     assert_eq!(refusal, TankRefusal::Transmission(ForeignState::Steering));
+    let held = kind.body().weapons().len();
+    let missing = TankRefusal::Weapons(ForeignGate::Weapons {
+        sent: held - 1,
+        held,
+    });
+    let refusal = refusal_of(|server, _, tank| {
+        let mut gate = server.world_mut().get_mut::<WeaponGate>(tank).unwrap();
+        gate.weapons.pop();
+    });
+    assert_eq!(refusal, missing);
+    let refusal = refusal_of(|server, _, tank| {
+        let mut fuzes = server.world_mut().get_mut::<WeaponFuzes>(tank).unwrap();
+        fuzes.weapons.pop();
+    });
+    assert_eq!(refusal, missing);
 }
 
 /// A client takes a tank only of a kind its lineup fields, stated before the tank's other parts and

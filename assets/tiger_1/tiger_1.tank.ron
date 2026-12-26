@@ -420,12 +420,8 @@ TankSpec(
                 measured breech-to-muzzle distance when available")),
             barrel: "Main_Gun_Recoil",
             gun: "kwk36_l56",
-            // The rounds it carries and how many: keys in assets/rounds/, each one's speed the
-            // gun's. The first is the round it spawns loaded with; number keys pick among them.
             stowage: [
-                // The 92-round load in the 1943 North Africa mix, most carried first: M.I.10
-                // A/M564 via Brit43 pp.91-92 gives 66 % APCBC, 25 % HE and 9 % AP 40, and Brit43's
-                // own arithmetic 61, 23 and 8 of 92.
+                // The 1943 North Africa mix, most carried first: M.I.10 A/M564 via Brit43.
                 (round: "88mm_APHE_ring", count: (61, Measured("CITED Brit43 pp.91-92: 61 APCBC of
                     92, 66 %"))),
                 (round: "88mm_HE", count: (23, Measured("CITED Brit43 pp.91-92: 23 HE of 92,

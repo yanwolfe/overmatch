@@ -1037,9 +1037,11 @@ pub(crate) fn plugin(app: &mut App) {
         .replicate_with(super::tank_wire::transmission());
     app.component::<EngineRpm>().replicate();
     // Complete weapon eligibility state: one atomic server snapshot.
-    app.component::<WeaponGate>().replicate();
+    app.component::<WeaponGate>()
+        .replicate_with(super::tank_wire::weapon_gate());
     // Each weapon's fuze modes: authority-written, read beside the gate.
-    app.component::<WeaponFuzes>().replicate();
+    app.component::<WeaponFuzes>()
+        .replicate_with(super::tank_wire::weapon_fuzes());
 
     app.add_systems(
         FixedPostUpdate,

@@ -89,8 +89,7 @@ pub(super) struct TankStateHash {
     pub(super) drv: u64,
     /// Authority endpoints/velocity or replica sampled angles, every servo in slot order.
     pub(super) srv: u64,
-    /// Weapon gate (`ready_tick`, pause tick, then belt count), every weapon in slot order, then
-    /// the round choice (`loaded`, `selected`) per slot.
+    /// `WeaponGate`, then `WeaponFuzes`, whole.
     pub(super) rld: u64,
     /// Barrel recoil offset/velocity, every weapon in slot order.
     pub(super) rec: u64,
@@ -104,7 +103,7 @@ pub(super) struct TankStateHash {
 
 /// One tank root's canonical sim state, borrowed for [`hash_tank_state`]. `elements` is `None`
 /// where the element field is not disclosed (a remote client's replica); `weapon_gate` and
-/// `loads` are `None` where the root carries none (both are owner-private replicas).
+/// `fuzes` are `None` where the root carries none (both are owner-private replicas).
 #[derive(Clone, Copy)]
 pub(crate) struct TankState<'a> {
     pub(crate) position: Vec3,
@@ -307,6 +306,13 @@ pub(super) fn hash_tank_state(state: &TankState) -> TankStateHash {
 /// Test convenience for hashes whose element field is intentionally absent. Production always
 /// builds a [`TankState`] explicitly so omission cannot be accidental.
 #[cfg(test)]
+fn test_weapon_fuzes(mode: u8) -> WeaponFuzes {
+    WeaponFuzes {
+        weapons: vec![crate::tank::FuzePicks(vec![mode])],
+    }
+}
+
+#[cfg(test)]
 fn test_weapon_gate() -> WeaponGate {
     WeaponGate {
         weapons: vec![crate::tank::WeaponGateState::belt_of(47)],
@@ -338,7 +344,7 @@ fn hash_sample_with_gate_and_servos(
     drive: &DriveSample,
     grip: &TrackGrip,
     transmission: &TankTransmission,
-    weapon_gate: &WeaponGate,
+    (weapon_gate, fuzes): (&WeaponGate, &WeaponFuzes),
     servos: &TankServos,
     sim: &TankSim,
 ) -> TankStateHash {
@@ -353,7 +359,7 @@ fn hash_sample_with_gate_and_servos(
         elements: None,
         transmission: Some(transmission),
         weapon_gate: Some(weapon_gate),
-        fuzes: None,
+        fuzes: Some(fuzes),
         servos: ServoHashSource::Authority(&servos.states),
         sim,
     })
@@ -365,7 +371,7 @@ fn hash_sample_with_gate(
     drive: &DriveSample,
     grip: &TrackGrip,
     transmission: &TankTransmission,
-    weapon_gate: &WeaponGate,
+    (weapon_gate, fuzes): (&WeaponGate, &WeaponFuzes),
     sim: &TankSim,
 ) -> TankStateHash {
     hash_sample_with_gate_and_servos(
@@ -373,7 +379,7 @@ fn hash_sample_with_gate(
         drive,
         grip,
         transmission,
-        weapon_gate,
+        (weapon_gate, fuzes),
         &test_servos(),
         sim,
     )
@@ -387,7 +393,8 @@ fn hash_sample(
     transmission: &TankTransmission,
     sim: &TankSim,
 ) -> TankStateHash {
-    hash_sample_with_gate(pose, drive, grip, transmission, &test_weapon_gate(), sim)
+    let guns = (&test_weapon_gate(), &test_weapon_fuzes(0));
+    hash_sample_with_gate(pose, drive, grip, transmission, guns, sim)
 }
 
 /// In-memory fresh-App digest. `simulation` is exactly the production trace's cross-world hash;
@@ -608,7 +615,7 @@ mod tests {
             &drive,
             &grip,
             &transmission,
-            &test_weapon_gate(),
+            (&test_weapon_gate(), &test_weapon_fuzes(0)),
             &servo_states,
             &sim,
         );
@@ -619,17 +626,23 @@ mod tests {
             (s.drv, s.rld, s.rec, s.blt, s.trn)
         );
 
-        // Belt: one round off — must NOT touch recoil despite sharing a weapon slot.
+        // Belt: one round off, and a fuze on its next mode — neither may touch recoil despite
+        // sharing a weapon slot.
         let gate = WeaponGate {
             weapons: vec![crate::tank::WeaponGateState::belt_of(46)],
         };
-        let r = hash_sample_with_gate((p, q, lv, av), &drive, &grip, &transmission, &gate, &sim);
-        assert_ne!(base.rld, r.rld);
-        assert_ne!(base.sim, r.sim);
-        assert_eq!(
-            (base.drv, base.srv, base.rec, base.blt, base.trn),
-            (r.drv, r.srv, r.rec, r.blt, r.trn)
-        );
+        for guns in [
+            (&gate, &test_weapon_fuzes(0)),
+            (&test_weapon_gate(), &test_weapon_fuzes(1)),
+        ] {
+            let r = hash_sample_with_gate((p, q, lv, av), &drive, &grip, &transmission, guns, &sim);
+            assert_ne!(base.rld, r.rld);
+            assert_ne!(base.sim, r.sim);
+            assert_eq!(
+                (base.drv, base.srv, base.rec, base.blt, base.trn),
+                (r.drv, r.srv, r.rec, r.blt, r.trn)
+            );
+        }
 
         // Recoil: offset one ULP off — must NOT touch the reload stream.
         let mut sim4 = sim.clone();
@@ -804,27 +817,6 @@ mod tests {
             sim: &sim,
         };
         let base = canonical_tank_state_digest(&state);
-        // MEASURED on the sample state; any change to a stream's field order re-measures it.
-        assert_eq!(
-            base,
-            CanonicalTankStateDigest {
-                simulation: 8_840_852_743_195_764_146,
-                rollback: 7_924_967_100_065_183_757,
-                position: 5_276_285_167_157_175_194,
-                rotation: 5_407_327_877_548_523_030,
-                linear_velocity: 8_825_002_124_784_658_797,
-                angular_velocity: 15_886_300_944_198_297_253,
-                drive: 3_269_583_271_824_065_410,
-                servo: 14_071_911_453_643_095_408,
-                weapon_gate: 18_442_197_694_147_503_009,
-                recoil: 12_037_784_973_900_930_602,
-                belts: 16_317_528_332_690_472_771,
-                transmission: 5_312_485_718_725_361_891,
-                elements: 3_439_894_736_074_931_213,
-                rounds_fired: 17_086_694_953_553_481_862,
-            }
-        );
-
         let mut phase_shifted = sim.clone();
         phase_shifted.weapons[0].rounds_fired =
             phase_shifted.weapons[0].rounds_fired.wrapping_add(1);

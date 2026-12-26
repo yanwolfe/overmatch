@@ -435,7 +435,7 @@ mod tests {
     use avian3d::prelude::Mass;
 
     use super::*;
-    use crate::tank::{TankServos, WeaponFuzes};
+    use crate::tank::{TankServos, WeaponGate, WeaponGateState};
 
     /// Tanks of every shipped kind in one world are each built from their own folder: the body the
     /// root carries, the belt and the gear ladder are the ones that tank's own sheet declares. A
@@ -472,11 +472,15 @@ mod tests {
                 sheet.servos.len(),
                 "{id}"
             );
-            assert_eq!(
-                world.get::<WeaponFuzes>(tank).unwrap().weapons.len(),
-                sheet.weapons.len(),
-                "{id}"
-            );
+            let gate = &world.get::<WeaponGate>(tank).unwrap().weapons;
+            assert_eq!(gate.len(), sheet.weapons.len(), "{id}");
+            let mut weapons: Vec<_> = sheet.weapons.iter().collect();
+            weapons.sort_by_key(|(name, _)| *name);
+            for (state, (_, weapon)) in gate.iter().zip(weapons) {
+                if let WeaponGateState::Shells(supply) = state {
+                    assert_eq!(supply.left(), weapon.usual_load(), "{id}");
+                }
+            }
             assert_eq!(
                 kind.running_gear().geometry().link_count,
                 sheet.track.link_count,

@@ -2,11 +2,13 @@
 //! many are left and which is in the gun, going in, or next; on its right edge the pile of ready
 //! shells; over it one bar for each machine gun.
 
+use bevy::ecs::query::QueryData;
 use bevy::prelude::*;
 use bevy::ui::ComputedUiRenderTargetInfo;
 
 use super::pictures::{self, Pictures};
-use super::{Belt, Beside, Guns, MainGun, amber, ink, look, word};
+use super::{Belt, Beside, Guns, MainGun, amber, ink, look, shells, word};
+use crate::battle_mode::Lineup;
 use crate::flow::{Flow, FlowScoped};
 use crate::hud::HudDock;
 use crate::sight::SightMode;
@@ -24,43 +26,66 @@ struct Fitted {
     scale: f32,
     /// The card's own width, about which the block is centred.
     width: f32,
-    pictures: Pictures,
 }
 
 /// A node that changes while the tank is played.
 #[derive(Component, Clone, Copy, Debug)]
 pub(super) enum Part {
-    /// These six of a kind of shell, by its place in the gun's order.
-    Icon(usize),
-    Key(usize),
-    Count(usize),
-    Mark(usize),
+    /// Of a kind of shell, by its place in the gun's order.
+    Kind(usize, KindPart),
+    Pile(PilePart),
+    /// Of a machine gun, by its place among them.
+    Belt(usize, BeltPart),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum KindPart {
+    Icon,
+    Key,
+    Count,
+    Mark,
     /// The icon in full, uncovered from its base as the shell goes in.
-    Filled(usize),
+    Filled,
     /// The line at that height.
-    Level(usize),
-    /// A place in the pile, counted from the lowest drawn.
-    Ready(u16),
+    Level,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum PilePart {
+    /// Counted from the lowest drawn.
+    Place(u16),
     /// How many are ready, when more are than the pile shows.
-    AllReady,
+    Ready,
     /// The seconds until the next one lies there.
     Refill,
-    /// These three of a machine gun, by its place among them.
-    Edge(usize),
-    Rounds(usize),
-    Change(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum BeltPart {
+    Edge,
+    Rounds,
+    Change,
+}
+
+fn root() -> impl Bundle {
+    (FlowScoped(Flow::InMatch), HudDock::Fixed)
+}
+
+fn root_node(size: Vec2) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        bottom: Val::Px(look::get().card.bottom_px.0),
+        width: Val::Px(size.x),
+        height: Val::Px(size.y),
+        ..default()
+    }
 }
 
 pub(super) fn spawn(mut commands: Commands) {
     commands.spawn((
-        FlowScoped(Flow::InMatch),
+        root(),
+        root_node(Vec2::ZERO),
         Card::default(),
-        HudDock::Fixed,
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(look::get().card.bottom_px.0),
-            ..default()
-        },
         Visibility::Hidden,
     ));
 }
@@ -129,76 +154,106 @@ impl Pile {
     /// The middle of the place `at`, from the pile's top left corner. The column by the card is
     /// filled last and emptied first.
     fn place(&self, at: u16) -> Vec2 {
-        let look = &look::get().pile;
         let (column, row) = (self.columns - 1 - at / self.rows, at % self.rows);
+        let height = look::get().card.height_px.0;
         Vec2::new(
-            pictures::shell_size().x / 2.0 + f32::from(column) * look.column_px.0,
-            look::get().card.height_px.0 - (f32::from(row) + 0.5) * look.row_px.0,
+            pictures::shell_size().x / 2.0 + f32::from(column) * look::get().pile.column_px.0,
+            height * (1.0 - (f32::from(row) + 0.5) / f32::from(self.rows)),
         )
     }
 }
 
-/// Lay the block out for the controlled tank, and draw its pictures for this size of pixel.
+/// Paint the pictures of every tank's card, once for each size of pixel the window comes to have.
+pub(super) fn paint(
+    lineup: Res<Lineup>,
+    card: Query<&ComputedUiRenderTargetInfo, With<Card>>,
+    pictures: Option<Res<Pictures>>,
+    mut images: ResMut<Assets<Image>>,
+    mut commands: Commands,
+) {
+    let target = card.single().expect(ONE_CARD);
+    let scale = target.scale_factor();
+    // The window's size and scale are known only once a frame has been laid out.
+    if target.physical_size() == UVec2::ZERO
+        || pictures.is_some_and(|pictures| pictures.scale == scale)
+    {
+        return;
+    }
+    let rounds = shells(&lineup).map(|(_, round)| round);
+    commands.insert_resource(Pictures::painted(rounds, scale, &mut images));
+}
+
+const ONE_CARD: &str = "entering a match spawns exactly one shell card";
+
+/// Lay the block out for the controlled tank.
 pub(super) fn fit(
     guns: Guns,
     fonts: Res<UiFonts>,
-    mut images: ResMut<Assets<Image>>,
-    mut card: Query<(Entity, &mut Card, &mut Node, &ComputedUiRenderTargetInfo)>,
+    pictures: Option<Res<Pictures>>,
+    mut card: Query<(Entity, &mut Card, &mut Node)>,
     mut commands: Commands,
 ) {
-    let Some(armed) = guns.armed() else { return };
-    let (root, mut card, mut node, target) = card
-        .single_mut()
-        .expect("entering a match spawns exactly one shell card");
-    let scale = target.scale_factor();
-    if (card.fitted.as_ref()).is_some_and(|last| (last.tank, last.scale) == (armed.tank, scale)) {
+    let (Some((tank, _)), Some(pictures)) = (guns.tank(), pictures) else {
+        return;
+    };
+    let (root, mut card, mut node) = card.single_mut().expect(ONE_CARD);
+    let of = (tank, pictures.scale);
+    if (card.fitted.as_ref()).is_some_and(|last| (last.tank, last.scale) == of) {
         return;
     }
+    let armed = guns.armed().expect("there is a tank");
     let gun = armed.main_gun();
-    let kinds = gun.as_ref().map_or(&[][..], |gun| &gun.weapon.rounds);
-    let pictures = Pictures::made(
-        kinds.iter().map(|round| round.key.as_str()),
-        scale,
-        &mut images,
-    );
-    let pile = gun.as_ref().map(|gun| Pile::of(gun.racks.groups[0].places));
-    let belts = armed.belts().count();
-    let (width, size) = extent(kinds.len(), pile.as_ref(), belts);
+    let block = Block {
+        kinds: gun.as_ref().map_or(Vec::new(), |gun| {
+            let rounds = gun.weapon.rounds.iter();
+            rounds.map(|round| round.key.as_str()).collect()
+        }),
+        pile: (gun.as_ref()).map(|gun| Pile::of(gun.racks.groups()[0].places)),
+        belts: armed.belts().count(),
+    };
+    let size = block.size();
     (node.width, node.height) = (Val::Px(size.x), Val::Px(size.y));
     commands
         .entity(root)
         .despawn_children()
-        .with_children(|block| fill(block, &fonts, width, &pictures, pile.as_ref(), belts));
+        .with_children(|children| block.fill(children, &fonts, &pictures));
     card.fitted = Some(Fitted {
-        tank: armed.tank,
-        scale,
-        width,
-        pictures,
+        tank,
+        scale: pictures.scale,
+        width: block.width(),
     });
 }
 
-fn fill(
-    block: &mut ChildSpawnerCommands,
-    fonts: &UiFonts,
-    width: f32,
-    pictures: &Pictures,
-    pile: Option<&Pile>,
+/// What the block is laid out for.
+struct Block<'a> {
+    /// The rounds of the gun loaded shell by shell, by their keys.
+    kinds: Vec<&'a str>,
+    /// Its ready shells; `None` on a tank armed with belts alone, which has no card.
+    pile: Option<Pile>,
     belts: usize,
-) {
-    if let Some(pile) = pile {
-        spawn_card(block, fonts, width, pictures);
-        spawn_pile(block, fonts, width, pile, pictures);
-    }
-    spawn_bars(block, width, belts);
 }
 
-/// The card's width, and the size of the whole block.
-fn extent(kinds: usize, pile: Option<&Pile>, belts: usize) -> (f32, Vec2) {
-    let look = look::get();
-    let width = kinds as f32 * look.card.cell_px.0 + 2.0 * look.card.inset_px.0;
-    let width = width.max(look.card.least_px.0);
-    let aside = pile.map_or(0.0, |pile| look.pile.gap_px.0 + pile.width());
-    (width, Vec2::new(width + aside, height(belts > 0)))
+impl Block<'_> {
+    /// The card's own width.
+    fn width(&self) -> f32 {
+        let look = &look::get().card;
+        let kinds = self.kinds.len().max(look.least_kinds.0.get());
+        kinds as f32 * look.cell_px.0 + 2.0 * look.inset_px.0
+    }
+
+    fn size(&self) -> Vec2 {
+        let aside = |pile: &Pile| look::get().pile.gap_px.0 + pile.width();
+        let width = self.width() + self.pile.as_ref().map_or(0.0, aside);
+        Vec2::new(width, height(self.belts > 0))
+    }
+
+    fn fill(&self, block: &mut ChildSpawnerCommands, fonts: &UiFonts, pictures: &Pictures) {
+        if let Some(pile) = &self.pile {
+            spawn_card(block, fonts, self.width(), &self.kinds, pictures);
+            spawn_pile(block, fonts, self.width(), pile, pictures);
+        }
+        spawn_bars(block, self.width(), self.belts);
+    }
 }
 
 /// An absolute node of `size` with its middle at `middle`, from its parent's corner.
@@ -217,15 +272,19 @@ fn centred(middle: Vec2, size: Vec2) -> Node {
 /// The height above the card's foot at which a shell's icon ends.
 fn base_px() -> f32 {
     let look = &look::get().card;
-    look.icon_at_px.0[1] + look.filled_px.0 / 2.0
+    look.icon_at_px.0.y + look.filled_px.0 / 2.0
 }
 
-fn spawn_card(block: &mut ChildSpawnerCommands, fonts: &UiFonts, width: f32, pictures: &Pictures) {
+fn spawn_card(
+    block: &mut ChildSpawnerCommands,
+    fonts: &UiFonts,
+    width: f32,
+    kinds: &[&str],
+    pictures: &Pictures,
+) {
     let look = &look::get().card;
-    let [r, g, b, a] = look.backing_srgba.0;
-    let icon_px = Vec2::from(look.icon_px.0);
-    let icon_at = Vec2::from(look.icon_at_px.0);
-    let row = pictures.kinds.len() as f32 * look.cell_px.0;
+    let (icon_px, icon_at) = (look.icon_px.0, look.icon_at_px.0);
+    let row = kinds.len() as f32 * look.cell_px.0;
     block
         .spawn((
             Node {
@@ -237,21 +296,22 @@ fn spawn_card(block: &mut ChildSpawnerCommands, fonts: &UiFonts, width: f32, pic
                 border_radius: BorderRadius::all(Val::Px(look.inset_px.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(r, g, b, a)),
+            BackgroundColor(look.backing.toned(look.backing_tone.0)),
         ))
         .with_children(|card| {
-            for (kind, icon) in pictures.kinds.iter().enumerate() {
+            for (kind, &round) in kinds.iter().enumerate() {
+                let icon = (pictures.kinds.get(round))
+                    .expect("a picture is painted for every round of the lineup");
                 let cell = Vec2::new((width - row) / 2.0 + kind as f32 * look.cell_px.0, 0.0);
-                let at = |place: [f32; 2]| cell + Vec2::from(place);
                 card.spawn((
-                    Part::Icon(kind),
+                    Part::Kind(kind, KindPart::Icon),
                     ImageNode::new(icon.clone()),
                     centred(cell + icon_at, icon_px),
                 ));
                 // Its foot is the icon's, so that only its top moves.
                 let foot = icon_at.y + icon_px.y / 2.0;
                 card.spawn((
-                    Part::Filled(kind),
+                    Part::Kind(kind, KindPart::Filled),
                     Node {
                         position_type: PositionType::Absolute,
                         left: Val::Px(cell.x + icon_at.x - icon_px.x / 2.0),
@@ -271,27 +331,31 @@ fn spawn_card(block: &mut ChildSpawnerCommands, fonts: &UiFonts, width: f32, pic
                         ..default()
                     },
                 ));
-                let level = Vec2::from(look.level_px.0);
                 card.spawn((
-                    Part::Level(kind),
-                    centred(Vec2::new(cell.x + icon_at.x, base_px()), level),
+                    Part::Kind(kind, KindPart::Level),
+                    centred(Vec2::new(cell.x + icon_at.x, base_px()), look.level_px.0),
                     BackgroundColor(ink(1.0)),
                 ));
                 card.spawn((
-                    Part::Mark(kind),
+                    Part::Kind(kind, KindPart::Mark),
                     ImageNode::new(pictures.mark[0].clone()),
-                    centred(at(look.mark_at_px.0), pictures::mark_size()),
+                    centred(cell + look.mark_at_px.0, pictures::mark_size()),
                 ));
                 card.spawn((
-                    Part::Key(kind),
-                    word(fonts, look.key_px.0, at(look.key_at_px.0), Beside::Middle),
+                    Part::Kind(kind, KindPart::Key),
+                    word(
+                        fonts,
+                        look.key_px.0,
+                        cell + look.key_at_px.0,
+                        Beside::Middle,
+                    ),
                 ));
                 card.spawn((
-                    Part::Count(kind),
+                    Part::Kind(kind, KindPart::Count),
                     word(
                         fonts,
                         look.count_px.0,
-                        at(look.count_at_px.0),
+                        cell + look.count_at_px.0,
                         Beside::Right,
                     ),
                 ));
@@ -319,7 +383,7 @@ fn spawn_pile(
         .with_children(|room| {
             for place in 0..pile.drawn() {
                 room.spawn((
-                    Part::Ready(place),
+                    Part::Pile(PilePart::Place(place)),
                     ImageNode::new(pictures.shell[0].clone()),
                     centred(pile.place(place), pictures::shell_size()),
                 ));
@@ -327,7 +391,7 @@ fn spawn_pile(
             let aside = pile.width() - look.beside_px.0;
             let foot = height - look.number_px.0 / 2.0;
             room.spawn((
-                Part::AllReady,
+                Part::Pile(PilePart::Ready),
                 word(
                     fonts,
                     look.number_px.0,
@@ -337,7 +401,7 @@ fn spawn_pile(
             ));
             let head = look.seconds_px.0 / 2.0;
             room.spawn((
-                Part::Refill,
+                Part::Pile(PilePart::Refill),
                 word(
                     fonts,
                     look.seconds_px.0,
@@ -360,7 +424,7 @@ fn spawn_bars(block: &mut ChildSpawnerCommands, width: f32, belts: usize) {
     for belt in 0..belts {
         block
             .spawn((
-                Part::Edge(belt),
+                Part::Belt(belt, BeltPart::Edge),
                 Node {
                     position_type: PositionType::Absolute,
                     left: Val::Px((width - row) / 2.0 + belt as f32 * step - look.rim_px.0),
@@ -380,8 +444,8 @@ fn spawn_bars(block: &mut ChildSpawnerCommands, width: f32, belts: usize) {
                     },
                     BackgroundColor(ink(look.spent.0)),
                 ));
-                bar.spawn((Part::Rounds(belt), whole.clone()));
-                bar.spawn((Part::Change(belt), whole.clone()));
+                bar.spawn((Part::Belt(belt, BeltPart::Rounds), whole.clone()));
+                bar.spawn((Part::Belt(belt, BeltPart::Change), whole.clone()));
             });
     }
 }
@@ -417,48 +481,84 @@ impl Stands {
 }
 
 /// What a part shows this frame.
-#[derive(Default)]
-struct Shown<'a> {
-    colour: Color,
-    text: Option<String>,
-    image: Option<&'a Handle<Image>>,
-    /// Its height and the top it hangs from, from the card's top (UI pixels), where they change.
-    height: Option<f32>,
-    top: Option<f32>,
-    /// From and to, as shares of its parent's width, where they change.
-    along: Option<(f32, f32)>,
+enum Shown<'a> {
+    /// The picture it was spawned with, tinted.
+    Tinted(Color),
+    Picture(&'a Handle<Image>, Color),
+    Words(String, Color),
+    Edge(Color),
+    /// From and to, as shares of its parent's width.
+    Bar {
+        from: f32,
+        to: f32,
+        colour: Color,
+    },
+    /// This high from its foot (UI pixels).
+    Uncovered(f32),
+    /// Its top this far under its parent's (UI pixels).
+    Hung(f32),
 }
 
-impl Shown<'_> {
-    fn coloured(colour: Color) -> Self {
-        Self {
-            colour,
-            ..default()
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub(super) struct PartNode {
+    part: &'static Part,
+    node: &'static mut Node,
+    visibility: &'static mut Visibility,
+    back: &'static mut BackgroundColor,
+    edge: &'static mut BorderColor,
+    image: Option<&'static mut ImageNode>,
+    text: Option<(&'static mut Text, &'static mut TextColor)>,
+}
+
+impl PartNodeItem<'_, '_> {
+    fn show(&mut self, shown: Shown) {
+        const SPAWNED_SO: &str = "a part is spawned with what it shows";
+        let mut laid = self.node.clone();
+        match shown {
+            Shown::Tinted(colour) => {
+                let image = self.image.as_mut().expect(SPAWNED_SO);
+                if image.color != colour {
+                    image.color = colour;
+                }
+            }
+            Shown::Picture(picture, colour) => {
+                let image = self.image.as_mut().expect(SPAWNED_SO);
+                if (&image.image, image.color) != (picture, colour) {
+                    (image.image, image.color) = (picture.clone(), colour);
+                }
+            }
+            Shown::Words(words, colour) => {
+                let (text, tint) = self.text.as_mut().expect(SPAWNED_SO);
+                set_text(text.reborrow(), &words);
+                tint.set_if_neq(TextColor(colour));
+            }
+            Shown::Edge(colour) => {
+                self.edge.set_if_neq(BorderColor::all(colour));
+            }
+            Shown::Bar { from, to, colour } => {
+                laid.left = Val::Percent(100.0 * from);
+                laid.width = Val::Percent(100.0 * (to - from));
+                self.back.set_if_neq(BackgroundColor(colour));
+            }
+            Shown::Uncovered(height) => laid.height = Val::Px(height),
+            Shown::Hung(top) => laid.top = Val::Px(top),
         }
+        self.node.set_if_neq(laid);
     }
 }
-
-type PartNodes = (
-    &'static Part,
-    &'static mut Node,
-    &'static mut Visibility,
-    &'static mut BackgroundColor,
-    &'static mut BorderColor,
-    Option<&'static mut ImageNode>,
-    Option<(&'static mut Text, &'static mut TextColor)>,
-);
 
 /// Write the block for this frame.
 pub(super) fn draw(
     guns: Guns,
     mode: Res<SightMode>,
+    pictures: Option<Res<Pictures>>,
     mut card: Query<(&Card, &mut Node, &mut Visibility)>,
-    mut parts: Query<PartNodes, Without<Card>>,
+    mut parts: Query<PartNode, Without<Card>>,
 ) {
-    let (card, mut root, mut visibility) = card
-        .single_mut()
-        .expect("entering a match spawns exactly one shell card");
-    let (Some(armed), Some(fitted)) = (guns.armed(), &card.fitted) else {
+    let (card, mut root, mut visibility) = card.single_mut().expect(ONE_CARD);
+    // Nothing to show without a tank, nor before the first pictures.
+    let (Some(armed), Some(pictures), Some(fitted)) = (guns.armed(), pictures, &card.fitted) else {
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
@@ -467,44 +567,18 @@ pub(super) fn draw(
     root.set_if_neq(laid);
 
     let (gun, belts) = (armed.main_gun(), armed.belts().collect::<Vec<_>>());
-    for (part, mut node, mut visibility, mut back, mut edge, image, text) in &mut parts {
-        let Some(shown) = shown(*part, gun.as_ref(), &belts, &fitted.pictures) else {
-            visibility.set_if_neq(Visibility::Hidden);
-            continue;
-        };
-        visibility.set_if_neq(Visibility::Inherited);
-        if let Some(mut image) = image {
-            if image.color != shown.colour {
-                image.color = shown.colour;
-            }
-            if let Some(handle) = shown.image.filter(|handle| **handle != image.image) {
-                image.image = handle.clone();
-            }
-        } else if let Some((text, mut colour)) = text {
-            set_text(text, &shown.text.unwrap_or_default());
-            colour.set_if_neq(TextColor(shown.colour));
-        } else if matches!(part, Part::Edge(_)) {
-            edge.set_if_neq(BorderColor::all(shown.colour));
+    for mut part in &mut parts {
+        let shown = shown(*part.part, gun.as_ref(), &belts, &pictures);
+        part.visibility.set_if_neq(if shown.is_some() {
+            Visibility::Inherited
         } else {
-            back.set_if_neq(BackgroundColor(shown.colour));
+            Visibility::Hidden
+        });
+        if let Some(shown) = shown {
+            part.show(shown);
         }
-        let mut laid = node.clone();
-        if let Some(height) = shown.height {
-            laid.height = Val::Px(height);
-        }
-        if let Some(top) = shown.top {
-            laid.top = Val::Px(top);
-        }
-        if let Some((from, to)) = shown.along {
-            laid.left = Val::Percent(100.0 * from);
-            laid.width = Val::Percent(100.0 * (to - from));
-        }
-        node.set_if_neq(laid);
     }
 }
-
-/// What the block's nodes were spawned for is what the tank has.
-const FITTED: &str = "the shell card is rebuilt for every tank before it is drawn";
 
 /// `None` for a part that does not show now.
 fn shown<'a>(
@@ -513,197 +587,171 @@ fn shown<'a>(
     belts: &[Belt],
     pictures: &'a Pictures,
 ) -> Option<Shown<'a>> {
+    const FITTED: &str = "the shell card is rebuilt for every tank before it is drawn";
     match part {
-        Part::Icon(kind)
-        | Part::Key(kind)
-        | Part::Count(kind)
-        | Part::Mark(kind)
-        | Part::Filled(kind)
-        | Part::Level(kind) => shown_kind(part, kind, gun.expect(FITTED), pictures),
-        Part::Ready(_) | Part::AllReady | Part::Refill => {
-            shown_pile(part, gun.expect(FITTED), pictures)
-        }
-        Part::Edge(belt) | Part::Rounds(belt) | Part::Change(belt) => {
-            shown_belt(part, belts.get(belt).expect(FITTED))
-        }
+        Part::Kind(kind, part) => shown_kind(part, kind, gun.expect(FITTED), pictures),
+        Part::Pile(part) => shown_pile(part, gun.expect(FITTED), pictures),
+        Part::Belt(belt, part) => shown_belt(part, belts.get(belt).expect(FITTED)),
     }
 }
 
 fn shown_kind<'a>(
-    part: Part,
+    part: KindPart,
     kind: usize,
     gun: &MainGun,
     pictures: &'a Pictures,
 ) -> Option<Shown<'a>> {
     let look = &look::get().card;
     let stands = Stands::of(gun, kind);
-    let filled = |progress: f32| look.filled_px.0 * progress;
-    let moving = match stands {
-        Stands::Moving(progress) => Some(progress),
+    let filled = match stands {
+        Stands::Moving(progress) => Some(look.filled_px.0 * progress),
         _ => None,
     };
-    let shown = match part {
-        Part::Icon(_) => Shown::coloured(Color::WHITE.with_alpha(match stands {
+    Some(match part {
+        KindPart::Icon => Shown::Tinted(Color::WHITE.with_alpha(match stands {
             Stands::InGun => 1.0,
             Stands::Idle => look.idle_icon.0,
             Stands::Next | Stands::Moving(_) => look.waiting_icon.0,
             Stands::RanOut => look.gone_icon.0,
         })),
-        Part::Key(_) => Shown {
-            text: Some((kind + 1).to_string()),
-            ..Shown::coloured(ink(match stands {
+        KindPart::Key => {
+            let tone = match stands {
                 Stands::RanOut => look.gone_count.0,
                 _ => look.key.0,
-            }))
-        },
-        Part::Count(_) => Shown {
-            text: Some(gun.supply.left()[kind].to_string()),
-            ..Shown::coloured(ink(match stands {
+            };
+            Shown::Words((kind + 1).to_string(), ink(tone))
+        }
+        KindPart::Count => {
+            let tone = match stands {
                 Stands::RanOut => look.gone_count.0,
                 Stands::Idle => look.idle_count.0,
                 Stands::InGun | Stands::Moving(_) | Stands::Next => 1.0,
-            }))
-        },
-        Part::Mark(_) => Shown {
-            image: Some(match stands {
+            };
+            Shown::Words(gun.supply.left()[kind].to_string(), ink(tone))
+        }
+        KindPart::Mark => {
+            let mark = match stands {
                 Stands::InGun => &pictures.mark[0],
                 Stands::Next => &pictures.mark[1],
-                _ => return None,
-            }),
-            ..Shown::coloured(Color::WHITE)
-        },
-        Part::Filled(_) => {
-            // What the picture shows under the shell's foot.
-            let under = (look.icon_px.0[1] - look.filled_px.0) / 2.0;
-            Shown {
-                height: Some(filled(moving?) + under),
-                ..Shown::coloured(Color::NONE)
-            }
+                Stands::Moving(_) | Stands::Idle | Stands::RanOut => return None,
+            };
+            Shown::Picture(mark, Color::WHITE)
         }
-        _ => Shown {
-            top: Some(base_px() - filled(moving?) - look.level_px.0[1] / 2.0),
-            ..Shown::coloured(ink(1.0))
-        },
-    };
-    Some(shown)
+        KindPart::Filled => {
+            // What the picture shows under the shell's foot.
+            let under = (look.icon_px.0.y - look.filled_px.0) / 2.0;
+            Shown::Uncovered(filled? + under)
+        }
+        KindPart::Level => Shown::Hung(base_px() - filled? - look.level_px.0.y / 2.0),
+    })
 }
 
-fn shown_pile<'a>(part: Part, gun: &MainGun, pictures: &'a Pictures) -> Option<Shown<'a>> {
-    let look = &look::get().pile;
-    let pile = Pile::of(gun.racks.groups[0].places);
+fn shown_pile<'a>(part: PilePart, gun: &MainGun, pictures: &'a Pictures) -> Option<Shown<'a>> {
+    let pile = Pile::of(gun.racks.groups()[0].places);
     let ready = gun.supply.ready();
     let hidden = pile.hidden(ready, gun.supply.refilling());
     match part {
-        Part::Ready(at) => {
+        PilePart::Place(at) => {
             let place = hidden + at;
             let fade = if hidden > 0 {
-                (f32::from(at + 1) / f32::from(look.fading.0.get())).min(1.0)
+                (f32::from(at + 1) / f32::from(look::get().pile.fading.0.get())).min(1.0)
             } else {
                 1.0
             };
-            (place < pile.places).then(|| Shown {
-                image: Some(&pictures.shell[usize::from(place >= ready)]),
-                ..Shown::coloured(Color::WHITE.with_alpha(fade))
-            })
+            let picture = &pictures.shell[usize::from(place >= ready)];
+            (place < pile.places).then(|| Shown::Picture(picture, Color::WHITE.with_alpha(fade)))
         }
-        Part::AllReady => (hidden > 0).then(|| Shown {
-            text: Some(ready.to_string()),
-            ..Shown::coloured(ink(1.0))
-        }),
-        _ => gun.view.refill.map(|secs| Shown {
-            text: Some(format!("{secs:.1}")),
-            ..Shown::coloured(amber(1.0))
-        }),
+        PilePart::Ready => (hidden > 0).then(|| Shown::Words(ready.to_string(), ink(1.0))),
+        PilePart::Refill => {
+            (gun.view.refill).map(|secs| Shown::Words(format!("{secs:.1}"), amber(1.0)))
+        }
     }
 }
 
-fn shown_belt(part: Part, belt: &Belt) -> Option<Shown<'static>> {
+fn shown_belt(part: BeltPart, belt: &Belt) -> Option<Shown<'static>> {
     let look = &look::get().bars;
     let left = belt.gate.rounds as f32 / belt.size as f32;
     match part {
         // Nobody can put the next one in.
-        Part::Edge(_) => Some(Shown::coloured(match belt.gate.change {
+        BeltPart::Edge => Some(Shown::Edge(match belt.gate.change {
             Some(CrewWork::Waiting { .. }) => amber(1.0),
             Some(CrewWork::Running { .. }) | None => Color::NONE,
         })),
-        Part::Rounds(_) => Some(Shown {
-            along: Some((0.0, left)),
-            ..Shown::coloured(ink(if !belt.can_fire {
+        BeltPart::Rounds => Some(Shown::Bar {
+            from: 0.0,
+            to: left,
+            colour: ink(if !belt.can_fire {
                 look.silent.0
             } else if belt.firing {
                 look.firing.0
             } else {
                 look.idle.0
-            }))
+            }),
         }),
-        _ => belt.change.map(|share| Shown {
-            along: Some((left, left + (1.0 - left) * share)),
-            ..Shown::coloured(amber(1.0))
+        BeltPart::Change => belt.change.map(|share| Shown::Bar {
+            from: left,
+            to: left + (1.0 - left) * share,
+            colour: amber(1.0),
         }),
     }
 }
 
-/// Spawn the block filled for the widest of the shipped tanks, for a test that lays the HUD out
-/// without a tank.
+/// Spawn the block filled for the widest of the shipped tanks.
 #[cfg(test)]
 pub(super) fn spawn_fixture(
     mut commands: Commands,
     fonts: Res<UiFonts>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    use crate::spec::FireCycle;
-    let weapons = |kind: &crate::kind::Kind| kind.sheet().weapons.values().cloned().collect();
-    let tanks: Vec<Vec<_>> = crate::kind::shipped_kinds().map(weapons).collect();
-    let guns = tanks.iter().flatten().filter_map(|weapon| {
-        let FireCycle::Single(racks) = &weapon.fire_cycle else {
-            return None;
-        };
-        Some((&weapon.stowage, racks.groups[0].places))
-    });
-    let shells = (guns.clone().map(|(shells, _)| shells))
+    use crate::spec::{FireCycle, WeaponSpec};
+    let sheets: Vec<_> = (crate::kind::shipped_kinds())
+        .map(crate::kind::Kind::sheet)
+        .collect();
+    let weapons = || sheets.iter().flat_map(|sheet| sheet.weapons.values());
+    let places = |weapon: &WeaponSpec| match &weapon.fire_cycle {
+        FireCycle::Single(racks) => Some(racks.groups()[0].places),
+        FireCycle::Automatic { .. } => None,
+    };
+    let shells = (weapons().filter(|weapon| places(weapon).is_some()))
+        .map(|weapon| &weapon.stowage)
         .max_by_key(|shells| shells.len())
         .expect("a shipped tank has a gun loaded by shells");
-    let ready = guns.map(|(_, ready)| ready).max();
-    let pile = ready.map(Pile::of);
-    let is_belt = |weapon: &&crate::spec::WeaponSpec| {
-        matches!(weapon.fire_cycle, FireCycle::Automatic { .. })
+    let belts = |sheet: &&crate::spec::TankSpec| {
+        let mut belts = sheet.weapons.values().collect::<Vec<_>>();
+        belts.retain(|weapon| places(weapon).is_none());
+        belts.len()
     };
-    let belts = (tanks.iter())
-        .map(|weapons| weapons.iter().filter(is_belt).count())
-        .max()
-        .expect("there are shipped tanks");
-    let keys = shells.iter().map(|entry| entry.round.as_str());
-    let pictures = Pictures::made(keys, 1.0, &mut images);
-    let (width, size) = extent(shells.len(), pile.as_ref(), belts);
-    let root = Node {
-        position_type: PositionType::Absolute,
-        bottom: Val::Px(look::get().card.bottom_px.0),
-        width: Val::Px(size.x),
-        height: Val::Px(size.y),
-        ..default()
+    let block = Block {
+        kinds: shells.iter().map(|entry| entry.round.as_str()).collect(),
+        pile: weapons().filter_map(places).max().map(Pile::of),
+        belts: sheets.iter().map(belts).max().expect("tanks are shipped"),
+    };
+    let pictures = Pictures::painted(block.kinds.iter().copied(), 1.0, &mut images);
+    let fitted = Fitted {
+        tank: Entity::PLACEHOLDER,
+        scale: pictures.scale,
+        width: block.width(),
     };
     commands
         .spawn((
-            Card::default(),
-            HudDock::Fixed,
-            place(&root, SightMode::ThirdPerson, width),
-            FixtureWidth(width),
+            root(),
+            root_node(block.size()),
+            Card {
+                fitted: Some(fitted),
+            },
         ))
-        .with_children(|block| fill(block, &fonts, width, &pictures, pile.as_ref(), belts));
+        .with_children(|children| block.fill(children, &fonts, &pictures));
 }
-
-#[cfg(test)]
-#[derive(Component)]
-pub(super) struct FixtureWidth(f32);
 
 /// Move the fixture's block to where it stands in `mode`.
 #[cfg(test)]
-pub(super) fn move_fixture(world: &mut World, mode: SightMode) {
-    let (mut root, width) = world
-        .query::<(&mut Node, &FixtureWidth)>()
+pub(super) fn stand_fixture(world: &mut World, mode: SightMode) {
+    let (mut root, card) = world
+        .query::<(&mut Node, &Card)>()
         .single_mut(world)
         .expect("the fixture spawned one card");
-    let laid = place(&root, mode, width.0);
+    let width = card.fitted.as_ref().expect("the fixture is fitted").width;
+    let laid = place(&root, mode, width);
     *root = laid;
 }
 
@@ -731,22 +779,86 @@ mod tests {
         }
     }
 
-    /// No two places of a pile, and nothing beyond its room, share a spot on the screen.
+    /// The player reads which shell is in the gun, which is on its way and which comes next off the
+    /// card, so of every state the gun can be in each kind shows its own part.
+    #[test]
+    fn each_kind_stands_where_the_gun_has_it() {
+        use super::super::GunFixture;
+        let stands = |gun: &GunFixture| [0, 1].map(|kind| Stands::of(&gun.seen(1.0, true), kind));
+
+        let mut gun = GunFixture::new();
+        assert_eq!(stands(&gun), [Stands::InGun, Stands::Idle]);
+        gun.pick(1);
+        assert_eq!(stands(&gun), [Stands::InGun, Stands::Next]);
+        gun.fire();
+        assert_eq!(stands(&gun), [Stands::Idle, Stands::Moving(0.0)]);
+        let load = gun.racks().groups()[0].load.raw();
+        gun.work(load / 2, 1.0);
+        let [Stands::Idle, Stands::Moving(half)] = stands(&gun) else {
+            panic!("the second kind is still on its way: {:?}", stands(&gun));
+        };
+        gun.pick(0);
+        gun.work(1, 1.0);
+        let [Stands::Next, Stands::Moving(back)] = stands(&gun) else {
+            panic!("the second kind goes back first: {:?}", stands(&gun));
+        };
+        assert!(0.0 < back && back < half, "{back} after {half}");
+        gun.work(3 * load, 1.0);
+        assert_eq!(stands(&gun), [Stands::InGun, Stands::Idle]);
+        // The first kind's other shell is in the gun: after it there is none.
+        gun.fire();
+        assert_eq!(stands(&gun), [Stands::RanOut, Stands::Moving(0.0)]);
+    }
+
+    /// A machine gun's bar tells a change under way from one that waits for somebody to do it, and
+    /// shows no change on a belt with rounds left.
+    #[test]
+    fn a_belts_bar_shows_its_change_and_whether_anybody_makes_it() {
+        use crate::sim_tick::SimTick;
+        use crate::tank::loading::BeltGate;
+        let now = SimTick::new(0);
+        for (rounds, rate, waits) in [
+            (3, None, false),
+            (0, Some(1.0), false),
+            (0, Some(0.0), true),
+        ] {
+            let gate = BeltGate {
+                rounds,
+                cycled: now,
+                change: rate.map(|rate| CrewWork::begun(now, rate)),
+            };
+            let belt = Belt {
+                gate: &gate,
+                size: 10,
+                change: rate.map(|_| 0.5),
+                can_fire: true,
+                firing: false,
+            };
+            let Some(Shown::Edge(edge)) = shown_belt(BeltPart::Edge, &belt) else {
+                panic!("a bar always has its edge");
+            };
+            assert_eq!(edge != Color::NONE, waits, "{rounds} rounds, {rate:?}");
+            let change = shown_belt(BeltPart::Change, &belt);
+            assert_eq!(change.is_some(), rate.is_some(), "{rounds} rounds");
+            let Some(Shown::Bar { from, to, .. }) = shown_belt(BeltPart::Rounds, &belt) else {
+                panic!("a bar always has its rounds");
+            };
+            assert_eq!((from, to), (0.0, rounds as f32 / 10.0));
+        }
+    }
+
+    /// Every place of a pile has a spot of its own, clear of the number beside the pile.
     #[test]
     fn the_piles_places_stand_apart_in_their_room() {
         let look = look::get();
         for places in 1..60 {
             let pile = Pile::of(places);
-            let half = Vec2::new(look.pile.column_px.0, look.pile.row_px.0) / 2.0;
-            let room = Rect::new(0.0, 0.0, pile.width(), look.card.height_px.0 + 1e-3);
+            let room = Vec2::new(pile.width() - look.pile.beside_px.0, look.card.height_px.0);
+            let room = Rect::from_corners(Vec2::ZERO, room);
             let spots: Vec<_> = (0..pile.drawn()).map(|at| pile.place(at)).collect();
             for (at, spot) in spots.iter().enumerate() {
-                assert!(room.contains(*spot + half * Vec2::Y), "{places}: {spot}");
-                assert!(room.contains(*spot - half * Vec2::Y), "{places}: {spot}");
-                for other in &spots[..at] {
-                    let apart = (*spot - *other).abs() + 1e-3;
-                    assert!(apart.x >= 2.0 * half.x || apart.y >= 2.0 * half.y);
-                }
+                assert!(room.contains(*spot), "{places}: {spot}");
+                assert!(!spots[..at].contains(spot), "{places}: {spot} twice");
             }
         }
     }

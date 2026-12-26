@@ -35,7 +35,7 @@ pub(crate) use model::rig_world_pose;
 pub use model::{
     CommanderView, Controlled, EngineSound, FuzePicks, Hull, Muzzle, Rig, Roadwheel, Tank,
     TankRoot, TankServos, TankSim, TankViews, TrackSide, Turret, TurretBody, ViewKind, Weapon,
-    WeaponFuzes, WeaponIndex, WeaponRound,
+    WeaponFuzes, WeaponIndex, WeaponRound, WeaponSlots,
 };
 pub(crate) use model::{HullBody, controlled_one, explicit_mass};
 pub use scenario::{client_plugin, sp_spawn_plugin};

@@ -2,8 +2,10 @@
 //! `Single`'s click → the shell in the gun; an `Automatic`'s held trigger → cyclic fire off a
 //! finite belt), the crew's work on the weapons (`tank::loading`), raising a
 //! `ballistics::FireShell` per round, and recoil the barrel. The trajectory itself lives in
-//! `ballistics` — this module owns only what makes it the *player's* gun. The armor sandbox drives the same `FireShell` from its free-fly camera
-//! instead.
+//! `ballistics` — this module owns only what makes it the *player's* gun. The armor sandbox drives
+//! the same `FireShell` from its free-fly camera instead.
+
+use std::cell::LazyCell;
 
 use avian3d::prelude::{Collider, CollisionLayers, Forces, Position, Rotation};
 use bevy::prelude::*;
@@ -13,12 +15,15 @@ pub(crate) use birth::outside_source;
 
 use crate::ballistics::{FireShell, ShotSource};
 use crate::command::{ConsumeCommandEdges, TankCommand};
-use crate::damage::{TankVolumes, VolumeFacets, requirement_met, requirement_rate};
+use crate::damage::{
+    TankVolumes, VolumeFacets, evaluate, part_facts, requirement_met, requirement_rate,
+};
 use crate::sim_tick::TickSpan;
 use crate::spec::{FireCycle, Trigger};
 use crate::state::{AppState, GameplaySet, SimPhase};
 use crate::tank::{
-    Muzzle, Tank, TankRoot, TankSim, Weapon, WeaponFuzes, WeaponGate, WeaponIndex, rig_world_pose,
+    Muzzle, Tank, TankRoot, TankSim, Weapon, WeaponFuzes, WeaponGate, WeaponIndex, WeaponSlots,
+    rig_world_pose,
 };
 use crate::track::sim::apply_explicit_impulse;
 
@@ -41,9 +46,6 @@ pub(crate) fn law() -> &'static ShootingLaw {
             law.recoil_scale.0.is_finite() && law.recoil_scale.0 > 0.0,
             "assets/shooting.ron: recoil_scale must be finite and positive; fix the taste"
         );
-        if let Err(error) = law.loading.check() {
-            panic!("assets/shooting.ron: {error}");
-        }
         law
     });
     &LAW
@@ -112,9 +114,9 @@ pub(crate) fn tracer_round(rounds_fired: u32, tracer_every: u32) -> bool {
 pub fn plugin(app: &mut App) {
     law();
     // The gun is sim: readiness and firing run on the fixed clock, driven by each tank's
-    // `TankCommand` — `fire` consumes the click edge, so it must precede edge clearing, and so does
-    // the crew's picks, which follow `fire` so a shot in their tick fires the round chambered
-    // before them. All three are the authority's: a client reads the state it is sent.
+    // `TankCommand`. `fire` and the crew's picks consume its edges, so they precede edge clearing,
+    // and the picks follow `fire`: a shot in their tick fires the round chambered before them. All
+    // three are the authority's: a client reads the state it is sent.
     //
     // `SimPhase` owns the cross-feature order: the hull's impulse lands before the physics step,
     // whose belts' pass (`crate::track::contact`) reads the kicked velocity, and recoil springs
@@ -152,6 +154,8 @@ pub(crate) fn advance_weapon_clock(mut clock: ResMut<crate::WeaponClock>) {
 /// never revisits discarded pose history.
 const WEAPON_ROOT_IS_A_TANK: &str =
     "a weapon's TankRoot names its live, posed tank, assembled with it in one construction batch";
+const SLOT_IS_A_WEAPON: &str = "a tank's WeaponSlots names its muzzles, whose Weapon the same \
+                                batch inserts";
 /// Why a weapon's slot indexes its root's per-weapon state: `WeaponGate`, `WeaponFuzes` and
 /// `TankSim::weapons` are each built from the spec's name-sorted weapons, the order that assigns
 /// every `WeaponIndex`.
@@ -162,27 +166,31 @@ const ROOT_HAS_GATE: &str = "an authority tank carries the WeaponGate and Weapon
                              construction batch built";
 const ROOT_HAS_SIM: &str = "a weapon's root carries the TankSim built in its construction batch";
 
-/// One tick of every crew's work on its weapons ([`crate::tank::WeaponGateState::stepped`]): each job goes on
-/// at the rate its requirement is served, and waits where it is while nobody can do it. Per-tank,
-/// not controlled-only: a tank keeps loading whether you are in it or not.
+/// One tick of every crew's work on its weapons ([`crate::tank::WeaponGateState::stepped`]): each
+/// job goes on at the rate its requirement is served, and waits where it is while nobody can do it.
+/// Per-tank, not controlled-only: a tank keeps loading whether you are in it or not.
 fn work_weapons(
     clock: Res<crate::WeaponClock>,
-    tanks: Query<Option<&TankVolumes>, With<Tank>>,
+    mut tanks: Query<(&WeaponSlots, Option<&TankVolumes>, &mut WeaponGate), With<Tank>>,
     volumes: Query<VolumeFacets>,
-    weapons: Query<(&Weapon, &WeaponIndex, &TankRoot), With<Muzzle>>,
-    mut gates: Query<&mut WeaponGate>,
+    weapons: Query<&Weapon>,
 ) {
-    for (weapon, slot, root) in &weapons {
-        let tank_volumes = tanks.get(root.0).expect(WEAPON_ROOT_IS_A_TANK);
-        let mut gate = gates.get_mut(root.0).expect(ROOT_HAS_GATE);
-        let state = gate.weapons.get(slot.0).expect(SLOT_IN_GATE);
-        // Written only on a change: an unchanged gate must not replicate again.
-        if let Some(next) = state.stepped(weapon, clock.0, |requirement| {
-            requirement_rate(tank_volumes, requirement, &volumes)
-        }) {
-            gate.weapons[slot.0] = next;
-        }
-    }
+    tanks
+        .par_iter_mut()
+        .for_each(|(slots, tank_volumes, mut gate)| {
+            // Most ticks no gun has work for its crew, and nobody asks what they can do.
+            let quality =
+                LazyCell::new(|| tank_volumes.map(|own| part_facts(own, &volumes).quality));
+            for (slot, &muzzle) in slots.0.iter().enumerate() {
+                let weapon = weapons.get(muzzle).expect(SLOT_IS_A_WEAPON);
+                // Written only on a change: an unchanged gate must not replicate again.
+                if let Some(next) = gate.weapons[slot].stepped(weapon, clock.0, |requirement| {
+                    (quality.as_ref()).map_or(0.0, |quality| evaluate(requirement, quality))
+                }) {
+                    gate.weapons[slot] = next;
+                }
+            }
+        });
 }
 
 /// Fire each tank's weapons whose trigger its command holds this tick — THE one fire system, a
@@ -239,21 +247,16 @@ fn fire(
         else {
             continue;
         };
-        // The fuze mode is read now, at fire time, so a toggle after loading still applies to the
-        // chambered round; whether it may is a gameplay question still open.
+        // Whether a toggle after loading may apply to the chambered round is a gameplay question
+        // still open.
         let picks =
             (fuzes.get(root.0).expect(ROOT_HAS_GATE).weapons.get(slot.0)).expect(SLOT_IN_FUZES);
         let fired = weapon
             .rounds
             .get(usize::from(loaded))
-            .expect("a gate's kinds are its weapon's rounds: it is built from the same stowage");
-        let mode = picks.mode(&weapon.rounds, loaded).expect(
-            "a loaded round's fuze mode is one its fuze lists: FuzePicks::toggle steps within \
-             that list",
-        );
-        let fired = fired
-            .in_mode(mode)
-            .expect("a round fires in a mode its own fuze lists");
+            .expect("a gate's kinds are its weapon's rounds: it is built from the same stowage")
+            .in_mode(picks.mode(loaded))
+            .expect("FuzePicks::toggled steps within the modes the round's fuze lists");
 
         // Tick-truth muzzle pose (`rig_world_pose`, never `GlobalTransform` — see its doc): the
         // muzzle decides where the shell goes, so it must be the pose the server's tick also
@@ -363,19 +366,16 @@ fn fire(
     }
 }
 
-/// Apply each tank's round pick and fuze toggle — authority only: a client reads the replicated
-/// [`WeaponGate`] and [`WeaponFuzes`] and never writes them. A pick is of the round itself, so
-/// what a second press means is decided from the authority's own state
-/// ([`crate::tank::WeaponGateState::picked`]); one that names no round of the tank is the peer's
-/// mistake, refused and logged. The toggle steps the fuze mode of the round the next load takes.
-/// Chained after [`fire`]: a shot in this tick fired the round chambered before the pick, and the
-/// load it began follows it.
+/// Apply each tank's round pick ([`crate::tank::WeaponGateState::picked`]) and fuze toggle, which
+/// steps the mode of the round the next load takes. A command that names no weapon or round of the
+/// tank is the peer's mistake, refused and logged.
 fn apply_picks(
     clock: Res<crate::WeaponClock>,
     mut tanks: Query<
         (
             Entity,
             &TankCommand,
+            &WeaponSlots,
             Option<&TankVolumes>,
             &mut WeaponGate,
             &mut WeaponFuzes,
@@ -383,17 +383,18 @@ fn apply_picks(
         With<Tank>,
     >,
     volumes: Query<VolumeFacets>,
-    weapons: Query<(&Weapon, &WeaponIndex, &TankRoot), With<Muzzle>>,
+    weapons: Query<&Weapon>,
 ) {
-    for (tank, command, tank_volumes, mut gate, mut fuzes) in &mut tanks {
+    for (tank, command, slots, tank_volumes, mut gate, mut fuzes) in &mut tanks {
         let armed = |slot: u8| {
-            (weapons.iter())
-                .find(|(_, index, root)| root.0 == tank && index.0 == usize::from(slot))
-                .map(|(weapon, index, _)| (weapon, index.0))
+            (slots.0.get(usize::from(slot)))
+                .map(|&muzzle| weapons.get(muzzle).expect(SLOT_IS_A_WEAPON))
         };
+        // Both are written only on a change: an unchanged one must not replicate again.
         if let Some(select) = command.select_round {
+            let slot = usize::from(select.weapon);
             match armed(select.weapon) {
-                Some((weapon, slot)) if usize::from(select.round) < weapon.rounds.len() => {
+                Some(weapon) if usize::from(select.round) < weapon.rounds.len() => {
                     if let Some(next) =
                         gate.weapons[slot].picked(weapon, clock.0, select.round, |requirement| {
                             requirement_rate(tank_volumes, requirement, &volumes)
@@ -405,11 +406,14 @@ fn apply_picks(
                 _ => warn!(%tank, ?select, "pick refused: the tank has no such weapon or round"),
             }
         }
-        if let Some(slot) = command.toggle_fuze {
-            match armed(slot) {
-                Some((weapon, slot)) => {
-                    let round = gate.weapons[slot].next();
-                    fuzes.weapons[slot].toggle(&weapon.rounds, round);
+        if let Some(weapon_slot) = command.toggle_fuze {
+            let slot = usize::from(weapon_slot);
+            match armed(weapon_slot) {
+                Some(weapon) => {
+                    let next = gate.weapons[slot].next();
+                    if let Some(picks) = fuzes.weapons[slot].toggled(&weapon.rounds, next) {
+                        fuzes.weapons[slot] = picks;
+                    }
                 }
                 None => warn!(%tank, slot, "fuze toggle refused: the tank has no such weapon"),
             }
@@ -493,7 +497,7 @@ mod tests {
     use crate::tank::loading::{BeltGate, Racks, ShellSupply};
     use crate::tank::{
         FuzePicks, Muzzle, Tank, TankRoot, TankSim, Weapon, WeaponFuzes, WeaponGate,
-        WeaponGateState, WeaponIndex, WeaponRound, WeaponState,
+        WeaponGateState, WeaponIndex, WeaponRound, WeaponSlots, WeaponState,
     };
 
     /// The game's damage model: hull recoil is opposite the bore and linear in shot momentum.
@@ -614,106 +618,97 @@ mod tests {
         );
     }
 
-    /// A fixture automatic rig: commanded root, posed physics proxy, ready gate, live Loader
-    /// and a muzzle child with the given load gate. Returns the root and Loader volume.
-    fn spawn_mg_rig(world: &mut World, load: Requirement) -> (Entity, Entity) {
+    /// A commanded, posed root with `weapon` on its muzzle, stowed with `load`, and a live
+    /// Loader. Returns the root and the Loader's volume.
+    fn spawn_rig(
+        world: &mut World,
+        command: TankCommand,
+        weapon: Weapon,
+        load: &[u16],
+    ) -> (Entity, Entity) {
+        let (gate, fuzes) = (
+            WeaponGateState::stowed(&weapon.fire_cycle, load),
+            FuzePicks::of(&weapon.rounds),
+        );
         let root = world
             .spawn((
                 Tank,
-                TankCommand {
-                    fire_secondary: true,
-                    ..default()
-                },
+                command,
                 Position::default(),
                 Rotation::default(),
                 TankSim {
                     weapons: vec![WeaponState::default()],
                 },
                 WeaponGate {
-                    weapons: vec![WeaponGateState::stowed(&MG_CYCLE, &[1])],
+                    weapons: vec![gate],
                 },
                 WeaponFuzes {
-                    weapons: vec![FuzePicks::default()],
+                    weapons: vec![fuzes],
                 },
                 crate::CombatantId(1),
+                Collider::cuboid(2.0, 2.0, 2.0),
+                CollisionLayers::new([crate::Layer::Vehicle], avian3d::prelude::LayerMask::ALL),
             ))
             .id();
-        world.entity_mut(root).insert((
-            Collider::cuboid(2.0, 2.0, 2.0),
-            CollisionLayers::new([crate::Layer::Vehicle], avian3d::prelude::LayerMask::ALL),
-        ));
         let loader = world.spawn(native_loader(root)).id();
-        world.spawn((
-            Muzzle,
-            WeaponIndex(0),
-            TankRoot(root),
-            Transform::default(),
-            ChildOf(root),
-            Weapon {
-                bore_length: 0.4,
-                name: "MG".into(),
-                rounds: vec![WeaponRound::resolve("7.9mm_AP").expect("a shipped round")],
-                fire_cycle: MG_CYCLE,
-                recoil: None,
-                barrel: None,
-                fire: Vec::new(),
-                load,
-                trigger: Trigger::Secondary,
-                report_clips: Vec::new(),
-            },
-        ));
+        let muzzle = world
+            .spawn((
+                Muzzle,
+                WeaponIndex(0),
+                TankRoot(root),
+                Transform::default(),
+                ChildOf(root),
+                weapon,
+            ))
+            .id();
+        world.entity_mut(root).insert(WeaponSlots(vec![muzzle]));
         (root, loader)
     }
 
+    fn spawn_mg_rig(world: &mut World, load: Requirement) -> (Entity, Entity) {
+        let command = TankCommand {
+            fire_secondary: true,
+            ..default()
+        };
+        let weapon = Weapon {
+            bore_length: 0.4,
+            name: "MG".into(),
+            rounds: vec![WeaponRound::resolve("7.9mm_AP").expect("a shipped round")],
+            fire_cycle: MG_CYCLE,
+            recoil: None,
+            barrel: None,
+            fire: Vec::new(),
+            load,
+            trigger: Trigger::Secondary,
+            report_clips: Vec::new(),
+        };
+        spawn_rig(world, command, weapon, &[1])
+    }
+
     pub(super) fn spawn_main_gun_rig(world: &mut World) -> Entity {
-        let root = world
-            .spawn((
-                Tank,
-                TankCommand {
-                    fire_primary: true,
-                    ..default()
-                },
-                Position::default(),
-                Rotation::default(),
-                TankSim {
-                    weapons: vec![WeaponState::default()],
-                },
-                WeaponGate {
-                    weapons: vec![WeaponGateState::stowed(&main_gun_cycle(), &PLENTY)],
-                },
-                WeaponFuzes {
-                    weapons: vec![FuzePicks::default()],
-                },
-                crate::CombatantId(1),
-            ))
-            .id();
-        world.entity_mut(root).insert((
-            Collider::cuboid(2.0, 2.0, 2.0),
-            CollisionLayers::new([crate::Layer::Vehicle], avian3d::prelude::LayerMask::ALL),
-        ));
-        world.spawn(native_loader(root));
-        world.spawn((
-            Muzzle,
-            WeaponIndex(0),
-            TankRoot(root),
-            Transform::default(),
-            ChildOf(root),
-            Weapon {
-                bore_length: 0.4,
-                name: "88 mm".into(),
-                rounds: ["88mm_AP", "88mm_APCR"]
-                    .map(|key| WeaponRound::resolve(key).expect("a shipped round"))
-                    .into(),
-                fire_cycle: main_gun_cycle(),
-                recoil: None,
-                barrel: None,
-                fire: Vec::new(),
-                load: Vec::new(),
-                trigger: Trigger::Primary,
-                report_clips: Vec::new(),
-            },
-        ));
-        root
+        main_gun_rig_of(world, ["88mm_AP", "88mm_APCR"])
+    }
+
+    fn main_gun_rig_of(world: &mut World, rounds: [&str; 2]) -> Entity {
+        let command = TankCommand {
+            fire_primary: true,
+            ..default()
+        };
+        let weapon = Weapon {
+            bore_length: 0.4,
+            name: "88 mm".into(),
+            rounds: rounds
+                .map(|key| WeaponRound::resolve(key).expect("a shipped round"))
+                .into(),
+            fire_cycle: main_gun_cycle(),
+            recoil: None,
+            barrel: None,
+            fire: Vec::new(),
+            load: Vec::new(),
+            trigger: Trigger::Primary,
+            report_clips: Vec::new(),
+        };
+        spawn_rig(world, command, weapon, &PLENTY).0
     }
 
     fn weapon_state(world: &mut World, root: Entity) -> WeaponState {
@@ -853,18 +848,14 @@ mod tests {
         let mut world = test_world();
         world.init_resource::<FiredFuzes>();
         world.add_observer(record_fired_fuze);
-        let root = spawn_main_gun_rig(&mut world);
-        let muzzle = world
-            .query_filtered::<Entity, With<Muzzle>>()
-            .single(&world)
-            .unwrap();
         // Fixture: a round with two fuze modes first, one with a single mode second.
-        let rounds = ["88mm_HE", "88mm_APHE_ring"].map(|key| WeaponRound::resolve(key).unwrap());
+        let keys = ["88mm_HE", "88mm_APHE_ring"];
+        let rounds = keys.map(|key| WeaponRound::resolve(key).unwrap());
         assert_eq!(rounds[1].fuze_modes().len(), 1, "fixture: a one-mode fuze");
+        let root = main_gun_rig_of(&mut world, keys);
         let default = rounds[0].round.fuze_mode;
         let picked = (default + 1) % u8::try_from(rounds[0].fuze_modes().len()).unwrap();
         let delay = rounds[0].fuze_modes()[usize::from(picked)].delay_s;
-        world.get_mut::<Weapon>(muzzle).unwrap().rounds = rounds.clone().into();
         let toggled = |world: &mut World, next: u8| {
             let mut command = world.get_mut::<TankCommand>(root).unwrap();
             command.select_round = Some(RoundSelect {
@@ -874,37 +865,19 @@ mod tests {
             command.toggle_fuze = Some(0);
             world.run_system_once(apply_picks).unwrap();
             let picks = &world.get::<WeaponFuzes>(root).unwrap().weapons[0];
-            [0, 1].map(|index| picks.mode(&rounds, index).unwrap())
+            [0, 1].map(|index| picks.mode(index))
         };
         let one_mode = rounds[1].round.fuze_mode;
-        assert_eq!(toggled(&mut world, 1), [default, one_mode]);
         assert_eq!(toggled(&mut world, 0), [picked, one_mode]);
+        assert_eq!(toggled(&mut world, 1), [picked, one_mode]);
+        assert_eq!(supply(&world, root).next(), 1, "the next load is another's");
 
         world.run_system_once(fire).unwrap();
         assert_eq!(
             world.resource::<FiredFuzes>().0,
             [(picked, Some(delay))],
-            "the shot carries the picked mode and its delay"
+            "the shot carries its own round's mode and delay"
         );
-    }
-
-    /// The game's damage model: a chambered round whose stored mode its fuze does not list cannot
-    /// fire as a held shot that silently spends nothing; `FuzePicks::toggle` steps only within the
-    /// list, so such a pick is a bug and panics. FIXTURE DATA: the shipped HE round, its stored
-    /// mode set past every list.
-    #[test]
-    #[should_panic(expected = "a round fires in a mode its own fuze lists")]
-    fn a_pick_naming_an_unlisted_fuze_mode_is_a_bug() {
-        let mut world = test_world();
-        let root = spawn_main_gun_rig(&mut world);
-        let muzzle = world
-            .query_filtered::<Entity, With<Muzzle>>()
-            .single(&world)
-            .unwrap();
-        world.get_mut::<Weapon>(muzzle).unwrap().rounds =
-            vec![WeaponRound::resolve("88mm_HE").unwrap()];
-        world.get_mut::<WeaponFuzes>(root).unwrap().weapons[0] = FuzePicks(vec![u8::MAX]);
-        world.run_system_once(fire).unwrap();
     }
 
     /// The belt lifecycle, on the real systems: firing walks the belt down no faster than the
@@ -1118,6 +1091,18 @@ mod tests {
         assert_eq!(*gate_state(app.world(), root), sent);
     }
 
+    /// A client shows every load at the clock its server's ticks publish: the local fallback must
+    /// not put it one tick ahead between two of them. Fixture: both clocks at tick 42.
+    #[test]
+    fn a_published_weapon_clock_never_advances_between_network_ticks() {
+        let mut app = pause_test_app();
+        let published = crate::sim_tick::SimTick::new(42);
+        app.insert_resource(crate::PublishedWeaponClock)
+            .insert_resource(crate::WeaponClock(published));
+        app.world_mut().run_schedule(FixedLast);
+        assert_eq!(app.world().resource::<crate::WeaponClock>().0, published);
+    }
+
     /// Fixture: a pick of the test gun's second round.
     const APCR: RoundSelect = RoundSelect {
         weapon: 0,
@@ -1142,7 +1127,8 @@ mod tests {
         });
         assert_ne!(speeds[0], speeds[1], "the fixture's rounds must differ");
 
-        // The click and the pick arrive in one tick: the shot comes first.
+        gun_tick(&mut app, root, false, Some(APCR));
+        // This second pick would take the shell out of the gun, but its tick's shot comes first.
         gun_tick(&mut app, root, true, Some(APCR));
         for _ in 0..3 * RELOAD.raw() {
             gun_tick(&mut app, root, false, None);
@@ -1160,14 +1146,21 @@ mod tests {
     fn a_pick_of_nothing_the_tank_has_is_refused() {
         let mut world = test_world();
         let root = spawn_main_gun_rig(&mut world);
-        let before = gate_state(&world, root).clone();
+        let state = |world: &World| {
+            let root = world.entity(root);
+            (
+                root.get::<WeaponGate>().cloned(),
+                root.get::<WeaponFuzes>().cloned(),
+            )
+        };
+        let before = state(&world);
         for (weapon, round) in [(0, 2), (0, u8::MAX), (1, 0)] {
             let mut command = world.get_mut::<TankCommand>(root).unwrap();
             command.select_round = Some(RoundSelect { weapon, round });
             command.toggle_fuze = Some(u8::MAX);
             world.run_system_once(apply_picks).unwrap();
         }
-        assert_eq!(*gate_state(&world, root), before);
+        assert_eq!(state(&world), before);
     }
 
     /// Invariant: a recoiling barrel never travels past its recoil stop, however fast it is kicked,

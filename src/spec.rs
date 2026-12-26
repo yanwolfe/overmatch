@@ -390,7 +390,7 @@ impl FireCycle {
     /// The least time between two rounds: a load from the ready places, or the cyclic interval.
     pub fn least_interval(&self) -> TickSpan {
         match self {
-            Self::Single(racks) => racks.groups[0].load,
+            Self::Single(racks) => racks.groups()[0].load,
             Self::Automatic { cyclic, .. } => *cyclic,
         }
     }
@@ -404,10 +404,6 @@ pub struct StowageEntry {
     pub round: String,
     /// Rounds carried in the usual load, at least one.
     pub(crate) count: Sourced<u16>,
-    /// The most of this round the tank can carry, authored only when its places hold fewer of it
-    /// than of shells in all.
-    #[serde(default)]
-    pub(crate) most: Option<Sourced<u16>>,
 }
 
 /// The mechanism category a fired round carries across the simulation and network seams.
@@ -498,10 +494,8 @@ struct WeaponSpecFile {
     pub gun: String,
     /// The rounds the tank carries for this mount, in order, and how many of each, each fired from
     /// [`Self::gun`] ([`WeaponSpec::resolved_rounds`]). The first is the default — the round the weapon
-    /// spawns loaded with; the crew picks among them by number key. `validate()` refuses an empty
-    /// list, a round stowed twice, a count of zero, a round no registry carries or the gun does not
-    /// chamber, more than [`MAX_WEAPON_ROUNDS`], more than one on a belt, and more shells than the
-    /// mount's places hold.
+    /// spawns loaded with; the crew picks among them by number key. [`WeaponSpec::checked`] owns
+    /// what is refused.
     pub stowage: Vec<StowageEntry>,
     /// The mount's half of the fire mechanism: places for shells, or belt. Required (no code
     /// default, ADR-0011) — a weapon with an unstated mechanism is an authoring omission.
@@ -559,86 +553,39 @@ fn work_span(field: &str, seconds: f64) -> Result<TickSpan, String> {
     }
 }
 
-/// Why a mount's places cannot hold or serve its usual load, if they cannot. `fire` is what the
-/// gun needs to fire.
-fn check_racks(racks: &Racks, stowage: &[StowageEntry], fire: &Requirement) -> Result<(), String> {
-    if racks.groups.is_empty() || racks.groups.len() > usize::from(u8::MAX) {
-        return Err(format!(
-            "Single.places: {} groups — author at least one group of places and at most {}",
-            racks.groups.len(),
-            u8::MAX
-        ));
-    }
-    if let Some(index) = racks.groups.iter().position(|group| group.places == 0) {
-        return Err(format!(
-            "Single.places[{index}].count is 0 — a group has a place, or leave it out"
-        ));
-    }
-    if let Some(index) = racks
-        .groups
-        .windows(2)
-        .position(|pair| pair[1].load.raw() <= pair[0].load.raw())
-    {
-        return Err(format!(
-            "Single.places[{}].load_secs is no longer than the group's before it — the groups are \
-             listed from the fastest to load from, and equal ones are one group",
-            index + 1
-        ));
-    }
-    match (&racks.refill, racks.groups.len()) {
-        (None, 1) => {}
-        (Some(refill), 2..) => {
-            let to_fire = requirement_parts(fire);
-            if let Some(part) =
-                (requirement_parts(&refill.by).into_iter()).find(|part| to_fire.contains(part))
-            {
+/// Why a mount's places cannot hold its usual load, or be refilled as the law has it, if they cannot.
+fn check_racks(racks: &Racks, weapon: &WeaponSpec) -> Result<(), String> {
+    if let Some(refill) = racks.refill() {
+        let (to_fire, to_load) = (
+            requirement_parts(&weapon.fire),
+            requirement_parts(&weapon.load),
+        );
+        for part in requirement_parts(&refill.by) {
+            if to_fire.contains(&part) {
                 return Err(format!(
                     "Single.refill.by names {part:?}, which the gun needs to fire — a refill that \
                      takes the crew off the gun is not built; name a crew member the mount's fire \
                      does not"
                 ));
             }
-        }
-        (Some(_), _) => {
-            return Err(
-                "Single.refill is authored for one group of places — there is nothing to refill \
-                 it from; drop the refill or add the further group"
-                    .to_owned(),
-            );
-        }
-        (None, _) => {
-            return Err(
-                "Single.refill is missing — with a further group of places, somebody refills the \
-                 first"
-                    .to_owned(),
-            );
+            if !to_load.contains(&part) {
+                return Err(format!(
+                    "Single.refill.by names {part:?}, which the mount's load does not — a refill \
+                     that goes on while the gun is loaded is not built; name whoever loads"
+                ));
+            }
         }
     }
-    let places: u32 = racks
-        .groups
-        .iter()
+    let places: u32 = (racks.groups().iter())
         .map(|group| u32::from(group.places))
         .sum();
-    let shells: u32 = stowage.iter().map(|stowed| u32::from(stowed.count.0)).sum();
+    let shells: u32 = (weapon.stowage.iter())
+        .map(|stowed| u32::from(stowed.count.0))
+        .sum();
     if shells > places {
         return Err(format!(
             "stowage: {shells} shells for {places} places — lower the counts or author the places"
         ));
-    }
-    for StowageEntry { round, count, most } in stowage {
-        let Some(Sourced(most)) = most else { continue };
-        if count.0 > *most {
-            return Err(format!(
-                "round {round:?} is stowed {} times and its most is {most} — lower the count",
-                count.0
-            ));
-        }
-        if u32::from(*most) >= places {
-            return Err(format!(
-                "round {round:?} has a most of {most} in {places} places — a most is a limit; \
-                 drop it where every place takes the round"
-            ));
-        }
     }
     Ok(())
 }
@@ -710,8 +657,8 @@ impl WeaponSpec {
             })
         {
             return Err(format!(
-                "round {key:?} is stowed twice (again at index {index}) — a selection steps through \
-                 the stowage, so a duplicate is one round under two indices"
+                "round {key:?} is stowed twice (again at index {index}) — each stowed round has one \
+                 number key, so a duplicate is one round under two"
             ));
         }
         if let Some(stowed) = self.stowage.iter().find(|stowed| stowed.count.0 == 0) {
@@ -753,7 +700,7 @@ impl WeaponSpec {
         }
         // Every delay was parsed by fire_cycle.
         match &self.fire_cycle {
-            FireCycle::Single(racks) => check_racks(racks, &self.stowage, &self.fire),
+            FireCycle::Single(racks) => check_racks(racks, self),
             // A tracer_every of 0 is legal: a tracerless belt.
             FireCycle::Automatic { belt_size: 0, .. } => Err(
                 "Automatic.belt_size must be > 0 (a 0-round belt can never fire or swap)".into(),
@@ -763,9 +710,6 @@ impl WeaponSpec {
                  built",
                 self.stowage.len()
             )),
-            FireCycle::Automatic { .. } if self.stowage[0].most.is_some() => {
-                Err("stowage: `most` limits shells in places, and a belt has none; drop it".into())
-            }
             FireCycle::Automatic { .. } => Ok(()),
         }?;
         self.resolved_rounds()
@@ -792,18 +736,14 @@ impl WeaponSpecFile {
                         load: work_span(&field, group.load_secs.0)?,
                     })
                 });
-                Ok(FireCycle::Single(Racks {
-                    groups: groups.collect::<Result<_, String>>()?,
-                    refill: refill
-                        .as_ref()
-                        .map(|refill| {
-                            Ok::<_, String>(Refill {
-                                span: work_span("Single.refill.secs", refill.secs.0)?,
-                                by: refill.by.clone(),
-                            })
-                        })
-                        .transpose()?,
-                }))
+                let refill = refill.as_ref().map(|refill| {
+                    Ok::<_, String>(Refill {
+                        span: work_span("Single.refill.secs", refill.secs.0)?,
+                        by: refill.by.clone(),
+                    })
+                });
+                let groups = groups.collect::<Result<_, String>>()?;
+                Racks::new(groups, refill.transpose()?).map(FireCycle::Single)
             }
             // The cyclic rate is the gun's, refused at the gun's load when it is not finite and
             // positive; its interval must still be a span of ticks.
@@ -1641,14 +1581,23 @@ impl TankSpec {
     }
 
     /// Why the sheet's weapons cannot be mounted, if they cannot: a weapon its own rules refuse
-    /// ([`WeaponSpec::checked`]), or more than one `Primary`. Every consumer that resolves the main
-    /// bore (`tank::spawn`'s rig, `command`, `crew_sweep`) takes the first `Primary` it finds, so a
-    /// second one would be dropped unseen. A playable sheet with none is refused by `check_rig`.
+    /// ([`WeaponSpec::checked`]), more than one `Primary`, or a `Secondary` loaded shell by shell.
+    /// Every consumer that resolves the main bore (`tank::spawn`'s rig, `command`, `crew_sweep`)
+    /// takes the first `Primary` it finds, and the number keys and the loading display speak of one
+    /// gun with shells, so a second of either would be dropped unseen. A playable sheet with no
+    /// `Primary` is refused by `check_rig`.
     fn check_armament(&self) -> Result<(), String> {
         for (name, weapon) in &self.weapons {
             weapon
                 .checked()
                 .map_err(|err| format!("weapon `{name}`: {err}"))?;
+            if let (Trigger::Secondary, FireCycle::Single(_)) = (weapon.trigger, &weapon.fire_cycle)
+            {
+                return Err(format!(
+                    "weapon `{name}` is `Secondary` and loaded shell by shell — a second gun with \
+                     shells is not built; mark it `Primary`, or feed it from a belt"
+                ));
+            }
         }
         let mut primaries: Vec<&str> = self
             .weapons
@@ -1734,10 +1683,8 @@ impl TankSpec {
         for (name, weapon) in &self.weapons {
             requirements.push((format!("weapons[\"{name}\"].fire"), &weapon.fire));
             requirements.push((format!("weapons[\"{name}\"].load"), &weapon.load));
-            if let FireCycle::Single(Racks {
-                refill: Some(refill),
-                ..
-            }) = &weapon.fire_cycle
+            if let FireCycle::Single(racks) = &weapon.fire_cycle
+                && let Some(refill) = racks.refill()
             {
                 requirements.push((
                     format!("weapons[\"{name}\"].fire_mode.refill.by"),
@@ -1904,19 +1851,8 @@ impl TankSpec {
     /// offending weapon. Called as a tank's folder is read (`bake::certify_sheet`).
     ///
     /// The rejections and their failure modes:
-    /// - `Automatic { belt_size: 0 }` — a permanently dry belt: the swap timer is only armed *inside*
-    ///   `fire()`, which a dry belt blocks, so the weapon can never fire *or* swap. Bricked.
-    /// - Negative or unrepresentable authored delays are refused while deserializing `WeaponSpec`.
-    /// - A mount whose fire mode and its gun's mechanism disagree (a belt on a single-shot gun, a
-    ///   `tracer_every` on a single-shot mount, none on a belt): `fire_cycle` refuses the pair.
-    /// - A recoil stop (`RecoilSpec::max_length`) that is not finite and positive: a NaN stop
-    ///   compares false and never holds the barrel, and one at or ahead of battery leaves no stroke.
-    /// - A recoil spring the live barrel cannot integrate: a kick or stiffness that is not finite
-    ///   and positive, a damping that is not finite and non-negative.
-    /// - A load, refill or belt swap reaches validation only after parsing into a checked tick span
-    ///   of at least one tick.
-    /// - Places that do not hold the usual load, or that no loader could work through
-    ///   (`check_racks`).
+    /// - A weapon that cannot be loaded, fired or recoil ([`WeaponSpec::checked`]); its delays and
+    ///   its gun's mechanism are refused before, while deserializing `WeaponSpec`.
     /// - Hull or turret body data (mass, inertia extents) that is not finite and positive.
     ///
     /// The gun's own numbers are the gun registry's to refuse (`crate::guns`): a cyclic rate that is
@@ -2416,7 +2352,7 @@ TankSpec(
             ),
             recoil: (kick: 10.0, stiffness: 90.0, damping: 14.0, max_length: (0.5, Fixture("fixture"))),
             fire: [Gunner, Breech],
-            load: [Gunner],
+            load: [Driver],
         ),
         "MG": (
             trigger: Secondary,
@@ -2651,14 +2587,14 @@ TankSpec(
             FireCycle::Single(racks) => (
                 FireMode::Single {
                     places: racks
-                        .groups
+                        .groups()
                         .iter()
                         .map(|group| PlacesFile {
                             count: Sourced(group.places),
                             load_secs: Sourced(f64::from(group.load.secs())),
                         })
                         .collect(),
-                    refill: racks.refill.as_ref().map(|refill| RefillFile {
+                    refill: racks.refill().map(|refill| RefillFile {
                         secs: Sourced(f64::from(refill.span.secs())),
                         by: refill.by.clone(),
                     }),
@@ -2704,12 +2640,11 @@ TankSpec(
         }
     }
 
-    /// The fixture sheet with its `base` mount cloned as a `Secondary` "Phantom" (the fixture's
-    /// cannon stays its one `Primary`) and edited by `edit`, validated; the error as text.
+    /// The fixture sheet with its `base` mount renamed "Phantom" and edited by `edit`, validated;
+    /// the error as text.
     fn with_phantom(base: &str, edit: impl FnOnce(&mut WeaponSpec)) -> Result<(), String> {
         let mut spec = fixture();
-        let mut weapon = spec.weapons[base].clone();
-        weapon.trigger = Trigger::Secondary;
+        let mut weapon = spec.weapons.remove(base).expect("a mount of the fixture");
         edit(&mut weapon);
         spec.weapons.insert("Phantom".to_string(), weapon);
         spec.validate().map(|_| ()).map_err(|err| err.to_string())
@@ -2722,7 +2657,6 @@ TankSpec(
             .map(|round| StowageEntry {
                 round: (*round).to_owned(),
                 count: Sourced(count),
-                most: None,
             })
             .collect()
     }
@@ -2846,22 +2780,15 @@ TankSpec(
     }
 
     /// `validate()` rejects each silently-bricked `FireMode` value, and its error names the weapon.
-    /// The legal edge cases (tracerless belt, instant reloads) must still pass. Guards ADR-0011's
+    /// A tracerless belt is legal and must still pass. Guards ADR-0011's
     /// fail-fast: a weapon that parses but can never fire/cycle must be a hard load error, not a
     /// dead gun discovered mid-match.
     #[test]
     fn validate_rejects_bricked_fire_modes() {
-        // Swap one bad weapon at a time into an otherwise-valid sheet: a single-shot mode on the
-        // single-shot mount's gun, a belt on the belt-fed one's.
-        let with_weapon = |name: &str, mode: FireMode| {
+        let with_belt = |name: &str, mode: FireMode| {
             let mut spec = fixture();
-            let base = match mode {
-                FireMode::Single { .. } => "Cannon",
-                FireMode::Automatic { .. } => "MG",
-            };
-            let mut weapon = raw_weapon(base);
+            let mut weapon = raw_weapon("MG");
             weapon.fire_mode = mode;
-            weapon.trigger = Trigger::Secondary;
             spec.weapons.insert(
                 name.to_string(),
                 WeaponSpec::try_from(weapon).expect("valid fixture durations"),
@@ -2870,7 +2797,7 @@ TankSpec(
         };
 
         // A 0-round belt: never fires or swaps.
-        let bad = with_weapon(
+        let bad = with_belt(
             "Bricked",
             FireMode::Automatic {
                 belt_size: 0,
@@ -2937,7 +2864,7 @@ TankSpec(
         }
 
         // Legal edge: a tracerless stealth belt (tracer_every: 0) passes.
-        let mut stealth = with_weapon(
+        let mut stealth = with_belt(
             "Stealth",
             FireMode::Automatic {
                 belt_size: 150,
@@ -2958,56 +2885,37 @@ TankSpec(
         );
     }
 
-    /// The loading law relies on what the sheet's gate admits: it indexes the first group, moves
-    /// shells only where somebody refills, and puts every shell somewhere. Each refusal names the
-    /// field to fix.
+    /// The fixture's cannon with its ready places refilled `by` somebody else.
+    fn refilled_by(weapon: &mut WeaponSpec, by: Requirement) {
+        let FireCycle::Single(racks) = &weapon.fire_cycle else {
+            panic!("fixture: the cannon is loaded by hand");
+        };
+        let span = racks.refill().expect("fixture: a refill").span;
+        let racks = Racks::new(racks.groups().to_vec(), Some(Refill { span, by }));
+        weapon.fire_cycle = FireCycle::Single(racks.expect("the fixture's groups"));
+    }
+
+    /// What the loading law and its display rely on beyond the places themselves
+    /// ([`Racks::new`]): every shell has a place, whoever refills is free while the gun is loaded
+    /// and busy while it is not, a belt is of one round, and one gun has shells. Each refusal names
+    /// the field to fix.
     #[test]
-    fn places_the_loading_law_cannot_work_with_are_refused() {
-        type Edit = fn(&mut WeaponSpec);
-        fn racks(weapon: &mut WeaponSpec) -> &mut Racks {
-            match &mut weapon.fire_cycle {
-                FireCycle::Single(racks) => racks,
-                FireCycle::Automatic { .. } => panic!("fixture: the cannon is loaded by hand"),
-            }
-        }
-        let cases: [(&str, &str, Edit); 12] = [
-            ("Cannon", "places: 0 groups", |weapon| {
-                racks(weapon).groups.clear();
-            }),
-            ("Cannon", "places[1].count", |weapon| {
-                racks(weapon).groups[1].places = 0;
-            }),
-            ("Cannon", "places[1].load_secs", |weapon| {
-                let racks = racks(weapon);
-                racks.groups[1].load = racks.groups[0].load;
-            }),
-            ("Cannon", "refill is missing", |weapon| {
-                racks(weapon).refill = None;
-            }),
-            ("Cannon", "refill is authored for one group", |weapon| {
-                racks(weapon).groups.truncate(1);
-            }),
+    fn a_mount_the_loading_law_cannot_serve_is_refused() {
+        let cases: [(&str, &str, fn(&mut WeaponSpec)); 5] = [
             ("Cannon", "refill.by names Gunner", |weapon| {
-                let refill = racks(weapon).refill.as_mut().expect("fixture: a refill");
-                refill.by = vec![Group::Single(Part::Gunner)];
+                refilled_by(weapon, vec![Group::Single(Part::Gunner)]);
+            }),
+            ("Cannon", "refill.by names Commander", |weapon| {
+                refilled_by(weapon, vec![Group::Single(Part::Commander)]);
             }),
             ("Cannon", "56 shells for 55 places", |weapon| {
                 weapon.stowage[0].count = Sourced(46);
             }),
-            ("Cannon", "its most is 39", |weapon| {
-                weapon.stowage[0].most = Some(Sourced(39));
-            }),
-            ("Cannon", "a most is a limit", |weapon| {
-                weapon.stowage[0].most = Some(Sourced(55));
-            }),
-            ("Cannon", "at most", |weapon| {
-                weapon.stowage = vec![weapon.stowage[0].clone(); MAX_WEAPON_ROUNDS + 1];
+            ("Cannon", "a second gun with shells", |weapon| {
+                weapon.trigger = Trigger::Secondary;
             }),
             ("MG", "a belt is of one round", |weapon| {
                 weapon.stowage = stowage(&["7.9mm_AP", "another"], 1);
-            }),
-            ("MG", "a belt has none", |weapon| {
-                weapon.stowage[0].most = Some(Sourced(1));
             }),
         ];
         for (base, named, edit) in cases {
@@ -3737,7 +3645,8 @@ TankSpec(
             .weapons
             .get_mut("Cannon")
             .expect("the fixture's cannon")
-            .load = vec![Group::Single(Part::Loader)];
+            .load
+            .push(Group::Single(Part::Loader));
         let err = unprovided.validate().unwrap_err().to_string();
         assert!(
             err.contains("weapons[\"Cannon\"].load") && err.contains("Loader"),
@@ -3783,25 +3692,31 @@ TankSpec(
     /// proves the refusal is the coefficient's.
     #[test]
     fn validate_refuses_a_member_coefficient_outside_a_share() {
-        let with_load_coefficient = |coefficient: f32| {
-            let mut spec = fixture();
-            spec.weapons
-                .get_mut("Cannon")
-                .expect("the fixture's cannon")
-                .load = vec![Group::Graded(GradedGroup::Backup(vec![(
-                coefficient,
-                vec![Part::Gunner],
-            )]))];
-            spec.validate()
+        let driver = |coefficient: f32| {
+            let members = vec![(coefficient, vec![Part::Driver])];
+            vec![Group::Graded(GradedGroup::Backup(members))]
         };
-        for coefficient in [0.0, 1.5, f32::NAN] {
-            let err = with_load_coefficient(coefficient).unwrap_err().to_string();
-            assert!(
-                err.contains("weapons[\"Cannon\"].load") && err.contains("(0, 1]"),
-                "{coefficient}: {err}"
-            );
+        let edits: [(&str, fn(&mut WeaponSpec, Requirement)); 2] = [
+            ("load", |weapon, by| weapon.load = by),
+            ("fire_mode.refill.by", refilled_by),
+        ];
+        for (field, edit) in edits {
+            let with = |coefficient: f32| {
+                let mut spec = fixture();
+                let cannon = spec.weapons.get_mut("Cannon");
+                edit(cannon.expect("the fixture's cannon"), driver(coefficient));
+                spec.validate()
+            };
+            for coefficient in [0.0, 1.5, f32::NAN] {
+                let err = with(coefficient).unwrap_err().to_string();
+                let field = format!("weapons[\"Cannon\"].{field}");
+                assert!(
+                    err.contains(&field) && err.contains("(0, 1]"),
+                    "{coefficient}: {err}"
+                );
+            }
+            with(1.0).expect("a full ceiling is a share");
         }
-        with_load_coefficient(1.0).expect("a full ceiling is a share");
     }
 
     /// A capability the sheet does not key would read as unavailable to every consumer, so

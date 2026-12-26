@@ -2,8 +2,8 @@
 // pile of ready shells beside it and the machine guns' bars over it (`.agents/docs/design/loading.md`).
 // Lengths are UI pixels, opacities are blended in linear light.
 (
-    ink_srgb: ((0.957, 0.945, 0.910), Taste("loading display: warm white")),
-    amber_srgb: ((0.941, 0.710, 0.271), Taste("loading display: the slow part of a load, and the crew's work beside the gun")),
+    ink: ((0.957, 0.945, 0.910), Taste("loading display: warm white")),
+    amber: ((0.941, 0.710, 0.271), Taste("loading display: the slow part of a load, and the crew's work beside the gun")),
     rim: (0.70, Taste("loading display: how dark the rim of every line and shape is, to read over sky and snow")),
     rim_px: (1.2, Taste("loading display: how far the rim reaches past a line")),
     edge_px: (1.0, Taste("loading display: the outline of an empty place")),
@@ -41,11 +41,12 @@
     card: (
         bottom_px: (30.0, Taste("shell card: clear of the crew row")),
         side_px: (20.0, Taste("shell card in the sight: clear of the right edge, beside the glass")),
-        least_px: (176.0, Taste("shell card: the width of two kinds")),
+        least_kinds: (2, Taste("shell card: at least as wide as with this many kinds")),
         height_px: (62.0, Taste("shell card: an icon and its mark")),
         inset_px: (8.0, Taste("shell card: its corners, and what it keeps clear at its sides")),
         cell_px: (80.0, Taste("shell card: from one kind to the next")),
-        backing_srgba: ((0.047, 0.055, 0.059, 0.72), Taste("shell card: dark enough for the counts, the world still shows")),
+        backing: ((0.047, 0.055, 0.059), Taste("shell card: near black")),
+        backing_tone: (0.72, Taste("shell card: dark enough for the counts, the world still shows")),
         icon_at_px: ((25.0, 38.0), Taste("shell card: the icon's middle from its cell's corner")),
         icon_px: ((24.0, 53.0), Taste("shell card: the icon's picture, its shade included")),
         icon_unit_px: (1.2, Taste("shell card: the scale of the icons' outlines")),
@@ -69,8 +70,7 @@
     ),
     pile: (
         gap_px: (8.0, Taste("ready shells: the pile stands clear of the card")),
-        rows: (8, Taste("ready shells: as high as the card")),
-        row_px: (7.75, Taste("ready shells: as high as the card")),
+        rows: (8, Taste("ready shells: this many over one another, as high as the card")),
         columns: (3, Taste("ready shells: at most this many columns, then a number")),
         column_px: (24.3, Taste("ready shells: from one column to the next")),
         fading: (5, Taste("ready shells: how many fade out where more lie behind them")),

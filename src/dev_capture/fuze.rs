@@ -197,22 +197,20 @@ fn select_on_hud(
         };
         let index = u8::try_from(index).expect("WeaponSpec admission bounds round indices to u8");
         let state = &mut gate.weapons[slot.0];
-        // The shell stays in the gun, so no crew's rate enters.
-        if let Some(next) = state.picked(weapon, crate::sim_tick::SimTick::new(0), index, |_| 0.0) {
-            *state = next;
+        if state.next() != index {
+            // The shell stays in the gun, so no crew's rate enters.
+            let now = crate::sim_tick::SimTick::new(0);
+            *state = state
+                .picked(weapon, now, index, |_| 0.0)
+                .expect("the capture's tank still has the round it shows");
         }
+        assert_eq!(state.next(), index, "a pick marks the next load");
         let picks = &mut fuzes.weapons[slot.0];
-        for _ in weapon.rounds[usize::from(index)].fuze_modes() {
-            if picks.mode(&weapon.rounds, index) == Some(cue.round.fuze_mode) {
-                break;
-            }
-            picks.toggle(&weapon.rounds, index);
+        while picks.mode(index) != cue.round.fuze_mode {
+            *picks = picks
+                .toggled(&weapon.rounds, index)
+                .expect("the cue's mode is one its round's fuze lists");
         }
-        assert_eq!(
-            picks.mode(&weapon.rounds, index),
-            Some(cue.round.fuze_mode),
-            "the game's damage-model cue and its matching HUD round resolve the same registry modes"
-        );
     }
 }
 

@@ -22,7 +22,7 @@ use super::loading::{WeaponGate, WeaponGateState};
 use super::model::{
     CommanderView, EngineSound, FuzePicks, Gun, GunBarrel, Hull, HullBody, Muzzle, Rig, Roadwheel,
     TankRoot, TankServos, TankSim, TankViews, TrackSide, Turret, TurretBody, Weapon, WeaponFuzes,
-    WeaponIndex, WeaponState, explicit_mass,
+    WeaponIndex, WeaponSlots, WeaponState, explicit_mass,
 };
 use super::servo::{ServoCommand, ServoIndex, ServoMechanism, ServoRest, ServoSpec};
 use super::view::SimParts;
@@ -224,7 +224,7 @@ impl Body {
                 rest: ServoRest(geometry.nodes[index].transform.rotation),
             })
             .collect();
-        let weapons = rig
+        let weapons: Vec<_> = rig
             .weapon_entries
             .iter()
             .zip(&rig.weapon_nodes)
@@ -327,7 +327,9 @@ impl Body {
                     .collect(),
             },
             fuzes: WeaponFuzes {
-                weapons: vec![FuzePicks::default(); spec.weapons.len()],
+                weapons: (weapons.iter())
+                    .map(|entry| FuzePicks::of(&entry.weapon.rounds))
+                    .collect(),
             },
             servos: TankServos::for_count(spec.servos.len()),
         };
@@ -437,6 +439,17 @@ impl Body {
             .iter()
             .map(|state| state.current())
             .collect()
+    }
+
+    /// Its weapons in slot order, each but for its barrel entity.
+    pub(crate) fn weapons(&self) -> impl ExactSizeIterator<Item = &Weapon> {
+        self.weapons.iter().map(|entry| &entry.weapon)
+    }
+
+    /// What each weapon starts a life with, for a root a test puts on the wire by hand.
+    #[cfg(test)]
+    pub(crate) fn weapon_state(&self) -> (WeaponGate, WeaponFuzes) {
+        (self.authority.gate.clone(), self.authority.fuzes.clone())
     }
 
     /// The authority root's simulation state, inserted with `Tank` before the root can replicate
@@ -599,6 +612,11 @@ impl Body {
                 gun: members[self.gun],
                 muzzle: members[self.muzzle],
             },
+            WeaponSlots(
+                (self.weapons.iter())
+                    .map(|weapon| members[weapon.muzzle])
+                    .collect(),
+            ),
             SimParts(
                 self.nodes
                     .iter()

@@ -1022,9 +1022,10 @@ mod tests {
         let rounds = ["88mm_APHE_ring", "88mm_HE"]
             .map(|key| crate::tank::WeaponRound::resolve(key).expect("a shipped round"));
         let fuzed = &rounds[1];
-        let mut picks = crate::tank::FuzePicks::default();
-        picks.toggle(&rounds, 1);
-        let picked = picks.mode(&rounds, 1).expect("round 1 is listed");
+        let picked = crate::tank::FuzePicks::of(&rounds)
+            .toggled(&rounds, 1)
+            .expect("fixture: a fuze with several modes")
+            .mode(1);
         let picked_delay = fuzed.fuze_modes()[usize::from(picked)].delay_s;
 
         let mut world = World::new();
