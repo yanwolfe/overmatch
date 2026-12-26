@@ -252,6 +252,9 @@ pub(crate) fn booted_sim_on(world: Option<crate::terrain_grid::HeightGrid>) -> B
 
 /// Fixture: an uninterrupted plane tilted along Z. Its declared height interval encloses
 /// both ends, so the admitted map floor is below the whole surface for either slope sign.
+/// Resolution: 16 m cells. On one cell a kilometre wide, the contact of a sliding tank's stop kicks
+/// the hull off the plane now and then (MEASURED on 41° gravel: 7.5 m/s to 1.3 in a quarter of a
+/// second; none on 16 m or 1 m cells).
 pub(crate) fn driving_plane(angle: f32) -> crate::terrain_grid::HeightGrid {
     let base = crate::terrain_grid::FIXTURE_EXTENT;
     let height = base.half_extent() * angle.tan();
@@ -261,7 +264,11 @@ pub(crate) fn driving_plane(angle: f32) -> crate::terrain_grid::HeightGrid {
         height_span_m: (2.0 * height.abs()).max(base.height_span_m),
         ..base
     };
-    crate::terrain_grid::HeightGrid::new(vec![height, height, -height, -height].into(), 2, extent)
+    let nodes = 65;
+    let samples: Vec<f32> = (0..nodes * nodes)
+        .map(|node| height * (1.0 - 2.0 * (node / nodes) as f32 / (nodes - 1) as f32))
+        .collect();
+    crate::terrain_grid::HeightGrid::new(samples.into(), nodes, extent)
 }
 
 /// Analytical driving worlds declare an empty placement as well as their surface. Unrelated
