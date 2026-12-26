@@ -275,20 +275,15 @@ impl LinkTemplate {
                 lods.push(pair.map(|shoe| meshes.add(shoe)));
             }
         }
-        let pin = |name: &str| {
-            (glb.named_nodes.get(name).and_then(|node| nodes.get(node)))
-                .expect("`verify_template_document` refuses a view glb without both pin markers")
-                .transform
-                .translation
-        };
         // Pins cannot locate the shoe laterally. `RigGeom` measures its lateral bias from
         // `Link_Box` and the pin plane; at unit scale that difference is already in mesh units.
         let shoe_offset = gear.shoe_center_offset();
+        let pins = gear.model.pins;
         let template = Self {
             mesh,
             lods,
             material,
-            frame: frames(pin(PIN_START_NODE), pin(PIN_END_NODE), shoe_offset),
+            frame: frames(pins.start, pins.end, shoe_offset),
             chain,
         };
         super::belt_draw::certify_template(&template, gear.link_count, meshes);

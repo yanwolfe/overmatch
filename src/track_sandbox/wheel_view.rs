@@ -12,8 +12,8 @@
 //! # What is here, and what is not
 //!
 //! The PHASE LAW is not here. Which angle a road wheel, an idler or a sprocket must carry for a
-//! given belt travel — the three rolling radii, the sprocket's tooth lock, the tooth-tip phase
-//! measured off the mesh, and the pose composition that survives a baked flip — all lives in
+//! given belt travel — the three rolling radii, the sprocket's tooth lock and its seat under the
+//! first shoe, and the pose composition that survives a baked flip — all lives in
 //! [`crate::track::gear_phase`], shared verbatim with the game's `track::view`. Read that module for
 //! the derivation and its receipts; what follows is only what BINDING the sandbox's scene needs.
 //!
@@ -50,7 +50,7 @@
 
 use bevy::prelude::*;
 
-use crate::track::gear_phase::{GearFrame, hull_from_parent, spin_angle, tooth_angle};
+use crate::track::gear_phase::{GearFrame, hull_from_parent, spin_angle, sprocket_angle};
 
 use super::{Hull, ONE_HULL, Side, StationAddress, Suspension, VizLayers};
 use crate::kind::Kind;
@@ -99,9 +99,9 @@ pub(super) struct GearNode {
     frame: GearFrame,
     /// Road wheels only: the suspension station whose `dy` this node rides.
     station: Option<Entity>,
-    /// Sprockets only: the side-plane angle at which this mesh carries a tooth TIP in its authored
-    /// rest pose, from the tank sheet. Unused by the rolling roles.
-    tooth_tip: f32,
+    /// Sprockets only: the sheet's place for the list's first shoe on the resting sprocket. Unused by
+    /// the rolling roles.
+    first_shoe: f32,
     /// A roadwheel's authored rolling radius; unused for hull-fixed roles.
     rolling_radius: f32,
 }
@@ -177,7 +177,7 @@ fn bind_gear_nodes(
         } else {
             None // Hull-fixed sprockets and idlers have no suspension travel.
         };
-        let tooth_tip = sheet.track.sprocket.tooth_tip_rad.get(side);
+        let first_shoe = sheet.track.sprocket.first_shoe_rad.get(side);
         let rolling_radius = if role == GearRole::Road {
             (sheet.roadwheels.iter())
                 .find(|wheel| wheel.node == name.as_str())
@@ -193,7 +193,7 @@ fn bind_gear_nodes(
                 role,
                 frame,
                 station,
-                tooth_tip,
+                first_shoe,
                 rolling_radius,
             },
             // EXPLICIT, never `Inherited`: the `2` layer is the running gear's own switch, and it
@@ -249,7 +249,7 @@ fn drive_running_gear(
             ),
             GearRole::Sprocket => (
                 0.0,
-                tooth_angle(
+                sprocket_angle(
                     travel,
                     geom.pitch,
                     geom.teeth,
@@ -257,7 +257,7 @@ fn drive_running_gear(
                     // count live, which moves the sprocket's pitch circle and with it the tangent
                     // point zero phase seats pin 0 on.
                     geom.belt_origin_angle(node.side),
-                    node.tooth_tip,
+                    node.first_shoe,
                 ),
             ),
             // WRAPPED, not rolled over, so it turns at the pin line (see the module doc).

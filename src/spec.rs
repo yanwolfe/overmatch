@@ -778,15 +778,18 @@ pub struct ViewSpec {
     pub requires: Requirement,
 }
 
-/// The track's declared construction: links, wheel moments, contact radii, pin planes,
-/// articulation and tooth datums, plus ride and powertrain models. The sim artifact supplies
+/// The track's declared construction: shoes, links, wheel moments, contact radii, pin planes,
+/// articulation and the sprocket's datum, plus ride and powertrain models. The sim artifact supplies
 /// pin pitch, shoe dimensions and declared axle positions (see [`crate::track::rig_geom`]).
 /// Solver resolution belongs to the implementation; physical facts belong to this sheet.
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct TrackSpec {
-    /// Hull-local X placement of the common shoe template's pin line on each side (m).
+    /// Hull-local X placement of the shoes' common pin line on each side (m).
     pub pin_plane_x: SideValues,
+    /// The shoes the belt repeats, in belt order: material link `m` wears shoe `m mod n` of the `n`
+    /// listed. A name may repeat, for a shoe that comes round more than once a repeat.
+    pub shoes: Vec<ShoeSpec>,
     /// The `assets/materials/materials.ron` row the links are of. Its friction is the track's side
     /// of every contact pair ([`Self::friction`]): the belt on the ground or a piece, and the bump
     /// stops and side plates. The bake refuses a row that states none (`L2.SPEC`).
@@ -813,7 +816,44 @@ pub struct TrackSpec {
     pub suspension: SuspensionSpec,
 }
 
+/// One shoe of [`TrackSpec::shoes`], by its nodes in the model file. The pins are named, since
+/// nothing else tells a shoe's start from its end.
+#[derive(Deserialize, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ShoeSpec {
+    /// The shoe's mesh node.
+    pub node: String,
+    /// The marker on the pin it shares with the NEXT link, a direct child of `node`.
+    pub pin_start: String,
+    /// The marker on the pin it shares with the previous link, a direct child of `node`.
+    pub pin_end: String,
+}
+
 impl TrackSpec {
+    /// The list closes on itself around the belt and around the sprocket. DERIVED: link `m` starts
+    /// `m` pitches along the loop plus the travel, and a place on the sprocket turns one tooth a
+    /// pitch, so on circuit `c` place `k` meets the links `m = k + link_count * c` modulo the teeth.
+    /// It meets one shoe of the list for ever exactly when the list's length divides both counts.
+    fn check_shoe_repeat(&self) -> Result<(), String> {
+        let repeat = self.shoes.len();
+        if repeat == 0 {
+            return Err("track.shoes must list at least one shoe; name the model's shoe node and its two pin markers".into());
+        }
+        if !self.link_count.is_multiple_of(repeat) {
+            return Err(format!(
+                "track.shoes repeats every {repeat} links, and track.link_count {} is no multiple of that, so the pattern breaks where the belt closes; correct the count or the list",
+                self.link_count
+            ));
+        }
+        if !(self.sprocket.teeth as usize).is_multiple_of(repeat) {
+            return Err(format!(
+                "track.shoes repeats every {repeat} links, and track.sprocket.teeth {} is no multiple of that, so a tooth meets another shoe on each turn; correct the count or the list",
+                self.sprocket.teeth
+            ));
+        }
+        Ok(())
+    }
+
     /// The friction every surface of this track brings to a contact: its substance's row under the
     /// one pair rule. A failure is a bug: the bake refuses a sheet whose track substance the
     /// registry gives no friction for (`bake::collider_substances`).
@@ -1136,8 +1176,10 @@ pub struct SprocketSpec {
     /// I / pitch_radius^2, with the chord-exact pitch radius from the declared teeth and pin pitch.
     pub(crate) spin_inertia_kgm2: Sourced<SideValues>,
     pub teeth: u32,
-    /// Hull side-plane angle of a reference tooth tip at the authored rest pose (rad).
-    pub tooth_tip_rad: SideValues,
+    /// The place on the sprocket that the gear law lays on the middle of the FIRST shoe of
+    /// [`TrackSpec::shoes`]: its hull side-plane angle at the model's rest pose (rad). A place whole
+    /// repeats of the list away, in teeth, serves as well.
+    pub first_shoe_rad: SideValues,
     /// The model nodes of the two sprocket meshes, one per side: the view nodes the belt's tooth
     /// lock turns.
     pub nodes: SideNodes,
@@ -1332,6 +1374,8 @@ pub enum NodeRole {
     ShadowProxy,
     /// A roadwheel station, which carries its own wheel mesh.
     Roadwheel,
+    /// A shoe the belt repeats, or one of its pin markers.
+    Shoe,
     /// A weapon's bore or its recoiling barrel.
     Weapon,
     /// A crew viewpoint anchor.
@@ -1355,12 +1399,17 @@ pub struct NodeReference<'a> {
 }
 
 impl NodeRole {
-    /// Whether `crate::tank::rig_world_pose` composes through a node in this role. That composition
-    /// is rigid — position and rotation only — so such a node and every ancestor of it must be
-    /// authored at unit scale or the sim and the view disagree about where the part is.
+    /// Whether a node in this role is posed rigidly, position and rotation only: by
+    /// `crate::tank::rig_world_pose`, or as the belt lays its shoes. Such a node and every ancestor
+    /// of it must be authored at unit scale, or the sim and the view disagree about the part.
     pub(crate) fn rigid_pose(self) -> bool {
         match self {
-            Self::Servo | Self::Roadwheel | Self::Weapon | Self::View | Self::Assembly => true,
+            Self::Servo
+            | Self::Roadwheel
+            | Self::Shoe
+            | Self::Weapon
+            | Self::View
+            | Self::Assembly => true,
             Self::Volume | Self::Collider | Self::ShadowProxy => false,
         }
     }
@@ -1373,7 +1422,7 @@ impl TankSpec {
         avian3d::prelude::AngularInertia::from_shape(&Cuboid::new(x, y, z), self.mass)
     }
 
-    /// Every contact consumer receives authored finite dimensions and a finite tooth frame.
+    /// Every contact consumer receives authored finite dimensions and a finite sprocket datum.
     fn check_running_gear_contacts(&self) -> Result<(), BevyError> {
         for (index, wheel) in self.roadwheels.iter().enumerate() {
             let tread = &wheel.tread;
@@ -1402,8 +1451,8 @@ impl TankSpec {
             if !radius.is_finite() || radius <= 0.0 {
                 return Err(format!("track.idler.radius.{side:?} must be finite and positive; author the contact radius in metres").into());
             }
-            if !self.track.sprocket.tooth_tip_rad.get(side).is_finite() {
-                return Err(format!("track.sprocket.tooth_tip_rad.{side:?} must be finite; author the rest tooth datum in hull-side-plane radians").into());
+            if !self.track.sprocket.first_shoe_rad.get(side).is_finite() {
+                return Err(format!("track.sprocket.first_shoe_rad.{side:?} must be finite; author the first shoe's place on the resting sprocket in hull-side-plane radians").into());
             }
         }
         Ok(())
@@ -1715,6 +1764,24 @@ impl TankSpec {
                 format!("roadwheels[{index}].node"),
             )
         }));
+        let shoes = &self.track.shoes;
+        for (index, shoe) in shoes.iter().enumerate() {
+            // A shoe that comes round again names no new node: one missing object is one finding.
+            if shoes[..index].contains(shoe) {
+                continue;
+            }
+            for (part, node) in [
+                ("node", &shoe.node),
+                ("pin_start", &shoe.pin_start),
+                ("pin_end", &shoe.pin_end),
+            ] {
+                references.push(at(
+                    NodeRole::Shoe,
+                    node,
+                    format!("track.shoes[{index}].{part}"),
+                ));
+            }
+        }
         for (name, weapon) in &self.weapons {
             references.push(at(
                 NodeRole::Weapon,
@@ -1852,6 +1919,7 @@ impl TankSpec {
         if t.sprocket.teeth < 3 {
             return Err("track.sprocket.teeth must be >= 3 to form a pin polygon".into());
         }
+        t.check_shoe_repeat()?;
         let turret = &self.turret;
         self.check_rig()?;
         // The hull's and the turret's body data: `Mass` and the cuboid `AngularInertia` are built
@@ -2053,7 +2121,7 @@ mod tests {
     }
 
     /// Each declared contact datum is refused at the sheet edge; the running gear and view
-    /// rely on finite radii, nonempty tread surfaces and a finite reference-tooth frame.
+    /// rely on finite radii, nonempty tread surfaces and a finite sprocket datum.
     #[test]
     fn running_gear_contact_data_has_a_complete_domain() {
         let mut spec = fixture();
@@ -2097,12 +2165,79 @@ mod tests {
                 .contains("idler.radius")
         );
         let mut spec = fixture();
-        spec.track.sprocket.tooth_tip_rad.right = f32::INFINITY;
+        spec.track.sprocket.first_shoe_rad.right = f32::INFINITY;
         assert!(
             spec.validate()
                 .unwrap_err()
                 .to_string()
-                .contains("tooth_tip_rad")
+                .contains("first_shoe_rad")
+        );
+    }
+
+    /// FIXTURE DATA: the fixture sheet with one shoe per name, its pins named after it.
+    fn listing(names: &[&str]) -> TankSpec {
+        let mut spec = fixture();
+        spec.track.shoes = (names.iter())
+            .map(|name| ShoeSpec {
+                node: (*name).to_owned(),
+                pin_start: format!("{name}_Start"),
+                pin_end: format!("{name}_End"),
+            })
+            .collect();
+        spec
+    }
+
+    /// A list whose length does not divide the links breaks where the belt closes; one that does not
+    /// divide the teeth puts another shoe on a tooth at each turn. The belt's draw and the gear law
+    /// rely on both, so the sheet is refused by field. A name may repeat.
+    #[test]
+    fn a_shoe_list_closes_on_the_belt_and_on_the_sprocket() {
+        let verdict = |names: &[&str], links: usize, teeth: u32| {
+            let mut spec = listing(names);
+            spec.track.link_count = links;
+            spec.track.sprocket.teeth = teeth;
+            (spec.validate().map(|_| ())).map_err(|fault| fault.to_string())
+        };
+        for (names, links, teeth) in [
+            (vec!["A"], 79, 17),
+            (vec!["A", "B"], 80, 16),
+            (vec!["A", "A", "A", "S"], 80, 16),
+        ] {
+            assert_eq!(verdict(&names, links, teeth), Ok(()), "{names:?}");
+        }
+        for (names, links, teeth, field) in [
+            (vec![], 80, 16, "track.shoes must list"),
+            (vec!["A", "B"], 81, 16, "track.link_count 81"),
+            (vec!["A", "B"], 80, 17, "track.sprocket.teeth 17"),
+        ] {
+            let fault = verdict(&names, links, teeth).expect_err("the list does not close");
+            assert!(
+                fault.contains(field) && fault.contains("track.shoes"),
+                "{fault}"
+            );
+        }
+    }
+
+    /// The bake and the Blender lint look for each node the list names, a shoe's pins included, and
+    /// report a missing one once however often its shoe comes round.
+    #[test]
+    fn every_listed_shoe_names_its_nodes_once() {
+        let spec = listing(&["A", "A", "S"]);
+        let references = spec.node_references();
+        let shoes: Vec<(&str, &str)> = (references.iter())
+            .filter(|reference| reference.role == NodeRole::Shoe)
+            .map(|reference| (reference.field.as_str(), reference.node))
+            .collect();
+        assert_eq!(
+            shoes,
+            [
+                ("track.shoes[0].node", "A"),
+                ("track.shoes[0].pin_end", "A_End"),
+                ("track.shoes[0].pin_start", "A_Start"),
+                ("track.shoes[2].node", "S"),
+                ("track.shoes[2].pin_end", "S_End"),
+                ("track.shoes[2].pin_start", "S_Start"),
+            ]
         );
     }
 
@@ -2122,12 +2257,13 @@ TankSpec(
     gunner_yaw: Some("Turret_Yaw"),
     track: (
         pin_plane_x: (left: -1.3, right: 1.3),
+        shoes: [(node: "Shoe", pin_start: "Shoe_Start", pin_end: "Shoe_End")],
         substance: "TrackSteel",
         link_count: 80,
         link_mass: (20.0, Fixture("fixture link assembly")),
         hinge_torque: 30.0,
         link_angle: (inward_deg: 40.0, outward_deg: 18.0),
-        sprocket: (spin_inertia_kgm2: ((left: 4.0, right: 4.0), Fixture("fixture sprockets")), teeth: 16, tooth_tip_rad: (left: 0.0, right: 0.0), nodes: (left: "Sprocket_L", right: "Sprocket_R")),
+        sprocket: (spin_inertia_kgm2: ((left: 4.0, right: 4.0), Fixture("fixture sprockets")), teeth: 16, first_shoe_rad: (left: 0.0, right: 0.0), nodes: (left: "Sprocket_L", right: "Sprocket_R")),
         idler: (spin_inertia_kgm2: ((left: 4.0, right: 4.0), Fixture("fixture idlers")), radius: (left: 0.4, right: 0.4), nodes: (left: "Idler_L", right: "Idler_R")),
         powertrain: (
             transmission: (
@@ -3469,6 +3605,11 @@ TankSpec(
     #[test]
     fn a_sheet_omitting_a_required_field_does_not_parse() {
         for (field, authored, kept) in [
+            (
+                "shoes",
+                "shoes: [(node: \"Shoe\", pin_start: \"Shoe_Start\", pin_end: \"Shoe_End\")],",
+                "",
+            ),
             (
                 "drag_fraction",
                 "drag_fraction: (0.25, Fixture(\"fixture motoring drag\")),",

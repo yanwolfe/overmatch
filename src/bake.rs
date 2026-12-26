@@ -20,7 +20,7 @@ use crate::track::transmission::TransmissionParams;
 
 mod embedding;
 #[cfg(test)]
-mod fixture;
+pub(crate) mod fixture;
 /// The one finding shape every stage of the asset door emits.
 mod report;
 
@@ -2558,6 +2558,9 @@ mod tests {
                 ("colliders", "Proxy"),
                 ("roadwheels[0].node", "Station_L"),
                 ("roadwheels[1].node", "Station_R"),
+                ("track.shoes[0].node", "Shoe"),
+                ("track.shoes[0].pin_end", "Shoe_End"),
+                ("track.shoes[0].pin_start", "Shoe_Start"),
                 ("weapons[\"Main\"].muzzle", "Muzzle"),
                 ("weapons[\"Main\"].barrel", "Recoil"),
                 ("views[Commander].node", "Sight"),

@@ -66,12 +66,13 @@ TankSpec(
     gunner_yaw: None,
     track: (
         pin_plane_x: (left: -1.0, right: 1.0),
+        shoes: [(node: "Link", pin_start: "Pin_Start", pin_end: "Pin_End")],
         substance: "RHA",
         link_count: 8,
         link_mass: (10.0, Derived("nominal link design: 20 kg/m linear mass x 0.5 m length = 10 kg")),
         hinge_torque: 1.0,
         link_angle: (inward_deg: 40.0, outward_deg: 10.0),
-        sprocket: (spin_inertia_kgm2: ((left: 4.0, right: 4.0), Derived("nominal rotating design: two 8 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 4 kg m^2")), tooth_tip_rad: (left: 0.0, right: 0.0), teeth: 9, nodes: (left: "Sprocket_L", right: "Sprocket_R")),
+        sprocket: (spin_inertia_kgm2: ((left: 4.0, right: 4.0), Derived("nominal rotating design: two 8 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 4 kg m^2")), first_shoe_rad: (left: 0.0, right: 0.0), teeth: 9, nodes: (left: "Sprocket_L", right: "Sprocket_R")),
         idler: (spin_inertia_kgm2: ((left: 4.0, right: 4.0), Derived("nominal rotating design: two 8 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 4 kg m^2")), radius: (left: 0.5, right: 0.5), nodes: (left: "Idler_L", right: "Idler_R")),
         powertrain: (
             transmission: (
@@ -268,6 +269,13 @@ def build(directory, library, defect):
         place(scene, name, cube(name), (offset, 0.0, 0.0), link(library, "Flesh"))
     for name, offset in (("Engine", -2.0), ("Transmission", -4.0)):
         place(scene, name, cube(name), (offset, 0.0, 0.0), link(library, "MildSteel"))
+    # The shoe the sheet lists, on its two pin markers.
+    shoe = place(scene, "Link", cube("Link"), (6.0, 0.0, 0.0), bpy.data.materials.new("Mat_Link"))
+    for name, offset in (("Pin_Start", -0.5), ("Pin_End", 0.5)):
+        marker = bpy.data.objects.new(name, None)
+        marker.parent = shoe
+        marker.location = (0.0, offset, 0.0)
+        scene.collection.objects.link(marker)
     if defect == "modifier":
         hull.modifiers.new(name="Bevel", type="BEVEL")
 

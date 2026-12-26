@@ -1,8 +1,9 @@
-//! Running-gear phase from belt travel and authored contact/tooth datums.
+//! Running-gear phase from belt travel and the sheet's contact and sprocket datums.
 //!
 //! Road wheels roll at their declared tread radius; wrapped idlers follow their pin circle.
-//! Sprockets turn one tooth per material link and seat the reference tooth declared in the tank
-//! sheet at half a tooth beyond the route origin. No view mesh can change those datums.
+//! Sprockets turn one tooth per material link, and lay the place the sheet declares
+//! ([`crate::spec::SprocketSpec::first_shoe_rad`]) on the middle of the list's first shoe. No view
+//! mesh can change those datums.
 
 use bevy::math::Affine3A;
 use bevy::prelude::*;
@@ -27,38 +28,46 @@ pub(crate) fn spin_angle(travel: f64, radius: f32) -> f32 {
     -(travel.rem_euclid(circumference) / f64::from(radius)) as f32
 }
 
-/// Where a tooth TIP must sit at belt travel `travel`: the side-plane angle (rad) of the tip that
-/// bisects the pin pair straddling the loop's arc-length origin.
+/// Where the middle of a first shoe lies on the sprocket at belt travel `travel`: the side-plane
+/// angle (rad) that link 0 carries round from the loop's arc-length origin.
 ///
-/// Two terms and no fitting: `origin` (the angle zero phase puts pin 0 at) `+ ½ tooth` (the rule
-/// itself) `+` one tooth per pitch of travel (the proven rate lock), wrapped per full REVOLUTION of
-/// the sprocket (`teeth × pitch` metres of belt) in `f64`. Increasing, because positive travel
-/// carries the belt counter-clockwise around the loop, and so around every wheel inside it, in the
-/// `(z, y)` side plane the angle is measured in.
-pub(crate) fn tooth_tip_angle(travel: f64, pitch: f32, teeth: u32, origin: f32) -> f32 {
+/// Two terms and no fitting: `origin` (the angle zero phase puts pin 0 at) `+ ½ tooth` (a link's
+/// middle, between its pins) `+` one tooth per pitch of travel (the rate lock), wrapped per full
+/// REVOLUTION of the sprocket (`teeth × pitch` metres of belt) in `f64`. Increasing, because
+/// positive travel carries the belt counter-clockwise around the loop, and so around every wheel
+/// inside it, in the `(z, y)` side plane the angle is measured in.
+///
+/// Each revolution lays another link here, always one that wears the list's first shoe: the sheet's
+/// shoe count divides both the links and the teeth (`TankSpec::validate`). Every whole tooth from
+/// here is the middle of some link, so a sprocket whose teeth stand between pins has its tips there.
+pub(crate) fn first_shoe_angle(travel: f64, pitch: f32, teeth: u32, origin: f32) -> f32 {
     let tooth = std::f32::consts::TAU / teeth as f32;
     let per_revolution = f64::from(pitch) * f64::from(teeth);
     let turn = (travel.rem_euclid(per_revolution) / per_revolution * std::f64::consts::TAU) as f32;
     origin + tooth / 2.0 + turn
 }
 
-/// Belt travel → sprocket node spin about the hull's lateral axis (rad): **put this mesh's own tooth
-/// tip where the rule wants a tip**.
+/// Belt travel → sprocket node spin about the hull's lateral axis (rad): **put the sprocket's
+/// declared place under the first shoe**.
 ///
-/// `mesh_tip` is where the mesh carries a tip at zero spin (the tank sheet); the target
-/// is [`tooth_tip_angle`]. A positive spin about the hull's `+x` DECREASES a side-plane angle, so
-/// the difference is taken tip-minus-target — the same flip [`spin_angle`] carries.
+/// `first_shoe` is where that place stands at zero spin (the tank sheet); the target is
+/// [`first_shoe_angle`]. A positive spin about the hull's `+x` DECREASES a side-plane angle, so the
+/// difference is taken place-minus-target — the same flip [`spin_angle`] carries.
 ///
-/// The tooth-per-pitch RATE is untouched by the calibration: only the target moves with travel, and
-/// it moves by exactly one tooth per pitch, so the spin does too. Any representative of `mesh_tip`
-/// modulo one tooth is as good as any other — which is precisely what makes a single measured
-/// constant enough to seat all of them. The load gate certifies pitch and tooth count.
-pub(crate) fn tooth_angle(travel: f64, pitch: f32, teeth: u32, origin: f32, mesh_tip: f32) -> f32 {
+/// The tooth-per-pitch RATE is untouched by the datum: only the target moves with travel, by exactly
+/// one tooth per pitch, so the spin does too. The load gate certifies pitch and tooth count.
+pub(crate) fn sprocket_angle(
+    travel: f64,
+    pitch: f32,
+    teeth: u32,
+    origin: f32,
+    first_shoe: f32,
+) -> f32 {
     assert!(
         pitch.is_finite() && pitch > 0.0 && teeth >= 3,
         "the load gate certifies positive pitch and a sprocket pin polygon"
     );
-    mesh_tip - tooth_tip_angle(travel, pitch, teeth, origin)
+    first_shoe - first_shoe_angle(travel, pitch, teeth, origin)
 }
 
 /// Reduce an angle to the signed representative nearest zero within one `period` — "how far off is
@@ -173,14 +182,12 @@ pub(crate) fn hull_from_parent(
 mod tests {
     use super::*;
 
-    /// The Tiger's authored counts, as the export carries them. INPUTS to the pure math below, not
-    /// assertions about the file — a re-authoring that changes them must not turn this suite red.
-    const TEETH: u32 = 20;
+    /// FIXTURE: a link pitch (m).
     const PITCH: f32 = 0.130;
-    /// A belt origin and a mesh tooth phase that are both deliberately NOT round numbers, so a
-    /// calibration term that silently dropped out of the rate math would show up here.
+    /// FIXTURE: a belt origin and a sprocket datum (rad), neither a round number, so a term that
+    /// dropped out of the rate math shows.
     const ORIGIN: f32 = 1.5199;
-    const MESH_TIP: f32 = 0.0163;
+    const FIRST_SHOE: f32 = 0.0163;
 
     /// The game and sandbox pose wheels in their actual parent frame. The hull-space rim
     /// motion must keep its direction through a flipped node and rotated/scaled parent; a
@@ -286,33 +293,40 @@ mod tests {
         );
     }
 
-    /// The teeth turn with the belt: at every phase, negative ones and long sessions included, the
-    /// posed mesh holds a pin at exactly half a tooth from its tips. The drawn sprocket relies on
-    /// it; a spin of the wrong sign or rate drives a tooth through a link.
+    /// The sprocket turns with the belt: at any travel, negative or many circuits long, the declared
+    /// place lies on the middle of a link that wears the list's FIRST shoe, half a tooth from both its
+    /// pins. The drawn sprocket relies on it: a spin of the wrong sign, rate or offset drives a tooth
+    /// through a link, and one that drifts by a tooth puts a horned shoe's tooth under a plain one.
     #[test]
-    fn a_pin_lands_in_a_gullet_at_every_phase() {
-        let tooth = std::f32::consts::TAU / TEETH as f32;
-        for links in [
-            0.0_f64, 0.25, 0.5, 1.0, 1.5, 7.0, 19.5, 20.0, 41.0, -1.0, -13.75, -400.0, 5_000.0,
-        ] {
-            let travel = links * f64::from(PITCH);
-            // Where the belt puts its pins on the sprocket, from the belt's own facts alone.
-            let pin = ORIGIN + (links as f32) * tooth;
-            // Where the mesh's teeth end up, from the spin this module writes. A spin of `θ` about
-            // the hull's `+x` takes a side-plane angle to `angle − θ`.
-            let tip = MESH_TIP - tooth_angle(travel, PITCH, TEETH, ORIGIN, MESH_TIP);
-            let offset = fold(tip - pin, tooth);
-            assert!(
-                (offset.abs() - tooth / 2.0).abs() < 1e-4,
-                "at {links} links the nearest tip sits {:.4}° from a pin - it must be exactly \
-                 {:.4}° (half a tooth) for the pin to seat in a gullet",
-                offset.to_degrees(),
-                tooth.to_degrees() / 2.0,
-            );
-            // Said the other way round, because it is the way you check it on screen: the GULLET
-            // (half a tooth off a tip) is where the pin is, to within a rounding.
-            let gullet = tip + tooth / 2.0;
-            assert!(fold(gullet - pin, tooth).abs() < 1e-4);
+    fn the_declared_place_rides_the_middle_of_a_first_shoe_at_any_travel() {
+        use crate::track::contact::forces::{material_link, phase_decompose};
+        // FIXTURE: a list's length, and links and teeth it divides.
+        for (listed, links, teeth) in [(2_usize, 14_usize, 6_u32), (3, 21, 9), (5, 20, 10)] {
+            let tooth = std::f32::consts::TAU / teeth as f32;
+            // Quarter pitches over several circuits each way, and a long session.
+            let near = (-300..300).map(|step| f64::from(step) * 0.25);
+            for pitches in near.chain([-40_000.75, 50_000.5]) {
+                let travel = pitches * f64::from(PITCH);
+                // A spin of `θ` about the hull's `+x` takes a side-plane angle to `angle − θ`.
+                let place = FIRST_SHOE - sprocket_angle(travel, PITCH, teeth, ORIGIN, FIRST_SHOE);
+                // The belt's own answer: chord `i` starts `i` pitches and the phase's remainder past
+                // the origin, one tooth a pitch around the sprocket.
+                let (wraps, offset) = phase_decompose(travel, PITCH);
+                let along = (place - ORIGIN) / tooth - offset / PITCH;
+                let chord = along.floor();
+                assert!(
+                    (along - chord - 0.5).abs() < 1e-3,
+                    "{links} links, {teeth} teeth, {pitches} pitches: the place lies {} of the way \
+                     along a link",
+                    along - chord
+                );
+                let link = material_link(chord as usize, wraps, links);
+                assert_eq!(
+                    link % listed,
+                    0,
+                    "{links} links, {teeth} teeth, {pitches} pitches: the place lies on link {link}"
+                );
+            }
         }
     }
 }

@@ -520,7 +520,7 @@ pub(super) fn draw_sample_points(
 mod tests {
     use super::super::rig_geom::{RigGeom, fixture_rig};
     use super::*;
-    use crate::track::gear_phase::{fold, tooth_tip_angle};
+    use crate::track::gear_phase::{first_shoe_angle, fold};
 
     /// The flat-ground conformed loop of a side: rest circles (road wheels un-articulated), taut
     /// envelope + sag budgeted to the material length — the same construction family
@@ -531,10 +531,9 @@ mod tests {
     }
 
     /// THE FIX: the wrap view spaces its pins at the MATERIAL pitch and keeps them seated in the
-    /// sprocket's gullets over a whole session of driving. Reuses the sprocket machinery
-    /// ([`tooth_tip_angle`] + the "a tip bisects the pin pair" rule of
-    /// `wheel_view::a_pin_lands_in_a_gullet_at_every_phase`) against the pins THIS module actually
-    /// draws — the `station_params` reparametrisation feeding the real `resample`.
+    /// sprocket's gullets over a whole session of driving. Holds the gear law's
+    /// [`first_shoe_angle`], a link's middle, against the pins THIS module actually draws — the
+    /// `station_params` reparametrisation feeding the real `resample`.
     #[test]
     fn the_wrap_view_keeps_its_pins_seated_over_three_hundred_metres() {
         let geom = fixture_rig();
@@ -567,12 +566,12 @@ mod tests {
 
                 // Registration: `resample` lands station 0 at arc `offset`, so its material-link
                 // phase is `offset / spacing`. The drawn pin nearest the sprocket-tangent origin
-                // therefore sits at `origin + phase·tooth`; the tooth tip is at `tooth_tip_angle`.
-                // A tip bisects the pin pair straddling the origin, so the offset is exactly half a
-                // tooth — the pin seats in a gullet — at EVERY travel, with no drift.
+                // therefore sits at `origin + phase·tooth`; a link's middle is at `first_shoe_angle`,
+                // and a tooth at every whole step from it. A pin is exactly half a tooth from one —
+                // it seats in a gullet — at EVERY travel, with no drift.
                 let drawn_link_phase = offset / spacing;
                 let pin = origin + drawn_link_phase * tooth;
-                let tip = tooth_tip_angle(travel, geom.pitch, geom.teeth, origin);
+                let tip = first_shoe_angle(travel, geom.pitch, geom.teeth, origin);
                 let seat = fold(tip - pin, tooth).abs();
                 assert!(
                     (seat - tooth / 2.0).abs() < 3e-4,

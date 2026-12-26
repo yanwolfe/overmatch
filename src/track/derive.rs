@@ -69,9 +69,8 @@ pub fn damping_coefficient(sprung_mass: f32, ride_frequency: f32, zeta: f32) -> 
     2.0 * zeta * (spring_rate(sprung_mass, ride_frequency) * sprung_mass).sqrt()
 }
 
-/// Track pitch from the two pin markers = `|Pin_End − Pin_Start|`. The pitch is READ from the glb's
-/// `Pin_Start`/`Pin_End` empties, never authored — the physical rigid-link loop's one immutable
-/// length.
+/// Track pitch from a shoe's two pin markers. The pitch is READ from the glb, never authored — the
+/// physical rigid-link loop's one immutable length.
 pub fn pitch_from_pins(pin0: Vec3, pin1: Vec3) -> f32 {
     (pin1 - pin0).length()
 }
@@ -115,7 +114,7 @@ pub fn link_count(perimeter: f32, pitch: f32) -> usize {
 /// outboard of that (`pin_to_inner` is MEASURED from the link's pin markers and `Link_Box`, not
 /// assumed to be half the thickness). The two surface offsets — `pin_to_inner` and `pin_to_outer` —
 /// are read independently, so there's no mid-plate assumption: asymmetric shoes just work, the
-/// outer one reaching the drawn shoe's sole. See [`super::marker_model`] for the marker read.
+/// outer one reaching the lowest shoe's sole. See [`super::marker_model`] for the marker read.
 pub fn pin_line_radius(contact_radius: f32, pin_to_inner: f32) -> f32 {
     contact_radius + pin_to_inner
 }

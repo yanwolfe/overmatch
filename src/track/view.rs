@@ -31,7 +31,7 @@ use crate::warm_up;
 use super::belt_draw::BeltAssets;
 use super::circles::WrapCircles;
 use super::contact::forces::PROBE_REACH;
-use super::gear_phase::{GearFrame, hull_from_parent, spin_angle, tooth_angle};
+use super::gear_phase::{GearFrame, hull_from_parent, spin_angle, sprocket_angle};
 use super::link_view::{self, BeltFrames, Stragglers};
 use super::oracle::{BlockField, DepthOracle, HullField};
 use super::shadow_proxy::{self, ProxySide, ProxyStep};
@@ -334,9 +334,10 @@ struct RigSide {
     /// The sprocket node's authored REST transform, captured at bind — the pose the spin rides on.
     sprocket_rest: GearFrame,
     /// Where zero belt phase seats the first pin on this side (`RigGeom::belt_origin_angle`), and
-    /// where the sheet places its reference tooth tip at rest. Together they PHASE-lock the teeth to the pins, not merely rate-lock them.
+    /// the sheet's place for the list's first shoe on the resting sprocket. Together they PHASE-lock
+    /// the teeth to the shoes, not merely rate-lock them.
     sprocket_origin: f32,
-    sprocket_tooth_tip: f32,
+    sprocket_first_shoe: f32,
     idler_view: Entity,
     /// The idler node's authored REST transform, captured at bind (see `sprocket_rest`).
     idler_rest: GearFrame,
@@ -477,12 +478,6 @@ fn bind_track_rigs(
             })
         };
         let (sl_rest, sr_rest, il_rest, ir_rest) = (frame(sl), frame(sr), frame(il), frame(ir));
-        // The tooth datum is construction data, not a statistic of decorative view vertices.
-        let (sl_tip, sr_tip) = (
-            track.sprocket.tooth_tip_rad.left,
-            track.sprocket.tooth_tip_rad.right,
-        );
-
         // The belts: one entity per side drawing the glb's OWN link mesh once per material link, the
         // left side wearing its genuine mirror.
         let [belt_l, belt_r] = Side::ALL.map(|side| {
@@ -525,7 +520,7 @@ fn bind_track_rigs(
                 sprocket_view: sl,
                 sprocket_rest: sl_rest,
                 sprocket_origin: geom.belt_origin_angle(Side::Left),
-                sprocket_tooth_tip: sl_tip,
+                sprocket_first_shoe: track.sprocket.first_shoe_rad.left,
                 idler_view: il,
                 idler_rest: il_rest,
                 belt: belt_l,
@@ -540,7 +535,7 @@ fn bind_track_rigs(
                 sprocket_view: sr,
                 sprocket_rest: sr_rest,
                 sprocket_origin: geom.belt_origin_angle(Side::Right),
-                sprocket_tooth_tip: sr_tip,
+                sprocket_first_shoe: track.sprocket.first_shoe_rad.right,
                 idler_view: ir,
                 idler_rest: ir_rest,
                 belt: belt_r,
@@ -882,7 +877,7 @@ fn drive_track_views(
             // posed by composing the spin onto their captured REST transform (never overwriting it):
             // the rest T·S stays, the spin pre-multiplies about the hull's lateral axis. The
             // sprocket is TOOTH-LOCKED — one tooth pitch of rotation per link pitch of travel,
-            // seated on its measured tooth tip — NOT `phase / pitch_radius`, which under-rotates by
+            // seated on the sheet's place for the first shoe — NOT `phase / pitch_radius`, which under-rotates by
             // the chord/arc ratio and drifts a whole tooth every ~244 links (~32 m). The idler is
             // toothless but WRAPPED: the belt segment around it rotates about the hub at the
             // pin-line rate (the inextensible pin polygon sets wrap rotation — the sprocket case
@@ -893,12 +888,12 @@ fn drive_track_views(
                 let mut tr = views
                     .get_mut(side.sprocket_view)
                     .expect("a bound sprocket view lives with its rig");
-                let angle = tooth_angle(
+                let angle = sprocket_angle(
                     phases[si],
                     pitch,
                     rig.teeth,
                     side.sprocket_origin,
-                    side.sprocket_tooth_tip,
+                    side.sprocket_first_shoe,
                 );
                 tr.set_if_neq(side.sprocket_rest.pose(0.0, angle));
             }
@@ -1070,7 +1065,7 @@ mod tests {
                 sprocket_view: spawn_pose(world),
                 sprocket_rest: GearFrame::new(Transform::IDENTITY, Affine3A::IDENTITY).unwrap(),
                 sprocket_origin: geom.belt_origin_angle(side),
-                sprocket_tooth_tip: 0.0,
+                sprocket_first_shoe: 0.0,
                 idler_view: spawn_pose(world),
                 idler_rest: GearFrame::new(Transform::IDENTITY, Affine3A::IDENTITY).unwrap(),
                 belt: world

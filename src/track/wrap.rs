@@ -733,7 +733,8 @@ fn close_loop(bottom: &[Vec2], belt_length: f32, circles: &WrapCircles) -> Vec<V
     pts
 }
 
-/// Drawn spacing and offset for material-pitch registration to `view::tooth_angle` over any travel.
+/// Drawn spacing and offset for material-pitch registration to `gear_phase::sprocket_angle` over any
+/// travel.
 /// Rigid material length is `material_pitch · count`; CLAIMED arc/sag discretisation leaves drawn
 /// `poly_len` ~0.08% off, drifting ~one tooth per 160 m if phase advances directly on the drawn loop.
 ///
@@ -763,7 +764,7 @@ mod tests {
     use bevy::math::Vec3;
 
     use crate::track::derive::SuspensionParams;
-    use crate::track::gear_phase::{fold, tooth_tip_angle};
+    use crate::track::gear_phase::{first_shoe_angle, fold};
     use crate::track::oracle::{BlockField, DepthOracle};
     use crate::track::rig_geom::{Pose, fixture_rig, fixture_sheet, rear_drive_sheet, rig_of};
     use crate::track::route::{SAG_CLIP_INSET, chord_inset, deepest_inside, on_circle};
@@ -905,7 +906,7 @@ mod tests {
                     let phase = links * f64::from(rig.pitch);
                     let input = wrap_input(&rig, &circles, phase, 0.0, Affine3A::IDENTITY, false);
                     let [_, drawn] = step(&input, &field, &mut Default::default());
-                    let tip = tooth_tip_angle(phase, rig.pitch, rig.teeth, origin);
+                    let tip = first_shoe_angle(phase, rig.pitch, rig.teeth, origin);
                     let mut seated = 0;
                     for pin in &drawn.joints {
                         let arm = *pin - hub;

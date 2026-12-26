@@ -9,17 +9,19 @@ use std::path::PathBuf;
 
 use crate::geometry_lod::certificate::{TrioMember, member_path};
 
-/// A node of the synthetic model: its name, its parent, its local scale, and the mesh it holds.
-pub(super) struct Node {
+/// A node of the synthetic model: its name, its parent, its local place and scale, and the mesh it
+/// holds.
+pub(crate) struct Node {
     pub name: String,
     pub parent: Option<String>,
+    pub translation: [f32; 3],
     pub scale: [f32; 3],
     pub mesh: Vec<Primitive>,
 }
 
 /// One mesh primitive: the material name (a registry substance or not), the positions, and the
 /// index buffer exactly as authored — including buffers no exporter would write, which is the point.
-pub(super) struct Primitive {
+pub(crate) struct Primitive {
     pub material: String,
     pub positions: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
@@ -29,7 +31,7 @@ pub(super) struct Primitive {
 pub(super) const CLOSED: [u32; 12] = [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3];
 
 /// A closed, outward-wound, positive-volume solid at `origin` — the smallest thing that passes.
-pub(super) fn solid(material: &str, origin: [f32; 3]) -> Primitive {
+pub(crate) fn solid(material: &str, origin: [f32; 3]) -> Primitive {
     let corner = |x: f32, y: f32, z: f32| [origin[0] + x, origin[1] + y, origin[2] + z];
     Primitive {
         material: material.to_owned(),
@@ -99,17 +101,23 @@ pub(super) fn pierced(material: &str, origin: [f32; 3]) -> Primitive {
 }
 
 impl Node {
-    pub(super) fn new(name: &str) -> Self {
+    pub(crate) fn new(name: &str) -> Self {
         Self {
             name: name.to_owned(),
             parent: None,
+            translation: [0.0; 3],
             scale: [1.0; 3],
             mesh: Vec::new(),
         }
     }
 
-    pub(super) fn child_of(mut self, parent: &str) -> Self {
+    pub(crate) fn child_of(mut self, parent: &str) -> Self {
         self.parent = Some(parent.to_owned());
+        self
+    }
+
+    pub(crate) fn at(mut self, translation: [f32; 3]) -> Self {
+        self.translation = translation;
         self
     }
 
@@ -118,14 +126,14 @@ impl Node {
         self
     }
 
-    pub(super) fn holding(mut self, primitive: Primitive) -> Self {
+    pub(crate) fn holding(mut self, primitive: Primitive) -> Self {
         self.mesh.push(primitive);
         self
     }
 }
 
 /// A written asset trio, removed when the test that built it ends.
-pub(super) struct Asset {
+pub(crate) struct Asset {
     directory: PathBuf,
     pub glb: PathBuf,
 }
@@ -139,8 +147,9 @@ impl Drop for Asset {
 /// Write one synthetic asset: the nodes as a glb, and `spec` as its sibling sheet.
 ///
 /// `id` names the directory and both files, so the door's mechanical `<id>.glb` →
-/// `<id>.tank.ron` sibling rule is what the tests exercise.
-pub(super) fn write(id: &str, nodes: &[Node], spec: &str) -> Asset {
+/// `<id>.tank.ron` sibling rule is what the tests exercise. The shoe [`spec_with`] lists is in every
+/// model, so a test states only the nodes its own law is about.
+pub(crate) fn write(id: &str, nodes: &[Node], spec: &str) -> Asset {
     static WRITTEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let directory = std::env::temp_dir().join(format!(
         "overmatch-asset-{}-{}-{id}",
@@ -150,7 +159,13 @@ pub(super) fn write(id: &str, nodes: &[Node], spec: &str) -> Asset {
     std::fs::create_dir_all(&directory).expect("the fixture directory is writable");
     let glb = directory.join(format!("{id}.glb"));
     std::fs::write(directory.join(format!("{id}.tank.ron")), spec).expect("the sheet is writable");
-    std::fs::write(&glb, glb_bytes(nodes)).expect("the model is writable");
+    let shoe = [
+        Node::new("Shoe"),
+        Node::new("Shoe_Start").child_of("Shoe"),
+        Node::new("Shoe_End").child_of("Shoe"),
+    ];
+    let nodes: Vec<&Node> = nodes.iter().chain(&shoe).collect();
+    std::fs::write(&glb, glb_bytes(&nodes)).expect("the model is writable");
     Asset { directory, glb }
 }
 
@@ -222,12 +237,13 @@ TankSpec(
     gunner_yaw: None,
     track: (
         pin_plane_x: (left: -1.3, right: 1.3),
+        shoes: [(node: \"Shoe\", pin_start: \"Shoe_Start\", pin_end: \"Shoe_End\")],
         substance: \"TrackSteel\",
         link_count: 3,
         link_mass: (1.0, Fixture(\"fixture link\")),
         hinge_torque: 1.0,
         link_angle: (inward_deg: 40.0, outward_deg: 18.0),
-        sprocket: (spin_inertia_kgm2: ((left: 1.0, right: 1.0), Fixture(\"fixture sprockets\")), teeth: 16, tooth_tip_rad: (left: 0.0, right: 0.0), nodes: (left: \"Sprocket_L\", right: \"Sprocket_R\")),
+        sprocket: (spin_inertia_kgm2: ((left: 1.0, right: 1.0), Fixture(\"fixture sprockets\")), teeth: 16, first_shoe_rad: (left: 0.0, right: 0.0), nodes: (left: \"Sprocket_L\", right: \"Sprocket_R\")),
         idler: (spin_inertia_kgm2: ((left: 1.0, right: 1.0), Fixture(\"fixture idlers\")), radius: (left: 0.4, right: 0.4), nodes: (left: \"Idler_L\", right: \"Idler_R\")),
         powertrain: (
             transmission: (
@@ -283,7 +299,7 @@ TankSpec(
 
 /// Serialize the nodes as a binary glTF: one buffer holding every accessor, one mesh per node that
 /// has primitives, one material per distinct material name.
-fn glb_bytes(nodes: &[Node]) -> Vec<u8> {
+fn glb_bytes(nodes: &[&Node]) -> Vec<u8> {
     let mut binary: Vec<u8> = Vec::new();
     let mut views = Vec::new();
     let mut accessors = Vec::new();
@@ -363,7 +379,11 @@ fn glb_bytes(nodes: &[Node]) -> Vec<u8> {
             .filter(|(_, child)| child.parent.as_deref() == Some(node.name.as_str()))
             .map(|(index, _)| index)
             .collect();
-        let mut json = serde_json::json!({ "name": node.name, "scale": node.scale });
+        let mut json = serde_json::json!({
+            "name": node.name,
+            "translation": node.translation,
+            "scale": node.scale,
+        });
         if let Some(mesh) = mesh {
             json["mesh"] = serde_json::json!(mesh);
         }
