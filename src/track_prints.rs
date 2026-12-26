@@ -12,7 +12,8 @@
 //! 1. **The stamp** ([`stamp`]). Once a kind's look is made (`kind::look`), the underside of each
 //!    authored shoe its track lists is baked at full detail into a height-and-coverage stamp in its
 //!    canonical frame, then pooled to the near store's texel: one stamp a shoe ([`Shoes`]), and each
-//!    link lays the stamp of the shoe it wears. The left shoe is the right's genuine mirror (`link_view::mirrored_mesh`), so it reads the same stamp mirrored.
+//!    link lays the stamp of the shoe it wears. The left shoe is the right's genuine mirror
+//!    (`link_view::mirrored_mesh`), so it reads the same stamp mirrored.
 //! 2. **The stamper** ([`stamper`], [`stamp_shoes`]). Every frame, after transform propagation,
 //!    each shoe of every belt the conformed belt view drew is read at its drawn pose; a grounded
 //!    one is stamped as its press deepens over one pitch of travel, and again whenever it has slid

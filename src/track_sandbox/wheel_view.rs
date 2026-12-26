@@ -176,7 +176,8 @@ fn bind_gear_nodes(
                     matches.next().is_none(),
                     "one suspension carrier is spawned per spec roadwheel address"
                 );
-                // ASSUMED numerical tolerance: a millimetre of slack for the scene/bake f32 transform round trip.
+                // ASSUMED numerical tolerance: a millimetre of slack for the scene/bake f32 transform
+                // round trip.
                 let residual = suspension
                     .pivot_local
                     .distance(hull_from_parent.transform_point3(local.translation));

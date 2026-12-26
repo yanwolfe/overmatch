@@ -916,8 +916,7 @@ fn mirrored_mesh(source: &Mesh) -> Mesh {
             }
         }
     }
-    // Reflection
-    // `M = diag(-1, 1, 1)` preserves UVs, so `T = dP/du` becomes `T' = M T`.
+    // Reflection `M = diag(-1, 1, 1)` preserves UVs, so `T = dP/du` becomes `T' = M T`.
     // For `B = (N × T) w`, `M a × M b = −M (a × b)` implies `w' = −w` to get `B' = M B`.
     // Missing that sign lights left-track normal-map details from the opposite side.
     if let Some(VertexAttributeValues::Float32x4(values)) =
@@ -1066,9 +1065,10 @@ mod tests {
     use super::*;
     use crate::geometry_lod::certificate::Chain;
 
-    /// Every bare shoe is hidden by the end of the frame its scene lands in. The warm-up relies on it, with no specimen of them: drawn for one frame, each would build its
-    /// pipelines as the player's own tank arrives in the match. A part whose MESH bears a shoe's name
-    /// stays drawn, as does everything under a root that shows no tank.
+    /// Every bare shoe is hidden by the end of the frame its scene lands in. The warm-up relies on it,
+    /// with no specimen of them: drawn for one frame, each would build its pipelines as the player's own
+    /// tank arrives in the match. A part whose MESH bears a shoe's name stays drawn, as does everything
+    /// under a root that shows no tank.
     #[test]
     fn the_bare_shoes_are_hidden_in_the_frame_their_scene_lands() {
         use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldSerializationPlugin};
@@ -2246,8 +2246,8 @@ mod tests {
     /// silhouette change and no error message anywhere.
     ///
     /// The belt draws the shipped mesh on the right and its analytic reflection on the left
-    /// ([`Shoe::level`]), so both are surveyed. No defaulted tangent is allowed, even below a pixel: report pixel size
-    /// to explain visibility, never to decide admission.
+    /// ([`Shoe::level`]), so both are surveyed. No defaulted tangent is allowed, even below a pixel:
+    /// the pixel size is reported to explain visibility, never to decide admission.
     ///
     /// # MEASURED asset counterexamples
     ///

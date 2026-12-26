@@ -171,7 +171,8 @@ fn panel(
 }
 
 /// Ride-frequency / damping / bump-stop sliders, the link-count stepper (one repeat of the shoe list a
-/// step) with its feasible window and verdict, and the read-only derived values, over the panel's LOCAL `tuning` of the rig's `kind`.
+/// step) with its feasible window and verdict, and the read-only derived values, over the panel's
+/// LOCAL `tuning` of the rig's `kind`.
 fn tune_section(ui: &mut egui::Ui, kind: &Kind, tuning: &mut Tuning) {
     let knobs = &mut tuning.suspension;
     ui.add(egui::Slider::new(&mut knobs.ride_frequency, 0.6..=2.5).text("ride freq (Hz)"));
