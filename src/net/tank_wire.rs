@@ -119,9 +119,7 @@ fn read_kind(ctx: &mut WriteCtx, message: &mut Bytes) -> Result<Kind> {
 fn admit_kind(ctx: &WriteCtx, place: u8) -> Result<Kind, TankRefusal> {
     let lineup = (ctx.storage.global.get::<Lineup>())
         .expect("the lineup is made as the app is composed and shared before the first receive");
-    let kind = (lineup.kinds())
-        .find(|kind| kind.place() == place)
-        .ok_or(TankRefusal::Undealt { place })?;
+    let kind = (lineup.at_place(place)).ok_or(TankRefusal::Undealt { place })?;
     match ctx.get::<Kind>().map(Kind::place) {
         Some(held) if held != place => Err(TankRefusal::Rekinded { held, sent: place }),
         _ => Ok(kind.share()),

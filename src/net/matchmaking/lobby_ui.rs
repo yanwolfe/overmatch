@@ -453,8 +453,8 @@ pub(super) fn refresh_list(
 }
 
 /// Failed joins and lost servers share their wording across the lobby and direct screen.
-pub(in crate::net) fn connection_failure_label(reason: &str, connected_once: bool) -> String {
-    let heading = if connected_once {
+pub(in crate::net) fn connection_failure_label(reason: &str, lost: bool) -> String {
+    let heading = if lost {
         "Match server lost"
     } else {
         "Couldn't join"

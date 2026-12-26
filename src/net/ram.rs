@@ -37,6 +37,7 @@ use crate::{
         stages::{self, NamedCounts, NamedTimes},
     },
     debris::DebrisPiece,
+    kind::Kind,
     map::{InstanceRecord, MapManifest, Prototype},
     provenance::{Labelled, Provenance, with_shipped_policy},
     scatter::MapInstance,
@@ -172,6 +173,8 @@ impl Recipe {
 
 #[derive(Serialize)]
 struct Plan {
+    /// The kind it is made for, by its folder.
+    tank: String,
     spawn: [f32; 3],
     rotation: [f32; 4],
     /// DERIVED: how far the hull's nearest point stands from the face it meets, along the
@@ -187,13 +190,18 @@ struct Plan {
     panel: structure::Panel,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum End {
     Rest,
     Deadline,
     /// The target or the ram's one tank went, or another tank joined.
     WorldChanged,
+    /// The client brought a tank the plan is not made for, both by their folders.
+    OtherTank {
+        planned: String,
+        brought: String,
+    },
     ApproachTimeout,
 }
 
@@ -374,10 +382,11 @@ fn top_gear(spec: &TankSpec) -> (f32, f32) {
 }
 
 impl Recipe {
-    /// The run's plan for a tank of `spec` whose collision construction, posed at a spawn turn
-    /// about its root, has the points `points` gives.
+    /// The run's plan for the tank of the folder `tank`, of `spec`, whose collision construction,
+    /// posed at a spawn turn about its root, has the points `points` gives.
     fn plan(
         &self,
+        tank: &str,
         spec: &TankSpec,
         points: impl Fn(Quat) -> Vec<Vec3>,
         manifest: &MapManifest,
@@ -451,6 +460,7 @@ impl Recipe {
         }
         let spawn = spawn_pos(height, xz, stance);
         Ok(Plan {
+            tank: tank.to_owned(),
             spawn: spawn.to_array(),
             rotation: rotation.to_array(),
             runup_m,
@@ -462,7 +472,7 @@ impl Recipe {
     }
 }
 
-/// Plan for the tank the capture drives: the lineup's first, dealt to the first link to join. The
+/// Plan for the lineup's first kind, which the capture's client must bring ([`Ram::admit_tank`]). The
 /// map's synchronous publishers have flushed before PostStartup; no client is admitted yet.
 pub(super) fn prepare(
     mut ram: ResMut<Ram>,
@@ -474,6 +484,7 @@ pub(super) fn prepare(
     ram.plan = Some(
         ram.recipe
             .plan(
+                kind.id(),
                 kind.sheet(),
                 |turn| kind.body().collision_points(turn).collect(),
                 &manifest,
@@ -516,6 +527,24 @@ impl Ram {
             .expect("PostStartup checks the ram plan before the server admits clients");
         self.started = true;
         (plan.spawn.into(), Quat::from_array(plan.rotation))
+    }
+
+    /// A tank of another kind than the plan's ends the capture: its run-up and its stance were
+    /// derived for a tank that is not there.
+    pub(super) fn admit_tank(&mut self, brought: &Kind) {
+        let plan = (self.plan.as_ref())
+            .expect("PostStartup checks the ram plan before the server admits clients");
+        if plan.tank != brought.id() && self.done.is_none() {
+            error!(
+                "ram: planned for {}, and the client brought {}",
+                plan.tank,
+                brought.id()
+            );
+            self.done = Some(End::OtherTank {
+                planned: plan.tank.clone(),
+                brought: brought.id().to_owned(),
+            });
+        }
     }
 
     pub(super) fn json(&mut self) -> Value {
@@ -1017,7 +1046,7 @@ mod tests {
             // Fixture: absent and graybox targets.
             recipe.instance = instance.into();
             let error = recipe
-                .plan(&spec, fixture_points, &manifest, None)
+                .plan("fixture", &spec, fixture_points, &manifest, None)
                 .err()
                 .expect("unusable target refused")
                 .to_string();
@@ -1027,14 +1056,18 @@ mod tests {
             );
         }
         recipe.instance = "brick_0001".into(); // Fixture construction from the manifest owner.
-        assert!(recipe.plan(&spec, fixture_points, &manifest, None).is_ok());
+        assert!(
+            recipe
+                .plan("fixture", &spec, fixture_points, &manifest, None)
+                .is_ok()
+        );
         // Fixture: finite input whose derived run-up cannot fit.
         recipe.contact = Contact::Governed {
             minimum_fraction: 0.95,
             runup_margin: f64::MAX,
         };
         let error = recipe
-            .plan(&spec, fixture_points, &manifest, None)
+            .plan("fixture", &spec, fixture_points, &manifest, None)
             .err()
             .expect("unreachable route refused")
             .to_string();
@@ -1062,7 +1095,9 @@ mod tests {
             at_most_m_s: 1.0,
         };
         let turned = |turn: Quat| (fixture_points(turn).into_iter().map(|p| turn * p)).collect();
-        let plan = recipe.plan(&spec, turned, &manifest, None).unwrap();
+        let plan = recipe
+            .plan("fixture", &spec, turned, &manifest, None)
+            .unwrap();
         let (instance, _) = recipe.construction(&manifest).unwrap();
         let pose = Transform::from_isometry(instance.pose.at_height(0.0));
         let direction = recipe.rotation() * Vec3::NEG_Z;
@@ -1082,7 +1117,7 @@ mod tests {
             within_m_s: 0.5,
             runup_margin: 1.0,
         };
-        let error = recipe.plan(&spec, turned, &manifest, None).err();
+        let error = recipe.plan("fixture", &spec, turned, &manifest, None).err();
         let error = error
             .expect("an unreachable held speed is refused")
             .to_string();
@@ -1112,6 +1147,25 @@ mod tests {
         let planned = ram.plan.as_ref().unwrap().spawn;
         assert_eq!(ram.pose().0.to_array(), planned);
         assert!(ram.started);
+    }
+
+    /// A capture measures the tank its plan was derived for. A client that brings another ends it,
+    /// and the runner prints both names; one that ran on would report one tank's numbers as the
+    /// other's.
+    #[test]
+    fn a_client_with_another_tank_ends_the_capture_naming_both() {
+        let mut kinds = crate::kind::shipped_kinds();
+        let [planned, other] = [(); 2].map(|()| kinds.next().expect("the fixture needs two kinds"));
+        let mut ram = armed();
+        ram.plan.as_mut().expect("armed").tank = planned.id().to_owned();
+        ram.admit_tank(planned);
+        assert!(ram.recording());
+        ram.admit_tank(other);
+        assert!(!ram.recording());
+        assert_eq!(
+            ram.json()["done"],
+            json!({"other_tank": {"planned": planned.id(), "brought": other.id()}})
+        );
     }
 
     /// A Battle reset must invalidate an armed observation, rather than certify a quiet new
@@ -1170,6 +1224,7 @@ mod tests {
     fn armed() -> Ram {
         let mut ram = Ram::new(shipped_recipe("governed"));
         ram.plan = Some(Plan {
+            tank: "fixture".into(),
             spawn: [0.0; 3],
             rotation: [0.0, 0.0, 0.0, 1.0],
             runup_m: 1.0,

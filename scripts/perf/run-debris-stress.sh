@@ -104,7 +104,11 @@ for exe in overmatch-server overmatch; do
   [[ -x "$BIN/$exe" ]] || { echo "no $exe at $BIN/$exe — build it first (scripts/serial-cargo build --locked --profile perf --bin overmatch --bin overmatch-server)" >&2; exit 1; }
 done
 mkdir -p "$OUT"
-printf '(duration_s: %s, %s)\n' "$SIM_SECONDS" "$CLIENT_WORKLOAD" >"$OUT/client.harness.ron"
+# Fixture: the tanks the clients bring, in turn.
+CLIENT_TANKS=(tiger_1 t_34_85)
+for tank in "${CLIENT_TANKS[@]}"; do
+  printf '(tank: "%s", duration_s: %s, %s)\n' "$tank" "$SIM_SECONDS" "$CLIENT_WORKLOAD" >"$OUT/$tank.harness.ron"
+done
 rm -f "$OUT"/*.server.json "$OUT"/*.marker "$OUT/conditions.tsv" "$OUT/summary.txt"
 
 SERVER_PID=""
@@ -136,7 +140,7 @@ caffeinate -ims -w $$ </dev/null >/dev/null 2>&1 &
 {
   echo "debris stress: $(hostname -s), $(date '+%F %H:%M %Z'), $(cd "$REPO" && git rev-parse --short HEAD)"
   echo "server: $BIN/overmatch-server  env [OVERMATCH_SERVER_BIND=127.0.0.1 OVERMATCH_SERVER_STATS_S=1 OVERMATCH_BOT=$BOTS $SERVER_ENV]"
-  echo "clients: $CLIENTS x GPU-less $BIN/overmatch, script (duration_s: $SIM_SECONDS, $CLIENT_WORKLOAD)"
+  echo "clients: $CLIENTS x GPU-less $BIN/overmatch, script (duration_s: $SIM_SECONDS, $CLIENT_WORKLOAD), tanks in turn: $CLIENT_TANKS"
   echo "window: WARMUP_S $WARMUP_S, DURATION_S $DURATION_S; conditions: ${CONDITIONS[*]}"
   [[ -n "$SMOKE" ]] && echo "SMOKE: plumbing only, every number fiction"
 } >"$OUT/manifest.txt"
@@ -174,7 +178,7 @@ run_condition() {
 
   for (( i = 1; i <= CLIENTS; i++ )); do
     env -u SPIKE_FRAME_COST OVERMATCH_WINDOW=headless \
-      OVERMATCH_HARNESS="$OUT/client.harness.ron" OVERMATCH_SERVER="$ADDR" \
+      OVERMATCH_HARNESS="$OUT/${CLIENT_TANKS[1 + (i - 1) % $#CLIENT_TANKS]}.harness.ron" OVERMATCH_SERVER="$ADDR" \
       BEVY_ASSET_ROOT="$ASSET_ROOT" \
       "$BIN/overmatch" >"$OUT/$cond.client$i.log" 2>&1 &
     CLIENT_PIDS+=($!)

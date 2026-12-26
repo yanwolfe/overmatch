@@ -154,6 +154,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "perf"))
+from collapse import client_tank  # noqa: E402
 from online_cost import ANSI, MalformedRecord, fmt, jitter_object, stats_object  # noqa: E402
 
 sys.path.insert(0, str(HERE))
@@ -1040,8 +1041,9 @@ def measure_boot_clock(machine: Machine) -> None:
 
 
 def start_clients(client: Machine, server: Machine, clients: int) -> None:
-    for k in map(str, range(1, clients + 1)):
-        client.ssh("start-client", k, f"{server.private_ip}:{PORT}", str(CLIENT_SECONDS))
+    for nth in range(clients):
+        k = str(nth + 1)
+        client.ssh("start-client", k, f"{server.private_ip}:{PORT}", str(CLIENT_SECONDS), client_tank(nth))
         deadline = time.time() + SLOT_TIMEOUT_S
         while True:
             state = dict(line.split(maxsplit=1) for line in client.ssh("client-state", k).splitlines())
@@ -1626,15 +1628,15 @@ def wait_listening(server: Machine) -> None:
         time.sleep(2)
 
 
-def start_script_clients(client: Machine, server: Machine, clients: int, script: str) -> None:
+def start_script_clients(client: Machine, server: Machine, scripts: list[str]) -> None:
     """Every client at once, so tanks that each drive at their own building stand in combat
     within seconds of each other. The client machine needs a CPU for each: MEASURED on two CPUs,
     eight loading together, and a fifth beside four that play, outlast the client's own 20 s
     launch watchdog."""
-    for k in map(str, range(1, clients + 1)):
-        client.drive("start-script", k, f"{server.private_ip}:{PORT}", drive_price.b64(script + "\n"))
+    for k, script in enumerate(scripts, 1):
+        client.drive("start-script", str(k), f"{server.private_ip}:{PORT}", drive_price.b64(script + "\n"))
     deadline = time.time() + SLOT_TIMEOUT_S
-    waiting = [str(k) for k in range(1, clients + 1)]
+    waiting = [str(k) for k in range(1, len(scripts) + 1)]
     while waiting:
         for k in list(waiting):
             state = dict(line.split(maxsplit=1) for line in client.drive("script-state", k).splitlines())
@@ -1749,7 +1751,7 @@ def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, hos
     if s.perf:
         profile["threads-before.txt"] = server.drive("threads")
         server.drive("perf-start", str(PERF_HZ))
-    start_script_clients(client, server, s.clients, drive_price.client_script(workload, DRIVE_SLACK_S + COLLECT_S))
+    start_script_clients(client, server, drive_price.client_scripts(workload, DRIVE_SLACK_S + COLLECT_S))
     client.ssh("sample", *(f"om-client-{k}" for k in range(1, s.clients + 1)))
     # The server is left alone from here: no command reaches it until the observation is over.
     wait = workload["observe_s"] + DRIVE_SLACK_S

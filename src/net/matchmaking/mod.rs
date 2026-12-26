@@ -52,7 +52,7 @@ pub(super) struct MatchReady(pub(super) ReadyMatch);
 /// `net::client` closed the match's link; the lobby is idle again.
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
 pub(super) enum MatchClosed {
-    /// The link never connected; shown as a failed join.
+    /// The match never took the player; shown as a failed join.
     Unreachable(String),
     /// The server went away after the player was in the match; shown as the match's end.
     Ended(String),

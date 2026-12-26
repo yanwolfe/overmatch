@@ -36,7 +36,7 @@ mkdir -p "$OUT"
 TRACE="$OUT/$LABEL.trace.json"; SLOG="$OUT/$LABEL.server.log"; CLOG="$OUT/$LABEL.client.log"
 SCRIPT="$OUT/$LABEL.harness.ron"
 # The client parks for both warm-ups and the combat window, plus slack; simulation seconds.
-print "(drive: Idle, duration_s: $((COMBAT_WARMUP_S + COMBAT_S + 60)))" >"$SCRIPT"
+print "(tank: \"tiger_1\", drive: Idle, duration_s: $((COMBAT_WARMUP_S + COMBAT_S + 60)))" >"$SCRIPT"
 
 SPID= CPID=
 cleanup() {

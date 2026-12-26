@@ -57,7 +57,7 @@ def main():
     harness = out / "fire.ron"
     # ASSUMED workload length: four combat seconds. The first click deliberately tests tick zero.
     duration_s = 4.0
-    harness.write_text(f"(drive: Fire(primary: true), fire_at_s: 0.0, duration_s: {duration_s})\n")
+    harness.write_text(f'(tank: "tiger_1", drive: Fire(primary: true), fire_at_s: 0.0, duration_s: {duration_s})\n')
     for role in ("client", "server"):
         (out / f"{role}.{role}.jsonl").unlink(missing_ok=True)
     # DERIVED outer bound: ASSUMED 120 s load allowance + the script duration.

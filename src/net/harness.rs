@@ -123,17 +123,20 @@ pub(crate) enum DriveSpeed {
 }
 
 /// The variable that names the script file.
-const VARIABLE: &str = "OVERMATCH_HARNESS";
+pub(super) const VARIABLE: &str = "OVERMATCH_HARNESS";
 
 /// A scripted session, read from the file [`VARIABLE`] names. Every field is optional; a missing
 /// file, a RON or serde error, an unknown field or a value outside its field's domain fails the
 /// boot naming the file and the field (ADR-0011). Optional fields may be written bare
 /// (`duration_s: 4`) or as `Some(…)`. The client ignores [`Script::spawn_poses`] and
-/// [`Script::server_drives`]; the server reads those two and, when it drives, `drive`, `aim` and
-/// `range_m`.
+/// [`Script::server_drives`] and requires [`Script::tank`]; the server reads those two and, when it
+/// drives, `drive`, `aim` and `range_m`.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Script {
+    /// The tank a client brings, by its folder ([`crate::garage::Garage::stated`]). A client's
+    /// script without one is refused; the server's clients bring their own.
+    pub(crate) tank: Option<String>,
     /// Run length in released combat ticks; tick zero is the input slot's first released tick.
     /// The client exits once it has played them.
     /// Default 10 s, or 20 s on the [`Drive::Straight`] course.
@@ -193,6 +196,7 @@ pub(crate) struct Script {
 impl Default for Script {
     fn default() -> Self {
         Self {
+            tank: None,
             ticks: None,
             drive: Drive::Arc,
             aim: Aim::default(),
@@ -390,7 +394,7 @@ impl Script {
     }
 
     /// The script `text` holds, validated; the error names the field.
-    fn parse(text: &str) -> Result<Self, ScriptError> {
+    pub(super) fn parse(text: &str) -> Result<Self, ScriptError> {
         let script: Self = ron::Options::default()
             .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
             .from_str(text)
@@ -2233,7 +2237,7 @@ mod tests {
     #[test]
     fn a_full_script_parses_every_field() {
         let script = Script::parse(
-            "(duration_s: Some(32.0), drive: Fire(primary: true, secondary: true), \
+            "(tank: \"a_tank\", duration_s: Some(32.0), drive: Fire(primary: true, secondary: true), \
              aim: Point((8, 1.2, -2)), range_m: 12, fire_at_s: 5.0, fire_interval: Every(2.0), fire_until_s: 28.0, \
              spawn_poses: [(at: (149.3, 293.9), rot: (0, 0, 0, 1))])",
         )
@@ -2241,6 +2245,7 @@ mod tests {
         assert_eq!(
             script,
             Script {
+                tank: Some("a_tank".into()),
                 ticks: Some(ticks(32.0)),
                 drive: Drive::Fire {
                     primary: true,
@@ -2776,14 +2781,17 @@ mod tests {
         );
     }
 
-    /// THE WORKED SCRIPT THE MODULE DOC NAMES IS A VALID SCRIPT: it is the grammar's one example
-    /// file, the one copied to write the next.
+    /// THE WORKED SCRIPT THE MODULE DOC NAMES RUNS A CLIENT: it is the grammar's one example file,
+    /// the one copied to write the next, so it parses and brings a tank the shipped Battle fields.
     #[test]
     fn the_example_script_parses() {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/harness/idle.ron");
         let script = Script::load(&path).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(script.drive, Drive::Idle);
+        let lineup = crate::battle_mode::BattleMode::shipped().lineup(crate::kind::shipped());
+        crate::garage::Garage::stated(script.tank.as_deref(), &lineup)
+            .unwrap_or_else(|error| panic!("{error}"));
     }
 
     /// Operator typos must fail instead of changing the workload. The pure parsers exercise the

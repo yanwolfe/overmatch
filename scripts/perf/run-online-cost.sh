@@ -201,7 +201,7 @@ launch_load() {
   local cond="$1" i
   for (( i = 1; i <= load_count; i++ )); do
     env -u SPIKE_FRAME_COST OVERMATCH_WINDOW=headless \
-      OVERMATCH_HARNESS="$OUT/load.harness.ron" OVERMATCH_SERVER="$ADDR" \
+      OVERMATCH_HARNESS="$OUT/load.${LOAD_TANKS[1 + (i - 1) % $#LOAD_TANKS]}.harness.ron" OVERMATCH_SERVER="$ADDR" \
       BEVY_ASSET_ROOT="$ASSET_ROOT" \
       "$CLIENT" >"$OUT/$cond.load$i.log" 2>&1 &
     LOAD_PIDS+=($!)
@@ -311,8 +311,12 @@ if [[ "$TARGET" == local ]]; then
     || { echo "the local server never listened (see $OUT/server.log)" >&2; exit 1; }
 fi
 
-printf '(duration_s: %s, %s)\n' "$SIM_SECONDS" "$CLIENT_WORKLOAD" >"$OUT/client.harness.ron"
-printf '(duration_s: %s, %s)\n' "$SIM_SECONDS" "$LOAD_WORKLOAD" >"$OUT/load.harness.ron"
+printf '(tank: "tiger_1", duration_s: %s, %s)\n' "$SIM_SECONDS" "$CLIENT_WORKLOAD" >"$OUT/client.harness.ron"
+# Fixture: the tanks the load clients bring, in turn.
+LOAD_TANKS=(t_34_85 tiger_1)
+for tank in "${LOAD_TANKS[@]}"; do
+  printf '(tank: "%s", duration_s: %s, %s)\n' "$tank" "$SIM_SECONDS" "$LOAD_WORKLOAD" >"$OUT/load.$tank.harness.ron"
+done
 for spec in "${CONDITIONS[@]}"; do
   cond="${spec%%|*}"
   rest="${spec#*|}"

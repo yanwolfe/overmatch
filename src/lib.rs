@@ -32,7 +32,7 @@ mod ballistics;
 /// The §13.6 ray fuzzer's bake-scale entry point (`cargo run --bin ballistic_fuzzer`). The gate
 /// itself also rides `cargo test` at CI scale — see `ballistics::fuzz`.
 pub use ballistics::fuzz::run_ballistic_fuzzer;
-/// The Battle mode's data and the lineup every composition deals its tanks from.
+/// The Battle mode's data and the lineup every composition takes its tanks from.
 mod battle_mode;
 #[cfg(feature = "bitprobe")]
 mod bitprobe;
@@ -90,6 +90,8 @@ mod firecontrol;
 /// the fixed clock.
 mod flow;
 mod frame_cost;
+/// The tank a player brings to a match, and its file.
+mod garage;
 /// Runtime ADR-0035 certificate: read `<id>.lod.json`, fingerprint the trio, attach coincident
 /// one `VisibilityRange` sibling per certified primitive rung. Belts swap one mesh handle instead
 /// (`track::link_view`). Render selection consumes build measurements without Rust transcription.

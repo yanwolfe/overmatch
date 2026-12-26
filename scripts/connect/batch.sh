@@ -23,7 +23,7 @@ CLIENT_TIMEOUT=60
 
 mkdir -p "$OUT"
 # The default scripted session (src/net/harness.rs): the arc drive with one primary click.
-printf '()\n' >"$OUT/harness.ron"
+printf '(tank: "tiger_1")\n' >"$OUT/harness.ron"
 cd "$REPO" || exit 1
 [ -x target/debug/overmatch ] && [ -x target/debug/overmatch-server ] || {
   echo "build first: cargo build --bin overmatch --bin overmatch-server" >&2; exit 1; }

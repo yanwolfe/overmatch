@@ -30,6 +30,7 @@ use crate::ballistics::{
     FireShell, FireShellOrigin, FlightOutcome, SanctionedInsert, SanctionedShots, ShotSource,
 };
 use crate::command::{DeviceCommand, TankCommand};
+use crate::garage::Garage;
 use crate::run_window::RunWindow;
 use crate::state::{AppState, GameplaySet};
 use crate::tank::{
@@ -523,6 +524,14 @@ pub fn run() -> AppExit {
     // hit impulse. Private crew detail and public life state arrive independently from the server;
     // the client never runs `DamageConsequences` to decide either one.
     app.insert_resource(crate::ClientReplica);
+    let lineup = app.world().resource::<crate::battle_mode::Lineup>();
+    let garage = match script {
+        Some(script) => Garage::stated(script.tank.as_deref(), lineup).unwrap_or_else(|error| {
+            harness::refuse_start(format!("{}: {error}", harness::VARIABLE))
+        }),
+        None => Garage::of(lineup.deal(0).share()),
+    };
+    app.insert_resource(garage);
     // Windowed devices snapshot before the fixed loop and send once after it. Scripts own the
     // frame input in headless and windowed automation alike.
     if !headless {
@@ -977,7 +986,7 @@ fn spawn_matched_link(
     }
     commands.insert_resource(ConnectRetry::default());
     terminal.cause = None;
-    terminal.connected_once = false;
+    terminal.lost = false;
 }
 
 /// The retry ledger and terminal cause the connect screen reads. A UI fixture with no link calls this
@@ -987,9 +996,11 @@ pub(super) fn init_connection_state(app: &mut App) {
         .init_resource::<ClosedConnection>();
 }
 
-/// The connection driver and terminal handling shared by every client composition.
+/// The connection driver, the tank each connection brings, and terminal handling, shared by every
+/// client composition.
 pub(super) fn install_connection_lifecycle(app: &mut App) {
     init_connection_state(app);
+    super::admission::loadout::install_client(app);
     app.add_message::<super::matchmaking::ServerGone>()
         .add_message::<super::matchmaking::MatchClosed>()
         // Refusals remove the link before the driver can issue another Connect.
@@ -1018,8 +1029,8 @@ pub(super) fn install_script_watchdog(app: &mut App) {
 #[derive(Resource, Default)]
 pub(super) struct ClosedConnection {
     pub(super) cause: Option<super::matchmaking::ServerGone>,
-    /// Selects the lobby's failed-join or lost-server wording after the retry ledger is cleared.
-    connected_once: bool,
+    /// The player lost the server, rather than failed to join it: the wording that is shown.
+    lost: bool,
 }
 
 /// A fixed endpoint uses the direct-connect server's development key.
@@ -1143,13 +1154,16 @@ fn close_lost_match(
         retry.attempts
     );
     let reason = cause.to_string();
-    let verdict = if retry.connected_once {
+    // A refused join is a failed one, whatever its link reached before.
+    let lost =
+        retry.connected_once && !matches!(cause, super::matchmaking::ServerGone::Admission(_));
+    let verdict = if lost {
         super::matchmaking::MatchClosed::Ended(reason)
     } else {
         super::matchmaking::MatchClosed::Unreachable(reason)
     };
     terminal.cause = Some(cause);
-    terminal.connected_once = retry.connected_once;
+    terminal.lost = lost;
     *retry = ConnectRetry::default();
     closed.write(verdict);
 }
@@ -1245,10 +1259,9 @@ fn joining_label(attempts: u32) -> String {
 /// Terminal causes use the same label as connection progress, with network text sanitized.
 fn connection_label(retry: &ConnectRetry, terminal: &ClosedConnection) -> String {
     match &terminal.cause {
-        Some(cause) => super::matchmaking::connection_failure_label(
-            &cause.to_string(),
-            terminal.connected_once,
-        ),
+        Some(cause) => {
+            super::matchmaking::connection_failure_label(&cause.to_string(), terminal.lost)
+        }
         None => screen_label(retry),
     }
 }
