@@ -840,12 +840,15 @@ impl Bearing {
 }
 
 /// A patch on a loose body ([`SideReading::set_aside`]): the body, its place in plan (the hull
-/// frame's `(x, z)`, m) and the support law's load on it (N).
+/// frame's `(x, z)`, m), the support law's load on it (N), and where that load presses the hull: at
+/// `point` (world, m) along the unit `normal`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LoosePatch {
     pub(crate) body: Entity,
     pub(crate) place: Vec2,
     pub(crate) load: f32,
+    pub(crate) point: Vec3,
+    pub(crate) normal: Vec3,
 }
 
 impl SideReading {
@@ -883,11 +886,13 @@ impl SideReading {
                 *lift = lift.max(bearing.depth);
                 return true;
             };
-            let point = to_hull.transform_point3(bearing.point);
+            let place = to_hull.transform_point3(bearing.point);
             aside.push(LoosePatch {
                 body,
-                place: Vec2::new(point.x, point.z),
+                place: Vec2::new(place.x, place.z),
                 load: bearing.load(params, vel_at(bearing.point)),
+                point: bearing.point,
+                normal: bearing.normal,
             });
             false
         });

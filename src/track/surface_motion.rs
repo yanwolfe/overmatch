@@ -166,10 +166,10 @@ impl Coordinates {
     pub(crate) fn speeds(&self) -> [f32; 2] {
         [0, 1].map(|i| self.speed(i) as f32)
     }
-    #[cfg(test)]
+    /// What the contacts moved into each belt over the interval, N s.
     pub(crate) fn contact_impulses(&self) -> [f64; 2] {
         let Self::Drivetrain(drive) = self else {
-            panic!("the witness exchanges dynamic momentum")
+            panic!("a replica's belts take no momentum")
         };
         drive.impulses
     }

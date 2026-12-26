@@ -205,6 +205,9 @@ pub(crate) struct TrackRise(pub(crate) [Vec<LinkRise>; 2]);
 pub(crate) struct DrivetrainStep {
     pending: Option<PendingDrive>,
     warm: super::block::WarmStart,
+    /// The mean force the solver's faces put on each belt over the last step awake (N): what a
+    /// resting trial, which runs no solver, meets in their place ([`wake_driven_tanks`]).
+    faces: [f64; 2],
 }
 
 pub(crate) struct PendingDrive {
@@ -502,12 +505,17 @@ fn axes(command: &ParsedTankCommand) -> DriveAxes {
 
 /// Drive demand ([`demand`]) wakes a resting tank before this fixed update's physics step
 /// ([`Rest::demand`]). Without it, the resting tank's drivetrain steps while its hull rests: the
-/// transmission steps on the load its last pass found it at rest under ([`Traction::at_rest`])
-/// with the belts at rest, as Avian holds them. A step that holds both belts and slides no brake
-/// leaves them at rest, and so every contact, and is staged as that step's whole drivetrain
-/// ([`DrivetrainStep`]): a repaired engine spools up under a resting hull. Any other step is
-/// discarded and the tank wakes. The Driver's ledger reads the hull, which gives it nothing while
-/// it rests; the trial steps on its last reading.
+/// transmission steps on the load its last pass found it at rest under ([`Traction::at_rest`]) and
+/// the solver's faces' last force on its belts (`DrivetrainStep::faces`), with the belts at rest,
+/// as Avian holds them. A step that holds both belts and slides no brake leaves them at rest, and
+/// so every contact, and is staged as that step's whole drivetrain ([`DrivetrainStep`]): a repaired
+/// engine spools up under a resting hull. Any other step is discarded and the tank wakes. The
+/// Driver's ledger reads the hull, which gives it nothing while it rests; the trial steps on its
+/// last reading.
+///
+/// The faces' force enters as the contacts' impulse, never through the orders: a trial that a wake
+/// carries into the solver replays its orders there and meets the faces themselves
+/// (`DriveTick::prepare_contact`).
 ///
 /// The trial stands for this fixed update's physics step, which commits it
 /// ([`commit_drivetrains`]). The offline pause enters `AppState::Paused`, which stops
@@ -571,6 +579,7 @@ fn wake_driven_tanks(
                     tick.advance(
                         &drivetrain.construction,
                         &drivetrain.trans,
+                        step.faces,
                         owner.solver_dt(),
                     );
                 }
@@ -833,6 +842,7 @@ fn commit_drivetrains(
             let report = tick.report(crate::sim_tick::SIM_STEP.substeps.get());
             if sampled {
                 sense.drove(&report);
+                pending.faces = tick.faces();
             }
             hold.write(step, held(axes(command), &drive, &report));
             drive.set_if_neq(TrackDrive {
@@ -894,6 +904,7 @@ mod tests {
                 tick.advance(
                     &drivetrain.construction,
                     &drivetrain.trans,
+                    [0.0; 2],
                     time.delta_secs(),
                 );
             }
@@ -1616,6 +1627,21 @@ mod tests {
                                 }
                             }
                         }
+                        if warm && !overload {
+                            // The hull stands, so its one belt face carries the slope's whole load,
+                            // back along the belt's travel. Resolution: one step's mean of a
+                            // substepped balance.
+                            let load = f64::from(
+                                mass * super::super::derive::G * degrees.to_radians().sin(),
+                            );
+                            let [face, other] =
+                                app.world().get::<DrivetrainStep>(root).unwrap().faces;
+                            assert!(
+                                (-1.5 * load..-0.5 * load).contains(&face) && other == 0.0,
+                                "the faces moved {face} and {other} N into the belts of a hull \
+                                 whose slope load is {load} N"
+                            );
+                        }
                         let end = app.world().get::<Position>(root).unwrap().0;
                         let travel = (end - start).dot(downhill);
                         println!(
@@ -1672,7 +1698,7 @@ mod tests {
             let n = crate::sim_tick::SIM_STEP.substeps.get();
             let h = crate::sim_tick::SIM_STEP.solver_dt();
             for _ in 0..n {
-                tick.advance(&construction(&fp), &tp, h);
+                tick.advance(&construction(&fp), &tp, [0.0; 2], h);
             }
             assert_eq!(tick.report(n).held, [true; 2]);
             let expected = tick.state;
@@ -1748,6 +1774,35 @@ mod tests {
         );
     }
 
+    /// A resting tank's brakes answer what the solver's faces last put on its belts, as they did
+    /// awake: a tank asleep on loose pieces on a slope wakes once its brakes no longer hold the
+    /// slope's load. Mutant: the trial stepped on the sampled patches' load alone. Fixture: the
+    /// shipped gear asleep on no sampled load, the faces putting half of each brake's static rating
+    /// on its belt, then twice it.
+    #[test]
+    fn a_resting_trial_meets_what_the_faces_moved_into_its_belts() {
+        use bevy::ecs::system::RunSystemOnce;
+        for (share, rests) in [(0.5, true), (2.0, false)] {
+            let (mut app, _) = adapter_app();
+            let root = fixture_tank(&mut app, Vec3::Y * 100.0);
+            // The pass settles the tank on no load; then it rests.
+            app.update();
+            let trans = kind_of(&app, root).drivetrain().trans();
+            let rating = f64::from(trans.brake_capacity_n * trans.brake_static_factor);
+            let world = app.world_mut();
+            world.get_mut::<DrivetrainStep>(root).unwrap().faces = [share * rating; 2];
+            world.entity_mut(root).insert(Sleeping);
+            world
+                .run_system_once(wake_driven_tanks)
+                .expect("fixture: the trial's resources stand");
+            assert_eq!(
+                world.entity(root).contains::<Sleeping>(),
+                rests,
+                "the faces put {share} of its static rating on each brake"
+            );
+        }
+    }
+
     /// Replication volume relies on a resting tank publishing no changed TrackDrive.
     /// Fixture: an accepted sleeping sequence with both belts exactly held and nonzero phases.
     #[test]
@@ -1776,7 +1831,7 @@ mod tests {
             let n = crate::sim_tick::SIM_STEP.substeps.get();
             let h = crate::sim_tick::SIM_STEP.solver_dt();
             for _ in 0..n {
-                tick.advance(&construction(&fp), &tp, h);
+                tick.advance(&construction(&fp), &tp, [0.0; 2], h);
             }
             assert_eq!(tick.report(n).held, [true; 2]);
             app.world_mut().entity_mut(root).insert((

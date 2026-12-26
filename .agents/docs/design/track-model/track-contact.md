@@ -179,18 +179,25 @@ the drivetrain adds its own verdict (`track::contact::BeltHold`), and Close zero
 tank either finds not at rest (`track::contact`): drive demand, a belt its brake does not hold, a
 brake meeting a stop beyond its capacity, every gripping patch at or past its budget, a sampled
 support that can move (a body not static), or standing matter that returned less than it was
-asked, since matter that gives holds nothing at rest. A loose piece is none of these: the run's
-contact links it into the tank's island. A tank creeping past its grip limit keeps creeping:
-`contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistance` judges the
-slope limits under production rest, mud at 17.0° against its 15.5° limit among them. A tank
+asked, since matter that gives holds nothing at rest. A tank creeping past its grip limit keeps
+creeping: `contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistance` judges
+the slope limits under production rest, mud at 17.0° against its 15.5° limit among them. The pass's
+verdict does not hear the run's grip on loose pieces, and that shows twice: a tank parked on pieces
+whose few ground shoes all slide, or carry no strength yet, stays awake though the pieces hold it;
+and a hull wholly on pieces that slides at under those 0.3 m/s² sleeps. Friction inside a point's own
+limit is no proof that it holds the hull. A piece that goes down the slope with the tank sticks to
+its track, and would put a creeping tank to sleep; and the solver clamps a sliding point's friction
+to its limit, so only rounding tells the two apart. What is missing is whether the piece is itself
+held: a path of contacts that stick, from the track through the pile to fixed matter. A tank
 never rests on a support that can move by itself, another tank's hull among them, an admitted
 limit: Avian links bodies into an island only through solver contacts and joints
 (`dynamics/solver/islands`), the sampled support is neither, so that support's motion would wake
 nothing it carries, and a joint per tank and support, which would carry the link, was rejected
 on cost. The drivetrain is no part of the rest: a sleeping tank's hull and contacts stand still, but
-its transmission steps each tick on its last pass's belt load (`track::contact::Traction`) with
-the belts at rest (`track::sim::wake_driven_tanks`). A step that holds both belts and slides no
-brake is staged and commits once after the physics substeps, even after a late island wake
+its transmission steps each tick on its last pass's belt load (`track::contact::Traction`) and the
+solver's faces' last force on its belts (`track::sim::DrivetrainStep`), with the belts at rest
+(`track::sim::wake_driven_tanks`). A step that holds both belts and slides no brake is staged and
+commits once after the physics substeps, even after a late island wake
 (`track::sim::commit_drivetrains`), so a repaired engine spools up under the resting hull; any
 other step is discarded and wakes the tank, whose pass runs that step from the same state. A tank
 whose island another body's wake reaches inside a step is read late, at Settle, and has its pass

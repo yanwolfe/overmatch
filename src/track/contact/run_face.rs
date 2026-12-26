@@ -480,6 +480,9 @@ mod tests {
             body,
             place: Vec2::new(x, z),
             load,
+            // The run's answer reads neither.
+            point: Vec3::ZERO,
+            normal: Vec3::Y,
         };
         // What one body's rows are weighted with, by row.
         let weights = |rows: &[(f32, f32)], patches: &[(f32, f32, f32)]| -> Vec<f32> {

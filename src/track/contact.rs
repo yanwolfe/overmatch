@@ -22,8 +22,22 @@
 //!   verdict and the drivetrain's ([`BeltHold`]) restart the sleep timer of a tank not at rest.
 //!   Avian's rest test reads motion alone; the pass finds a tank at rest only with no sliding
 //!   grip, only fixed supports (a moving one supplies no resting reference), and standing matter
-//!   that returned all it was asked (matter that gives holds nothing at rest). A loose body is not
-//!   judged here: the run's contact links it into the tank's island, whose rest test covers both.
+//!   that returned all it was asked (matter that gives holds nothing at rest). It judges the
+//!   sampled supports alone: grip on a loose piece holds the hull only where the piece is itself
+//!   held, which nothing reads (the narrative, *Rest*).
+//!
+//! WHAT IS READ FROM WHERE, so that nothing counts twice. Two channels hold the hull: the sampled
+//! patches, whose forces this pass sets, and the solver's faces (the run, the stop, the side
+//! plates), whose answer to a step is found inside it, after Settle.
+//! - *From this pass*: the patches' forces, and the law's load on loose pieces, the most the run
+//!   returns. The hull is predicted to move under both ([`BeltLoad::reaction`]); what the faces'
+//!   friction will be is not known yet, and left out.
+//! - *From the last step's solver*, as history: each side's friction and grip limit
+//!   ([`stop_contacts::reactions`]), for the Driver's sense and the capacity a stop is planned on,
+//!   never for a belt's reaction.
+//! - *Inside the solver*: an awake belt meets the faces' friction there. A resting tank's trial
+//!   runs no solver, and meets in its place what the faces moved into its belts in its last step
+//!   awake (`sim::DrivetrainStep`).
 //!
 //! Both readings are of one world: nothing integrates between Read and Settle, and the commands
 //! applied between them are wakes (Read's and the faces' hook's), so every collider read is still
@@ -73,7 +87,7 @@ use crate::track::sim::{
 };
 use crate::track::terrain::TrackField;
 
-use forces::{ForceApp, LoosePatch, SideReading, SideReport, SideState};
+use forces::{LoosePatch, SideReading, SideReport, SideState};
 use rubble::{PieceData, PieceReadData, Push, RubbleBodies, RubbleQuery};
 use stop_contacts::{BeltFace, HardReaction};
 
@@ -199,8 +213,8 @@ impl FixedMatter for () {
     }
 }
 
-/// The hull as one pass reads it: its motion at the step's start and its explicit response to the
-/// forces the pass sets.
+/// The hull as one pass reads it: its motion at the step's start and its explicit response to
+/// forces.
 struct HullBody {
     motion: HullMotion,
     /// 1/kg, and the world-frame inverse inertia (1/(kg m²)).
@@ -211,12 +225,12 @@ struct HullBody {
 }
 
 impl HullBody {
-    /// The change over `dt`, under `apps`, of the hull's velocity field as the hull sees it: at
-    /// `origin`, and in angular velocity. The hull turning under its own velocity is part of the
-    /// frame, so a steady turn reads no change.
-    fn step<'a>(
+    /// The change over `dt`, under `pushes` (each a force, N, and its point), of the hull's
+    /// velocity field as the hull sees it: at `origin`, and in angular velocity. The hull turning
+    /// under its own velocity is part of the frame, so a steady turn reads no change.
+    fn step(
         &self,
-        apps: impl Iterator<Item = &'a ForceApp>,
+        pushes: impl Iterator<Item = (Vec3, Vec3)>,
         origin: Vec3,
         dt: f32,
     ) -> (Vec3, Vec3) {
@@ -225,9 +239,10 @@ impl HullBody {
             linear,
             angular,
         } = self.motion;
-        let (force, torque) = apps.fold((Vec3::ZERO, Vec3::ZERO), |(f, t), app| {
-            (f + app.force, t + (app.point - centre).cross(app.force))
-        });
+        let (force, torque) = pushes
+            .fold((Vec3::ZERO, Vec3::ZERO), |(sum, torque), (force, point)| {
+                (sum + force, torque + (point - centre).cross(force))
+            });
         let spin = self.inverse_inertia * torque * dt;
         let accel = force * self.inverse_mass + self.gravity - angular.cross(linear);
         (accel * dt + spin.cross(origin - centre), spin)
@@ -239,8 +254,9 @@ impl HullBody {
 pub(crate) struct BeltLoad {
     /// The belt speeds the pass read at (m/s, `[left, right]`).
     pub(crate) speed: [f32; 2],
-    /// The reaction each belt meets if it holds `speed` while the hull moves under every force
-    /// the pass sets (N), and that reaction's slope against its own speed (N s/m).
+    /// The reaction each belt meets from the sampled patches if it holds `speed` while the hull
+    /// moves under the forces the pass sets and the law's load on loose pieces (N), and that
+    /// reaction's slope against its own speed (N s/m).
     pub(crate) reaction: [f32; 2],
     pub(crate) slope: [f32; 2],
     /// The contacts the Driver feels.
@@ -248,18 +264,22 @@ pub(crate) struct BeltLoad {
 }
 
 impl BeltLoad {
-    /// The load of `reports`, read at belt `speed`, on `hull` over `dt`, with the solver's faces
-    /// `hard` over the step before; `origin` is the hull's origin, where the reaction's slope
-    /// against the hull's motion is taken.
+    /// The load of `reports` and of the patches set aside as `loose`, read at belt `speed`, on
+    /// `hull` over `dt`, with the solver's faces `hard` over the step before; `origin` is the
+    /// hull's origin, where the reaction's slope against the hull's motion is taken.
     fn of(
         reports: &[SideReport; 2],
+        loose: &[Vec<LoosePatch>; 2],
         speed: [f32; 2],
         hull: &HullBody,
         origin: Vec3,
         hard: [Option<HardReaction>; 2],
         dt: f32,
     ) -> Self {
-        let motion = hull.step(reports.iter().flat_map(|r| &r.apps), origin, dt);
+        let set = (reports.iter().flat_map(|r| &r.apps)).map(|app| (app.force, app.point));
+        let carried =
+            (loose.iter().flatten()).map(|patch| (patch.normal * patch.load, patch.point));
+        let motion = hull.step(set.chain(carried), origin, dt);
         Self {
             speed,
             reaction: reports
@@ -917,7 +937,15 @@ fn settle_tank(
     let speed = tank.drive.sides.map(|side| side.speed);
     tank.traction.0 = Some((
         step,
-        BeltLoad::of(&reports, speed, &hull, tank.position.0, hard, shared.dt),
+        BeltLoad::of(
+            &reports,
+            &loose,
+            speed,
+            &hull,
+            tank.position.0,
+            hard,
+            shared.dt,
+        ),
     ));
     let grips = reports.iter().any(|report| report.grip_budget > 0.0);
     let grip_slides = grips && !reports.iter().any(|report| report.grip_reserve);
@@ -1089,4 +1117,72 @@ where
                     .before(crate::contact_transfer::PrepareReading),
             ),
         );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::forces::{ForceApp, ReactionSlope};
+    use super::*;
+    use crate::track::derive::G;
+
+    /// A HULL THE LAW HOLDS STILL IS PREDICTED TO STAND STILL, whichever channel carries its
+    /// weight: the sampled patches' reaction is read against the hull's motion over the step, so a
+    /// tank half on ground and half on rubble would otherwise charge its belts for a fall and a turn
+    /// it does not make. Mutants: the load on loose pieces left out; put at the hull's centre.
+    /// Fixture: a 30 t hull, half its weight on one patch behind its centre and half on a loose one
+    /// before it, the reaction falling by 1 N for each m/s and rad/s.
+    #[test]
+    fn a_hull_half_on_loose_pieces_is_predicted_to_stand_still() {
+        const MASS: f32 = 30_000.0;
+        let dt = crate::sim_tick::SIM_STEP.dt();
+        let hull = HullBody {
+            motion: HullMotion {
+                centre: Vec3::ZERO,
+                linear: Vec3::ZERO,
+                angular: Vec3::ZERO,
+            },
+            inverse_mass: 1.0 / MASS,
+            inverse_inertia: Mat3::from_diagonal(Vec3::splat(1.0 / MASS)),
+            gravity: Vec3::NEG_Y * G,
+        };
+        let half = MASS * G / 2.0;
+        let mut reports = [SideReport::default(), SideReport::default()];
+        reports[0].apps.push(ForceApp {
+            force: Vec3::Y * half,
+            point: Vec3::new(0.0, -1.0, 1.5),
+            collider: None,
+        });
+        for report in &mut reports {
+            report.reaction_slope = ReactionSlope {
+                belt: 0.0,
+                linear: Vec3::ONE,
+                angular: Vec3::ONE,
+            };
+        }
+        let ahead = LoosePatch {
+            body: Entity::PLACEHOLDER,
+            place: Vec2::new(0.0, -1.5),
+            load: half,
+            point: Vec3::new(0.0, -1.0, -1.5),
+            normal: Vec3::Y,
+        };
+        let reaction = |loose: [Vec<LoosePatch>; 2]| {
+            let still = [0.0; 2];
+            BeltLoad::of(&reports, &loose, still, &hull, Vec3::ZERO, [None; 2], dt).reaction
+        };
+        // Resolution: f32 round-off of the balance.
+        let rounding = 1e-4 * G * dt;
+        assert!(
+            reaction([vec![ahead], Vec::new()])
+                .iter()
+                .all(|r| r.abs() < rounding),
+            "a balanced hull is predicted to move"
+        );
+        assert!(
+            reaction([Vec::new(), Vec::new()])
+                .iter()
+                .all(|r| r.abs() > rounding),
+            "fixture: the hull falls and turns without its loose support"
+        );
+    }
 }

@@ -551,6 +551,9 @@ impl OverBoxes {
                 body: boxes[at],
                 place,
                 load: impulse / crate::sim_tick::SIM_STEP.dt(),
+                // The run's answer reads neither.
+                point: Vec3::ZERO,
+                normal: Vec3::Y,
             })
             .collect();
         app.insert_resource(LooseLoads::fixture(tank, settled));
