@@ -1,6 +1,6 @@
 # How the game should sound: design for #223
 
-2026-12-27. The owner played it and said: "this is in a good enough state to start integrating into the game", and "we iterate later". Nothing here is built in the game yet.
+2026-12-27. The owner played it and said: "this is in a good enough state to start integrating into the game", and "we iterate later". Built so far: step 1 below, the engine under today's three sounds (`src/sfx`).
 What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`, local, not in git: it holds clips that may not be passed on; `dsp.js` and `app.js` there are the recipe). Its `SOURCES.md`, `NOTES.md` (guesses), `research-hearing.md` and `research-craft.md` lie beside it.
 
 ## The rules
@@ -96,17 +96,17 @@ Next step for this part: the missing pieces go on the sound page first, for the 
 
 ## How to build it
 
-- **Use [bevy_seedling 0.9.0](https://docs.rs/bevy_seedling/0.9.0/bevy_seedling/) in place of Bevy's own audio.** It is made for [Bevy 0.20 on Firewheel 0.15](https://github.com/CorvusPrudens/bevy_seedling/releases/tag/v0.9.0). It has groups, sends, effects per sound, places in 3D and custom nodes, and Firewheel has an [echo node, filters and a sampler](https://docs.rs/firewheel-nodes/0.15.0/firewheel_nodes/). Firewheel is [planned to become Bevy's own default](https://github.com/BillyDM/Firewheel), so this goes the engine's way. Read on its documentation pages only; not tried here.
-- **Three nodes of our own**, straight from the page: the engine and tracks (`dsp.js`: bangs, links, the hull's two notes), the soft rounding of loud shots with the final limiter (none is listed in Firewheel), and the ear (level, filter, ring).
+- **Use [bevy_seedling 0.9.0](https://docs.rs/bevy_seedling/0.9.0/bevy_seedling/) in place of Bevy's own audio.** It is made for [Bevy 0.20 on Firewheel 0.15](https://github.com/CorvusPrudens/bevy_seedling/releases/tag/v0.9.0). It has groups, sends, effects per sound, places in 3D and custom nodes, and Firewheel has an [echo node, filters and a sampler](https://docs.rs/firewheel-nodes/0.15.0/firewheel_nodes/). Firewheel is [planned to become Bevy's own default](https://github.com/BillyDM/Firewheel), so this goes the engine's way. Its device part is replaced by `src/sfx/output.rs`.
+- **Three nodes of our own**, straight from the page: the engine and tracks (`dsp.js`: bangs, links, the hull's two notes), the soft rounding of loud shots, and the ear (level, filter, ring). The final limiter is the library's.
 - The [echo node](https://docs.rs/firewheel-nodes/0.15.0/src/firewheel_nodes/convolution.rs.html) takes echoes up to 4 s by default (ours run 2.6 s), gives the echo alone, and fades out and in when the echo is swapped. Three places mixed by share therefore means three nodes with a level each. It works in blocks of 1,024 samples, 21 ms at 48 kHz (DERIVED).
-- To check first, before step 1, in a throwaway hosted build on Windows, Linux and macOS: whether an echo is late by that block; how a test records what would be heard without a sound device; that Bevy's `audio` feature is switched off with it, and that the dedicated server still builds without any audio.
+- MEASURED in a throwaway hosted build on Windows, Linux and macOS: an echo is not late (0 samples), but a pool made by its own first sound loses that sound's send, so every pool stands before play; swapping an echo dips it 13 dB for 25 ms. Forty plain sounds cost 0.1 ms of a 10.7 ms block on macOS. Twenty-four placed by the shape of the head and three echoes besides cost 2.2 to 6.1 ms on average and up to 9.5 ms on Windows, 25 ms on a hosted Mac: so that placing is for the nearest few only.
 - Rejected: one mixer of our own behind Bevy's `Decodable`. It would work, but we would write and keep the groups, sends, echo and resampling ourselves.
 - Cost: the page's code runs one tank 35 to 67 times faster than real time on this Mac (MEASURED, in node). Far tanks use loops only, no single links.
 
 Order of work, each ending in a build the owner can play:
 
-1. **The new sound engine**, playing today's three sounds, with a volume setting and a separate one for the ringing.
-2. **The gun and the ear:** shot layers, run-out, breech, case, the mute. Replaces the click and the five 88 mm shots, which have no known source.
+1. **The new sound engine**, playing what the game plays today (the click and the guns' reports), with a volume setting.
+2. **The gun and the ear:** shot layers, run-out, breech, case, the mute, and a setting for the ringing. Replaces the click and the five 88 mm shots, which have no known source.
 3. **Engine and tracks**, with one public byte for how hard the engine pulls (a change on the wire).
 4. **The turret, other tanks' shots** late by their distance, **and rounds passing you.**
 5. **The place:** rays and echoes.

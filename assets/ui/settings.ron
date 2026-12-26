@@ -8,6 +8,7 @@
     frame_cap: (min: (30, Taste("frame cap: slowest offered frame rate")), max: (240, Taste("frame cap: highest offered frame rate")), step: (10, Taste("frame cap: keyboard increments"))),
     ui_scale: (min: (75, Taste("UI scale: smallest readable page")), max: (150, Taste("UI scale: largest offered page")), step: (5, Taste("UI scale: keyboard increments in percent"))),
     reticle_size: (min: (60, Taste("reticle size: still round a distant tank")), max: (200, Taste("reticle size: its arcs still clear of the shell card")), step: (10, Taste("reticle size: keyboard increments in percent"))),
+    volume: (min: (0, Taste("volume: the quietest offered, silence")), max: (100, Taste("volume: the loudest offered, the mix as authored")), step: (5, Taste("volume: keyboard increments in percent"))),
     defaults: (
         shadow_cascades: (Three, Taste("settings defaults: shadow cascades")),
         shadow_distance: (M350, Taste("settings defaults: shadow distance")),
@@ -28,6 +29,7 @@
         frame_cap: (0, Taste("settings defaults: frame cap")),
         ui_scale: (100, Taste("settings defaults: ui scale")),
         reticle_size: (100, Taste("settings defaults: reticle size")),
+        volume: (100, Taste("settings defaults: volume")),
     ),
     presets: (
         ((render_scale: Percent75,

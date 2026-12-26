@@ -295,9 +295,9 @@ jobs:
           locked: true
           # e.g. overmatch-v0.3.0-alpha.1-x86_64-pc-windows-msvc.zip
           archive: $bin-$tag-$target
-          # Bundle assets/ next to the binary, under a top-level dir so users extract one
-          # self-contained folder.
-          include: assets
+          # Bundle assets/ and the credits next to the binary, under a top-level dir so users extract
+          # one self-contained folder.
+          include: assets,CREDITS.md
           leading-dir: true
           tar: unix
           zip: windows

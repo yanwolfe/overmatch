@@ -8,8 +8,6 @@ use crate::flow::{Flow, FlowScoped};
 #[cfg(feature = "audio")]
 use crate::state::{GameplaySet, PlayerInputSet};
 use crate::ui_font::UiFonts;
-#[cfg(feature = "audio")]
-use bevy::audio::{PlaybackSettings, Volume};
 use bevy::prelude::*;
 
 #[derive(Component)]
@@ -83,21 +81,16 @@ fn trigger_click(
     bindings: Res<Bindings>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
-    clips: Res<crate::sfx::SfxClips>,
     mut commands: Commands,
 ) {
     if bindings.fire_secondary.just_pressed(&keys, &mouse) {
-        commands.spawn((
-            AudioPlayer::new(clips.click.clone()),
-            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(crate::sfx::click_volume())),
-        ));
+        commands.trigger(crate::sfx::Click::PRESS);
     }
 }
 fn update(
     state: Res<ClientInput>,
     time: Res<Time<Real>>,
     timing: Res<Timing>,
-    #[cfg(feature = "audio")] clips: Res<crate::sfx::SfxClips>,
     mut feedback: ResMut<Feedback>,
     mut marks: Query<
         (&mut Visibility, Has<LinkWarning>),
@@ -108,12 +101,9 @@ fn update(
     if state.refused > feedback.seen {
         feedback.until = time.elapsed_secs_f64() + timing.refused_cue_s;
         #[cfg(feature = "audio")]
-        commands.spawn((
-            AudioPlayer::new(clips.click.clone()),
-            PlaybackSettings::DESPAWN
-                .with_speed(timing.refused_pitch)
-                .with_volume(Volume::Linear(crate::sfx::click_volume())),
-        ));
+        commands.trigger(crate::sfx::Click {
+            pitch: timing.refused_pitch,
+        });
     }
     feedback.seen = state.refused;
     for (mut visible, warning) in &mut marks {

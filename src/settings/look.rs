@@ -53,6 +53,7 @@ pub(super) struct SettingsLook {
     pub(super) frame_cap: Ladder<u16>,
     pub(super) ui_scale: Ladder<u16>,
     pub(super) reticle_size: Ladder<u16>,
+    pub(super) volume: Ladder<u16>,
     pub(super) defaults: Defaults,
     pub(super) presets: [Sourced<Look>; 4],
     pub(super) page: PageLook,
@@ -137,6 +138,7 @@ pub(super) struct Defaults {
     pub(super) frame_cap: Sourced<FrameCap>,
     pub(super) ui_scale: Sourced<UiScalePercent>,
     pub(super) reticle_size: Sourced<ReticleSizePercent>,
+    pub(super) volume: Sourced<VolumePercent>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -293,12 +295,14 @@ impl SettingsLook {
                 "author finite positive min < max and a positive step dividing the span into representable stops",
             ));
         }
-        for (field, ladder, extra_stop) in [
-            ("frame_cap", &self.frame_cap, 1_u32),
-            ("ui_scale", &self.ui_scale, 0_u32),
-            ("reticle_size", &self.reticle_size, 0_u32),
+        // Only the volume may reach 0: a frame cap of 0 means none, and a page or reticle of 0% is gone.
+        for (field, ladder, least, extra_stop) in [
+            ("frame_cap", &self.frame_cap, 1, 1_u32),
+            ("ui_scale", &self.ui_scale, 1, 0_u32),
+            ("reticle_size", &self.reticle_size, 1, 0_u32),
+            ("volume", &self.volume, 0, 0_u32),
         ] {
-            if ladder.min.0 == 0
+            if ladder.min.0 < least
                 || ladder.max.0 <= ladder.min.0
                 || ladder.step.0 == 0
                 || (ladder.max.0 - ladder.min.0) % ladder.step.0 != 0
@@ -308,7 +312,9 @@ impl SettingsLook {
             {
                 return Err(refuse(
                     field,
-                    "author positive min < max and a positive step dividing the span into representable stops",
+                    &format!(
+                        "author {least} <= min < max and a positive step dividing the span into representable stops"
+                    ),
                 ));
             }
         }
@@ -317,6 +323,7 @@ impl SettingsLook {
             || !(self.ui_scale.min.0..=self.ui_scale.max.0).contains(&self.defaults.ui_scale.0.0)
             || !(self.reticle_size.min.0..=self.reticle_size.max.0)
                 .contains(&self.defaults.reticle_size.0.0)
+            || !(self.volume.min.0..=self.volume.max.0).contains(&self.defaults.volume.0.0)
             || (self.defaults.frame_cap.0.0 != 0
                 && !(self.frame_cap.min.0..=self.frame_cap.max.0)
                     .contains(&self.defaults.frame_cap.0.0))
@@ -509,6 +516,12 @@ mod tests {
         let mut data = decoded();
         data.reticle_size.step.0 = 0;
         refused(data, "reticle_size");
+        let mut data = decoded();
+        data.volume.step.0 = data.volume.max.0 - 1;
+        refused(data, "volume");
+        let mut data = decoded();
+        data.defaults.volume.0.0 = data.volume.max.0 + 1;
+        refused(data, "defaults");
         let mut data = decoded();
         data.defaults.lod_pixel_budget.0.0 = f32::NAN;
         refused(data, "defaults");

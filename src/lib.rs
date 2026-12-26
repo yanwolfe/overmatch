@@ -193,10 +193,8 @@ mod scene_depth;
 /// Each windowed root mounts `settings::plugin(PageEntry::…)` once, bringing `render_scale` and
 /// the page with its entry declarer. Never mounted on the headless server.
 mod settings;
-/// Ship-facing view-layer audio: render-only subscribers to the device and `FireShell` seams (the
-/// trigger click and the 88's report) plus the RPM-driven engine loop every tank carries. Owns the
-/// game's one spatial-falloff law and the listener the camera wears. Mounted by both windowed
-/// clients (ADR-0014 — never the server, which has no audio device).
+/// What the player hears (module doc). Mounted by both windowed clients, never by the server
+/// (ADR-0014), which is built without it.
 #[cfg(feature = "audio")]
 mod sfx;
 mod shooting;
@@ -366,7 +364,7 @@ pub(crate) fn gpu_less_default_plugins(
 /// Server/bitprobe floor: [`gpu_less_default_plugins`] minus presentation/device plugins,
 /// with `net::server_host::host_task_pools` sizing. The fixture uses the authority's floor.
 /// No authority system reads the removed plugins' outputs: UI/text, sprites, picking, focus,
-/// accessibility, gamepads, clipboard, audio, animation, gizmos, light clusters/frusta/cascades,
+/// accessibility, gamepads, clipboard, animation, gizmos, light clusters/frusta/cascades,
 /// or scenes. `world::spawn_environment`'s `DirectionalLight` is unused on the server; only the
 /// client's `settings::apply_settings` reads it.
 /// `LightPlugin` must go with `GizmoPlugin`: its light-gizmo systems read the gizmo asset store.
@@ -378,10 +376,7 @@ pub(crate) fn server_plugin_floor() -> bevy::app::PluginGroupBuilder {
         a11y, animation, clipboard, gilrs, gizmos, gizmos_render, input_focus, light, picking,
         scene, sprite, sprite_render, text, ui, ui_render, ui_widgets, world_serialization,
     };
-    let plugins = gpu_less_default_plugins(None);
-    #[cfg(feature = "audio")]
-    let plugins = plugins.disable::<bevy::audio::AudioPlugin>();
-    plugins
+    gpu_less_default_plugins(None)
         .set(net::server_host::host_task_pools())
         .disable::<ui::UiPlugin>()
         .disable::<ui_render::UiRenderPlugin>()

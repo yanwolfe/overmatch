@@ -457,8 +457,7 @@ def main():
         summarize(args, args.out.resolve())
         return
     env = dict(os.environ, OVERMATCH_CARGO_LOCK_WAIT_S="10800", OVERMATCH_UNATTENDED="1",
-               OVERMATCH_MUTE="1", OVERMATCH_SERVER_BIND="127.0.0.1",
-               OVERMATCH_SERVER="127.0.0.1:5888")
+               OVERMATCH_SERVER_BIND="127.0.0.1", OVERMATCH_SERVER="127.0.0.1:5888")
     for key in ("SPIKE_COST_TRACE", "SPIKE_FRAME_COST", "SPIKE_RENDER_COST", "OVERMATCH_CAPTURE",
                 "OVERMATCH_BOT", "OVERMATCH_SERVER_STATS_S", "SPIKE_TRACE_SIM_FIELDS"):
         env.pop(key, None)

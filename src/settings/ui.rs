@@ -33,8 +33,8 @@ use super::preset::Preset;
 use super::{
     BloomLevel, DebugPanel, FrameCap, KillCam, MsaaLevel, PenCamCorner, PixelBudget, PresentCaps,
     ReduceMotion, RenderScaleLevel, SaveSettings, SaveStatus, Settings, ShadowCascades,
-    ShadowDistance, ShadowResolution, TrackPrintRange, TrackPrintRelief, VsyncMode,
-    WindowModeSetting,
+    ShadowDistance, ShadowResolution, SoundDeviceMissing, TrackPrintRange, TrackPrintRelief,
+    VsyncMode, WindowModeSetting,
 };
 use crate::ui_font::{MODAL_BG, TEXT, TEXT_DIM, UiFonts};
 
@@ -55,17 +55,20 @@ enum Tab {
     /// Display and graphics: what the window shows and what a frame costs.
     #[default]
     Video,
+    /// What the player hears.
+    Sound,
     /// How the game shows the player's own hits and knockout, plus the online debug card.
     Gameplay,
 }
 
 impl Tab {
-    const ORDER: [Tab; 2] = [Tab::Video, Tab::Gameplay];
+    const ORDER: [Tab; 3] = [Tab::Video, Tab::Sound, Tab::Gameplay];
 
     /// ASCII only — it reaches `Text`.
     const fn label(self) -> &'static str {
         match self {
             Tab::Video => "VIDEO",
+            Tab::Sound => "SOUND",
             Tab::Gameplay => "GAMEPLAY",
         }
     }
@@ -77,7 +80,11 @@ impl Tab {
 
 /// The footer hint while the tab strip is selected. ASCII only — it reaches `Text`.
 const TAB_STRIP_HINT: &str = "Left and right switch tabs. VIDEO holds display and graphics; \
-     GAMEPLAY holds the pen cam, the kill cam and the debug panel.";
+     SOUND holds the volume; GAMEPLAY holds the pen cam, the kill cam and the debug panel.";
+
+/// VOLUME's hint while there is no device to hear it on.
+const SOUND_MISSING_HINT: &str = "No sound: the game has no working sound device. It keeps trying; plug one in, or check the \
+     sound settings of your system.";
 
 /// [`Row::ORDER`] drives tab layout. Add rows there and to tab/label/hint/value/step; scalars also
 /// need kind and both slider mappings. Settings accepts new fields without migration.
@@ -114,6 +121,8 @@ enum Row {
     FrameCap,
     UiScale,
     ReticleSize,
+    /// See `settings::VolumePercent`.
+    Volume,
     DebugPanel,
     /// Which of the player's hits open the pen cam's corner — see `settings::PenCamCorner`.
     PenCamCorner,
@@ -131,7 +140,7 @@ enum RowKind {
 }
 
 impl Row {
-    const ORDER: [Row; 20] = [
+    const ORDER: [Row; 21] = [
         Row::Preset,
         // Preset-driven rows must sit directly below PRESET, as its hint promises.
         Row::RenderScale,
@@ -150,6 +159,7 @@ impl Row {
         Row::FrameCap,
         Row::UiScale,
         Row::ReticleSize,
+        Row::Volume,
         Row::PenCamCorner,
         Row::KillCam,
         Row::ReduceMotion,
@@ -176,6 +186,7 @@ impl Row {
             | Row::FrameCap
             | Row::UiScale
             | Row::ReticleSize => Tab::Video,
+            Row::Volume => Tab::Sound,
             Row::PenCamCorner | Row::KillCam | Row::ReduceMotion | Row::DebugPanel => Tab::Gameplay,
         }
     }
@@ -201,6 +212,7 @@ impl Row {
             Row::FrameCap => "FRAME CAP",
             Row::UiScale => "UI SCALE",
             Row::ReticleSize => "RETICLE SIZE",
+            Row::Volume => "VOLUME",
             Row::DebugPanel => "DEBUG PANEL",
             Row::PenCamCorner => "PEN CAM CORNER",
             Row::KillCam => "KILL CAM",
@@ -281,6 +293,7 @@ impl Row {
                 "Scales the arcs round the aim that show the gun being loaded. \
                  In the gunner's sight they always go round the glass."
             }
+            Row::Volume => "How loud the whole game is. 0% is silent.",
             Row::DebugPanel => {
                 "Ping, jitter, frame rate and version in the corner during an online match."
             }
@@ -303,7 +316,8 @@ impl Row {
             | Row::LodPixelBudget
             | Row::FrameCap
             | Row::UiScale
-            | Row::ReticleSize => RowKind::Slider,
+            | Row::ReticleSize
+            | Row::Volume => RowKind::Slider,
             _ => RowKind::Stepper,
         }
     }
@@ -360,6 +374,7 @@ impl Row {
             Row::ReticleSize => settings_look()
                 .reticle_size
                 .percent(settings.reticle_size.0),
+            Row::Volume => settings_look().volume.percent(settings.volume.0),
             Row::DebugPanel => settings.debug_panel.label().to_string(),
             Row::PenCamCorner => settings.pen_cam_corner.label().to_string(),
             Row::KillCam => settings.kill_cam.label().to_string(),
@@ -422,6 +437,10 @@ impl Row {
                 let size = &mut settings.reticle_size.0;
                 *size = settings_look().reticle_size.stepped(*size, delta);
             }
+            Row::Volume => {
+                let volume = &mut settings.volume.0;
+                *volume = settings_look().volume.stepped(*volume, delta);
+            }
             Row::DebugPanel => {
                 settings.debug_panel = step_in(&DebugPanel::ORDER, settings.debug_panel, delta);
             }
@@ -454,6 +473,7 @@ impl Row {
                     .reticle_size
                     .fraction(settings.reticle_size.0),
             ),
+            Row::Volume => Some(settings_look().volume.fraction(settings.volume.0)),
             _ => None,
         }
     }
@@ -473,6 +493,9 @@ impl Row {
             }
             Row::ReticleSize => {
                 settings.reticle_size.0 = settings_look().reticle_size.at_fraction(fraction);
+            }
+            Row::Volume => {
+                settings.volume.0 = settings_look().volume.at_fraction(fraction);
             }
             _ => {}
         }
@@ -793,6 +816,7 @@ pub(super) fn plugin(app: &mut App) {
         .init_resource::<Page>()
         .init_resource::<SliderDrag>()
         .init_resource::<SaveStatus>()
+        .init_resource::<SoundDeviceMissing>()
         .add_systems(Startup, spawn_page)
         .add_systems(Update, refresh_save_notice.after(super::save_on_request))
         // The click path is a `bevy_picking` observer, which runs in `PreUpdate` — ahead of
@@ -1526,6 +1550,7 @@ fn refresh_page(
     // A scrubbing hand is not pointing at anything: an arrow the cursor crosses mid-drag must not
     // light up, the same way hover does not move the selection then.
     drag: Res<SliderDrag>,
+    sound_missing: Res<SoundDeviceMissing>,
     mut card: Query<&mut Visibility, With<SettingsCard>>,
     mut values: Query<
         (&RowValueText, &mut Text, &mut TextColor),
@@ -1616,7 +1641,11 @@ fn refresh_page(
             page_look().row_bg()
         }));
     }
-    let rendered = selected.map_or(TAB_STRIP_HINT, Row::hint);
+    let rendered = match selected {
+        Some(Row::Volume) if sound_missing.0 => SOUND_MISSING_HINT,
+        Some(row) => row.hint(),
+        None => TAB_STRIP_HINT,
+    };
     if hint.0 != rendered {
         hint.0 = rendered.to_string();
     }
@@ -1688,6 +1717,7 @@ mod tests {
                     .init_resource::<DisplayLadder>()
                     .init_resource::<Page>()
                     .init_resource::<SliderDrag>()
+                    .init_resource::<SoundDeviceMissing>()
                     .add_systems(Update, refresh_page);
                 for _ in 0..cards {
                     app.world_mut().spawn((SettingsCard, Visibility::Hidden));
@@ -1758,6 +1788,7 @@ mod tests {
                         Row::FrameCap => usize::from(FrameCap::stops()),
                         Row::UiScale => usize::from(settings_look().ui_scale.stops()),
                         Row::ReticleSize => usize::from(settings_look().reticle_size.stops()),
+                        Row::Volume => usize::from(settings_look().volume.stops()),
                         Row::PenCamCorner => PenCamCorner::ORDER.len(),
                         Row::KillCam => KillCam::ORDER.len(),
                         Row::ReduceMotion => ReduceMotion::ORDER.len(),
@@ -1940,7 +1971,7 @@ mod tests {
     }
 
     /// Every row must render on exactly one nonempty tab. GAMEPLAY's four rows are the owner's
-    /// split; AUDIO/CONTROLS must wait for their own rows.
+    /// split; CONTROLS must wait for its own rows.
     #[test]
     fn the_tabs_partition_the_rows() {
         for tab in Tab::ORDER {
@@ -2453,6 +2484,25 @@ mod tests {
         app.world_mut().resource_mut::<SaveStatus>().0 = None;
         app.update();
         assert_eq!(notice(&mut app), SAVE_LEGEND);
+    }
+
+    /// A player who hears nothing looks at the volume: with no device it says so, and says nothing of
+    /// it once one plays.
+    #[test]
+    fn the_volume_says_when_there_is_no_sound_device() {
+        let mut app = headless_card_app(1.0);
+        app.insert_resource(SettingsPageVisible(true))
+            .insert_resource(Page {
+                tab: Tab::Sound,
+                line: Line::Row(Row::Volume),
+            });
+        for (missing, says) in [(true, SOUND_MISSING_HINT), (false, Row::Volume.hint())] {
+            app.insert_resource(SoundDeviceMissing(missing));
+            app.update();
+            let world = app.world_mut();
+            let mut hints = world.query_filtered::<&Text, With<HintText>>();
+            assert_eq!(hints.single(world).unwrap().0, says);
+        }
     }
 
     /// Synthetic PointerInput must step a laid-out arrow through the shipped UiStack/padding/

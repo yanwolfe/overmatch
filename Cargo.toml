@@ -45,9 +45,18 @@ ron = "0.12"
 # directly only by `ballistics::spall_cone`, whose direction generator must give the same bits on
 # every shipped target, which the platform's own `sin`/`cos` do not (CI measured Linux differing).
 libm = "0.2.16"
-# The sim's one glam (ADR-0028): `deny.toml` and `src/tests/determinism_deps.rs` hold the graph to
-# this version. Its scalar `BVec3A`/`BVec4A` implement serde (from 0.33.4), which bevy_reflect's
-# glam registrations need, so bevy_reflect is taken unpatched.
+# The client's sound engine (`src/sfx`). `=`: `src/sfx/output.rs` is the engine's whole output, in the
+# place of the library's own, and relies on how these versions are pulled and how a device goes.
+bevy_seedling = { version = "=0.9.0", default-features = false, features = ["ogg"], optional = true }
+firewheel = { version = "=0.15.0", default-features = false, optional = true }
+# `realtime`: without it Windows runs the device's thread like any other, behind the game's own work.
+# Linux would need the system's D-Bus library for the same, and macOS does it by itself.
+cpal = { version = "=0.18.2", features = ["realtime"], optional = true }
+fixed-resample = { version = "0.13", default-features = false, features = ["resampler"], optional = true }
+audioadapter-buffers = { version = "5", optional = true }
+# The sim's one glam (ADR-0028): `deny.toml` holds the built graph to this version. Its scalar
+# `BVec3A`/`BVec4A` implement serde (from 0.33.4), which bevy_reflect's glam registrations need, so
+# bevy_reflect is taken unpatched.
 glam = { version = "0.33.12", features = ["serde", "scalar-math"] }
 winit = "0.30"
 # Already in the tree through bevy (same locked version); named directly only by the present-mode
@@ -136,9 +145,15 @@ tikv-jemallocator = "0.5.4"
 lightyear_core = { version = "0.31.0", default-features = false }
 
 [features]
-# Clients retain Bevy's default audio; the release server recipe uses --no-default-features.
+# The client's sound; the release server recipe uses --no-default-features.
 default = ["audio"]
-audio = ["bevy/audio"]
+audio = [
+    "dep:bevy_seedling",
+    "dep:firewheel",
+    "dep:cpal",
+    "dep:fixed-resample",
+    "dep:audioadapter-buffers",
+]
 bitprobe = ["dep:flate2"]
 dev_ui = ["dep:bevy_egui"]
 

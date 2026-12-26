@@ -1,10 +1,12 @@
 (
-    spatial_scale: (0.02, Taste("world audio falloff: reciprocal distance at unity gain")),
-    listener_ear_gap: (0.2, Taste("stereo panning width in metres")),
-    click_volume: (0.5, Taste("trigger switch and refusal feedback mix level")),
-    report_volume: (1.0, Taste("weapon report mix level")),
-    engine_volume: (0.35, Taste("continuous engine mix level beneath weapon reports")),
+    authored_level_within_m: (50.0, Taste("world sound: how near one stays at its authored level before distance takes over")),
+    panning: (0.6, Taste("stereo width of a sound at the player's side")),
+    limiter_release_s: (0.2, Taste("the whole mix: how fast it comes back up after a peak pushed it down")),
+    click_level_db: (-6.0, Taste("trigger switch and refusal feedback mix level")),
+    report_level_db: (0.0, Taste("weapon report mix level")),
+    engine_level_db: (-9.0, Taste("continuous engine mix level beneath weapon reports")),
     engine_speed_tau: (0.12, Taste("engine playback speed exponential slew time in seconds")),
+    engine_pitch_span: (2.0, Taste("engine pitch at governed crank rate against idle: 2 is an octave")),
     engine_lug_fraction: (0.8, Taste("engine playback floor as a fraction of authored idle crank rate")),
     engine_overshoot_fraction: (1.05, Taste("engine playback ceiling as a fraction of authored governed crank rate")),
 )

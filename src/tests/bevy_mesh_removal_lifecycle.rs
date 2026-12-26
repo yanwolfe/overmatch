@@ -86,8 +86,6 @@ impl Lab {
             .disable::<bevy::winit::WinitPlugin>()
             .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>()
             .disable::<bevy::log::LogPlugin>();
-        #[cfg(feature = "audio")]
-        let plugins = plugins.disable::<bevy::audio::AudioPlugin>();
         app.add_plugins(plugins);
         // Bevy's default answer to a wgpu error is to stop rendering and request an exit, which
         // would leave every later frame's render world stale under the invariants.

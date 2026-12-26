@@ -421,7 +421,7 @@ pub(crate) mod tests {
         BloomLevel, DebugPanel, DisplaySelection, FrameCap, KillCam, MsaaLevel, PenCamCorner,
         PixelBudget, ReduceMotion, RenderScaleLevel, ReticleSizePercent, ShadowCascades,
         ShadowDistance, ShadowResolution, TrackPrintRange, TrackPrintRelief, UiScalePercent,
-        VsyncMode, WindowModeSetting,
+        VolumePercent, VsyncMode, WindowModeSetting,
     };
 
     /// Each platform lands on its own convention — and NEVER beside the executable, which is
@@ -635,6 +635,7 @@ pub(crate) mod tests {
                 frame_cap: FrameCap(120),
                 ui_scale: UiScalePercent(125),
                 reticle_size: ReticleSizePercent(125),
+                volume: VolumePercent(0),
                 debug_panel: DebugPanel::Off,
                 pen_cam_corner: PenCamCorner::ThroughOnly,
                 kill_cam: KillCam::Off,
@@ -864,6 +865,7 @@ pub(crate) mod tests {
             frame_cap: FrameCap(60),
             ui_scale: UiScalePercent(110),
             reticle_size: ReticleSizePercent(110),
+            volume: VolumePercent(35),
             debug_panel: DebugPanel::Off,
             pen_cam_corner: PenCamCorner::Off,
             kill_cam: KillCam::Off,

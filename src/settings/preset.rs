@@ -177,7 +177,7 @@ mod tests {
     use super::*;
     use crate::settings::{
         DebugPanel, DisplaySelection, FrameCap, KillCam, PenCamCorner, ReduceMotion,
-        ReticleSizePercent, UiScalePercent, VsyncMode, WindowModeSetting,
+        ReticleSizePercent, UiScalePercent, VolumePercent, VsyncMode, WindowModeSetting,
     };
 
     /// Settings with every row a preset must NOT drive moved off its default, so a write to any of
@@ -190,6 +190,7 @@ mod tests {
             frame_cap: FrameCap(144),
             ui_scale: UiScalePercent(125),
             reticle_size: ReticleSizePercent(150),
+            volume: VolumePercent(40),
             debug_panel: DebugPanel::Off,
             pen_cam_corner: PenCamCorner::ThroughOnly,
             kill_cam: KillCam::Off,

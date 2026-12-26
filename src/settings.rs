@@ -1417,6 +1417,24 @@ impl ReticleSizePercent {
     }
 }
 
+/// How loud the whole game is, in percent: a slider's scale, 0 silence and 100 the mix as authored.
+/// `sfx::graph` owns what a step means to the ear. Stored and clamped as [`UiScalePercent`] is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct VolumePercent(pub(crate) u16);
+
+impl Default for VolumePercent {
+    fn default() -> Self {
+        look::get().defaults.volume.0
+    }
+}
+
+impl VolumePercent {
+    pub(crate) fn factor(self) -> f32 {
+        look::get().volume.factor(self.0)
+    }
+}
+
 /// Read the retired v1 `vsync: bool` key: a bare bool in the file, `Some(bool)` in the shadow
 /// field. See [`Settings::legacy_vsync`] for why this exists (RON refuses a bare value into an
 /// `Option`).
@@ -1506,6 +1524,9 @@ pub(crate) struct Settings {
     /// See [`ReticleSizePercent`].
     #[serde(skip_serializing_if = "is_default")]
     pub(crate) reticle_size: ReticleSizePercent,
+    /// See [`VolumePercent`].
+    #[serde(skip_serializing_if = "is_default")]
+    pub(crate) volume: VolumePercent,
     /// The online debug card — see [`DebugPanel`].
     #[serde(skip_serializing_if = "is_default")]
     pub(crate) debug_panel: DebugPanel,
@@ -1544,6 +1565,7 @@ impl Default for Settings {
             frame_cap: FrameCap::default(),
             ui_scale: UiScalePercent::default(),
             reticle_size: ReticleSizePercent::default(),
+            volume: VolumePercent::default(),
             debug_panel: DebugPanel::default(),
             pen_cam_corner: PenCamCorner::default(),
             kill_cam: KillCam::default(),
@@ -1653,6 +1675,11 @@ pub(crate) struct StoreReport(store::LoadNote);
 /// cannot turn a refused write into a success notice.
 #[derive(Resource, Default)]
 struct SaveStatus(Option<store::SaveError>);
+
+/// The game plays, and no sound device takes its sound. The sound layer writes it; the page shows it
+/// where the player looks for the volume.
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SoundDeviceMissing(pub(crate) bool);
 
 /// Load settings before `DefaultPlugins` in each windowed root, returning them for primary
 /// `Window` construction as well as inserting them. The present mode must precede surface
@@ -3807,6 +3834,7 @@ mod tests {
         assert!(is_default(&settings.lod_pixel_budget));
         assert!(is_default(&settings.frame_cap));
         assert!(is_default(&settings.ui_scale));
+        assert!(is_default(&settings.volume));
         assert!(is_default(&settings.debug_panel));
         assert!(is_default(&settings.pen_cam_corner));
         assert!(is_default(&settings.kill_cam));

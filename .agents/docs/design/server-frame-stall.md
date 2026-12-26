@@ -245,7 +245,7 @@ frame work waited 639.648875ms while fixed ticks were over budget
 Command (the queue holds the machine lock through the test run):
 
 ```sh
-export OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=headless OVERMATCH_MUTE=1
+export OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=headless
 export OVERMATCH_CARGO_LOCK_WAIT_S=10800
 scripts/serial-cargo test --lib --features dev_ui,bitprobe server_stall_probe -- --nocapture
 ```
