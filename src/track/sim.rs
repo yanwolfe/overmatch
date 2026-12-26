@@ -1889,7 +1889,7 @@ mod tests {
                     speed,
                     super::super::driver::Contacts {
                         soft: [Vec3::ZERO; 2],
-                        grip: 0.0,
+                        grip: [0.0; 2],
                         rolling: Vec3::ZERO,
                         rolling_budget: Vec3::ZERO,
                         hard: [None; 2],
@@ -3642,7 +3642,12 @@ mod tests {
                         .map(|c| c.rolling_force.z)
                         .sum();
                     late_drag += rolling * DT;
-                    late_grip += settled_load(&hull.app, hull.root).contacts.grip * DT;
+                    late_grip += settled_load(&hull.app, hull.root)
+                        .contacts
+                        .grip
+                        .iter()
+                        .sum::<f32>()
+                        * DT;
                     full_drag_force += (force + rolling - rolling_n) * DT;
                 }
                 hull.speed += force / mass * DT;

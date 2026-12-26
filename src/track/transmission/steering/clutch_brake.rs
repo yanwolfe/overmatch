@@ -27,6 +27,11 @@ impl ClutchBrake {
         })
     }
 
+    /// The most one side's clutch passes at the transmission's `condition` (N).
+    pub(super) fn passes_n(&self, condition: f32) -> f32 {
+        self.clutch_capacity_n * condition
+    }
+
     pub(super) fn path(&self, pulled: Option<Pulled>) -> DrivePath {
         DrivePath::Sided {
             capacity_n: self.clutch_capacity_n,
@@ -38,26 +43,37 @@ impl ClutchBrake {
     /// to its own side driving forward and to the other in reverse, so a reverse gear pulls the
     /// opposite side: the key orders the yaw, alike in every tank.
     pub(super) fn order(&self, steer: f32, reverse: bool, limit: TurnLimit) -> SteerOrder {
-        let most_m_s = match limit {
-            // A hull turning at `w` moves its belts `w·gauge` apart, and `w·v` is the limit's.
+        let side = if (steer > 0.0) != reverse {
+            Side::Right
+        } else {
+            Side::Left
+        };
+        // How far behind the other belt, and what the pull on the other can spare.
+        let most = match limit {
             TurnLimit::Grip {
                 lateral_m_s2,
                 speed_m_s,
-            } if speed_m_s > 0.0 => Some(lateral_m_s2 * self.gauge_m / speed_m_s),
-            // Turning on the spot takes no lateral acceleration.
-            TurnLimit::Grip { .. } | TurnLimit::Hardest => Some(f32::INFINITY),
+                spare_n,
+            } => {
+                // A hull turning at `w` moves its belts `w·gauge` apart, and `w·v` is the limit's:
+                // turning on the spot takes no lateral acceleration.
+                let most_m_s = if speed_m_s > 0.0 {
+                    lateral_m_s2 * self.gauge_m / speed_m_s
+                } else {
+                    f32::INFINITY
+                };
+                Some((most_m_s, spare_n[1 - side.index()]))
+            }
+            TurnLimit::Hardest => Some((f32::INFINITY, f32::INFINITY)),
             TurnLimit::Unfelt => None,
         };
-        let pulled = most_m_s
+        let pulled = most
             .filter(|_| steer.abs() >= dead())
-            .map(|most_m_s| Pulled {
-                side: if (steer > 0.0) != reverse {
-                    Side::Right
-                } else {
-                    Side::Left
-                },
+            .map(|(most_m_s, spare_n)| Pulled {
+                side,
                 share: steer.abs().min(1.0),
                 most_m_s,
+                spare_n,
             });
         SteerOrder {
             path: self.path(pulled),
@@ -116,6 +132,7 @@ mod tests {
             let limit = TurnLimit::Grip {
                 lateral_m_s2: lateral,
                 speed_m_s: speed,
+                spare_n: [f32::INFINITY; 2],
             };
             let behind = |steer: f32| {
                 let pulled = levers.order(steer, false, limit).pulled();
@@ -141,6 +158,7 @@ mod tests {
         let at_rest = TurnLimit::Grip {
             lateral_m_s2: 0.0,
             speed_m_s: 0.0,
+            spare_n: [f32::INFINITY; 2],
         };
         for limit in [TurnLimit::Hardest, at_rest] {
             let pulled = levers.order(1.0, false, limit).pulled();
@@ -162,6 +180,7 @@ mod tests {
         let bounded = TurnLimit::Grip {
             lateral_m_s2: 0.5 * speed * speed / levers(&tp).gauge_m,
             speed_m_s: speed,
+            spare_n: [f32::INFINITY; 2],
         };
         for (steer, limit, other, expected) in [
             (0.0, TurnLimit::Hardest, speed, [0.8, 0.8]),
@@ -221,6 +240,40 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// A gear is worth what the belts it drives put on the ground, each within its own grip and its
+    /// clutch: both going straight, the outer one in a turn, and both again where the outer one cannot
+    /// carry the load. The Driver relies on it to keep a gear its belts cannot use, and to climb in a
+    /// turn on both clutches. Mutants: both belts' grip in any turn, one clutch wherever a side is
+    /// pulled, and the grips pooled before the clutches bound them. Fixture: one belt gripping past a
+    /// worn clutch and the other within it.
+    #[test]
+    fn a_gear_is_worth_what_the_belts_it_drives_put_down() {
+        let (_, tp) = side_clutch_drivetrain();
+        let condition = 0.5;
+        let passes = condition * levers(&tp).clutch_capacity_n;
+        let grip = [3.0 * passes, 0.25 * passes];
+        let put = [passes, 0.25 * passes];
+        let puts_down = |steer: f32, spare_n: f32| {
+            let limit = TurnLimit::Grip {
+                lateral_m_s2: 0.0,
+                speed_m_s: 0.0,
+                spare_n: [spare_n; 2],
+            };
+            tp.steer_order(steer, false, limit)
+                .puts_down_n(grip, condition)
+        };
+        assert_eq!(puts_down(0.0, 1.0), put[0] + put[1], "straight");
+        for held in Side::ALL {
+            let steer = held.sign();
+            assert_eq!(
+                puts_down(steer, 1.0),
+                put[1 - held.index()],
+                "{held:?} held"
+            );
+            assert_eq!(puts_down(steer, -1.0), put[0] + put[1], "{held:?} sharing");
         }
     }
 

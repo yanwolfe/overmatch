@@ -574,10 +574,10 @@ since one gives a mean but not its error, and a Driver that has felt nothing eng
 rest; a one-tick cut's window holds those two. Nothing modelled enters `R`: on a rolling incline it
 closes on `(W sin(theta) + c_rr W cos(theta)) cos(delta)`, `delta` the heading's pitch off the plane
 under drive (`headless_test::drive_load`). Beside `R` the ledger carries the engaged gear's drive
-`D`, its mean force on both belts without any brake's; the contacts' mean grip budget (the patches'
-and the solver's); their rolling, whole (`rolling(p) N`, unfaded) and as delivered (inside `R`); the
+`D`, its mean force on both belts without any brake's; each belt's mean grip budget (the patches'
+and the solver's); the contacts' rolling, whole (`rolling(p) N`, unfaded) and as delivered (inside `R`); the
 belts' push difference; each tick's terms of the load a gear carries and their covariance over the
-window (`driver::Evidence`); a stall's bound; and three counts of the engaged gear's run: the ticks
+window (`driver::Spread`); a stall's bound; and three counts of the engaged gear's run: the ticks
 it pulled, the ticks it drove with the hull at rest, and the ticks its clutch held the crank to the
 belts under an order driving straight.
 
@@ -644,8 +644,9 @@ within the ladder; `max_step` is a fact about one selector event, not a reach to
   upshift compares a candidate with `D` only over a window the clutch held whole.
 - *Only a window driven straight shows the load after a cut.* In a turn part of the crank's load is
   what the ground and the brakes answer to the drive itself, and the cut removes it. So the upshift
-  reads a window the order drove straight whole, and none is bought while the order turns the tank;
-  in a turn only clause 2 cuts. After a turn the window fills again before a higher gear is bought.
+  reads a window the order drove straight whole, and none is bought while the order turns the tank.
+  After a turn the window fills again before a higher gear is bought. A launch gear needs no such
+  forecast, since it takes up from any speed down to rest (clause 4).
 - *A stall gives a bound, not a value.* At rest under a push that moved neither the hull nor its
   belts (at rest, or not gaining), the world returned at least that push; less the rolling its
   contacts delivered, it bounds the rest of what the hull meets. The ledger holds the largest such
@@ -661,6 +662,11 @@ within the ladder; `max_step` is a fact about one selector event, not a reach to
   establishes it, not each tick (MEASURED on the rubble battery: a test of every tick fired no stall
   step on the heap rams and tripled the stalled ticks, 25,216 against 8,046). A floor shows no gear
   viable, so a stall takes the gear that holds most.
+- *A turn alone tells nothing of the belts' difference.* On side clutches it drags the belt it holds,
+  coasting or driving, and a travel key lets that belt go. Its ticks enter the window with the push
+  shared evenly between the belts (MEASURED on a T-34-85 up 8 degrees of sand, W added after 4 s of D:
+  with the difference counted first gear itself read short, no other held it, and the tank stayed at
+  2.6 km/h).
 - *Grip caps push.* No gear puts more traction into the ground along the belts than its
   contacts' grip budget, which they carry when every contact slides along the belt: the patches'
   `sum mu N_elastic` and the solver contacts' Coulomb limit, the solver's combined coefficient
@@ -672,7 +678,11 @@ within the ladder; `max_step` is a fact about one selector event, not a reach to
 The clauses of `driver::choose`:
 
 1. No gear chosen yet, for a tank come to rest: the highest viable launch gear, else the launch gear
-   that holds most; at a stall the launch gear that holds most. Free.
+   that holds most; at a stall the launch gear that holds most. Free. A turn alone drives in first gear,
+   which was no choice for travel, so a travel key added within a cut's length of that gear going in
+   chooses here too: two keys pressed that close start as one, and a cut paid there rests the tank
+   before it has moved (MEASURED with the keys 0.1 s apart up 8 degrees of sand: 2.9 km/h, against 11.2
+   together).
 2. The hull stalls now under the gear's drive: the gear in reach that holds most. Or the engaged
    gear is short: the highest viable gear in reach, else the one that holds most.
 3. The order straight, the clutch in, a held window driven straight and the hull moving where the
@@ -684,14 +694,21 @@ The clauses of `driver::choose`:
    for 370 ticks). It reads no verdict of the engaged gear: one not shown short is no reason to
    refuse a stronger viable gear, and refusing one would keep a gear lugging at its load while the
    next gear up, slipping where it lands, pulls past it.
+4. A travel key's first choice after a turn alone in first gear, whatever came between them: the
+   highest viable launch gear in reach. Without this clause a travel key added to a turn stayed in first
+   gear (MEASURED on a T-34-85 on the level: 3.7 km/h, against 13.2 with both keys from the start). The
+   tank must remember that the choice is still to be made: in first gear with both keys held on a slope,
+   nothing it senses says how it came there. Buying a launch gear at any time in a turn was rejected:
+   coming round on a slope lightens the load, and the cut then stops the tank halfway (MEASURED up 10
+   and 12 degrees of sand, the travel key a second later: 3.8 km/h, against 6.3 in first gear).
 
-Clauses 2 and 3 pay the cut, and a cut to the gear that holds most is paid only where it holds more
+Clauses 2 to 4 pay the cut, and a cut to the gear that holds most is paid only where it holds more
 than the engaged gear: on equal capacity, every gear capped by the same grip, a cut buys nothing,
 and a stall that stepped to a tied gear would reopen the launch, which chooses again. Among launch
 gears a tie goes to the higher. No pull asked (released, braking, a request against the engaged
 ladder) chooses nothing. The Driver uses requested pedal, not its actuator ramp.
 
-*A cut buys drive, never less braking.* Clauses 2 and 3 cut only to a gear that pulls where it
+*A cut buys drive, never less braking.* Clauses 2 to 4 cut only to a gear that pulls where it
 lands. A gear the pedal's own fuel cannot drive at the crank it lands on only brakes the hull less
 than the engaged gear, and on overrun every higher gear does: a cut paid for that walks up the
 ladder shedding the engine braking that holds a descent, on every lift-off to a pedal too light to
