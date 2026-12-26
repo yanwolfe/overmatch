@@ -16,7 +16,7 @@ Thin skins, such as fuel tanks and bins, stay decoration for now. Debris in our 
 
 | Part | What rounds meet | Drawn over it | What its loss costs |
 |---|---|---|---|
-| Shell | Its own shape, one per round carried | Paint | Its rack's HP pool; cook-off as today |
+| Shell | Its own shape, one per round carried | Paint | That shell: inert, or it bursts, by chance |
 | Crew member | A simple closed human shape, posed | Clothes, headgear | That crew station |
 | Engine | A few blocks | Pipes, fans, covers | Drive; also powered turret traverse, until #273 is settled |
 | Gearbox, final drives | A few blocks | Ribs, shafts | Drive |
@@ -36,9 +36,9 @@ War Thunder let thin basket steel count as the turret's drive, and two tank fami
 
 ## First slice: shells, with #492
 
-- Both tanks get one shape per round: 92 for the Tiger, 50 for the T-34-85, which held 55 (its 1949 manual says 56 to 60). Loading refuses more rounds than places.
+- Both tanks get one shape per round, each at its real place: 92 for the Tiger, 50 for the T-34-85, which held 55 (its 1949 manual says 56 to 60). Loading refuses more rounds than places.
 - You fire, the racks thin out, and rounds and the X-ray meet only what is left.
-- Each rack keeps one HP pool.
+- Each shell has its own HP pool (owner, 26 December).
 - Insides are drawn only in the X-ray and the inspection, not behind the closed hull as today.
 
 **Then:** crew figures on both tanks, after the Garage loop. You feel them before they land. After that, detail over the engine, gearbox and breech, Tiger first.
@@ -47,14 +47,19 @@ War Thunder let thin basket steel count as the turret's drive, and two tank fami
 
 ## For you to decide
 
-1. **One HP pool per rack, or per shell?** The design document says per shell; split evenly, that is about 3 HP each, and any single one would set off the cook-off. Lean: per rack.
+1. **Settled, 26 December: per shell.** The owner: "it should be per shell, IMO - the balancer can be a tune of a chance of a
+   shell exploding and setting of a chain reaction, or just damage from it's own explosion, or inert". Proposed form: one chance,
+   whether an emptied shell bursts or stays inert. The burst doses what stands near it by the game's own burst law, other shells
+   included, and each of those takes its own chance. So a chain is a result, not a second number: a full rack chains, a
+   half-empty one often does not. Today one emptied rack empties every crew pool in the tank (`src/damage.rs`,
+   `process_cookoffs`); that shortcut goes.
 2. **When?** #492 is the Garage loop's last slice. Lean: keep that order, and model the shells meanwhile.
 3. **Once the turret drive is a part, should it replace the engine's hold on the turret (#273)?** Lean: yes.
 
 ## Not known
 
 - **Server cost.** Every separate shell a round passes through throws its own debris. Measure on the hosted server before landing.
-- **Small racks.** A 6-round rack needs a fair HP pool; none is chosen.
+- **The chance of a burst,** and whether it differs by kind of round. A balance number, tuned in play.
 - **Exact shell places.** We have counts per place, but have not viewed the drawings. 28 of the Tiger's 92 rounds seem to have no place in our model.
 - **Crew balance.** A human shape may take about twice the debris dose of today's box (rough estimate).
 - **Sheet thicknesses.** None found.
