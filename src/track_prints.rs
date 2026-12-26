@@ -416,6 +416,17 @@ impl Shoes {
         }
         self.of_track.insert(track.id(), worn);
     }
+
+    /// The stamp each link of a belt of `track` presses, with its index: the shoe the link wears. The
+    /// track is looked up once for the whole belt.
+    fn pressed_by<'s>(&'s self, track: &TrackShoes) -> impl Fn(usize) -> (u8, &'s ClearanceStamp) {
+        let stamps = (self.of_track.get(&track.id()))
+            .expect("`bake_shoes`, just before, baked the shoes of every look that stands");
+        move |link| {
+            let index = stamps[track.worn_by(link)];
+            (index, &self.stamps[usize::from(index)])
+        }
+    }
 }
 
 /// The stamp of the shoe `mesh`, laid by `frame`, which its look's certification found with finite
@@ -550,13 +561,11 @@ fn stamp_shoes(
         let mirrored = side == Side::Left;
         let track = belt.shoes();
         let to_mesh = track.frame(side).canonical_to_mesh();
-        let stamps = (shoes.of_track.get(&track.id()))
-            .expect("`bake_shoes`, just before, baked the shoes of every look that stands");
+        let pressed = shoes.pressed_by(track);
         let belt_pose = at.affine();
         for link in 0..frames.count() {
             let key = ShoeKey::new(entity, link);
-            let index = stamps[track.worn_by(link)];
-            let shoe = &shoes.stamps[usize::from(index)];
+            let (index, shoe) = pressed(link);
             // The belt's `GlobalTransform` times the link's table pose: the transform the belt's
             // vertex shader applies to this shoe.
             let global = belt_pose * frames.pose(link);
@@ -1123,12 +1132,11 @@ mod tests {
         }
     }
 
-    /// EACH LINK PRESSES THE SHOE IT WEARS: every entry of a track's list finds the stamp of its own
-    /// shoe, a shoe listed twice is baked once, and a second track's stamps leave the first's alone.
-    /// [`stamp_shoes`] indexes the entries by [`TrackShoes::worn_by`]. Mutant: one stamp a track, or
-    /// entries counted by baked shoe.
+    /// EACH LINK PRESSES THE SHOE IT WEARS, turn after turn of the list ([`stamp_shoes`]); a shoe
+    /// listed twice is baked once, and a second track's stamps leave the first's alone. Mutant: one
+    /// stamp a track, or a stamp found by the link's number or by the order of baking.
     #[test]
-    fn every_entry_of_a_track_finds_its_own_shoes_stamp() {
+    fn every_link_presses_the_stamp_of_its_own_shoe() {
         use crate::track::side::PerSide;
 
         let mut meshes = Assets::<Mesh>::default();
@@ -1148,12 +1156,14 @@ mod tests {
         });
         assert_eq!(shoes.stamps.len(), 3, "one stamp a shoe");
         for (track, heights) in tracks.iter().zip([vec![0.0_f32, 0.0, 0.5], vec![1.0]]) {
-            let entries = &shoes.of_track[&track.id()];
-            assert_eq!(entries.len(), heights.len(), "a stamp an entry");
-            for (&entry, height) in entries.iter().zip(heights) {
-                let sole = shoes.stamps[usize::from(entry)].datum_y();
+            let pressed = shoes.pressed_by(track);
+            for (link, height) in heights.iter().chain(&heights).enumerate() {
+                let sole = pressed(link).1.datum_y();
                 // Interpolated over the sole's triangles, so equal to rounding alone.
-                assert!((sole - height).abs() < 1.0e-3, "{sole} m, not {height} m");
+                assert!(
+                    (sole - height).abs() < 1.0e-3,
+                    "link {link}: {sole} m, not {height} m"
+                );
             }
         }
     }

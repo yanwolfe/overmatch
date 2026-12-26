@@ -31,11 +31,10 @@ pub(crate) fn spin_angle(travel: f64, radius: f32) -> f32 {
 /// Where the middle of a first shoe lies on the sprocket at belt travel `travel`: the side-plane
 /// angle (rad) that link 0 carries round from the loop's arc-length origin.
 ///
-/// Two terms and no fitting: `origin` (the angle zero phase puts pin 0 at) `+ ½ tooth` (a link's
-/// middle, between its pins) `+` one tooth per pitch of travel (the rate lock), wrapped per full
-/// REVOLUTION of the sprocket (`teeth × pitch` metres of belt) in `f64`. Increasing, because
-/// positive travel carries the belt counter-clockwise around the loop, and so around every wheel
-/// inside it, in the `(z, y)` side plane the angle is measured in.
+/// `origin` is the angle zero travel puts pin 0 at, and a link's middle lies half a tooth past its
+/// pin. The travel wraps per full REVOLUTION of the sprocket in `f64`, before the `f32` cast. The
+/// angle increases, because positive travel carries the belt counter-clockwise around the loop, and
+/// so around every wheel inside it, in the `(z, y)` side plane the angle is measured in.
 ///
 /// Each revolution lays another link here, always one that wears the list's first shoe: the sheet's
 /// shoe count divides both the links and the teeth (`TankSpec::validate`). Every whole tooth from
@@ -53,9 +52,6 @@ pub(crate) fn first_shoe_angle(travel: f64, pitch: f32, teeth: u32, origin: f32)
 /// `first_shoe` is where that place stands at zero spin (the tank sheet); the target is
 /// [`first_shoe_angle`]. A positive spin about the hull's `+x` DECREASES a side-plane angle, so the
 /// difference is taken place-minus-target — the same flip [`spin_angle`] carries.
-///
-/// The tooth-per-pitch RATE is untouched by the datum: only the target moves with travel, by exactly
-/// one tooth per pitch, so the spin does too. The load gate certifies pitch and tooth count.
 pub(crate) fn sprocket_angle(
     travel: f64,
     pitch: f32,

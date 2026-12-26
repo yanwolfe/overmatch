@@ -85,7 +85,7 @@ A cast turret has no planes to compute. The owner's eye and hands shape it, in t
 
 **Add to the model:**
 
-- `Center_Of_Mass`, `Link_Box` (the space a shoe fills on the belt), and every shoe the track repeats, once each. The code fixes these two names and `Hull`; the sheet's `track.shoes` names each shoe and its two pin markers, in belt order. One belt is one mesh in one draw, so the shoes share one material and the same vertex attributes, each is one primitive, and their pins stand at one place in every shoe's own frame. The door refuses a file with no packed image; tyres in `Rubber` bring some.
+- `Center_Of_Mass`, every shoe the track repeats, once each, and `Link_Box`, the space a shoe fills on the belt: a direct child of the listed shoe it stands about, wherever that shoe is kept, or the game refuses the model. The code fixes these two names and `Hull`; the sheet's `track.shoes` names each shoe and its two pin markers, in belt order. One belt is one mesh in one draw, so the shoes share one material and the same vertex attributes, each is one primitive, and their pins stand at one place in every shoe's own frame. The door refuses a file with no packed image; tyres in `Rubber` bring some.
 - A box for each crew station, engine, transmission and ammunition rack, clear of the armour, of each other, and of the gun through its elevation and recoil. Boxes that turn with the turret pass over those in the hull.
 - Collision outlines for hull and turret, and the barrel's shadow: a few closed convex pieces each.
 - One UV layer on every mesh, painted or not: the detail levels are cut from it.

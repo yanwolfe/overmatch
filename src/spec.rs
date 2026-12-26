@@ -829,6 +829,18 @@ pub struct ShoeSpec {
     pub pin_end: String,
 }
 
+#[cfg(test)]
+impl ShoeSpec {
+    /// FIXTURE DATA: the shoe on node `node`, its pins named after it.
+    pub(crate) fn fixture(node: &str) -> Self {
+        Self {
+            node: node.to_owned(),
+            pin_start: format!("{node}_Start"),
+            pin_end: format!("{node}_End"),
+        }
+    }
+}
+
 impl TrackSpec {
     /// The list closes on itself around the belt and around the sprocket. DERIVED: link `m` starts
     /// `m` pitches along the loop plus the travel, and a place on the sprocket turns one tooth a
@@ -2174,16 +2186,10 @@ mod tests {
         );
     }
 
-    /// FIXTURE DATA: the fixture sheet with one shoe per name, its pins named after it.
+    /// FIXTURE DATA: the fixture sheet with one shoe per name.
     fn listing(names: &[&str]) -> TankSpec {
         let mut spec = fixture();
-        spec.track.shoes = (names.iter())
-            .map(|name| ShoeSpec {
-                node: (*name).to_owned(),
-                pin_start: format!("{name}_Start"),
-                pin_end: format!("{name}_End"),
-            })
-            .collect();
+        spec.track.shoes = names.iter().map(|name| ShoeSpec::fixture(name)).collect();
         spec
     }
 

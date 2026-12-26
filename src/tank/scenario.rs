@@ -729,9 +729,7 @@ fn spawn_probe_tanks(
 /// out along, and the Tab possession swap would hand the player a probe whose belt is pinned to one
 /// level.
 ///
-/// The layout and the legend both come from `lod_showcase`, which derives them from the switches;
-/// this function's whole job is turning poses into tanks and putting the legend next to them in the
-/// log. One kind's shoes are shown: `look` is `kind`'s.
+/// One kind's shoes are shown: `look` is `kind`'s.
 fn spawn_lod_showcase(
     commands: &mut Commands,
     kind: &Kind,

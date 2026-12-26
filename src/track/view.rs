@@ -53,9 +53,7 @@ pub fn view_plugin(app: &mut App) {
     phase_heal_omega();
     app.add_observer(rebind_on_reinstance)
         .add_observer(show_ribbon);
-    // The belts' draw and rung selection, and the observer that hides the glb's bare shoes and
-    // `Link_Box` as their scene lands, shared verbatim with the sandbox. Any of them left visible
-    // draws stray geometry beside the hull: a white marker box, a loose shoe.
+    // The belts' draw, their rung selection and the bare shoes' hiding, shared with the sandbox.
     app.add_plugins(link_view::plugin);
     // The belt's shadow caster ([`super::shadow_proxy`]).
     app.add_systems(Update, (bind_track_rigs, attach_shadow_proxies).chain());
@@ -880,13 +878,13 @@ fn drive_track_views(
             // posed by composing the spin onto their captured REST transform (never overwriting it):
             // the rest T·S stays, the spin pre-multiplies about the hull's lateral axis. The
             // sprocket is TOOTH-LOCKED — one tooth pitch of rotation per link pitch of travel,
-            // seated on the sheet's place for the first shoe — NOT `phase / pitch_radius`, which under-rotates by
-            // the chord/arc ratio and drifts a whole tooth every ~244 links (~32 m). The idler is
+            // seated on the sheet's place for the first shoe — NOT `phase / pitch_radius`, which
+            // under-rotates by the chord/arc ratio and so drifts off the shoes. The idler is
             // toothless but WRAPPED: the belt segment around it rotates about the hub at the
             // pin-line rate (the inextensible pin polygon sets wrap rotation — the sprocket case
             // minus teeth), so it spins at `phase / pin_radius`. Only a wheel whose hub TRANSLATES
             // over the stationary belly run rolls at the inner-face radius; the idler's own contact
-            // radius here over-rotates it by ~7%.
+            // radius here over-rotates it.
             {
                 let mut tr = views
                     .get_mut(side.sprocket_view)

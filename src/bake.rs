@@ -3047,6 +3047,26 @@ mod tests {
             render(&findings)
         );
         assert!(findings.iter().any(|f| f.subject.name == "Station_L"));
+
+        // The belt lays a shoe's vertices as its mesh stores them, so a scale above it is lost.
+        let (nodes, spec) = sound_vehicle();
+        let shoes = [
+            Node::new("Rack").scaled([1.0, 1.5, 1.0]),
+            Node::new("Scaled").child_of("Rack"),
+            Node::new("Scaled_Start").child_of("Scaled"),
+            Node::new("Scaled_End").child_of("Scaled"),
+        ];
+        let nodes: Vec<Node> = nodes.into_iter().chain(shoes).collect();
+        let listed = spec.replace("\"Shoe", "\"Scaled");
+        assert_ne!(listed, spec, "the sheet lists a shoe");
+        let findings = verify("scaled-shoe", &nodes, &listed);
+        assert_eq!(
+            refusals(&findings),
+            ["L2.UNIT_SCALE"],
+            "{}",
+            render(&findings)
+        );
+        assert_eq!(findings[0].subject.name, "Rack");
     }
 
     /// A BALLISTIC NODE IS UNIT-SCALE OR IT IS REFUSED, BY NAME.
