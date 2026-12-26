@@ -385,7 +385,7 @@ than a tight one; a turn on the spot slides every shoe far beyond `K_s` and meet
 - The shoes at the rear have slid further than those just laid ahead, so a side load is held behind
   the middle: a tank crossing a slope turns down it until it is steered (MEASURED on 20° under
   power, `turn_probe`: 1 to 3° a second from walking pace up; under a strength given at once,
-  under 1°). Let go there, it rolls on down; braked, it stops and holds.
+  under 1°). Let go or braked there, it stops and holds.
 - MEASURED (`turn_probe`, 17.3 m geared bend at 12 km/h, base ground): the belts' turning moment
   is 0.62 of `μNL/4` and the hull turns about a point 0.03 `L` ahead of its middle; under a
   strength given at once, 0.94 and 0.12 `L`. The fit's own model, DERIVED beforehand, gave 0.53
@@ -663,7 +663,7 @@ within the ladder; `max_step` is a fact about one selector event, not a reach to
 
 The clauses of `driver::choose`:
 
-1. No gear chosen yet, at spawn, after a change of ladder or for a driver parked at rest: the highest
+1. No gear chosen yet, at spawn, after a change of ladder or for a tank come to rest: the highest
    viable launch gear, else the launch gear that holds most; at a stall the launch gear that holds
    most. Free.
 2. The hull stalls now under the gear's drive: the gear in reach that holds most. Or the engaged
