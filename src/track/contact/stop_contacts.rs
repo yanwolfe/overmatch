@@ -312,21 +312,16 @@ pub(crate) fn by_owner(
     faces: &Query<(&BeltFace, &ColliderOf)>,
 ) -> BTreeMap<Entity, Vec<BeltImpulse>> {
     let mut owners: BTreeMap<Entity, Vec<BeltImpulse>> = BTreeMap::new();
-    for point in transfers.solver_groups().flatten() {
-        for (collider, sign) in [
-            (point.reference_collider, -1.0),
-            (point.other_collider, 1.0),
-        ] {
-            let Ok((_, of)) = faces.get(collider) else {
-                continue; // The contact is on another material surface.
-            };
-            owners.entry(of.body).or_default().push(BeltImpulse {
-                collider,
-                outward: -sign * point.normal,
-                impulse: sign * point.impulse,
+    for point in transfers.on(|collider| faces.contains(collider)) {
+        owners
+            .entry(point.reference)
+            .or_default()
+            .push(BeltImpulse {
+                collider: point.reference_collider,
+                outward: point.normal,
+                impulse: -point.impulse,
                 friction: point.friction,
             });
-        }
     }
     owners
 }

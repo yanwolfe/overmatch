@@ -1014,13 +1014,11 @@ impl BorrowMut<PairManifolds> for Taken {
 /// their effects (the manifolds put back, the queue corrections) commit in pair order.
 ///
 /// Each group's gap tolerance follows the soft-contact coefficients its pair solves with: Avian's
-/// `non_dynamic` ones where the two bodies' dominance differs, its `dynamic` ones otherwise
-/// (`ContactConstraint::generate`). Avian ranks a dynamic body by its `Dominance`, 0 when absent,
-/// and any other body above every dynamic one (`prepare_solver_bodies`, `SolverBodyInertia::new`,
-/// in the fork's `src/dynamics/solver/solver_body/`). Those coefficients follow the step:
-/// ω = 2π·1.5·min(1/(2dt), 0.25/h), doubled for `non_dynamic` (`update_contact_softness`), so
-/// between dynamic bodies τ_g is 0.11 mm at 64 Hz × 6 and 0.43 mm at 32 Hz × 6, and a quarter of
-/// that against a kinematic body (DERIVED).
+/// `non_dynamic` ones where one of the two bodies is not dynamic, its `dynamic` ones otherwise
+/// (`ContactConstraint::generate`; no body here carries a `Dominance`). Those coefficients follow
+/// the step: ω = 2π·1.5·min(1/(2dt), 0.25/h), doubled for `non_dynamic`
+/// (`update_contact_softness`), so between dynamic bodies τ_g is 0.11 mm at 64 Hz × 6 and 0.43 mm
+/// at 32 Hz × 6, and a quarter of that against a kinematic body (DERIVED).
 ///
 /// The queue correction: Avian queued each touching pair's manifold count change against last
 /// step's reduced count. A pair whose count the pass changed has its change folded into that
@@ -1034,7 +1032,7 @@ impl BorrowMut<PairManifolds> for Taken {
 pub(crate) fn reduce_contacts(
     mut graph: ResMut<ContactGraph>,
     mut queue: ResMut<ContactStatusChangeQueue>,
-    bodies: Query<(&RigidBody, &SleepThreshold, Option<&Dominance>), With<ReducibleContacts>>,
+    bodies: Query<(&RigidBody, &SleepThreshold), With<ReducibleContacts>>,
     softness: Res<ContactSoftnessCoefficients>,
     substep: Res<Time<Substeps>>,
     gravity: Res<Gravity>,
@@ -1043,20 +1041,12 @@ pub(crate) fn reduce_contacts(
     mut taken: Local<Vec<Taken>>,
 ) {
     *counts = ReductionCounts::default();
-    // A marked non-static body's landing speed and solver dominance; `None` for any other body.
+    // A marked non-static body's landing speed and whether it is dynamic; `None` for any other
+    // body.
     let marked = |body: Entity| {
-        bodies
-            .get(body)
-            .ok()
-            .filter(|(rigid_body, ..)| !rigid_body.is_static())
-            .map(|(rigid_body, threshold, dominance)| {
-                let dominance = if rigid_body.is_dynamic() {
-                    i16::from(dominance.map_or(0, |dominance| dominance.0))
-                } else {
-                    i16::from(i8::MAX) + 1
-                };
-                (threshold.linear * unit.0, dominance)
-            })
+        (bodies.get(body).ok())
+            .filter(|(rigid_body, _)| !rigid_body.is_static())
+            .map(|(rigid_body, threshold)| (threshold.linear * unit.0, rigid_body.is_dynamic()))
     };
     for (pair_index, pair) in graph.active_pairs_mut().iter_mut().enumerate() {
         // A standalone collider has no body to pair.

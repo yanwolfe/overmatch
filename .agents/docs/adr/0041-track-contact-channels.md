@@ -40,13 +40,13 @@ free. The boundary: a dynamic body on the run's layer meets the run's face, ever
 sampled support, and mass is never asked. A loose body's rows under one side of one tank return
 through the solver, between them, at most the support law's whole load on it, weighted where the law
 loads it; what one row does not take the others have. The side slices meet fixed matter and standing
-construction, a frozen piece among it, and the stop, the belt's hard limit, meets every solid.
+construction, never a piece, and the stop, the belt's hard limit, meets every solid. A frozen piece
+keeps the run's layer, and thaws before an awake track can meet it.
 
 This supersedes the amendments of 2026-12-11 and 2026-12-12. Of what they superseded, four hold
 again: that no side plate meets loose pieces; that pieces leave the spring channel; the rejection,
-in *Why*, of a custom piece reaction law; and that the boundary is a collider's layer, a static body
-on the run's layer being the exception. The rest stays superseded with the soft run, whose compliant
-contact and fork patch stay deleted.
+in *Why*, of a custom piece reaction law; and that the boundary is a collider's layer. The rest stays
+superseded with the soft run, whose compliant contact and fork patch stay deleted.
 
 The verdict alternated under a moving track, and a held piece against the hull was a wall the tank
 kept in place itself, which trapped tanks for good (#504). What pinning was kept for, a hull standing

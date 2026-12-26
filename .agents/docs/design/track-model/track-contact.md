@@ -9,7 +9,7 @@ Numbers are MEASURED on 2026-11-08 unless labelled DERIVED or dated otherwise.
 
 | The belt meets | Channel | In the solver? | Owner |
 |---|---|---|---|
-| ground, standing construction, map blocks, a frozen piece, another hull | sampled support | no | `track::contact::forces` |
+| ground, standing construction, map blocks, another hull | sampled support | no | `track::contact::forces` |
 | a wall or a step past the belt's travel | outer-face stop and side plates | yes, with finite-inertia surface coordinates | `track::contact::bump_stop`, `track::contact::stop_contacts` |
 | loose pieces | one run face per side on `Layer::TrackBelt`, and the stop | yes, the run's rows on a piece bounded together at the support law's load on it | `track::contact::run_face` |
 
@@ -309,12 +309,13 @@ Known differences between the channels, none tuned:
 ## The boundary, one rule
 
 The run answers a dynamic body on the run's layer, `Layer::Debris` (`run_face::loose`: a
-construction's fallen pieces and debris stress fragments), and mass is never asked. Every other
-solid stays in the sampled support, a frozen piece, which is static, among them. The dynamic bodies
-left there are the hulls and a launched turret, which stays on `Layer::Vehicle`. The explicit spring
-is stable for a body while `dt² k / m + 2 dt c / m` stays under 4. DERIVED: the whole suspension of
-a 57 t tank (1.2 Hz, damping ratio 0.35) on a 50 t body gives 0.44 at the 32 Hz step, so the bound
-holds down to about 5.5 t, and lower for a body that covers only a part of the belt.
+construction's fallen pieces and debris stress fragments), and mass is never asked. A frozen piece
+keeps that layer and thaws before an awake track can meet it (`run_face::run_layers`). The side
+slices meet no piece. Every other solid stays in the sampled support; the dynamic bodies left there
+are the hulls and a launched turret, which stays on `Layer::Vehicle`. The explicit spring is stable
+for a body while `dt² k / m + 2 dt c / m` stays under 4. DERIVED: the whole suspension of a 57 t
+tank (1.2 Hz, damping ratio 0.35) on a 50 t body gives 0.44 at the 32 Hz step, so the bound holds
+down to about 5.5 t, and lower for a body that covers only a part of the belt.
 
 ## Resolution
 

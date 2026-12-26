@@ -374,19 +374,16 @@ impl ContactTransfers {
         (0..self.kept.len()).map(move |index| &self.points[self.points_of(index)])
     }
 
-    /// Every solver point on a collider `face` admits, read from that collider's body: what a
-    /// track's faces moved into what they met.
+    /// Every solver point on a collider `face` admits, read from that collider's body, in solver
+    /// order: what a track's faces moved into what they met. A point between two such colliders is
+    /// read from each, its reference's body first.
     pub(crate) fn on(
         &self,
         face: impl Fn(Entity) -> bool,
     ) -> impl Iterator<Item = ContactTransfer> {
-        (self.solver_groups().flatten()).filter_map(move |&point| {
-            if face(point.reference_collider) {
-                Some(point)
-            } else {
-                face(point.other_collider).then(|| point.turned())
-            }
-        })
+        (self.solver_groups().flatten())
+            .flat_map(|&point| [point, point.turned()])
+            .filter(move |end| face(end.reference_collider))
     }
 }
 

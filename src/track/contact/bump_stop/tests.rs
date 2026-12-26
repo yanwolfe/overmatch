@@ -151,8 +151,8 @@ fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
     assert!(!layers.interacts_with(CollisionLayers::new([Layer::Terrain], LayerMask::ALL)));
     assert!(layers.interacts_with(crate::construction::element_layers()));
     assert!(
-        layers.interacts_with(crate::construction::breakage::piece_layers()),
-        "the side plates meet a frozen piece"
+        !layers.interacts_with(crate::construction::breakage::piece_layers()),
+        "a piece at the shoe's edge meets the run's lateral face, and a plate would answer it twice"
     );
     assert!(layers.interacts_with(CollisionLayers::new([Layer::Vehicle], LayerMask::ALL)));
     assert!(layers.interacts_with(layers));
@@ -342,91 +342,6 @@ fn a_side_plate_presses_standing_construction_outward() {
         transferred > 0.0,
         "the plate must press the standing element outward"
     );
-}
-
-/// One face answers each pair of a track and a piece (`run_face::assign`): the run a loose piece,
-/// the side plate a frozen one, as it answers standing construction. The face that stands aside
-/// keeps the pair and its points, so the pair still touches and the tank and the piece stay one
-/// island, and its rows never reach the solver. Fails if a plate answers a loose piece or a run a
-/// frozen one (two rigid rows on one contact), if a frozen piece loses its plate rows (it passes
-/// the shoe's edge), or if a pair stood aside loses its points (it stops touching, and a sleeping
-/// pair wakes with none). Fixture: a cube across the right outboard shoe edge by 5 mm, wholly
-/// below the stop.
-#[test]
-fn a_shoe_edge_answers_a_frozen_piece_and_the_run_a_loose_one() {
-    let (geom, shapes, clearance) = rig();
-    let size = clearance * 0.5;
-    let edge = geom.grip_columns(Side::Right)[2].0;
-    let at = Vec3::new(
-        edge + Side::Right.sign() * (size / 2.0 - 0.005),
-        clearance * 0.1 + size / 2.0,
-        1.0,
-    );
-    for (case, kind, run_answers) in [
-        ("loose", RigidBody::Dynamic, true),
-        ("frozen", RigidBody::Static, false),
-    ] {
-        let mut app = physics(Vec3::ZERO);
-        body(&mut app, &geom, &shapes, RigidBody::Dynamic);
-        let piece = app
-            .world_mut()
-            .spawn((
-                crate::debris::DebrisPiece,
-                kind,
-                Transform::from_translation(at),
-                Collider::cuboid(size, size, size),
-                ColliderDensity(1800.0), // FIXTURE material density, kg/m^3.
-                crate::construction::breakage::piece_layers(),
-            ))
-            .id();
-        // Per touching face pair: whether its face is the run, its points, and its rows the step
-        // prepared for the solver.
-        let faces = |world: &World| {
-            let constraints =
-                world.resource::<avian3d::dynamics::solver::constraint_graph::ConstraintGraph>();
-            (world.resource::<ContactGraph>().contact_pairs_with(piece))
-                .filter(|pair| pair.is_touching())
-                .filter_map(|pair| {
-                    let face = if pair.collider1 == piece {
-                        pair.collider2
-                    } else {
-                        pair.collider1
-                    };
-                    let run = world.get::<RunFace>(face).is_some();
-                    (run || world.get::<SidePlate>(face).is_some()).then(|| {
-                        let points = pair.manifolds.iter().map(|m| m.points.len()).sum::<usize>();
-                        let rows = (constraints.colors.iter())
-                            .flat_map(|color| &color.contact_constraints)
-                            .filter(|row| row.contact_id == pair.contact_id)
-                            .count();
-                        (run, points, rows)
-                    })
-                })
-                .collect::<Vec<_>>()
-        };
-        // The first step whose narrow phase finds the piece against both faces.
-        let mut met = Vec::new();
-        for _ in 0..4 {
-            app.update();
-            met = faces(app.world());
-            if met.iter().any(|f| f.0) && met.iter().any(|f| !f.0) {
-                break;
-            }
-        }
-        assert!(
-            met.iter().any(|f| f.0) && met.iter().any(|f| !f.0),
-            "{case}: the piece touches the run and the plate: {met:?}"
-        );
-        for (run, points, rows) in met {
-            assert!(points > 0, "{case}: a pair keeps its points");
-            assert_eq!(
-                rows > 0,
-                run == run_answers,
-                "{case}: the {} answers it",
-                if run_answers { "run" } else { "plate" }
-            );
-        }
-    }
 }
 
 /// FIXTURE: a loose box in the hull's frame: its pose, its size (m), its velocity (m/s) and its

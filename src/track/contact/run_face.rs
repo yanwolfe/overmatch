@@ -2,10 +2,8 @@
 //!
 //! One collider per side, cut at the droop belt's outer face ([`RunShape::build`]) and hung on the
 //! hull at spawn with the stop (`bump_stop::spawn_track_colliders`; ADR-0014), on [`run_layers`]:
-//! it meets loose pieces and nothing else, as Avian's own contact. Which of the track's faces
-//! answers a body is given once Avian has prepared the step's rows ([`assign`]); the narrative and
-//! its alternatives are the design's
-//! (`.agents/docs/design/track-model/track-contact.md`):
+//! it meets loose pieces and nothing else, as Avian's own contact. The narrative and its
+//! alternatives are the design's (`.agents/docs/design/track-model/track-contact.md`):
 //! - **A loose body** ([`loose`]) meets the run, and the sampled support sets its patches aside
 //!   (`forces::SideReading::set_aside`). INVARIANT: the rows that carry a body ([`Row`]) hold one
 //!   load between them along their links, the support law's whole load on the body over the step,
@@ -16,10 +14,10 @@
 //!   A row starts from the belt's face under its station, the link's lift
 //!   (`forces::LinkRise::lift`). A bounded row still answers; a row gives a body its overlap speed
 //!   and no more. A row on the shoe's edge or at a hull-fixed face meets rigid steel and carries
-//!   without bound. The side slices stand aside: the run's lateral faces are the shoe's edges too.
-//! - **Fixed matter**, a frozen piece among it, meets the sampled support's spring, the stop and
-//!   the side slices. The run stands aside: its prism stands inside such matter by the belt's
-//!   travel, and its rows there would carry a second time what the support carries.
+//!   without bound: the run's lateral faces are the shoe's edges, so the side slices meet no piece.
+//! - **Fixed matter** meets the sampled support's spring, the stop and the side slices, and no run:
+//!   a run's prism stands inside such matter by the belt's travel, and its rows there would carry a
+//!   second time what the support carries.
 //!
 //! A face point belongs to the station whose link's rest face lies nearest it
 //! (`forces::LinkRise::nearest`). A row's start moves along the link's outward normal, so a row a
@@ -38,12 +36,11 @@ use avian3d::prelude::{
 };
 use bevy::ecs::system::SystemParam;
 use bevy::math::Mat2;
-use bevy::platform::collections::{HashMap, HashSet};
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use bevy::tasks::{ComputeTaskPool, ParallelSlice, ParallelSliceMut};
+use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 
 use super::LooseLoads;
-use super::bump_stop::SidePlate;
 use super::forces::{LinkRise, LoosePatch};
 use super::stop_contacts::{Bearing, BeltFace, ShoeFace};
 use crate::Layer;
@@ -87,6 +84,10 @@ impl RunShape {
     }
 }
 
+/// A run meets the loose pieces' layer alone. A frozen piece keeps that layer, and no awake track
+/// meets one: `debris::freeze` thaws whatever an awake body could touch in a step before that step's
+/// broad phase. A tank woken later in the step may meet one for that step, but none it already
+/// touched: those share its island, which never freezes.
 pub(crate) fn run_layers() -> CollisionLayers {
     CollisionLayers::new([Layer::TrackBelt], [Layer::Debris])
 }
@@ -149,8 +150,7 @@ struct Row {
     lift: f32,
 }
 
-/// The body a collider belongs to and what it is to the belts: which of the track's faces answers
-/// it (module doc), the run a loose body's ([`loose`]), a side slice all else.
+/// The body a collider belongs to and what it is to the belts ([`loose`]).
 #[derive(SystemParam)]
 pub(crate) struct Owners<'w, 's> {
     layers: Query<'w, 's, &'static CollisionLayers>,
@@ -347,11 +347,11 @@ fn plate(patches: &[&LoosePatch], rows: &[&Row]) -> Vec<f32> {
         .collect()
 }
 
-/// Move each carrying row's start to the belt (module doc), once the faces' rows are given
-/// ([`assign`]) and before the bounds find theirs. No two faces share a pair, so their shifts
-/// merge in any order. A constraint is found by its pair and manifold: a color's constraints are
-/// the manifolds Avian prepared, so a skipped manifold moves the places of those after it. Colors
-/// hold disjoint constraints and are shifted in parallel.
+/// Move each carrying row's start to the belt (module doc), once Avian has prepared the rows. No two
+/// faces share a pair, so their shifts merge in any order. A constraint is found by its pair and
+/// manifold: a color's constraints are the manifolds Avian prepared, so a skipped manifold moves the
+/// places of those after it. The step's constraints are walked on one thread, one lookup each; the
+/// walk's price on the two-core host is not measured (#416).
 fn datum(faces: Faces, mut constraints: ResMut<ConstraintGraph>) {
     let _stage = Stages::start(faces.stages.as_deref(), Stage::BeltFaces);
     let rows = faces.each(|_, rows| {
@@ -367,63 +367,19 @@ fn datum(faces: Faces, mut constraints: ResMut<ConstraintGraph>) {
     if shifts.is_empty() {
         return;
     }
-    (constraints.colors).par_splat_map_mut(ComputeTaskPool::get(), None, |_, colors| {
-        for constraint in colors
-            .iter_mut()
-            .flat_map(|color| &mut color.contact_constraints)
-        {
-            let key = (constraint.contact_id.0, constraint.manifold_index);
-            for &(point, shift) in shifts.get(&key).into_iter().flatten() {
-                (constraint.points.get_mut(point))
-                    .expect(
-                        "Avian builds one constraint point per manifold point \
-                         (`ContactConstraint::generate`)",
-                    )
-                    .initial_separation += shift;
-            }
-        }
-    });
-}
-
-/// Give each pair of a run or a side slice to the face that answers it ([`Owners`]), once Avian has
-/// prepared the step's contact constraints from the pairs' manifolds: the rows of the face that
-/// stands aside never reach the solver. The contact graph is left as the narrow phase made it, so
-/// such a pair still touches, the tank and what it meets stay one island
-/// (`avian_ext::island_wake`), and a pair that slept wakes with the points it slept with, given to
-/// the face that answers its body then: a frozen piece that thaws goes from the slice to the run.
-/// Colors hold disjoint constraints and are given in parallel. The faces' pairs are walked on one
-/// thread: all of this system took 9 to 41 µs a step in a drive over hall rubble and with two tanks
-/// shuttling over it (MEASURED on the two-core host), less than waking a second worker pays for
-/// (`avian_ext::reaction_bound`).
-pub(super) fn assign(
-    owners: Owners,
-    stages: Option<Res<Stages>>,
-    graph: Res<ContactGraph>,
-    faces: Query<(Entity, Has<RunFace>), Or<(With<RunFace>, With<SidePlate>)>>,
-    mut constraints: ResMut<ConstraintGraph>,
-) {
-    let _stage = Stages::start(stages.as_deref(), Stage::BeltFaces);
-    let mut aside = HashSet::new();
-    for (face, run) in &faces {
-        for pair in graph.contact_pairs_with(face) {
-            let other = if pair.collider1 == face {
-                pair.collider2
-            } else {
-                pair.collider1
-            };
-            if owners.loose(other).is_some() != run {
-                aside.insert(pair.contact_id.0);
-            }
+    for constraint in
+        (constraints.colors.iter_mut()).flat_map(|color| &mut color.contact_constraints)
+    {
+        let key = (constraint.contact_id.0, constraint.manifold_index);
+        for &(point, shift) in shifts.get(&key).into_iter().flatten() {
+            (constraint.points.get_mut(point))
+                .expect(
+                    "Avian builds one constraint point per manifold point \
+                     (`ContactConstraint::generate`)",
+                )
+                .initial_separation += shift;
         }
     }
-    if aside.is_empty() {
-        return;
-    }
-    (constraints.colors).par_splat_map_mut(ComputeTaskPool::get(), None, |_, colors| {
-        for color in colors {
-            (color.contact_constraints).retain(|row| !aside.contains(&row.contact_id.0));
-        }
-    });
 }
 
 /// The faces' systems at their places in the step: the pass mounts them, and so does a fixture of
@@ -436,12 +392,8 @@ pub(crate) fn plugin(app: &mut App) {
                 .in_set(PhysicsStepSystems::Solver)
                 .after(super::BeltStep)
                 .before(SolverSystems::PrepareContactConstraints),
-            assign
-                .after(SolverSystems::PrepareContactConstraints)
-                .before(SolverSystems::PreSubstep)
-                .before(crate::avian_ext::reaction_bound::locate),
             datum
-                .after(assign)
+                .after(SolverSystems::PrepareContactConstraints)
                 .before(SolverSystems::PreSubstep)
                 .before(crate::avian_ext::reaction_bound::locate),
         ),

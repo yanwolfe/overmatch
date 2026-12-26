@@ -167,7 +167,6 @@ fn side_plate_layers() -> CollisionLayers {
             // Standing structures also belong to Armor; tank armour volumes are no colliders.
             Layer::Armor,
             Layer::TrackSide,
-            Layer::Debris,
         ],
     )
 }

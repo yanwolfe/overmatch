@@ -379,7 +379,7 @@ then without creep. A wide bend lifts a shoe before it has slid far, which is wh
 than a tight one; a turn on the spot slides every shoe far beyond `K_s` and meets a full skid.
 
 - `K_s` (`strength_slide_m`, `assets/driving/grip.ron`, which holds its sources) has one value for
-  every ground and one for a solid recipient (a structure, a frozen piece, a hull): zero, a
+  every ground and one for a solid recipient (a structure, a hull): zero, a
   stand-in, so a solid gives its whole strength at once, `H = 1`. A loose piece reads neither: the
   solver holds it by Coulomb friction (`track-contact.md`, *Known differences*).
 - A shoe starts with none, at spawn too: a tank placed on a slope slides until its shoes hold it, as
@@ -408,7 +408,7 @@ Rejected, each DERIVED on the fit's model and none in the code:
   makes a shoe hold more than it has slid for.
 
 **The elastic length the law reads.** A patch reads `K = max(K_ground, μ·k_step)`. A solid
-recipient (a structure, a frozen piece, a hull) has no ground row and stores no shear of its own, so it
+recipient (a structure, a hull) has no ground row and stores no shear of its own, so it
 reads `K_ground = 0` and the floor governs. `k_step` (`GripParams::step_shear_on`) is a
 `Resolution` length per unit grip, derived from the vehicle's own data and the support's
 response:

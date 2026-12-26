@@ -324,8 +324,8 @@ impl Bounds {
     /// [`Self::group`] as a load (the module doc), each member beside its weight against the
     /// others: at least zero, their scale of no matter. One of no weight has only what the others
     /// leave.
-    pub fn load(&mut self, members: Vec<(Member, f32)>, most: f32) -> usize {
-        self.name(true, members.into_iter(), most)
+    pub fn load(&mut self, members: Vec<(Member, f32)>, most: f32) {
+        self.name(true, members.into_iter(), most);
     }
 
     fn name(

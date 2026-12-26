@@ -2122,8 +2122,8 @@ fn a_tank_too_soft_for_its_springs_rests_on_its_bump_stops() {
 /// the hull would take a piece's share twice. A piece spans many links and touches the run at few
 /// points. Mutant: rows that return only the load of the links they lie under, on which the hull
 /// stood 0.086 m below its height on the ground (MEASURED,
-/// `.agents/scratch/pin-need-verdict-2026-12-25.md`). The pieces lie between the rigid side slices,
-/// so neither the slices nor the compression stops may supply their lift. FIXTURE DATA: two long
+/// `.agents/scratch/pin-need-verdict-2026-12-25.md`). The pieces lie between the shoe's rigid edges,
+/// so neither the edges nor the compression stops may supply their lift. FIXTURE DATA: two long
 /// pieces, height 0.1 m, each one eighth of the hull's mass; dimensions and positions otherwise
 /// come from its running gear. The lift magnitude remains an observation.
 #[test]
@@ -2161,7 +2161,7 @@ fn a_driving_tank_rides_onto_loose_pieces_through_its_run_faces() {
         let width = (columns[2].0 - columns[0].0).abs() - geom.thickness * 4.0;
         assert!(
             width > 0.0,
-            "the fixture must fit between the rigid shoe-edge slices"
+            "the fixture must fit between the shoe's rigid edges"
         );
         let x = (columns[0].0 + columns[2].0) / 2.0;
         let center = at + rotation * Vec3::X * x;
