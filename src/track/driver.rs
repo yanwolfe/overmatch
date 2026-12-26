@@ -261,6 +261,25 @@ impl Sensed {
         }
     }
 
+    /// [`Self::steady`] on ground that also resists the hull's rolling, by `rolled` now and by
+    /// `rolling` past the fade (N, against forward travel positive).
+    #[cfg(test)]
+    pub(crate) fn rolling_on(self, rolled: f32, rolling: f32) -> Self {
+        Self {
+            resistance: self.resistance + rolled,
+            rolling,
+            rolled,
+            ..self
+        }
+    }
+
+    /// What pushes the hull on along its travel `dir`, ±1 along the heading (N): a slope down, or
+    /// another hull's shove. The ground's rolling is no part of it, and it is none where the world
+    /// resists.
+    pub(super) fn pushes_on(&self, dir: f32) -> f32 {
+        (dir * (self.rolled - self.resistance)).max(0.0)
+    }
+
     /// The window's evidence on the load a gear carries.
     fn window(&self) -> Evidence {
         Evidence {
@@ -900,6 +919,42 @@ mod tests {
                 reading
             })
             .collect()
+    }
+
+    /// What pushes a hull on is the slope alone, whatever its brakes and its rolling take off it: a
+    /// driver who lets go brakes by that much, and not at all on the level or uphill. Mutants: rolling
+    /// left in the push or taken off it twice, and a hull read the wrong way round in reverse. Fixture:
+    /// a hull its brakes slow at 30 kN and its rolling at 16 kN, on 80 kN of slope down, up or none.
+    #[test]
+    fn what_pushes_a_hull_on_is_the_slope_alone() {
+        for dir in [1.0, -1.0] {
+            for slope in [80_000.0, 0.0, -80_000.0] {
+                let (brakes, rolling) = (-dir * 30_000.0, -dir * 16_000.0);
+                let mut sense = DriverSense::for_cut(CUT);
+                let mut speed = dir * 5.0;
+                let mut reading = None;
+                for _ in 0..CUT.get() {
+                    let contacts = Contacts {
+                        rolling: FORWARD * rolling,
+                        rolling_budget: FORWARD * rolling,
+                        ..pushing(brakes)
+                    };
+                    reading = sense.tick(ahead(speed), speed, contacts, DT);
+                    sense.drove(&TransmissionReport::default());
+                    speed += (dir * slope + brakes + rolling) / MASS * DT;
+                }
+                let read = reading
+                    .expect("a cut's length of ticks gives a reading")
+                    .pushes_on(dir);
+                // DERIVED: each stored speed, under 10 m/s, rounds within half an epsilon of it, and
+                // the forces' own roundings are smaller.
+                let rounding = MASS / DT * 20.0 * f32::EPSILON;
+                assert!(
+                    (read - slope.max(0.0)).abs() <= rounding,
+                    "{slope} N of slope reads {read} N"
+                );
+            }
+        }
     }
 
     /// A cut does not move the reading: the landing forecast and the choice at the cut's end rely

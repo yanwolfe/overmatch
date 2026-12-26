@@ -392,15 +392,20 @@ pub(crate) fn input(
     }
 }
 
-/// Fixture: a hull on level ground that its belts carry, for a test whose belts must move the tank
-/// and answer to it. Each belt grips in proportion to its slip up to half the grip; the hull turns
-/// about its centre with its mass a half-tread out, against a seventh of the grip.
+/// Fixture: a hull that its belts carry, for a test whose belts must move the tank and answer to it. It
+/// is on the level and rolls freely unless the test gives it a slope or a rolling resistance. Each belt
+/// grips in proportion to its slip up to half the grip; the hull turns about its centre with its mass a
+/// half-tread out, against a seventh of the grip.
 pub(crate) struct RidingHull {
     /// Its centre's speed (m/s), and what its turning adds at the left belt and takes at the right.
     pub(crate) speed: f32,
     pub(crate) turning: f32,
     mass_kg: f32,
     pub(crate) grip_n: f32,
+    /// What a slope takes along its heading, against forward travel (N).
+    pub(crate) slope_n: f32,
+    /// The ground's rolling resistance past the fade (N).
+    pub(crate) rolling_n: f32,
     pub(crate) belts: [f32; 2],
 }
 
@@ -412,6 +417,8 @@ impl RidingHull {
             turning: 0.0,
             mass_kg: weight / super::derive::G,
             grip_n: fp.ground_grip * weight,
+            slope_n: 0.0,
+            rolling_n: 0.0,
             belts: [speed; 2],
         }
     }
@@ -436,13 +443,17 @@ impl RidingHull {
         let reactions = slip.map(|slip| (slope * slip).clamp(-most, most));
         let mut inp = input(throttle, steer, self.belts, reactions);
         inp.reaction_slopes = reactions.map(|force| if force.abs() < most { slope } else { 0.0 });
-        inp.sensed = Some(Sensed::steady(self.speed, 0.0, self.grip_n));
+        let rolled = forces::rolling_resistance(self.rolling_n, self.speed);
+        inp.sensed = Some(
+            Sensed::steady(self.speed, self.slope_n, self.grip_n)
+                .rolling_on(rolled, self.rolling_n),
+        );
         let report = step(fp, tp, state, &inp);
         let push = [0, 1].map(|i| {
             reactions[i] + inp.reaction_slopes[i] * (report.next_speeds[i] - self.belts[i])
         });
         self.belts = report.next_speeds;
-        self.speed += (push[0] + push[1]) / self.mass_kg * dt;
+        self.speed += (push[0] + push[1] - self.slope_n - rolled) / self.mass_kg * dt;
         let turned = self.turning + (push[0] - push[1]) / self.mass_kg * dt;
         let resisted = self.grip_n / 7.0 / self.mass_kg * dt;
         self.turning = turned.signum() * (turned.abs() - resisted).max(0.0);

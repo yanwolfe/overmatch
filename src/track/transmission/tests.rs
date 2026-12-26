@@ -1975,6 +1975,121 @@ fn a_cut_on_a_grade_loses_no_ground_past_the_latch() {
     }
 }
 
+/// Fixture: a tank coasting near its top gear's governed speed on ground that resists its rolling by a
+/// twentieth of the weight, and what it may gain while the foot goes down on a slope that takes
+/// `slope_n` (m/s, DERIVED: the slope's pull for the pedal's whole stroke).
+fn coasting(
+    fp: &FixtureConstruction,
+    tp: &TransmissionParams,
+    reverse: bool,
+    slope_n: f32,
+) -> (TransmissionState, RidingHull, f32) {
+    let dir = if reverse { -1.0 } else { 1.0 };
+    let ladder = if reverse {
+        &tp.gears_rev
+    } else {
+        &tp.gears_fwd
+    };
+    let gear = ladder.len() as u8;
+    let speed = 0.9 * tp.governed_speed(reverse);
+    let state = TransmissionState {
+        gear,
+        reverse,
+        omega_e: speed * tp.ratio(reverse, gear) / tp.sprocket_radius,
+        launch: LaunchState::Locked,
+        clutch: ClutchState::In,
+        ..fresh(tp)
+    };
+    let weight = 2.0 * fp.grip.side_weight;
+    let mut hull = RidingHull::new(fp, dir * speed);
+    hull.slope_n = slope_n;
+    hull.rolling_n = 0.05 * weight;
+    let gained = slope_n.abs() / weight * super::super::derive::G * brake_apply_s();
+    (state, hull, speed + gained)
+}
+
+/// Let go on a slope its brakes hold, a tank slows as it does on the level, parks and stays, whichever
+/// way it points and whichever ladder it rolls in; a light lever stops it sooner, and on the level the
+/// foot stays off until the landing. A player who lets go or brakes a little on a hill relies on it.
+/// Mutants: a foot that leaves the slope to the player, one that gives back the slope less the rolling
+/// and so holds the speed, and a lever's share taken in place of the slope's, which the slope outruns.
+/// Fixture: a slope pulling half of what both brakes slide at, and two minutes.
+#[test]
+fn a_released_tank_stops_on_a_slope_as_on_the_level() {
+    for (fp, tp) in class_drivetrains() {
+        for reverse in [false, true] {
+            let dir = if reverse { -1.0 } else { 1.0 };
+            let idle_speed =
+                tp.engine.idle_rpm * RPM_TO_RAD * tp.sprocket_radius / tp.ratio(reverse, 1);
+            for slope in [-tp.brake_capacity_n, 0.0, tp.brake_capacity_n] {
+                let stops = |lever: f32| {
+                    let (mut state, mut hull, fastest) = coasting(&fp, &tp, reverse, slope);
+                    let ticks = (0..crate::sim_tick::seconds(120)).find(|_| {
+                        let rolling = dir * hull.belts[0];
+                        hull.drive(&fp, &tp, &mut state, -dir * lever, 0.0);
+                        assert!(
+                            dir * hull.speed <= fastest,
+                            "slope {slope} reverse={reverse}: ran on at {} m/s",
+                            hull.speed
+                        );
+                        assert!(
+                            slope != 0.0
+                                || lever != 0.0
+                                || rolling < idle_speed
+                                || state.brake_pedal == 0.0,
+                            "the foot is down on the level at {rolling} m/s"
+                        );
+                        state.park
+                    });
+                    assert!(
+                        ticks.is_some(),
+                        "slope {slope} reverse={reverse}: never parked"
+                    );
+                    if lever == 0.0 {
+                        for _ in 0..crate::sim_tick::seconds(5) {
+                            hull.drive(&fp, &tp, &mut state, 0.0, 0.0);
+                        }
+                        assert!(state.park && hull.belts == [0.0; 2], "parked, it stays");
+                    }
+                    ticks
+                };
+                assert!(
+                    stops(super::super::drive::drive_feel().notch_step()) < stops(0.0),
+                    "slope {slope} reverse={reverse}: a light lever stops it sooner"
+                );
+            }
+        }
+    }
+}
+
+/// With only the turn held on a slope, a tank coasts round as on the level: the foot gives back the
+/// slope until the turn has the tank in hand, about its middle or in first gear, and is off from then
+/// on. A player relies on it to come about on a hill without a pedal. Mutants: a foot kept off a
+/// turning tank, which runs away, and one kept on, which the engine turns against. Fixture: a slope
+/// pulling three quarters of what one brake slides at, and two minutes.
+#[test]
+fn a_turn_held_on_a_slope_gives_back_the_slope_until_it_drives() {
+    for (fp, tp) in mean_hold_drivetrains().chain([side_clutch_drivetrain()]) {
+        let slope = -0.75 * tp.brake_capacity_n;
+        let (mut state, mut hull, fastest) = coasting(&fp, &tp, false, slope);
+        for _ in 0..crate::sim_tick::seconds(120) {
+            hull.drive(&fp, &tp, &mut state, 0.0, 1.0);
+            assert!(hull.speed <= fastest, "ran on at {} m/s", hull.speed);
+        }
+        let [outer, inner] = hull.belts;
+        assert!(
+            inner <= park_engage_speed() && outer > park_engage_speed(),
+            "still coasting round at {:?}",
+            hull.belts
+        );
+        let in_hand = state.steer.holds_mean() || state.gear == 1;
+        assert!(
+            !in_hand || state.brake_pedal == 0.0,
+            "the foot brakes the turn"
+        );
+    }
+}
+
 /// Released between solver rest and first-gear idle, the Driver's foot stops the hull and park
 /// latches at that rest. Without the construction-derived settling ask this entry coasts on; a
 /// lever thrown on the rolling hull is the whole brake at once.

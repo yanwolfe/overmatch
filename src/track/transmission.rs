@@ -1943,6 +1943,9 @@ fn driver(
     }
     let low = low.filter(|_| super::driver::low_gear(st, tp, input.speeds));
     let dir = if st.reverse { -1.0 } else { 1.0 };
+    // A turn on the spot: the crank turns a tank that no longer rolls on along its gear.
+    let pivots =
+        steer_only && (mean.abs() < driver_actuation().neutral_speed_m_s.value || mean * dir < 0.0);
     // Keep a retiring mean hold only while it has static support to preserve. The straight
     // steering tie arrests differential motion before exact-rest transfer to both side discs.
     if st.steer.holds_mean() && !steer_only && (mean != 0.0 || input.speeds == [0.0; 2]) {
@@ -1962,7 +1965,7 @@ fn driver(
                 st.park = true;
             }
         } else if steer_only {
-            if mean.abs() < driver_actuation().neutral_speed_m_s.value || mean * dir < 0.0 {
+            if pivots {
                 tp.steering.latch_mean(&mut st.steer);
             }
             // Steering intent releases the side stops; a constructed hold takes their mean.
@@ -1976,11 +1979,18 @@ fn driver(
     }
     let opposing = requests_other_ladder(command, st.reverse);
     let dir = if st.reverse { -1.0 } else { 1.0 };
+    // No key asks the tank on and no lever holds it: the Driver's foot brings it to rest.
+    let drives = (requested && !opposing) || low.is_some();
+    let stopping = staffed && !drives && !st.park && !pivots && !st.steer.holds_mean();
+    // It gives back what pushes the tank on, so a slope slows it as the level does. The share is of
+    // what the whole pedal brakes under this order: a turn lets one belt off.
+    let given_back = input.sensed.filter(|_| stopping).map_or(0.0, |sensed| {
+        sensed.pushes_on(dir) / (order.foot(1.0).iter().sum::<f32>() * tp.brake_capacity_n)
+    });
     // Released while landing, the Driver brakes to rest: a lever holds, a foot stops, so park
     // waits for that rest.
-    let settling =
-        landing && staffed && !travels && !steer_only && !st.park && !st.steer.holds_mean();
-    // A lever pulled against the motion asks for its own share of travel.
+    let settling = landing && stopping && !travels && !steer_only;
+    // A lever pulled against the motion asks for its own share of travel, beside the slope's.
     let asked = if brake || settling {
         1.0
     } else if opposing {
@@ -1988,7 +1998,7 @@ fn driver(
     } else {
         0.0
     };
-    st.brake_pedal = foot(st.brake_pedal, asked);
+    st.brake_pedal = foot(st.brake_pedal, (asked + given_back).min(1.0));
     let braking = st.brake_pedal > 0.0;
     // No pull works against the Driver's own foot.
     // A pending mean-stop handover serves none against its own stop: the exact-rest transfer
