@@ -145,12 +145,12 @@ write assets/tiger_1/tiger_1.tank.ron "TankSpec(mass: 1.5)"   # in neither paren
 git -C "$REPO" add -A && git -C "$REPO" commit -q -m "merge side"
 MERGE=$(at HEAD)
 
-# THE LOD LANE'S LIBRARY MOVES, and no asset does — on a branch of its own so the revisions the rest
-# of this file reads are untouched. `scripts/lod/config.py` is inside `scripts/tank/build.py`'s
+# THE MEASURE OF A FAR SHAPE MOVES, and no asset does — on a branch of its own so the revisions the rest
+# of this file reads are untouched. `scripts/lod/measure.py` is inside `scripts/tank/build.py`'s
 # `PIPELINE_SOURCES`, so moving it re-verifies every tank trio.
 git -C "$REPO" checkout -q -b lodlane "$TWO"
-write scripts/lod/config.py "# the ladder's constants"
-commit "the ladder's constants move"
+write scripts/lod/measure.py "# the measure of a far shape"
+commit "the measure moves"
 LOD_LANE=$(at HEAD)
 git -C "$REPO" checkout -q "$MAIN"
 
@@ -208,8 +208,8 @@ git -C "$REPO" checkout -q -b lanes "$TREE"
 write assets/trees/species.ron "{ \"edited\": () }"
 commit "the species table moves"
 LANE_TREE=$(at HEAD)
-write scripts/lod/config.py "# the ladder's constants"
-commit "the ladder's constants move"
+write scripts/lod/measure.py "# the measure of a far shape"
+commit "the measure moves"
 LANE_TANK=$(at HEAD)
 write assets/materials/materials.ron "SubstanceRegistry(edited)"
 commit "the substance registry moves"
@@ -333,13 +333,9 @@ scripts/serial-cargo tank
 scripts/tank/asset_door.py tank
 scripts/tank/build.py tank
 scripts/tank/trio.py tank
-scripts/tank/chains.py tank
+scripts/tank/far_shapes.py tank
 scripts/tank/glb_ktx2.py tank
-scripts/lod/config.py tank
 scripts/lod/measure.py tank
-scripts/lod/generate.py tank
-assets/maps/kalinovo/level.json tank
-src/map.rs tank
 .agents/blender/export_tank.py tank
 scripts/prop/build.py tree
 scripts/prop/gen_tree.py tree
@@ -354,7 +350,7 @@ ROWS
 #
 # The names come out of each build by TEXT rather than by import: importing one drags in numpy and
 # the whole door, and this suite is `sh` and git and nothing else.
-uncovered=$(sed -n '/^SEARCH_SOURCES = (/,/^)$/p;/^PIPELINE_SOURCES = SEARCH_SOURCES + (/,/^)$/p' \
+uncovered=$(sed -n '/^PIPELINE_SOURCES = (/,/^)$/p' \
                 "$_here/../tank/build.py" |
             tr ',' '\n' | sed -n 's/^[^"]*"\([^"]*\)".*$/\1/p' |
             while read -r _name; do
@@ -381,6 +377,7 @@ for path in \
     assets/tiger_1/tiger_1.glb \
     assets/tiger_1/tiger_1.blend \
     assets/maps/kalinovo/derived/map_ui.png \
+    assets/maps/kalinovo/level.json \
     src/net.rs \
     src/lib.rs \
     scripts/tank/test_asset_door.py \
@@ -395,7 +392,7 @@ done
 is "one shared path in a long changed set selects both lanes" \
    "tank tree" "$(lanes "$(printf 'README.md\nsrc/net.rs\nsrc/substances.rs\nCargo.lock')")"
 is "a tank path and a tree path together select both lanes" \
-   "tank tree" "$(lanes "$(printf 'scripts/lod/config.py\nassets/trees/species.ron')")"
+   "tank tree" "$(lanes "$(printf 'scripts/lod/measure.py\nassets/trees/species.ron')")"
 
 group "selection — assets_lib_exposure"
 
@@ -483,7 +480,7 @@ is "…and says nothing either" \
    "" "$(printf 'refs/heads/x deadbeefdeadbeefdeadbeefdeadbeefdeadbeef refs/heads/x %s\n' "$TWO" |
          assets_push_targets origin "$SCRATCH" 2>&1 >/dev/null)"
 
-is "a push that moves the LOD lane's library verifies every tank trio" \
+is "a push that moves the measure of a far shape verifies every tank trio" \
    "refs/heads/lodlane $LOD_LANE assets/panther/panther shared-surface
 refs/heads/lodlane $LOD_LANE assets/tiger_1/tiger_1 shared-surface" \
    "$(targets "refs/heads/lodlane $LOD_LANE refs/heads/lodlane $TWO")"
@@ -527,7 +524,7 @@ affected "$PANTHER" "$SUBSTANCES"
 says "a range that moves the shared surface is affected" yes $?
 
 affected "$TWO" "$LOD_LANE"
-says "a range that moves the LOD lane's library is affected" yes $?
+says "a range that moves the measure of a far shape is affected" yes $?
 
 affected "$BASE" "$PARTIAL"
 says "a range of paths no verdict is computed from is unaffected" no $?

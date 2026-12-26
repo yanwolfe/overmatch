@@ -41,8 +41,8 @@ the spec, and nothing may be tested, asserted, tweaked or modeled around it spec
 ## Rationale
 
 The union-field ballistics walk is classless by construction (cost = ∫max(factor) over
-substances, geometry from the mesh); the LOD ladder generates every asset from one global
-octave grid with no per-asset tuning ([[0033]]); the track laws in `derive.rs` replaced
+substances, geometry from the mesh); a far shape is declared by the asset and switched by one projection for
+every tank ([[0033]]); the track laws in `derive.rs` replaced
 hard-coded rig constants with `RigGeom` measured per vehicle. Each of those arrived by
 deleting an instance-shaped special case, and each deletion made the next vehicle free.
 With one tank shipped, instance-shaped shortcuts are cheap and invisible; with the second

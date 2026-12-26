@@ -1,18 +1,59 @@
 {
-  "view_glb_sha": "3bcd8c9e824aa3a9075d089a8ef833d79f3d7d774749a1a063d2dd5b3f364ef9",
-  "sim_glb_sha": "d70210cbfa9db2b7902f1d94ead4bbd8ec25f425fb3abbfa825b69b7af42cde8",
-  "mesh_count": 180,
+  "view_glb_sha": "cbc3b274d65447c10aef2d912e59a47c6a2f0239b46cd7fc58107b72af3fad75",
+  "sim_glb_sha": "3be69134d57c7f4a79491847790418f3f577e9a6cfa0aa45644e62ab2c3425dc",
+  "mesh_count": 181,
   "chains": {
     "Link#0": {
-      "radius_m": 0.275995,
+      "radius_m": 0.275986,
       "rungs": [
         {
           "mesh": "Link#0_LOD1",
-          "deviation_mm": 3.880321
-        },
+          "deviation_mm": 26.370225
+        }
+      ]
+    },
+    "Link_Plain#0": {
+      "radius_m": 0.264409,
+      "rungs": [
         {
-          "mesh": "Link#0_LOD3",
-          "deviation_mm": 12.370929
+          "mesh": "Link_Plain#0_LOD1",
+          "deviation_mm": 19.175296
+        }
+      ]
+    },
+    "Wheel_L#0": {
+      "radius_m": 0.446082,
+      "rungs": [
+        {
+          "mesh": "Wheel_L#0_LOD1",
+          "deviation_mm": 46.342747
+        }
+      ]
+    },
+    "Wheel_L#1": {
+      "radius_m": 0.446082,
+      "rungs": [
+        {
+          "mesh": "Wheel_L#1_LOD1",
+          "deviation_mm": 46.342747
+        }
+      ]
+    },
+    "Wheel_R#0": {
+      "radius_m": 0.446082,
+      "rungs": [
+        {
+          "mesh": "Wheel_R#0_LOD1",
+          "deviation_mm": 46.342747
+        }
+      ]
+    },
+    "Wheel_R#1": {
+      "radius_m": 0.446082,
+      "rungs": [
+        {
+          "mesh": "Wheel_R#1_LOD1",
+          "deviation_mm": 46.342747
         }
       ]
     }

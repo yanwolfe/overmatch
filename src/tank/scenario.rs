@@ -473,8 +473,8 @@ const PROBE_FAR_DUEL_XZ: Vec2 = Vec2::new(-410.0, -440.0);
 /// the last switch of every shoe as the ladders stand, and ends inside the camera's 1 000 m far
 /// plane with room to spare.
 ///
-/// The switches are an output of generation (ADR 0036): a search that re-cuts a ladder can bring one
-/// out here, and then the grid moves. No test asserts it; a capture shows the level directly.
+/// The switches follow the far shapes a tank declares: a coarser one can switch out here, and then
+/// the grid moves. No test asserts it; a capture shows the level directly.
 const PROBE_FAR_NEAR_Z: f32 = 160.0;
 
 /// Is this process running the FAR probe placement?

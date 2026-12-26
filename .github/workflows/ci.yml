@@ -150,16 +150,10 @@ jobs:
         if: matrix.task == 'clippy'
         run: cargo clippy --locked --workspace --all-targets --features dev_ui,bitprobe -- -D warnings
 
-      # The LOD lane's math, before the Cargo lane so a broken ladder fails fast and cheaply. Stdlib
-      # + numpy, no Blender and no corpus: every named refusal, every declared gate limit, the
-      # branch-and-bound and convex bounds, the bisection's greatest-count contract, the directed
-      # search, and the projection the right wall is derived through.
-      #
-      # WHAT IT NO LONGER DOES is verify a shipped corpus. That corpus was `assets/lod_manifest.json`
-      # and it is retired (ADR 0035): the measurements now ship as a per-tank certificate, and the
-      # lane that verifies one is the assets workflow's `build.py verify`, which re-cuts the trio from
-      # its own source rather than re-reading a document.
-      - name: LOD lane math
+      # The measure of a far shape, before the Cargo lane so a broken bound fails fast. Stdlib +
+      # numpy, no Blender: every named refusal, the branch-and-bound and the convex bounds. The
+      # shipped far shapes themselves are measured by the assets workflow's `build.py verify`.
+      - name: Far-shape measure
         if: matrix.task == 'tests'
         run: |
           python3 -m pip install --quiet --disable-pip-version-check numpy

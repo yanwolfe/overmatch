@@ -10,6 +10,16 @@ transcription deleted)
 gate retired; validity gates re-scoped to measurement needs)
 Both amendments stand: where this ADR and one of them differ, the amendment is the law.
 
+AMENDED 2026-12-27 (#507): nothing is cut from triangles any more. A part is drawn as built at every
+distance unless its `.blend` declares a far shape for it: a simpler object made by the tank's own
+script (`.agents/docs/tank-modelling.md`, "A far shape"). A cut level kept the surface within its
+bound and lit it wrong, which no bound here priced. Retired with the cutter: "every renderable mesh
+gets a chain" and "no manual LOD steps", the octave grid and both walls (§2, §3), the pairwise
+deviation (§4: a far shape's one neighbour is the source), the search (§5), the part-count gate and
+the normal diagnostic (§7), and the choice of a simplifier. Standing: L0 is the source (§1),
+certification on the shipped bytes (§6), the two-way bound (§7), the projection (§9), discrete
+selection (§11).
+
 Terms: `.agents/GLOSSARY.md` § Geometry LOD. This ADR records the decisions and the
 adversarial-review triage that shaped them.
 

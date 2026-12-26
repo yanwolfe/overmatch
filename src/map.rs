@@ -54,8 +54,7 @@ pub(crate) use play_area::PlayArea;
 use crate::construction::ConstructionLibrary;
 use crate::terrain_grid::{RowOrder, TerrainExtent};
 
-/// The map every build loads: `assets/maps/<MAP_ID>/`. `scripts/lod/config.py` reads this
-/// declaration for the world the LOD ladder is cut for.
+/// The map every build loads: `assets/maps/<MAP_ID>/`.
 pub(crate) const MAP_ID: &str = "kalinovo";
 
 /// Directory holding one folder per map, relative to the resolved asset root

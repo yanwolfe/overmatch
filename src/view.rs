@@ -157,8 +157,7 @@ impl ViewFacts {
     /// D = dev_m · height_px / (2 · tan(vfov / 2) · budget_px)
     /// ```
     ///
-    /// Exact (ADR-0033 §9), matching `scripts/lod/config.py::switch_distance_m` so certificate and
-    /// runtime agree. DERIVED: the small-angle `vfov` divisor is 5.5 % wrong at the commander field.
+    /// Exact (ADR-0033 §9). DERIVED: the small-angle `vfov` divisor is 5.5 % wrong at the commander field.
     pub(crate) fn sub_pixel_distance_m(self, dev_m: f32, budget_px: f32) -> f32 {
         if dev_m <= 0.0 {
             return 0.0;
@@ -177,15 +176,13 @@ pub(crate) struct ViewProfile {
     pub(crate) budget_px: f32,
 }
 
-/// Authored one-pixel budget when player settings are absent, matching the corpus's
-/// `scripts/lod/config.py::REFERENCE_VIEW`. A tuning default, not a substitute view measurement.
+/// Authored one-pixel budget when player settings are absent. A tuning default, not a substitute
+/// view measurement.
 pub(crate) const DEFAULT_BUDGET_PX: f32 = crate::camera::DEFAULT_LOD_BUDGET_PX;
 
 #[cfg(test)]
 impl ViewFacts {
-    /// Fixture: the view every certified distance was quoted in when the level-of-detail corpus was
-    /// cut, a 0.12 rad optic on a target 2160 pixels high
-    /// (`scripts/lod/config.py::REFERENCE_VIEW`).
+    /// Fixture: a 0.12 rad optic on a target 2160 pixels high, where a deviation carries farthest.
     pub(crate) fn corpus() -> Self {
         Self::new(0.12, 2160.0).expect("a measured view")
     }

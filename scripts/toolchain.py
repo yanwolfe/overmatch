@@ -1,12 +1,8 @@
 """The foreign programs this repository pins, declared once.
 
-Blender's collapse decides every LOD level, its glTF exporter decides the bytes of every model, and
-Basis Universal decides the bytes of every texture in them. A point release of any of the three
-moves shipped assets, so each version is ASSERTED before a stage runs rather than recorded after it.
-
-Both lanes that drive these programs read the pins from here: `scripts/tank/asset_door.py` (the
-asset door's preflight) and `scripts/lod/config.py`, which re-exports them under the names its
-generator and manifest already use.
+Blender decides the triangles of every model, its glTF exporter decides their bytes, and Basis
+Universal decides the bytes of every texture in them. A point release of any of the three moves
+shipped assets, so each version is ASSERTED before a stage runs rather than recorded after it.
 
 A pin is asserted in whichever interpreter can read it. Blender and the encoder are programs the
 wrapper can run, so its preflight measures those; the glTF exporter is an add-on inside Blender and
@@ -41,12 +37,12 @@ from report import Check, Finding, Severity, Stage, Subject, SubjectKind  # noqa
 
 # ── the pins ─────────────────────────────────────────────────────────────────────────────────────
 
-#: MEASURED off the build that cut the shipped LOD corpus and the shipped tank glb.
+#: MEASURED off the build that made the shipped tank glb.
 BLENDER_VERSION = "5.1.2"
 BLENDER_BUILD = "ec6e62d40fa9"
 
 #: The glTF exporter is an add-on on its own release schedule, and it is what writes the model.
-#: Readable only from inside Blender, so the LOD generator asserts it there.
+#: Readable only from inside Blender, so the source pass asserts it there.
 GLTF_EXPORTER_VERSION = "5.1.20"
 
 #: The texture encoder, MEASURED locally: `basisu -version`.
