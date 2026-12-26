@@ -3,9 +3,9 @@
 > **Status: accepted; shipped in v0.3.0. View-layer only — no wire surface, no
 > `PROTOCOL_REV` movement.**
 
-`RenderLayers` carries stable rendering DOMAINS and nothing else. Three semantic channels
-(`BattlefieldWorld`, `ViewSubjectBody`, `ShadowOnly`) live behind one deep module, `render_policy`,
-which is the only place in `src/` that knows a layer integer or writes a Bevy shadow marker. Every
+`RenderLayers` carries stable rendering DOMAINS and nothing else. The battlefield's three semantic
+channels (`BattlefieldWorld`, `ViewSubjectBody`, `ShadowOnly`), and those of the scenes drawn apart
+from it (the damage camera's, the Garage's), live behind one deep module, `render_policy`, which is the only place in `src/` that knows a layer integer or writes a Bevy shadow marker. Every
 other module declares intent — a `VisualScope` preset on an object, a `CameraProfile` on a camera, a
 `LightProfile` on a light — and the module resolves those into `RenderLayers` +
 `NotShadowCaster`/`NotShadowReceiver` on change.
@@ -52,7 +52,8 @@ a frame's state, and that cast-versus-draw is per-object policy.
 
 ### Channels
 
-Three, and no speculative fourth:
+Three for the battlefield, and none on speculation: a scene of its own brings its channel with the
+camera that draws it. `render_policy`'s module doc lists them all.
 
 | Channel            | Meaning                                                          |
 |--------------------|------------------------------------------------------------------|
@@ -69,11 +70,11 @@ is the right answer for a spectator or replay camera too.
 
 ### Profiles, and the invariant
 
-`BattlefieldThirdPerson` = {World, ViewSubjectBody}. `BattlefieldOptic` = {World}. **A camera never
-stops drawing `BattlefieldWorld`** — the optic drops exactly one channel. That invariant is what
-lets the other ~30 view modules ignore this one entirely: nothing in `vfx`, no gizmo, no impact
-marker needs a scope to be seen, so all of it is on `BattlefieldWorld` by construction
-and survives every view. An effect takes a scope for its shadow role alone: `WORLD_EFFECT`, which
+`BattlefieldThirdPerson` = {World, ViewSubjectBody}. `BattlefieldOptic` = {World}. **A battlefield
+camera never stops drawing `BattlefieldWorld`** — the optic drops exactly one channel. That
+invariant is what lets the other ~30 view modules ignore this one entirely: nothing in `vfx`, no
+gizmo, no impact marker needs a scope to be seen, so all of it is on `BattlefieldWorld` by
+construction and survives every view. An effect takes a scope for its shadow role alone: `WORLD_EFFECT`, which
 names that same channel. The warm-up's specimens take scopes too, each one that puts it before the
 views and lights that draw the live mesh it stands for; the damage camera's slice borrows a mask's
 channel for its own.
@@ -124,8 +125,9 @@ camera reaches `ShadowOnly`.
 
 Putting the view subject on a LAYER is the Unity answer, and it carries Unity's limitation: a layer
 is a global fact, so exactly one body can be the view subject at a time. That is correct for this
-game — one local player, one 3D camera — and it stays correct for a spectator or replay camera,
-which rides one body at a time too.
+game — one local player, one camera on the battlefield — and it stays correct for a spectator or
+replay camera, which rides one body at a time too. The damage camera's inset and the Garage's camera
+draw channels of their own and ride no body.
 
 It would NOT survive split-screen. Two local cameras riding different bodies want "hide body A from
 camera A and body B from camera B", which no single global bit can express. The migration then is
@@ -165,7 +167,7 @@ not paid for now.
   each; the armour sandbox mounts the resolver for the pen cam's cameras and holds its own two
   layers clear of every channel (`render_policy::is_channel_layer`, tested in `sandbox::tests`), the
   track sandbox mounts none. Migrating them buys nothing today.
-- **More channels.** No garage, x-ray, outline or minimap channel is reserved. A channel with no
+- **More channels.** No x-ray, outline or minimap channel is reserved. A channel with no
   camera behind it is a bitmask waiting to be misused; they arrive when a real camera or pass does.
 - **Faction appearance.** Appearance-by-omission was the fourth job the bitmask was doing. It is a
   material/asset concern and does not come back as a layer.

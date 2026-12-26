@@ -428,9 +428,10 @@ fn prepare_render_scale(
 /// Log a change of main-pass size, once per change. `state` is the last thing said, so a steady
 /// render scale costs one comparison per view per frame and no formatting at all.
 ///
-/// One latch for all views, because the game has exactly one 3D camera (`camera::spawn_camera`). Two
-/// cameras at different target sizes would make this alternate — a cosmetic log defect, deliberately
-/// not paid for with a per-entity map until there is a second camera to pay for it.
+/// One latch for all views, because the game draws one 3D view of the window at a time: the
+/// player's (`camera::spawn_camera`) or the Garage's. Two at once at different target sizes would
+/// make this alternate — a cosmetic log defect, deliberately not paid for with a per-entity map
+/// until there is such a pair to pay for it.
 fn announce(state: &mut Local<Option<Option<UVec2>>>, scaled: Option<UVec2>, full: Option<UVec2>) {
     if **state == Some(scaled) {
         return;

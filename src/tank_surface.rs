@@ -787,7 +787,6 @@ pub(crate) struct ViewTree<'w, 's> {
             &'static Kind,
             Option<&'static Look>,
         ),
-        With<crate::tank::Tank>,
     >,
     parents: Query<'w, 's, &'static ChildOf>,
     names: Query<'w, 's, &'static Name>,
@@ -816,7 +815,8 @@ pub(crate) struct Dress<'w, 's> {
 
 impl Dress<'_, '_> {
     /// Dress the tank view rooted at `root` (module doc), `landed` the entities of its scene: the
-    /// game hangs primitives of its own under a root too. Not a tank, or no scene: nothing.
+    /// game hangs primitives of its own under a root too. A root of no [`Kind`], or with no scene:
+    /// nothing.
     pub(crate) fn vehicle(&mut self, root: Entity, landed: &[Entity]) {
         let Ok((scene, kind, look)) = self.tree.roots.get(root) else {
             return;

@@ -1,10 +1,11 @@
-//! The Join menu's view: a modal card on the lobby scrim — title and version, the player's tank
-//! between its arrows, the region picker, a status line, and the Join / Cancel buttons. The card is
-//! the `Flow::Lobby` screen's.
+//! The Garage's controls, over its room ([`crate::garage`]): title and version, the region picker
+//! docked right, and a strip along the bottom with the player's tank between its arrows, a status
+//! line, and the Join / Cancel buttons. They are the `Flow::Lobby` screen's.
 //!
 //! The picker list is rebuilt only when what it shows changes ([`ListView`] compared against the
-//! last one drawn into the same list node, so a respawned card draws at once); the footer is reconciled every frame with change-guarded writes. Clicks are
-//! one `PointerClick` observer over [`Target`]; hover is picking's own [`Hovered`].
+//! last one drawn into the same list node, so a respawned screen draws at once); the strip is
+//! reconciled every frame with change-guarded writes. Clicks are one `PointerClick` observer over
+//! [`Target`]; hover is picking's own [`Hovered`].
 //!
 //! Strings from the network (city names, failure reasons) pass through [`printable`] before they
 //! reach `Text`: the bundled font has no fallback glyphs.
@@ -20,11 +21,11 @@ use super::worker::WorkerLink;
 use super::{Lobby, Locations};
 use crate::battle_mode::Lineup;
 use crate::flow::{Flow, FlowScoped};
-use crate::garage::{Garage, Step};
+use crate::garage::{self, Garage, Step};
 use crate::overlay::look;
 use crate::ui_font::{MODAL_BG, TEXT, TEXT_DIM, UiFonts};
 
-// Resolution: full-parent extents let flex layout position the card and its rows.
+// Resolution: full-parent extents let flex layout position the panels and their rows.
 const FILL_PARENT: Val = Val::Percent(100.0);
 
 /// What a click on this node does.
@@ -111,110 +112,144 @@ fn font(handle: &Handle<Font>, px: f32) -> TextFont {
     }
 }
 
+/// The root spans the window and lets the room show through: what of it no panel covers, a drag takes
+/// the room by ([`garage::drag`]).
 pub(super) fn spawn(mut commands: Commands, fonts: Res<UiFonts>) {
-    let look = &look::get().lobby;
     commands
         .spawn((
             FlowScoped(Flow::Lobby),
             Node {
                 width: FILL_PARENT,
                 height: FILL_PARENT,
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
+                flex_direction: FlexDirection::Column,
                 ..default()
             },
-            BackgroundColor(look::color(look.scrim_srgba)),
         ))
-        .with_children(|scrim| {
-            scrim
+        .observe(garage::drag)
+        .with_children(|screen| {
+            spawn_upper(screen, &fonts);
+            spawn_strip(screen, &fonts);
+        });
+}
+
+/// Above the strip: title and version on the left, the region list docked right.
+fn spawn_upper(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    let look = &look::get().lobby;
+    screen
+        .spawn((
+            Pickable::IGNORE,
+            Node {
+                width: FILL_PARENT,
+                // Resolution: takes the height the strip leaves, whatever the list holds.
+                flex_grow: 1.0,
+                flex_basis: Val::Px(0.0),
+                min_height: Val::Px(0.0),
+                padding: UiRect::all(Val::Px(look.margin_px.0)),
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::FlexStart,
+                ..default()
+            },
+        ))
+        .with_children(|upper| {
+            upper
                 .spawn((
+                    Pickable::IGNORE,
                     Node {
-                        width: Val::Px(look.card_width_px.0),
-                        max_height: Val::Percent(look.card_max_height_percent.0),
-                        padding: UiRect::all(Val::Px(look.card_padding_px.0)),
-                        border_radius: BorderRadius::all(Val::Px(look.card_radius_px.0)),
                         flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(look.card_row_gap_px.0),
-                        overflow: Overflow::clip_y(),
                         ..default()
                     },
-                    BackgroundColor(MODAL_BG),
                 ))
-                .with_children(|card| {
-                    card.spawn(Node {
-                        width: FILL_PARENT,
-                        justify_content: JustifyContent::SpaceBetween,
-                        align_items: AlignItems::Baseline,
-                        ..default()
-                    })
-                    .with_children(|header| {
-                        header.spawn((
-                            Text::new("OVERMATCH"),
-                            font(&fonts.hud, look.title_px.0),
-                            TextColor(TEXT),
-                        ));
-                        header.spawn((
-                            Text::new(format!("VERSION {}", super::super::CLIENT_VERSION)),
-                            font(&fonts.body, look.small_px.0),
-                            TextColor(TEXT_DIM),
-                        ));
-                    });
-                    spawn_tank(card, &fonts);
-                    card.spawn((
-                        LobbyList,
-                        Node {
-                            width: FILL_PARENT,
-                            flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(look.list_row_gap_px.0),
-                            overflow: Overflow::clip_y(),
-                            ..default()
-                        },
+                .with_children(|header| {
+                    header.spawn((
+                        Pickable::IGNORE,
+                        Text::new("OVERMATCH"),
+                        font(&fonts.hud, look.title_px.0),
+                        TextColor(TEXT),
                     ));
-                    card.spawn((
+                    header.spawn((
+                        Pickable::IGNORE,
+                        Text::new(format!("VERSION {}", super::super::CLIENT_VERSION)),
+                        font(&fonts.body, look.small_px.0),
+                        TextColor(TEXT_DIM),
+                    ));
+                });
+            upper.spawn((
+                LobbyList,
+                Node {
+                    width: Val::Px(look.list_width_px.0),
+                    max_height: FILL_PARENT,
+                    padding: UiRect::all(Val::Px(look.list_padding_px.0)),
+                    border_radius: BorderRadius::all(Val::Px(look.list_radius_px.0)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(look.list_row_gap_px.0),
+                    overflow: Overflow::clip_y(),
+                    ..default()
+                },
+                BackgroundColor(MODAL_BG),
+            ));
+        });
+}
+
+/// The strip along the bottom: the tank, what there is to say, and JOIN or CANCEL.
+/// [`refresh_tank`] and [`refresh_strip`] fill its texts.
+fn spawn_strip(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    let look = &look::get().lobby;
+    screen
+        .spawn((
+            Node {
+                width: FILL_PARENT,
+                padding: UiRect::axes(
+                    Val::Px(look.margin_px.0),
+                    Val::Px(look.strip_padding_y_px.0),
+                ),
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(look.strip_gap_px.0),
+                ..default()
+            },
+            BackgroundColor(MODAL_BG),
+        ))
+        .with_children(|strip| {
+            button(strip, fonts, Target::Tank(Step::Previous), "<");
+            // As wide for every name, so an arrow stays under the pointer that clicks it.
+            strip
+                .spawn(Node {
+                    width: Val::Px(look.tank_width_px.0),
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                })
+                .with_child((
+                    TankText::Name,
+                    Text::new(""),
+                    font(&fonts.hud, look.tank_px.0),
+                    TextColor(TEXT),
+                ));
+            button(strip, fonts, Target::Tank(Step::Next), ">");
+            strip
+                .spawn(Node {
+                    // Resolution: takes the width the controls leave, and wraps within it.
+                    flex_grow: 1.0,
+                    flex_basis: Val::Px(0.0),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::FlexEnd,
+                    ..default()
+                })
+                .with_children(|said| {
+                    said.spawn((
+                        TankText::Notice,
+                        Text::new(""),
+                        font(&fonts.body, look.small_px.0),
+                        TextColor(look::color(look.warn_srgba)),
+                    ));
+                    said.spawn((
                         StatusLine,
                         Text::new(""),
                         font(&fonts.body, look.row_px.0),
                         TextColor(TEXT),
                     ));
-                    card.spawn(Node {
-                        width: FILL_PARENT,
-                        justify_content: JustifyContent::FlexEnd,
-                        column_gap: Val::Px(look.footer_gap_px.0),
-                        ..default()
-                    })
-                    .with_children(|buttons| {
-                        button(buttons, &fonts, Target::Cancel, "CANCEL");
-                        button(buttons, &fonts, Target::Join, "JOIN");
-                    });
                 });
+            button(strip, fonts, Target::Cancel, "CANCEL");
+            button(strip, fonts, Target::Join, "JOIN");
         });
-}
-
-/// [`refresh_tank`] fills both texts.
-fn spawn_tank(card: &mut ChildSpawnerCommands, fonts: &UiFonts) {
-    let look = &look::get().lobby;
-    card.spawn(Node {
-        width: FILL_PARENT,
-        justify_content: JustifyContent::SpaceBetween,
-        align_items: AlignItems::Center,
-        ..default()
-    })
-    .with_children(|row| {
-        button(row, fonts, Target::Tank(Step::Previous), "<");
-        row.spawn((
-            TankText::Name,
-            Text::new(""),
-            font(&fonts.hud, look.row_px.0),
-            TextColor(TEXT),
-        ));
-        button(row, fonts, Target::Tank(Step::Next), ">");
-    });
-    card.spawn((
-        TankText::Notice,
-        Text::new(""),
-        font(&fonts.body, look.small_px.0),
-        TextColor(look::color(look.warn_srgba)),
-    ));
 }
 
 /// The row is live while a join waits: the match is told the tank as its link connects.
@@ -553,7 +588,7 @@ fn status(lobby: &Lobby, now: f64) -> (String, Color) {
     }
 }
 
-pub(super) fn refresh_footer(
+pub(super) fn refresh_strip(
     lobby: Res<Lobby>,
     time: Res<Time<Real>>,
     mut lines: Query<(&mut Text, &mut TextColor), With<StatusLine>>,
@@ -608,7 +643,7 @@ pub(super) fn clicked(
     mut garage: ResMut<Garage>,
     mut lobby: ResMut<Lobby>,
 ) {
-    // A click on any other entity (the backdrop, a label) is not the lobby's to handle.
+    // A click on any other entity (the room, a label) is not the lobby's to handle.
     let Ok(target) = targets.get(click.entity) else {
         return;
     };

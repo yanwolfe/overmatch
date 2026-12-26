@@ -72,7 +72,7 @@ pub(in crate::net) fn refusal_kinds() -> Vec<ServerGone> {
 }
 
 /// A client that connects while its pipelines still build falls silent in a match, and loses the seat
-/// it took; one shown the Join menu then can ask for that seat. Players rely on neither happening:
+/// it took; one shown the Garage then can ask for that seat. Players rely on neither happening:
 /// until the warm-up is over the loading screen stays up and no Connect is sent, and then one is.
 #[test]
 fn the_client_neither_connects_nor_offers_a_match_until_its_warm_up_is_over() {

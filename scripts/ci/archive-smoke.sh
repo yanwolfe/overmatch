@@ -12,7 +12,7 @@
 # times before this lane existed.
 #
 # WHAT IS OVERRIDDEN, and nothing else: `OVERMATCH_SERVER`, so the client dials this machine (a
-# scripted client always connects directly; a player's opens the Join menu against the baked
+# scripted client always connects directly; a player's opens the Garage against the baked
 # Worker), and the harness script (`OVERMATCH_HARNESS`, `src/net/harness.rs`), which is how a
 # client with no window, no GPU and no human runs a scripted session and exits on its own. A
 # script with no `OVERMATCH_WINDOW` selects the GPU-less composition root

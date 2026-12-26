@@ -1,0 +1,188 @@
+//! The tank on the Garage's stand: the one the player has picked, as its files draw it. It is no
+//! [`Tank`](crate::tank::Tank) and nothing of the simulation knows it: a [`Kind`] in its look, set
+//! down on its belts where the room's file says, by the middle of its length.
+
+use std::collections::HashMap;
+
+use bevy::prelude::*;
+use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
+
+use super::Garage;
+use super::room::{self, Room};
+use crate::battle_mode::Lineup;
+use crate::flow::{Flow, FlowScoped};
+use crate::geometry_lod::SourceDetail;
+use crate::kind::{Kind, Look, Looks};
+use crate::render_policy::VisualScope;
+use crate::track::resting::RestingBelts;
+use crate::track::side::Side;
+
+/// The root of the tank that stands in the Garage.
+#[derive(Component)]
+pub(crate) struct OnStand;
+
+pub(super) fn plugin(app: &mut App) {
+    app.add_observer(settle)
+        .add_systems(Startup, admit)
+        .add_systems(Update, set_down.run_if(in_state(Flow::Lobby)));
+}
+
+/// Set the picked tank down in place of another. Every look is made before the start screen shows,
+/// since the warm-up draws them all, so the scene lands in this frame and no frame shows the stand
+/// empty.
+fn set_down(
+    garage: Res<Garage>,
+    looks: Res<Looks>,
+    places: Res<Places>,
+    standing: Query<(Entity, &Kind), With<OnStand>>,
+    mut commands: Commands,
+) {
+    let picked = garage.tank();
+    for (tank, kind) in &standing {
+        if kind.id() == picked.id() {
+            return;
+        }
+        commands.entity(tank).despawn();
+    }
+    commands.spawn((
+        Name::new("Garage tank"),
+        OnStand,
+        FlowScoped(Flow::Lobby),
+        picked.share(),
+        looks.view(picked),
+        VisualScope::GARAGE_SOLID,
+        SourceDetail,
+        *(places.0.get(picked.id())).expect("a garage holds a tank of the lineup"),
+        Visibility::default(),
+    ));
+}
+
+/// As its scene lands: hide what only stands in for a part, and hang its belts.
+fn settle(
+    ready: On<WorldInstanceReady>,
+    scenes: Res<WorldInstanceSpawner>,
+    stands: Query<(&Kind, &Look), With<OnStand>>,
+    names: Query<&Name>,
+    mut belts: RestingBelts,
+    mut commands: Commands,
+) {
+    let Ok((kind, look)) = stands.get(ready.entity) else {
+        return; // A scene that stands elsewhere.
+    };
+    let landed: Vec<Entity> = scenes.iter_instance_entities(ready.instance_id).collect();
+    for &node in &landed {
+        let proxy = (names.get(node)).is_ok_and(|name| crate::tank::proxy_of(kind, name).is_some());
+        if proxy {
+            commands.entity(node).insert(Visibility::Hidden);
+        }
+    }
+    belts.hang(ready.entity, &landed, kind, look);
+}
+
+/// Where each tank of the lineup stands, by [`Kind::id`].
+#[derive(Resource)]
+struct Places(HashMap<String, Transform>);
+
+/// Give each tank of the lineup its place, or refuse one the stand cannot take.
+fn admit(lineup: Res<Lineup>, mut commands: Commands) {
+    let room = room::get();
+    let place = |kind: &Kind| {
+        let reach = Reach::of(kind);
+        let (half_length, half_width) = (reach.half_length, reach.half_width);
+        if let Some(corner) = room.crowding_corner(half_length, half_length, half_width) {
+            panic!(
+                "{}: stands by the middle of its length and reaches {half_length:.2} m each way from \
+                 there, {half_width:.2} m to each side: {corner:.2} of the plan is nearer the walk \
+                 than walk.clear in {}; move the stand or the walk",
+                kind.file(),
+                room::FILE
+            );
+        }
+        for (field, reach, free) in reach.against(room) {
+            assert!(
+                reach <= free,
+                "{}: reaches {reach:.2} m where {field} in {} leaves {free:.2} m; make room for it \
+                 in the Garage",
+                kind.file(),
+                room::FILE
+            );
+        }
+        let turned = room.stand.turned();
+        let rest = kind.running_gear().geometry().hull_rest_y;
+        // The hull's origin stands off the place by as much as the middle of the tank does off it.
+        let hull = room.stand.over(rest) - turned * (Vec3::NEG_Z * reach.middle);
+        let stands = Transform::from_translation(hull).with_rotation(turned);
+        (kind.id().to_owned(), stands)
+    };
+    commands.insert_resource(Places(lineup.kinds().map(place).collect()));
+}
+
+/// How far a tank reaches, metres: its height from the floor, its width from the hull's origin and
+/// its length from its own middle, muzzle to stern, by which it stands.
+struct Reach {
+    /// How far before the hull's origin that middle lies.
+    middle: f32,
+    half_length: f32,
+    half_width: f32,
+    /// Before the middle, the gun aside.
+    ahead: f32,
+    height: f32,
+}
+
+impl Reach {
+    /// By the tank's armour and its running gear, the gun and what turns with it apart.
+    fn of(kind: &Kind) -> Self {
+        let geometry = kind.body().geometry();
+        let gear = kind.running_gear().geometry();
+        let gunner = (kind.sheet().gunner.as_ref())
+            .expect("`Kind::build` admits only a tank with a gunner's yaw and pitch");
+        let gun = geometry.by_name[&gunner.pitch];
+
+        let (mut half_width, mut height) = (0.0_f32, 0.0_f32);
+        // From the hull's origin.
+        let (mut muzzle, mut nose, mut stern) = (0.0_f32, 0.0_f32, 0.0_f32);
+        for &index in &geometry.ballistic_volumes {
+            let node = &geometry.nodes[index];
+            let on_gun = std::iter::successors(Some(index), |&node| geometry.nodes[node].parent)
+                .any(|node| node == gun);
+            for &point in node.primitives.iter().flat_map(|part| &part.positions) {
+                let point = node.root_rotation * (node.root_scale * Vec3::from(point));
+                let point = node.root_position + point;
+                half_width = half_width.max(point.x.abs());
+                height = height.max(point.y + gear.hull_rest_y);
+                stern = stern.max(point.z);
+                let before = if on_gun { &mut muzzle } else { &mut nose };
+                *before = before.max(-point.z);
+            }
+        }
+        for side in Side::ALL {
+            let shoe = gear.link_center_x(side).abs() + gear.model.width / 2.0;
+            half_width = half_width.max(shoe);
+            let circles = gear.rest.get(side);
+            for (axle, radius) in [circles.sprocket(), circles.idler()] {
+                let rim = radius + gear.model.pin_to_outer;
+                nose = nose.max(rim - axle.x);
+                stern = stern.max(rim + axle.x);
+            }
+        }
+        let front = muzzle.max(nose);
+        let middle = (front - stern) / 2.0;
+        Self {
+            middle,
+            half_length: (front + stern) / 2.0,
+            half_width,
+            ahead: nose - middle,
+            height,
+        }
+    }
+
+    /// Each reach beside the room the stand has for it.
+    fn against(&self, room: &Room) -> [(&'static str, f32, f32); 3] {
+        let stand = &room.stand;
+        [
+            ("stand.half_width", self.half_width, stand.half_width.0),
+            ("stand.ahead", self.ahead, stand.ahead.0),
+            ("stand.height", self.height, stand.height.0),
+        ]
+    }
+}
