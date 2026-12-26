@@ -317,7 +317,6 @@ pub(crate) fn side_clutch_drivetrain() -> (FixtureConstruction, TransmissionPara
     let mut drivetrain = lab_drivetrain();
     drivetrain.spec.steering = SteeringSpec::ClutchBrake {
         clutch_capacity: Sourced(160_000.0),
-        clutch_free_at: Sourced(0.5),
     };
     drivetrain.spec.brakes.rating = BrakeRating::Capacity(Sourced(61_000.0));
     (
@@ -388,6 +387,64 @@ pub(crate) fn input(
         // Fixture: the Driver has felt nothing, so it neither chooses a gear nor engages one from
         // rest; a launch reads `felt_at_rest`, Driver policy `driver_input`.
         sensed: None,
+    }
+}
+
+/// Fixture: a hull on level ground that its belts carry, for a test whose belts must move the tank
+/// and answer to it. Each belt grips in proportion to its slip up to half the grip; the hull turns
+/// about its centre with its mass a half-tread out, against a tenth of the grip.
+pub(crate) struct RidingHull {
+    /// Its centre's speed (m/s), and what its turning adds at the left belt and takes at the right.
+    pub(crate) speed: f32,
+    pub(crate) turning: f32,
+    mass_kg: f32,
+    pub(crate) grip_n: f32,
+    pub(crate) belts: [f32; 2],
+}
+
+impl RidingHull {
+    pub(crate) fn new(fp: &FixtureConstruction, speed: f32) -> Self {
+        let weight = 2.0 * fp.grip.side_weight;
+        Self {
+            speed,
+            turning: 0.0,
+            mass_kg: weight / super::derive::G,
+            grip_n: fp.ground_grip * weight,
+            belts: [speed; 2],
+        }
+    }
+
+    /// One tick of the Driver and the drivetrain under `throttle` and `steer`, and of the hull.
+    pub(crate) fn drive(
+        &mut self,
+        fp: &FixtureConstruction,
+        tp: &TransmissionParams,
+        state: &mut TransmissionState,
+        throttle: f32,
+        steer: f32,
+    ) -> TransmissionReport {
+        let dt = crate::sim_tick::SIM_STEP.dt();
+        // Half of what would carry the whole hull to a belt's speed within the tick.
+        let slope = 0.5 * self.mass_kg / dt;
+        let slip = [
+            self.belts[0] - self.speed - self.turning,
+            self.belts[1] - self.speed + self.turning,
+        ];
+        let most = 0.5 * self.grip_n;
+        let reactions = slip.map(|slip| (slope * slip).clamp(-most, most));
+        let mut inp = input(throttle, steer, self.belts, reactions);
+        inp.reaction_slopes = reactions.map(|force| if force.abs() < most { slope } else { 0.0 });
+        inp.sensed = Some(Sensed::steady(self.speed, 0.0, self.grip_n));
+        let report = step(fp, tp, state, &inp);
+        let push = [0, 1].map(|i| {
+            reactions[i] + inp.reaction_slopes[i] * (report.next_speeds[i] - self.belts[i])
+        });
+        self.belts = report.next_speeds;
+        self.speed += (push[0] + push[1]) / self.mass_kg * dt;
+        let turned = self.turning + (push[0] - push[1]) / self.mass_kg * dt;
+        let resisted = 0.1 * self.grip_n / self.mass_kg * dt;
+        self.turning = turned.signum() * (turned.abs() - resisted).max(0.0);
+        report
     }
 }
 

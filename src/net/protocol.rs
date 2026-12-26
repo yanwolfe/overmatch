@@ -41,7 +41,7 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// the position it lands at, and a whole copy only to a client without one or behind the retained
 /// history; the hull marks replicate whole. A tank's kind rides before the rest of its root, as its
 /// place among the folders the compatibility record covers.
-pub const PROTOCOL_REV: u32 = 114;
+pub const PROTOCOL_REV: u32 = 115;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
 /// simulation step and the crate version. The step is in it because every tick a peer sends or
@@ -861,7 +861,7 @@ const WIRE_SURFACE_HASH: u64 = 0xe84e7d769e16e85f;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0x2a5cc01be4efe5da;
+const WIRE_TYPES_HASH: u64 = 0x86ff56289b0751ce;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's

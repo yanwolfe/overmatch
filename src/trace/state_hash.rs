@@ -954,8 +954,8 @@ mod tests {
         assert_ne!(baseline, hash(&gate), "work anchor");
     }
 
-    /// Every field in the authoritative field inventory affects the exact transmission stream, a
-    /// lever's travel among them: two runs whose levers alone part have diverged.
+    /// Every field in the authoritative field inventory affects the exact transmission stream, how
+    /// far a turn holds a belt behind among them: two runs whose turns alone part have diverged.
     #[test]
     fn transmission_inventory_fields_all_affect_hash() {
         let (p, q, lv, av, drive, sim) = sample();
@@ -989,12 +989,12 @@ mod tests {
                 "transmission inventory field {index} was not hashed"
             );
         }
-        let [half, more] = [0.5_f32, 0.5_f32.next_up()].map(|lever| {
-            let mut pulled = base;
-            pulled.0.steer = SteerState::ClutchBrake { lever };
-            hash_sample((p, q, lv, av), &drive, &grip, &pulled, &sim).trn
+        let [half, more] = [0.5_f32, 0.5_f32.next_up()].map(|behind| {
+            let mut turning = base;
+            turning.0.steer = SteerState::ClutchBrake { behind };
+            hash_sample((p, q, lv, av), &drive, &grip, &turning, &sim).trn
         });
-        assert_ne!(half, more, "a lever's travel was not hashed");
+        assert_ne!(half, more, "a held belt was not hashed");
     }
 
     /// `rounds_fired` derives tracer cadence and gates no simulation, so the production trace's

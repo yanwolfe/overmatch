@@ -229,7 +229,6 @@ impl Geared {
         let travel = steer.abs();
         SteerOrder {
             path: self.path(steer.signum() * ratio),
-            brake: [0.0; 2],
             power: if travel >= dead() {
                 TurnPower::Crank(tp.launch_omega(travel.min(1.0)))
             } else {
@@ -293,6 +292,7 @@ mod tests {
     #[test]
     fn a_detent_uses_one_threshold_from_every_history() {
         let (wide, tight) = (detents().wide_on.value, detents().tight_on.value);
+        let tp = lab_tp();
         for prior in [None, Some(Detent::Wide), Some(Detent::Tight)] {
             for (travel, expected) in [
                 (0.0, None),
@@ -307,7 +307,8 @@ mod tests {
                         detent: prior,
                         neutral_hold: false,
                     };
-                    state.follow(steer, false);
+                    let order = tp.steer_order(steer, false, TurnLimit::Unfelt);
+                    state.follow(steer, &order, [0.0; 2]);
                     let SteerState::Geared { detent, .. } = state else {
                         panic!("a pedal keeps its mechanism")
                     };
@@ -326,7 +327,7 @@ mod tests {
             tp.steering.latch_mean(&mut st.steer);
             assert_eq!(st.steer.holds_mean(), fitted);
             assert_eq!(
-                tp.steer_order(1.0, false).mean_stop_n(),
+                tp.steer_order(1.0, false, TurnLimit::Unfelt).mean_stop_n(),
                 fitted.then_some(2.0 * tp.brake_capacity_n)
             );
         }

@@ -1,6 +1,6 @@
-//! A clutch and a brake a side, worked by one lever: over its first travel the pulled side's
-//! clutch lets go, over the rest its brake comes on. Nothing ties the belts to the crank, so the
-//! tank turns only as far as the pulled belt is slowed, and never on the spot.
+//! A clutch and a brake a side: a turn holds the pulled side's belt behind the other ([`Pulled`]).
+//! Nothing ties the belts to the crank, so how far behind is the Driver's to choose, within its
+//! [`TurnLimit`], and the tightest turn is about a belt at rest.
 
 use super::*;
 
@@ -9,77 +9,59 @@ use super::*;
 pub(crate) struct ClutchBrake {
     /// The belt force one closed clutch passes (N).
     clutch_capacity_n: f32,
-    /// Lever travel that frees the clutch, where the brake begins.
-    clutch_free_at: f32,
-}
-
-/// The lever travel, positive on the right, that yaws the hull as `steer` asks. The slowed belt
-/// leads the hull round to its own side driving forward and to the other in reverse, so an engaged
-/// reverse gear takes the opposite lever. A feel choice: the key orders the yaw, alike in every
-/// tank; the owner judges it by driving.
-pub(super) fn lever(steer: f32, reverse: bool) -> f32 {
-    let travel = steer.clamp(-1.0, 1.0);
-    if reverse { -travel } else { travel }
+    /// DERIVED distance between the belts' planes (m), twice the half-tread.
+    gauge_m: f32,
 }
 
 impl ClutchBrake {
-    pub(super) fn admit(clutch_capacity_n: f32, clutch_free_at: f32) -> Result<Self, BevyError> {
+    pub(super) fn admit(clutch_capacity_n: f32, half_tread_m: f32) -> Result<Self, BevyError> {
         if !(clutch_capacity_n.is_finite() && clutch_capacity_n > 0.0) {
             return Err(refused(
                 "ClutchBrake.clutch_capacity",
                 "author a finite positive belt force per side (N)",
             ));
         }
-        if !(clutch_free_at > dead() && clutch_free_at < 1.0) {
-            return Err(refused(
-                "ClutchBrake.clutch_free_at",
-                format_args!(
-                    "author a share of lever travel between the {} dead band and 1, so the clutch \
-                     and the brake each have travel",
-                    dead()
-                ),
-            ));
-        }
         Ok(Self {
             clutch_capacity_n,
-            clutch_free_at,
+            gauge_m: 2.0 * half_tread_m,
         })
     }
 
-    /// The pulled side, the share of its clutch still closed and the share of its brake applied.
-    fn pull(&self, lever: f32) -> (Side, f32, f32) {
-        let share = |from: f32, to: f32| ((lever.abs() - from) / (to - from)).clamp(0.0, 1.0);
-        (
-            if lever > 0.0 { Side::Right } else { Side::Left },
-            1.0 - share(dead(), self.clutch_free_at),
-            share(self.clutch_free_at, 1.0),
-        )
+    pub(super) fn path(&self, pulled: Option<Pulled>) -> DrivePath {
+        DrivePath::Sided {
+            capacity_n: self.clutch_capacity_n,
+            pulled,
+        }
     }
 
-    pub(super) fn order(&self, lever: f32) -> SteerOrder {
-        let (side, closed, applied) = self.pull(lever);
-        let (mut clutch, mut brake) = ([1.0; 2], [0.0; 2]);
-        clutch[side.index()] = closed;
-        brake[side.index()] = applied;
+    /// `steer` is the share of the hardest turn `limit` allows. The slowed belt leads the hull round
+    /// to its own side driving forward and to the other in reverse, so a reverse gear pulls the
+    /// opposite side: the key orders the yaw, alike in every tank.
+    pub(super) fn order(&self, steer: f32, reverse: bool, limit: TurnLimit) -> SteerOrder {
+        let most_m_s = match limit {
+            // A hull turning at `w` moves its belts `w·gauge` apart, and `w·v` is the limit's.
+            TurnLimit::Grip {
+                lateral_m_s2,
+                speed_m_s,
+            } if speed_m_s > 0.0 => Some(lateral_m_s2 * self.gauge_m / speed_m_s),
+            // Turning on the spot takes no lateral acceleration.
+            TurnLimit::Grip { .. } | TurnLimit::Hardest => Some(f32::INFINITY),
+            TurnLimit::Unfelt => None,
+        };
+        let pulled = most_m_s
+            .filter(|_| steer.abs() >= dead())
+            .map(|most_m_s| Pulled {
+                side: if (steer > 0.0) != reverse {
+                    Side::Right
+                } else {
+                    Side::Left
+                },
+                share: steer.abs().min(1.0),
+                most_m_s,
+            });
         SteerOrder {
-            path: DrivePath::Sided {
-                capacity_n: self.clutch_capacity_n,
-                clutch,
-            },
-            brake,
+            path: self.path(pulled),
             power: TurnPower::None,
-        }
-    }
-
-    pub(super) fn turn(&self, lever: f32) -> Turn {
-        let (side, clutch, brake) = self.pull(lever);
-        if (clutch, brake) == (1.0, 0.0) {
-            return Turn::Straight;
-        }
-        Turn::Lever {
-            side,
-            clutch,
-            brake,
         }
     }
 
@@ -89,7 +71,22 @@ impl ClutchBrake {
             "transmission.steering.clutch_capacity_n",
             self.clutch_capacity_n,
         );
-        out.f32("transmission.steering.clutch_free_at", self.clutch_free_at);
+        out.f32("transmission.steering.gauge_m", self.gauge_m);
+    }
+}
+
+/// The turn of a tank holding a belt `behind` the other ([`SteerState::ClutchBrake`]).
+pub(super) fn turn(behind: f32) -> Turn {
+    if behind == 0.0 {
+        return Turn::Straight;
+    }
+    Turn::Held {
+        side: if behind > 0.0 {
+            Side::Right
+        } else {
+            Side::Left
+        },
+        metres_per_second: behind.abs(),
     }
 }
 
@@ -98,103 +95,127 @@ mod tests {
     use super::*;
     use crate::track::drive_fixture::side_clutch_drivetrain;
 
-    /// The lever law: travel first lets the pulled side's clutch go whole, then brings its brake on
-    /// whole, and never touches the other side. A gentle turn relies on the first travel braking
-    /// nothing; a lever working both at once, or the outer side, fails.
+    fn levers(tp: &TransmissionParams) -> &ClutchBrake {
+        let Steering::ClutchBrake(levers) = &tp.steering else {
+            panic!("the fixture steers by side clutches")
+        };
+        levers
+    }
+
+    /// A moving turn asks the ground for no more than its limit: the held difference times the
+    /// hull's speed never passes `limit · gauge`, and steer takes its share of it. The hull stays on
+    /// its path relying on that; a bound dropped, fed the belt's speed in place of the hull's, or
+    /// scaled by steer fails. Fixture: the outer belt a quarter faster than the hull.
     #[test]
-    fn a_lever_frees_its_clutch_and_then_brakes_its_own_side() {
-        // Fixture: a clutch free at two fifths of the travel.
-        let levers = ClutchBrake::admit(1.0, 0.4).expect("a fixture pair of levers");
-        for (pulled, held) in [(Side::Left, Side::Right), (Side::Right, Side::Left)] {
-            let at = |travel: f32| {
-                let SteerOrder {
-                    path: DrivePath::Sided { clutch, .. },
-                    brake,
-                    power: TurnPower::None,
-                } = levers.order(pulled.sign() * travel)
-                else {
-                    panic!("levers order side clutches and no crank speed")
-                };
-                assert_eq!((clutch[held.index()], brake[held.index()]), (1.0, 0.0));
-                (clutch[pulled.index()], brake[pulled.index()])
+    fn a_turn_holds_its_belt_no_further_behind_than_the_grip_allows() {
+        let (_, tp) = side_clutch_drivetrain();
+        let levers = levers(&tp);
+        let lateral = 2.0; // Fixture limit, m/s².
+        for speed in [0.5, 2.0, 8.0, 16.0] {
+            let other = 1.25 * speed;
+            let limit = TurnLimit::Grip {
+                lateral_m_s2: lateral,
+                speed_m_s: speed,
             };
-            assert_eq!(at(dead()), (1.0, 0.0), "the dead band pulls nothing");
-            assert_eq!(at(0.4), (0.0, 0.0), "free, and not yet braked");
-            assert_eq!(at(1.0), (0.0, 1.0));
-            let mut last = at(0.0);
-            for travel in 1..=100 {
-                let (clutch, brake) = at(travel as f32 / 100.0);
-                assert!(
-                    clutch <= last.0 && brake >= last.1,
-                    "more lever never lets up"
-                );
-                assert!(
-                    clutch == 0.0 || brake == 0.0,
-                    "the brake waits for the clutch"
-                );
-                last = (clutch, brake);
+            let behind = |steer: f32| {
+                let pulled = levers.order(steer, false, limit).pulled();
+                pulled.expect("a felt turn holds a belt").behind(other)
+            };
+            // The belt at rest is the tightest turn; past the speed it asks the limit at, the limit.
+            let whole = other.min(lateral * levers.gauge_m / speed);
+            // Resolution: two f32 roundings.
+            let near = |a: f32, b: f32| (a - b).abs() <= 4.0 * f32::EPSILON * whole;
+            assert!(near(behind(1.0), whole), "{} at {speed} m/s", behind(1.0));
+            assert!(near(behind(0.5), 0.5 * whole));
+            assert!(near(behind(-1.0), whole));
+        }
+    }
+
+    /// The key against the motion asks for the hardest turn at any speed, a Driver who has felt
+    /// nothing holds the tank straight, and a hull at rest turns about a belt at rest. A player
+    /// brakes round a corner on the first; a limit kept there fails.
+    #[test]
+    fn the_hardest_turn_is_about_a_belt_at_rest() {
+        let (_, tp) = side_clutch_drivetrain();
+        let levers = levers(&tp);
+        let at_rest = TurnLimit::Grip {
+            lateral_m_s2: 0.0,
+            speed_m_s: 0.0,
+        };
+        for limit in [TurnLimit::Hardest, at_rest] {
+            let pulled = levers.order(1.0, false, limit).pulled();
+            assert_eq!(pulled.expect("a turn holds a belt").behind(9.0), 9.0);
+        }
+        assert!(levers.order(1.0, false, TurnLimit::Unfelt).straight());
+    }
+
+    /// The foot and a turn work one brake a side: the held belt keeps the pedal whole and the other
+    /// is let off by the turn's share, so a braking tank goes round. A foot that presses both alike
+    /// takes the turn out of a stop; one that lets off the held belt turns it the other way.
+    #[test]
+    fn a_turn_takes_its_share_of_the_foot_off_the_belt_it_goes_round_with() {
+        let (_, tp) = side_clutch_drivetrain();
+        for (steer, expected) in [(0.0, [0.8, 0.8]), (0.75, [0.2, 0.8]), (-1.0, [0.8, 0.0])] {
+            let order = tp.steer_order(steer, false, TurnLimit::Hardest);
+            for (share, expected) in order.foot(0.8).into_iter().zip(expected) {
+                assert!((share - expected).abs() <= f32::EPSILON, "{steer}: {share}");
             }
         }
     }
 
     /// The Driver prices a turn by what the crank still carries: the outer belt's load whole, and
-    /// of the inner's no more than its slipping clutch passes. A price that leaves out the turn
-    /// holds a gear too tall for the outer belt; one that keeps the whole load drops a gear for a
-    /// belt the engine no longer drives.
+    /// of the held one's what its clutch drives, up to that clutch's capacity; its brake carries a
+    /// belt the ground pushes on. A price that leaves out the turn holds a gear too tall for the
+    /// outer belt; one that takes the held belt's push off it holds one too tall as well.
     #[test]
-    fn the_crank_carries_the_outer_belt_and_what_the_inner_clutch_passes() {
+    fn the_crank_carries_the_outer_belt_and_what_the_held_ones_clutch_drives() {
         let (_, tp) = side_clutch_drivetrain();
-        let Steering::ClutchBrake(levers) = &tp.steering else {
-            panic!("the fixture steers by levers")
-        };
-        // Fixture: loads (N) along travel on a belt a part-closed clutch cannot carry, and on one
-        // it can.
-        let (heavy, light) = (levers.clutch_capacity_n, 0.01 * levers.clutch_capacity_n);
-        let quarter = 0.5 * levers.clutch_free_at;
+        let capacity = levers(&tp).clutch_capacity_n;
+        // Fixture: loads (N) along travel, one past a clutch's capacity and one within it.
+        let (heavy, light) = (2.0 * capacity, 0.01 * capacity);
         for dir in [1.0, -1.0] {
-            for pulled in Side::ALL {
-                let price = |travel: f32, outer: f32, inner: f32| {
-                    levers.order(pulled.sign() * travel).crank_load(
-                        &tp,
-                        tp.gears_fwd[0],
-                        1.0,
-                        dir,
-                        outer + inner,
-                        dir * pulled.sign() * (outer - inner),
-                    )
+            for held in Side::ALL {
+                let price = |steer: f32, outer: f32, inner: f32| {
+                    let steer = steer * dir * held.sign();
+                    let priced = tp
+                        .steer_order(steer, dir < 0.0, TurnLimit::Hardest)
+                        .crank_load(
+                            &tp,
+                            tp.gears_fwd[0],
+                            1.0,
+                            dir,
+                            outer + inner,
+                            dir * held.sign() * (outer - inner),
+                        );
+                    priced.force_n
                 };
-                let near = |priced: CrankLoad, load: f32| {
+                for (priced, load) in [
+                    (price(0.0, light, heavy), light + heavy),
+                    (price(1.0, heavy, light), heavy + light),
+                    (price(1.0, light, heavy), light + capacity),
+                    (price(1.0, light, -heavy), light),
+                ] {
                     // Resolution: f32 sums of the fixture's loads.
                     assert!(
-                        (priced.force_n - load).abs() <= 8.0 * f32::EPSILON * 2.0 * heavy,
-                        "priced {priced:?} for {load} N"
+                        (priced - load).abs() <= 8.0 * f32::EPSILON * 2.0 * heavy,
+                        "priced {priced} for {load} N"
                     );
-                };
-                near(price(0.0, light, heavy), light + heavy);
-                near(price(levers.clutch_free_at, light, heavy), light);
-                near(price(1.0, heavy, light), heavy);
-                near(price(quarter, heavy, light), heavy + light);
-                let (_, closed, _) = levers.pull(quarter);
-                near(price(quarter, light, heavy), light + closed * heavy);
+                }
             }
         }
     }
 
-    /// A lever pair the law cannot work is refused before play, naming its field.
+    /// A side clutch the law cannot work is refused before play, naming its field.
     #[test]
-    fn unworkable_levers_are_refused_by_field() {
-        for (capacity, free_at, field) in [
-            (0.0, 0.5, "ClutchBrake.clutch_capacity"),
-            (f32::NAN, 0.5, "ClutchBrake.clutch_capacity"),
-            (f32::INFINITY, 0.5, "ClutchBrake.clutch_capacity"),
-            (1.0, dead(), "ClutchBrake.clutch_free_at"),
-            (1.0, 1.0, "ClutchBrake.clutch_free_at"),
-            (1.0, f32::NAN, "ClutchBrake.clutch_free_at"),
-        ] {
-            let error = ClutchBrake::admit(capacity, free_at)
-                .expect_err("the levers are unworkable")
+    fn an_unworkable_side_clutch_is_refused_by_field() {
+        for capacity in [0.0, f32::NAN, f32::INFINITY] {
+            let error = ClutchBrake::admit(capacity, 1.0)
+                .expect_err("the clutch is unworkable")
                 .to_string();
-            assert!(error.contains(field) && error.contains("author"), "{error}");
+            assert!(
+                error.contains("ClutchBrake.clutch_capacity") && error.contains("author"),
+                "{error}"
+            );
         }
     }
 }

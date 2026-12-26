@@ -454,7 +454,9 @@ fn run(case: &Case, hold_s: usize) {
             "mass_kg": bed.mass(),
             "grip": ground.grip,
             "rolling": ground.rolling_resistance,
-            "tight_tie_ratio": trans.steer_order(1.0, false).tie_ratio(),
+            "tight_tie_ratio": trans
+                .steer_order(1.0, false, crate::track::transmission::TurnLimit::Hardest)
+                .tie_ratio(),
             "wide_on": crate::track::transmission::detents().wide_on.value,
             "tight_on": crate::track::transmission::detents().tight_on.value,
             "rise_per_second": crate::track::drive::drive_feel().rise_per_second.0,

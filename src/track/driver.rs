@@ -38,8 +38,8 @@ use bevy::prelude::*;
 use super::contact::stop_contacts::HardReaction;
 use super::transmission::{
     ClutchState, DriveConstruction, LaunchState, SteerOrder, TransmissionInput, TransmissionParams,
-    TransmissionReport, TransmissionState, candidate_pull, coupled_mass, force_margin,
-    landing_pull, park_engage_speed, viable_pull,
+    TransmissionReport, TransmissionState, TurnLimit, candidate_pull, corner_share, coupled_mass,
+    force_margin, landing_pull, park_engage_speed, viable_pull,
 };
 
 /// Resolution: the fewest driven ticks a reading spans, since one gives a mean but no sample
@@ -536,6 +536,25 @@ impl DriverSense {
     }
 }
 
+/// How hard the Driver turns the hull `sensed`, `against` telling a player who brakes it. The path
+/// asks the ground for `w·v` of cornering, and the Driver gives it [`corner_share`] of what the
+/// contacts grip with, so the hull keeps up with its belts; a braking player has asked for all
+/// there is.
+pub(super) fn turn_limit(
+    fp: &DriveConstruction,
+    sensed: Option<Sensed>,
+    against: bool,
+) -> TurnLimit {
+    match sensed {
+        _ if against => TurnLimit::Hardest,
+        None => TurnLimit::Unfelt,
+        Some(sensed) => TurnLimit::Grip {
+            lateral_m_s2: corner_share() * sensed.grip * super::derive::G / fp.weight_n(),
+            speed_m_s: sensed.speed.abs(),
+        },
+    }
+}
+
 /// One Driver decision on what it felt, at the requested pedal `command` and under the tick's
 /// steering `order`, inside the transmission's step.
 ///
@@ -775,7 +794,7 @@ mod tests {
         command: f32,
         sensed: Sensed,
     ) {
-        let order = tp.steer_order(inp.steer, st.reverse);
+        let order = tp.steer_order(inp.steer, st.reverse, turn_limit(fp, Some(sensed), false));
         super::choose(st, tp, fp, inp, &order, command, sensed);
     }
 
@@ -1352,14 +1371,13 @@ mod tests {
     /// The game's driving model: a gear holds no more than its side clutches pass, so gears they cap
     /// alike tie and the launch takes the higher. A price blind to them launches in the lower gear
     /// for pull that never reaches the belt. Fixture: the lab under side clutches passing less than
-    /// second gear launches with, a full lever, and a load on the outer belt no gear holds.
+    /// second gear launches with, a full turn, and a load on the outer belt no gear holds.
     #[test]
     fn a_launch_takes_the_highest_gear_its_side_clutch_caps() {
         let mut drivetrain = lab_drivetrain();
         let lab = lab_tp();
         drivetrain.spec.steering = SteeringSpec::ClutchBrake {
             clutch_capacity: Sourced(0.5 * (launch_force(&lab, 2) + launch_force(&lab, 3))),
-            clutch_free_at: Sourced(0.5),
         };
         let tp = drivetrain.admit().expect("the lab takes side clutches");
         let load = 2.0 * launch_force(&lab, 1);
@@ -1811,7 +1829,7 @@ mod tests {
         let (fp, levers) = side_clutch_drivetrain();
         let mass = construction(&fp).weight_n() / super::super::derive::G;
         let wide = super::super::transmission::detents().wide_on.value;
-        // Fixture: a gentle lever is half the travel that frees its clutch.
+        // Fixture: a gentle turn, by the pedal's wide detent or a quarter of the hardest.
         for (tp, gentle) in [(lab_tp(), wide), (levers, 0.25)] {
             let window = usize::from(tp.shift_ticks.get());
             let omega = (tp.engine.governed_rpm - 50.0) * RPM_TO_RAD;
@@ -1853,10 +1871,10 @@ mod tests {
         }
     }
 
-    /// In a turn a gear is priced where the belts its shaft turns are: a pulled lever leaves the
-    /// crank on the outer belt, faster than the hull's centre. Mutant: a price at the centre, or at
-    /// the inner belt, drops a gear that holds and buys a lower one that over-revs. Fixture: a full
-    /// lever either way, the centre at half the outer belt's speed and the load on that belt alone.
+    /// In a turn a gear is priced where the belts its shaft turns are: a held belt leaves the crank
+    /// on the outer one, faster than the hull's centre. Mutant: a price at the centre, or at the
+    /// inner belt, drops a gear that holds and buys a lower one that over-revs. Fixture: a full
+    /// turn either way, the centre at half the outer belt's speed and the load on that belt alone.
     /// Third gear at 1100 rpm holds it, and would not at half that. Fourth at 1400 rpm is short of
     /// it, and third holds it at the centre's speed but turns past the crank limit at the belt's.
     /// Fourth at 900 rpm is short of it, and third holds it.

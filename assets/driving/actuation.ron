@@ -4,4 +4,5 @@
     park_engage_speed: (0.05, Taste("Driver perception of hull rest for sensing; never a friction or coupling selector, m/s")),
     neutral_speed_m_s: (0.5, Taste("turn feel: maximum along-gear speed for admitting a passive pivot hold, m/s")),
     brake_apply_s: (1.0, Taste("brake feel: seconds for the pedal to build from untouched to full; the owner chose about a second (2026-12-23), and the 12 m stop from 33 km/h in Tigerfibel D 656/27 p. 34 supports it")),
+    corner_share: (0.5, Taste("turn feel: the share of the ground's grip the Driver spends on cornering, where the steering leaves the turn's radius open; as large as still lets the hull keep its path without a slide")),
 )

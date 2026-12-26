@@ -18,6 +18,7 @@ use bevy::ecs::error::BevyError;
 
 use super::contact::forces::GripParams;
 use super::drive::DriveIntent;
+use super::side::Side;
 use crate::spec::TransmissionSpec;
 
 mod advance;
@@ -28,8 +29,8 @@ mod steering;
 #[cfg(test)]
 pub(crate) use steering::detents;
 pub use steering::{Detent, SteerState, Turn};
-use steering::{DrivePath, Fitting, Steering, TurnPower};
-pub(crate) use steering::{SteerOrder, SteeringSpec};
+use steering::{DrivePath, Fitting, Pulled, Steering, TurnPower};
+pub(crate) use steering::{SteerOrder, SteeringSpec, TurnLimit};
 
 #[cfg(feature = "bitprobe")]
 use crate::bitprobe::TransmissionProbe;
@@ -97,6 +98,10 @@ pub(crate) fn dead() -> f32 {
 pub(crate) fn park_engage_speed() -> f32 {
     driver_actuation().park_engage_speed.value
 }
+/// The share of the ground's grip the Driver spends on cornering.
+pub(crate) fn corner_share() -> f32 {
+    driver_actuation().corner_share.value
+}
 /// Time the Driver's foot takes from an untouched brake pedal to its full travel (s).
 pub(crate) fn brake_apply_s() -> f32 {
     driver_actuation().brake_apply_s.value
@@ -111,6 +116,7 @@ struct DriverActuation {
     park_engage_speed: crate::provenance::Labelled<f32>,
     neutral_speed_m_s: crate::provenance::Labelled<f32>,
     brake_apply_s: crate::provenance::Labelled<f32>,
+    corner_share: crate::provenance::Labelled<f32>,
 }
 
 fn driver_actuation() -> &'static DriverActuation {
@@ -126,6 +132,7 @@ fn driver_actuation() -> &'static DriverActuation {
             ("park_engage_speed", &data.park_engage_speed),
             ("neutral_speed_m_s", &data.neutral_speed_m_s),
             ("brake_apply_s", &data.brake_apply_s),
+            ("corner_share", &data.corner_share),
         ] {
             assert!(
                 number.value.is_finite()
@@ -134,10 +141,12 @@ fn driver_actuation() -> &'static DriverActuation {
                 "{PATH}: {field} must be finite, positive and labelled Taste; author the Driver's feel"
             );
         }
-        assert!(
-            data.dead.value <= 1.0,
-            "{PATH}: dead must be a share; repair the actuator data"
-        );
+        for (field, share) in [("dead", &data.dead), ("corner_share", &data.corner_share)] {
+            assert!(
+                share.value <= 1.0,
+                "{PATH}: {field} must be a share; author it in (0, 1]"
+            );
+        }
         assert!(
             data.reversal_hold_s.value.is_finite()
                 && data.reversal_hold_s.value > 0.0
@@ -783,7 +792,7 @@ pub(crate) enum ForeignState {
     },
     /// The state is another steering mechanism's.
     Steering,
-    /// A pedal, a lever or the crank is at no finite value.
+    /// A pedal, a held belt or the crank is at no finite value.
     NotFinite,
 }
 
@@ -799,7 +808,7 @@ impl std::fmt::Display for ForeignState {
                 write!(f, "in {ladder} gear {gear} of {gears}")
             }
             Self::Steering => f.write_str("in the state of another steering mechanism"),
-            Self::NotFinite => f.write_str("with a pedal, lever or crank at no finite value"),
+            Self::NotFinite => f.write_str("with a pedal, held belt or crank at no finite value"),
         }
     }
 }
@@ -830,13 +839,13 @@ pub(crate) fn transmission_state_projection(
         reversal_hold_ticks,
         launch,
     } = *state;
-    let (detent, lever, mean_hold) = steer.words();
+    let (detent, behind, mean_hold) = steer.words();
     use TransmissionProjectionValue::{Bool, F32, U8};
     [
         U8(gear),
         U8(shift_ticks),
         U8(detent),
-        F32(lever),
+        F32(behind),
         Bool(reverse),
         Bool(park),
         F32(brake_pedal),
@@ -1244,7 +1253,7 @@ pub(super) fn candidate_pull(
         hold_back: false,
         ceiling: false,
         shifting: false,
-        order: tp.steer_order(0.0, false),
+        order: tp.steer_order(0.0, false, TurnLimit::Unfelt),
         clutch_open: false,
         ratio,
     };
@@ -1383,12 +1392,46 @@ fn mean_stop(st: &TransmissionState, order: &SteerOrder) -> Option<f32> {
     })
 }
 
+/// What holds a turn's pulled belt over one interval. A side's lever frees its clutch before it
+/// brakes, so one of the two works at a time. Together they would fight: the clutch follows the
+/// shaft through the interval and the brake the other belt's speed at its start, so an accelerating
+/// drivetrain would pull against its own brake.
+#[derive(Clone, Copy, Debug)]
+enum Hold {
+    /// The clutch drives the belt up to `behind` the shaft (m/s).
+    Drive { behind: f64 },
+    /// The brake slows the belt to this speed along travel (m/s).
+    Slow { to: f64 },
+    /// The brake holds the belt at rest.
+    Rest,
+}
+
+impl Hold {
+    /// The hold on `pulled` of `belts`, left then right, travelling along `dir`: the clutch's where the
+    /// ground alone would leave the belt slower than its hold.
+    fn of(pulled: Pulled, belts: &[super::block::Speed], dir: f64) -> Self {
+        let belt = &belts[pulled.side.index()];
+        let other = dir * belts[1 - pulled.side.index()].value;
+        let behind = f64::from(pulled.behind(other as f32));
+        let to = other - behind;
+        if to <= 0.0 {
+            Self::Rest
+        } else if dir * (belt.value + belt.free_impulse / belt.inertia) < to {
+            Self::Drive { behind }
+        } else {
+            Self::Slow { to }
+        }
+    }
+}
+
 /// The brakes' rows over an interval of `dt` s, with their static/dynamic capacity and the
-/// mean brake's make-before-break transfer; `capacity` is a side brake's impulse over it.
+/// mean brake's make-before-break transfer; `capacity` is a side brake's impulse over it, and
+/// `shares` what each has in use.
 fn passive_rows(
     tp: &TransmissionParams,
     st: &TransmissionState,
     controls: &Controls,
+    shares: [f32; 2],
     capacity: f64,
     dt: f64,
 ) -> Vec<super::block::Row> {
@@ -1403,16 +1446,16 @@ fn passive_rows(
             dynamic: Some(Bounds::symmetric(rating)),
         }];
     }
-    // Park and a launch hold with the lining's static capacity; the foot and the steering slide it.
+    // Park and a launch hold with the lining's static capacity; the foot and a turn slide it.
     let lever = st.park || controls.hold_back;
     SIDES
         .into_iter()
-        .zip(controls.order.foot(st.brake_pedal))
+        .zip(shares)
         .filter(|&(_, share)| lever || share > 0.0)
         .map(|(output, share)| {
             let applied = f64::from(share) * capacity;
-            // The foot and the steering slow motion along the gear; a lever refuses motion back
-            // against it.
+            // The foot and a turn slow motion along the gear; a lever refuses motion back against
+            // it.
             let bounds = |held: f64| {
                 let slows = if st.park { held } else { applied };
                 let holds = if lever { held } else { applied };
@@ -1491,8 +1534,8 @@ pub(crate) struct MechanicalRows {
     pub(crate) rows: Vec<super::block::Row>,
     pub(crate) limits: Vec<super::block::ImpulseLimit>,
     main: super::block::Bounds,
-    /// The clutch rows, each with whether its side's order leaves the clutch closed; none with the
-    /// crank off the shaft.
+    /// The clutch rows, each with whether its clutch is closed rather than holding a belt; none with
+    /// the crank off the shaft.
     clutches: Vec<(usize, bool)>,
     tie: Option<usize>,
     stops: std::ops::Range<usize>,
@@ -1548,10 +1591,21 @@ fn prepare_rows(
         bounds,
         dynamic: None,
     };
+    // A row that drives a belt along travel, or slows it, and never the other.
+    let only = |most: f64| Bounds {
+        lower: -most,
+        upper: 0.0,
+    };
     let order = &controls.order;
-    let shares = order.foot(st.brake_pedal);
-    // The drive's own rows, what bounds the crank's impulse through them, and each output still
-    // connected with the share of its brakes in use.
+    let hold = order
+        .pulled()
+        .map(|pulled| (pulled.side, Hold::of(pulled, &speeds[1..], dir)));
+    let mut shares = order.foot(st.brake_pedal);
+    if let Some((side, Hold::Rest)) = hold {
+        shares[side.index()] = 1.0;
+    }
+    // The drive's own rows, what bounds the crank's impulse through them, and each output the crank
+    // can overrun with the share of its brakes in use.
     let (mut rows, clutches, tie, crank, outputs) = match order.path {
         DrivePath::Tied {
             ratio, capacity_n, ..
@@ -1568,22 +1622,43 @@ fn prepare_rows(
             guard,
             vec![(MEAN, shares[0].max(shares[1]))],
         ),
-        DrivePath::Sided { capacity_n, clutch } => {
-            let passes = clutch.map(|share| f64::from(share * capacity_n * condition) * dt);
-            let (rows, clutches) = if main.lower == main.upper {
+        DrivePath::Sided { capacity_n, .. } => {
+            let passes = f64::from(capacity_n * condition) * dt;
+            let (mut rows, mut clutches) = (Vec::new(), Vec::new());
+            if main.lower == main.upper {
                 // A main clutch passing nothing takes the crank off the shaft, which still carries
-                // from belt to belt what the weaker side clutch passes. Rows on the crank would
-                // state the same and leave the belts its roundoff.
-                let shaft = Bounds::symmetric(2.0 * passes[0].min(passes[1]));
-                (vec![row(tie_row(0.0), shaft)], Vec::new())
+                // from belt to belt what a side clutch passes. Rows on the crank would state the
+                // same and leave the belts its roundoff.
+                match hold {
+                    None => rows.push(row(tie_row(0.0), Bounds::symmetric(2.0 * passes))),
+                    Some((side, Hold::Drive { behind })) => {
+                        let ahead = dir * f64::from(side.sign());
+                        rows.push(Row {
+                            target: 0.5 * behind,
+                            ..row(tie_row(0.0).map(|w| ahead * w), only(2.0 * passes))
+                        });
+                    }
+                    Some((_, Hold::Slow { .. } | Hold::Rest)) => {}
+                }
             } else {
-                let sides = [0, 1].map(|side| {
-                    let through = Bounds::symmetric(passes[side] / k);
-                    row(clutch_row(dir * k, SIDES[side]), through)
-                });
-                let closed = [0, 1].map(|side| (side, clutch[side] == 1.0));
-                (sides.to_vec(), closed.to_vec())
-            };
+                for side in Side::ALL {
+                    let jacobian = clutch_row(dir * k, SIDES[side.index()]);
+                    match hold {
+                        Some((pulled, Hold::Drive { behind })) if pulled == side => {
+                            clutches.push((rows.len(), false));
+                            rows.push(Row {
+                                target: k * behind,
+                                ..row(jacobian, only(passes / k))
+                            });
+                        }
+                        Some((pulled, _)) if pulled == side => {}
+                        _ => {
+                            clutches.push((rows.len(), true));
+                            rows.push(row(jacobian, Bounds::symmetric(passes / k)));
+                        }
+                    }
+                }
+            }
             (
                 rows,
                 clutches,
@@ -1593,35 +1668,40 @@ fn prepare_rows(
                     lower: guard.lower.max(main.lower),
                     upper: guard.upper.min(main.upper),
                 },
-                [0, 1]
+                Side::ALL
                     .into_iter()
-                    .filter(|&side| clutch[side] > 0.0)
-                    .map(|side| (SIDES[side], shares[side]))
+                    .filter(|&side| hold.is_none_or(|(pulled, _)| pulled != side))
+                    .map(|side| (SIDES[side.index()], shares[side.index()]))
                     .collect(),
             )
         }
     };
     let capacity = f64::from(tp.brake_capacity_n) * dt;
     let first_stop = rows.len();
-    rows.extend(passive_rows(tp, st, controls, capacity, dt));
+    rows.extend(passive_rows(tp, st, controls, shares, capacity, dt));
     let stops = first_stop..rows.len();
-    if controls.ceiling && !controls.clutch_open && !st.steer.holds_mean() && !st.park {
-        for (output, used) in outputs {
-            // The ceiling brakes with the capacity the pedal and the steering leave: one device,
-            // used once.
-            let spare = capacity * (1.0 - f64::from(used));
-            if spare > 0.0 {
-                rows.push(Row {
-                    target: f64::from(tp.engine.crank_limit_rpm * RPM_TO_RAD) / k,
-                    ..row(
-                        belt_row(output.map(|w| dir * w)),
-                        Bounds {
-                            lower: -spare / output[0].max(output[1]),
-                            upper: 0.0,
-                        },
-                    )
-                });
-            }
+    // Belts the brakes only slow, to a speed along travel: the crank's ceiling and a turn's hold.
+    // They work with the capacity the foot leaves: one device, used once.
+    let ceiling = controls.ceiling && !controls.clutch_open && !st.steer.holds_mean() && !st.park;
+    let limit = f64::from(tp.engine.crank_limit_rpm * RPM_TO_RAD) / k;
+    let slowed = outputs
+        .into_iter()
+        .filter(|_| ceiling)
+        .map(|(output, used)| (output, used, limit));
+    let held = hold.and_then(|(side, hold)| match hold {
+        Hold::Slow { to } => Some((SIDES[side.index()], shares[side.index()], to)),
+        Hold::Drive { .. } | Hold::Rest => None,
+    });
+    for (output, used, target) in slowed.chain(held) {
+        let spare = capacity * (1.0 - f64::from(used));
+        if spare > 0.0 {
+            rows.push(Row {
+                target,
+                ..row(
+                    belt_row(output.map(|w| dir * w)),
+                    only(spare / output[0].max(output[1])),
+                )
+            });
         }
     }
 
@@ -1669,7 +1749,7 @@ fn finish_rows(
     };
     let forces = forces_of_first(rows.len());
     let gear_forces = forces_of_first(stops.start); // The gear's rows come before every brake's.
-    // A side the order lets go slips by intent; the crank is held by the side still closed.
+    // A held belt's clutch slips by intent; the crank is held by the side still closed.
     let locked = main.lower != main.upper
         && clutches
             .iter()
@@ -1825,7 +1905,12 @@ fn driver(
     let mean = (input.speeds[0] + input.speeds[1]) * 0.5;
     // The tick's one order. A swap of ladders, below, needs both belts parked at rest, where no turn
     // moves them.
-    let mut order = tp.steer_order(input.steer, st.reverse);
+    let against = brake || requests_other_ladder(command, st.reverse);
+    let mut order = tp.steer_order(
+        input.steer,
+        st.reverse,
+        super::driver::turn_limit(fp, input.sensed, against),
+    );
     // The last of a stop: a turning tank's slower belt runs below first gear's idle speed. One going
     // straight is refused the turn at a speed higher by half its belt difference, so steering that
     // has centred, which evens the belts, does not flicker back. Without that difference a tight
@@ -1833,9 +1918,7 @@ fn driver(
     let landing = input.speeds[0].abs().max(input.speeds[1].abs()) - order.tied_difference()
         < tp.engine.idle_rpm * RPM_TO_RAD * tp.sprocket_radius / tp.ratio(st.reverse, 1);
     // A braked tank steers until then; both belts must land at rest for park and a reversal.
-    if (landing && (brake || requests_other_ladder(command, st.reverse)))
-        || (st.steer.holds_mean() && mean == 0.0 && requested)
-    {
+    if (landing && against) || (st.steer.holds_mean() && mean == 0.0 && requested) {
         input.steer = 0.0;
         order = order.straightened();
     }
@@ -1897,7 +1980,8 @@ fn driver(
     } else {
         (input.throttle * dir).clamp(0.0, 1.0)
     };
-    st.steer.follow(input.steer, st.reverse);
+    st.steer
+        .follow(input.steer, &order, input.speeds.map(|speed| dir * speed));
     if work && let Some(sensed) = input.sensed {
         super::driver::choose(
             st,
@@ -2100,9 +2184,16 @@ pub(crate) fn prepare_advance(
     });
     let inp = &controls.input;
     let st = &state.transmission;
-    let mean = (inp.speeds[0] + inp.speeds[1]) * 0.5;
+    let [left, right] = controls.order.shaft().map(|weight| weight as f32);
+    let shaft = controls.dir * (left * inp.speeds[0] + right * inp.speeds[1]);
     #[cfg(feature = "bitprobe")]
-    let mut probe = input_probe(st, inp, mean, (inp.speeds[0] - inp.speeds[1]) * 0.5, h);
+    let mut probe = input_probe(
+        st,
+        inp,
+        (inp.speeds[0] + inp.speeds[1]) * 0.5,
+        (inp.speeds[0] - inp.speeds[1]) * 0.5,
+        h,
+    );
     let ratio = tp.ratio(st.reverse, st.gear);
     let k = ratio / tp.sprocket_radius;
     #[cfg(feature = "bitprobe")]
@@ -2117,7 +2208,7 @@ pub(crate) fn prepare_advance(
         !controls.clutch_open,
         controls.shifting,
         controls.propulsive,
-        controls.dir * mean,
+        shaft,
         k,
         st.omega_e,
         h,
