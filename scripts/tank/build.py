@@ -16,9 +16,10 @@ WHAT `build` DOES, IN ORDER
 2. a census of that candidate's primitives — the seam is the PRIMITIVE, so a multi-material object
    is several chains and not a refusal — grouped by SOURCE-GEOMETRY DIGEST, so geometry that ships
    twice is searched once;
-3. per digest, a chain cut by `scripts/tank/chains.py` inside Blender, or the one a previous build
-   left in the cache under (digest, search fingerprint). `--only` names the chains to cut, and every
-   other part is drawn whole at every distance;
+3. the far shapes the source declares, exported and measured by `scripts/tank/far_shapes.py` inside
+   Blender; every other part is drawn whole at every distance. For a source that declares none: per
+   digest, a chain cut by `scripts/tank/chains.py`, or the one a previous build left in the cache
+   under (digest, search fingerprint), `--only` naming the chains to cut;
 4. the rungs appended to the candidate as additional mesh records — the view artifact;
 5. the byte-strip of that — the sim artifact;
 6. the four-field certificate;
@@ -29,10 +30,10 @@ WHAT `verify` DOES. The same door chain, and then: the tracked trio's own cohere
 hashes AND every constructive law its certificate body must satisfy — the tracked view glb with its
 certified rung records STRIPPED held against the rebuilt candidate by the door's own
 section-by-section comparison, the sim artifact re-derived from the tracked view glb and compared
-byte for byte, and `mesh_count` against the meshes the source actually produces. That comparison is
-the staleness check; `verify`'s docstring says what it does not reach. It writes nothing and it runs
-no search: a MEASUREMENT is re-derived by rebuilding, and what a verifier can hold a certificate to
-for free is its shape, its ordering and its coverage.
+byte for byte, `mesh_count` against the meshes the source actually produces, and the far shapes the
+source declares, exported and measured again, against the ones that ship. Those comparisons are the
+staleness check; `verify`'s docstring says what they do not reach. It writes nothing and it runs no
+search: what a verifier can hold a cut chain to for free is its shape, its ordering and its coverage.
 
 Exit is non-zero exactly when a stage refused.
 """
@@ -67,7 +68,9 @@ from report import Check, Finding, Severity, Stage, Subject, SubjectKind  # noqa
 
 MODES = ("build", "verify", "lint")
 
-#: The Blender half of the LOD stage.
+#: The Blender halves of the LOD stage: the shapes a source declares, and the chains cut for one that
+#: declares none.
+FAR_SHAPES = os.path.join("scripts", "tank", "far_shapes.py")
 CHAINS = os.path.join("scripts", "tank", "chains.py")
 
 #: What can move a RUNG'S BYTES given a source geometry. The per-mesh cache is keyed by
@@ -86,7 +89,7 @@ SEARCH_SOURCES = (
 #: the CI lane's surface (`assets_shared_lanes`, `scripts/hooks/pushed_assets.sh`) to re-verify
 #: every tank trio when an entry moves.
 PIPELINE_SOURCES = SEARCH_SOURCES + (
-    "build.py", "trio.py", "asset_door.py", "glb_ktx2.py",
+    "build.py", "trio.py", "asset_door.py", "far_shapes.py", "glb_ktx2.py",
     "../encode-tank-ktx2.sh", "../serial-cargo", "../../.agents/blender/export_tank.py",
 )
 
@@ -137,7 +140,16 @@ UNKNOWN_CHAIN = Check(
     id="build.unknown-chain",
     stage=Stage.DERIVATION,
     severity=Severity.ERROR,
-    law="every chain `--only` names is a primitive the source produces and the census can certify",
+    law="every chain `--only` names is a primitive the source produces and the census can certify, of "
+        "a source that declares no far shapes",
+)
+
+FAR_SHAPES_STALE = Check(
+    id="build.far-shapes-stale",
+    stage=Stage.DERIVATION,
+    severity=Severity.ERROR,
+    law="a source that declares far shapes ships those and no others, each under the deviation "
+        "measured on its own bytes",
 )
 
 
@@ -428,6 +440,39 @@ def to_cut(groups: Dict[str, List[str]], only: List[str]) -> List[str]:
     return sorted(digest for digest, keys in groups.items() if not only or set(only) & set(keys))
 
 
+# ── the shapes a source declares ─────────────────────────────────────────────────────────────────
+
+def far_shapes(root: str, blender: str, blend: str, candidate: str, out: str) -> Dict[str, dict]:
+    """The records of the far shapes the source declares, by source-geometry digest, their glbs in
+    `out` as the cache holds a chain's. Empty for a source that declares none."""
+    asset_door.run_stage("far shapes", [
+        blender, "--background", "--factory-startup",
+        "--python", os.path.join(root, FAR_SHAPES), "--",
+        "--blend", blend, "--glb", candidate, "--out", out,
+    ], root)
+    return {digest: cached_record(out, digest) for digest in sorted(os.listdir(out))}
+
+
+def stale_far_shapes(view_blob: bytes, cert: dict, records: Dict[str, dict], out: str,
+                     label: str) -> List[Finding]:
+    """The tracked view artifact and chains against the far shapes just exported into `out`."""
+    source = TRIO.strip_rungs(view_blob, cert["mesh_count"])
+    rows = TRIO.census(*measure.glb_chunks_from_bytes(source, label))
+    every = {digest: {"rungs": []} for digest in TRIO.chains_by_digest(rows)}
+    every.update(records)
+    rebuilt, _, chains = assemble(source, rows, every, out)
+    if rebuilt == view_blob and chains == cert["chains"]:
+        return []
+    moved = sorted(key for key in set(chains) | set(cert["chains"])
+                   if chains.get(key) != cert["chains"].get(key))
+    return [finding(
+        FAR_SHAPES_STALE, Subject(SubjectKind.FILE, label),
+        "the certificate differs from the declared shapes at {}".format(", ".join(moved)) if moved
+        else "a far shape's bytes are not the ones its declaration exports to",
+        REBUILD,
+    )]
+
+
 # ── assembling the trio ──────────────────────────────────────────────────────────────────────────
 
 def assemble(candidate_blob: bytes, rows: List[dict], records: Dict[str, dict], cache: str):
@@ -526,11 +571,22 @@ def build(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
               "{} triangles".format(len(rows), len(gltf.get("meshes", [])), len(groups),
                                     sum(sizes.values())), flush=True)
 
-    with timeline.stage("chains (directed search)"):
-        cache = os.path.join(cache_root(), search_digest()[:16])
-        chosen = to_cut(groups, only)
-        records = {digest: {"rungs": []} for digest in groups}
-        records.update(cut_chains(root, blender, candidate, chosen, sizes, cache, jobs))
+    records = {digest: {"rungs": []} for digest in groups}
+    with timeline.stage("far shapes"):
+        cache = os.path.join(work, "far-shapes")
+        declared = far_shapes(root, blender, blend, candidate, cache)
+        records.update(declared)
+    if declared and only:
+        raise Refused("far shapes", [finding(
+            UNKNOWN_CHAIN, Subject(SubjectKind.MESH, ", ".join(only)),
+            "the source declares its far shapes, so no chain is cut for it",
+            "leave `--only` out",
+        )])
+    if not declared:
+        with timeline.stage("chains (directed search)"):
+            cache = os.path.join(cache_root(), search_digest()[:16])
+            chosen = to_cut(groups, only)
+            records.update(cut_chains(root, blender, candidate, chosen, sizes, cache, jobs))
 
     with timeline.stage("assemble"):
         view_blob, mesh_count, chains = assemble(candidate_blob, rows, records, cache)
@@ -564,7 +620,10 @@ def verify(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
     leaves the tracked view glb differing from it, and `compare` refuses. The prop build's `verify`
     is the same law for a tree: its re-export is compared with the tracked glb byte for byte.
 
-    WHAT IT DOES NOT CATCH, by design. A changed LOD configuration or ladder leaves the committed
+    Far shapes are part of the stored source, so they are held the same way: exported and measured
+    again, their bytes and deviations must be the tracked ones.
+
+    WHAT IT DOES NOT CATCH, by design. A changed LOD configuration or ladder leaves the committed cut
     rungs honest — each rung's deviation is certified against the LOD0 it was cut from, and that
     LOD0 is what the compare holds — but not re-cut. A changed species range leaves a committed tree
     valid but not re-drawn. Both are re-cut by `build`, never flagged by `verify`.
@@ -644,6 +703,14 @@ def verify(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
         findings += asset_door.divergence(stripped, os.path.relpath(view_path, root), candidate)
     if findings:
         raise Refused("compare", findings)
+
+    with timeline.stage("far shapes"):
+        out = os.path.join(work, "far-shapes")
+        declared = far_shapes(root, blender, blend, candidate, out)
+        if declared:
+            findings += stale_far_shapes(view_blob, cert, declared, out, label)
+    if findings:
+        raise Refused("far shapes", findings)
     print("build ▸ compare: {} carries the rebuilt candidate under {} chain(s) naming {} rung(s)"
           .format(os.path.relpath(view_path, root), len(cert["chains"]),
                   sum(len(chain["rungs"]) for chain in cert["chains"].values())), flush=True)

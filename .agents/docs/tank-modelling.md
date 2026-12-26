@@ -89,7 +89,17 @@ A cast turret has no planes to compute. The owner's eye and hands shape it, in t
 - A box for each crew station, engine, transmission and ammunition rack, clear of the armour, of each other, and of the gun through its elevation and recoil. Boxes that turn with the turret pass over those in the hull.
 - Collision outlines for hull and turret, and the barrel's shadow: a few closed convex pieces each.
 - One UV layer on every mesh, painted or not: the detail levels are cut from it.
+- A far shape for each road wheel and each track shoe, the parts that repeat most; the rest is drawn as built at every distance. See below.
 - A `Dimensions` text saying where the added parts sit and why.
+
+**A far shape** is a plainer object drawn in a part's place far away.
+
+- **Declaring it.** The near mesh carries the custom property `far_shape`, a pointer to the far mesh. The far mesh stands on an object in a second scene, so it is not exported as a part of the tank. The build reads the pointer, never a name. `tools/tank-modelling/declare_far.py` puts the shapes of the tank's own script into the `.blend` this way.
+- **Making it.** From the measures the near part was built from, not from its triangles, about the same origin and along the same axes. Closed bodies, every face outward, one UV layer, modifiers applied. It wears the near mesh's materials, each on at least one face. A left wheel with its own mesh needs its own, mirrored.
+- **What to keep.** The outline, the holes that go through, and every edge between two colours. The T-34-85's wheel read darker without the bright edge of its rim. A round outline of few sides keeps its size when its corners lie as far outside the circle as the middles of its sides lie inside.
+- **Judging it.** The build measures how far the two surfaces lie apart, and the game changes shapes where that is one pixel: 45 mm at about 78 m on 1440 lines, 22 m on LOW (DERIVED). Draw near and far beside each other with the pixels they have there, from the side, at three quarters and steeply, before the build.
+
+The T-34-85's wheel has 1,362 triangles for 6,060, its shoes 40 and 20 for 900 and 652 (MEASURED).
 
 **Then the sheet:**
 
@@ -99,7 +109,7 @@ A cast turret has no planes to compute. The owner's eye and hands shape it, in t
 - `first_shoe_rad` is the angle on the resting sprocket that lands on the middle of the first shoe the sheet lists; where unlike shoes alternate, a place one tooth away lands on another shoe. A tooth that enters a shoe's window seats there, so its tip is the angle. A roller that drives a horn does not seat: it touches the horn's flank, off the horn's middle. Where only every second shoe has a horn, take the angle at which the roller just clears it. Where the sheet lists one shoe for a track that alternates two, every drawn shoe has a horn and no angle may clear; take the one that cuts least and call it a StandIn.
 - Where the model and a manual disagree, the sheet keeps the manual's number.
 
-**Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`; never edit those. A tank whose certificate names its track shoes alone is built with `--only '<mesh>#0'` added for each of them, and not from Blender's export menu: without it the build cuts every part and gives a different set of files. It compiles the game's checks, so it needs a machine that may compile. Before that, run `tools/tank-modelling/shells.py` on an exported `.glb`: it needs no compiler and finds the shapes that pass through themselves, which the game refuses at load. The Tiger's upper side plate did, by 2 mm, and every test that loads the Tiger failed (MEASURED). Cutting the detail levels takes longest, and a shape cut once is not cut again until it changes. MEASURED: 17 minutes for the turret casting of 6,448 triangles, 5 for a wheel of 4,620, one shape at a time.
+**Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`; never edit those. A tank that declares far shapes needs nothing more. One that declares none and whose certificate names its track shoes alone is built with `--only '<mesh>#0'` added for each of them, and not from Blender's export menu: without it the build cuts every part and gives a different set of files. It compiles the game's checks, so it needs a machine that may compile. Before that, run `tools/tank-modelling/shells.py` on an exported `.glb`: it needs no compiler and finds the shapes that pass through themselves, which the game refuses at load. The Tiger's upper side plate did, by 2 mm, and every test that loads the Tiger failed (MEASURED). Cutting the detail levels takes longest, and a shape cut once is not cut again until it changes. MEASURED: 17 minutes for the turret casting of 6,448 triangles, 5 for a wheel of 4,620, one shape at a time.
 
 ## Replacing a tank that is already in the game
 
@@ -112,7 +122,7 @@ Done once, with the Tiger. The present model is one more source to measure, and 
 | Credits in `cc.txt` for whatever is still used | Pivots and wheel stations, where a source says otherwise |
 
 - Crew, engine, gearbox and ammunition boxes may come over from the old model until the inside is made. Move them with the hull or the turret and cut them back where the measured hull is smaller.
-- Until [#507](https://github.com/yanwolfe/overmatch/issues/507) decides how detail levels are made, a certificate may name the track shoes' alone (step 8 has the command). Every other part is then drawn whole at every distance. So is a shoe the certificate does not name.
+- A part without a far shape is drawn whole at every distance, a track shoe too. Until the Tiger declares its own ([#507](https://github.com/yanwolfe/overmatch/issues/507)), its shoe's levels are cut (step 8 has the command).
 - Count the rays that get in on the old model too, with the same seeds. That is the yardstick for the new one.
 - A gun that swings in a port: turn it through the sheet's whole range in small steps and look for contact, as with the main gun and its recoil. If the port stops it sooner, the sheet's range is wrong or the port is.
 - Expect the drive to feel different. The Tiger's centre of mass rose from 0.88 to 1.13 m, and its turret's moment about the ring grew. Show the owner a drive before and after.

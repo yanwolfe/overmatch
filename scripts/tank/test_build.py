@@ -783,6 +783,73 @@ class VerifyRefusals(unittest.TestCase):
         self.assertTrue(any("cannot be read" in row.evidence for row in refused.findings))
 
 
+# ── the shapes a source declares ─────────────────────────────────────────────────────────────────
+
+class FarShapesOfTheSource(unittest.TestCase):
+    """`verify` holds the shipped far shapes to the ones the source declares, bytes and deviations.
+    The two Blender stages are stood in for by what they hand over: the candidate, and `cut_corpus`,
+    laid out as `far_shapes.py` leaves its directory."""
+
+    def setUp(self):
+        self.rows, self.records, self.made = cut_corpus()
+        directory = tempfile.mkdtemp(prefix="trio-far-")
+        write_layout(directory, "testbed")
+        self.blend = os.path.join(directory, "testbed", "testbed.blend")
+        self.glb = os.path.join(directory, "testbed", "testbed.glb")
+        self.candidate = os.path.join(directory, "candidate.glb")
+        with open(self.candidate, "wb") as handle:
+            handle.write(TRIO.embed_rungs(document(), [])[0])
+        self.publish(self.records)
+
+    def publish(self, records):
+        with open(self.candidate, "rb") as handle:
+            view, count, chains = build.assemble(handle.read(), self.rows, records, self.made)
+        sim = TRIO.sim_bytes(view, count)
+        TRIO.publish(self.glb, view, sim, TRIO.certificate(
+            TRIO.sha256_bytes(view), TRIO.sha256_bytes(sim), count, chains))
+
+    def verify(self):
+        def exported(_root, _blender, _blend, _candidate, out):
+            shutil.copytree(self.made, out)
+            return {digest: build.cached_record(out, digest) for digest in sorted(os.listdir(out))}
+
+        with unittest.mock.patch.object(build, "staged_candidate", return_value=self.candidate), \
+                unittest.mock.patch.object(build, "far_shapes", exported):
+            return build.verify(self.blend, None, self.glb, os.path.dirname(self.glb),
+                                tempfile.mkdtemp(prefix="trio-far-work-"), None, build.Timeline())
+
+    def test_the_declared_shapes_verify(self):
+        self.assertEqual(self.verify(), 0)
+
+    def test_far_shapes_that_are_not_the_declared_ones_refuse(self):
+        """A model whose far shape changed after its last build, or a certificate that promises less
+        than was measured, would put the wrong shape on the screen at the wrong distance."""
+        digest = sorted(self.records)[0]
+        promised = json.loads(json.dumps(self.records))
+        promised[digest]["rungs"][0]["deviation_mm"] = 1.0
+        missing = dict(self.records, **{digest: {"rungs": []}})
+        for name, tracked in (("another deviation", promised), ("one left out", missing)):
+            with self.subTest(name):
+                self.publish(tracked)
+                self.assert_stale()
+        with self.subTest("other bytes"):
+            self.publish(self.records)
+            path = os.path.join(self.made, digest, "rung1.glb")
+            with open(path, "wb") as handle:
+                handle.write(rung(0.7))
+            self.records[digest]["rungs"][0]["sha256"] = TRIO.sha256_file(path)
+            with open(os.path.join(self.made, digest, build.RECORD), "w") as handle:
+                json.dump(self.records[digest], handle)
+            self.assert_stale()
+
+    def assert_stale(self):
+        with self.assertRaises(build.Refused) as raised:
+            self.verify()
+        self.assertEqual(raised.exception.stage, "far shapes")
+        self.assertEqual({row.check.id for row in raised.exception.findings},
+                         {"build.far-shapes-stale"})
+
+
 # ── the work split ───────────────────────────────────────────────────────────────────────────────
 
 class PartitionLaw(unittest.TestCase):

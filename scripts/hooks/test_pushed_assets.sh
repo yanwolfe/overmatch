@@ -334,6 +334,7 @@ scripts/tank/asset_door.py tank
 scripts/tank/build.py tank
 scripts/tank/trio.py tank
 scripts/tank/chains.py tank
+scripts/tank/far_shapes.py tank
 scripts/tank/glb_ktx2.py tank
 scripts/lod/config.py tank
 scripts/lod/measure.py tank
