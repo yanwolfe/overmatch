@@ -22,16 +22,24 @@ keeps the parts that differ as separate pieces.
 | Version | What changed | In play |
 |---|---|---|
 | **First**, from January to March 1944 | D-5T gun, mostly two men in the turret, turret turned by hand | The commander also aims |
-| **Main**, from March 1944 | ZiS-S-53 gun, three men in the turret, small cupola with a two-leaf hatch, further back | The commander is free to look |
-| **Late**, from the second half of 1944 | Electric turret motor, thicker turret (front 90 mm, about August), one-piece cupola hatch (January to March 1945 by factory), smoke canisters at the rear (end of 1944), a sub-calibre round (later in 1944) | Turns its turret faster, takes more, can cover itself |
+| **Main**, from March 1944 | ZiS-S-53 gun, three men in the turret, two-leaf cupola hatch, turret turned by hand: 390 turns of the wheel for a full circle | The commander is free to look |
+| **Late**, from the second half of 1944 | Electric turret motor, a full circle in about 14 s; one-piece cupola hatch (January to March 1945 by factory), angular front fenders, smoke canisters at the rear (end of 1944), a sub-calibre round (later in 1944) | Turns its turret many times faster, can cover itself |
 
 **Ours** is the Late one: Factory No. 183, January to April 1945.
+
+**What our model needs** (the T-34 modeller, 26 December; times are its own estimates):
+
+- **1944 beside our 1945, about half an hour:** another cupola lid and rounded front fenders, separate objects already, and two smoke canisters
+  that our 1945 does not have yet. Gun, mantlet, hull, wheels and casting stay: No. 183's own 1944 turret drawing fits ours, cupola included.
+  Open: whether a hand-cranked casting had the bulge for the motor.
+- **1943, about two hours once a good source is found:** another gun, mantlet, turret front and breech; the gun sits about 45 mm lower. The tanks in
+  our sources are Factory No. 112's, whose stern plate differs. No scan found.
 
 **Left out:** post-war refits (new engine 1946; air cleaner, infrared driving light 1960; other wheels 1969). A second step, if wanted.
 
 ## Not settled
 
-- Turret front before the change: one page says 90 mm throughout, another dates 90 mm to the change of July and August 1944. No earlier figure found.
+- **Armour:** no source gives No. 183 a thinner early turret. The change to 90 mm in July and August 1944 is told of No. 112 only, so 1944 and 1945 carry the same plates until a source says otherwise.
 - Whether the first turrets held two men or three: two pages say mostly two, others say three.
 - Smoke and periscopes do nothing in our game yet; the real sights are in work (#495).
 
