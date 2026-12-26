@@ -33,7 +33,7 @@ use crate::terrain_grid::RowOrder;
 pub struct ContactGround {
     pub grip: f32,
     pub rolling_resistance: f32,
-    /// Slip (m) that builds the full grip ([`crate::ground_types::GroundType::shear_length_m`]).
+    /// Elastic shear length (m) ([`crate::ground_types::GroundType::shear_length_m`]).
     pub shear_length_m: f32,
 }
 

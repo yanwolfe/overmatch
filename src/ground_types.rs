@@ -128,8 +128,8 @@ pub(crate) struct StrikeSource {
 pub(crate) struct GroundType {
     /// Effective track grip: capacity divided by normal load.
     pub(crate) grip: Labelled<f32>,
-    /// Ground slip (m) that builds the full grip: the soil's shear deformation length. Zero is
-    /// a ground that stores no shear of its own.
+    /// The recoverable shear (m) at which a shoe at the ground's full strength gives all its grip:
+    /// the soil's shear deformation length. Zero is a ground that stores no shear of its own.
     pub(crate) shear_length_m: Labelled<f32>,
     pub(crate) print: PrintResponse,
     /// Total motion resistance quoted at the global reference pressure.
@@ -530,7 +530,7 @@ mod tests {
 
     /// A GROUND THAT STATES TOO LITTLE IS REFUSED AT LOAD: a ground with no `print` block would
     /// take no print, a row with no `grip` would lack a capacity fact, a row with no
-    /// `shear_length_m` would build its grip over a length nobody stated,
+    /// `shear_length_m` would give its grip over a length nobody stated,
     /// a ground with no `rolling_resistance` (or one with no label) would roll on a
     /// coefficient nobody stated, a ground with no `dust` would lift a cloud nobody stated, a ground
     /// with no `strike` would answer a round with a muzzle number or nothing, and a

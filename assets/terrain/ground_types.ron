@@ -6,7 +6,7 @@
 //   darkening            the share of albedo a print takes away, 0..1
 //   roughness_gain       roughness multiplier under a sole; below 1 reads wet
 //   grip                 effective track capacity / normal load, labelled
-//   shear_length_m       ground slip, m, that builds the full grip, labelled
+//   shear_length_m       recoverable shear, m, at which the full grip is given, labelled
 //   rolling_resistance   total motion resistance at grip.ron rolling_reference_kpa, labelled
 //   dust.erodibility     the share of a gun's muzzle dust cloud this ground lifts, 0..1
 //   dust.colour_srgb     the lifted soil's albedo, sRGB, each channel 0..1

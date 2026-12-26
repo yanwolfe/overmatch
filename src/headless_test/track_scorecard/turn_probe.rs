@@ -701,9 +701,10 @@ fn drive_off(kind: &Kind, label: &str, ground: &Ground) {
 
 /// Zero input on a slope from the tick `arrival` leaves the tank to stand: the hull's travel in the
 /// slope's plane over `PARK_SETTLE_S`, then over the `PARK_CREEP_S` after it, and over that
-/// window's last second.
+/// window's last second. A tank driven there that never stopped rolls into the window with no park.
 fn park(kind: &Kind, label: &str, ground: &Ground, arrival: Arrival) {
     let mut bed = arrived(kind, ground, arrival);
+    let stood = transmission(&bed).park;
     let mut at = vec![bed.hull().position];
     for _ in 0..(PARK_SETTLE_S + PARK_CREEP_S) * TICKS {
         bed.tick(0.0, 0.0);
@@ -720,6 +721,7 @@ fn park(kind: &Kind, label: &str, ground: &Ground, arrival: Arrival) {
         "kind": kind.id(),
         "label": label,
         "arrival": format!("{arrival:?}"),
+        "park_at_start": stood,
         "settle_s": PARK_SETTLE_S,
         "creep_s": PARK_CREEP_S,
         "settle_mm": moved_mm(0, settle),
