@@ -388,7 +388,7 @@ than a tight one; a turn on the spot slides every shoe far beyond `K_s` and meet
   power, `turn_probe`: 1 to 3° a second from walking pace up; under a strength given at once,
   under 1°). Let go or braked there, it stops and holds.
 - MEASURED (`turn_probe`, 17.3 m geared bend at 12 km/h, base ground): the belts' turning moment
-  is 0.62 of `μNL/4` and the hull turns about a point 0.03 `L` ahead of its middle; under a
+  is 0.61 of `μNL/4` and the hull turns about a point 0.03 `L` ahead of its middle; under a
   strength given at once, 0.94 and 0.12 `L`. The fit's own model, DERIVED beforehand, gave 0.53
   and 0.02 `L`, and 0.58 at the length the belts were found to bear on.
 

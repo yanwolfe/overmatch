@@ -3036,9 +3036,16 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                             reverse,
                                             launch,
                                             steer: steering,
-                                            // Fixture: the foot already down. While it builds, a
-                                            // load can outrun it and bring the turn back.
-                                            brake_pedal: if opposed_turn { 1.0 } else { 0.0 },
+                                            // Fixture: the foot already where the order or the load
+                                            // asks it. While it builds, a load can outrun it, out of
+                                            // the landing or back into the turn.
+                                            brake_pedal: if opposed_turn {
+                                                1.0
+                                            } else if command == 0.0 && motion == dir {
+                                                load_share.min(1.0)
+                                            } else {
+                                                0.0
+                                            },
                                             ..fresh(&tp)
                                         };
                                         let mut previous = None;

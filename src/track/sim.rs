@@ -2645,7 +2645,8 @@ mod tests {
     /// that cut, and the foot then travels to the slope's share of the brakes (DERIVED). A player who
     /// lets go on a hill relies on it. Mutants: a foot that gives back half as much again, one that gives
     /// back the slope less the rolling and so holds the speed, and one that leaves the slope to the
-    /// player. Fixture: 5 m/s, and a 10 degree along-track gravity share met at the release.
+    /// player. Fixture: 5 m/s, ground with a rolling resistance, and a 10 degree along-track gravity
+    /// share met at the release.
     #[test]
     fn a_released_tank_stops_down_a_slope_as_on_the_level() {
         for kind in crate::kind::shipped_kinds() {
@@ -2654,6 +2655,11 @@ mod tests {
             let stop = |pull: f32| {
                 let mut hull = DrivenHull::on(Quat::IDENTITY, |app| {
                     app.insert_resource(FixtureKind(kind.share()));
+                    let mut track = app.world_mut().resource_mut::<TrackField>();
+                    let ground = super::super::drive_fixture::ground();
+                    let ground = crate::ground_field::GroundField::uniform(ground);
+                    let field = track.field.take().expect("the adapter lays its field");
+                    track.field = Some(field.with_ground(Some(ground)));
                 });
                 hull.drive_to(5.0);
                 let entry = hull.speed;

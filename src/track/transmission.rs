@@ -1946,9 +1946,11 @@ fn driver(
     }
     let low = low.filter(|_| super::driver::low_gear(st, tp, input.speeds));
     let dir = if st.reverse { -1.0 } else { 1.0 };
-    // A turn on the spot: the crank turns a tank that no longer rolls on along its gear.
+    // A turn on the spot: the crank turns a tank that no longer rolls on along its gear, or goes round
+    // a belt already at rest.
+    let slower = (dir * input.speeds[0]).min(dir * input.speeds[1]);
     let pivots =
-        steer_only && (mean.abs() < driver_actuation().neutral_speed_m_s.value || mean * dir < 0.0);
+        steer_only && (mean.abs() < driver_actuation().neutral_speed_m_s.value || slower <= 0.0);
     // Keep a retiring mean hold only while it has static support to preserve. The straight
     // steering tie arrests differential motion before exact-rest transfer to both side discs.
     if st.steer.holds_mean() && !steer_only && (mean != 0.0 || input.speeds == [0.0; 2]) {
@@ -1984,7 +1986,7 @@ fn driver(
     let dir = if st.reverse { -1.0 } else { 1.0 };
     // No key asks the tank on and no lever holds it: the Driver's foot brings it to rest.
     let drives = (requested && !opposing) || low.is_some();
-    let stopping = staffed && !drives && !st.park && !pivots && !st.steer.holds_mean();
+    let stopping = staffed && !drives && !st.park && !st.steer.holds_mean();
     // It gives back what pushes the tank on, so a slope slows it as the level does. The share is of
     // what the whole pedal brakes under this order: a turn lets one belt off.
     let along = input.speeds.map(|speed| dir * speed);

@@ -1017,8 +1017,9 @@ asked for, never past it, and the side stops slow the hull with that share of th
   ([architecture section 5a](architecture.md#5a-ground-under-a-contact-146)), where that points along
   travel: a slope down, or another hull's shove. Its share is of what the whole pedal brakes under the
   tick's order, since a turn on side clutches lets one belt off. It adds to a key's share, and asks
-  nothing while a key or a turn in first gear drives the tank, in a turn on the spot, or parked. The
-  reading is a mean over one cut, so the foot follows a change of slope over that time.
+  nothing while a key or a turn in first gear drives the tank, while the gearbox's brake holds its
+  middle, or parked. The reading is a mean over one cut, so the foot follows a change of slope over
+  that time.
 - **Rates**: the foot presses a full stroke in `brake_apply_s` (`assets/driving/actuation.ron`) and
   lifts at the pedals' shared rate (`rise_per_second`, `assets/input/drive.ron`). A change of mind
   moves the target and the foot turns from where it is.
