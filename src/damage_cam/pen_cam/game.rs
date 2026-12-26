@@ -607,7 +607,6 @@ mod tests {
             .init_resource::<ShotExplanations>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
-            .init_resource::<crate::camera::TurretPivot>()
             .init_resource::<avian3d::collider_tree::ColliderTrees>()
             .insert_resource(settings);
         app.world_mut()

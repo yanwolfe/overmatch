@@ -134,6 +134,15 @@ impl ServoRole {
             ServoRole::Pitch => Vec3::X,
         }
     }
+
+    /// The angle (radians) at which this axis looks along `dir`, in the servo's aim frame
+    /// ([`servo_aim_frame`]).
+    pub(crate) fn toward(self, dir: Vec3) -> f32 {
+        match self {
+            ServoRole::Yaw => (-dir.x).atan2(-dir.z),
+            ServoRole::Pitch => dir.y.atan2(dir.xz().length()),
+        }
+    }
 }
 
 /// One-axis mechanism; authored degrees are converted at deserialization.
@@ -172,6 +181,16 @@ impl ServoSpec {
         match self.travel {
             Travel::Limited { min, max } => Some((min, max)),
             Travel::Continuous => None,
+        }
+    }
+
+    /// The turn (radians) from `from` to where this servo comes to rest when commanded to `target`, an
+    /// angle of −π..π. A servo with stops never turns through the seam behind it: it takes the target
+    /// as it reads, held to its stops, though the other stop may stand nearer the target.
+    pub(crate) fn turn_to(&self, target: f32, from: f32) -> f32 {
+        match self.travel {
+            Travel::Limited { min, max } => target.clamp(min, max) - from,
+            Travel::Continuous => shortest_angle(target - from),
         }
     }
 
@@ -563,10 +582,7 @@ fn advance_servo(
         // No elapsed simulation time, including a fresh test world.
         return;
     }
-    let error = match spec.travel {
-        Travel::Limited { min, max } => target.clamp(min, max) - state.current,
-        Travel::Continuous => shortest_angle(target - state.current),
-    };
+    let error = spec.turn_to(target, state.current);
     let hand_rate = match spec.drive {
         ServoDrive::Hand { hand_rate } | ServoDrive::Powered { hand_rate, .. } => hand_rate.0,
     };

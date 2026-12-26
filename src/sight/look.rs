@@ -1,4 +1,4 @@
-//! Required sight and aim-HUD appearance, shared by cursor reach and the drawn optic.
+//! Required sight and aim-HUD appearance.
 
 use std::sync::LazyLock;
 
@@ -19,18 +19,28 @@ pub(crate) fn get() -> &'static SightLook {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SightLook {
-    /// View-only bearing blend from gun sight line (zero) to committed intent (one), on both axes.
-    /// Zero lets intent lead and return as the gun catches up; one holds intent at glass centre
-    /// while the bore lags. The blend is instantaneous and stateless, with no damping or overshoot;
-    /// aiming and servo commands are independent of it.
+    /// How far the view turns from the drawn gun (zero) toward the lay the player asks for (one).
+    /// View only: aiming and servo commands are independent of it.
     pub(crate) gunner_blend: Sourced<f32>,
+    /// Radians a count of the mouse turns the lay, for each radian of the glass's true field.
     pub(crate) mouse_sensitivity_per_fov: Sourced<f32>,
-    pub(crate) optic_aspect_before_measurement: Sourced<f32>,
-    /// Diameter / larger viewport axis, also cursor reach / projected half-extent.
+    /// The range set when a match starts (m).
+    pub(crate) range_at_start_m: Sourced<f32>,
+    /// What one notch of the wheel adds to the range set (m).
+    pub(crate) range_step_m: Sourced<f32>,
+    /// The glass's reach, as a share of its radius: how far from its centre the mouse takes the
+    /// intended point, and how far off the view looks for it.
+    pub(crate) cursor_reach_fraction: Sourced<f32>,
+    /// Where every sight's zero line meets the bore (m).
+    pub(crate) lined_up_at_m: Sourced<f32>,
+    /// The glass's diameter / the view's smaller side.
     pub(crate) optic_span_fraction: Sourced<f32>,
-    /// Broad surround blur, as a fraction of radius; distinct edges keep smoothstep defined.
+    /// How far in from its rim the glass blurs into the surround / its radius.
     pub(crate) optic_feather_fraction: Sourced<f32>,
     pub(crate) optic_surround_linear_rgba: Sourced<[f32; 4]>,
+    marks_srgba: Sourced<[f32; 4]>,
+    /// How far from the mark the cursor's dot is gone, and is whole.
+    pub(crate) intent_fade_ui_px: Sourced<(f32, f32)>,
     view_surround_srgba: Sourced<[f32; 4]>,
     pub(crate) toast_seconds: Sourced<f32>,
     pub(crate) toast_top_percent: Sourced<f32>,
@@ -75,6 +85,11 @@ fn colour([r, g, b, a]: [f32; 4]) -> Color {
 }
 
 impl SightLook {
+    /// What every plate of the glass is drawn in.
+    pub(crate) fn marks(&self) -> Color {
+        colour(self.marks_srgba.0)
+    }
+
     pub(crate) fn view_surround(&self) -> Color {
         colour(self.view_surround_srgba.0)
     }
@@ -96,25 +111,30 @@ impl SightLook {
                 "author a finite fraction in (0, 1]",
             ));
         }
-        let radius = span / 2.0;
-        let feather = radius * self.optic_feather_fraction.0;
-        if !feather.is_finite()
-            || feather <= 0.0
-            || feather >= radius
-            || radius - feather >= radius
-            || radius + feather <= radius
-        {
+        if !(self.cursor_reach_fraction.0 > 0.0 && self.cursor_reach_fraction.0 < 1.0) {
+            return Err(refuse(
+                "cursor_reach_fraction",
+                "author a share of the glass's radius in (0, 1)",
+            ));
+        }
+        if !(self.optic_feather_fraction.0 > 0.0 && self.optic_feather_fraction.0 < 1.0) {
             return Err(refuse(
                 "optic_feather_fraction",
-                "author a fraction whose radius +/- feather are distinct and leave the centre clear",
+                "author a share of the glass's radius in (0, 1)",
+            ));
+        }
+        let (gone, whole) = self.intent_fade_ui_px.0;
+        if !(gone >= 0.0 && gone < whole && whole.is_finite()) {
+            return Err(refuse(
+                "intent_fade_ui_px",
+                "author two finite distances, the first the nearer",
             ));
         }
         for (field, value) in [
             ("toast_seconds", self.toast_seconds.0),
-            (
-                "optic_aspect_before_measurement",
-                self.optic_aspect_before_measurement.0,
-            ),
+            ("lined_up_at_m", self.lined_up_at_m.0),
+            ("range_at_start_m", self.range_at_start_m.0),
+            ("range_step_m", self.range_step_m.0),
             (
                 "mouse_sensitivity_per_fov",
                 self.mouse_sensitivity_per_fov.0,
@@ -151,6 +171,7 @@ impl SightLook {
                 "optic_surround_linear_rgba",
                 self.optic_surround_linear_rgba.0,
             ),
+            ("marks_srgba", self.marks_srgba.0),
             ("intent.colour_srgba", self.intent.colour_srgba.0),
             ("centre.colour_srgba", self.centre.colour_srgba.0),
             ("bore.colour_srgba", self.bore.colour_srgba.0),
@@ -185,10 +206,15 @@ mod tests {
         for field in [
             "gunner_blend",
             "mouse_sensitivity_per_fov",
-            "optic_aspect_before_measurement",
+            "range_at_start_m",
+            "range_step_m",
+            "cursor_reach_fraction",
+            "lined_up_at_m",
             "optic_span_fraction",
             "optic_feather_fraction",
             "optic_surround_linear_rgba",
+            "marks_srgba",
+            "intent_fade_ui_px",
             "view_surround_srgba",
             "toast_seconds",
             "toast_top_percent",
@@ -212,9 +238,13 @@ mod tests {
         for (field, value) in [
             ("gunner_blend", "2.0"),
             ("mouse_sensitivity_per_fov", "0.0"),
-            ("optic_aspect_before_measurement", "0.0"),
+            ("range_at_start_m", "0.0"),
+            ("range_step_m", "0.0"),
+            ("cursor_reach_fraction", "1.0"),
+            ("lined_up_at_m", "0.0"),
             ("optic_span_fraction", "0.0"),
             ("optic_feather_fraction", "0.0"),
+            ("intent_fade_ui_px", "(7.0, 2.0)"),
             ("toast_seconds", "NaN"),
             ("toast_top_percent", "101.0"),
             ("range_inset_ui_px", "-1.0"),
@@ -242,6 +272,7 @@ mod tests {
             "toast",
             "range",
             "optic_surround_linear_rgba",
+            "marks_srgba",
             "view_surround_srgba",
         ] {
             let mut data = SightLook::parse(DATA).unwrap();
@@ -254,6 +285,7 @@ mod tests {
                 "toast" => data.toast.colour_srgba.0[0] = -1.0,
                 "range" => data.range.font_ui_px.0 = f32::INFINITY,
                 "view_surround_srgba" => data.view_surround_srgba.0[0] = -1.0,
+                "marks_srgba" => data.marks_srgba.0[0] = 2.0,
                 "optic_surround_linear_rgba" => data.optic_surround_linear_rgba.0[0] = 2.0,
                 _ => unreachable!(),
             }

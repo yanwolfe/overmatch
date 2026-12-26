@@ -1,0 +1,118 @@
+# How shells and belts get to the gun: design for #492
+
+Subject: the game's ammunition and loading, as a rule and as a display. No damage topic, and free of any match format.
+
+The owner played this on a page and approved it on 2026-12-27 ("gorgeous, it's ready to go into the game"). The page is `tmp/art/reloading/index.html`, outside the repository. Its rule is in `law.js` and `guns.js`, its drawing in `ret.js`, `low.js` and `hud.js`. Where this text and the page differ, the page is what was approved. What the page does not cover is marked **not played**.
+
+## The rule for the main gun
+
+1. **Places lie in groups, and each group has its load time.** Whoever loads always takes from the fastest group that still has a shell. Where the turret points does not matter. The first group is the *ready* one.
+2. **Kinds are pools.** The tank counts how many shells lie in each group, and how many of each kind it has left. Which kind lies in which place is not known and not shown.
+3. **A shot starts the next load by itself**, of the kind marked as next. When that kind has run out, the first kind that is left becomes the next.
+4. **Changing your mind undoes the load.** Picking another kind while a hand loads runs the progress back to 0 at twice the speed, and then the new load starts. Picking the first kind again turns it round where it is.
+5. **With a shell in the gun, the first press only marks the next one.** A second press takes the loaded shell out, and then loads the marked one. A shell taken out goes back where it came from, or further back if that group is full, so changing your mind never beats waiting.
+6. **A machine commits.** A load that a drum or a wheel has begun finishes; another pick only marks the next. Taking a shell out behind a machine is slow work by hand for the commander, and can be turned round like any other.
+7. **The ready group refills.** One shell at a time moves from further back into it, until it is full or nothing is left further back.
+   - *When the refill leaves the gun manned* (a loader does it), it runs by itself. It is on by default. It starts after the loader has rested 2 seconds with nothing else to do. A shot ends it at once, and that shell starts over.
+   - *When the refill takes the crew off the gun* (commander and gunner fill the drums or the wheel), it starts on an order, or by itself when nothing is left that can be loaded. No gun in the turret fires meanwhile. Pulling the trigger calls the crew back and does not fire: the progress runs back to 0 at twice the speed, and then the gun works. The order given again turns it round.
+8. **One person does one job at a time**, in this order: the main gun, an empty machine gun, a half-used belt, the ready shells.
+
+Nothing in the law asks which tank it is. Two facts in the data make all the difference: who loads from the first group (a person, or nobody: then it is a machine), and whether the people who refill are also needed to fire.
+
+## The rule for machine guns
+
+- **A unit is what the crew loads at once**: a drum, a bag, a box.
+- **All the machine guns of a tank share one pool of spare units.** It has no near and far places.
+- **A gun that holds one unit has it changed whole.** That happens when it is empty, or when it is half used and has been quiet for 4 seconds. The half-used unit goes back to the pool with the rounds it has left. Firing breaks off the change of a half-used unit.
+- **A gun with a main box gets units hooked on to the end of its belt**, whenever there is room for a whole one and it has been quiet for 4 seconds. It can fire meanwhile.
+- The main gun comes first: when it needs the person, the work on the belt stops and starts over later.
+- Heat waits. So do autocannons, until a tank has one: they need this rule's units and the main gun's kinds together, and nobody has played that.
+
+## What the player can order
+
+| Order | How |
+|---|---|
+| Pick the next shell; pick it again to swap it in | number keys, 1 for the first kind |
+| Stop or resume keeping the ready shells full; on a machine-loaded tank, start the refill or call the crew back | the action wheel, no key of its own |
+| What to carry | in the Garage, so many of each kind, up to the tank's places; fewer is allowed, and a kind that only fits some places has its own limit. It starts from the usual load |
+
+One shell of the load starts in the gun, and the ready group is filled first.
+
+**Keys taken today.** 1 to 5 swap crew seats, and E and Q step through the kinds. The number keys replace E and Q outright. Q then opens the action wheel, as on the page. The owner means to rework crew swapping and wants nothing new built on it. Until then it needs other keys; Alt with 1 to 5 is this design's proposal, **not played**.
+
+## What the player sees
+
+Sizes are for a 1920 x 1080 screen and scale with it. Nothing fades while idle.
+
+**The load: an arc on the left of the aim**, 96 degrees long, with the seconds left beside it. It fills white. The part spent fetching from further back is amber, and so are its seconds. While an undo runs, it empties the same way. While the crew is off the gun, the same arc and seconds show the refill in amber, with a short line of text ("Refilling the drums", "Back to the gun").
+
+**The ready shells** are one plain shell shape that says nothing about the kind, and an empty place is an outline. The shell being loaded keeps its place until it is in the gun; the one in the gun is not counted as ready.
+
+- *A person loads the gun:* a pile on the right edge of the card at the bottom, tips to the right, eight to a column and at most three columns. It is used from the top. While the loader refills it, small amber seconds for each shell stand beside it. The reticle shows nothing of it, since the refill does not stop the gun.
+- *A machine loads the gun:* on an arc on the right of the aim, 22 places at most, tips toward the aim. The AMX-13's two drums are two stacks, the upper one used first. When a shell is in the gun, the top place empties and the rest spring up one place. A refilled shell appears above the top one, in a bit of space kept for it, stands there for 0.14 s, and pushes the whole stack down.
+- *More ready shells than places to draw:* only the last few fade out, and only then a number says how many there are.
+
+**The card at the bottom:** one cell for each kind, with its key, its two-tone icon and how many are left in all. The icon fills from its base as that shell goes in. A small mark stands above it: full for the one in the gun, hollow for the next. No other text.
+
+**Machine guns:** above the card, side by side, one bar for each gun, always 64 long, cut into the units the gun holds. Amber is the unit going on; an amber edge means empty with nobody free. One "+N" at the end counts the spare units.
+
+**Where it stands.** Outside, the arcs stand round the point the player looks at, never round where the gun points. Their radius is 120 and becomes a game setting. The set range stands right of the right arc. In the gunner's sight the arcs move to its border and follow the glass, which itself moves on the screen: the load at 1.02 of its radius, the ready shells at 1.07. The card moves to the lower right corner. The range is not printed there, since the glass shows it. The amber dot of the held look is drawn above the arcs.
+
+This replaces the text lines for loading, belts and kinds in the status panel. The fuze mode (key V) has no place on the page: keep its line where it is until it gets one.
+
+## What each tank's data must state
+
+- **Groups of places**, fastest first: how many places, the seconds for one shell, and who loads from it (nobody: the machine; then also the seconds for taking a shell out by hand). A group may be one that nothing loads from directly, like the AMX-13's hull.
+- **The refill:** the seconds for one shell, and who does it.
+- **The shape of its magazine**, if it has one: a wheel, or a number of drums.
+- **Kinds:** the usual load of each, in the order of the keys, and a limit where only some places take it.
+- **Machine guns:** the rounds in a unit and the number of spare units, once for the tank; for each gun, the units it holds, who changes them, the seconds, and who must be free to fire it if it stands on the roof.
+- **Each round:** its type, for the icon (`round_type` has it today), and whether it is traced, for the red dot in the icon's base.
+
+Laws of the game, the same for every tank and none of them measured: undoing at twice the speed, 2 s of rest, 4 quiet seconds. The rest may later shrink with skill, or go.
+
+### The two tanks in the game
+
+| | T-34-85 | Tiger 1 | Where it comes from |
+|---|---|---|---|
+| Ready places | 16 in the turret | 64 in the hull sides | the thread briefs, from the tanks' own sources |
+| Further back | 34 | 28 | the same |
+| Load, ready | 3 s | 3.5 s | T-34-85: today's number. Tiger: a placeholder |
+| Load, further back | 5.5 s | 6 s | T-34-85: keeps the ratio of one trial, 4.6 against 2.5 shots a minute with a 100 mm gun in this turret. Tiger: a placeholder |
+| Refill, a shell | 5.5 s | 6 s | placeholders |
+| Usual load | 14 AP, 36 HE | 61, 23, 8 | today's `stowage` |
+| Machine-gun unit | drum of 63 | bag of 150 | today's data |
+| In the guns, and spare | 1 and 1, 28 spare | 1 and 1, 30 spare | T-34-85: 30 drums reported. Tiger: 32 bags, unchecked |
+| Changing a unit | 3.5 s | 3.5 s | today's number |
+
+The T-34-85 has 55 places. The 50 here leave out the five for its sub-calibre rounds, which the game does not have. Decided: its data states 55 places, since a place is a fact about the tank and the same cartridge fits it, and a usual load of 50.
+
+The page also runs a Merkava Mk 1, an AMX-13, a T-72 and an M60A2, to show that the rule fits them. Their numbers are mostly placeholders and are not proposed for the game.
+
+## For whoever builds it
+
+- **The server owns all of it**, and only the tank's own player receives it. The pick is a kind, not a step, and the server decides from its own state what a second press means.
+- **The Garage's load arrives with the choice of tank** (`JoinBattle`), and it is outside input: a load with more shells than places, over a kind's limit, or of another length than the tank's kinds is refused, never trimmed. It is kept in `garage.ron` for each tank. The counts are built when the tank spawns, from its data and that load.
+- **`LoadWork` already holds a share, a rate and a base.** What is new is a direction, which job it is, and where the shell came from. Today's wire type refuses a machine gun that is being loaded while it still holds rounds; changing a half-used unit needs exactly that.
+- **Today's rule for crew out of action carries over, not played:** a job goes as fast as its requirement is served, and one that nobody can do waits where it is. Today a gunner can stand in for the loader at the turret machine gun; on the page only the loader does it.
+- **The ticket about each shell's own HP pool (#499) meets this at one seam:** a shell lost in a place takes one from that group and one from a kind.
+- **Sound** (`.agents/docs/design/sound.md`) needs to read: which job, who does it (a person or the machine), its progress from 0 to 1 and its direction, the point where fetching becomes loading, and the moment a refill ends because the rack is full.
+
+**Order proposed.** Each step can be played by itself.
+
+1. Counts that are real, groups with their seconds, hand loading with undo, the loader's refill, number keys, and the new display: left arc, card, pile, bars.
+2. The shared machine-gun pool and changing half-used units.
+3. The load chosen in the Garage.
+4. The action wheel with its one order. The refill is on by default, so nothing waits for it.
+5. With the first tank that a machine loads: committing, the crew's refill and calling them back, the magazine on the right arc. Neither tank in the game needs it, so it would be code without a user until then. The same goes for main boxes and roof guns.
+
+The gunner's sight (#495) places the printed range and moves the glass on the screen: the display is built on top of it.
+
+**Worth testing:** shells fired, in the gun, in hand and in the groups always add up to the load; no sequence of picks loads a kind sooner than waiting would have; nobody does two jobs at once; the pile shows exactly the ready count.
+
+## Still open, for the owner
+
+- What a tank does when everything is fired, and whether it can take on more during a Battle. Both wait for the match format. Until then it simply has no shells, and its machine guns still work.
+- Which key fires which machine gun on a tank with several, and telling two alike apart on the bars.
+- A tank with two main guns: the display would show the gun in hand.
+- Every number called a placeholder above, once it has been felt in the game.

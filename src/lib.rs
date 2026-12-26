@@ -13,9 +13,10 @@ use serde::{Deserialize, Serialize};
 
 mod aim;
 mod avian_ext;
-/// The embedded armament files, written by `build.rs`: `ROUND_FILES` (`assets/rounds/`) and
-/// `GUN_FILES` (`assets/guns/`), each `(file stem, file text)` in byte order of the stem. The round
-/// and gun registries parse from these alone; no armament file is read at runtime.
+/// The embedded armament files, written by `build.rs`: `ROUND_FILES` (`assets/rounds/`),
+/// `GUN_FILES` (`assets/guns/`) and `SIGHT_FILES` (`assets/sights/`), each `(file stem, file text)`
+/// in byte order of the stem. Their registries parse from these alone; no armament file is read at
+/// runtime.
 mod armaments_index {
     include!(concat!(env!("OUT_DIR"), "/armaments_index.rs"));
 }
@@ -83,8 +84,8 @@ mod drive_hud;
 mod exact;
 /// The FNV-1a fold the compatibility tags are made with: the protocol's and the shot vocabulary's.
 mod fingerprint;
-/// Fire control: per-weapon superelevation range tables + the player-dialed range. Sits atop
-/// `ballistics`; the aim commit reads it to lob the aim point so the bore elevates for range.
+/// Fire control: each round's range table, the range the player has set, and the lay that puts a
+/// sight's mark on a point. Sits atop `ballistics`; the aim commit works the gun's point out with it.
 mod firecontrol;
 /// Which screen a windowed client is on (`Flow`): view state that owns the UI trees, never read by
 /// the fixed clock.
@@ -762,7 +763,7 @@ impl Plugin for ClientPlugin {
             aim::client_plugin,
             // `sight` owns the gunner-view toggle/mode that `camera` and `aim` branch on.
             sight::plugin,
-            // The player's range dial (rides to the sim inside the command).
+            // The range the player has set, kept on the controlled sight's scale.
             firecontrol::client_plugin,
             // The tank-state HUD and the controlled tank's crew bar + `1`–`5` swap input.
             hud::plugin,

@@ -57,7 +57,10 @@ use lightyear::prelude::{Link, LocalTimeline};
 use serde::Deserialize;
 
 use super::battle::BattleState;
+use crate::aim::laying::ScriptedLay;
+use crate::battle_mode::Lineup;
 use crate::command::{AimIntent, ParsedTankCommand, TankCommand};
+use crate::kind::Kind;
 
 /// Parse authored seconds once; all downstream script arithmetic holds tick spans.
 fn seconds<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
@@ -144,11 +147,11 @@ pub(crate) struct Script {
     pub(crate) ticks: Option<u32>,
     /// What the tank does ([`Drive`]). Default [`Drive::Arc`].
     pub(crate) drive: Drive,
-    /// Where every servo aims ([`Aim`]), from tick 0.
+    /// The point every servo aims at ([`Aim`]), from tick 0, before [`Self::range_m`] raises it.
     pub(crate) aim: Aim,
-    /// The dialed range for the aim solution's superelevation, metres; finite and positive.
-    /// Default 800. A close armour target wants a small one, so the rounds shoot flat into the
-    /// plate.
+    /// The range the aim is raised for (`aim::laying::ScriptedLay`), metres; positive, and within
+    /// the range table of every tank the script aims ([`Self::admit_range`]). Default 800. A close
+    /// armour target wants a small one, so the rounds shoot flat into the plate.
     pub(crate) range_m: f32,
     /// The tick of the one primary click of [`Drive::Arc`] and [`Drive::Straight`], and the
     /// earliest click of a [`Drive::Fire`] primary. Default 5 s, inside either course's drive.
@@ -346,6 +349,12 @@ impl TryFrom<AuthoredSpawnPose> for SpawnPose {
 pub(crate) enum ScriptError {
     Syntax(ron::error::SpannedError),
     ShuttleReach,
+    /// [`Script::range_m`] is farther than `tank`'s range table goes.
+    PastTable {
+        range_m: f32,
+        tank: String,
+        reach_m: f32,
+    },
     Invalid {
         field: &'static str,
         problem: &'static str,
@@ -359,6 +368,16 @@ impl std::fmt::Display for ScriptError {
                 f,
                 "drive.reach_m: a finite reach of more than {} metres",
                 SHUTTLE_ARRIVAL_M + SHUTTLE_OVERSHOOT_M
+            ),
+            Self::PastTable {
+                range_m,
+                tank,
+                reach_m,
+            } => write!(
+                f,
+                "range_m: {range_m} is past the range table of {tank}, which ends with its sight's \
+                 scale; use at most {} metres",
+                reach_m.floor()
             ),
             Self::Invalid { field, problem } => write!(f, "{field}: {problem}"),
         }
@@ -409,6 +428,19 @@ impl Script {
         (self.spawn_poses.iter())
             .map(|&SpawnPose { at, rot }| (at + nudge, rot))
             .collect()
+    }
+
+    /// Refuse a range past `kind`'s table, whose end would raise the aim too little for it.
+    pub(crate) fn admit_range(&self, kind: &Kind) -> Result<(), ScriptError> {
+        let reach_m = kind.body().views().gunner.main.reach();
+        if self.range_m <= reach_m {
+            return Ok(());
+        }
+        Err(ScriptError::PastTable {
+            range_m: self.range_m,
+            tank: kind.id().to_owned(),
+            reach_m,
+        })
     }
 
     fn load(path: &Path) -> Result<Self, ScriptLoadError> {
@@ -494,17 +526,27 @@ impl Script {
                 problem: "a nonzero steer demand within -1..=1",
             });
         }
+        // `ScriptedLay::raised` turns the aim about the hull and keeps its distance from it, so that
+        // distance, not the point's own axes, must fit the command's `AIM_LIMIT` box. A world point
+        // can stand farther from the hull than from the world's origin by the hull's own place, and
+        // the raised point farther from the origin by as much again.
+        let raised_within = |point: (f32, f32, f32), hull_out: f32| {
+            Vec3::from(point).length() + 2.0 * hull_out <= *crate::aim::AIM_LIMIT
+        };
         match self.aim {
-            Aim::Point(_) | Aim::World(_)
-                if crate::command::ParsedAimIntent::try_from(self.aim.at(0)).is_err() =>
-            {
+            Aim::Point(point) if !raised_within(point, 0.0) => {
                 return Err(ScriptError::Invalid {
                     field: "aim",
-                    problem: "use a finite point inside the derived AIM_LIMIT envelope",
+                    problem: "use a finite point within AIM_LIMIT of the hull",
                 });
             }
-            // A swept point's largest component is its radius, met dead ahead, so a radius inside
-            // the command's `AIM_LIMIT` box keeps every point of the sweep inside it.
+            Aim::World(point) if !raised_within(point, crate::world::VIEW_CAST_MAX_M) => {
+                return Err(ScriptError::Invalid {
+                    field: "aim",
+                    problem: "use a finite point nearer the world's origin than AIM_LIMIT, less twice \
+                              VIEW_CAST_MAX_M",
+                });
+            }
             Aim::Sweep { radius_m, .. }
                 if !(radius_m > 0.0 && radius_m <= *crate::aim::AIM_LIMIT) =>
             {
@@ -855,10 +897,11 @@ pub(crate) fn buffer_input(
         ResMut<super::input_arrival::FrameInput>,
         ResMut<super::input_arrival::ClientInput>,
     ),
-    // The input slot's tank, and the gate slots of its weapons.
-    (slots, weapon_slots): (
+    // The input slot's tank, the gate slots of its weapons, and what raises its aim.
+    (slots, weapon_slots, lay): (
         Query<
             (
+                Entity,
                 Option<&avian3d::prelude::LinearVelocity>,
                 Option<&crate::CombatantId>,
                 Option<(&crate::tank::Rig, &crate::tank::WeaponGate)>,
@@ -866,11 +909,12 @@ pub(crate) fn buffer_input(
             With<lightyear::prelude::Controlled>,
         >,
         Query<&crate::tank::WeaponIndex>,
+        ScriptedLay,
     ),
     mut trace: Option<ResMut<crate::shot_trace::ShotTrace>>,
 ) {
     use bevy::ecs::query::QuerySingleError;
-    let (velocity, combatant, primary) = match slots.single() {
+    let (tank, velocity, combatant, primary) = match slots.single() {
         Ok(slot) => slot,
         // Before tank replication (or between lives), there is no local input slot.
         Err(QuerySingleError::NoEntities(_)) => return,
@@ -916,6 +960,10 @@ pub(crate) fn buffer_input(
             .is_ready()
     });
     sim.write(t, ready, &mut state.command);
+    // A tank not yet assembled has no gun to aim.
+    state.command.aim = (state.command.aim)
+        .filter(|_| primary.is_some())
+        .map(|aim| lay.raised(tank, aim, sim.range));
     let speed = velocity.map(|v| v.length());
     sim.hold(speed, &mut state.command);
     sim.stop(t, speed, &mut state.command);
@@ -944,7 +992,7 @@ pub(crate) fn buffer_input(
 
 impl SimulateInput {
     /// Tick `t`'s scripted drive, aim and triggers into `command`; `primary_ready` is whether the
-    /// own tank's primary reads ready.
+    /// own tank's primary reads ready. The caller raises the aim for the script's range.
     fn write(&mut self, t: u32, primary_ready: bool, command: &mut TankCommand) {
         let driving = t >= RUN_LEAD && self.throttle_ticks.is_none_or(|span| t < RUN_LEAD + span);
         (command.throttle, command.steer) = match self.drive {
@@ -969,7 +1017,6 @@ impl SimulateInput {
             _ => (0.0, 0.0),
         };
         command.aim = Some(self.aim.at(t));
-        command.range = self.range;
         let firing = self.fire_until.is_none_or(|until| t < until);
         (command.fire_primary, command.fire_secondary) = match self.drive {
             Drive::Fire { primary, secondary } => (
@@ -987,26 +1034,25 @@ impl SimulateInput {
     }
 
     /// Authority command order: turn the leg, write its demand, hold speed, then brake to a stop.
-    /// A shuttle that has lost its hull holds it ([`ParsedTankCommand::hold`]): the run is no
-    /// longer its workload, and any demand would drive the hull over ground the workload does not
-    /// name. The brakes, not a zero demand, which leaves a hull above first gear's idle speed
+    /// `None` for a shuttle that has lost its hull, which the caller holds
+    /// ([`ParsedTankCommand::hold`]): the run is no longer its workload, and any demand would drive
+    /// the hull over ground the workload does not name. The brakes, not a zero demand, which leaves a hull above first gear's idle speed
     /// rolling in gear ([`Drive::Park`]).
     fn drive_tick(
         &mut self,
         tick: u32,
         (at, rotation): (Vec3, Quat),
         speed: Option<f32>,
-    ) -> ParsedTankCommand {
+    ) -> Option<TankCommand> {
         self.turn(tick, at, rotation);
         if self.lost() {
-            return ParsedTankCommand::hold();
+            return None;
         }
         let mut command = TankCommand::default();
         self.write(tick, false, &mut command);
         self.hold(speed, &mut command);
         self.stop(tick, speed, &mut command);
-        ParsedTankCommand::try_from(command)
-            .expect("a validated script's drive and aim are inside the command's domain")
+        Some(command)
     }
 
     /// [`Leg::Lost`].
@@ -1125,6 +1171,7 @@ fn drive_from_server(
     mut drive: ResMut<ServerDrive>,
     mut tick: Local<Option<u32>>,
     recorder: Res<super::loadtest::Loadtest>,
+    lay: ScriptedLay,
     mut tanks: Query<
         (
             Entity,
@@ -1150,7 +1197,12 @@ fn drive_from_server(
     };
     for (tank, velocity, position, rotation, mut raw, mut parsed) in &mut tanks {
         let sim = drive.driver(tank).unwrap_or_else(refuse_start);
-        *parsed = sim.drive_tick(*t, (position.0, rotation.0), Some(velocity.length()));
+        let command = sim.drive_tick(*t, (position.0, rotation.0), Some(velocity.length()));
+        *parsed = command.map_or_else(ParsedTankCommand::hold, |command| {
+            let aim = command.aim.map(|aim| lay.raised(tank, aim, sim.range));
+            ParsedTankCommand::try_from(TankCommand { aim, ..command })
+                .expect("the gate keeps a script's drive and raised aim in the command's domain")
+        });
         *raw = parsed.command();
     }
     *t += 1;
@@ -1218,9 +1270,12 @@ impl ServerDrive {
 }
 
 /// Installs [`drive_from_server`] and the bots' [`ScriptedBotPoses`] when this server's `script`
-/// asks for them.
+/// asks for them. The script then aims every tank of the lineup.
 pub(crate) fn install_server_drive(app: &mut App, script: Option<&Script>, bots: u32) {
     if let Some(script) = script.filter(|script| script.server_drives) {
+        (app.world().resource::<Lineup>().kinds())
+            .try_for_each(|kind| script.admit_range(kind))
+            .unwrap_or_else(refuse_script);
         let recorded_tanks = (app.world())
             .get_resource::<super::loadtest::Loadtest>()
             .map(super::loadtest::Loadtest::tank_count);
@@ -1855,9 +1910,9 @@ mod tests {
         .unwrap();
         let mut sim = SimulateInput::new(&script);
         let mut throttle = |tick, along: f32| {
-            let command = sim.drive_tick(tick, (Vec3::new(0.0, 0.0, -along), Quat::IDENTITY), None);
-            assert!(!command.held(), "tick {tick}, {along} m along: lost");
-            command.throttle
+            sim.drive_tick(tick, (Vec3::new(0.0, 0.0, -along), Quat::IDENTITY), None)
+                .unwrap_or_else(|| panic!("tick {tick}, {along} m along: lost"))
+                .throttle
         };
         let overshoot = super::SHUTTLE_OVERSHOOT_M;
         assert_eq!(throttle(RUN_LEAD, 0.0), 1.0);
@@ -1906,24 +1961,24 @@ mod tests {
                 let command =
                     sim.drive_tick(tick, (Vec3::new(wide, 0.0, -along), Quat::IDENTITY), None);
                 tick += 1;
-                (command.held(), command.throttle)
+                command.map(|command| command.throttle)
             };
-            assert_eq!(drive(0.0, 0.0), (false, 1.0));
-            assert_eq!(drive(20.0, 0.0), (false, -1.0));
+            assert_eq!(drive(0.0, 0.0), Some(1.0));
+            assert_eq!(drive(20.0, 0.0), Some(-1.0));
             for &along in approach {
-                assert_eq!(drive(along, 0.0), (false, -1.0));
+                assert_eq!(drive(along, 0.0), Some(-1.0));
             }
             let nearest = *approach.last().unwrap();
-            assert_eq!(drive(nearest, 0.6 * edge(nearest)), (false, -1.0));
+            assert_eq!(drive(nearest, 0.6 * edge(nearest)), Some(-1.0));
             let rocked = nearest + 0.001;
-            assert_eq!(drive(rocked, 0.6 * edge(nearest)), (false, -1.0));
-            assert_eq!(drive(rocked, 0.99 * edge(nearest)), (false, -1.0));
+            assert_eq!(drive(rocked, 0.6 * edge(nearest)), Some(-1.0));
+            assert_eq!(drive(rocked, 0.99 * edge(nearest)), Some(-1.0));
             let carried = drive(rocked, 1.01 * edge(nearest));
             if lost {
-                assert_eq!(carried, (true, 0.0), "lost past the margin");
-                assert_eq!(drive(5.0, 0.0), (true, 0.0), "held inside its reach");
+                assert_eq!(carried, None, "lost past the margin");
+                assert_eq!(drive(5.0, 0.0), None, "held inside its reach");
             } else {
-                assert_eq!(carried, (false, 1.0), "a miss goes out again");
+                assert_eq!(carried, Some(1.0), "a miss goes out again");
             }
         }
     }
@@ -2001,7 +2056,19 @@ mod tests {
         Aim, BurstSpec, Drive, FireInterval, RUN_LEAD, Script, ScriptTimeout,
         SeededRecvConditioner, SimulateInput, SpawnPose, WATCHDOG_SLACK, parse_env_flag,
     };
+    use crate::battle_mode::Lineup;
     use crate::command::{AimIntent, TankCommand};
+
+    /// A scripted round falls short unless every system that sends a script's aim raises it for its
+    /// range (`aim::laying::ScriptedLay`): the default aim, level with the hull, goes out this much
+    /// higher.
+    fn assert_raised(aim: Option<AimIntent>) {
+        let Some(AimIntent::HullLocal(point)) = aim else {
+            panic!("the script aims off the hull: {aim:?}");
+        };
+        let climb = crate::tank::ServoRole::Pitch.toward(point);
+        assert!((climb - crate::tests::FALL).abs() < 1e-5, "{aim:?}");
+    }
 
     /// The server's player and its recorder open on one population, a pose per tank, clients'
     /// and scripted bots' together (`scripts/aws/drive_price.py` counts both), and combat opens
@@ -2055,6 +2122,7 @@ mod tests {
             let script = text.map(|text| Script::parse(&text).unwrap());
             let mut app = bevy::app::App::new();
             super::super::loadtest::admitted_fixture(&mut app, 2);
+            app.insert_resource(Lineup::of_every_shipped_kind());
             super::install_server_drive(&mut app, script.as_ref(), 1);
             let installed = app.world().contains_resource::<super::ScriptedBotPoses>();
             assert_eq!(installed, scripted, "{script:?}");
@@ -2102,6 +2170,7 @@ mod tests {
         assert_eq!(nudged.poses(), moved);
         let mut app = bevy::app::App::new();
         super::super::loadtest::admitted_fixture(&mut app, 2);
+        app.insert_resource(Lineup::of_every_shipped_kind());
         super::install_server_drive(&mut app, Some(&nudged), 1);
         let bots = app.world().resource::<super::ScriptedBotPoses>();
         assert_eq!(bots.poses(), &moved[1..]);
@@ -2173,7 +2242,8 @@ mod tests {
         app.world_mut()
             .spawn(super::super::battle::BattleState::default());
         let tank = |app: &mut App| {
-            app.world_mut()
+            let tank = app
+                .world_mut()
                 .spawn((
                     crate::tank::Tank,
                     TankCommand::default(),
@@ -2182,7 +2252,9 @@ mod tests {
                     avian3d::prelude::Position::default(),
                     avian3d::prelude::Rotation::default(),
                 ))
-                .id()
+                .id();
+            crate::tests::rig_on(app.world_mut(), tank);
+            tank
         };
         let linked_tank = |app: &mut App| {
             let owner = app.world_mut().spawn_empty().id();
@@ -2227,7 +2299,9 @@ mod tests {
         }
         app.world_mut().run_schedule(FixedUpdate);
         for tank in [bot, first, second] {
-            assert_eq!(app.world().get::<TankCommand>(tank).unwrap().throttle, 1.0);
+            let command = app.world().get::<TankCommand>(tank).unwrap();
+            assert_eq!(command.throttle, 1.0);
+            assert_raised(command.aim);
         }
         for refused in [
             "(server_drives: true)",
@@ -2307,15 +2381,17 @@ mod tests {
     }
 
     /// A SCRIPT THAT CANNOT MEAN WHAT IT SAYS FAILS THE BOOT, NAMING ITS FIELD (ADR-0011): a typo,
-    /// a fire workload with no trigger, a non-finite aim, a sweep with no radius or no rate or
-    /// either past its bound, a range that is not positive, a degenerate spawn rotation, an
-    /// `Every` spacing under two ticks (none, or `EveryTick`'s), a spawn nudge a player could see,
-    /// one that is not finite, or one that moves no spawn coordinate. Each nudge but the last
-    /// stands its pose at the origin, where any nudge moves a coordinate.
+    /// a fire workload with no trigger, a non-finite aim, one inside the command's box that raising it
+    /// could take out, a sweep with no radius or no rate or either past its bound, a range that is not
+    /// positive, a degenerate spawn rotation, an `Every` spacing under two ticks (none, or
+    /// `EveryTick`'s), a spawn nudge a player could see, one that is not finite, or one that moves no
+    /// spawn coordinate. Each nudge but the last stands its pose at the origin, where any nudge moves
+    /// a coordinate.
     #[test]
     fn a_script_outside_its_domain_is_refused_naming_the_field() {
         const ORIGIN: &str = "spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))]";
         let visible = super::super::contact_census::VISIBLE_MOTION_M;
+        let limit = *crate::aim::AIM_LIMIT;
         for (text, field) in [
             ("(tick: 5)", "tick"),
             ("(drive: Fire())", "drive"),
@@ -2336,8 +2412,12 @@ mod tests {
                 "aim.rate_rad_s",
             ),
             ("(aim: Point((1.0, 1e39, 0.0)))", "aim"),
-            ("(aim: Point((1.0, 1e30, 0.0)))", "aim"),
             ("(aim: World((1.0, 1e30, 0.0)))", "aim"),
+            (
+                &format!("(aim: Point(({0}, 0.0, {0})))", 0.8 * limit),
+                "aim",
+            ),
+            (&format!("(aim: World((0.0, 0.0, {})))", 0.8 * limit), "aim"),
             ("(drive: Pivot(steer: 0.0))", "drive.steer"),
             ("(drive: Pivot(steer: 1.5))", "drive.steer"),
             ("(range_m: 0.0)", "range_m"),
@@ -2388,6 +2468,27 @@ mod tests {
                 error.to_string().contains(field),
                 "{text}: {error:?} names no `{field}`"
             );
+        }
+    }
+
+    /// A range table ends with its sight's scale, and past its end the aim is raised for the end: a
+    /// script that asks for more would shoot short with nothing said. Mutants: no bound; one tank's
+    /// table read for another's.
+    #[test]
+    fn a_script_range_past_its_tanks_table_is_refused_naming_the_limit() {
+        for kind in crate::kind::shipped_kinds() {
+            let reach = kind.body().views().gunner.main.reach();
+            let ranged = |range_m| Script {
+                range_m,
+                ..Script::default()
+            };
+            assert!(ranged(reach).admit_range(kind).is_ok(), "{}", kind.id());
+            let error = (ranged(reach + 1.0).admit_range(kind))
+                .expect_err("a range past the table")
+                .to_string();
+            for named in ["range_m", kind.id(), &reach.floor().to_string()] {
+                assert!(error.contains(named), "{error:?} names no {named}");
+            }
         }
     }
 
@@ -2627,6 +2728,7 @@ mod tests {
             crate::tank::WeaponGate {
                 weapons: vec![crate::tank::WeaponGateState::default()],
             },
+            crate::tests::tank_views(1.0),
         ));
         let battle = app.world_mut().spawn(BattleState::default()).id();
         for _ in 0..3 {
@@ -2655,10 +2757,12 @@ mod tests {
             );
         app.world_mut().run_schedule(FixedPreUpdate);
         assert_eq!(app.world().resource::<SimulateInput>().ticks, 1);
+        let command = &app.world().resource::<FrameInput>().command;
         assert!(
-            !app.world().resource::<FrameInput>().command.fire_primary,
+            !command.fire_primary,
             "script clicks are drained directly into the cumulative message queue"
         );
+        assert_raised(command.aim);
         assert!(matches!(
             app.world().resource::<SimulateInput>().clock,
             super::ScriptClock::Released {

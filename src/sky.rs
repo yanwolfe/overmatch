@@ -248,8 +248,8 @@ impl Bake {
     /// Resolution: face size, pixels; a power of two, or `GeneratedEnvironmentMapLight` panics.
     /// Bevy convolves the light's source (Lambertian for diffuse, GGX per mip for specular) before
     /// anything samples it, so 128² resolves this smooth sky and keeps the startup filter cheap.
-    /// The drawn sky's 512² is 0.18° a texel: the optic's 25° field over about 1080 px magnifies
-    /// a texel about 7.6× (DERIVED), and the smooth gradient holds at that.
+    /// The drawn sky's 512² is 0.18° a texel: the optic's 24.6° field over about 1080 px magnifies
+    /// a texel about 7.7× (DERIVED), and the smooth gradient holds at that.
     fn face_px(self) -> u32 {
         match self {
             Bake::Light => 128,

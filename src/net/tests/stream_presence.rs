@@ -17,7 +17,7 @@ mod tests {
     /// moves at its own fixture rate so the proof witnesses every servo node.
     fn fixture_pose(yaw: f32, pitch: f32, ticks: f32) -> ServoAngles {
         let spec = crate::kind::fixture().sheet();
-        let (yaw_node, pitch_node) = spec.gunner_aim().unwrap();
+        let gunner = spec.gunner.as_ref().unwrap();
         let mut names: Vec<_> = spec.servos.keys().collect();
         names.sort();
         ServoAngles(
@@ -25,9 +25,9 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(slot, name)| {
-                    if name.as_str() == yaw_node {
+                    if *name == &gunner.yaw {
                         yaw
-                    } else if name.as_str() == pitch_node {
+                    } else if *name == &gunner.pitch {
                         pitch
                     } else {
                         0.0002 * (slot + 1) as f32 * ticks

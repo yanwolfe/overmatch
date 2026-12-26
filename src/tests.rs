@@ -39,18 +39,61 @@ mod solid_ground;
 mod steering_boundary;
 mod ui_ascii;
 
-/// Open view gates for controlled-rig fixtures; commander framing stays owned by camera data.
+/// Fixture (rad): how far the round of [`tank_views`] falls below its bore, at every range.
+pub(crate) const FALL: f32 = 0.02;
+
+/// Open view gates for controlled-rig fixtures; commander framing stays owned by camera data. The
+/// sight looks out of the bore through a glass of `gunner_fov` radians.
 pub(crate) fn tank_views(gunner_fov: f32) -> crate::tank::TankViews {
+    use bevy::math::{Vec2, Vec3};
     crate::tank::TankViews {
-        gunner: crate::tank::ViewConfig {
-            fov: gunner_fov,
-            requires: Vec::new(),
-        },
-        commander: crate::tank::ViewConfig {
+        gunner: crate::tank::GunnerView::test(
+            crate::firecontrol::lay::SightLine::new(
+                Vec3::ZERO,
+                Vec3::ZERO,
+                Vec2::ZERO,
+                1000.0,
+                0.0,
+            ),
+            crate::sight::instrument::Instrument::test(gunner_fov.to_degrees(), 0.0, 4000.0),
+            crate::firecontrol::RangeTable::test_fixed(FALL),
+        ),
+        commander: crate::tank::CommanderView {
             fov: crate::camera::COMMANDER_FOV_BEFORE_BIND,
+            pivot: Vec3::Y,
             requires: Vec::new(),
         },
     }
+}
+
+/// Give `tank`, a bare root, what a spawn builds for a gunner or a script to lay its gun by. Fixture:
+/// open views, and one node on the root's own pose for its hull, both of the gunner's servos and its
+/// muzzle.
+pub(crate) fn rig_on(world: &mut bevy::prelude::World, tank: bevy::prelude::Entity) {
+    use crate::tank::{Hull, Rig, ServoIndex, ServoRest, ServoRole, ServoSpec, TankServos};
+    use bevy::prelude::{ChildOf, GlobalTransform, Quat, Transform};
+    let node = world
+        .spawn((
+            Hull,
+            ServoSpec::test_continuous(ServoRole::Yaw, 1.0),
+            ServoRest(Quat::IDENTITY),
+            ServoIndex(0),
+            Transform::IDENTITY,
+            GlobalTransform::IDENTITY,
+            ChildOf(tank),
+        ))
+        .id();
+    world.entity_mut(tank).insert((
+        Rig {
+            hull: node,
+            turret: node,
+            gunner_yaw: node,
+            gun: node,
+            muzzle: node,
+        },
+        TankServos::for_count(1),
+        tank_views(0.8),
+    ));
 }
 
 /// Fixture: a reproducible stream (xorshift64*), so a failing test names the same sample every

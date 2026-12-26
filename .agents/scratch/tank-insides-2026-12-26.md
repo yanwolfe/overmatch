@@ -10,7 +10,9 @@ Rounds meet simple, honest shapes; the eye gets the detail. We start with shells
 2. **If so, it gets a core:** a simple closed shape that rounds meet, with the finer detail drawn over it. What you see and what rounds meet may differ by at most 5 cm (a taste, my choice).
 3. **What fills it is a separate fact, its material:** solid steel, or a block with air in it, like the engine today.
 
-Thin skins, such as fuel tanks and bins, stay decoration for now. Debris in our game stops at the first hard face, however thin, so a 3 mm sheet would shield the crew like armour.
+Thin skins, such as bins, stay decoration for now. Debris in our game stops at the first hard face, however thin, so a 3 mm sheet would shield the crew like armour.
+Radiators and fuel tanks are components (owner, late on 26 December): each gets a hidden shape in the model now, and counts in the game once
+thin walls have their rule (#510). What their loss does: #526.
 
 **Sharpened by the owner the same evening, after looking inside the T-34:** two models on top of each other. "have the detailed, pretty
 model [...] then, have a ballistic proxy, just like we have shadow proxies - that are the simpler shapes without the bells and whistles, that
@@ -37,7 +39,9 @@ already reads. The bake refuses a look farther than 5 cm outside its volume, or 
 | Breech | A few blocks | Levers, guards | Firing and loading |
 | Turret drive, sights (later) | The motor and gearing; the sight | Shafts, mounts | Powered traverse; that view |
 | Thick inner steel | Plates of true thickness | Nothing | Nothing; it shields |
-| Fuel tanks, bins, thin walls, turret floor | Nothing yet | All of it | Nothing |
+| Radiators | One block each | Fins, pipes, fans | Cooling: the engine cannot give full power for long (proposal, #526) |
+| Fuel tanks | One closed shape each, hollow (#510) | Straps, caps, pipes | A leak, and perhaps a fire (proposal, #526) |
+| Bins, thin walls, turret floor | Nothing yet | All of it | Nothing |
 | Basket struts, seats, radio, pipes | Nothing | All of it | Nothing |
 
 ## Avoiding the turret basket story
@@ -57,7 +61,7 @@ War Thunder let thin basket steel count as the turret's drive, and two tank fami
 
 **Then:** crew figures on both tanks, after the Garage loop. You feel them before they land. After that, detail over the engine, gearbox and breech, Tiger first.
 
-**Left out on purpose:** thin steel and its thickness figure, turret drive and sight losses, fire, radio effects, shells told apart by kind, crew animation, engine internals.
+**Left out on purpose:** thin steel and its thickness figure, turret drive and sight losses, radio effects, shells told apart by kind, crew animation, engine internals.
 
 ## For you to decide
 

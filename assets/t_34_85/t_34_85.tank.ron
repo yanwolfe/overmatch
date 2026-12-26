@@ -18,9 +18,22 @@ TankSpec(
     turret: (
         node: "Turret_Yaw",
         mass: (5_915.0, Derived("US analysis: 13,040 lb stripped with its gun; crew and rounds excluded")),
-        inertia_extents: ((1.9, 0.9, 3.2), Derived("the box whose moments the model's turret and gun solids have at that mass, taken as of one density; as steel they weigh 5,900 kg")),
+        inertia_extents: ((1.9, 0.9, 3.2), Derived("the box whose moments the model's turret and gun solids have at that mass, taken as of one density; as steel they weigh 5,910 kg")),
     ),
-    gunner_yaw: Some("Turret_Yaw"),
+    gunner: (
+        yaw: "Turret_Yaw",
+        pitch: "Main_Gun_Pitch",
+        sight: (
+            lens: (
+                left_m: (0.355, Measured("1944 manual fig. 188, the sight's line from the bore on the lining-up board")),
+                up_m: (0.020, Measured("1944 manual fig. 188, as left_m")),
+                ahead_m: (0.180, StandIn("how far behind the front of the telescope's shade the lens sits; the front itself, measured on the model")),
+            ),
+            instrument: "tsh_16",
+        ),
+        requires: [Gunner],
+    ),
+    commander: (field_deg: (45.0, Taste("commander view: a naked-eye frame that holds the own tank with ground on both sides of it")), requires: [Commander]),
     track: (
         // MEASURED: 1949 manual p. 15, 2,450 mm between the tracks' centres.
         pin_plane_x: (left: -1.225, right: 1.225),
@@ -165,6 +178,9 @@ TankSpec(
         "Periscope_Gunner":               (main: true),
         "Periscope_Loader":               (main: true),
         "Stern_Access_Hatch":             (main: true),
+        // The two pistol ports are only drawn: a round meets plain wall there, not a plug in a hole of 62 mm.
+        // The vision slit is on the right wall alone: MEASURED on three scans, and the turret drawings at
+        // missing-lynx.com (rpt34) show a left one only on Factory 112's first turrets, with the D-5T gun.
         "Turret_Casting":                 (main: true),
         "Turret_Fan_Cover_L":             (main: true),
         "Turret_Fan_Cover_R":             (main: true),
@@ -294,11 +310,6 @@ TankSpec(
             fire: [BowGunner, BowMgBarrel],
             load: [BowGunner],
         ),
-    },
-    views: {
-        // MEASURED: 1949 manual p. 19: sight TSh-16, four-fold, 16 degree field.
-        Gunner:    (node: "Main_Gun_Pitch", optics: Magnified(magnification: 4.0, field_deg: 16.0), requires: [Gunner]),
-        Commander: (node: "Turret_Yaw",     optics: Unaided(45.0), requires: [Commander]),
     },
     drive_controls: Any([[Driver]]),
     capabilities: {

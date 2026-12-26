@@ -184,7 +184,7 @@ sampled for: `(c.x, c.y, −c.z)` of the cube direction `c`, the inverse of Bevy
 
 | | `Light` (filtered into the environment light) | `Drawn` (`Skybox`) |
 |---|---|---|
-| Face size | 128², as today (`sky::Bake::face_px`) | 512². `Resolution`: 0.18° per texel. The optic's 25° field over about 1080 px is 0.023°/px, about 7.6× texel magnification (DERIVED); the gradient and the haze-faded clouds stay smooth at that. |
+| Face size | 128², as today (`sky::Bake::face_px`) | 512². `Resolution`: 0.18° per texel. The optic's 24.6° field over about 1080 px is 0.023°/px, about 7.7× texel magnification (DERIVED); the gradient and the haze-faded clouds stay smooth at that. |
 | Format | `Rgba16Float` (L1a). The generator's copy pass converts formats (vendored `light_probe/generate.rs`) and builds its own `D2Array` views (`:605-608`, `:781-787`). | `Rgba16Float`, with a `TextureViewDimension::Cube` view descriptor (`bevy_image-0.20.1/src/image.rs`) |
 | Sun disk | absent: the `DirectionalLight` carries the sun's light. A disk here would add the sun's illuminance twice (DERIVED: disk radiance × disk solid angle = illuminance). | present (§3.4) |
 | Below the horizon | ground bounce, today's law (`sky::sky_radiance`) | the horizon value of the same azimuth: infinitely distant ground under haze, Koschmieder's limit, which the fog converges to (§3.2) |

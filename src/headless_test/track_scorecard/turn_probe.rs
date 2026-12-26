@@ -409,25 +409,7 @@ fn run(kind: &Kind, case: &Case, hold_s: usize) {
         .get::<ComputedCenterOfMass>(bed.tank)
         .expect("tank centre of mass")
         .0;
-    // The orbit camera's anchor (`camera::capture_turret_pivot`): the turret's place in the hull.
-    let turret_local = {
-        let world = bed.app.world();
-        let rig = world
-            .get::<crate::tank::Rig>(bed.tank)
-            .expect("a tank carries its rig");
-        let (mut at, mut node) = (Vec3::ZERO, rig.turret);
-        while node != bed.tank {
-            let local = world
-                .get::<Transform>(node)
-                .expect("a rig node's transform");
-            at = local.transform_point(at);
-            node = world
-                .get::<ChildOf>(node)
-                .expect("a rig node's parent")
-                .parent();
-        }
-        at
-    };
+    let turret_local = bed.kind().body().views().commander.pivot;
     let loop_z = Side::ALL
         .iter()
         .flat_map(|&side| geom.rest.get(side).iter())

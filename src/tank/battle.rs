@@ -21,7 +21,7 @@
 //!
 //! # Driven like a player
 //!
-//! [`drive`] writes only [`TankCommand`]: throttle, steer, aim, range and the two triggers, after
+//! [`drive`] writes only [`TankCommand`]: throttle, steer, aim and the two triggers, after
 //! the device gather, as `command::auto_fire` does. Nothing writes sim state. The script reads
 //! nothing that names a vehicle: the lanes, the aims and the schedule are the same for any tank.
 //!
@@ -74,6 +74,7 @@ use avian3d::prelude::{LinearVelocity, Position, Rotation};
 use bevy::prelude::*;
 
 use super::model::{Tank, TankRoot, Weapon, WeaponIndex};
+use crate::aim::laying::ScriptedLay;
 use crate::ballistics::{FireShell, Impact, ImpactSurface, ShellStrike};
 use crate::battle_mode::Lineup;
 use crate::command::{AimIntent, TankCommand};
@@ -546,14 +547,16 @@ struct Runs {
 }
 
 /// Write every battle tank's command for this frame from the script, after the device gather: the
-/// leg's throttle and steer, the held shot's aim and range, the main-gun edge when a shot comes
-/// due and the machine-gun level through a burst.
+/// leg's throttle and steer, the held shot's aim raised for its distance, the main-gun edge when a
+/// shot comes due and the machine-gun level through a burst.
 fn drive(
     time: Res<Time<Virtual>>,
     plan: Option<Res<Plan>>,
     grid: Option<Res<HeightGrid>>,
     mut runs: ResMut<Runs>,
+    lay: ScriptedLay,
     mut tanks: Query<(
+        Entity,
         &BattleSlot,
         &Kind,
         &mut TankCommand,
@@ -573,7 +576,7 @@ fn drive(
     let start = *runs.start.get_or_insert(now + SETTLE_S);
     let t = now - start;
     runs.tanks.resize(plan.tanks.len(), Run::default());
-    for (slot, kind, mut command, position, rotation, velocity, grip) in &mut tanks {
+    for (tank, slot, kind, mut command, position, rotation, velocity, grip) in &mut tanks {
         let script = plan
             .tanks
             .get(slot.0)
@@ -595,8 +598,11 @@ fn drive(
             let ground = grid
                 .as_deref()
                 .map_or(0.0, |grid| grid.height_at(aim.x, aim.y));
-            command.aim = Some(AimIntent::World(Vec3::new(aim.x, ground, aim.y)));
-            command.range = aim.distance(script.lane.back.lerp(script.lane.front, 0.5));
+            command.aim = Some(lay.raised(
+                tank,
+                AimIntent::World(Vec3::new(aim.x, ground, aim.y)),
+                aim.distance(script.lane.back.lerp(script.lane.front, 0.5)),
+            ));
         }
         if t < 0.0 {
             command.throttle = 0.0;
@@ -1160,7 +1166,8 @@ mod ownership_tests {
     }
 
     /// The scripted driver prices live capacity and delivered rolling when choosing reversal.
-    /// Dropping either input or reversing the rolling projection fails this caller witness.
+    /// Dropping either input or reversing the rolling projection fails this caller witness. Its
+    /// shot's aim, on the ground the hull stands on, goes out raised by what the round falls.
     /// FIXTURE: one slab-lane pose between two capacities' stopping points. Approach speed
     /// fits the lane at any declared brake strength and build-up.
     #[cfg(feature = "bitprobe")]
@@ -1216,11 +1223,21 @@ mod ownership_tests {
                     },
                 ))
                 .id();
+            crate::tests::rig_on(app.world_mut(), tank);
             app.world_mut().run_system_once(drive).unwrap();
+            let command = app.world().get::<TankCommand>(tank).unwrap();
             assert_eq!(
-                app.world().get::<TankCommand>(tank).unwrap().throttle,
-                expected_throttle,
+                command.throttle, expected_throttle,
                 "the caller must price the reported {capacity} N capacity"
+            );
+            let Some(AimIntent::World(aim)) = command.aim else {
+                panic!("the battle aims at a place: {:?}", command.aim);
+            };
+            let from_hull = aim - Vec3::new(point.x, 0.0, point.y);
+            let climb = crate::tank::ServoRole::Pitch.toward(from_hull);
+            assert!(
+                (climb - crate::tests::FALL).abs() < 1e-5,
+                "the aim climbs {climb} rad"
             );
             app.world_mut().despawn(tank);
         }
