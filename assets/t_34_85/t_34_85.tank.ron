@@ -33,10 +33,11 @@ TankSpec(
         // UNKNOWN, both: no shoe drawing read. Inward must pass the 37.0 degrees the idler asks for
         // (DERIVED: 0.172 m pitch on the model's 0.271 m pin radius).
         link_angle: ( inward_deg: 45.0, outward_deg: 18.0 ),
-        // Twelve shoes a turn on six rollers. A roller drives from between two horns, so it sits at a
-        // pin, and the datum, which the law lays on the middle of a shoe, is half a shoe on from a
-        // roller: the model's 57.7 degrees and 15. The model draws a horn on every shoe where the real
-        // ones alternate, so a roller still cuts 11 mm (DERIVED) into the horn on each side of it.
+        // Twelve shoes a turn on six rollers. The datum, which the law lays on the middle of a shoe, is a
+        // StandIn for the single shoe the model draws, a horn on each where the real ones alternate: the
+        // rollers then cut least at a pin, half a shoe (15 degrees) from the model's 57.7, still 11 mm
+        // into a horn (DERIVED). On alternating shoes a roller touches the horn it drives about 17.5
+        // degrees from the horn's middle (DERIVED).
         sprocket: ( spin_inertia_kgm2: ((left: 7.5, right: 7.5), Derived("a uniform disc of 150 kg (1949 manual) at 0.317 m")), teeth: 12, tooth_tip_rad: (left: 1.268522, right: 1.268522), nodes: ( left: "Sprocket_L", right: "Sprocket_R" ) ),
         // MEASURED radius: 1949 manual p. 27, 500 mm across.
         idler: ( spin_inertia_kgm2: ((left: 6.9, right: 6.9), Derived("a uniform disc of 220 kg at 0.25 m; an upper bound, the 1949 manual's weight including the crank")), radius: (left: 0.25, right: 0.25), nodes: ( left: "Idler_L", right: "Idler_R" ) ),
