@@ -83,11 +83,6 @@ mod field_casts;
 #[cfg(test)]
 mod pen_cam;
 
-/// The game's damage-model outcome sweep (ignored; on demand): random hits by station,
-/// direction-count comparisons and aimed shot sequences to tank knockout.
-#[cfg(test)]
-mod crew_sweep;
-
 /// The game's pen cam recorder on the fixed tick: rounds fired at fixture tanks read back as the
 /// records the authority emits.
 #[cfg(test)]
@@ -2136,8 +2131,6 @@ struct ProjectileMarchWorld<'w, 's> {
     #[cfg(test)]
     spall_law: Option<Res<'w, spall_cone::SpallLaw>>,
     #[cfg(test)]
-    burst_law: Option<Res<'w, spall_cone::BurstLaw>>,
-    #[cfg(test)]
     step_crossings: Option<Res<'w, resolve::StepCrossings>>,
     // Present only where the authority stats consumer installed it.
     stages: Option<Res<'w, crate::cost::stages::Stages>>,
@@ -2283,38 +2276,6 @@ impl ProjectileMarchWorld<'_, '_> {
                 .expect("game's damage model: a broad-query candidate is a collider"),
         };
         (self.placed(entity), collider, surfaces)
-    }
-
-    /// The game's damage model, for instruments: the nearest `t ≤ max` at which the ray
-    /// `origin + dir · t` meets a collider `admit` passes, each found, posed and shaped as the
-    /// march finds them ([`Self::near`], [`Self::geometry`]); solid, so a start inside meets at 0.
-    #[cfg(test)]
-    fn ray_distance(
-        &self,
-        origin: Vec3,
-        dir: Dir3,
-        max: f32,
-        admit: &dyn Fn(Entity) -> bool,
-    ) -> Option<f32> {
-        let mut nearest: Option<f32> = None;
-        let probe = collect::Probe::Segment {
-            origin,
-            axis: Vec3::from(dir),
-            length: max,
-            radius: 0.0,
-        };
-        self.near(probe, &mut |entity, _| {
-            if !admit(entity) {
-                return;
-            }
-            let (pose, collider, _) = self.geometry(entity);
-            if let Some((distance, _)) =
-                collider.cast_ray(pose.position, pose.rotation, origin, *dir, max, true)
-            {
-                nearest = Some(nearest.map_or(distance, |near| near.min(distance)));
-            }
-        });
-        nearest
     }
 
     /// `entity`'s part in its tank's armour set; `None` for a collider outside every set.
@@ -4016,12 +3977,6 @@ fn throw_burst(
     is_box: &dyn Fn(Entity) -> bool,
 ) {
     let fields = spall_cone::BurstFields::shipped();
-    #[cfg(test)]
-    let fields = context
-        .world
-        .burst_law
-        .as_deref()
-        .map_or(fields, |law| &law.0);
     let throw = FieldThrow {
         origin: flight.position,
         axis: flight.direction,
@@ -4630,50 +4585,6 @@ mod tests {
             nose_factor: 1.0,
         },
     ];
-
-    /// The game's damage model: measurement tool, not a firing-record acceptance test.
-    /// Fixture: the record's 15 lb, 3 in body, using each existing hit-nose proxy.
-    #[test]
-    #[ignore = "measurement tool: prints limit speeds without firing-row pass conditions"]
-    fn measure_plate_limit_speeds() {
-        for nose_factor in [NoseShape::Ogive { crh: 1.0 }.factor(), 0.5] {
-            let body = RoundBody {
-                mass: 15.0 * 0.453_592_37,
-                caliber: 3.0 * 0.0254,
-                nose_factor,
-            };
-            for ratio in [
-                0.1_f32, 0.2, 0.24, 0.25, 0.3, 0.5, 0.65, 0.7, 0.75, 0.9, 0.99, 1.0,
-            ] {
-                let depth = body.caliber * ratio * 1000.0;
-                let speed = speed_for(body, depth);
-                let f = speed / 0.3048 * 15.0_f32.sqrt() / (0.25 * (ratio * 0.25).sqrt());
-                let charge = physical_laws::PhysicalLaws::shipped()
-                    .plate_capacity
-                    .charge(f64::from(ratio));
-                let after = speed_for(body, (f64::from(depth) * charge) as f32);
-                let after_f = after / 0.3048 * 15.0_f32.sqrt() / (0.25 * (ratio * 0.25).sqrt());
-                println!(
-                    "MEASURED nose={nose_factor:.6} t/d={ratio:.2} before={speed:.6} F={f:.1} after={after:.6} F={after_f:.1}"
-                );
-            }
-        }
-        for (gun, key, round) in crate::guns::GunRegistry::shipped().fired_rounds() {
-            let body = round.penetrator;
-            for ratio in [0.1_f32, 0.5, 0.9] {
-                let thickness = body.caliber * ratio;
-                let bulk = speed_for(body, thickness * 1000.0);
-                let share = physical_laws::PhysicalLaws::shipped()
-                    .plate_capacity
-                    .charge(f64::from(ratio));
-                let thin = speed_for(body, (f64::from(thickness) * 1000.0 * share) as f32);
-                println!(
-                    "MEASURED shot {gun}/{key} plate_mm={:.6} old_limit={bulk:.6} new_limit={thin:.6}",
-                    thickness * 1000.0
-                );
-            }
-        }
-    }
 
     /// The game's damage model: plate/ammunition authors rely on rising limit speed, a continuous
     /// one-calibre join, unchanged bulk and mass/nose/calibre ordering. Catches thin share above

@@ -39,9 +39,6 @@ use crate::track::contact::bump_stop::{BumpStop, SidePlate, spawn_track_collider
 use crate::track::contact::run_face::RunFace;
 use crate::track::sim::{TrackContacts, TrackGrip, TrackGripElements};
 
-/// The headless measurement beds over the harness (`-- --ignored`).
-#[cfg(test)]
-mod bed;
 mod harness;
 // Instances the asset's shoe mesh at resampled belt stations; other track overlays are lines.
 mod link_view;

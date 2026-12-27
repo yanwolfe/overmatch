@@ -927,7 +927,7 @@ fn run(case: &Case) {
 }
 
 #[test]
-#[ignore = "the rubble climb probe, run on demand"]
+#[ignore = "the rubble climb probe, for #374"]
 fn rubble_climb_probe() {
     let mut cases = Vec::new();
     for (heap, name) in [
@@ -1488,7 +1488,7 @@ fn wedge_read(bed: &mut Bed, tick: usize) -> Vec<Value> {
 /// Probe the house heap's wedged pieces: a `WEDGE` line per [`wedge_read`] piece per tick over the
 /// 4 s after `PARK_SETTLE_S`, from the same arrival as the park probe.
 #[test]
-#[ignore = "the wedged-piece probe, run on demand"]
+#[ignore = "the wedged-piece probe, for #512"]
 fn rubble_wedge_probe() {
     let (mut bed, _) = park_arrival(Some((Heap::House, APPROACH_M)), "house");
     for _ in 0..PARK_SETTLE_S * TICKS {
@@ -1504,7 +1504,7 @@ fn rubble_wedge_probe() {
 }
 
 #[test]
-#[ignore = "the rubble park probe, run on demand"]
+#[ignore = "the rubble park probe, for #512"]
 fn rubble_park_probe() {
     for (heap, label) in [
         (None, "flat"),

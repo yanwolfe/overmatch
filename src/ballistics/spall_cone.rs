@@ -311,7 +311,7 @@ impl FieldDescriptor {
 }
 
 /// The cone shape a world's march throws, in place of the shipped one: inserted by a world that
-/// measures another shape (the throw-cost probe, `pen_cam::spall_law_cost`).
+/// needs another direction count or axis.
 #[cfg(test)]
 #[derive(Resource, Clone, Debug)]
 pub(crate) struct SpallLaw(pub ConeShape);
@@ -356,24 +356,12 @@ pub(crate) struct BurstFields {
     ring: ConeShape,
 }
 
-/// The burst fields a world's march throws, in place of the shipped ones: inserted by a world that
-/// measures another direction count (the throw-cost probe, `pen_cam::burst_law_cost`).
-#[cfg(test)]
-#[derive(Resource, Clone, Debug)]
-pub(crate) struct BurstLaw(pub BurstFields);
-
 impl BurstFields {
-    /// Parse and validate a shape file's burst block.
+    /// Parse and validate a shape file's burst block: refuses an HP-per-joule unit that is not
+    /// finite, positive and normal, a half-width outside `(0°, 90°)` and a direction count outside
+    /// the shape's domain, naming the field.
     pub(crate) fn from_ron(text: &str) -> Result<Self, String> {
         let file: ShapeFile = ron::de::from_str(text).map_err(|err| err.to_string())?;
-        let ring = file.burst.ring_directions.0;
-        Self::from_file(&file, ring)
-    }
-
-    /// Validate `file`'s burst block, its ring sampled by `ring` strata: refuses an HP-per-joule
-    /// unit that is not finite, positive and normal, a half-width outside `(0°, 90°)` and a direction
-    /// count outside the shape's domain, naming the field.
-    fn from_file(file: &ShapeFile, ring: usize) -> Result<Self, String> {
         let burst = &file.burst;
         let unit = FieldUnit::new(burst.emitted_hp_per_joule.0, "burst.emitted_hp_per_joule")?;
         let degrees = burst.ring_half_width_deg.0;
@@ -385,20 +373,9 @@ impl BurstFields {
         Ok(Self {
             unit,
             ring_half_width: (degrees as f64).to_radians() as f32,
-            ring: ConeShape::new(file.axis.0, ring)
+            ring: ConeShape::new(file.axis.0, burst.ring_directions.0)
                 .map_err(|err| format!("burst.ring_directions: {err}"))?,
         })
-    }
-
-    /// The shipped burst fields with the ring sampled by `ring` strata in place of its own count:
-    /// a probe of how the throw's cost scales with `N`.
-    #[cfg(test)]
-    pub(crate) fn shipped_at(ring: usize) -> Self {
-        let file: ShapeFile =
-            crate::provenance::from_shipped_str("assets/ballistics/spall_cone.ron", SPALL_CONE_RON)
-                .expect("the shipped shape parses");
-        Self::from_file(&file, ring)
-            .expect("the shipped burst fields validate at any direction count")
     }
 
     /// The shipped burst fields, parsed once. Panics on a malformed file, as
@@ -611,8 +588,8 @@ impl ConeShape {
         Self::new(file.axis.0, directions)
     }
 
-    /// The shipped shape sampled by `directions` strata in place of its own count: a probe of how
-    /// the throw's cost scales with `N`.
+    /// The shipped shape sampled by `directions` strata in place of its own count: a foreign shape
+    /// for the wire's tests.
     #[cfg(test)]
     pub(crate) fn shipped_at(directions: usize) -> Self {
         let file =
@@ -1151,66 +1128,6 @@ mod tests {
                     "the burst's unit"
                 );
             }
-        }
-    }
-
-    /// Measurement bed, run on demand: the shipped cone's emission for the reference plate's lost
-    /// energy through a reference-strength exit, and the volume of a shipped Brick chunk its
-    /// directions crush if every one stops on it (`construction::fracture::Load::field`), and every
-    /// shipped burst round's ring emission, printed MEASURED through the spread and the dose edge.
-    /// It asserts nothing: no shipped unit or round is a pass condition.
-    #[test]
-    #[ignore = "a measurement bed, run on demand"]
-    fn the_shipped_emission_totals() {
-        let energy = 2_703_500.0_f32; // Fixture data: the reference plate's lost energy, J.
-        let cone = ConeShape::shipped()
-            .spread(FieldDescriptor::ball(RATIO))
-            .unwrap();
-        let source = super::super::walk::SpallSource {
-            t: 0.0,
-            position: Vec3::ZERO,
-            face: None,
-            direction: Vec3::NEG_Z,
-            exited: Vec::new(),
-            plate_met: 0.0,
-            emitted: energy * cone_energy().debris_share(),
-            debris_ratio: RATIO,
-            strength_ratio: 1.0,
-            exit_speed: 0.0,
-        };
-        let strength = source.strength();
-        let joules = emitted(&cone, strength);
-        let cone_hp = hp(joules, cone_unit());
-        eprintln!("MEASURED cone: {joules:.3} J emitted, {cone_hp:.6} HP");
-        let brick = crate::construction::fracture::Material::of(
-            crate::substances::SubstanceRegistry::shipped_static(),
-            "Brick",
-        )
-        .unwrap()
-        .unwrap();
-        let share = 1.0 / cone.directions_count() as f32;
-        let hits: Vec<(usize, Vec3, f32, Vec3)> = cone
-            .strata()
-            .map(|[.., f]| (0, Vec3::ZERO, strength * f * share, Vec3::ZERO))
-            .collect();
-        let crushed: f64 = crate::construction::fracture::Load::field(&hits, |_| brick.crush)
-            .iter()
-            .map(|load| f64::from(load.crushed))
-            .sum();
-        eprintln!(
-            "MEASURED Brick chunk under that cone: {crushed:.6} m³ crushed at {} J/m³",
-            brick.crush
-        );
-        let fields = BurstFields::shipped();
-        let rounds = crate::rounds::RoundRegistry::shipped();
-        for key in rounds.keys() {
-            let Some(burst) = rounds.get(key).unwrap().burst else {
-                continue; // A round with no burst throws no ring.
-            };
-            let (field, shape) = fields.field(0.0);
-            let joules = emitted(&shape.spread(field).unwrap(), field_strength(burst.energy));
-            let ring_hp = hp(joules, fields.unit());
-            eprintln!("MEASURED ring of {key}: {joules:.3} J emitted, {ring_hp:.6} HP");
         }
     }
 

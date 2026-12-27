@@ -63,9 +63,9 @@
 //! # Encoded sizes
 //!
 //! MEASURED with the serializer Lightyear 0.30 sends messages with (postcard), every recorded
-//! scenario, N = 32 rays per spall cone and 64 per burst field (`wire::tests::encoded_sizes`).
-//! Total is the victim's message, fields its spall cones alone, burst the record's burst with its
-//! field:
+//! scenario, N = 32 rays per spall cone and 64 per burst field, by `encoded_sizes` (retired; in the
+//! tree at `98a55bd51`). Total is the victim's message, fields its spall cones alone, burst the
+//! record's burst with its field:
 //!
 //! | scenario | total B | shooter B | fields B | cones | rays | hits | B per cone | burst B |
 //! |---|---|---|---|---|---|---|---|---|
