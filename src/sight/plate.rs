@@ -40,7 +40,7 @@ struct PlateParams {
     shown: Vec4,
 }
 
-/// Farther than any view is wide, in pixels.
+/// Resolution: farther than any view is wide, in pixels.
 const EVERYWHERE_PX: f32 = 1e9;
 
 /// How a plate's marks are inked.

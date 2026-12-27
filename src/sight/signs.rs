@@ -21,8 +21,11 @@ use super::plate::{Ink, Marks, PlateMaterial, PlateNode, Shown};
 use crate::aim::laying::{GunnerPost, Way};
 use crate::aim::{CommittedAim, MAX_RANGE, aim_distance};
 use crate::ballistics::armour_set::LiveArmour;
+use crate::damage::TankKnockedOut;
 use crate::flow::{Flow, FlowScoped};
 use crate::overlay::Overlay;
+use crate::settings::Settings;
+use crate::tank::Controlled;
 
 /// The root of the signs' plates.
 #[derive(Component)]
@@ -184,6 +187,9 @@ struct Measures<'a> {
     px: f32,
     /// The box the gun's mark fills about its point.
     mark: Rect,
+    /// How far from the view's middle a gun off the screen is shown: inside the load's arcs, whose
+    /// size is the player's.
+    edge: f32,
 }
 
 impl Measures<'_> {
@@ -243,7 +249,7 @@ fn outside(
         Seen::Off(way) => {
             // On a circle about the middle, its point toward the gun.
             let turn = way.to_angle() + FRAC_PI_2;
-            let out = way * measures.look.edge_ui_px.0 * measures.px;
+            let out = way * measures.edge;
             let at = middle + out - Rot2::radians(turn) * mark.center();
             signs.push(Stand::new(Sign::Hollow, at).turned(turn));
             return signs;
@@ -266,8 +272,8 @@ fn outside(
     signs
 }
 
-/// The signs over the glass, whose own mark, at `mark`, already says where the gun is laid: a copy of
-/// it where it is `wanted`, which is gone when the mark arrives so that nothing covers the target.
+/// The signs over the glass, whose own mark, at `mark`, already says where the gun is laid: a pale copy
+/// of it where it is `wanted`, which is gone when the mark arrives so that nothing covers the target.
 /// `ends` is where the player sees a blocked bore's way end.
 fn in_the_glass(
     gun: Gun,
@@ -297,11 +303,15 @@ fn in_the_glass(
         ],
         _ => vec![Stand::new(Sign::Hollow, wanted)],
     };
-    let shown = Shown {
-        share,
-        ..Shown::WHOLE
+    let paled = |sign: Stand| {
+        let share = match sign.sign {
+            Sign::Hollow => share * measures.look.pale_opacity.0,
+            _ => share,
+        };
+        let to = sign.shown.to;
+        sign.shown(Shown { share, to })
     };
-    signs.into_iter().map(|sign| sign.shown(shown)).collect()
+    signs.into_iter().map(paled).collect()
 }
 
 /// Every sign's marks and ink, for a gun with the main mark `shape` in a view as large as `view`,
@@ -343,7 +353,7 @@ fn plates(shape: &Shape, look: &SignsLook, view: Vec2, px: f32) -> [(Sign, Marks
         ),
         (
             Sign::Middle,
-            dot(2.0 * look.line_ui_px.0),
+            dot(look.middle_ui_px.0),
             ink(look.pale(), None),
         ),
         (Sign::Solid, mark.clone(), ink(look.ink(), None)),
@@ -423,6 +433,8 @@ pub(super) fn place_signs(
     mut way: GunWay,
     committed: Res<CommittedAim>,
     mouse: Res<ButtonInput<MouseButton>>,
+    settings: Res<Settings>,
+    out_of_action: Query<(), (With<Controlled>, With<TankKnockedOut>)>,
     root: Query<(&Signs, &ComputedUiRenderTargetInfo)>,
     mut plates: Query<(
         &Sign,
@@ -436,13 +448,18 @@ pub(super) fn place_signs(
     let (signs, target) = root
         .single()
         .expect("entering a match spawns exactly one root of the signs");
+    let look = &look::get().signs;
+    let px = target.scale_factor();
     let measures = Measures {
-        look: &look::get().signs,
-        px: target.scale_factor(),
+        look,
+        px,
         mark: signs.mark,
+        edge: look.edge_ui_px.0 * px * settings.reticle_size.factor(),
     };
-    // Nothing without a tank, nor while the camera has no view.
+    // Nothing without a tank, nor while the camera has no view; and in the game's damage model
+    // nothing for a tank that is knocked out, over whose view the kill camera plays.
     let stands = match on_screen.mode() {
+        _ if !out_of_action.is_empty() => None,
         SightMode::ThirdPerson => {
             let away = mouse.pressed(MouseButton::Right);
             signs_outside(&on_screen, &mut way, &committed, away, &measures)
@@ -527,6 +544,16 @@ pub(super) mod tests {
     use crate::sight::instrument::Instrument;
     use crate::tank::GunnerView;
 
+    /// The signs on the screen, each with its place.
+    pub(in crate::sight) fn shown(world: &mut World) -> Vec<(Sign, Vec2)> {
+        world
+            .query::<(&Sign, &PlateNode, &UiGlobalTransform, &Visibility)>()
+            .iter(world)
+            .filter(|(.., visibility)| **visibility != Visibility::Hidden)
+            .map(|(sign, node, at, _)| (*sign, node.laid_out(at, Vec2::ZERO)))
+            .collect()
+    }
+
     /// The signs on the screen are these, each with its plate's origin at its place.
     pub(in crate::sight) fn assert_shown(
         world: &mut World,
@@ -534,12 +561,7 @@ pub(super) mod tests {
         slack: f32,
         case: &str,
     ) {
-        let shown: Vec<_> = world
-            .query::<(&Sign, &PlateNode, &UiGlobalTransform, &Visibility)>()
-            .iter(world)
-            .filter(|(.., visibility)| **visibility != Visibility::Hidden)
-            .map(|(sign, node, at, _)| (*sign, node.laid_out(at, Vec2::ZERO)))
-            .collect();
+        let shown = shown(world);
         assert_eq!(shown.len(), wanted.len(), "{case}: {shown:?}");
         for &(sign, want) in wanted {
             let (_, at) = (shown.iter())
@@ -639,6 +661,7 @@ pub(super) mod tests {
             look: &look::get().signs,
             px: 2.0,
             mark: Rect::new(-10.0, -4.0, 16.0, 30.0),
+            edge: 150.0,
         }
     }
 
@@ -712,8 +735,7 @@ pub(super) mod tests {
             let stands = signs(gun, false);
             assert_eq!(kinds(&stands), [Sign::Aim, Sign::Hollow]);
             let out = middle_of(&stands[1], mark) - middle;
-            let radius = measures.look.edge_ui_px.0 * measures.px;
-            assert!(out.distance(way * radius) < 1e-3, "{way}: {out}");
+            assert!(out.distance(way * measures.edge) < 1e-3, "{way}: {out}");
             let up = Rot2::radians(stands[1].turn) * Vec2::NEG_Y;
             assert!(up.distance(way) < 1e-5, "{way}: its point looks {up}");
         }
@@ -742,6 +764,7 @@ pub(super) mod tests {
             assert_eq!(kinds(&stands), [Sign::Hollow]);
             assert_eq!(stands[0].at, wanted);
             let shown = stands[0].shown.share;
+            let share = share * measures.look.pale_opacity.0;
             assert!((shown - share).abs() < 1e-4, "{away} away: {shown}");
         }
 

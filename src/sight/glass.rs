@@ -7,6 +7,7 @@
 //! ([`fit_glass`]) and then only placed ([`place_glass`]).
 
 use bevy::ecs::system::SystemParam;
+use bevy::math::Mat3A;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::render::storage::ShaderBuffer;
@@ -44,28 +45,25 @@ pub(crate) struct SightPose<'a> {
 
 impl DrawnSight<'_, '_> {
     /// `None` before spawn and between possessions, when no tank is controlled, and while a net
-    /// client binds the tank's model: a drawn node's pose is zero then (MEASURED), and turns nothing.
+    /// client binds the tank's model: a drawn node's pose is zero then (MEASURED).
     pub(crate) fn pose(&self) -> Option<SightPose<'_>> {
         let (tank, rig, views) = controlled_one(self.controlled.single())?;
-        let pose = |node| {
-            self.poses
-                .get(node)
-                .expect("a controlled rig's nodes have their poses, bound to a view or not")
-                .to_isometry()
+        let drawn = |node| {
+            let node = ViewNode::resolve(self.view_nodes.get(node).ok(), node);
+            let pose = (self.poses.get(node))
+                .expect("a controlled rig's nodes have their poses, bound to a view or not");
+            (pose.affine().matrix3 != Mat3A::ZERO).then(|| pose.to_isometry())
         };
-        let drawn = |node| pose(ViewNode::resolve(self.view_nodes.get(node).ok(), node));
-        let (hull, gun) = (pose(rig.hull), drawn(rig.gun));
-        if !hull.rotation.is_finite() || !gun.rotation.is_finite() {
-            return None;
-        }
+        let (gun, muzzle) = (drawn(rig.gun)?, drawn(rig.muzzle)?);
+        let hull = (self.poses.get(rig.hull)).expect("a controlled rig's hull has its pose");
         Some(SightPose {
             tank,
             gunner: &views
                 .expect("a controlled tank carries its spawn-built TankViews")
                 .gunner,
-            hull,
+            hull: hull.to_isometry(),
             gun,
-            muzzle: drawn(rig.muzzle).translation.into(),
+            muzzle: muzzle.translation.into(),
         })
     }
 }

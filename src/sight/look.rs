@@ -62,6 +62,8 @@ pub(crate) struct SignsLook {
     pub(crate) line_ui_px: Sourced<f32>,
     /// The aim's dot, across.
     pub(crate) aim_ui_px: Sourced<f32>,
+    /// The dot in the view's middle while the player looks away from the aim, across.
+    pub(crate) middle_ui_px: Sourced<f32>,
     /// The longer side of the gun's mark, whatever its shape.
     pub(crate) mark_ui_px: Sourced<f32>,
     /// The bar's length and width.
@@ -70,7 +72,7 @@ pub(crate) struct SignsLook {
     pub(crate) dashes_ui_px: Sourced<(f32, f32)>,
     /// Between one sign and the next.
     pub(crate) gap_ui_px: Sourced<f32>,
-    /// How far from the view's middle a gun off the screen is shown.
+    /// How far from the view's middle a gun off the screen is shown, at the reticle's full size.
     pub(crate) edge_ui_px: Sourced<f32>,
     /// How far from the glass's own mark the wanted place's sign is gone, and is whole.
     pub(crate) fade_ui_px: Sourced<(f32, f32)>,
@@ -127,6 +129,7 @@ impl SignsLook {
             ("signs.rim_ui_px", self.rim_ui_px.0),
             ("signs.line_ui_px", self.line_ui_px.0),
             ("signs.aim_ui_px", self.aim_ui_px.0),
+            ("signs.middle_ui_px", self.middle_ui_px.0),
             ("signs.mark_ui_px", self.mark_ui_px.0),
             ("signs.gap_ui_px", self.gap_ui_px.0),
             ("signs.edge_ui_px", self.edge_ui_px.0),
@@ -294,6 +297,7 @@ mod tests {
             "rim_ui_px",
             "line_ui_px",
             "aim_ui_px",
+            "middle_ui_px",
             "mark_ui_px",
             "bar_ui_px",
             "dashes_ui_px",

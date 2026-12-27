@@ -291,9 +291,11 @@ mod tests {
 
     use super::*;
     use crate::aim::CommittedAim;
+    use crate::damage::KnockoutReason;
     use crate::firecontrol::{RangeTable, Ranging, lay::SightLine};
+    use crate::settings::Settings;
     use crate::sight::instrument::Instrument;
-    use crate::sight::signs::{Sign, tests::assert_shown};
+    use crate::sight::signs::{Sign, tests::assert_shown, tests::shown};
     use crate::tank::{
         GunnerView, Hull, Rig, ServoIndex, ServoRest, ServoRole, ServoSpec, TankServos,
     };
@@ -371,14 +373,17 @@ mod tests {
     /// set at its index, and the surround's hole stands on the glass's axis. The aiming signs stand on
     /// the committed point, over the glass while the mark is away from it, and in third person beside
     /// the gun's mark, which hangs under the point its line reaches at the aim's distance: solid when
-    /// it is there, and in the tank's own shape. Third person shows no glass. The camera looks away
+    /// it is there, and in the tank's own shape. A gun off the screen, behind the camera too, is shown
+    /// on the side the player must turn to, and an aim off the screen not at all. Third person shows no
+    /// glass, and a tank that is knocked out in the game's damage model no signs. The camera looks away
     /// from the gun as it does while the gun turns.
     ///
     /// Mutants: a camera-logical point written to `Val::Px` unconverted; the window's scale without
     /// `UiScale`; a stale placement, or the last tank's plates; a hole pinned to the screen's centre;
     /// a plate's corner for its origin; a ring on the mark, still, or turned the wrong way; a sign
     /// that stays over the mark that has reached it; a gun's mark at the bore's end, or from the
-    /// muzzle; a glass left over the third-person view.
+    /// muzzle; a gun behind the camera shown where its mirror image is, or left for right; a glass left
+    /// over the third-person view.
     #[test]
     fn the_glass_is_laid_out_on_the_drawn_sight() {
         use crate::settings::UiScalePercent;
@@ -404,6 +409,7 @@ mod tests {
         .init_resource::<Ranging>()
         .init_resource::<CommittedAim>()
         .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<Settings>()
         // No collider, so every ray ends at the sky.
         .init_resource::<ColliderTrees>()
         .add_systems(Startup, (spawn_glass, spawn_signs))
@@ -440,7 +446,10 @@ mod tests {
         // above the mark's point: none of a triangle, half the width of a line with a round end.
         let tanks = [
             (Instrument::threaded(), 0.0),
-            (Instrument::test(FIELD_DEG, AXIS_BELOW_DEG, 4000.0), 0.1),
+            (
+                Instrument::test(FIELD_DEG, AXIS_BELOW_DEG, 4000.0),
+                1.0 / 6.0,
+            ),
         ]
         .map(|(instrument, over)| {
             let mut views = crate::tests::tank_views(1.0);
@@ -562,5 +571,53 @@ mod tests {
                 }
             }
         }
+
+        // The player still looks round, along -Z; the gun and the aim by their turns left and up.
+        let (tank, gun, _) = tanks[0];
+        app.world_mut()
+            .entity_mut(tanks[1].0)
+            .remove::<Controlled>();
+        app.world_mut().entity_mut(tank).insert(Controlled);
+        app.update();
+        let toward = |left_deg: f32, up_deg: f32| {
+            Quat::from_rotation_y(left_deg.to_radians())
+                * Quat::from_rotation_x(up_deg.to_radians())
+        };
+        for (gun_at, aim_at, side) in [
+            ((60.0, 0.0), (0.0, 0.0), Vec2::NEG_X),
+            ((-60.0, 0.0), (0.0, 0.0), Vec2::X),
+            ((0.0, 40.0), (0.0, 0.0), Vec2::NEG_Y),
+            ((0.0, -40.0), (0.0, 0.0), Vec2::Y),
+            ((170.0, 0.0), (0.0, 0.0), Vec2::NEG_X),
+            ((-170.0, 0.0), (0.0, 0.0), Vec2::X),
+            ((60.0, 0.0), (60.0, 0.0), Vec2::NEG_X),
+            ((170.0, 0.0), (170.0, 0.0), Vec2::NEG_X),
+        ] {
+            let case = format!("gun at {gun_at:?}, aim at {aim_at:?}");
+            let turned = Transform::from_rotation(toward(gun_at.0, gun_at.1));
+            let point = GUN + toward(aim_at.0, aim_at.1) * Vec3::NEG_Z * 300.0;
+            let world = app.world_mut();
+            world.entity_mut(gun).insert(turned);
+            world.resource_mut::<CommittedAim>().set(tank, point);
+            app.update();
+            let shown = shown(app.world_mut());
+            let signs: Vec<_> = shown.iter().map(|(sign, _)| *sign).collect();
+            let aimed = aim_at == (0.0, 0.0);
+            let count = if aimed { 3 } else { 2 };
+            assert_eq!(signs.contains(&Sign::Aim), aimed, "{case}: {shown:?}");
+            assert_eq!(signs.len(), count, "{case}: {shown:?}");
+            let (_, at) = (shown.iter())
+                .find(|(sign, _)| *sign == Sign::Hollow)
+                .unwrap_or_else(|| panic!("{case}: no gun among {shown:?}"));
+            let out = (at - VIEWPORT.as_vec2() / 2.0).normalize();
+            assert!(out.dot(side) > 0.95, "{case}: the gun is shown {out}");
+        }
+
+        app.world_mut().entity_mut(tank).insert(TankKnockedOut {
+            reason: KnockoutReason::CrewLoss,
+        });
+        app.update();
+        let left = shown(app.world_mut());
+        assert!(left.is_empty(), "a knocked-out tank: {left:?}");
     }
 }

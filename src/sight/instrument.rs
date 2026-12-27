@@ -327,7 +327,7 @@ impl Instrument {
                 field_deg: ({field_deg:?}, Fixture("test")),
                 glass_axis_below_zero_deg: ({below_zero_deg:?}, Fixture("test")),
                 mils_in_circle: (6000.0, Fixture("test")),
-                mark: [(shape: (Stroke(1.0, [(0.0, 0.0), (0.0, -4.0)]), Fixture("test")), at: ([(0.0, 0.0)], Fixture("test")))],
+                mark: [(shape: (Stroke(2.0, [(0.0, 0.0), (0.0, -4.0)]), Fixture("test")), at: ([(0.0, 0.0)], Fixture("test")))],
                 divisions: ((every_m: 100.0, numbered: 4), Fixture("test")),
                 reading: Ring(
                     end_m: ({end_m:?}, Fixture("test")),
