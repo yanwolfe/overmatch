@@ -103,15 +103,15 @@ impl RunningGear {
             spec.track.suspension.engage,
             PROBE_REACH,
             spec.mass * super::derive::G,
-            droop.effective,
+            droop,
             sus.ride_frequency,
             sus.damping_ratio,
         );
         info!(
             "{file}: envelope law: travel {:.1} mm ({}), k {:.0} kN/m per m, c {:.2} kN·s/m per m \
              (ride {:.2} Hz, ζ {:.2})",
-            law.free_travel * 1e3,
-            if droop.chain_limited() {
+            droop * 1e3,
+            if ride.chain_limited() {
                 "CHAIN-limited"
             } else {
                 "spring-limited"
@@ -145,13 +145,8 @@ impl RunningGear {
                 lo.abs().max(hi.abs())
             })
             .fold(0.0, f32::max);
-        let travel = travel_knots
-            .iter()
-            .flatten()
-            .map(|&(_, travel)| travel)
-            .fold(0.0, f32::max);
         let running = Self {
-            rubble_radius: footprint_radius(pin_radius, column, face_offset, travel, PROBE_REACH),
+            rubble_radius: footprint_radius(pin_radius, column, face_offset, droop, PROBE_REACH),
             geometry,
             ride,
             wheels,
@@ -162,7 +157,7 @@ impl RunningGear {
             columns,
             params: ForceParams {
                 face_offset,
-                free_travel: law.free_travel,
+                free_travel: droop,
                 support_stiffness_per_m: law.stiffness_per_m,
                 support_damping_per_m: law.damping_per_m,
                 engage_depth: spec.track.suspension.engage,

@@ -10,10 +10,12 @@ use bevy::math::Affine3A;
 use bevy::prelude::*;
 
 use super::belt_draw::BeltAssets;
+use super::circles::EndWheel;
 use super::contact::envelope::FlatRest;
 use super::contact::forces::PROBE_REACH;
 use super::gear_phase::{GearFrame, hull_from_parent, sprocket_angle};
 use super::link_view::{BeltFrames, ShoeBelt, Stragglers, spawn_belt};
+use super::rig_geom::nodes_field;
 use super::side::Side;
 use super::wrap::{self, WrapInput, WrapSideInput};
 use crate::kind::{Kind, Look};
@@ -60,8 +62,9 @@ impl RestingBelts<'_, '_> {
         assert_eq!(
             turned,
             [true; 2],
-            "{}: track.sprocket.nodes names nodes the view glb does not carry; export both sprockets",
-            kind.file()
+            "{}: {} names nodes the view glb does not carry; export both sprockets",
+            kind.file(),
+            nodes_field(EndWheel::Sprocket)
         );
 
         let laid = wrap::step(

@@ -26,7 +26,7 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 
 use super::belt::ViewPerf;
-use super::derive::SuspensionParams;
+use super::derive::{SuspensionParams, static_deflection};
 use super::rig_geom::{DroopLimiter, Ride, RigFault, RigGeom};
 use super::suspension_viz::SuspensionViz;
 use super::{
@@ -219,8 +219,10 @@ fn tune_section(ui: &mut egui::Ui, kind: &Kind, tuning: &mut Tuning) {
     let ride = tuning.ride;
 
     // Link count: a stepper (the `;`/`'` keys write the SAME intent), with the shown knobs' feasible
-    // window beside it and a coloured verdict below. The kind's check refuses a step out of it.
-    let window = geom.link_window(&ride);
+    // window beside it and a coloured verdict below, on one side's belt. The kind's check holds both
+    // sides' and refuses a step out of either.
+    let side = Side::Right;
+    let window = geom.link_window(side, &ride);
     let repeat = kind.sheet().track.shoes.len();
     ui.horizontal(|ui| {
         ui.label("link count");
@@ -234,34 +236,26 @@ fn tune_section(ui: &mut egui::Ui, kind: &Kind, tuning: &mut Tuning) {
         ui.label(format!("feasible {}..{}", window.n_min, window.n_max));
     });
     let (color, verdict) = match window.limiter {
-        DroopLimiter::Impossible => (
-            WARN,
-            format!("INFEASIBLE - loop too short ({:+.2} m)", window.slack_rest),
-        ),
-        DroopLimiter::Chain => (
-            CHAIN,
-            format!("chain-limited (slack {:+.2} m)", window.slack_rest),
-        ),
-        DroopLimiter::Spring => (
-            OK,
-            format!("spring-limited (slack {:+.2} m)", window.slack_rest),
-        ),
+        DroopLimiter::Impossible => (WARN, "INFEASIBLE - loop too short"),
+        DroopLimiter::Chain => (CHAIN, "chain-limited"),
+        DroopLimiter::Spring => (OK, "spring-limited"),
     };
-    ui.colored_label(color, verdict);
+    let slack = window.slack_rest;
+    ui.colored_label(
+        color,
+        format!("{side:?} belt: {verdict} (slack {slack:+.2} m)"),
+    );
 
     ui.separator();
     // Read-only derived values: the travel of the shown knobs, the support law of the rig's kind.
-    let droop = ride.droop();
-    let tag = if droop.chain_limited() {
-        "CHAIN-limited"
-    } else {
-        "spring-limited"
-    };
     ui.monospace(format!(
-        "free travel  {:>5.0} mm  ({tag})",
-        droop.effective * 1e3
+        "free travel  {:>5.0} mm  ({side:?} belt)",
+        ride.travel(side).droop() * 1e3
     ));
-    ui.monospace(format!("static defl  {:>5.0} mm", droop.spring * 1e3));
+    ui.monospace(format!(
+        "static defl  {:>5.0} mm",
+        static_deflection(ride.params().ride_frequency) * 1e3
+    ));
     let law = gear.params();
     ui.monospace(format!(
         "stiffness    {:>5.0} kN/m per m",

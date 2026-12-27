@@ -266,7 +266,7 @@ def build(directory, library, defect):
     for name, offset in (("Wheel_L", -1.0), ("Wheel_R", 1.0)):
         place(scene, name, cube(name, faces=wheel_faces), (0.0, offset, 0.0),
               link(library, "MildSteel"))
-    # Each arm's pivot stands half a metre ahead of its axle and level with it.
+    # Each arm's pivot stands half a metre behind its axle and level with it.
     for name, offset in (("Arm_L", -1.5), ("Arm_R", 0.5)):
         arm = bpy.data.objects.new(name, None)
         arm.location = (0.0, offset, 0.0)

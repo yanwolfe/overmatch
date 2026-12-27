@@ -239,7 +239,7 @@ fn finish_side(
 /// terrain for a release period. There is no solver reseed or accumulated constraint error.
 ///
 /// Material-link or resample-index memory would smear features sideways as station counts change.
-/// Hull-local z stays stable while wheel Y articulates, so features advect through the grid with
+/// Hull-local z stays stable while the wheels swing, so features advect through the grid with
 /// terrain. Memory requires a z-monotone belly: end arcs fold z onto two branches with different
 /// normals/budgets. [`GROUND_FACING_EPS`] excludes sideways/upward faces; they pass raw depths in
 /// both drawing and budget and never write cells.

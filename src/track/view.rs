@@ -25,15 +25,17 @@ use bevy::world_serialization::WorldInstanceReady;
 use crate::construction::view::DrawnPieces;
 use crate::kind::{Kind, Look};
 use crate::render_policy::VisualScope;
+use crate::spec::RoadwheelSpec;
 use crate::tank::{Roadwheel, Tank, TrackSide, ViewNode};
 use crate::warm_up;
 
 use super::belt_draw::BeltAssets;
-use super::circles::{Lift, WrapCircles};
+use super::circles::{EndWheel, Lift, WrapCircles};
 use super::contact::forces::PROBE_REACH;
 use super::gear_phase::{GearFrame, hull_from_parent, spin_angle, sprocket_angle};
 use super::link_view::{self, BeltFrames, Stragglers};
 use super::oracle::{BlockField, DepthOracle, HullField};
+use super::rig_geom::nodes_field;
 use super::shadow_proxy::{self, ProxySide, ProxyStep};
 use super::side::Side;
 use super::sim::TrackDrive;
@@ -392,12 +394,12 @@ fn rebind_on_reinstance(
     commands.entity(ready.entity).remove::<TrackRig>();
 }
 
-/// Attach a [`TrackRig`] to every tank whose presentation is ready: it has its [`Look`], all
-/// roadwheel sim entities carry `ViewNode` links (i.e. `bind_tank_view` ran), and the sheet's
-/// sprocket, idler and swing-arm nodes are found in the GLB tree. Retries until then — no ordering
-/// coupling to the `WorldInstanceReady` observer. All numeric geometry (pitch, plate,
-/// sprocket/idler/wheel circles) comes from its own kind; the GLB scan only finds the entities to
-/// spin.
+/// Attach a [`TrackRig`] to every tank whose presentation is attached: it has its [`Look`], and its
+/// road wheels their `ViewNode` links (`bind_tank_view` ran). Until then it tries again each frame,
+/// with no ordering coupling to the `WorldInstanceReady` observer. The whole scene has landed by
+/// then, so a node of the running gear that it lacks is a bug, and panics. All numeric geometry
+/// (pitch, plate, sprocket/idler/wheel circles) comes from its own kind; the GLB scan only finds the
+/// entities to spin.
 #[expect(
     clippy::too_many_arguments,
     reason = "attaches a rig: tanks, hierarchy, names, wheels, transforms and the belt assets"
@@ -462,15 +464,11 @@ fn bind_track_rigs(
                 }
             }
         }
-        let [Some(sl), Some(sr)] = sprocket_view else {
-            continue;
+        let end_views = |wheel: EndWheel, views: [Option<Entity>; 2]| {
+            views.map(|view| view.unwrap_or_else(|| no_view_node(kind, nodes_field(wheel))))
         };
-        let [Some(il), Some(ir)] = idler_view else {
-            continue;
-        };
-        if side_wheels.iter().any(Vec::is_empty) {
-            continue;
-        }
+        let [sl, sr] = end_views(EndWheel::Sprocket, sprocket_view);
+        let [il, ir] = end_views(EndWheel::Idler, idler_view);
 
         // Capture each fixed node in its actual parent frame, before transform propagation.
         let frame_of = |node| {
@@ -504,16 +502,10 @@ fn bind_track_rigs(
                         .iter()
                         .find(|(_, _, _, row)| *row == station.row)
                         .unwrap_or_else(|| {
-                            panic!(
-                                "{}: roadwheels[{}] has no view node; repair the scene/spec correspondence",
-                                kind.file(), station.row
-                            )
+                            no_view_node(kind, &RoadwheelSpec::node_field(station.row))
                         });
                     let arm_view = arm_views[station.row].unwrap_or_else(|| {
-                        panic!(
-                            "{}: roadwheels[{}].arm has no view node; repair the scene/spec correspondence",
-                            kind.file(), station.row
-                        )
+                        no_view_node(kind, &RoadwheelSpec::arm_field(station.row))
                     });
                     RigWheel {
                         axle_rest,
@@ -576,6 +568,14 @@ fn bind_track_rigs(
             pieces: Default::default(),
         });
     }
+}
+
+/// The view scene of `kind` has landed without the node that its sheet names in `field`.
+fn no_view_node(kind: &Kind, field: &str) -> ! {
+    panic!(
+        "{}: {field} has no view node; repair the scene/spec correspondence",
+        kind.file()
+    )
 }
 
 /// Hang the belt's SHADOW CASTER on a freshly bound rig: one ribbon entity per side
@@ -736,7 +736,7 @@ fn drive_track_views(
             depth_m: |xz| {
                 (depths.as_ref()).map_or(0.0, |depths| depths.full_press_m(xz, pressure_kpa))
             },
-            max_sink_m: ride.droop().effective,
+            max_sink_m: ride.droop(),
         };
         let gather_m = kind.body().track_colliders().contact_radius() + gear.wheel_probes_m();
         hulls.clear();
@@ -1289,7 +1289,7 @@ mod tests {
                 .fold(f32::NEG_INFINITY, f32::max)
         }
         let (kind, geom) = fixture_gear();
-        let travel = kind.sheet().track.suspension.bump_stop;
+        let travel = (kind.running_gear().ride()).travel(Side::Right).rise();
         let face_offset = kind.running_gear().face_offset();
         let world = &mut World::new();
         let rig = fixture_rig(world, geom);

@@ -92,9 +92,9 @@ impl GripDetail {
 pub(crate) struct SuspensionViz {
     /// The at-rest route: the taut wrap at the pose Blender authored (orange). ON at boot.
     pub rest_route: bool,
-    /// The max-droop route: rest circles lowered by the static deflection (green).
+    /// The max-droop route: the wheels where their arms hang at full droop (green).
     pub droop_route: bool,
-    /// The max-compression route: rest circles raised by the bump stop (red).
+    /// The max-compression route: the wheels where their arms stand at the bump stop (red).
     pub compression_route: bool,
     /// The 3-column contact sampler, drawn on the droop route.
     pub grip: GripDetail,

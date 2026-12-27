@@ -13,6 +13,7 @@ use std::path::Path;
 use bevy::math::{Affine3A, Dir3, Vec2, Vec3};
 
 use crate::bake::TankBlueprint;
+use crate::spec::RoadwheelSpec;
 use crate::tank::TrackSide;
 use crate::track::route::build_route;
 use crate::track::side::{PerSide, Side};
@@ -39,33 +40,10 @@ const LOOP_CLOSURE_SHARE: f32 = 0.005;
 pub(crate) enum Pose {
     /// The loaded rest pose Blender models — wheels where the tank's weight settles them.
     Rest,
-    /// Fully extended: wheels lowered by the static deflection. The soft (droop) datum.
+    /// As low as the arms hang before the springs are out or the belt goes taut.
     Droop,
-    /// Fully compressed: wheels raised by the bump-stop. The hard (bottoming) datum.
+    /// At the bump stop.
     Compression,
-}
-
-/// Spring-requested and chain-permitted droop. The inextensible loop may go taut before full
-/// static deflection; the HUD carries both to show how much droop the chain removes.
-/// [`RigGeom::circles`] lowers the belly by `effective` for [`Pose::Droop`].
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) struct DroopTravel {
-    /// Spring static deflection `g/(2πf)²` (m) — the free-extension droop the springs alone reach.
-    /// UNCLAMPED: this is what the loop is being measured against, not what it permits.
-    pub spring: f32,
-    /// The droop actually reachable (m) = `min(spring, chain-bind droop)`. Equals `spring` when the
-    /// chain still has slack at full droop ([`DroopLimiter::Spring`]); strictly less when the chain
-    /// goes taut mid-stroke ([`DroopLimiter::Chain`]); `0` when the loop is too short to reach even
-    /// the loaded rest pose.
-    pub effective: f32,
-}
-
-impl DroopTravel {
-    /// True when the inextensible loop bound the droop before the springs reached free extension —
-    /// the belly is being held up by the track, not the springs.
-    pub fn chain_limited(&self) -> bool {
-        self.effective < self.spring
-    }
 }
 
 /// A suspension that one running gear can follow: its knobs, and the travel they give each side's
@@ -74,8 +52,8 @@ impl DroopTravel {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Ride {
     params: SuspensionParams,
-    /// The springs' own: their static deflection down, the bump stop up.
-    sprung: PerSide<Travel>,
+    /// The springs' own, either side's: their static deflection down, the bump stop up.
+    sprung: Travel,
     /// With the belt on, which may go taut before the springs are out ([`chain_droop`]).
     belted: PerSide<Travel>,
 }
@@ -90,17 +68,17 @@ impl Ride {
         *self.belted.get(side)
     }
 
-    /// The droop of the side that hangs lower, the common calibration/readout scale. Each side's
-    /// actual motion is its own [`Self::travel`].
-    pub(crate) fn droop(&self) -> DroopTravel {
-        Side::ALL
-            .map(|side| DroopTravel {
-                spring: self.sprung.get(side).droop(),
-                effective: self.travel(side).droop(),
-            })
+    /// The droop (m) of the side that hangs lower, for what takes one scale from both. Each side
+    /// moves by its own [`Self::travel`].
+    pub(crate) fn droop(&self) -> f32 {
+        (Side::ALL.map(|side| self.travel(side).droop()))
             .into_iter()
-            .max_by(|a, b| a.effective.total_cmp(&b.effective))
-            .expect("a rig has two sides")
+            .fold(0.0, f32::max)
+    }
+
+    /// Whether the belt goes taut before the springs are out, even on the side that hangs lower.
+    pub(crate) fn chain_limited(&self) -> bool {
+        self.droop() < self.sprung.droop()
     }
 }
 
@@ -222,6 +200,14 @@ pub(crate) enum RigFault {
     },
 }
 
+/// The sheet field that names an end wheel's two nodes, as a finding quotes it.
+pub(super) fn nodes_field(wheel: EndWheel) -> &'static str {
+    match wheel {
+        EndWheel::Sprocket => "track.sprocket.nodes",
+        EndWheel::Idler => "track.idler.nodes",
+    }
+}
+
 /// The sheet field that sizes a wheel's circle, for a refusal to name.
 fn size_field(role: WrapRole) -> &'static str {
     match role {
@@ -297,7 +283,8 @@ impl std::fmt::Display for RigFault {
                 asked: [droop, bump_stop],
             } => write!(
                 f,
-                "roadwheels[{row}].arm: this {side:?} arm carries its axle less than {down} m below rest and {up} m above it, and the suspension asks for {droop} m and {bump_stop} m; move the arm's pivot farther ahead of or behind the axle, or correct track.suspension.ride_frequency or track.suspension.bump_stop"
+                "{}: this {side:?} arm carries its axle less than {down} m below rest and {up} m above it, and the suspension asks for {droop} m and {bump_stop} m; move the arm's pivot farther ahead of or behind the axle, or correct track.suspension.ride_frequency or track.suspension.bump_stop",
+                RoadwheelSpec::arm_field(*row)
             ),
             Self::CrossingWheels {
                 side,
@@ -426,15 +413,15 @@ impl RigGeom {
         let gear = |side: Side| -> Result<_, RigFault> {
             // The sheet's field and node name for an end wheel, as every refusal quotes them.
             let declared = |wheel| {
-                let (field, nodes) = match wheel {
-                    EndWheel::Sprocket => ("track.sprocket.nodes", &track.sprocket.nodes),
-                    EndWheel::Idler => ("track.idler.nodes", &track.idler.nodes),
+                let nodes = match wheel {
+                    EndWheel::Sprocket => &track.sprocket.nodes,
+                    EndWheel::Idler => &track.idler.nodes,
                 };
                 let name = match side {
                     Side::Left => &nodes.left,
                     Side::Right => &nodes.right,
                 };
-                (field, name)
+                (nodes_field(wheel), name)
             };
             let centre = |wheel| -> Result<Vec2, RigFault> {
                 let (field, name) = declared(wheel);
@@ -546,7 +533,7 @@ impl RigGeom {
             if !build_route(rest, self.belt_len()).total().is_finite() {
                 return Err(RigFault::NonfiniteGeometry { side });
             }
-            let window = window_of(rest, self.pitch, self.link_count, *ride.sprung.get(side));
+            let window = window_of(rest, self.pitch, self.link_count, ride.sprung);
             if window.limiter == DroopLimiter::Impossible {
                 return Err(RigFault::ShortLoop {
                     side,
@@ -580,7 +567,7 @@ impl RigGeom {
             derive::static_deflection(params.ride_frequency),
             params.bump_stop,
         ];
-        let sprung = |side: Side| -> Result<Travel, RigFault> {
+        let admitted = |side: Side| -> Result<Travel, RigFault> {
             let rest = self.rest.get(side);
             let travel = (rest.travel(asked[0], asked[1])).map_err(|fault| match fault {
                 TravelFault::Reach { station, down, up } => RigFault::ArmReach {
@@ -600,15 +587,11 @@ impl RigGeom {
                 None => Ok(travel),
             }
         };
-        let sprung = PerSide::new(sprung(Side::Left)?, sprung(Side::Right)?);
+        // The springs ask both sides for the one travel.
+        let [sprung, _] = [admitted(Side::Left)?, admitted(Side::Right)?];
         let belted = |side: Side| {
-            let travel = *sprung.get(side);
-            travel.belted(chain_droop(
-                self.rest.get(side),
-                self.pitch,
-                self.link_count,
-                travel,
-            ))
+            let rest = self.rest.get(side);
+            sprung.belted(chain_droop(rest, self.pitch, self.link_count, sprung))
         };
         Ok(Ride {
             params,
@@ -620,10 +603,9 @@ impl RigGeom {
     /// The sheet field that says where a wheel of `side` stands and swings, for a refusal to name.
     fn place_field(&self, side: Side, role: WrapRole) -> String {
         match role {
-            WrapRole::End(EndWheel::Sprocket) => "track.sprocket.nodes".to_owned(),
-            WrapRole::End(EndWheel::Idler) => "track.idler.nodes".to_owned(),
+            WrapRole::End(wheel) => nodes_field(wheel).to_owned(),
             WrapRole::RoadWheel(station) => {
-                format!("roadwheels[{}].arm", self.stations.get(side)[station].row)
+                RoadwheelSpec::arm_field(self.stations.get(side)[station].row)
             }
         }
     }
@@ -771,17 +753,11 @@ impl RigGeom {
         self.side_plane_x(side) + side.sign() * self.shoe_center_offset()
     }
 
-    /// Where this rig's `link_count` sits in the feasible window on the suspension `ride`.
-    /// Right-side diagnostic for the sandbox panel. Admission validates both sides independently.
+    /// Where this rig's `link_count` sits in `side`'s feasible window on the suspension `ride`.
     #[cfg(any(feature = "dev_ui", test))]
-    pub(crate) fn link_window(&self, ride: &Ride) -> LinkWindow {
-        let side = Side::Right;
-        window_of(
-            self.rest.get(side),
-            self.pitch,
-            self.link_count,
-            *ride.sprung.get(side),
-        )
+    pub(crate) fn link_window(&self, side: Side, ride: &Ride) -> LinkWindow {
+        let rest = self.rest.get(side);
+        window_of(rest, self.pitch, self.link_count, ride.sprung)
     }
 
     /// Per-circle hinge demand, front→rear, compared directly with authored usable articulation.
@@ -895,14 +871,16 @@ pub(crate) struct RoadStation {
     pub row: usize,
     /// Its hull-local axle, keeping the node's own lateral `x` rather than the track's median plane.
     pub centre: Vec3,
-    /// What its swing arm turns about, in the side plane `(z, y)`: the arm node's own origin.
-    pivot: Vec2,
     pub tread: crate::spec::WheelTread,
 }
 
-/// One side's road wheels in declaration order, each composed through the full authored parent
+/// One side's road wheels in declaration order, each with what its swing arm turns about, in the side
+/// plane `(z, y)`: the arm node's own origin. Each is composed through the full authored parent
 /// chain; scaled construction groups refuse before running gear is published.
-fn road_stations(blueprint: &TankBlueprint, side: Side) -> Result<Vec<RoadStation>, RigFault> {
+fn road_stations(
+    blueprint: &TankBlueprint,
+    side: Side,
+) -> Result<Vec<(RoadStation, Vec2)>, RigFault> {
     blueprint
         .spec
         .roadwheels
@@ -910,39 +888,40 @@ fn road_stations(blueprint: &TankBlueprint, side: Side) -> Result<Vec<RoadStatio
         .enumerate()
         .filter(|(_, wheel)| wheel.side == track_side(side))
         .map(|(row, wheel)| {
-            let origin = |node: &str, field: &str| {
+            let origin = |node: &str, field: String| {
                 let index = *blueprint
                     .geometry
                     .by_name
                     .get(node)
                     .expect("the bake resolves every node a road wheel declares");
-                axle_position(blueprint, index, &format!("roadwheels[{row}].{field}"))
+                axle_position(blueprint, index, &field)
             };
-            let pivot = origin(&wheel.arm, "arm")?;
-            Ok(RoadStation {
+            let pivot = origin(&wheel.arm, RoadwheelSpec::arm_field(row))?;
+            let station = RoadStation {
                 row,
-                centre: origin(&wheel.node, "node")?,
-                pivot: Vec2::new(pivot.z, pivot.y),
+                centre: origin(&wheel.node, RoadwheelSpec::node_field(row))?,
                 tread: wheel.tread.clone(),
-            })
+            };
+            Ok((station, Vec2::new(pivot.z, pivot.y)))
         })
         .collect()
 }
 
-/// Order one side's wheels, each road wheel at the pin-line radius of its own tread.
+/// Order one side's wheels, each road wheel at the pin-line radius of its own tread and hung from the
+/// pivot beside it.
 fn side_gear(
     model: &DerivedModel,
     sprocket: (Vec2, f32),
     idler: (Vec2, f32),
-    stations: Vec<RoadStation>,
+    stations: Vec<(RoadStation, Vec2)>,
 ) -> Result<(WrapCircles, Vec<RoadStation>), NotAnEnd> {
     let wheels = stations
         .into_iter()
-        .map(|station| {
+        .map(|(station, pivot)| {
             let wheel = SprungWheel {
                 axle: Vec2::new(station.centre.z, station.centre.y),
                 radius: derive::pin_line_radius(station.tread.radius, model.pin_to_inner),
-                pivot: station.pivot,
+                pivot,
             };
             (wheel, station)
         })
@@ -1424,7 +1403,6 @@ mod tests {
         let station = |centre, radius, spans| RoadStation {
             row: 0,
             centre,
-            pivot: Vec2::ZERO,
             tread: crate::spec::WheelTread { radius, spans },
         };
         rig.stations = PerSide::new(
@@ -1500,7 +1478,7 @@ mod tests {
             ride_frequency: 0.6,
             ..SuspensionParams::default()
         };
-        let side = Side::Right; // The side the window reads.
+        let side = Side::Right;
         let ridden = |n: usize| {
             let rig = synthetic_rig(20, n);
             let ride = rig.ride(p).expect("the fixture's arms reach the droop");
@@ -1508,7 +1486,7 @@ mod tests {
         };
         let window = |n: usize| {
             let (rig, ride) = ridden(n);
-            rig.link_window(&ride)
+            rig.link_window(side, &ride)
         };
         let w = window(97);
 
@@ -1526,7 +1504,7 @@ mod tests {
         assert_eq!(window(n).limiter, DroopLimiter::Chain);
 
         let (rig, ride) = ridden(n);
-        let (sprung, belted) = (*ride.sprung.get(side), ride.travel(side));
+        let (sprung, belted) = (ride.sprung, ride.travel(side));
         assert_eq!(sprung.droop(), derive::static_deflection(p.ride_frequency));
         // Strictly clamped, but the belly still reaches SOME droop at this count.
         assert!(
@@ -1617,27 +1595,21 @@ mod tests {
     /// Spring counts retain full static deflection without chain limitation.
     #[test]
     fn the_clamped_droop_is_never_negative() {
+        let side = Side::Right;
         let ridden = |n: usize| {
             let rig = synthetic_rig(20, n);
             let ride = (rig.ride(SuspensionParams::default())).expect("the arms reach the droop");
-            (rig.link_window(&ride), ride)
+            (rig.link_window(side, &ride), ride)
         };
         let base = synthetic_rig(20, 97);
         let (window, ride) = ridden(base.link_count);
-        let sprung = posed(
-            base.rest.get(Side::Right),
-            Pose::Droop,
-            *ride.sprung.get(Side::Right),
-        );
+        let sprung = posed(base.rest.get(side), Pose::Droop, ride.sprung);
         let spring_count = (build_route(&sprung, 0.0).total() / base.pitch).ceil() as usize;
 
         let mut spring_limited = 0;
         for n in window.n_min.saturating_sub(1)..=spring_count + 1 {
             let (window, ride) = ridden(n);
-            let (droop, spring) = (
-                ride.travel(Side::Right).droop(),
-                ride.sprung.get(Side::Right).droop(),
-            );
+            let (droop, spring) = (ride.travel(side).droop(), ride.sprung.droop());
             if window.limiter == DroopLimiter::Spring {
                 spring_limited += 1;
                 assert_eq!(droop, spring, "spring-limited n={n} hangs on its springs");
@@ -1654,7 +1626,7 @@ mod tests {
         // exactly zero rather than going negative.
         let (short, ride) = ridden(window.n_min - 1);
         assert_eq!(short.limiter, DroopLimiter::Impossible);
-        assert_eq!(ride.travel(Side::Right).droop(), 0.0);
+        assert_eq!(ride.travel(side).droop(), 0.0);
     }
 
     /// Synthetic circles with the road wheels clearly the lowest, so the belly and taut perimeter
@@ -1721,14 +1693,16 @@ mod tests {
         let sprocket = derive::sprocket_pitch_radius(model.pitch, teeth);
         let gear = Side::ALL.map(|side| {
             let stations = (declared[side.index()].into_iter().enumerate())
-                .map(|(row, (z, radius))| RoadStation {
-                    row,
-                    centre: declared_axle(row, z),
-                    pivot: declared_pivot(side, row, z),
-                    tread: crate::spec::WheelTread {
-                        radius,
-                        spans: vec![(-0.1, 0.1)],
-                    },
+                .map(|(row, (z, radius))| {
+                    let station = RoadStation {
+                        row,
+                        centre: declared_axle(row, z),
+                        tread: crate::spec::WheelTread {
+                            radius,
+                            spans: vec![(-0.1, 0.1)],
+                        },
+                    };
+                    (station, declared_pivot(side, row, z))
                 })
                 .collect();
             side_gear(
@@ -1763,7 +1737,7 @@ mod tests {
             short.admit(SuspensionParams::default()),
             Err(RigFault::ShortLoop { .. })
         ));
-        let most = valid.link_window(&ride).n_max;
+        let most = valid.link_window(Side::Right, &ride).n_max;
         for links in valid.link_count..=most {
             let rig = synthetic_rig(20, links);
             let built = build_route(rig.rest.get(Side::Right), rig.belt_len()).total();

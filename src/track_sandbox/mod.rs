@@ -1223,13 +1223,14 @@ fn retune(
 fn loop_readout(kind: &Kind) -> String {
     let gear = kind.running_gear();
     let (geom, ride) = (gear.geometry(), gear.ride());
-    let window = geom.link_window(ride);
+    let side = Side::Right;
+    let window = geom.link_window(side, ride);
     format!(
-        "{} links = {:.3} m loop vs a {:.3} m rest wrap (slack {:+.3} m, {:?}-limited; n_min {}, \
+        "{} links = {:.3} m loop vs a {:.3} m {side:?} rest wrap (slack {:+.3} m, {:?}-limited; n_min {}, \
          n_droop {}, n_max {})",
         geom.link_count,
         geom.belt_len(),
-        geom.taut_perimeter(Side::Right, Pose::Rest, ride),
+        geom.taut_perimeter(side, Pose::Rest, ride),
         window.slack_rest,
         window.limiter,
         window.n_min,

@@ -207,6 +207,18 @@ pub struct RoadwheelSpec {
     pub(crate) spin_inertia_kgm2: Sourced<f32>,
 }
 
+/// The sheet fields that name a road wheel's nodes, by its row in `roadwheels`, as a finding quotes
+/// them.
+impl RoadwheelSpec {
+    pub(crate) fn node_field(row: usize) -> String {
+        format!("roadwheels[{row}].node")
+    }
+
+    pub(crate) fn arm_field(row: usize) -> String {
+        format!("roadwheels[{row}].arm")
+    }
+}
+
 /// A wheel's contact circle and the lateral spans of its tread, relative to its authored axle.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -1835,12 +1847,10 @@ impl TankSpec {
                 .map(|node| at(NodeRole::ShadowProxy, node, "shadow_proxies".to_owned())),
         );
         for (index, wheel) in self.roadwheels.iter().enumerate() {
-            for (role, part, node) in [
-                (NodeRole::Roadwheel, "node", &wheel.node),
-                (NodeRole::SwingArm, "arm", &wheel.arm),
-            ] {
-                references.push(at(role, node, format!("roadwheels[{index}].{part}")));
-            }
+            let node_field = RoadwheelSpec::node_field(index);
+            references.push(at(NodeRole::Roadwheel, &wheel.node, node_field));
+            let arm_field = RoadwheelSpec::arm_field(index);
+            references.push(at(NodeRole::SwingArm, &wheel.arm, arm_field));
         }
         let shoes = &self.track.shoes;
         for (index, shoe) in shoes.iter().enumerate() {
