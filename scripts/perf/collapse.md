@@ -60,7 +60,8 @@ A run brings its own houses. A schedule or a pass names a kind of construction
 ground in the played map's data (`scripts/perf/ground.py`: free, firm, level, never uphill), stands
 them there in a copy of the map under `--out/game`, adding them and taking nothing away, and starts the
 server and its clients on that copy. A map without such ground is refused, naming the length, width
-and count it lacks. A price holds only for the map it was taken on: each result carries the copy's
+and count it lacks, or how many metres slopes would carry a tank, which nobody steers, past its
+construction. A price holds only for the map it was taken on: each result carries the copy's
 name and digest, and numbers of two digests are not compared.
 
 A ram pass file (`ram*.json`) is one `kind` met on one line, at each of its named `contacts`.

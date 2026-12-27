@@ -133,6 +133,24 @@ class Ground(unittest.TestCase):
             self.assertLess(ahead(start)[1], -0.99, "downhill, toward -Z")
         self.assertEqual(starts, ground.Stage(drawn).tanks(8, 60), "the same words, the same numbers")
 
+    def test_a_run_up_lies_where_slopes_carry_a_tank_nobody_steers_no_further_than_its_house_leaves_room(self):
+        """A slope across the way turns a tank downhill, so far more over a long run-up than a short one, and
+        the house stands further out on one side of its line than on the other. Fixture: turf 60 m wide
+        between mud, so that every way lies along Z, tilted along X by a slope that carries a tank 2.4 m
+        off in 100 m: more than half the 3.9 m to the hut's left, less than half the 5.9 m to its right."""
+        tilted = lambda slope: ground.Stage(land(Path(directory), lambda x, z: 30 + slope * x,  # noqa: E731
+                                                 lambda x, z: "turf" if abs(x) < 30 else "mud", huts=((600, 600),)))
+        for slope in (0.0145, -0.0145):
+            with tempfile.TemporaryDirectory() as directory:
+                start, = tilted(slope).tanks_into("hut", 1, 100, 0, 0, 120)
+                right = -ahead(start)[1]
+                self.assertLess(right * slope, 0, "downhill to its right")
+        with tempfile.TemporaryDirectory() as directory:
+            stage = tilted(0.0145)
+            self.assertEqual(len(stage.tanks_into("hut", 1, 50, 0, 0, 120)), 1)
+            with self.assertRaisesRegex(ground.NoGround, r"after 200 m: .* at best \d\.\d m further off its line"):
+                stage.tanks_into("hut", 1, 200, 0, 0, 220)
+
     def test_ground_the_map_does_not_have_is_refused_naming_it(self):
         """No other place is put in its stead: the operator reads what the map lacks."""
         stage = ground.Stage(land(self.root, earth=lambda x, z: "turf" if x < -700 else "mud"))
