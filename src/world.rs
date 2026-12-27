@@ -288,22 +288,21 @@ pub(crate) fn spawn_environment(
         // `view_shadow` is the baked terrain shadow, made exactly where the window is.
         let mut view_shadow = None;
         if !windows.is_empty() {
-            // The BASE ground surface pack (`terrain_surface`; Poly Haven, CC0, see the pack
-            // folder's `cc.txt`), world-space tiled by the mesh's UVs at its authored metres.
-            let base = &crate::terrain_surface::surface().base;
-            let mut load = |path: &str, encoding| {
-                required_map(&asset_server, &mut loads, path, encoding, MapTiling::Repeat)
+            // The ground's packs (`terrain_surface`; Poly Haven, CC0, see each pack folder's
+            // `cc.txt`), one 2D array per kind of map, tiled in world space by the mesh's UVs.
+            use crate::terrain_blend::PackMap;
+            let mut load = |map: PackMap, encoding| {
+                required_map(
+                    &asset_server,
+                    &mut loads,
+                    &map.asset(),
+                    encoding,
+                    MapTiling::Repeat,
+                )
             };
-            use crate::terrain_surface::PackMap;
-            let diffuse = load(&base.map_path(PackMap::Albedo), MapEncoding::Srgb);
-            let normal = load(&base.map_path(PackMap::Normal), MapEncoding::Linear);
-            let arm = load(&base.map_path(PackMap::Arm), MapEncoding::Linear);
-            // The three BLENDED packs, one 2D array per map type, plus the map's own weight mask
-            // (`terrain_blend` — layer order is the mask's channel order).
-            use crate::terrain_blend::{LAYER_ARM_PATH, LAYER_NORMAL_PATH, LAYER_TEXTURE_PATH};
-            let layer_albedo = load(LAYER_TEXTURE_PATH, MapEncoding::Srgb);
-            let layer_normal = load(LAYER_NORMAL_PATH, MapEncoding::Linear);
-            let layer_arm = load(LAYER_ARM_PATH, MapEncoding::Linear);
+            let pack_albedo = load(PackMap::Albedo, MapEncoding::Srgb);
+            let pack_normal = load(PackMap::Normal, MapEncoding::Linear);
+            let pack_arm = load(PackMap::Arm, MapEncoding::Linear);
             // The same heightfield supplies the baked sun shadow every receiver binds, so it is
             // installed before any of their materials is made. Terrain geometry does not also cast
             // into the cascades.
@@ -323,23 +322,8 @@ pub(crate) fn spawn_environment(
             let prints = crate::track_prints::images(&mut images);
             let material = terrain_materials.add(crate::terrain_blend::TerrainMaterial {
                 base: StandardMaterial {
-                    base_color_texture: Some(diffuse),
-                    // `nor_gl` is the OpenGL convention (+Y green points UP in tangent space) —
-                    // what bevy and glTF expect, so NO flip. The pack's `nor_dx` sibling would
-                    // need this `true`; picking the wrong one inverts every bump into a dent under
-                    // a low sun, which is why the file name carries the convention.
-                    normal_map_texture: Some(normal),
-                    // glTF ORM packing — R = ambient occlusion, G = roughness, B = metallic. Poly
-                    // Haven's `arm` IS that layout, so ONE image feeds both slots bevy reads it
-                    // through (occlusion takes R, metallic-roughness takes G/B).
-                    occlusion_texture: Some(arm.clone()),
-                    metallic_roughness_texture: Some(arm),
-                    // The shader MULTIPLIES these factors into the map (`perceptual_roughness *=
-                    // mr.g`, `metallic *= mr.b` — bevy_pbr's `pbr_fragment.wesl`), so 1.0 passes
-                    // the roughness map through unscaled (the old 0.95 would have darkened every
-                    // value). Metallic stays 0.0 rather than 1.0: the pack's B channel is all-zero
-                    // (checked on import), so the render is identical either way, and hard-zero
-                    // keeps a dielectric ground from turning to metal on a pack swap.
+                    // The shader multiplies this into every pack's roughness, so 1.0 passes the maps
+                    // through. No pack's metallic channel is read: no ground is metal.
                     perceptual_roughness: 1.0,
                     metallic: 0.0,
                     ..default()
@@ -350,9 +334,9 @@ pub(crate) fn spawn_environment(
                         .map(|ablate| ablate.terrain_ablate())
                         .unwrap_or_default(),
                     params: crate::terrain_blend::params(map, &ground),
-                    layer_albedo,
-                    layer_normal,
-                    layer_arm,
+                    pack_albedo,
+                    pack_normal,
+                    pack_arm,
                     masks,
                     prints_near: prints.near.clone(),
                     prints_world: prints.world.clone(),
@@ -370,12 +354,10 @@ pub(crate) fn spawn_environment(
                 ground,
             );
             info!(
-                "terrain surface: base pack {} every {} m, masks {} at {:?}, blend layers {}",
-                base.pack,
-                base.authored_m,
+                "terrain surface: masks {} at {:?}, packs {}",
                 map.masks_asset(),
                 map.masks_resolution,
-                crate::terrain_blend::layer_census(),
+                crate::terrain_blend::pack_census(),
             );
             // The ONE-SURFACE invariant (terrain_grid module doc): the drawn ground is built
             // from the grid's own samples with the collider's own cell diagonal — identical
@@ -754,29 +736,24 @@ mod tests {
             world.resource::<Assets<crate::construction_surface::ConstructionMaterial>>();
         let (_, ground) = grounds.iter().next().expect("the ground's material");
         let (_, wall) = constructions.iter().next().expect("the walls' material");
-        let standard = |base: &StandardMaterial| {
-            [
-                &base.base_color_texture,
-                &base.normal_map_texture,
-                &base.occlusion_texture,
-                &base.metallic_roughness_texture,
-            ]
-            .map(|map| map.clone().expect("a pack fills every slot"))
-        };
-        let (layers, secondary) = (&ground.extension, &wall.extension);
+        let primary = [
+            &wall.base.base_color_texture,
+            &wall.base.normal_map_texture,
+            &wall.base.occlusion_texture,
+            &wall.base.metallic_roughness_texture,
+        ]
+        .map(|map| map.clone().expect("a pack fills every slot"));
+        let (packs, secondary) = (&ground.extension, &wall.extension);
         let extensions = [
-            &layers.layer_albedo,
-            &layers.layer_normal,
-            &layers.layer_arm,
+            &packs.pack_albedo,
+            &packs.pack_normal,
+            &packs.pack_arm,
             &secondary.secondary_albedo,
             &secondary.secondary_normal,
             &secondary.secondary_arm,
             &secondary.twigs,
         ];
-        let worn = standard(&ground.base)
-            .into_iter()
-            .chain(standard(&wall.base))
-            .chain(extensions.map(Handle::clone));
+        let worn = primary.into_iter().chain(extensions.map(Handle::clone));
         let loads = &world.resource::<PresentationLoads>().0;
         for map in worn {
             assert!(

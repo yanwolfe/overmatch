@@ -18,14 +18,14 @@ MASKS = "terrain_masks.png"
 FULL = 65535
 
 
-def write(folder, drawing, source, standing, grounds):
-    """Writes the heights, the masks, the objects, the kinds and the player's map. `source` is the
-    drawing's file name."""
+def write(folder, drawing, source, standing, painted):
+    """Writes the heights, the masks (`painted`), the objects, the kinds and the player's map.
+    `source` is the drawing's file name."""
     heights = encode(standing.heights, drawing.map.height_span_m)
     (folder / "derived").mkdir(parents=True, exist_ok=True)
     Image.fromarray(heights).save(folder / HEIGHTS)
     Image.fromarray(map_picture(heights)).save(folder / "derived/map_ui.png")
-    Image.fromarray(masks(drawing.masks, grounds)).save(folder / MASKS)
+    Image.fromarray(painted).save(folder / MASKS)
     (folder / "level.json").write_text(json.dumps(level(drawing, standing), indent=1))
     (folder / "prototypes.ron").write_text(prototypes(drawing, source))
 

@@ -1,11 +1,10 @@
 #!/bin/sh
 # encode-terrain-ktx2.sh — re-encode the surface packs into the KTX2 files the game actually ships:
-# the terrain's (`assets/terrain/<pack>/<pack>_*.ktx2`, `assets/terrain/blend/blend_*.ktx2`), the
-# scatter constructions' (`assets/constructions/<pack>/<pack>_*.ktx2`) and the Garage's
-# (`assets/garage/<pack>/<pack>_*.ktx2`).
+# the played map's ground (`assets/maps/<id>/derived/ground_*.ktx2`), the scatter constructions'
+# (`assets/constructions/<pack>/<pack>_*.ktx2`) and the Garage's (`assets/garage/<pack>/<pack>_*.ktx2`).
 #
-# WHY KTX2 AND NOT PNG/JPG: bevy's PNG/JPG loaders produce a texture with ONE mip level. A 4k
-# ground texture tiled every 8 m, sampled at grazing angles across the whole horizon, then misses
+# WHY KTX2 AND NOT PNG/JPG: bevy's PNG/JPG loaders produce a texture with ONE mip level. A ground
+# texture tiled every few metres, sampled at grazing angles across the whole horizon, then misses
 # the texture cache on nearly every fetch — the measured 30 fps. KTX2 carries a full mip chain AND
 # GPU block compression (UASTC 4x4, transcoded at load to ASTC 4x4 on Apple Silicon / BC7 on
 # desktop GPUs — both 8 bpp, vs 32 bpp for the uncompressed RGBA8 upload).
@@ -14,25 +13,31 @@
 # Poly Haven's CDN into $TERRAIN_SRC (default ~/Downloads/overmatch-terrain-src) and reuses
 # whatever is already there. Everything is CC0 — see each pack's `cc.txt` in the asset folder.
 #
-#   usage: scripts/encode-terrain-ktx2.sh [pack | blend ...]   (default: everything below)
+#   usage: scripts/encode-terrain-ktx2.sh [pack | ground ...]   (default: everything below)
 #   needs: basisu (brew install basis_universal), magick (only for 16-bit source normalization),
 #          python3 (reads the ground's packs from the played map's `surface.ron`)
 #
 # TWO CUTS, ONE CODEC POLICY. A pack named alone is cut as three standalone maps into its own
-# folder. `blend` cuts the SAME three map types as 2D ARRAYS whose layers are the surface's layers
-# in order — one array per map type, because the blend material's texture slots are the constraint:
-# nine separate bindings do not fit beside bevy's PBR bind group, three array bindings do. Naming
-# any layer pack selects `blend`, since a layer cannot be cut on its own.
+# folder. `ground` cuts the SAME three map types as 2D ARRAYS holding the map's four packs, the base
+# and then the layers — one array per map type, because the ground material's texture slots are the
+# constraint: twelve separate bindings do not fit beside bevy's PBR bind group, three array bindings
+# do. A slice cannot be cut on its own. Run it when the packs of the map's `surface.ron`, or their
+# order, change.
 #
 #   pack                                res   source
-#   the surface's base                  4096  4k
-#   each of the surface's layers        2048  4k  one slice of the blend arrays
+#   each of the ground's four           2048  4k  one slice of the ground's arrays
 #   brick_wall_006                      1024  2k  the primary construction lane (visuals.ron "brick")
 #   dark_planks                         1024  2k  the secondary construction lane (visuals.ron "dark_planks")
 #   concrete_floor_damaged_01           2048  4k  the Garage's floor (scripts/garage/parts.py)
 #   whitewashed_brick                   1024  2k  the Garage's walls (scripts/garage/parts.py)
 #
 # Every pack's albedo ships as Poly Haven's `diff`.
+#
+# A ground pack is cut at 2048²: a scan 1.3 to 2 m wide then has 1000 to 1600 texels a metre. A view
+# 1440 lines high and 45 degrees tall (the commander's, assets/ui/camera.ron) draws that many pixels a
+# metre on ground 1.1 to 1.7 m from the eye, nearer than a camera above a tank comes (DERIVED). At
+# 4096² the four would take 256 MB of video memory in place of 64 (DERIVED: 8 bits a texel, a third
+# more for the mips) for detail no view shows. A scan many metres wide would need the texels.
 #
 # A construction pack is cut at 1024²: a house face spans metres, not a horizon, and the LOW preset's
 # GPU is a GTX 1650-class part. A 1024² cut comes from 2k masters: two master texels per shipped
@@ -43,31 +48,25 @@ cd "$(git rev-parse --show-toplevel)"
 SRC="${TERRAIN_SRC:-$HOME/Downloads/overmatch-terrain-src}"
 CDN="https://dl.polyhaven.org/file/ph-assets/Textures"
 
-# The ground's packs, from their owner, the `surface.ron` of the map the game plays (`src/map.rs`):
-# its base, or its layers in the mask's channel order, which is the order the blend's `-file`
-# arguments are passed in below.
-SURFACE="assets/maps/$(sed -n 's/^pub(crate) const MAP_ID: &str = "\(.*\)";$/\1/p' src/map.rs)/surface.ron"
-surface_packs() {
-    python3 -I - "$SURFACE" "$1" <<'PY'
+# The folder of the map the game plays, and its ground's packs from their owner, `surface.ron`, in the
+# order of the arrays' slices (`terrain_surface::TerrainSurface::packs`): the base, then the layers.
+MAP_DIR="assets/maps/$(sed -n 's/^pub(crate) const MAP_ID: &str = "\(.*\)";$/\1/p' src/map.rs)"
+GROUND_PACKS="$(python3 -I - "$MAP_DIR/surface.ron" <<'PY'
 import sys
 sys.path.insert(0, "scripts/prop")
 import ron
 surface = ron.load(sys.argv[1])
-packs = [surface["base"]] if sys.argv[2] == "base" else surface["layers"]
-print(" ".join(pack["pack"] for pack in packs))
+print(" ".join(pack["pack"] for pack in [surface["base"], *surface["layers"]]))
 PY
-}
-BASE_PACK="$(surface_packs base)"
-LAYER_PACKS="$(surface_packs layers)"
-BLEND_DIR="assets/terrain/blend"
-BLEND_RES=2048
+)"
+GROUND_RES=2048
 
 # The packs cut as standalone maps, each as `pack:texels`: the scatter constructions' into
 # `assets/constructions/<pack>/`, the Garage's into `assets/garage/<pack>/`.
 BUILDING_PACKS="brick_wall_006:1024 dark_planks:1024"
 GARAGE_PACKS="concrete_floor_damaged_01:2048 whitewashed_brick:1024"
 
-TARGETS="${*:-$BASE_PACK blend $(echo "$BUILDING_PACKS $GARAGE_PACKS" | sed 's/:[0-9]*//g')}"
+TARGETS="${*:-ground $(echo "$BUILDING_PACKS $GARAGE_PACKS" | sed 's/:[0-9]*//g')}"
 
 command -v basisu >/dev/null || { echo "need basisu: brew install basis_universal" >&2; exit 1; }
 mkdir -p "$SRC"
@@ -170,8 +169,8 @@ encode_pack() {
     elif res="$(size_in "$pack" "$GARAGE_PACKS")"; then
         out="assets/garage/$pack"
     else
-        out="assets/terrain/$pack"
-        res=4096
+        echo "unknown target: $pack" >&2
+        exit 1
     fi
     mkdir -p "$out"
     stage_sources "$pack"
@@ -181,47 +180,35 @@ encode_pack() {
     echo "ktx2  ▸ $pack at ${res}² — $(du -ch "$out"/*.ktx2 | tail -1 | cut -f1)"
 }
 
-# The three blend arrays: one per map type, $LAYER_PACKS as layers 0..n in that order.
-encode_blend() {
-    mkdir -p "$BLEND_DIR"
+# The ground's three arrays: one per map type, $GROUND_PACKS as slices 0..3 in that order.
+encode_ground() {
+    out="$MAP_DIR/derived"
+    mkdir -p "$out"
     albedo_sources=""
     nor_sources=""
     arm_sources=""
-    for pack in $LAYER_PACKS; do
+    for pack in $GROUND_PACKS; do
         stage_sources "$pack"
         albedo_sources="$albedo_sources $(source_of "$pack" diff jpg)"
         nor_sources="$nor_sources $(source_of "$pack" nor_gl png)"
         arm_sources="$arm_sources $(source_of "$pack" arm png)"
     done
     # shellcheck disable=SC2086
-    encode albedo "$BLEND_RES" "$BLEND_DIR/blend_diff.ktx2" $albedo_sources
+    encode albedo "$GROUND_RES" "$out/ground_diff.ktx2" $albedo_sources
     # shellcheck disable=SC2086
-    encode nor_gl "$BLEND_RES" "$BLEND_DIR/blend_nor_gl.ktx2" $nor_sources
+    encode nor_gl "$GROUND_RES" "$out/ground_nor_gl.ktx2" $nor_sources
     # shellcheck disable=SC2086
-    encode arm "$BLEND_RES" "$BLEND_DIR/blend_arm.ktx2" $arm_sources
-    echo "ktx2  ▸ blend arrays at ${BLEND_RES}², layers: $LAYER_PACKS —" \
-        "$(du -ch "$BLEND_DIR"/*.ktx2 | tail -1 | cut -f1)"
+    encode arm "$GROUND_RES" "$out/ground_arm.ktx2" $arm_sources
+    echo "ktx2  ▸ the ground at ${GROUND_RES}², slices: $GROUND_PACKS —" \
+        "$(du -ch "$out"/ground_*.ktx2 | tail -1 | cut -f1)"
 }
 
-blend=""
-packs=""
 for target in $TARGETS; do
-    case " $LAYER_PACKS blend " in
-        *" $target "*) blend=yes; continue ;;
+    case "$target" in
+        ground) encode_ground ;;
+        *)      encode_pack "$target" ;;
     esac
-    if [ "$target" != "$BASE_PACK" ] &&
-        ! size_in "$target" "$BUILDING_PACKS $GARAGE_PACKS" >/dev/null; then
-        echo "unknown target: $target" >&2
-        exit 1
-    fi
-    packs="$packs $target"
 done
-for pack in $packs; do
-    encode_pack "$pack"
-done
-if [ -n "$blend" ]; then
-    encode_blend
-fi
 
 # NO -y_flip anywhere: basisu leaves row order alone, so the encoded texture matches the source
 # PNG's top-down order exactly as bevy's PNG path did. Flipping would mirror the normal map's

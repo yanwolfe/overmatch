@@ -1,11 +1,11 @@
 import constants::MATERIAL_BIND_GROUP;
 
-// The ground's surface blend: bevy's standard PBR fragment for the BASE pack, then three masked
-// layers mixed into its albedo, normal and ARM. The CPU half and every constant this reads out of
-// `blend.blend_law` live in `src/terrain_blend.rs`; the blend law itself lives here.
+// The ground's surface blend: four packs mixed by the map's mask into the albedo, normal, occlusion
+// and roughness that bevy's standard PBR lighting takes. The CPU half and every constant this reads
+// out of `blend.blend_law` live in `src/terrain_blend.rs`; the blend law itself lives here.
 //
-// DERIVATIVES ARE TAKEN ONCE, UP FRONT. A layer whose weight is zero is not sampled, and that
-// branch is not uniform across the quad — so every layer fetch is `textureSampleGrad` with
+// DERIVATIVES ARE TAKEN ONCE, UP FRONT. A pack whose weight is zero is not sampled, and that
+// branch is not uniform across the quad — so every pack fetch is `textureSampleGrad` with
 // gradients computed outside the branch. `textureSample`'s implicit derivatives are undefined
 // under non-uniform control flow and would cost the skip its licence. The prints' near store has
 // one level and is read only near the eye, by `textureLoad` and `textureSampleLevel`, which need
@@ -23,12 +23,11 @@ import constants::MATERIAL_BIND_GROUP;
 // window the depth's gradient bends the normal, and up to the player's relief distance the view
 // ray is marched into the depth (parallax), and from where it lands toward the sun (the rut's
 // self-shadow). Both offset the UV and the world position BEFORE the standard PBR input is built,
-// so the base pack and the layers shift together.
+// so the picture and its lighting shift together.
 
 import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     pbr_fragment::pbr_input_from_standard_material,
-    pbr_bindings,
     pbr_functions,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
     pbr_types,
@@ -37,11 +36,11 @@ import bevy_pbr::render::{
 import super::terrain_shadow::visibility;
 
 struct TerrainBlendParams {
-    // xyz: each layer's UV multiplier over the mesh's own UV. w: the mesh's UV per world metre.
-    layer_uv_scale: vec4<f32>,
+    // Per slot (x the base, yzw the layers), the pack's UV multiplier over the mesh's own UV.
+    pack_uv_scale: vec4<f32>,
     // World XZ to mask UV: uv = world.xz * xy + zw.
     mask_map: vec4<f32>,
-    // x: AO bias, y: blend window, z: skip threshold, w: unused.
+    // x: AO bias, y: blend window, z: skip threshold, w: the mesh's UV per world metre.
     blend_law: vec4<f32>,
     // x: macro-tint periods per metre, y: macro-tint amplitude. zw: unused.
     macro_tint: vec4<f32>,
@@ -68,23 +67,22 @@ struct TerrainBlendParams {
 }
 
 @group(MATERIAL_BIND_GROUP) @binding(100) var<uniform> blend: TerrainBlendParams;
-@group(MATERIAL_BIND_GROUP) @binding(101) var layer_albedo_texture: texture_2d_array<f32>;
-@group(MATERIAL_BIND_GROUP) @binding(102) var layer_albedo_sampler: sampler;
-@group(MATERIAL_BIND_GROUP) @binding(103) var layer_normal_texture: texture_2d_array<f32>;
-@group(MATERIAL_BIND_GROUP) @binding(104) var layer_normal_sampler: sampler;
-@group(MATERIAL_BIND_GROUP) @binding(105) var layer_arm_texture: texture_2d_array<f32>;
-@group(MATERIAL_BIND_GROUP) @binding(106) var layer_arm_sampler: sampler;
+@group(MATERIAL_BIND_GROUP) @binding(101) var pack_albedo_texture: texture_2d_array<f32>;
+@group(MATERIAL_BIND_GROUP) @binding(102) var pack_albedo_sampler: sampler;
+@group(MATERIAL_BIND_GROUP) @binding(103) var pack_normal_texture: texture_2d_array<f32>;
+@group(MATERIAL_BIND_GROUP) @binding(104) var pack_normal_sampler: sampler;
+@group(MATERIAL_BIND_GROUP) @binding(105) var pack_arm_texture: texture_2d_array<f32>;
+@group(MATERIAL_BIND_GROUP) @binding(106) var pack_arm_sampler: sampler;
 @group(MATERIAL_BIND_GROUP) @binding(107) var masks_texture: texture_2d<f32>;
 @group(MATERIAL_BIND_GROUP) @binding(108) var masks_sampler: sampler;
 // The prints' stores. No samplers of their own: the near store wraps, so it is read through the
-// layer albedo's repeating sampler; the world layer is stretched once, like the mask, and read
+// pack albedo's repeating sampler; the world layer is stretched once, like the mask, and read
 // through the mask's.
 @group(MATERIAL_BIND_GROUP) @binding(109) var print_near_texture: texture_2d<f32>;
 @group(MATERIAL_BIND_GROUP) @binding(110) var print_world_texture: texture_2d<f32>;
 
-// Layers, and layers plus the base pack. The mask has three channels; index 0 of the weight set is
-// always the base.
-const LAYERS: u32 = 3u;
+// The packs: the base, then a layer for each of the mask's three channels. A pack's slot is its slice
+// in the arrays.
 const SLOTS: u32 = 4u;
 
 // The macro tint's second octave, as a multiple of the first. NON-INTEGER, so the two octaves
@@ -161,7 +159,7 @@ fn near_texel(p: vec2<f32>) -> vec2<f32> {
         return vec2(0.0);
     }
     return textureSampleLevel(
-        print_near_texture, layer_albedo_sampler, p / blend.print_near.z, 0.0).rg;
+        print_near_texture, pack_albedo_sampler, p / blend.print_near.z, 0.0).rg;
 }
 
 // World-space ray motion per metre of VERTICAL print depth. The depth law and the belt sink
@@ -292,7 +290,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         masks_sampler,
         world_xz * blend.mask_map.xy + blend.mask_map.zw,
     ).rgb;
-    let painted = array<f32, LAYERS>(mask.r, mask.g, mask.b);
     let ground = print_weights(mask);
 
     // The prints' world layer: what share of this ground a sole has covered. Uniform control
@@ -350,73 +347,60 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         footprint = mix(trodden, saturate(here.g * FOOTPRINT_GAIN), near);
     }
 
-    // The surface as the view meets it, on the view ray, before the standard input samples the
-    // base pack. The UV and the PBR position share the landing's actual XZ.
+    // The surface as the view meets it, on the view ray: the UV and the PBR position share the
+    // landing's actual XZ.
     var landed = in;
     let shift = landed_xz - world_xz;
-    landed.uv = in.uv + shift * blend.layer_uv_scale.w;
+    landed.uv = in.uv + shift * blend.blend_law.w;
     landed.world_position = vec4(
         in.world_position.xyz + landed_offset,
         in.world_position.w,
     );
 
-    // The base pack, through the whole standard path: its albedo, its normal map resolved against
-    // the mesh tangents, its ARM, and every non-texture material parameter.
+    // The material brings its lighting parameters and no maps: every pack's come from the arrays, and
+    // all four are multiplied by the material's factors, so they answer to one material. The tint is
+    // each pack's own.
     var pbr_input = pbr_input_from_standard_material(landed, is_front);
-
-    // The material's own FACTORS, before the base pack's maps were multiplied into them
-    // (`pbr_input.material` already carries that product). Every layer is multiplied by the same
-    // pair, so the four packs answer to one material; the tint is each pack's own.
-    let base_color_factor = pbr_bindings::material.base_color.rgb;
-    let roughness_factor = pbr_bindings::material.perceptual_roughness;
+    let base_color_factor = pbr_input.material.base_color.rgb;
+    let roughness_factor = pbr_input.material.perceptual_roughness;
 
     let double_sided = (pbr_input.material.flags
         & pbr_types::STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT) != 0u;
     let TBN = pbr_functions::calculate_tbn_mikktspace(pbr_input.world_normal, in.world_tangent);
 
-    // Gather: the base pack's own values, then each layer the mask actually paints. A skipped
-    // layer keeps a zero raw weight, which the law below carries through to a zero final weight.
+    // Gather each pack that lies here. A skipped one keeps a zero raw weight, which the law below
+    // carries through to a zero final weight.
     var albedo = array<vec3<f32>, SLOTS>();
     var normal = array<vec3<f32>, SLOTS>();
     var occlusion = array<f32, SLOTS>();
     var roughness = array<f32, SLOTS>();
     var raw = array<f32, SLOTS>();
-
-    albedo[0] = blend.pack_tint[0].rgb * pbr_input.material.base_color.rgb;
-    normal[0] = pbr_input.N;
-    occlusion[0] = pbr_input.diffuse_occlusion.r;
-    roughness[0] = pbr_input.material.perceptual_roughness;
-    var covered = 0.0;
-    for (var i = 0u; i < LAYERS; i++) {
-        covered += painted[i];
-    }
-    raw[0] = 1.0 - saturate(covered);
-
-@if(!TERRAIN_BASE_ONLY) {
-    for (var i = 0u; i < LAYERS; i++) {
-        let weight = painted[i];
+    var painted = ground;
+@if(TERRAIN_BASE_ONLY) {
+    painted = vec4(1.0, 0.0, 0.0, 0.0);
+}
+    for (var slot = 0u; slot < SLOTS; slot++) {
+        let weight = painted[slot];
         if weight <= blend.blend_law.z {
             continue;
         }
-        let scale = blend.layer_uv_scale[i];
+        let scale = blend.pack_uv_scale[slot];
         let uv = landed.uv * scale;
         let ddx = ddx_uv * scale;
         let ddy = ddy_uv * scale;
-        let slot = i + 1u;
-        let layer = i32(i);
-        albedo[slot] = blend.pack_tint[slot].rgb * base_color_factor * textureSampleGrad(
-            layer_albedo_texture, layer_albedo_sampler, uv, layer, ddx, ddy).rgb;
+        let slice = i32(slot);
+        albedo[slot] = base_color_factor * blend.pack_tint[slot].rgb * textureSampleGrad(
+            pack_albedo_texture, pack_albedo_sampler, uv, slice, ddx, ddy).rgb;
         let tangent_normal = textureSampleGrad(
-            layer_normal_texture, layer_normal_sampler, uv, layer, ddx, ddy).rgb;
+            pack_normal_texture, pack_normal_sampler, uv, slice, ddx, ddy).rgb;
         normal[slot] = pbr_functions::apply_normal_mapping(
             pbr_input.material.flags, TBN, double_sided, is_front, tangent_normal);
         let arm = textureSampleGrad(
-            layer_arm_texture, layer_arm_sampler, uv, layer, ddx, ddy).rgb;
+            pack_arm_texture, pack_arm_sampler, uv, slice, ddx, ddy).rgb;
         occlusion[slot] = arm.r;
         roughness[slot] = roughness_factor * arm.g;
         raw[slot] = weight;
     }
-}
 
     // THE BLEND LAW: bias every weight by its own pack's AO, cut everything more than a window
     // behind the leader, normalize.
@@ -449,8 +433,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // THE MACRO TINT. Every pack repeats at its own authored metres, and a repeat is caught by its
     // large-scale BRIGHTNESS pattern rather than by its detail — so a low-frequency gain over the
     // blended albedo breaks the read without touching normal, ARM or the packs themselves. Applied
-    // to the MIX, which is the only place the base pack can be reached: its maps run through the
-    // standard path above, outside the layer loop.
+    // to the mix: once, for all four.
     //
     // A function of world XZ and nothing else — no camera term, so it does not swim under motion.
 @if(!TERRAIN_NO_MACRO) {

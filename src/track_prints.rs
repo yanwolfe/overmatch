@@ -747,9 +747,9 @@ mod tests {
                 extension: crate::terrain_blend::TerrainBlend {
                     ablate: default(),
                     params: default(),
-                    layer_albedo: default(),
-                    layer_normal: default(),
-                    layer_arm: default(),
+                    pack_albedo: default(),
+                    pack_normal: default(),
+                    pack_arm: default(),
                     masks: default(),
                     prints_near: default(),
                     prints_world: default(),

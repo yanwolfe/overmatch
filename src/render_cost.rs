@@ -59,7 +59,7 @@
 //!   (`scripts/perf/run-pencam-attribution.sh`): its target at half size (the mask views follow,
 //!   keyed by size), no mask cameras, no bloom on its camera.
 //!   `terrain_macro` skips the terrain shader's per-pixel macro tint and `terrain_layers` draws the
-//!   base pack only (skips the painted-layer loop), both through shader defs on the terrain
+//!   base pack everywhere, whatever the mask paints, both through shader defs on the terrain
 //!   material (`terrain_blend::TerrainAblate`); the picture changes (flatter ground).
 //!   `terrain-casters`, `construction-casters`, `tank-casters` suppress only casting
 //!   through render policy; receivers and main-view geometry retain their roles.
@@ -119,7 +119,7 @@ pub(crate) struct Ablate {
     inset_bloom: bool,
     /// The terrain shader's macro tint skipped (`TERRAIN_NO_MACRO`).
     terrain_macro: bool,
-    /// The terrain shader's painted-layer loop skipped (`TERRAIN_BASE_ONLY`).
+    /// The base pack everywhere, whatever the mask paints (`TERRAIN_BASE_ONLY`).
     terrain_layers: bool,
 }
 

@@ -7,21 +7,21 @@
 *.blend filter=lfs diff=lfs merge=lfs -text
 *.glb filter=lfs diff=lfs merge=lfs -text
 *.dae filter=lfs diff=lfs merge=lfs -text
-# Terrain: the game's surface texture library, one folder per pack holding its KTX2 maps
-# (assets/terrain/<pack>/<pack>_{diff|col,nor_gl,arm}.ktx2, built by scripts/encode-terrain-ktx2.sh).
-# `**/` matches zero or more directories, so a pack added without touching this file is still
-# LFS-tracked. The png/jpg lines stay for any non-pack image dropped in here.
+# Terrain: one folder per ground pack, holding its attribution; the pictures are slices of the map's
+# arrays (assets/maps/<id>/derived/ground_*.ktx2). These lines stay for any image dropped in here;
+# `**/` matches zero or more directories.
 assets/terrain/**/*.png filter=lfs diff=lfs merge=lfs -text
 assets/terrain/**/*.jpg filter=lfs diff=lfs merge=lfs -text
 assets/terrain/**/*.ktx2 filter=lfs diff=lfs merge=lfs -text
 # Maps: one folder per map (assets/maps/<id>/), holding its level.json manifest, the heightmap the
-# manifest names, and derived/ for what we generate from it. Same extensions, same `**/` reach, so a
+# manifest names, and derived/ for what we generate from it, its ground's texture arrays
+# (scripts/encode-terrain-ktx2.sh) among them. Same extensions, same `**/` reach, so a
 # map added without touching this file is LFS-tracked too.
 assets/maps/**/*.png filter=lfs diff=lfs merge=lfs -text
 assets/maps/**/*.jpg filter=lfs diff=lfs merge=lfs -text
 assets/maps/**/*.ktx2 filter=lfs diff=lfs merge=lfs -text
-# Constructions: the scatter constructions' surface packs, one folder per pack, same layout and encoder as a
-# terrain pack (assets/constructions/<pack>/<pack>_{diff,nor_gl,arm}.ktx2), and the twig picture
+# Constructions: the scatter constructions' surface packs, one folder per pack, built by
+# scripts/encode-terrain-ktx2.sh (assets/constructions/<pack>/<pack>_{diff,nor_gl,arm}.ktx2), and the twig picture
 # (assets/constructions/twigs/twigs.ktx2, written by scripts/visuals/twig_sprays.py).
 assets/constructions/**/*.ktx2 filter=lfs diff=lfs merge=lfs -text
 # The Garage's surface packs, the same three-map KTX2 cut

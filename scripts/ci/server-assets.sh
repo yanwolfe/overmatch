@@ -11,7 +11,8 @@
 #                                    content digest. EVERY map: the heightmap's file name is read
 #                                    OUT of level.json, so it cannot be resolved at packaging
 #                                    time. `derived/` is excluded — `map_ui.png` is
-#                                    loaded only by `net::spawn_map`, a client plugin.
+#                                    loaded only by `net::spawn_map`, a client plugin, and the
+#                                    ground's texture arrays only where there is a window.
 #                                    `view/` is excluded: authored client-only sky and outland.
 #   maps/*/prototypes.ron            crate::map::read_prototypes, what each id a map places
 #                                    means (a block's bounds or a construction asset), and the

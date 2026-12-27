@@ -740,12 +740,10 @@ road_hollow_m = [1.44, 0.54]
 road_ragged = { over_m = 8, by = 0.5, seed = 66 }
 road_share = 0.6
 
-# Which grounds each channel of terrain_masks.png carries. The game draws its base picture where all
-# three are empty, so a ground named nowhere wears the base.
-# StandIn: the pictures all maps share, of which none is grass, field or pale earth in particular:
-# grass and bare slopes wear the base, fields, yards and road beds the dirt in red, mud the mud in
-# blue.
+# Which grounds each channel of terrain_masks.png carries: `surface.ron` says which picture and which
+# soil a channel is. The game draws its base where all three are empty, so a ground named nowhere, the
+# grass, wears the base. Road beds, yards and cut banks are the same bare loess.
 [masks]
-red = ["field", "road", "yard"]
-green = []
+red = ["field"]
+green = ["road", "yard", "slope"]
 blue = ["mud"]

@@ -5,10 +5,9 @@
 //! server for the grounds.
 //!
 //! Its readers: [`crate::terrain_grid`] and [`crate::terrain_lod`] cut the mesh UV at the base
-//! pack's authored metres; `world::spawn_environment` binds the base pack's maps
-//! ([`Pack::map_path`]); [`crate::terrain_blend`] scales each layer's UV and packs the tints, the
+//! pack's authored metres; [`crate::terrain_blend`] scales each pack's UV and packs the tints, the
 //! blend law and the macro tint; the ground field and the ground-type table read
-//! [`TerrainSurface::grounds`].
+//! [`TerrainSurface::grounds`]; `scripts/encode-terrain-ktx2.sh` cuts the packs' pictures.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -49,7 +48,7 @@ pub(crate) fn read(root: &Path) -> (String, TerrainSurface) {
 }
 
 /// The base pack, then the layers in the mask's channel order: a layer's index is its mask channel
-/// (R, G, B) and its slice in the blend arrays.
+/// (R, G, B).
 #[derive(Debug)]
 pub(crate) struct TerrainSurface {
     pub(crate) base: Pack,
@@ -64,8 +63,7 @@ pub(crate) struct Pack {
     /// size.
     pub(crate) pack: String,
     /// Metres per texture repeat, as the scan declares (Poly Haven `dimensions`, mm). A fact, not a
-    /// taste: mapping a scan onto any other repeat resizes every feature in it, and DERIVED, the
-    /// 15 m base scan fitted into an 8 m repeat draws a 1 m boulder at 53 cm. View only: texturing
+    /// taste: mapping a scan onto any other repeat resizes every feature in it. View only: texturing
     /// never changes the grid, the oracle or the collider.
     pub(crate) authored_m: f32,
     /// The ground type the pack is: a key into `assets/terrain/ground_types.ron`, whose
@@ -95,38 +93,13 @@ pub(crate) struct BlendLook {
     pub(crate) macro_amplitude: f32,
 }
 
-/// A base pack's three maps under the asset root. Each ships as KTX2 (UASTC 4x4, zstd, full mip
-/// chain), cut by `scripts/encode-terrain-ktx2.sh` from masters kept outside the repo. The format
-/// is the frame budget, not a packaging detail: a PNG gives bevy one mip level, and a 4k map tiled
-/// across the whole horizon then misses the texture cache on nearly every fetch (MEASURED 30 fps).
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum PackMap {
-    /// sRGB albedo, `<pack>_diff.ktx2`.
-    Albedo,
-    /// OpenGL-convention tangent-space normals, `<pack>_nor_gl.ktx2`.
-    Normal,
-    /// The glTF-ORM pack (R = AO, G = roughness, B = metallic), `<pack>_arm.ktx2`.
-    Arm,
-}
-
-impl Pack {
-    /// `map`'s path under the asset root: `terrain/<pack>/<pack>_<suffix>.ktx2`.
-    pub(crate) fn map_path(&self, map: PackMap) -> String {
-        let suffix = match map {
-            PackMap::Albedo => "diff",
-            PackMap::Normal => "nor_gl",
-            PackMap::Arm => "arm",
-        };
-        format!("terrain/{0}/{0}_{suffix}.ktx2", self.pack)
-    }
-}
-
 /// Resolution: the most a tint may multiply a channel by. A picture holds 8 bits a channel, sRGB: a
 /// dark one lightened further shows its steps as bands.
 const MAX_TINT: f32 = 2.0;
 
 impl TerrainSurface {
-    /// Every pack in the shader's slot order: the base, then the layers.
+    /// Every pack in the shader's slot order, which is the slice order of the ground's pictures: the
+    /// base, then the layers.
     pub(crate) fn packs(&self) -> [&Pack; 4] {
         let [red, green, blue] = &self.layers;
         [&self.base, red, green, blue]
@@ -137,10 +110,10 @@ impl TerrainSurface {
         self.packs().map(|pack| pack.ground.as_str())
     }
 
-    /// The multiplier `layer` applies to the mesh's UV, which repeats at the base pack's metres:
+    /// The multiplier `pack` applies to the mesh's UV, which repeats at the base pack's metres:
     /// the ratio of authored sizes, so every pack renders at life size off one UV set.
-    pub(crate) fn uv_scale(&self, layer: &Pack) -> f32 {
-        self.base.authored_m / layer.authored_m
+    pub(crate) fn uv_scale(&self, pack: &Pack) -> f32 {
+        self.base.authored_m / pack.authored_m
     }
 
     /// The surface `text` holds, or why `file` is refused: a malformed file, a field missing or

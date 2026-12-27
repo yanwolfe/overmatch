@@ -139,13 +139,14 @@ fn require_aim_role(spec: &crate::spec::TankSpec, role: AimRole) -> Result<(), S
 }
 
 /// Named start spots on the shipped map, fixture data for the owner's hand-driving of the track
-/// prints (cosmetic terrain marks): `(name, x, z, heading°)`, each a stretch where one ground type's
-/// pack dominates the painted mask for 60 m along the heading (read off `terrain_masks.png`), clear
-/// of every construction and of standing water.
-const START_SPOTS: [(&str, f32, f32, f32); 3] = [
+/// prints (cosmetic terrain marks): `(ground type, x, z, heading°)`, each a stretch where that
+/// ground's pack dominates the painted mask for 60 m along the heading (read off
+/// `terrain_masks.png`), clear of every construction and of standing water.
+const START_SPOTS: [(&str, f32, f32, f32); 4] = [
     ("mud", -439.0, 89.0, 0.0),
-    ("dirt", 290.0, -410.0, 135.0),
-    ("base", 300.0, 130.0, 0.0),
+    ("black earth", 290.0, -410.0, 135.0),
+    ("loess", -285.0, -269.0, 340.0),
+    ("turf", 300.0, 130.0, 0.0),
 ];
 
 /// The dev start lever, `OVERMATCH_START=<x>,<z>[,<heading°>]` or `OVERMATCH_START=<spot>` (one of

@@ -29,10 +29,11 @@
 //! so 0.0534 mm/kPa; gravel 7.602 mm, DERIVED from the note's ASSUMED game curve (150 kPa at 10 mm,
 //! exponent 1.10), so 0.0685 mm/kPa; dry sand 92 mm, DERIVED from its CLAIMED dry-sand fit, so
 //! 0.8 mm/kPa; soft mud ASSUMED at 1.6 mm/kPa and held at the note's ASSUMED 0.15 m visual cap (its
-//! heavy-clay fit's 1.5 m is rejected there); intact paving zero, hard. The base pack's sandy loam
+//! heavy-clay fit's 1.5 m is rejected there); intact paving zero, hard. Sandy loam
 //! is the same §2 arithmetic on the same source's 15%-moisture sandy loam (NASA TM-20250006958
 //! Table 1: kc 5.27, kphi 1515.04, n 0.7): `[110.946 / (5.27/0.70 + 1515.04)]^(1/0.7)` = 23.716 mm,
-//! so 0.2138 mm/kPa; the stones strewn on it are left to its look, its soil carrying the track.
+//! so 0.2138 mm/kPa. Turf and loess stand on sandy loam's values and black earth on dirt's: no
+//! source gives theirs.
 //! The linear softness stands in for each fit's exponent away from that pressure. The other caps
 //! are ASSUMED.
 //!
@@ -41,8 +42,7 @@
 //! printed value is 59.19, so a doubled digit is likely (DERIVED); at 1127.97 firm dirt would sink
 //! 70.8 mm. Unsettled until Wong's own table is read.
 //!
-//! Darkening and roughness are ASSUMED, from the first slice's per-pack looks, dirt and the base
-//! darkened further so a footprint reads at 10–30 m on the busy, stony base pack. The owner tunes
+//! Darkening and roughness are ASSUMED: enough for a footprint to read at 10–30 m. The owner tunes
 //! them by eye (`track_prints::tuning`), and the chosen values are written back here.
 
 use std::collections::BTreeMap;

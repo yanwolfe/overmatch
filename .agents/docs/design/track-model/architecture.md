@@ -462,32 +462,37 @@ output is not their justification. The proxy limitations are explicit pending be
 | gravel | .712 | tan(35°) + 1040 / 89500 | .05 | .051173184 | 10 |
 | sand | .543 | tan(28°) + 1040 / 89500 | .12 | .129385475 | 25 |
 | sandy loam | .574 | tan(29°) + 1720 / 89500 | none: compaction, below | .043340820 | 10 |
+| turf, loess | .574 | sandy loam's, standing in | sandy loam's | .043340820 | 10 |
+| black earth | .418 | dirt's, standing in | dirt's | .062346369 | 10 |
 
-Sandy loam is the base pack's ground (`coast_sand_rocks_02`, sand strewn with stones). Its row
-reads one sourced specimen, NASA TM-20250006958 Table 1's sandy loam at 15% moisture (n 0.7,
-kc 5.27 kN/m^(n+1), kphi 1515.04 kN/m^(n+2), c 1.72 kPa, phi 29°), attributed there to Wong's
-*Theory of Ground Vehicles* (2001). Of that table's six sandy loam rows it is the one with a
-sand's strength (beside dry sand's 1.04 kPa and 28°), as the pack's look asks, at a moist, not
-wet, state: the 11% and 23% rows are cohesive (4.83 and 9.65 kPa), and the 22%, 26% and 32% fits
-sink this pressure 0.4 m to metres, the boggy ground the mud layer stands for. Its stones carry
-no load in the row: the soil fit stands for the ground a track crosses, and the stones are left to
-the look and to strike sparks. Its rolling has no recalled seed: it is DERIVED as the hard datum plus Bekker's
-compaction resistance per unit weight, `z / ((n + 1) L)`, at the Unit 100 kPa with the stamping
-note's 0.70 m wide, 3.60 m long track: `z = [100 / (5.27/0.70 + 1515.04)]^(1/0.7)` = 20.446 mm,
-so `.04 + 0.020446 / (1.7 × 3.60)` = .043340820. Compaction is a lower bound beside the other
-rows' totals: it leaves out bulldozing and slip sinkage, and the coefficient divides by that
-track's length, which the per-weight law does not carry. Gravel stays as a row for real gravel; no
-pack is gravel, and the base-ground measurements in this section were taken while the base was.
+Turf (dead grass over black earth), loess (pale, bare, in road beds, yards and cut banks) and black
+earth (ploughed) are the played map's grounds beside mud. No strength, recoverable length or motion
+resistance is read for any of them, so each takes the nearest sourced soil's: sandy loam for the two
+firm ones, dirt for the ploughed one. The same tests on each ground would settle them.
+
+Sandy loam's row reads one sourced specimen, NASA TM-20250006958 Table 1's sandy loam at 15%
+moisture (n 0.7, kc 5.27 kN/m^(n+1), kphi 1515.04 kN/m^(n+2), c 1.72 kPa, phi 29°), attributed there
+to Wong's *Theory of Ground Vehicles* (2001). Of that table's six sandy loam rows it is the one with
+a sand's strength (beside dry sand's 1.04 kPa and 28°), at a moist, not wet, state: the 11% and 23%
+rows are cohesive (4.83 and 9.65 kPa), and the 22%, 26% and 32% fits sink this pressure 0.4 m to
+metres, the boggy ground the mud layer stands for. Its rolling has no recalled seed: it is DERIVED
+as the hard datum plus Bekker's compaction resistance per unit weight, `z / ((n + 1) L)`, at the
+Unit 100 kPa with the stamping note's 0.70 m wide, 3.60 m long track: `z = [100 / (5.27/0.70 +
+1515.04)]^(1/0.7)` = 20.446 mm, so `.04 + 0.020446 / (1.7 × 3.60)` = .043340820. Compaction is a
+lower bound beside the other rows' totals: it leaves out bulldozing and slip sinkage, and the
+coefficient divides by that track's length, which the per-weight law does not carry. Gravel stays as
+a row for real gravel; no pack is gravel, and the base-ground measurements in this section were
+taken on it.
 
 No recoverable length is read for any ground. The rows stand on Wong's MEASURED `K` (2001, *Theory
 of Ground Vehicles*, 3rd ed., §2.4.3), the constant of `1 − exp(−j/K)` over a whole push, as an
 upper bound: that curve's first slope is `μN/K`, and soil unloads no softer than it first loads
-(ASSUMED). 10 mm for firm sandy terrain carries dirt, gravel and sandy loam, 25 mm for loose sand
-carries sand, and mud borrows loose sand's 25 mm because Wong gives no wet-clay value (clay at
-maximum compaction is about 6 mm). Concrete stores no soil shear; the steel link's own give on
-paving is unsourced (Wong's 75 mm, §6.4.3, is a fit for a rubber-padded track on paved road), so
-the floor governs there. The unloading curve of a shear-plate or track-segment test on each
-representative ground would settle them.
+(ASSUMED). 10 mm for firm sandy terrain carries dirt, gravel, sandy loam and the rows that stand on
+them, 25 mm for loose sand carries sand, and mud borrows loose sand's 25 mm because Wong gives no
+wet-clay value (clay at maximum compaction is about 6 mm). Concrete stores no soil shear; the steel
+link's own give on paving is unsourced (Wong's 75 mm, §6.4.3, is a fit for a rubber-padded track on
+paved road), so the floor governs there. The unloading curve of a shear-plate or track-segment test
+on each representative ground would settle them.
 
 The soil proxies were CLAIMED specimen fits reproduced in the stamping note, not measured map
 soils: sandy loam for dirt, clayey soil for mud, dry loose sand for sand; gravel's angle and

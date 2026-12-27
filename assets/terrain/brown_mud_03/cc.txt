@@ -1,0 +1,10 @@
+"brown_mud_03" (https://polyhaven.com/a/brown_mud_03) by Poly Haven (Rob Tuytel) is licensed under CC0 (https://creativecommons.org/publicdomain/zero/1.0/).
+
+AUTHORED SCALE: 1.3 x 1.3 m (Poly Haven `dimensions`: 1299.996 x 1299.996 mm). Its `scale: "1,2"`
+disagrees and is not read. This is part of the pack's contract, not a preference: at any other
+repeat every feature in the scan is rendered at the wrong physical size. Declared in the
+`surface.ron` of the map that wears it. At 2048² that is 1575 px/m.
+
+ON THE MAP hreblyn: mud, the blue layer. No file of its own ships from this folder: the pack is one
+slice of the map's `derived/ground_*.ktx2`, cut from the 4k masters by
+`scripts/encode-terrain-ktx2.sh ground`.

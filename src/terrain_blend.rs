@@ -9,14 +9,14 @@
 //!
 //! Which packs, their authored metres, their grounds and the blend's tastes are the surface's data
 //! ([`crate::terrain_surface`]). The BASE pack is the surface everywhere the masks are silent. The
-//! three LAYERS are in the mask's channel order: R weighs the first, G the second, B the third. Each
-//! layer is a slice of the three 2D-ARRAY textures the encode script cuts ([`LAYER_TEXTURE_PATH`] and
-//! its siblings), because texture slots are the binding constraint: nine separate layer maps do not
-//! fit beside bevy's PBR bind group, three arrays do.
+//! three LAYERS are in the mask's channel order: R weighs the first, G the second, B the third. A
+//! pack's slot, base first, is its slice in the three 2D-ARRAY textures the encode script cuts
+//! ([`PackMap`]), because texture slots are the binding constraint: twelve separate maps do not fit
+//! beside bevy's PBR bind group, three arrays do. A pack is sampled only where it lies, the base too.
 //!
 //! # Per-pack UV scale lives HERE, not on the mesh
 //!
-//! The mesh bakes ONE UV set, `world_xz /` the base pack's authored metres. Every layer multiplies
+//! The mesh bakes ONE UV set, `world_xz /` the base pack's authored metres. Every pack multiplies
 //! that by [`crate::terrain_surface::TerrainSurface::uv_scale`], so a pack swap is a data edit,
 //! never a mesh regeneration.
 //!
@@ -28,7 +28,7 @@
 //!
 //! # The macro tint
 //!
-//! Every pack repeats at its authored size, and at 8–25 m that grid is visible across a map. The
+//! Every pack repeats at its authored size, a few metres, and that grid is visible across a map. The
 //! shader multiplies the BLENDED albedo by a low-frequency gain over world XZ
 //! ([`crate::terrain_surface::BlendLook::macro_period_m`]) — one gain for all four packs, after
 //! the mix. It moves brightness, which is what a repeat is read by; the packs, the normals and the
@@ -61,9 +61,8 @@ use crate::terrain_grid::{RowOrder, TerrainExtent};
 use crate::terrain_surface::surface;
 use crate::warm_up;
 
-/// The ground material: bevy's `StandardMaterial` (which carries the BASE pack's three maps and
-/// every lighting parameter) extended with [`TerrainBlend`] (the three layer arrays, the mask, and
-/// the blend law's constants).
+/// The ground material: bevy's `StandardMaterial`, for its lighting parameters and no maps, extended
+/// with [`TerrainBlend`] (the packs' three arrays, the mask, and the blend law's constants).
 pub(crate) type TerrainMaterial = ExtendedMaterial<StandardMaterial, TerrainBlend>;
 
 /// Every pack's ground type in the shader's slot order
@@ -138,36 +137,54 @@ pub(crate) fn print_depth_m(
     (sinkage_m(params, weights, kpa) - clearance_m).max(0.0)
 }
 
-/// Albedo of every layer, as one KTX2 2D array (UASTC 4x4 + zstd, full mip chain, 2048² per
-/// slice) — slice order is the surface's layers ([`crate::terrain_surface`]). Cut by `scripts/encode-terrain-ktx2.sh blend`; the
-/// attribution for each slice is its pack's `cc.txt`.
-pub(crate) const LAYER_TEXTURE_PATH: &str = "terrain/blend/blend_diff.ktx2";
-/// OpenGL-convention tangent-space normals of every layer — see [`LAYER_TEXTURE_PATH`].
-pub(crate) const LAYER_NORMAL_PATH: &str = "terrain/blend/blend_nor_gl.ktx2";
-/// glTF-ORM `arm` pack of every layer (R = AO, G = roughness, B = metallic) — see
-/// [`LAYER_TEXTURE_PATH`].
-pub(crate) const LAYER_ARM_PATH: &str = "terrain/blend/blend_arm.ktx2";
+/// The three kinds of map a pack brings, each a 2D array holding every pack's, in slot order
+/// ([`crate::terrain_surface::TerrainSurface::packs`]). `scripts/encode-terrain-ktx2.sh ground` cuts
+/// them for the played map from masters kept outside the repo; a slice's attribution is its pack's
+/// `cc.txt`. KTX2 (UASTC 4x4, zstd, full mip chain) is the frame budget, not a packaging detail: a PNG
+/// gives bevy one mip level, and a picture tiled to the horizon then misses the texture cache on
+/// nearly every fetch (MEASURED 30 fps).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PackMap {
+    /// sRGB albedo.
+    Albedo,
+    /// Tangent-space normals in the OpenGL convention (+Y green points UP), which bevy and glTF
+    /// expect. Poly Haven's `nor_dx` beside it would turn every bump into a dent.
+    Normal,
+    /// The glTF-ORM packing: R = ambient occlusion, G = roughness, B = metallic.
+    Arm,
+}
 
-/// Resolution: mask weight at or below which a layer is not sampled at all. HALF A MASK QUANTISATION STEP
+impl PackMap {
+    /// The played map's array, as the asset server names it.
+    pub(crate) fn asset(self) -> String {
+        crate::map::derived_asset(match self {
+            Self::Albedo => "ground_diff.ktx2",
+            Self::Normal => "ground_nor_gl.ktx2",
+            Self::Arm => "ground_arm.ktx2",
+        })
+    }
+}
+
+/// Resolution: weight at or below which a pack is not sampled at all. HALF A MASK QUANTISATION STEP
 /// (the mask is 8-bit, so a stored weight is a multiple of 1/255): the skip therefore fires
-/// exactly on the weights the mask stores as zero and on no other, and the ~6 texture reads it
-/// leaves are not an approximation of the 13 it avoids — they are the same result.
+/// exactly on the weights the mask stores as zero and on no other, and the three texture reads it
+/// saves would have added nothing.
 const SKIP_WEIGHT: f32 = 0.5 / 255.0;
 
 /// The uniform block `terrain_blend.wesl` reads — the whole CPU→shader contract, and the single
 /// home of every number the blend law uses.
 #[derive(ShaderType, Reflect, Debug, Clone, Default)]
 pub(crate) struct TerrainBlendParams {
-    /// `xyz`: each layer's [`crate::terrain_surface::TerrainSurface::uv_scale`] over the mesh's own
-    /// UV. `w`: the mesh's UV per world metre (1 / the base pack's authored metres), which moves the
-    /// UV with a parallax offset.
-    pub layer_uv_scale: Vec4,
+    /// Per slot (`x` the base pack, `yzw` the layers): the pack's
+    /// [`crate::terrain_surface::TerrainSurface::uv_scale`] over the mesh's own UV.
+    pub pack_uv_scale: Vec4,
     /// World XZ to mask UV: `uv = world.xz * xy + zw`. Carries the map's extent AND the row order
     /// its mask image was exported in (a `-Z` image has a negative `y`), so the mask lands on the
     /// terrain the author painted it for.
     pub mask_map: Vec4,
     /// `x`: [`crate::terrain_surface::BlendLook::ao_bias`], `y`: its `window`, `z`:
-    /// [`SKIP_WEIGHT`], `w`: unused.
+    /// [`SKIP_WEIGHT`], `w`: the mesh's UV per world metre (1 / the base pack's authored metres),
+    /// which moves the UV with a parallax offset.
     pub blend_law: Vec4,
     /// `x`: periods per metre (1 / [`crate::terrain_surface::BlendLook::macro_period_m`]), `y`: its
     /// `macro_amplitude`, `zw`: unused.
@@ -203,9 +220,8 @@ pub(crate) struct TerrainBlendParams {
     pub print_relief: Vec4,
 }
 
-/// The terrain blend's half of [`TerrainMaterial`]: the three layer arrays, the map's weight mask,
-/// the track prints' two stores, and [`TerrainBlendParams`]. The base pack's maps ride the
-/// `StandardMaterial` half.
+/// The terrain blend's half of [`TerrainMaterial`]: the packs' three arrays ([`PackMap`]), the map's
+/// weight mask, the track prints' two stores, and [`TerrainBlendParams`].
 ///
 /// Bindings start at 100 — bevy's convention for a material extension, keeping them clear of the
 /// `StandardMaterial` slots in the same bind group.
@@ -218,20 +234,20 @@ pub(crate) struct TerrainBlend {
     pub params: TerrainBlendParams,
     #[texture(101, dimension = "2d_array")]
     #[sampler(102)]
-    pub layer_albedo: Handle<Image>,
+    pub pack_albedo: Handle<Image>,
     #[texture(103, dimension = "2d_array")]
     #[sampler(104)]
-    pub layer_normal: Handle<Image>,
+    pub pack_normal: Handle<Image>,
     #[texture(105, dimension = "2d_array")]
     #[sampler(106)]
-    pub layer_arm: Handle<Image>,
+    pub pack_arm: Handle<Image>,
     /// The map's own weight masks, STRETCHED once over its world square: a channel for each layer,
     /// linear weights that do not sum to 1.
     #[texture(107)]
     #[sampler(108)]
     pub masks: Handle<Image>,
     /// The track prints' near store ([`crate::track_prints`]): R the reach, G the bearing, in a
-    /// window that wraps. NO SAMPLER OF ITS OWN: the shader reads it through the layer albedo's
+    /// window that wraps. NO SAMPLER OF ITS OWN: the shader reads it through the pack albedo's
     /// repeating sampler, because every sampler the material declares counts against the 16 a
     /// stage that Metal and DX12 resource-binding tier 1 allow.
     #[texture(109)]
@@ -254,7 +270,7 @@ pub(crate) struct TerrainBlend {
 pub(crate) struct TerrainAblate {
     /// Defines `TERRAIN_NO_MACRO`: the per-pixel macro tint is skipped.
     pub macro_tint: bool,
-    /// Defines `TERRAIN_BASE_ONLY`: the painted-layer loop is skipped, so only the base pack draws.
+    /// Defines `TERRAIN_BASE_ONLY`: the base pack draws everywhere, whatever the mask paints.
     pub base_only: bool,
 }
 
@@ -303,24 +319,21 @@ pub(crate) fn mask_map(extent: TerrainExtent, rows: RowOrder) -> Vec4 {
     Vec4::new(per_metre, toward_z, 0.5, 0.5)
 }
 
-/// The material's parameters for the map being drawn: per-layer UV scales, tints and the blend's look
-/// from the surface's data, the mask mapping from the manifest, and each pack's ground type's print
-/// response from `ground`, with the prints' stores as they start.
+/// The material's parameters for the map being drawn: each pack's UV scale and tint and the blend's
+/// look from the surface's data, the mask mapping from the manifest, and each pack's ground type's
+/// print response from `ground`, with the prints' stores as they start.
 pub(crate) fn params(manifest: &MapManifest, ground: &GroundTypes) -> TerrainBlendParams {
     let surface = surface();
     let look = &surface.blend;
     let mut params = TerrainBlendParams {
-        layer_uv_scale: Vec4::from((
-            Vec3::from_array(
-                surface
-                    .layers
-                    .each_ref()
-                    .map(|layer| surface.uv_scale(layer)),
-            ),
-            1.0 / surface.base.authored_m,
-        )),
+        pack_uv_scale: Vec4::from_array(surface.packs().map(|pack| surface.uv_scale(pack))),
         mask_map: mask_map(manifest.extent, manifest.rows),
-        blend_law: Vec4::new(look.ao_bias, look.window, SKIP_WEIGHT, 0.0),
+        blend_law: Vec4::new(
+            look.ao_bias,
+            look.window,
+            SKIP_WEIGHT,
+            1.0 / surface.base.authored_m,
+        ),
         macro_tint: Vec4::new(1.0 / look.macro_period_m, look.macro_amplitude, 0.0, 0.0),
         pack_tint: surface.packs().map(|pack| pack.tint.extend(0.0)),
         print_near: crate::track_prints::near_params(Vec2::ZERO),
@@ -334,23 +347,12 @@ pub(crate) fn params(manifest: &MapManifest, ground: &GroundTypes) -> TerrainBle
     params
 }
 
-/// The layer roster for the boot log: which pack each array slice is, the metres its contract
-/// pins, and the UV scale that follows. The one runtime statement of what the ground is made of.
-pub(crate) fn layer_census() -> String {
-    let surface = surface();
-    surface
-        .layers
-        .iter()
-        .enumerate()
-        .map(|(slice, layer)| {
-            format!(
-                "{slice}={} every {} m (uv x{:.3})",
-                layer.pack,
-                layer.authored_m,
-                surface.uv_scale(layer),
-            )
-        })
-        .collect::<Vec<_>>()
+/// The pack roster for the boot log: which pack each array slice is and the metres its contract
+/// pins. The one runtime statement of what the ground is made of.
+pub(crate) fn pack_census() -> String {
+    surface()
+        .packs()
+        .map(|pack| format!("{} every {} m", pack.pack, pack.authored_m))
         .join(", ")
 }
 
@@ -380,54 +382,47 @@ pub(crate) mod relief_tests;
 mod tests {
     use super::*;
 
-    /// THE BINDING THIS SLICE STANDS ON. This runs the shipped layer arrays through bevy's OWN
-    /// loader and pins what the material declares: one slice per layer, 2048² each, a full mip
-    /// chain, and a `D2Array` texture view — which is what makes
-    /// `#[texture(_, dimension = "2d_array")]` legal. A pack re-cut without `-tex_type 2darray`
-    /// loads as a plain 2D texture and the bind group would fail at pipeline creation, on a
-    /// machine with a window, at run time.
+    /// THE BINDING THE MATERIAL STANDS ON. This runs the shipped arrays through bevy's OWN loader and
+    /// pins what the material declares: one slice per pack, a full mip chain, block compression, and a
+    /// `D2Array` texture view — which is what makes `#[texture(_, dimension = "2d_array")]` legal. An
+    /// array cut without `-tex_type 2darray` loads as a plain 2D texture and the bind group would fail
+    /// at pipeline creation, on a machine with a window, at run time; one that lost its mips thrashes
+    /// the texture cache at every grazing angle (MEASURED 30 fps from one-level PNGs).
     ///
-    /// Pinned against `CompressedImageFormats::BC` for the same reason the base pack's test is:
-    /// the transcode target follows the caller's flags, not the test machine's GPU.
+    /// Read as `CompressedImageFormats::BC`: the transcode target follows the caller's flags, not the
+    /// test machine's GPU. Apple Silicon takes ASTC 4x4, at the same 8 bits a texel.
     #[test]
-    fn the_shipped_layer_maps_are_three_slice_mipmapped_ktx2_arrays() {
+    fn the_shipped_packs_are_mipmapped_compressed_arrays_of_one_slice_a_pack() {
         use bevy::image::{CompressedImageFormats, ktx2_buffer_to_image};
-        use bevy::render::render_resource::TextureViewDimension;
-        // 2048² ⇒ 12 levels down to 1×1. A map that lost its chain thrashes the texture cache at
-        // every grazing angle.
-        const FULL_MIP_CHAIN: u32 = 12;
-        for (path, is_srgb, what) in [
-            (LAYER_TEXTURE_PATH, true, "albedo"),
-            (LAYER_NORMAL_PATH, false, "normal"),
-            (LAYER_ARM_PATH, false, "arm"),
+        use bevy::render::render_resource::{TextureFormat, TextureViewDimension};
+        for (map, is_srgb, format) in [
+            (PackMap::Albedo, true, TextureFormat::Bc7RgbaUnormSrgb),
+            (PackMap::Normal, false, TextureFormat::Bc7RgbaUnorm),
+            (PackMap::Arm, false, TextureFormat::Bc7RgbaUnorm),
         ] {
-            let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("assets")
-                .join(path);
-            let bytes = std::fs::read(&full)
-                .unwrap_or_else(|err| panic!("layer map missing at {}: {err}", full.display()));
+            let path = map.asset();
+            let full = crate::map::tests::shipped_assets().join(&path);
+            let bytes = std::fs::read(&full).unwrap_or_else(|err| {
+                panic!("ground picture missing at {}: {err}", full.display())
+            });
             assert!(
                 bytes.len() > 4096,
-                "{path} is {} bytes — a Git LFS POINTER, not the map",
+                "{path} is {} bytes — a Git LFS POINTER, not the picture",
                 bytes.len(),
             );
             let image = ktx2_buffer_to_image(&bytes, CompressedImageFormats::BC, is_srgb)
                 .unwrap_or_else(|err| panic!("{path} failed to transcode: {err:?}"));
-            let size = image.texture_descriptor.size;
+            let texture = &image.texture_descriptor;
+            assert_eq!(texture.format, format, "{path}");
             assert_eq!(
-                (size.width, size.height),
-                (2048, 2048),
-                "every slice of the {what} array is 2k",
+                texture.size.depth_or_array_layers as usize,
+                surface().packs().len(),
+                "{path} carries one slice per pack",
             );
             assert_eq!(
-                size.depth_or_array_layers,
-                surface().layers.len() as u32,
-                "the {what} array carries one slice per blended layer",
-            );
-            assert_eq!(
-                image.texture_descriptor.mip_level_count, FULL_MIP_CHAIN,
-                "the {what} array carries {} mip levels, not a full chain",
-                image.texture_descriptor.mip_level_count,
+                texture.mip_level_count,
+                texture.size.width.max(texture.size.height).ilog2() + 1,
+                "{path} carries every mip level down to one texel",
             );
             assert_eq!(
                 image
@@ -435,7 +430,7 @@ mod tests {
                     .as_ref()
                     .and_then(|view| view.dimension),
                 Some(TextureViewDimension::D2Array),
-                "the {what} array must present as texture_2d_array, or the material's \
+                "{path} must present as texture_2d_array, or the material's \
                  dimension = \"2d_array\" binding cannot be satisfied",
             );
         }

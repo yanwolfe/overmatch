@@ -43,11 +43,15 @@ def build(source, target):
     standing = placing.place(drawing, grid, ground, sizes)
     ground = ground._replace(heights=standing.heights)
     grounds = paint.paint(drawing, grid, ground, standing.buildings)
-    folder.write(target, drawing, source.name, standing, grounds)
+    painted = folder.masks(drawing.masks, grounds)
+    folder.write(target, drawing, source.name, standing, painted)
     print(
         f"{target}: heights {ground.heights.min():.2f} to {ground.heights.max():.2f} m,"
         f" {len(standing.buildings)} buildings, {len(standing.trees)} trees"
     )
+    # The picture reads each pack that lies at a pixel, so this is what the ground costs a frame.
+    layers = (painted > 0).sum(axis=-1).mean()
+    print(f"{target}: {layers:.2f} painted layers a texel on the mean, at most 0.70")
 
 
 def main():
