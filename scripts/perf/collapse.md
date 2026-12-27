@@ -92,7 +92,7 @@ own (`tools/constructions/wall_*.wall.ron`):
 
 | instance | at (x, z) | what | passes (the hull's travel) |
 |---|---|---|---|
-| `wall_brick_double_0001` | (0, -50) | two one-brick leaves, 8 m | `ram-wall-double` (south) |
+| `wall_brick_double_0001` | (0, -50) | two one-brick leaves, 8 m | `ram-wall-double` (north) |
 | `wall_brick_0001` | (25, -50) | one-brick leaf, 8 m × 2.7 m, the reference | `ram-wall-brick` (north), `ram-wall-brick-45` (south-east) |
 | `wall_brick_coarse_0001` | (50, -50) | the reference at a 1.6 m cell | `ram-wall-coarse` (north) |
 | `wall_brick_fine_0001` | (75, -50) | the reference at a 0.15 m cell | `ram-wall-fine` (north) |
@@ -102,11 +102,10 @@ own (`tools/constructions/wall_*.wall.ron`):
 
 The walls stand 25 m apart, so a pass through one leaves its neighbours alone; the 45° pass
 comes from the north-west and passes 15 m from the double wall's end. Ground under each footprint lies within 0.16 m (MEASURED from `terrain_height.png`).
-The ground falls gently northward: a northbound approach descends 3.5 to 4 m over its 140 m and
-meets its wall at governed speed; southbound, the lanes to the coarse and the board wall climb 2
-to 3.4 m and the hull met them at 9.7 and 9.1 m/s, short of the 9.98 m/s admission under margins
-of 3 and 2 (MEASURED, one local run each), so the reference wall, its two cuts and the board wall
-are met northbound. The corner's governed contact, southbound, states a margin of 3.
+The ground falls gently northward: a northbound approach descends 4 to 7 m over its 198 m (DERIVED
+from `terrain_height.png`) and meets its wall at governed speed. Southbound it climbs, and the hull
+falls short of admission (DERIVED: 91 % of governed speed at the double wall), so all but the corner
+and the long wall are met northbound. The corner's governed contact, southbound, states a margin of 3.
 
 Three passes state a fact of the run beside the route:
 
