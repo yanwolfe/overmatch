@@ -2,8 +2,8 @@
 //! kind and a look and nothing of the simulation, so [`super::view`] binds no rig to it.
 //!
 //! The shoes lie where the game's own wrap lays them round the running gear at rest, and each
-//! sprocket is turned to them as the rig turns it at every phase. The road wheels and idlers keep
-//! their authored pose, which is the rest pose.
+//! sprocket is turned to them as the rig turns it at every phase. The road wheels, their arms and the
+//! idlers keep their authored pose, which is the rest pose.
 
 use bevy::ecs::system::SystemParam;
 use bevy::math::Affine3A;

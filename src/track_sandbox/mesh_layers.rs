@@ -23,10 +23,10 @@
 //! course mesh falls through the walk to `Hull`. World meshes are visibility/material only; their
 //! static colliders are never touched.
 //!
-//! The running gear (wheels/sprocket/idler) and the instanced track links are NOT layered here —
-//! they are moving simulation views owned by [`super::wheel_view`] / [`super::link_view`] and their
-//! own `bool` switches, so this module's tagger classifies them `Skip` and never touches their
-//! visibility or material.
+//! The running gear (wheels, their arms, sprocket, idler) and the instanced track links are NOT
+//! layered here — they are moving simulation views owned by [`super::wheel_view`] /
+//! [`super::link_view`] and their own `bool` switches, so this module's tagger classifies them
+//! `Skip` and never touches their visibility or material.
 //!
 //! # Reusing the glb meshes, not rebuilding from proxy data
 //!
@@ -245,8 +245,8 @@ fn classify(
 /// structural node like `Hull` / `Turret_Yaw`). Never returns [`ViewClass::Hull`] — hull is the
 /// walk-exhausted fallback, not a name.
 ///
-/// Authored running-gear membership wins over ballistic membership: a roadwheel’s moving mesh
-/// belongs to its own layer even when it is also an armour volume. A bare shoe, and what hangs under
+/// Authored running-gear membership wins over ballistic membership: the moving mesh of a road wheel
+/// or its arm belongs to its own layer even when it is also an armour volume. A bare shoe, and what hangs under
 /// it, is the links layer's; every remaining role asks the bake.
 fn role_for_name(name: &str, kind: &Kind) -> Option<ViewClass> {
     if authored_gear(kind.sheet(), name).is_some()

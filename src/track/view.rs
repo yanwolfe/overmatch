@@ -365,9 +365,12 @@ struct RigWheel {
     target: ContactTarget,
     /// The GLB view node lift + spin write to (never the sim entity).
     view: Entity,
+    /// The arm it hangs on, drawn: its view node and the authored pose the swing turns.
+    arm_view: Entity,
+    arm_frame: GearFrame,
 }
 
-/// A GLB re-instantiation (hot reload during authoring) replaces the wheel/sprocket view
+/// A GLB re-instantiation (hot reload during authoring) replaces the running-gear view
 /// entities a bound rig points at: drop the rig and its belts, and `bind_track_rigs` rebinds
 /// against the fresh tree next frame.
 fn rebind_on_reinstance(
@@ -392,8 +395,8 @@ fn rebind_on_reinstance(
 }
 
 /// Attach a [`TrackRig`] to every tank whose presentation is ready: it has its [`Look`], all
-/// roadwheel sim entities carry `ViewNode` links (i.e. `bind_tank_view` ran), and the per-side
-/// `Sprocket_*`/`Idler_*` rig meshes are found in the GLB tree. Retries until then — no ordering
+/// roadwheel sim entities carry `ViewNode` links (i.e. `bind_tank_view` ran), and the sheet's
+/// sprocket, idler and swing-arm nodes are found in the GLB tree. Retries until then — no ordering
 /// coupling to the `WorldInstanceReady` observer. All numeric geometry (pitch, plate,
 /// sprocket/idler/wheel circles) comes from its own kind; the GLB scan only finds the entities to
 /// spin.
@@ -405,7 +408,8 @@ fn bind_track_rigs(
     tanks: Query<(Entity, &Kind, &Look), (With<Tank>, Without<TrackRig>)>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
-    names: Query<&Name>,
+    // A sim part shares its name with the view node it is linked to.
+    names: Query<(&Name, Has<ViewNode>)>,
     wheels: Query<(&Roadwheel, Option<&ViewNode>)>,
     // Authored local poses and ancestor frames are captured before transform propagation.
     node_transforms: Query<&Transform>,
@@ -419,6 +423,8 @@ fn bind_track_rigs(
         let mut side_wheels: [Vec<(Vec3, GearFrame, Entity, usize)>; 2] = [Vec::new(), Vec::new()];
         let mut sprocket_view = [None, None];
         let mut idler_view = [None, None];
+        // By sheet row, as the wheels they carry.
+        let mut arm_views = vec![None; sheet.roadwheels.len()];
         for entity in children.iter_descendants(root) {
             if let Ok((wheel, view)) = wheels.get(entity) {
                 // Presentation not attached yet — try again next frame.
@@ -432,7 +438,7 @@ fn bind_track_rigs(
                 let frame = GearFrame::new(rest, parent).unwrap_or_else(|fault| {
                     panic!("{}: roadwheel view {:?}: {fault}", kind.file(), view.0)
                 });
-                let address = names
+                let (address, _) = names
                     .get(entity)
                     .expect("a spawn-built wheel station retains its declared node name");
                 let row = sheet
@@ -446,11 +452,15 @@ fn bind_track_rigs(
                     view.0,
                     row,
                 ));
-            } else if let Ok(name) = names.get(entity) {
+            } else if let Ok((name, false)) = names.get(entity) {
                 if let Some(side) = track.sprocket.nodes.side_of(name) {
                     sprocket_view[side] = Some(entity);
                 } else if let Some(side) = track.idler.nodes.side_of(name) {
                     idler_view[side] = Some(entity);
+                } else if let Some(row) =
+                    (sheet.roadwheels.iter()).position(|declared| declared.arm == name.as_str())
+                {
+                    arm_views[row] = Some(entity);
                 }
             }
         }
@@ -465,7 +475,7 @@ fn bind_track_rigs(
         }
 
         // Capture each fixed node in its actual parent frame, before transform propagation.
-        let frame = |node| {
+        let frame_of = |node| {
             let rest = *node_transforms
                 .get(node)
                 .expect("a declared gear view keeps its authored Transform");
@@ -475,7 +485,8 @@ fn bind_track_rigs(
                 panic!("{}: running-gear view {node:?}: {fault}", kind.file())
             })
         };
-        let (sl_rest, sr_rest, il_rest, ir_rest) = (frame(sl), frame(sr), frame(il), frame(ir));
+        let (sl_rest, sr_rest, il_rest, ir_rest) =
+            (frame_of(sl), frame_of(sr), frame_of(il), frame_of(ir));
         // The belts: one entity per side drawing the glb's OWN link mesh once per material link, the
         // left side wearing its genuine mirror.
         let [belt_l, belt_r] = Side::ALL.map(|side| {
@@ -500,6 +511,12 @@ fn bind_track_rigs(
                                 kind.file(), station.row
                             )
                         });
+                    let arm_view = arm_views[station.row].unwrap_or_else(|| {
+                        panic!(
+                            "{}: roadwheels[{}].arm has no view node; repair the scene/spec correspondence",
+                            kind.file(), station.row
+                        )
+                    });
                     RigWheel {
                         axle_rest,
                         frame,
@@ -508,6 +525,8 @@ fn bind_track_rigs(
                         dvel: 0.0,
                         target: Default::default(),
                         view,
+                        arm_view,
+                        arm_frame: frame_of(arm_view),
                     }
                 })
                 .collect()
@@ -861,17 +880,22 @@ fn drive_track_views(
                     .entity(side.belt)
                     .insert(VisualScope::PROXIED_CASTER);
             }
-            // Wheels roll on the track's INNER face, at their own tread radius. Every axle angle is
-            // NEGATIVE (Bevy +X rotation moves a wheel's bottom toward −Z, and positive phase
-            // scrolls the lower run toward +Z) — `spin_angle` is the single flip point if a future
-            // model's conventions differ.
+            // Wheels stand where their arms carry them, and an arm turns about its own origin, the
+            // pivot. Wheels roll on the track's INNER face, at their own tread radius. Every axle
+            // angle is NEGATIVE (Bevy +X rotation moves a wheel's bottom toward −Z, and positive
+            // phase scrolls the lower run toward +Z) — `spin_angle` is the single flip point if a
+            // future model's conventions differ.
             for (station, wheel) in side.wheels.iter().enumerate() {
                 let mut transform = views
                     .get_mut(wheel.view)
                     .expect("a bound wheel view keeps its transform until the rig is invalidated");
                 let angle = spin_angle(phases[si], wheel.tread.radius);
-                let moved = side.rest.arm(station).moved(wheel.lift);
-                transform.set_if_neq(wheel.frame.pose(moved, angle));
+                let arm = side.rest.arm(station);
+                transform.set_if_neq(wheel.frame.pose(arm.moved(wheel.lift), angle));
+                let mut transform = views
+                    .get_mut(wheel.arm_view)
+                    .expect("a bound arm view lives with its rig");
+                transform.set_if_neq(wheel.arm_frame.pose(Vec2::ZERO, arm.turned(wheel.lift)));
             }
             // The sprocket and idler both carry their own axle-origin translation, so they are
             // posed by composing the spin onto their captured REST transform (never overwriting it):
@@ -910,6 +934,8 @@ fn drive_track_views(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::super::link_view::LinkFrame;
     use super::super::rig_geom::RigGeom;
     use super::*;
@@ -1060,6 +1086,8 @@ mod tests {
                         dvel: 0.0,
                         target: Default::default(),
                         view: spawn_pose(world),
+                        arm_view: spawn_pose(world),
+                        arm_frame: GearFrame::new(Transform::IDENTITY, Affine3A::IDENTITY).unwrap(),
                     })
                     .collect(),
                 sprocket_view: spawn_pose(world),
@@ -1109,18 +1137,18 @@ mod tests {
         )
     }
 
-    /// Invariant: an exactly settled, standing tank writes no belt table, wheel transform or ribbon
-    /// asset, and a moving belt writes its tables and NO per-link transform: the only transforms
-    /// the view writes are the running gear's. Transform propagation, the belt upload and render
-    /// extraction rely on both. The shipped rig is fixture data; the pass conditions are generic and
-    /// independent of its counts. ASSUMED fixture cadence: stationary warmup followed by repeated
-    /// identical presentation frames.
+    /// Invariant: an exactly settled, standing tank writes no belt table, wheel or arm transform or
+    /// ribbon asset, and a moving belt writes its tables and NO per-link transform: the only
+    /// transforms the view writes are the running gear's, and an arm's only while its wheel rises or
+    /// falls. Transform propagation, the belt upload and render extraction rely on all of it. The
+    /// shipped rig is fixture data; the pass conditions are generic and independent of its counts.
+    /// ASSUMED fixture cadence: stationary warmup followed by repeated identical presentation frames.
     #[test]
     fn settled_standing_tank_writes_no_belt_wheel_or_ribbon_data() {
         #[derive(Resource, Default)]
         struct Writes {
-            transforms: Vec<Entity>,
-            tables: Vec<Entity>,
+            transforms: HashSet<Entity>,
+            tables: HashSet<Entity>,
             meshes: bool,
         }
         fn count_writes(
@@ -1129,9 +1157,9 @@ mod tests {
             tables: Query<Entity, Changed<BeltFrames>>,
             meshes: Res<Assets<Mesh>>,
         ) {
-            writes.transforms = poses.iter().collect();
-            writes.tables = tables.iter().collect();
-            writes.meshes = meshes.is_changed();
+            writes.transforms.extend(&poses);
+            writes.tables.extend(&tables);
+            writes.meshes |= meshes.is_changed();
         }
         let (kind, geom) = fixture_gear();
         let world = &mut World::new();
@@ -1140,6 +1168,11 @@ mod tests {
             let entity = world.spawn(Transform::IDENTITY).id();
             rig_side.proxy = Some(ProxySide::new(entity, fixture_section(geom, side)));
         }
+        let wheels = || rig.sides.iter().flat_map(|side| &side.wheels);
+        let arms: HashSet<Entity> = wheels().map(|wheel| wheel.arm_view).collect();
+        let ends = (rig.sides.iter()).flat_map(|side| [side.sprocket_view, side.idler_view]);
+        let turning: HashSet<Entity> = wheels().map(|wheel| wheel.view).chain(ends).collect();
+        let belts: HashSet<Entity> = rig.sides.iter().map(|side| side.belt).collect();
         let tank = world
             .spawn((
                 kind.share(),
@@ -1160,65 +1193,53 @@ mod tests {
         world.init_resource::<Writes>();
         let mut schedule = Schedule::default();
         schedule.add_systems((drive_track_views, count_writes).chain());
-        let dt = std::time::Duration::from_secs_f64(1.0 / 128.0);
-        for frame in 0..1024 {
-            world.resource_mut::<Time>().advance_by(dt);
-            world.resource_mut::<Time<Fixed>>().advance_by(dt);
-            schedule.run(world);
-            let writes = world.resource::<Writes>();
-            if frame == 0 {
+        // What `frames` frames write between them.
+        let mut run = |world: &mut World, frames: usize| {
+            let dt = std::time::Duration::from_secs_f64(1.0 / 128.0);
+            for _ in 0..frames {
+                world.resource_mut::<Time>().advance_by(dt);
+                world.resource_mut::<Time<Fixed>>().advance_by(dt);
+                schedule.run(world);
+            }
+            std::mem::take(&mut *world.resource_mut::<Writes>())
+        };
+        let mut settle = |world: &mut World, case: &str| {
+            let written = run(world, 768);
+            for frame in 0..256 {
+                let late = run(world, 1);
                 assert!(
-                    !writes.transforms.is_empty() && writes.tables.len() == 2 && writes.meshes,
-                    "cold placement must write"
+                    late.transforms.is_empty() && late.tables.is_empty() && !late.meshes,
+                    "{case}, settled frame {frame}: {} poses, {} belt tables, ribbon {}",
+                    late.transforms.len(),
+                    late.tables.len(),
+                    late.meshes
                 );
             }
-            if frame >= 768 {
-                assert!(
-                    writes.transforms.is_empty(),
-                    "settled pose write on frame {frame}"
-                );
-                assert!(
-                    writes.tables.is_empty(),
-                    "settled belt table write on frame {frame}"
-                );
-                assert!(
-                    !writes.meshes,
-                    "settled ribbon asset write on frame {frame}"
-                );
-            }
-        }
+            written
+        };
+        settle(world, "standing");
+        // Off its ground the tank droops its wheels, and every arm turns with its own.
+        world.get_mut::<Transform>(tank).unwrap().translation.y += 0.05; // ASSUMED fixture rise (m).
+        let raised = settle(world, "raised");
+        assert!(
+            arms.is_subset(&raised.transforms),
+            "a wheel that falls turns its arm"
+        );
         // A phase change must wake every live output path again, even on an unchanged hull.
         for side in &mut world.get_mut::<TrackDrive>(tank).unwrap().sides {
             side.phase += 0.03; // ASSUMED fixture travel in metres.
         }
-        schedule.run(world);
-        let rig = world.get::<TrackRig>(tank).unwrap();
-        let gear: Vec<Entity> = rig
-            .sides
-            .iter()
-            .flat_map(|side| {
-                side.wheels
-                    .iter()
-                    .map(|wheel| wheel.view)
-                    .chain([side.sprocket_view, side.idler_view])
-            })
-            .collect();
-        let belts: Vec<Entity> = rig.sides.iter().map(|side| side.belt).collect();
-        let writes = world.resource::<Writes>();
-        assert!(
-            !writes.transforms.is_empty() && writes.meshes,
-            "belt motion must resume writes"
+        let scrolled = settle(world, "scrolled");
+        assert!(scrolled.meshes, "belt motion must resume writes");
+        assert_eq!(
+            scrolled.transforms, turning,
+            "belt motion turns the wheels, sprockets and idlers and nothing else: its shoes move \
+             through its table, never through a per-link transform, and an arm stands still"
         );
-        assert!(
-            writes.transforms.iter().all(|moved| gear.contains(moved)),
-            "the view wrote a transform that is not a wheel, sprocket or idler: a belt's shoes move \
-             through its table, never through a per-link transform"
+        assert_eq!(
+            scrolled.tables, belts,
+            "a moving belt writes both its tables"
         );
-        let mut tables = writes.tables.clone();
-        tables.sort();
-        let mut expected = belts;
-        expected.sort();
-        assert_eq!(tables, expected, "a moving belt writes both its tables");
     }
 
     /// Invariant: a still hull's wheels and belt follow the drawn pieces under them. A piece shown

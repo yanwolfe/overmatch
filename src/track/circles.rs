@@ -164,6 +164,13 @@ impl SwingArm {
         Vec2::new(aft.signum() * (squared.sqrt() - aft.abs()), lift.0)
     }
 
+    /// How far it has turned about the hull's lateral axis at `lift` (rad), exactly zero at rest. A
+    /// positive turn about the hull's `+x` takes `+y` to `+z`, so it lowers an angle in `(z, y)`.
+    pub(crate) fn turned(self, lift: Lift) -> f32 {
+        let now = self.0 + self.moved(lift);
+        now.perp_dot(self.0).atan2(now.dot(self.0))
+    }
+
     /// How far forward and how far aft of its rest place the axle comes over `travel`, as `z` (m).
     pub(crate) fn swept(self, travel: Travel) -> (f32, f32) {
         // An arm reaches farthest from its pivot where it stands level.
@@ -469,6 +476,8 @@ impl WrapCircles {
 
 #[cfg(test)]
 mod tests {
+    use bevy::math::{Quat, Vec3};
+
     use super::*;
 
     /// FIXTURE: a wheel of 0.3 m on the axle line at `z`.
@@ -554,9 +563,10 @@ mod tests {
     }
 
     /// The belt, the drawn wheel and the ground probe all stand a road wheel where its arm carries
-    /// it: as high as asked, as far from its own pivot as at rest, on the side it hangs. Mutants: an
-    /// axle that rises straight, one that swings to the pivot's other side, and a pivot left in the
-    /// sheet's order. FIXTURE: a trailing and a leading arm, declared rear first.
+    /// it: as high as asked, as far from its own pivot as at rest, on the side it hangs; and the
+    /// drawn arm, turned about that pivot, ends at the axle. Mutants: an axle that rises straight,
+    /// one that swings to the pivot's other side, a pivot left in the sheet's order, and an arm
+    /// turned the other way. FIXTURE: a trailing and a leading arm, declared rear first.
     #[test]
     fn an_axle_swings_about_its_own_pivot_on_the_side_it_hangs() {
         let wheels = [hung(-1.0, 1.0), hung(1.0, -1.0)];
@@ -564,7 +574,8 @@ mod tests {
         let travel = gear.travel(0.15, 0.7).expect("within both arms' reach");
         for dy in [-0.15, -0.05, 0.1, 0.3, 0.7] {
             let posed = gear.lifted(|_| travel.at(dy));
-            for (wheel, &(centre, radius)) in wheels.iter().zip(posed.road_wheels()) {
+            let stations = wheels.iter().zip(posed.road_wheels()).enumerate();
+            for (station, (wheel, &(centre, radius))) in stations {
                 let (rest, swung) = (wheel.axle - wheel.pivot, centre - wheel.pivot);
                 assert_eq!(radius, wheel.radius);
                 assert!(
@@ -576,6 +587,12 @@ mod tests {
                     "{dy}: {centre}"
                 );
                 assert_eq!(swung.x.signum(), rest.x.signum(), "{dy}: {centre}");
+                let turn = Quat::from_rotation_x(gear.arm(station).turned(travel.at(dy)));
+                let end = turn * Vec3::new(0.0, rest.y, rest.x);
+                assert!(
+                    Vec2::new(end.z, end.y).distance(swung) < 1e-6,
+                    "{dy}: the arm ends at {end}"
+                );
             }
             assert_eq!(
                 (posed.front(), posed.rear()),
@@ -584,6 +601,7 @@ mod tests {
             );
         }
         assert_eq!(gear.lifted(|_| Lift::REST), gear, "rest is exact");
+        assert_eq!(gear.arm(0).turned(Lift::REST), 0.0, "rest is exact");
     }
 
     /// A height past an arm's reach has no place to stand the wheel, so no travel holds one: the

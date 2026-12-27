@@ -6,8 +6,8 @@
 //! frozen while the shoes scroll past them: the tank looks like it is skating.
 //! This module closes that loop. It binds the glb nodes by name, remembers each one's authored
 //! REST transform, and rewrites their local transforms every frame from the two belt facts the rest
-//! of the sandbox already computes — [`super::Suspension::lift`] (travel) and
-//! the belt phase in the hull's [`crate::track::sim::TrackDrive`] (rotation).
+//! of the sandbox already computes — [`super::Suspension::lift`] (travel, which moves a wheel and
+//! turns its arm) and the belt phase in the hull's [`crate::track::sim::TrackDrive`] (rotation).
 //!
 //! # What is here, and what is not
 //!
@@ -41,7 +41,8 @@
 //!
 //! # Binding, and why it composes the whole transform chain
 //!
-//! The spec's `roadwheels`, `track.sprocket.nodes` and `track.idler.nodes` address the nodes.
+//! The spec's `roadwheels` (each wheel and its arm), `track.sprocket.nodes` and `track.idler.nodes`
+//! address the nodes.
 //! [`bind_gear_nodes`] composes every transform between the hull body and the
 //! node's parent, expresses the hull's own up/lateral axes in that parent space, and keeps the
 //! node's authored local `T·R·S` verbatim as the pose everything is written ON TOP of. A baked 180°
@@ -81,6 +82,8 @@ pub(crate) fn plugin(app: &mut App) {
 #[derive(Clone, Copy)]
 pub(super) enum AuthoredGear<'a> {
     Road(&'a RoadwheelSpec),
+    /// The arm this road wheel swings on.
+    Arm(&'a RoadwheelSpec),
     Sprocket,
     Idler,
 }
@@ -94,6 +97,8 @@ enum GearRole {
         station: Entity,
         rolling_radius: f32,
     },
+    /// The arm the wheel of `station` hangs on: turns about its own origin, the pivot.
+    Arm { station: Entity },
     /// The drive sprocket: hull-fixed, TOOTH-LOCKED to the belt (see the module doc), at the sheet's
     /// place for the list's first shoe (rad).
     Sprocket { first_shoe: f32 },
@@ -118,12 +123,19 @@ pub(super) fn authored_gear<'a>(
     spec: &'a TankSpec,
     name: &str,
 ) -> Option<(Side, AuthoredGear<'a>)> {
-    if let Some(wheel) = spec.roadwheels.iter().find(|wheel| wheel.node == name) {
+    for wheel in &spec.roadwheels {
+        let gear = if wheel.node == name {
+            AuthoredGear::Road(wheel)
+        } else if wheel.arm == name {
+            AuthoredGear::Arm(wheel)
+        } else {
+            continue;
+        };
         let side = match wheel.side {
             crate::tank::TrackSide::Left => Side::Left,
             crate::tank::TrackSide::Right => Side::Right,
         };
-        return Some((side, AuthoredGear::Road(wheel)));
+        return Some((side, gear));
     }
     for (nodes, gear) in [
         (&spec.track.sprocket.nodes, AuthoredGear::Sprocket),
@@ -152,6 +164,17 @@ fn bind_gear_nodes(
 ) {
     let (hull, kind) = hull.single().expect(ONE_HULL);
     let sheet = kind.sheet();
+    let carrier = |wheel: &RoadwheelSpec| {
+        let mut matches = (stations.iter()).filter(|(_, address, _)| address.0 == wheel.node);
+        let (station, _, suspension) = matches
+            .next()
+            .expect("every spec roadwheel spawns its addressed suspension carrier with the hull");
+        assert!(
+            matches.next().is_none(),
+            "one suspension carrier is spawned per spec roadwheel address"
+        );
+        (station, suspension)
+    };
     for (entity, name, local) in &unbound {
         let Some((side, gear)) = authored_gear(sheet, name.as_str()) else {
             continue;
@@ -166,16 +189,7 @@ fn bind_gear_nodes(
             .unwrap_or_else(|fault| panic!("{}: running-gear node {name}: {fault}", kind.file()));
         let role = match gear {
             AuthoredGear::Road(wheel) => {
-                let mut matches = stations
-                    .iter()
-                    .filter(|(_, address, _)| address.0 == name.as_str());
-                let (station, _, suspension) = matches.next().expect(
-                    "every spec roadwheel spawns its addressed suspension carrier with the hull",
-                );
-                assert!(
-                    matches.next().is_none(),
-                    "one suspension carrier is spawned per spec roadwheel address"
-                );
+                let (station, suspension) = carrier(wheel);
                 // ASSUMED numerical tolerance: a millimetre of slack for the scene/bake f32 transform
                 // round trip.
                 let residual = suspension
@@ -190,6 +204,9 @@ fn bind_gear_nodes(
                     rolling_radius: wheel.tread.radius,
                 }
             }
+            AuthoredGear::Arm(wheel) => GearRole::Arm {
+                station: carrier(wheel).0,
+            },
             AuthoredGear::Sprocket => GearRole::Sprocket {
                 first_shoe: sheet.track.sprocket.first_shoe_rad.get(side),
             },
@@ -237,19 +254,23 @@ fn drive_running_gear(
             continue;
         }
         let travel = drive.sides[node.side.index()].phase;
+        let hung = |station| {
+            let suspension = (stations.get(station))
+                .expect("the sandbox's bound suspension carrier lives with its hull");
+            let arm = geom.rest.get(node.side).arm(suspension.station);
+            (arm, suspension.lift)
+        };
         let (moved, angle) = match node.role {
             GearRole::Road {
                 station,
                 rolling_radius,
             } => {
-                let suspension = stations
-                    .get(station)
-                    .expect("the sandbox's bound suspension carrier lives with its hull");
-                let rest = geom.rest.get(node.side);
-                (
-                    rest.arm(suspension.station).moved(suspension.lift),
-                    spin_angle(travel, rolling_radius),
-                )
+                let (arm, lift) = hung(station);
+                (arm.moved(lift), spin_angle(travel, rolling_radius))
+            }
+            GearRole::Arm { station } => {
+                let (arm, lift) = hung(station);
+                (Vec2::ZERO, arm.turned(lift))
             }
             GearRole::Sprocket { first_shoe } => (
                 Vec2::ZERO,
@@ -279,18 +300,24 @@ mod tests {
     use super::*;
 
     /// The sandbox and its mesh layers must follow arbitrary authored addresses, including side
-    /// membership. FIXTURE DATA: renamed entries of the fixture sheet; none of the names encodes a
-    /// role. A mutant retaining the export's name patterns binds none of these stations.
+    /// membership and which wheel an arm carries. FIXTURE DATA: renamed entries of the fixture
+    /// sheet; none of the names encodes a role. A mutant retaining the export's name patterns binds
+    /// none of these stations.
     #[test]
     fn running_gear_roles_follow_the_authored_addresses() {
         let mut spec = crate::track::rig_geom::fixture_sheet();
         let old = spec.roadwheels[0].node.clone();
         spec.roadwheels[0].node = "axle-a".into();
         spec.roadwheels[0].side = crate::tank::TrackSide::Right;
+        spec.roadwheels[0].arm = "crank-a".into();
         spec.track.sprocket.nodes.left = "drive-a".into();
         spec.track.idler.nodes.right = "tension-a".into();
         let Some((Side::Right, AuthoredGear::Road(wheel))) = authored_gear(&spec, "axle-a") else {
             panic!("a right road wheel");
+        };
+        assert_eq!(wheel.node, "axle-a");
+        let Some((Side::Right, AuthoredGear::Arm(wheel))) = authored_gear(&spec, "crank-a") else {
+            panic!("a right swing arm");
         };
         assert_eq!(wheel.node, "axle-a");
         assert!(matches!(
