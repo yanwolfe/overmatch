@@ -152,6 +152,12 @@ pub(crate) enum RigFault {
         node: String,
         scale: Vec3,
     },
+    /// `field` names `node`, and this ancestor of it moves by itself, so the node would move twice.
+    MovingParent {
+        field: String,
+        node: String,
+        ancestor: String,
+    },
     AxleFrame {
         node: String,
         fault: super::gear_phase::GearFrameFault,
@@ -241,6 +247,14 @@ impl std::fmt::Display for RigFault {
             Self::ScaledParent { node, scale } => write!(
                 f,
                 "running-gear parent `{node}` carries scale {scale:?}; apply ancestor scale before export so the rigid sim pose and wheel pose share one frame"
+            ),
+            Self::MovingParent {
+                field,
+                node,
+                ancestor,
+            } => write!(
+                f,
+                "{field}: {node} hangs under {ancestor}, which moves by itself and would carry it a second time; parent {node} to a frame that stands still on the hull"
             ),
             Self::AxleFrame { node, fault } => write!(f, "running-gear node {node}: {fault}"),
             Self::NonfiniteAxle { field, node } => write!(
@@ -855,6 +869,14 @@ fn axle_position(blueprint: &TankBlueprint, index: usize, field: &str) -> Result
                 scale,
             });
         }
+        // Each is posed from the hull, by its own law.
+        if (blueprint.spec.articulated_nodes()).any(|moving| moving == ancestor.name) {
+            return Err(RigFault::MovingParent {
+                field: field.to_owned(),
+                node: node.name.clone(),
+                ancestor: ancestor.name.clone(),
+            });
+        }
         parent = ancestor.transform.compute_affine() * parent;
         cursor = ancestor.parent;
     }
@@ -1455,6 +1477,28 @@ mod tests {
             axle_position(&blueprint, axle, "roadwheels[0].node"),
             Err(RigFault::ScaledParent { .. })
         ));
+    }
+
+    /// The view poses each wheel and each arm from the hull, so one that hangs under the other would
+    /// move twice: admission refuses the model, naming the field, what stands over it and the fix. A
+    /// mutant that walks the wheels' ancestors alone fails. FIXTURE DATA: the shipped geometry with a
+    /// wheel hung under its own arm, as a modeller would, or the arm under the wheel.
+    #[test]
+    fn a_wheel_or_an_arm_under_another_moving_part_is_refused() {
+        let spec = fixture_sheet();
+        let wheel = &spec.roadwheels[0];
+        for (field, node, ancestor) in [
+            ("roadwheels[0].node", &wheel.node, &wheel.arm),
+            ("roadwheels[0].arm", &wheel.arm, &wheel.node),
+        ] {
+            let mut geometry = fixture_geometry(&spec);
+            let [hung, over] = [node, ancestor].map(|name| geometry.by_name[name]);
+            geometry.nodes[hung].parent = Some(over);
+            let message = refusal(spec.clone(), geometry);
+            for part in [field, node, ancestor, "parent"] {
+                assert!(message.contains(part), "{part}: {message}");
+            }
+        }
     }
 
     /// Chain-limited droop is below spring deflection and its taut wrap fills `link_count · pitch`.
