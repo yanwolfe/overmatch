@@ -156,9 +156,9 @@ fn ends(normal: Vec3, point: &ContactPoint) -> (Vec3, Vec3) {
     (point.point - half_depth, point.point + half_depth)
 }
 
-/// Asserts what the warm start needs of an answer (`contact_match`): no two of the pair's points
-/// share their two feature ids, and no two points of one triangle's manifold lie within `AGREE_M`
-/// of each other.
+/// Asserts what the warm start needs of an answer (the fork's `ContactManifold::match_contacts`): no
+/// two of the pair's points share their two feature ids, and no two points of one triangle's
+/// manifold lie within `AGREE_M` of each other.
 fn distinct(manifolds: &[ContactManifold], what: &str) {
     let ids: Vec<_> = (points(manifolds))
         .map(|(_, p)| (p.feature_id1, p.feature_id2))
@@ -631,11 +631,9 @@ fn warm_starts(graph: &ContactGraph, (field, body): (Entity, Entity)) -> Vec<((u
 }
 
 /// The contact solver's warm start relies on this: a supplemented point's identity is its own
-/// from step to step, so it starts each step with the impulse it ended the last with, a new one
-/// starts cold, and no two supplemented points of a pair share an identity. Fails for ids that
-/// collide (one corner takes another's impulse) or that change while the corner stays. Parry's
-/// own points carry a triangle's local features, which repeat across a pair's manifolds; the
-/// matcher's nearest-anchor ranking serves them (`contact_match`).
+/// from step to step, so it starts each step with no less than the impulse it ended the last with
+/// (a point that has gone may add its own), and the pair with no more than it ended with. Fails for
+/// ids that collide (one corner takes another's impulse) or that change while the corner stays.
 #[test]
 fn a_supplemented_point_keeps_its_own_warm_start() {
     #[derive(Resource, Default)]
@@ -685,9 +683,20 @@ fn a_supplemented_point_keeps_its_own_warm_start() {
                 "two points share the ids {ids:?}"
             );
             let before = (stored.iter()).find(|(old, _)| old == ids).map(|(_, w)| *w);
-            assert_eq!(*warm, before.unwrap_or(0.0), "point {ids:?}");
+            assert!(
+                *warm >= before.unwrap_or(0.0),
+                "point {ids:?} starts with {warm} N s of the {before:?} it ended with"
+            );
             carried |= before.is_some_and(|w| w > 0.0);
         }
+        let total = |points: &[((u32, u32), f32)]| points.iter().map(|(_, w)| w).sum::<f32>();
+        // Resolution: f32 rounding of a sum, tens of ulps.
+        assert!(
+            total(matched) <= total(&stored) * (1.0 + 1e-5),
+            "the pair starts with {} N s, more than the {} it ended with",
+            total(matched),
+            total(&stored)
+        );
         stored = warm_starts(app.world().resource::<ContactGraph>(), (field, body));
     }
     assert!(

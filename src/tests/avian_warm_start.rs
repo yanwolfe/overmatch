@@ -1,181 +1,222 @@
-//! Guards for the warm-start correctness fixes and game-owned predecessor ranking
-//! (`vendor/avian3d-0.8.0-overmatch/OVERMATCH_PATCH.md`, "Warm-start matching"), and for the
-//! friction warm start kept in world space (the same ledger, "Friction warm start in world space").
-//! Game state only: the server's contacts between bodies. The server relies on warm starts
-//! following the closest admissible contact, within a manifold and across the pair. Drafts:
-//! `upstream/avian-unknown-contact-feature-identity.md`,
-//! `upstream/avian-nearest-warm-start-contact.md` and
-//! `upstream/avian-friction-warm-start-turned-basis.md`.
+//! Guards for the fork's warm-start fixes (`vendor/avian3d-0.8.0-overmatch/OVERMATCH_PATCH.md`):
+//! the impulses a pair hands from one step to the next ("Warm-start matching"; draft
+//! `upstream/avian-nearest-warm-start-contact.md`), and friction kept in world space ("Friction warm
+//! start in world space"; draft `upstream/avian-friction-warm-start-turned-basis.md`). Game state
+//! only. A tank parked on rubble relies on them: what a light piece under it loses at the ground
+//! between steps, the hull feels as a jump in force.
 
 use avian3d::collision::contact_types::PackedFeatureId;
 use avian3d::dynamics::solver::constraint_graph::ConstraintGraph;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-/// UNKNOWN feature ids carry no identity; only nearby anchors may match them, and the closest wins.
-/// Upstream's matcher reads two UNKNOWN ids as one identity and takes the first previous point.
+/// Every stored impulse goes once, whole and with its friction, to the point that stands where it
+/// pressed and faces the way it did, whatever the order of manifolds and points. Fails for an
+/// impulse dropped beside a point in reach, handed out twice, sent to another face or another
+/// triangle's contact, or left to the first manifold or point that fits.
 #[test]
-fn unknown_contact_features_match_by_position() {
-    // Fixture: two distinct points, both outside and inside a 0.1 m matching radius.
-    for separation in [1.0, 0.05] {
-        let at = Vec3::X * separation;
-        let mut previous = [Vec3::ZERO, at].map(|at| ContactPoint::new(at, at, at, 0.0));
-        previous[0].warm_start_normal_impulse = 5.0;
-        previous[1].warm_start_normal_impulse = 11.0;
-        let mut next = ContactManifold::new([ContactPoint::new(at, at, at, 0.0)], Vec3::Y);
-        crate::avian_ext::contact_match::match_pair(
-            std::slice::from_mut(&mut next),
-            &[ContactManifold::new(previous, Vec3::Y)],
-            0.1,
-        );
-        assert_eq!(
-            next.points[0].warm_start_normal_impulse, 11.0,
-            "UNKNOWN IDs must select the closest admissible anchors, separation {separation}"
-        );
-    }
-}
+fn each_stored_impulse_is_handed_on_once_to_the_contact_that_still_stands_there() {
+    // Fixture: the matching distance, m; a step inside it, and one well past it.
+    const REACH: f32 = 0.1;
+    const NEAR: Vec3 = Vec3::new(0.03, 0.0, 0.0);
+    const FAR: Vec3 = Vec3::new(1.0, 0.0, 0.0);
+    const HERE: Vec3 = Vec3::ZERO;
+    const UP: Vec3 = Vec3::Y;
+    /// Fixture: each point's friction as a share of its normal impulse.
+    const FRICTION: Vec3 = Vec3::new(0.5, 0.0, 0.25);
+    /// A point of a manifold of its own: its normal, its anchors, its feature ids (one number for
+    /// both, or none known) and an impulse, N s: a previous point's stored one, a new point's
+    /// expected one. Previous points hold distinct powers of two, so a sum names its parts.
+    type Point = (Vec3, [Vec3; 2], Option<u32>, f32);
+    let at = |place: Vec3, id, impulse| -> Point { (UP, [place; 2], id, impulse) };
+    // Fixture: two planes 10 degrees apart, meeting at one corner.
+    let slope = Quat::from_rotation_z(10_f32.to_radians()) * UP;
 
-/// A point with no admissible predecessor starts cold: an UNKNOWN point whose only predecessor lies
-/// beyond the matching radius, and a known point whose only predecessor holds other feature ids,
-/// its anchors coincident in either orientation. Fails if UNKNOWN ids admit by identity (upstream's
-/// first point at any distance), or known ids admit by distance in either orientation.
-#[test]
-fn a_point_without_an_admissible_predecessor_starts_cold() {
-    // Fixture: two distinct anchors, 1 m apart, against a 0.1 m matching radius.
-    let (near, far) = (Vec3::ZERO, Vec3::Y);
-    let point = |anchor1: Vec3, anchor2: Vec3, ids: Option<[u32; 2]>| {
-        let mut point = ContactPoint::new(anchor1, anchor2, anchor1, 0.0);
-        if let Some([id1, id2]) = ids {
-            point.feature_id1 = PackedFeatureId::face(id1);
-            point.feature_id2 = PackedFeatureId::face(id2);
-        }
-        point
-    };
-    // Each case: the new point, then its predecessor, as (anchor1, anchor2, feature ids).
-    let cases = [
+    let cases: [(&str, Vec<Point>, Vec<Point>); 10] = [
         (
-            "UNKNOWN, 1 m away",
-            point(near + Vec3::X, far + Vec3::X, None),
-            point(near, far, None),
+            "a corner's unnamed twin leaves for the next corner",
+            vec![
+                at(HERE, Some(1), 1.0),
+                at(HERE, None, 2.0),
+                at(FAR, Some(2), 4.0),
+            ],
+            vec![
+                at(HERE, Some(1), 3.0),
+                at(FAR, Some(2), 4.0),
+                at(FAR, None, 0.0),
+            ],
         ),
         (
-            "other ids, coincident",
-            point(near, far, Some([1, 2])),
-            point(near, far, Some([3, 4])),
+            "ids change in place",
+            vec![at(HERE, Some(1), 1.0)],
+            vec![at(NEAR, Some(2), 1.0), at(FAR, Some(3), 0.0)],
         ),
         (
-            "other ids, swapped",
-            point(near, far, Some([1, 2])),
-            point(far, near, Some([3, 4])),
+            "ids go before place",
+            vec![at(HERE, Some(1), 1.0)],
+            vec![at(HERE, Some(2), 0.0), at(NEAR, Some(1), 1.0)],
+        ),
+        (
+            "unnamed points go by place",
+            vec![at(HERE, None, 1.0), at(NEAR, None, 2.0)],
+            vec![at(HERE, None, 1.0), at(NEAR, None, 2.0)],
+        ),
+        (
+            "equally near points",
+            vec![at(HERE, None, 1.0)],
+            vec![at(NEAR, None, 0.0), at(-NEAR, None, 1.0)],
+        ),
+        (
+            "nothing in reach",
+            vec![at(HERE, None, 1.0), at(HERE, Some(1), 2.0)],
+            vec![at(FAR, None, 0.0), at(FAR, Some(2), 0.0)],
+        ),
+        (
+            "another triangle's feature of the same number",
+            vec![at(HERE, Some(1), 1.0)],
+            vec![at(FAR, Some(1), 0.0)],
+        ),
+        (
+            "a corner that slides past the reach in one step",
+            vec![at(HERE, Some(1), 1.0)],
+            vec![(UP, [FAR, HERE], Some(1), 1.0)],
+        ),
+        (
+            "other faces",
+            vec![at(HERE, Some(1), 1.0), at(HERE, None, 2.0)],
+            vec![
+                (-UP, [HERE; 2], Some(1), 0.0),
+                (Vec3::X, [HERE; 2], None, 0.0),
+            ],
+        ),
+        (
+            "two planes at one corner",
+            vec![at(HERE, Some(1), 1.0), (slope, [HERE; 2], Some(1), 2.0)],
+            vec![at(HERE, Some(1), 1.0), (slope, [HERE; 2], Some(1), 2.0)],
         ),
     ];
-    for (case, new, mut previous) in cases {
-        // Fixture: a cached impulse, N s.
-        previous.warm_start_normal_impulse = 11.0;
-        previous.warm_start_tangent_impulse = Vec3::new(7.0, 0.0, 13.0);
-        let mut next = ContactManifold::new([new], Vec3::Y);
-        next.match_contacts(&[previous], 0.1);
-        let started = next.points[0];
-        assert_eq!(
-            (
-                started.warm_start_normal_impulse,
-                started.warm_start_tangent_impulse
-            ),
-            (0.0, Vec3::ZERO),
-            "{case}: a point without an admissible predecessor took its impulses"
-        );
-    }
-}
-
-/// The shipped narrow phase must rank predecessors across the pair. Upstream's matcher, run once
-/// per old manifold, lets a later offset point overwrite a
-/// coincident point; either order must keep both impulse fields from the coincident point. Sensors
-/// preserve the cache without solver writes.
-#[test]
-fn nearest_warm_start_is_selected_across_old_manifolds() {
-    for reversed in [false, true] {
-        let mut app = super::avian_child_pose_churn::physics_app();
-        app.insert_resource(Gravity(Vec3::ZERO));
-        // Fixture: overlapping stationary spheres produce one stable contact.
-        let a = app
-            .world_mut()
-            .spawn((
-                RigidBody::Static,
-                Position(Vec3::ZERO),
-                Collider::sphere(1.0),
-            ))
-            .id();
-        let b = app
-            .world_mut()
-            .spawn((
-                RigidBody::Dynamic,
-                Position(Vec3::Y * 1.5),
-                Collider::sphere(1.0),
-                Sensor,
-            ))
-            .id();
-        app.update();
-        app.update();
-        let expected;
-        {
-            let mut graph = app.world_mut().resource_mut::<ContactGraph>();
-            let (_, pair) = graph.get_mut(a, b).expect("fixture spheres overlap");
-            assert_eq!(pair.manifolds.len(), 1);
-            let manifold = &pair.manifolds[0];
-            assert_eq!(manifold.points.len(), 1);
-            let mut coincident = manifold.points[0];
-            assert_ne!(coincident.feature_id1, PackedFeatureId::UNKNOWN);
-            assert_ne!(coincident.feature_id2, PackedFeatureId::UNKNOWN);
-            // Fixture: distinct cached normal and tangent impulses, N s.
-            coincident.warm_start_normal_impulse = 11.0;
-            coincident.warm_start_tangent_impulse = Vec3::new(7.0, 0.0, 13.0);
-            expected = coincident;
-            let mut offset = coincident;
-            // Fixture: distinct anchors retain the generated contact's feature identity.
-            offset.anchor1 += Vec3::X * 0.05;
-            offset.anchor2 += Vec3::X * 0.05;
-            offset.warm_start_normal_impulse = 5.0;
-            offset.warm_start_tangent_impulse = Vec3::new(2.0, 0.0, 3.0);
-            let normal = manifold.normal;
-            pair.manifolds = vec![
-                ContactManifold::new([coincident], normal),
-                ContactManifold::new([offset], normal),
-            ];
-            if reversed {
-                pair.manifolds.reverse();
+    let point = |(_, [anchor1, anchor2], id, _): Point| {
+        let point = ContactPoint::new(anchor1, anchor2, anchor1, 0.0);
+        id.map_or(point, |id| {
+            point.with_feature_ids(PackedFeatureId::face(id), PackedFeatureId::vertex(id))
+        })
+    };
+    for (case, previous, new) in cases {
+        for order in 0..4 {
+            let (mut previous, mut new) = (previous.clone(), new.clone());
+            if order & 1 != 0 {
+                previous.reverse();
+            }
+            if order & 2 != 0 {
+                new.reverse();
+            }
+            let previous: Vec<_> = (previous.into_iter())
+                .map(|stored| {
+                    let mut old = point(stored);
+                    old.warm_start_normal_impulse = stored.3;
+                    old.warm_start_tangent_impulse = stored.3 * FRICTION;
+                    ContactManifold::new([old], stored.0)
+                })
+                .collect();
+            let mut manifolds: Vec<_> = (new.iter())
+                .map(|&next| ContactManifold::new([point(next)], next.0))
+                .collect();
+            ContactManifold::match_contacts(&mut manifolds, &previous, REACH);
+            for (k, (manifold, (.., expected))) in manifolds.iter().zip(&new).enumerate() {
+                let handed = manifold.points[0];
+                assert_eq!(
+                    (
+                        handed.warm_start_normal_impulse,
+                        handed.warm_start_tangent_impulse
+                    ),
+                    (*expected, *expected * FRICTION),
+                    "{case}, order {order}: new point {k}"
+                );
             }
         }
-        app.update();
-        let graph = app.world().resource::<ContactGraph>();
-        let (_, pair) = graph.get(a, b).expect("stationary pair persists");
-        assert_eq!(pair.manifolds.len(), 1);
-        assert_eq!(pair.manifolds[0].points.len(), 1);
-        let selected = pair.manifolds[0].points[0];
-        assert_eq!(
-            selected.warm_start_normal_impulse, expected.warm_start_normal_impulse,
-            "manifold order reversed: {reversed}"
-        );
-        assert_eq!(
-            selected.warm_start_tangent_impulse, expected.warm_start_tangent_impulse,
-            "manifold order reversed: {reversed}"
-        );
     }
 }
 
-/// The engine's known-ID matcher retains upstream's first identity match and early exit;
-/// distance ranking belongs to the game's ContactMatcher seam.
+/// The shipped narrow phase hands a body's whole load on through every pair, however many triangles
+/// the pair touches: a piece standing on a terrain grid node touches six. Fails if a pair of more
+/// than four manifolds, or any other, is left unmatched.
 #[test]
-fn known_feature_identity_keeps_upstreams_first_match() {
-    // Fixture: the same known faces at two positions, with distinct cached impulses.
-    let mut previous = [Vec3::X, Vec3::ZERO].map(|at| {
-        ContactPoint::new(at, at, at, 0.0)
-            .with_feature_ids(PackedFeatureId::face(1), PackedFeatureId::face(2))
-    });
-    previous[0].warm_start_normal_impulse = 5.0;
-    previous[1].warm_start_normal_impulse = 11.0;
-    let mut next = ContactManifold::new([previous[1]], Vec3::Y);
-    next.match_contacts(&previous, 0.1);
-    assert_eq!(next.points[0].warm_start_normal_impulse, 5.0);
+fn a_body_over_many_triangles_keeps_its_load_between_steps() {
+    /// The pair's normal impulse as the solver finds it, N s.
+    #[derive(Resource)]
+    struct Handed([Entity; 2], f32);
+    fn normal_impulse(contacts: &ContactGraph, [a, b]: [Entity; 2]) -> f32 {
+        let (_, pair) = contacts
+            .get(a, b)
+            .expect("fixture: the box meets the floor");
+        (pair.manifolds.iter())
+            .flat_map(|manifold| &manifold.points)
+            .map(|point| point.warm_start_normal_impulse)
+            .sum()
+    }
+    let mut app = super::avian_child_pose_churn::physics_app();
+    app.add_systems(
+        PhysicsSchedule,
+        (|contacts: Res<ContactGraph>, mut handed: ResMut<Handed>| {
+            handed.1 = normal_impulse(&contacts, handed.0);
+        })
+        .after(PhysicsStepSystems::NarrowPhase)
+        .before(PhysicsStepSystems::Solver)
+        .run_if(resource_exists::<Handed>),
+    );
+    // Fixture: a level floor of six triangles about one node, as a terrain grid's diagonals make.
+    let rim = [
+        (1., 0.),
+        (1., 1.),
+        (0., 1.),
+        (-1., 0.),
+        (-1., -1.),
+        (0., -1.),
+    ];
+    let vertices = std::iter::once((0., 0.))
+        .chain(rim)
+        .map(|(x, z)| Vec3::new(x, 0.0, z))
+        .collect();
+    let triangles = (0..6).map(|k| [0, 1 + (k + 1) % 6, 1 + k]).collect();
+    let floor = (app.world_mut())
+        .spawn((
+            RigidBody::Static,
+            Position::default(),
+            Collider::trimesh(vertices, triangles),
+        ))
+        .id();
+    // Fixture: a box standing on the node, its lower face 1 mm into the floor.
+    let body = (app.world_mut())
+        .spawn((
+            RigidBody::Dynamic,
+            Position(Vec3::Y * 0.249),
+            Collider::cuboid(0.5, 0.5, 0.5),
+            SleepingDisabled,
+        ))
+        .id();
+    // Fixture: steps for the floor to take the load.
+    for _ in 0..16 {
+        app.update();
+    }
+    let pair = [floor, body];
+    app.insert_resource(Handed(pair, 0.0));
+    for _ in 0..8 {
+        let contacts = app.world().resource::<ContactGraph>();
+        let manifolds = (contacts.get(floor, body).expect("a resting box"))
+            .1
+            .manifolds
+            .len();
+        assert!(manifolds > 4, "fixture: {manifolds} manifolds");
+        let stored = normal_impulse(contacts, pair);
+        assert!(stored > 0.0, "fixture: the floor bears the box");
+        app.update();
+        let handed = app.world().resource::<Handed>().1;
+        // Resolution: f32 rounding of a sum taken in another order, tens of ulps.
+        assert!(
+            (handed - stored).abs() <= 1e-5 * stored,
+            "the pair ended a step with {stored} N s and starts the next with {handed}"
+        );
+    }
 }
 
 /// The fixture's one constraint at one moment of a step: its normal, its first tangent direction

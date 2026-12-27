@@ -85,7 +85,6 @@ pub struct NarrowPhase<'w, 's, C: AnyCollider> {
     default_friction: Res<'w, DefaultFriction>,
     default_restitution: Res<'w, DefaultRestitution>,
     length_unit: Res<'w, PhysicsLengthUnit>,
-    contact_matcher: Res<'w, super::ContactMatcher>, // OVERMATCH PATCH
     contact_source: Res<'w, super::ContactSource<C>>, // OVERMATCH PATCH
     miss_work: Local<'s, stationary_miss::MissWork>, // OVERMATCH PATCH
 }
@@ -971,14 +970,12 @@ impl<C: AnyCollider> NarrowPhase<'_, '_, C> {
 
                 // TODO: Manifold reduction
 
-                // TODO: This condition is pretty arbitrary, mainly to skip dense trimeshes.
-                //       If we let Parry handle contact matching, this wouldn't be needed.
-                if contacts.manifolds.len() <= 4 && self.config.match_contacts {
+                // OVERMATCH PATCH: the whole pair at once, whatever its manifold count.
+                if self.config.match_contacts {
                     // TODO: Cache this?
                     let distance_threshold = 0.1 * self.length_unit.0;
 
-                    // OVERMATCH PATCH: predecessor ranking is a game-owned policy.
-                    (self.contact_matcher.0)(
+                    ContactManifold::match_contacts(
                         &mut contacts.manifolds,
                         &old_manifolds,
                         distance_threshold,
@@ -989,8 +986,6 @@ impl<C: AnyCollider> NarrowPhase<'_, '_, C> {
                 // This is used to add or remove contact constraints in the `ConstraintGraph` for persistent contacts.
                 contacts.manifold_count_change =
                     contacts.manifolds.len() as i32 - old_manifolds.len() as i32;
-
-                // TODO: For unmatched contacts, apply any leftover impulses from the previous frame.
 
                 if touching && !was_touching {
                     // The colliders started touching.

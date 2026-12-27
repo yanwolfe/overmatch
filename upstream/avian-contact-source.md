@@ -40,7 +40,7 @@ pub struct ContactSource<C: AnyCollider>(
 );
 ```
 
-A function pointer, as the fork's `ContactMatcher`, keeps the parallel pair loop free of system
+A function pointer keeps the parallel pair loop free of system
 parameters. Upstream would more likely want it as a `CollisionHooks` method,
 `generate_contacts(&self, collider1, collider2, …) -> Option<…>`, gated by an
 `ActiveCollisionHooks` flag, so an application's hooks can read the ECS. Either form needs the raw

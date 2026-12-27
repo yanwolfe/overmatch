@@ -23,7 +23,7 @@ Each patch takes one form, named in its section:
 - **dropped**: upstream 0.8.0 does it; the old witness runs against unpatched code.
 
 Patched sites in upstream files are tagged `OVERMATCH PATCH`. Fork lines are counted by `diff --minimal -ruN`
-of `src/` against the published crate: 1246 in all (MEASURED), 1168 in upstream files and 78 in the
+of `src/` against the published crate: 1320 in all (MEASURED), 1242 in upstream files and 78 in the
 fork-only `src/collision/narrow_phase/stationary_miss.rs`.
 
 Guards run as the game's own tests, each named in its patch's section.
@@ -39,7 +39,7 @@ manifolds fill four slots. No projected-anchor deduplication or lone-point fallb
 Kept as an upstream bug fix: separation must not displace bearing support or be rewarded.
 The selection runs before the contact modification hook, so a game-side pass cannot recover
 points it discarded. This patch has 156 fork lines (MEASURED, added plus removed against the
-cached published crate); the file has 187 including its pair-state field and warm-start correctness fix. Guard:
+cached published crate); the file has 288 including its pair-state field, warm-start matching and world-space friction. Guard:
 `src/tests/avian_contact_pruning.rs` (R1–R7 and the upstream under-capacity witness).
 Mechanism, exact patch and compile proof: [local upstream draft](../../upstream/avian-prune-points-unsigned-depth.md).
 
@@ -436,25 +436,24 @@ Witness: `src/tests/avian_moved_lists.rs`, 3 of 3 green on unpatched 0.8.0 (MEAS
 equal the scanning form after every step of a tick of 2,000 rehomes and 1,000 toggles and of
 20,000 generated operations, and a second mark lists the proxy once.
 
-## Warm-start matching: correctness fix and game-side ranking hook
+## Warm-start matching (`src/collision/contact_types/mod.rs`, `src/collision/narrow_phase/system_param.rs`): kept
 
 Subject: the game's server physics, contacts between bodies, game state only.
 
-The engine's slice matcher accepts known feature IDs only by identity, and UNKNOWN IDs only by
-nearby anchors in either orientation. Known IDs retain upstream's first match, early exit and
-ordering. Correctness fix: `upstream/avian-unknown-contact-feature-identity.md`.
+What a contact carries at the end of a step, it carries into the next. `ContactManifold::match_contacts`
+takes a pair's manifolds whole, and each previous point hands its impulse on once, to the nearest new
+point that can carry it. The law, its bounds and its cost stand on the function; upstream's defects in
+`upstream/avian-nearest-warm-start-contact.md`. The narrow phase calls it for every pair, without
+upstream's limit of four manifolds. It is the only place that matches contacts. The game keeps
+recycling off, so every pair passes it.
 
-The `ContactMatcher` resource defaults to upstream's per-manifold calls. The game installs
-`avian_ext::contact_match::match_pair` to rank admissible points across the entire pair, including
-known identities. The known-ID witness and the precise failure of upstream ordering are recorded
-once in `upstream/avian-nearest-warm-start-contact.md`; that policy is no upstream proposal.
-The matching gate and distance stay upstream's; the game keeps recycling off. No iterator API
-remains. 62 fork lines (MEASURED: 26 for correctness in contact types, 25 for the hook in narrow
-phase's module, 11 for its field and call site).
+Kept as an upstream bug fix: a warm start that drops or doubles a stored impulse is wrong for every
+application, and upstream's own `TODO`s at the call ask for both halves. 133 fork lines (MEASURED:
+116 in contact types, 17 in the narrow phase).
 
-Guards: `src/tests/avian_warm_start.rs` checks engine identity rejection and first known-ID match,
-game ranking within a manifold, and the shipped composition's known-ID pair ranking in either
-old-manifold order. The sphere witness asserts both generated IDs are known.
+Guards: `src/tests/avian_warm_start.rs`,
+`each_stored_impulse_is_handed_on_once_to_the_contact_that_still_stands_there` and
+`a_body_over_many_triangles_keeps_its_load_between_steps`.
 
 ## Friction warm start in world space (`src/collision/contact_types/mod.rs`, `src/dynamics/solver/contact/mod.rs`, `src/dynamics/solver/plugin.rs`): kept
 
@@ -468,8 +467,8 @@ perpendicular and no basis turns; the vendored manifest declares no `2d` feature
 uncompiled here. Mechanism and upstream's other readers:
 `upstream/avian-friction-warm-start-turned-basis.md`.
 
-Game side: `contact_match::match_pair` copies it within one `ContactPair`; `reduce_contacts` only
-drops points; solver-side readers keep the step's basis.
+`ContactManifold::match_contacts` hands it on with the normal impulse; `reduce_contacts` only drops
+points; solver-side readers keep the step's basis.
 
 Kept as an upstream bug fix: game systems do run after `StoreContactImpulses` and at
 `PreSubstep`, but the field's type cannot hold a world vector, so a game-side fix would keep a

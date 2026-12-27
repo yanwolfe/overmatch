@@ -341,6 +341,11 @@ impl ContactPair {
     }
 }
 
+// OVERMATCH PATCH
+/// Resolution: how far apart two normals may be (20 degrees) for one to carry on a load pressed
+/// along the other. Beyond it more than a third of the load would push sideways.
+const SAME_NORMAL_COS: f32 = 0.9397;
+
 /// A contact manifold describing a contact surface between two colliders,
 /// represented by a set of [contact points](ContactPoint) and surface properties.
 ///
@@ -431,55 +436,82 @@ impl ContactManifold {
             .unwrap_or(0.0)
     }
 
-    // OVERMATCH PATCH: UNKNOWN IDs have no identity; distance matching requires unknown IDs.
-    /// Copies impulses from previous contacts to matching contacts in `self`.
+    // OVERMATCH PATCH: the whole pair at once; every stored impulse is handed on, once.
+    /// Hands the impulses a pair's `previous` manifolds stored at the end of the last step to its
+    /// new `manifolds`, whose points arrive with none: what a contact carries at the end of a step,
+    /// it carries into the next.
     ///
-    /// Contacts are first matched based on their [feature IDs](PackedFeatureId), and if they are unknown,
-    /// matching is done based on contact positions using the given `distance_threshold`
-    /// for determining if points are too far away from each other to be considered matching.
-    #[inline]
-    pub fn match_contacts(&mut self, previous_contacts: &[ContactPoint], distance_threshold: f32) {
-        // The squared maximum distance for two contact points to be considered matching.
-        let distance_threshold_squared = distance_threshold.powi(2);
+    /// Each previous point hands on its normal impulse and its friction once, to the nearest new
+    /// point that can carry them, which adds up what it is handed. So a load whose own point has
+    /// gone joins the point beside it, within Coulomb's bound. With no such point the load has left
+    /// the contact.
+    ///
+    /// A new point can carry a load if its normal is within `SAME_NORMAL_COS` of the one it pressed
+    /// along, and it is either
+    /// - the same contact: equal, known [feature IDs](PackedFeatureId) and one anchor or both within
+    ///   `distance_threshold`. A corner keeps its place on its own body however fast it slides.
+    ///   Triangles number their features alike, so with both anchors moved it is another's; or
+    /// - in the same place: both anchors within `distance_threshold`.
+    ///
+    /// The same contact goes first, then the nearer one. A turn of the normal counts as its chord at
+    /// `distance_threshold`, so planes that meet at a corner each keep their own load. Ties go to
+    /// the lesser IDs, then the lesser anchor: order decides nothing but the rounding of a sum.
+    ///
+    /// A pair's collider order is fixed when it is created, so first compares with first. The cost
+    /// is the pressed previous points times the new ones.
+    pub fn match_contacts(manifolds: &mut [Self], previous: &[Self], distance_threshold: f32) {
+        let threshold_squared = distance_threshold.powi(2);
 
-        for contact in self.points.iter_mut() {
-            // A point with an unknown feature ID has no identity: two `UNKNOWN` IDs compare equal
-            // without naming the same feature, so such a point is matched by position only.
-            let unknown_features = contact.feature_id1 == PackedFeatureId::UNKNOWN
-                || contact.feature_id2 == PackedFeatureId::UNKNOWN;
+        for previous_manifold in previous {
+            for previous_point in &previous_manifold.points {
+                // No load to hand on: friction without pressure is outside Coulomb's bound.
+                if previous_point.warm_start_normal_impulse == 0.0 {
+                    continue;
+                }
+                let known = previous_point.feature_id1 != PackedFeatureId::UNKNOWN
+                    && previous_point.feature_id2 != PackedFeatureId::UNKNOWN;
 
-            for previous_contact in previous_contacts.iter() {
-                // If the feature IDs match, copy the contact impulses over for warm starting.
-                if !unknown_features
-                    && ((contact.feature_id1 == previous_contact.feature_id1
-                    && contact.feature_id2 == previous_contact.feature_id2) ||
-                    // we have to check both directions because the entities are sorted in order
-                    // of aabb.min.x, which could have changed even the two objects in contact are the same
-                    (contact.feature_id2 == previous_contact.feature_id1
-                    && contact.feature_id1 == previous_contact.feature_id2))
-                {
-                    contact.warm_start_normal_impulse = previous_contact.warm_start_normal_impulse;
-                    contact.warm_start_tangent_impulse =
-                        previous_contact.warm_start_tangent_impulse;
-                    break;
+                // The least rank so far, with its manifold and point.
+                let mut nearest: Option<((bool, f32, u32, u32, _), usize, usize)> = None;
+                for (m, manifold) in manifolds.iter().enumerate() {
+                    let cos = manifold.normal.dot(previous_manifold.normal);
+                    if cos < SAME_NORMAL_COS {
+                        continue;
+                    }
+                    // The squared chord between two unit vectors is 2 (1 - cos).
+                    let turned = 2.0 * (1.0 - cos) * threshold_squared;
+
+                    for (p, point) in manifold.points.iter().enumerate() {
+                        let moved1 = point.anchor1.distance_squared(previous_point.anchor1);
+                        let moved2 = point.anchor2.distance_squared(previous_point.anchor2);
+                        let same_contact = known
+                            && point.feature_id1 == previous_point.feature_id1
+                            && point.feature_id2 == previous_point.feature_id2;
+                        let moved = if same_contact {
+                            moved1.min(moved2)
+                        } else {
+                            moved1.max(moved2)
+                        };
+                        if moved >= threshold_squared {
+                            continue;
+                        }
+                        let rank = (
+                            !same_contact,
+                            moved1 + moved2 + turned,
+                            point.feature_id1.0,
+                            point.feature_id2.0,
+                            point.anchor1.to_array(),
+                        );
+                        if nearest.is_none_or(|(least, _, _)| rank < least) {
+                            nearest = Some((rank, m, p));
+                        }
+                    }
                 }
 
-                // If the feature IDs are unknown and the contact positions match closely enough,
-                // in either orientation, copy the contact impulses over for warm starting.
-                if unknown_features
-                    && ((contact.anchor1.distance_squared(previous_contact.anchor1)
-                        < distance_threshold_squared
-                        && contact.anchor2.distance_squared(previous_contact.anchor2)
-                            < distance_threshold_squared)
-                        || (contact.anchor1.distance_squared(previous_contact.anchor2)
-                            < distance_threshold_squared
-                            && contact.anchor2.distance_squared(previous_contact.anchor1)
-                                < distance_threshold_squared))
-                {
-                    contact.warm_start_normal_impulse = previous_contact.warm_start_normal_impulse;
-                    contact.warm_start_tangent_impulse =
-                        previous_contact.warm_start_tangent_impulse;
-                    break;
+                if let Some((_, m, p)) = nearest {
+                    let point = &mut manifolds[m].points[p];
+                    point.warm_start_normal_impulse += previous_point.warm_start_normal_impulse;
+                    point.warm_start_tangent_impulse += previous_point.warm_start_tangent_impulse;
                 }
             }
         }

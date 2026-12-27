@@ -8,9 +8,7 @@ Lines to retire are MEASURED added + removed source lines from `diff --minimal -
 including fork-only source files. Counts cover the retained functional patch, including its
 comments. Diagnostic-only deltas remain separate: broad phase 18, moved bounds 13, size metrics
 16; the batch ancestry re-export's 2 lines are also outside these proposals.
-The known-ID nearest-contact ranking is game policy, served by the fork's `ContactMatcher` hook;
-only the identity correctness fix is proposed upstream. Zero means the application already uses
-a public seam and has no crate patch to retire.
+Zero means the application already uses a public seam and has no crate patch to retire.
 
 | Draft | Crate | Kind | Fork lines it would retire (MEASURED) | Status |
 |---|---|---|---:|---|
@@ -24,7 +22,7 @@ a public seam and has no crate patch to retire.
 | [avian-body-size-metrics-once-per-body.md](avian-body-size-metrics-once-per-body.md) | avian3d 0.8.0 | bug fix | 45 | not sent |
 | [avian-body-size-metrics-collider-frame.md](avian-body-size-metrics-collider-frame.md) | avian3d 0.8.0 | bug fix | 4 | not sent |
 | [avian-prune-points-unsigned-depth.md](avian-prune-points-unsigned-depth.md) | avian3d 0.8.0 | bug fix | 156 | not sent |
-| [avian-unknown-contact-feature-identity.md](avian-unknown-contact-feature-identity.md) | avian3d 0.8.0 | bug fix | 26 | not sent |
+| [avian-nearest-warm-start-contact.md](avian-nearest-warm-start-contact.md) | avian3d 0.8.0 | bug fix | 133 | not sent; applies to the published crate, library compile check not run; `match_contacts` changes its signature |
 | [avian-island-rest-history.md](avian-island-rest-history.md) | avian3d 0.8.0 | bug fix | 23 | not sent |
 | [avian-bounds-test-before-query.md](avian-bounds-test-before-query.md) | avian3d 0.8.0 | optimisation, same contacts | 34 | not sent; applies to the published crate, library compile check not run |
 | [avian-bounds-of-a-body-leaving-the-solver.md](avian-bounds-of-a-body-leaving-the-solver.md) | avian3d 0.8.0 | bug fix | 34 | not sent; applies to the published crate, library compile check not run |
@@ -52,9 +50,9 @@ investigations live under `.agents/scratch/fork-moves-history-2026-11-16/`; they
 proposal queue. Obsolete proposals without a current source or patch-record consumer were removed.
 
 Current complete fork deltas, MEASURED again against the cached published archives with
-`diff --minimal -ruN src/` (added + removed lines, fork-only source included): avian3d **1270**,
-bevy_pbr **47**, lightyear_netcode **159**, lightyear_avian3d **0**; total **1476**. The avian3d
-figure was measured again with the contact source; the bevy_pbr and lightyear_netcode figures are
+`diff --minimal -ruN src/` (added + removed lines, fork-only source included): avian3d **1320**,
+bevy_pbr **47**, lightyear_netcode **159**, lightyear_avian3d **0**; total **1526**. The avian3d
+figure was measured again with the warm-start matching; the bevy_pbr and lightyear_netcode figures are
 the last census's (their published archives were not at hand to measure again).
 The per-proposal rows above exclude game divergences and the diagnostic-only lines listed here.
 The last census is the
@@ -83,8 +81,5 @@ checks, not example builds or upstream test runs.
 | avian-moved-aabb-prune.md | compiled |
 | avian-pairless-broad-phase.md | compiled |
 | avian-sleeping-velocity-increments.md | compiled |
-| avian-unknown-contact-feature-identity.md | compiled |
 | avian-ccd-sensors-swept-and-counted.md | compiled (`3d,parry-f32`); thickness proposal compile-only |
 | avian-ccd-decide-per-collider.md | compiled (`3d,parry-f32`), including lazy shape |
-
-`avian-nearest-warm-start-contact.md` records game policy and contains no upstream patch.
