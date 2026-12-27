@@ -22,11 +22,11 @@ use crate::garage::{RainMaterial, YardMaterial};
 use crate::geometry_lod::GeometryLodLevel;
 use crate::geometry_lod::certificate;
 use crate::kind::{Look, Looks};
+use crate::ponds::PondMaterial;
 use crate::render_policy::{self, CameraProfile, LightProfile};
 use crate::tank::{TankRoot, ViewOf, Weapon, WeaponIndex};
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::terrain_blend::TerrainMaterial;
-use crate::terrain_shadow::TerrainShadowedMaterial;
 use crate::track::belt_draw::BeltMaterial;
 use crate::track::link_view::ShoeBelt;
 use crate::track::side::Side;
@@ -62,7 +62,7 @@ const MATERIALS: [Known; 8] = [
 const GARAGE: [Known; 2] = [known::<YardMaterial>(), known::<RainMaterial>()];
 
 /// The ponds' own, which their test must show (`ponds::tests`): not every map has one.
-const PONDS: [Known; 1] = [known::<TerrainShadowedMaterial>()];
+const PONDS: [Known; 1] = [known::<PondMaterial>()];
 
 /// What a mesh asks a view and the lights for.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]

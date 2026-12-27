@@ -18,7 +18,7 @@
 //
 // 4. The exposure last, by eye, on a picture of the map.
 //
-// This one is a low sun in the clear air after rain: h = 14 degrees, 53,500 lux from the sun and 8,420 lux
+// This one is a low sun in a clear sky, through a light haze: h = 14 degrees, 53,500 lux from the sun and 8,420 lux
 // from the sky.
 //
 // Another that was tried: an overcast March noon, h = 38 degrees, 13,200 lux on level ground. Of those a
@@ -40,7 +40,7 @@
     glow_strength: (0.6, Taste("battlefield lighting: glow strength")),
     exposure_ev100: (12.3, Taste("battlefield lighting: exposure ev100")),
     contrast: (1.35, Taste("battlefield lighting: contrast; as much as Blender's High Contrast look, which the approved pictures were drawn with")),
-    visibility_m: (15000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility")),
+    visibility_m: (8000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility")),
     ground_wetness: (0.85, Taste("wet ground: how wet the ground is, 0 dry to 1 soaked; a March thaw")),
     snow_left: (0.6, Taste("last snow: how much of the winter's is left, 0 to 1")),
 )

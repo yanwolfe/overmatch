@@ -304,9 +304,9 @@ pub(crate) fn the_sun_is_the_only_shadow_caster(
     );
 }
 
-/// A `StandardMaterial` that receives the terrain shadow and is otherwise bevy's own: the ponds, and the
-/// hull marks under bevy's forward decal. The fragment (`assets/shaders/terrain_shadowed.wesl`) also
-/// draws the track belt, whose extension carries the same two bindings.
+/// A `StandardMaterial` that receives the terrain shadow and is otherwise bevy's own: the hull marks,
+/// under bevy's forward decal. The fragment (`assets/shaders/terrain_shadowed.wesl`) also draws the track
+/// belt, whose extension carries the same two bindings.
 pub(crate) type TerrainShadowedMaterial = ExtendedMaterial<StandardMaterial, TerrainShadowed>;
 
 /// The fragment that draws a `StandardMaterial` look under the terrain shadow.

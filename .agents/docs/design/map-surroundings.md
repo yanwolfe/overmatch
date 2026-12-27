@@ -293,7 +293,7 @@ on the shipped composition.
 
 **Visibility V.**
 - One per-map row in `view/sky.ron`:
-  `visibility_m: (15000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility"))`.
+  `visibility_m: (8000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility"))`.
 - It is the same for every preset, because fog may not vary by preset (#159).
 - V also sets the outland's reach (§3.3), the clump band (§3.5) and the cloud fade (§3.4).
 
@@ -301,9 +301,9 @@ on the shipped composition.
 |---|---|---|---|---|
 | 3.5 km | 60 % | 42 % | 16 % | 4.4 km |
 | 5 km | 70 % | 55 % | 28 % | 6.3 km |
-| 8 km | 80 % | 69 % | 45 % | 10 km |
+| **8 km (default)** | **80 %** | **69 %** | **45 %** | **10 km** |
 | 12 km | 86 % | 78 % | 59 % | 15 km |
-| **15 km (default)** | **89 %** | **82 %** | **66 %** | **19 km** |
+| 15 km | 89 % | 82 % | 66 % | 19 km |
 
 DERIVED: e^(−2.996·d/V). Every sightline in the map keeps contrast above the 5 % threshold at any V
 above 2.12 km. The haze softens distance and never hides a tank: no abstract spotting (PRODUCT.md).
@@ -722,7 +722,7 @@ does not refuse it.
 | Sky module (V1 delivered) | `src/sky.rs` owns admission, the sun, analytic bake and filter-once light; existing sky witnesses retain their assertions | none | none |
 | Sky light bake (L1a delivered) | `Bake`; the light bake evaluated in world orientation (`world_direction`), `Rgba16Float`; `sky_intensity_cd_m2 = 0` refused | none | none |
 | Drawn sky (L1b delivered) | `Bake::Drawn`, 512² cube view in world orientation, the horizon value below the horizon; `Skybox` on battlefield views that clear, at `sky_intensity_cd_m2`; ablate key `sky` | none | none |
-| Haze | Koschmieder fog; one unshadowed lobe for sky and fog | the 5 km default (playtest fork) | the fork's verdict |
+| Haze | Koschmieder fog; one unshadowed lobe for sky and fog | the 8 km default (playtest fork) | the fork's verdict |
 | Outland | stitched, attribute-continuous view mesh to 1.25·V | odd-reflection height; mirrored mask | authored outland, or terrain past the boundary (#221) |
 | Clouds, sun disk | baked, static; one shared solar radius | none | none |
 | Distant life | instanced clumps bound to constructions in data | seeded placement | authored placement in the instance format (#221) |
@@ -804,7 +804,7 @@ The plan's L6 (an `Atmosphere` spike) is out: settled.
 
 1. **Wall driving verdict.** W1c supplies the edge solids after the convex and terrain adapters;
    W1d supplies the compliant containment witnesses (§3.6); the owner's visual verdict remains open.
-2. **Haze default.** 5 km under the playtest fork (alternatives 3.5, 8 and 12 km). Settled in play.
+2. **Haze default.** 8 km under the playtest fork (alternatives 3.5, 5, 12 and 15 km). Settled in play.
 3. **When the outland gets authored land.** Odd-reflection height now; an authored outland, or
    terrain past the boundary, comes with #221's map plan. **Recommended:** keep the odd reflection
    for the playtest.

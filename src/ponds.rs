@@ -5,7 +5,8 @@
 //! View only (ADR-0014): the client's roots mount [`plugin`]. Where the water stands is the map's
 //! `derived/ponds.ron`, which `scripts/map/build_map.py` writes from the drawing the land was made from.
 //! How it looks and how deep it may be is one for every map (`assets/terrain/ponds.ron`), and it mirrors as
-//! the ground's pools do ([`crate::terrain_blend::water_reflectance`]).
+//! the ground's pools do ([`crate::terrain_blend::water_reflectance`]): the sky, and before it the land
+//! round the pond ([`bank`]), under a ripple ([`water`]).
 //!
 //! A pond is one flat, opaque mesh: every cell of the height grid it wets ([`fill`]), whole, at its level.
 //! So its shore is where the ground cuts the plane, and no outline can disagree with the land.
@@ -18,17 +19,25 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use serde::Deserialize;
 
+use crate::checked::{Positive, Share};
 use crate::ground_field::GroundField;
+use crate::ground_types::GroundTypes;
+use crate::map::MapManifest;
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::render_policy::VisualScope;
+use crate::terrain_blend::GroundFromAfar;
 use crate::terrain_grid::{HeightGrid, TERRAIN_MESH_USAGE, node_world_coord};
-use crate::terrain_shadow::{TerrainShadow, TerrainShadowed, TerrainShadowedMaterial};
-use crate::terrain_surface::outside;
+use crate::terrain_shadow::TerrainShadow;
 use crate::warm_up;
+
+mod bank;
+mod water;
+use bank::Bank;
+pub(crate) use water::PondMaterial;
 
 pub(crate) fn plugin(app: &mut App) {
     // The water binds the terrain shadow, so it is made after the world installs it.
-    app.add_plugins(MaterialPlugin::<TerrainShadowedMaterial>::default())
+    app.add_plugins(MaterialPlugin::<PondMaterial>::default())
         .add_systems(
             Startup,
             read.pipe(stand).after(crate::world::spawn_environment),
@@ -40,41 +49,17 @@ pub(crate) fn plugin(app: &mut App) {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Look {
-    srgb: Sourced<[f32; 3]>,
-    roughness: Sourced<f32>,
+    /// The mud in it, sRGB, as it would look with no mirror over it.
+    srgb: Sourced<[Share; 3]>,
+    ripple: water::Ripple,
     /// The deepest a pond may be, m.
-    wade_m: Sourced<f32>,
+    wade_m: Sourced<Positive>,
 }
 
 impl Look {
     fn shipped() -> Self {
         let text = include_str!("../assets/terrain/ponds.ron");
-        Self::parse("assets/terrain/ponds.ron", text).unwrap_or_else(|error| panic!("{error}"))
-    }
-
-    fn parse(file: &str, text: &str) -> Result<Self, String> {
-        let look: Self = from_shipped_str(file, text)?;
-        let [red, green, blue] = look.srgb.0;
-        let shares = [
-            ("srgb", red),
-            ("srgb", green),
-            ("srgb", blue),
-            ("roughness", look.roughness.0),
-        ];
-        for (field, share) in shares {
-            if !(0.0..=1.0).contains(&share) {
-                return Err(outside(file, field, &share, "0..1"));
-            }
-        }
-        if !look.wade_m.0.is_finite() || look.wade_m.0 <= 0.0 {
-            return Err(outside(
-                file,
-                "wade_m",
-                &look.wade_m.0,
-                "the finite depths above 0 m",
-            ));
-        }
-        Ok(look)
+        from_shipped_str("assets/terrain/ponds.ron", text).unwrap_or_else(|error| panic!("{error}"))
     }
 }
 
@@ -100,24 +85,75 @@ struct WrittenPond {
 #[derive(Component)]
 struct Pond;
 
+/// Where a pond stands: the cells of the height grid it wets, each by its lowest node, and its level.
+#[derive(Debug)]
+struct Filled {
+    cells: Vec<[usize; 2]>,
+    level_m: f32,
+}
+
+/// A pond as it is drawn.
+struct Drawn {
+    water: Mesh,
+    bank: Bank,
+}
+
 /// The played map's ponds, where the world stands on that map's own land; no other land has any.
-fn read(ground: Res<GroundField>, grid: Option<Res<HeightGrid>>) -> (Look, Vec<Mesh>) {
+fn read(
+    ground: Res<GroundField>,
+    grid: Option<Res<HeightGrid>>,
+    manifest: Option<Res<MapManifest>>,
+) -> (Look, Vec<Drawn>) {
     let look = Look::shipped();
     if !ground.is_the_maps() {
         return (look, Vec::new());
     }
-    let grid = grid.expect("the map's ground is read beside its heights");
+    let (grid, manifest) = grid
+        .zip(manifest)
+        .expect("the map's ground is read beside its heights and its manifest");
     let started = Instant::now();
-    let ponds = load(&crate::assets::asset_root(), &grid, look.wade_m.0);
+    let ponds = load(&crate::assets::asset_root(), &grid, look.wade_m.0.0);
+    let filled = started.elapsed();
+    let light = crate::sky::land_light();
+    let afar = GroundFromAfar::new(
+        &manifest,
+        &GroundTypes::load_shipped(),
+        crate::sky::ground_weather(),
+    );
+    // In the open sun: the shade one hill throws on another is not in it.
+    let seen = |at: Vec2, off_m: f32| {
+        light.seen(afar.albedo(ground.weights_at(at)), facing(&grid, at), off_m)
+    };
+    let ponds: Vec<Drawn> = (ponds.iter())
+        .map(|pond| Drawn {
+            water: surface(&grid, pond),
+            bank: Bank::round(&grid, &pond.cells, pond.level_m, seen),
+        })
+        .collect();
     info!(
-        "ponds: {} filled in {:.1} ms",
+        "ponds: {} filled in {:.1} ms, the land round them seen from {} places in {:.1} ms",
         ponds.len(),
-        started.elapsed().as_secs_f64() * 1000.0
+        filled.as_secs_f64() * 1000.0,
+        ponds
+            .iter()
+            .map(|pond| pond.bank.places.element_product())
+            .sum::<u32>(),
+        (started.elapsed() - filled).as_secs_f64() * 1000.0,
     );
     (look, ponds)
 }
 
-fn load(root: &Path, grid: &HeightGrid, wade_m: f32) -> Vec<Mesh> {
+/// The way the ground of `grid` faces at world XZ `at`, over a cell to each side.
+fn facing(grid: &HeightGrid, at: Vec2) -> Vec3 {
+    let step = grid.world_size() / (grid.size() - 1) as f32;
+    let falls = |by: Vec2| {
+        let [before, after] = [at - by, at + by].map(|at| grid.height_at(at.x, at.y));
+        before - after
+    };
+    Vec3::new(falls(Vec2::X * step), 2.0 * step, falls(Vec2::Y * step)).normalize()
+}
+
+fn load(root: &Path, grid: &HeightGrid, wade_m: f32) -> Vec<Filled> {
     let path = root.join(crate::map::derived_asset("ponds.ron"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
         panic!(
@@ -131,7 +167,7 @@ fn load(root: &Path, grid: &HeightGrid, wade_m: f32) -> Vec<Mesh> {
 
 /// The ponds `text` holds, filled on `grid`, or what is wrong with `file`, or with the drawing it was
 /// made from.
-fn parse(file: &str, text: &str, grid: &HeightGrid, wade_m: f32) -> Result<Vec<Mesh>, String> {
+fn parse(file: &str, text: &str, grid: &HeightGrid, wade_m: f32) -> Result<Vec<Filled>, String> {
     let written: Written = from_shipped_str(file, text)?;
     let mut wet = HashSet::new();
     let mut ponds = Vec::with_capacity(written.ponds.len());
@@ -148,7 +184,7 @@ fn parse(file: &str, text: &str, grid: &HeightGrid, wade_m: f32) -> Result<Vec<M
             let fault = "meets the water of another; draw them as one, or a dam between them";
             return Err(refused(fault.to_owned()));
         }
-        ponds.push(surface(grid, &cells, level_m));
+        ponds.push(Filled { cells, level_m });
     }
     Ok(ponds)
 }
@@ -223,8 +259,8 @@ fn fill(
     Ok(wet)
 }
 
-/// `cells` of `grid` as flat squares at `level_m`, in world space, seen from above.
-fn surface(grid: &HeightGrid, cells: &[[usize; 2]], level_m: f32) -> Mesh {
+/// The water of a pond on `grid`: its cells as flat squares at its level, in world space, seen from above.
+fn surface(grid: &HeightGrid, Filled { cells, level_m }: &Filled) -> Mesh {
     let mut positions = Vec::new();
     let mut indices = Vec::with_capacity(6 * cells.len());
     let mut vertices = HashMap::new();
@@ -232,7 +268,7 @@ fn surface(grid: &HeightGrid, cells: &[[usize; 2]], level_m: f32) -> Mesh {
         *vertices.entry([i, j]).or_insert_with(|| {
             positions.push([
                 node_world_coord(grid, i),
-                level_m,
+                *level_m,
                 node_world_coord(grid, j),
             ]);
             positions.len() as u32 - 1
@@ -252,29 +288,27 @@ fn surface(grid: &HeightGrid, cells: &[[usize; 2]], level_m: f32) -> Mesh {
 }
 
 fn stand(
-    In((look, ponds)): In<(Look, Vec<Mesh>)>,
+    In((look, ponds)): In<(Look, Vec<Drawn>)>,
     terrain_shadow: Res<TerrainShadow>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<TerrainShadowedMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<PondMaterial>>,
     mut commands: Commands,
 ) {
-    let [red, green, blue] = look.srgb.0;
-    let water = materials.add(TerrainShadowedMaterial {
-        base: StandardMaterial {
-            base_color: Color::srgb(red, green, blue),
-            perceptual_roughness: look.roughness.0,
-            reflectance: crate::terrain_blend::water_reflectance(),
-            ..default()
-        },
-        extension: TerrainShadowed::from(&*terrain_shadow),
-    });
-    for pond in ponds {
+    for Drawn { water, bank } in ponds {
+        let material = water::material(
+            &look,
+            &bank,
+            crate::sky::toward_sun(),
+            &terrain_shadow,
+            &mut images,
+        );
         commands.spawn((
             Name::new("Pond"),
             Pond,
             Transform::IDENTITY,
-            Mesh3d(meshes.add(pond)),
-            MeshMaterial3d(water.clone()),
+            Mesh3d(meshes.add(water)),
+            MeshMaterial3d(materials.add(material)),
             // Level with its shore, so it has no shadow to cast.
             VisualScope::BAKED_CASTER,
         ));
@@ -284,14 +318,7 @@ fn stand(
 /// The ponds' specimen for the warm-up: one of the map's own. A map with none draws none all match.
 fn show_specimen(
     add: On<Add<warm_up::Rig>>,
-    ponds: Query<
-        (
-            &Mesh3d,
-            &MeshMaterial3d<TerrainShadowedMaterial>,
-            &VisualScope,
-        ),
-        With<Pond>,
-    >,
+    ponds: Query<(&Mesh3d, &MeshMaterial3d<PondMaterial>, &VisualScope), With<Pond>>,
     mut commands: Commands,
 ) {
     if let Some((mesh, water, &scope)) = ponds.iter().next() {
@@ -342,7 +369,7 @@ mod tests {
     }
 
     /// Ponds at the points `inside`, all at one level, read as a map's are.
-    fn water(grid: &HeightGrid, inside: &[[f32; 2]], level_m: f32) -> Result<Vec<Mesh>, String> {
+    fn water(grid: &HeightGrid, inside: &[[f32; 2]], level_m: f32) -> Result<Vec<Filled>, String> {
         // Not `Fixture`, which a shipped file's reader refuses.
         let pond = |[x, z]: &[f32; 2]| {
             format!(
@@ -373,7 +400,8 @@ mod tests {
         let [pond] = &ponds[..] else {
             panic!("one pond is written, not {}", ponds.len());
         };
-        let places = vertices(pond);
+        let pond = surface(&grid, pond);
+        let places = vertices(&pond);
         let Some(Indices::U32(indices)) = pond.indices() else {
             panic!("a pond's triangles name their corners");
         };
@@ -451,8 +479,8 @@ mod tests {
             let south = grid.height_at(x, z + step) - grid.height_at(x, z - step);
             east.hypot(south) / (2.0 * step)
         };
-        for pond in load(&root, &grid, Look::shipped().wade_m.0) {
-            for place in vertices(&pond) {
+        for pond in load(&root, &grid, Look::shipped().wade_m.0.0) {
+            for place in vertices(&surface(&grid, &pond)) {
                 let deep = place.y - grid.height_at(place.x, place.z) > 0.2;
                 if deep && slope(place.x, place.z) < 1.0_f32.to_radians().tan() {
                     let rolls = ground.ground_at(place.xz()).rolling_resistance;
@@ -477,8 +505,13 @@ mod tests {
             .add_systems(
                 Startup,
                 (|| {
-                    let ponds = water(&bowl(), &[[0.5, 0.5]], LEVEL).expect("a bowl holds water");
-                    (Look::shipped(), ponds)
+                    let grid = bowl();
+                    let ponds = water(&grid, &[[0.5, 0.5]], LEVEL).expect("a bowl holds water");
+                    let drawn = ponds.iter().map(|pond| Drawn {
+                        water: surface(&grid, pond),
+                        bank: Bank::round(&grid, &pond.cells, pond.level_m, |_, _| Vec3::ONE),
+                    });
+                    (Look::shipped(), drawn.collect::<Vec<_>>())
                 })
                 .pipe(stand),
             );

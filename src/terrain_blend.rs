@@ -136,6 +136,36 @@ pub(crate) fn damp_gain(params: &TerrainBlendParams, weights: Vec4, damp: f32) -
     1.0 - damp * (1.0 - weights.dot(params.damp_albedo))
 }
 
+/// The match's ground as it looks from far off: each place in the mean colour of its soils, as damp as
+/// they hold the water. It has no snow on it, no tracks and nothing else the shader adds a pixel.
+pub(crate) struct GroundFromAfar {
+    params: TerrainBlendParams,
+    /// Each slot's mean albedo when dry, linear.
+    soils: [Vec3; 4],
+}
+
+impl GroundFromAfar {
+    pub(crate) fn new(manifest: &MapManifest, table: &GroundTypes, weather: GroundWeather) -> Self {
+        Self {
+            params: params(manifest, table, weather),
+            // A ground's dust has the mean colour of its pack, tint included (the map's `surface.ron`).
+            soils: slot_grounds(table).map(|ground| {
+                Color::srgb_from_array(ground.dust.colour_srgb)
+                    .to_linear()
+                    .to_vec3()
+            }),
+        }
+    }
+
+    /// The linear albedo of ground of print weights `weights`.
+    pub(crate) fn albedo(&self, weights: Vec4) -> Vec3 {
+        let dry: Vec3 = (self.soils.iter().zip(weights.to_array()))
+            .map(|(&soil, weight)| soil * weight)
+            .sum();
+        dry * damp_gain(&self.params, weights, wetness_of(&self.params, weights))
+    }
+}
+
 /// The depth (m) a shoe's sole, its lowest face, sinks to under a ground pressure of `kpa` (kPa),
 /// on ground of print weights `weights` ([`print_weights`]), from the material's own lanes: each
 /// slot's `softness × pressure`, capped, blended. `terrain_blend.wesl`'s `sinkage` is this law.

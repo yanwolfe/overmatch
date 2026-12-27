@@ -9,7 +9,7 @@
 //! the key light comes from. See `.agents/docs/design/map-surroundings.md` for the design.
 
 use std::{
-    f32::consts::TAU,
+    f32::consts::{PI, TAU},
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex},
 };
@@ -190,8 +190,8 @@ impl Lighting {
             && curve == Some(&CURVE)
     }
 
-    /// The light on level ground under a sun toward `toward_sun`, with nothing in its way.
-    fn level_ground(&self, toward_sun: Vec3) -> GroundLight {
+    /// The light on open land under a sun toward `toward_sun`.
+    fn land(&self, toward_sun: Vec3) -> LandLight {
         // Resolution: rings of equal area round the zenith, and bearings on each. DERIVED: the sum over
         // them is within 0.03 % of the integral.
         const RINGS: u32 = 64;
@@ -210,7 +210,18 @@ impl Lighting {
         let sun = Color::srgb_from_array(self.sun_srgb.0)
             .to_linear()
             .to_vec3();
-        let light = sun * self.sun_illuminance_lux.0 * toward_sun.y + sky;
+        LandLight {
+            toward_sun,
+            sun: sun * self.sun_illuminance_lux.0,
+            sky,
+            haze: Vec3::from_array(self.haze_linear.0) * self.sky_intensity_cd_m2.0,
+            visibility_m: self.visibility_m.0,
+        }
+    }
+
+    /// The light on level ground under a sun toward `toward_sun`, with nothing in its way.
+    fn level_ground(&self, toward_sun: Vec3) -> GroundLight {
+        let light = self.land(toward_sun).on(Vec3::Y);
         let lux = light.max_element();
         GroundLight {
             lux,
@@ -274,6 +285,40 @@ pub(crate) fn sun_light() -> DirectionalLight {
         shadow_normal_bias: SUN_SHADOW_NORMAL_BIAS,
         ..default()
     }
+}
+
+/// A match's light on open land, and the air that land is seen through.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LandLight {
+    toward_sun: Vec3,
+    /// On a face turned to the sun, lux a channel.
+    sun: Vec3,
+    /// From the whole sky on level ground, lux a channel.
+    sky: Vec3,
+    /// How bright the air is where it hides all behind it, cd/m² a channel.
+    haze: Vec3,
+    /// `Lighting::visibility_m`.
+    visibility_m: f32,
+}
+
+impl LandLight {
+    /// On land that faces `normal`, lux a channel, with nothing in its way. A slope has the whole sky, as
+    /// level ground does.
+    fn on(&self, normal: Vec3) -> Vec3 {
+        self.sun * normal.dot(self.toward_sun).max(0.0) + self.sky
+    }
+
+    /// How bright land of `albedo` that faces `normal` looks through `off_m` of air, cd/m² a channel,
+    /// before any exposure: as [`Lighting::haze`] dims what a view draws.
+    pub(crate) fn seen(&self, albedo: Vec3, normal: Vec3, off_m: f32) -> Vec3 {
+        let left = 0.05_f32.powf(off_m / self.visibility_m);
+        self.haze.lerp(albedo * self.on(normal) / PI, left)
+    }
+}
+
+/// The match's [`LandLight`].
+pub(crate) fn land_light() -> LandLight {
+    LIGHTING.land(toward_sun())
 }
 
 /// What the sun and the sky together give level ground.
@@ -996,6 +1041,32 @@ mod tests {
         };
         let kept = (-density * look.visibility_m.0).exp();
         assert!((kept - 0.05).abs() < 1e-4, "{kept} of the contrast is left");
+    }
+
+    /// Land in a mirror is as bright as the land a view draws, and pales as fast behind the same air, or a
+    /// mirrored bank would not meet the real one. Mutants: the exposure laid on the mirrored land; air that
+    /// thins it by another share a metre.
+    #[test]
+    fn land_in_a_mirror_pales_as_drawn_land_does() {
+        let look: Lighting = ron::from_str(SKY).unwrap();
+        let toward = sun_direction(look.sun_elevation_deg.0, look.sun_azimuth_deg.0);
+        let haze = look.haze();
+        let FogFalloff::Exponential { density } = haze.falloff else {
+            panic!("haze thins what lies behind it by the same share every metre");
+        };
+        let air = haze.color.to_linear().to_vec3() / look.exposure().exposure();
+        let albedo = Vec3::new(0.2, 0.15, 0.1);
+        let ground = look.level_ground(toward);
+        let near = albedo * ground.lux * ground.colour / PI;
+        for off_m in [0.0, 300.0, 2000.0] {
+            let drawn = air.lerp(near, (-density * off_m).exp());
+            let seen = look.land(toward).seen(albedo, Vec3::Y, off_m);
+            let off = (seen / drawn - Vec3::ONE).abs().max_element();
+            assert!(
+                off < 1e-3,
+                "{seen} mirrored and {drawn} drawn, {off_m} m off"
+            );
+        }
     }
 
     /// The drawn sky's views, which every battlefield picture relies on: each battlefield view that
