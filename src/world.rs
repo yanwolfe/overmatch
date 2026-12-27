@@ -404,6 +404,7 @@ pub(crate) fn spawn_environment(
                 &grid,
                 buffers.as_deref_mut().zip(view_shadow.as_ref()).map(
                     |(buffers, terrain_shadow)| crate::scatter::ViewAssets {
+                        root: crate::assets::asset_root(),
                         server: &asset_server,
                         loads: &mut loads,
                         materials: &mut materials,
@@ -770,7 +771,6 @@ mod tests {
             &secondary.secondary_albedo,
             &secondary.secondary_normal,
             &secondary.secondary_arm,
-            &secondary.twigs,
         ];
         let curve = &world.resource::<TonemappingLuts>().agx;
         let worn = (primary.into_iter())

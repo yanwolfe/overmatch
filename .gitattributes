@@ -21,8 +21,8 @@ assets/maps/**/*.png filter=lfs diff=lfs merge=lfs -text
 assets/maps/**/*.jpg filter=lfs diff=lfs merge=lfs -text
 assets/maps/**/*.ktx2 filter=lfs diff=lfs merge=lfs -text
 # Constructions: the scatter constructions' surface packs, one folder per pack, built by
-# scripts/encode-terrain-ktx2.sh (assets/constructions/<pack>/<pack>_{diff,nor_gl,arm}.ktx2), and the twig picture
-# (assets/constructions/twigs/twigs.ktx2, written by scripts/visuals/twig_sprays.py).
+# scripts/encode-terrain-ktx2.sh (assets/constructions/<pack>/<pack>_{diff,nor_gl,arm}.ktx2), and the twig
+# pictures (assets/constructions/twigs/twigs.ktx2, written by scripts/visuals/twig_sprays.py).
 assets/constructions/**/*.ktx2 filter=lfs diff=lfs merge=lfs -text
 # The Garage's surface packs, the same three-map KTX2 cut
 # (assets/garage/<pack>/<pack>_{diff,nor_gl,arm}.ktx2).

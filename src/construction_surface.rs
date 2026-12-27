@@ -1,5 +1,6 @@
-//! Construction surfaces, view only: one two-lane material, shared by every construction, and a
-//! [`cut_out`] of it, shared by those of a kind that grows twigs. `materials/visuals.ron`
+//! Construction surfaces, view only: one two-lane material, shared by every construction but those of
+//! a kind that grows twigs. Such a kind brings its bark and its twig picture ([`OwnSurface`]) and
+//! wears a copy with the bark for its primary pack ([`own`]). `materials/visuals.ron`
 //! declares both palette lanes and their physical repeats; each substance names its visual.
 //! Meshes always carry their lane in UV1.x and their hole tag in UV1.y. Graybox face membership
 //! and top tangent are prototype data; destruction elements carry an authored surface frame.
@@ -14,6 +15,8 @@
 //! normal maps use that same frame. The shared material is opaque; a cut-out and a holed copy
 //! enable the discard path in both the main pass and the prepass used for shadows.
 
+use std::path::Path;
+
 use bevy::math::Affine2;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -23,6 +26,7 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::{ShaderDefVal, ShaderRef};
 
 use crate::assets::PresentationLoads;
+use crate::checked::{Positives, Share};
 use crate::provenance::Sourced;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::world::{MapEncoding, MapTiling, required_map};
@@ -61,9 +65,6 @@ struct SurfacePack {
     authored_m: f32,
 }
 impl SurfacePack {
-    fn path(&self, map: &str) -> String {
-        format!("{}_{map}.ktx2", self.maps)
-    }
     fn uv_per_m(&self) -> f32 {
         1.0 / self.authored_m
     }
@@ -97,16 +98,12 @@ fn palette_of(text: &str) -> Result<[SurfacePack; 2], String> {
     };
     Ok([primary, secondary])
 }
+/// Embedded: the bake and the server admit a dressing by its substances' lanes, and the server ships no
+/// visual library.
 fn palette() -> &'static [SurfacePack; 2] {
     static PALETTE: std::sync::LazyLock<[SurfacePack; 2]> = std::sync::LazyLock::new(|| {
-        let path = crate::assets::asset_root().join("materials/visuals.ron");
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|err| {
-            panic!(
-                "{}: {err}; restore the required visual library",
-                path.display()
-            )
-        });
-        palette_of(&text).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
+        palette_of(include_str!("../assets/materials/visuals.ron"))
+            .unwrap_or_else(|err| panic!("materials/visuals.ron: {err}"))
     });
     &PALETTE
 }
@@ -128,35 +125,46 @@ pub(crate) fn lane_for_substance(name: &str) -> SurfaceLane {
     })
 }
 
-/// The picture every twig wears, `<path>.ktx2`, one channel of coverage, and what its generator
-/// states of it, `<path>.ron` ([`TwigPicture`]).
-const TWIGS: &str = "constructions/twigs/twigs";
+/// What a kind that grows twigs brings beside the shared material, each a path under the asset root
+/// without its ending. Kinds that name the same two wear one material.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct OwnSurface {
+    /// The pack of its bark, `<bark>_diff.ktx2`, `<bark>_nor_gl.ktx2` and `<bark>_arm.ktx2`, the limb
+    /// running up the picture, and `<bark>.ron` ([`Bark`]).
+    pub(crate) bark: String,
+    /// The picture its twigs are cut along, `<twigs>.ktx2`, one channel of coverage, and
+    /// `<twigs>.ron` ([`TwigPicture`]).
+    pub(crate) twigs: String,
+}
 
-/// `twigs.ron`, written with the picture by `scripts/visuals/twig_sprays.py`.
-#[derive(Debug, serde::Deserialize)]
+/// What is stated of a bark's pack.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bark {
+    /// Across the limb and along it: a pack need not be square.
+    metres_per_repeat: Sourced<Positives>,
+}
+
+/// What a twig picture's generator states of it.
+#[derive(serde::Deserialize)]
 struct TwigPicture {
     /// The coverage from which a fragment is kept, at which each level keeps its sprays' shares.
-    cutoff: Sourced<f32>,
+    cutoff: Sourced<Share>,
     /// Each spray's outline in the picture: foot, right, tip, left; v down. The game draws the kites a
     /// dressing holds and reads none here.
     #[cfg(test)]
     kites: std::collections::BTreeMap<String, Vec<Vec2>>,
 }
 
-impl TwigPicture {
-    fn load(assets: &std::path::Path) -> Self {
-        let file = assets.join(format!("{TWIGS}.ron"));
-        let name = file.display().to_string();
-        let fix = "restore it, or remake it with scripts/visuals/twig_sprays.py";
-        let text =
-            std::fs::read_to_string(&file).unwrap_or_else(|err| panic!("{name}: {err}; {fix}"));
-        let picture: Self = crate::provenance::from_shipped_str(&name, &text)
-            .unwrap_or_else(|err| panic!("{err}; {fix}"));
-        if let Err(expected) = crate::vfx::look::fraction(&picture.cutoff.0) {
-            panic!("{name}: cutoff must be {expected}; {fix}");
-        }
-        picture
-    }
+/// What `<path>.ron` states of the pictures beside it. Panics on a file that does not load: a picture
+/// a dressing names is required, in-repo data (ADR-0011).
+fn stated<T: serde::de::DeserializeOwned>(assets: &Path, path: &str) -> T {
+    let file = assets.join(format!("{path}.ron"));
+    let name = file.display().to_string();
+    let text = std::fs::read_to_string(&file).unwrap_or_else(|err| {
+        panic!("{name}: {err}; restore it, or name another picture in the dressing")
+    });
+    crate::provenance::from_shipped_str(&name, &text).unwrap_or_else(|err| panic!("{err}"))
 }
 
 /// Laid out as `assets/shaders/construction_bindings.wesl` declares it.
@@ -164,7 +172,7 @@ impl TwigPicture {
 pub(crate) struct SurfaceParams {
     /// The secondary pack's repeats per metre.
     pub secondary_per_m: f32,
-    /// [`TwigPicture::cutoff`].
+    /// [`TwigPicture::cutoff`]; 0 on the shared material, which no twig wears.
     pub twig_cutoff: f32,
     /// How a twig is lit ([`crate::vfx::construction_twigs`]).
     pub twig_lean: f32,
@@ -175,7 +183,7 @@ pub(crate) struct SurfaceParams {
 }
 
 /// The secondary half of [`ConstructionMaterial`]: the secondary palette lane pack's three maps and
-/// their scale, and the twig picture. Bindings start at 100, bevy's convention for a material
+/// their scale, and a kind's twig picture. Bindings start at 100, bevy's convention for a material
 /// extension, clear of the `StandardMaterial` slots.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub(crate) struct Surface {
@@ -196,9 +204,10 @@ pub(crate) struct Surface {
     /// shared material, whose opaque variant never reads it.
     #[storage(105, read_only)]
     pub holes: Handle<ShaderBuffer>,
-    /// The twig picture ([`TWIGS`]), read only at a twig.
+    /// The kind's twig picture ([`OwnSurface::twigs`]), read only at a twig; `None` on the shared
+    /// material.
     #[texture(106)]
-    pub twigs: Handle<Image>,
+    pub twigs: Option<Handle<Image>>,
     /// The terrain shadow ([`TerrainShadow`]).
     #[texture(150, sample_type = "float", filterable = false)]
     pub terrain_shadow_field: Option<Handle<Image>>,
@@ -264,12 +273,82 @@ pub(crate) fn holed(
     holed
 }
 
-/// `shared` for the constructions of a kind that grows twigs: the variant that may discard, over
-/// `shared`'s own empty table, culling nothing, since a kite is drawn once and seen from both sides.
-pub(crate) fn cut_out(shared: &ConstructionMaterial) -> ConstructionMaterial {
-    let mut cut_out = holed(shared, shared.extension.holes.clone());
+/// `worn` for constructions that grow twigs: the variant that may discard, over `worn`'s own table,
+/// culling nothing, since a kite is drawn once and seen from both sides.
+pub(crate) fn cut_out(worn: &ConstructionMaterial) -> ConstructionMaterial {
+    let mut cut_out = holed(worn, worn.extension.holes.clone());
     cut_out.base.cull_mode = None;
     cut_out
+}
+
+/// `shared` for the constructions of the kinds that bring `brings`, whose files lie under `assets`: a
+/// [`cut_out`] along their twig picture, their bark in the primary lane. No brick meets it there:
+/// `construction::view::Dressing::resolve` refuses a kind that holds one.
+pub(crate) fn own(
+    shared: &ConstructionMaterial,
+    brings: &OwnSurface,
+    assets: &Path,
+    server: &AssetServer,
+    loads: &mut PresentationLoads,
+) -> ConstructionMaterial {
+    let bark: Bark = stated(assets, &brings.bark);
+    let twigs: TwigPicture = stated(assets, &brings.twigs);
+    let mut worn = shared.clone();
+    let per_m = bark.metres_per_repeat.0.0.recip();
+    worn.base = primary_half(server, loads, &brings.bark, per_m);
+    worn.extension.params.twig_cutoff = twigs.cutoff.0.0;
+    worn.extension.twigs = Some(required_map(
+        server,
+        loads,
+        &format!("{}.ktx2", brings.twigs),
+        MapEncoding::Linear,
+        MapTiling::Repeat,
+    ));
+    cut_out(&worn)
+}
+
+/// The file of one `map` of the pack `maps` names.
+fn map_file(maps: &str, map: &str) -> String {
+    format!("{maps}_{map}.ktx2")
+}
+
+/// The pack `maps` names: its colour, its normals, and its occlusion, roughness and metal.
+fn pack(server: &AssetServer, loads: &mut PresentationLoads, maps: &str) -> [Handle<Image>; 3] {
+    [
+        ("diff", MapEncoding::Srgb),
+        ("nor_gl", MapEncoding::Linear),
+        ("arm", MapEncoding::Linear),
+    ]
+    .map(|(map, encoding)| {
+        let file = map_file(maps, map);
+        required_map(server, loads, &file, encoding, MapTiling::Repeat)
+    })
+}
+
+/// The standard half of a [`ConstructionMaterial`]: the pack `maps` names in the primary lane, repeated
+/// `per_m` times a metre along a face's `u` and `v`.
+fn primary_half(
+    server: &AssetServer,
+    loads: &mut PresentationLoads,
+    maps: &str,
+    per_m: Vec2,
+) -> StandardMaterial {
+    let [albedo, normal, arm] = pack(server, loads, maps);
+    StandardMaterial {
+        base_color_texture: Some(albedo),
+        // `nor_gl` is the OpenGL convention bevy reads (+Y green toward the image's top), so
+        // no flip; `unit_box`'s tangents are built to the same convention.
+        normal_map_texture: Some(normal),
+        // glTF ORM packing, which Poly Haven's `arm` is: R ambient occlusion, G roughness,
+        // B metallic, one image feeding both slots.
+        occlusion_texture: Some(arm.clone()),
+        metallic_roughness_texture: Some(arm),
+        // DERIVED identity factors: the declared pack's ARM channels supply both values.
+        perceptual_roughness: 1.0,
+        metallic: 1.0,
+        uv_transform: Affine2::from_scale(per_m),
+        ..default()
+    }
 }
 
 /// The material the constructions share: both packs' maps through the surface sampler (repeat,
@@ -281,44 +360,17 @@ pub(crate) fn material(
     buffers: &mut Assets<ShaderBuffer>,
     terrain_shadow: &TerrainShadow,
 ) -> ConstructionMaterial {
-    let mut load = |pack: &SurfacePack, map: &str, encoding: MapEncoding| {
-        required_map(server, loads, &pack.path(map), encoding, MapTiling::Repeat)
-    };
     let [primary, secondary] = palette();
-    let primary_albedo = load(primary, "diff", MapEncoding::Srgb);
-    let primary_normal = load(primary, "nor_gl", MapEncoding::Linear);
-    let primary_arm = load(primary, "arm", MapEncoding::Linear);
-    let secondary_albedo = load(secondary, "diff", MapEncoding::Srgb);
-    let secondary_normal = load(secondary, "nor_gl", MapEncoding::Linear);
-    let secondary_arm = load(secondary, "arm", MapEncoding::Linear);
-    let twigs = required_map(
-        server,
-        loads,
-        &format!("{TWIGS}.ktx2"),
-        MapEncoding::Linear,
-        MapTiling::Repeat,
-    );
+    let per_m = Vec2::splat(primary.uv_per_m());
+    let base = primary_half(server, loads, &primary.maps, per_m);
+    let [secondary_albedo, secondary_normal, secondary_arm] = pack(server, loads, &secondary.maps);
     let twig_look = crate::vfx::construction_twigs();
     ConstructionMaterial {
-        base: StandardMaterial {
-            base_color_texture: Some(primary_albedo),
-            // `nor_gl` is the OpenGL convention bevy reads (+Y green toward the image's top), so
-            // no flip; `unit_box`'s tangents are built to the same convention.
-            normal_map_texture: Some(primary_normal),
-            // glTF ORM packing, which Poly Haven's `arm` is: R ambient occlusion, G roughness,
-            // B metallic, one image feeding both slots.
-            occlusion_texture: Some(primary_arm.clone()),
-            metallic_roughness_texture: Some(primary_arm),
-            // DERIVED identity factors: the declared pack's ARM channels supply both values.
-            perceptual_roughness: 1.0,
-            metallic: 1.0,
-            uv_transform: Affine2::from_scale(Vec2::splat(primary.uv_per_m())),
-            ..default()
-        },
+        base,
         extension: Surface {
             params: SurfaceParams {
                 secondary_per_m: secondary.uv_per_m(),
-                twig_cutoff: TwigPicture::load(&crate::assets::asset_root()).cutoff.0,
+                twig_cutoff: 0.0,
                 twig_lean: twig_look.sky_lean,
                 twig_roughness: twig_look.roughness,
                 breaks: [primary, secondary]
@@ -331,7 +383,7 @@ pub(crate) fn material(
             secondary_normal,
             secondary_arm,
             holes: buffers.add(no_holes()),
-            twigs,
+            twigs: None,
             terrain_shadow_field: terrain_shadow.field.clone(),
             terrain_shadow: terrain_shadow.uniform,
         },
@@ -413,10 +465,86 @@ pub(crate) fn plugin(app: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use bevy::mesh::VertexAttributeValues;
 
     use super::*;
+
+    /// Fixture: a kind's own bark and twigs, their two files written under `root`: the metres one
+    /// repeat of the bark spans across its limb and along it, and the coverage a twig is kept from.
+    pub(crate) fn brought(
+        root: &Path,
+        name: &str,
+        (across, along): (f32, f32),
+        cutoff: f32,
+    ) -> OwnSurface {
+        let own = OwnSurface {
+            bark: format!("{name}/bark"),
+            twigs: format!("{name}/twigs"),
+        };
+        std::fs::create_dir_all(root.join(name)).expect("a fixture folder");
+        let write = |path: &str, text: String| {
+            std::fs::write(root.join(format!("{path}.ron")), text).expect("a fixture file");
+        };
+        write(
+            &own.bark,
+            format!("(metres_per_repeat: (({across:?}, {along:?}), Taste(\"a test's\")))"),
+        );
+        write(
+            &own.twigs,
+            format!("(cutoff: ({cutoff:?}, Resolution(\"a test's\")), kites: {{}})"),
+        );
+        own
+    }
+
+    /// EACH KIND THAT GROWS TWIGS WEARS ITS OWN BARK AND ITS OWN TWIGS: its bark in the primary lane at
+    /// the metres its file states across the limb and along it, its twigs cut along its picture from
+    /// the coverage that one's file states. A break's timber stays the shared material's, and the
+    /// loading screen waits for every picture. Two kinds differ in all of it (fixture data). Mutants:
+    /// the two repeats swapped; the walls' brick left on a trunk; a picture nothing waits for.
+    #[test]
+    fn a_kind_wears_its_own_bark_and_twigs() {
+        let mut app = App::new();
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
+            .init_asset::<Image>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut loads = PresentationLoads::default();
+        let shared = material(
+            &server,
+            &mut loads,
+            &mut Assets::default(),
+            &TerrainShadow::default(),
+        );
+        let root = std::env::temp_dir().join(format!("overmatch-bark-{}", std::process::id()));
+        let kinds = [("one", (0.5, 2.0), 0.25), ("other", (1.0, 0.75), 0.5)];
+        let worn = kinds.map(|(name, repeat, cutoff)| {
+            let brings = brought(&root, name, repeat, cutoff);
+            own(&shared, &brings, &root, &server, &mut loads)
+        });
+        std::fs::remove_dir_all(&root).expect("the fixture folder");
+
+        for ((name, (across, along), cutoff), worn) in kinds.into_iter().zip(worn) {
+            let (base, extension) = (&worn.base, &worn.extension);
+            let one = base.uv_transform.transform_point2(Vec2::new(across, along));
+            assert!(one.abs_diff_eq(Vec2::ONE, 1e-6), "{name}: {one}");
+            assert_eq!(extension.params.twig_cutoff, cutoff);
+            assert_eq!(
+                extension.secondary_albedo,
+                shared.extension.secondary_albedo
+            );
+            for (map, file) in [
+                (&base.base_color_texture, "bark_diff.ktx2"),
+                (&base.normal_map_texture, "bark_nor_gl.ktx2"),
+                (&base.occlusion_texture, "bark_arm.ktx2"),
+                (&base.metallic_roughness_texture, "bark_arm.ktx2"),
+                (&extension.twigs, "twigs.ktx2"),
+            ] {
+                let map = map.clone().expect("a kind's own picture").untyped();
+                let file = format!("{name}/{file}");
+                assert!(loads.0.contains(&(file.clone(), map)), "{file}");
+            }
+        }
+    }
 
     fn vec3s(mesh: &Mesh, attribute: bevy::mesh::MeshVertexAttribute) -> Vec<Vec3> {
         match mesh.attribute(attribute) {
@@ -541,7 +669,7 @@ mod tests {
     }
 
     /// EVERY SHIPPED CONSTRUCTION MATERIAL HAS A PALETTE LANE. A client resolves a material's lane
-    /// when it builds the view mesh, and the dedicated server never reads visuals.ron, so the
+    /// when it builds the view mesh, and the dedicated server builds none, so the
     /// shipped data is gated here: a material whose visual has no construction_lane would load on the
     /// server and refuse every client at map spawn.
     #[test]
@@ -605,7 +733,7 @@ mod tests {
         const FULL_MIP_CHAIN: u32 = 11;
         for pack in palette() {
             for (map, is_srgb) in [("diff", true), ("nor_gl", false), ("arm", false)] {
-                let path = pack.path(map);
+                let path = map_file(&pack.maps, map);
                 let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("assets")
                     .join(&path);
@@ -716,6 +844,7 @@ mod tests {
     fn each_spray_of_the_twig_picture_keeps_its_share_at_every_level() {
         use bevy::image::{CompressedImageFormats, ktx2_buffer_to_image};
         use bevy::render::render_resource::TextureFormat;
+        const TWIGS: &str = "constructions/twigs/twigs";
         const SMALLEST: u32 = 8;
         // Resolution: twice what `share_kept`'s points leave open (MEASURED, 0.9 % at most).
         const TOLERANCE: f32 = 0.02;
@@ -738,7 +867,8 @@ mod tests {
             "the twig picture's last level",
         );
 
-        let TwigPicture { cutoff, kites } = TwigPicture::load(&assets);
+        let TwigPicture { cutoff, kites } = stated(&assets, TWIGS);
+        let cutoff = cutoff.0.0;
         assert!(!kites.is_empty(), "the twig picture holds a spray");
         for (spray, corners) in &kites {
             assert!(
@@ -751,10 +881,10 @@ mod tests {
                 .data
                 .as_deref()
                 .expect("a loaded picture holds its texels");
-            let whole = share_kept(levels, descriptor.size.width as usize, corners, cutoff.0);
+            let whole = share_kept(levels, descriptor.size.width as usize, corners, cutoff);
             for level in 0..descriptor.mip_level_count {
                 let side = (descriptor.size.width >> level) as usize;
-                let share = share_kept(levels, side, corners, cutoff.0);
+                let share = share_kept(levels, side, corners, cutoff);
                 assert!(
                     (share / whole - 1.0).abs() <= TOLERANCE,
                     "{spray} keeps {share:.4} of its kite on the level of {side} texels and \

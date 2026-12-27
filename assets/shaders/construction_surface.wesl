@@ -1,5 +1,6 @@
 // The scatter constructions' surface (`src/construction_surface.rs` — `ConstructionMaterial`): the primary pack
-// through bevy's standard PBR path on every face, the secondary pack swapped in on the timber.
+// through bevy's standard PBR path on every face, the secondary pack swapped in on the timber. The
+// primary pack is the walls' brick, or its own bark for a kind that grows twigs.
 //
 // THE VERTEX STAGE PUTS EVERY FACE IN METRES. The mesh (`construction_surface::unit_box`) is the unit
 // cube each construction's block transform scales, its UV in face units: `uv = (p·t, −p·b)` for a
@@ -24,7 +25,7 @@
 // drawn normal, unoccluded, at the lane pack's roughness and metallic.
 //
 // HOLES AND TWIGS ONLY WHERE THE MATERIAL MAY DISCARD. A construction with a hole, and one of a kind
-// that grows twigs, wears an alpha-masked copy of the material (`construction::view::Look`), and only
+// that grows twigs, wears an alpha-masked material of its own (`construction::view::Look`), and only
 // that variant compiles their paths (`construction_holes.wesl`, `construction_twigs.wesl`): every other
 // construction draws exactly as it would without them.
 //

@@ -707,16 +707,12 @@ impl Field {
     ) {
         let e = usize::from(kind.layout.element_of[c]);
         for face in self.outlines(kind, c, breaks) {
-            let tint = skin_tint(kind, e, face.n, &face.corners);
+            let skin = hull_skin(kind, e, face.n, &face.corners);
             if face.drawn == face.corners {
-                faces.face(face.n, &face.corners, look, offset, (tag, tint));
+                faces.face(face.n, &face.corners, look, offset, (tag, skin));
                 continue;
             }
-            let skin = if face.cut {
-                Skin::Core
-            } else {
-                Skin::Hull(tint)
-            };
+            let skin = if face.cut { Skin::Core } else { skin };
             let vertices: Vec<(Vec3, Vec3)> =
                 (face.drawn.iter().copied().zip(face.normals.iter().copied())).collect();
             let triangles = face.triangles();

@@ -1,5 +1,5 @@
 // The twigs of a bare crown, cut out of kites (`src/construction/view.rs`, `Crown::Twigs`): a kite
-// wears one spray of the shared twig picture and shows only where the picture is covered. The main
+// wears one spray of its kind's twig picture and shows only where the picture is covered. The main
 // pass and the prepass (shadow casting) both ask `kept_samples`, each at its own count of samples a
 // pixel (a light's view has one), so light passes where the eye does.
 //

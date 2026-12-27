@@ -1,5 +1,5 @@
-The twig picture (shared by every crown of bare twigs)
-------------------------------------------------------
+A twig picture
+--------------
 
 "twigs": generated in-project by `scripts/visuals/twig_sprays.py` (fixed seed); no external source.
 `twigs.ktx2` is one linear channel of coverage, 1024 texels a side, uncompressed, its mip levels made

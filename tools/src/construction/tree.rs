@@ -58,7 +58,11 @@ pub struct Tree {
     pub solid_from_m: Choice<f64>,
     /// How every length is cut.
     pub cut: Cells,
+    /// The kind's bark, a pack under `assets/` without its endings, and the tint over it.
+    pub bark: String,
     pub bark_srgb: Choice<[f32; 3]>,
+    /// The picture its kites are cut along, under `assets/` without its ending, and their colour.
+    pub twigs: String,
     pub twig_srgb: Choice<[f32; 3]>,
     /// Each after the limb that bears it.
     pub limbs: Vec<Limb>,
@@ -122,6 +126,8 @@ struct Skin {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 enum Crown {
     Twigs {
+        bark: String,
+        picture: String,
         srgb: Choice<[f32; 3]>,
         kites: Vec<HungKite>,
     },
@@ -694,6 +700,8 @@ impl Tree {
                 srgb: self.bark_srgb.clone(),
             }),
             crown: Crown::Twigs {
+                bark: self.bark.clone(),
+                picture: self.twigs.clone(),
                 srgb: self.twig_srgb.clone(),
                 kites,
             },

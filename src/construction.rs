@@ -302,6 +302,10 @@ impl ConstructionLibrary {
         self.kinds.get(id)
     }
 
+    pub(crate) fn kinds(&self) -> impl Iterator<Item = &ConstructionKind> {
+        self.kinds.values().map(Arc::as_ref)
+    }
+
     /// The bytes of every file the library was read from, in id order.
     pub(crate) fn texts(&self) -> impl Iterator<Item = &[u8]> {
         self.texts.iter().map(String::as_bytes)

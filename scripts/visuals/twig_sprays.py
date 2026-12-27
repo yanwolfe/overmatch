@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""twig_sprays.py: draw the shared twig picture and the outline of each spray in it.
+"""twig_sprays.py: draw a twig picture and the outline of each spray in it.
 
     python3 scripts/visuals/twig_sprays.py <out folder>    (needs numpy and Pillow)
 

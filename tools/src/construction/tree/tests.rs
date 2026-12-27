@@ -17,7 +17,9 @@ pub(in crate::construction) const TREE: &str = r#"(
     union: "soft_broadleaf_union",
     solid_from_m: (0.15, Fixture("fixture")),
     cut: (size_m: (0.2, Fixture("fixture")), stretch: (6.0, Fixture("fixture"))),
+    bark: "fixture/bark",
     bark_srgb: ((0.4, 0.35, 0.3), Taste("a test's bark")),
+    twigs: "fixture/twigs",
     twig_srgb: ((0.3, 0.25, 0.2), Taste("a test's twigs")),
     limbs: [
         (name: "trunk", on: Ground, rings: [
