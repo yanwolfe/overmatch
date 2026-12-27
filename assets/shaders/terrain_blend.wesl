@@ -216,6 +216,14 @@ fn coarseness(repeats: f32) -> f32 {
         smoothstep(1.0 / REPEAT_WHOLE_PX, 1.0 / REPEAT_GONE_PX, repeats));
 }
 
+// How wide a pixel is on the ground, m, `ddx`/`ddy` the screen derivatives of its world XZ: the side of a
+// square of its footprint's AREA, not its long axis. At a low view a pixel stretches far along the ground
+// and stays narrow across it, and the long axis would fade a print 10 m off and leave a patch of snow at
+// 40 m no edge but a smear.
+fn pixel_size(ddx: vec2<f32>, ddy: vec2<f32>) -> f32 {
+    return sqrt(abs(ddx.x * ddy.y - ddx.y * ddy.x));
+}
+
 // The noise the ground's look is broken by at one place. `Patches()` is none.
 struct Patches {
     // The wide, the narrow, the small and the snow's one, each in -1..1 and faded to 0, its mean.
@@ -224,9 +232,9 @@ struct Patches {
     lost: vec4<f32>,
 }
 
-// The patches at world XZ `p`, where a pixel spans `pixel_m` at most, on ground that has `straw` of it
-// (0..1): there the straw's own tufts are what is small. The two fine ones are not computed where none of
-// them would show.
+// The patches at world XZ `p`, where a pixel is `pixel_m` wide (`pixel_size`), on ground that has `straw`
+// of it (0..1): there the straw's own tufts are what is small. The two fine ones are not computed where
+// none of them would show.
 fn patches_at(p: vec2<f32>, pixel_m: f32, straw: f32) -> Patches {
     let spanned = pixel_m * blend.patches;
     let left = vec4(1.0, 1.0, 1.0 - straw, 1.0);
@@ -501,16 +509,13 @@ fn sunk_at(p: vec2<f32>, ground: vec4<f32>) -> f32 {
 
 // How much the prints' near store speaks at world XZ `p`, 0..1: whole inside its window and where
 // a texel spans enough pixels, fading to nothing at the window's edge and as a texel shrinks below
-// a couple of pixels, where its gradient would alias. `ddx`/`ddy` are `p`'s screen derivatives. A
-// pixel's size is its footprint's AREA, not its long axis: at a low view a pixel stretches far
-// along the ground and stays narrow across it, and the long axis would fade a print 10 m off.
+// a couple of pixels, where its gradient would alias. `ddx`/`ddy` are `p`'s screen derivatives.
 fn near_weight(p: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> f32 {
     let half = 0.5 * blend.print_near.z;
     let centre = blend.print_near.xy + vec2(half);
     let inside = half - max(abs(p.x - centre.x), abs(p.y - centre.y));
     let window = saturate(inside / blend.print_law.y);
-    let pixel_m = sqrt(abs(ddx.x * ddy.y - ddx.y * ddy.x));
-    let px_per_texel = blend.print_near.w / max(pixel_m, 1e-6);
+    let px_per_texel = blend.print_near.w / max(pixel_size(ddx, ddy), 1e-6);
     let detail = saturate(
         (px_per_texel - blend.print_law.z) / (blend.print_law.w - blend.print_law.z));
     return window * detail;
@@ -738,7 +743,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // map's picture of its straw does it alone, and on bare slopes besides.
     //
     // A function of world XZ, faded by the pixel's footprint: it does not swim under motion.
-    let pixel_m = sqrt(max(dot(ddx_xz, ddx_xz), dot(ddy_xz, ddy_xz)));
     var patches = Patches();
     var straw = Straw();
 @if(!TERRAIN_NO_PATCHES) {
@@ -751,7 +755,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         straw = Straw(grown, min(stored.r + stored.a, 1.0));
         blended_albedo *= mix(1.0, tone_gain(stored.b * 255.0 / 128.0, crevice), toned);
     }
-    patches = patches_at(world_xz, pixel_m, grown);
+    patches = patches_at(world_xz, pixel_size(ddx_xz, ddy_xz), grown);
     blended_albedo *= patch_gain(patches.value.xy, grown);
 }
 
