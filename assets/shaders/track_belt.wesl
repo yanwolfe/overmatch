@@ -39,6 +39,12 @@ fn belt_at(instance_index: u32) -> Belt {
     );
 }
 
+// The contact shade's tag of the belt the mesh instance `instance_index` draws: its tank's slot, on
+// the hull, from the free lane of the block's first record.
+fn belt_tag(instance_index: u32) -> u32 {
+    return u32(belt_table[get_tag(instance_index)].w) << 26u;
+}
+
 // A span's unit chord in side-plane `(z, y)`; a zero chord keeps canonical `+z` on the belt's `+z`.
 fn link_dir(span: vec4<f32>) -> vec2<f32> {
     let chord = span.zw - span.xy;

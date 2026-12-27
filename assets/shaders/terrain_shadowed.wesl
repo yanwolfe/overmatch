@@ -20,6 +20,15 @@ import bevy_pbr::render::pbr_functions::visibility_range_dither;
 @if(FORWARD_DECAL)
 import bevy_pbr::decal::forward::get_forward_decal_info;
 
+// The belts alone ask for the contact shade (`BeltShoes::specialize`): the other materials that draw
+// through this fragment bind neither its table nor a belt's.
+@if(BELT_CONTACT)
+import bevy_pbr::render::pbr_bindings;
+@if(BELT_CONTACT)
+import super::contact::{part_open, under_sky};
+@if(BELT_CONTACT)
+import super::track_belt::belt_tag;
+
 import super::terrain_shadow::visibility;
 
 @fragment
@@ -44,6 +53,17 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
     );
     apply_decals(&pbr_input);
     pbr_input.directional_shadow_factor *= visibility(pbr_input.world_position.xyz);
+
+@if(BELT_CONTACT) {
+    let open = part_open(
+        4u,
+        belt_tag(in.instance_index),
+        pbr_input.world_position.xyz,
+        pbr_input.N,
+        pbr_bindings::base_color_sampler,
+    );
+    under_sky(&pbr_input, open);
+}
 
     var out: FragmentOutput;
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {

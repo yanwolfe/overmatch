@@ -253,6 +253,7 @@ pub(crate) fn spawn_environment(
     asset_server: Res<AssetServer>,
     mut loads: ResMut<PresentationLoads>,
     ablate: Option<Res<crate::render_cost::Ablate>>,
+    contact: Res<crate::contact_shade::ContactShade>,
 ) {
     let mut blocks: Vec<Transform> = Vec::new();
     if !windows.is_empty() {
@@ -322,12 +323,6 @@ pub(crate) fn spawn_environment(
             // as a resource, the one the owner tunes live (`track_prints::tuning`).
             let ground = crate::ground_types::GroundTypes::load_shipped();
             let prints = crate::track_prints::images(&mut images);
-            let contact_table = crate::contact_shade::install(
-                &mut commands,
-                (buffers.as_deref_mut())
-                    .expect("what draws a window mounts the render plugin, whose store this is"),
-                map.extent.world_size_m,
-            );
             let material = terrain_materials.add(crate::terrain_blend::TerrainMaterial {
                 base: StandardMaterial {
                     base_color_texture: Some(diffuse),
@@ -365,7 +360,8 @@ pub(crate) fn spawn_environment(
                     prints_world: prints.world.clone(),
                     terrain_shadow_field: shadow.field.clone(),
                     terrain_shadow: shadow.uniform,
-                    contact_table,
+                    contact_table: contact.table.clone(),
+                    contact_blocks: contact.texture.clone(),
                 },
             });
             // The world layer spans the square the material's `print_world` lane maps it over.

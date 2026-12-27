@@ -31,11 +31,10 @@ import bevy_pbr::render::{
     pbr_bindings,
     pbr_functions,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
-    pbr_lighting,
     pbr_types,
     mesh_view_bindings as view_bindings,
 };
-import super::contact::ground_share;
+import super::contact::{ground_open, under_sky};
 import super::terrain_shadow::visibility;
 
 struct TerrainBlendParams {
@@ -473,16 +472,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.base_color = vec4(blended_albedo, pbr_input.material.base_color.a);
     pbr_input.N = normalize(leaned);
     pbr_input.material.perceptual_roughness = blended_roughness;
-    // The tanks' bodies hide the sky from the ground under and beside them, and what light gets in
-    // goes on between ground and belly, which is taken to have the ground's colour.
-    let open = ground_share(pbr_input.world_position.xyz, pbr_input.N);
-    pbr_input.diffuse_occlusion = blended_occlusion * open / (1.0 - blended_albedo * (1.0 - open));
-    // The mirror image's share is bevy's own estimate from the open share (`pbr_fragment.wesl`,
-    // Lagarde and de Rousiers 2014).
-    let mirror_width = pbr_lighting::perceptualRoughnessToRoughness(blended_roughness);
-    let facing = max(dot(pbr_input.N, pbr_input.V), 0.0001);
-    pbr_input.specular_occlusion =
-        saturate(pow(facing + open, exp2(-16.0 * mirror_width - 1.0)) - 1.0 + open);
+    pbr_input.diffuse_occlusion = vec3<f32>(blended_occlusion);
+    // The tanks' bodies hide the sky from the ground under and beside them.
+    under_sky(&pbr_input, ground_open(pbr_input.world_position.xyz, pbr_input.N, masks_sampler));
     // Metallic is not blended: the material's metallic factor is hard zero, so every pack's B
     // channel multiplies out to a dielectric ground whatever the mask says.
 

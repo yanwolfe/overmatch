@@ -20,7 +20,7 @@ use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
 use super::Kind;
 use crate::assets::{PresentationLoads, required_loaded};
 use crate::battle_mode::Lineup;
-use crate::contact_shade::HullBox;
+use crate::contact_shade::{self, ContactShade};
 use crate::geometry_lod::Chains;
 use crate::geometry_lod::certificate::{self, Certificate, TrioMember};
 use crate::render_policy::VisualScope;
@@ -37,7 +37,6 @@ struct KindLook {
     scene: Handle<WorldAsset>,
     shoes: TrackShoes,
     chains: Chains,
-    hull: HullBox,
 }
 
 impl Look {
@@ -55,25 +54,18 @@ impl Look {
         &self.0.chains
     }
 
-    /// The box its hull keeps the sky from the ground with.
-    pub(crate) fn hull(&self) -> HullBox {
-        self.0.hull
-    }
-
     /// The same look for another holder: a root that shows it, a belt that hangs from one.
     pub(crate) fn share(&self) -> Self {
         Self(Arc::clone(&self.0))
     }
 
-    /// `scene` with `shoes` and no reduced level of another part, read from no view glb, over the
-    /// fixture kind's hull.
+    /// `scene` with `shoes` and no reduced level of another part, read from no view glb.
     #[cfg(test)]
     pub(crate) fn fixture(scene: Handle<WorldAsset>, shoes: TrackShoes) -> Self {
         Self(Arc::new(KindLook {
             scene,
             shoes,
             chains: Chains::default(),
-            hull: HullBox::of(super::fixture()),
         }))
     }
 }
@@ -200,8 +192,9 @@ impl Asked {
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<Looks>()
         .init_resource::<PresentationLoads>()
+        .init_resource::<ContactShade>()
         .add_observer(show_tank)
-        .add_systems(PreStartup, ask_for_the_lineup)
+        .add_systems(PreStartup, (ask_for_the_lineup, contact_shade::lay))
         .add_systems(
             Update,
             make_looks.run_if(|looks: Res<Looks>| !looks.all_made()),
@@ -273,7 +266,6 @@ fn make_looks(
             scene: scene.clone(),
             shoes,
             chains,
-            hull: HullBox::of(&asked.kind),
         })));
     }
 }
@@ -282,6 +274,7 @@ fn make_looks(
 fn show_scenes(
     waiting: Query<(Entity, &ViewGlb), Without<WorldAssetRoot>>,
     looks: Res<Looks>,
+    mut contact: ResMut<ContactShade>,
     mut commands: Commands,
 ) {
     for (root, glb) in &waiting {
@@ -289,6 +282,7 @@ fn show_scenes(
             continue; // Still loading.
         };
         let scene = WorldAssetRoot(look.scene().clone());
-        commands.entity(root).insert((look.share(), scene));
+        let slot = contact.lend(root);
+        commands.entity(root).insert((look.share(), scene, slot));
     }
 }

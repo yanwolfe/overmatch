@@ -242,6 +242,8 @@ pub(crate) struct TerrainBlend {
     /// The tanks that darken the ground ([`crate::contact_shade`]).
     #[storage(152, read_only)]
     pub contact_table: Handle<ShaderBuffer>,
+    #[texture(153, dimension = "3d")]
+    pub contact_blocks: Handle<Image>,
 }
 
 /// Shader features removed from the terrain fragment to price them by difference. It is the

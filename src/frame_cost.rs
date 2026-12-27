@@ -546,8 +546,10 @@ fn sample(mut cost: ResMut<FrameCost>, time: Res<Time<Real>>, drawn: Res<DrawnFr
         .last_sample
         .replace(now)
         .map_or(0.0, |last| now.duration_since(last).as_secs_f64() * 1000.0);
+    let t = time.elapsed_secs_f64();
     cost.sink.write(&json!({
-        "t": time.elapsed_secs_f64(),
+        "t": t,
+        "arm": crate::contact_shade::arm_at(t),
         "frame_ms": frame_ms,
         "drawn": drawn.0.load(Ordering::Relaxed),
     }));

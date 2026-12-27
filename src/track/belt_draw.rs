@@ -98,6 +98,7 @@ use bevy::shader::ShaderRef;
 
 use super::link_view::{BeltFrames, TrackShoes, worn_by};
 use super::side::{PerSide, Side};
+use crate::contact_shade::{ContactShade, ContactSlot};
 use crate::render_policy::VisualScope;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::warm_up;
@@ -139,6 +140,11 @@ pub(crate) struct BeltShoes {
     pub(crate) terrain_shadow_field: Option<Handle<Image>>,
     #[uniform(151)]
     pub(crate) terrain_shadow: TerrainShadowUniform,
+    /// The contact shade's table and texture ([`ContactShade`]).
+    #[storage(152, read_only)]
+    pub(crate) contact_table: Handle<ShaderBuffer>,
+    #[texture(153, dimension = "3d")]
+    pub(crate) contact_blocks: Handle<Image>,
 }
 
 impl MaterialExtension for BeltShoes {
@@ -164,6 +170,10 @@ impl MaterialExtension for BeltShoes {
         layout: &MeshVertexBufferLayoutRef,
         _key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        // The fragment is shared with what binds no contact shade.
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            fragment.shader_defs.push("BELT_CONTACT".into());
+        }
         bind_record_attribute(descriptor, layout)
     }
 }
@@ -308,11 +318,14 @@ impl BeltTable {
         base: &StandardMaterial,
         materials: &mut Assets<BeltMaterial>,
         terrain_shadow: &TerrainShadow,
+        contact: &ContactShade,
     ) -> Handle<BeltMaterial> {
         let TablePage { buffer, looks, .. } = &mut self.pages[page];
         looks
             .entry(look.id())
-            .or_insert_with(|| materials.add(belt_material(base, buffer.clone(), terrain_shadow)))
+            .or_insert_with(|| {
+                materials.add(belt_material(base, buffer.clone(), terrain_shadow, contact))
+            })
             .clone()
     }
 }
@@ -322,6 +335,7 @@ fn belt_material(
     base: &StandardMaterial,
     table: Handle<ShaderBuffer>,
     terrain_shadow: &TerrainShadow,
+    contact: &ContactShade,
 ) -> BeltMaterial {
     BeltMaterial {
         base: base.clone(),
@@ -329,6 +343,8 @@ fn belt_material(
             table,
             terrain_shadow_field: terrain_shadow.field.clone(),
             terrain_shadow: terrain_shadow.uniform,
+            contact_table: contact.table.clone(),
+            contact_blocks: contact.texture.clone(),
         },
     }
 }
@@ -658,7 +674,7 @@ fn show_specimens(
         let (belt, table) = specimen(&shoe, &mut assets.buffers);
         let base = assets.standard.get(&worn);
         let base = base.expect("a loaded glb's materials load with it");
-        let material = belt_material(base, table, &assets.terrain_shadow);
+        let material = belt_material(base, table, &assets.terrain_shadow, &assets.contact);
         let (belt, material) = (assets.meshes.add(belt), assets.materials.add(material));
         warm_up::show(&mut commands, group, &belt, &material);
     }
@@ -689,6 +705,7 @@ pub(crate) struct BeltAssets<'w> {
     cache: ResMut<'w, BeltMeshes>,
     table: ResMut<'w, BeltTable>,
     terrain_shadow: Res<'w, TerrainShadow>,
+    contact: Res<'w, ContactShade>,
 }
 
 impl BeltAssets<'_> {
@@ -723,6 +740,7 @@ impl BeltAssets<'_> {
             base,
             &mut self.materials,
             &self.terrain_shadow,
+            &self.contact,
         );
         let bytes = self
             .buffers
@@ -793,6 +811,29 @@ fn upload_belt_frames(
     }
 }
 
+/// Write each new belt's tank ([`ContactSlot`]) into the free lane of its block's first record, for
+/// the contact shade.
+fn name_belt_tanks(
+    table: Res<BeltTable>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+    belts: Query<(&BeltDraw, &ChildOf), Added<BeltDraw>>,
+    slots: Query<&ContactSlot>,
+) {
+    for (draw, parent) in &belts {
+        let Ok(slot) = slots.get(parent.parent()) else {
+            continue; // No tank's belt: open.
+        };
+        let bytes = buffers
+            .get_mut(&table.pages[draw.page].buffer)
+            .expect("a live draw's page retains its storage buffer")
+            .into_inner()
+            .cast_slice_mut::<u8>()
+            .expect("belt pages retain MAIN_WORLD data for table writes");
+        let lane = draw.block.start as usize * RECORD_BYTES + 12;
+        bytes[lane..lane + 4].copy_from_slice(&(slot.0 as f32).to_le_bytes());
+    }
+}
+
 /// Drop the meshes of every track and link count no live belt draws: a despawned tank's, or the
 /// count the sandbox's knob left. In `Last`, after every system that spawns or resizes a table this
 /// frame, so a count drawn this frame is never dropped under its belt.
@@ -819,13 +860,17 @@ fn schedule(app: &mut App) {
     app.init_resource::<TerrainShadow>()
         .init_resource::<BeltMeshes>()
         .init_resource::<BeltTable>()
+        .init_resource::<ContactShade>()
         .configure_sets(
             PostUpdate,
             BeltUpload
                 .before(VisibilitySystems::CheckVisibility)
                 .before(AssetEventSystems),
         )
-        .add_systems(PostUpdate, upload_belt_frames.in_set(BeltUpload))
+        .add_systems(
+            PostUpdate,
+            (upload_belt_frames, name_belt_tanks).in_set(BeltUpload),
+        )
         .add_systems(Last, evict_unused_counts);
 }
 

@@ -57,13 +57,16 @@ use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfMaterialName;
 use bevy::image::ImageSampler;
 use bevy::math::Affine3A;
-use bevy::mesh::MeshTag;
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::mesh::{MeshTag, MeshVertexBufferLayoutRef};
+use bevy::pbr::{
+    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
+};
 use bevy::prelude::*;
 use bevy::render::erased_render_asset::prepare_erased_assets;
 use bevy::render::render_asset::prepare_assets;
 use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat,
+    AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    TextureDimension, TextureFormat,
 };
 use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
 use bevy::render::{Render, RenderApp};
@@ -75,6 +78,7 @@ use serde::Deserialize;
 use serde::de::{self, Deserializer};
 
 use crate::assets::PresentationLoads;
+use crate::contact_shade::{ContactShade, ContactSlot, ContactTurret, cut_a, part_tag};
 use crate::keyed_map::KeyedMap;
 use crate::kind::{Kind, Look, Looks};
 use crate::provenance::Sourced;
@@ -436,6 +440,11 @@ pub(crate) struct TankSurface {
     pub terrain_shadow_field: Option<Handle<Image>>,
     #[uniform(151)]
     pub terrain_shadow: TerrainShadowUniform,
+    /// The contact shade's table and texture ([`ContactShade`]).
+    #[storage(152, read_only)]
+    pub contact_table: Handle<ShaderBuffer>,
+    #[texture(153, dimension = "3d")]
+    pub contact_blocks: Handle<Image>,
 }
 
 #[cfg(test)]
@@ -456,6 +465,20 @@ impl TankSurface {
 impl MaterialExtension for TankSurface {
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
+    }
+
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if cut_a()
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            fragment.shader_defs.push("CONTACT_CUT_A".into());
+        }
+        Ok(())
     }
 }
 
@@ -551,6 +574,7 @@ fn surface_material(
     stand_in: &Handle<Image>,
     rest_frames: Handle<ShaderBuffer>,
     terrain_shadow: &TerrainShadow,
+    contact: &ContactShade,
 ) -> TankSurfaceMaterial {
     // The glb material keeps its pipeline-shaping state (culling, sidedness, alpha mode); its maps
     // and factors give way to the visual's. Factors of 1 pass the maps and the paint through.
@@ -613,6 +637,8 @@ fn surface_material(
             rest_frames,
             terrain_shadow_field: terrain_shadow.field.clone(),
             terrain_shadow: terrain_shadow.uniform,
+            contact_table: contact.table.clone(),
+            contact_blocks: contact.texture.clone(),
         },
     }
 }
@@ -624,6 +650,7 @@ fn own_material(
     original: &StandardMaterial,
     rest_frames: Handle<ShaderBuffer>,
     terrain_shadow: &TerrainShadow,
+    contact: &ContactShade,
 ) -> TankSurfaceMaterial {
     TankSurfaceMaterial {
         base: original.clone(),
@@ -639,6 +666,8 @@ fn own_material(
             rest_frames,
             terrain_shadow_field: terrain_shadow.field.clone(),
             terrain_shadow: terrain_shadow.uniform,
+            contact_table: contact.table.clone(),
+            contact_blocks: contact.texture.clone(),
         },
     }
 }
@@ -786,6 +815,7 @@ pub(crate) struct ViewTree<'w, 's> {
             &'static WorldAssetRoot,
             &'static Kind,
             Option<&'static Look>,
+            Option<&'static ContactSlot>,
         ),
     >,
     parents: Query<'w, 's, &'static ChildOf>,
@@ -801,6 +831,27 @@ pub(crate) struct ViewTree<'w, 's> {
     >,
 }
 
+impl ViewTree<'_, '_> {
+    /// What carries `primitive` under view root `root`: the node named `turret`, if it hangs there,
+    /// and whether the first `articulated` node over it is that one, or none where it hangs on the
+    /// hull, so that its rest frame ([`rest_row`]) is the turret node's or the root's.
+    fn carried(
+        &self,
+        primitive: Entity,
+        root: Entity,
+        turret: &str,
+        articulated: &dyn Fn(&str) -> bool,
+    ) -> (Option<Entity>, bool) {
+        let name = |node: Entity| self.names.get(node).map_or("", Name::as_str);
+        let above = || {
+            (self.parents.iter_ancestors(primitive)).take_while(move |ancestor| *ancestor != root)
+        };
+        let rides = above().find(|&node| name(node) == turret);
+        let moved_by = above().find(|&node| articulated(name(node)));
+        (rides, moved_by == rides)
+    }
+}
+
 /// Everything a dress writes or reads beside the view tree.
 #[derive(SystemParam)]
 pub(crate) struct Dress<'w, 's> {
@@ -810,6 +861,7 @@ pub(crate) struct Dress<'w, 's> {
     surfaces: ResMut<'w, Assets<TankSurfaceMaterial>>,
     buffers: ResMut<'w, Assets<ShaderBuffer>>,
     terrain_shadow: Res<'w, TerrainShadow>,
+    contact: Res<'w, ContactShade>,
     commands: Commands<'w, 's>,
 }
 
@@ -818,13 +870,14 @@ impl Dress<'_, '_> {
     /// game hangs primitives of its own under a root too. A root of no [`Kind`], or with no scene:
     /// nothing.
     pub(crate) fn vehicle(&mut self, root: Entity, landed: &[Entity]) {
-        let Ok((scene, kind, look)) = self.tree.roots.get(root) else {
+        let Ok((scene, kind, look, slot)) = self.tree.roots.get(root) else {
             return;
         };
         let shoes = look
             .expect("a tank takes its look with its scene, in one batch (`kind::look`)")
             .shoes();
         let (scene, kind) = (scene.0.id(), kind.share());
+        let slot = slot.map_or(0, |slot| slot.0);
         let articulated: HashSet<&str> = kind.sheet().articulated_nodes().collect();
         let articulated = |name: &str| articulated.contains(name);
 
@@ -885,6 +938,9 @@ impl Dress<'_, '_> {
             );
         }
 
+        // What the contact shade reads of a part goes in its tag; the turret's node goes on the root.
+        let turret: &str = &kind.sheet().turret.node;
+        let mut turret_node = None;
         for (entity, original, visual) in worn {
             let handle = self.material(scene, &original, visual);
             let path = node_path(entity, root, &self.tree.parents, &self.tree.names);
@@ -893,17 +949,27 @@ impl Dress<'_, '_> {
                 "every worn node path was rowed when its scene's vehicle was built: instances of \
                  one scene share their node paths",
             );
+            let (rides, at_rest) = self.tree.carried(entity, root, turret, &articulated);
+            turret_node = turret_node.or(rides);
+            let tag = part_tag(slot, rides.is_some(), at_rest, row);
             self.commands
                 .entity(entity)
                 .remove::<MeshMaterial3d<StandardMaterial>>()
-                .insert((MeshMaterial3d(handle), MeshTag::new(row)));
+                .insert((MeshMaterial3d(handle), MeshTag::new(tag)));
         }
         for (entity, original) in own {
             let handle = self.own(scene, &original);
+            // Its rest row is the identity's, which is no frame of the tank's: never at rest.
+            let (rides, _) = self.tree.carried(entity, root, turret, &articulated);
+            turret_node = turret_node.or(rides);
+            let tag = part_tag(slot, rides.is_some(), false, 0);
             self.commands
                 .entity(entity)
                 .remove::<MeshMaterial3d<StandardMaterial>>()
-                .insert(MeshMaterial3d(handle));
+                .insert((MeshMaterial3d(handle), MeshTag::new(tag)));
+        }
+        if let Some(node) = turret_node {
+            self.commands.entity(root).insert(ContactTurret(node));
         }
     }
 
@@ -929,6 +995,7 @@ impl Dress<'_, '_> {
             base,
             vehicle.rest_frames.clone(),
             &self.terrain_shadow,
+            &self.contact,
         ));
         vehicle.materials.insert(original.id(), handle.clone());
         handle
@@ -950,14 +1017,16 @@ impl Dress<'_, '_> {
              instantiates, and the worn primitive's handle holds its own",
         );
         let vehicle = &self.vehicles.vehicles[&scene];
-        let made = surface_material(
+        let mut made = surface_material(
             base,
             self.vehicles.look(visual),
             self.vehicles.coat(&vehicle.kind),
             &self.vehicles.stand_in,
             vehicle.rest_frames.clone(),
             &self.terrain_shadow,
+            &self.contact,
         );
+        made.extension.params.flags |= self.contact.rest_blocks(&vehicle.kind);
         let handle = self.surfaces.add(made);
         self.vehicles
             .vehicles
@@ -1089,6 +1158,7 @@ fn show_specimens(
     standard: Res<Assets<StandardMaterial>>,
     terrain_shadow: Res<TerrainShadow>,
     vehicles: Res<SurfaceVehicles>,
+    contact: Res<ContactShade>,
     mut surfaces: ResMut<Assets<TankSurfaceMaterial>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut commands: Commands,
@@ -1111,8 +1181,9 @@ fn show_specimens(
                 &vehicles.stand_in,
                 rest_frames,
                 &terrain_shadow,
+                &contact,
             ),
-            None => own_material(original, rest_frames, &terrain_shadow),
+            None => own_material(original, rest_frames, &terrain_shadow, &contact),
         };
         let material = surfaces.add(material);
         warm_up::show(&mut commands, group, &authored.mesh, &material);
@@ -1141,6 +1212,7 @@ fn rest_tables_first() -> ScheduleConfigs<InternedSystemSet> {
 pub(crate) fn plugin(app: &mut App) {
     app.add_plugins(MaterialPlugin::<TankSurfaceMaterial>::default())
         .init_resource::<SurfaceVehicles>()
+        .init_resource::<ContactShade>()
         .add_observer(dress_on_ready)
         .add_observer(show_specimens)
         // Every kind this client can show is asked for in `PreStartup` ([`Looks::ask`]).
@@ -1417,6 +1489,7 @@ mod tests {
             &stand_in,
             Handle::default(),
             &TerrainShadow::default(),
+            &ContactShade::default(),
         );
         assert_ne!(
             made.extension.params.flags & FLAG_CAMO,
@@ -1523,7 +1596,9 @@ mod tests {
         for original in [&plain, &cut_out] {
             let made = |look, coat| {
                 let stand_in = Handle::default();
-                surface_material(original, look, coat, &stand_in, Handle::default(), &shadow)
+                let contact = ContactShade::default();
+                let rest = Handle::default();
+                surface_material(original, look, coat, &stand_in, rest, &shadow, &contact)
             };
             let first = made(&looks[0].1, &plain_coat);
             for (name, look) in &looks {

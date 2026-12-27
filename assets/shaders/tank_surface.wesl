@@ -26,6 +26,9 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
 };
+import super::contact::{part_open, under_sky};
+@if(CONTACT_CUT_A)
+import super::contact::rest_open;
 import super::terrain_shadow::visibility;
 
 struct TankSurfaceParams {
@@ -117,7 +120,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
     let local_from_world = mesh_functions::get_local_from_world(in.instance_index);
-    let row = rest_frames[mesh_functions::get_tag(in.instance_index)];
+    // `part_tag` in `src/contact_shade.rs`: the row is its low 24 bits.
+    let tag = mesh_functions::get_tag(in.instance_index);
+    let row = rest_frames[tag & 0x00ffffffu];
     let local = (local_from_world * in.world_position).xyz;
     let p = vec3(
         dot(row.x, vec4(local, 1.0)),
@@ -219,6 +224,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
     pbr_input.directional_shadow_factor *= visibility(pbr_input.world_position.xyz);
+
+@if(CONTACT_CUT_A) {
+    // The rest frame of a plate that stands still in the hull's or the turret's frame is its block's.
+    if (tag & 0x01000000u) != 0u {
+        under_sky(&pbr_input, rest_open(tag, flags, p, normal, surface_sampler));
+    } else {
+        under_sky(&pbr_input, part_open(2u, tag, pbr_input.world_position.xyz, pbr_input.N, surface_sampler));
+    }
+}
+@if(!CONTACT_CUT_A) {
+    under_sky(&pbr_input, part_open(2u, tag, pbr_input.world_position.xyz, pbr_input.N, surface_sampler));
+}
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
