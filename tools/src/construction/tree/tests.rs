@@ -18,7 +18,8 @@ pub(in crate::construction) const TREE: &str = r#"(
     solid_from_m: (0.15, Fixture("fixture")),
     cut: (size_m: (0.2, Fixture("fixture")), stretch: (6.0, Fixture("fixture"))),
     bark: "fixture/bark",
-    bark_srgb: ((0.4, 0.35, 0.3), Taste("a test's bark")),
+    bark_foot_srgb: ((0.4, 0.35, 0.3), Taste("a test's bark")),
+    bark_top_srgb: ((0.5, 0.45, 0.4), Taste("a test's bark")),
     twigs: "fixture/twigs",
     twig_srgb: ((0.3, 0.25, 0.2), Taste("a test's twigs")),
     limbs: [
@@ -404,6 +405,62 @@ fn a_tree_its_script_no_longer_grows_is_refused() {
     ] {
         let err = refused.unwrap_err();
         assert!(err.contains("grown_by") && err.contains(word), "{err}");
+    }
+}
+
+/// DRAWN WOOD THE GAME WOULD REFUSE NEVER LEAVES THE BAKE, which names its limb: the bake asks the
+/// game's own reader, so a shaper learns of a fault from the tree they grew and no peer from a map
+/// that does not load. Each case is the fixture's side limb with one fault in one shape. Mutant: a
+/// dressing written without the reader's word.
+#[test]
+fn drawn_wood_the_game_refuses_is_refused_at_the_bake() {
+    compute_pool();
+    let cases: [(&str, fn(&mut Patch), &str); 4] = [
+        // No area in space.
+        (
+            "near",
+            |side| side.corners[2].0 = side.corners[1].0,
+            "triangles[0]: give it an area",
+        ),
+        // No area in the bark's picture.
+        (
+            "far",
+            |side| side.corners[2].2 = side.corners[1].2,
+            "triangles[0]: spread it over the bark",
+        ),
+        (
+            "near",
+            |side| side.corners[0].1 = DVec3::Z * 1.1,
+            "a unit normal",
+        ),
+        // A second triangle past the side from corner 1 to corner 2, the picture folded over it.
+        (
+            "far",
+            |side| {
+                let Corner(first, normal, uv) = side.corners[0];
+                let past = side.corners[1].0 + side.corners[2].0 - first;
+                side.corners.push(Corner(past, normal, uv));
+                side.triangles.push([2, 1, 3]);
+            },
+            "mirrored on one side",
+        ),
+    ];
+    let path = "tools/constructions/fixture.tree.ron";
+    for (shape, fault, words) in cases {
+        let mut tree = grown();
+        let patches = match shape {
+            "near" => &mut tree.near,
+            _ => &mut tree.far,
+        };
+        let side = patches.iter_mut().find(|patch| patch.limb == "side");
+        fault(side.expect("the fixture draws the limb"));
+        let (construction, dressing) = tree.resolve().expect("the solids are sound");
+        let asset = bake(&construction, substance_density).expect("the solids are sound");
+        let err = admitted(&asset, Some(&write_dressing(&dressing, path)), path).unwrap_err();
+        assert!(
+            err.contains(&format!("{shape} wood of \"side\"")) && err.contains(words),
+            "{words}: {err}"
+        );
     }
 }
 

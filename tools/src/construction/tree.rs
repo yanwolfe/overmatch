@@ -63,9 +63,11 @@ pub struct Tree {
     pub solid_from_m: Choice<f64>,
     /// How every length is cut.
     pub cut: Cells,
-    /// The kind's bark, a pack under `assets/` without its endings, and the tint over it.
+    /// The kind's bark, a pack under `assets/` without its endings, and the tints over it: at the
+    /// ground and at the top of the near wood, blended by height between.
     pub bark: String,
-    pub bark_srgb: Choice<[f32; 3]>,
+    pub bark_foot_srgb: Choice<[f32; 3]>,
+    pub bark_top_srgb: Choice<[f32; 3]>,
     /// The picture its kites are cut along, under `assets/` without its ending, and their colour.
     pub twigs: String,
     pub twig_srgb: Choice<[f32; 3]>,
@@ -141,20 +143,17 @@ pub struct Kite {
 /// reads, whose load gate admits it before it is written ([`super::admitted`]).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Dressing {
-    skin: Option<Skin>,
+    /// Always `None`: a tree wears the bark its crown brings.
+    skin: Option<()>,
     crown: Crown,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-struct Skin {
-    parts: Vec<String>,
-    srgb: Choice<[f32; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 enum Crown {
     Twigs {
         bark: String,
+        bark_foot_srgb: Choice<[f32; 3]>,
+        bark_top_srgb: Choice<[f32; 3]>,
         picture: String,
         srgb: Choice<[f32; 3]>,
         gap_m: f32,
@@ -517,7 +516,8 @@ impl Tree {
     pub fn from_ron(text: &str) -> Result<Self, String> {
         let tree: Self = ron::from_str(text).map_err(|err| err.to_string())?;
         tree.solid_from_m.check("solid_from_m")?;
-        tree.bark_srgb.check("bark_srgb")?;
+        tree.bark_foot_srgb.check("bark_foot_srgb")?;
+        tree.bark_top_srgb.check("bark_top_srgb")?;
         tree.twig_srgb.check("twig_srgb")?;
         tree.cut.check().map_err(|err| format!("cut: {err}"))?;
         if !tree.foundation_y_m.is_finite() {
@@ -834,8 +834,7 @@ impl Tree {
         Ok(gap)
     }
 
-    /// The bark on every solid limb, the drawn wood, and the kites, each hung from the solid limb that
-    /// carries it.
+    /// The bark, the drawn wood, and the kites, each hung from the solid limb that carries it.
     fn dressing(
         &self,
         bearers: &[Option<usize>],
@@ -878,15 +877,11 @@ impl Tree {
                 .collect()
         };
         Ok(Dressing {
-            skin: Some(Skin {
-                parts: (self.limbs.iter().zip(solids))
-                    .filter(|(_, lengths)| !lengths.is_empty())
-                    .map(|(limb, _)| limb.name.clone())
-                    .collect(),
-                srgb: self.bark_srgb.clone(),
-            }),
+            skin: None,
             crown: Crown::Twigs {
                 bark: self.bark.clone(),
+                bark_foot_srgb: self.bark_foot_srgb.clone(),
+                bark_top_srgb: self.bark_top_srgb.clone(),
                 picture: self.twigs.clone(),
                 srgb: self.twig_srgb.clone(),
                 gap_m: canon(self.gap()?),
