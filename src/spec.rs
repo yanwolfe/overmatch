@@ -189,22 +189,34 @@ pub struct ModuleFunction {
     pub supply: ModuleSupply,
 }
 
-/// One roadwheel station: the model node, and which track it drives.
-///
-/// EXPLICIT, replacing the `Wheel_{L,R}_{n}` name pattern (§12 identity rule: names address, they
-/// never classify). The declaration ORDER is load-bearing — it is the `WheelIndex` slot order both
-/// wire ends derive — which is the second reason it is authored rather than derived-and-sorted: one
-/// file states it, in order, and no reader has to reproduce a sort to agree.
+/// One roadwheel station. The declaration ORDER is load-bearing: it is the `WheelIndex` slot order
+/// both wire ends derive.
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RoadwheelSpec {
+    /// The wheel's node, its origin on the axle at rest.
     pub node: String,
+    /// The node of the arm the wheel swings on, its origin the pivot. Only the pivot's height and
+    /// fore-and-aft place count; the arm's length and rest angle follow from the axle's.
+    pub arm: String,
     pub side: crate::tank::TrackSide,
     /// The station's physical tread, independent of decorative view vertices.
     pub tread: WheelTread,
     /// Axial moment of the complete rotating station assembly (kg m^2), including every
     /// disc at this axle. DERIVED belt contribution: this moment / tread.radius^2.
     pub(crate) spin_inertia_kgm2: Sourced<f32>,
+}
+
+/// The sheet fields that name a road wheel's nodes, by its row in `roadwheels`, as a finding quotes
+/// them.
+impl RoadwheelSpec {
+    pub(crate) fn node_field(row: usize) -> String {
+        format!("roadwheels[{row}].node")
+    }
+
+    pub(crate) fn arm_field(row: usize) -> String {
+        format!("roadwheels[{row}].arm")
+    }
 }
 
 /// A wheel's contact circle and the lateral spans of its tread, relative to its authored axle.
@@ -1488,6 +1500,8 @@ pub enum NodeRole {
     ShadowProxy,
     /// A roadwheel station, which carries its own wheel mesh.
     Roadwheel,
+    /// The arm a roadwheel swings on, about the node's origin.
+    SwingArm,
     /// A shoe the belt repeats, or one of its pin markers.
     Shoe,
     /// A weapon's bore or its recoiling barrel.
@@ -1516,7 +1530,12 @@ impl NodeRole {
     /// of it must be authored at unit scale, or the sim and the view disagree about the part.
     pub(crate) fn rigid_pose(self) -> bool {
         match self {
-            Self::Servo | Self::Roadwheel | Self::Shoe | Self::Weapon | Self::Assembly => true,
+            Self::Servo
+            | Self::Roadwheel
+            | Self::SwingArm
+            | Self::Shoe
+            | Self::Weapon
+            | Self::Assembly => true,
             Self::Volume | Self::Collider | Self::ShadowProxy => false,
         }
     }
@@ -1877,13 +1896,12 @@ impl TankSpec {
                 .iter()
                 .map(|node| at(NodeRole::ShadowProxy, node, "shadow_proxies".to_owned())),
         );
-        references.extend(self.roadwheels.iter().enumerate().map(|(index, wheel)| {
-            at(
-                NodeRole::Roadwheel,
-                &wheel.node,
-                format!("roadwheels[{index}].node"),
-            )
-        }));
+        for (index, wheel) in self.roadwheels.iter().enumerate() {
+            let node_field = RoadwheelSpec::node_field(index);
+            references.push(at(NodeRole::Roadwheel, &wheel.node, node_field));
+            let arm_field = RoadwheelSpec::arm_field(index);
+            references.push(at(NodeRole::SwingArm, &wheel.arm, arm_field));
+        }
         let shoes = &self.track.shoes;
         for (index, shoe) in shoes.iter().enumerate() {
             // A shoe that comes round again names no new node: one missing object is one finding.
@@ -1930,14 +1948,14 @@ impl TankSpec {
         references
     }
 
-    /// Every node the sheet moves relative to its parent: servo frames, recoiling barrels and
-    /// roadwheel stations. A rigid stand-in parented above one of them cannot follow it.
+    /// Every node the sheet moves relative to its parent: servo frames, recoiling barrels, roadwheel
+    /// stations and their arms. A rigid stand-in parented above one of them cannot follow it.
     pub fn articulated_nodes(&self) -> impl Iterator<Item = &str> {
         self.servos
             .keys()
             .map(String::as_str)
             .chain(self.weapons.values().filter_map(|w| w.barrel.as_deref()))
-            .chain(self.roadwheels.iter().map(|wheel| wheel.node.as_str()))
+            .chain((self.roadwheels.iter()).flat_map(|wheel| [&*wheel.node, &*wheel.arm]))
     }
 
     /// Fail-fast semantic validation past what serde's shape check catches (ADR-0011: a competitive
@@ -2003,8 +2021,13 @@ impl TankSpec {
         }
         let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
         for wheel in &self.roadwheels {
-            if !seen.insert(wheel.node.as_str()) {
-                return Err(format!("roadwheels declares `{}` twice", wheel.node).into());
+            for node in [&wheel.node, &wheel.arm] {
+                if !seen.insert(node) {
+                    return Err(format!(
+                        "roadwheels names `{node}` twice; give every wheel a node and an arm of its own"
+                    )
+                    .into());
+                }
             }
         }
         for side in [crate::tank::TrackSide::Left, crate::tank::TrackSide::Right] {
@@ -2013,9 +2036,8 @@ impl TankSpec {
             }
         }
         self.check_running_gear_contacts()?;
-        // Track: values that parse but can never wrap a running gear. (The one check that needs
-        // GEOMETRY — the material loop closing around the rest wheel circles — lives at rig
-        // bind, where the baked wheel rests exist; these are the spec-local invariants.)
+        // Track: values that parse but can never wrap a running gear. What needs the model's
+        // measured wheels and arms is `RigGeom::build`'s to refuse.
         let t = &self.track;
         if !(3..=crate::track::belt_draw::MAX_BELT_LINKS).contains(&t.link_count) {
             return Err(format!("track.link_count must be in 3..={} (got {}); reduce the count or widen the belt table's record address",
@@ -2076,8 +2098,10 @@ impl TankSpec {
             }
         }
         for wheel in &self.roadwheels {
-            if gear.iter().any(|node| **node == wheel.node) {
-                return Err(format!("roadwheels.node `{}` is also a sprocket/idler; author one running-gear role per node", wheel.node).into());
+            for node in [&wheel.node, &wheel.arm] {
+                if gear.contains(&node) {
+                    return Err(format!("roadwheels names `{node}`, which is also a sprocket/idler; author one running-gear role per node").into());
+                }
             }
         }
         // Both hinge stops are MAGNITUDES, so both must be positive; 90° is the ceiling because a
@@ -2431,8 +2455,8 @@ TankSpec(
     colliders: [(node: "Hull_Collider", substance: "RHA")],
     shadow_proxies: [],
     roadwheels: [
-        (node: "Wheel_L_0", side: Left, spin_inertia_kgm2: (8.0, Fixture("fixture station")), tread: (radius: 0.4, spans: [(-0.1, 0.1)])),
-        (node: "Wheel_R_0", side: Right, spin_inertia_kgm2: (8.0, Fixture("fixture station")), tread: (radius: 0.4, spans: [(-0.1, 0.1)])),
+        (node: "Wheel_L_0", arm: "Arm_L_0", side: Left, spin_inertia_kgm2: (8.0, Fixture("fixture station")), tread: (radius: 0.4, spans: [(-0.1, 0.1)])),
+        (node: "Wheel_R_0", arm: "Arm_R_0", side: Right, spin_inertia_kgm2: (8.0, Fixture("fixture station")), tread: (radius: 0.4, spans: [(-0.1, 0.1)])),
     ],
     weapons: {
         "Cannon": (
@@ -2620,13 +2644,34 @@ TankSpec(
         assert_eq!(spec.track.idler.nodes.side_of("Idler_R"), Some(1));
     }
 
-    /// The game and sandbox bind one running-gear role to each authored node. A node declared
-    /// both sprung and hull-fixed would take contradictory poses; the spec gate must refuse it.
+    /// The game and sandbox bind one running-gear role to each authored node, and each arm to one
+    /// wheel. A node in two would take contradictory poses; the spec gate must refuse it by name.
     #[test]
     fn running_gear_roles_cannot_share_a_node() {
-        let mut spec = fixture();
-        spec.roadwheels[0].node = spec.track.sprocket.nodes.left.clone();
-        assert!(spec.validate().is_err());
+        let shared: [fn(&mut TankSpec) -> String; 4] = [
+            |spec| {
+                spec.roadwheels[0].node = spec.track.sprocket.nodes.left.clone();
+                spec.roadwheels[0].node.clone()
+            },
+            |spec| {
+                spec.roadwheels[0].arm = spec.track.idler.nodes.left.clone();
+                spec.roadwheels[0].arm.clone()
+            },
+            |spec| {
+                spec.roadwheels[0].arm = spec.roadwheels[0].node.clone();
+                spec.roadwheels[0].arm.clone()
+            },
+            |spec| {
+                spec.roadwheels[0].arm = spec.roadwheels[1].arm.clone();
+                spec.roadwheels[0].arm.clone()
+            },
+        ];
+        for share in shared {
+            let mut spec = fixture();
+            let node = share(&mut spec);
+            let fault = spec.validate().expect_err(&node).to_string();
+            assert!(fault.contains(&format!("`{node}`")), "{fault}");
+        }
     }
 
     /// A field that is no view is refused at the sheet: the terrain ladder divides by it, and a

@@ -540,6 +540,89 @@ pub struct SideInput<'a> {
     pub travel: TravelField<'a>,
 }
 
+impl SideInput<'_> {
+    /// The arc between consecutive force stations: a link is a chord between two, so a patch's
+    /// contacting length is never longer.
+    pub(crate) fn station_pitch(&self) -> f32 {
+        polyline_len(self.loop_pts) / self.count as f32
+    }
+
+    /// Every link between two force stations at belt `phase` (m), in station order, with the
+    /// contact envelope over it, and the whole stations the belt has passed. Both come from one
+    /// [`phase_decompose`], so a link and the force cell it carries never disagree. Where the
+    /// envelope stands is decided here alone: the law probes from it, the run face is cut from it
+    /// and the sandbox draws it.
+    pub(crate) fn links(&self, phase: f64) -> (i64, impl Iterator<Item = StationLink>) {
+        assert!(
+            self.count >= 3,
+            "admitted running gear has enough force stations to enclose a belt"
+        );
+        let pitch = self.station_pitch();
+        let (wraps, offset) = phase_decompose(phase, pitch);
+        let stations = resample_loop(self.loop_pts, pitch, offset, self.count);
+        let links = (0..self.count).filter_map(move |station| {
+            let pins = [stations[station], stations[(station + 1) % self.count]];
+            let [a, b] = pins;
+            let len = (b - a).length();
+            // Resolution: coincident resampled pins have no footprint or contact frame.
+            if len < 1e-4 {
+                return None;
+            }
+            let along = (b - a) / len;
+            // Ground-facing links only: the suspension band exists under the belly, never over the
+            // return run.
+            let travel = if LinkRise::outward(along).y < 0.0 {
+                [a.x, (a.x + b.x) / 2.0, b.x].map(|z| self.travel.at(z))
+            } else {
+                [0.0; 3]
+            };
+            Some(StationLink {
+                station,
+                pins,
+                along,
+                len,
+                travel,
+            })
+        });
+        (wraps, links)
+    }
+}
+
+/// A link between two force stations, in the side plane `(z, y)`.
+#[derive(Clone, Copy)]
+pub(crate) struct StationLink {
+    /// The station of its first pin.
+    pub(crate) station: usize,
+    pub(crate) pins: [Vec2; 2],
+    /// Unit, from its first pin to its second.
+    pub(crate) along: Vec2,
+    pub(crate) len: f32,
+    /// How far past its outer face the contact envelope stands at its first pin, its middle and
+    /// its second pin (m): it varies along the approach runs.
+    pub(crate) travel: [f32; 3],
+}
+
+impl StationLink {
+    /// Its outward unit normal.
+    pub(crate) fn out(&self) -> Vec2 {
+        LinkRise::outward(self.along)
+    }
+
+    /// Whether it has a spring band. A hull-fixed face has none; its outer-face collider carries
+    /// contact.
+    pub(crate) fn sprung(&self) -> bool {
+        self.travel.iter().any(|&travel| travel != 0.0)
+    }
+
+    /// The contact envelope over its first pin, its middle and its second pin, for an outer face
+    /// `face_offset` from the pin line.
+    pub(crate) fn envelope(&self, face_offset: f32) -> [Vec2; 3] {
+        let [a, b] = self.pins;
+        let at = [a, (a + b) / 2.0, b];
+        std::array::from_fn(|k| at[k] + self.out() * (face_offset + self.travel[k]))
+    }
+}
+
 /// One force application, in emission order. The caller applies these verbatim — order is
 /// part of bit-reproducibility (float accumulation).
 pub struct ForceApp {
@@ -726,12 +809,6 @@ pub fn clipped_linear_piece(x0: f32, x1: f32, p0: f32, p1: f32) -> (f32, f32, f3
     }
 }
 
-/// The arc between consecutive force stations on the closed `loop_pts`, `count` stations round:
-/// a chord between them, so a patch's contacting length, is never longer.
-pub(crate) fn station_pitch(loop_pts: &[Vec2], count: usize) -> f32 {
-    polyline_len(loop_pts) / count as f32
-}
-
 /// Read one side at the presented `affine` and the belt phase of `state`: every patch an advected
 /// station bears on (probing `oracle` and the solids in `pieces`), and each link's rise. Nothing
 /// here reads the hull's motion; [`SideReading::settle`] loads what it found.
@@ -743,13 +820,6 @@ pub fn read<O: TerrainOracle>(
     oracle: &O,
     pieces: &RubbleBodies,
 ) -> SideReading {
-    assert!(
-        input.count >= 3,
-        "admitted running gear has enough force stations to enclose a belt"
-    );
-    let pitch = station_pitch(input.loop_pts, input.count);
-    let (wraps, station_offset) = phase_decompose(state.phase, pitch);
-    let stations = resample_loop(input.loop_pts, pitch, station_offset, input.count);
     let mut reading = SideReading {
         state,
         params: params.clone(),
@@ -764,15 +834,7 @@ pub fn read<O: TerrainOracle>(
         #[cfg(feature = "bitprobe")]
         bitprobe_elements: Vec::new(),
     };
-    collect_bearings(
-        input,
-        &stations,
-        wraps,
-        params,
-        oracle,
-        pieces,
-        &mut reading,
-    );
+    collect_bearings(input, params, oracle, pieces, &mut reading);
     reading
 }
 
@@ -1117,26 +1179,17 @@ fn support_load(
 /// per column.
 fn collect_bearings<O: TerrainOracle>(
     input: &SideInput,
-    stations: &[Vec2],
-    wraps: i64,
     params: &ForceParams,
     oracle: &O,
     pieces: &RubbleBodies,
     reading: &mut SideReading,
 ) {
     let affine = reading.affine;
-    let n = stations.len();
-
-    // The support datum: probes cast from the contact envelope (outer face + local free
-    // travel), so penetration measures the ground's intrusion into the suspension band, not
-    // into the rest face. The travel is position-dependent (unsprung arcs at 0, road-wheel
-    // span at full droop).
-    let travel_at = |z: f32| -> f32 { input.travel.at(z) };
+    let (wraps, belt) = input.links(reading.state.phase);
 
     // Material identity under advection: station `i` samples arc `offset + i·pitch`, so the
     // advected force cell there is `i − wraps` (mod count) — when the sampling offset wraps, the
-    // identity shift absorbs the jump (the witness-link mapping). `wraps` and the offset come
-    // from the SAME [`phase_decompose`] call — the pair is consistent by construction.
+    // identity shift absorbs the jump (the witness-link mapping).
     let material = |i: usize| material_link(i, wraps, input.count);
 
     // The pin axis in world space: column offsets are hull-x measurements (shoe faces
@@ -1147,26 +1200,27 @@ fn collect_bearings<O: TerrainOracle>(
     let samples = input.columns.samples();
     let mut previous_end: [Option<(ProbeKey, f32)>; 3] = [None; 3];
 
-    let mut slabs = Vec::with_capacity(n);
-    let mut links = Vec::with_capacity(n);
-    for i in 0..n {
-        let a = stations[i];
-        let b = stations[(i + 1) % n];
-        let seg = b - a;
-        let len = seg.length();
-        // Resolution: coincident resampled pins have no footprint or contact frame.
-        if len < 1e-4 {
-            continue;
-        }
-        let tan2 = seg / len;
-        let out2 = LinkRise::outward(tan2);
+    let mut slabs = Vec::with_capacity(input.count);
+    let mut links = Vec::with_capacity(input.count);
+    for on_belt in belt {
+        let StationLink {
+            station,
+            pins: [a, b],
+            along: tan2,
+            len,
+            travel,
+        } = on_belt;
+        let out2 = on_belt.out();
         let link = reading.rise.len();
         reading.rise.push(LinkRise {
             face: [a, b].map(|pin| pin + out2 * params.face_offset),
             rise: [0.0; 2],
-            sprung: false,
+            sprung: on_belt.sprung(),
             lift: 0.0,
         });
+        if !on_belt.sprung() {
+            continue;
+        }
 
         let wa = affine.transform_point3(Vec3::new(input.plane_x, a.y, a.x));
         let wb = affine.transform_point3(Vec3::new(input.plane_x, b.y, b.x));
@@ -1174,20 +1228,6 @@ fn collect_bearings<O: TerrainOracle>(
             .transform_vector3(Vec3::new(0.0, out2.y, out2.x))
             .normalize_or_zero();
         let axis = (wb - wa) / len;
-        // Local envelope datum at the three collocation stations (a / mid / b) — the profile
-        // varies along the approach runs, so each probe carries its own offset. Ground-facing
-        // segments only (hull-local outward normal pointing down): the suspension band exists
-        // under the belly, never over the return run.
-        let travel = if out2.y < 0.0 {
-            [travel_at(a.x), travel_at((a.x + b.x) / 2.0), travel_at(b.x)]
-        } else {
-            [0.0; 3]
-        };
-        if travel.iter().all(|&value| value == 0.0) {
-            // Hull-fixed faces have no spring band; their outer-face collider carries contact.
-            continue;
-        }
-        reading.rise[link].sprung = true;
         let slab = Slab {
             origin: wa,
             axis,
@@ -1200,7 +1240,7 @@ fn collect_bearings<O: TerrainOracle>(
             travel: travel.into_iter().fold(0.0_f32, f32::max),
         };
         slabs.push(slab);
-        links.push((i, travel, tan2, wb, link));
+        links.push((station, travel, tan2, wb, link));
     }
     let overlaps = pieces.in_slabs(&slabs);
     let mut partition = super::world_contact::convex::PartitionScratch::default();
@@ -1212,9 +1252,9 @@ fn collect_bearings<O: TerrainOracle>(
         if misses_field && overlaps.is_empty() {
             continue;
         }
-        let face_a = out * (params.face_offset + travel[0]);
-        let face_m = out * (params.face_offset + travel[1]);
-        let face_b = out * (params.face_offset + travel[2]);
+        // The support datum: probes cast from the contact envelope, so penetration measures the
+        // ground's intrusion into the suspension band, not into the rest face.
+        let [face_a, face_m, face_b] = travel.map(|travel| out * (params.face_offset + travel));
         let mut share = 0.0;
 
         // The shoe uses the selected lateral quadrature (see

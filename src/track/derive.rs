@@ -56,9 +56,8 @@ pub fn spring_rate(sprung_mass: f32, ride_frequency: f32) -> f32 {
 }
 
 /// Static deflection under 1 g: `mg/k = g/(2πf)²` (m). Mass cancels — a 1.2 Hz suspension sinks the
-/// same whether it carries 26 t or 57 t. This IS the max droop: the travel from the loaded rest pose
-/// (what Blender models) down to the fully-extended, spring-unloaded pose. The green max-droop cast
-/// shape ([`crate::track_sandbox::suspension_viz`]) is the rest circles lowered by exactly this.
+/// same whether it carries 26 t or 57 t. It is how far below the loaded rest pose (what Blender models)
+/// the springs alone let an axle down; the belt may go taut before ([`super::rig_geom::Ride`]).
 pub fn static_deflection(ride_frequency: f32) -> f32 {
     G / (std::f32::consts::TAU * ride_frequency).powi(2)
 }

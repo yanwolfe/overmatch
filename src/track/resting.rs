@@ -2,18 +2,20 @@
 //! kind and a look and nothing of the simulation, so [`super::view`] binds no rig to it.
 //!
 //! The shoes lie where the game's own wrap lays them round the running gear at rest, and each
-//! sprocket is turned to them as the rig turns it at every phase. The road wheels and idlers keep
-//! their authored pose, which is the rest pose.
+//! sprocket is turned to them as the rig turns it at every phase. The road wheels, their arms and the
+//! idlers keep their authored pose, which is the rest pose.
 
 use bevy::ecs::system::SystemParam;
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 
 use super::belt_draw::BeltAssets;
+use super::circles::EndWheel;
 use super::contact::envelope::FlatRest;
 use super::contact::forces::PROBE_REACH;
 use super::gear_phase::{GearFrame, hull_from_parent, sprocket_angle};
 use super::link_view::{BeltFrames, ShoeBelt, Stragglers, spawn_belt};
+use super::rig_geom::nodes_field;
 use super::side::Side;
 use super::wrap::{self, WrapInput, WrapSideInput};
 use crate::kind::{Kind, Look};
@@ -52,14 +54,17 @@ impl RestingBelts<'_, '_> {
             let origin = geom.belt_origin_angle(side);
             let first_shoe = track.sprocket.first_shoe_rad.get(side);
             let angle = sprocket_angle(0.0, pitch, geom.teeth, origin, first_shoe);
-            self.commands.entity(node).insert(frame.pose(0.0, angle));
+            self.commands
+                .entity(node)
+                .insert(frame.pose(Vec2::ZERO, angle));
             turned[side.index()] = true;
         }
         assert_eq!(
             turned,
             [true; 2],
-            "{}: track.sprocket.nodes names nodes the view glb does not carry; export both sprockets",
-            kind.file()
+            "{}: {} names nodes the view glb does not carry; export both sprockets",
+            kind.file(),
+            nodes_field(EndWheel::Sprocket)
         );
 
         let laid = wrap::step(

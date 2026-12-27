@@ -221,6 +221,11 @@ channels through the support's column quadrature. An overlapped row asks for its
 while the effective mass at it, times the square of the contact's angular frequency, is over the
 row's spring, `k'` × link; under that it asks for less, and the piece returns less than the law's
 load (DERIVED; pieces of 20 kg returned 0.89 of it in a 2D model).
+The run is cut from the support's own envelope (`forces::SideInput::links`), so it stands wherever
+the law can load a piece. It is convex, so it stands past the envelope over the hollow of an
+approach run: on the shipped tanks, over every belt phase, by up to 35 mm along a link's normal, and
+40 mm where two links open round an end road wheel (DERIVED). At a sprung link a piece there is held
+at nothing until the law loads it; a hull-fixed link is rigid (below).
 
 Known differences between the channels, none tuned:
 
@@ -240,6 +245,11 @@ Known differences between the channels, none tuned:
   (DERIVED, 3 to 12 rows in line and four corners).
 - **The substep a piece lands in** deals the load by weight alone, for no row has asked yet, so the
   part of a row clear of the belt is lost: under a sixth of one step's load.
+- **A hull-fixed link is rigid.** Beside the sprocket and the idler, and over the return run, a link
+  has no spring band and its rows no bound, and the run is convex there too. So a loose piece meets
+  rigid steel before the shoe: by up to 34 mm beside the end wheels, and by up to 0.31 m over the
+  return run, where the belt sags to its road wheels and the run does not (DERIVED, the shipped
+  tanks over every belt phase).
 - **A slanted face.** A row counts by its normal's share along its link's outward normal, so a face
   45° off the link may return 1.41 times the load it returns frozen, and one 60° off twice it
   (DERIVED).
@@ -391,6 +401,10 @@ lateral pressure through a cubic profile.
   asks for, would hold the centre too; it has to carry each row's place and the load's moment into
   every substep and still say what a load outside the bearing feet does, which costs more than the
   centre's error (*Known differences*).
+- **A run cut from the belt round the drooped wheels.** The envelope is the rest belt moved out
+  along its own normals, and the arms carry the drooped wheels fore and aft of it. On the shipped
+  tanks such a run stood up to 92 mm past the envelope at one end and up to 31 mm inside it at the
+  other (DERIVED), where the law's load on a piece was returned by nothing.
 - **Ground that remembers its force under a long piece.** The engine starts a pair of more than four
   manifolds from nothing each step, and ground gives one a triangle, so a 29.6 kg board pressed at one
   end returned 0.12 to 0.18 of the law's load. Two forms that kept the force returned 0.83 to 0.96,

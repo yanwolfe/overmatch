@@ -249,19 +249,19 @@ TankSpec(
         (node: "Turret_Collider", substance: "RHA"),
     ],
     shadow_proxies: ["Hull_Collider", "Turret_Collider", "Main_Gun_Barrel_Shadow"],
-    // Front to rear; the order is the wheels' wire slots. The spans are the tyres' flat tread: each is
-    // 150 mm wide, its shoulders bevelled.
+    // Front to rear; the order is the wheels' wire slots. An arm's origin is its pivot in the hull. The
+    // spans are the tyres' flat tread: each is 150 mm wide, its shoulders bevelled.
     roadwheels: [
-        (node: "Wheel_L_0", side: Left, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
-        (node: "Wheel_L_1", side: Left, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
-        (node: "Wheel_L_2", side: Left, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
-        (node: "Wheel_L_3", side: Left, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
-        (node: "Wheel_L_4", side: Left, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
-        (node: "Wheel_R_0", side: Right, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
-        (node: "Wheel_R_1", side: Right, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
-        (node: "Wheel_R_2", side: Right, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
-        (node: "Wheel_R_3", side: Right, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
-        (node: "Wheel_R_4", side: Right, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
+        (node: "Wheel_L_0", arm: "Arm_L_0", side: Left, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
+        (node: "Wheel_L_1", arm: "Arm_L_1", side: Left, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
+        (node: "Wheel_L_2", arm: "Arm_L_2", side: Left, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
+        (node: "Wheel_L_3", arm: "Arm_L_3", side: Left, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
+        (node: "Wheel_L_4", arm: "Arm_L_4", side: Left, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
+        (node: "Wheel_R_0", arm: "Arm_R_0", side: Right, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
+        (node: "Wheel_R_1", arm: "Arm_R_1", side: Right, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
+        (node: "Wheel_R_2", arm: "Arm_R_2", side: Right, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
+        (node: "Wheel_R_3", arm: "Arm_R_3", side: Right, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
+        (node: "Wheel_R_4", arm: "Arm_R_4", side: Right, spin_inertia_kgm2: (10.8, Derived("a uniform disc of 125 kg (1949 manual p. 27) at the 0.415 m tread radius")), tread: (radius: 0.415, spans: [(-0.159, -0.041), (0.041, 0.159)])),
     ],
     weapons: {
         "MainGun": (
