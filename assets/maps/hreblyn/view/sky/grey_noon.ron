@@ -5,7 +5,7 @@
     sun_azimuth_deg: (90.0, Derived("noon: the sun stands in the south, which is +Z")),
     sun_illuminance_lux: (2500.0, Taste("battlefield lighting: how much of the sun comes through the cloud; its shadows just show")),
     sun_srgb: ((1.0, 1.0, 1.0), Taste("battlefield lighting: a sun through cloud has no warmth")),
-    sky_intensity_cd_m2: (4800.0, Derived("300 + 21,000 sin 38 deg = 13,200 lux, an overcast sky, less the sun's 2,500 sin 38 deg = 1,540, over 2.46, the luminance of the sum of the colours below")),
+    sky_intensity_cd_m2: (4750.0, Derived("300 + 21,000 sin 38 deg = 13,200 lux, an overcast sky, less the sun's 2,500 sin 38 deg = 1,540, over 2.46, the luminance of the sum of the colours below")),
     sun_debug_distance_m: (100.0, Taste("battlefield lighting: sun debug distance m")),
     zenith_linear: ((0.70, 0.75, 0.80), Taste("battlefield lighting: zenith linear")),
     haze_linear: ((0.92, 0.94, 0.96), Taste("battlefield lighting: haze linear")),

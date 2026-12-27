@@ -10,7 +10,7 @@ The inventory records the starting implementation; lane acceptance and §3.7 tra
 Settled before this design, and not reopened here (brief, owner comment on #200, owner 2026-11-06):
 - the sky is the procedural analytic sky (S1), drawn;
 - the sky is as bright as the light it casts: one number, `sky_intensity_cd_m2`;
-- clouds and the sun disk are baked into that sky (S5a), and the sun is fixed per map;
+- clouds and the sun disk are baked into that sky (S5a), and the sun stands still all match;
 - Bevy's `Atmosphere` is out;
 - the boundary today is an invisible wall at the map's edge; most of a map's edge later becomes a
   natural border (river, embankment, rising ground);
@@ -175,9 +175,12 @@ numbers, each with its reason.
   next Battle takes the next. The list is in the content digest, so a turn means one sky to both sides.
 - A client builds its world under the first listed, before any link, and comes to its Battle's by
   `world::relight`. A task beside the frames works out what is slow: the terrain shadow field, the two cube
-  maps and the ponds' banks. One frame lays them with the sun, the haze, the ground's weather and the
+  maps and the ponds with their pictures. One frame lays them with the sun, the haze, the ground's weather and the
   effects' palettes. The results start the task for the next Battle, and the loading screen of a joining
-  player waits for it.
+  player waits for it. A client too slow to be done when the results end begins that Battle under the last
+  one's sky, and its light changes in the fight.
+- The task runs on the threads Bevy keeps for work that outlasts a frame, a quarter of the cores and four at
+  most, so a fight's frames keep the rest. Rejected: every core, which is done sooner and takes the frames'.
 - A view keeps the old sky's light until the new one's is filtered, and a contrast of exactly 1 is refused:
   either would ask for pipelines the warm-up did not draw.
 - An offline run stands under the first listed unless its capture plan names another (`scene.sky`), so its
@@ -418,7 +421,7 @@ tracer at range in the optic.
 
 ### 3.4 Clouds and sun disk (L4a disk, L4b clouds)
 
-Both are baked by `sky_radiance` and stay static, since the sun is fixed per map.
+Both are baked by `sky_radiance` and stay static, since the sun stands still all match.
 
 **Sun disk (L4a).** `Drawn` bake only.
 - Angular radius: the one shared row, `assets/world/sun.ron` (embedded, `sky::sun_angular_radius_rad`),

@@ -56,6 +56,7 @@ use bevy::render::render_resource::{
     AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat,
 };
 use bevy::shader::ShaderRef;
+use bevy::tasks::{ParallelSliceMut, TaskPool};
 
 use crate::terrain_grid::{HeightGrid, node_world_coord};
 
@@ -116,9 +117,9 @@ struct Ray {
     near_miss_depth: f32,
 }
 
-/// Bake `grid`'s occlusion toward `toward_sun` (a direction with a positive rise). Pure, and
-/// deterministic for one grid and direction.
-pub(crate) fn bake(grid: &HeightGrid, toward_sun: Vec3) -> OcclusionField {
+/// Bake `grid`'s occlusion toward `toward_sun` (a direction with a positive rise) on `pool`'s threads.
+/// Pure, and deterministic for one grid and direction.
+pub(crate) fn bake(grid: &HeightGrid, toward_sun: Vec3, pool: &TaskPool) -> OcclusionField {
     let n = grid.size() as usize;
     let texel_m = grid.world_size() / (n - 1) as f32;
     let horizontal = Vec2::new(toward_sun.x, toward_sun.z);
@@ -146,19 +147,9 @@ pub(crate) fn bake(grid: &HeightGrid, toward_sun: Vec3) -> OcclusionField {
         near_miss_depth: near_miss_depth(texel_m, toward_sun.y / run),
     };
     let mut records = vec![[0.0, -1.0]; n * n];
-    let threads = std::thread::available_parallelism()
-        .map_or(1, std::num::NonZero::get)
-        .min(n);
-    let rows_per_thread = n.div_ceil(threads);
-    std::thread::scope(|scope| {
-        for (chunk_index, chunk) in records.chunks_mut(rows_per_thread * n).enumerate() {
-            let ray = &ray;
-            scope.spawn(move || {
-                for (offset, record) in chunk.iter_mut().enumerate() {
-                    let k = chunk_index * rows_per_thread * n + offset;
-                    *record = record_at(grid, ray, k % n, k / n);
-                }
-            });
+    records.par_chunk_map_mut(pool, n, |j, row: &mut [[f32; 2]]| {
+        for (i, record) in row.iter_mut().enumerate() {
+            *record = record_at(grid, &ray, i, j);
         }
     });
     OcclusionField {
@@ -344,10 +335,10 @@ pub(crate) struct Baked {
 }
 
 impl Baked {
-    /// `grid`'s field toward `toward_sun`, worked out on every core.
-    pub(crate) fn toward(grid: &HeightGrid, toward_sun: Vec3) -> Self {
+    /// `grid`'s field toward `toward_sun`, worked out on `pool`'s threads.
+    pub(crate) fn toward(grid: &HeightGrid, toward_sun: Vec3, pool: &TaskPool) -> Self {
         let started = Instant::now();
-        let field = bake(grid, toward_sun);
+        let field = bake(grid, toward_sun, pool);
         let n = field.size as usize;
         let shadowed = (0..field.records.len())
             .filter(|&k| {
@@ -447,6 +438,11 @@ mod tests {
     /// Fixture suns as (elevation°, azimuth° from +X toward +Z): low and high, on and off the
     /// cells' diagonals, so nothing below leans on one direction's alignment with the grid.
     const SUNS: [(f32, f32); 4] = [(17.0, 45.0), (17.0, 10.0), (30.0, 200.0), (12.0, 290.0)];
+
+    fn bake(grid: &HeightGrid, toward_sun: Vec3) -> OcclusionField {
+        let pool = bevy::tasks::ComputeTaskPool::get_or_init(TaskPool::default);
+        super::bake(grid, toward_sun, pool)
+    }
 
     fn sun(elevation_deg: f32, azimuth_deg: f32) -> Vec3 {
         let (sin_e, cos_e) = elevation_deg.to_radians().sin_cos();

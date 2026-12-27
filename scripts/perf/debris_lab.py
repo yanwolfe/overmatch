@@ -18,7 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from collapse import BIN, ROOT, percentile
+from collapse import BIN, ONE_SKY, ROOT, percentile
 
 PLAN = ROOT / "scripts/capture/debris-lab.ron"
 FONT = ROOT / "assets/fonts/BarlowCondensed-SemiBold.ttf"
@@ -61,7 +61,8 @@ def one_line(text, marker, log):
 
 
 def provenance(out, result):
-    """What made the run: the build, the binaries, the recipe as the server echoed it, the plan."""
+    """What made the run: the build, the binaries, the recipe as the server echoed it, the client's plan and
+    the server's."""
     server, client = (out / "server.log").read_text(), (out / "client.log").read_text()
     builds = {role: one_line(text, f"{role}: build: ", f"{role}.log")
               for role, text in (("server", server), ("client", client))}
@@ -73,7 +74,7 @@ def provenance(out, result):
         binaries={name: sha256(BIN / name) for name in ("overmatch-server", "overmatch")},
         build=builds["server"],
         recipe=result["recipe"],
-        plan_sha256=sha256(PLAN),
+        plan_sha256=[sha256(plan) for plan in (PLAN, ONE_SKY)],
         host="UNPRICED LOCAL REHEARSAL: " + one_line(server, HOST_MARKER, "server.log"),
         timing=TIMING,
     )

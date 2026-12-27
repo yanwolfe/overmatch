@@ -115,8 +115,9 @@ pub(crate) struct Scene {
     /// sun.
     pub(crate) sun_elevation_deg: Option<f32>,
     /// Which of the map's skies (`skies.ron`) the offline root and the armour sandbox stand under, and a
-    /// server fights its first Battle under; a name the map does not list is refused at start. Default the
-    /// first listed, and on a server one drawn by lot.
+    /// server fights its first Battle under (`scripts/perf/one-sky.ron`, by which measured runs compare); a
+    /// name the map does not list is refused at start. Default the first listed, and on a server one drawn by
+    /// lot.
     pub(crate) sky: Option<String>,
     /// The armour sandbox's x-ray at start: `false` shows the target in its own surface. Default
     /// `true`.

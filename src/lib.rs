@@ -238,7 +238,7 @@ pub(crate) mod terrain_grid;
 /// decoded grid and selected by `VisibilityRange`. Collider, oracle and `height_at` stay unchanged.
 /// See the module doc.
 mod terrain_lod;
-/// The terrain's sun shadow, baked once from the canonical grid toward the fixed sun and sampled by
+/// The terrain's sun shadow, baked once a sky from the canonical grid toward its sun and sampled by
 /// every lit fragment in place of terrain casters in the cascades. View-only. See the module doc.
 mod terrain_shadow;
 /// The ground's surface packs, their authored sizes, grounds and tints, and how they blend, as the map's

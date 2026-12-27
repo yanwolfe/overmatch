@@ -327,6 +327,7 @@ fn a_battle_under_another_sky_keeps_nothing_of_the_last_ones() {
     let first = BattleState::combat_fixture();
     let battle = app.world_mut().spawn(first).id();
     load(&mut app);
+    crate::ponds::tests::stand_one(app.world_mut());
     let field = |world: &World| {
         let shadow = world.resource::<TerrainShadow>();
         shadow.field.as_ref().expect("the ground is shaded").id()
@@ -350,7 +351,10 @@ fn a_battle_under_another_sky_keeps_nothing_of_the_last_ones() {
         // Every frame's own check holds the sun to the field that is bound.
         app.update();
     }
-    app.update();
+    // A pond goes in one frame, and lets go of what it held in the next.
+    for _ in 0..2 {
+        app.update();
+    }
 
     let world = app.world();
     assert_ne!(field(world), old);

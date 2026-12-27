@@ -108,32 +108,34 @@ impl MaterialExtension for PondWater {
     }
 }
 
-/// The water of the pond `bank` lies round, under a sun `toward_sun`.
-pub(super) fn material(
-    look: &Look,
-    bank: &Bank,
-    toward_sun: Vec3,
-    terrain_shadow: &TerrainShadow,
-    images: &mut Assets<Image>,
-) -> PondMaterial {
-    let reflectance = crate::terrain_blend::water_reflectance();
-    let mud = Color::srgb_from_array(look.srgb.0.map(|share| share.0))
-        .to_linear()
-        .to_vec3();
-    // The sun lights the mud with what the surface does not mirror of it. Bevy leaves that share in: it
-    // takes a colour for one that is already seen through the surface.
-    let lit = mud * (1.0 - mirrored(reflectance, toward_sun.y));
-    let ripple = &look.ripple;
-    let size = bank.places.as_vec2() * bank.step_m;
-    // The first place is at the middle of the first texel.
-    let start = Vec2::splat(0.5) / bank.places.as_vec2() - bank.origin / size;
-    PondMaterial {
-        base: StandardMaterial {
-            base_color: LinearRgba::from_vec3(lit).into(),
-            reflectance,
-            ..default()
-        },
-        extension: PondWater {
+/// A pond's water before it is bound to a terrain shadow, its pictures filled.
+pub(super) struct Water {
+    base: StandardMaterial,
+    params: PondUniform,
+    bank: Image,
+    bank_light: Image,
+}
+
+impl Water {
+    /// The water of the pond `bank` lies round, under a sun `toward_sun`.
+    pub(super) fn new(look: &Look, bank: &Bank, toward_sun: Vec3) -> Self {
+        let reflectance = crate::terrain_blend::water_reflectance();
+        let mud = Color::srgb_from_array(look.srgb.0.map(|share| share.0))
+            .to_linear()
+            .to_vec3();
+        // The sun lights the mud with what the surface does not mirror of it. Bevy leaves that share in: it
+        // takes a colour for one that is already seen through the surface.
+        let lit = mud * (1.0 - mirrored(reflectance, toward_sun.y));
+        let ripple = &look.ripple;
+        let size = bank.places.as_vec2() * bank.step_m;
+        // The first place is at the middle of the first texel.
+        let start = Vec2::splat(0.5) / bank.places.as_vec2() - bank.origin / size;
+        Self {
+            base: StandardMaterial {
+                base_color: LinearRgba::from_vec3(lit).into(),
+                reflectance,
+                ..default()
+            },
             params: PondUniform {
                 to_bank: Vec4::new(1.0 / size.x, 1.0 / size.y, start.x, start.y),
                 mirror: Vec4::new(
@@ -147,13 +149,27 @@ pub(super) fn material(
                 patches: Vec4::new(1.0 / ripple.patch_m.0.0, 1.0 / ripple.crest_m.0.0, 0.0, 0.0),
                 waves: ripple.waves(),
             },
-            bank: images.add(picture(bank, |land| {
-                Vec3::new(land.over_m, land.off_m, 0.0)
-            })),
-            bank_light: images.add(picture(bank, |land| land.light)),
-            terrain_shadow_field: terrain_shadow.field.clone(),
-            terrain_shadow: terrain_shadow.uniform,
-        },
+            bank: picture(bank, |land| Vec3::new(land.over_m, land.off_m, 0.0)),
+            bank_light: picture(bank, |land| land.light),
+        }
+    }
+
+    /// What a pond in the world of `terrain_shadow` is drawn with.
+    pub(super) fn bound(
+        self,
+        terrain_shadow: &TerrainShadow,
+        images: &mut Assets<Image>,
+    ) -> PondMaterial {
+        PondMaterial {
+            base: self.base,
+            extension: PondWater {
+                params: self.params,
+                bank: images.add(self.bank),
+                bank_light: images.add(self.bank_light),
+                terrain_shadow_field: terrain_shadow.field.clone(),
+                terrain_shadow: terrain_shadow.uniform,
+            },
+        }
     }
 }
 

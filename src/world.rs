@@ -7,6 +7,7 @@ use avian3d::prelude::{
     SpatialQueryFilter,
 };
 use bevy::prelude::*;
+use bevy::tasks::{ComputeTaskPool, TaskPool};
 
 mod boundary;
 pub(crate) mod relight;
@@ -321,8 +322,9 @@ pub(crate) fn spawn_environment(
             // The same heightfield supplies the baked sun shadow every receiver binds, so it is
             // installed before any of their materials is made. Terrain geometry does not also cast
             // into the cascades.
-            let shadow =
-                crate::terrain_shadow::Baked::toward(&grid, sky.toward_sun()).bound(&mut images);
+            let pool = ComputeTaskPool::get_or_init(TaskPool::default);
+            let shadow = crate::terrain_shadow::Baked::toward(&grid, sky.toward_sun(), pool)
+                .bound(&mut images);
             commands.insert_resource(shadow.clone());
             let field = ground_field
                 .as_ref()

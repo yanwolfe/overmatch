@@ -32,11 +32,11 @@ threshold of 0.05):
 stands before them, and whether a tank at 600 m still stands out, in third person and in the optic.
 At 1.5 to 2 km: does distance read as depth or as murk?
 
-**Not a setting.** Every player on a map gets the same haze, on every preset: a clearer view is not
+**Not a setting.** Every player in a match gets the same haze, on every preset: a clearer view is not
 for sale.
 
 **Revert cost.** Low: one row, no sim, wire or record change. Smoke, dust and tracer trails are drawn
 without haze, so the thicker it is, the more they stand out far off.
 
-**Lives in.** Design doc §3.2 (`.agents/docs/design/map-surroundings.md`), the map's `view/sky.ron`,
+**Lives in.** Design doc §3.2 (`.agents/docs/design/map-surroundings.md`), the files in the map's `view/sky/`,
 `src/sky.rs`.

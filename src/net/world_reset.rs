@@ -8,7 +8,7 @@ use lightyear::prelude::ReplicationSystems;
 
 use super::battle::BattleState;
 use crate::sky::Sky;
-use crate::world::{CurrentWorld, WorldGeneration, relight};
+use crate::world::{CurrentWorld, WorldGeneration, relight::Relight};
 
 /// Who has had the world standing on this client, and so whether it is still as built. Only a
 /// selected Battle marks it: records and pieces wait for [`CurrentWorld`], and no tank or round
@@ -67,7 +67,8 @@ pub(super) fn install_client(app: &mut App) {
         );
 }
 
-fn follow_battle(world: &mut World, mut ahead: Local<Option<relight::Ahead>>) {
+fn follow_battle(world: &mut World, mut relight: Local<Relight>) {
+    relight.a_frame_on();
     let (authority, battle) = match world.query::<(Entity, &BattleState)>().single(world) {
         Ok((entity, battle)) => (entity, *battle),
         Err(QuerySingleError::NoEntities(_)) => {
@@ -93,7 +94,7 @@ fn follow_battle(world: &mut World, mut ahead: Local<Option<relight::Ahead>>) {
     // A client that draws nothing has no sky.
     if world.contains_resource::<Sky>() {
         let [now, soon] = [battle.sky, battle.coming_sky()].map(Sky::of);
-        relight::follow(world, &mut ahead, now, soon);
+        relight.follow(world, now, soon);
     }
 }
 

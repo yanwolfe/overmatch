@@ -55,7 +55,6 @@ struct Admitted {
     look: Lighting,
     toward_sun: Vec3,
     land: LandLight,
-    level_ground: GroundLight,
 }
 
 /// The sky the world is drawn under, one of its map's.
@@ -82,6 +81,12 @@ impl Sky {
         Self(&SKIES[turn.place()])
     }
 
+    /// Skies that are none of the map's list and unlike each other, with the look of its first.
+    #[cfg(test)]
+    pub(crate) fn others<const N: usize>() -> [Self; N] {
+        std::array::from_fn(|_| Self(&load(&crate::assets::asset_root()).leak()[0]))
+    }
+
     /// As its map lists it.
     pub(crate) fn name(self) -> &'static str {
         self.0.name
@@ -105,7 +110,7 @@ impl Sky {
 
     /// The light on level ground, which a lit view-only mass shares with the ground it rose from.
     pub(crate) fn level_ground_light(self) -> GroundLight {
-        self.0.level_ground
+        self.0.land.on_level_ground()
     }
 
     /// The sun as ONE definition, so the armor sandbox's overlay-layer copy
@@ -196,9 +201,9 @@ pub(crate) fn lay(world: &mut World, sky: Sky, maps: CubeMaps) {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Lighting {
-    /// Sun elevation above the horizon, degrees; low on purpose. At a grazing angle a normal-mapped
-    /// bump swings from lit to self-shadowed across centimetres, so relief reads, where a high sun
-    /// lights every ripple alike. Long shadows are also cover and a range cue.
+    /// Sun elevation above the horizon, degrees. A low one shows relief: at a grazing angle a normal-mapped
+    /// bump swings from lit to self-shadowed across centimetres, where a high sun lights every ripple alike.
+    /// Its long shadows are also cover and a range cue.
     sun_elevation_deg: Sourced<f32>,
     /// Sun azimuth, degrees from +X toward +Z.
     sun_azimuth_deg: Sourced<f32>,
@@ -338,7 +343,6 @@ impl Lighting {
             name,
             toward_sun,
             land: self.land(toward_sun),
-            level_ground: self.level_ground(toward_sun),
             look: self,
         }
     }
@@ -396,16 +400,6 @@ impl Lighting {
         }
     }
 
-    /// The light on level ground under a sun toward `toward_sun`, with nothing in its way.
-    fn level_ground(&self, toward_sun: Vec3) -> GroundLight {
-        let light = self.land(toward_sun).on(Vec3::Y);
-        let lux = light.max_element();
-        GroundLight {
-            lux,
-            colour: light / lux,
-        }
-    }
-
     /// The air between a view and what it draws. Its colour is the drawn sky's at the horizon away from
     /// the sun, exposure included: Bevy exposes a skybox, and takes a fog's colour as it is. It has no
     /// glow toward the sun, for which Bevy would read the sun's shadow again in every pixel.
@@ -438,13 +432,18 @@ pub(crate) struct GroundWeather {
     pub(crate) snow_left: f32,
 }
 
-/// Resolution: shadow lookup offset suppresses numerical self-shadowing at grazing incidence.
-/// Shadow normal bias for the sun. Bevy's default (1.8) is tuned for a mid-height light; at 14°
-/// the depth slope across one shadow-map texel grows by `cot(14°)/cot(55°)` ≈ 5.7×, which is
-/// exactly the geometry that produces acne (a surface shadowing itself in stripes). This is a
-/// deliberate but conservative nudge — the bias offsets the lookup ALONG the surface normal, so
-/// overshooting detaches contact shadows ("peter-panning", a tank hovering over its own shadow).
-/// If shadows look detached at the tracks, lower this before touching `shadow_depth_bias`.
+/// Resolution: how far off a surface, along its normal, the sun's shadow map is looked up, so that the
+/// surface throws no stripes of shadow on itself. In the map's texels, before the √2 Bevy lays on it.
+///
+/// One number serves every sun. On a face the sun meets at an angle `h`, a texel `r` away in the map lies
+/// up to `r cot h` nearer the sun, and an offset of `b` gains `b / sin h`: so `b` has to be `r cos h`, which
+/// no sun takes over `r`. Bevy's filter (`sample_shadow_map_castano_thirteen`) reaches 3 texels along the
+/// map's axes, and 2.6 √2 is 3.7. Across them it reaches 4.2, and what the offset leaves there is DERIVED
+/// 0.1 % of the filter's weight at 5°, 0.07 % at 14° and none at 38°.
+///
+/// More would cost contact shadows: what stands lower than the offset throws none on level ground, whatever
+/// the sun ([`crate::settings::ShadowDistance`] has it in metres). If shadows look detached at the tracks,
+/// lower this before touching `shadow_depth_bias`.
 const SUN_SHADOW_NORMAL_BIAS: f32 = 2.6;
 
 /// A match's light on open land, and the air that land is seen through.
@@ -466,6 +465,15 @@ impl LandLight {
     /// level ground does.
     fn on(&self, normal: Vec3) -> Vec3 {
         self.sun * normal.dot(self.toward_sun).max(0.0) + self.sky
+    }
+
+    fn on_level_ground(&self) -> GroundLight {
+        let light = self.on(Vec3::Y);
+        let lux = light.max_element();
+        GroundLight {
+            lux,
+            colour: light / lux,
+        }
     }
 
     /// How bright land of `albedo` that faces `normal` looks through `off_m` of air, cd/m² a channel,
@@ -1187,11 +1195,12 @@ mod tests {
         };
         let air = haze.color.to_linear().to_vec3() / look.exposure().exposure();
         let albedo = Vec3::new(0.2, 0.15, 0.1);
-        let ground = look.level_ground(toward);
+        let land = look.land(toward);
+        let ground = land.on_level_ground();
         let near = albedo * ground.lux * ground.colour / PI;
         for off_m in [0.0, 300.0, 2000.0] {
             let drawn = air.lerp(near, (-density * off_m).exp());
-            let seen = look.land(toward).seen(albedo, Vec3::Y, off_m);
+            let seen = land.seen(albedo, Vec3::Y, off_m);
             let off = (seen / drawn - Vec3::ONE).abs().max_element();
             assert!(
                 off < 1e-3,
@@ -1307,7 +1316,7 @@ mod tests {
     fn level_ground_is_lit_by_the_files_sun_and_sky() {
         let look: Lighting = ron::from_str(SKY).unwrap();
         let toward = sun_direction(look.sun_elevation_deg.0, look.sun_azimuth_deg.0);
-        let light = look.level_ground(toward);
+        let light = look.land(toward).on_level_ground();
 
         let [zenith, haze, glow] =
             [look.zenith_linear.0, look.haze_linear.0, look.glow_linear.0].map(Vec3::from_array);
