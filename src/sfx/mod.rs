@@ -1,4 +1,4 @@
-//! View-layer audio: the trigger's click, the guns, the engines and the loader.
+//! View-layer audio: the trigger's click, the guns, the engines, the tracks and the loader.
 //!
 //! Invariant (ADR-0014): these systems subscribe to the input and simulation seams and write no
 //! simulation state; which take plays is view-local randomness. Mounted by the windowed client
@@ -6,8 +6,8 @@
 //!
 //! The sound library's types stay in this folder. The rest of the game asks for a [`Click`], and the
 //! player's camera wears the [`listener`]. [`gun`] is the law of a shot's sound, [`engine`] that
-//! of an engine's and [`loader`] that of the loader's work, [`graph`] the way a sound takes, [`ear`] what a loud one does to the player's own
-//! ears, [`clips`] the recordings and [`output`] what pulls it all. The design is
+//! of an engine's, [`tracks`] that of a running gear's and [`loader`] that of the loader's work,
+//! [`graph`] the way a sound takes, [`ear`] what a loud one does to the player's own ears, [`clips`] the recordings and [`output`] what pulls it all. The design is
 //! `.agents/docs/design/sound.md`.
 //!
 //! No tank fact lives here: a tank's own are on its sheet and its rounds', and the levels and tastes
@@ -31,6 +31,8 @@ mod output;
 mod rounding;
 #[cfg(test)]
 mod studio;
+mod synth;
+mod tracks;
 
 use clips::Clips;
 use graph::Hand;
@@ -63,6 +65,7 @@ fn sounds(app: &mut App) {
         ear::plugin,
         gun::plugin,
         engine::plugin,
+        tracks::plugin,
         loader::plugin,
         clicks,
     ))

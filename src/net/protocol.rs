@@ -1019,8 +1019,12 @@ pub(crate) fn plugin(app: &mut App) {
     app.component::<Rotation>()
         .replicate_with(super::wire_quant::rotation_fns())
         .add_linear_interpolation();
+    // Likewise, so a tank is heard rolling where it is seen to.
     app.component::<LinearVelocity>()
-        .replicate_with(super::wire_quant::linear_velocity_fns());
+        .replicate_with(super::wire_quant::linear_velocity_fns())
+        .add_interpolation_with(|start: LinearVelocity, end: LinearVelocity, t| {
+            LinearVelocity(start.0.lerp(end.0, t))
+        });
     // `track_drive_lerp` keeps the remote belt view on the hull's cursor clock.
     app.component::<TrackDrive>()
         .replicate_with(super::wire_quant::track_drive_fns())
@@ -1225,6 +1229,10 @@ mod tests {
             registry.interpolated::<TrackDrive>(),
             "an interpolated hull's belt speed/phase must be a cursor-time value: TrackDrive \
              needs an interpolation registration, or the track view reads arrival-fresh state"
+        );
+        assert!(
+            registry.interpolated::<LinearVelocity>(),
+            "a hull's speed is a cursor-time value, or the ground is heard ahead of the belts"
         );
 
         let start = TrackDrive {

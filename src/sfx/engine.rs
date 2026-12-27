@@ -5,16 +5,15 @@
 //! silent node and none is ever started over.
 
 use bevy::prelude::*;
-use bevy_seedling::prelude::{AudioSample, SpatialBasicNode, SpatialListener3D};
+use bevy_seedling::prelude::{AudioSample, SpatialBasicNode};
 use firewheel::collector::ArcGc;
 use serde::Deserialize;
 
 use super::clips::{CUTS, Clips, Takes};
-use super::graph::{Desk, Layer, OPEN_HZ, own_leans};
+use super::graph::{Desk, GOES_ALONG, Layer, Stands, stand};
 use super::gun::Hands;
 use super::mix::mix;
 use crate::kind::Kind;
-use crate::sight::SightMode;
 use crate::sim_tick::SIM_STEP;
 use crate::spec::Fuel;
 use crate::tank::{Controlled, controlled_one};
@@ -117,20 +116,12 @@ fn gather(
     commands.remove_resource::<Cuts>();
 }
 
-/// The nodes of a tank's engine: what makes its sound, and what places its exhausts in the world.
-#[derive(Component)]
-struct Fitted {
-    engine: Entity,
-    place: Entity,
-}
-
 /// Gives every tank that has come into the match its engine's nodes. One whose place or engine the
 /// server has not told yet waits for it.
 fn fit(
     engines: Res<Engines>,
     desk: Res<Desk>,
-    // One that has a place, so that `follow` has a hold of every engine from its first frame.
-    tanks: Query<(Entity, &Kind, &EngineRun), (With<GlobalTransform>, Without<Fitted>)>,
+    tanks: Query<(Entity, &Kind, &EngineRun), (With<GlobalTransform>, Without<Stands<EngineNode>>)>,
     mut rng: ResMut<ViewRng>,
     mut commands: Commands,
 ) {
@@ -153,11 +144,13 @@ fn fit(
             burn: run.burn(),
             own: false,
         };
-        let [engine, place] = desk.stand(node, exhausts(kind), &mut commands);
-        commands
-            .entity(tank)
-            .insert(Fitted { engine, place })
-            .add_children(&[engine, place]);
+        let place = SpatialBasicNode {
+            // One exhaust takes the bangs of both banks.
+            downmix: spec.exhaust.nodes.len() == 1,
+            ..mix().engine.placed()
+        };
+        let place = (place, exhausts(kind));
+        stand(node, tank, place, &desk.engines, &mut commands);
     }
 }
 
@@ -179,43 +172,16 @@ fn exhausts(kind: &Kind) -> Vec3 {
     places.sum::<Vec3>() / nodes.len() as f32
 }
 
-/// Every engine sounds as its tank runs, from where its exhausts are, and the player's own as
-/// [`super::graph::own`] has it.
+/// Every engine sounds as its tank runs.
 fn follow(
-    ears: Query<&GlobalTransform, With<SpatialListener3D>>,
-    view: Res<SightMode>,
-    tanks: Query<(
-        &Kind,
-        &EngineRun,
-        &Fitted,
-        &GlobalTransform,
-        Has<Controlled>,
-    )>,
+    tanks: Query<(&EngineRun, &Stands<EngineNode>, Has<Controlled>)>,
     mut engines: Query<&mut EngineNode>,
-    mut places: Query<&mut SpatialBasicNode>,
 ) {
-    let stands = "`fit` gave the tank its nodes, and they go with it";
-    let ears = (ears.single())
-        .expect("the player's camera wears the one pair of ears")
-        .translation();
-    for (kind, run, fitted, at, own) in &tanks {
-        let mut engine = engines.get_mut(fitted.engine).expect(stands);
+    for (run, stands, own) in &tanks {
+        let mut engine = engines.get_mut(stands.node).expect(GOES_ALONG);
         engine.rpm = run.rpm();
         engine.burn = run.burn();
         engine.own = own;
-        let mut place = places.get_mut(fitted.place).expect(stands);
-        // One exhaust takes the bangs of both banks.
-        let exhaust = &kind.sheet().track.powertrain.transmission.engine.exhaust;
-        place.downmix = !own || exhaust.nodes.len() == 1;
-        place.panning_threshold = if own {
-            own_leans(*view)
-        } else {
-            mix().panning.0.0
-        };
-        let distance_m = at.translation().distance(ears);
-        // The placing node's own filter: an engine has no edge that would hiss through it, as a
-        // gun's shot does ([`super::graph::dulled`]).
-        place.muffle_cutoff_hz = (mix().air_dulls_hz_m.0.0 / distance_m).min(OPEN_HZ);
     }
 }
 
@@ -249,6 +215,7 @@ mod tests {
     use super::synth::fixture::{RPM, loops};
     use super::*;
     use crate::battle_mode::Lineup;
+    use crate::sight::SightMode;
 
     /// Seconds for the seat, the limiter and an engine that has stopped to settle.
     const SETTLE: f32 = 1.0;

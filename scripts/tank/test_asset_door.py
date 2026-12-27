@@ -771,8 +771,8 @@ class FixtureAdmission(unittest.TestCase):
         with open(spec, encoding="utf-8") as handle:
             sheet = handle.read()
         sheet, changed = re.subn(
-            r'(link_mass:\s*\([^,]+,\s*)[A-Za-z]+\("[^"]*"\)',
-            r'\g<1>Fixture("inline fixture data")', sheet, count=1,
+            r'(shoes: \[.*?mass:\s*\([^,]+,\s*)[A-Za-z]+\("[^"]*"\)',
+            r'\g<1>Fixture("inline fixture data")', sheet, count=1, flags=re.DOTALL,
         )
         self.assertEqual(changed, 1, "the mutation must reach the assembly field's provenance")
         with open(spec, "w", encoding="utf-8") as handle:

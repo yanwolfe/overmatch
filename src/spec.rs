@@ -987,9 +987,6 @@ pub struct TrackSpec {
     /// Links per side. With the MEASURED pitch this is the immutable material loop
     /// (`pitch × link_count`, exact — tooth lock); the pitch itself is read off the glb markers.
     pub link_count: usize,
-    /// One complete link assembly's mass (kg). DERIVED translating belt inertia per side:
-    /// link_count * link_mass; the hull mass already includes the links' carried mass.
-    pub(crate) link_mass: Sourced<f32>,
     /// Pin dry-friction torque (N·m) — the rope-vs-track differentiator, scaled to link mass.
     pub hinge_torque: f32,
     /// Hard articulation stops between consecutive links (rad) — see [`LinkAngleSpec`].
@@ -1017,6 +1014,9 @@ pub struct ShoeSpec {
     pub pin_start: String,
     /// The marker on the pin it shares with the previous link, a direct child of `node`.
     pub pin_end: String,
+    /// The complete link assembly's mass (kg), its pin and connectors included. The hull mass
+    /// already carries it.
+    pub(crate) mass: Sourced<Positive>,
 }
 
 #[cfg(test)]
@@ -1027,11 +1027,17 @@ impl ShoeSpec {
             node: node.to_owned(),
             pin_start: format!("{node}_Start"),
             pin_end: format!("{node}_End"),
+            mass: Sourced(crate::checked::of(1.0)),
         }
     }
 }
 
 impl TrackSpec {
+    /// A link's mass (kg): the mean of the shoes the belt repeats.
+    pub(crate) fn link_mass(&self) -> f32 {
+        self.shoes.iter().map(|shoe| shoe.mass.0.0).sum::<f32>() / self.shoes.len() as f32
+    }
+
     /// The list closes on itself around the belt and around the sprocket. DERIVED: link `m` starts
     /// `m` pitches along the loop plus the travel, and a place on the sprocket turns one tooth a
     /// pitch, so on circuit `c` place `k` meets the links `m = k + link_count * c` modulo the teeth.
@@ -1112,12 +1118,10 @@ impl TrackSpec {
             }
             Ok(f64::from(moment) / f64::from(radius).powi(2))
         }
-        if !self.link_mass.0.is_finite() || self.link_mass.0 <= 0.0 {
-            return Err("track.link_mass must be finite and positive; author the complete link assembly mass in kg".into());
-        }
-        let links = self.link_count as f64 * f64::from(self.link_mass.0);
+        // DERIVED translating belt inertia per side.
+        let links = self.link_count as f64 * f64::from(self.link_mass());
         if !(2.0 * links as f32).is_finite() {
-            return Err("track derived reflected inertia of the links must be finite; correct link_count and link_mass".into());
+            return Err("track derived reflected inertia of the links must be finite; correct link_count and the shoes' mass".into());
         }
         let mut sides = [links; 2];
         for side in crate::track::side::Side::ALL {
@@ -2518,10 +2522,9 @@ TankSpec(
     hull_keeps_out_db: (20.0, Fixture("a hull")),
     track: (
         pin_plane_x: (left: -1.3, right: 1.3),
-        shoes: [(node: "Shoe", pin_start: "Shoe_Start", pin_end: "Shoe_End")],
+        shoes: [(node: "Shoe", pin_start: "Shoe_Start", pin_end: "Shoe_End", mass: (20.0, Fixture("fixture link assembly")))],
         substance: "TrackSteel",
         link_count: 80,
-        link_mass: (20.0, Fixture("fixture link assembly")),
         hinge_torque: 30.0,
         link_angle: (inward_deg: 40.0, outward_deg: 18.0),
         sprocket: (spin_inertia_kgm2: ((left: 4.0, right: 4.0), Fixture("fixture sprockets")), teeth: 16, first_shoe_rad: (left: 0.0, right: 0.0), nodes: (left: "Sprocket_L", right: "Sprocket_R")),
@@ -3069,12 +3072,6 @@ TankSpec(
                 assert!(err.contains(field), "{secs}: {err}");
             }
         }
-
-        // The drive relies on a positive mass for every declared link assembly.
-        let mut spec = fixture();
-        spec.track.link_mass.0 = 0.0;
-        let err = spec.validate().unwrap_err().to_string();
-        assert!(err.contains("track.link_mass"), "{err}");
 
         // Force-law scalars: each mutation must be rejected BY NAME — a NaN or zero here
         // reaches a division in `track::contact::forces` and dissolves the belt state in one tick.
@@ -3658,7 +3655,7 @@ TankSpec(
         // DERIVED from FIXTURE DATA: 80 * 20 + 4 / 0.5^2 + 4 / 0.5^2 + 8 / 0.4^2.
         let base = inertia(&spec);
         assert!((base - 1682.0).abs() < 1e-3);
-        spec.track.link_mass.0 *= 2.0;
+        spec.track.shoes[0].mass.0.0 *= 2.0;
         assert!((inertia(&spec) - base - 1600.0).abs() < 1e-3);
         spec.track.sprocket.spin_inertia_kgm2.0 = SideValues {
             left: 8.0,
@@ -3714,7 +3711,7 @@ TankSpec(
             .to_string();
         assert!(err.contains("differs by side"), "{err}");
         let mut spec = fixture();
-        spec.track.link_mass.0 = f32::MAX;
+        spec.track.shoes[0].mass.0.0 = f32::MAX;
         let err = spec.validate().unwrap_err().to_string();
         assert!(err.contains("derived reflected inertia"), "{err}");
         for declaration in [
@@ -3767,7 +3764,7 @@ TankSpec(
         for (field, authored, kept) in [
             (
                 "shoes",
-                "shoes: [(node: \"Shoe\", pin_start: \"Shoe_Start\", pin_end: \"Shoe_End\")],",
+                "shoes: [(node: \"Shoe\", pin_start: \"Shoe_Start\", pin_end: \"Shoe_End\", mass: (20.0, Fixture(\"fixture link assembly\")))],",
                 "",
             ),
             (

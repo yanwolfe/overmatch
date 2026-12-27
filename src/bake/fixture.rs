@@ -242,10 +242,9 @@ TankSpec(
     hull_keeps_out_db: (20.0, Fixture(\"a hull\")),
     track: (
         pin_plane_x: (left: -1.3, right: 1.3),
-        shoes: [(node: \"Shoe\", pin_start: \"Shoe_Start\", pin_end: \"Shoe_End\")],
+        shoes: [(node: \"Shoe\", pin_start: \"Shoe_Start\", pin_end: \"Shoe_End\", mass: (1.0, Fixture(\"fixture link\")))],
         substance: \"TrackSteel\",
         link_count: 3,
-        link_mass: (1.0, Fixture(\"fixture link\")),
         hinge_torque: 1.0,
         link_angle: (inward_deg: 40.0, outward_deg: 18.0),
         sprocket: (spin_inertia_kgm2: ((left: 1.0, right: 1.0), Fixture(\"fixture sprockets\")), teeth: 16, first_shoe_rad: (left: 0.0, right: 0.0), nodes: (left: \"Sprocket_L\", right: \"Sprocket_R\")),
