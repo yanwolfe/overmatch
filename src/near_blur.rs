@@ -101,10 +101,24 @@ pub(crate) fn plugin(app: &mut App) {
 /// One pass, by the shader's entry point.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Step {
+    WidestInRows,
     Widest,
     Spread,
     Gather,
     LayOver,
+}
+
+impl Step {
+    /// The entry point, and the name its time is recorded under, inside `near_blur`.
+    fn name(self) -> &'static str {
+        match self {
+            Self::WidestInRows => "widest_in_rows",
+            Self::Widest => "widest",
+            Self::Spread => "spread",
+            Self::Gather => "gather",
+            Self::LayOver => "lay_over",
+        }
+    }
 }
 
 /// The passes' shared GPU state.
@@ -137,9 +151,10 @@ impl NearBlur {
         };
         let stage = ShaderStages::FRAGMENT;
         let entries = match step {
-            Step::Widest => {
+            Step::WidestInRows => {
                 BindGroupLayoutEntries::sequential(stage, (view(), pupil(), depth())).to_vec()
             }
+            Step::Widest => BindGroupLayoutEntries::sequential(stage, (view(), texel())).to_vec(),
             Step::Spread => BindGroupLayoutEntries::single(stage, texel()).to_vec(),
             Step::Gather => BindGroupLayoutEntries::sequential(
                 stage,
@@ -164,15 +179,11 @@ impl SpecializedRenderPipeline for NearBlur {
     type Key = Key;
 
     fn specialize(&self, key: Key) -> RenderPipelineDescriptor {
-        let (entry_point, format, blend) = match key.step {
-            Step::Widest => ("widest", REACH_FORMAT, None),
-            Step::Spread => ("spread", REACH_FORMAT, None),
-            Step::Gather => ("gather", PICTURE_FORMAT, None),
-            Step::LayOver => (
-                "lay_over",
-                key.format,
-                Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-            ),
+        let entry_point = key.step.name();
+        let (format, blend) = match key.step {
+            Step::WidestInRows | Step::Widest | Step::Spread => (REACH_FORMAT, None),
+            Step::Gather => (PICTURE_FORMAT, None),
+            Step::LayOver => (key.format, Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
         };
         RenderPipelineDescriptor {
             label: Some(format!("near_blur_{entry_point}").into()),
@@ -224,8 +235,9 @@ fn init(
 /// What one view's passes draw with and into this frame.
 #[derive(Component)]
 struct Passes {
-    pipelines: [CachedRenderPipelineId; 4],
+    pipelines: [CachedRenderPipelineId; 5],
     multisampled: bool,
+    rows: TextureView,
     widest: TextureView,
     spread: TextureView,
     picture: TextureView,
@@ -252,7 +264,14 @@ fn prepare(
         let multisampled = msaa.samples() > 1;
         // Asked for by a pinhole too, so that the warm-up builds them and not the first look
         // through a sight.
-        let pipelines = [Step::Widest, Step::Spread, Step::Gather, Step::LayOver].map(|step| {
+        let pipelines = [
+            Step::WidestInRows,
+            Step::Widest,
+            Step::Spread,
+            Step::Gather,
+            Step::LayOver,
+        ]
+        .map(|step| {
             let key = Key {
                 step,
                 multisampled,
@@ -285,6 +304,7 @@ fn prepare(
         commands.entity(view).insert(Passes {
             pipelines,
             multisampled,
+            rows: texture("near_blur_rows", UVec2::new(tiles.x, size.y), REACH_FORMAT),
             widest: texture("near_blur_widest", tiles, REACH_FORMAT),
             spread: texture("near_blur_spread", tiles, REACH_FORMAT),
             picture: texture(
@@ -312,7 +332,13 @@ fn soften(
 ) {
     let (target, passes, prepass, view_at, pupil_at) = view.into_inner();
     let ready = |id| ready_pipeline(cache.get_render_pipeline_state(id), "near-blur");
-    let [Some(widest), Some(spread), Some(gather), Some(lay_over)] = passes.pipelines.map(ready)
+    let [
+        Some(rows),
+        Some(widest),
+        Some(spread),
+        Some(gather),
+        Some(lay_over),
+    ] = passes.pipelines.map(ready)
     else {
         return; // The shader has not loaded yet.
     };
@@ -326,9 +352,14 @@ fn soften(
     let device = ctx.render_device().clone();
     let groups = [
         device.create_bind_group(
+            "near_blur_widest_in_rows",
+            &layout(Step::WidestInRows),
+            &BindGroupEntries::sequential((view.clone(), pupil.clone(), depth)),
+        ),
+        device.create_bind_group(
             "near_blur_widest",
             &layout(Step::Widest),
-            &BindGroupEntries::sequential((view.clone(), pupil.clone(), depth)),
+            &BindGroupEntries::sequential((view.clone(), &passes.rows)),
         ),
         device.create_bind_group(
             "near_blur_spread",
@@ -356,31 +387,55 @@ fn soften(
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
     let time_span = diagnostics.time_span(ctx.command_encoder(), "near_blur");
-    let mut draw = |onto: RenderPassColorAttachment,
+    let mut draw = |step: Step,
+                    onto: RenderPassColorAttachment,
                     pipeline: &RenderPipeline,
                     group: &BindGroup,
                     offsets: &[u32]| {
-        let mut pass = ctx
-            .command_encoder()
-            .begin_render_pass(&RenderPassDescriptor {
-                label: Some("near_blur"),
-                color_attachments: &[Some(onto)],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, group, offsets);
-        pass.draw(0..3, 0..1);
+        let time_span = diagnostics.time_span(ctx.command_encoder(), step.name());
+        {
+            let mut pass = ctx
+                .command_encoder()
+                .begin_render_pass(&RenderPassDescriptor {
+                    label: Some("near_blur"),
+                    color_attachments: &[Some(onto)],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, group, offsets);
+            pass.draw(0..3, 0..1);
+        }
+        time_span.end(ctx.command_encoder());
     };
     let both = [view_at.offset, pupil_at.index()];
-    draw(fresh(&passes.widest), widest, &groups[0], &both);
-    draw(fresh(&passes.spread), spread, &groups[1], &[]);
-    draw(fresh(&passes.picture), gather, &groups[2], &both);
+    draw(
+        Step::WidestInRows,
+        fresh(&passes.rows),
+        rows,
+        &groups[0],
+        &both,
+    );
+    draw(
+        Step::Widest,
+        fresh(&passes.widest),
+        widest,
+        &groups[1],
+        &[view_at.offset],
+    );
+    draw(Step::Spread, fresh(&passes.spread), spread, &groups[2], &[]);
+    draw(
+        Step::Gather,
+        fresh(&passes.picture),
+        gather,
+        &groups[3],
+        &both,
+    );
     // Over the view's own texture, so that nothing is copied where the picture is empty.
     let over = target.get_unsampled_color_attachment();
-    draw(over, lay_over, &groups[3], &[view_at.offset]);
+    draw(Step::LayOver, over, lay_over, &groups[4], &[view_at.offset]);
     time_span.end(ctx.command_encoder());
 }
 
