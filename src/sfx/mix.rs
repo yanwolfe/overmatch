@@ -104,6 +104,12 @@ pub(super) struct Spits {
 }
 
 impl EngineMix {
+    /// How near what sounds in a tank grows no louder from outside (m), and the power of distance its
+    /// level falls by from there.
+    pub(super) fn falls(&self) -> (f32, f32) {
+        (self.near_m.0, self.far_falls.0)
+    }
+
     /// The first number the law cannot take, and why. Its numbers are divided by, raised to powers
     /// and played, so each is above 0.
     fn refused(&self) -> Option<String> {
@@ -265,14 +271,14 @@ pub(super) struct SmallSpeakers {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Seats {
-    hatch: Sourced<Seat>,
+    outside: Sourced<Seat>,
     inside: Sourced<Seat>,
 }
 
 impl Seats {
     pub(super) fn of(&self, view: SightMode) -> &Seat {
         match view {
-            SightMode::ThirdPerson => &self.hatch.0,
+            SightMode::ThirdPerson => &self.outside.0,
             SightMode::Gunner => &self.inside.0,
         }
     }
@@ -436,7 +442,7 @@ impl Mix {
             return Some(wrong);
         }
         for (seat, through) in [
-            ("hatch", &self.seats.hatch.0),
+            ("outside", &self.seats.outside.0),
             ("inside", &self.seats.inside.0),
         ] {
             if !through.lets_sound_through() {

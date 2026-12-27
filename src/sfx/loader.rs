@@ -8,11 +8,10 @@
 use std::sync::LazyLock;
 
 use bevy::prelude::*;
-use bevy_seedling::prelude::sample_effects;
 use serde::Deserialize;
 
 use super::clips::{Clips, Takes};
-use super::graph::{Layer, around};
+use super::graph::Layer;
 use super::gun::Hands;
 use super::mix::{Piece, mix};
 use crate::battle_mode::Lineup;
@@ -488,7 +487,7 @@ fn work(guns: Guns, kinds: Query<&Kind>, mut before: Local<Before>, mut hands: H
         voice.level *= beat.level;
         voice.speed *= beat.speed;
         voice.after_s = beat.when;
-        hands.play(voice, sample_effects![around()]);
+        hands.play_aboard(voice, tank);
     }
 }
 

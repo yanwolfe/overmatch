@@ -127,13 +127,21 @@ pub(super) struct Desk {
 const STANDS: &str = "`build` spawns the desk's nodes, and nothing ends one";
 
 impl Desk {
-    /// Gives an engine its way out: `node`, and the node that places its exhausts in the world, in
-    /// that order.
-    pub(super) fn stand(&self, node: EngineNode, commands: &mut Commands) -> [Entity; 2] {
+    /// Gives an engine its way out: `node`, and the node that places its exhausts, `ends_at` on the
+    /// tank, in the world, in that order.
+    pub(super) fn stand(
+        &self,
+        node: EngineNode,
+        ends_at: Vec3,
+        commands: &mut Commands,
+    ) -> [Entity; 2] {
         let [exhausts, inside, weight] = self.engines;
-        let law = &mix().engine;
+        let (within_m, falls) = mix().engine.falls();
         let place = commands
-            .spawn((placed(law.near_m.0, law.far_falls.0), Transform::default()))
+            .spawn((
+                placed(within_m, falls),
+                Transform::from_translation(ends_at),
+            ))
             .id();
         commands.entity(place).connect(exhausts);
         let engine = commands.spawn(node).id();

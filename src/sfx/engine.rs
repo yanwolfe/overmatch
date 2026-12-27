@@ -5,16 +5,17 @@
 //! silent node and none is ever started over.
 
 use bevy::prelude::*;
-use bevy_seedling::prelude::{AudioSample, SpatialBasicNode, SpatialListener3D, sample_effects};
+use bevy_seedling::prelude::{AudioSample, SpatialBasicNode, SpatialListener3D};
 use firewheel::collector::ArcGc;
 use serde::Deserialize;
 
 use super::clips::{Clips, Takes};
-use super::graph::{Desk, Layer, OPEN_HZ, around};
+use super::graph::{Desk, Layer, OPEN_HZ};
 use super::gun::Hands;
 use super::mix::mix;
 use crate::kind::Kind;
 use crate::provenance::from_shipped_str;
+use crate::sight::SightMode;
 use crate::sim_tick::SIM_STEP;
 use crate::spec::Fuel;
 use crate::tank::{Controlled, controlled_one};
@@ -160,7 +161,7 @@ fn fit(
             burn: run.burn(),
             own: false,
         };
-        let [engine, place] = desk.stand(node, &mut commands);
+        let [engine, place] = desk.stand(node, exhausts(kind), &mut commands);
         commands
             .entity(tank)
             .insert(Fitted { engine, place })
@@ -168,10 +169,25 @@ fn fit(
     }
 }
 
-/// Every engine sounds as its tank runs, the player's own from around them and another's from where
-/// it stands.
+/// Where a tank's engine is heard from: the middle of the exhausts its sheet names, on the tank.
+/// Pipes at both its sides are equally loud, for nothing grows louder within
+/// [`super::mix::EngineMix::near_m`].
+fn exhausts(kind: &Kind) -> Vec3 {
+    let geometry = kind.body().geometry();
+    let engine = &kind.sheet().track.powertrain.transmission.engine;
+    let nodes = &engine.exhaust.nodes;
+    let places = nodes.iter().map(|name| {
+        // The bake's `L2.SPEC` refuses a name its model lacks.
+        geometry.nodes[geometry.by_name[name]].root_position
+    });
+    places.sum::<Vec3>() / nodes.len() as f32
+}
+
+/// Every engine sounds as its tank runs, from where its exhausts are; the player's own is around
+/// them while they sit in the tank, and as wide as it was recorded.
 fn follow(
     ears: Query<&GlobalTransform, With<SpatialListener3D>>,
+    view: Res<SightMode>,
     tanks: Query<(&EngineRun, &Fitted, &GlobalTransform, Has<Controlled>)>,
     mut engines: Query<&mut EngineNode>,
     mut places: Query<&mut SpatialBasicNode>,
@@ -187,7 +203,8 @@ fn follow(
         engine.own = own;
         let mut place = places.get_mut(fitted.place).expect(stands);
         place.downmix = !own;
-        place.panning_threshold = if own { 0.0 } else { mix().panning.0 };
+        let around = own && *view == SightMode::Gunner;
+        place.panning_threshold = if around { 0.0 } else { mix().panning.0 };
         let distance_m = at.translation().distance(ears);
         // The placing node's own filter: an engine has no edge that would hiss through it, as a
         // gun's shot does ([`super::graph::dulled`]).
@@ -214,12 +231,14 @@ fn change_gears(
         let took = SIM_STEP.dt() * f32::from(kind.drivetrain().trans().shift_ticks.get());
         let law = mix().engine.gear_change.0;
         let clunk = hands.voice(Layer::GearChange, |clips| &mut clips.gear_change, law, took);
-        hands.play(clunk, sample_effects![around()]);
+        hands.play_aboard(clunk, tank);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::FRAC_PI_2;
+
     use super::super::clips::registered_takes;
     use super::super::output::RATE;
     use super::super::studio::{Studio, peak};
@@ -231,7 +250,8 @@ mod tests {
     const SETTLE: f32 = 1.0;
     const SILENCE: f32 = 1e-4;
 
-    /// A battle whose engines are the fixture's, and a tank of its first kind at `at`.
+    /// A battle whose engines are the fixture's, and a tank of its first kind with its exhausts at
+    /// `at`.
     fn battle(at: Vec3, own: bool) -> (Studio, Entity) {
         let mut studio = Studio::new(100);
         let recorded = ArcGc::new(Recorded {
@@ -247,11 +267,12 @@ mod tests {
         let world = studio.app.world_mut();
         let kind = world.resource::<Lineup>().kinds().next().unwrap().share();
         let gearbox = TankTransmission::from_spec(kind.drivetrain().trans());
+        let exhausts = exhausts(&kind);
         let tank = (world.spawn((
             kind,
             gearbox,
             EngineRun::at_rpm(RPM[1] as u16),
-            Transform::from_translation(at),
+            Transform::from_translation(at - exhausts),
         )))
         .id();
         if own {
@@ -292,20 +313,30 @@ mod tests {
     }
 
     /// The player finds another tank by ear: its engine is at its side of them, and falls with
-    /// distance by the mix's law. Their own is around them, wherever they look from. Mutants: the
-    /// two forms swapped, a place left at the world's origin, the library's own fall.
+    /// distance by the mix's law. So is their own from outside; while they sit in it, it is around
+    /// them. Mutants: the two views swapped, a place left at the world's origin or at the tank's
+    /// middle, the library's own fall.
     #[test]
-    fn anothers_engine_has_a_place_and_the_players_own_has_none() {
+    fn an_engine_has_a_place_but_for_who_sits_in_front_of_it() {
         let near = mix().engine.near_m.0;
         // How much more of it the right ear hears, from the player's right and from their left.
-        let leans = |own| {
+        let leans = |own, view| {
             [near, -near].map(|x| {
-                let [left, right] = heard(&mut battle(Vec3::X * x, own).0);
+                let (mut studio, _) = battle(Vec3::X * x, own);
+                studio.app.insert_resource(view);
+                let [left, right] = heard(&mut studio);
                 right / left
             })
         };
-        let [right, left] = leans(false);
+        let [right, left] = leans(false, SightMode::ThirdPerson);
         assert!(right > 1.0 && left < 1.0, "{right} and {left}");
+
+        // The player stands at the tank's middle, and its stern is to their right.
+        let (mut studio, tank) = battle(Vec3::ZERO, false);
+        let turned = Transform::from_rotation(Quat::from_rotation_y(FRAC_PI_2));
+        studio.app.world_mut().entity_mut(tank).insert(turned);
+        let [left, right] = heard(&mut studio);
+        assert!(right > 1.2 * left, "{right} and {left}");
 
         let [ahead, farther] = [1.0, 4.0].map(|times| {
             let (mut studio, _) = battle(Vec3::NEG_Z * near * times, false);
@@ -315,8 +346,10 @@ mod tests {
         let fell = ahead / farther;
         assert!((fell / falls - 1.0).abs() < 0.15, "{fell}, not {falls}");
 
-        // Each ear has its own exhaust, so the two differ; the place may not move them.
-        let [right, left] = leans(true);
+        // Each ear has its own exhaust, so the two differ wherever the tank is.
+        let [right, left] = leans(true, SightMode::ThirdPerson);
+        assert!(right > 1.2 * left, "{right} and {left}");
+        let [right, left] = leans(true, SightMode::Gunner);
         assert!((right / left).ln().abs() < 1e-3, "{right} and {left}");
     }
 
@@ -388,7 +421,9 @@ mod tests {
         let world = studio.app.world_mut();
         let kind = world.resource::<Lineup>().kinds().next().unwrap().share();
         let gearbox = TankTransmission::from_spec(kind.drivetrain().trans());
-        let tank = world.spawn((kind, gearbox, Controlled)).id();
+        let tank = world
+            .spawn((kind, gearbox, GlobalTransform::IDENTITY, Controlled))
+            .id();
         let changing = |studio: &mut Studio, ticks| {
             let mut tank = studio.app.world_mut().entity_mut(tank);
             tank.get_mut::<TankTransmission>().unwrap().0.shift_ticks = ticks;

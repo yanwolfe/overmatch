@@ -1255,6 +1255,8 @@ pub struct ExhaustSpec {
     pub(crate) notes_hz: Sourced<[f32; 3]>,
     /// A silencer stands between the engine and the air.
     pub(crate) silenced: Sourced<bool>,
+    /// The parts of the model its gas leaves by, one for each exhaust: where the engine is heard.
+    pub(crate) nodes: Vec<String>,
 }
 
 /// The gear ladders as authored per-gear top belt speeds (km/h) at `rated_rpm`.
@@ -1525,6 +1527,8 @@ pub enum NodeRole {
     Weapon,
     /// A structural assembly root, independent of aiming and optics.
     Assembly,
+    /// Where an engine's gas leaves the tank.
+    Exhaust,
 }
 
 /// One typed node reference: what the sim does with the node, the node's name, and the RON path
@@ -1553,7 +1557,9 @@ impl NodeRole {
             | Self::Shoe
             | Self::Weapon
             | Self::Assembly => true,
-            Self::Volume | Self::Collider | Self::ShadowProxy | Self::Flexible => false,
+            Self::Volume | Self::Collider | Self::ShadowProxy | Self::Flexible | Self::Exhaust => {
+                false
+            }
         }
     }
 }
@@ -1965,6 +1971,11 @@ impl TankSpec {
             &self.turret.node,
             "turret.node".into(),
         ));
+        let exhaust = &self.track.powertrain.transmission.engine.exhaust;
+        for node in &exhaust.nodes {
+            let field = "track.powertrain.transmission.engine.exhaust.nodes";
+            references.push(at(NodeRole::Exhaust, node, field.into()));
+        }
         references.sort_unstable();
         references.dedup();
         references
@@ -2172,6 +2183,9 @@ impl TankSpec {
         let notes = engine.exhaust.notes_hz.0;
         if !(notes.iter()).all(|hz| hz.is_finite() && *hz > 0.0) {
             return Err(format!("engine.exhaust.notes_hz must be above 0 (got {notes:?})").into());
+        }
+        if engine.exhaust.nodes.is_empty() {
+            return Err("engine.exhaust.nodes must name each exhaust's part of the model".into());
         }
         // A capability the sheet does not key reads as unavailable to every consumer, so each one is
         // stated before its requirement is inspected.
@@ -2421,7 +2435,7 @@ TankSpec(
                     rated_rpm: (2400.0, Fixture("fixture gear-speed anchor")),
                     cylinders: (6, Fixture("fixture cylinders")),
                     fuel: (Petrol, Fixture("fixture fuel")),
-                    exhaust: (notes_hz: ((40.0, 80.0, 160.0), Fixture("fixture pipes")), silenced: (false, Fixture("fixture pipes"))),
+                    exhaust: (notes_hz: ((40.0, 80.0, 160.0), Fixture("fixture pipes")), silenced: (false, Fixture("fixture pipes")), nodes: ["Hull"]),
                     torque_curve: ([(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)], Fixture("fixture curve")),
                     drag_fraction: (0.25, Fixture("fixture motoring drag")),
                     inertia_kgm2: (4.0, Fixture("fixture crank")),
@@ -3356,12 +3370,15 @@ TankSpec(
     /// field an author must change: a blame on another field sends them to a number that is right.
     #[test]
     fn validate_rejects_broken_transmission_blocks() {
-        let cases: [(&str, fn(&mut TransmissionSpec)); 21] = [
+        let cases: [(&str, fn(&mut TransmissionSpec)); 22] = [
             // An engine that nothing drags on burns nothing at all to turn: a share of no torque.
             ("drag_fraction", |tr| tr.engine.drag_fraction = Sourced(0.0)),
             ("cylinders", |tr| tr.engine.cylinders = Sourced(0)),
             // A pipe that rings at nothing stays in the sound for good.
-            ("engine.exhaust", |tr| tr.engine.exhaust.notes_hz.0[1] = 0.0),
+            ("engine.exhaust.notes_hz", |tr| {
+                tr.engine.exhaust.notes_hz.0[1] = 0.0
+            }),
+            ("engine.exhaust.nodes", |tr| tr.engine.exhaust.nodes.clear()),
             // Coupling requires positive crank inertia and finite clutch capacity.
             ("inertia_kgm2", |tr| tr.engine.inertia_kgm2 = Sourced(0.0)),
             ("clutch_capacity_nm", |tr| {

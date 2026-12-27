@@ -1,7 +1,7 @@
 //! What a shot sounds like. One law makes every gun's sound of pieces, from its bore, its speed and
-//! its blast; the numbers are the mix's. The player's own gun is around them, with the hull, the
-//! run-out, the breech and the case; another's stands at its muzzle, and is heard once its sound has
-//! come the way.
+//! its blast; the numbers are the mix's. A gun is heard from its muzzle, another's once its sound has
+//! come the way. The player's own comes with the hull, the run-out, the breech and the case, and is
+//! all around them while they sit in the tank.
 //!
 //! An automatic gun is silent: its bursts are not recorded yet.
 
@@ -9,7 +9,8 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::time::DelayedCommandQueue;
 use bevy_seedling::prelude::{
-    AudioSample, PlaybackSettings, SamplePlayer, SpatialListener3D, Volume, sample_effects,
+    AudioSample, PlaybackSettings, SamplePlayer, SpatialBasicNode, SpatialListener3D, Volume,
+    sample_effects,
 };
 use firewheel::dsp::volume::{amp_to_db, db_to_amp};
 
@@ -92,6 +93,7 @@ impl Player<'_, '_> {
 #[derive(SystemParam)]
 pub(super) struct Hands<'w, 's> {
     clips: ResMut<'w, Clips>,
+    view: Res<'w, SightMode>,
     pub(super) rng: ResMut<'w, ViewRng>,
     time: Res<'w, Time>,
     commands: Commands<'w, 's>,
@@ -126,6 +128,28 @@ impl Hands<'_, '_> {
             self.commands.delayed().secs(voice.after_s).spawn(sound);
         } else {
             self.commands.spawn(sound);
+        }
+    }
+
+    /// A sound made inside the player's own tank, which goes along with it.
+    pub(super) fn play_aboard(&mut self, voice: Voice, tank: Entity) {
+        let place = (ChildOf(tank), Transform::IDENTITY);
+        self.play_own(voice, place, mix().engine.falls());
+    }
+
+    /// A sound of the player's own tank, as wide as it was recorded: around them while they sit in
+    /// it, and from outside from its `place`. From `within_m` on it falls as distance to the power
+    /// `falls`.
+    fn play_own(&mut self, voice: Voice, place: impl Bundle, (within_m, falls): (f32, f32)) {
+        match *self.view {
+            SightMode::Gunner => self.play(voice, sample_effects![around()]),
+            SightMode::ThirdPerson => {
+                let wide = SpatialBasicNode {
+                    downmix: false,
+                    ..placed(within_m, falls)
+                };
+                self.play(voice, (place, sample_effects![wide]));
+            }
         }
     }
 }
@@ -270,11 +294,25 @@ fn on_shot(
     });
     let breech = back_s.map(|back_s| gun.at_the_breech(back_s, law, &mut hands));
     for voice in (report.into_iter().chain([hull])).chain(breech.into_iter().flatten()) {
-        hands.play(voice, sample_effects![around()]);
+        match voice.layer {
+            Layer::Edge | Layer::Shot => {
+                let muzzle = Transform::from_translation(fire.origin);
+                hands.play_own(voice, muzzle, (law.near_m.0, law.far_falls.0));
+            }
+            // It answers from all sides.
+            Layer::Land => hands.play(voice, sample_effects![around()]),
+            _ => hands.play_aboard(voice, source.tank),
+        }
     }
-    let (.., tank) = (player.tank.get(source.tank)).expect("it fired this shot");
-    // The crew sit about the middle of their tank.
-    hands.commands.trigger(struck(tank.translation()));
+    // Neither this nor the sound waits for its way to the camera: a finger notices.
+    hands.commands.trigger(struck(match *player.view {
+        SightMode::ThirdPerson => player.ears(),
+        // The crew sit about the middle of their tank.
+        SightMode::Gunner => {
+            let (.., tank) = (player.tank.get(source.tank)).expect("it fired this shot");
+            tank.translation()
+        }
+    }));
 }
 
 /// A round on its way to pass the player's ears, and where it was heading a frame ago.
@@ -468,9 +506,9 @@ mod tests {
         assert!(peak(&studio.roll(0.15)) > 0.0);
     }
 
-    /// The own shot strikes the player's ears at once, through their hull with the hatch shut;
+    /// The own shot strikes the player's ears at once, through their hull while they sit in it;
     /// another's when its sound arrives. Mutants: ears struck with a far gun's flash, a hull that
-    /// keeps nothing out, one that is there for a head out of the hatch too.
+    /// keeps nothing out, one that is there for a camera outside too.
     #[test]
     fn a_shot_strikes_the_ear_as_it_is_heard() {
         let lost = |studio: &Studio| -studio.app.world().resource::<Ear>().left().world_db;
@@ -500,13 +538,14 @@ mod tests {
         assert!(lost(&studio) > 0.0);
     }
 
-    /// The player's own gun: heard at once, alike in both ears wherever the muzzle is; its breech
-    /// opens when the barrel they see is home, and its case lands after. Another's is not heard at
-    /// all.
+    /// The player's own gun is heard at once: in the tank alike in both ears, and from outside from
+    /// its muzzle. Its breech opens when the barrel they see is home, and its case lands after.
+    /// Another's is not heard at all.
     #[test]
     fn the_breech_and_the_case_are_the_own_guns_alone() {
-        let first_heard = |own| {
+        let first_heard = |own, view| {
             let mut studio = Studio::sounding(100);
+            studio.app.insert_resource(view);
             let spring = fire(&mut studio, own, Vec3::NEG_X * 5.0, |_| {});
             let elapsed = |studio: &Studio| studio.app.world().resource::<Time>().elapsed_secs();
             let fired = elapsed(&studio);
@@ -522,7 +561,9 @@ mod tests {
             }
             (ears, first, spring)
         };
-        let ([left, right], first, spring) = first_heard(true);
+        let ([left, right], ..) = first_heard(true, SightMode::ThirdPerson);
+        assert!(left > 1.1 * right, "{left}, {right}");
+        let ([left, right], first, spring) = first_heard(true, SightMode::Gunner);
         // The barrel as the simulation steps it, until it is less than a millimetre from battery.
         let (mut back, mut home_s) = ((0.0, spring.kick), 0.0);
         while home_s == 0.0 || back.0 > 1e-3 {
@@ -542,7 +583,7 @@ mod tests {
             let late_s = first[&layer] - due_s;
             assert!((-1e-3..0.023).contains(&late_s), "{layer:?}: {late_s}");
         }
-        let (_, others, _) = first_heard(false);
+        let (_, others, _) = first_heard(false, SightMode::ThirdPerson);
         for layer in [Layer::Hull, Layer::RunOut, Layer::Breech, Layer::Case] {
             assert!(!others.contains_key(&layer), "{layer:?}");
         }
