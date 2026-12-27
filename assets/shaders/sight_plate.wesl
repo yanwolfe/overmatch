@@ -1,13 +1,18 @@
-// One plate of the Gunner's glass (`sight::plate`): strokes and filled triangles, in the pixels of
-// the node they stand on, so a turned node turns them and no size blurs them.
+// One plate of the Gunner's glass, or one aiming sign (`sight::plate`): strokes and triangles, filled
+// or in outline, in the pixels of the node they stand on, so a turned node turns them and no size
+// blurs them.
 
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 
 struct Plate {
     // Linear RGBA.
     ink: vec4<f32>,
-    // No shape stands nearer the node's middle than x.
-    hollow: vec4<f32>,
+    rim: vec4<f32>,
+    // No shape stands nearer the node's middle than x. The shapes are inked y in from their edges, and
+    // the rim runs z out from the ink. The plate's origin stands w down the node.
+    cut: vec4<f32>,
+    // The share x of the whole is shown, as far as y down from the plate's origin.
+    shown: vec4<f32>,
 }
 
 // `ends`: the stroke's two ends, or a triangle's first two corners. `rest`: the triangle's third
@@ -50,14 +55,19 @@ fn outside(at: vec2<f32>, shape: Shape) -> f32 {
 @fragment
 fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let at = in.uv * in.size;
-    if distance(at, 0.5 * in.size) < plate.hollow.x {
+    if distance(at, 0.5 * in.size) < plate.cut.x || at.y - plate.cut.w > plate.shown.y {
         return vec4(0.0);
     }
     let count = arrayLength(&bands);
     let band = bands[min(u32(in.uv.y * f32(count)), count - 1u)];
-    var cover = 0.0;
+    var nearest = 1e9;
     for (var index = band.x; index < band.y; index += 1u) {
-        cover = max(cover, clamp(0.5 - outside(at, shapes[index]), 0.0, 1.0));
+        nearest = min(nearest, outside(at, shapes[index]));
     }
-    return vec4(plate.ink.rgb, plate.ink.a * cover);
+    // Outside the ink: past the shapes' edge, or deeper within it than the ink goes.
+    let off = max(nearest, -nearest - plate.cut.y);
+    let ink = plate.ink.a * clamp(0.5 - off, 0.0, 1.0);
+    let rim = plate.rim.a * clamp(0.5 - off + plate.cut.z, 0.0, 1.0) * (1.0 - ink);
+    let colour = (plate.ink.rgb * ink + plate.rim.rgb * rim) / max(ink + rim, 1e-6);
+    return vec4(colour, plate.shown.x * (ink + rim));
 }

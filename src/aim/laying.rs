@@ -159,6 +159,15 @@ pub(crate) struct Laying<'a> {
     deck: Option<&'a DeckStop>,
 }
 
+/// The drawn gun's way to the mark on a point: turns of its two servos, yaw and pitch (radians).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Way {
+    /// To where the gun comes to rest.
+    pub(crate) left: Vec2,
+    /// From there on, which the servos' stops or the tank's own deck deny it.
+    pub(crate) denied: Vec2,
+}
+
 impl Laying<'_> {
     /// The lay that puts the mark on `point` with the range set at `range_m`.
     pub(crate) fn lay_for(&self, point: Vec3, range_m: f32) -> Option<Lay> {
@@ -185,23 +194,54 @@ impl Laying<'_> {
         Ray3d::new(self.aim_frame * ray.origin, self.aim_frame * ray.direction)
     }
 
+    /// The way of the gun, drawn at `drawn` in the hull's frame, to the mark on `point`. A point no
+    /// lay reaches holds the gun, and denies it the whole turn there.
+    pub(crate) fn way(&self, drawn: Quat, point: Vec3, range_m: f32) -> Way {
+        let from = self.drawn(drawn);
+        let whole = |to: Lay| {
+            Vec2::new(
+                self.yaw.way_to(to.yaw, from.yaw),
+                self.pitch.way_to(to.pitch, from.pitch),
+            )
+        };
+        let Some(wanted) = self.lay_for(point, range_m) else {
+            let to = Lay::along(self.aim_frame.inverse() * point);
+            // Nearly over or under the turret a turn of it brings the bore hardly nearer.
+            let denied = whole(to) * Vec2::new(to.pitch.cos(), 1.0);
+            return Way {
+                left: Vec2::ZERO,
+                denied,
+            };
+        };
+        let left = self.turn(from, wanted);
+        Way {
+            left,
+            denied: whole(wanted) - left,
+        }
+    }
+
+    /// The lay of a gun drawn at `drawn` in the hull's frame, on the yaw servo's side of the seam
+    /// behind it, where a stop may stand.
+    fn drawn(&self, drawn: Quat) -> Lay {
+        let lay = Lay::along(self.aim_frame.rotation.inverse() * drawn * Vec3::NEG_Z);
+        Lay {
+            yaw: self.present.yaw + shortest_angle(lay.yaw - self.present.yaw),
+            ..lay
+        }
+    }
+
     /// The turn, in the gun's own frame, that takes the view `share` of the way from the gun, drawn
-    /// at `drawn` in the hull's frame, to where the gun comes to rest for the mark on `point`: no turn
-    /// where no lay puts the mark there.
+    /// at `drawn` in the hull's frame, to where the gun comes to rest for the mark on `point`.
     ///
     /// Worked on the two servos' angles, each the way its servo turns, so the view leads on both by
     /// the same share, never swings through the hull, and holds no state to lag or overshoot. It leads
     /// no farther than that share of the glass's reach, so a gun with long to turn never leaves the
     /// player without the glass.
     pub(crate) fn lead(&self, drawn: Quat, point: Vec3, range_m: f32, share: f32) -> Quat {
-        let Some(wanted) = self.lay_for(point, range_m) else {
-            return Quat::IDENTITY;
-        };
-        let mut drawn = Lay::along(self.aim_frame.rotation.inverse() * drawn * Vec3::NEG_Z);
-        // On the yaw servo's side of the seam behind it, where a stop may stand.
-        drawn.yaw = self.present.yaw + shortest_angle(drawn.yaw - self.present.yaw);
+        let left = self.way(drawn, point, range_m).left;
         // The line held to the reach is the glass's axis, not the mark.
-        let turn = within_reach(self.turn(drawn, wanted), 0.0, self.gunner.reach());
+        let turn = within_reach(left, 0.0, self.gunner.reach());
+        let drawn = self.drawn(drawn);
         drawn.rotation().inverse() * drawn.turned(share * turn).rotation()
     }
 
@@ -566,5 +606,78 @@ mod tests {
 
         let back = laying.steered(lay, -nudge * 3.0, 800.0);
         assert!(view(back).distance(nudge) < 1e-5, "{back:?}");
+    }
+
+    /// The signs tell a gun that is still coming from one that can come no nearer, and which way it is
+    /// held, by these two turns. Mutants: the way measured from the simulation's gun; a stop or the
+    /// deck left out, so the gun never seems to arrive; the turn denied measured from the gun and not
+    /// from where it rests; a point under the turret taken for a turn aside.
+    #[test]
+    fn the_way_left_ends_where_the_gun_is_denied() {
+        let rig = placeholder_rig();
+        let deg = f32::to_radians;
+        let gunner = GunnerView::test(
+            SightLine::new(Vec3::ZERO, Vec3::ZERO, Vec2::ZERO, 1000.0, 0.0),
+            Instrument::test(60.0, 0.0, 4000.0),
+            RangeTable::test_fixed(0.0),
+        );
+        // Fixture: a deck that holds the gun level on the right of its travel.
+        let deck = DeckStop::test(|yaw| if yaw > deg(180.0) { 0.0 } else { deg(-8.0) });
+        let laying = Laying {
+            tank: Entity::PLACEHOLDER,
+            rig: &rig,
+            gunner: &gunner,
+            aim_frame: Isometry3d::IDENTITY,
+            present: Lay {
+                yaw: 0.0,
+                pitch: 0.0,
+            },
+            yaw: &ServoSpec::test_limited(ServoRole::Yaw, 1.0, -15.0, 15.0),
+            pitch: &ServoSpec::test_limited(ServoRole::Pitch, 1.0, -8.0, 15.0),
+            deck: Some(&deck),
+        };
+        let drawn = Lay {
+            yaw: deg(5.0),
+            pitch: deg(2.0),
+        };
+        // The lay asked for, the way left and the way denied, in degrees.
+        for (asked, left, denied) in [
+            ((10.0, -3.0), (5.0, -5.0), (0.0, 0.0)),
+            ((25.0, -12.0), (10.0, -10.0), (10.0, -4.0)),
+            ((-10.0, -6.0), (-15.0, -2.0), (0.0, -6.0)),
+        ] {
+            let [asked, left, denied] =
+                [asked, left, denied].map(|(yaw, pitch)| Vec2::new(deg(yaw), deg(pitch)));
+            let lay = Lay {
+                yaw: asked.x,
+                pitch: asked.y,
+            };
+            let point = laying.mark(lay, 800.0).get_point(900.0);
+            let way = laying.way(drawn.rotation(), point, 800.0);
+            assert!(
+                way.left.distance(left) < 1e-5 && way.denied.distance(denied) < 1e-5,
+                "asked for {asked}: {way:?}"
+            );
+        }
+
+        // Under the turret, nearer its axis than the lens is: no lay looks there.
+        let lens_aside = GunnerView::test(
+            SightLine::new(
+                Vec3::ZERO,
+                Vec3::new(-0.4, 0.0, 0.0),
+                Vec2::ZERO,
+                1000.0,
+                0.0,
+            ),
+            Instrument::test(60.0, 0.0, 4000.0),
+            RangeTable::test_fixed(0.0),
+        );
+        let laying = Laying {
+            gunner: &lens_aside,
+            ..laying
+        };
+        let under = laying.way(drawn.rotation(), Vec3::new(0.1, -3.0, 0.0), 800.0);
+        assert_eq!(under.left, Vec2::ZERO);
+        assert!(under.denied.y < -under.denied.x.abs(), "{under:?}");
     }
 }
