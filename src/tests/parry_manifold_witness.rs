@@ -1,6 +1,6 @@
 //! What the vendored parry3d's patches (`vendor/parry3d-0.31.1-overmatch/OVERMATCH_PATCH.md`)
-//! hold for a body on the ground, on another or swept over the ground; each test's doc names its invariant, who relies on it and the mutant
-//! that turns it red.
+//! hold for a body on the ground, on another or swept over the ground; each test's doc names its
+//! invariant, who relies on it and the mutant that turns it red.
 //! * The closest-point pair on the terrain, in the body-first order Avian's broad phase produces:
 //!   `an_overlap_a_triangle_reports_from_its_front_survives_the_normal_correction`,
 //!   `beside_a_crease_every_reported_point_lies_on_the_ground`. A triangle overlapped only
@@ -540,10 +540,11 @@ fn a_corner_over_a_face_of_many_corners_is_held_at_its_depth_under_the_face() {
     }
 }
 
-/// The orbit camera sweeps its eye over the terrain and relies on this: the sweep meets the first
-/// triangle in its way, whichever way it goes. Two mutants, both upstream's: a walk that steps over
-/// the line of cells it enters going up an axis, and one that takes a level sweep to stay over the
-/// cells it starts on.
+/// The outside cameras sweep their eye over the terrain and rely on this: the sweep meets the first
+/// triangle in its way, whichever way it goes and wherever it starts. Mutants, all of them upstream's:
+/// a walk that steps over the line of cells it enters going up an axis; one that takes a level sweep
+/// to stay over the cells it starts on; one that never leaves a grid line it starts on; one that
+/// leaves out the cells behind the ball's centre.
 #[test]
 fn a_ball_swept_over_the_ground_meets_its_first_triangle_whichever_way_it_goes() {
     // Fixture: a hollow of 0.5 m cells, its floor 8 m wide and its banks 1 in 2 all round.
@@ -561,13 +562,12 @@ fn a_ball_swept_over_the_ground_meets_its_first_triangle_whichever_way_it_goes()
     let ground = heightfield_collider(&grid, FIXTURE_FLOOR_M);
     let field = (ground.shape_scaled().as_heightfield()).expect("the terrain is a heightfield");
 
-    // Fixture: a ball a quarter of a cell large, off the grid's lines and diagonals.
+    // Fixture: a ball a quarter of a cell large.
     let ball = Ball::new(0.13);
-    let at = Pose::from_translation(Vec3::new(0.2, 1.5, 0.1));
-    let sweep = |way: Vec3, ground: &dyn Shape| {
+    let sweep = |from: Vec3, way: Vec3, ground: &dyn Shape| {
         let options = ShapeCastOptions::with_max_time_of_impact(20.0);
         cast_shapes(
-            &at,
+            &Pose::from_translation(from),
             way,
             &ball,
             &Pose::IDENTITY,
@@ -578,20 +578,34 @@ fn a_ball_swept_over_the_ground_meets_its_first_triangle_whichever_way_it_goes()
         .expect("parry sweeps a ball against either")
         .map(|hit| hit.time_of_impact)
     };
-    // Along the axes, the diagonals and between; level, onto the banks, and down onto the floor.
-    for heading in 0..16_u8 {
-        for down in [0.0_f32, 0.35] {
+
+    // From off the grid's lines and diagonals, and from a node whose two lines both round to beyond
+    // it. Along the axes, the diagonals and between; level, onto the banks, and down onto the floor.
+    let mut sweeps = Vec::new();
+    for from in [Vec3::new(0.2, 1.5, 0.1), Vec3::new(1.0, 1.5, -2.5)] {
+        for heading in 0..16_u8 {
             let turn = Quat::from_rotation_y(f32::from(heading) * std::f32::consts::TAU / 16.0);
-            let way = turn * Vec3::new(down.cos(), -down.sin(), 0.0);
-            let first = (field.triangles())
-                .filter_map(|triangle| sweep(way, &triangle))
-                .reduce(f32::min)
-                .expect("a bank stands all round");
-            let met = sweep(way, field).unwrap_or(f32::INFINITY);
-            assert!(
-                (met - first).abs() < AGREE_M,
-                "heading {heading}, {down} down: met at {met} m, not {first}"
-            );
+            for down in [0.0_f32, 0.35] {
+                sweeps.push((from, turn * Vec3::new(down.cos(), -down.sin(), 0.0)));
+            }
         }
+    }
+    // Along each bank and down onto it, while the centre drifts over a grid line away from it: the
+    // ball meets the bank in the line of cells its centre has left.
+    for quarter in 0..4_u8 {
+        let turn = Quat::from_rotation_y(f32::from(quarter) * std::f32::consts::FRAC_PI_2);
+        let way = Vec3::new(-0.02, -0.2, 1.0).normalize();
+        sweeps.push((turn * Vec3::new(5.01, 1.0, 0.1), turn * way));
+    }
+    for (from, way) in sweeps {
+        let first = (field.triangles())
+            .filter_map(|triangle| sweep(from, way, &triangle))
+            .reduce(f32::min)
+            .expect("a bank stands all round");
+        let met = sweep(from, way, field).unwrap_or(f32::INFINITY);
+        assert!(
+            (met - first).abs() < AGREE_M,
+            "from {from} along {way}: met at {met} m, not {first}"
+        );
     }
 }
