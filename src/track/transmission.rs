@@ -351,8 +351,8 @@ impl TransmissionParams {
             ),
             (
                 "engine.drag_fraction",
-                "a share of peak torque in [0, 1]",
-                (0.0..=1.0).contains(&engine.drag_fraction.0),
+                "a share of peak torque above 0, up to 1: every engine drags",
+                engine.drag_fraction.0 > 0.0 && engine.drag_fraction.0 <= 1.0,
             ),
             (
                 "engine.inertia_kgm2",
@@ -1018,6 +1018,8 @@ pub struct TransmissionReport {
     pub straight: bool,
     /// Combustion power capacity at the pre-tick operating point (W).
     pub power_available: f32,
+    /// What the engine burned ([`burn_share`]).
+    pub burn: f32,
     /// The last mechanical interval; its named work counters cover the enclosing tick.
     #[cfg(feature = "bitprobe")]
     pub(crate) bitprobe: TransmissionProbe,
@@ -1100,6 +1102,20 @@ fn engine_torques(
         .clamp(0.0, idle_capacity)
         .min(rate * (curve + cut_drag));
     [induced, (catch - induced).max(0.0), drag]
+}
+
+/// How much of what a healthy engine burns at these revs with its rack full open the two torques of
+/// `[induced, idle catch, drag]` ([`engine_torques`]) come from. The whole leaves the governor's cut
+/// out: an engine that its governor holds burns less than it could.
+fn burn_share(tp: &TransmissionParams, omega: f32, [induced, idle, drag]: [f32; 3]) -> f32 {
+    (induced + idle) / (tp.raw_torque_at(omega / RPM_TO_RAD) + drag.abs())
+}
+
+/// The [`burn_share`] that holds a free crank at its idling revs against its own drag.
+pub(crate) fn idling_burn(tp: &TransmissionParams) -> f32 {
+    let omega = tp.engine.idle_rpm * RPM_TO_RAD;
+    let drag = engine_drag(tp, omega);
+    burn_share(tp, omega, [drag, 0.0, drag])
 }
 
 /// The game's driving and damage model: the Driver's idle catch is work by the Drive task,
@@ -2157,8 +2173,9 @@ fn free_crank_impulse(tp: &TransmissionParams, omega: f32, fuel: f32, drag: f32,
 }
 
 /// Engine force law at the starting crank speed: the crank's free impulse (N m s) over an
-/// interval of `h` s and the combustion power available (W). Pedal, steering and shift matching
-/// request one fuel rack; idle catch and construction drag retain their own data-owned laws.
+/// interval of `h` s, the combustion power available (W) and the [`burn_share`]. Pedal, steering and
+/// shift matching request one fuel rack; idle catch and construction drag retain their own
+/// data-owned laws.
 #[expect(
     clippy::too_many_arguments,
     reason = "the free-impulse law's inputs: params, supply, the turn's crank speed, engagement, throttle, belt speed, ratio, crank speed and the interval"
@@ -2175,7 +2192,7 @@ fn crank_free(
     omega_e: f32,
     h: f32,
     #[cfg(feature = "bitprobe")] probe: &mut TransmissionProbe,
-) -> (f64, f32) {
+) -> (f64, f32, f32) {
     let matching = shifting.then(|| (m * k).max(tp.launch_omega(propulsive)));
     let asked = matching.into_iter().chain(turning).reduce(f32::max);
     let steer_fuel = asked.map_or(0.0, |omega| {
@@ -2189,7 +2206,8 @@ fn crank_free(
     };
 
     let rpm = omega_e / RPM_TO_RAD;
-    let [tau_ind, tau_idle, tau_drag] = engine_torques(tp, supply, omega_e, u_fuel);
+    let torques = engine_torques(tp, supply, omega_e, u_fuel);
+    let [tau_ind, tau_idle, tau_drag] = torques;
     let impulse = free_crank_impulse(tp, omega_e, tau_ind + tau_idle, tau_drag, h);
 
     let p_avail = if supply.engine_in_action {
@@ -2207,7 +2225,7 @@ fn crank_free(
         probe.tau_free = (impulse / f64::from(h)) as f32;
         probe.power_available = p_avail;
     }
-    (impulse, p_avail)
+    (impulse, p_avail, burn_share(tp, omega_e, torques))
 }
 
 /// The saturated catch protects only a nonnegative live crank. A cut's free crank cannot cross
@@ -2275,6 +2293,7 @@ pub(crate) struct PreparedDrive {
     pub(crate) mechanical: MechanicalRows,
     controls: Controls,
     power: f32,
+    burn: f32,
     #[cfg(feature = "bitprobe")]
     omega_pre: f32,
     #[cfg(feature = "bitprobe")]
@@ -2317,7 +2336,7 @@ pub(crate) fn prepare_advance(
     let k = ratio / tp.sprocket_radius;
     #[cfg(feature = "bitprobe")]
     let omega_pre = st.omega_e;
-    let (impulse, power) = crank_free(
+    let (impulse, power, burn) = crank_free(
         tp,
         inp.supply,
         match controls.order.power {
@@ -2339,6 +2358,7 @@ pub(crate) fn prepare_advance(
         mechanical,
         controls,
         power,
+        burn,
         #[cfg(feature = "bitprobe")]
         omega_pre,
         #[cfg(feature = "bitprobe")]
@@ -2359,6 +2379,7 @@ pub(crate) fn finish_advance(
         ref mechanical,
         controls,
         power,
+        burn,
         #[cfg(feature = "bitprobe")]
         mut probe,
         ..
@@ -2368,6 +2389,7 @@ pub(crate) fn finish_advance(
     let (mut report, clutch_torque, steer_force) =
         finish_rows(st, &controls, mechanical, solved, h);
     report.power_available = power;
+    report.burn = burn;
     #[cfg(feature = "bitprobe")]
     {
         let PreparedDrive {

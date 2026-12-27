@@ -13,7 +13,9 @@ use super::transmission::{
     drag_throttle_release, motoring_drag_base_share, price_driver_force,
 };
 use crate::provenance::{Provenance, Sourced};
-use crate::spec::{BrakeRating, BrakesSpec, EngineSpec, GearboxSpec, TransmissionSpec};
+use crate::spec::{
+    BrakeRating, BrakesSpec, EngineSpec, ExhaustSpec, Fuel, GearboxSpec, TransmissionSpec,
+};
 
 /// Fixture: a lighter three-speed construction on the fixture kind's model and running gear, its
 /// boxes kept and its density lowered. Its engine has a tail past the governor, lower power/weight
@@ -188,7 +190,11 @@ pub(crate) fn lab_drivetrain() -> FixtureDrivetrain {
             governed_rpm: Sourced(1800.0),
             crank_limit_rpm: Sourced(1900.0), // Fixture: completed fuel cut.
             cylinders: Sourced(12),
-            sound: None,
+            fuel: Sourced(Fuel::Petrol),
+            exhaust: ExhaustSpec {
+                notes_hz: Sourced([40.0, 80.0, 160.0]),
+                silenced: Sourced(false),
+            },
             rated_rpm: Sourced(1800.0),
             torque_curve: Sourced(vec![
                 (600.0, 1650.0),

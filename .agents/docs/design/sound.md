@@ -1,6 +1,6 @@
 # How the game should sound: design for #223
 
-2026-12-27. The owner played it and said: "this is in a good enough state to start integrating into the game", and "we iterate later". Built so far: steps 1 and 2 below (`src/sfx`): the sound engine, the guns and the ear. The numbers are in `assets/sfx.ron`.
+2026-12-27. The owner played it and said: "this is in a good enough state to start integrating into the game", and "we iterate later". Built so far (`src/sfx`): steps 1 and 2 below and the engines of step 3. Of the guns in the game the owner said: "very, very good. feels so hefty and thumpy, especially on the inside." Whether the ringing gets old outside the hatch is still open. The numbers are in `assets/sfx.ron`.
 What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`, local, not in git: it holds clips that may not be passed on; `dsp.js` and `app.js` there are the recipe). Its `SOURCES.md`, `NOTES.md` (guesses), `research-hearing.md` and `research-craft.md` lie beside it.
 
 ## The rules
@@ -16,8 +16,9 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 
 | Sound | Follows | In the game today | Missing |
 |---|---|---|---|
-| Engine, how often it bangs | crank speed, cylinder count | `EngineRpm`, on every client | nothing |
-| Engine, how hard it bangs | load: torque asked for against torque available | owner can work it out from `TankTransmission` and `DriveSignal`; others cannot | one public byte of load beside `EngineRpm` |
+| Engine, how often it bangs | crank speed, cylinder count | built, off `EngineRun` | nothing |
+| Engine, how hard it bangs | load: what it burns, as a share of what it could at these revs | built, off `EngineRun` | nothing |
+| Gear change | the end of the change, and how long it took | built for the player's own tank, off `TankTransmission` | nothing |
 | Track links | distance rolled, link pitch, ground hardness | `TrackDrive` phase and speed, on every client; ground types | how hard each ground is to the ear (taste) |
 | Squeaks | low speed, dry or cold weather | no weather state | a weather fact on the map, or one fixed value |
 | Deep shake | the same link and bump knocks, through two slow hull notes | as above | hull notes per tank |
@@ -32,6 +33,18 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 | Loading and breech | the load's progress, its direction and who does it (below) | `WeaponGate`, to the owner only | the loading rule of #492; others should not hear it |
 | Empty case | gun fired, case material and size | built for a whole brass case, which both tanks' guns throw out | what a gun throws out, once one burns its case |
 | Ears: dulling, ringing | peak decibels at the ear | built (`src/sfx/ear.rs`) | measured numbers for what a hull keeps out |
+
+## The engine
+
+- **One node for each tank reads the recordings from where the crank stands** (`src/sfx/engine/synth.rs`), so no loop starts over and none is pitched as a whole. The library's sampler cannot hold two loops at one place of the crank. Load changes how hard each cylinder bangs, how much the notes growl and how open the highs are; no filter slides.
+- Load leaves the governor out of its whole: with it, a tank that holds its top speed would sound flat out. It is measured against a healthy engine, so in the game's damage model a reduced engine, or a short-handed Drive task, sounds weaker. Matching revs, turning on the spot and catching the idle burn too, and are heard. MEASURED in scripted drives of both tanks: 0.14 to 0.17 idling, 1 pulling, about 0.7 at top speed, 0 for as long as the tank drags its engine along or changes gear.
+- Revs and load reach a client once a tick at most, up to 97 rpm apart (MEASURED). They are blended on the view cursor, as the hull and the belts are, so a tank is heard straining where it is seen climbing.
+- No recording was made near a governor. Above about 1,200 rpm the pitch climbs less than the crank does: a taste the owner has accepted.
+- A petrol engine spits in its pipes when the throttle shuts, because it is petrol. What a tank's own pipes ring at, and whether they have a silencer, is on its sheet, unmeasured for both tanks.
+- **Only the player's own engine has the full form:** two exhausts, the engine from inside, the weight under it. Another's is one channel with every bang in it, for from outside its two pipes are one point. Share of a block of sound, middle value on the slowest of three hosted machines (Windows, MEASURED): 0.73 % for the own, 0.31 % for another's, so about 10 % for a battle of 32 (DERIVED). Far engines keep their bangs: those cost next to nothing over the loops and carry the low notes, which travel furthest.
+- A bigger engine sounds fuller: its loudness follows its peak torque. All of them are heard as a V whose cylinders fire into two pipes in turn; another construction needs a field on the sheet.
+- A tank brings its node when it spawns. MEASURED: forty added under a steady tone left the tone the same to the sample.
+- The silence after an engine stops needs a way to stop it. In the game's damage model it stops only when it, or the Driver, is out of action.
 
 ## The gun's numbers
 
@@ -98,17 +111,17 @@ Next step for this part: the missing pieces go on the sound page first, for the 
 ## How to build it
 
 - **Use [bevy_seedling 0.9.0](https://docs.rs/bevy_seedling/0.9.0/bevy_seedling/) in place of Bevy's own audio.** It is made for [Bevy 0.20 on Firewheel 0.15](https://github.com/CorvusPrudens/bevy_seedling/releases/tag/v0.9.0). It has groups, sends, effects per sound, places in 3D and custom nodes, and Firewheel has an [echo node, filters and a sampler](https://docs.rs/firewheel-nodes/0.15.0/firewheel_nodes/). Firewheel is [planned to become Bevy's own default](https://github.com/BillyDM/Firewheel), so this goes the engine's way. Its device part is replaced by `src/sfx/output.rs`.
-- **Two nodes of our own**, straight from the page: the engine and tracks (`dsp.js`: bangs, links, the hull's two notes) and the soft rounding of loud shots. The ear, the seats, the room's answer and the final limiter are the library's volumes, filters, echo and limiter.
+- **Nodes of our own**, straight from the page: the engine, the tracks (`dsp.js`: links, the hull's two notes) and the soft rounding of loud shots. The ear, the seats, the room's answer and the final limiter are the library's volumes, filters, echo and limiter.
 - The [echo node](https://docs.rs/firewheel-nodes/0.15.0/src/firewheel_nodes/convolution.rs.html) takes echoes up to 4 s by default (ours run 2.6 s), gives the echo alone, and fades out and in when the echo is swapped. Three places mixed by share therefore means three nodes with a level each. It works in blocks of 1,024 samples, 21 ms at 48 kHz (DERIVED).
 - MEASURED in a throwaway hosted build on Windows, Linux and macOS: an echo is not late (0 samples), but a pool made by its own first sound loses that sound's send, so every pool stands before play; swapping an echo dips it 13 dB for 25 ms. Forty plain sounds cost 0.1 ms of a 10.7 ms block on macOS. Twenty-four placed by the shape of the head and three echoes besides cost 2.2 to 6.1 ms on average and up to 9.5 ms on Windows, 25 ms on a hosted Mac: so that placing is for the nearest few only.
 - Rejected: one mixer of our own behind Bevy's `Decodable`. It would work, but we would write and keep the groups, sends, echo and resampling ourselves.
-- Cost: the page's code runs one tank 35 to 67 times faster than real time on this Mac (MEASURED, in node). Far tanks use loops only, no single links.
+- Cost: the page's code runs one tank 35 to 67 times faster than real time on this Mac (MEASURED, in node). Far tracks use loops only, no single links.
 
 Order of work, each ending in a build the owner can play:
 
 1. **The new sound engine**, playing what the game played before (the click and the guns' reports), with a volume setting.
 2. **The gun and the ear:** shot layers, run-out, breech, case, the mute, and a setting for the ringing; other tanks' guns by the same law, late, duller and quieter by their distance; rounds passing you. Replaces the click and the five 88 mm shots, which had no known source. The far guns and the passing round belong here, not with the turret: one law for every gun is simpler than two.
-3. **Engine and tracks**, with one public byte for how hard the engine pulls (a change on the wire).
+3. **Engines, then tracks.** The engines came with one public byte for how hard each works (a change on the wire).
 4. **The turret.**
 5. **The place:** rays and echoes.
 6. **Loading and turret life**, after #492.
@@ -119,7 +132,7 @@ New data still to come: per gun, gas or spring, what it leaves behind, a plain m
 
 - Public domain (CC0) clips may go in the public repository.
 - Most engine, track, turret and shot layers come from the Sonniss GDC bundles: free to use in the game, not to be passed on as sounds. They must stay out of the public repository, edited or not.
-- **They live in the private art repository.** This repository holds their register (`assets/sfx/clips.ron`): what each was made from, the art repository's commit and one `sha256` for all of them. `scripts/sound-pack` fetches them into `assets/sound.pack`, which git ignores: 0.77 MB, 12 s (MEASURED). Whatever packs a client for a player runs it (`.github/actions/sound-pack`). Compiling, linting and testing need no clip, and neither does a run nobody sits at, which is silent. A person's run without the pack, or with another version's, stops while loading and names the script. The check of the `sha256` costs 0.4 ms at each start (MEASURED, a hosted Linux machine). For a person at a checkout: run it once, and again when it is asked for.
+- **They live in the private art repository.** This repository holds their register (`assets/sfx/clips.ron`): what each was made from, the art repository's commit and one `sha256` for all of them. `scripts/sound-pack` fetches them into `assets/sound.pack`, which git ignores: 3.3 MB (MEASURED), and as much fetched from there by each packed build. Whatever packs a client for a player runs it (`.github/actions/sound-pack`). Compiling, linting and testing need no clip, and neither does a run nobody sits at, which is silent. A person's run without the pack, or with another version's, stops while loading and names the script. The check of the `sha256` costs 0.4 ms at each start (MEASURED, a hosted Linux machine). For a person at a checkout: run it once, and again when it is asked for.
 - **Neither a cache nor an artifact of this public repository may hold a clip on its own:** anyone can open a pull request that reads the cache.
 - Offered, not bought: Panther pack, 299 USD.
 
