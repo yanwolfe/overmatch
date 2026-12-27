@@ -41,6 +41,8 @@ pub(super) struct EngineMix {
     pub pitch: Sourced<Pitch>,
     pub dies_between: Sourced<(Positive, Positive)>,
     pub load_follows_s: Sourced<Positive>,
+    /// Of the way from the idling revs to the governed.
+    pub moves_by: Sourced<Positive>,
     pub torque_nm: Sourced<Positive>,
     pub size_grows: Sourced<Positive>,
     pub revs_level: Sourced<(Amount, Amount)>,
