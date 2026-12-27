@@ -5,13 +5,15 @@ They come from the private art repository, at the commit the register (assets/sf
 to it. Most may ship inside the game and must never be passed on as sounds: neither the pack nor a clip may go into git, a
 cache, or an artifact of its own.
 
-The pack: a line "<name> <bytes>" for each clip in name order, an empty line, then the clips end to end. The same clips
-give the same bytes, so the register's sha256 names exactly one pack. src/sfx/clips.rs reads it.
+The pack: a line "<name> <bytes>" for each clip and for `engines.ron`, how the engines' clips were cut, in name order; an
+empty line; then all of them end to end. The same files give the same bytes, so the register's sha256 names exactly one
+pack. src/sfx/clips.rs reads it.
 """
 import hashlib, os, pathlib, re, subprocess, sys, tempfile
 
 ART = "git@github.com:yanwolfe/overmatch-art.git"
 CLIPS = "sound/clips"
+CUTS = "engines.ron"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 REGISTER = ROOT / "assets/sfx/clips.ron"
 PACK = ROOT / "assets/sound.pack"
@@ -40,8 +42,8 @@ def fetched(commit, folder):
 
 def packed(folder):
     clips = {path.stem: path.read_bytes() for path in folder.glob("*.ogg")}
-    entries = re.findall(r'\(file: "(\w+)", takes: (\d+),', REGISTER.read_text())
-    named = {f"{file}{take}" for file, takes in entries for take in range(1, int(takes) + 1)}
+    entries = re.findall(r'(\w+): \(file: "(\w+)", takes: (\d+),', REGISTER.read_text())
+    named = {f"{file}{take}" for _, file, takes in entries for take in range(1, int(takes) + 1)}
     for wrong, names in [
         ("the register names, and the folder does not hold", named - clips.keys()),
         ("the folder holds, and the register does not name", clips.keys() - named),
@@ -49,8 +51,15 @@ def packed(folder):
     ]:
         if names:
             sys.exit(f"{REGISTER}: clips that {wrong}: {', '.join(sorted(names))}")
-    index = "".join(f"{name} {len(clip)}\n" for name, clip in sorted(clips.items()))
-    return f"{index}\n".encode() + b"".join(clip for _, clip in sorted(clips.items()))
+    # As text, so that how a checkout ends its lines changes no pack.
+    cuts = (folder / CUTS).read_text()
+    takes = {kind: int(takes) for kind, _, takes in entries}
+    for kind, rows in re.findall(r"^    (\w+): \[\n(.*?)^    \],$", cuts, re.M | re.S):
+        if (cut := rows.count("cycles: ")) != takes.get(kind):
+            sys.exit(f"{folder / CUTS}: {cut} cuts of {kind}, of which {REGISTER} names {takes.get(kind)} takes")
+    held = sorted({**clips, CUTS: cuts.encode()}.items())
+    index = "".join(f"{name} {len(file)}\n" for name, file in held)
+    return f"{index}\n".encode() + b"".join(file for _, file in held)
 
 
 def main():

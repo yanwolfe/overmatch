@@ -5,8 +5,8 @@
 // Sonniss: a file of the GDC bundles, https://sonniss.com/gdc-bundle-license/ (free in a finished game, never passed on
 // as sounds, never used to train AI). CC0: public domain, freesound.org by number. Own: computed by us.
 (
-    commit: "15fdd672ec7e3e1d53bbcaadda5a696f7846a9c1",
-    sha256: "6572682e3b32a8ae56c1e3dd441899219e613295a0d60a4c269f450ed7b860b7",
+    commit: "5eae99a5061380ebd1b3d1edb39db5d6cb6f4681",
+    sha256: "281dc5417bc8d171290d6c20c4dd1707bf1411fcab110bd647c1fe0e14175fc5",
     clips: (
         // The switch under the player's finger.
         click: (file: "click", takes: 1, from: [

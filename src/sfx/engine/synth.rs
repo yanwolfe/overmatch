@@ -42,7 +42,7 @@ const FASTEST: usize = 2;
 const READ: usize = FASTEST * STEP + 5;
 
 /// How a recording was cut.
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub(in crate::sfx) struct Cut {
     pub cycles: u32,
