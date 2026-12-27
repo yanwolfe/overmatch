@@ -61,7 +61,7 @@ Counted on the page (`#count=1`; `work/grass-count.sh`, `work/grass-cost.py`). A
 
 Step 3 is timed in a typical view and at the foot of the steep bank, with tall straw close to the eye: that was the page's worst view, and it is over 0.15.
 
-**Kill number: 0.15 ms in the typical view.** One retry: thin tall straw from 14 m instead of 20 (0.08 to 0.12 typical, 0.19 to 0.28 worst, DERIVED from counts on the page). The worst view is dear because of tall straw close to the eye, so what helps there is fewer tufts along edges and on banks, not earlier thinning.
+**Kill number: 0.15 ms on LOW in the typical view.** One retry: thin tall straw from 14 m instead of 20 (0.08 to 0.12 typical, 0.19 to 0.28 worst, DERIVED from counts on the page). The worst view is dear because of tall straw close to the eye, so what helps there is fewer tufts along edges and on banks, not earlier thinning.
 
 ## Rejected, added
 
