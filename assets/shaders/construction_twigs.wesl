@@ -1,19 +1,26 @@
 // The twigs of a bare crown, cut out of kites (`src/construction/view.rs`, `Crown::Twigs`): a kite
 // wears one spray of the shared twig picture and shows only where the picture is covered. The main
-// pass and the prepass (shadow casting) both ask `kept_samples`, so light passes where the eye does.
+// pass and the prepass (shadow casting) both ask `kept_samples`, each at its own count of samples a
+// pixel (a light's view has one), so light passes where the eye does.
 //
 // WHAT A CROWN HIDES DEPENDS ON NO DISTANCE AND NO SETTING. Each level of the picture covers the
 // same share of a spray's kite (`scripts/visuals/twig_sprays.py`). The read keeps that share by two
 // rules, each the answer to a loss MEASURED on a kite drawn at 200 to 700 m:
 //
-// - ONE WHOLE LEVEL, the nearest to the longer side of the pixel's footprint. A blend of two levels
-//   thins a narrow spray by up to a third, and the eight taps the shared sampler takes along a kite
-//   seen aslant leave nothing of it. `textureSampleLevel` at a whole level does neither, whatever
-//   the sampler says.
+// - ONE WHOLE LEVEL. A blend of two levels thins a narrow spray by up to a third, and the eight taps
+//   the shared sampler takes along a kite seen aslant leave nothing of it. `textureSampleLevel` at a
+//   whole level does neither, whatever the sampler says.
 // - EVERY SAMPLE OF A PIXEL AT ITS OWN PLACE. Under multisampling a fragment also runs where the kite
 //   covers a sample but not the pixel's centre, and at that centre the picture is empty: read there,
 //   a narrow spray loses up to three quarters at 4 samples and nothing at 1. The centre of what is
 //   covered (`centroid`) lies too far inside, 15 % off either way.
+//
+// The level is the nearest to THE STEP FROM ONE SAMPLE TO THE NEXT: the longer side of the pixel's
+// footprint over the square root of its samples. The whole side would pick one so coarse that all the
+// samples of a pixel read the same twig, and a crown clumps into blots. Every level hides the same
+// share, but not in the same places: where a pixel spans 8 texels, its cover at 4 samples is off by
+// 0.46 of the mean cover on the level of the whole side and by 0.29 on that of the step (MEASURED on
+// the picture).
 
 import super::construction_bindings::{surface, secondary_sampler, twig_picture};
 import constants::MULTISAMPLE_COUNT;
@@ -42,7 +49,8 @@ fn kept_samples(lane: f32, uv: vec2<f32>) -> u32 {
     if !is_twig(lane) {
         return ~0u;
     }
-    let texels = max(length(across), length(down)) * f32(textureDimensions(twig_picture).x);
+    let footprint = max(length(across), length(down)) * f32(textureDimensions(twig_picture).x);
+    let texels = footprint / sqrt(f32(MULTISAMPLE_COUNT));
     // Past the last level the read stays on it: the picture ends where a spray's share would.
     let level = round(log2(max(texels, 1.0)));
     var places = SAMPLE_PLACES;
