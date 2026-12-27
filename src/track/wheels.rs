@@ -155,10 +155,12 @@ impl WheelParams {
         self.arm.farthest(self.travel) + self.probe_reach
     }
 
-    /// How far the wheel has turned (rad) with the belt at `phase` (m): it rolls on the belt's inner
-    /// face.
-    pub(crate) fn spin(&self, phase: f64) -> f32 {
-        spin_angle(phase, self.tread_radius)
+    /// How far the wheel has turned (rad) at `lift` with the belt at `phase` (m). It rolls on the
+    /// belt's ground run, which the phase carries toward `+z`, so what turns it is the belt that has
+    /// passed under its axle: an arm that swings the wheel aft turns it back.
+    pub(crate) fn spin(&self, lift: Lift, phase: f64) -> f32 {
+        let aft = self.arm.moved(lift).x;
+        spin_angle(phase - f64::from(aft), self.tread_radius)
     }
 }
 
@@ -255,6 +257,8 @@ pub fn wheel_lift_step(
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+
+    use bevy::math::Quat;
 
     use super::*;
 
@@ -441,6 +445,43 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// A wheel rolls on the belt under it, whether its arm carries it along the belt or the belt runs:
+    /// the point of its rim that stands on the belt moves with the belt. Mutants: a spin that reads
+    /// the phase alone, and one that turns the wheel the other way as it swings; both slide it.
+    /// FIXTURE: a wheel that droops from rest in 1 mm steps, on a still belt and on one that runs
+    /// either way.
+    #[test]
+    fn a_wheel_that_swings_rolls_on_the_belt_under_it() {
+        for (side, run) in [1.0_f32, -1.0]
+            .into_iter()
+            .flat_map(|side| [0.0_f32, 2e-3, -2e-3].map(|run| (side, run)))
+        {
+            let p = swinging(side);
+            // The wheel's place along the hull and its turn after `step` steps.
+            let at = |step: u8| {
+                let lift = p.travel.at(-1e-3 * f32::from(step));
+                let turn = p.spin(lift, f64::from(run) * f64::from(step));
+                (p.arm.moved(lift).x, Quat::from_rotation_x(turn))
+            };
+            let mut swung = 0.0_f32;
+            for step in 0..150 {
+                let ((from, before), (to, after)) = (at(step), at(step + 1));
+                let foot = after * before.inverse() * (Vec3::NEG_Y * p.tread_radius);
+                let moved = to - from + foot.z;
+                swung += (to - from).abs();
+                // Resolution: f32 rounding of a rim point and of a wrapped angle.
+                assert!(
+                    (moved - run).abs() < 1e-5,
+                    "side {side}, step {step}: the rim moves {moved} m on a belt that moves {run} m"
+                );
+            }
+            assert!(
+                swung > 0.1,
+                "fixture: the arm swings its wheel along the belt"
+            );
         }
     }
 

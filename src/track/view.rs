@@ -871,7 +871,7 @@ fn drive_track_views(
                     .get_mut(wheel.view)
                     .expect("a bound wheel view keeps its transform until the rig is invalidated");
                 let params = gear.wheel(Side::ALL[si], station);
-                let (arm, spin) = (params.arm, params.spin(phases[si]));
+                let (arm, spin) = (params.arm, params.spin(wheel.lift, phases[si]));
                 transform.set_if_neq(wheel.frame.pose(arm.moved(wheel.lift), spin));
                 let mut transform = views
                     .get_mut(wheel.arm_view)

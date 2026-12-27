@@ -257,7 +257,7 @@ fn drive_running_gear(
         let (moved, angle) = match node.role {
             GearRole::Road { station } => {
                 let (params, lift) = hung(station);
-                (params.arm.moved(lift), params.spin(travel))
+                (params.arm.moved(lift), params.spin(lift, travel))
             }
             GearRole::Arm { station } => {
                 let (params, lift) = hung(station);

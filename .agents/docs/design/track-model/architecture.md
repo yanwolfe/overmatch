@@ -1636,7 +1636,7 @@ track: (
   are one number) and never mesh bounds; the alignment with the shoes is the sheet's
   `SprocketSpec::first_shoe_rad`. Signs (derived by codex, shipped in phase A):
   positive phase = lower run rearward; **every axle angle is negative** (Bevy +X rotation moves
-  a wheel's bottom toward −Z); the single flip point is `track::view::spin_angle`.
+  a wheel's bottom toward −Z); the single flip point is `track::gear_phase::spin_angle`.
 - **Drive end is derived** from the sprocket node's position; no `sprocket: Front` field can
   disagree with geometry. `track::circles::WrapCircles` orders a side's circles front to rear and
   remembers which end is the sprocket: the loop's builders read its front and rear, the drive its
@@ -1649,9 +1649,10 @@ track: (
   pivot; the wheel's own node gives the arm's length and its angle at rest. The state stays the
   axle's height over rest, because springs, stops and the contact band are heights, and
   `track::circles::SwingArm::moved` alone turns a height into a place, for the sim's poses and the
-  drawn wheel alike; the drawn arm turns about its pivot to the same place. Refused before play: an
-  arm that ends inside its springs' travel, and neighbours, an end wheel included, that come level
-  fore and aft in it, since the belly walk needs its circles in order. `track::rig_geom::Ride` is a
+  drawn wheel alike; the drawn arm turns about its pivot to the same place, and the drawn wheel rolls
+  on the belt it swings along. Refused before play: an arm that ends inside its springs' travel, a
+  wheel or an arm hung under another moving part, and neighbours, an end wheel included, that come
+  level fore and aft in the travel, since the belly walk needs its circles in order. `track::rig_geom::Ride` is a
   suspension that passed; whatever poses a wheel asks for one, and the sandbox's sliders stop where
   it does. The support law has no wheel to swing: its loop is the rest loop, its travel keyed to
   where the axles rest.
