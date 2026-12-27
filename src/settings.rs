@@ -2423,7 +2423,7 @@ mod tests {
         // `Msaa` is spelled out because `bevy_render` registers it as `Camera`'s required component,
         // and this bare app mounts no render plugin; without it no camera matches the query.
         let [battlefield, garage, inset] = [
-            CameraProfile::BattlefieldThirdPerson,
+            CameraProfile::Battlefield,
             CameraProfile::Garage,
             CameraProfile::PenCamInset,
         ]
@@ -2468,7 +2468,7 @@ mod tests {
         let view = (
             Camera3d::default(),
             Msaa::default(),
-            CameraProfile::BattlefieldThirdPerson,
+            CameraProfile::Battlefield,
         );
         let view = app.world_mut().spawn(view).id();
         let haze = |app: &mut App| {

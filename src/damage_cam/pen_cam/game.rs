@@ -1344,7 +1344,7 @@ mod tests {
         let camera = world
             .spawn((
                 crate::view::PlayerView,
-                crate::render_policy::CameraProfile::BattlefieldThirdPerson,
+                crate::render_policy::CameraProfile::Battlefield,
                 RenderTarget::Image(ImageRenderTarget {
                     handle: image,
                     scale_factor: 1.0,

@@ -199,7 +199,7 @@ sampled for: `(c.x, c.y, −c.z)` of the cube direction `c`, the inverse of Bevy
 - `Skybox { image: Some(image), brightness: sky_intensity_cd_m2, rotation: Quat::IDENTITY }`
   (`bevy_light-0.20.1/src/probe.rs`, exported as `bevy::light::Skybox`).
 - It goes on every view whose `CameraProfile::draws_battlefield()` holds
-  (`render_policy.rs:338-343`): commander, optic, kill cam lesson; and, as the environment light
+  (`src/render_policy.rs`): the battlefield and the kill cam lesson; and, as the environment light
   does, on a view with no profile (the armour sandbox's) when the view clears its own target. A
   view that does not clear composites over a lower one, which a skybox would paint over.
   `sky::draw_sky` attaches it beside `sky::light_battlefield_views`, through their one predicate,

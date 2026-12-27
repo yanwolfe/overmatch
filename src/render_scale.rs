@@ -181,6 +181,10 @@ impl RenderScale {
 #[extract_app(RenderApp)]
 pub(crate) struct NativeResolution;
 
+/// The stretch over the whole target. What works on the picture as the main pass drew it runs before.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Upscale;
+
 /// The resource + the render-app half. Mounted BY `settings::plugin`, not beside it: `apply_settings`
 /// is the one writer of [`RenderScale`], so the writer mounts the owner and a root cannot compose a
 /// settings page whose render-scale row reaches nothing. Never the headless server (which has no
@@ -217,7 +221,9 @@ pub(crate) fn plugin(app: &mut App) {
         )
         .add_systems(
             Core3d,
-            render_scale_upscale.in_set(Core3dSystems::EarlyPostProcess),
+            render_scale_upscale
+                .in_set(Core3dSystems::EarlyPostProcess)
+                .in_set(Upscale),
         );
 }
 

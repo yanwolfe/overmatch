@@ -970,7 +970,7 @@ mod tests {
         app.init_resource::<Assets<Image>>().add_plugins(plugin);
         let world = app.world_mut();
         let commander = world
-            .spawn((Camera3d::default(), CameraProfile::BattlefieldThirdPerson))
+            .spawn((Camera3d::default(), CameraProfile::Battlefield))
             .id();
         let sandbox = world.spawn(Camera3d::default()).id();
         let inset = world
@@ -1023,13 +1023,8 @@ mod tests {
         app.init_resource::<Assets<Image>>().add_plugins(plugin);
         let world = app.world_mut();
         let sandbox = world.spawn(Camera3d::default()).id();
-        let commander = world
-            .spawn((
-                Camera3d::default(),
-                CameraProfile::BattlefieldThirdPerson,
-                own(),
-            ))
-            .id();
+        let [player, lesson] = [CameraProfile::Battlefield, CameraProfile::KillCamLesson]
+            .map(|profile| world.spawn((Camera3d::default(), profile, own())).id());
         let garage = world
             .spawn((Camera3d::default(), CameraProfile::Garage, own()))
             .id();
@@ -1044,7 +1039,7 @@ mod tests {
             )
         };
         let (exposure, curve) = (LIGHTING.exposure(), LIGHTING.curve());
-        for view in [sandbox, commander] {
+        for view in [sandbox, player, lesson] {
             assert_eq!(drawn(view), (Some(exposure.ev100), Some(curve), true));
         }
         let (exposure, curve) = own();
@@ -1178,7 +1173,7 @@ mod tests {
         let view = world
             .spawn((
                 Camera3d::default(),
-                CameraProfile::BattlefieldThirdPerson,
+                CameraProfile::Battlefield,
                 LIGHTING.exposure(),
                 LIGHTING.curve(),
             ))

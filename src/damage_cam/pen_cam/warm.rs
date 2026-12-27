@@ -306,7 +306,7 @@ pub(super) mod tests {
             .unwrap();
         app.world_mut().spawn((
             View::Player,
-            CameraProfile::BattlefieldThirdPerson,
+            CameraProfile::Battlefield,
             Camera::default(),
             Projection::default(),
         ));

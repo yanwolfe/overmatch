@@ -486,7 +486,7 @@ mod tests {
         finish_plugins(&mut app);
         let camera = app
             .world_mut()
-            .spawn((CameraProfile::BattlefieldThirdPerson, Transform::IDENTITY))
+            .spawn((CameraProfile::Battlefield, Transform::IDENTITY))
             .id();
         app.update();
         app.world_mut().spawn(Rig::fixture());
