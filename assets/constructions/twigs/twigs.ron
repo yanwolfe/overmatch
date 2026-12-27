@@ -1,0 +1,8 @@
+// Written by scripts/visuals/twig_sprays.py: the kite round each spray of twigs.ktx2,
+// as (u, v) of its foot, right corner, tip and left corner. v runs down the picture.
+{
+    "broad_a": [(0.1602, 1.0000), (0.2898, 0.6750), (0.1602, 0.0000), (0.0228, 0.5250)],
+    "broad_b": [(0.4800, 1.0000), (0.6194, 0.5250), (0.4800, 0.0000), (0.3528, 0.5750)],
+    "rod_a": [(0.7300, 1.0000), (0.7852, 0.4750), (0.7300, 0.0000), (0.6531, 0.6250)],
+    "rod_b": [(0.9102, 1.0000), (0.9832, 0.6500), (0.9102, 0.0000), (0.8517, 0.5250)],
+}

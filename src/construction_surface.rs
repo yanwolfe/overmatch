@@ -549,4 +549,100 @@ mod tests {
             }
         }
     }
+
+    /// The share of the kite `corners` (foot, right, tip, left; v down) at or above half coverage on
+    /// one level of `side` × `side` texels, read between them, repeating, as the sampler reads.
+    fn share_kept(coverage: &[u8], side: usize, corners: &[Vec2]) -> f32 {
+        // Resolution: a prime, so that the points fall on every part of a texel alike.
+        const POINTS: usize = 701;
+        let texel = |x: usize, y: usize| f32::from(coverage[(y % side) * side + x % side]) / 255.0;
+        let (mut inside, mut kept) = (0_u32, 0_u32);
+        for v in 0..POINTS {
+            for u in 0..POINTS {
+                let point = (Vec2::new(u as f32, v as f32) + 0.5) / POINTS as f32;
+                let next = corners.iter().cycle().skip(1);
+                if !corners
+                    .iter()
+                    .zip(next)
+                    .all(|(&a, &b)| (b - a).perp_dot(point - a) <= 0.0)
+                {
+                    continue;
+                }
+                // One whole repeat further on, where no texel's index is negative.
+                let at = point * side as f32 - 0.5 + side as f32;
+                let (x, y, part) = (at.x as usize, at.y as usize, at.fract());
+                let column = |x| Vec2::new(texel(x, y), texel(x, y + 1));
+                let read = column(x).lerp(column(x + 1), part.x);
+                inside += 1;
+                kept += u32::from(read.x + (read.y - read.x) * part.y >= 0.5);
+            }
+        }
+        kept as f32 / inside as f32
+    }
+
+    /// WHAT A BARE CROWN HIDES DOES NOT DEPEND ON DISTANCE. The shipped twig picture is one linear
+    /// channel with a full mip chain, and each spray's kite keeps, at every level of 8 texels a side
+    /// or more, the share it keeps at level 0. Plainly averaged levels keep a fifth of it at 64 texels
+    /// and nothing from 16 down, so a far crown would turn to glass; one factor for the whole picture
+    /// keeps a fifth of a rod's at 8 (MEASURED, both). The levels of 4, 2 and 1 texels are outside the
+    /// claim: there some spray has no texel of its own to hold its share in.
+    ///
+    /// A kite stays inside the picture because the sampler repeats: past the top edge its tip would
+    /// find the stem's foot at the bottom one.
+    #[test]
+    fn each_spray_of_the_twig_picture_keeps_its_share_at_every_level() {
+        use bevy::image::{CompressedImageFormats, ktx2_buffer_to_image};
+        use bevy::render::render_resource::TextureFormat;
+        const SMALLEST: usize = 8;
+        // Resolution: twice what `share_kept`'s points leave open (MEASURED, 0.9 % at most).
+        const TOLERANCE: f32 = 0.02;
+        let folder =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/constructions/twigs");
+        let bytes = std::fs::read(folder.join("twigs.ktx2")).expect("the twig picture is shipped");
+        assert!(
+            bytes.len() > 4096,
+            "twigs.ktx2 is {} bytes — a Git LFS POINTER, not the picture",
+            bytes.len(),
+        );
+        let image = ktx2_buffer_to_image(&bytes, CompressedImageFormats::NONE, false)
+            .expect("the twig picture loads");
+        let descriptor = &image.texture_descriptor;
+        assert_eq!(descriptor.format, TextureFormat::R8Unorm);
+        assert_eq!(descriptor.size.width, descriptor.size.height);
+        assert_eq!(
+            descriptor.mip_level_count,
+            descriptor.size.width.ilog2() + 1,
+            "the twig picture carries a full mip chain",
+        );
+
+        let kites =
+            std::fs::read_to_string(folder.join("twigs.ron")).expect("its kites are shipped");
+        let kites: std::collections::BTreeMap<String, Vec<Vec2>> =
+            ron::from_str(&kites).expect("readable kites");
+        assert!(!kites.is_empty(), "the twig picture holds a spray");
+        for (spray, corners) in &kites {
+            assert!(
+                corners
+                    .iter()
+                    .all(|corner| corner.cmpge(Vec2::ZERO).all() && corner.cmple(Vec2::ONE).all()),
+                "{spray}'s kite leaves the picture: {corners:?}",
+            );
+            let mut levels = image
+                .data
+                .as_deref()
+                .expect("a loaded picture holds its texels");
+            let mut side = descriptor.size.width as usize;
+            let whole = share_kept(levels, side, corners);
+            while side >= SMALLEST {
+                let share = share_kept(levels, side, corners);
+                assert!(
+                    (share / whole - 1.0).abs() <= TOLERANCE,
+                    "{spray} keeps {share:.4} of its kite on the level of {side} texels and \
+                     {whole:.4} on level 0; remake the picture with scripts/visuals/twig_sprays.py",
+                );
+                levels = &levels[side * side..];
+                side /= 2;
+            }
+        }
+    }
 }
