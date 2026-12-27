@@ -7,8 +7,9 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 
-use super::room::{self, Positive};
+use super::room;
 use crate::assets::PresentationLoads;
+use crate::checked::Positive;
 use crate::world::{MapEncoding, MapTiling, required_map};
 
 pub(super) fn plugin(app: &mut App) {
@@ -72,9 +73,9 @@ impl YardParams {
                 up.low,
                 up.high - up.low,
             ),
-            smear: pair(puddles.smear.0),
-            ring_cells: pair(puddles.ring_cells.0),
-            ring_rates: pair(puddles.ring_rates.0),
+            smear: puddles.smear.0.0,
+            ring_cells: puddles.ring_cells.0.0,
+            ring_rates: puddles.ring_rates.0.0,
             far: yard.far.0.0,
             yard_white: white.yard.0,
             night_white: white.night.0,
@@ -162,7 +163,7 @@ impl RainParams {
             speed: rain.speed.0.0,
             sky_glow: room.rain_by_night(),
             lean: rain.lean.0,
-            tile: pair(room.rain_tile()),
+            tile: room.rain_tile(),
             drip_shows: Vec2::new(shows.low, shows.high),
             top: room.yard().doorway.0.2.0,
             hides: rain.hides.0.0,
@@ -186,10 +187,6 @@ impl Material for RainMaterial {
     fn enable_shadows() -> bool {
         false
     }
-}
-
-fn pair((across, up): (Positive, Positive)) -> Vec2 {
-    Vec2::new(across.0, up.0)
 }
 
 #[cfg(test)]

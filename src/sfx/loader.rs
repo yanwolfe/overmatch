@@ -15,6 +15,7 @@ use super::graph::Layer;
 use super::gun::Hands;
 use super::mix::{Piece, mix};
 use crate::battle_mode::Lineup;
+use crate::checked::{Amount, Positive, Share};
 use crate::kind::Kind;
 use crate::own_guns::{Armed, Guns};
 use crate::provenance::{Sourced, from_shipped_str};
@@ -102,24 +103,24 @@ impl Does {
 }
 
 #[derive(Deserialize, Clone, Copy)]
-#[serde(from = "(f32, Does, f32, f32, f32)")]
+#[serde(from = "(f32, Does, Amount, Positive, Share)")]
 struct Beat {
     when: f32,
     does: Does,
     level: f32,
     speed: f32,
-    /// How often it is heard at all, 0 to 1.
+    /// How often it is heard at all.
     chance: f32,
 }
 
-impl From<(f32, Does, f32, f32, f32)> for Beat {
-    fn from((when, does, level, speed, chance): (f32, Does, f32, f32, f32)) -> Self {
+impl From<(f32, Does, Amount, Positive, Share)> for Beat {
+    fn from((when, does, level, speed, chance): (f32, Does, Amount, Positive, Share)) -> Self {
         Self {
             when,
             does,
-            level,
-            speed,
-            chance,
+            level: level.0,
+            speed: speed.0,
+            chance: chance.0,
         }
     }
 }
@@ -129,8 +130,8 @@ impl From<(f32, Does, f32, f32, f32)> for Beat {
 #[serde(deny_unknown_fields)]
 struct Law {
     hands: Sourced<Piece>,
-    strays_s: Sourced<f32>,
-    strays: Sourced<f32>,
+    strays_s: Sourced<Amount>,
+    strays: Sourced<Amount>,
     not_again_within: Sourced<usize>,
     fetch: Sourced<Vec<Beat>>,
     from_ready: Sourced<Vec<Beat>>,
@@ -138,12 +139,12 @@ struct Law {
     into_the_gun: Sourced<Vec<Vec<Beat>>>,
     put_back: Sourced<Vec<Beat>>,
     refills: Sourced<Vec<Vec<Beat>>>,
-    refill_level: Sourced<(f32, f32)>,
+    refill_level: Sourced<(Amount, Amount)>,
     drum: Sourced<Vec<Beat>>,
     bag: Sourced<Vec<Beat>>,
-    slams: Sourced<f32>,
-    opens: Sourced<f32>,
-    rack_full: Sourced<f32>,
+    slams: Sourced<Amount>,
+    opens: Sourced<Amount>,
+    rack_full: Sourced<Amount>,
 }
 
 impl Law {
@@ -157,25 +158,7 @@ impl Law {
 
     /// What the law cannot play beside a gun whose ready shells take `load_s`, and why.
     fn refused(&self, load_s: f32) -> Option<String> {
-        let (least, most) = self.refill_level.0;
-        let (stray, stray_s) = (self.strays.0, self.strays_s.0);
-        let numbers = [
-            ("refill_level", least),
-            ("refill_level", most),
-            ("slams", self.slams.0),
-            ("opens", self.opens.0),
-            ("rack_full", self.rack_full.0),
-            ("strays", stray),
-            ("strays_s", stray_s),
-        ];
-        if let Some((field, _)) =
-            (numbers.iter()).find(|(_, number)| !(number.is_finite() && *number >= 0.0))
-        {
-            return Some(format!("{field} must be 0 or more"));
-        }
-        if let Some(wrong) = self.hands.0.refused() {
-            return Some(format!("hands: {wrong}"));
-        }
+        let (stray, stray_s) = (self.strays.0.0, self.strays_s.0.0);
         let shares = ([("fetch", &self.fetch.0), ("drum", &self.drum.0)].into_iter())
             .chain([("bag", &self.bag.0)])
             .chain(self.refills.0.iter().map(|way| ("refills", way)));
@@ -184,16 +167,11 @@ impl Law {
             .chain([("put_back", &self.put_back.0)])
             .chain((self.into_the_gun.0.iter()).map(|way| ("into_the_gun", way)));
         let wrong = |(name, beats, stray, end): (&str, &Vec<Beat>, f32, f32)| {
-            let plays = |beat: &Beat| {
-                (beat.when - stray > 0.0 && beat.when + stray < end)
-                    && (beat.level.is_finite() && beat.level >= 0.0)
-                    && (beat.speed.is_finite() && beat.speed > 0.0)
-                    && (0.0..=1.0).contains(&beat.chance)
-            };
-            (beats.iter().position(|beat| !plays(beat))).map(|at| {
+            let inside = |beat: &Beat| beat.when - stray > 0.0 && beat.when + stray < end;
+            (beats.iter().position(|beat| !inside(beat))).map(|at| {
                 format!(
                     "{name}, beat {}: it must fall inside its job, which ends at {end}, however \
-                     far it strays, with a level of 0 or more, a speed above 0 and a chance from 0 to 1",
+                     far it strays",
                     at + 1
                 )
             })
@@ -333,7 +311,9 @@ impl Before {
         let since = TickSpan::of(self.now.remaining_until(armed.now)).secs();
         (self.now, self.left) = (armed.now, left);
 
-        let once = |does, when, level: &Sourced<f32>| Beat::from((when, does, level.0, 1.0, 1.0));
+        let once = |does, when, level: &Sourced<Amount>| {
+            Beat::from((when, does, level.0, Positive(1.0), Share(1.0)))
+        };
         let mut were = std::mem::take(&mut self.works);
         let mut heard = Vec::new();
         for now in stand(armed) {
@@ -417,23 +397,23 @@ impl Before {
                 let before_the_end: &dyn Fn(f32) -> f32 = &|left| now.whole - left;
                 let far = now.fetching > 0.0;
                 if far {
-                    add(rng, &law.fetch.0, law.strays.0, &|share| {
+                    add(rng, &law.fetch.0, law.strays.0.0, &|share| {
                         share * now.fetching
                     });
                 }
                 if now.back {
-                    add(rng, &law.put_back.0, law.strays_s.0, before_the_end);
+                    add(rng, &law.put_back.0, law.strays_s.0.0, before_the_end);
                 } else {
                     let comes = if far { &law.from_far } else { &law.from_ready };
-                    add(rng, &comes.0, law.strays_s.0, before_the_end);
+                    add(rng, &comes.0, law.strays_s.0.0, before_the_end);
                     let way = self.loads.another(&law.into_the_gun.0, rng);
-                    add(rng, way, law.strays_s.0, before_the_end);
+                    add(rng, way, law.strays_s.0.0, before_the_end);
                 }
             }
             Job::Refill => {
                 let way = self.refills.another(&law.refills.0, rng);
-                add(rng, way, law.strays.0, share);
-                let (least, most) = law.refill_level.0;
+                add(rng, way, law.strays.0.0, share);
+                let (Amount(least), Amount(most)) = law.refill_level.0;
                 let level = rng.range(least, most);
                 for beat in &mut beats {
                     beat.level *= level;
@@ -444,7 +424,7 @@ impl Before {
                     HeldIn::Drum => &law.drum,
                     HeldIn::Bag => &law.bag,
                 };
-                add(rng, &list.0, law.strays.0, share);
+                add(rng, &list.0, law.strays.0.0, share);
             }
         }
         beats
@@ -475,8 +455,8 @@ fn work(guns: Guns, kinds: Query<&Kind>, mut before: Local<Before>, mut hands: H
     };
     let sheet = (kinds.get(tank).expect("every tank is of a kind")).sheet();
     let held_in = sheet.belts.as_ref().map(|belts| belts.held_in.0);
-    let bore =
-        (armed.main_gun()).map(|gun| gun.weapon.rounds[0].round.body.caliber / mix().gun.bore_m.0);
+    let bore = (armed.main_gun())
+        .map(|gun| gun.weapon.rounds[0].round.body.caliber / mix().gun.bore_m.0.0);
     for (job, beat) in before.heard(tank, &armed, held_in, &mut hands.rng) {
         let size = match job {
             Job::Shell(_) | Job::Refill => bore.expect("only a gun loaded by shells has these"),
@@ -701,7 +681,7 @@ mod tests {
         turret.until(Does::Slam, 1, false);
         let last =
             (law().refills.0.iter().flatten()).fold(0.0, |last: f32, beat| last.max(beat.when));
-        let over = last + law().strays.0;
+        let over = last + law().strays.0.0;
         let mut heard = turret.work_until(|turret| {
             let refill = turret.gun.seen(1.0, true).view.refill;
             refill.is_some_and(|refilling| refilling.progress >= over)
@@ -731,19 +711,13 @@ mod tests {
         assert!(ways.iter().all(|way| picks.contains(&way.as_ptr())));
     }
 
-    /// A beat outside its job is never heard, and one that is no number breaks the sound for good:
-    /// the game says so before it starts.
+    /// A beat outside its job is never heard: the game says so before it starts.
     #[test]
     fn beats_that_cannot_be_played_are_refused() {
         assert_eq!(law().refused(f32::INFINITY), None);
-        let broken: [(&str, fn(&mut Law)); 8] = [
-            ("hands", |law| law.hands.0.wanders = 1.0),
-            ("strays_s", |law| law.strays_s = Sourced(-1.0)),
+        let broken: [(&str, fn(&mut Law)); 3] = [
             ("fetch", |law| law.fetch.0[0].when = 0.0),
             ("bag", |law| law.bag.0[0].when = 1.0),
-            ("refills", |law| law.refills.0[3][0].speed = 0.0),
-            ("into_the_gun", |law| law.into_the_gun.0[1][2].chance = 1.5),
-            ("slams", |law| law.slams = Sourced(f32::NAN)),
             ("not_again_within", |law| {
                 law.refills.0.truncate(law.not_again_within.0)
             }),

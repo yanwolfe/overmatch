@@ -15,6 +15,7 @@ use std::sync::LazyLock;
 use bevy::prelude::*;
 use serde::Deserialize;
 
+use crate::checked::{Part, Positive, Sizes, Span, Tint};
 use crate::flow::{Flow, FlowScoped};
 use crate::geometry_lod::certificate::sha256_file;
 use crate::provenance::{Sourced, from_shipped_str};
@@ -84,8 +85,8 @@ struct Night {
     low: Sourced<Tint>,
     high: Sourced<Tint>,
     nits: Sourced<Positive>,
-    seen: Sourced<Share>,
-    indoors: Sourced<Share>,
+    seen: Sourced<Part>,
+    indoors: Sourced<Part>,
 }
 
 /// In metres and degrees.
@@ -114,14 +115,14 @@ pub(super) struct Yard {
     pub(super) card_z: Sourced<Span>,
     seen_from: Sourced<Place>,
     glint: Sourced<Positive>,
-    rim: Sourced<Share>,
+    rim: Sourced<Part>,
 }
 
 #[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct RainPicture {
     /// Metres.
-    tile: Sourced<(Positive, Positive)>,
+    tile: Sourced<Sizes>,
     streaks: Streaks,
     drips: Streaks,
 }
@@ -147,10 +148,10 @@ pub(super) struct Rain {
     /// Metres.
     pub(super) planes: Sourced<[Positive; 4]>,
     pub(super) widened: Sourced<[Positive; 4]>,
-    pub(super) thinned: Sourced<[Share; 4]>,
+    pub(super) thinned: Sourced<[Part; 4]>,
     pub(super) speed: Sourced<Positive>,
     pub(super) lean: Sourced<f32>,
-    pub(super) hides: Sourced<Share>,
+    pub(super) hides: Sourced<Part>,
     pub(super) drip_shows: Sourced<Span>,
     lit_by: String,
     lamp_share: Sourced<Positive>,
@@ -163,12 +164,12 @@ pub(super) struct Rain {
 pub(super) struct Puddles {
     pub(super) sky: Sourced<Positive>,
     pub(super) houses: Sourced<Positive>,
-    pub(super) smear: Sourced<(Positive, Positive)>,
+    pub(super) smear: Sourced<Sizes>,
     pub(super) wind: Sourced<Positive>,
     pub(super) ring: Sourced<Positive>,
     pub(super) ring_wide: Sourced<Positive>,
-    pub(super) ring_cells: Sourced<(Positive, Positive)>,
-    pub(super) ring_rates: Sourced<(Positive, Positive)>,
+    pub(super) ring_cells: Sourced<Sizes>,
+    pub(super) ring_rates: Sourced<Sizes>,
 }
 
 /// In metres and degrees.
@@ -262,70 +263,6 @@ pub(super) fn in_game(x: f32, y: f32, z: f32) -> Vec3 {
 /// The game's `place` in the file's axes, for a shader that reckons in them.
 pub(super) fn in_file(place: Vec3) -> Vec3 {
     Vec3::new(place.x, -place.z, place.y)
-}
-
-#[derive(Clone, Copy, Deserialize, PartialEq)]
-#[serde(try_from = "(f32, f32)")]
-pub(super) struct Span {
-    pub(super) low: f32,
-    pub(super) high: f32,
-}
-
-impl TryFrom<(f32, f32)> for Span {
-    type Error = &'static str;
-
-    fn try_from((low, high): (f32, f32)) -> Result<Self, Self::Error> {
-        (low.is_finite() && high.is_finite() && low < high)
-            .then_some(Self { low, high })
-            .ok_or("a span is two finite numbers, the lower first")
-    }
-}
-
-/// A finite size, rate or amount of light above zero.
-#[derive(Clone, Copy, Deserialize, PartialEq)]
-#[serde(try_from = "f32")]
-pub(super) struct Positive(pub(super) f32);
-
-impl TryFrom<f32> for Positive {
-    type Error = &'static str;
-
-    fn try_from(size: f32) -> Result<Self, Self::Error> {
-        (size.is_finite() && size > 0.0)
-            .then_some(Self(size))
-            .ok_or("must be finite and above zero")
-    }
-}
-
-/// A part of a whole, and never all of it.
-#[derive(Clone, Copy, Deserialize, PartialEq)]
-#[serde(try_from = "f32")]
-pub(super) struct Share(pub(super) f32);
-
-impl TryFrom<f32> for Share {
-    type Error = &'static str;
-
-    fn try_from(share: f32) -> Result<Self, Self::Error> {
-        (0.0..1.0)
-            .contains(&share)
-            .then_some(Self(share))
-            .ok_or("a share is 0 or more, and under 1")
-    }
-}
-
-/// Linear Rec.709.
-#[derive(Clone, Copy, Deserialize, PartialEq)]
-#[serde(try_from = "(f32, f32, f32)")]
-struct Tint(Vec3);
-
-impl TryFrom<(f32, f32, f32)> for Tint {
-    type Error = &'static str;
-
-    fn try_from((r, g, b): (f32, f32, f32)) -> Result<Self, Self::Error> {
-        let light = Vec3::new(r, g, b);
-        (light.is_finite() && light.min_element() >= 0.0)
-            .then_some(Self(light))
-            .ok_or("a colour is three finite amounts of light, none below zero")
-    }
 }
 
 /// `light`, linear Rec.709.
@@ -467,8 +404,8 @@ impl Room {
     }
 
     /// Metres the rain's picture covers, across and up.
-    pub(super) fn rain_tile(&self) -> (Positive, Positive) {
-        self.baked.rain.tile.0
+    pub(super) fn rain_tile(&self) -> Vec2 {
+        self.baked.rain.tile.0.0
     }
 
     /// A full streak's luminance by the night, cd/m², linear Rec.709.

@@ -1,0 +1,113 @@
+//! Numbers that not every value fits, each a type that checks itself where it is read. Inside its
+//! label, `Sourced<Positive>`, a number out of its domain is refused by the file's name, the line and
+//! the column ([`crate::provenance::from_shipped_str`]).
+
+use bevy::math::{Vec2, Vec3};
+use serde::Deserialize;
+
+/// A number that is checked as it is read.
+macro_rules! checked {
+    ($($(#[$doc:meta])* $name:ident: $holds:expr, $must:literal;)+) => {$(
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+        #[serde(try_from = "f32")]
+        pub(crate) struct $name(pub(crate) f32);
+
+        impl TryFrom<f32> for $name {
+            type Error = &'static str;
+
+            fn try_from(number: f32) -> Result<Self, Self::Error> {
+                let holds: fn(f32) -> bool = $holds;
+                holds(number).then_some(Self(number)).ok_or($must)
+            }
+        }
+    )+};
+}
+
+checked! {
+    Finite: f32::is_finite, "must be finite";
+    /// A size, a rate or an amount of light.
+    Positive: |number| number.is_finite() && number > 0.0, "must be finite and above zero";
+    /// As much as there is, down to nothing.
+    Amount: |number| number.is_finite() && number >= 0.0, "must be finite and 0 or more";
+    /// Nothing, a part or the whole.
+    Share: |number| (0.0..=1.0).contains(&number), "a share is from 0 to 1";
+    /// A part of a whole, and never all of it.
+    Part: |number| (0.0..1.0).contains(&number), "a part is 0 or more, and under 1";
+}
+
+/// A size across and one along.
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(from = "(Positive, Positive)")]
+pub(crate) struct Sizes(pub(crate) Vec2);
+
+impl From<(Positive, Positive)> for Sizes {
+    fn from((across, along): (Positive, Positive)) -> Self {
+        Self(Vec2::new(across.0, along.0))
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(try_from = "(f32, f32)")]
+pub(crate) struct Span {
+    pub(crate) low: f32,
+    pub(crate) high: f32,
+}
+
+impl TryFrom<(f32, f32)> for Span {
+    type Error = &'static str;
+
+    fn try_from((low, high): (f32, f32)) -> Result<Self, Self::Error> {
+        (low.is_finite() && high.is_finite() && low < high)
+            .then_some(Self { low, high })
+            .ok_or("a span is two finite numbers, the lower first")
+    }
+}
+
+/// Light of a colour, linear Rec.709.
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(try_from = "(f32, f32, f32)")]
+pub(crate) struct Tint(pub(crate) Vec3);
+
+impl TryFrom<(f32, f32, f32)> for Tint {
+    type Error = &'static str;
+
+    fn try_from((r, g, b): (f32, f32, f32)) -> Result<Self, Self::Error> {
+        let light = Vec3::new(r, g, b);
+        (light.is_finite() && light.min_element() >= 0.0)
+            .then_some(Self(light))
+            .ok_or("a colour is three finite amounts of light, none below zero")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provenance::{Sourced, from_shipped_str};
+
+    /// A number no law can take stops the load and is found by its line. Let through, it is a NaN
+    /// in play. Mutants: an end of a domain moved in or out, a check that lets a NaN by.
+    #[test]
+    fn a_number_out_of_its_domain_is_refused_where_it_stands() {
+        fn loads<T: for<'de> Deserialize<'de>>(numbers: &[&str]) -> Vec<bool> {
+            let load = |number: &&str| ron::de::from_str::<T>(number).is_ok();
+            numbers.iter().map(load).collect()
+        }
+        let numbers = ["-0.1", "0.0", "0.5", "1.0", "1.1", "inf", "NaN"];
+        let (yes, no) = (true, false);
+        assert_eq!(loads::<Finite>(&numbers), [yes, yes, yes, yes, yes, no, no]);
+        assert_eq!(loads::<Positive>(&numbers), [no, no, yes, yes, yes, no, no]);
+        assert_eq!(loads::<Amount>(&numbers), [no, yes, yes, yes, yes, no, no]);
+        assert_eq!(loads::<Share>(&numbers), [no, yes, yes, yes, no, no, no]);
+        assert_eq!(loads::<Part>(&numbers), [no, yes, yes, no, no, no, no]);
+        let spans = ["(-1.0, 1.0)", "(1.0, 1.0)", "(0.0, inf)", "(NaN, 1.0)"];
+        assert_eq!(loads::<Span>(&spans), [yes, no, no, no]);
+        let tints = ["(0.0, 1.0, 2.0)", "(0.0, -0.1, 0.0)", "(0.0, 0.0, inf)"];
+        assert_eq!(loads::<Tint>(&tints), [yes, no, no]);
+
+        let text = "(\n    1.0,\n    (0.0, Unit(\"a scale\")),\n)";
+        let error = from_shipped_str::<(f32, Sourced<Positive>)>("numbers.ron", text).unwrap_err();
+        assert!(error.starts_with("numbers.ron: 3:"), "{error}");
+        assert!(error.contains("above zero"), "{error}");
+    }
+}

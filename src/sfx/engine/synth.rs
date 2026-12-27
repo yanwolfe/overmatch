@@ -24,6 +24,7 @@ use serde::Deserialize;
 
 use super::super::mix::{EngineMix, Pitch, mix};
 use super::super::output::RATE;
+use crate::checked::Positive;
 use crate::sim_tick::SIM_STEP;
 use crate::vfx::ViewRng;
 
@@ -139,7 +140,7 @@ impl Make {
     fn sounding(&self, rpm: f32, pitch: &Pitch) -> f32 {
         let Recorded { outside, inside } = &*self.recorded;
         let [highest, highest_inside] = [outside, inside].map(|side| side[side.len() - 1].rpm());
-        let (bend, end) = (pitch.true_to * highest, pitch.reaches * highest);
+        let (bend, end) = (pitch.true_to.0 * highest, pitch.reaches.0 * highest);
         let climb = (end - bend) / (self.governed_rpm - bend).max(end - bend);
         (rpm.min(bend) + (rpm - bend).max(0.0) * climb)
             .min(FASTEST as f32 * highest.min(highest_inside))
@@ -353,14 +354,14 @@ impl Engine {
     fn new(node: EngineNode, mix: &'static EngineMix) -> Self {
         let make = &node.make;
         let mut rng = ViewRng::seeded(make.seed);
-        let differ = mix.bangs.0.cylinders_differ;
+        let differ = mix.bangs.0.cylinders_differ.0;
         let strength = (0..make.cylinders)
             .map(|_| 1.0 + rng.range(-differ, differ))
             .collect();
         let turned = f64::from(rng.next_f32());
         let notes = std::array::from_fn(|n| {
             let (rings, level) = mix.pipes_ring.0[n];
-            Note::new(make.pipe_hz[n], rings, level)
+            Note::new(make.pipe_hz[n], rings.0, level.0)
         });
         Self {
             rpm: node.rpm,
@@ -389,14 +390,15 @@ impl Engine {
     fn step(&mut self, frames: usize) -> [[f32; STEP]; PORTS] {
         let (mix, make) = (self.mix, &*self.node.make);
         self.rpm += (self.node.rpm - self.rpm) * goes(frames, REVS_FOLLOW_S);
-        self.burn += (self.node.burn - self.burn) * goes(frames, mix.load_follows_s.0);
+        self.burn += (self.node.burn - self.burn) * goes(frames, mix.load_follows_s.0.0);
         let (rpm, burn) = (self.rpm, self.burn);
-        let of_burn = |(none, full): (f32, f32)| none.lerp(full, burn);
+        let of_burn = |(none, full): (Positive, Positive)| none.0.lerp(full.0, burn);
         let share = |(from, to): (f32, f32), at: f32| ((at - from) / (to - from)).clamp(0.0, 1.0);
         let revs = share((make.idle_rpm, make.governed_rpm), rpm);
-        let of_revs = |(idle, governed): (f32, f32)| idle.lerp(governed, revs);
-        let size = (make.peak_torque_nm / mix.torque_nm.0).powf(mix.size_grows.0);
-        let alive = share(mix.dies_between.0, rpm / make.idle_rpm) * size;
+        let of_revs = |(idle, governed): (Positive, Positive)| idle.0.lerp(governed.0, revs);
+        let size = (make.peak_torque_nm / mix.torque_nm.0.0).powf(mix.size_grows.0.0);
+        let (dead, whole) = mix.dies_between.0;
+        let alive = share((dead.0, whole.0), rpm / make.idle_rpm) * size;
 
         let sounding = make.sounding(rpm, &mix.pitch.0);
         // Two turns of the crank to a cycle.
@@ -407,7 +409,7 @@ impl Engine {
             of_burn(notes.level),
             of_burn(notes.bright),
         );
-        let (low, air) = (passes(notes.bright_from_hz), of_burn(breath.level));
+        let (low, air) = (passes(notes.bright_from_hz.0), of_burn(breath.level));
         let loudness = alive * of_revs(mix.revs_level.0);
         let voice = |lows: &mut f32, loops: &[Loop], apart: f64| {
             let span = Span {
@@ -436,19 +438,22 @@ impl Engine {
         };
 
         let (bangs, torn, spits) = (&mix.bangs.0, &mix.torn.0, &mix.spits.0);
-        let grown = |(none, full): (f32, f32), power: f32| none.lerp(full, burn.powf(power));
+        let grown = |(none, full): (Positive, Positive), power: Positive| {
+            none.0.lerp(full.0, burn.powf(power.0))
+        };
         let bang = grown(bangs.level, bangs.grows);
-        let uneven = of_revs(bangs.uneven) * (1.0 + bangs.pulling_strays * burn);
-        let falls = [bangs.fall_s, of_burn(bangs.rise_s)].map(|s| (-1.0 / rate() / s).exp());
-        let tears = grown(torn.level, torn.grows) * if make.silenced { torn.silenced } else { 1.0 };
-        let band = [torn.to_hz, torn.from_hz].map(passes);
-        if burn >= spits.under_burn {
+        let uneven = of_revs(bangs.uneven) * (1.0 + bangs.pulling_strays.0 * burn);
+        let falls = [bangs.fall_s.0, of_burn(bangs.rise_s)].map(|s| (-1.0 / rate() / s).exp());
+        let tears =
+            grown(torn.level, torn.grows) * if make.silenced { torn.silenced.0 } else { 1.0 };
+        let band = [torn.to_hz.0, torn.from_hz.0].map(passes);
+        if burn >= spits.under_burn.0 {
             self.unburnt = 1.0;
         } else {
-            self.unburnt *= 1.0 - goes(frames, spits.for_s);
+            self.unburnt *= 1.0 - goes(frames, spits.for_s.0);
         }
-        let spitting = if make.spits && burn < spits.under_burn {
-            spits.chance * self.unburnt
+        let spitting = if make.spits && burn < spits.under_burn.0 {
+            spits.chance.0 * self.unburnt
         } else {
             0.0
         };
@@ -463,7 +468,7 @@ impl Engine {
                 let mut strength =
                     bang * self.strength[cylinder] * (1.0 + self.rng.range(-uneven, uneven));
                 if self.rng.next_f32() < spitting {
-                    strength *= spits.level;
+                    strength *= spits.level.0;
                 }
                 for falling in &mut self.pipes[cylinder % 2].falling {
                     *falling += strength;
@@ -488,7 +493,7 @@ impl Engine {
             if self.node.own {
                 *left += out[0];
                 *right += out[1];
-                *under = (weight * mix.weight_drives.0).tanh() * alive;
+                *under = (weight * mix.weight_drives.0.0).tanh() * alive;
             } else {
                 // As loud together as one in each ear.
                 let both = (out[0] + out[1]) * FRAC_1_SQRT_2;
@@ -503,7 +508,7 @@ impl Engine {
 
     /// The crank is at rest, and what it did last has rung out.
     fn rests(&self) -> bool {
-        self.node.rpm <= 0.0 && self.rpm < self.mix.dies_between.0.0 * self.node.make.idle_rpm
+        self.node.rpm <= 0.0 && self.rpm < self.mix.dies_between.0.0.0 * self.node.make.idle_rpm
     }
 }
 
@@ -586,7 +591,7 @@ mod tests {
     fn engine_of(tones: [f32; 3], cylinders: usize, rpm: f32, spoil: fn(&mut EngineMix)) -> Engine {
         let mix = Box::leak(Box::new(Mix::shipped()));
         // True as far as there are recordings, whatever the taste.
-        (mix.engine.pitch.0.true_to, mix.engine.pitch.0.reaches) = (1.0, 1.2);
+        (mix.engine.pitch.0.true_to, mix.engine.pitch.0.reaches) = (Positive(1.0), Positive(1.2));
         spoil(&mut mix.engine);
         let make = Make {
             recorded: ArcGc::new(Recorded {
@@ -596,7 +601,7 @@ mod tests {
             idle_rpm: RPM[0],
             governed_rpm: 1.5 * RPM[2],
             cylinders,
-            peak_torque_nm: mix.engine.torque_nm.0,
+            peak_torque_nm: mix.engine.torque_nm.0.0,
             pipe_hz: [50.0, 100.0, 200.0],
             silenced: false,
             spits: false,
@@ -611,8 +616,11 @@ mod tests {
         Engine::new(node, &mix.engine)
     }
 
+    /// Next to nothing.
+    const NONE: Positive = Positive(1e-9);
+
     fn without_bangs(mix: &mut EngineMix) {
-        mix.bangs.0.level = (0.0, 0.0);
+        mix.bangs.0.level = (NONE, NONE);
     }
 
     fn heard(engine: &mut Engine, seconds: f32) -> Vec<f32> {
@@ -642,7 +650,7 @@ mod tests {
                 "{periods} periods in {cycles} cycles at {rpm} rpm"
             );
 
-            let alike: fn(&mut EngineMix) = |mix| mix.bangs.0.uneven = (0.0, 0.0);
+            let alike: fn(&mut EngineMix) = |mix| mix.bangs.0.uneven = (NONE, NONE);
             let sound = heard(&mut engine(0.0, 1, rpm, alike), SECONDS);
             let loud = 0.5 * loudest(&sound);
             // A bang has died away long before the next, a cycle on.

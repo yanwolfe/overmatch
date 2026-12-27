@@ -79,8 +79,8 @@ fn word(fonts: &UiFonts, px: f32, place: Vec2, beside: Beside) -> impl Bundle {
         },
         TextLayout::no_wrap(),
         TextShadow {
-            offset: Vec2::splat(look.word_shade_px.0),
-            color: Color::BLACK.with_alpha(look.word_shade.0),
+            offset: Vec2::splat(look.word_shade_px.0.0),
+            color: Color::BLACK.with_alpha(look.word_shade.0.0),
         },
         Node {
             position_type: PositionType::Absolute,
@@ -93,11 +93,11 @@ fn word(fonts: &UiFonts, px: f32, place: Vec2, beside: Beside) -> impl Bundle {
 }
 
 fn ink(tone: f32) -> Color {
-    look::get().ink.toned(tone)
+    look::get().ink.0.toned(tone)
 }
 
 fn amber(tone: f32) -> Color {
-    look::get().amber.toned(tone)
+    look::get().amber.0.toned(tone)
 }
 
 /// The display without a tank, for the tests that lay the HUD out: the card of the widest shipped

@@ -21,7 +21,7 @@ use crate::flow::{Flow, FlowScoped};
 use crate::kind::Kind;
 use crate::sight::SightMode;
 use crate::sim_tick::SIM_STEP;
-use crate::spec::{FireMechanism, RecoilSpec};
+use crate::spec::FireMechanism;
 use crate::tank::{Controlled, Muzzle, TankRoot, Weapon, WeaponIndex, controlled_one};
 use crate::vfx::ViewRng;
 
@@ -139,9 +139,9 @@ struct Gun {
 impl Gun {
     fn of(fire: &FireShell, law: &GunMix) -> Self {
         Self {
-            size: (fire.blast.energy_j / law.blast_j.0).cbrt(),
-            bore: fire.caliber / law.bore_m.0,
-            speed: fire.speed / law.speed_mps.0,
+            size: (fire.blast.energy_j / law.blast_j.0.0).cbrt(),
+            bore: fire.caliber / law.bore_m.0.0,
+            speed: fire.speed / law.speed_mps.0.0,
             brake: fire.blast.brake,
         }
     }
@@ -149,13 +149,13 @@ impl Gun {
     /// What anyone hears of it.
     fn report(&self, law: &GunMix, hands: &mut Hands) -> Vec<Voice> {
         let mut edge = hands.voice(Layer::Edge, |clips| &mut clips.crack, law.edge.0, self.bore);
-        edge.level *= self.speed.powf(law.edge_sharpens.0);
+        edge.level *= self.speed.powf(law.edge_sharpens.0.0);
         let mut voices = vec![edge];
         if self.brake {
             let slap = law.slap.0;
             voices.push(hands.voice(Layer::Edge, |clips| &mut clips.slap, slap, self.size));
         }
-        let sizes @ [small, middle, big] = law.shot_sizes.0;
+        let sizes @ [small, middle, big] = law.shot_sizes.0.map(|size| size.0);
         let [of_small, of_middle, of_big] = shares(self.size, sizes);
         let bodies: [(f32, f32, fn(&mut Clips) -> &mut Takes); 3] = [
             (of_small, small, |clips| &mut clips.shot_small),
@@ -188,7 +188,7 @@ impl Gun {
             law.run_out.0,
             self.size,
         );
-        runs.speed *= law.run_out_lasts_s.0 / back_s;
+        runs.speed *= law.run_out_lasts_s.0.0 / back_s;
         let mut opens = hands.voice(
             Layer::Breech,
             |clips| &mut clips.breech_open,
@@ -197,7 +197,7 @@ impl Gun {
         );
         opens.after_s = back_s;
         let mut lands = hands.voice(Layer::Case, |clips| &mut clips.case, law.case.0, self.bore);
-        lands.after_s = back_s + law.case_lands_after_s.0;
+        lands.after_s = back_s + law.case_lands_after_s.0.0;
         [runs, opens, lands]
     }
 }
@@ -238,12 +238,12 @@ fn on_shot(
     let Some(source) = fire.shooter.filter(|source| player.fired(source)) else {
         let distance_m = fire.origin.distance(player.ears());
         let told_after_s = fire.catch_up_ticks as f32 * SIM_STEP.dt();
-        let arrives_s = (distance_m / law.sound_speed_mps.0 - told_after_s).max(0.0);
+        let arrives_s = (distance_m / law.sound_speed_mps.0.0 - told_after_s).max(0.0);
         for mut voice in report {
             voice.after_s += arrives_s;
             let place = (
                 Transform::from_translation(fire.origin),
-                sample_effects![law.placed(), dulled(mix().air_dulls_hz_m.0 / distance_m)],
+                sample_effects![law.placed(), dulled(mix().air_dulls_hz_m.0.0 / distance_m)],
             );
             hands.play(voice, place);
         }
@@ -257,11 +257,7 @@ fn on_shot(
         .find(|(_, slot, tank)| slot.0 == source.weapon && tank.0 == source.tank)
         .expect("the player's own tank holds the weapon it fired");
     // A fixed barrel has no run-out to hear, nor the breech that a run-out opens.
-    let back_s = (weapon.recoil.as_ref()).map(|recoil: &RecoilSpec| {
-        (recoil.back_after_s())
-            .expect("a sheet whose spring never brings the barrel home is refused")
-    });
-    let breech = back_s.map(|back_s| gun.at_the_breech(back_s, law, &mut hands));
+    let breech = (weapon.recoil).map(|recoil| gun.at_the_breech(recoil.home_s, law, &mut hands));
     for voice in (report.into_iter().chain([hull])).chain(breech.into_iter().flatten()) {
         match voice.layer {
             Layer::Edge | Layer::Shot => {
@@ -315,7 +311,7 @@ fn pass_by(
         if source.is_some_and(|source| player.fired(source)) {
             continue;
         }
-        let (heading, sound) = (place.forward(), law.sound_speed_mps.0);
+        let (heading, sound) = (place.forward(), law.sound_speed_mps.0.0);
         let ears = player.ears();
         let Some(heard) = Crack::of(place.translation, heading, round.speed(), ears, sound) else {
             continue;
@@ -328,7 +324,7 @@ fn pass_by(
             continue;
         };
         hands.commands.entity(entity).remove::<Nearing>();
-        let falls = (heard.distance_m / law.passing_within_m.0).powf(-law.passing_falls.0);
+        let falls = (heard.distance_m / law.passing_within_m.0.0).powf(-law.passing_falls.0.0);
         // One that has just glanced off never flew the path that its new heading draws behind it.
         if was.distance(*heading) > GLANCED || falls < db_to_amp(CRACK_LOST_DB) {
             continue;
@@ -337,12 +333,12 @@ fn pass_by(
             Layer::Passing,
             |clips| &mut clips.passing,
             law.passing.0,
-            round.caliber() / law.bore_m.0,
+            round.caliber() / law.bore_m.0.0,
         );
         crack.after_s = (heard.distance_m / sound - heard.left_s_ago).max(0.0);
         let place = (
             Transform::from_translation(heard.from),
-            sample_effects![placed(law.passing_within_m.0, law.passing_falls.0)],
+            sample_effects![placed(law.passing_within_m.0.0, law.passing_falls.0.0)],
         );
         hands.play(crack, place);
     }
@@ -390,8 +386,8 @@ mod tests {
     use crate::track::sim::TankTransmission;
 
     /// A tank of the first shipped kind at the origin, the player's own if `own`; and of its first
-    /// gun that runs back, a round and the spring.
-    fn tank(studio: &mut Studio, own: bool) -> (Entity, Round, RecoilSpec) {
+    /// gun that runs back, a round and the seconds until it is home.
+    fn tank(studio: &mut Studio, own: bool) -> (Entity, Round, f32) {
         let world = studio.app.world_mut();
         let kind = (world.resource::<Lineup>().kinds())
             .next()
@@ -402,24 +398,25 @@ mod tests {
             .map(|(name, spec)| Weapon::of_sheet(sheet, name, spec).unwrap())
             .find(|weapon| weapon.recoil.is_some())
             .expect("a shipped tank has a gun that runs back");
-        let (round, spring) = (weapon.rounds[0].round, weapon.recoil.unwrap());
+        let (round, home_s) = (weapon.rounds[0].round, weapon.recoil.unwrap().home_s);
         let gearbox = TankTransmission::from_spec(kind.drivetrain().trans());
         let tank = (world.spawn((kind, gearbox, GlobalTransform::IDENTITY))).id();
         if own {
             world.entity_mut(tank).insert(Controlled);
         }
         world.spawn((Muzzle, WeaponIndex(0), TankRoot(tank), weapon));
-        (tank, round, spring)
+        (tank, round, home_s)
     }
 
-    /// That tank fires from `muzzle` along -Z, with `change` made to the shot. The gun's spring.
+    /// That tank fires from `muzzle` along -Z, with `change` made to the shot. The seconds until
+    /// its gun is home.
     fn fire(
         studio: &mut Studio,
         own: bool,
         muzzle: Vec3,
         change: impl FnOnce(&mut FireShell),
-    ) -> RecoilSpec {
-        let (tank, round, spring) = tank(studio, own);
+    ) -> f32 {
+        let (tank, round, home_s) = tank(studio, own);
         let mut shot = FireShell::of_round(
             &round,
             muzzle,
@@ -436,7 +433,7 @@ mod tests {
         );
         change(&mut shot);
         studio.app.world_mut().trigger(shot);
-        spring
+        home_s
     }
 
     /// A player turns toward the gun they hear: it stands where its muzzle is. A shot told of too
@@ -463,7 +460,7 @@ mod tests {
     /// counts the news twice, fails.
     #[test]
     fn a_far_gun_is_heard_when_its_sound_arrives() {
-        let sound = mix().gun.sound_speed_mps.0;
+        let sound = mix().gun.sound_speed_mps.0.0;
         // Fixture: a second away, told of 4 ticks late.
         let late = 4;
         let left_s = 1.0 - f32::from(late as u16) * SIM_STEP.dt();
@@ -512,7 +509,7 @@ mod tests {
             "{inside} against {out}, not {as_loud}"
         );
 
-        let sound = mix().gun.sound_speed_mps.0;
+        let sound = mix().gun.sound_speed_mps.0.0;
         let mut studio = Studio::sounding(0);
         fire(&mut studio, false, Vec3::NEG_Z * 0.5 * sound, |_| {});
         studio.roll(0.4);
@@ -529,7 +526,7 @@ mod tests {
         let first_heard = |own, view| {
             let mut studio = Studio::sounding(100);
             studio.app.insert_resource(view);
-            let spring = fire(&mut studio, own, Vec3::NEG_X * 5.0, |_| {});
+            let home_s = fire(&mut studio, own, Vec3::NEG_X * 5.0, |_| {});
             let elapsed = |studio: &Studio| studio.app.world().resource::<Time>().elapsed_secs();
             let fired = elapsed(&studio);
             let ears = peaks(&studio.roll(0.2));
@@ -542,17 +539,11 @@ mod tests {
                     first.entry(*layer).or_insert(after_s);
                 }
             }
-            (ears, first, spring)
+            (ears, first, home_s)
         };
         let ([left, right], ..) = first_heard(true, SightMode::ThirdPerson);
         assert!(left > 1.1 * right, "{left}, {right}");
-        let ([left, right], first, spring) = first_heard(true, SightMode::Gunner);
-        // The barrel as the simulation steps it, until it is less than a millimetre from battery.
-        let (mut back, mut home_s) = ((0.0, spring.kick), 0.0);
-        while home_s == 0.0 || back.0 > 1e-3 {
-            back = spring.stepped(back.0, back.1, SIM_STEP.dt());
-            home_s += SIM_STEP.dt();
-        }
+        let ([left, right], first, home_s) = first_heard(true, SightMode::Gunner);
         assert!(
             left > 0.0 && (left / right - 1.0).abs() < 1e-3,
             "{left}, {right}"
@@ -560,7 +551,7 @@ mod tests {
         assert!(first.contains_key(&Layer::Hull) && first.contains_key(&Layer::RunOut));
         for (layer, due_s) in [
             (Layer::Breech, home_s),
-            (Layer::Case, home_s + mix().gun.case_lands_after_s.0),
+            (Layer::Case, home_s + mix().gun.case_lands_after_s.0.0),
         ] {
             // Within a frame of the studio's, 21 ms.
             let late_s = first[&layer] - due_s;
@@ -626,8 +617,8 @@ mod tests {
                 .collect::<HashSet<_>>()
         };
         let law = &mix().gun;
-        for (size, body) in (law.shot_sizes.0.into_iter()).zip(["small", "middle", "big"]) {
-            let energy_j = law.blast_j.0 * size.powi(3);
+        for (size, body) in (law.shot_sizes.0.iter()).zip(["small", "middle", "big"]) {
+            let energy_j = law.blast_j.0.0 * size.0.powi(3);
             let of = |brake| pieces(&move |shot| shot.blast = MuzzleBlast { energy_j, brake });
             assert_eq!(of(false), HashSet::from(["edge", body, "land"]));
             assert_eq!(of(true), HashSet::from(["edge", "slap", body, "land"]));
@@ -685,7 +676,7 @@ mod tests {
     #[test]
     fn a_matchs_guns_end_with_it() {
         let mut studio = Studio::sounding(100);
-        let sound = mix().gun.sound_speed_mps.0;
+        let sound = mix().gun.sound_speed_mps.0.0;
         for away_s in [0.0, 0.5] {
             fire(&mut studio, false, Vec3::NEG_Z * away_s * sound, |_| {});
         }

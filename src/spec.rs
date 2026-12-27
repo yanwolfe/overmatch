@@ -10,6 +10,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+use crate::checked::{Amount, Positive};
 use crate::damage::{
     Capability, ControlStaffing, CrewStation, FunctionRole, GradedGroup, Group, Member,
     ModuleSupply, Part, Requirement,
@@ -753,37 +754,6 @@ impl WeaponSpec {
                     .into(),
             );
         }
-        if let Some(recoil) = &self.recoil {
-            let stop = recoil.max_length.0;
-            if !stop.is_finite() || stop <= 0.0 {
-                return Err(format!(
-                    "recoil.max_length must be finite and > 0 m (got {stop}) — the stop bounds the \
-                     barrel's stroke"
-                ));
-            }
-            // The live spring integrates all three every tick ([`RecoilSpec::stepped`]): a kick of
-            // zero is a recoiling barrel that never moves (omit `barrel` instead), no stiffness
-            // never returns it to battery, and a NaN in any of them is a NaN barrel pose.
-            for (field, value, floor_is_legal) in [
-                ("kick", recoil.kick, false),
-                ("stiffness", recoil.stiffness, false),
-                ("damping", recoil.damping, true),
-            ] {
-                if !value.is_finite() || value < 0.0 || (value == 0.0 && !floor_is_legal) {
-                    let domain = if floor_is_legal { ">= 0" } else { "> 0" };
-                    return Err(format!(
-                        "recoil.{field} must be finite and {domain} (got {value})"
-                    ));
-                }
-            }
-            if recoil.back_after_s().is_none() {
-                return Err(format!(
-                    "recoil: a spring of stiffness {} and damping {} has not brought the barrel \
-                     home {HOME_WITHIN_S} s after a shot — more stiffness, or less damping",
-                    recoil.stiffness, recoil.damping
-                ));
-            }
-        }
         match &self.feed {
             Feed::Shells { stowage, racks } => check_shells(stowage, racks, self),
             Feed::Belts { .. } => Ok(()),
@@ -852,19 +822,53 @@ impl WeaponSpecFile {
 }
 
 /// A weapon's procedural barrel recoil: a 1-DOF damped spring along the bore, between two stops.
-#[derive(Deserialize, Clone, Copy)]
-#[serde(deny_unknown_fields)]
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(try_from = "RecoilFile")]
 pub struct RecoilSpec {
     /// Backward impulse on firing (m/s along −bore). Higher = harder, longer kick.
     pub kick: f32,
     /// Spring stiffness pulling the barrel back to battery. Lower = longer stroke + slower return.
-    pub stiffness: f32,
+    stiffness: f32,
     /// Damping; slightly underdamped lets the barrel lumber home with a small settle.
-    pub damping: f32,
-    /// The recoil stop: the farthest the barrel travels back from battery, in METRES, the buffer's
-    /// mechanical limit. No run of kicks carries the barrel past it ([`Self::stepped`]), so
-    /// `validate()` refuses a stop that is not finite and positive.
-    pub max_length: Sourced<f32>,
+    damping: f32,
+    /// The recoil stop: the farthest the barrel travels back from battery (m), the buffer's
+    /// mechanical limit. No run of kicks carries the barrel past it ([`Self::stepped`]).
+    pub max_length: f32,
+    /// Seconds from a shot until the barrel is home again.
+    pub(crate) home_s: f32,
+}
+
+/// The recoil as a sheet states it. A barrel that is not to move has no `barrel` in the sheet, so a
+/// kick of 0 is refused.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecoilFile {
+    kick: Positive,
+    stiffness: Positive,
+    damping: Amount,
+    max_length: Sourced<Positive>,
+}
+
+impl TryFrom<RecoilFile> for RecoilSpec {
+    type Error = String;
+
+    fn try_from(file: RecoilFile) -> Result<Self, Self::Error> {
+        let spring = Self {
+            kick: file.kick.0,
+            stiffness: file.stiffness.0,
+            damping: file.damping.0,
+            max_length: file.max_length.0.0,
+            home_s: 0.0,
+        };
+        let home_s = spring.back_after_s().ok_or_else(|| {
+            format!(
+                "a spring of stiffness {} and damping {} has not brought the barrel home \
+                 {HOME_WITHIN_S} s after a shot — more stiffness, or less damping",
+                spring.stiffness, spring.damping
+            )
+        })?;
+        Ok(Self { home_s, ..spring })
+    }
 }
 
 /// Resolution: a barrel this near battery is home to the eye. A spring that only creeps back would
@@ -888,16 +892,25 @@ impl RecoilSpec {
         // so no run of kicks carries it past either mechanical stop.
         if offset < 0.0 {
             (0.0, 0.0)
-        } else if offset > self.max_length.0 {
-            (self.max_length.0, 0.0)
+        } else if offset > self.max_length {
+            (self.max_length, 0.0)
         } else {
             (offset, velocity)
         }
     }
 
-    /// Seconds from a shot until the barrel is home again; `None` if [`HOME_WITHIN_S`] is not
-    /// enough, which no sheet that loads has.
-    pub(crate) fn back_after_s(&self) -> Option<f32> {
+    #[cfg(test)]
+    pub(crate) fn of(kick: f32, stiffness: f32, damping: f32, max_length: f32) -> Self {
+        let file = RecoilFile {
+            kick: Positive(kick),
+            stiffness: Positive(stiffness),
+            damping: Amount(damping),
+            max_length: Sourced(Positive(max_length)),
+        };
+        file.try_into().unwrap()
+    }
+
+    fn back_after_s(&self) -> Option<f32> {
         let dt = SIM_STEP.dt();
         let (mut offset, mut velocity) = (0.0, self.kick);
         (1..=(HOME_WITHIN_S / dt) as u32).find_map(|tick| {
@@ -3156,32 +3169,6 @@ TankSpec(
         );
     }
 
-    /// `validate()` refuses a recoil stop that is not a finite positive length, naming the weapon.
-    /// [`RecoilSpec::stepped`] holds the barrel at the stop: a NaN stop compares false and never
-    /// holds, an infinite one bounds nothing, and one at or ahead of battery leaves no stroke. A
-    /// mutant that drops any arm of the check loads these.
-    #[test]
-    fn validate_rejects_a_recoil_stop_that_is_not_a_positive_length() {
-        for stop in [0.0, -0.1, f32::NAN, f32::INFINITY] {
-            let mut spec = fixture();
-            spec.weapons
-                .get_mut("Cannon")
-                .and_then(|weapon| weapon.recoil.as_mut())
-                .expect("the fixture's cannon recoils")
-                .max_length = Sourced(stop);
-            let err = spec.validate().unwrap_err().to_string();
-            assert!(
-                err.contains("Cannon") && err.contains("max_length"),
-                "stop {stop}: {err}"
-            );
-        }
-        assert!(fixture().validate().is_ok(), "the fixture's own stop loads");
-    }
-
-    /// `validate()` refuses a recoil spring the live barrel cannot integrate, naming the weapon and
-    /// the field: [`RecoilSpec::stepped`] steps kick, stiffness and damping every tick, so a NaN is
-    /// a NaN barrel pose, a zero kick or stiffness a barrel that never moves or never returns. A
-    /// zero damping is an undamped spring and loads.
     /// The main bore is resolved by finding THE `Primary` weapon (`tank::spawn`'s rig, `command`,
     /// `crew_sweep`); a sheet with two would bind whichever the map yields first. A mutant that
     /// drops the count lets the second one load and be ignored.
@@ -3215,53 +3202,25 @@ TankSpec(
         );
     }
 
+    /// The crew's work at the breech is heard when the barrel is home, so a spring that creeps back
+    /// for ever does not load. Mutants: a tick more or less, a search without an end.
     #[test]
-    fn validate_rejects_a_recoil_spring_it_cannot_integrate() {
-        type Mutate = fn(&mut RecoilSpec, f32);
-        let fields: [(&str, Mutate); 3] = [
-            ("kick", |recoil, value| recoil.kick = value),
-            ("stiffness", |recoil, value| recoil.stiffness = value),
-            ("damping", |recoil, value| recoil.damping = value),
-        ];
-        for (field, mutate) in fields {
-            let bad: &[f32] = if field == "damping" {
-                &[-1.0, f32::NAN, f32::INFINITY]
-            } else {
-                &[0.0, -1.0, f32::NAN, f32::INFINITY]
-            };
-            for &value in bad {
-                let mut spec = fixture();
-                mutate(
-                    spec.weapons
-                        .get_mut("Cannon")
-                        .and_then(|weapon| weapon.recoil.as_mut())
-                        .expect("the fixture's cannon recoils"),
-                    value,
-                );
-                let err = spec.validate().unwrap_err().to_string();
-                assert!(
-                    err.contains("Cannon") && err.contains(&format!("recoil.{field}")),
-                    "{field} {value}: {err}"
-                );
-            }
+    fn a_barrel_comes_home_or_does_not_load() {
+        let recoil = |stiffness: f32| {
+            let max_length = r#"(0.5, Fixture("fixture"))"#;
+            ron::de::from_str::<RecoilSpec>(&format!(
+                "(kick: 10.0, stiffness: {stiffness:?}, damping: 30.0, max_length: {max_length})"
+            ))
+        };
+        let spring = recoil(90.0).unwrap();
+        let (mut offset, mut velocity, mut home_s) = (0.0, spring.kick, 0.0);
+        while home_s == 0.0 || offset >= HOME_M {
+            (offset, velocity) = spring.stepped(offset, velocity, SIM_STEP.dt());
+            home_s += SIM_STEP.dt();
         }
-        let mut undamped = fixture();
-        undamped
-            .weapons
-            .get_mut("Cannon")
-            .and_then(|weapon| weapon.recoil.as_mut())
-            .expect("the fixture's cannon recoils")
-            .damping = 0.0;
-        assert!(undamped.validate().is_ok(), "an undamped spring loads");
-        // A spring that only creeps home loads as long as it gets there.
-        for (stiffness, loads) in [(90.0, true), (0.1, false)] {
-            let mut creeping = fixture();
-            let recoil = (creeping.weapons.get_mut("Cannon"))
-                .and_then(|weapon| weapon.recoil.as_mut())
-                .expect("the fixture's cannon recoils");
-            (recoil.stiffness, recoil.damping) = (stiffness, 30.0);
-            assert_eq!(creeping.validate().is_ok(), loads, "stiffness {stiffness}");
-        }
+        assert!((spring.home_s - home_s).abs() < 0.5 * SIM_STEP.dt());
+        let creeps = recoil(0.1).unwrap_err().to_string();
+        assert!(creeps.contains("stiffness 0.1"), "{creeps}");
     }
 
     /// A hull that made a shot louder, or by a NaN, would shut the crew's ears for good.

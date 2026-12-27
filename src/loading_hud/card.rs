@@ -76,7 +76,7 @@ fn root() -> impl Bundle {
 fn root_node(size: Vec2) -> Node {
     Node {
         position_type: PositionType::Absolute,
-        bottom: Val::Px(look::get().card.bottom_px.0),
+        bottom: Val::Px(look::get().card.bottom_px.0.0),
         width: Val::Px(size.x),
         height: Val::Px(size.y),
         ..default()
@@ -95,7 +95,7 @@ pub(super) fn spawn(mut commands: Commands) {
 /// The top of the block on any tank, from the bottom of the screen (UI pixels): another readout in
 /// its corner stands over it.
 pub(crate) fn top_px() -> f32 {
-    look::get().card.bottom_px.0 + height(true)
+    look::get().card.bottom_px.0.0 + height(true)
 }
 
 /// The root in its place: the card in the middle outside, the block's end at the right in the sight,
@@ -103,7 +103,7 @@ pub(crate) fn top_px() -> f32 {
 fn place(root: &Node, mode: SightMode, width: f32) -> Node {
     let (left, right, margin) = match mode {
         SightMode::ThirdPerson => (Val::Percent(50.0), Val::Auto, -width / 2.0),
-        SightMode::Gunner => (Val::Auto, Val::Px(look::get().card.side_px.0), 0.0),
+        SightMode::Gunner => (Val::Auto, Val::Px(look::get().card.side_px.0.0), 0.0),
     };
     Node {
         left,
@@ -115,8 +115,8 @@ fn place(root: &Node, mode: SightMode, width: f32) -> Node {
 
 fn height(belts: bool) -> f32 {
     let look = look::get();
-    let bars = look.bars.over_px.0 + look.bars.height_px.0 + look.bars.rim_px.0;
-    look.card.height_px.0 + if belts { bars } else { 0.0 }
+    let bars = look.bars.over_px.0.0 + look.bars.height_px.0.0 + look.bars.rim_px.0.0;
+    look.card.height_px.0.0 + if belts { bars } else { 0.0 }
 }
 
 /// How the ready places of a gun are piled up.
@@ -139,7 +139,7 @@ impl Pile {
 
     fn width(&self) -> f32 {
         let look = &look::get().pile;
-        f32::from(self.columns) * look.column_px.0 + look.beside_px.0
+        f32::from(self.columns) * look.column_px.0.0 + look.beside_px.0.0
     }
 
     fn drawn(&self) -> u16 {
@@ -157,9 +157,9 @@ impl Pile {
     /// filled last and emptied first.
     fn place(&self, at: u16) -> Vec2 {
         let (column, row) = (self.columns - 1 - at / self.rows, at % self.rows);
-        let height = look::get().card.height_px.0;
+        let height = look::get().card.height_px.0.0;
         Vec2::new(
-            pictures::shell_half_length() + f32::from(column) * look::get().pile.column_px.0,
+            pictures::shell_half_length() + f32::from(column) * look::get().pile.column_px.0.0,
             height * (1.0 - (f32::from(row) + 0.5) / f32::from(self.rows)),
         )
     }
@@ -240,11 +240,11 @@ impl Block<'_> {
     fn width(&self) -> f32 {
         let look = &look::get().card;
         let kinds = self.kinds.len().max(look.least_kinds.0.get());
-        kinds as f32 * look.cell_px.0 + 2.0 * look.inset_px.0
+        kinds as f32 * look.cell_px.0.0 + 2.0 * look.inset_px.0.0
     }
 
     fn size(&self) -> Vec2 {
-        let aside = |pile: &Pile| look::get().pile.gap_px.0 + pile.width();
+        let aside = |pile: &Pile| look::get().pile.gap_px.0.0 + pile.width();
         let width = self.width() + self.pile.as_ref().map_or(0.0, aside);
         Vec2::new(width, height(self.belts > 0))
     }
@@ -274,7 +274,7 @@ fn centred(middle: Vec2, size: Vec2) -> Node {
 /// The height above the card's foot at which a shell's icon ends.
 fn base_px() -> f32 {
     let look = &look::get().card;
-    look.icon_at_px.0.y + look.filled_px.0 / 2.0
+    look.icon_at_px.0.0.y + look.filled_px.0.0 / 2.0
 }
 
 fn spawn_card(
@@ -285,8 +285,8 @@ fn spawn_card(
     pictures: &Pictures,
 ) {
     let look = &look::get().card;
-    let (icon_px, icon_at) = (look.icon_px.0, look.icon_at_px.0);
-    let row = kinds.len() as f32 * look.cell_px.0;
+    let (icon_px, icon_at) = (look.icon_px.0.0, look.icon_at_px.0.0);
+    let row = kinds.len() as f32 * look.cell_px.0.0;
     block
         .spawn((
             Node {
@@ -294,17 +294,17 @@ fn spawn_card(
                 left: Val::ZERO,
                 bottom: Val::ZERO,
                 width: Val::Px(width),
-                height: Val::Px(look.height_px.0),
-                border_radius: BorderRadius::all(Val::Px(look.inset_px.0)),
+                height: Val::Px(look.height_px.0.0),
+                border_radius: BorderRadius::all(Val::Px(look.inset_px.0.0)),
                 ..default()
             },
-            BackgroundColor(look.backing.toned(look.backing_tone.0)),
+            BackgroundColor(look.backing.0.toned(look.backing_tone.0.0)),
         ))
         .with_children(|card| {
             for (kind, &round) in kinds.iter().enumerate() {
                 let icon = (pictures.kinds.get(round))
                     .expect("a picture is painted for every round of the lineup");
-                let cell = Vec2::new((width - row) / 2.0 + kind as f32 * look.cell_px.0, 0.0);
+                let cell = Vec2::new((width - row) / 2.0 + kind as f32 * look.cell_px.0.0, 0.0);
                 card.spawn((
                     Part::Kind(kind, KindPart::Icon),
                     ImageNode::new(icon.clone()),
@@ -317,7 +317,7 @@ fn spawn_card(
                     Node {
                         position_type: PositionType::Absolute,
                         left: Val::Px(cell.x + icon_at.x - icon_px.x / 2.0),
-                        bottom: Val::Px(look.height_px.0 - foot),
+                        bottom: Val::Px(look.height_px.0.0 - foot),
                         width: Val::Px(icon_px.x),
                         overflow: Overflow::clip(),
                         ..default()
@@ -335,20 +335,20 @@ fn spawn_card(
                 ));
                 card.spawn((
                     Part::Kind(kind, KindPart::Level),
-                    centred(Vec2::new(cell.x + icon_at.x, base_px()), look.level_px.0),
+                    centred(Vec2::new(cell.x + icon_at.x, base_px()), look.level_px.0.0),
                     BackgroundColor(ink(1.0)),
                 ));
                 card.spawn((
                     Part::Kind(kind, KindPart::Mark),
                     ImageNode::new(pictures.mark[0].clone()),
-                    centred(cell + look.mark_at_px.0, pictures::mark_size()),
+                    centred(cell + look.mark_at_px.0.0, pictures::mark_size()),
                 ));
                 card.spawn((
                     Part::Kind(kind, KindPart::Key),
                     word(
                         fonts,
-                        look.key_px.0,
-                        cell + look.key_at_px.0,
+                        look.key_px.0.0,
+                        cell + look.key_at_px.0.0,
                         Beside::Middle,
                     ),
                 ));
@@ -356,8 +356,8 @@ fn spawn_card(
                     Part::Kind(kind, KindPart::Count),
                     word(
                         fonts,
-                        look.count_px.0,
-                        cell + look.count_at_px.0,
+                        look.count_px.0.0,
+                        cell + look.count_at_px.0.0,
                         Beside::Right,
                     ),
                 ));
@@ -372,11 +372,11 @@ fn spawn_pile(
     pile: &Pile,
     pictures: &Pictures,
 ) {
-    let (look, height) = (&look::get().pile, look::get().card.height_px.0);
+    let (look, height) = (&look::get().pile, look::get().card.height_px.0.0);
     block
         .spawn(Node {
             position_type: PositionType::Absolute,
-            left: Val::Px(width + look.gap_px.0),
+            left: Val::Px(width + look.gap_px.0.0),
             bottom: Val::ZERO,
             width: Val::Px(pile.width()),
             height: Val::Px(height),
@@ -391,23 +391,23 @@ fn spawn_pile(
                     centred(pile.place(place), size),
                 ));
             }
-            let aside = pile.width() - look.beside_px.0;
-            let foot = height - look.number_px.0 / 2.0;
+            let aside = pile.width() - look.beside_px.0.0;
+            let foot = height - look.number_px.0.0 / 2.0;
             room.spawn((
                 Part::Pile(PilePart::Ready),
                 word(
                     fonts,
-                    look.number_px.0,
+                    look.number_px.0.0,
                     Vec2::new(aside, foot),
                     Beside::Right,
                 ),
             ));
-            let head = look.seconds_px.0 / 2.0;
+            let head = look.seconds_px.0.0 / 2.0;
             room.spawn((
                 Part::Pile(PilePart::Refill),
                 word(
                     fonts,
-                    look.seconds_px.0,
+                    look.seconds_px.0.0,
                     Vec2::new(aside, head),
                     Beside::Right,
                 ),
@@ -420,8 +420,8 @@ fn spawn_bars(block: &mut ChildSpawnerCommands, fonts: &UiFonts, width: f32, bel
         return;
     }
     let look = &look::get().bars;
-    let step = look.length_px.0 + look.gap_px.0;
-    let row = belts as f32 * step - look.gap_px.0;
+    let step = look.length_px.0.0 + look.gap_px.0.0;
+    let row = belts as f32 * step - look.gap_px.0.0;
     let whole = Node {
         position_type: PositionType::Absolute,
         height: Val::Percent(100.0),
@@ -433,14 +433,14 @@ fn spawn_bars(block: &mut ChildSpawnerCommands, fonts: &UiFonts, width: f32, bel
                 Part::Belt(belt, BeltPart::Edge),
                 Node {
                     position_type: PositionType::Absolute,
-                    left: Val::Px((width - row) / 2.0 + belt as f32 * step - look.rim_px.0),
+                    left: Val::Px((width - row) / 2.0 + belt as f32 * step - look.rim_px.0.0),
                     top: Val::ZERO,
-                    width: Val::Px(look.length_px.0 + 2.0 * look.rim_px.0),
-                    height: Val::Px(look.height_px.0 + 2.0 * look.rim_px.0),
-                    border: UiRect::all(Val::Px(look.rim_px.0)),
+                    width: Val::Px(look.length_px.0.0 + 2.0 * look.rim_px.0.0),
+                    height: Val::Px(look.height_px.0.0 + 2.0 * look.rim_px.0.0),
+                    border: UiRect::all(Val::Px(look.rim_px.0.0)),
                     ..default()
                 },
-                BackgroundColor(Color::BLACK.with_alpha(look.rim.0)),
+                BackgroundColor(Color::BLACK.with_alpha(look.rim.0.0)),
             ))
             .with_children(|bar| {
                 bar.spawn((
@@ -448,17 +448,17 @@ fn spawn_bars(block: &mut ChildSpawnerCommands, fonts: &UiFonts, width: f32, bel
                         width: Val::Percent(100.0),
                         ..whole.clone()
                     },
-                    BackgroundColor(ink(look.spent.0)),
+                    BackgroundColor(ink(look.spent.0.0)),
                 ));
                 bar.spawn((Part::Belt(belt, BeltPart::Rounds), whole.clone()));
                 bar.spawn((Part::Belt(belt, BeltPart::Change), whole.clone()));
             });
     }
     let beside = Vec2::new(
-        (width + row) / 2.0 + look.spare_gap_px.0,
-        look.rim_px.0 + look.height_px.0 / 2.0,
+        (width + row) / 2.0 + look.spare_gap_px.0.0,
+        look.rim_px.0.0 + look.height_px.0.0 / 2.0,
     );
-    let words = word(fonts, look.spare_px.0, beside, Beside::Right);
+    let words = word(fonts, look.spare_px.0.0, beside, Beside::Right);
     block.spawn((Part::Spare, words));
 }
 
@@ -610,9 +610,9 @@ fn shown<'a>(
             let look = &look::get().bars;
             let units = spare.expect(FITTED);
             let tone = if units > 0 {
-                look.spare.0
+                look.spare.0.0
             } else {
-                look.no_spare.0
+                look.no_spare.0.0
             };
             Some(Shown::Words(format!("+{units}"), ink(tone)))
         }
@@ -628,27 +628,27 @@ fn shown_kind<'a>(
     let look = &look::get().card;
     let stands = Stands::of(gun, kind);
     let filled = match stands {
-        Stands::Moving(progress) => Some(look.filled_px.0 * progress),
+        Stands::Moving(progress) => Some(look.filled_px.0.0 * progress),
         _ => None,
     };
     Some(match part {
         KindPart::Icon => Shown::Tinted(Color::WHITE.with_alpha(match stands {
             Stands::InGun => 1.0,
-            Stands::Idle => look.idle_icon.0,
-            Stands::Next | Stands::Moving(_) => look.waiting_icon.0,
-            Stands::RanOut => look.gone_icon.0,
+            Stands::Idle => look.idle_icon.0.0,
+            Stands::Next | Stands::Moving(_) => look.waiting_icon.0.0,
+            Stands::RanOut => look.gone_icon.0.0,
         })),
         KindPart::Key => {
             let tone = match stands {
-                Stands::RanOut => look.gone_count.0,
-                _ => look.key.0,
+                Stands::RanOut => look.gone_count.0.0,
+                _ => look.key.0.0,
             };
             Shown::Words((kind + 1).to_string(), ink(tone))
         }
         KindPart::Count => {
             let tone = match stands {
-                Stands::RanOut => look.gone_count.0,
-                Stands::Idle => look.idle_count.0,
+                Stands::RanOut => look.gone_count.0.0,
+                Stands::Idle => look.idle_count.0.0,
                 Stands::InGun | Stands::Moving(_) | Stands::Next => 1.0,
             };
             Shown::Words(gun.supply.left()[kind].to_string(), ink(tone))
@@ -663,10 +663,10 @@ fn shown_kind<'a>(
         }
         KindPart::Filled => {
             // What the picture shows under the shell's foot.
-            let under = (look.icon_px.0.y - look.filled_px.0) / 2.0;
+            let under = (look.icon_px.0.0.y - look.filled_px.0.0) / 2.0;
             Shown::Uncovered(filled? + under)
         }
-        KindPart::Level => Shown::Hung(base_px() - filled? - look.level_px.0.y / 2.0),
+        KindPart::Level => Shown::Hung(base_px() - filled? - look.level_px.0.0.y / 2.0),
     })
 }
 
@@ -679,7 +679,7 @@ fn shown_pile<'a>(part: PilePart, gun: &MainGun, pictures: &'a Pictures) -> Opti
             let place = hidden + at;
             let fading = look::get().pile.fading.0;
             let fade = fading.get(usize::from(at)).filter(|_| hidden > 0);
-            let tint = Color::WHITE.with_alpha(*fade.unwrap_or(&1.0));
+            let tint = Color::WHITE.with_alpha(fade.map_or(1.0, |fade| fade.0));
             let picture = &pictures.shell[usize::from(place >= ready)];
             (place < pile.places).then_some(Shown::Picture(picture, tint))
         }
@@ -697,17 +697,17 @@ fn shown_belt(part: BeltPart, belt: &Belt) -> Option<Shown<'static>> {
         BeltPart::Edge => Some(Shown::Edge(if belt.waits {
             amber(1.0)
         } else {
-            Color::BLACK.with_alpha(look.rim.0)
+            Color::BLACK.with_alpha(look.rim.0.0)
         })),
         BeltPart::Rounds => Some(Shown::Bar {
             from: 0.0,
             to: left,
             colour: ink(if !belt.can_fire {
-                look.silent.0
+                look.silent.0.0
             } else if belt.firing {
-                look.firing.0
+                look.firing.0.0
             } else {
-                look.idle.0
+                look.idle.0.0
             }),
         }),
         // A half-used belt is whole again all at once: until then the gun can fire it.
@@ -916,7 +916,10 @@ mod tests {
         let look = look::get();
         for places in 1..60 {
             let pile = Pile::of(places);
-            let room = Vec2::new(pile.width() - look.pile.beside_px.0, look.card.height_px.0);
+            let room = Vec2::new(
+                pile.width() - look.pile.beside_px.0.0,
+                look.card.height_px.0.0,
+            );
             let room = Rect::from_corners(Vec2::ZERO, room);
             let spots: Vec<_> = (0..pile.drawn()).map(|at| pile.place(at)).collect();
             for (at, spot) in spots.iter().enumerate() {

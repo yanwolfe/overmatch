@@ -29,6 +29,7 @@ use super::stand::OnStand;
 use super::yard::{RainMaterial, YardMaterial};
 use super::{Garage, Step};
 use crate::battle_mode::Lineup;
+use crate::checked::Span;
 use crate::flow::Flow;
 use crate::headless_test::warm_up::{name, paints, shown, under, warm};
 use crate::headless_test::{BOOT_DEADLINE, BOOT_LEASE, finish_plugins, headless_shell};
@@ -515,7 +516,7 @@ fn a_drag_on_the_bare_room_walks_the_eye_round_the_tank() {
             "the eye jumps to {at}"
         );
         // The file's plan.
-        let edge = |at: f32, span: room::Span| (at - span.low).abs().min((at - span.high).abs());
+        let edge = |at: f32, span: Span| (at - span.low).abs().min((at - span.high).abs());
         assert!(
             edge(at.x, walk.x.0).min(edge(-at.z, walk.y.0)) < ROUNDING,
             "{at} is off the walk's rectangle"

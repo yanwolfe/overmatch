@@ -2695,12 +2695,7 @@ mod tests {
 
     /// A `RecoilSpec` with the given kick (stiffness/damping/stop are irrelevant to the derive).
     fn recoil(kick: f32) -> RecoilSpec {
-        RecoilSpec {
-            kick,
-            stiffness: 100.0,
-            damping: 5.0,
-            max_length: crate::provenance::Sourced(0.5),
-        }
+        RecoilSpec::of(kick, 100.0, 5.0, 0.5)
     }
 
     /// Spawn a tank root with an `n`-slot `TankSim` plus a muzzle at `slot` whose `Weapon` carries

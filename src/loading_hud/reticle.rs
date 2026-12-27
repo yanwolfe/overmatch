@@ -95,9 +95,9 @@ pub(super) fn spawn(
         ))
         .id();
     let mut line = |px, beside| commands.spawn(word(&fonts, px, Vec2::ZERO, beside)).id();
-    let seconds = line(look.seconds_px.0, Beside::Left);
-    let range = line(look.range_px.0, Beside::Right);
-    let message = line(look.message_px.0, Beside::Middle);
+    let seconds = line(look.seconds_px.0.0, Beside::Left);
+    let range = line(look.range_px.0.0, Beside::Right);
+    let message = line(look.message_px.0.0, Beside::Middle);
     commands
         .spawn((
             FlowScoped(Flow::InMatch),
@@ -133,7 +133,7 @@ impl Stand {
         let look = &look::get().outside;
         Self {
             centre: Vec2::ZERO,
-            radius: look.radius.0 * size.factor(),
+            radius: look.radius.0.0 * size.factor(),
             look,
         }
     }
@@ -143,7 +143,7 @@ impl Stand {
         let look = &look::get().glass;
         Self {
             centre,
-            radius: look.radius.0 * radius,
+            radius: look.radius.0.0 * radius,
             look,
         }
     }
@@ -202,8 +202,9 @@ impl Canvas<'_, '_> {
             material.params = params;
         }
 
-        let aside = stand.radius + stand.look.words_gap_px.0;
-        let message_at = stand.radius * stand.look.message_at.0;
+        let aside = stand.radius + stand.look.words_gap_px.0.0;
+        let (right, down) = stand.look.message_at.0;
+        let message_at = stand.radius * Vec2::new(right.0, down.0);
         for (word, shown, at) in [
             (reticle.seconds, &frame.seconds, Vec2::new(-aside, 0.0)),
             (reticle.range, &frame.range, Vec2::new(aside, 0.0)),
@@ -273,8 +274,8 @@ fn draw(
     let outside = *mode == SightMode::ThirdPerson;
     let mut flare = 0.0;
     if outside {
-        stand.radius += look.kick_px.0 * (-last.since_shot / look.kick_secs.0).exp();
-        flare = (1.0 - last.since_ready / look.pop_secs.0).max(0.0);
+        stand.radius += look.kick_px.0.0 * (-last.since_shot / look.kick_secs.0.0).exp();
+        flare = (1.0 - last.since_ready / look.pop_secs.0.0).max(0.0);
     }
     reticle.last = Some(last);
     let frame = Frame {
@@ -318,7 +319,7 @@ impl Last {
 
 /// A part of the arc on the left, from 0 below to 1 above.
 fn on_the_left(place: &ArcLook, from: f32, to: f32, width: f32, colour: Color) -> Stretch {
-    let span = place.span_deg.0.to_radians();
+    let span = place.span_deg.0.0.to_radians();
     Stretch {
         from: PI + span * (from - 0.5),
         to: PI + span * (to - 0.5),
@@ -333,8 +334,8 @@ fn far_side(place: &ArcLook) -> Stretch {
         place,
         0.0,
         1.0,
-        place.track_px.0,
-        ink(look::get().far_side.0),
+        place.track_px.0.0,
+        ink(look::get().far_side.0.0),
     );
     Stretch {
         from: left.from - PI,
@@ -354,21 +355,21 @@ fn stretches(gun: &MainGun, place: &ArcLook, flare: f32, outside: bool) -> Vec<S
 /// faint as with nothing to load where the gun cannot fire.
 fn load_arc(gun: &MainGun, place: &ArcLook, flare: f32) -> Vec<Stretch> {
     let look = look::get();
-    let track = |tone: f32| on_the_left(place, 0.0, 1.0, place.track_px.0, ink(tone));
+    let track = |tone: f32| on_the_left(place, 0.0, 1.0, place.track_px.0.0, ink(tone));
     match gun.view.gun {
-        GunView::Empty => vec![track(look.faint.0)],
-        GunView::Loaded { .. } if !gun.can_fire => vec![track(look.faint.0)],
+        GunView::Empty => vec![track(look.faint.0.0)],
+        GunView::Loaded { .. } if !gun.can_fire => vec![track(look.faint.0.0)],
         GunView::Loaded { .. } => vec![Stretch {
-            width: place.track_px.0 + look.pop_px.0 * flare,
-            ..track(look.ready.0.lerp(1.0, flare))
+            width: place.track_px.0.0 + look.pop_px.0.0 * flare,
+            ..track(look.ready.0.0.lerp(1.0, flare))
         }],
         GunView::Loading {
             progress, fetching, ..
         } => {
-            let mut stretches = vec![track(look.track.0)];
+            let mut stretches = vec![track(look.track.0.0)];
             let mut done = |from: f32, to: f32, colour: Color| {
                 if to > from {
-                    stretches.push(on_the_left(place, from, to, place.filled_px.0, colour));
+                    stretches.push(on_the_left(place, from, to, place.filled_px.0.0, colour));
                 }
             };
             done(0.0, progress.min(fetching), amber(1.0));
@@ -383,15 +384,18 @@ fn load_arc(gun: &MainGun, place: &ArcLook, flare: f32) -> Vec<Stretch> {
 fn seconds(gun: &MainGun, place: &ArcLook) -> Word {
     let look = look::get();
     let (secs, slow, px, tone) = match gun.view.gun {
-        GunView::Loaded { next: Some(next) } if gun.can_fire => {
-            (Some(next.secs), next.fetched, place.next_px.0, look.next.0)
-        }
+        GunView::Loaded { next: Some(next) } if gun.can_fire => (
+            Some(next.secs),
+            next.fetched,
+            place.next_px.0.0,
+            look.next.0.0,
+        ),
         GunView::Loading {
             progress,
             fetching,
             secs,
-        } => (secs, progress < fetching, look.seconds_px.0, 1.0),
-        GunView::Loaded { .. } | GunView::Empty => (None, false, look.seconds_px.0, 1.0),
+        } => (secs, progress < fetching, look.seconds_px.0.0, 1.0),
+        GunView::Loaded { .. } | GunView::Empty => (None, false, look.seconds_px.0.0, 1.0),
     };
     Word {
         text: secs.map_or(String::new(), |secs| format!("{secs:.1}")),
@@ -404,8 +408,8 @@ fn range(metres: Option<f32>) -> Word {
     let look = look::get();
     Word {
         text: metres.map_or(String::new(), |metres| format!("{} m", metres as i32)),
-        px: look.range_px.0,
-        colour: ink(look.range.0),
+        px: look.range_px.0.0,
+        colour: ink(look.range.0.0),
     }
 }
 
@@ -416,7 +420,7 @@ fn message(gun: &MainGun) -> Word {
     };
     Word {
         text: text.to_owned(),
-        px: look::get().message_px.0,
+        px: look::get().message_px.0.0,
         colour: amber(1.0),
     }
 }
@@ -445,15 +449,15 @@ pub(super) fn stand_fixture(
         colour: Color::WHITE,
     };
     let look = look::get();
-    let filled = on_the_left(stand.look, 0.0, 1.0, stand.look.filled_px.0, Color::WHITE);
+    let filled = on_the_left(stand.look, 0.0, 1.0, stand.look.filled_px.0.0, Color::WHITE);
     let mut stretches = vec![filled];
     stretches.extend(outside.then(|| far_side(stand.look)));
     let frame = Frame {
         stretches,
         // Fixture: wider than any load or range of a shipped tank.
-        seconds: word("88.8", look.seconds_px.0),
+        seconds: word("88.8", look.seconds_px.0.0),
         range: range(outside.then_some(8888.0)),
-        message: word(NO_SHELLS, look.message_px.0),
+        message: word(NO_SHELLS, look.message_px.0.0),
     };
     world
         .run_system_once(move |reticle: Single<&Reticle>, mut canvas: Canvas| {
@@ -484,7 +488,7 @@ mod tests {
     #[test]
     fn the_arc_and_the_seconds_tell_the_state_of_the_gun() {
         let place = &look::get().outside;
-        let span = place.span_deg.0.to_radians();
+        let span = place.span_deg.0.0.to_radians();
         // How much of the arc each stretch over the track covers.
         let done = |gun: &MainGun| -> Vec<f32> {
             let arc = load_arc(gun, place, 0.0);
