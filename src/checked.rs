@@ -35,7 +35,7 @@ checked! {
 
 /// A number of a test's own.
 #[cfg(test)]
-pub(crate) fn checked<T: TryFrom<f32, Error = &'static str>>(number: f32) -> T {
+pub(crate) fn of<T: TryFrom<f32, Error = &'static str>>(number: f32) -> T {
     number.try_into().unwrap()
 }
 

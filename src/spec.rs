@@ -906,10 +906,10 @@ impl RecoilSpec {
     #[cfg(test)]
     pub(crate) fn of(kick: f32, stiffness: f32, damping: f32, max_length: f32) -> Self {
         let file = RecoilFile {
-            kick: checked(kick),
-            stiffness: checked(stiffness),
-            damping: checked(damping),
-            max_length: Sourced(checked(max_length)),
+            kick: crate::checked::of(kick),
+            stiffness: crate::checked::of(stiffness),
+            damping: crate::checked::of(damping),
+            max_length: Sourced(crate::checked::of(max_length)),
         };
         file.try_into().unwrap()
     }

@@ -289,6 +289,7 @@ pub(super) fn mix() -> &'static Mix {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checked;
 
     /// Numbers that are each good alone and make no sound together are named while loading. Let
     /// through, they are a sound nobody can explain. Mutants: a rule left out, a rule turned round.
@@ -313,7 +314,7 @@ mod tests {
             }),
             ("engine.bangs.uneven", |mix| {
                 let bangs = &mut mix.engine.bangs.0;
-                bangs.uneven.0 = checked(1.1 / (1.0 + bangs.pulling_strays.0))
+                bangs.uneven.0 = checked::of(1.1 / (1.0 + bangs.pulling_strays.0))
             }),
             ("ear.ring_notes_hz", |mix| {
                 mix.ear.ring_notes_hz.0[2].0 = 30_000

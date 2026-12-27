@@ -542,6 +542,7 @@ pub(super) mod fixture {
     use bevy_seedling::prelude::AudioSample;
 
     use super::*;
+    use crate::checked;
 
     /// The revs of the loops, the last two as far apart as they may be.
     pub(in super::super) const RPM: [f32; 3] = [600.0, 1000.0, 2000.0];
@@ -564,7 +565,7 @@ pub(super) mod fixture {
                 cut: Cut {
                     cycles,
                     samples_per_cycle,
-                    pulse: vec![checked(1.0); 4],
+                    pulse: vec![checked::of(1.0); 4],
                 },
                 lead: LEAD,
                 sound: sound.get(),
@@ -578,6 +579,7 @@ pub(super) mod fixture {
 mod tests {
     use super::fixture::{RPM, loops, loops_of};
     use super::*;
+    use crate::checked;
     use crate::sfx::mix::Mix;
 
     /// An engine of `cylinders` that burns all it can, by the shipped mix but for what `spoil`
@@ -589,7 +591,8 @@ mod tests {
     fn engine_of(tones: [f32; 3], cylinders: usize, rpm: f32, spoil: fn(&mut EngineMix)) -> Engine {
         let mix = Box::leak(Box::new(Mix::shipped()));
         // True as far as there are recordings, whatever the taste.
-        (mix.engine.pitch.0.true_to, mix.engine.pitch.0.reaches) = (checked(1.0), checked(1.2));
+        (mix.engine.pitch.0.true_to, mix.engine.pitch.0.reaches) =
+            (checked::of(1.0), checked::of(1.2));
         spoil(&mut mix.engine);
         let make = Make {
             recorded: ArcGc::new(Recorded {
@@ -615,7 +618,7 @@ mod tests {
     }
 
     fn without_bangs(mix: &mut EngineMix) {
-        mix.bangs.0.level = (checked(0.0), checked(0.0));
+        mix.bangs.0.level = (checked::of(0.0), checked::of(0.0));
     }
 
     fn heard(engine: &mut Engine, seconds: f32) -> Vec<f32> {
@@ -645,7 +648,8 @@ mod tests {
                 "{periods} periods in {cycles} cycles at {rpm} rpm"
             );
 
-            let alike: fn(&mut EngineMix) = |mix| mix.bangs.0.uneven = (checked(0.0), checked(0.0));
+            let alike: fn(&mut EngineMix) =
+                |mix| mix.bangs.0.uneven = (checked::of(0.0), checked::of(0.0));
             let sound = heard(&mut engine(0.0, 1, rpm, alike), SECONDS);
             let loud = 0.5 * loudest(&sound);
             // A bang has died away long before the next, a cycle on.
