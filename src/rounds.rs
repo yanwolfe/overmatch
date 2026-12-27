@@ -147,6 +147,8 @@ pub(crate) struct Round {
     /// This round's muzzle emission from the firing gun ([`crate::guns::MuzzleEmission`]), view
     /// only: the muzzle law at its muzzle energy and the gun's muzzle shape.
     pub(crate) muzzle: crate::guns::MuzzleEmission,
+    /// This round's muzzle blast from the firing gun, view only.
+    pub(crate) blast: crate::guns::MuzzleBlast,
 }
 
 impl Round {
@@ -191,6 +193,7 @@ impl RoundFacts {
         &self,
         muzzle_speed: f32,
         muzzle: crate::guns::MuzzleEmission,
+        blast: crate::guns::MuzzleBlast,
     ) -> Result<Round, String> {
         round_in_domain(self.body, muzzle_speed).map_err(|reason| {
             format!(
@@ -219,6 +222,7 @@ impl RoundFacts {
             fuze_mode: self.fuze.as_ref().map_or(0, |f| f.default_mode),
             effects: self.effects,
             muzzle,
+            blast,
         })
     }
 }
@@ -835,7 +839,11 @@ pub(crate) mod tests {
             .map_err(|err| err.to_string())?
             .get("Probe")
             .map_err(|err| err.to_string())?
-            .fired_at(700.0, crate::guns::MuzzleEmission::fixture_cannon())
+            .fired_at(
+                700.0,
+                crate::guns::MuzzleEmission::fixture_cannon(),
+                crate::guns::MuzzleBlast::fixture(),
+            )
     }
 
     /// The game's damage model requires every round's optional construction fact to be authored.

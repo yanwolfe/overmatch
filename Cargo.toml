@@ -48,7 +48,7 @@ libm = "0.2.16"
 # The client's sound engine (`src/sfx`). `=`: `src/sfx/output.rs` is the engine's whole output, in the
 # place of the library's own, and relies on how these versions are pulled and how a device goes.
 bevy_seedling = { version = "=0.9.0", default-features = false, features = ["ogg"], optional = true }
-firewheel = { version = "=0.15.0", default-features = false, optional = true }
+firewheel = { version = "=0.15.0", default-features = false, features = ["svf_node", "convolution_node"], optional = true }
 # `realtime`: without it Windows runs the device's thread like any other, behind the game's own work.
 # Linux would need the system's D-Bus library for the same, and macOS does it by itself.
 cpal = { version = "=0.18.2", features = ["realtime"], optional = true }

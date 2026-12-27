@@ -235,6 +235,11 @@ jobs:
           git lfs install --local
           git lfs pull
 
+      # Before the build, for the reason the action gives.
+      - uses: ./.github/actions/sound-pack
+        with:
+          key: ${{ secrets.OVERMATCH_ART_READ_KEY }}
+
       # The Linux client links alsa/udev + the windowing (X11/Wayland/xkb) stack — it RENDERS, unlike
       # the headless server, but needs the same compile-time libs. (Windows/MSVC needs none.)
       - name: Install Linux build dependencies
@@ -648,6 +653,13 @@ jobs:
         run: |
           git lfs install --local
           git lfs pull
+
+      # Before the build, for the reason the action gives. A tag cut before the recordings left this
+      # repository carries its own.
+      - uses: ./.github/actions/sound-pack
+        if: hashFiles('.github/actions/sound-pack/action.yml') != ''
+        with:
+          key: ${{ secrets.OVERMATCH_ART_READ_KEY }}
 
       # Apple-Silicon-ONLY (2026-07-11, was universal): Intel Macs are <0.5% of Steam and macOS 26
       # is the last Intel macOS; dropping the x86_64 slice + lipo halves this job (~1h25m → one

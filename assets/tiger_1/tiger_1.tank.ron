@@ -30,6 +30,8 @@ TankSpec(
     ),
     // Through a hatch, unaided.
     commander: (field_deg: (45.0, Taste("commander view: a naked-eye frame that holds the own tank with ground on both sides of it")), requires: [Commander]),
+    // Decibels a shut hull takes off a shot's peak at the crew's ears.
+    hull_keeps_out_db: (20.0, Unknown("a guess between the 18 and 25 dB armoured vehicles are said to give; a level measured inside and outside a preserved tank would settle it")),
     // Continuous track (track architecture §7). link_count 97 = the lowest count that
     // leaves the springs their whole 173 mm of droop at ride_frequency 1.2 Hz (DERIVED: 96 leaves 99 mm):
     // full suspension travel with the minimum slack that permits it — playtest-confirmed 2026-07-24. The real

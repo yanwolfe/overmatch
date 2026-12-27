@@ -681,7 +681,6 @@ mod tests {
             fire: Vec::new(),
             load,
             trigger: Trigger::Secondary,
-            report_clips: Vec::new(),
         };
         spawn_rig(world, command, weapon, &[1])
     }
@@ -707,7 +706,6 @@ mod tests {
             fire: Vec::new(),
             load: Vec::new(),
             trigger: Trigger::Primary,
-            report_clips: Vec::new(),
         };
         spawn_rig(world, command, weapon, &PLENTY).0
     }

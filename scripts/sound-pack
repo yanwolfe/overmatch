@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""scripts/sound-pack: put the game's recordings at assets/sound.pack, for a person's own run or a client packed for a player.
+
+They come from the private art repository, at the commit the register (assets/sfx/clips.ron) names, over git's own access
+to it. Most may ship inside the game and must never be passed on as sounds: neither the pack nor a clip may go into git, a
+cache, or an artifact of its own.
+
+The pack: the line "OVERMATCH SOUND 1", a line "<name> <bytes>" for each clip in name order, an empty line, then the clips
+end to end. The same clips give the same bytes, so the register's sha256 names exactly one pack. src/sfx/clips.rs reads it.
+"""
+import hashlib, os, pathlib, re, subprocess, sys, tempfile
+
+ART = "git@github.com:yanwolfe/overmatch-art.git"
+CLIPS = "sound/clips"
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+REGISTER = ROOT / "assets/sfx/clips.ron"
+PACK = ROOT / "assets/sound.pack"
+
+
+def registered(field, digits):
+    found = re.findall(rf'^    {field}: "([0-9a-f]{{{digits}}})",$', REGISTER.read_text(), re.M)
+    if len(found) != 1:
+        sys.exit(f"{REGISTER}: write one line `    {field}: \"<{digits} hex digits>\",`")
+    return found[0]
+
+
+def fetched(commit, folder):
+    def git(*command):
+        # Git LFS fetches what `pull` names, never the whole repository's models at a checkout.
+        subprocess.run(["git", "-C", folder, *command], check=True, env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"})
+
+    git("init", "--quiet")
+    git("remote", "add", "origin", ART)
+    git("sparse-checkout", "set", "--no-cone", f"/{CLIPS}/", "/.gitattributes")
+    git("fetch", "--quiet", "--depth", "1", "origin", commit)
+    git("checkout", "--quiet", "FETCH_HEAD")
+    git("lfs", "pull", "--include", f"{CLIPS}/**")
+    return pathlib.Path(folder) / CLIPS
+
+
+def packed(folder):
+    clips = sorted((path.stem, path.read_bytes()) for path in folder.glob("*.ogg"))
+    index = "".join(f"{name} {len(clip)}\n" for name, clip in clips)
+    return f"OVERMATCH SOUND 1\n{index}\n".encode() + b"".join(clip for _, clip in clips)
+
+
+def main():
+    if len(sys.argv) > 2 or "-h" in sys.argv or "--help" in sys.argv:
+        sys.exit(f"{__doc__}\nusage: scripts/sound-pack [a folder of clips to pack instead, while making new ones]")
+    want = registered("sha256", 64)
+    if len(sys.argv) == 1 and PACK.is_file() and hashlib.sha256(PACK.read_bytes()).hexdigest() == want:
+        return print(f"{PACK}: already the registered one")
+    with tempfile.TemporaryDirectory() as folder:
+        pack = packed(pathlib.Path(sys.argv[1]) if len(sys.argv) == 2 else fetched(registered("commit", 40), folder))
+    got = hashlib.sha256(pack).hexdigest()
+    if got != want:
+        sys.exit(f"the clips give a pack of sha256 {got}, and {REGISTER} registers {want}: correct the register, or the commit it names")
+    PACK.write_bytes(pack)
+    print(f"{PACK}: {len(pack)} bytes")
+
+
+main()

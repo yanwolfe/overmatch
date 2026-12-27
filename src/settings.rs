@@ -1417,8 +1417,9 @@ impl ReticleSizePercent {
     }
 }
 
-/// How loud the whole game is, in percent: a slider's scale, 0 silence and 100 the mix as authored.
-/// `sfx::graph` owns what a step means to the ear. Stored and clamped as [`UiScalePercent`] is.
+/// How loud the whole game is, or one part of it, in percent: a slider's scale, 0 silence and 100
+/// the mix as authored. `sfx::graph` owns what a step means to the ear. Stored and clamped as
+/// [`UiScalePercent`] is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct VolumePercent(pub(crate) u16);
@@ -1527,6 +1528,9 @@ pub(crate) struct Settings {
     /// See [`VolumePercent`].
     #[serde(skip_serializing_if = "is_default")]
     pub(crate) volume: VolumePercent,
+    /// The ringing in the player's ears after a loud shot, under `volume`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub(crate) ringing: VolumePercent,
     /// The online debug card — see [`DebugPanel`].
     #[serde(skip_serializing_if = "is_default")]
     pub(crate) debug_panel: DebugPanel,
@@ -1566,6 +1570,7 @@ impl Default for Settings {
             ui_scale: UiScalePercent::default(),
             reticle_size: ReticleSizePercent::default(),
             volume: VolumePercent::default(),
+            ringing: VolumePercent::default(),
             debug_panel: DebugPanel::default(),
             pen_cam_corner: PenCamCorner::default(),
             kill_cam: KillCam::default(),
@@ -3835,6 +3840,7 @@ mod tests {
         assert!(is_default(&settings.frame_cap));
         assert!(is_default(&settings.ui_scale));
         assert!(is_default(&settings.volume));
+        assert!(is_default(&settings.ringing));
         assert!(is_default(&settings.debug_panel));
         assert!(is_default(&settings.pen_cam_corner));
         assert!(is_default(&settings.kill_cam));

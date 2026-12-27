@@ -32,6 +32,9 @@
 # glb and this line makes a second one impossible to commit by accident.
 *.mipped.glb
 
+# The game's recordings (`scripts/sound-pack`): most of them may be played by the game and passed on by nobody.
+/assets/sound.pack
+
 # Firecrawl research scratch (web search/scrape cache)
 .firecrawl/
 

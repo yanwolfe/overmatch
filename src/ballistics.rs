@@ -1110,6 +1110,8 @@ pub struct FireShell {
     pub(crate) effects: crate::rounds::FlightEffects,
     /// The shot's muzzle emission ([`crate::rounds::Round::muzzle`]), view only.
     pub(crate) muzzle: crate::guns::MuzzleEmission,
+    /// The shot's muzzle blast ([`crate::rounds::Round::blast`]), view only.
+    pub(crate) blast: crate::guns::MuzzleBlast,
     /// Fire mechanism at the source.
     pub mechanism: crate::spec::FireMechanism,
     /// Firing source for self-exclusion and authority attribution.
@@ -1158,6 +1160,7 @@ impl FireShell {
             fuze_mode: round.fuze_mode,
             effects: round.effects,
             muzzle: round.muzzle,
+            blast: round.blast,
             mechanism,
             tracer,
             shooter,
@@ -5659,6 +5662,7 @@ pub(crate) mod march_tests {
                 ..crate::rounds::FlightEffects::fixture_traced()
             },
             muzzle: crate::guns::MuzzleEmission::fixture_cannon(),
+            blast: crate::guns::MuzzleBlast::fixture(),
             birth: Vec3::new(0.0, 2.0, 2.0),
             origin: Vec3::new(0.0, 2.0, 2.0),
             direction: Dir3::NEG_Z,
@@ -5730,6 +5734,7 @@ pub(crate) mod march_tests {
         app.world_mut().trigger(FireShell {
             effects: crate::rounds::FlightEffects::fixture_traced(),
             muzzle: crate::guns::MuzzleEmission::fixture_cannon(),
+            blast: crate::guns::MuzzleBlast::fixture(),
             birth: Vec3::new(0.0, 2.0, 2.0),
             origin: Vec3::new(0.0, 2.0, 2.0),
             direction: Dir3::NEG_Z,
@@ -5783,6 +5788,7 @@ pub(crate) mod march_tests {
         app.world_mut().trigger(FireShell {
             effects: crate::rounds::FlightEffects::fixture_traced(),
             muzzle: crate::guns::MuzzleEmission::fixture_cannon(),
+            blast: crate::guns::MuzzleBlast::fixture(),
             birth: Vec3::new(0.0, 2.0, 2.0),
             origin: Vec3::new(0.0, 2.0, 2.0),
             direction: Dir3::NEG_Z,

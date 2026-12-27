@@ -1,0 +1,101 @@
+// Every recording the game plays, and what each was made from. The clips are not here, because most may ship in the game
+// and nowhere else: `scripts/sound-pack` fetches them from the private art repository into one file, `assets/sound.pack`.
+// `commit` is that repository's, `sha256` the pack's. A clip is its `file` and the number of its take: `crack1` to `crack4`.
+//
+// Sonniss: a file of the GDC bundles, https://sonniss.com/gdc-bundle-license/ (free in a finished game, never passed on
+// as sounds, never used to train AI). CC0: public domain, freesound.org by number. Own: computed by us.
+(
+    commit: "c621e04775a36316a6e1cbe2740c9010e1668002",
+    sha256: "8c791624bf779c0d2eba12ffb914bcdd2a37bab9e81c73e1007edf09e377dd11",
+    clips: (
+        // The switch under the player's finger.
+        click: (file: "click", takes: 1, from: [
+            CC0(186362),
+        ]),
+        // The edge of a shot: its first milliseconds.
+        crack: (file: "crack", takes: 4, from: [
+            Sonniss("Automatic_Cannon_-_MK44_-_03_-_Single_Shot_with_Report_03"),
+            CC0(184365),
+            CC0(239135),
+            CC0(702455),
+            Own,
+        ]),
+        // The body of a small gun's shot, a middling one's, a big one's.
+        shot_small: (file: "shotS", takes: 3, from: [
+            Sonniss("Automatic_Cannon_-_MK44_-_03_-_Single_Shot_with_Report_03"),
+            Sonniss("TAJ_-_Tank_Battle_Cannon_Fire_XY_Stereo_-001"),
+            CC0(239135),
+            CC0(702455),
+            Own,
+        ]),
+        shot_middle: (file: "shotM", takes: 3, from: [
+            Sonniss("Howitzer,M101,C1,105_mm,Distant,Right_Side,Shot,Pound,Thick"),
+            Sonniss("Howitzer,M101,C3,105_mm,Distant,Right_Side,Shot,Explode,Crack,Sweetener"),
+            Sonniss("Howitzer,M101,C3,105_mm,Medium_Distant,Right_Side,Shot,Firm,Heavy,EQ_Version,Soft_Attack"),
+            Sonniss("TAJ_-_Tank_Battle_Cannon_Fire_XY_Stereo_-001"),
+            CC0(239135),
+            Own,
+        ]),
+        shot_big: (file: "shotL", takes: 3, from: [
+            Sonniss("Howitzer,M101,C1,105_mm,Distant,Right_Side,Shot,Pound,Thick"),
+            Sonniss("Howitzer,M101,C3,105_mm,Distant,Right_Side,Shot,Explode,Crack,Sweetener"),
+            Sonniss("Howitzer,M101,C3,105_mm,Medium_Distant,Right_Side,Shot,Firm,Heavy,EQ_Version,Soft_Attack"),
+            Sonniss("TAJ_-_Tank_Battle_Cannon_Fire_XY_Stereo_-001"),
+            CC0(184365),
+            CC0(486030),
+            Own,
+        ]),
+        // What a muzzle brake throws sideways.
+        slap: (file: "slap", takes: 3, from: [
+            Sonniss("Howitzer,M101,C3,105_mm,Distant,Right_Side,Shot,Explode,Crack,Sweetener"),
+            CC0(184365),
+            CC0(239135),
+        ]),
+        // The hull's own low notes under its gun.
+        hull: (file: "hull", takes: 3, from: [
+            Sonniss("Howitzer,M101,C1,105_mm,Distant,Right_Side,Shot,Pound,Thick"),
+            Sonniss("Howitzer,M101,C3,105_mm,Medium_Distant,Right_Side,Shot,Firm,Heavy,EQ_Version,Soft_Attack"),
+            Sonniss("Bluezone_BC0251_heavy_metal_impact_large_tank_01_03"),
+            Sonniss("Bluezone_BC0251_heavy_metal_impact_factory_door_vibrating_02_03"),
+            Sonniss("T-34_foley_cannon_height_adjustment"),
+            Own,
+        ]),
+        // The land answering a shot.
+        land: (file: "roll", takes: 1, from: [
+            Sonniss("Distant_Blast_05"),
+            Sonniss("Distant_Blast_26"),
+            Sonniss("Distant_Blast_38"),
+            Sonniss("warfare_t1b_cannon_firing_forest_distant_MKH8060_2"),
+            Sonniss("thunder_mountainous_distant_03"),
+        ]),
+        // The gun running back out, and what pushes it.
+        run_out: (file: "rgas", takes: 3, from: [
+            Sonniss("SKOT_t23_Var_SFX_Tail_Door_Close_MKH8060"),
+            Sonniss("tiger_ii_t29_var_sfx_hatch_close_slam_and_open_tracking_MKH60"),
+            CC0(329906),
+            CC0(854481),
+            Own,
+        ]),
+        // The breech thrown open.
+        breech_open: (file: "open", takes: 2, from: [
+            Sonniss("Cromwell_t9_Var_SFX_Loaders_Hatch_XY_RSM191"),
+            Sonniss("SKOT_t23_Var_SFX_Tail_Door_Close_MKH8060"),
+            Sonniss("tiger_ii_t29_var_sfx_hatch_close_slam_and_open_tracking_MKH60"),
+            Sonniss("Bluezone_BC0251_heavy_metal_impact_large_tank_01_03"),
+        ]),
+        // The empty brass case on the turret floor.
+        case: (file: "case", takes: 5, from: [
+            CC0(329906),
+            CC0(471593),
+        ]),
+        // What the inside of a hull answers to a knock.
+        room: (file: "room", takes: 1, from: [
+            Sonniss("Bluezone_BC0251_heavy_metal_impact_large_tank_01_03"),
+        ]),
+        // A round going past, faster than sound.
+        passing: (file: "pcrk", takes: 5, from: [
+            CC0(817032),
+            Own,
+        ]),
+    ),
+)

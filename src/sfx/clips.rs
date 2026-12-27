@@ -1,0 +1,305 @@
+//! The game's recordings, by what they are of.
+//!
+//! Most may be played by the game and passed on by nobody, so this repository holds their register
+//! alone (`assets/sfx/clips.ron`). A person's run reads them out of `assets/sound.pack`, which
+//! `scripts/sound-pack` fetches, and stops while loading when that is missing or another. A run
+//! nobody sits at ([`Unattended`]) opens no sound device and needs no pack: its every clip is
+//! silence.
+
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use bevy::asset::io::embedded::EmbeddedAssetRegistry;
+use bevy::prelude::*;
+use bevy_seedling::prelude::AudioSample;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
+use sha2::{Digest, Sha256};
+
+use super::output::RATE;
+use crate::assets::{PresentationLoads, asset_root, require_file};
+use crate::provenance::from_shipped_str;
+use crate::unattended::Unattended;
+use crate::vfx::ViewRng;
+
+const PACK: &str = "sound.pack";
+const FETCHED: &str = "the game's recordings, which scripts/sound-pack fetches";
+
+/// One `T` for each kind of recording.
+#[derive(Resource, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Recordings<T: Send + Sync + 'static> {
+    /// The switch under the player's finger.
+    pub click: T,
+    /// The first milliseconds of a shot.
+    pub crack: T,
+    pub shot_small: T,
+    pub shot_middle: T,
+    pub shot_big: T,
+    /// What a muzzle brake throws sideways.
+    pub slap: T,
+    /// The hull's own low notes under its gun.
+    pub hull: T,
+    /// The land answering a shot.
+    pub land: T,
+    pub run_out: T,
+    pub breech_open: T,
+    pub case: T,
+    /// What the inside of a hull answers to a knock.
+    pub room: T,
+    /// A round going past, faster than sound.
+    pub passing: T,
+}
+
+impl<T: Send + Sync + 'static> Recordings<T> {
+    fn map<U: Send + Sync + 'static>(&self, mut to: impl FnMut(&T) -> U) -> Recordings<U> {
+        Recordings {
+            click: to(&self.click),
+            crack: to(&self.crack),
+            shot_small: to(&self.shot_small),
+            shot_middle: to(&self.shot_middle),
+            shot_big: to(&self.shot_big),
+            slap: to(&self.slap),
+            hull: to(&self.hull),
+            land: to(&self.land),
+            run_out: to(&self.run_out),
+            breech_open: to(&self.breech_open),
+            case: to(&self.case),
+            room: to(&self.room),
+            passing: to(&self.passing),
+        }
+    }
+}
+
+/// `assets/sfx/clips.ron`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Register {
+    #[expect(dead_code, reason = "scripts/sound-pack reads it")]
+    commit: IgnoredAny,
+    sha256: String,
+    clips: Recordings<Entry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    /// The clips' name in the pack, before the number of the take.
+    file: String,
+    takes: usize,
+    #[expect(dead_code, reason = "a person reads what a clip was made from")]
+    from: IgnoredAny,
+}
+
+fn register() -> &'static Register {
+    static REGISTER: LazyLock<Register> = LazyLock::new(|| {
+        from_shipped_str(
+            "assets/sfx/clips.ron",
+            include_str!("../../assets/sfx/clips.ron"),
+        )
+        .unwrap_or_else(|error| panic!("{error}; fix the register of the recordings"))
+    });
+    &REGISTER
+}
+
+/// The takes of one kind, of which none is heard twice running.
+pub(super) struct Takes {
+    clips: Vec<Handle<AudioSample>>,
+    last: usize,
+}
+
+impl Takes {
+    pub(super) fn next(&mut self, rng: &mut ViewRng) -> Handle<AudioSample> {
+        let others = self.clips.len() - 1;
+        let step = 1 + rng.range(0.0, others as f32) as usize;
+        self.last = (self.last + step.min(others)) % self.clips.len();
+        self.clips[self.last].clone()
+    }
+
+    /// The first take, for a recording that is not played but read.
+    pub(super) fn first(&self) -> &Handle<AudioSample> {
+        &self.clips[0]
+    }
+}
+
+pub(super) type Clips = Recordings<Takes>;
+
+impl Clips {
+    /// Every take in the register, as `clip` gives it by its name in the pack.
+    pub(super) fn of(mut clip: impl FnMut(&str) -> Handle<AudioSample>) -> Self {
+        register().clips.map(|Entry { file, takes, .. }| {
+            assert!(*takes > 0, "assets/sfx/clips.ron: {file} has no take");
+            Takes {
+                clips: (1..=*takes)
+                    .map(|take| clip(&format!("{file}{take}")))
+                    .collect(),
+                last: 0,
+            }
+        })
+    }
+}
+
+/// A clip that ends as it starts.
+pub(super) fn silence(samples: &mut Assets<AudioSample>) -> Handle<AudioSample> {
+    samples.add(AudioSample::new(vec![vec![0.0_f32]], RATE))
+}
+
+/// Loads every clip before the first frame.
+pub(super) fn load(
+    unattended: Option<Res<Unattended>>,
+    memory: Res<EmbeddedAssetRegistry>,
+    server: Res<AssetServer>,
+    mut samples: ResMut<Assets<AudioSample>>,
+    mut required: ResMut<PresentationLoads>,
+    mut commands: Commands,
+) {
+    if unattended.is_some() {
+        let silence = silence(&mut samples);
+        commands.insert_resource(Clips::of(|_| silence.clone()));
+        return;
+    }
+    let pack = unpacked(&asset_root(), &register().sha256);
+    commands.insert_resource(required_of(pack, &memory, &server, &mut required));
+}
+
+/// Every take of the register out of `pack`, each of them required before play.
+fn required_of(
+    pack: Vec<(String, Vec<u8>)>,
+    memory: &EmbeddedAssetRegistry,
+    server: &AssetServer,
+    required: &mut PresentationLoads,
+) -> Clips {
+    for (name, clip) in pack {
+        let path = format!("sound/{name}.ogg");
+        memory.insert_asset(PathBuf::new(), Path::new(&path), clip);
+    }
+    Clips::of(|name| {
+        let path = format!("embedded://sound/{name}.ogg");
+        let clip = server.load(&path);
+        required.0.push((path, clip.clone().untyped()));
+        clip
+    })
+}
+
+/// The clips of the pack under `root`, which must be the one of `sha256`: its script made it, so
+/// past that nothing in it can be wrong.
+fn unpacked(root: &Path, sha256: &str) -> Vec<(String, Vec<u8>)> {
+    let pack = require_file(root, PACK, FETCHED);
+    let found = format!("{:x}", Sha256::digest(&pack));
+    assert!(
+        found == sha256,
+        "{}: {FETCHED}: these are another version's (sha256 {found}, and assets/sfx/clips.ron \
+         registers {sha256}) — run scripts/sound-pack",
+        root.join(PACK).display()
+    );
+    let made = "scripts/sound-pack writes an index, an empty line and the clips";
+    let end = (pack.windows(2).position(|pair| pair == b"\n\n")).expect(made);
+    let index = str::from_utf8(&pack[..end]).expect(made);
+    let mut rest = &pack[end + 2..];
+    (index.lines().skip(1))
+        .map(|line| {
+            let (name, bytes) = line.split_once(' ').expect(made);
+            let (clip, after) = rest.split_at(bytes.parse().expect(made));
+            rest = after;
+            (name.to_owned(), clip.to_vec())
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::super::studio::Studio;
+    use super::*;
+    use crate::settings::ScratchDir;
+
+    /// A pack as the script writes it, and its sha256.
+    fn packed(root: &ScratchDir, pack: &[u8]) -> String {
+        std::fs::create_dir_all(&root.dir).unwrap();
+        std::fs::write(root.dir.join(PACK), pack).unwrap();
+        format!("{:x}", Sha256::digest(pack))
+    }
+
+    /// Each clip comes out as it went in. A mutant that is off by a byte hands the decoder the end
+    /// of another clip.
+    #[test]
+    fn a_pack_gives_back_its_clips() {
+        let root = ScratchDir::new("sound-pack");
+        let sha256 = packed(&root, b"OVERMATCH SOUND 1\ncase1 3\nroom1 4\n\nabc\n\nde");
+        assert_eq!(
+            unpacked(&root.dir, &sha256),
+            [
+                ("case1".to_owned(), b"abc".to_vec()),
+                ("room1".to_owned(), b"\n\nde".to_vec())
+            ]
+        );
+    }
+
+    /// A person who pulled a newer game and kept the old pack is told what to run, before they play
+    /// with half its sounds.
+    #[test]
+    #[should_panic(expected = "run scripts/sound-pack")]
+    fn another_versions_pack_is_refused() {
+        let root = ScratchDir::new("sound-pack-old");
+        packed(&root, b"OVERMATCH SOUND 1\n\n");
+        unpacked(&root.dir, &register().sha256);
+    }
+
+    /// A person's run on a pack whose every clip is `recording`, once the loading screen lets it play:
+    /// whether each take can be heard.
+    fn heard_after_loading(recording: &[u8]) -> Vec<bool> {
+        let mut pack = Vec::new();
+        Clips::of(|name| {
+            pack.push((name.to_owned(), recording.to_vec()));
+            Handle::default()
+        });
+        let mut studio = Studio::new(0);
+        let clips = (studio.app.world_mut())
+            .run_system_once(
+                move |memory: Res<EmbeddedAssetRegistry>,
+                      server: Res<AssetServer>,
+                      mut required: ResMut<PresentationLoads>| {
+                    required_of(pack.clone(), &memory, &server, &mut required)
+                },
+            )
+            .unwrap();
+        studio.wait();
+        let samples = studio.app.world().resource::<Assets<AudioSample>>();
+        let mut heard = Vec::new();
+        clips.map(|takes| heard.extend(takes.clips.iter().map(|clip| samples.contains(clip))));
+        heard
+    }
+
+    /// Every recording holds the loading screen until it can be played. One it did not wait for
+    /// would leave a gun silent at the first shot.
+    #[test]
+    fn the_loading_screen_waits_for_every_recording() {
+        // Fixture: a recording this repository may hold.
+        let recording = require_file(&asset_root(), "sfx/engine/engine_loop_44hz.ogg", "fixture");
+        let heard = heard_after_loading(&recording);
+        assert!(!heard.is_empty() && heard.iter().all(|heard| *heard));
+    }
+
+    /// A clip that cannot be read stops the game at its loading screen, by name, before the first
+    /// shot needs it.
+    #[test]
+    #[should_panic(expected = "required asset `embedded://sound/click1.ogg` failed to load")]
+    fn a_broken_clip_is_refused_while_loading() {
+        heard_after_loading(b"not audio");
+    }
+
+    /// Players hear a gun all match: the same take twice running sounds like a machine.
+    #[test]
+    fn no_take_is_heard_twice_running() {
+        let mut rng = ViewRng::seeded(1);
+        let mut samples = Assets::<AudioSample>::default();
+        let mut takes = Takes {
+            clips: (0..3).map(|_| silence(&mut samples)).collect(),
+            last: 0,
+        };
+        let heard: Vec<_> = (0..200).map(|_| takes.next(&mut rng)).collect();
+        assert!(heard.windows(2).all(|pair| pair[0] != pair[1]));
+        assert!(takes.clips.iter().all(|clip| heard.contains(clip)));
+    }
+}

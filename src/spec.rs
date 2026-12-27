@@ -786,6 +786,16 @@ pub struct RecoilSpec {
     pub max_length: Sourced<f32>,
 }
 
+impl RecoilSpec {
+    /// Seconds from the shot until the barrel is back in battery: half a swing of the damped
+    /// spring, whatever the kick. `None` for a spring so damped that it only creeps home.
+    #[cfg(feature = "audio")]
+    pub(crate) fn back_after_s(&self) -> Option<f32> {
+        let swing = self.stiffness - self.damping * self.damping / 4.0;
+        (swing > 0.0).then(|| std::f32::consts::PI / swing.sqrt())
+    }
+}
+
 /// The Gunner's station: the two servos they lay the main gun with and the sight they aim through.
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -1377,6 +1387,9 @@ pub struct TankSpec {
     #[serde(deserialize_with = "declared")]
     pub gunner: Option<GunnerSpec>,
     pub commander: CommanderSpec,
+    /// What the shut hull takes off a shot's peak on its way to the ears inside, dB. Sound only
+    /// (`sfx::ear`): the game's crew are not deafened.
+    pub hull_keeps_out_db: Sourced<f32>,
     /// Continuous-track running gear, material loop, powertrain, and contact law — the
     /// locomotion spec (phase B: the track model IS the driving sim) and the track view's
     /// per-vehicle data.
@@ -2097,6 +2110,14 @@ impl TankSpec {
             )
             .into());
         }
+        let hull_db = self.hull_keeps_out_db.0;
+        if !(hull_db.is_finite() && hull_db >= 0.0) {
+            return Err(format!(
+                "hull_keeps_out_db must be finite and at least 0 dB (got {hull_db}) — a hull makes \
+                 no shot louder"
+            )
+            .into());
+        }
         self.check_seats_and_gates()?;
         self.check_armament()?;
         self.check_views()?;
@@ -2305,6 +2326,7 @@ TankSpec(
         requires: [Gunner, Breech],
     )),
     commander: (field_deg: (60.0, Fixture("view")), requires: []),
+    hull_keeps_out_db: (20.0, Fixture("a hull")),
     track: (
         pin_plane_x: (left: -1.3, right: 1.3),
         shoes: [(node: "Shoe", pin_start: "Shoe_Start", pin_end: "Shoe_End")],

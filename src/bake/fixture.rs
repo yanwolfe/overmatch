@@ -235,6 +235,7 @@ TankSpec(
     turret: (node: \"Hull\", mass: (1.0, Fixture(\"fixture assembly mass\")), inertia_extents: ((1.0, 1.0, 1.0), Fixture(\"fixture assembly box\"))),
     gunner: None,
     commander: (field_deg: (60.0, Fixture(\"view\")), requires: []),
+    hull_keeps_out_db: (20.0, Fixture(\"a hull\")),
     track: (
         pin_plane_x: (left: -1.3, right: 1.3),
         shoes: [(node: \"Shoe\", pin_start: \"Shoe_Start\", pin_end: \"Shoe_End\")],

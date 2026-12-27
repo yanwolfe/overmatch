@@ -1,0 +1,26 @@
+# Puts the game's recordings beside the assets of a client that is packed for a player: `scripts/sound-pack`, which
+# says why they are not in this repository. Only a job that packs one may use it, never one a pull request can start,
+# and before anything is compiled, so that no build script runs beside the key.
+name: The game's recordings
+description: Fetches assets/sound.pack from the private art repository with a read-only key.
+inputs:
+  key:
+    description: The private half of the art repository's read-only deploy key.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        KEY: ${{ inputs.key }}
+        # Published at https://api.github.com/meta.
+        HOST: github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+      run: |
+        set -euo pipefail
+        mkdir -p ~/.ssh
+        echo "${HOST}" >> ~/.ssh/known_hosts
+        eval "$(ssh-agent -s)" > /dev/null
+        trap 'ssh-agent -k > /dev/null' EXIT
+        ssh-add -q - <<< "${KEY}"
+        unset KEY
+        python3 scripts/sound-pack
