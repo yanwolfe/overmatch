@@ -25,7 +25,7 @@
 //!         ui: false,
 //!         gizmos: false,
 //!     ),
-//!     scene: (demo: Some(TrackPrints(x: -415.0, z: -260.0, heading_deg: 90.0, at: 10.0))),
+//!     scene: (demo: Some(TrackPrints(x: -439.0, z: 89.0, heading_deg: 0.0, at: 10.0))),
 //! )
 //! TrackPrints(x: 290.0, z: -410.0, heading_deg: 135.0, at: 10.0, steer: -1.0)   (dirt)
 //! TrackPrints(x: 300.0, z: 130.0, heading_deg: 0.0, at: 10.0)                   (the base pack)

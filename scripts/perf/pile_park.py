@@ -23,7 +23,8 @@ scripted client (`net::harness`), whose tank is the only one:
           (src/net/loadtest.rs): that house's rubble
           with no tank on it, which splits a pile run's excess between the pile and the tank.
 Each spawn is a horizontal point: the server sets the tank's height there as every spawn does
-(`terrain_grid::spawn_pos`), so a map change moves both.
+(`terrain_grid::spawn_pos`). The poses, the ram recipe and the constructions belong to one map
+(`MAP`); with another in play (`MAP_ID` in src/map.rs) the runner stops before anything starts.
 
 The recorder is the scheduled-collapse trace (`OVERMATCH_LOADTEST`, src/net/loadtest.rs): every
 fixed tick from combat admission, with its stage and phase wall times, Avian's step counters and
@@ -62,6 +63,7 @@ import math
 import os
 from pathlib import Path
 
+import re
 import sys
 import signal
 import socket
@@ -79,6 +81,8 @@ ROOT = Path(__file__).resolve().parents[2]
 ENDPOINT = ("127.0.0.1", 5888)
 # Resolution: a window must hold this share of its ticks to count.
 WINDOW_SHARE = 0.95
+# The map of --flat-pose, `scripts/perf/ram.json` and every construction named here.
+MAP = "kalinovo"
 # The recorder's never-fired event: a construction far from both spawns, after any run's end.
 IDLE_RECORDER = {"tanks": 1, "events": [{"at_s": 1.0e6, "instances": ["house_0037"]}]}
 CENSUS_LEAVES = ("contact_census_us",)
@@ -106,7 +110,7 @@ READ = tuple(dict.fromkeys(("elapsed_s", "tanks") + PIECE_LIFT + COUNTS + CENSUS
 
 def poses(args):
     """(at, rot) per condition: the pile run-up on the ram recipe's heading, else flat ground."""
-    level = json.loads((ROOT / "assets/maps/kalinovo/level.json").read_text())
+    level = json.loads((ROOT / "assets/maps" / MAP / "level.json").read_text())
     house = next(i for i in level["instances"] if i["id"] == "house_0001")
     heading = math.radians(json.loads((ROOT / "scripts/perf/ram.json").read_text())["heading_deg"])
     # Quat::from_rotation_y(heading) * -Z, as `net::ram` plans its approach.
@@ -440,6 +444,10 @@ def main():
         parser.error("conditions are pile, flat and rubble")
     if not all(math.isfinite(v) for v in args.flat_pose):
         parser.error("--flat-pose takes finite coordinates")
+    played = re.findall(r'\bMAP_ID: &str = "(.*?)";', (ROOT / "src/map.rs").read_text())
+    if played != [MAP]:
+        parser.error(f"its poses and constructions are those of the map {MAP}, and src/map.rs plays "
+                     f"{', '.join(played) or 'none it can read'}; set them for that map, and MAP")
     args.bin = args.bin.resolve()
     head = revision()
     out = args.out.resolve()

@@ -11,8 +11,8 @@
 # Nothing but those two settings differs between two conditions on one ground. Offline
 # single-player path, no server.
 #
-# Conditions: <ground>-<level>; ground mud (599.9,-599.9 heading 195°) or base (70,-20 heading
-# 90°) — the demo's documented spots, fixture data where one pack dominates the painted mask —
+# Conditions: <ground>-<level>; ground mud (-439,89 heading 0°) or base (300,130 heading
+# 0°) — the demo's documented spots, fixture data where one pack dominates the painted mask —
 # and level lighting, parallax or sun. Default order: mud-lighting mud-parallax mud-sun
 # base-lighting base-parallax base-sun. Deltas print per ground against its lighting condition.
 #
@@ -114,8 +114,8 @@ condition_gates() {
 
 for cond in "${CONDITIONS[@]}"; do
   case "$cond" in
-    mud-*) spot="x: 599.9, z: -599.9, heading_deg: 195.0" ;;
-    base-*) spot="x: 70.0, z: -20.0, heading_deg: 90.0" ;;
+    mud-*) spot="x: -439.0, z: 89.0, heading_deg: 0.0" ;;
+    base-*) spot="x: 300.0, z: 130.0, heading_deg: 0.0" ;;
   esac
   plan="$OUT/$cond.plan.ron"
   print -r -- "(scene: (demo: Some(TrackPrints($spot, at: 10.0, hold: Some($hold)))))" >"$plan"
