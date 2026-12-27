@@ -7,7 +7,7 @@
 //!
 //! # The four packs
 //!
-//! Which packs, their authored metres, their grounds and the blend's tastes are the surface's data
+//! Which packs, their authored metres, their grounds and the blend's tastes are the map's data
 //! ([`crate::terrain_surface`]). The BASE pack is the surface everywhere the masks are silent. The
 //! three LAYERS are in the mask's channel order: R weighs the first, G the second, B the third. A
 //! pack's slot, base first, is its slice in the three 2D-ARRAY textures the encode script cuts
@@ -31,8 +31,8 @@
 //! Every pack repeats at its authored size, a few metres, and that grid is visible across a map. Over
 //! the BLENDED packs the shader therefore lays patches of noise and, by what a pack is
 //! ([`crate::terrain_surface::Pattern`]), tufts or furrows; and then what the weather left there
-//! ([`GroundWeather`]): damp, pools and the last snow. All of it is looks, read from
-//! [`TerrainBlendParams`]'s lanes ([`set_look`]); its laws are the shader's.
+//! ([`GroundWeather`]): damp, pools and the last snow. All of it is looks, one for every map ([`look`]);
+//! its laws are the shader's.
 //!
 //! # Track prints
 //!
@@ -63,6 +63,9 @@ use crate::sky::GroundWeather;
 use crate::terrain_grid::{RowOrder, TerrainExtent};
 use crate::terrain_surface::{Pack, Pattern, TerrainSurface, surface};
 use crate::warm_up;
+
+mod look;
+use look::GroundLook;
 
 /// The ground material: bevy's `StandardMaterial`, for its lighting parameters and no maps, extended
 /// with [`TerrainBlend`] (the packs' three arrays, the mask, and the blend law's constants).
@@ -232,11 +235,11 @@ pub(crate) struct TerrainBlendParams {
     /// [`SKIP_WEIGHT`], `w`: the mesh's UV per world metre (1 / the base pack's authored metres),
     /// which moves the UV with a parallax offset.
     pub blend_law: Vec4,
-    /// [`crate::terrain_surface::Patches`]: `x` and `y` the wide and the narrow patches per metre, `z`
-    /// [`crate::terrain_surface::Tufts::every_m`]'s, `w` the narrow gain. World-space, so they ride no
-    /// UV set and no pack's authored size.
+    /// [`look::Patches`]: `x` and `y` the wide and the narrow patches per metre, `z`
+    /// [`look::Tufts::every_m`]'s, `w` the narrow gain. World-space, so they ride no UV set and no pack's
+    /// authored size.
     pub patches: Vec4,
-    /// `xyz`: [`crate::terrain_surface::Patches::wide_gain`]; `w`: unused.
+    /// `xyz`: [`look::Patches::wide_gain`]; `w`: unused.
     pub wide_tint: Vec4,
     /// Per slot, `xyz`: [`crate::terrain_surface::Pack::tint`]; `w`: unused.
     pub pack_tint: [Vec4; 4],
@@ -276,11 +279,13 @@ pub(crate) struct TerrainBlendParams {
     pub tufted: Vec4,
     /// Per slot: [`GroundWeather::snow_left`] times [`Pack::keeps_snow`].
     pub snow_left: Vec4,
-    /// `xy`: [`crate::terrain_surface::Patterns::share`], `zw`: the tufts' `between` and `on_top`.
+    /// `xy`: [`look::Patterns::share`], `zw`: unused.
     pub pattern: Vec4,
-    /// [`crate::terrain_surface::Furrows`]: `x` furrows per metre, `y` `dark`, `z` `slope`, `w` `bend`.
+    /// [`look::Tufts`]: `x` `between`, `y` `on_top`, `z` `edge`, `w`: unused.
+    pub tuft: Vec4,
+    /// [`look::Furrows`]: `x` furrows per metre, `y` `dark`, `z` `slope`, `w` `bend`.
     pub furrow: Vec4,
-    /// [`crate::terrain_surface::Water`]: `x` `track_gain`, `y` `damp_roughness`, `z` `narrow_gain`,
+    /// [`look::Water`]: `x` `track_gain`, `y` `damp_roughness`, `z` `narrow_gain`,
     /// `w` `crevice_gain`.
     pub wet: Vec4,
     /// The sines of `runs_off_deg` (`xy`) and of `pools_level_deg` (`zw`).
@@ -289,7 +294,7 @@ pub(crate) struct TerrainBlendParams {
     pub pool: Vec4,
     /// `xy`: `pools_from`, `zw`: unused.
     pub pool_fill: Vec4,
-    /// [`crate::terrain_surface::Snow`]: `xyz` `albedo`, `w` `roughness`.
+    /// [`look::Snow`]: `xyz` `albedo`, `w` `roughness`.
     pub snow: Vec4,
     /// `x` `north`, `y` `narrow`, `z` `gaps`, `w` `troughs`.
     pub snow_keeps: Vec4,
@@ -419,16 +424,21 @@ pub(crate) fn ploughing_asset() -> String {
     crate::map::derived_asset("ploughing.png")
 }
 
-/// Write the ground's look into `params`: what `surface` says of its packs and patterns, under the
-/// match's `weather`.
-fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, weather: GroundWeather) {
+/// Write the ground's `look` into `params`: laid over what `surface` says of its packs, under the match's
+/// `weather`.
+fn set_look(
+    params: &mut TerrainBlendParams,
+    surface: &TerrainSurface,
+    look: &GroundLook,
+    weather: GroundWeather,
+) {
     let lane = |of: &dyn Fn(&Pack) -> f32| Vec4::from_array(surface.packs().map(of));
     let wearing = |pattern: Pattern| lane(&|pack| f32::from(u8::from(pack.pattern == pattern)));
     let rgb = |[r, g, b]: [f32; 3], w: f32| Vec4::new(r, g, b, w);
     let pair = |[start, whole]: [f32; 2], [z, w]: [f32; 2]| Vec4::new(start, whole, z, w);
     let sines = |degrees: [f32; 2]| degrees.map(|slope| slope.to_radians().sin());
 
-    let patterns = &surface.patterns;
+    let patterns = &look.patterns;
     let (patches, furrows, tufts) = (&patterns.patches, &patterns.furrows, &patterns.tufts);
     params.patches = Vec4::new(
         1.0 / patches.wide_m.0,
@@ -437,7 +447,8 @@ fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, weather: 
         patches.narrow_gain.0,
     );
     params.wide_tint = rgb(patches.wide_gain.0, 0.0);
-    params.pattern = pair(patterns.share.0, [tufts.between.0, tufts.on_top.0]);
+    params.pattern = pair(patterns.share.0, [0.0; 2]);
+    params.tuft = Vec4::new(tufts.between.0, tufts.on_top.0, tufts.edge.0, 0.0);
     params.ploughed = wearing(Pattern::Furrows);
     params.tufted = wearing(Pattern::Tufts);
     params.furrow = Vec4::new(
@@ -447,7 +458,7 @@ fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, weather: 
         furrows.bend.0,
     );
 
-    let water = &surface.water;
+    let water = &look.water;
     params.wetness = lane(&|pack| weather.wetness * pack.holds_water);
     params.damp_albedo = lane(&|pack| pack.damp_albedo);
     params.wet = Vec4::new(
@@ -460,30 +471,30 @@ fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, weather: 
     params.pool = rgb(water.pool_albedo.0, water.pool_roughness.0);
     params.pool_fill = pair(water.pools_from.0, [0.0; 2]);
 
-    let snow = &surface.snow;
+    let snow = &look.snow;
     params.snow_left = lane(&|pack| weather.snow_left * pack.keeps_snow);
     params.snow = rgb(snow.albedo.0, snow.roughness.0);
     params.snow_keeps = Vec4::new(snow.north.0, snow.narrow.0, snow.gaps.0, snow.troughs.0);
     params.snow_edge = Vec4::new(snow.edge.0, snow.buries.0, 0.0, 0.0);
 }
 
-/// The material's parameters for the map being drawn: each pack's UV scale and tint, the blend law and
-/// the ground's look from the surface's data, the mask mapping from the manifest, and each pack's ground
-/// type's print response from `ground`, under the match's `weather`, with the prints' stores as they
-/// start.
+/// The material's parameters for the map being drawn: each pack's UV scale and tint and the blend law from
+/// the surface's data, the look laid over every map's ground, the mask mapping from the manifest, and each
+/// pack's ground type's print response from `ground`, under the match's `weather`, with the prints' stores
+/// as they start.
 pub(crate) fn params(
     manifest: &MapManifest,
     ground: &GroundTypes,
     weather: GroundWeather,
 ) -> TerrainBlendParams {
     let surface = surface();
-    let look = &surface.blend;
+    let blend = &surface.blend;
     let mut params = TerrainBlendParams {
         pack_uv_scale: Vec4::from_array(surface.packs().map(|pack| surface.uv_scale(pack))),
         mask_map: mask_map(manifest.extent, manifest.rows),
         blend_law: Vec4::new(
-            look.ao_bias,
-            look.window,
+            blend.ao_bias,
+            blend.window,
             SKIP_WEIGHT,
             1.0 / surface.base.authored_m,
         ),
@@ -496,7 +507,7 @@ pub(crate) fn params(
         ..default()
     };
     set_print_lanes(&mut params, ground);
-    set_look(&mut params, surface, weather);
+    set_look(&mut params, surface, &GroundLook::shipped(), weather);
     params
 }
 
@@ -534,6 +545,21 @@ pub(crate) mod relief_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vfx::gpu_layout_tests::{rust_lanes, shader, wgsl_lanes};
+
+    /// The shader reads the lanes the game writes. Nothing else holds the two declarations together: a
+    /// lane added, dropped or moved on one side alone turns every later one into another. Mutant: two
+    /// lanes swapped in the shader.
+    #[test]
+    fn the_shader_reads_the_lanes_the_game_writes() {
+        let written = rust_lanes(&TerrainBlendParams::default());
+        let read = wgsl_lanes(&shader("terrain_blend.wesl"), "TerrainBlendParams");
+        for (lane, ty) in &read {
+            assert!(ty.contains("vec4<f32>"), "lane `{lane}` is a {ty}");
+        }
+        let read: Vec<String> = read.into_iter().map(|(lane, _)| lane).collect();
+        assert_eq!(written, read);
+    }
 
     /// THE BINDING THE MATERIAL STANDS ON. This runs the shipped arrays through bevy's OWN loader and
     /// pins what the material declares: one slice per pack, a full mip chain, block compression, and a

@@ -231,8 +231,8 @@ mod terrain_lod;
 /// The terrain's sun shadow, baked once from the canonical grid toward the fixed sun and sampled by
 /// every lit fragment in place of terrain casters in the cascades. View-only. See the module doc.
 mod terrain_shadow;
-/// The ground's surface packs, their authored sizes, grounds and tints, and the blend's look, as the
-/// map's admitted data (`surface.ron`). Read by the blend, the mesh UVs and the ground field.
+/// The ground's surface packs, their authored sizes, grounds and tints, and how they blend, as the map's
+/// admitted data (`surface.ron`). Read by the blend, the mesh UVs and the ground field.
 mod terrain_surface;
 /// The repository-wide gates and the upstream tripwires on the engine.
 #[cfg(test)]

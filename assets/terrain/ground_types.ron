@@ -9,10 +9,11 @@
 //   elastic_length_m     recoverable displacement, m, at which a shoe at full strength gives the full
 //                        grip, labelled
 //   rolling_resistance   total motion resistance at grip.ron rolling_reference_kpa, labelled
-//   dust.erodibility     the share of a gun's muzzle dust cloud this ground lifts, 0..1, before the
+//   dust.erodibility     the share of a gun's muzzle dust cloud this ground lifts when dry, 0..1; the
 //                        match's water binds a part of it
 //   dust.colour_srgb     the lifted soil's albedo when dry, sRGB, each channel 0..1
-//   strike.lifted        the share of a round's strike read this ground throws, 0..1, labelled
+//   strike.lifted        the share of a round's strike read this ground throws when dry, 0..1, labelled;
+//                        the match's water binds a part of it
 //   strike.sparks        whether a strike on this ground throws contact sparks, labelled
 //
 // Each softness is the ground-stamping note's §2 sinkage over its DERIVED 110.946 kPa: dirt 5.930 mm
@@ -26,8 +27,8 @@
 // terrain_solver_friction is the explicit Avian solid-body stand-in, not track grip.
 // Track laws and row derivations: .agents/docs/design/track-model/architecture.md section 5a.
 // Each strike value carries its own label and note. Every erodibility is ASSUMED, no source read:
-// ordered by hand, loose dry dirt, sand and loess giving the whole cloud, ploughed black earth, gravel
-// and stony sandy loam most of it, turf less than half, wet mud and intact paving little.
+// ordered by hand, each ground dry: loose dirt, sand and loess giving the whole cloud, ploughed black
+// earth, dried mud, gravel and stony sandy loam most of it, turf less than half, intact paving little.
 // A dust colour is the ground's own colour dry. Turf's, black earth's, loess's and mud's are DERIVED:
 // the mean of the pack that draws them times its tint, both in the map's `surface.ron`. The others name
 // no pack a map draws: dirt's and sand's are the MEASURED means of Poly Haven's `dirt_aerial_03` and
@@ -142,12 +143,12 @@
             ),
             rolling_resistance: (0.162905028, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED 0.04 + (0.15 - 0.04)*100/89.5 = 0.162905028 at Unit 100 kPa, from the CLAIMED 0.15 seed at 89.5 kPa; no coast-down measured on representative ground; settle with pressure-varied coast-down tests")),
             dust: (
-                erodibility: 0.3,
+                erodibility: 0.8,
                 colour_srgb: (0.215, 0.190, 0.168),
             ),
             strike: (
-                lifted: (0.3, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: wet cohesive ground holds together and gives little")),
-                sparks: (false, Taste("impact effects: ASSUMED: wet cohesive ground holds no stone to spark")),
+                lifted: (0.8, Taste("impact effects: ASSUMED share of a round's strike read this ground throws when dry: the crust of dried mud breaks into fines and gives most of the read")),
+                sparks: (false, Taste("impact effects: ASSUMED: mud holds no stone to spark")),
             ),
         ),
         "sand": (

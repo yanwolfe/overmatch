@@ -80,9 +80,11 @@ struct TerrainBlendParams {
     ploughed: vec4<f32>,
     tufted: vec4<f32>,
     snow_left: vec4<f32>,
-    // xy: the share of a ploughed or tufted ground at which its pattern starts and is whole. zw: the
-    // albedo gain between tufts, and on them.
+    // xy: the share of a ploughed or tufted ground at which its pattern starts and is whole. zw: unused.
     pattern: vec4<f32>,
+    // The albedo gain x: between tufts, y: on them. z: half the width of a tuft's edge, in the noise's
+    // units. w: unused.
+    tuft: vec4<f32>,
     // x: furrows per metre, y: the share of albedo a trough takes, z: the slope of a furrow's side,
     // w: how far the narrow patches bend the line, in furrows.
     furrow: vec4<f32>,
@@ -217,7 +219,8 @@ fn pattern_share(share: f32) -> f32 {
 // The albedo gain of `tufted` ground (0..1) at the tuft patches' `value`. Both the noise and the
 // smoothstep are even about their middle, so its mean is the middle gain, which it also fades to.
 fn tuft_gain(tufted: f32, value: f32) -> f32 {
-    return mix(1.0, mix(blend.pattern.z, blend.pattern.w, smoothstep(-0.5, 0.5, value)), tufted);
+    let on = smoothstep(-blend.tuft.z, blend.tuft.z, value);
+    return mix(1.0, mix(blend.tuft.x, blend.tuft.y, on), tufted);
 }
 
 // A ploughed field's furrows at one place. `Furrows()` is none.
@@ -281,6 +284,14 @@ fn damp_gain(ground: vec4<f32>, damp: f32) -> f32 {
     return 1.0 - damp * (1.0 - dot(ground, blend.damp_albedo));
 }
 
+// The half-width a smoothstep's edge of half-width `half` takes on where `lost`, the variance of what is
+// too fine to draw, is gone from its argument: near by the pattern puts some places over the edge and
+// some under, and the share of a field over it must stay the same from afar. A smoothstep of half-width h
+// spreads its edge like a distribution of variance h²/5.
+fn widened(half: f32, lost: f32) -> f32 {
+    return sqrt(half * half + 5.0 * lost);
+}
+
 // THE WATER. Damp darkens the soil and leaves it dull; only water that stands is smooth. A place holds
 // water by its ground, and a sole presses it lower, so a track holds more of the same: ground that
 // holds none stays dry under any track. Water runs off a slope. Ground of wetness 0 keeps its look, but
@@ -293,7 +304,12 @@ fn wet_ground(look: Look, place: Place) -> Look {
     // Water stands where it stands deepest: in the patches' low spots and the soil's crevices first.
     let low = max(1.0 + blend.wet.z * place.patches.value.y
         + blend.wet.w * (1.0 - look.occlusion), 0.0);
-    let pool = smoothstep(blend.pool_fill.x, blend.pool_fill.y, held * low)
+    let swing = held * blend.wet.z;
+    let drawn = place.patches.shown.y;
+    let edge = widened(0.5 * (blend.pool_fill.y - blend.pool_fill.x),
+        PATCH_VARIANCE * swing * swing * (1.0 - drawn * drawn));
+    let brim = 0.5 * (blend.pool_fill.x + blend.pool_fill.y);
+    let pool = smoothstep(brim - edge, brim + edge, held * low)
         * (1.0 - smoothstep(blend.runoff.z, blend.runoff.w, steep));
 
     var wet = look;
@@ -308,10 +324,6 @@ fn wet_ground(look: Look, place: Place) -> Look {
 // THE LAST SNOW lies where the sun and the wind reach it least: on slopes that face north (-Z), in
 // troughs and between tufts, broken by the narrow patches. A ground's `snow_left` lowers the bar it
 // has to pass, and none is left where a sole has been. With none left the ground is unchanged.
-//
-// What `shown` takes out of the patches and furrows widens the edge by as much variance, so a field
-// half under snow in stripes near by is half white, not bare or buried, where the stripes are too
-// fine to draw. A smoothstep of half-width h spreads its edge like a distribution of variance h²/5.
 fn snowy_ground(look: Look, place: Place) -> Look {
     let left = dot(place.ground, blend.snow_left) * (1.0 - place.trodden);
     let trough = 0.5 * blend.snow_keeps.w * place.furrows.ploughed;
@@ -325,7 +337,7 @@ fn snowy_ground(look: Look, place: Place) -> Look {
             + blend.snow_keeps.z * blend.snow_keeps.z * faded.z)
         + 0.5 * trough * trough * (1.0 - place.furrows.shown * place.furrows.shown);
     let edge = blend.snow_edge.x;
-    let half = sqrt(edge * edge + 5.0 * lost);
+    let half = widened(edge, lost);
     let bar = 1.0 - left + edge;
     let snow = smoothstep(bar - half, bar + half, lies) * saturate(left / (2.0 * edge));
 
@@ -645,14 +657,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     blended_albedo *= tuft_gain(tufted, patches.value.z);
 }
 
-    // The furrows, which a track flattens.
+    // The furrows. A track flattens their shape and leaves the soil as dark as they are on the mean, so
+    // that from afar it is told from the field beside it by the track's own look.
     var furrows = Furrows();
 @if(!TERRAIN_NO_FURROWS) {
-    let ploughed = pattern_share(dot(ground, blend.ploughed)) * (1.0 - footprint);
+    let ploughed = pattern_share(dot(ground, blend.ploughed));
     if ploughed > 0.0 {
         let texel = vec2<i32>(mask_uv * vec2<f32>(textureDimensions(ploughing_texture)));
         let angle = textureLoad(ploughing_texture, texel, 0).r * PI;
         furrows = furrows_at(world_xz, angle, ploughed, ddx_xz, ddy_xz, patches.value.y);
+        furrows.wave *= 1.0 - footprint;
+        furrows.slope *= 1.0 - footprint;
         blended_albedo *= furrow_gain(furrows);
         depth_slope += furrows.slope;
     }

@@ -185,8 +185,6 @@ encode_pack() {
 encode_ground() {
     out="$MAP_DIR/derived"
     mkdir -p "$out"
-    # No names while the arrays are being cut, so a run that stops half way leaves none that hold.
-    : > "$out/ground_packs.txt"
     albedo_sources=""
     nor_sources=""
     arm_sources=""
@@ -196,6 +194,8 @@ encode_ground() {
         nor_sources="$nor_sources $(source_of "$pack" nor_gl png)"
         arm_sources="$arm_sources $(source_of "$pack" arm png)"
     done
+    # No names while the arrays are being cut, so a run that stops half way leaves none that hold.
+    : > "$out/ground_packs.txt"
     # shellcheck disable=SC2086
     encode albedo "$GROUND_RES" "$out/ground_diff.ktx2" $albedo_sources
     # shellcheck disable=SC2086

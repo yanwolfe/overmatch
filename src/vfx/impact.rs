@@ -430,9 +430,9 @@ impl PowderRead {
 }
 
 /// One contact's read of the painted ground: one roll picks the soil by each ground's lift share, as
-/// a muzzle puff's does, and the blended lift sets how much of the recipe it throws. Sparks are the
-/// struck ground's own fact, independent of its lift: one roll by painted weight picks that ground,
-/// under every style.
+/// a muzzle puff's does, and the blended lift sets how much of the recipe it throws: less where the
+/// ground is wet, and as dark as damp leaves it. Sparks are the struck ground's own fact, independent of
+/// its lift: one roll by painted weight picks that ground, under every style.
 fn spawn_ground_read(
     position: Vec3,
     normal: Vec3,
@@ -444,8 +444,9 @@ fn spawn_ground_read(
     let Some((table, painted)) = kit.ground.resolved() else {
         return; // A world with no painted terrain has no ground to throw.
     };
-    let weights = painted.ground_weights(position.xz());
-    let sources = table.strike_sources(weights);
+    let ground = painted.wetness_at(position.xz());
+    let weights = ground.weights;
+    let sources = table.strike_sources(weights, ground.wetness);
     let struck: [(f32, bool); 4] =
         std::array::from_fn(|slot| (weights[slot], sources[slot].1.sparks));
     let sparks = soil_of(&struck, kit.rng.next_f32() * weights.element_sum());
@@ -455,7 +456,7 @@ fn spawn_ground_read(
         let powder = PowderRead {
             palette: kit.palettes.palette(&mut kit.images, soil.colour_srgb),
             amount: lifted,
-            light,
+            light: light * ground.albedo_gain,
         };
         if style.preset == ImpactPreset::Compact {
             spawn_small_impact(position, normal, style, powder, kit);
@@ -1139,6 +1140,38 @@ mod tests {
                 * Exposure::default().exposure();
             assert!((billboard.lanes.glow.x + 1.0 - light).abs() < f32::EPSILON * light.max(1.0));
         }
+    }
+
+    /// WET GROUND THROWS LESS OF ITSELF, AND DARKER, as the ground under the strike is drawn
+    /// ([`crate::track_prints::PrintDepths::wetness_at`]): half-soaked ground throws half its powder, as
+    /// bright as the albedo that damp leaves, and soaked ground none. Pale powder over dark wet soil would
+    /// read as another ground's. FIXTURE DATA: every ground throws the whole read and no sparks, and keeps
+    /// 0.4 of its albedo when soaked, so 0.7 of it half-soaked.
+    #[test]
+    fn wet_ground_throws_less_powder_and_darker() {
+        let strike = |wetness: f32| {
+            let mut app = harness();
+            let mut table = crate::ground_types::GroundTypes::load_shipped();
+            for ground in table.types.values_mut() {
+                ground.strike.lifted.value = 1.0;
+                ground.strike.sparks.value = false;
+            }
+            app.insert_resource(table)
+                .insert_resource(crate::track_prints::PrintDepths::damp(wetness, 0.4));
+            trigger_impact(&mut app, Vec3::Y, COMPACT);
+            let world = app.world_mut();
+            (world.query::<&Billboard>().iter(world))
+                .map(|puff| (puff.lanes.fade.w, puff.lanes.glow.x + 1.0))
+                .collect::<Vec<_>>()
+        };
+        let (dry, damp) = (strike(0.0), strike(0.5));
+        let ([(opacity, light)], [(damp_opacity, damp_light)]) = (dry.as_slice(), damp.as_slice())
+        else {
+            panic!("one compact powder read each: {dry:?} dry, {damp:?} damp");
+        };
+        assert!((damp_opacity / opacity - 0.5).abs() < 1e-3);
+        assert!((damp_light / light - 0.7).abs() < 1e-3);
+        assert!(strike(1.0).is_empty(), "soaked ground throws none");
     }
 
     /// The game's damage-model view never inflates a contact for a distant observer.

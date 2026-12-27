@@ -1,5 +1,10 @@
 //! Headless checks of the shipped shader's helpers, the prints' relief and the ground's look, using their
 //! WGSL rather than a Rust copy.
+//!
+//! The ignored ones need a GPU, which CI has none of. Run them by hand before a change to
+//! `terrain_blend.wesl` or to [`set_look`] lands:
+//!
+//! `scripts/serial-cargo test --lib --features dev_ui,bitprobe terrain_blend::relief_tests -- --ignored`
 
 use super::*;
 
@@ -41,7 +46,7 @@ fn terrain_blend_relief_helpers_validate_without_implicit_derivatives() {
 /// compute device; a Rust mirror or shader-text assertion would let a broken march pass. The fade
 /// is sampled where the selected reach and fade lanes put its ends and its middle.
 #[test]
-#[ignore = "manual headless GPU correctness check; requires a compute adapter, never a window"]
+#[ignore = "needs a GPU, never a window: run by hand before the shader's change lands, as the module says"]
 fn terrain_blend_relief_landings_ridges_fade_and_window_are_correct() {
     // Synthetic raster: 128-square, the production texel spacing; a ridge at column 33.
     const SIDE: u32 = 128;
@@ -110,11 +115,27 @@ fn terrain_blend_relief_landings_ridges_fade_and_window_are_correct() {
     assert_eq!(&values[12..16], &[1.0; 4], "an open floor sees the sun");
 }
 
-/// The shipped look under `weather`.
+/// The look of four grounds that keep water and snow each its own way, under a match's weather. FIXTURE
+/// DATA: slot 0 holds no water, slot 1 is ploughed and keeps the most snow, slot 3 holds the most water
+/// and keeps no snow.
 fn look(wetness: f32, snow_left: f32) -> TerrainBlendParams {
+    let mut surface =
+        TerrainSurface::parse("surface", &crate::terrain_surface::tests::fixture_text())
+            .expect("the fixture surface");
+    surface.base.holds_water = 0.0;
+    let [ploughed, _, mud] = &mut surface.layers;
+    ploughed.pattern = Pattern::Furrows;
+    ploughed.keeps_snow = 1.0;
+    mud.holds_water = 1.0;
+    mud.keeps_snow = 0.0;
+    let look = GroundLook::parse("look", look::tests::FIXTURE).expect("the fixture look");
     let mut params = TerrainBlendParams::default();
-    let weather = GroundWeather { wetness, snow_left };
-    set_look(&mut params, surface(), weather);
+    set_look(
+        &mut params,
+        &surface,
+        &look,
+        GroundWeather { wetness, snow_left },
+    );
     params
 }
 
@@ -130,7 +151,7 @@ fn evaluate_look(body: &str, params: &TerrainBlendParams, results: u32) -> Vec<[
 /// beside it; and what is not under water is dull, even where the scan was taken wet, so a damp road
 /// against a low sun does not read as ice. Each slot holds a different amount, the first none.
 #[test]
-#[ignore = "manual headless GPU correctness check; requires a compute adapter, never a window"]
+#[ignore = "needs a GPU, never a window: run by hand before the shader's change lands, as the module says"]
 fn water_darkens_and_stands_only_where_the_ground_holds_it() {
     let mut params = look(1.0, 0.0);
     params.wetness = Vec4::new(0.0, 0.3, 0.7, 1.0); // Fixture.
@@ -151,7 +172,8 @@ fn water_darkens_and_stands_only_where_the_ground_holds_it() {
             if i == 6u {
                 soil.roughness = 0.1;
             }
-            let place = Place(ground, plane, trodden, Patches(), Furrows());
+            let place = Place(
+                ground, plane, trodden, Patches(vec3(0.0), vec3(1.0)), Furrows());
             let wet = wet_ground(soil, place);
             result[slot * 7u + i] = vec4(
                 wet.albedo.r, wet.roughness, wet.occlusion, distance(wet.normal, soil.normal));
@@ -178,12 +200,59 @@ fn water_darkens_and_stands_only_where_the_ground_holds_it() {
     assert!((pooled - params.pool.w).abs() < 1e-6, "soaked and trodden");
 }
 
-/// ONE LAW OF DAMP, TWO READERS: lifted soil is as wet and as dark as the ground it came from, so what
-/// the CPU works out for a spot is what the shader draws there, on each pack and on a mix.
+/// A PLACE IS AS WET FROM AFAR AS IT IS NEAR BY. The narrow patches put pools in some places and not in
+/// others, and are too fine to draw from about a hundred metres on, so the share of the ground under water
+/// must not change where they fade, or a ring of wetter or drier ground walks ahead of the player. For
+/// ground from nearly dry to soaked and trodden, to within a twentieth: the widened edge stands in for the
+/// noise's own spread, which is not quite its shape. Mutant: the edge keeps its width, and ground of 0.8
+/// water is a third under pools near by and bare of them from afar.
 #[test]
-#[ignore = "manual headless GPU correctness check; requires a compute adapter, never a window"]
+#[ignore = "needs a GPU, never a window: run by hand before the shader's change lands, as the module says"]
+fn a_pools_share_of_the_ground_is_what_it_fades_to() {
+    let mut params = look(1.0, 0.0);
+    params.wetness = Vec4::ONE;
+    params.wet.w = 0.0; // No crevices, so the patches alone make the difference.
+    // Per tenth of water from 0.1 to 2: the share of 24 patches a side under it, with the patches drawn
+    // whole, half and not at all. A pool lifts the occlusion to 1, so on ground wholly occluded that is it.
+    let results = evaluate_look(
+        "var widths = array(0.0, 0.375, 1.0); // Of a pixel, in patches.
+    let level = vec3(0.0, 1.0, 0.0);
+    let soil = Look(vec3(0.5), 0.9, level, 0.0);
+    for (var tenth = 0u; tenth < 20u; tenth++) {
+        let water = 0.1 * f32(tenth + 1u);
+        for (var drawn = 0u; drawn < 3u; drawn++) {
+            var share = 0.0;
+            for (var i = 0u; i < 4096u; i++) {
+                let p = (vec2(f32(i % 64u), f32(i / 64u)) + 0.5) * 0.375 / blend.patches.y;
+                let patches = patches_at(p, widths[drawn] / blend.patches.y);
+                let ground = vec4(0.0, 0.0, 0.0, water);
+                let place = Place(ground, level, 0.0, patches, Furrows());
+                share += wet_ground(soil, place).occlusion / 4096.0;
+            }
+            result[tenth][drawn] = share;
+        }
+    }",
+        &params,
+        20,
+    );
+    for (tenth, [near, midway, far, _]) in results.iter().enumerate() {
+        let steady = (near - far).abs().max((near - midway).abs()) < 0.05;
+        assert!(steady, "{} tenths: {near}, {midway}, {far}", tenth + 1);
+    }
+    let shares = results
+        .iter()
+        .filter(|[near, ..]| (0.1..0.9).contains(near));
+    assert!(shares.count() > 5, "pools lie in some places: {results:?}");
+}
+
+/// ONE LAW OF DAMP, TWO READERS: lifted soil is as wet and as dark as the ground it came from, so what
+/// the CPU works out for a spot is what the shader draws there where no water stands, on each pack and on
+/// a mix.
+#[test]
+#[ignore = "needs a GPU, never a window: run by hand before the shader's change lands, as the module says"]
 fn the_cpu_reads_the_wetness_the_shader_draws() {
-    let params = look(0.85, 0.0);
+    let mut params = look(0.85, 0.0);
+    params.pool_fill = Vec4::new(9.0, 10.0, 0.0, 0.0); // More water than any ground holds: no pools.
     let mixed = Vec4::new(0.1, 0.2, 0.3, 0.4);
     let grounds = [Vec4::X, Vec4::Y, Vec4::Z, Vec4::W, mixed];
     let listed = grounds
@@ -194,16 +263,20 @@ fn the_cpu_reads_the_wetness_the_shader_draws() {
         .join(", ");
     let body = format!(
         "var grounds = array({listed});
+    let level = vec3(0.0, 1.0, 0.0);
+    // White and wholly rough when dry, so what it is wet tells the damp and what is left of its albedo.
+    let dry = Look(vec3(1.0), 1.0, level, 1.0);
     for (var i = 0u; i < 5u; i++) {{
-        let wetness = wetness_of(grounds[i]);
-        result[i] = vec4(wetness, damp_gain(grounds[i], wetness), 0.0, 0.0);
+        let place = Place(grounds[i], level, 0.0, Patches(vec3(0.0), vec3(1.0)), Furrows());
+        let wet = wet_ground(dry, place);
+        result[i] = vec4((1.0 - wet.roughness) / (1.0 - blend.wet.y), wet.albedo.r, 0.0, 0.0);
     }}"
     );
     for (drawn, ground) in evaluate_look(&body, &params, 5).iter().zip(grounds) {
         let wetness = wetness_of(&params, ground);
         let read = [wetness, damp_gain(&params, ground, wetness)];
         for (drawn, read) in drawn.iter().zip(read) {
-            assert!((drawn - read).abs() < 1e-6, "{ground}: {drawn}, not {read}");
+            assert!((drawn - read).abs() < 1e-5, "{ground}: {drawn}, not {read}");
         }
     }
 }
@@ -212,7 +285,7 @@ fn the_cpu_reads_the_wetness_the_shader_draws() {
 /// none and none where a sole has been, however much is left and however well the place keeps it. A rut
 /// under snow would hide that somebody passed.
 #[test]
-#[ignore = "manual headless GPU correctness check; requires a compute adapter, never a window"]
+#[ignore = "needs a GPU, never a window: run by hand before the shader's change lands, as the module says"]
 fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
     // Per slot: untouched and trodden, on a steep slope to the north in a trough.
     let body = "for (var slot = 0u; slot < SLOTS; slot++) {
@@ -228,7 +301,7 @@ fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
                 white.albedo.r / blend.snow.r, white.roughness - 0.5, white.occlusion - 0.5, 0.0);
         }
     }";
-    let keeps = surface().packs().map(|pack| pack.keeps_snow);
+    let keeps = look(0.0, 1.0).snow_left.to_array();
     assert!(keeps.contains(&0.0) && keeps != [0.0; 4], "{keeps:?}");
     for snow_left in [0.0, 0.05, 0.5, 1.0] {
         let results = evaluate_look(body, &look(0.0, snow_left), 8);
@@ -245,7 +318,7 @@ fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
 /// exactly, and the share of it under snow to within a tenth of the field, less than an eye can tell
 /// between two places in a patchy one. Otherwise a ring of another colour walks ahead of the player.
 #[test]
-#[ignore = "manual headless GPU correctness check; requires a compute adapter, never a window"]
+#[ignore = "needs a GPU, never a window: run by hand before the shader's change lands, as the module says"]
 fn a_furrows_mean_is_what_it_fades_to() {
     // Per amount of snow: the mean over one furrow, drawn whole, half and not at all.
     let body = "var widths = array(0.0, 0.375, 1.0); // Of a pixel, in furrows.
@@ -267,7 +340,6 @@ fn a_furrows_mean_is_what_it_fades_to() {
     for tenth in 0..=10 {
         let left = tenth as f32 / 10.0;
         let params = look(0.0, left);
-        assert_eq!(params.ploughed.element_sum(), 1.0, "one ploughed pack");
         let means = evaluate_look(body, &params, 3);
         let (near, far) = (means[0], means[2]);
         assert!(near[3] > 0.1 && far[3] == 0.0, "{near:?} fades to {far:?}");

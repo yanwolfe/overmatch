@@ -95,8 +95,8 @@ impl PrintResponse {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DustResponse {
-    /// The share of a gun's authored dust cloud this ground lifts, 0..=1: loose fines give it all,
-    /// paving or cohesive ground little. The match's water takes its part of that share
+    /// The share of a gun's authored dust cloud this ground lifts when dry, 0..=1: loose fines give it
+    /// all, paving little. The match's water takes its part of that share
     /// ([`crate::terrain_blend::dust_sources`]).
     pub(crate) erodibility: f32,
     /// The lifted soil's albedo, sRGB, each channel 0..=1: the colour of the ground's own fines when
@@ -110,7 +110,7 @@ pub(crate) struct DustResponse {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StrikeResponse {
-    /// The share of a strike's authored powder read this ground throws, 0..=1.
+    /// The share of a strike's authored powder read this ground throws when dry, 0..=1.
     pub(crate) lifted: Labelled<f32>,
     /// Whether a strike on this ground throws contact sparks.
     pub(crate) sparks: Labelled<bool>,
@@ -386,14 +386,15 @@ impl GroundTypes {
 
     /// What a strike on ground of print weights `weights`
     /// ([`crate::terrain_blend::print_weights`]) throws, per slot: its share of a fully lifting
-    /// ground's read (the slot's painted weight times its [`StrikeResponse::lifted`]) and its soil.
-    /// The shares sum to the blended lift, in 0..=1.
-    pub(crate) fn strike_sources(&self, weights: Vec4) -> [(f32, StrikeSource); 4] {
+    /// ground's read (the slot's painted weight times its [`StrikeResponse::lifted`], less the share that
+    /// water binds, `wetness` of it: [`crate::terrain_blend::wetness_of`]) and its soil. The shares sum
+    /// to the blended lift, in 0..=1.
+    pub(crate) fn strike_sources(&self, weights: Vec4, wetness: f32) -> [(f32, StrikeSource); 4] {
         let grounds = crate::terrain_surface::surface().grounds();
         std::array::from_fn(|slot| {
             let ground = self.get(grounds[slot]);
             (
-                weights[slot] * ground.strike.lifted.value,
+                weights[slot] * ground.strike.lifted.value * (1.0 - wetness),
                 StrikeSource {
                     colour_srgb: ground.dust.colour_srgb,
                     sparks: ground.strike.sparks.value,
@@ -777,7 +778,7 @@ mod tests {
             ground.dust.colour_srgb = [0.1 * (slot + 1) as f32; 3];
         }
         let weights = Vec4::new(0.4, 0.3, 0.2, 0.1);
-        for (slot, (share, soil)) in table.strike_sources(weights).into_iter().enumerate() {
+        for (slot, (share, soil)) in table.strike_sources(weights, 0.0).into_iter().enumerate() {
             let own = 0.1 * (slot + 1) as f32;
             assert_eq!(share, weights[slot] * own, "slot {slot}");
             assert_eq!(soil.colour_srgb, [own; 3], "slot {slot}");

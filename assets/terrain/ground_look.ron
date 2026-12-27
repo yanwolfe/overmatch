@@ -1,0 +1,58 @@
+// The look laid over every map's ground (`src/terrain_blend/look.rs`): the patterns that break up the
+// repeat of its pictures, how its water shows and how its last snow lies. One look for every map; only a
+// client reads it, so no server has to match it.
+//
+// What a soil is stands with the map's packs (`surface.ron`: its colour, its pattern, how much water it
+// holds and snow it keeps), and how wet the match is and how much snow is left with its light
+// (`view/sky.ron`).
+(
+    patterns: (
+        share: ((0.35, 0.8), Taste("ground pattern: the share of a ploughed or tufted ground at which its pattern starts and is whole, so it ends inside a pack's edge")),
+        patches: (
+            wide_m: (60.0, Taste("terrain repeat breakup: metres a patch of the wide albedo gain, across a pack's repeat")),
+            wide_gain: ((0.18, 0.22, 0.27), Taste("terrain repeat breakup: how far the wide patches move each channel, as a fraction of it; more in blue, so a dark patch is also a warmer one")),
+            narrow_m: (7.0, Taste("terrain repeat breakup: metres a patch of the narrow albedo gain, a few repeats of a pack")),
+            narrow_gain: (0.16, Taste("terrain repeat breakup: how far the narrow patches move the albedo, as a fraction of it")),
+        ),
+        furrows: (
+            every_m: (0.95, Taste("furrows: metres from one to the next, wide enough to read from a tank")),
+            dark: (0.42, Taste("furrows: the share of the albedo a trough takes")),
+            slope: (0.5, Taste("furrows: the slope of a furrow's side, as rise over run")),
+            bend: (0.1, Taste("furrows: how far the narrow patches bend the line, in furrows, so it is not a ruler's")),
+        ),
+        tufts: (
+            every_m: (0.55, Taste("tufts: metres a tuft")),
+            between: (0.5, Taste("tufts: the albedo gain between them, where the ground is in their shade")),
+            on_top: (1.22, Taste("tufts: the albedo gain on them")),
+            edge: (0.5, Taste("tufts: half the width of a tuft's edge, in the noise's units, which run from -1 to 1: less makes a crisper edge")),
+        ),
+    ),
+    // A place holds the match's wetness times its pack's `holds_water`, 1 being soaked, and more in a track.
+    water: (
+        track_gain: (1.0, Taste("wet ground: how much more water a place holds where a sole has pressed it lower")),
+        damp_roughness: (0.69, Taste("wet ground: the roughness of soaked soil, dull: smoother than this, a damp road against a low sun reads as ice")),
+        narrow_gain: (0.6, Taste("wet ground: how far the narrow patches raise and lower the water, so pools lie in some and not in others")),
+        crevice_gain: (0.8, Taste("wet ground: how far a pack's own crevices raise the water, so a pool's edge follows the soil")),
+        runs_off_deg: ((8.0, 22.0), Taste("wet ground: the slopes from which damp runs off and on which none stays; half of it is left at 15")),
+        pools_from: ((0.85, 1.05), Taste("wet ground: the water at which a pool starts and is whole")),
+        pools_level_deg: ((4.0, 8.0), Taste("wet ground: the slopes from which a pool runs off and on which none stands")),
+        pool_albedo: ((0.5, 0.46, 0.4), Taste("wet ground: what a pool leaves of the damp soil's albedo, a channel each")),
+        pool_roughness: (0.06, Taste("wet ground: standing water, nearly a mirror")),
+    ),
+    // Snow lies where what keeps it adds up to more than a bar. The bar stands at 1 where no snow is left,
+    // and the match's `snow_left` times the pack's `keeps_snow` lowers it, to 0. What adds up: `north` times
+    // the sine of a slope to the north (a slope to the south takes as much away), `narrow` times the
+    // narrow patches, -1 to 1, `gaps` times the tuft patches, 1 between tufts and -1 on them, and `troughs`
+    // times the depth in a furrow, 0 on its crest and 1 in its trough. So with half of it left, a `north` of
+    // 3.1 alone whitens a slope of 9 degrees, and on level ground that none of the others helps no snow lies.
+    snow: (
+        albedo: ((0.6, 0.635, 0.68), Taste("last snow: old and wet, a little blue")),
+        roughness: (0.85, Taste("last snow: wet, but no mirror")),
+        edge: (0.07, Taste("last snow: half the width of a patch's edge, in the bar's units")),
+        buries: (0.6, Taste("last snow: how far it evens out the soil's relief")),
+        north: (3.1, Taste("last snow: how well a slope to the north keeps it, over the sine of the slope")),
+        narrow: (0.45, Taste("last snow: how well the narrow patches keep it")),
+        gaps: (0.1, Taste("last snow: how well the gaps of the tuft patches keep it")),
+        troughs: (0.4, Taste("last snow: how well a furrow's trough keeps it")),
+    ),
+)

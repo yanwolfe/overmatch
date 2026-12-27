@@ -96,8 +96,8 @@ Only rules the pieces below exercise.
 - A look edit then moves neither the protocol id nor the server.
 - Changing who reads a file means moving it between folders.
 - `map.rs` states the three folders once, beside `DERIVED_DIR` (`:59-62`).
-- Universal facts that belong to no map live once in shared data, never copied per map (§3.4's
-  solar radius).
+- What belongs to no map lives once in shared data, never copied per map: §3.4's solar radius, and the
+  look laid over every map's ground (`assets/terrain/ground_look.ron`, which only a client reads).
 
 **R2. Source and product.**
 - A generated file starts with a header naming its generator and source, and says not to edit it
