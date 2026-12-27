@@ -1,12 +1,9 @@
 //! Headless checks of the shipped shader's helpers, the prints' relief and the ground's look, using their
 //! WGSL rather than a Rust copy.
-//!
-//! The ignored ones need a GPU, which CI has none of. Run them by hand before a change to
-//! `terrain_blend.wesl` or to [`set_look`] lands:
-//!
-//! `scripts/serial-cargo test --lib --features dev_ui,bitprobe terrain_blend::relief_tests -- --ignored`
 
 use super::*;
+use crate::checked::of;
+use crate::provenance::Sourced;
 
 fn helpers() -> String {
     let source = include_str!("../../assets/shaders/terrain_blend.wesl");
@@ -14,6 +11,17 @@ fn helpers() -> String {
     let end = source.find("@fragment").unwrap();
     source[start..end].replace("@group(MATERIAL_BIND_GROUP)", "@group(0)")
 }
+
+/// Ground of print weights `ground` in the plane of the normal `plane`, with nothing on it: every other
+/// field of its `Place` is 0, for a test to set by name.
+const BARE: &str = "
+fn bare(ground: vec4<f32>, plane: vec3<f32>) -> Place {
+    var place = Place();
+    place.ground = ground;
+    place.plane = plane;
+    return place;
+}
+";
 
 /// The terrain's divergent marches must remain valid WGSL without implicit derivatives, and the laws of
 /// the ground's look valid WGSL at all. Parsing and validating the actual helpers catches an implicit
@@ -46,7 +54,6 @@ fn terrain_blend_relief_helpers_validate_without_implicit_derivatives() {
 /// compute device; a Rust mirror or shader-text assertion would let a broken march pass. The fade
 /// is sampled where the selected reach and fade lanes put its ends and its middle.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn terrain_blend_relief_landings_ridges_fade_and_window_are_correct() {
     // Synthetic raster: 128-square, the production texel spacing; a ridge at column 33.
     const SIDE: u32 = 128;
@@ -124,7 +131,10 @@ fn look(wetness: f32, snow_left: f32) -> TerrainBlendParams {
             .expect("the fixture surface");
     surface.base.holds_water = 0.0;
     let [ploughed, _, mud] = &mut surface.layers;
-    ploughed.pattern = Pattern::Furrows;
+    ploughed.pattern = Pattern::Furrows {
+        clods: Sourced(of(0.15)),
+        clods_m: Sourced(of(0.005)),
+    };
     ploughed.keeps_snow = 1.0;
     mud.holds_water = 1.0;
     mud.keeps_snow = 0.0;
@@ -148,7 +158,6 @@ fn evaluate_look(body: &str, params: &TerrainBlendParams, results: u32) -> Vec<[
 /// is dull, even where the scan was taken wet, so a damp road against a low sun does not read as ice. Each
 /// slot holds a different amount, the first none.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn water_darkens_and_stands_only_where_the_ground_holds_it() {
     let mut params = look(1.0, 0.0);
     params.wetness = Vec4::new(0.0, 0.3, 0.7, 1.0); // Fixture.
@@ -169,8 +178,8 @@ fn water_darkens_and_stands_only_where_the_ground_holds_it() {
             if i == 6u {
                 soil.roughness = 0.1;
             }
-            let place = Place(
-                ground, plane, 0.0, trodden, 0.0, Patches(), Straw(), Furrows(), 0.0);
+            var place = bare(ground, plane);
+            place.trodden = trodden;
             let wet = wet_ground(soil, place);
             result[slot * 7u + i] = vec4(
                 wet.albedo.r, wet.roughness, wet.occlusion, distance(wet.normal, soil.normal));
@@ -207,7 +216,6 @@ fn water_darkens_and_stands_only_where_the_ground_holds_it() {
 /// water is over a third under pools near by and bare of them from afar; the edge widens for the narrow
 /// patches alone, and the share moves by a tenth.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn a_pools_share_of_the_ground_is_what_it_fades_to() {
     let mut params = look(1.0, 0.0);
     params.wetness = Vec4::ONE;
@@ -226,10 +234,8 @@ fn a_pools_share_of_the_ground_is_what_it_fades_to() {
             var share = 0.0;
             for (var i = 0u; i < 4096u; i++) {
                 let p = (vec2(f32(i % 64u), f32(i / 64u)) + 0.5) * 0.375 / blend.patches.y;
-                let patches = patches_at(p, widths[drawn], 0.0);
-                let ground = vec4(0.0, 0.0, 0.0, water);
-                let place = Place(
-                    ground, level, 0.0, 0.0, 0.0, patches, Straw(), Furrows(), 0.0);
+                var place = bare(vec4(0.0, 0.0, 0.0, water), level);
+                place.patches = patches_at(p, widths[drawn], 0.0);
                 share += wet_ground(soil, place).occlusion / 4096.0;
             }
             result[tenth][drawn] = share;
@@ -252,7 +258,6 @@ fn a_pools_share_of_the_ground_is_what_it_fades_to() {
 /// the CPU works out for a spot is what the shader draws there where no water stands, on each pack and on
 /// a mix.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn the_cpu_reads_the_wetness_the_shader_draws() {
     let mut params = look(0.85, 0.0);
     params.pool_fill = Vec4::new(9.0, 10.0, 0.0, 0.0); // More water than any ground holds: no pools.
@@ -270,9 +275,7 @@ fn the_cpu_reads_the_wetness_the_shader_draws() {
     // White and wholly rough when dry, so what it is wet tells the damp and what is left of its albedo.
     let dry = Look(vec3(1.0), 1.0, level, 1.0, 0.2);
     for (var i = 0u; i < 5u; i++) {{
-        let place = Place(
-            grounds[i], level, 0.0, 0.0, 0.0, Patches(), Straw(), Furrows(), 0.0);
-        let wet = wet_ground(dry, place);
+        let wet = wet_ground(dry, bare(grounds[i], level));
         result[i] = vec4((1.0 - wet.roughness) / (1.0 - blend.wet.y), wet.albedo.r, 0.0, 0.0);
     }}"
     );
@@ -289,7 +292,6 @@ fn the_cpu_reads_the_wetness_the_shader_draws() {
 /// none and none where a sole has been, however much is left and however well the place keeps it. A rut
 /// under snow would hide that somebody passed.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
     // Per slot: untouched and trodden, on a steep slope to the north, in a crevice of a trough in a hollow.
     let body = "for (var slot = 0u; slot < SLOTS; slot++) {
@@ -298,8 +300,11 @@ fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
             ground[slot] = 1.0;
             let plane = normalize(vec3(0.0, 1.0, -0.5));
             let soil = Look(vec3(0.0), 0.5, plane, 0.5, 0.2);
-            let place = Place(ground, plane, 1.0, 0.0, f32(trodden), Patches(), Straw(),
-                Furrows(1.0, 1.0, 1.0, vec3(0.0)), 0.5);
+            var place = bare(ground, plane);
+            place.hollow = 1.0;
+            place.footprint = f32(trodden);
+            place.furrows = Furrows(1.0, 1.0, 1.0, vec3(0.0));
+            place.crevice = 0.5;
             let white = snowy_ground(soil, place);
             result[slot * 2u + trodden] = vec4(
                 white.albedo.r / blend.snow.r, white.roughness - 0.5, white.occlusion - 0.5, 0.0);
@@ -317,43 +322,53 @@ fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
     }
 }
 
-/// SNOW COVERS AS MUCH OF A FIELD FROM AFAR AS NEAR BY, as a pool does, whichever of the patches that place
+/// SNOW COVERS AS MUCH OF A FIELD FROM AFAR AS NEAR BY, as a pool does, whichever of the noises that place
 /// it is too fine to draw; else a ring of more or less snow walks ahead of the player. To within a
-/// twentieth, for ground from nearly bare to covered, each patch alone. And a hollow of the land keeps more
-/// of it than a ridge. Mutants: a patch left out of what is lost, which moves the share by over a third; the
-/// hollow's sign turned.
+/// twentieth, for ground from nearly bare to covered, each patch alone and then the fray. And a hollow of the
+/// land keeps more of it than a ridge. Mutants: a noise left out of what is lost, which moves the share by
+/// over a third; the hollow's sign turned.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn the_last_snows_share_of_the_ground_is_what_it_fades_to() {
     for patch in 0..4_usize {
         let mut params = look(0.0, 1.0);
         params.snow_left = Vec4::ONE;
         params.snow_patches = Vec4::ZERO;
-        params.snow_patches[patch] = 0.5; // Fixture.
-        // Per tenth of the snow left: the share under it in a hollow, with the patch drawn whole, half and
-        // not at all, and on a ridge with it whole. The places stand 40 wide patches a side.
-        let results = evaluate_look(
-            "let per_m = 2.0 * dot(blend.patches, blend.snow_patches); // Of the patch.
-    var widths = array(0.0, 0.375 / per_m, 0.5 / per_m, 0.0); // Of a pixel, m.
+        let fray = params.snow_fray;
+        params.snow_fray = Vec4::ZERO.with_w(fray.w);
+        // FIXTURE: each noise as strong as the others.
+        let per_m = if patch < 3 {
+            params.snow_patches[patch] = 0.5;
+            params.patches[patch]
+        } else {
+            params.snow_fray = (0.5 * fray.truncate().normalize()).extend(fray.w);
+            fray.w
+        };
+        // Per tenth of the snow left: the share under it in a hollow, with the noise drawn whole, half (of
+        // the fray, the coarsest size) and not at all, and on a ridge with it whole. The places stand 40
+        // wide patches a side.
+        let body = format!(
+            "var widths = array(0.0, 0.375 / {per_m:?}, 0.5 / {per_m:?}, 0.0); // Of a pixel, m.
     let level = vec3(0.0, 1.0, 0.0);
     let soil = Look(vec3(0.0), 0.5, level, 1.0, 0.2);
-    for (var tenth = 0u; tenth < 10u; tenth++) {
+    for (var tenth = 0u; tenth < 10u; tenth++) {{
         let ground = vec4(0.1 * f32(tenth + 1u), 0.0, 0.0, 0.0);
-        for (var seen = 0u; seen < 4u; seen++) {
+        for (var seen = 0u; seen < 4u; seen++) {{
             let hollow = select(1.0, -1.0, seen == 3u);
             var share = 0.0;
-            for (var i = 0u; i < 4096u; i++) {
+            for (var i = 0u; i < 4096u; i++) {{
                 let p = (vec2(f32(i % 64u), f32(i / 64u)) + 0.5) * 0.618 / blend.patches.x;
-                let place = Place(ground, level, hollow, 0.0, 0.0,
-                    patches_at(p, widths[seen], 0.0), Straw(), Furrows(), 0.0);
+                var place = bare(ground, level);
+                place.hollow = hollow;
+                place.patches = patches_at(p, widths[seen], 0.0);
+                place.at = p;
+                place.pixel = widths[seen];
                 share += snowy_ground(soil, place).albedo.r / blend.snow.r / 4096.0;
-            }
+            }}
             result[tenth][seen] = share;
-        }
-    }",
-            &params,
-            10,
+        }}
+    }}"
         );
+        let results = evaluate_look(&body, &params, 10);
         let mut kept = false;
         for [whole, half, gone, ridge] in &results {
             let steady = [half, gone]
@@ -367,13 +382,59 @@ fn the_last_snows_share_of_the_ground_is_what_it_fades_to() {
     }
 }
 
+/// A PLOUGHED FIELD KEEPS ITS SHARE OF SNOW TOO, from where each clod is seen to where a furrow no longer is:
+/// what breaks up the snow there is its furrows, its clods and the fray, and each fades at a distance of its
+/// own. To within 0.03 of the field, for ground from bare to all its snow left. Mutants: the clods left out
+/// of what is lost, which moves the share by 0.07; the furrows, by 0.06.
+#[test]
+fn a_ploughed_fields_share_of_snow_is_what_it_fades_to() {
+    let params = look(0.0, 1.0);
+    let spread = params.clods.y.sqrt();
+    assert!(spread > 0.1, "the fixture has clods: {spread}");
+    // Per tenth of the snow left: the share under it with all three drawn whole, the furrows half and none.
+    // The places stand on 64 phases of a furrow, 64 along each, and the crevices spread evenly about their
+    // mean, by what a pixel of each width leaves to see of them.
+    let results = evaluate_look(
+        "var widths = array(0.0, 0.375 / blend.furrow.x, 1.0 / blend.furrow.x); // Of a pixel, m.
+    let level = vec3(0.0, 1.0, 0.0);
+    let soil = Look(vec3(0.0), 0.5, level, 1.0, 0.2);
+    for (var tenth = 0u; tenth < 11u; tenth++) {
+        let ground = blend.ploughed * 0.1 * f32(tenth);
+        for (var seen = 0u; seen < 3u; seen++) {
+            let pixel = widths[seen];
+            let left = blend.clods_m.y / (pixel + blend.clods_m.y);
+            let deepest = sqrt(3.0 * blend.clods.y * left) / blend.snow_keeps.w;
+            var share = 0.0;
+            for (var i = 0u; i < 4096u; i++) {
+                let along = i / 64u;
+                let p = vec2((f32(i % 64u) + 0.5) * (5.0 + 1.0 / 64.0), f32(along) * 1.7) / blend.furrow.x;
+                var place = bare(ground, level);
+                place.furrows = furrows_at(p, 0.0, 1.0, vec2(pixel, 0.0), vec2(0.0), 0.0);
+                place.crevice = deepest * ((f32((i * 37u + along * 11u) % 64u) + 0.5) / 32.0 - 1.0);
+                place.at = p;
+                place.pixel = pixel;
+                share += snowy_ground(soil, place).albedo.r / blend.snow.r / 4096.0;
+            }
+            result[tenth][seen] = share;
+        }
+    }",
+        &params,
+        11,
+    );
+    for [near, half, far, _] in &results {
+        let steady = [half, far].iter().all(|share| (*share - near).abs() < 0.03);
+        assert!(steady, "{results:?}");
+    }
+    assert_eq!(results[0], [0.0; 4], "no snow left");
+    assert!(results[10][0] > 0.5, "most of it lies: {results:?}");
+}
+
 /// WATER AND SNOW LIE BETWEEN THE TUFTS THE PICTURE HAS, and cover as much of a meadow from afar as near
 /// by: spots wholly under tufts and spots without any, side by side, hold together what one place with
 /// their mean holds, for the picture's levels leave that mean alone. Over grounds from nearly dry and bare to
 /// soaked and covered. Where nothing grows, tufts change nothing. Mutants: the tufts' mean raises the bar
 /// itself, and a ring of more or less snow walks ahead of the player; the gaps and the tufts change places.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn water_and_snow_lie_between_the_tufts_near_and_far() {
     let mut params = look(1.0, 1.0);
     params.wetness = Vec4::ONE;
@@ -387,7 +448,8 @@ fn water_and_snow_lie_between_the_tufts_near_and_far() {
     for (var tenth = 0u; tenth < 20u; tenth++) {
         let ground = vec4(0.1 * f32(tenth + 1u), 0.0, 0.0, 0.0);
         for (var i = 0u; i < 4u; i++) {
-            let place = Place(ground, level, 0.0, 0.0, 0.0, Patches(), straws[i], Furrows(), 0.0);
+            var place = bare(ground, level);
+            place.straw = straws[i];
             result[tenth][i] = wet_ground(soil, place).occlusion;
             result[20u + tenth][i] = snowy_ground(soil, place).albedo.r / blend.snow.r;
         }
@@ -413,7 +475,6 @@ fn water_and_snow_lie_between_the_tufts_near_and_far() {
 /// patches keep their light, or a road would be one smooth band. Mutant: that light left on the grass, and
 /// a slope reads as dunes.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn the_picture_alone_lights_the_grass() {
     let params = look(0.0, 0.0);
     // FIXTURE: tones of 0.67 and 1.5, and a crevice of half the depth past which none is darker.
@@ -455,13 +516,11 @@ fn the_picture_alone_lights_the_grass() {
 }
 
 /// A FIELD KEEPS ITS COLOUR FROM NEAR TO FAR. Furrows too fine for the pixels are drawn as their mean,
-/// so that mean, over one furrow, must be what a near field averages to: its albedo and its slope
-/// exactly, and the share of it under snow to within a tenth of the field, less than an eye can tell
-/// between two places in a patchy one. Otherwise a ring of another colour walks ahead of the player.
+/// so that mean, over one furrow, must be what a near field averages to, its albedo and its slope: otherwise
+/// a ring of another colour walks ahead of the player.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn a_furrows_mean_is_what_it_fades_to() {
-    // Per amount of snow: the mean over one furrow, drawn whole, half and not at all.
+    // The mean over one furrow, drawn whole, half and not at all.
     let body = "var widths = array(0.0, 0.375, 1.0); // Of a pixel, in furrows.
     for (var drawn = 0u; drawn < 3u; drawn++) {
         let pixel = vec2(widths[drawn] / blend.furrow.x, 0.0);
@@ -469,29 +528,17 @@ fn a_furrows_mean_is_what_it_fades_to() {
         for (var i = 0u; i < 256u; i++) {
             let p = vec2((f32(i) + 0.5) / 256.0 / blend.furrow.x, 7.0);
             let furrows = furrows_at(p, 0.0, 1.0, pixel, vec2(0.0), 0.0);
-            let soil = Look(vec3(0.0), 0.5, vec3(0.0, 1.0, 0.0), 1.0, 0.2);
-            let place = Place(blend.ploughed, soil.normal, 0.0, 0.0, 0.0, Patches(), Straw(),
-                furrows, 0.0);
-            mean += vec4(furrow_gain(furrows), furrows.slope.x,
-                snowy_ground(soil, place).albedo.r / blend.snow.r, abs(furrows.slope.x)) / 256.0;
+            mean += vec4(furrow_gain(furrows), furrows.slope.x, abs(furrows.slope.x), 0.0) / 256.0;
         }
         result[drawn] = mean;
     }";
-    let mut striped = false;
-    for tenth in 0..=10 {
-        let left = tenth as f32 / 10.0;
-        let params = look(0.0, left);
-        let means = evaluate_look(body, &params, 3);
-        let (near, far) = (means[0], means[2]);
-        assert!(near[3] > 0.1 && far[3] == 0.0, "{near:?} fades to {far:?}");
-        striped |= (0.1..0.9).contains(&near[2]);
-        for mean in &means {
-            assert!((mean[0] - far[0]).abs() < 1e-4, "albedo: {means:?}");
-            assert!(mean[1].abs() < 1e-4, "slope: {means:?}");
-            assert!((mean[2] - far[2]).abs() < 0.1, "snow, {left}: {means:?}");
-        }
+    let means = evaluate_look(body, &look(0.0, 0.0), 3);
+    let (near, far) = (means[0], means[2]);
+    assert!(near[2] > 0.1 && far[2] == 0.0, "{near:?} fades to {far:?}");
+    for mean in &means {
+        assert!((mean[0] - far[0]).abs() < 1e-4, "albedo: {means:?}");
+        assert!(mean[1].abs() < 1e-4, "slope: {means:?}");
     }
-    assert!(striped, "some amount of snow lies in stripes");
 }
 
 /// Run `body`, WGSL statements writing `results` vec4s into `result`, after the shipped helpers on
@@ -504,16 +551,12 @@ pub(crate) fn evaluate(
     texels: &[u8],
     results: u32,
 ) -> Vec<f32> {
-    use bevy::tasks::block_on;
     use wgpu::util::DeviceExt;
 
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-        .expect("a headless compute adapter");
-    let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-        .expect("a headless compute device");
+    let gpu = crate::tests::gpu::Gpu::take();
+    let (device, queue) = gpu.device();
     let source = format!(
-        r#"{}
+        r#"{}{BARE}
 @group(0) @binding(200) var<storage, read_write> result: array<vec4<f32>, {results}>;
 @compute @workgroup_size(1)
 fn check() {{

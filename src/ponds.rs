@@ -20,10 +20,11 @@ use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, TaskPool};
 use serde::Deserialize;
 
+use crate::assets::require_text;
 use crate::checked::{Positive, Share};
 use crate::ground_field::GroundField;
 use crate::ground_types::GroundTypes;
-use crate::map::MapManifest;
+use crate::map::{DRAW_AGAIN, MapManifest};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::render_policy::VisualScope;
 use crate::sky::Sky;
@@ -176,7 +177,7 @@ pub(crate) fn stand_anew(world: &mut World, ponds: Option<Ponds>) {
 
 /// The way the ground of `grid` faces at world XZ `at`, over a cell to each side.
 fn facing(grid: &HeightGrid, at: Vec2) -> Vec3 {
-    let step = grid.world_size() / (grid.size() - 1) as f32;
+    let step = grid.cell_m();
     let falls = |by: Vec2| {
         let [before, after] = [at - by, at + by].map(|at| grid.height_at(at.x, at.y));
         before - after
@@ -186,12 +187,7 @@ fn facing(grid: &HeightGrid, at: Vec2) -> Vec3 {
 
 fn load(root: &Path, grid: &HeightGrid, wade_m: f32) -> Vec<Filled> {
     let path = root.join(crate::map::derived_asset("ponds.ron"));
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
-        panic!(
-            "{}: ponds: {error}; build the map's folder again with scripts/map/build_map.py",
-            path.display()
-        )
-    });
+    let text = require_text(&path, DRAW_AGAIN);
     parse(&path.display().to_string(), &text, grid, wade_m)
         .unwrap_or_else(|error| panic!("{error}"))
 }
@@ -205,7 +201,7 @@ fn parse(file: &str, text: &str, grid: &HeightGrid, wade_m: f32) -> Result<Vec<F
     for pond in &written.ponds {
         let refused = |fault: String| {
             format!(
-                "{}: pond {:?} {fault}, then build the map's folder again with scripts/map/build_map.py",
+                "{}: pond {:?} {fault}, then {DRAW_AGAIN}",
                 written.drawing, pond.name
             )
         };
@@ -521,16 +517,10 @@ pub(crate) mod tests {
             .map(|name| table.get(name).contact().rolling_resistance)
             .into_iter()
             .fold(0.0, f32::max);
-        let step = grid.world_size() / (grid.size() - 1) as f32;
-        let slope = |x: f32, z: f32| {
-            let east = grid.height_at(x + step, z) - grid.height_at(x - step, z);
-            let south = grid.height_at(x, z + step) - grid.height_at(x, z - step);
-            east.hypot(south) / (2.0 * step)
-        };
         for pond in load(&root, &grid, Look::shipped().wade_m.0.0) {
             for place in vertices(&surface(&grid, &pond)) {
                 let deep = place.y - grid.height_at(place.x, place.z) > 0.2;
-                if deep && slope(place.x, place.z) < 1.0_f32.to_radians().tan() {
+                if deep && facing(&grid, place.xz()).y > 1.0_f32.to_radians().cos() {
                     let rolls = ground.ground_at(place.xz()).rolling_resistance;
                     assert!(
                         rolls > 0.95 * slowest,

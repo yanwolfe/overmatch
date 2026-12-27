@@ -1,6 +1,7 @@
 //! The look laid over every map's ground (`assets/terrain/ground_look.ron`): the patterns that break up
 //! the packs' repeat, how water shows and how the last snow lies. View only, so only a client's
-//! [`super::params`] reads it. What else the ground is made of: [`crate::terrain_surface`].
+//! [`super::params`] reads it. The file says what each number means. What else the ground is made of:
+//! [`crate::terrain_surface`].
 
 use serde::Deserialize;
 
@@ -8,12 +9,16 @@ use crate::checked::{Albedo, Amount, Positive, Share, Span};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::terrain_surface::outside;
 
+/// Resolution: how many times finer each size of the snow's fray is than the one before it. Under 3, so that
+/// no scale between the first tongue of the rim and a tuft of straw goes without one, and no whole number, so
+/// that their lattices never line up.
+pub(super) const FRAY_FINER: f32 = 2.9;
+
 /// What `terrain_blend.wesl` reads of it through [`super::TerrainBlendParams`].
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct GroundLook {
     pub(super) patterns: Patterns,
-    /// How strongly loose soil and snow mirror, on the engine's scale: straight on, 0.16 of its square.
     pub(super) soil_reflectance: Sourced<Share>,
     pub(super) water: Water,
     pub(super) snow: Snow,
@@ -84,22 +89,18 @@ impl GroundLook {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Patterns {
-    /// The share of a ground at which its pattern starts and is whole.
     pub(super) share: Sourced<Span>,
     pub(super) patches: Patches,
     pub(super) furrows: Furrows,
-    /// How much a crevice of the ground darkens a place whose tone is far from 1, per unit of occlusion lost
-    /// there, and how much it lightens what stands clear.
     pub(super) tone_crevices: Sourced<Amount>,
 }
 
 /// Fields of smooth noise over all four grounds. The albedo gain is `1 ± wide ± narrow`, of which straw
-/// ([`super::straw`]) leaves the hue; the small ones place water and snow alone, where no straw does.
+/// ([`super::straw`]) leaves the hue.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Patches {
     pub(super) wide_m: Sourced<Positive>,
-    /// A channel each: unequal ones shift the hue with the brightness.
     pub(super) wide_gain: Sourced<[Amount; 3]>,
     pub(super) narrow_m: Sourced<Positive>,
     pub(super) narrow_gain: Sourced<Share>,
@@ -110,36 +111,27 @@ pub(super) struct Patches {
 #[serde(deny_unknown_fields)]
 pub(super) struct Furrows {
     pub(super) every_m: Sourced<Positive>,
-    /// The share of the albedo a trough takes.
     pub(super) dark: Sourced<Share>,
-    /// The slope of a furrow's side, rise over run.
     pub(super) slope: Sourced<Amount>,
-    /// How far the narrow patches bend the line, in furrows.
     pub(super) bend: Sourced<Amount>,
 }
 
-/// How the ground's water shows. A place holds `wetness × holds_water`, 1 being soaked.
+/// How the ground's water shows.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Water {
-    /// How much more a place holds where a sole pressed it lower, as a fraction of what it held.
     pub(super) track_gain: Sourced<Amount>,
     pub(super) damp_roughness: Sourced<Share>,
-    /// How far the narrow patches, the small ones and the packs' crevices raise the water that may stand. In
-    /// the straw the gaps between its tufts are the small ones.
     pub(super) narrow_gain: Sourced<Amount>,
     pub(super) small_gain: Sourced<Amount>,
     pub(super) crevice_gain: Sourced<Amount>,
-    /// The slopes from which damp runs off, and on which none stays.
     pub(super) runs_off_deg: Sourced<Span>,
-    /// The water at which a pool starts, and is whole. Above 0, so dry ground bears none.
+    /// Above 0, so dry ground bears none.
     pub(super) pools_from: Sourced<Span>,
-    /// The slopes from which a pool runs off, and on which none stands.
     pub(super) pools_level_deg: Sourced<Span>,
-    /// What a pool leaves of the damp soil's albedo.
     pub(super) pool_albedo: Sourced<Albedo>,
     pub(super) pool_roughness: Sourced<Share>,
-    /// Of all standing water, a pond's too, on `soil_reflectance`'s scale.
+    /// A pond's too.
     pub(super) reflectance: Sourced<Share>,
 }
 
@@ -150,9 +142,8 @@ pub(super) struct Water {
 pub(super) struct Snow {
     pub(super) albedo: Sourced<Albedo>,
     pub(super) roughness: Sourced<Share>,
-    /// Half the width of a patch's edge, in the bar's units, at most 0.5.
+    /// At most 0.5.
     pub(super) edge: Sourced<Positive>,
-    /// How far it evens out the ground's relief.
     pub(super) buries: Sourced<Share>,
     pub(super) north: Sourced<Amount>,
     pub(super) hollows: Sourced<Amount>,
@@ -162,6 +153,7 @@ pub(super) struct Snow {
     pub(super) narrow: Sourced<Amount>,
     pub(super) fray: Sourced<Amount>,
     pub(super) fray_m: Sourced<Positive>,
+    pub(super) fray_roughness: Sourced<Share>,
     pub(super) small: Sourced<Amount>,
     pub(super) troughs: Sourced<Amount>,
     pub(super) crevices: Sourced<Amount>,
@@ -217,6 +209,7 @@ pub(super) mod tests {
         narrow: (0.4, Taste("fixture")),
         fray: (0.2, Taste("fixture")),
         fray_m: (2.0, Taste("fixture")),
+        fray_roughness: (0.48, Taste("fixture")),
         small: (0.1, Taste("fixture")),
         troughs: (0.4, Taste("fixture")),
         crevices: (1.0, Taste("fixture")),

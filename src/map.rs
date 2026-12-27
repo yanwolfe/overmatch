@@ -15,8 +15,6 @@
 //! and ceiling stand in for authored vertical bounds informed by logged escapes. Height and mask
 //! decoders still reread files; the R6 remainder and replacements live in
 //! `.agents/docs/design/map-surroundings.md`.
-//! PROVISIONAL: admission encloses the current square spawn limit; a polygon inset replaces it
-//! when the spawn picker supports irregular boundaries (#200).
 //!
 //! THE LIBRARY IS THE GAME'S, THE PLACEMENT IS THE MAP'S. What a prototype id the placement
 //! references MEANS to the game — a construction's box, a fir's size — is `prototypes.ron` beside the
@@ -51,6 +49,7 @@ mod play_area;
 
 pub(crate) use play_area::PlayArea;
 
+use crate::assets::require_text;
 use crate::construction::ConstructionLibrary;
 use crate::terrain_grid::{RowOrder, TerrainExtent};
 
@@ -97,6 +96,9 @@ pub(crate) fn map_asset(name: &str) -> String {
     format!("{MAPS_DIR}/{MAP_ID}/{name}")
 }
 
+/// The repair of a file that the map's drawing decides.
+pub(crate) const DRAW_AGAIN: &str = "build the map's folder again with scripts/map/build_map.py";
+
 /// An asset-server path (`/`-separated, relative to the asset root) into the selected map's
 /// `derived/` folder — the view-only products generated for it.
 pub(crate) fn derived_asset(name: &str) -> String {
@@ -136,14 +138,28 @@ pub(crate) struct MapManifest {
     pub(crate) constructions: ConstructionLibrary,
 }
 
+impl MapManifest {
+    /// Stop before play where a start point leaves no room for a tank of `radius_m`.
+    pub(crate) fn admit_starts(&self, radius_m: f32) {
+        for (index, &point) in self.spawn_points.as_slice().iter().enumerate() {
+            assert!(
+                self.play_area.holds(point, radius_m),
+                "map: {} field spawn_points[{index}] — move the point {radius_m} m or more inside {BOUNDARY_FILE} field polygon, the room of the widest tank",
+                self.dir.join(LEVEL_FILE).display(),
+            );
+        }
+    }
+}
+
 impl FromWorld for MapManifest {
     fn from_world(_world: &mut World) -> Self {
         load(&crate::assets::asset_root())
     }
 }
 
-/// Authored XZ spawn points certified once at the map load edge. The private slice cannot be
-/// emptied or changed after validation; the server can always draw an index from it.
+/// Authored XZ spawn points. A load refuses one outside the play area, a starting server one without room
+/// for the widest tank ([`MapManifest::admit_starts`]). The private slice cannot be emptied or changed
+/// after the load; the server can always draw an index from it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SpawnPoints(Box<[Vec2]>);
 
@@ -557,12 +573,7 @@ pub(crate) fn load(root: &Path) -> MapManifest {
     let text = read_manifest(&path);
     let library = read_prototypes(root);
     let boundary_path = path.with_file_name(BOUNDARY_FILE);
-    let boundary = std::fs::read_to_string(&boundary_path).unwrap_or_else(|err| {
-        panic!(
-            "map: {} field boundary: {err} — restore the required boundary.ron",
-            boundary_path.display()
-        )
-    });
+    let boundary = require_text(&boundary_path, "restore the map's boundary");
     let parsed = parse(&text, &library, &path);
     let read = |field: &str, name: &str| {
         let file = parsed.dir.join(name);
@@ -601,9 +612,7 @@ pub(crate) fn load(root: &Path) -> MapManifest {
 /// The selected map's prototype library text. Only read beside a manifest that exists, so there is
 /// no absence to tolerate: any failure is present-but-broken and panics naming the path.
 fn read_prototypes(root: &Path) -> String {
-    let path = prototypes_path(root);
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|err| panic!("map: {} cannot be read: {err}", path.display()))
+    require_text(&prototypes_path(root), DRAW_AGAIN)
 }
 
 /// The manifest's text. Both failures panic naming the path (ADR-0011): an ABSENT manifest says
@@ -778,17 +787,6 @@ impl ParsedMap {
                 path.display(),
             );
         }
-        let limit = crate::spawn_limit(self.extent.half_extent());
-        assert!(
-            area.contains_points(&[
-                [-limit, -limit],
-                [limit, -limit],
-                [limit, limit],
-                [-limit, limit]
-            ]),
-            "map: {} field polygon — enclose the entire spawn-limit square declared by assets/ui/spawn_map.ron field limit_fraction, or reduce that fraction",
-            path.with_file_name(BOUNDARY_FILE).display(),
-        );
         for instance in &self.level.instances {
             // Scatter replaces stale authored Y with terrain height; projected bounds use zero.
             let pose = instance.pose.at_height(0.0);
@@ -1473,30 +1471,17 @@ pub(crate) mod tests {
         ]);
     }
 
-    /// Player picks fill a square, including its edges. Checking only authored spawns or only
-    /// the square's corners admits picks across a concave notch.
+    /// A MAP WHOSE START LEAVES NO ROOM FOR A TANK IS REFUSED BY THE POINT'S NAME: the tank would
+    /// stand in the wall. Fixture: a square 20 m wide with its one start in the middle.
     #[test]
-    fn the_entire_spawn_limit_square_must_be_inside_the_polygon() {
-        let narrow = MapFixture::new();
-        let x = crate::spawn_limit(10.0) * 0.5;
-        narrow.polygon(&format!("[(-10,-10), ({x},-10), ({x},10), (-10,10)]"));
-        narrow.refuses(&[
-            "boundary.ron",
-            "field polygon",
-            "enclose the entire spawn-limit square",
-            "limit_fraction",
-        ]);
-        // Fixture: the square's corners remain inside, but its top edge bridges this wide notch.
-        let half = play_area::WALL_THICKNESS_M * 10.0 / crate::spawn_limit(1.0);
-        let limit = crate::spawn_limit(half);
-        let (x, z) = (limit * 0.1, limit * 0.9);
-        let concave = MapFixture::with_half_extent(half);
-        concave.polygon(&format!("[(-{half},-{half}), ({half},-{half}), ({half},{half}), ({x},{half}), ({x},{z}), (-{x},{z}), (-{x},{half}), (-{half},{half})]"));
-        concave.refuses(&[
-            "boundary.ron",
-            "field polygon",
-            "enclose the entire spawn-limit square",
-        ]);
+    fn a_start_too_near_the_edge_for_a_tank_is_refused() {
+        let map = fixture_manifest(10.0, -2.0, 5.0);
+        map.admit_starts(10.0);
+        let refusal =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| map.admit_starts(10.1)))
+                .unwrap_err();
+        let refusal = refusal.downcast_ref::<String>().expect("a message");
+        assert!(refusal.contains("spawn_points[0]"), "{refusal}");
     }
 
     /// Scatter's colliders must fit before play. Origins, unrotated bounds, or a base-only
@@ -1589,7 +1574,7 @@ pub(crate) mod tests {
     #[test]
     fn wall_overlap_is_refused_by_load_and_digest() {
         let fixture = MapFixture::with_half_extent(1000.0);
-        // Fixture: a notch beyond the spawn square, narrower than the actual wall depth.
+        // Fixture: a notch narrower than the wall is deep.
         let x = play_area::WALL_THICKNESS_M * 0.25;
         fixture.polygon(&format!("[(-1000,-1000), (1000,-1000), (1000,1000), ({x},1000), ({x},980), (-{x},980), (-{x},1000), (-1000,1000)]"));
         fixture.refuses(&[

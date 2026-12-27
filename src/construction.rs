@@ -31,6 +31,7 @@ use avian3d::prelude::{CollisionLayers, LayerMask, RigidBody};
 use bevy::prelude::*;
 
 use crate::Layer;
+use crate::assets::require_text;
 use crate::ballistics::{BallisticVolume, VolumeMaterial};
 use crate::scatter::MapInstance;
 use crate::substances::SubstanceRegistry;
@@ -47,6 +48,9 @@ use schema::ConstructionAsset;
 
 /// Directory under the asset root holding one folder per construction asset.
 const CONSTRUCTIONS_DIR: &str = "constructions";
+
+/// What mends a construction's file or its dressing, for the refusal of one.
+const BAKE_AGAIN: &str = "rebake it (`bake-constructions`)";
 
 /// The file the bake (`bake-constructions`) writes asset `id` to under the asset `root`, and the
 /// loader reads.
@@ -274,20 +278,13 @@ impl ConstructionLibrary {
         let mut library = Self::default();
         for id in ids {
             let path = construction_file(root, id);
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|err| {
-                panic!("construction: {} cannot be read: {err}", path.display())
-            });
+            let text = require_text(&path, BAKE_AGAIN);
             let mut kind = ConstructionKind::resolve(id, &text, registry, attachments)
                 .unwrap_or_else(|err| {
-                    panic!(
-                        "construction: {}: {err}; rebake it (`bake-constructions`)",
-                        path.display()
-                    )
+                    panic!("construction: {}: {err}; {BAKE_AGAIN}", path.display())
                 });
             let dressed = dressing_file(root, id);
-            let dressing = std::fs::read_to_string(&dressed).unwrap_or_else(|err| {
-                panic!("construction: {} cannot be read: {err}", dressed.display())
-            });
+            let dressing = require_text(&dressed, BAKE_AGAIN);
             kind.dressing = crate::provenance::shipped(&dressed.display().to_string(), || {
                 view::Dressing::resolve(&dressing, &kind.asset, &kind.layout)
             })

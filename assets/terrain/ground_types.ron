@@ -1,19 +1,7 @@
-// The ground-type table (`src/ground_types.rs`): physical traction and motion resistance,
-// and cosmetic prints and dust. A map's `surface.ron` names the type each of its packs is and the colour
-// of its soil (`albedo`). Every value stands with its label and its reason.
-//
-//   grip                 effective track capacity / normal load
-//   elastic_length_m     recoverable displacement, m, at which a shoe at full strength gives the full grip
-//   softness_mm_per_kpa  print depth per unit of the tank's ground pressure, mm per kPa
-//   depth_cap_mm         the deepest print this ground draws, mm, at most 255
-//   darkening            the share of albedo a print takes away, 0..1
-//   roughness_gain       roughness multiplier under a sole; below 1 reads wet
-//   rolling_resistance   total motion resistance at grip.ron rolling_reference_kpa
-//   dust.erodibility     the share of a gun's muzzle dust cloud this ground lifts when dry, 0..1; the
-//                        match's water binds a part of it
-//   strike.lifted        the share of a round's strike read this ground throws when dry, 0..1; the match's
-//                        water binds a part of its powder, none of its clods or its scar
-//   strike.sparks        whether a strike on this ground throws contact sparks
+// The ground-type table: physical traction and motion resistance, and cosmetic prints and dust.
+// `src/ground_types.rs` says what each field is, its unit and its domain. A map's `surface.ron` names the
+// type each of its packs is and the colour of its soil (`albedo`). Every value stands with its label and
+// its reason.
 //
 // terrain_solver_friction is the explicit Avian solid-body stand-in, not track grip.
 // Track laws and row derivations: .agents/docs/design/track-model/architecture.md section 5a.
@@ -24,15 +12,15 @@
     terrain_solver_friction: (0.5, StandIn("Avian solid-body contacts expose no soil contact footprint; retained base-terrain sliding coefficient pending an area-aware solid-body/soil contact law, and until then also what carries a tank's traction through a loose piece to the ground; on the ground itself the track reads each row's effective grip")),
     types: {
         "black earth": (
-            grip: (0.418, Unknown("stands in: dirt's grip, the nearest sourced soil to ploughed black earth; no strength read for this ground; settle with a track-pull and holding-limit test on it")),
-            elastic_length_m: (0.010, Unknown("stands in: dirt's, the nearest sourced soil to ploughed black earth; no recoverable length read for this ground; settle with the unloading curve of a shear-plate or track-segment test on it")),
+            grip: (0.418, Unknown("stands in: DERIVED tan(20 deg) + 4830/89500, rounded to .418, the ground-stamping note's firm sandy loam, the nearest sourced soil to ploughed black earth (.agents/docs/design/track-model/architecture.md section 5a); no strength read for this ground; settle with a track-pull and holding-limit test on it")),
+            elastic_length_m: (0.010, Unknown("stands in: Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3's MEASURED K for firm sandy terrain, 10 mm (its 1-exp(-j/K) over a whole push), as an upper bound (.agents/docs/design/track-model/architecture.md section 5a); no recoverable length read for this ground; settle with the unloading curve of a shear-plate or track-segment test on it")),
             print: (
-                softness_mm_per_kpa: (0.0534, Unknown("stands in: dirt's softness, the nearest sourced soil to ploughed black earth; no sinkage read for this ground; settle with the depth of a track's print measured on it at a stated pressure")),
-                depth_cap_mm: (70.0, Taste("track prints: ASSUMED by eye, dirt's, whose softness this ground takes; no sinkage limit sourced")),
+                softness_mm_per_kpa: (0.0534, Unknown("stands in: DERIVED 5.930 mm / 110.946 kPa, the ground-stamping note's firm sandy loam, the nearest sourced soil to ploughed black earth, from a CLAIMED Bekker fit. The fit's source prints its kphi as 11127.97 kN/m^(n+2), likely with a doubled digit: in Bekker's lb/in units its kc of 52.53 is 11.00, and 1127.97 would be 6.000 where the printed value is 59.19 (DERIVED); at 1127.97 it would sink 70.8 mm. No sinkage read for this ground; settle with Wong's own table, or with the depth of a track's print measured on it at a stated pressure")),
+                depth_cap_mm: (70.0, Taste("track prints: ASSUMED by eye, the deepest rut drawn in it; no sinkage limit sourced")),
                 darkening: (0.2, Taste("track prints: ASSUMED by eye, pressed soil a little darker, enough for a footprint to read at 10 to 30 m")),
                 roughness_gain: (0.9, Taste("track prints: ASSUMED by eye, pressed soil a little smoother")),
             ),
-            rolling_resistance: (0.062346369, Unknown("stands in: dirt's motion resistance, the nearest sourced soil to ploughed black earth; no coast-down measured on this ground; settle with pressure-varied coast-down tests on it")),
+            rolling_resistance: (0.062346369, Unknown("stands in: DERIVED 0.04 + (0.06 - 0.04)*100/89.5 = 0.062346369 at Unit 100 kPa, from the CLAIMED 0.06 seed at 89.5 kPa of a firm soil (.agents/docs/design/track-model/architecture.md section 5a); no coast-down measured on this ground; settle with pressure-varied coast-down tests on it")),
             dust: (
                 erodibility: (0.8, Taste("muzzle dust: ASSUMED by order among the grounds, ploughed soil, most of the cloud")),
             ),
@@ -59,24 +47,6 @@
                 sparks: (true, Taste("impact effects: ASSUMED: hard aggregate throws contact sparks under a strike")),
             ),
         ),
-        "dirt": (
-            grip: (0.418, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(20 deg) + 4830/89500, rounded to .418; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
-            elastic_length_m: (0.010, Unknown("no recoverable length read for this ground; Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3's MEASURED K for firm sandy terrain, 10 mm, a proxy for this map's firm dirt (its 1-exp(-j/K) over a whole push), stands as an upper bound; .agents/docs/design/track-model/architecture.md section 5a; settle with the unloading curve of a shear-plate or track-segment test on representative ground")),
-            print: (
-                softness_mm_per_kpa: (0.0534, Unknown("DERIVED 5.930 mm / 110.946 kPa, the ground-stamping note's firm sandy loam, from a CLAIMED Bekker fit. The fit's source prints its kphi as 11127.97 kN/m^(n+2), likely with a doubled digit: in Bekker's lb/in units its kc of 52.53 is 11.00, and 1127.97 would be 6.000 where the printed value is 59.19 (DERIVED); at 1127.97 firm dirt would sink 70.8 mm. Settle with Wong's own table")),
-                depth_cap_mm: (70.0, Taste("track prints: ASSUMED by eye, the deepest rut drawn in firm dirt; no sinkage limit sourced")),
-                darkening: (0.2, Taste("track prints: ASSUMED by eye, pressed soil a little darker, enough for a footprint to read at 10 to 30 m")),
-                roughness_gain: (0.9, Taste("track prints: ASSUMED by eye, pressed soil a little smoother")),
-            ),
-            rolling_resistance: (0.062346369, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED 0.04 + (0.06 - 0.04)*100/89.5 = 0.062346369 at Unit 100 kPa, from the CLAIMED 0.06 seed at 89.5 kPa; no coast-down measured on representative ground; settle with pressure-varied coast-down tests")),
-            dust: (
-                erodibility: (1.0, Taste("muzzle dust: ASSUMED by order among the grounds, loose dirt gives the whole cloud")),
-            ),
-            strike: (
-                lifted: (1.0, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: loose dry soil gives the whole read")),
-                sparks: (false, Taste("impact effects: ASSUMED: soft soil holds no stone to spark")),
-            ),
-        ),
         "gravel": (
             grip: (0.712, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(35 deg) + 1040/89500, rounded to .712; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
             elastic_length_m: (0.010, Unknown("no recoverable length read for this ground; Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3's MEASURED K for firm sandy terrain, 10 mm, a proxy for gravel (its 1-exp(-j/K) over a whole push), stands as an upper bound; .agents/docs/design/track-model/architecture.md section 5a; settle with the unloading curve of a shear-plate or track-segment test on representative ground")),
@@ -96,15 +66,15 @@
             ),
         ),
         "loess": (
-            grip: (0.574, Unknown("stands in: sandy loam's grip, the nearest sourced soil to bare loess; no strength read for this ground; settle with a track-pull and holding-limit test on it")),
-            elastic_length_m: (0.010, Unknown("stands in: sandy loam's, the nearest sourced soil to bare loess; no recoverable length read for this ground; settle with the unloading curve of a shear-plate or track-segment test on it")),
+            grip: (0.574, Unknown("stands in: DERIVED tan(29 deg) + 1720/89500, rounded to .574, from NASA TM-20250006958 Table 1's sandy loam at 15% moisture, the nearest sourced soil to bare loess (.agents/docs/design/track-model/architecture.md section 5a); no strength read for this ground; settle with a track-pull and holding-limit test on it")),
+            elastic_length_m: (0.010, Unknown("stands in: Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3's MEASURED K for firm sandy terrain, 10 mm (its 1-exp(-j/K) over a whole push), as an upper bound (.agents/docs/design/track-model/architecture.md section 5a); no recoverable length read for this ground; settle with the unloading curve of a shear-plate or track-segment test on it")),
             print: (
-                softness_mm_per_kpa: (0.2138, Unknown("stands in: sandy loam's softness, the nearest sourced soil to bare loess; no sinkage read for this ground; settle with the depth of a track's print measured on it at a stated pressure")),
-                depth_cap_mm: (60.0, Taste("track prints: ASSUMED by eye, sandy loam's, whose softness this ground takes; no sinkage limit sourced")),
+                softness_mm_per_kpa: (0.2138, Unknown("stands in: DERIVED 23.716 mm / 110.946 kPa, the sinkage [110.946 / (5.27/0.70 + 1515.04)]^(1/0.7) m of a track 0.70 m wide in NASA TM-20250006958 Table 1's sandy loam at 15% moisture (kc 5.27, kphi 1515.04, n 0.7), the nearest sourced soil to bare loess; no sinkage read for this ground; settle with the depth of a track's print measured on it at a stated pressure")),
+                depth_cap_mm: (60.0, Taste("track prints: ASSUMED by eye, the deepest rut drawn in it; no sinkage limit sourced")),
                 darkening: (0.2, Taste("track prints: ASSUMED by eye, pressed soil a little darker, enough for a footprint to read at 10 to 30 m")),
                 roughness_gain: (1.0, Taste("track prints: ASSUMED by eye, a sole leaves it as rough as it was")),
             ),
-            rolling_resistance: (0.043340820, Unknown("stands in: sandy loam's motion resistance, the nearest sourced soil to bare loess; no coast-down measured on this ground; settle with pressure-varied coast-down tests on it")),
+            rolling_resistance: (0.043340820, Unknown("stands in: DERIVED 0.04 + 0.0204458/(1.7*3.60) = 0.043340820 at Unit 100 kPa, compaction alone in NASA TM-20250006958 Table 1's sandy loam at 15% moisture, the nearest sourced soil to bare loess (.agents/docs/design/track-model/architecture.md section 5a); no coast-down measured on this ground; settle with pressure-varied coast-down tests on it")),
             dust: (
                 erodibility: (1.0, Taste("muzzle dust: ASSUMED by order among the grounds, loose silt gives the whole cloud")),
             ),
@@ -131,52 +101,16 @@
                 sparks: (false, Taste("impact effects: ASSUMED: mud holds no stone to spark")),
             ),
         ),
-        "sand": (
-            grip: (0.543, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(28 deg) + 1040/89500, rounded to .543; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
-            elastic_length_m: (0.025, Unknown("no recoverable length read for this ground; Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3's MEASURED K for loose sand, 25 mm (its 1-exp(-j/K) over a whole push), stands as an upper bound; .agents/docs/design/track-model/architecture.md section 5a; settle with the unloading curve of a shear-plate or track-segment test on representative ground")),
-            print: (
-                softness_mm_per_kpa: (0.8, Unknown("DERIVED 92 mm / 110.946 kPa, rounded down to 0.8, the ground-stamping note's dry sand, from a CLAIMED Bekker fit; settle with the depth of a track's print measured on it at a stated pressure")),
-                depth_cap_mm: (120.0, Taste("track prints: ASSUMED by eye, the deepest rut drawn in loose sand; no sinkage limit sourced")),
-                darkening: (0.12, Taste("track prints: ASSUMED by eye, pale sand darkens little under a sole")),
-                roughness_gain: (0.9, Taste("track prints: ASSUMED by eye, pressed sand a little smoother")),
-            ),
-            rolling_resistance: (0.129385475, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED 0.04 + (0.12 - 0.04)*100/89.5 = 0.129385475 at Unit 100 kPa, from the CLAIMED 0.12 seed at 89.5 kPa; no coast-down measured on representative ground; settle with pressure-varied coast-down tests")),
-            dust: (
-                erodibility: (1.0, Taste("muzzle dust: ASSUMED by order among the grounds, loose sand gives the whole cloud")),
-            ),
-            strike: (
-                lifted: (1.0, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: loose dry sand gives the whole read")),
-                sparks: (false, Taste("impact effects: ASSUMED: fine sand holds no stone to spark")),
-            ),
-        ),
-        "sandy loam": (
-            grip: (0.574, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(29 deg) + 1720/89500, rounded to .574, from NASA TM-20250006958 Table 1's sandy loam at 15% moisture (c 1.72 kPa, phi 29 deg), attributed there to Wong 2001 Theory of Ground Vehicles; no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
-            elastic_length_m: (0.010, Unknown("no recoverable length read for this ground; Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3's MEASURED K for firm sandy terrain, 10 mm, a proxy for this map's sandy loam (its 1-exp(-j/K) over a whole push), stands as an upper bound; .agents/docs/design/track-model/architecture.md section 5a; settle with the unloading curve of a shear-plate or track-segment test on representative ground")),
-            print: (
-                softness_mm_per_kpa: (0.2138, Derived("23.716 mm / 110.946 kPa, the sinkage [110.946 / (5.27/0.70 + 1515.04)]^(1/0.7) m of a track 0.70 m wide, from NASA TM-20250006958 Table 1's sandy loam at 15% moisture (kc 5.27, kphi 1515.04, n 0.7)")),
-                depth_cap_mm: (60.0, Taste("track prints: ASSUMED by eye, the deepest rut drawn in sandy loam; no sinkage limit sourced")),
-                darkening: (0.2, Taste("track prints: ASSUMED by eye, pressed soil a little darker, enough for a footprint to read at 10 to 30 m")),
-                roughness_gain: (1.0, Taste("track prints: ASSUMED by eye, a sole leaves it as rough as it was")),
-            ),
-            rolling_resistance: (0.043340820, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED 0.04 + z/((n+1)L) = 0.04 + 0.0204458/(1.7*3.60) = 0.043340820 at Unit 100 kPa, Bekker's compaction resistance per unit weight from NASA TM-20250006958 Table 1's sandy loam at 15% moisture (kc 5.27, kphi 1515.04, n 0.7) under the ground-stamping note's 0.70 m wide, 3.60 m long track; compaction only, no bulldozing or slip sinkage, and the length the coefficient divides by is that track's; no coast-down measured on representative ground; settle with pressure-varied coast-down tests")),
-            dust: (
-                erodibility: (0.8, Taste("muzzle dust: ASSUMED by order among the grounds, most of the cloud, the stones strewn on it stay")),
-            ),
-            strike: (
-                lifted: (0.8, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: a sandy soil strewn with stones gives most of the read")),
-                sparks: (true, Taste("impact effects: ASSUMED: the stones strewn on this ground throw contact sparks under a strike")),
-            ),
-        ),
         "turf": (
-            grip: (0.574, Unknown("stands in: sandy loam's grip, the nearest sourced soil to black earth bound by dead grass; no strength read for this ground; settle with a track-pull and holding-limit test on it")),
-            elastic_length_m: (0.010, Unknown("stands in: sandy loam's, the nearest sourced soil to black earth bound by dead grass; no recoverable length read for this ground; settle with the unloading curve of a shear-plate or track-segment test on it")),
+            grip: (0.574, Unknown("stands in: DERIVED tan(29 deg) + 1720/89500, rounded to .574, from NASA TM-20250006958 Table 1's sandy loam at 15% moisture, the nearest sourced soil to black earth bound by dead grass (.agents/docs/design/track-model/architecture.md section 5a); no strength read for this ground; settle with a track-pull and holding-limit test on it")),
+            elastic_length_m: (0.010, Unknown("stands in: Wong 2001 Theory of Ground Vehicles 3rd ed. section 2.4.3's MEASURED K for firm sandy terrain, 10 mm (its 1-exp(-j/K) over a whole push), as an upper bound (.agents/docs/design/track-model/architecture.md section 5a); no recoverable length read for this ground; settle with the unloading curve of a shear-plate or track-segment test on it")),
             print: (
-                softness_mm_per_kpa: (0.2138, Unknown("stands in: sandy loam's softness, the nearest sourced soil to black earth bound by dead grass; no sinkage read for this ground; settle with the depth of a track's print measured on it at a stated pressure")),
-                depth_cap_mm: (60.0, Taste("track prints: ASSUMED by eye, sandy loam's, whose softness this ground takes; no sinkage limit sourced")),
+                softness_mm_per_kpa: (0.2138, Unknown("stands in: DERIVED 23.716 mm / 110.946 kPa, the sinkage [110.946 / (5.27/0.70 + 1515.04)]^(1/0.7) m of a track 0.70 m wide in NASA TM-20250006958 Table 1's sandy loam at 15% moisture (kc 5.27, kphi 1515.04, n 0.7), the nearest sourced soil to black earth bound by dead grass; no sinkage read for this ground; settle with the depth of a track's print measured on it at a stated pressure")),
+                depth_cap_mm: (60.0, Taste("track prints: ASSUMED by eye, the deepest rut drawn in it; no sinkage limit sourced")),
                 darkening: (0.2, Taste("track prints: ASSUMED by eye, pressed soil a little darker, enough for a footprint to read at 10 to 30 m")),
                 roughness_gain: (1.0, Taste("track prints: ASSUMED by eye, a sole leaves it as rough as it was")),
             ),
-            rolling_resistance: (0.043340820, Unknown("stands in: sandy loam's motion resistance, the nearest sourced soil to black earth bound by dead grass; no coast-down measured on this ground; settle with pressure-varied coast-down tests on it")),
+            rolling_resistance: (0.043340820, Unknown("stands in: DERIVED 0.04 + 0.0204458/(1.7*3.60) = 0.043340820 at Unit 100 kPa, compaction alone in NASA TM-20250006958 Table 1's sandy loam at 15% moisture, the nearest sourced soil to black earth bound by dead grass (.agents/docs/design/track-model/architecture.md section 5a); no coast-down measured on this ground; settle with pressure-varied coast-down tests on it")),
             dust: (
                 erodibility: (0.4, Taste("muzzle dust: ASSUMED by order among the grounds, roots and matted straw hold back more than half of the cloud")),
             ),

@@ -1,6 +1,6 @@
-//! The ground-type tuning panel: the owner sets each ground type's track-print response (cosmetic
+//! The ground-type tuning panel: the owner sets the tastes of each ground type's track prints (cosmetic
 //! terrain marks, view only) by eye in the offline game, and writes the chosen values back to the
-//! table's file (`assets/terrain/ground_types.ron`).
+//! table's file (`assets/terrain/ground_types.ron`). A ground's softness is no taste, so it is only shown.
 //!
 //! Compiled only under `dev_ui`, so `bevy_egui` never lands in the shipping client, and mounted only
 //! by the offline root. Shown while the game is paused (Esc), where the cursor is free: every value
@@ -104,13 +104,10 @@ fn panel(
                     egui::CollapsingHeader::new(name.as_str())
                         .default_open(true)
                         .show(ui, |ui| {
-                            ui.add(
-                                // Logarithmic: the soil softnesses span 0.05 to 1.6 mm/kPa.
-                                egui::Slider::new(&mut print.softness_mm_per_kpa.value, 0.0..=3.0)
-                                    .logarithmic(true)
-                                    .smallest_positive(0.01)
-                                    .text("softness, mm/kPa (0 hard)"),
-                            );
+                            ui.label(format!(
+                                "softness {} mm/kPa (0 hard)",
+                                print.softness_mm_per_kpa.value
+                            ));
                             ui.add(
                                 egui::Slider::new(
                                     &mut print.depth_cap_mm.value,

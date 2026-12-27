@@ -241,7 +241,7 @@ impl Land<'_> {
     /// How the land climbs to the east and to the south at world XZ `at`, rise over run, over a cell of the
     /// grid to each side.
     fn climb(&self, at: Vec2) -> Vec2 {
-        let step = self.grid.world_size() / (self.grid.size() - 1) as f32;
+        let step = self.grid.cell_m();
         let rises = |by: Vec2| {
             let [before, after] = [at - by, at + by].map(|at| self.grid.height_at(at.x, at.y));
             (after - before) / (2.0 * step)

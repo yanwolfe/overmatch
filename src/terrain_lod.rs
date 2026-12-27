@@ -1084,7 +1084,7 @@ mod tests {
     fn interior_vertices_are_exact_grid_samples() {
         let grid = shipped_grid();
         let lod = build(&grid);
-        let step = grid.world_size() / (grid.size() - 1) as f32;
+        let step = grid.cell_m();
         let half = grid.half_extent();
         for tile in &lod.tiles {
             for level in &tile.levels {

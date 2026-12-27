@@ -48,6 +48,7 @@ import super::terrain_shadow::visibility;
 
 @group(MATERIAL_BIND_GROUP) @binding(113) var<uniform> straw_lanes: StrawLanes;
 
+// Where a lane is told by its name in `assets/terrain/ground_look.ron` alone, that file says what it means.
 struct TerrainBlendParams {
     // Per slot (x the base, yzw the layers), the pack's UV multiplier over the mesh's own UV.
     pack_uv_scale: vec4<f32>,
@@ -55,11 +56,10 @@ struct TerrainBlendParams {
     mask_map: vec4<f32>,
     // x: AO bias, y: blend window, z: skip threshold, w: the mesh's UV per world metre.
     blend_law: vec4<f32>,
-    // The patches of noise (`patches_at`), periods per metre: x: the wide, y: the narrow, z: the small,
-    // w: the one that frays the snow.
+    // The patches of noise (`patches_at`), periods per metre: x: the wide, y: the narrow, z: the small.
+    // w: unused.
     patches: vec4<f32>,
-    // xyz: how far the wide patches move each channel of the albedo, so they shift its hue too.
-    // w: how far the narrow ones move all of it.
+    // xyz: `wide_gain`, w: `narrow_gain`.
     wide_tint: vec4<f32>,
     // xyz: each slot's albedo multiplier, linear. w: unused.
     pack_tint: array<vec4<f32>, SLOTS>,
@@ -92,34 +92,37 @@ struct TerrainBlendParams {
     tufted: vec4<f32>,
     toned: vec4<f32>,
     snow_left: vec4<f32>,
-    // xy: the share of a ground at which its pattern starts and is whole. z: how much a crevice darkens
-    // ground whose tone is far from 1. w: unused.
+    // xy: `share`, z: `tone_crevices`. w: unused.
     pattern: vec4<f32>,
-    // x: furrows per metre, y: the share of albedo a trough takes, z: the slope of a furrow's side,
-    // w: how far the narrow patches bend the line, in furrows.
+    // x: furrows per metre, y: `dark`, z: `slope`, w: `bend`.
     furrow: vec4<f32>,
-    // x: how much more water a trodden place holds, y: the roughness of soaked ground. zw: unused.
+    // x: `track_gain`, y: `damp_roughness`. zw: unused.
     wet: vec4<f32>,
-    // How far each raises the water that may stand: x: the narrow patches, y: the small ones, and in the
-    // straw the gaps between its tufts, z: the crevices (1 less the occlusion). w: unused.
+    // x: `narrow_gain`, y: `small_gain`, z: `crevice_gain`. w: unused.
     wet_low: vec4<f32>,
-    // Sines of the ground's slope: xy: where damp starts to run off and none stays, zw: where pools
-    // start to run off and none stands.
+    // The sines xy: of `runs_off_deg`, zw: of `pools_level_deg`.
     runoff: vec4<f32>,
-    // rgb: what a pool multiplies the albedo by, w: its roughness.
+    // rgb: `pool_albedo`, w: `pool_roughness`.
     pool: vec4<f32>,
-    // xy: the water at which a pool starts and is whole. The reflectance z: of loose soil and of snow, w: of
-    // standing water.
+    // xy: `pools_from`, z: `soil_reflectance`, w: the water's `reflectance`.
     pool_fill: vec4<f32>,
-    // rgb: snow's albedo, w: its roughness.
+    // The snow's, from here on. rgb: `albedo`, w: `roughness`.
     snow: vec4<f32>,
-    // What keeps snow, by its name in `assets/terrain/ground_look.ron`: x: north, y: hollows, z: troughs,
-    // w: crevices.
+    // x: `north`, y: `hollows`, z: `troughs`, w: `crevices`.
     snow_keeps: vec4<f32>,
-    // The same of the patches, in their order. The small one's is below 0: the straw's tufts'.
+    // The patches', in their order: `wide`, `narrow` and `small`, the last below 0: the straw's tufts'.
+    // w: unused.
     snow_patches: vec4<f32>,
-    // x: edge, y: buries. zw: unused.
+    // xyz: how much of `fray` each size of that noise has, from the coarsest on, w: the coarsest's periods
+    // per metre.
+    snow_fray: vec4<f32>,
+    // x: `edge`, y: `buries`, z: how many times finer each size of the fray is than the one before it.
+    // w: unused.
     snow_edge: vec4<f32>,
+    // The clods of ploughed ground, per slot: the variance they add to what keeps snow, and the width of a
+    // pixel (m) that leaves half of it to see. Where nothing is ploughed, no variance and a width above 0.
+    clods: vec4<f32>,
+    clods_m: vec4<f32>,
 }
 
 @group(MATERIAL_BIND_GROUP) @binding(100) var<uniform> blend: TerrainBlendParams;
@@ -221,28 +224,32 @@ fn coarseness(repeats: f32) -> f32 {
         smoothstep(1.0 / REPEAT_WHOLE_PX, 1.0 / REPEAT_GONE_PX, repeats));
 }
 
-// The noise the ground's look is broken by at one place. `Patches()` is none.
-struct Patches {
-    // The wide, the narrow, the small and the snow's one, each in -1..1 and faded to 0, its mean.
-    value: vec4<f32>,
-    // The variance of each that is too fine to draw.
-    lost: vec4<f32>,
+// How wide a pixel is on the ground, m, `ddx`/`ddy` the screen derivatives of its world XZ: the side of a
+// square of its footprint's AREA, not its long axis. At a low view a pixel stretches far along the ground
+// and stays narrow across it, and the long axis would fade a print 10 m off and leave a patch of snow at
+// 40 m no edge but a smear.
+fn pixel_size(ddx: vec2<f32>, ddy: vec2<f32>) -> f32 {
+    return sqrt(abs(ddx.x * ddy.y - ddx.y * ddy.x));
 }
 
-// The patches at world XZ `p`, where a pixel spans `pixel_m` at most, on ground that has `straw` of it
-// (0..1): there the straw's own tufts are what is small. The two fine ones are not computed where none of
-// them would show.
+// The noise the ground's look is broken by at one place. `Patches()` is none.
+struct Patches {
+    // The wide, the narrow and the small one, each in -1..1 and faded to 0, its mean.
+    value: vec3<f32>,
+    // The variance of each that is too fine to draw.
+    lost: vec3<f32>,
+}
+
+// The patches at world XZ `p`, where a pixel is `pixel_m` wide (`pixel_size`), on ground that has `straw`
+// of it (0..1): there the straw's own tufts are what is small. The small one is not computed where it would
+// not show.
 fn patches_at(p: vec2<f32>, pixel_m: f32, straw: f32) -> Patches {
-    let spanned = pixel_m * blend.patches;
-    let left = vec4(1.0, 1.0, 1.0 - straw, 1.0);
-    let drawn = left * vec4(shown(spanned.x), shown(spanned.y), shown(spanned.z), shown(spanned.w));
-    var value = vec4(
-        patch_noise(p * blend.patches.x), patch_noise(p * blend.patches.y), 0.0, 0.0);
+    let spanned = pixel_m * blend.patches.xyz;
+    let left = vec3(1.0, 1.0, 1.0 - straw);
+    let drawn = left * vec3(shown(spanned.x), shown(spanned.y), shown(spanned.z));
+    var value = vec3(patch_noise(p * blend.patches.x), patch_noise(p * blend.patches.y), 0.0);
     if drawn.z > 0.0 {
         value.z = patch_noise(p * blend.patches.z);
-    }
-    if drawn.w > 0.0 {
-        value.w = patch_noise(p * blend.patches.w);
     }
     return Patches(value * drawn, PATCH_VARIANCE * (left * left - drawn * drawn));
 }
@@ -355,6 +362,9 @@ struct Place {
     // How much less light the relief of its packs' pictures leaves it than it does on the mean: above 0 in
     // a dip, 0 from afar.
     crevice: f32,
+    // World XZ, and how wide a pixel is there, m (`pixel_size`).
+    at: vec2<f32>,
+    pixel: f32,
 }
 
 // How wet ground of print weights `ground` is today, 0..1, before any slope or track.
@@ -417,25 +427,51 @@ fn wet_ground(look: Look, place: Place) -> Look {
 // North is -Z. None is left where a sole has been, and with none left the ground is unchanged.
 fn snowy_ground(look: Look, place: Place) -> Look {
     let left = dot(place.ground, blend.snow_left) * (1.0 - place.footprint);
+    if left <= 0.0 {
+        return look;
+    }
     let trough = 0.5 * blend.snow_keeps.z * place.furrows.ploughed;
-    let lies = -blend.snow_keeps.x * place.plane.z
+    var lies = -blend.snow_keeps.x * place.plane.z
         + blend.snow_keeps.y * place.hollow
         + trough * (1.0 + place.furrows.wave)
         + blend.snow_keeps.w * place.crevice
-        + dot(blend.snow_patches, place.patches.value);
+        + dot(blend.snow_patches.xyz, place.patches.value);
 
-    // `lost` holds the spread of every patch and furrow too fine to draw, so a field keeps its share of snow
-    // from near to far. The straw needs no part in it: what lies in its gaps and on its tufts is mixed by
-    // the share of each, whose mean the mips keep. It leaves out the crevices, whose spread they take from
-    // each pack at its own distance. DERIVED for the shipped look, on any slope: the share moves by up to
-    // 0.035 of a field where the crevices spread by 0.12 about their mean, and by up to 0.07 where they
-    // spread by 0.18.
-    let lost = dot(blend.snow_patches * blend.snow_patches, place.patches.lost)
-        + 0.5 * trough * trough * (1.0 - place.furrows.shown * place.furrows.shown);
+    let finer = blend.snow_edge.z;
+    let per_metre = blend.snow_fray.w * vec3(1.0, finer, finer * finer);
+    let spanned = place.pixel * per_metre;
+    let fray = blend.snow_fray.xyz * vec3(shown(spanned.x), shown(spanned.y), shown(spanned.z));
+
+    // `lost` holds the spread of every patch, furrow and size of the fray too fine to draw, so a field keeps
+    // its share of snow from near to far. The straw needs no part in it: what lies in its gaps and on its
+    // tufts is mixed by the share of each, whose mean the mips keep. Of the crevices it holds the clods of
+    // ploughed ground alone: they break up the snow's edge on a ridge near by, and without them the ridges
+    // stand out of it from afar as rows of black dashes. In the straw the same term would draw every patch
+    // from some metres on as mist. DERIVED for the shipped look, on any slope: for want of it the share moves
+    // by up to 0.035 of a field where the crevices spread by 0.12 about their mean.
+    let kept_by_patches = blend.snow_patches.xyz * blend.snow_patches.xyz;
+    // Of the ploughed packs here, each by its share of them.
+    let clods = dot(place.ground, blend.clods * place.pixel / (place.pixel + blend.clods_m))
+        / max(dot(place.ground, blend.ploughed), 1e-6);
+    let lost = dot(kept_by_patches, place.patches.lost)
+        + PATCH_VARIANCE * (dot(blend.snow_fray.xyz, blend.snow_fray.xyz) - dot(fray, fray))
+        + 0.5 * trough * trough * (1.0 - place.furrows.shown * place.furrows.shown)
+        + place.furrows.ploughed * clods;
     let edge = blend.snow_edge.x;
     let half = widened(edge, lost);
     let bar = 1.0 - left + edge;
     let kept = -blend.snow_patches.z * place.straw.grown;
+
+    // A size of the fray is worked out only where it and the finer ones together (`rest`) could still carry
+    // the place over the edge: elsewhere it is all snow or none whatever they say.
+    let rest = vec3(fray.x + fray.y + fray.z, fray.y + fray.z, fray.z);
+    for (var i = 0u; i < 3u; i++) {
+        if rest[i] <= 0.0 || abs(lies - bar) >= half + abs(kept) + rest[i] {
+            break;
+        }
+        lies += fray[i] * patch_noise(place.at * per_metre[i]);
+    }
+
     let snows = smoothstep(vec2(bar - half), vec2(bar + half), lies + vec2(kept, -kept));
     let snow = mix(snows.x, snows.y, place.straw.tufts) * saturate(left / (2.0 * edge));
 
@@ -517,16 +553,13 @@ fn sunk_at(p: vec2<f32>, ground: vec4<f32>) -> f32 {
 
 // How much the prints' near store speaks at world XZ `p`, 0..1: whole inside its window and where
 // a texel spans enough pixels, fading to nothing at the window's edge and as a texel shrinks below
-// a couple of pixels, where its gradient would alias. `ddx`/`ddy` are `p`'s screen derivatives. A
-// pixel's size is its footprint's AREA, not its long axis: at a low view a pixel stretches far
-// along the ground and stays narrow across it, and the long axis would fade a print 10 m off.
+// a couple of pixels, where its gradient would alias. `ddx`/`ddy` are `p`'s screen derivatives.
 fn near_weight(p: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> f32 {
     let half = 0.5 * blend.print_near.z;
     let centre = blend.print_near.xy + vec2(half);
     let inside = half - max(abs(p.x - centre.x), abs(p.y - centre.y));
     let window = saturate(inside / blend.print_law.y);
-    let pixel_m = sqrt(abs(ddx.x * ddy.y - ddx.y * ddy.x));
-    let px_per_texel = blend.print_near.w / max(pixel_m, 1e-6);
+    let px_per_texel = blend.print_near.w / max(pixel_size(ddx, ddy), 1e-6);
     let detail = saturate(
         (px_per_texel - blend.print_law.z) / (blend.print_law.w - blend.print_law.z));
     return window * detail;
@@ -754,7 +787,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // map's picture of its straw does it alone, and on bare slopes besides.
     //
     // A function of world XZ, faded by the pixel's footprint: it does not swim under motion.
-    let pixel_m = sqrt(max(dot(ddx_xz, ddx_xz), dot(ddy_xz, ddy_xz)));
+    let pixel = pixel_size(ddx_xz, ddy_xz);
     var patches = Patches();
     var straw = Straw();
     // The map's picture of its straw here.
@@ -769,7 +802,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         straw = Straw(grown, min(straw_spot.r + straw_spot.a, 1.0));
         blended_albedo *= mix(1.0, tone_gain(straw_spot.b * 255.0 / 128.0, crevice), toned);
     }
-    patches = patches_at(world_xz, pixel_m, grown);
+    patches = patches_at(world_xz, pixel, grown);
     blended_albedo *= patch_gain(patches.value.xy, grown);
 }
 
@@ -805,7 +838,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         blend.pool_fill.z,
     );
     let place = Place(ground, geometric_normal, hollow_of(mask.a), trodden, footprint, patches, straw,
-        furrows, crevice);
+        furrows, crevice, world_xz, pixel);
 @if(!TERRAIN_NO_WET) {
     look = wet_ground(look, place);
 }

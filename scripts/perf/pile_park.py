@@ -49,8 +49,8 @@ record or trace tick of another shape, a trace tick lacking a quantity the run r
 process census, a binary that cannot start, a session process that cannot be stopped, or a settle
 span with no tick.
 A duration or tick count that is not finite and positive is refused at the command line, and a
-checkout whose revision git cannot read refuses the whole run. A spawn point outside the placeable
-square fails each run's gate on the server listening; the server's log names the point.
+checkout whose revision git cannot read refuses the whole run. A spawn point outside the play
+area fails each run's gate on the server listening; the server's log names the point.
 
 Products in --out: <run>.server.log, <run>.client.log, <run>.window.jsonl (the window's tick
 rows), <run>.harness.ron, summary.json (per run and pooled per condition) and summary.txt.

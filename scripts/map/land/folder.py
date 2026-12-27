@@ -2,43 +2,84 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-from .drawing import WrongDrawing
+from .drawing import REPO, WrongDrawing
 from .paint import TEXELS
+from .straw import TONE_ONE
 
+LEVEL = "level.json"
+KINDS = "prototypes.ron"
 HEIGHTS = "terrain_height.png"
 MASKS = "terrain_masks.png"
+MAP = "derived/map_ui.png"
 STRAW = "derived/terrain_straw.png"
 STANDING = "derived/straw.ron"
 PLOUGHING = "derived/ploughing.png"
 WAYS = "derived/ways.ron"
 PONDS = "derived/ponds.ron"
+MADE = "derived/made.json"
 #: A height's greatest value in the picture.
 FULL = 65535
 
 
-def write(folder, drawing, source, standing, painted, across, straw, sheets):
+def write(folder, drawing, source, sizes, standing, painted, across, straw, sheets):
     """Writes the heights, the masks (`painted`), the way of the furrows (`across`), the straw and what its
-    picture stands for, the objects, the kinds, the ruts of the roads, the ponds (`sheets`) and the player's map. `source` is the drawing's
-    file name."""
+    picture stands for, the objects, the kinds, the ruts of the roads, the ponds (`sheets`), the player's
+    map, and last what all that was made of. `source` is the drawing's file, `sizes` the footprints of its
+    building kinds."""
     heights = encode(standing.heights, drawing.map.height_span_m)
+    pictures = {
+        HEIGHTS: heights,
+        MAP: map_picture(heights),
+        MASKS: painted,
+        PLOUGHING: ploughing(across),
+        STRAW: straw_picture(drawing.straw.white, straw),
+    }
+    texts = {
+        LEVEL: json.dumps(level(drawing, standing), indent=1),
+        KINDS: prototypes(drawing, source.name),
+        STANDING: standing_straw(drawing.straw, source.name),
+        WAYS: ways(drawing, source.name),
+        PONDS: ponds(sheets, source.name),
+    }
     (folder / "derived").mkdir(parents=True, exist_ok=True)
-    Image.fromarray(heights).save(folder / HEIGHTS)
-    Image.fromarray(map_picture(heights)).save(folder / "derived/map_ui.png")
-    Image.fromarray(painted).save(folder / MASKS)
-    Image.fromarray(ploughing(across)).save(folder / PLOUGHING)
-    Image.fromarray(straw_picture(drawing.straw.white, straw)).save(folder / STRAW)
-    (folder / STANDING).write_text(standing_straw(drawing.straw, source))
-    (folder / "level.json").write_text(json.dumps(level(drawing, standing), indent=1))
-    (folder / "prototypes.ron").write_text(prototypes(drawing, source))
-    (folder / WAYS).write_text(ways(drawing, source))
-    (folder / PONDS).write_text(ponds(sheets, source))
+    for name, picture in pictures.items():
+        Image.fromarray(picture).save(folder / name)
+    for name, text in texts.items():
+        (folder / name).write_text(text)
+    made = {
+        "from": made_from(source),
+        "footprints_m": {
+            drawing.building_kinds[kind].construction: size for kind, size in sizes.items()
+        },
+        "files": {name: sha256(folder / name) for name in [*pictures, *texts]},
+    }
+    (folder / MADE).write_text(json.dumps(made, indent=1) + "\n")
+
+
+def made_from(source):
+    """The sha256 of the drawing and of every script that has a say in the map, by its path in the
+    repository. `src/tests/drawn_maps.rs` asks whether they, the footprints and the files written are still
+    the same. A building's footprint stands for its construction, which is baked anew far more often than it
+    changes its size."""
+    here = Path(__file__).resolve().parent
+    scripts = [here.parent / "build_map.py", *sorted(here.glob("*.py")), REPO / "scripts/prop/ron.py"]
+    return {
+        file.relative_to(REPO, walk_up=True).as_posix(): sha256(file)
+        for file in [source.resolve(), *scripts]
+    }
+
+
+def sha256(file):
+    return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
 def encode(heights, span):
@@ -77,11 +118,12 @@ def ploughing(across):
 
 def straw_picture(white, straw):
     """Tall tufts, their height, the mat's tone and short tufts, as red, green, blue and alpha: each a
-    share of its `white`, but the tone, whose 1 is 128. The tufts are rounded down: both are shares of
-    the same ground, and never add up to more than all of it. Where none stands tall the height is 0."""
+    share of its `white`, but the tone, whose 1 is `TONE_ONE`. The tufts are rounded down: both are
+    shares of the same ground, and never add up to more than all of it. Where none stands tall the height
+    is 0."""
     tall, short = np.floor(straw.tall / white.tall * 255), np.floor(straw.short / white.short * 255)
     height = np.round(straw.height_m / white.height_m * 255) * (tall > 0)
-    tone = np.round(straw.tone * 128)
+    tone = np.round(straw.tone * TONE_ONE)
     return np.clip(np.stack([tall, height, tone, short], axis=-1), 0, 255).astype(np.uint8)
 
 

@@ -16,7 +16,8 @@ another version may give another map.
 
 It writes `terrain_height.png`, `terrain_masks.png`, `level.json`, `prototypes.ron`,
 `derived/map_ui.png`, `derived/ploughing.png`, `derived/terrain_straw.png`, `derived/straw.ron`,
-`derived/ways.ron` and `derived/ponds.ron`, and prints what it placed.
+`derived/ways.ron`, `derived/ponds.ron` and, by which a test knows a folder older than its drawing,
+`derived/made.json`, and prints what it placed.
 `boundary.ron`, `surface.ron`, `skies.ron` and the files in `view/sky/` are authored by hand: it leaves
 them alone, and a folder without them is a fault. A drawing that cannot be built stops it before anything is written, with
 the entry at fault and the repair. It ends by running `check_map.py` on the folder, since nothing before
@@ -47,7 +48,7 @@ def build(source, target):
     painted = folder.masks(drawing.masks, grounds)
     grown = straw.grow(drawing, grid, ground, standing, sizes, grounds, strips)
     folder.write(
-        target, drawing, source.name, standing, painted, strips.across, grown, ground.ponds
+        target, drawing, source, sizes, standing, painted, strips.across, grown, ground.ponds
     )
     print(
         f"{target}: heights {ground.heights.min():.2f} to {ground.heights.max():.2f} m,"

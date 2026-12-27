@@ -284,8 +284,8 @@ pub(crate) struct TerrainBlendParams {
     /// [`SKIP_WEIGHT`], `w`: the mesh's UV per world metre (1 / the base pack's authored metres),
     /// which moves the UV with a parallax offset.
     pub blend_law: Vec4,
-    /// Patches of noise per metre: `xyz` the wide, the narrow and the small ones ([`look::Patches`]), `w`
-    /// [`look::Snow::fray_m`]'s. World-space, so they ride no UV set and no pack's authored size.
+    /// Patches of noise per metre: `xyz` the wide, the narrow and the small ones ([`look::Patches`]), `w`:
+    /// unused. World-space, so they ride no UV set and no pack's authored size.
     pub patches: Vec4,
     /// [`look::Patches`]: `xyz` `wide_gain`, `w` `narrow_gain`.
     pub wide_tint: Vec4,
@@ -323,7 +323,7 @@ pub(crate) struct TerrainBlendParams {
     pub wetness: Vec4,
     /// Per slot: [`Pack::damp_albedo`].
     pub damp_albedo: Vec4,
-    /// Per slot: 1 where the pack is [`Pattern::Furrows`], else 0.
+    /// Per slot: 1 where the pack is ploughed ([`Pattern::Furrows`]), else 0.
     pub ploughed: Vec4,
     /// Per slot: 1 where the pack is [`Pattern::Tufts`], else 0.
     pub tufted: Vec4,
@@ -349,10 +349,17 @@ pub(crate) struct TerrainBlendParams {
     pub snow: Vec4,
     /// `x` `north`, `y` `hollows`, `z` `troughs`, `w` `crevices`.
     pub snow_keeps: Vec4,
-    /// What each of [`Self::patches`] keeps: `x` `wide`, `y` `narrow`, `z` less `small`, `w` `fray`.
+    /// What each of [`Self::patches`] keeps: `x` `wide`, `y` `narrow`, `z` less `small`, `w`: unused.
     pub snow_patches: Vec4,
-    /// `x` `edge`, `y` `buries`, `zw`: unused.
+    /// `xyz`: what each size of the fray keeps, coarsest first: `fray` in all, as the root of the sum of
+    /// their squares. `w`: the coarsest per metre.
+    pub snow_fray: Vec4,
+    /// `x` `edge`, `y` `buries`, `z` [`look::FRAY_FINER`], `w`: unused.
     pub snow_edge: Vec4,
+    /// Per slot, of [`Pattern::Furrows`]: the variance that `clods` and the snow's `crevices` make, and
+    /// `clods_m`. Where nothing is ploughed, none and 1.
+    pub clods: Vec4,
+    pub clods_m: Vec4,
 }
 
 /// The terrain blend's half of [`TerrainMaterial`]: the packs' three arrays ([`PackMap`]), the map's
@@ -523,6 +530,11 @@ pub(crate) fn set_weather(
 fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &GroundLook) {
     let lane = |of: &dyn Fn(&Pack) -> f32| Vec4::from_array(surface.packs().map(of));
     let wearing = |pattern: Pattern| lane(&|pack| f32::from(u8::from(pack.pattern == pattern)));
+    // How ploughed a pack is, the spread of its clods and the pixel that leaves half of it.
+    let ploughed = surface.packs().map(|pack| match pack.pattern {
+        Pattern::Furrows { clods, clods_m } => [1.0, clods.0.0, clods_m.0.0],
+        Pattern::Plain | Pattern::Tufts | Pattern::Toned => [0.0, 0.0, 1.0],
+    });
     let pair = |Span { low, high, .. }: Span, [z, w]: [f32; 2]| Vec4::new(low, high, z, w);
 
     let patterns = &look.patterns;
@@ -531,12 +543,12 @@ fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &Gr
         1.0 / patches.wide_m.0.0,
         1.0 / patches.narrow_m.0.0,
         1.0 / patches.small_m.0.0,
-        1.0 / look.snow.fray_m.0.0,
+        0.0,
     );
     params.wide_tint =
         Vec3::from_array(patches.wide_gain.0.map(|gain| gain.0)).extend(patches.narrow_gain.0.0);
     params.pattern = pair(patterns.share.0, [patterns.tone_crevices.0.0, 0.0]);
-    params.ploughed = wearing(Pattern::Furrows);
+    params.ploughed = Vec4::from_array(ploughed.map(|[ploughed, ..]| ploughed));
     params.tufted = wearing(Pattern::Tufts);
     params.toned = params.tufted + wearing(Pattern::Toned);
     params.furrow = Vec4::new(
@@ -572,13 +584,14 @@ fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &Gr
         snow.troughs.0.0,
         snow.crevices.0.0,
     );
-    params.snow_patches = Vec4::new(
-        snow.wide.0.0,
-        snow.narrow.0.0,
-        -snow.small.0.0,
-        snow.fray.0.0,
-    );
-    params.snow_edge = Vec4::new(snow.edge.0.0, snow.buries.0.0, 0.0, 0.0);
+    params.snow_patches = Vec4::new(snow.wide.0.0, snow.narrow.0.0, -snow.small.0.0, 0.0);
+    let falls = look::FRAY_FINER.powf(-snow.fray_roughness.0.0);
+    let sizes = Vec3::new(1.0, falls, falls * falls).normalize();
+    params.snow_fray = (snow.fray.0.0 * sizes).extend(1.0 / snow.fray_m.0.0);
+    params.snow_edge = Vec4::new(snow.edge.0.0, snow.buries.0.0, look::FRAY_FINER, 0.0);
+    let clods = snow.crevices.0.0 * Vec4::from_array(ploughed.map(|[_, spread, _]| spread));
+    params.clods = clods * clods;
+    params.clods_m = Vec4::from_array(ploughed.map(|[.., pixel_m]| pixel_m));
 }
 
 /// What loose soil and what grows on it mirror, as a `StandardMaterial` takes it

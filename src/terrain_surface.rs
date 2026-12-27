@@ -20,6 +20,7 @@ use std::sync::LazyLock;
 use bevy::math::Vec3;
 use serde::Deserialize;
 
+use crate::assets::require_text;
 use crate::checked::{Albedo, Amount, Positive, Share};
 use crate::provenance::{Sourced, from_shipped_str};
 
@@ -40,12 +41,7 @@ pub(crate) fn surface_path(root: &Path) -> PathBuf {
 /// digest for a surface that play refuses.
 pub(crate) fn read(root: &Path) -> (String, TerrainSurface) {
     let path = surface_path(root);
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
-        panic!(
-            "map: {}: {error} — restore the required surface.ron",
-            path.display()
-        )
-    });
+    let text = require_text(&path, "restore the map's surface");
     let surface = TerrainSurface::parse(&path.display().to_string(), &text)
         .unwrap_or_else(|error| panic!("map: {error}"));
     (text, surface)
@@ -94,11 +90,18 @@ pub(crate) struct Pack {
 }
 
 /// What a scan a few metres wide cannot show of a ground.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) enum Pattern {
     Plain,
-    /// Ploughed, the way the map's ploughing picture says.
-    Furrows,
+    /// Ploughed, the way the map's ploughing picture says. Its clods break up the snow's edge near by; from
+    /// afar their spread stands in for them.
+    Furrows {
+        /// How far the picture of ambient occlusion spreads about [`Pack::occlusion`].
+        clods: Sourced<Amount>,
+        /// The width of a pixel, m, that leaves half of that spread's square to see.
+        clods_m: Sourced<Positive>,
+    },
     /// Grown over: last year's grass stands in tufts and lies light or dark, where the map's picture of its
     /// straw says.
     Tufts,

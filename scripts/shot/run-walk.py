@@ -19,7 +19,7 @@ def run_one(root, out, seconds, index):
     trace_path.unlink(missing_ok=True)
     plan = out / "wall.ron"
     # Fixture cues exercise real wall crossings and structural changes, without taking frames.
-    plan.write_text('(wall: (shots: [Round(round: "88mm_AP", at: 10.0), '
+    plan.write_text('(wall: (house: "house_0057", shots: [Round(round: "88mm_AP", at: 10.0), '
                     'Charge(kg: 1.0, core: "88mm_burst_core", at: 20.0)]))\n')
     env = dict(os.environ, OVERMATCH_UNATTENDED="1",
                OVERMATCH_SERVER_BIND="127.0.0.1", OVERMATCH_BOT="30",

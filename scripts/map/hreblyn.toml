@@ -680,7 +680,7 @@ from_building_m = 50
 a_side = 6
 lattice_from_map_edge_m = 60
 moves_m = 108
-# The game holds a player's own pick to 0.95 of the half side; these keep to it too.
+# So that no start has the edge at its back.
 from_map_edge_m = 38
 from_water_m = 14
 # `check_map.py` asks for 10 m from any object, a tree's trunk included.

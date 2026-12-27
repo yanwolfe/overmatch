@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
+use crate::assets::require_text;
 use crate::dev_capture::plan::{self, PlanError};
 
 static NAMES: LazyLock<Names> = LazyLock::new(|| read(&crate::assets::asset_root()).1);
@@ -27,11 +28,9 @@ pub(crate) fn path(root: &Path) -> PathBuf {
 /// panics naming itself. The map's digest folds the text this returns.
 pub(crate) fn read(root: &Path) -> (String, Names) {
     let path = path(root);
-    let file = path.display();
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("map: {file}: {error}; restore the map's list of skies"));
-    let names =
-        Names::parse(&file.to_string(), &text).unwrap_or_else(|error| panic!("map: {error}"));
+    let text = require_text(&path, "restore the map's list of skies");
+    let names = Names::parse(&path.display().to_string(), &text)
+        .unwrap_or_else(|error| panic!("map: {error}"));
     (text, names)
 }
 

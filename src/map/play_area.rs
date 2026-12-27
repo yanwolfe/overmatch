@@ -129,6 +129,20 @@ impl PlayArea {
         area
     }
 
+    /// Whether a circle of `radius_m` about `at` lies in the area: its middle in the polygon, and no edge,
+    /// from its one end to its other, nearer than that. Touching is in; a point that is not finite is not.
+    pub(crate) fn holds(&self, at: Vec2, radius_m: f32) -> bool {
+        let polygon: Vec<_> = self.polygon.iter().copied().map(widen).collect();
+        let at = widen(at.to_array());
+        let clears = |(a, b): (Point, Point)| {
+            let (edge, off) = (sub(b, a), sub(at, a));
+            let nearest = (dot(off, edge) / dot(edge, edge)).clamp(0.0, 1.0);
+            let gap = sub(off, edge.map(|length| length * nearest));
+            dot(gap, gap) >= f64::from(radius_m).powi(2)
+        };
+        inside(&polygon, at) && edges(&polygon).all(clears)
+    }
+
     /// Enclose a convex footprint, including its edges, in a simple polygon without holes.
     /// Pairwise segments include its hull edges; midpoint intervals detect concave notches
     /// even when every supplied vertex is inside. Boundary contact is permitted.
@@ -380,6 +394,31 @@ pub(super) mod tests {
 
     fn checked(text: &str) -> PlayArea {
         PlayArea::checked(text, EXTENT, Path::new("fixture/boundary.ron"))
+    }
+
+    /// A TANK MAY STAND WHERE ITS WHOLE CIRCLE IS IN THE PLAY AREA, and nowhere else: the server puts a
+    /// player's pick by this alone. Mutants: an edge taken for the line it lies on, which shuts the ground
+    /// beside a corner that points inward; the radius left out; an edge looked at and not the polygon, which
+    /// lets a tank stand beyond it. Fixture: a square with one quarter cut out, its corner at the middle.
+    #[test]
+    fn a_circle_fits_by_its_distance_to_each_edge_from_end_to_end() {
+        let area = checked(&polygon_text(
+            EXTENT,
+            "[(-10.0, -10.0), (10.0, -10.0), (10.0, 0.0), (0.0, 0.0), (0.0, 10.0), (-10.0, 10.0)]",
+        ));
+        for (x, z, holds) in [
+            (-5.0, -5.0, true),
+            (-7.0, -5.0, true), // It touches.
+            (-7.1, -5.0, false),
+            (-5.0, 1.0, true), // Beside the corner, on the line of an edge that ends there.
+            (-2.2, -2.2, true), // Round the corner, 3.1 m from it.
+            (-2.0, -2.0, false),
+            (5.0, 5.0, false), // In the quarter that is out, clear of every edge.
+            (f32::NAN, 0.0, false),
+            (f32::INFINITY, 0.0, false),
+        ] {
+            assert_eq!(area.holds(Vec2::new(x, z), 3.0), holds, "at ({x}, {z})");
+        }
     }
 
     /// Server and wall consumers require simple, oriented, bounded polygons; each mutant admits

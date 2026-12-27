@@ -72,7 +72,7 @@ sky it lists, and this one has none of them.
 | `src/scatter.rs` | places instances on every composition; both peers derive them, nothing is replicated (`:1-24`) | **B**. Graybox `Block`s are placeholders (`"placeholder": true`). | Statics are `[Terrain]` (`:318`). |
 | `src/world.rs`, `src/world/look.rs` | sun, analytic sky, environment light, environment spawn | sky law **B**; sky data home **P** (moved by V0) | Sky data is `include_str!` of `assets/world/lighting.ron` : global, not per map. `sky_radiance` (V1 moved it to `sky::sky_radiance`) is baked to 128² `Rgba8Unorm` and filtered once (`sky::light_battlefield_views`). **A bug**: the bake evaluates radiance at cubemap coordinates, but Bevy samples every cubemap at (x, y, −z) of the world direction (`bevy_core_pipeline-0.19.1/src/skybox/skybox.wgsl:78-79`; vendored `light_probe/environment_map.wgsl`, `compute_cubemap_sample_dir`). Today's fill glow therefore sits mirrored across the XY plane: the sun is at azimuth +45° and the glow at −45° (DERIVED). L1a fixes it (`sky::world_direction`). **U**: the sun's `DirectionalLight` spawns on every composition, the server included, and `world::plugin` parses the lighting file on the server. That is view data on the server; V0 moves it. |
 | `assets/world/lighting.ron` | 12 `Taste` rows | **P**: moves per map (V0) | Its parse admits `sky_intensity_cd_m2 = 0` (refused since L1a) and zero colour channels, which the new derivations divide by (§3.2, §3.4). |
-| `src/net/spawn_map.rs`, `assets/ui/spawn_map.ron:2` | the spawn clamp, 0.95 of the half-extent as a `Unit` (`spawn_limit`, fraction from `assets/ui/spawn_map.ron`) | **B** shared client/authority bound; **P** square region, replaced by a polygon inset (§3.6) | Backlog rows net-05, net-09, net-10. No lane here edits the file. |
+| `src/net/spawn_map.rs` | the map a player picks a spawn on; where a tank fits is the server's to say (`PlayArea::holds`, §3.6) | **B** | |
 | `assets/ballistics/physical_laws.ron:12` | `floor_m: -100`, `StandIn("Finite play boundary until maps author vertical play bounds…")` | **P**, replacement named; W2 retires it into the play area | Read at `src/ballistics.rs:2495`. |
 | `src/aim.rs` | aim distance | **U**: the doc at `:41-42` claims the "same `Terrain \| Armor` mask the live shell marches against", but the march meets only `Armor`-member colliders plus the height grid (`ballistics.rs:747-757`, `:784-789`). Code wins: the aim ray stops on `Terrain`-only colliders that rounds pass through. A1 fixes it. | |
 | `tools/` | offline Rust stages ("the map compiler", `tools/src/construction.rs:1`) | **B**: never shipped; nothing in the game depends on it (`tools/Cargo.toml:1-4`) | |
@@ -216,8 +216,7 @@ sampled for: `(c.x, c.y, −c.z)` of the cube direction `c`, the inverse of Bevy
   (`src/render_policy.rs`): the battlefield and the kill cam lesson; and, as the environment light
   does, on a view with no profile (the armour sandbox's) when the view clears its own target. A
   view that does not clear composites over a lower one, which a skybox would paint over.
-  `sky::draw_sky` attaches it beside `sky::light_battlefield_views`, through their one predicate,
-  so `SPIKE_ABLATE=sky` and `env_light` remove each alone.
+  `sky::draw_sky` attaches it beside `sky::light_battlefield_views`, through their one predicate.
 - The pen cam inset keeps its own clear colour (`src/damage_cam/pen_cam/stage.rs:286`).
 
 **Brightness.** One number, `sky_intensity_cd_m2`: the `Skybox` brightness and the environment
@@ -303,9 +302,7 @@ on the shipped composition.
   - the shader is exercised by L3b's capture of the outland rim against the sky at three azimuths,
     pixel values reported MEASURED and judged by eye (visual-parity doctrine: pixels point, they do
     not gate).
-- Ablate keys `fog` (L2a) and `fog_scatter` (L2b) in `render_cost::Ablate`
-  (`src/render_cost.rs:104-121`). Their user is the frame-cost runner. Both are reported, MEASURED on
-  the M4.
+- What the haze (L2a) and its lobe (L2b) each cost is reported, MEASURED on the M4.
 
 **Visibility V.**
 - One row in each sky's file:
@@ -313,19 +310,12 @@ on the shipped composition.
 - It is the same for every preset, because fog may not vary by preset (#159).
 - V also sets the outland's reach (§3.3), the clump band (§3.5) and the cloud fade (§3.4).
 
-| V | contrast kept at 600 m | at 1 km | at the map diagonal, 2.12 km | outland width 1.25·V |
-|---|---|---|---|---|
-| 3.5 km | 60 % | 42 % | 16 % | 4.4 km |
-| 5 km | 70 % | 55 % | 28 % | 6.3 km |
-| **8 km (default)** | **80 %** | **69 %** | **45 %** | **10 km** |
-| 12 km | 86 % | 78 % | 59 % | 15 km |
-| 15 km | 89 % | 82 % | 66 % | 19 km |
-
-DERIVED: e^(−2.996·d/V). Every sightline in the map keeps contrast above the 5 % threshold at any V
-above 2.12 km. The haze softens distance and never hides a tank: no abstract spotting (PRODUCT.md).
+The outland reaches 1.25·V: 10 km at the default, 8 km (DERIVED). Every sightline in the map keeps contrast
+above the 5 % threshold at any V above 2.12 km, the map's diagonal. The haze softens distance and never
+hides a tank: no abstract spotting (PRODUCT.md).
 
 **The playtest fork.** `.agents/scratch/playtest-forks/haze-visibility.md` holds the default, the
-alternatives and what settles them.
+alternatives with the contrast each leaves by distance, and what settles them.
 
 **VFX (L2c).** The billboard and trail fragments apply no fog
 (`assets/shaders/vfx_billboard.wgsl:51-52`, `vfx_trail.wgsl:38-39`). L2c applies the same factor
@@ -641,9 +631,9 @@ W1a:
 
 W1b:
 
-3. Every spawn point lies inside the polygon, and so does the spawn-limit square (`spawn_limit`,
-   fraction from `assets/ui/spawn_map.ron` field `limit_fraction`). That square is P; a polygon-inset
-   picker replaces it when spawning follows an irregular boundary.
+3. Every spawn point lies inside the polygon. The server, which knows the line-up, also refuses one that
+   leaves no room for its widest tank (`MapManifest::admit_starts`), and puts a player's pick only where
+   the polygon holds their tank (`PlayArea::holds`).
 4. No placement's footprint (`construction::footprint`, or the Block transform) crosses the polygon;
    the refusal names the instance id. W1b moves Kalinovo's refused instances (`fir_a_0201` first)
    inward in `level.json` by the least distance that clears them, and lists them in its commit.
@@ -658,8 +648,8 @@ plus `Armor` colliders. `ground_distance` stays the camera's physical query.
 **Sim/view.** Sim state built at spawn from root data on every composition (ADR-0014). Never
 replicated: both peers derive it (`scatter.rs:8-11`).
 
-**Class.** The wall, the polygon, the gate and the floor law are B. The square polygon, the square
-spawn limit, the invisibility and the routed landing response are P. The zero grip is an owner
+**Class.** The wall, the polygon, the gate and the floor law are B. The square polygon, the
+invisibility and the routed landing response are P. The zero grip is an owner
 `Taste`, labelled as one.
 
 **Witnesses (W1c, W1d).**
@@ -721,8 +711,8 @@ A peak relation (the later peak within the earlier peak plus `d_s` and the allow
 rejected: it made the first transient an allowance for every later one. On the oblique drive the
 hull's rocking after it aligns with the wall brings a corner in for one tick at a time, one tick
 of motion before the refreshed manifold resists it (the `discovery` term above). MEASURED on the
-fixture tank, later against earlier peak: gravel 0.65 against 0.56 mm, sandy loam 1.37 against
-0.43 mm, dirt 1.46 against 0.31 mm, every trace returning to 0.008 mm between the spikes. A wall
+fixture tank, later against earlier peak: gravel 0.65 against 0.56 mm, on turf's
+and loess's numbers 1.37 against 0.43 mm, on black earth's 1.46 against 0.31 mm, every trace returning to 0.008 mm between the spikes. A wall
 that yields 1 mm/s from the start of the drive, MEASURED on the fixture tank, leaves later-half
 floors of 6.4 to 9.3 mm, every window past the static hold and climbing 0.6 to 1.3 mm on the one
 before, none revisiting the hold, while `d_a` still holds: the witness reports that yield and
@@ -737,13 +727,13 @@ does not refuse it.
 | Sky data (V0 delivered) | the map's `view/sky/`, admitted at client first use; sun behind the window gate; server pack excludes `view/` | none | none |
 | Sky module (V1 delivered) | `src/sky.rs` owns admission, the sun, analytic bake and filter-once light; existing sky witnesses retain their assertions | none | none |
 | Sky light bake (L1a delivered) | `Bake`; the light bake evaluated in world orientation (`world_direction`), `Rgba16Float`; `sky_intensity_cd_m2 = 0` refused | none | none |
-| Drawn sky (L1b delivered) | `Bake::Drawn`, 512² cube view in world orientation, the horizon value below the horizon; `Skybox` on battlefield views that clear, at `sky_intensity_cd_m2`; ablate key `sky` | none | none |
+| Drawn sky (L1b delivered) | `Bake::Drawn`, 512² cube view in world orientation, the horizon value below the horizon; `Skybox` on battlefield views that clear, at `sky_intensity_cd_m2` | none | none |
 | Haze | Koschmieder fog; one unshadowed lobe for sky and fog | the 8 km default (playtest fork) | the fork's verdict |
 | Outland | stitched, attribute-continuous view mesh to 1.25·V | odd-reflection height; mirrored mask | authored outland, or terrain past the boundary (#221) |
 | Clouds, sun disk | baked, static; one shared solar radius | none | none |
 | Distant life | instanced clumps bound to constructions in data | seeded placement | authored placement in the instance format (#221) |
 | Boundary data (W1a delivered) | `boundary.ron`, checked `PlayArea`, gate checks 1–2; no grip is an owner `Taste` | square polygon; floor and ceiling bounds | the natural border's polygon (#200); authored vertical bounds, informed by logged escapes |
-| Boundary admission (W1b delivered) | cross-file gate checks 3–5: spawns, resolved placement footprints and outward edge boxes; startup and compatibility share every refusal | square spawn limit | a polygon-inset spawn picker (#200) |
+| Boundary admission (W1b delivered) | cross-file gate checks 3–5: spawns, resolved placement footprints and outward edge boxes; startup and compatibility share every refusal; a pick follows the polygon | none | none |
 | Boundary wall (W1c delivered) | admitted finite wall dimensions; `PlayArea::wall_boxes` supplies outward edge solids at Startup on every map composition; `Terrain` layer, friction through `substances::contact_friction`; camera, debris and pair-path witnesses | invisible; routed landing response | map art; generic contact materials (#304) |
 | Placement Y | finite authored Y is admitted | scatter replaces Y with terrain height because the export is stale | #221: restore the off-repo Houdini source, export truthful world XYZ against the shipped height decode (including moved XZ), then retain authored Y; hand-resampling the product alone would be overwritten on export |
 | Boundary driving | production-composition hull witnesses; a force/energy-derived containment check, a reported revisitation and held-position trend, and geometry-derived support reach | none new | #299: the owner judges the wall capture |
@@ -793,9 +783,9 @@ south-east, square to the sun's bearing, so the faces in view take their fill fr
 | **V0** View folder | Codex | none | Moves `lighting.ron` to `maps/kalinovo/view/sky.ron`, read at first use. The sun spawns under the window guard; `world::plugin` stops parsing. Adds the `view/` allowlist line. States R1 in `map.rs`. | A missing or malformed `sky.ron` panics, naming file, field and fix (test). The server artifact smoke passes without `view/`. Frames compared once in the report; no behaviour change claimed. | 1, 6 | none |
 | **V1** Sky module | Codex | V0 | Moves the sky code into `src/sky.rs`, mechanically. | Existing sky tests pass unmoved in meaning; frames compared once in the report. | 1 | none |
 | **L1a** World-oriented light bake | Claude | V1 | Adds `Bake`, `Rgba16Float`, and the (x, y, −z) evaluation; refuses `sky_intensity_cd_m2 = 0`. | Asymmetric-bearing test (§3.1). The fill glow moves to the sun's side; hull shading compared in the report. | hull close-up, 6 | none |
-| **L1b** Draw the sky | Claude | L1a | Adds the `Drawn` bake (512², Cube view, horizon value below the horizon), the `Skybox` on battlefield views, and ablate key `sky`. | Cube-view test; face-size test covers both bakes; grey gone in frames 1–7; pen cam corner unchanged; sky-to-ground luminance reported. | 1, 2, 4, 6; kill cam lesson | none |
-| **L2a** Plain haze | Claude | L1b | Adds `visibility_m`, `DistanceFog` with exposure-scaled colour, the V refusal, the fork file, and ablate key `fog`. | Cost MEASURED. | 1, 3, 4, 7 | 5 km default |
-| **L2b** One lobe | Claude | L2a | Moves the glow onto the 3-D lobe and derives `directional_light_color`. Adds the vendored unshadowed-scatter patch and its `OVERMATCH_PATCH.md` entry, the glow, sun-channel and finite refusals, and ablate key `fog_scatter`. | Shared-coefficient test (§3.2). Cost MEASURED. | 6, in the optic | none |
+| **L1b** Draw the sky | Claude | L1a | Adds the `Drawn` bake (512², Cube view, horizon value below the horizon), and the `Skybox` on battlefield views. | Cube-view test; face-size test covers both bakes; grey gone in frames 1–7; pen cam corner unchanged; sky-to-ground luminance reported. | 1, 2, 4, 6; kill cam lesson | none |
+| **L2a** Plain haze | Claude | L1b | Adds `visibility_m`, `DistanceFog` with exposure-scaled colour, the V refusal and the fork file. | Cost MEASURED. | 1, 3, 4, 7 | 5 km default |
+| **L2b** One lobe | Claude | L2a | Moves the glow onto the 3-D lobe and derives `directional_light_color`. Adds the vendored unshadowed-scatter patch and its `OVERMATCH_PATCH.md` entry, and the glow, sun-channel and finite refusals. | Shared-coefficient test (§3.2). Cost MEASURED. | 6, in the optic | none |
 | **L2c** VFX under haze | Claude | L2a | Billboards and trails apply the fog factor. | A tracer and smoke at 1–2 km fade as the ground behind them; cost MEASURED. | optic tracer | none |
 | **L3a** Outland topology | Claude | none (pure) | `src/outland.rs`'s mesh function: loops, transitions, sectors, odd-reflection height, seam normals and UVs, tangents. | §3.3's tests. Vertex count MEASURED. | none | odd-reflection height |
 | **L3b** Outland spawn | Claude | L3a, L2b | Spawns from `view/outland.ron` (`fade_m` refusal) to 1.25·V, with the terrain material. Adds `VisualScope::OUTLAND`, `CasterClass::Outland`, ablate key `outland`, and the Outland glossary entry. | Cost MEASURED; rim pixels at three azimuths reported (§3.2's shader witness). | 5, 1, 3, 7; rim ×3 | none new |
@@ -805,7 +795,7 @@ south-east, square to the sun's bearing, so the faces in view take their fill fr
 | **L5a** Clump data | Codex | L3a | Kinds in `view/outland.ron` resolved through the construction library, with refusals and the seeded placement (pure). | Every refusal fires on its fixture; placement lies in the band and on the height function. | none | seeded placement |
 | **L5b** Clump draw | Claude | L5a, L3b | Instanced meshes per kind, scope and caster class. | Draw count and ms MEASURED. | 4 (the culling witness); optic traverse | none |
 | **W1a** Play area | Codex | none | `boundary.ron`, `PlayArea`, gate checks 1–2, the R6 sequence with `content_digest = load().digest`, masks in the digest, and the Play area and Boundary glossary entries. | Each refusal fires on its fixture. Editing `boundary.ron` or the masks changes the digest. | none | square polygon |
-| **W1b** Cross-file gate | Codex | W1a | Gate checks 3–5; the refused Kalinovo instances moved in `level.json`. | Each refusal fires on its fixture; the shipped map loads. | none | square spawn limit |
+| **W1b** Cross-file gate | Codex | W1a | Gate checks 3–5; the refused Kalinovo instances moved in `level.json`. | Each refusal fires on its fixture; the shipped map loads. | none | none |
 | **W1c** Wall | Codex | W1b; trackworld session 3 on main | Spawns the edge boxes with the `friction` row through `contact_friction`, plus its refusal. | W1c witnesses (§3.6), the no-grip pair witness included. | none | invisible; routed landing response |
 | **W1d** Hulls at the wall | Codex | W1c | Driving witnesses with bounds from live contact softness, fixture inertia, traction capacity and arrival energy. | All W1d containment and no-lift witnesses (§3.6). | east edge, third person | none |
 | **W2** Round floor | Codex | W1a | Subject: the game's damage model; the brief carries the vocabulary section. The march retires below `PlayArea.floor_m`; `physical_laws.ron`'s `floor_m` is deleted. | A round fired outward over the edge is retired once below the floor (invariant: every march ends; relied on by the server's per-round cost). | none | none |

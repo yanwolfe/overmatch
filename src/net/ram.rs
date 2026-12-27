@@ -398,6 +398,7 @@ impl Recipe {
         tank: &str,
         spec: &TankSpec,
         points: impl Fn(Quat) -> Vec<Vec3>,
+        radius_m: f32,
         manifest: &MapManifest,
         height: Option<&HeightGrid>,
     ) -> Result<Plan, LeverError> {
@@ -461,10 +462,9 @@ impl Recipe {
                 LeverError::invalid(LEVER, value, why)
             })?;
         let xz = instance.pose.xz() + (foot - direction * (back - ahead_m + runup_m)).xz();
-        let limit = super::spawn_map::spawn_limit(manifest.extent.half_extent());
-        if !xz.is_finite() || xz.abs().max_element() > limit {
+        if !manifest.play_area.holds(xz, radius_m) {
             return Err(invalid(
-                "derived run-up is outside spawn bounds; choose another approach or instance",
+                "the run-up starts where the play area has no room for the tank; choose another approach or instance",
             ));
         }
         let spawn = spawn_pos(height, xz, stance);
@@ -496,6 +496,7 @@ pub(super) fn prepare(
                 &kind.id().to_string(),
                 kind.sheet(),
                 |turn| kind.body().collision_points(turn).collect(),
+                lineup.contact_radius(),
                 &manifest,
                 height.as_deref(),
             )
@@ -1045,6 +1046,9 @@ mod tests {
             .collect()
     }
 
+    /// Fixture: the room the area must have for a tank of [`fixture_points`].
+    const RADIUS_M: f32 = 4.5;
+
     /// Operators get an unusable route refusal before a join can reach the spawn path.
     #[test]
     fn route_admission_refuses_missing_nonconstruction_and_unreachable_instances() {
@@ -1055,7 +1059,7 @@ mod tests {
             // Fixture: absent and graybox targets.
             recipe.instance = instance.into();
             let error = recipe
-                .plan("fixture", &spec, fixture_points, &manifest, None)
+                .plan("fixture", &spec, fixture_points, RADIUS_M, &manifest, None)
                 .err()
                 .expect("unusable target refused")
                 .to_string();
@@ -1067,7 +1071,7 @@ mod tests {
         recipe.instance = "brick_0001".into(); // Fixture construction from the manifest owner.
         assert!(
             recipe
-                .plan("fixture", &spec, fixture_points, &manifest, None)
+                .plan("fixture", &spec, fixture_points, RADIUS_M, &manifest, None)
                 .is_ok()
         );
         // Fixture: finite input whose derived run-up cannot fit.
@@ -1076,11 +1080,11 @@ mod tests {
             runup_margin: f64::MAX,
         };
         let error = recipe
-            .plan("fixture", &spec, fixture_points, &manifest, None)
+            .plan("fixture", &spec, fixture_points, RADIUS_M, &manifest, None)
             .err()
             .expect("unreachable route refused")
             .to_string();
-        assert!(error.contains("spawn bounds"), "{error}");
+        assert!(error.contains("no room for the tank"), "{error}");
     }
 
     /// WHERE THE RUN STARTS: the hull's nearest point stands the contact's free distance from the
@@ -1105,7 +1109,7 @@ mod tests {
         };
         let turned = |turn: Quat| (fixture_points(turn).into_iter().map(|p| turn * p)).collect();
         let plan = recipe
-            .plan("fixture", &spec, turned, &manifest, None)
+            .plan("fixture", &spec, turned, RADIUS_M, &manifest, None)
             .unwrap();
         let (instance, _) = recipe.construction(&manifest).unwrap();
         let pose = Transform::from_isometry(instance.pose.at_height(0.0));
@@ -1126,7 +1130,9 @@ mod tests {
             within_m_s: 0.5,
             runup_margin: 1.0,
         };
-        let error = recipe.plan("fixture", &spec, turned, &manifest, None).err();
+        let error = recipe
+            .plan("fixture", &spec, turned, RADIUS_M, &manifest, None)
+            .err();
         let error = error
             .expect("an unreachable held speed is refused")
             .to_string();

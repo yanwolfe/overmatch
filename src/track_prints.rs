@@ -1164,7 +1164,6 @@ mod tests {
     /// that less [`FIXTURE_RECESS_M`]. A shader that drops the clearance, or reads the reach or
     /// the pressure on another scale, draws a floor the belt does not sink to.
     #[test]
-    #[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
     fn a_stored_mark_prints_through_the_shipped_shader() {
         // Fixture: a whole store step, so the stored pressure is the tank's.
         let kpa = 111.0;
@@ -1211,7 +1210,6 @@ mod tests {
     /// while their mixed channels at the midpoint decode to 126.5 mm. A shader that filters the
     /// channels before decoding prints that ridge between two flat marks.
     #[test]
-    #[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
     fn between_two_texels_the_shader_prints_no_deeper_than_either() {
         let (near, far) = ([240u8, 83u8], [223u8, 111u8]);
         const SIDE: u32 = 16;

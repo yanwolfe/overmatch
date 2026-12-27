@@ -51,10 +51,9 @@
 //! * **`SPIKE_ABLATE=<feature>[,<feature>…]`**: render features removed, to measure what each costs
 //!   by difference. `bloom` and `depth_prepass` remove those components from every `Camera3d`;
 //!   `env_light` stops `sky` from filtering the sky's environment light and giving it to views;
-//!   `sky` stops `sky` from drawing the sky behind them, and `fog` from hazing them;
-//!   `ui` hides every UI root, which removes the UI's extraction and drawing but not its layout. An
-//!   unknown name refuses startup, so a typo cannot read as a free feature. Never part of a shipped
-//!   measurement: the picture changes.
+//!   `ui` hides every UI root, which removes the UI's extraction and drawing but not its layout
+//!   (`scripts/perf/run-night-battery.sh`). An unknown name refuses startup, so a typo cannot read as a
+//!   free feature. Never part of a shipped measurement: the picture changes.
 //!   `inset_half`, `inset_masks`, `inset_bloom` price the pen cam corner's parts while it shows
 //!   (`scripts/perf/run-pencam-attribution.sh`): its target at half size (the mask views follow,
 //!   keyed by size), no mask cameras, no bloom on its camera.
@@ -65,7 +64,8 @@
 //!   `terrain_grass` stands no straw and has the ground paint none, and `grass_fourfold` stands four times
 //!   as many tufts (`grass`; `scripts/perf/run-grass-pricing.sh`).
 //!   `terrain-casters`, `construction-casters`, `tank-casters` suppress only casting
-//!   through render policy; receivers and main-view geometry retain their roles.
+//!   through render policy; receivers and main-view geometry retain their roles
+//!   (`scripts/perf/run-shadow-pricing.sh`).
 //! * `SPIKE_SHADOW_FILTER=gaussian|hardware|temporal`, `SPIKE_SHADOW_SPLITS=<metres,...>` and
 //!   `SPIKE_SHADOW_OVERLAP=<proportion>` independently override stock shadow controls at boot.
 //!   Explicit splits select count and envelope; overlap and filter leave both untouched.
@@ -103,14 +103,12 @@ use crate::trace::{JsonlSink, role_path};
 /// Resolution: census sampling interval, bounding diagnostic log volume for a stepwise scene.
 const PHASE_COUNT_PERIOD_S: f64 = 5.0;
 
-/// Render features removed by `SPIKE_ABLATE` (module doc). `sky` reads `env_light`, `sky` and `fog`;
-/// the other fields act here or on the terrain material.
+/// Render features removed by `SPIKE_ABLATE` (module doc). A field that another module acts on is visible
+/// to it.
 #[derive(Resource, Clone, Copy, Default, Debug)]
 pub(crate) struct Ablate {
     bloom: bool,
     pub(crate) env_light: bool,
-    pub(crate) sky: bool,
-    pub(crate) fog: bool,
     depth_prepass: bool,
     ui: bool,
     terrain_casters: bool,
@@ -128,11 +126,9 @@ pub(crate) struct Ablate {
 }
 
 /// The names `SPIKE_ABLATE` takes, each with what it changes.
-static LEVERS: [(&str, fn(&mut Ablate)); 19] = [
+static LEVERS: [(&str, fn(&mut Ablate)); 17] = [
     ("bloom", |ablate| ablate.bloom = true),
     ("env_light", |ablate| ablate.env_light = true),
-    ("sky", |ablate| ablate.sky = true),
-    ("fog", |ablate| ablate.fog = true),
     ("depth_prepass", |ablate| ablate.depth_prepass = true),
     ("ui", |ablate| ablate.ui = true),
     ("terrain-casters", |ablate| ablate.terrain_casters = true),
@@ -871,9 +867,9 @@ mod tests {
     /// battery reads every `SPIKE_ABLATE` condition as the cost of the named feature.
     #[test]
     fn ablation_list_parses_known_features_and_rejects_unknown_ones() {
-        let ablate = Ablate::parse("bloom, sky,,terrain_wet").expect("known features");
-        assert!(ablate.bloom && ablate.sky && ablate.terrain.wet);
-        assert!(!ablate.fog && !ablate.depth_prepass && !ablate.terrain.snow);
+        let ablate = Ablate::parse("bloom, ui,,terrain_wet").expect("known features");
+        assert!(ablate.bloom && ablate.ui && ablate.terrain.wet);
+        assert!(!ablate.env_light && !ablate.depth_prepass && !ablate.terrain.snow);
         assert_eq!(
             Ablate::parse("bloom,envlight").unwrap_err(),
             RenderControlError::Ablation("envlight".into()),

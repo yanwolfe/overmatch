@@ -447,34 +447,39 @@ class TransportCopyTests(unittest.TestCase):
 
         self.assertEqual(result["copies"]["visual"]["fire"], [1])
 
-    def test_strict_cli_preserves_json_and_returns_nonzero_for_a_violation(self) -> None:
-        server = [{"k": "meta", "tick_hz": 64}, row("fire", 10, 100, 10, cal=0.0079)]
+    def run_strict(self, client: list[dict], server: list[dict]) -> subprocess.CompletedProcess:
+        """The script itself over `client.jsonl` and `server.jsonl` of these rows."""
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            client_path = root / "client.jsonl"
-            server_path = root / "server.jsonl"
-            client_path.write_text(json.dumps({"k": "meta", "tick_hz": 64}) + "\n")
-            server_path.write_text("\n".join(json.dumps(item) for item in server) + "\n")
-
-            run = subprocess.run(
-                [
-                    sys.executable,
-                    str(Path(__file__).with_name("analyze.py")),
-                    "--client",
-                    str(client_path),
-                    "--server",
-                    str(server_path),
-                    "--json",
-                    "--strict",
-                ],
+            paths = [Path(directory) / name for name in ("client.jsonl", "server.jsonl")]
+            for path, rows in zip(paths, (client, server)):
+                path.write_text("".join(json.dumps(item) + "\n" for item in rows))
+            script = Path(__file__).with_name("analyze.py")
+            return subprocess.run(
+                [sys.executable, str(script), "--client", str(paths[0]), "--server", str(paths[1]),
+                 "--json", "--strict"],
                 check=False,
                 capture_output=True,
                 text=True,
             )
 
+    def test_strict_cli_preserves_json_and_returns_nonzero_for_a_violation(self) -> None:
+        run = self.run_strict(
+            [{"k": "meta", "tick_hz": 64}],
+            [{"k": "meta", "tick_hz": 64}, row("fire", 10, 100, 10, cal=0.0079)],
+        )
+
         self.assertEqual(run.returncode, 1)
         self.assertEqual(json.loads(run.stdout)["lost"], 1)
         self.assertIn("lost_shots=1", run.stderr)
+
+    def test_a_bad_tick_rate_is_refused_naming_both_files(self) -> None:
+        # Exit 2, as every trace the script cannot read: 1 is a failed verification.
+        fire = row("fire", 10, 100, 10, cal=0.0079)
+        for server, said in ([fire], "tick_hz"), ([{"k": "meta", "tick_hz": 60}, fire], "64.*60"):
+            with self.subTest(server=server):
+                run = self.run_strict([{"k": "meta", "tick_hz": 64}], server)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertRegex(run.stderr, f"^trace refused: .*{said}.*client.jsonl.*server.jsonl")
 
 
 class TraceInputTests(unittest.TestCase):

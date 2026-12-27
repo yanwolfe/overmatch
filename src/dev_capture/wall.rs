@@ -6,12 +6,11 @@
 //! ([`offline_wall_plugin`]); each shot goes off at its own second, all at one wall. The dedicated
 //! server mounts the same cue from the same plan file ([`server_wall_plugin`]): it fires and draws
 //! nothing, and logs the camera its capture clients hold as a plan fragment (a `frames.camera`
-//! value), so every peer frames the one break the server made. The wall is chosen by class, the
-//! same on every run: the construction nearest the map's centre (the lowest ordinal on a tie), its
-//! breakable element of the largest volume (the lowest element on a tie). A round is fired out
-//! along the pier's outward normal at the chunk nearest the pier's centre; `assets/dev/capture-wall.ron`
-//! owns the staging distances (m). A charge sits on the pier's outer face near its foot, its
-//! energy its named burst core's chemical energy per kilogram
+//! value), so every peer frames the one break the server made. The plan names the house, one of the
+//! map's constructions, and the wall is its breakable element of the largest volume (the lowest
+//! element on a tie). A round is fired out along the pier's outward normal at the chunk nearest the
+//! pier's centre; `assets/dev/capture-wall.ron` owns the staging distances (m). A charge sits on the
+//! pier's outer face near its foot, its energy its named burst core's chemical energy per kilogram
 //! times its mass, with no casing.
 //!
 //! When the plan's `frames.camera` places the camera (a pose or a follow), the cue leaves the
@@ -25,7 +24,7 @@
 
 use bevy::prelude::*;
 
-use super::plan::{PlanError, Preview};
+use super::plan::{PlanError, Wall};
 use crate::ballistics::FireShell;
 use crate::construction::breakage::{Breakage, Charge as ConstructionCharge};
 use crate::construction::fracture::Blast;
@@ -153,33 +152,27 @@ fn staging() -> &'static Staging {
     &STAGING
 }
 
-/// The cue's shots in order, each with its second, its aim and whether it went off; the
-/// preview; the framing once found.
+/// The plan's wall; its shots in order, each with its second, where it strikes and whether it went
+/// off ([`take_aim`]); the framing once a preview or the wall gives it.
 #[derive(Resource)]
 pub(super) struct Cue {
-    shots: Vec<(What, f32, Option<BoundAim>, bool)>,
-    preview: Option<Preview>,
+    wall: Wall,
+    shots: Vec<(What, f32, Strike, bool)>,
     camera: Option<Transform>,
 }
 
-/// Startup binds named targets after preview placement; firing only reads the retained entity.
-struct BoundAim {
-    target: Option<Entity>,
-    at: Vec3,
-    toward: Dir3,
+/// Where a shot strikes, world: square to the face that `outward` leaves, a round at `aim` and a
+/// charge over `foot`.
+#[derive(Clone, Copy)]
+struct Strike {
+    outward: Dir3,
+    aim: Vec3,
+    foot: Vec3,
 }
 
-/// A construction the plan's preview placed: never the cue's house.
-#[derive(Component)]
-struct Previewed;
-
-/// The map's constructions the cue may take for its house.
-type Houses<'w, 's> = Query<
-    'w,
-    's,
-    (&'static MapInstance, &'static Transform, &'static Breakage),
-    Without<Previewed>,
->;
+/// Every construction a root spawned, by the id its map or the plan's preview gives it.
+type Constructions<'w, 's> =
+    Query<'w, 's, (&'static MapInstance, &'static Transform, &'static Breakage)>;
 
 pub(crate) fn offline_wall_plugin(app: &mut App) {
     let Some(cue) = cue_from_plan() else {
@@ -194,7 +187,7 @@ pub(crate) fn offline_wall_plugin(app: &mut App) {
 pub(super) fn install(app: &mut App, cue: Cue, placed: bool) {
     app.insert_resource(cue)
         .insert_resource(crate::camera::CameraCaptive(true))
-        .add_systems(PostStartup, (place_preview, check_wall_target).chain())
+        .add_systems(PostStartup, (check_names, place_preview, take_aim).chain())
         .add_systems(Update, fire_on_cue.in_set(super::clock::Cues));
     if !placed {
         app.add_systems(
@@ -214,7 +207,7 @@ pub(crate) fn server_wall_plugin(app: &mut App) {
 pub(super) fn install_server(app: &mut App, cue: Cue) {
     super::clock::install(app, &super::Anchor::Startup);
     app.insert_resource(cue)
-        .add_systems(PostStartup, check_wall_target)
+        .add_systems(PostStartup, (check_names, take_aim).chain())
         .add_systems(Update, fire_on_cue.in_set(super::clock::Cues));
 }
 
@@ -223,18 +216,18 @@ fn cue_from_plan() -> Option<Cue> {
     Some(cue_for(wall))
 }
 
-pub(super) fn cue_for(wall: &super::plan::Wall) -> Cue {
+pub(super) fn cue_for(wall: &Wall) -> Cue {
     staging();
     info!("capture: game's environment destruction wall cue {wall:?}");
     Cue {
-        shots: Vec::new(), // check_wall_target binds the shots before Update can fire them.
-        preview: wall.preview.clone(),
+        wall: wall.clone(),
+        shots: Vec::new(), // take_aim fills them before Update can fire one.
         camera: None,
     }
 }
 
 /// The camera looks at the middle of the aim point and foot; [`staging`] owns its offsets (m).
-fn framing(outward: Dir3, aim: Vec3, foot: Vec3) -> Transform {
+fn framing(Strike { outward, aim, foot }: Strike) -> Transform {
     let look = (aim + foot) / 2.0;
     Transform::from_translation(
         look + outward * staging().camera_out_m.0 + Vec3::Y * staging().camera_up_m.0,
@@ -242,10 +235,9 @@ fn framing(outward: Dir3, aim: Vec3, foot: Vec3) -> Transform {
     .looking_at(look, Vec3::Y)
 }
 
-/// The wall (module doc): the pier's outward normal, the aim point on its outer face, the foot of
-/// that face, and a point inset past the construction's middle from the pier, at the aim's
-/// height, all world.
-fn the_wall((root, breakage): (&Transform, &Breakage)) -> Option<(Dir3, Vec3, Vec3, Vec3)> {
+/// The wall (module doc): the strike on its pier's outer face, and a point inset past the
+/// construction's middle from the pier, at the aim's height, world. `None` when no element breaks.
+fn the_wall((root, breakage): (&Transform, &Breakage)) -> Option<(Strike, Vec3)> {
     let kind = &breakage.kind;
     let layout = &kind.layout;
     let (lo, hi) = kind.bounds();
@@ -277,130 +269,100 @@ fn the_wall((root, breakage): (&Transform, &Breakage)) -> Option<(Dir3, Vec3, Ve
     let foot = Vec3::new(centre.x, block.min.y.max(0.0), centre.z);
     let world = |p: Vec3| root.translation + root.rotation * p;
     let inside = Vec3::new(middle.x, aim.y, middle.z) - outward * staging().inside_inset_m.0;
-    Some((
-        Dir3::new(root.rotation * outward)
+    let strike = Strike {
+        outward: Dir3::new(root.rotation * outward)
             .expect("certified construction geometry has a finite nonzero wall normal"),
-        world(on_face(aim)),
-        world(on_face(foot)),
-        world(inside),
-    ))
+        aim: world(on_face(aim)),
+        foot: world(on_face(foot)),
+    };
+    Some((strike, world(inside)))
 }
 
-/// The construction the cue works on (module doc): its pose and breakable state.
-fn the_house<'a>(constructions: &'a Houses) -> Option<(&'a Transform, &'a Breakage)> {
-    let reach = |t: &Transform| Vec2::new(t.translation.x, t.translation.z).length_squared();
+/// Refuses, before anything is placed or fired, a plan whose house or aims name no construction.
+fn check_names(cue: Res<Cue>, map: Res<crate::map::MapManifest>) {
+    cue.wall
+        .validate_targets(&map)
+        .unwrap_or_else(|error| super::plan::refuse(PlanError::Field(error)));
+}
+
+/// The construction spawned as `name`: its pose and breakable state.
+fn named<'a>(
+    constructions: &'a Constructions,
+    name: &str,
+) -> Option<(&'a Transform, &'a Breakage)> {
     constructions
         .iter()
-        .min_by(|a, b| {
-            reach(a.1)
-                .total_cmp(&reach(b.1))
-                .then(a.0.ordinal.cmp(&b.0.ordinal))
-        })
-        .map(|(_, transform, breakage)| (transform, breakage))
+        .find(|(identity, ..)| identity.id == name)
+        .map(|(_, root, breakage)| (root, breakage))
 }
 
-/// The wall, resolved at boot: the map's constructions spawn at `Startup`, from data, so a plan whose
-/// `wall` cue finds no breakable house with a pier, or aims at no one construction, fails the run
-/// before any frame.
-fn check_wall_target(
-    constructions: Houses,
-    targets: Query<(Entity, &MapInstance), With<Breakage>>,
-    map: Res<crate::map::MapManifest>,
-    mut cue: ResMut<Cue>,
-) {
-    assert!(
-        the_house(&constructions).and_then(the_wall).is_some(),
-        "{}: wall: the map has no breakable house with a pier to shoot at",
-        super::plan::VARIABLE
-    );
-    let wall = super::plan()
-        .and_then(|plan| plan.wall.as_ref())
-        .expect("the wall plugin requires a wall plan");
-    wall.validate_targets(&map)
-        .unwrap_or_else(|error| super::plan::refuse(PlanError::Field(error)));
-    cue.shots = wall.shots.iter().map(|shot| {
-        let aim = shot.aim.as_ref().map(|aim| {
-            let target = aim.instance.as_ref().map(|name| {
-                targets.iter().find(|(_, identity)| &identity.id == name).map(|(entity, _)| entity).unwrap_or_else(|| {
-                    super::plan::refuse(PlanError::Field(format!("wall.shots.aim.instance: {name:?} is not placed by this root; use offline mode for wall.preview targets or name a map construction")))
-                })
+/// The construction the plan names for its house, which [`check_names`] found on the map.
+fn the_house<'a>(constructions: &'a Constructions, wall: &Wall) -> (&'a Transform, &'a Breakage) {
+    named(constructions, &wall.house).expect("every root spawns its map's constructions at Startup")
+}
+
+/// Works out, before any frame, where every shot strikes, since a construction stands where it was
+/// spawned; frames the wall unless a preview framed itself, and logs that pose. Refuses a house
+/// with nothing to shoot at, and an aim at a preview this root does not place.
+fn take_aim(constructions: Constructions, mut cue: ResMut<Cue>) {
+    let Cue {
+        wall,
+        shots,
+        camera,
+    } = &mut *cue;
+    let house = the_house(&constructions, wall);
+    let (at_wall, inside) = the_wall(house).unwrap_or_else(|| {
+        super::plan::refuse(PlanError::Field(format!(
+            "wall.house: no element of {:?} breaks; name a construction that has one",
+            wall.house
+        )))
+    });
+    *shots = wall
+        .shots
+        .iter()
+        .map(|shot| {
+            let strike = shot.aim.as_ref().map_or(at_wall, |aim| {
+                let (root, _) = aim.instance.as_ref().map_or(house, |name| {
+                    named(&constructions, name).unwrap_or_else(|| {
+                        super::plan::refuse(PlanError::Field(format!(
+                            "wall.shots.aim.instance: {name:?} is not placed by this root; use offline mode for wall.preview targets or name a map construction"
+                        )))
+                    })
+                });
+                let at = root.translation + root.rotation * Vec3::from(aim.at);
+                Strike {
+                    outward: -(root.rotation * aim.toward),
+                    aim: at,
+                    foot: at,
+                }
             });
-            BoundAim { target, at: Vec3::from(aim.at), toward: aim.toward }
-        });
-        (shot.what.clone(), shot.at, aim, false)
-    }).collect();
+            (shot.what.clone(), shot.at, strike, false)
+        })
+        .collect();
+    if camera.is_none() {
+        let framed = framing(at_wall);
+        let look = (at_wall.aim + at_wall.foot) / 2.0;
+        for (side, eye) in [("outside", framed.translation), ("inside", inside)] {
+            info!(
+                "capture: wall {side} — camera: Pose(eye: ({:?}, {:?}, {:?}), look: ({:?}, {:?}, {:?})),",
+                eye.x, eye.y, eye.z, look.x, look.y, look.z
+            );
+        }
+        *camera = Some(framed);
+    }
 }
 
-/// Find the wall and frame it (logging the pose), then fire the cue on its second.
-///
-/// # Panics
-///
-/// When a shot is due and the wall it was cued at is gone: a run that went on would frame a shot
-/// that never happened.
-fn fire_on_cue(
-    time: Res<Time>,
-    mut cue: ResMut<Cue>,
-    constructions: Houses,
-    targets: Query<(&Transform, &Breakage)>,
-    mut commands: Commands,
-) {
+/// Fires each shot on the first frame at or after its second.
+fn fire_on_cue(time: Res<Time>, mut cue: ResMut<Cue>, mut commands: Commands) {
     let now = time.elapsed_secs();
-    let house = the_house(&constructions);
-    let Some((outward, aim, foot, inside)) = house.and_then(the_wall) else {
-        assert!(
-            !cue.shots
-                .iter()
-                .any(|(_, at, _, fired)| !*fired && now >= *at),
-            "{}: wall: a shot is due at {now} s and the house's wall is gone",
-            super::plan::VARIABLE
-        );
-        return;
-    };
-    if cue.camera.is_none() {
-        let camera = framing(outward, aim, foot);
-        let (at, look) = (camera.translation, (aim + foot) / 2.0);
-        info!(
-            "capture: wall outside — camera: Pose(eye: ({:?}, {:?}, {:?}), look: ({:?}, {:?}, {:?})),",
-            at.x, at.y, at.z, look.x, look.y, look.z
-        );
-        info!(
-            "capture: wall inside — camera: Pose(eye: ({:?}, {:?}, {:?}), look: ({:?}, {:?}, {:?})),",
-            inside.x, inside.y, inside.z, look.x, look.y, look.z
-        );
-        cue.camera = Some(camera);
-    }
-    for (what, _, aimed, fired) in cue
+    for (what, _, strike, fired) in cue
         .shots
         .iter_mut()
         .filter(|(_, at, _, fired)| !*fired && now >= *at)
     {
         *fired = true;
-        let wall = match aimed {
-            Some(aimed) => aimed_at(
-                aimed,
-                house.expect("the wall was found on this house"),
-                &targets,
-            ),
-            None => (outward, aim, foot),
-        };
-        shoot(what, wall, &mut commands);
+        shoot(what, *strike, &mut commands);
     }
-}
-
-/// The game's damage-model aim, bound at startup, transformed through its construction's pose.
-fn aimed_at(
-    aimed: &BoundAim,
-    house: (&Transform, &Breakage),
-    targets: &Query<(&Transform, &Breakage)>,
-) -> (Dir3, Vec3, Vec3) {
-    let (root, _) = match aimed.target {
-        None => house,
-        Some(entity) => targets
-            .get(entity)
-            .expect("a bound capture construction stays spawned until its cue fires"),
-    };
-    let at = root.translation + root.rotation * aimed.at;
-    (-(root.rotation * aimed.toward), at, at)
 }
 
 /// Stand the plan's preview constructions beside the cue's house (module doc), each on the ground at
@@ -411,26 +373,20 @@ fn aimed_at(
 ///
 /// # Panics
 ///
-/// When the map has no house, or a preview asset is not a shipped construction the map's load
-/// gate admits: the plan names one.
+/// When a preview asset is not a shipped construction the map's load gate admits: the plan names one.
 fn place_preview(
     mut cue: ResMut<Cue>,
-    houses: Houses,
+    constructions: Constructions,
     placed: Query<&MapInstance>,
     grid: Res<crate::terrain_grid::HeightGrid>,
     look: Option<Res<crate::construction::view::Look>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut commands: Commands,
 ) {
-    let Some(preview) = &cue.preview else {
+    let Some(preview) = &cue.wall.preview else {
         return; // The plan asks for no preview.
     };
-    let (house, _) = the_house(&houses).unwrap_or_else(|| {
-        panic!(
-            "{}: wall.preview: the map has no house to stand the preview beside",
-            super::plan::VARIABLE
-        )
-    });
+    let (house, _) = the_house(&constructions, &cue.wall);
     let assets: std::collections::BTreeSet<&str> = preview
         .place
         .iter()
@@ -473,7 +429,6 @@ fn place_preview(
             pose,
             crate::construction::breakage::Site::Terrain(&grid, pose),
         );
-        commands.entity(root).insert(Previewed);
         if let Some(look) = &look {
             commands.spawn((
                 ChildOf(root),
@@ -498,8 +453,8 @@ fn place_preview(
     cue.camera = Some(Transform::from_translation(eye).looking_at(look, Vec3::Y));
 }
 
-/// Fire `what` at the wall (its outward normal, aim point and foot, world): a round square to it.
-fn shoot(what: &What, (outward, aim, foot): (Dir3, Vec3, Vec3), commands: &mut Commands) {
+/// Fire `what`: a round square to the face, a charge against its foot.
+fn shoot(what: &What, Strike { outward, aim, foot }: Strike, commands: &mut Commands) {
     match what {
         What::Round(round) => {
             let along = -outward;
@@ -527,7 +482,7 @@ fn shoot(what: &What, (outward, aim, foot): (Dir3, Vec3, Vec3), commands: &mut C
     }
 }
 
-/// Hold the player's camera on the wall from the frame the cue found it.
+/// Hold the player's camera on the wall.
 fn hold_camera(
     cue: Res<Cue>,
     mut cameras: Query<

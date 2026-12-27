@@ -10,7 +10,7 @@ import numpy as np
 from scipy import ndimage
 
 from .paint import SLOPE_BLUR, TEXELS, to_picture
-from .plane import clamp, fade
+from .plane import clamp, fade, smooth
 
 # Resolution: evens out the land before its way down is read, metres, so that a rut turns no streak.
 WAY_DOWN_BLUR_M = 6
@@ -25,6 +25,9 @@ SPECK_SPOTS = 2
 # are before it begins again.
 LINE_STEP_M = 0.02
 LINE = 1 << 18
+#: What the picture writes for a tone of 1, and the brightest it can say with its 255.
+TONE_ONE = 128
+TONE_MOST = 255 / TONE_ONE
 
 
 class Straw(NamedTuple):
@@ -74,11 +77,15 @@ def grow(drawing, grid, ground, standing, footprints, painted, strips):
     tone *= rules.mean_tone / np.average(tone, weights=spots.grass)
     # A bare slope dries and soaks as the mat beside it does.
     tone[(spots.grass == 0) & (painted["slope"] == 0)] = 1
+    # The picture can say no brighter tone. The driest spots of a sound drawing may pass it, so they are
+    # held and counted, not refused.
+    held = (tone > TONE_MOST).sum()
+    tone = np.minimum(tone, TONE_MOST)
     grass = spots.grass > 0.5
     print(
         f"straw: tall on {100 * (tall[grass] > 1).mean():.0f} % of the grass, short tufts"
         f" {short[grass].mean():.2f} a square metre, the mat's tone {tone[grass].min():.2f} to"
-        f" {tone[grass].max():.2f}"
+        f" {tone[grass].max():.2f}, {held} spots held at the brightest"
     )
     return Straw(tall, height_m, tone, short)
 
@@ -107,12 +114,6 @@ def look(drawing, grid, ground, painted, strips):
 def waves(grid, shape):
     """`Grid.waves` at the picture's spots."""
     return grid.waves(shape)[:TEXELS, :TEXELS]
-
-
-def smooth(share):
-    """Held to 0..1, without a crease at either end."""
-    share = clamp(share)
-    return share * share * (3 - 2 * share)
 
 
 # ---- What still stands ----

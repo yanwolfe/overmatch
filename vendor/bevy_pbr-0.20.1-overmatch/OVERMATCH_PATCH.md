@@ -36,6 +36,6 @@ An invisible mesh queues a removal only if the previous collection left an insta
 Every input slot and GPU-culled entry belongs to such an instance; extraction adds an instance
 this frame only for a changed mesh. Removing `Mesh3d` or despawning still queues unconditionally.
 
-Witnesses: `src/tests/bevy_mesh_removal_lifecycle.rs`, run against the real `PbrPlugin` on an adapter
-at integration. The queue iterator used by the lifecycle tripwire remains available under the
+Witnesses: `src/tests/bevy_mesh_removal_lifecycle.rs`, run on CI against the real `PbrPlugin`.
+The queue iterator used by the lifecycle tripwire remains available under the
 same upstream interface.

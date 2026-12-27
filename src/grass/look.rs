@@ -8,7 +8,9 @@ use bevy::render::render_resource::ShaderType;
 use serde::Deserialize;
 
 use super::table::Sort;
+use crate::assets::require_text;
 use crate::checked::{Amount, Finite, Part, Positive, Share, Span, Tint};
+use crate::map::{DRAW_AGAIN, derived_asset};
 use crate::provenance::{Sourced, from_shipped_str};
 
 /// Resolution: metres over which a bent strip straightens. A strip two pixels wide and forty high shows no
@@ -219,14 +221,10 @@ pub(super) struct Says {
 impl Says {
     /// The played map's under the asset root `root`, whose tufts take the look `look`.
     pub(super) fn load(root: &Path, look: &Look) -> Self {
-        let path = root.join(crate::map::derived_asset("straw.ron"));
+        let path = root.join(derived_asset("straw.ron"));
         let file = path.display().to_string();
-        std::fs::read_to_string(&path)
-            .map_err(|error| format!("{file}: straw: {error}"))
-            .and_then(|text| Self::parse(&file, &text, look))
-            .unwrap_or_else(|error| {
-                panic!("{error}; build the map's folder again with scripts/map/build_map.py")
-            })
+        Self::parse(&file, &require_text(&path, DRAW_AGAIN), look)
+            .unwrap_or_else(|error| panic!("{error}; {DRAW_AGAIN}"))
     }
 
     /// Four tufts for each: how the pricing (`scripts/perf/run-grass-pricing.sh`) tells what one costs.

@@ -226,6 +226,13 @@ pub(crate) fn required_loaded(
     }
 }
 
+/// The text of a shipped file that play cannot do without: one that cannot be read panics, naming the file,
+/// the error and the `repair`.
+pub(crate) fn require_text(path: &Path, repair: &str) -> String {
+    std::fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("{}: {error}; {repair}", path.display()))
+}
+
 /// Refuse an authored presentation dependency before play. These paths use the same root as
 /// Bevy's file reader; a missing file, an empty export or an unhydrated LFS pointer is an asset
 /// fault. The asynchronous loader still checks the format and refuses a failed decode.

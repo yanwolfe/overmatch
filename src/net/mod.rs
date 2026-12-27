@@ -30,6 +30,8 @@ mod he_stress;
 mod input_arrival;
 mod input_feedback;
 pub(crate) use harness::{env_flag, env_parse, env_text, env_value, refuse_start};
+/// The construction ledger: every construction change on one globally visible entity, replicated by diff.
+mod construction;
 mod contact_census;
 mod hit_feel;
 /// The dedicated server's hosted mode: settings from the Worker, heartbeats, capacity, empty exit.
@@ -66,9 +68,6 @@ mod shot_explanation;
 #[cfg(test)]
 mod shot_loss;
 mod shot_transport;
-// `pub(crate)` for `spawn_limit` — the clamp the spawn regression test resolves its corners at.
-/// The construction ledger: every construction change on one globally visible entity, replicated by diff.
-mod construction;
 pub(crate) mod spawn_map;
 mod spawn_placement;
 mod tank_wire;

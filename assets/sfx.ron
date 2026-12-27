@@ -28,7 +28,7 @@
     // Every running gear, by one law (`.agents/docs/design/sound.md`, "The tracks"). A level is authored at the pace of 1.
     tracks: (
         pace: ((mps: 7.0, grows: 1.1), Taste("the speed at which the tracks' levels are as authored, and how they grow with it")),
-        hard: ((at: 0.163, falls: 0.326), Taste("how a link rings by how soft the ground is: 0.42 on the dirt and 0.14 on the mud the mix was judged by")),
+        hard: ((at: 0.163, falls: 0.326), Taste("how a link rings by how soft the ground is: 0.42 on the dirt the mix was judged by, which was as soft as black earth is, and 0.14 on its mud")),
         strays: (0.2, Taste("the tracks: how far one sound's level strays from the next, as a share")),
         links: ((level: (least: 0.19, gains: 0.54, most: 1.2), on_soft: 0.22, weakest: 0.45, loud: 0.07, louder: 0.55, wanders: 0.1), Taste("a link slapped down: how loud, what a soft ground leaves of it, and how the links differ")),
         heavier: ((as_recorded_kg: 4.5, deepens: 0.1, softens: 1.8), Taste("what a shoe's mass does to its sound. Nobody weighed the recorded links, which are of three tanks: at 4.5 kg the two judged by ear, of 15.65 and 30 kg, are as deep as they were approved. By 1.8 a 30 lb shoe between two of 39 lb knocks 0.62 as loud")),
@@ -44,34 +44,21 @@
         rumble: ((level: 0.61, grows: 1.25, most: 1.3), Taste("the recorded shaking of a hull under way: how it grows with speed")),
         stops: ((under: 0.15, over: 0.35, squeak: (0.6, 0.6), settling: (0.35, 0.9)), Taste("pulling away and stopping: the speeds at which it is heard, the squeak, and the hull settling")),
         grounds: {
-            "dirt": (
-                bumps: ((0.22, 0.8), StandIn("roughness finer than the map's height grid")),
-                sounds: ((dirt: 1.0, mud: 0.0, clods: 0.25, shakes: 1.0, squeaks: 1.0), Taste("dirt under the tracks, judged by ear")),
-            ),
             "mud": (
                 bumps: ((0.10, 0.6), StandIn("roughness finer than the map's height grid")),
                 sounds: ((dirt: 0.0, mud: 1.8, clods: 1.5, shakes: 0.75, squeaks: 0.4), Taste("mud under the tracks, judged by ear")),
             ),
-            "sand": (
-                bumps: ((0.08, 0.5), StandIn("roughness finer than the map's height grid")),
-                sounds: ((dirt: 0.9, mud: 0.0, clods: 0.0, shakes: 0.7, squeaks: 0.7), Taste("sand under the tracks, which nobody has judged yet")),
-            ),
-            "sandy loam": (
-                bumps: ((0.18, 0.7), StandIn("roughness finer than the map's height grid")),
-                sounds: ((dirt: 1.0, mud: 0.0, clods: 0.2, shakes: 0.95, squeaks: 1.0), Taste("sandy loam under the tracks, which nobody has judged yet")),
-            ),
-            // Each of these three sounds as the ground whose softness it takes in `terrain/ground_types.ron`.
             "turf": (
                 bumps: ((0.18, 0.7), StandIn("roughness finer than the map's height grid")),
-                sounds: ((dirt: 1.0, mud: 0.0, clods: 0.2, shakes: 0.95, squeaks: 1.0), Taste("turf under the tracks: sandy loam's, which nobody has judged yet")),
+                sounds: ((dirt: 1.0, mud: 0.0, clods: 0.2, shakes: 0.95, squeaks: 1.0), Taste("turf under the tracks, which nobody has judged yet")),
             ),
             "loess": (
                 bumps: ((0.18, 0.7), StandIn("roughness finer than the map's height grid")),
-                sounds: ((dirt: 1.0, mud: 0.0, clods: 0.2, shakes: 0.95, squeaks: 1.0), Taste("loess under the tracks: sandy loam's, which nobody has judged yet")),
+                sounds: ((dirt: 1.0, mud: 0.0, clods: 0.2, shakes: 0.95, squeaks: 1.0), Taste("loess under the tracks, which nobody has judged yet")),
             ),
             "black earth": (
                 bumps: ((0.22, 0.8), StandIn("roughness finer than the map's height grid")),
-                sounds: ((dirt: 1.0, mud: 0.0, clods: 0.25, shakes: 1.0, squeaks: 1.0), Taste("black earth under the tracks: dirt's, which nobody has judged on it yet")),
+                sounds: ((dirt: 1.0, mud: 0.0, clods: 0.25, shakes: 1.0, squeaks: 1.0), Taste("black earth under the tracks: as the dirt the mix was judged by, on this ground not judged yet")),
             ),
         },
     ),
