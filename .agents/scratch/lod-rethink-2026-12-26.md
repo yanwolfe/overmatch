@@ -6,7 +6,7 @@
 
 **What will look different.** Hull, turret, gun and fittings are always drawn as built. Only road wheels and track shoes change, farther out (the distances are below), into plainer shapes built from the same measurements: fewer holes and grooves, never crumpled.
 
-**What it costs.** More work on distant tanks: an estimated half to two milliseconds a frame with thirty tanks in view. Measuring that comes first.
+**What it costs.** Measured on the M4 on the lowest setting: fourteen T-34s drawn as built add 0.7 milliseconds a frame when they stand near, and nothing that shows at 600 metres.
 
 **Decided by the owner, 2026-12-26,** after comparing both sides on `tmp/art/lod/index.html`: the tank's own model is never reduced; only wheels and track shoes get a plainer far form. The cost is measured before the build. (`detail.html` beside the page keeps every trial and control, for the builder.)
 
@@ -26,8 +26,17 @@
 **Measure first: the one open decision**
 
 0. Frame cost of full bodies. In a copy of the assets, delete every chain from `t_34_85.lod.json` except the road wheels' and `Link#0`: an absent chain draws the source (`src/geometry_lod/certificate.rs:19`), and nothing hashes the certificate. Run thirty T-34s (`OVERMATCH_PROBE_TANKS=30`) on an existing binary, LOW and HIGH, near and `OVERMATCH_PROBE_FAR`, A/B/B/A, and film a slow pan at 100-300 m: a night run.
-   - Expectation (DERIVED, weak): past 100 m a T-34 goes from 53k (LOW) or 69k (HIGH) triangles to 114-135k, so thirty add 1.3-2.5 M a pass: 0.5-2.0 ms at August's 0.4-0.8 ms per million on the M4 (READ). No GTX 1650 figure exists.
-   - Line: over 1 ms at p50 on LOW, or hulls sparkling more than today, means step 6; otherwise bodies never reduce. The expectation straddles it: the biggest risk.
+   - Result (MEASURED 2026-12-27, M4, visible window, 60 s a run, two runs an arm, p50; 28 tanks in view, of which 14 T-34s changed). Near is about 60 to 100 m from the eye. No GTX 1650 figure exists.
+
+     | | Reduced bodies | As built | Difference | Two runs of one arm differ by |
+     |---|---|---|---|---|
+     | LOW, near | 10.72 ms | 11.45 ms | +0.73 | 0.25 |
+     | LOW, 600 m | 8.10 ms | 8.07 ms | -0.03 | 0.12 |
+     | HIGH, near | 21.69 ms | 23.18 ms | +1.48 | 0.54 |
+     | HIGH, 600 m | 17.12 ms | 17.25 ms | +0.13 | 0.11 |
+
+     Were all thirty T-34s, LOW near would pay 1.0 to 2.1 ms (DERIVED, if the cost is linear).
+   - Line: over 1 ms at p50 on LOW, or hulls sparkling more than today, means step 6; otherwise bodies never reduce. Fourteen T-34s stay under it; thirty near ones would pass it. Step 6 starts at about 100 m, so it would not reach most of the near crowd, and at 600 m it has nothing to save.
 
 **Steps, each with its proof**
 
