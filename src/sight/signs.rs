@@ -428,6 +428,10 @@ pub(super) fn fit_signs(
 }
 
 /// Put this frame's signs on their plates, and hide the others.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a system spanning the view, the gun's way, the aim, the mouse, the settings and the plates"
+)]
 pub(super) fn place_signs(
     on_screen: OnScreen,
     mut way: GunWay,
