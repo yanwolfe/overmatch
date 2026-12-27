@@ -95,11 +95,12 @@ impl PrintResponse {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DustResponse {
-    /// The share of a gun's authored dust cloud this ground lifts, 0..=1: loose dry fines give
-    /// it all, paving or wet cohesive ground little.
+    /// The share of a gun's authored dust cloud this ground lifts, 0..=1: loose fines give it all,
+    /// paving or cohesive ground little. The match's water takes its part of that share
+    /// ([`crate::terrain_blend::dust_sources`]).
     pub(crate) erodibility: f32,
-    /// The lifted soil's albedo, sRGB, each channel 0..=1: the colour of the ground's own fines,
-    /// which the key light lights like the ground they came from.
+    /// The lifted soil's albedo, sRGB, each channel 0..=1: the colour of the ground's own fines when
+    /// dry, which the key light lights like the ground they came from.
     pub(crate) colour_srgb: [f32; 3],
 }
 

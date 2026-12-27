@@ -9,8 +9,9 @@
 //   elastic_length_m     recoverable displacement, m, at which a shoe at full strength gives the full
 //                        grip, labelled
 //   rolling_resistance   total motion resistance at grip.ron rolling_reference_kpa, labelled
-//   dust.erodibility     the share of a gun's muzzle dust cloud this ground lifts, 0..1
-//   dust.colour_srgb     the lifted soil's albedo, sRGB, each channel 0..1
+//   dust.erodibility     the share of a gun's muzzle dust cloud this ground lifts, 0..1, before the
+//                        match's water binds a part of it
+//   dust.colour_srgb     the lifted soil's albedo when dry, sRGB, each channel 0..1
 //   strike.lifted        the share of a round's strike read this ground throws, 0..1, labelled
 //   strike.sparks        whether a strike on this ground throws contact sparks, labelled
 //

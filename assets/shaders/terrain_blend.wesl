@@ -270,11 +270,13 @@ struct Place {
 }
 
 // How wet ground of print weights `ground` is today, 0..1, before any slope or track.
+// `terrain_blend::wetness_of` is this law, for whoever asks on the CPU.
 fn wetness_of(ground: vec4<f32>) -> f32 {
     return dot(ground, blend.wetness);
 }
 
 // What damp leaves of the albedo of ground of print weights `ground`, `damp` 0 dry and 1 soaked.
+// `terrain_blend::damp_gain`.
 fn damp_gain(ground: vec4<f32>, damp: f32) -> f32 {
     return 1.0 - damp * (1.0 - dot(ground, blend.damp_albedo));
 }

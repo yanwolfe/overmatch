@@ -79,7 +79,7 @@ pub(crate) struct Pack {
     /// slow a ground is stands in its ground type.
     pub(crate) holds_water: f32,
     /// What is left of the pack's albedo when it is soaked, 0..=1: the one statement of how far damp
-    /// darkens this soil.
+    /// darkens this soil, on the ground and off it ([`crate::terrain_blend::damp_gain`]).
     pub(crate) damp_albedo: f32,
     pub(crate) pattern: Pattern,
     /// The share of the match's snow (`view/sky.ron`) that is left on this ground, 0..=1.

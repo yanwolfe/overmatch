@@ -178,6 +178,36 @@ fn water_darkens_and_stands_only_where_the_ground_holds_it() {
     assert!((pooled - params.pool.w).abs() < 1e-6, "soaked and trodden");
 }
 
+/// ONE LAW OF DAMP, TWO READERS: lifted soil is as wet and as dark as the ground it came from, so what
+/// the CPU works out for a spot is what the shader draws there, on each pack and on a mix.
+#[test]
+#[ignore = "manual headless GPU correctness check; requires a compute adapter, never a window"]
+fn the_cpu_reads_the_wetness_the_shader_draws() {
+    let params = look(0.85, 0.0);
+    let mixed = Vec4::new(0.1, 0.2, 0.3, 0.4);
+    let grounds = [Vec4::X, Vec4::Y, Vec4::Z, Vec4::W, mixed];
+    let listed = grounds
+        .map(|ground| {
+            let [base, red, green, blue] = ground.to_array();
+            format!("vec4({base:?}, {red:?}, {green:?}, {blue:?})")
+        })
+        .join(", ");
+    let body = format!(
+        "var grounds = array({listed});
+    for (var i = 0u; i < 5u; i++) {{
+        let wetness = wetness_of(grounds[i]);
+        result[i] = vec4(wetness, damp_gain(grounds[i], wetness), 0.0, 0.0);
+    }}"
+    );
+    for (drawn, ground) in evaluate_look(&body, &params, 5).iter().zip(grounds) {
+        let wetness = wetness_of(&params, ground);
+        let read = [wetness, damp_gain(&params, ground, wetness)];
+        for (drawn, read) in drawn.iter().zip(read) {
+            assert!((drawn - read).abs() < 1e-6, "{ground}: {drawn}, not {read}");
+        }
+    }
+}
+
 /// THE LAST SNOW LIES ONLY WHERE SOME IS LEFT: none in a match without it, none on ground that keeps
 /// none and none where a sole has been, however much is left and however well the place keeps it. A rut
 /// under snow would hide that somebody passed.

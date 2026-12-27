@@ -220,8 +220,9 @@ impl TankPrints {
     }
 }
 
-/// What the depth a print reaches is read from, CPU-side: the material's print lanes as the shader
-/// last received them, and the map's painted mask. The belt sink reads its depth here.
+/// What the drawn ground is read from, CPU-side: the material's lanes as the shader last received
+/// them, and the map's painted mask. The belt sink reads a print's depth here, and what lifts soil
+/// reads how wet the ground is.
 #[derive(Resource)]
 pub(crate) struct PrintDepths {
     ground: crate::ground_field::GroundField,
@@ -229,10 +230,35 @@ pub(crate) struct PrintDepths {
     params: TerrainBlendParams,
 }
 
+/// The ground at one spot today ([`PrintDepths::wetness_at`]).
+#[derive(Clone, Copy)]
+pub(crate) struct WetGround {
+    /// The painted weights, slot order.
+    pub(crate) weights: Vec4,
+    /// 0 dry to 1 soaked ([`crate::terrain_blend::wetness_of`]).
+    pub(crate) wetness: f32,
+    /// What that damp leaves of the soil's albedo ([`crate::terrain_blend::damp_gain`]): the ground
+    /// table's colours are dry ones.
+    pub(crate) albedo_gain: f32,
+}
+
 impl PrintDepths {
     /// The same decoded mask and sampling law the simulation reads.
     pub(crate) fn ground_weights(&self, xz: Vec2) -> Vec4 {
         self.ground.weights_at(xz)
+    }
+
+    /// The ground at world XZ `xz` and how wet it is, by the sums the shader draws it with and from
+    /// one read of the mask. It leaves out what the shader adds a pixel: the slope that drains a
+    /// place and the track that presses it lower. Looks only; the same on every client, all match.
+    pub(crate) fn wetness_at(&self, xz: Vec2) -> WetGround {
+        let weights = self.ground_weights(xz);
+        let wetness = crate::terrain_blend::wetness_of(&self.params, weights);
+        WetGround {
+            weights,
+            wetness,
+            albedo_gain: crate::terrain_blend::damp_gain(&self.params, weights, wetness),
+        }
     }
 
     /// FIXTURE: an unpainted ground, so the base pack is the whole ground.
@@ -242,6 +268,16 @@ impl PrintDepths {
             ground: crate::ground_field::GroundField::unpainted(&GroundTypes::load_shipped()),
             params: TerrainBlendParams::default(),
         }
+    }
+
+    /// FIXTURE: [`Self::unpainted`], every ground `wetness` wet and keeping `damp_albedo` of its
+    /// albedo when soaked.
+    #[cfg(test)]
+    pub(crate) fn damp(wetness: f32, damp_albedo: f32) -> Self {
+        let mut depths = Self::unpainted();
+        depths.params.wetness = Vec4::splat(wetness);
+        depths.params.damp_albedo = Vec4::splat(damp_albedo);
+        depths
     }
 
     /// FIXTURE: a loaded one-texel mask painting `mask` everywhere, a weight for each layer.

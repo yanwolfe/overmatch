@@ -633,9 +633,11 @@ fn dress_fire(fire: On<FireShell>, mut kit: MuzzleKit) {
         && let Some(ground_y) = dust_ground_y(kit.grid.as_deref(), origin, blast.reach_m)
         && let Some((table, painted)) = kit.ground.resolved()
     {
-        let weights = painted.ground_weights(Vec2::new(origin.x, origin.z));
-        let sources = crate::terrain_blend::dust_sources(table, weights);
-        let light = soil_light(exposure);
+        let ground = painted.wetness_at(origin.xz());
+        let sources = crate::terrain_blend::dust_sources(table, ground.weights, ground.wetness);
+        // A palette holds a dry soil's albedo; what damp leaves of it rides the light instead, so the
+        // many shades of damp share one.
+        let light = soil_light(exposure) * ground.albedo_gain;
         spawn_ground_dust(origin, dir, ground_y, sources, light, &blast, &mut kit);
     }
 
@@ -726,7 +728,7 @@ fn dust_ground_y(
 /// pushed outward, each along an azimuth pulled toward the bore's by the emission's `bore_bias`.
 /// The painted grounds under the muzzle are the cloud's `sources` (`terrain_blend::dust_sources`):
 /// their shares sum to the share of the shot's rolled puff count the ground lifts, and each puff
-/// is one source's soil, drawn by share, in that ground's albedo lit by `light`.
+/// is one source's soil, drawn by share, in that ground's dry albedo lit by `light`.
 fn spawn_ground_dust(
     muzzle: Vec3,
     dir: Vec3,
@@ -1358,6 +1360,33 @@ mod tests {
         ));
         cannon(&mut undrawn, 0);
         assert!(dust_puffs(&mut undrawn).is_empty());
+    }
+
+    /// WET GROUND LIFTS LESS DUST, AND DARKER, as the ground under the gun is drawn
+    /// ([`crate::track_prints::PrintDepths::wetness_at`]): half-soaked ground lifts half its cloud and
+    /// soaked ground none, and a puff is as bright as the albedo that damp leaves. Pale dust over dark
+    /// wet soil would read as another ground's. FIXTURE DATA: a soil that keeps 0.4 of its albedo when
+    /// soaked, so 0.7 of it half-soaked.
+    #[test]
+    fn wet_ground_lifts_less_dust_and_darker() {
+        let shot = |wetness: f32| {
+            let mut app = harness_ground(0.0);
+            app.insert_resource(crate::track_prints::PrintDepths::damp(wetness, 0.4));
+            cannon(&mut app, 0);
+            let puffs = dust_puffs(&mut app);
+            let light = puffs.first().map(|&(puff, ..)| puff_soil(&mut app, puff).1);
+            (puffs.len(), light)
+        };
+        let (dry, dry_light) = shot(0.0);
+        let (damp, damp_light) = shot(0.5);
+        assert_eq!(damp, (dry as f32 * 0.5).round() as usize);
+        let dry_light = dry_light.expect("dry ground lifts dust");
+        let damp_light = damp_light.expect("half-soaked ground lifts dust");
+        assert!(
+            (damp_light / dry_light - 0.7).abs() < 1e-3,
+            "{damp_light} against {dry_light} dry"
+        );
+        assert_eq!(shot(1.0).0, 0, "soaked ground lifts none");
     }
 
     /// A muzzle's ground dust is powder: a puff walking onto the dust sheet's clod cell hangs hard

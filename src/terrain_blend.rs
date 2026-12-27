@@ -72,18 +72,19 @@ fn slot_grounds(table: &GroundTypes) -> [&crate::ground_types::GroundType; 4] {
     surface().grounds().map(|ground| table.get(ground))
 }
 
-/// What ground of print weights `weights` ([`print_weights`]) gives a muzzle blast, per slot: its
-/// share of a fully erodible ground's cloud (the slot's painted weight times its
-/// [`crate::ground_types::DustResponse::erodibility`]) and that ground's dust response. The
-/// shares sum to the blended erodibility, in 0..=1.
+/// What ground of print weights `weights` ([`print_weights`]) and `wetness` ([`wetness_of`]) gives a
+/// muzzle blast, per slot: its share of a dry, fully erodible ground's cloud (the slot's painted
+/// weight times its [`crate::ground_types::DustResponse::erodibility`], less the share that water
+/// binds) and that ground's dust response. The shares sum to 0..=1, and to 0 on soaked ground.
 pub(crate) fn dust_sources(
     table: &GroundTypes,
     weights: Vec4,
+    wetness: f32,
 ) -> [(f32, crate::ground_types::DustResponse); 4] {
     let grounds = slot_grounds(table);
     std::array::from_fn(|slot| {
         let dust = grounds[slot].dust;
-        (weights[slot] * dust.erodibility, dust)
+        (weights[slot] * dust.erodibility * (1.0 - wetness), dust)
     })
 }
 
@@ -116,6 +117,19 @@ pub(crate) fn print_weights(mask: Vec3) -> Vec4 {
     let base = 1.0 - (mask.x + mask.y + mask.z).clamp(0.0, 1.0);
     let weights = Vec4::new(base, mask.x, mask.y, mask.z).max(Vec4::ZERO);
     weights / weights.element_sum().max(1e-6)
+}
+
+/// How wet ground of print weights `weights` ([`print_weights`]) is, 0..=1, from the material's own
+/// lanes: what each slot holds, blended, before any slope drains it or track presses it lower.
+/// `terrain_blend.wesl`'s `wetness_of` is this law.
+pub(crate) fn wetness_of(params: &TerrainBlendParams, weights: Vec4) -> f32 {
+    weights.dot(params.wetness)
+}
+
+/// What damp leaves of the albedo of ground of print weights `weights`, `damp` 0 dry and 1 soaked,
+/// from the material's own lanes. `terrain_blend.wesl`'s `damp_gain` is this law.
+pub(crate) fn damp_gain(params: &TerrainBlendParams, weights: Vec4, damp: f32) -> f32 {
+    1.0 - damp * (1.0 - weights.dot(params.damp_albedo))
 }
 
 /// The depth (m) a shoe's sole, its lowest face, sinks to under a ground pressure of `kpa` (kPa),
