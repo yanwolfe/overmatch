@@ -1,0 +1,9 @@
+// Written by scripts/map/build_map.py from hreblyn.toml: change the drawing, not this.
+// Where water stands in a pond: a point of it, world [x, z] in metres, and its level. The game fills
+// the land round the point up to the level, so the shore is where the land cuts it.
+[
+    // mill pond
+    (inside: (-400.00, -200.00), level_m: (16.025, Derived("the drawing's: the bare land at this point, and the depth of water it asks for there"))),
+    // town pond
+    (inside: (330.00, 410.00), level_m: (5.240, Derived("the drawing's: the bare land at this point, and the depth of water it asks for there"))),
+]

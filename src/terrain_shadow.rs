@@ -226,8 +226,8 @@ fn local_relief(grid: &HeightGrid, i: usize, j: usize) -> f32 {
 /// its law at 151 (`assets/shaders/terrain_shadow.wesl`). Each material holds its own copy, made
 /// from this resource, so a receiver made before [`install`] would never see the field:
 /// `world::spawn_environment` installs it before it makes the ground's and the constructions'
-/// materials, the hull marks build theirs after that system, and the tank surfaces and belts are
-/// made when their glb lands.
+/// materials, the hull marks and the ponds build theirs after that system, and the tank surfaces and
+/// belts are made when their glb lands.
 ///
 /// The default is a world with no field (the test course, a sandbox): no records, bevy's fallback
 /// image bound in their place, and a uniform saying the field is absent, so the law returns full
@@ -304,8 +304,8 @@ pub(crate) fn the_sun_is_the_only_shadow_caster(
     );
 }
 
-/// A `StandardMaterial` that receives the terrain shadow and is otherwise bevy's own: the hull
-/// marks, under bevy's forward decal. The fragment (`assets/shaders/terrain_shadowed.wesl`) also
+/// A `StandardMaterial` that receives the terrain shadow and is otherwise bevy's own: the ponds, and the
+/// hull marks under bevy's forward decal. The fragment (`assets/shaders/terrain_shadowed.wesl`) also
 /// draws the track belt, whose extension carries the same two bindings.
 pub(crate) type TerrainShadowedMaterial = ExtendedMaterial<StandardMaterial, TerrainShadowed>;
 

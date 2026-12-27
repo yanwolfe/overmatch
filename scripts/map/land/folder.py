@@ -16,13 +16,14 @@ HEIGHTS = "terrain_height.png"
 MASKS = "terrain_masks.png"
 PLOUGHING = "derived/ploughing.png"
 WAYS = "derived/ways.ron"
+PONDS = "derived/ponds.ron"
 #: A height's greatest value in the picture.
 FULL = 65535
 
 
-def write(folder, drawing, source, standing, painted, across):
+def write(folder, drawing, source, standing, painted, across, sheets):
     """Writes the heights, the masks (`painted`), the way of the furrows (`across`), the objects, the kinds,
-    the ruts of the roads and the player's map. `source` is the drawing's file name."""
+    the ruts of the roads, the ponds (`sheets`) and the player's map. `source` is the drawing's file name."""
     heights = encode(standing.heights, drawing.map.height_span_m)
     (folder / "derived").mkdir(parents=True, exist_ok=True)
     Image.fromarray(heights).save(folder / HEIGHTS)
@@ -32,6 +33,7 @@ def write(folder, drawing, source, standing, painted, across):
     (folder / "level.json").write_text(json.dumps(level(drawing, standing), indent=1))
     (folder / "prototypes.ron").write_text(prototypes(drawing, source))
     (folder / WAYS).write_text(ways(drawing, source))
+    (folder / PONDS).write_text(ponds(sheets, source))
 
 
 def encode(heights, span):
@@ -146,3 +148,20 @@ def ways(drawing, source):
                 f'        (passes: ({road.passes}, Taste("road ruts: how many times wheels have gone along it")), points: [{points}]),',
             ]
     return "\n".join([*lines, "    ],", ")", ""])
+
+
+def ponds(sheets, source):
+    """Where the ponds stand and how high, as `src/ponds.rs` fills them."""
+    lines = [
+        written_from(source),
+        "// Where water stands in a pond: a point of it, world [x, z] in metres, and its level. The game fills",
+        "// the land round the point up to the level, so the shore is where the land cuts it.",
+        "[",
+    ]
+    for sheet in sheets:
+        x, z = sheet.at
+        lines += [
+            f"    // {sheet.name}",
+            f'    (inside: ({x:.2f}, {z:.2f}), level_m: ({sheet.level_m:.3f}, Derived("the drawing\'s: the bare land at this point, and the depth of water it asks for there"))),',
+        ]
+    return "\n".join([*lines, "]", ""])

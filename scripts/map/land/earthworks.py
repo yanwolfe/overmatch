@@ -27,6 +27,14 @@ SHORE_BLUR, SHORE_BLUR_PAST = 2.0, 4
 PAST_ASKED = 2
 
 
+class Sheet(NamedTuple):
+    """A pond's water: a point in it, [x, z], and how high it stands."""
+
+    name: str
+    at: list[float]
+    level_m: float
+
+
 class Ground(NamedTuple):
     """The land and what lies on it, a field each."""
 
@@ -39,6 +47,7 @@ class Ground(NamedTuple):
     #: Metres to the nearest stream's line. True as far as `trees.shores.from_stream_m`, and no less
     #: than that beyond.
     stream: np.ndarray
+    ponds: list[Sheet]
 
 
 def dress(drawing, grid, heights):
@@ -51,11 +60,11 @@ def dress(drawing, grid, heights):
     for one in drawing.streams.stream:
         heights, water, distance = dig_stream(drawing.streams, grid, heights, water, one, asked_m)
         stream = np.minimum(stream, distance)
-    levels = []
+    ponds = []
     for pond in drawing.ponds.pond:
         level = float(grid.sample(heights, *pond.at)) + pond.depth_m
         heights = build_dam(drawing.ponds, grid, heights, pond.dam, level)
-        levels.append(level)
+        ponds.append(Sheet(pond.name, pond.at, level))
     asked = asked_of_roads(drawing)
     for one in drawing.roads.road:
         asked_m = asked * one.half_width_m + past
@@ -64,9 +73,9 @@ def dress(drawing, grid, heights):
         print(f"road {one.name}: climbs up to {climb:.1f} degrees")
     for end in road_ends(drawing):
         print(f"road {end.road.name}: ends {end.off_m:.1f} m from the middle of {end.other.name}")
-    for pond, level in zip(drawing.ponds.pond, levels):
-        heights, water = fill_pond(drawing.ponds, grid, heights, water, pond, level)
-    return Ground(heights, water, road, stream)
+    for pond in ponds:
+        heights, water = fill_pond(drawing.ponds, grid, heights, water, pond)
+    return Ground(heights, water, road, stream, ponds)
 
 
 def asked_of_roads(drawing):
@@ -165,8 +174,9 @@ def limit_climb(heights, most):
     return (above + below) / 2
 
 
-def fill_pond(rules, grid, heights, water, pond, level):
+def fill_pond(rules, grid, heights, water, pond):
     """The water that is joined to the pond's point, over a bed raised to wading depth."""
+    level = pond.level_m
     bodies, _ = ndimage.label(heights < level)
     row, column = (int(step) for step in grid.steps(*pond.at))
     body = bodies[row, column]

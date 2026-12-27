@@ -91,13 +91,14 @@ Only rules the pieces below exercise.
 |---|---|---|---|
 | `assets/maps/<id>/` | authored data both binaries read: manifest, library, heightmap, masks, `boundary.ron`, `surface.ron` | folded | packed |
 | `assets/maps/<id>/view/` (new) | authored data only the client reads: `sky.ron`, `outland.ron` | not folded | excluded by one `-not -path 'assets/maps/*/view/*'` line, plus a line in the allowlist comment |
-| `assets/maps/<id>/derived/` | products we generate for the client: `map_ui.png`, the way of the furrows (`ploughing.png`), where wheels have run on the roads (`ways.ron`), the ground's texture arrays (`ground_{diff,nor_gl,arm}.ktx2`) and the packs they are cut from (`ground_packs.txt`) | not folded | excluded (today) |
+| `assets/maps/<id>/derived/` | products we generate for the client: `map_ui.png`, the way of the furrows (`ploughing.png`), where wheels have run on the roads (`ways.ron`), where water stands in a pond and how high (`ponds.ron`), the ground's texture arrays (`ground_{diff,nor_gl,arm}.ktx2`) and the packs they are cut from (`ground_packs.txt`) | not folded | excluded (today) |
 
 - A look edit then moves neither the protocol id nor the server.
 - Changing who reads a file means moving it between folders.
 - `map.rs` states the three folders once, beside `DERIVED_DIR` (`:59-62`).
 - What belongs to no map lives once in shared data, never copied per map: §3.4's solar radius, and the
-  look laid over every map's ground (`assets/terrain/ground_look.ron`, which only a client reads).
+  look laid over every map's ground and that of its ponds (`assets/terrain/ground_look.ron` and
+  `ponds.ron`, which only a client reads).
 
 **R2. Source and product.**
 - A generated file starts with a header naming its generator and source, and says not to edit it

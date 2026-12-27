@@ -146,6 +146,8 @@ pub mod dev_capture;
 /// [`NetClientPlugin`]; single-player uses `state::client_plugin`'s real pause.
 mod overlay;
 mod physical_laws;
+/// The map's ponds, as the player sees them (view only, ADR-0014). See the module doc.
+mod ponds;
 #[cfg(test)]
 mod presentation_authored;
 /// Provenance of authored data values: each authored value names its fact, unit, taste,
@@ -788,6 +790,7 @@ impl Plugin for ClientPlugin {
             construction::view::plugin,
             // The small rubble they shed (view-only, ADR-0014).
             construction::view::crumbs::plugin,
+            ponds::plugin,
         ));
         app.add_plugins((drive_hud::plugin, warm_up::plugin));
         // The pen cam's shooter corner over the player's own hits (view-only; the store it reads
@@ -870,6 +873,7 @@ impl Plugin for NetClientPlugin {
             construction::view::plugin,
             // The small rubble they shed (view-only, ADR-0014).
             construction::view::crumbs::plugin,
+            ponds::plugin,
             drive_hud::plugin,
             // Required by every scope/profile declarer; see `render_policy`.
             render_policy::plugin,

@@ -1,0 +1,480 @@
+//! The map's ponds: standing water that is only looked at. Tracks, rounds and the aim meet the bed under
+//! it, whose floor is slow because the map paints it with its slowest ground
+//! (`ponds::tests::the_shipped_ponds_stand_over_the_slowest_ground`).
+//!
+//! View only (ADR-0014): the client's roots mount [`plugin`]. Where the water stands is the map's
+//! `derived/ponds.ron`, which `scripts/map/build_map.py` writes from the drawing the land was made from.
+//! How it looks and how deep it may be is one for every map (`assets/terrain/ponds.ron`).
+//!
+//! A pond is one flat, opaque mesh: every cell of the height grid it wets ([`fill`]), whole, at its level.
+//! So its shore is where the ground cuts the plane, and no outline can disagree with the land.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::time::Instant;
+
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::prelude::*;
+use serde::Deserialize;
+
+use crate::ground_field::GroundField;
+use crate::provenance::{Sourced, from_shipped_str};
+use crate::render_policy::VisualScope;
+use crate::terrain_grid::{HeightGrid, TERRAIN_MESH_USAGE, node_world_coord};
+use crate::terrain_shadow::{TerrainShadow, TerrainShadowed, TerrainShadowedMaterial};
+use crate::terrain_surface::outside;
+use crate::warm_up;
+
+pub(crate) fn plugin(app: &mut App) {
+    // The water binds the terrain shadow, so it is made after the world installs it.
+    app.add_plugins(MaterialPlugin::<TerrainShadowedMaterial>::default())
+        .add_systems(
+            Startup,
+            read.pipe(stand).after(crate::world::spawn_environment),
+        )
+        .add_observer(show_specimen);
+}
+
+/// What every pond of every map shares.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Look {
+    srgb: Sourced<[f32; 3]>,
+    roughness: Sourced<f32>,
+    reflectance: Sourced<f32>,
+    /// The deepest a pond may be, m.
+    wade_m: Sourced<f32>,
+}
+
+impl Look {
+    fn shipped() -> Self {
+        let text = include_str!("../assets/terrain/ponds.ron");
+        Self::parse("assets/terrain/ponds.ron", text).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    fn parse(file: &str, text: &str) -> Result<Self, String> {
+        let look: Self = from_shipped_str(file, text)?;
+        let [red, green, blue] = look.srgb.0;
+        let shares = [
+            ("srgb", red),
+            ("srgb", green),
+            ("srgb", blue),
+            ("roughness", look.roughness.0),
+            ("reflectance", look.reflectance.0),
+        ];
+        for (field, share) in shares {
+            if !(0.0..=1.0).contains(&share) {
+                return Err(outside(file, field, &share, "0..1"));
+            }
+        }
+        if !look.wade_m.0.is_finite() || look.wade_m.0 <= 0.0 {
+            return Err(outside(
+                file,
+                "wade_m",
+                &look.wade_m.0,
+                "the finite depths above 0 m",
+            ));
+        }
+        Ok(look)
+    }
+}
+
+/// One pond, as the map's file writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Written {
+    /// World XZ of a point in it, m.
+    inside: [f32; 2],
+    level_m: Sourced<f32>,
+}
+
+/// A pond's water.
+#[derive(Component)]
+struct Pond;
+
+/// The played map's ponds, where the world stands on that map's own land; no other land has any.
+fn read(ground: Res<GroundField>, grid: Option<Res<HeightGrid>>) -> (Look, Vec<Mesh>) {
+    let look = Look::shipped();
+    if !ground.is_the_maps() {
+        return (look, Vec::new());
+    }
+    let grid = grid.expect("the map's ground is read beside its heights");
+    let started = Instant::now();
+    let ponds = load(&crate::assets::asset_root(), &grid, look.wade_m.0);
+    info!(
+        "ponds: {} filled in {:.1} ms",
+        ponds.len(),
+        started.elapsed().as_secs_f64() * 1000.0
+    );
+    (look, ponds)
+}
+
+fn load(root: &Path, grid: &HeightGrid, wade_m: f32) -> Vec<Mesh> {
+    let path = root.join(crate::map::derived_asset("ponds.ron"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+        panic!(
+            "{}: ponds: {error}; build the map's folder again with scripts/map/build_map.py",
+            path.display()
+        )
+    });
+    parse(&path.display().to_string(), &text, grid, wade_m)
+        .unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// The ponds `text` holds, filled on `grid`, or why `file` is refused.
+fn parse(file: &str, text: &str, grid: &HeightGrid, wade_m: f32) -> Result<Vec<Mesh>, String> {
+    let written: Vec<Written> = from_shipped_str(file, text)?;
+    let mut ponds = Vec::with_capacity(written.len());
+    for (index, pond) in written.iter().enumerate() {
+        let level_m = pond.level_m.0;
+        let cells = fill(grid, Vec2::from(pond.inside), level_m, wade_m)
+            .map_err(|fault| format!("{file}: [{index}], inside {:?}: {fault}", pond.inside))?;
+        ponds.push(surface(grid, &cells, level_m));
+    }
+    Ok(ponds)
+}
+
+/// The cells of `grid`, each by its lowest node, that water at `level_m` wets when it spreads from
+/// `inside`, or why it makes no pond a tank can wade.
+///
+/// It spreads over every side with an end under the level. So no outer side of the cells lies over ground
+/// the water covers, and land as low behind a ridge stays dry.
+fn fill(
+    grid: &HeightGrid,
+    inside: Vec2,
+    level_m: f32,
+    wade_m: f32,
+) -> Result<Vec<[usize; 2]>, String> {
+    if !grid.contains_xz(inside.x, inside.y) {
+        return Err("lies off the map; name a point in the pond".to_owned());
+    }
+    let ground_m = grid.height_at(inside.x, inside.y);
+    if !level_m.is_finite() || level_m <= ground_m {
+        return Err(format!(
+            "is dry: the ground there is at {ground_m:.2} m and level_m is {level_m}; raise the level, or \
+             name a point in the pond"
+        ));
+    }
+    let cells = grid.size() as usize - 1;
+    let cell = |at: f32| {
+        let along = (at + grid.half_extent()) / grid.world_size() * cells as f32;
+        (along as usize).min(cells - 1)
+    };
+    let start = [cell(inside.x), cell(inside.y)];
+    let mut met = HashSet::from([start]);
+    let mut wet = vec![start];
+    let mut deepest_m = 0.0_f32;
+    let mut next = 0;
+    while let Some(&[i, j]) = wet.get(next) {
+        next += 1;
+        let sides = [
+            ([i, j], [i + 1, j], [0, -1]),
+            ([i, j + 1], [i + 1, j + 1], [0, 1]),
+            ([i, j], [i, j + 1], [-1, 0]),
+            ([i + 1, j], [i + 1, j + 1], [1, 0]),
+        ];
+        for (one, other, [east, south]) in sides {
+            let low_m = grid
+                .sample(one[0], one[1])
+                .min(grid.sample(other[0], other[1]));
+            if low_m >= level_m {
+                continue;
+            }
+            deepest_m = deepest_m.max(level_m - low_m);
+            let beyond = (i.checked_add_signed(east))
+                .zip(j.checked_add_signed(south))
+                .filter(|&(i, j)| i < cells && j < cells);
+            let Some((i, j)) = beyond else {
+                return Err(format!(
+                    "runs off the map's edge at level_m {level_m}; lower the level, or close the land \
+                     round the pond"
+                ));
+            };
+            if met.insert([i, j]) {
+                wet.push([i, j]);
+            }
+        }
+    }
+    if deepest_m > wade_m {
+        return Err(format!(
+            "is {deepest_m:.2} m deep, and a tank wades {wade_m} m; raise the bed, or lower the level"
+        ));
+    }
+    Ok(wet)
+}
+
+/// `cells` of `grid` as flat squares at `level_m`, in world space, seen from above.
+fn surface(grid: &HeightGrid, cells: &[[usize; 2]], level_m: f32) -> Mesh {
+    let mut positions = Vec::new();
+    let mut indices = Vec::with_capacity(6 * cells.len());
+    let mut vertices = HashMap::new();
+    let mut vertex = |i: usize, j: usize| {
+        *vertices.entry([i, j]).or_insert_with(|| {
+            positions.push([
+                node_world_coord(grid, i),
+                level_m,
+                node_world_coord(grid, j),
+            ]);
+            positions.len() as u32 - 1
+        })
+    };
+    for &[i, j] in cells {
+        let north = [vertex(i, j), vertex(i + 1, j)];
+        let south = [vertex(i, j + 1), vertex(i + 1, j + 1)];
+        indices.extend([north[0], south[0], north[1], north[1], south[0], south[1]]);
+    }
+    let up = vec![[0.0_f32, 1.0, 0.0]; positions.len()];
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, TERRAIN_MESH_USAGE);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, up);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+fn stand(
+    In((look, ponds)): In<(Look, Vec<Mesh>)>,
+    terrain_shadow: Res<TerrainShadow>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<TerrainShadowedMaterial>>,
+    mut commands: Commands,
+) {
+    let [red, green, blue] = look.srgb.0;
+    let water = materials.add(TerrainShadowedMaterial {
+        base: StandardMaterial {
+            base_color: Color::srgb(red, green, blue),
+            perceptual_roughness: look.roughness.0,
+            reflectance: look.reflectance.0,
+            ..default()
+        },
+        extension: TerrainShadowed::from(&*terrain_shadow),
+    });
+    for pond in ponds {
+        commands.spawn((
+            Name::new("Pond"),
+            Pond,
+            Transform::IDENTITY,
+            Mesh3d(meshes.add(pond)),
+            MeshMaterial3d(water.clone()),
+            // Level with its shore, so it has no shadow to cast.
+            VisualScope::BAKED_CASTER,
+        ));
+    }
+}
+
+/// The ponds' specimen for the warm-up: one of the map's own. A map with none draws none all match.
+fn show_specimen(
+    add: On<Add<warm_up::Rig>>,
+    ponds: Query<
+        (
+            &Mesh3d,
+            &MeshMaterial3d<TerrainShadowedMaterial>,
+            &VisualScope,
+        ),
+        With<Pond>,
+    >,
+    mut commands: Commands,
+) {
+    if let Some((mesh, water, &scope)) = ponds.iter().next() {
+        let group = warm_up::group(&mut commands, add.entity, scope);
+        warm_up::show(&mut commands, group, &mesh.0, &water.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::ground_types::GroundTypes;
+    use crate::headless_test::warm_up::{shown, warm};
+    use crate::headless_test::{finish_plugins, headless_shell};
+    use crate::render_policy::{self, CameraProfile};
+    use crate::terrain_grid::TerrainExtent;
+    use crate::warm_up::Rig;
+
+    /// FIXTURE DATA, m: the level of the bowl's water, and what a tank wades.
+    const LEVEL: f32 = 0.9;
+    const WADE: f32 = 1.0;
+
+    /// FIXTURE: a round bowl in the middle of a 16 m square of 1 m cells, 0 m at its bottom and rising 1
+    /// in 4, then changed by `also` at each node's place.
+    fn land(also: impl Fn(Vec2, f32) -> f32) -> HeightGrid {
+        let mut samples = Vec::new();
+        for j in 0..17u8 {
+            for i in 0..17u8 {
+                let at = Vec2::new(f32::from(i), f32::from(j)) - 8.0;
+                samples.push(also(at, 0.25 * at.length()));
+            }
+        }
+        let extent = TerrainExtent {
+            world_size_m: 16.0,
+            height_offset_m: 0.0,
+            height_span_m: 4.0,
+        };
+        HeightGrid::new(samples.into(), 17, extent)
+    }
+
+    /// FIXTURE: a second hollow in [`bowl`], as deep as the bowl, behind ground over [`LEVEL`].
+    const HOLLOW: Vec2 = Vec2::new(-6.0, -6.0);
+
+    fn bowl() -> HeightGrid {
+        land(|at, height| if at == HOLLOW { 0.0 } else { height })
+    }
+
+    fn file(inside: [f32; 2], level_m: f32) -> String {
+        let [x, z] = inside;
+        // Not `Fixture`, which a shipped file's reader refuses.
+        format!(r#"[(inside: ({x:?}, {z:?}), level_m: ({level_m:?}, Taste("fixture")))]"#)
+    }
+
+    fn water(grid: &HeightGrid, inside: [f32; 2], level_m: f32) -> Result<Vec<Mesh>, String> {
+        parse("ponds.ron", &file(inside, level_m), grid, WADE)
+    }
+
+    fn vertices(water: &Mesh) -> Vec<Vec3> {
+        let positions = water
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .and_then(|positions| positions.as_float3())
+            .expect("a pond has its places");
+        positions.iter().copied().map(Vec3::from).collect()
+    }
+
+    /// The water ends where the land rises through it, and nowhere else: each edge of the mesh lies over
+    /// ground at the level or higher, it faces up, and land as low behind a ridge stays dry. The player
+    /// relies on it: an edge over lower ground hangs in the air. Mutants: only the cells wholly under
+    /// water; every cell under the level; a face wound the other way.
+    #[test]
+    fn the_shore_is_where_the_land_cuts_the_water() {
+        let grid = bowl();
+        let ponds = water(&grid, [0.5, 0.5], LEVEL).expect("a bowl holds water");
+        let [pond] = &ponds[..] else {
+            panic!("one pond is written, not {}", ponds.len());
+        };
+        let places = vertices(pond);
+        let Some(Indices::U32(indices)) = pond.indices() else {
+            panic!("a pond's triangles name their corners");
+        };
+        let (triangles, rest) = indices.as_chunks::<3>();
+        assert!(rest.is_empty() && !triangles.is_empty());
+        let mut edges = BTreeSet::new();
+        for &[a, b, c] in triangles {
+            let [p, q, r] = [a, b, c].map(|corner| places[corner as usize]);
+            assert!((q - p).cross(r - p).y > 0.0, "{p}, {q}, {r} face down");
+            edges.extend([(a, b), (b, c), (c, a)]);
+        }
+        for &(from, to) in &edges {
+            if edges.contains(&(to, from)) {
+                continue;
+            }
+            for end in [from, to].map(|end| places[end as usize]) {
+                let ground = grid.height_at(end.x, end.z);
+                assert!(ground >= LEVEL, "the water ends at {end} over {ground} m");
+            }
+        }
+        assert!(
+            places.iter().all(|place| place.xz() != HOLLOW),
+            "the hollow behind the ridge is wet"
+        );
+    }
+
+    /// A pond that cannot stand is refused by the file, the place and the repair. Whoever draws a map
+    /// relies on it: water over the map's edge, over a tank or under the ground is a fault of the drawing.
+    #[test]
+    fn a_pond_that_cannot_stand_is_refused_by_name() {
+        let notched = land(|at, height| {
+            if at.y == 0.0 && at.x > 0.0 {
+                0.0
+            } else {
+                height
+            }
+        });
+        let bowl = bowl();
+        for (grid, inside, level_m, why) in [
+            (&notched, [0.5, 0.5], LEVEL, "off the map's edge"),
+            (&bowl, [0.5, 0.5], WADE + 0.1, "deep, and a tank wades"),
+            (&bowl, [5.5, 0.5], LEVEL, "is dry"),
+            (&bowl, [0.5, 0.5], f32::NAN, "is dry"),
+            (&bowl, [9.0, 0.5], LEVEL, "off the map;"),
+        ] {
+            let refused = water(grid, inside, level_m).expect_err(why);
+            assert!(
+                refused.starts_with("ponds.ron: [0], inside") && refused.contains(why),
+                "{refused}"
+            );
+        }
+    }
+
+    /// The shipped ponds stand, and water that looks slow is: its floor, over 0.2 m deep and within a
+    /// degree of level, rolls like the slowest ground the map has. The player picks a way by it. The banks
+    /// are not held to it: that ground stays off a slope it would trap a tank on. Mutant: a pond laid over
+    /// a field's paint.
+    #[test]
+    fn the_shipped_ponds_stand_over_the_slowest_ground() {
+        let root = crate::map::tests::shipped_assets();
+        let grid = crate::terrain_grid::tests::shipped_grid();
+        let table = GroundTypes::load_shipped();
+        let ground =
+            GroundField::load_painted(&crate::map::tests::shipped_manifest(), &root, &table);
+        let slowest = crate::terrain_surface::surface()
+            .grounds()
+            .map(|name| table.get(name).contact().rolling_resistance)
+            .into_iter()
+            .fold(0.0, f32::max);
+        let step = grid.world_size() / (grid.size() - 1) as f32;
+        let slope = |x: f32, z: f32| {
+            let east = grid.height_at(x + step, z) - grid.height_at(x - step, z);
+            let south = grid.height_at(x, z + step) - grid.height_at(x, z - step);
+            east.hypot(south) / (2.0 * step)
+        };
+        for pond in load(&root, &grid, Look::shipped().wade_m.0) {
+            for place in vertices(&pond) {
+                let deep = place.y - grid.height_at(place.x, place.z) > 0.2;
+                if deep && slope(place.x, place.z) < 1.0_f32.to_radians().tan() {
+                    let rolls = ground.ground_at(place.xz()).rolling_resistance;
+                    assert!(
+                        rolls > 0.95 * slowest,
+                        "under the water at {place} the bed's rolling resistance is {rolls}, and the \
+                         slowest ground's {slowest}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The first look at a pond builds no pipeline: its specimen covers it. The player relies on it, as in
+    /// `headless_test::warm_up`, whose battle has no pond. Mutant: no observer.
+    #[test]
+    fn the_warm_up_draws_a_pond_before_the_match_does() {
+        let mut app = headless_shell();
+        app.init_resource::<TerrainShadow>()
+            .insert_resource(GroundField::unpainted(&GroundTypes::load_shipped()))
+            .add_plugins((render_policy::plugin, plugin))
+            .add_systems(
+                Startup,
+                (|| {
+                    let ponds = water(&bowl(), [0.5, 0.5], LEVEL).expect("a bowl holds water");
+                    (Look::shipped(), ponds)
+                })
+                .pipe(stand),
+            );
+        finish_plugins(&mut app);
+        let camera = app
+            .world_mut()
+            .spawn((CameraProfile::BattlefieldThirdPerson, Transform::IDENTITY))
+            .id();
+        app.update();
+        app.world_mut().spawn(Rig::fixture());
+        app.update();
+        let world = app.world_mut();
+        let warm = warm(world, camera);
+        let drawn = shown(world, camera);
+        assert_eq!(drawn.len(), 1, "one pond stands");
+        for (_, asked) in drawn {
+            assert!(asked.seen, "the player's view draws no pond");
+            assert!(
+                warm.iter().any(|specimen| specimen.covers(&asked)),
+                "no specimen has {asked:?}"
+            );
+        }
+    }
+}

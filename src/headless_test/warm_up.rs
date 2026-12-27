@@ -26,6 +26,7 @@ use crate::render_policy::{self, CameraProfile, LightProfile};
 use crate::tank::{TankRoot, ViewOf, Weapon, WeaponIndex};
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::terrain_blend::TerrainMaterial;
+use crate::terrain_shadow::TerrainShadowedMaterial;
 use crate::track::belt_draw::BeltMaterial;
 use crate::track::link_view::ShoeBelt;
 use crate::track::side::Side;
@@ -60,6 +61,9 @@ const MATERIALS: [Known; 8] = [
 /// The Garage's own, which its test must show (`garage::room_tests`).
 const GARAGE: [Known; 2] = [known::<YardMaterial>(), known::<RainMaterial>()];
 
+/// The ponds' own, which their test must show (`ponds::tests`): not every map has one.
+const PONDS: [Known; 1] = [known::<TerrainShadowedMaterial>()];
+
 /// What a mesh asks a view and the lights for.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Asked {
@@ -73,9 +77,9 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
-    /// `None` for a material that is none of [`MATERIALS`] and [`GARAGE`].
+    /// `None` for a material that is none of [`MATERIALS`], [`GARAGE`] and [`PONDS`].
     fn of(world: &World, camera: Entity, mesh: Entity) -> Option<Self> {
-        let mut known = MATERIALS.iter().chain(&GARAGE);
+        let mut known = MATERIALS.iter().chain(&GARAGE).chain(&PONDS);
         let pipeline = known.find_map(|(_, of)| of(world, mesh))?;
         let range = world.get::<VisibilityRange>(mesh);
         Some(Self {
@@ -307,8 +311,8 @@ fn fire_every_round(app: &mut App) {
 /// AND EVERY TANK LANDS WHOLE: a surface whose maps have not loaded is not drawn, and the player sees
 /// a tank without its plates. Mutant: a map asked for as a tank is dressed.
 ///
-/// Not held here: what a construction draws as it breaks and what the damage camera and the Garage
-/// draw, which are held against their specimens beside them, and the optic's glass, UI nodes.
+/// Not held here: what a construction draws as it breaks and what a pond, the damage camera and the
+/// Garage draw, which are held against their specimens beside them, and the optic's glass, UI nodes.
 #[test]
 fn a_battle_draws_nothing_the_warm_up_lacks() {
     let _lease = BOOT_LEASE
