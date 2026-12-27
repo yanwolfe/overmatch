@@ -258,8 +258,8 @@ jobs:
       # The derivation's laws, mutated one at a time on a real exported/baked pair; the door's own
       # chain and its refusals; the trio the build assembles and takes apart; the finding shape; the
       # coverage table; the prop build's laws over the tracked tree trio and its mutants, with
-      # generation under the pinned Blender; and the assets lane's own discovery, selection and
-      # hydration.
+      # generation under the pinned Blender; and the assets lane's own discovery
+      # and selection.
       - name: The derivation, door and build suites
         if: steps.scope.outputs.affected == 'true'
         run: |
