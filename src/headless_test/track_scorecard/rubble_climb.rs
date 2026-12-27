@@ -1411,7 +1411,7 @@ fn fix_in_place(world: &mut World, piece: Entity) {
             let (offset, tilt) = world
                 .get::<ColliderTransform>(collider)
                 .map_or((Vec3::ZERO, Quat::IDENTITY), |local| {
-                    (local.translation, local.rotation.0)
+                    (local.translation, local.rotation)
                 });
             let friction = world
                 .get::<Friction>(collider)
