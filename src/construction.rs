@@ -277,8 +277,10 @@ impl ConstructionLibrary {
             let dressing = std::fs::read_to_string(&dressed).unwrap_or_else(|err| {
                 panic!("construction: {} cannot be read: {err}", dressed.display())
             });
-            kind.dressing = view::Dressing::resolve(&dressing, &kind.asset, &kind.layout)
-                .unwrap_or_else(|err| panic!("construction: {}: {err}", dressed.display()));
+            kind.dressing = crate::provenance::shipped(&dressed.display().to_string(), || {
+                view::Dressing::resolve(&dressing, &kind.asset, &kind.layout)
+            })
+            .unwrap_or_else(|err| panic!("construction: {err}"));
             library.texts.extend([text, dressing]);
             library.kinds.insert(id.to_owned(), Arc::new(kind));
         }

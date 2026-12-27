@@ -179,6 +179,15 @@ class SourceGeometry(unittest.TestCase):
         mutant["trunk"]["shape"]["exponent"] = (2, row["trunk"]["shape"]["exponent"][1])
         self.assertTrue(build.species_failures(key,mutant))
 
+    def test_a_colour_unauthored_unreasoned_or_off_range_is_refused(self):
+        """A dressing carries its species' colours, and the game refuses one that has none."""
+        key,row = next(iter(ron.load(TABLE).items()))
+        for field in ("bark_srgb","foliage_srgb"):
+            srgb,taste = row[field]
+            for wrong in (srgb, (srgb,), (srgb[:2],taste), ((1.5,)+srgb[1:],taste),
+                          (srgb,taste._replace(name="Measured")), (srgb,taste._replace(args=(" ",)))):
+                self.assertTrue(build.species_failures(key,dict(row,**{field:wrong})),(field,wrong))
+
     def test_moved_missing_and_reversed_trunk_geometry_is_refused(self):
         t = tracked()
         for vertex in ((999,0,0),(float("nan"),0,0)):
