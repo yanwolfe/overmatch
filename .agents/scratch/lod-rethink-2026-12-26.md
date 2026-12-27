@@ -74,3 +74,21 @@ The gap between the two surfaces is MEASURED by the build; the distances are DER
 | Tiger I, track | 31.2 mm | 55 m | 41 m | 21 m | 16 m |
 
 At the 18 m orbit (READ, above) the player's own tank therefore wears far parts on LOW: the track of both tanks at 1080 lines, the T-34-85's at 1440, and the Tiger's wheels at either; the Tiger's wheels at 1080 lines on the other presets as well. Whether that shows is for the owner's eye.
+
+**What the far shapes save, and what a finer LOW would pay**
+
+MEASURED 2026-12-27: M4, LOW, hidden window, 60 s a run, mean of the runs' p50. The last two rows of the first table and all of the second are one build with both tanks' far shapes; the first two rows are an earlier build.
+
+| Crowd: 28 tanks, the nearest about 61 m from the eye | p50 |
+|---|---|
+| No far shape of either tank | 16.97 ms |
+| The T-34-85's far wheels and shoes | 15.44 ms |
+| Both tanks' (LOW as it is) | 14.01 ms |
+| Both, but the T-34-85's near track at every distance | 15.40 ms |
+
+| `lod_pixel_budget` on LOW | 2.0, as it is | 1.0 | Difference |
+|---|---|---|---|
+| The crowd | 14.01 ms | 14.08 ms | +0.07, inside the spread (0.17) |
+| Close: six tanks 30 to 36 m from the eye, two at 39 to 42 m | 10.99 ms | 11.80 ms | +0.81 (spreads 0.45 and 0.26) |
+
+At 1.0 LOW's switches move to twice the distance: at 1440 lines the T-34-85's track to 35 m and its wheel to 61 m, the Tiger's to 41 m and 18 m (DERIVED). The player's own tank then keeps its near track at the 18 m orbit. The price is about 0.1 ms for each tank within some 35 m (DERIVED, 0.81 over eight). A T-34-85 between 35 and 61 m pays for its wheels alone, about 0.07 ms (DERIVED from their triangles; neither scene has one there). Farther out nothing changes.
