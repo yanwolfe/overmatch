@@ -34,6 +34,7 @@ use avian3d::prelude::{Collider, CollisionLayers, LayerMask, RigidBody};
 use bevy::prelude::*;
 
 use crate::Layer;
+use crate::construction::view::Shapes;
 use crate::construction_surface::{ConstructionMaterial, OwnSurface};
 use crate::map::{InstanceRecord, MapManifest, Prototype};
 use crate::terrain_grid::HeightGrid;
@@ -144,10 +145,10 @@ struct ScatterView {
     /// its faces framed for the construction surface
     /// ([`crate::construction_surface::unit_box`]).
     construction: BTreeMap<String, Handle<Mesh>>,
-    /// One merged mesh per construction asset of the destruction model, keyed by the asset id: its
-    /// elements' faces in the construction frame ([`crate::construction::view::mesh`]), shared by every
-    /// instance.
-    structure: BTreeMap<String, Handle<Mesh>>,
+    /// Per construction asset of the destruction model, keyed by its id: the mesh every whole instance
+    /// shares, in the construction frame ([`crate::construction::view::mesh`]), and the shapes of one
+    /// that draws another from far.
+    structure: BTreeMap<String, (Handle<Mesh>, Option<Shapes>)>,
     /// The one material every construction wears, graybox or not, and one for each bark and twigs the
     /// kinds bring (no instance gets its own, so the constructions batch), and what the breaks' view
     /// adds.
@@ -208,10 +209,9 @@ impl ScatterView {
                         .constructions
                         .get(asset)
                         .expect("map::load loaded every construction asset the library names");
-                    (
-                        asset.clone(),
-                        meshes.add(crate::construction::view::mesh(kind)),
-                    )
+                    let mesh = meshes.add(crate::construction::view::mesh(kind));
+                    let shapes = Shapes::of(kind, &mesh, meshes);
+                    (asset.clone(), (mesh, shapes))
                 })
                 .collect(),
             look: crate::construction::view::Look {
@@ -289,14 +289,18 @@ impl ScatterScene {
                     );
                     obstacles.push(crate::construction::footprint(kind, placement.pose));
                     if let Some(view) = view {
-                        commands.spawn((
+                        let (mesh, shapes) = &view.structure[asset];
+                        let mut drawn = commands.spawn((
                             ChildOf(root),
                             Transform::IDENTITY,
-                            Mesh3d(view.structure[asset].clone()),
+                            Mesh3d(mesh.clone()),
                             MeshMaterial3d(view.look.worn_by(kind).clone()),
                             crate::render_cost::CasterClass::Construction,
                             crate::construction::view::View,
                         ));
+                        if let Some(shapes) = shapes {
+                            drawn.insert(shapes.clone());
+                        }
                     }
                     structures += 1;
                 }
@@ -548,8 +552,8 @@ mod tests {
     /// EACH CONSTRUCTION STANDS IN WHAT ITS KIND WEARS ([`crate::construction::view::Look::worn_by`]): a
     /// kind that brings no bark and twigs in the shared surface, two that bring the same in one material,
     /// so they batch, and two that differ in two. The player relies on it: in the shared surface every
-    /// kite of a crown is a solid leaf, and in another kind's it wears that kind's bark. The crowns are
-    /// fixture data.
+    /// kite of a crown is a solid leaf, and in another kind's it wears that kind's bark. Each that grows
+    /// twigs, and no other, has a far shape to draw. The crowns are fixture data.
     #[test]
     fn a_construction_stands_in_what_its_kind_wears() {
         use crate::construction::view::tests::grow_twigs;
@@ -585,6 +589,13 @@ mod tests {
                 materials.len(),
                 1 + own,
                 "the shared one, and a kind's each"
+            );
+            let world = app.world_mut();
+            let mut shaped = world.query_filtered::<&Shapes, With<View>>();
+            assert_eq!(
+                shaped.iter(world).count(),
+                [house, fir].iter().flatten().count(),
+                "a far shape for each that grows twigs"
             );
         }
         std::fs::remove_dir_all(&root).expect("the fixture folder");

@@ -4,6 +4,17 @@
 //! VIEW ONLY (ADR-0014). The mesh is every element's hull, face by face: the drawn silhouette is
 //! exactly the colliders' union, and an opening, which is no element, is a hole the camera sees
 //! through. Faces two elements share stay in the mesh; they lie inside the wall and are never seen.
+//! A kind that grows twigs is the exception while it stands whole.
+//!
+//! # Drawn wood
+//!
+//! A kind that grows twigs draws, while no element of it is swapped, the wood its dressing holds
+//! ([`Wood`]) and no hull: each corner has a normal and a place in the bark of its own, so light and
+//! bark run on where two limbs meet. The wood has two shapes, near and far, under the same kites, so
+//! the twigs hide the same share of what is behind them in both. One entity draws the one or the
+//! other by its mesh handle ([`select_shapes`]), by the pixels their difference covers in the
+//! player's view, through a sight as without one. A swapped element ends it: the construction then
+//! draws hulls under its bark, as below.
 //!
 //! # Metres and declared surface frames
 //!
@@ -61,6 +72,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use bevy::asset::AssetEventSystems;
+use bevy::ecs::error::BevyError;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
@@ -73,6 +86,7 @@ use super::breakage::{
 };
 use super::fracture::{Block, Fate, Side, clip_polygon};
 use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
+use crate::checked::Amount;
 use crate::construction_surface::{
     ConstructionMaterial, OwnSurface, SurfaceLane, holed, lane_for_substance,
 };
@@ -81,6 +95,7 @@ use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
 use crate::scatter::MapInstance;
 use crate::track::oracle::HullField;
+use crate::view::{PlayerView, ViewError, ViewProfile};
 use crate::warm_up;
 
 /// Small rubble: what crushed chunks break into, and its motion under what is drawn.
@@ -120,8 +135,25 @@ enum CrownFile {
         /// [`OwnSurface::twigs`].
         picture: String,
         srgb: Sourced<Vec3>,
+        /// [`Wood::gap_m`].
+        gap_m: Amount,
+        near: Vec<PatchFile>,
+        far: Vec<PatchFile>,
         kites: Vec<KiteFile>,
     },
+}
+
+/// One limb's drawn wood.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PatchFile {
+    /// What a refusal calls it by.
+    limb: String,
+    /// Each corner's place, construction metres; its unit normal; and its place in the bark's
+    /// picture, metres of bark, v down.
+    corners: Vec<([f32; 3], [f32; 3], [f32; 2])>,
+    /// Each three corners, counter-clockwise seen from outside.
+    triangles: Vec<[u32; 3]>,
 }
 
 /// Where a card grows from, then its flat polygon's corners in order, construction metres.
@@ -187,7 +219,17 @@ enum Crown {
         /// Their vertex colour.
         tint: [f32; 4],
         kites: Vec<Kite>,
+        wood: Wood,
     },
+}
+
+/// What a kind that grows twigs draws under its kites while it stands whole (module doc).
+#[derive(Debug, Clone, PartialEq)]
+struct Wood {
+    near: Faces,
+    far: Faces,
+    /// How far the far shape strays from the near one, m, as the bake measured it.
+    gap_m: f32,
 }
 
 /// Resolution: a card's corners lie within this distance (m) of their mean plane; the generator
@@ -213,17 +255,19 @@ impl Dressing {
 
     /// The skin and crown `text` declares for the construction `asset` laid out as `layout`.
     /// Refuses what [`relief::across`], [`Exterior::resolve`], [`Card::resolve`], [`Kite::resolve`],
-    /// [`refuse_bricks`] and [`tint`] refuse.
+    /// [`Faces::wood`], [`refuse_bricks`] and [`tint`] refuse.
     pub(crate) fn resolve(
         text: &str,
         asset: &ConstructionAsset,
         layout: &Layout,
     ) -> Result<Self, String> {
         let file: DressingFile = ron::from_str(text).map_err(|error| error.to_string())?;
+        let skin = (file.skin.as_ref())
+            .map(|skin| Exterior::resolve(skin, asset, layout))
+            .transpose()?;
+        // The drawn wood wears what the hulls' exterior does.
+        let barked = skin.as_ref().map_or(UNTINTED, |skin| skin.tint);
         Ok(Self {
-            skin: (file.skin.as_ref())
-                .map(|skin| Exterior::resolve(skin, asset, layout))
-                .transpose()?,
             crown: match &file.crown {
                 CrownFile::Bare => Crown::Bare,
                 CrownFile::Cards { srgb, cards } => Crown::Cards {
@@ -238,6 +282,9 @@ impl Dressing {
                     bark,
                     picture,
                     srgb,
+                    gap_m,
+                    near,
+                    far,
                     kites,
                 } => {
                     refuse_bricks(asset)?;
@@ -250,9 +297,15 @@ impl Dressing {
                         kites: (kites.iter().enumerate())
                             .map(|(k, kite)| Kite::resolve(k, kite, layout))
                             .collect::<Result<_, String>>()?,
+                        wood: Wood {
+                            near: Faces::wood("near", near, barked)?,
+                            far: Faces::wood("far", far, barked)?,
+                            gap_m: gap_m.0,
+                        },
                     }
                 }
             },
+            skin,
             across: relief::across(layout)?,
         })
     }
@@ -514,7 +567,7 @@ impl ElementLook {
 }
 
 /// A mesh's faces as they are added, each framed in metres (module doc).
-#[derive(Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Faces {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
@@ -561,7 +614,107 @@ fn tint(field: &str, srgb: Vec3) -> Result<[f32; 4], String> {
         .to_f32_array())
 }
 
+/// Resolution: the least area of its bark's picture a triangle of drawn wood spans, as a share of its
+/// own: under it the bark is one streak, whose direction is the noise of the file's rounding.
+const BARK_SHARE_MIN: f32 = 0.01;
+
+/// Which way the bark's picture runs to its right over a triangle of drawn wood, unit, and whether it
+/// is mirrored there. `corners` are each a place, a normal and a place in the picture. Refuses a
+/// triangle with no area, one that turns against its normals, and one with no bark over it
+/// ([`BARK_SHARE_MIN`]).
+fn bark_right(corners: [(Vec3, Vec3, Vec2); 3]) -> Result<(Vec3, bool), &'static str> {
+    let [(a, na, ua), (b, nb, ub), (c, nc, uc)] = corners;
+    let (ab, ac) = (b - a, c - a);
+    let out = ab.cross(ac);
+    if out.dot(na + nb + nc) <= 0.0 {
+        return Err(
+            "give it an area, its corners counter-clockwise seen from where their normals point",
+        );
+    }
+    let (to_b, to_c) = (ub - ua, uc - ua);
+    // Positive where the picture is mirrored: its v runs down.
+    let spanned = to_b.perp_dot(to_c);
+    if spanned.abs() < BARK_SHARE_MIN * out.length() {
+        return Err("spread it over the bark's picture, a metre of bark for a metre of limb");
+    }
+    let right = (ab * to_c.y - ac * to_b.y) / spanned;
+    Ok((right.normalize(), spanned > 0.0))
+}
+
 impl Faces {
+    /// The wood `patches` draw under the bark's `tint`: what the dressing calls `shape`. Refuses a
+    /// shape with no triangle, and what [`Self::patch`] refuses, by its limb's name.
+    fn wood(shape: &str, patches: &[PatchFile], tint: [f32; 4]) -> Result<Self, String> {
+        let mut faces = Self::default();
+        for patch in patches {
+            (faces.patch(patch, tint))
+                .map_err(|error| format!("{shape} wood of {:?}: {error}", patch.limb))?;
+        }
+        if faces.indices.is_empty() {
+            return Err(format!("{shape}: draw the tree's wood"));
+        }
+        Ok(faces)
+    }
+
+    /// `patch` under `tint`, in the bark's lane and tagged to read no hole. Refuses a corner that is
+    /// not finite or whose normal is not unit, a triangle of corners it does not have, what
+    /// [`bark_right`] refuses, and a corner whose triangles run the picture different ways.
+    fn patch(&mut self, patch: &PatchFile, tint: [f32; 4]) -> Result<(), String> {
+        let corners: Vec<(Vec3, Vec3, Vec2)> = (patch.corners.iter())
+            .map(|&(at, normal, uv)| (at.into(), normal.into(), uv.into()))
+            .collect();
+        let sound = |&(at, normal, uv): &(Vec3, Vec3, Vec2)| {
+            at.is_finite() && normal.is_normalized() && uv.is_finite()
+        };
+        if let Some(k) = corners.iter().position(|corner| !sound(corner)) {
+            return Err(format!(
+                "corners[{k}]: author a finite place, a unit normal and a finite place in the bark"
+            ));
+        }
+        let first = u32::try_from(self.positions.len()).expect("a construction's mesh fits u32");
+        // Per corner: the picture's right, summed over its triangles, and whether it is mirrored.
+        let mut frames = vec![(Vec3::ZERO, None); corners.len()];
+        for (k, triangle) in patch.triangles.iter().enumerate() {
+            let [Some(a), Some(b), Some(c)] = triangle.map(|v| corners.get(v as usize).copied())
+            else {
+                return Err(format!("triangles[{k}]: name three of its patch's corners"));
+            };
+            let (right, mirrored) =
+                bark_right([a, b, c]).map_err(|error| format!("triangles[{k}]: {error}"))?;
+            for &v in triangle {
+                let (sum, hand) = &mut frames[v as usize];
+                *sum += right;
+                if hand
+                    .replace(mirrored)
+                    .is_some_and(|other| other != mirrored)
+                {
+                    return Err(format!(
+                        "corners[{v}]: the bark is mirrored on one side of it alone; split it"
+                    ));
+                }
+            }
+            self.indices.extend(triangle.map(|v| first + v));
+        }
+        for (k, ((at, normal, uv), (sum, hand))) in corners.into_iter().zip(frames).enumerate() {
+            let (Some(right), Some(mirrored)) =
+                (sum.reject_from_normalized(normal).try_normalize(), hand)
+            else {
+                return Err(format!(
+                    "corners[{k}]: its triangles run the bark no one way; split it, or drop one no \
+                     triangle names"
+                ));
+            };
+            self.positions.push(at.to_array());
+            self.normals.push(normal.to_array());
+            let hand = if mirrored { -1.0 } else { 1.0 };
+            self.tangents.push(right.extend(hand).to_array());
+            self.uvs.push(uv.to_array());
+            self.packs.push([BARK_LANE, 0.0]);
+            self.colors.push(tint);
+        }
+        Ok(())
+    }
+
     /// One face of outward normal `n`, its corners counter-clockwise seen from outside, drawn with
     /// its element's `look` ([`tangent`]) in `skin`; drawn `offset` from where it is (asset
     /// frame) while framed where it is, so a piece keeps the wall's bricks. `tag` is the hole
@@ -762,13 +915,82 @@ fn hull_skin(kind: &ConstructionKind, e: usize, n: Vec3, corners: &[Vec3]) -> Sk
     }
 }
 
-/// The construction's mesh in its own frame at authored size (module doc): every element and the crown.
+/// A whole construction's mesh in its own frame at authored size (module doc): every element and the
+/// crown, or the near shape of a kind that grows twigs.
 pub(crate) fn mesh(kind: &ConstructionKind) -> Mesh {
+    if let Crown::Twigs {
+        tint, kites, wood, ..
+    } = &kind.dressing.crown
+    {
+        return grown(&wood.near, kites, *tint);
+    }
     let mut faces = Faces::default();
     for e in 0..kind.layout.element_blocks.len() {
         faces.element(kind, e, &ElementLook::of(kind, e));
     }
     faces.mesh()
+}
+
+/// `wood` under every one of `kites` in `tint`.
+fn grown(wood: &Faces, kites: &[Kite], tint: [f32; 4]) -> Mesh {
+    let mut faces = wood.clone();
+    for kite in kites {
+        faces.kite(kite, tint, Vec3::ZERO);
+    }
+    faces.mesh()
+}
+
+/// The two shapes a kind that grows twigs draws while it stands whole, on its [`View`], whose
+/// `Mesh3d` is one of them ([`select_shapes`]).
+#[derive(Component, Debug, Clone)]
+pub(crate) struct Shapes {
+    near: Handle<Mesh>,
+    far: Handle<Mesh>,
+    /// [`Wood::gap_m`].
+    gap_m: f32,
+    /// The box of what the near one draws, construction frame, `(min, max)`.
+    bounds: (Vec3, Vec3),
+}
+
+impl Shapes {
+    /// Those of `kind`, whose [`mesh`] is `near`; `None` for a kind that draws one at every distance.
+    pub(crate) fn of(
+        kind: &ConstructionKind,
+        near: &Handle<Mesh>,
+        meshes: &mut Assets<Mesh>,
+    ) -> Option<Self> {
+        let Crown::Twigs {
+            tint, kites, wood, ..
+        } = &kind.dressing.crown
+        else {
+            return None;
+        };
+        let limbs = (wood.near.positions.iter()).map(|&at| Vec3::from_array(at));
+        let twigs = kites
+            .iter()
+            .flat_map(|kite| kite.card.corners.iter().copied());
+        Some(Self {
+            near: near.clone(),
+            far: meshes.add(grown(&wood.far, kites, *tint)),
+            gap_m: wood.gap_m,
+            bounds: (limbs.chain(twigs))
+                .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| {
+                    (lo.min(p), hi.max(p))
+                }),
+        })
+    }
+
+    /// The one to draw for `view` from `eye`, construction frame: the far one from where the gap
+    /// between them fits the view's budget at the nearest point of the tree's box.
+    fn seen(&self, view: ViewProfile, eye: Vec3) -> &Handle<Mesh> {
+        let (lo, hi) = self.bounds;
+        let nearest_m = eye.distance(eye.clamp(lo, hi));
+        if nearest_m < view.switch_distance_m(self.gap_m, 0.0) {
+            &self.near
+        } else {
+            &self.far
+        }
+    }
 }
 
 /// Per element, the faces a construction last drew of it and what it drew them from: `None` for
@@ -1286,7 +1508,8 @@ impl SurfaceStores<'_> {
 /// mesh, its material (its own while a hole shows, module doc) and its cracks, all of the shape it
 /// draws itself ([`drawn_shape`]). A view holds a `Mesh3d` exactly while its construction has a
 /// face to draw: a zero-vertex mesh never reaches the renderer (see
-/// [`crate::track::shadow_proxy::ProxySide::mesh`]).
+/// [`crate::track::shadow_proxy::ProxySide::mesh`]). A view with [`Shapes`] holds a mesh of its own
+/// exactly while an element is swapped.
 fn redraw(
     constructions: Query<
         (
@@ -1305,6 +1528,7 @@ fn redraw(
     mut views: Query<
         (
             Entity,
+            Option<&Shapes>,
             Option<&mut Mesh3d>,
             Option<&mut MeshMaterial3d<ConstructionMaterial>>,
             Option<&mut OwnMesh>,
@@ -1319,7 +1543,7 @@ fn redraw(
         let Some(view) = children.iter().find(|child| views.contains(*child)) else {
             continue; // A construction spawned with no view attached has nothing to redraw.
         };
-        let (view, drawn, worn, mut own) = views
+        let (view, shapes, drawn, worn, mut own) = views
             .get_mut(view)
             .expect("the view child was found in this same query");
         let kind = &breakage.kind;
@@ -1332,35 +1556,40 @@ fn redraw(
             }
             (None, _) => {}
         }
+        let whole = shapes.filter(|_| !shape.swapped.contains(&true));
         let mut fresh = Sections::default();
-        let sections = match own.as_deref_mut() {
-            Some(own) => &mut own.sections,
-            None => &mut fresh,
+        let mesh = if let Some(shapes) = whole {
+            Some(shapes.near.clone())
+        } else {
+            let sections = match own.as_deref_mut() {
+                Some(own) => &mut own.sections,
+                None => &mut fresh,
+            };
+            let broken = broken_mesh(kind, &shape, sections);
+            (broken.count_vertices() > 0).then(|| meshes.add(broken))
         };
-        let broken = broken_mesh(kind, &shape, sections);
-        let mesh = (broken.count_vertices() > 0).then(|| meshes.add(broken));
-        match (&mesh, drawn) {
-            (Some(mesh), Some(mut drawn)) => drawn.0 = mesh.clone(),
+        match (mesh, drawn) {
+            (Some(mesh), Some(mut drawn)) => drawn.0 = mesh,
             (Some(mesh), None) => {
-                commands.entity(view).insert(Mesh3d(mesh.clone()));
+                commands.entity(view).insert(Mesh3d(mesh));
             }
             (None, Some(_)) => {
                 commands.entity(view).remove::<Mesh3d>();
             }
             (None, None) => {}
         }
-        match own {
-            Some(own) => {
-                if let Some(child) = own.cracks {
-                    commands.entity(child).despawn();
-                }
-            }
-            None => {
-                commands.entity(view).insert(OwnMesh {
-                    cracks: None,
-                    sections: fresh,
-                });
-            }
+        if let Some(child) = own.as_ref().and_then(|own| own.cracks) {
+            commands.entity(child).despawn();
+        }
+        if whole.is_some() {
+            commands.entity(view).remove::<OwnMesh>();
+            continue; // A joint cracks only with its elements swapped.
+        }
+        if own.is_none() {
+            commands.entity(view).insert(OwnMesh {
+                cracks: None,
+                sections: fresh,
+            });
         }
         let child = crack_mesh(kind, &shape, crate::vfx::construction_cracks())
             .zip(surfaces.look.as_ref())
@@ -1380,6 +1609,27 @@ fn redraw(
             }
         });
     }
+}
+
+/// Give each whole tree the one of its [`Shapes`] the player's view asks for. The eye is the declared
+/// [`PlayerView`]'s, as for the belts (`crate::track::link_view`): one mesh serves every view of a
+/// frame, its shadows' too. A tree that draws a mesh of its own is not asked about.
+fn select_shapes(
+    view: Res<ViewProfile>,
+    eyes: Query<&GlobalTransform, With<PlayerView>>,
+    mut trees: Query<(&Shapes, &GlobalTransform, &mut Mesh3d), Without<OwnMesh>>,
+) -> Result<(), BevyError> {
+    let Ok(eye) = eyes.single() else {
+        return Err(ViewError::resolving(eyes.iter().count()).into());
+    };
+    for (shapes, at, mut drawn) in &mut trees {
+        let eye = at.affine().inverse().transform_point3(eye.translation());
+        let seen = shapes.seen(*view, eye);
+        if drawn.0 != *seen {
+            drawn.0 = seen.clone();
+        }
+    }
+    Ok(())
 }
 
 /// Dress a fallen group's entity (the body offline, its carrier on a replica) with its chunks'
@@ -1740,6 +1990,18 @@ pub(crate) fn plugin(app: &mut App) {
                 .chain()
                 .after(ReplicaSet)
                 .in_set(ViewSet),
+        )
+        .add_systems(
+            PostUpdate,
+            select_shapes
+                // Until a view is declared and measured a tree keeps the near shape it spawned with.
+                .run_if(any_with_component::<PlayerView>)
+                .run_if(resource_exists::<ViewProfile>)
+                // On this frame's eye, a sight's included, which is placed after propagation.
+                .after(TransformSystems::Propagate)
+                .after(crate::camera::GunnerCameraPlaced)
+                // Bevy looks for changed meshes once these have run.
+                .before(AssetEventSystems),
         );
 }
 
@@ -3185,6 +3447,22 @@ pub(crate) mod tests {
     /// Fixture: the places of a kite's corners in the twig picture.
     const KITE_UV: [[f32; 2]; 4] = [[0.25, 1.0], [0.5, 0.5], [0.25, 0.0], [0.125, 0.625]];
 
+    /// Fixture: what a dressing file states of a tree's drawn wood, a triangle near and one far, clear
+    /// of every fixture construction.
+    const WOOD: [&str; 3] = [
+        "gap_m: 0.25",
+        r#"near: [(limb: "trunk", corners: [
+            ((0.0, 0.0, 99.0), (0.0, 0.0, 1.0), (0.0, 0.0)),
+            ((1.0, 0.0, 99.0), (0.0, 0.0, 1.0), (1.0, 0.0)),
+            ((0.0, 1.0, 99.0), (0.0, 0.0, 1.0), (0.0, -1.0)),
+        ], triangles: [(0, 1, 2)])]"#,
+        r#"far: [(limb: "trunk", corners: [
+            ((0.0, 0.0, 99.25), (0.0, 0.0, 1.0), (0.0, 0.0)),
+            ((1.0, 0.0, 99.25), (0.0, 0.0, 1.0), (1.0, 0.0)),
+            ((0.0, 1.0, 99.25), (0.0, 0.0, 1.0), (0.0, -1.0)),
+        ], triangles: [(0, 1, 2)])]"#,
+    ];
+
     /// Fixture: the sRGB of a crown, which no other face of a crowned fixture wears.
     const CROWN_SRGB: Vec3 = Vec3::new(0.2, 0.4, 0.1);
 
@@ -3197,7 +3475,10 @@ pub(crate) mod tests {
             Leaf::Card => format!("Cards({srgb}, cards: [{leaves}])"),
             Leaf::Kite => {
                 let OwnSurface { bark, twigs } = own_surface();
-                format!("Twigs(bark: {bark:?}, picture: {twigs:?}, {srgb}, kites: [{leaves}])")
+                let wood = WOOD.join(", ");
+                format!(
+                    "Twigs(bark: {bark:?}, picture: {twigs:?}, {srgb}, {wood}, kites: [{leaves}])"
+                )
             }
         };
         format!("(skin: {skin}, crown: {crown})")
@@ -3493,9 +3774,9 @@ pub(crate) mod tests {
     }
 
     /// EVERYTHING A KIND WEARS IS STATED BY ITS OWN FILE, OR THE KIND IS REFUSED BEFORE PLAY: a skin or
-    /// a crown without its tint, twigs without their bark or their picture, a tint off the sRGB range,
-    /// and a file that leaves out its skin or its crown are refused naming the field. A default would
-    /// draw a new kind bare, or as another, with nothing said. Colours are fixture data.
+    /// a crown without its tint, twigs without their bark, their picture or their wood, a tint off the
+    /// sRGB range, and a file that leaves out its skin or its crown are refused naming the field. A
+    /// default would draw a new kind bare, or as another, with nothing said. Colours are fixture data.
     #[test]
     fn a_dressing_that_leaves_out_what_its_kind_wears_is_refused() {
         let kind = timber((*shipped_house()).clone());
@@ -3507,21 +3788,28 @@ pub(crate) mod tests {
         let (bark, picture) = (r#"bark: "a""#, r#"picture: "b""#);
         let resolve = |text: &str| Dressing::resolve(text, &kind.asset, &kind.layout);
         resolve(&format!("({skin}, {crown})")).expect("a whole dressing");
+        let wood = WOOD.join(", ");
+        let grown = format!("({skin}, crown: Twigs({bark}, {picture}, {srgb}, {wood}, kites: []))");
+        resolve(&grown).expect("a whole dressing with twigs");
+        for (part, field) in WOOD.iter().zip(["`gap_m`", "`near`", "`far`"]) {
+            let error = resolve(&grown.replace(&format!("{part}, "), "")).unwrap_err();
+            assert!(error.contains(field), "without its {field}: {error}");
+        }
         for (text, field) in [
             (format!("({crown})"), "`skin`"),
             (format!("({skin})"), "`crown`"),
             (format!("(skin: Some(({parts})), {crown})"), "`srgb`"),
             (format!("({skin}, crown: Cards(cards: []))"), "`srgb`"),
             (
-                format!("({skin}, crown: Twigs({bark}, {picture}, kites: []))"),
+                format!("({skin}, crown: Twigs({bark}, {picture}, {wood}, kites: []))"),
                 "`srgb`",
             ),
             (
-                format!("({skin}, crown: Twigs({picture}, {srgb}, kites: []))"),
+                format!("({skin}, crown: Twigs({picture}, {srgb}, {wood}, kites: []))"),
                 "`bark`",
             ),
             (
-                format!("({skin}, crown: Twigs({bark}, {srgb}, kites: []))"),
+                format!("({skin}, crown: Twigs({bark}, {srgb}, {wood}, kites: []))"),
                 "`picture`",
             ),
             (
@@ -3533,7 +3821,7 @@ pub(crate) mod tests {
                 "crown.srgb",
             ),
             (
-                format!("({skin}, crown: Twigs({bark}, {picture}, {bright}, kites: []))"),
+                format!("({skin}, crown: Twigs({bark}, {picture}, {bright}, {wood}, kites: []))"),
                 "crown.srgb",
             ),
         ] {
@@ -3561,6 +3849,17 @@ pub(crate) mod tests {
     /// every furrow across its limb; bark on the timber's lane. The limb is fixture data.
     #[test]
     fn bark_stands_along_its_limb() {
+        let faces = leaning_bark();
+        for (uv, at) in faces.uvs.iter().zip([[0.0, 0.0], [1.0, 0.0], [1.0, -2.0]]) {
+            let (uv, at) = (Vec2::from_array(*uv), Vec2::from_array(at));
+            assert!(uv.abs_diff_eq(at, 1e-6), "{uv} is not {at}");
+        }
+        assert_eq!(faces.packs, [[BARK_LANE, 0.0]; 3]);
+    }
+
+    /// Fixture: a triangle on the side of a hull whose limb leans, a metre across the limb and two
+    /// along it, in bark.
+    fn leaning_bark() -> Faces {
         let mut kind = timber((*shipped_house()).clone());
         let (n, along) = (Vec3::Z, Vec3::new(0.6, 0.8, 0.0));
         let across = along.cross(n);
@@ -3570,11 +3869,201 @@ pub(crate) mod tests {
         let corners = [Vec3::ZERO, across, across + 2.0 * along];
         let bark = Skin::Bark(UNTINTED);
         faces.face(n, &corners, &look, Vec3::ZERO, (0.0, bark));
-        for (uv, at) in faces.uvs.iter().zip([[0.0, 0.0], [1.0, 0.0], [1.0, -2.0]]) {
-            let (uv, at) = (Vec2::from_array(*uv), Vec2::from_array(at));
-            assert!(uv.abs_diff_eq(at, 1e-6), "{uv} is not {at}");
+        faces
+    }
+
+    /// `faces` as a dressing file holds a limb's drawn wood.
+    fn as_patch(faces: &Faces) -> PatchFile {
+        PatchFile {
+            limb: "bough".into(),
+            corners: (faces.positions.iter().zip(&faces.normals).zip(&faces.uvs))
+                .map(|((&at, &normal), &uv)| (at, normal, uv))
+                .collect(),
+            triangles: (faces.indices.chunks(3))
+                .map(|t| [t[0], t[1], t[2]])
+                .collect(),
         }
-        assert_eq!(faces.packs, [[BARK_LANE, 0.0]; 3]);
+    }
+
+    fn drawn_wood(patch: PatchFile) -> Result<Faces, String> {
+        Faces::wood("near", &[patch], UNTINTED)
+    }
+
+    /// DRAWN WOOD WEARS ITS BARK AS A HULL DOES: from the places a file gives its corners in the
+    /// picture come the tangents the hull's own frame has, so the furrows' light falls from one side
+    /// on both and a limb keeps its bark as it breaks. A generator may lay the picture mirrored on one
+    /// side of a limb: its relief then still stands out of the wood. Mutant: v read upward, or a hand
+    /// always 1, which light furrows as ridges.
+    #[test]
+    fn drawn_wood_wears_its_bark_as_a_hull_does() {
+        let hull = leaning_bark();
+        let mut drawn = drawn_wood(as_patch(&hull)).expect("sound wood");
+        let close = |tangents: &[[f32; 4]], sign: f32| {
+            (tangents.iter().zip(&hull.tangents)).all(|(one, other)| {
+                Vec4::from_array(*one).abs_diff_eq(Vec4::from_array(*other) * sign, 1e-5)
+            })
+        };
+        assert!(close(&drawn.tangents, 1.0), "{:?}", drawn.tangents);
+        drawn.tangents.clone_from(&hull.tangents);
+        assert_eq!(drawn, hull);
+        let mut mirrored = as_patch(&hull);
+        for (_, _, uv) in &mut mirrored.corners {
+            uv[0] = -uv[0];
+        }
+        // The picture's right turns about, and its hand with it: its up stays along the limb.
+        let mirrored = drawn_wood(mirrored).expect("a mirrored side is sound");
+        assert!(close(&mirrored.tangents, -1.0), "{:?}", mirrored.tangents);
+    }
+
+    /// WOOD THAT WOULD DRAW BLACK, SMEARED OR WITH A HOLE IS REFUSED BEFORE PLAY, by the bake and by
+    /// every peer, naming its limb and the corner or the triangle. Each case is a sound triangle with
+    /// one fault.
+    #[test]
+    fn wood_that_cannot_be_drawn_is_refused_by_its_limb() {
+        let cases: [(fn(&mut PatchFile), &str); 7] = [
+            (|patch| patch.triangles[0][2] = 3, "triangles[0]: name"),
+            (|patch| patch.corners[1].1 = [0.0, 0.0, 2.0], "corners[1]"),
+            (|patch| patch.corners[2].0[0] = f32::NAN, "corners[2]"),
+            (|patch| patch.triangles[0].swap(0, 1), "counter-clockwise"),
+            (|patch| patch.corners[2].2 = [2.0, 0.0], "bark's picture"),
+            // A corner no triangle names.
+            (|patch| patch.corners.push(patch.corners[0]), "corners[3]"),
+            // A second triangle on the first one's longest side, its picture folded back over that side.
+            (
+                |patch| {
+                    let along = Vec3::new(1.2, 1.6, 0.0).to_array();
+                    patch.corners.push((along, [0.0, 0.0, 1.0], [2.0, -2.0]));
+                    patch.triangles.push([0, 2, 3]);
+                },
+                "mirrored on one side",
+            ),
+        ];
+        for (k, (fault, words)) in cases.into_iter().enumerate() {
+            let mut patch = as_patch(&leaning_bark());
+            fault(&mut patch);
+            let error = drawn_wood(patch).expect_err("a fault");
+            assert!(
+                error.contains("near") && error.contains("\"bough\"") && error.contains(words),
+                "case {k}: {error}"
+            );
+        }
+        let error = Faces::wood("far", &[], UNTINTED).unwrap_err();
+        assert!(error.contains("far"), "{error}");
+    }
+
+    /// Fixture: a kind with one kite, its near mesh and its [`Shapes`] in `world`'s stores.
+    fn grown_tree(world: &mut World) -> (ConstructionKind, Vec<Vec3>, Shapes) {
+        let (kind, firsts) = crowned((*shipped_house()).clone(), Leaf::Kite, &[0]);
+        world.init_resource::<Assets<Mesh>>();
+        let mut meshes = world.resource_mut::<Assets<Mesh>>();
+        let near = meshes.add(mesh(&kind));
+        let shapes = Shapes::of(&kind, &near, &mut meshes).expect("a kind that grows twigs");
+        (kind, firsts, shapes)
+    }
+
+    /// A WHOLE TREE DRAWS ITS FAR SHAPE ONLY WHERE THE DIFFERENCE FITS THE PIXEL BUDGET, IN A SIGHT AS
+    /// OUT OF IT, AND LOSES NO TWIG BY IT. A gunner looks at trees from 500 m through a sight that
+    /// draws them larger: a law of metres would show them the crude shape, and a tree thinner of twigs
+    /// far away would hide a tank from one player and not from the other. The distance is that of the
+    /// tree's box, so a crown over the eye is near. Expected from the angle
+    /// the gap spans; fields, budgets and the pose are fixture data. Mutants: the distance to the
+    /// tree's foot; the far shape without its kites; a broken tree given a whole one's mesh.
+    #[test]
+    fn a_whole_tree_draws_the_shape_its_pixels_ask_for() {
+        use crate::view::ViewFacts;
+        const LINES: f32 = 1440.0;
+        let mut world = World::new();
+        let (_, firsts, shapes) = grown_tree(&mut world);
+        let meshes = world.resource::<Assets<Mesh>>();
+        for shape in [&shapes.near, &shapes.far] {
+            let twigs = leaf_faces(meshes.get(shape).unwrap(), &firsts, Vec3::ZERO);
+            assert_eq!(twigs, [1], "the same kite on both shapes");
+        }
+        let pose = Transform::from_xyz(40.0, 3.0, -70.0).with_rotation(Quat::from_rotation_y(0.7));
+        let (lo, hi) = shapes.bounds;
+        let tree = world
+            .spawn((
+                shapes.clone(),
+                Mesh3d(shapes.near.clone()),
+                GlobalTransform::from(pose),
+            ))
+            .id();
+        let eye = world.spawn((PlayerView, GlobalTransform::IDENTITY)).id();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(select_shapes);
+        // The shape drawn where the gap covers `px` pixels, on the box's middle line.
+        let mut drawn = |world: &mut World, field: f32, budget: f32, px: f32| {
+            let facts = ViewFacts::new(field, LINES).expect("a measured view");
+            world.insert_resource(ViewProfile::of(facts, budget));
+            let off = shapes.gap_m * LINES / (2.0 * (field / 2.0).tan() * px);
+            let at = lo.midpoint(hi).with_x(hi.x + off);
+            let at = GlobalTransform::from_translation(pose.transform_point(at));
+            world.entity_mut(eye).insert(at);
+            schedule.run(world);
+            world
+                .get::<Mesh3d>(tree)
+                .expect("the tree's mesh")
+                .0
+                .clone()
+        };
+        let (bare, sight) = (std::f32::consts::FRAC_PI_4, 0.3);
+        for (field, budget, px, shape) in [
+            (bare, 1.0, 0.99, &shapes.far),
+            (bare, 1.0, 1.01, &shapes.near),
+            (sight, 1.0, 0.99, &shapes.far),
+            (sight, 1.0, 1.01, &shapes.near),
+            (bare, 2.0, 1.98, &shapes.far),
+            (bare, 2.0, 2.02, &shapes.near),
+        ] {
+            assert_eq!(
+                drawn(&mut world, field, budget, px),
+                *shape,
+                "a gap of {px} pixels, {budget} allowed, in a field of {field}"
+            );
+        }
+        let broken = OwnMesh {
+            cracks: None,
+            sections: Sections::default(),
+        };
+        world.entity_mut(tree).insert(broken);
+        assert_eq!(drawn(&mut world, bare, 1.0, 0.1), shapes.near, "left alone");
+    }
+
+    /// A TREE DRAWS HULLS EXACTLY WHILE AN ELEMENT OF IT IS SWAPPED: broken, no drawn wood stands where
+    /// its chunk has gone; stood again by a new record, it shares its kind's mesh with every other
+    /// whole tree and [`select_shapes`] asks about it once more. The swap is ASSUMED fixture state, set
+    /// directly rather than reached by law.
+    #[test]
+    fn a_tree_draws_hulls_only_while_an_element_is_swapped() {
+        let mut world = World::new();
+        let (kind, _, shapes) = grown_tree(&mut world);
+        let near = shapes.near.clone();
+        let whole = Shape::intact(&kind.layout);
+        let root = world
+            .spawn((
+                Breakage::new(std::sync::Arc::new(kind), 3),
+                ShownShape(whole.clone()),
+            ))
+            .id();
+        let view = world
+            .spawn((View, shapes, Mesh3d(near.clone()), ChildOf(root)))
+            .id();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(redraw);
+        // Whether it draws the shared mesh, whether any drawn wood, and whether it is asked about.
+        let mut show = |world: &mut World, shape: &Shape| {
+            world.get_mut::<ShownShape>(root).unwrap().0 = shape.clone();
+            schedule.run(world);
+            let drawn = &world.get::<Mesh3d>(view).expect("it stands").0;
+            let mesh = world.resource::<Assets<Mesh>>().get(drawn).unwrap();
+            let wood = (triangles(mesh).iter().flatten()).any(|corner| corner.z > 98.0);
+            (*drawn == near, wood, world.get::<OwnMesh>(view).is_none())
+        };
+        let mut broken = whole.clone();
+        broken.swapped[0] = true;
+        assert_eq!(show(&mut world, &whole), (true, true, true));
+        assert_eq!(show(&mut world, &broken), (false, false, false));
+        assert_eq!(show(&mut world, &whole), (true, true, true));
     }
 
     /// BARK STAYS ON A SIDE A NEIGHBOUR COVERS IN PART: a limb on a trunk's side strips none of it,
@@ -3631,6 +4120,12 @@ pub(crate) mod tests {
             brings: own_surface(),
             tint: UNTINTED,
             kites: Vec::new(),
+            // Of no reader here: the fixture is broken throughout.
+            wood: Wood {
+                near: Faces::default(),
+                far: Faces::default(),
+                gap_m: 0.0,
+            },
         };
         let wood = 1.0; // The timber's lane.
         for (kind, bark) in [(&**shipped, wood), (&barked, BARK_LANE)] {

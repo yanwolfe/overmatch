@@ -47,6 +47,9 @@ fn run() -> Result<(), construction::BakeError> {
             bytes,
             if unchanged { " (unchanged)" } else { "" },
         );
+        if let Some(dressing) = &spec.dressing {
+            println!("{id}: {}", dressing.drawn());
+        }
     }
     Ok(())
 }

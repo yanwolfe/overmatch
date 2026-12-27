@@ -6,8 +6,8 @@ use crate::construction::{
 use overmatch::construction::schema::substance_density;
 
 /// FIXTURE DATA: a trunk with a bend, a fork of two arms, a bent limb on the trunk's side, and a
-/// twig too thin to be solid on one arm. The colours carry `Taste`: the game's own reader parses
-/// them, and it takes no `Fixture`.
+/// twig too thin to be solid on one arm; each drawn as one triangle, the twig from near alone. The
+/// colours carry `Taste`: the game's own reader parses them, and it takes no `Fixture`.
 pub(in crate::construction) const TREE: &str = r#"(
     id: "fixture",
     grown_by: {"grow.py": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
@@ -37,6 +37,55 @@ pub(in crate::construction) const TREE: &str = r#"(
         (name: "twig", on: Side("left"), rings: [
             ((-0.5, 4.34, 0.2), 0.03), ((-1.2, 4.6, 0.5), 0.01),
         ]),
+    ],
+    near: [
+        (limb: "trunk", corners: [
+            ((-0.3, 0.0, 0.3), (0.0, 0.0, 1.0), (-0.3, 0.0)),
+            ((0.3, 0.0, 0.3), (0.0, 0.0, 1.0), (0.3, 0.0)),
+            ((0.1, 3.2, 0.4), (0.0, 0.0, 1.0), (0.1, -3.2)),
+        ], triangles: [(0, 1, 2)]),
+        (limb: "left", corners: [
+            ((-0.15, 3.2, 0.35), (0.0, 0.0, 1.0), (-0.15, -3.2)),
+            ((0.15, 3.2, 0.35), (0.0, 0.0, 1.0), (0.15, -3.2)),
+            ((-1.0, 6.2, 0.36), (0.0, 0.0, 1.0), (-1.0, -6.2)),
+        ], triangles: [(0, 1, 2)]),
+        (limb: "right", corners: [
+            ((0.04, 3.2, 0.36), (0.0, 0.0, 1.0), (0.04, -3.2)),
+            ((0.36, 3.2, 0.36), (0.0, 0.0, 1.0), (0.36, -3.2)),
+            ((0.9, 4.6, 0.51), (0.0, 0.0, 1.0), (0.9, -4.6)),
+        ], triangles: [(0, 1, 2)]),
+        (limb: "side", corners: [
+            ((0.0, 1.2, 0.1), (0.0, 0.0, 1.0), (0.0, -1.2)),
+            ((0.1, 1.0, 0.1), (0.0, 0.0, 1.0), (0.1, -1.0)),
+            ((1.6, 2.5, 0.45), (0.0, 0.0, 1.0), (1.6, -2.5)),
+        ], triangles: [(0, 1, 2)]),
+        (limb: "twig", corners: [
+            ((-0.51, 4.31, 0.22), (0.0, 0.0, 1.0), (-0.51, -4.31)),
+            ((-0.49, 4.37, 0.22), (0.0, 0.0, 1.0), (-0.49, -4.37)),
+            ((-1.2, 4.6, 0.5), (0.0, 0.0, 1.0), (-1.2, -4.6)),
+        ], triangles: [(0, 1, 2)]),
+    ],
+    far: [
+        (limb: "trunk", corners: [
+            ((-0.3, 0.0, 0.3), (0.0, 0.0, 1.0), (-0.3, 0.0)),
+            ((0.3, 0.0, 0.3), (0.0, 0.0, 1.0), (0.3, 0.0)),
+            ((0.1, 3.2, 0.4), (0.0, 0.0, 1.0), (0.1, -3.2)),
+        ], triangles: [(0, 1, 2)]),
+        (limb: "left", corners: [
+            ((-0.15, 3.2, 0.35), (0.0, 0.0, 1.0), (-0.15, -3.2)),
+            ((0.15, 3.2, 0.35), (0.0, 0.0, 1.0), (0.15, -3.2)),
+            ((-1.0, 6.2, 0.36), (0.0, 0.0, 1.0), (-1.0, -6.2)),
+        ], triangles: [(0, 1, 2)]),
+        (limb: "right", corners: [
+            ((0.04, 3.2, 0.36), (0.0, 0.0, 1.0), (0.04, -3.2)),
+            ((0.36, 3.2, 0.36), (0.0, 0.0, 1.0), (0.36, -3.2)),
+            ((0.9, 4.6, 0.51), (0.0, 0.0, 1.0), (0.9, -4.6)),
+        ], triangles: [(0, 1, 2)]),
+        (limb: "side", corners: [
+            ((0.0, 1.2, 0.1), (0.0, 0.0, 1.0), (0.0, -1.2)),
+            ((0.1, 1.0, 0.1), (0.0, 0.0, 1.0), (0.1, -1.0)),
+            ((1.6, 2.5, 0.45), (0.0, 0.0, 1.0), (1.6, -2.5)),
+        ], triangles: [(0, 1, 2)]),
     ],
     kites: [
         (
@@ -109,6 +158,8 @@ fn every_limb_rests_on_its_bearer_and_holds_by_the_union() {
 fn a_bent_limb_weighs_what_its_round_one_does() {
     let mut tree = grown();
     tree.limbs.truncate(1);
+    tree.near.truncate(1);
+    tree.far.truncate(1);
     tree.kites.clear();
     let (radius, bend, tip) = (0.3, DVec3::new(0.0, 2.0, 0.0), DVec3::new(0.5, 3.5, 0.4));
     tree.limbs[0].rings = [DVec3::ZERO, bend, tip].map(|at| Ring(at, radius)).into();
@@ -142,7 +193,7 @@ fn a_kite_hangs_from_the_solid_limb_that_carries_it() {
 /// fixture with one fault.
 #[test]
 fn limbs_that_cannot_be_laid_are_refused_by_name() {
-    let cases: [(fn(&mut Tree), &[&str]); 12] = [
+    let cases: [(fn(&mut Tree), &[&str]); 15] = [
         // Two arms of one fork cross.
         (
             |tree| limb(tree, "right").rings[1].0.x = -0.9,
@@ -210,6 +261,20 @@ fn limbs_that_cannot_be_laid_are_refused_by_name() {
             |tree| tree.kites[0].limb = "bough".into(),
             &["kites[0]", "bough"],
         ),
+        // It stops a round and is not drawn.
+        (
+            |tree| tree.near.retain(|patch| patch.limb != "side"),
+            &["(side)", "near wood"],
+        ),
+        // Drawn wood names no limb.
+        (
+            |tree| tree.near[4].limb = "bough".into(),
+            &["near[4]", "bough"],
+        ),
+        (
+            |tree| tree.far[0].limb = "bough".into(),
+            &["far[0]", "bough"],
+        ),
     ];
     for (k, (fault, words)) in cases.into_iter().enumerate() {
         let mut tree = grown();
@@ -239,6 +304,77 @@ fn a_limb_that_is_no_chain_of_sections_is_refused_naming_it() {
         assert!(TREE.contains(sound), "the fixture states {sound}");
         let err = Tree::from_ron(&TREE.replace(sound, fault)).unwrap_err();
         assert!(words.iter().all(|word| err.contains(word)), "{err}");
+    }
+}
+
+/// DRAWN WOOD WITH NO TRIANGLE, OR ONE BETWEEN CORNERS IT DOES NOT HAVE, IS REFUSED NAMING ITS LIMB:
+/// the gap is measured over it before the game's own gate reads it. Each case is the fixture's text
+/// with one fault.
+#[test]
+fn drawn_wood_that_is_no_triangles_is_refused_naming_its_limb() {
+    for fault in ["triangles: [(0, 1, 3)]", "triangles: []"] {
+        let err = Tree::from_ron(&TREE.replace("triangles: [(0, 1, 2)]", fault)).unwrap_err();
+        assert!(err.contains("near[0] (trunk): triangles"), "{err}");
+    }
+}
+
+/// THE FAR SHAPE STANDS IN FROM WHERE ITS WORST LIMB NO LONGER SHOWS: the gap is that of the limb that
+/// strays most, in the near shape or the far one, and a limb one of them leaves out counts its own
+/// thickness, all the eye then misses. The game turns the gap into a distance through the player's
+/// sight. Mutants: a mean over the whole tree, which a stout trunk drawn well would hide a lost limb
+/// in; the near wood alone read, past which a far limb may stand in the open; a twig left out that
+/// counts the metre to the next wood, and keeps the near shape past every fight; the greatest
+/// distance of all, which a tip buried in its bearer sets. Fixture: right triangles a trunk of 0.6 m,
+/// an arm of 0.3 m and a twig of 0.06 m are drawn as, the far trunk 0.05 m before the near one.
+#[test]
+fn the_gap_is_that_of_the_limb_that_strays_most() {
+    let sheet = |x: f64, z: f64, leg: f64| {
+        [(0.0, 0.0), (leg, 0.0), (0.0, leg)].map(|(right, up)| DVec3::new(x + right, up, z))
+    };
+    let patch = |limb: &str, faces: &[[DVec3; 3]]| Patch {
+        limb: limb.into(),
+        corners: (faces.iter().flatten())
+            .map(|&at| Corner(at, DVec3::Z, [at.x, -at.y]))
+            .collect(),
+        triangles: (0..faces.len())
+            .map(|k| [3 * k, 3 * k + 1, 3 * k + 2])
+            .collect(),
+    };
+    let (trunk, lone) = (sheet(0.0, 0.0, 1.0), sheet(9.0, 0.0, 1.0));
+    for (case, wood, expected) in [
+        ("a trunk", vec![patch("trunk", &[trunk])], 0.05),
+        (
+            "a twig left out",
+            vec![patch("trunk", &[trunk]), patch("twig", &[lone])],
+            0.06,
+        ),
+        (
+            "an arm left out",
+            vec![patch("trunk", &[trunk]), patch("left", &[lone])],
+            0.3,
+        ),
+        (
+            "a trunk whose tip, 4 % of it, strays",
+            vec![patch("trunk", &[trunk, sheet(9.0, 0.0, 0.2)])],
+            0.05,
+        ),
+        (
+            "a trunk of which a fifth strays",
+            vec![patch("trunk", &[trunk, sheet(9.0, 0.0, 0.5)])],
+            0.6,
+        ),
+    ] {
+        let mut tree = grown();
+        tree.near = wood;
+        tree.far = vec![patch("trunk", &[sheet(0.0, 0.05, 1.0)])];
+        for read in ["near", "far"] {
+            let gap = tree.gap().unwrap();
+            assert!(
+                (gap - expected).abs() < 1e-9,
+                "{case}, in the {read} shape: {gap} m"
+            );
+            std::mem::swap(&mut tree.near, &mut tree.far);
+        }
     }
 }
 

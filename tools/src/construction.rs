@@ -281,7 +281,8 @@ pub fn write(asset: &ConstructionAsset, spec: &str) -> String {
     written(asset, config, spec)
 }
 
-/// The canonical text of `dressing`, baked from the spec file `spec`: RON, one kite per line.
+/// The canonical text of `dressing`, baked from the spec file `spec`: RON, one kite or one limb's
+/// drawn wood per line.
 pub fn write_dressing(dressing: &tree::Dressing, spec: &str) -> String {
     written(dressing, ron::ser::PrettyConfig::new().depth_limit(3), spec)
 }
@@ -333,7 +334,7 @@ fn within_budget(spec: &str, text: &str) -> Result<(), String> {
     Err(format!(
         "{spec}: its bake is {} bytes, over the {BAKED_BYTES_MAX} a construction file may hold; \
          coarsen a cut (a spec's own `pitch_m` or `size_m`, or the buildings' \
-         `spec::BUILDING_PITCH_M` or `spec::TIMBER_PITCH_M`), or grow a tree of fewer kites",
+         `spec::BUILDING_PITCH_M` or `spec::TIMBER_PITCH_M`), or draw a tree in fewer triangles",
         text.len()
     ))
 }
