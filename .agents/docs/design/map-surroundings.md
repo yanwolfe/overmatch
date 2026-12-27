@@ -40,7 +40,7 @@ Where code and prose disagree, the code wins, and the row says so.
 The game loads `assets/maps/hreblyn/`, which `scripts/map/build_map.py` writes from a tracked drawing,
 `scripts/map/hreblyn.toml`. These rows survey the folder it replaces, which the game can no longer
 load: a map needs a `surface.ron` with its ground's texture arrays, and a `view/sky.ron` that states the
-exposure, the curve, the haze and the ground's weather, and this one has none of them.
+exposure, the contrast, the haze and the ground's weather, and this one has none of them.
 
 | File | Producer | Read by | Class | Evidence |
 |---|---|---|---|---|
@@ -209,12 +209,14 @@ sampled for: `(c.x, c.y, −c.z)` of the cube direction `c`, the inverse of Bevy
 **Brightness.** One number, `sky_intensity_cd_m2`: the `Skybox` brightness and the environment
 intensity (`sky::light_battlefield_views`).
 - Bevy scales the skybox by the view's exposure (`skybox/mod.rs:63-80`).
-- L1b reports the drawn sky's luminance against the lit ground in frame 1. Raising the number also
-  raises the fill; that is the settled trade.
+- It follows from the light a real sky gives level ground at the light's hour: `sky.ron` states the
+  formula.
+- `sky::level_ground_light` is what sun and sky together give level ground. Lifted soil is drawn by it.
 
-**Exposure and curve.** `exposure_ev100` and `curve` in the same file: every colour on the map is
+**Exposure and contrast.** `exposure_ev100` and `contrast` in the same file: every colour on the map is
 chosen through them, so every battlefield view carries both (`sky::expose_battlefield_views`), and a
-view with a stage of its own (the Garage, the pen cam) keeps its own.
+view with a stage of its own (the Garage, the pen cam) keeps its own. The curve is one for the
+battlefield and the Garage, Blender's AgX (`src/curve.rs`).
 
 **Startup cost (ESTIMATE).** About 1.6 M radiance evaluations for the drawn bake, tens of ms before
 clouds. L4b splits it per face over `ComputeTaskPool` if it measures above one frame.
@@ -291,16 +293,17 @@ on the shipped composition.
 
 **Visibility V.**
 - One per-map row in `view/sky.ron`:
-  `visibility_m: (5000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility"))`.
+  `visibility_m: (15000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility"))`.
 - It is the same for every preset, because fog may not vary by preset (#159).
 - V also sets the outland's reach (§3.3), the clump band (§3.5) and the cloud fade (§3.4).
 
 | V | contrast kept at 600 m | at 1 km | at the map diagonal, 2.12 km | outland width 1.25·V |
 |---|---|---|---|---|
 | 3.5 km | 60 % | 42 % | 16 % | 4.4 km |
-| **5 km (default)** | **70 %** | **55 %** | **28 %** | **6.3 km** |
+| 5 km | 70 % | 55 % | 28 % | 6.3 km |
 | 8 km | 80 % | 69 % | 45 % | 10 km |
 | 12 km | 86 % | 78 % | 59 % | 15 km |
+| **15 km (default)** | **89 %** | **82 %** | **66 %** | **19 km** |
 
 DERIVED: e^(−2.996·d/V). Every sightline in the map keeps contrast above the 5 % threshold at any V
 above 2.12 km. The haze softens distance and never hides a tank: no abstract spotting (PRODUCT.md).

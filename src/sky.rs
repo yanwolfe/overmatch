@@ -1,14 +1,15 @@
 //! Client-only, per-map sky admission, sun and analytic environment light.
-//! `sun_light`, `sun_transform` and `level_ground_irradiance_lux` share one admitted sky;
-//! `spawn_sun` is called only behind the world's window guard. The environment is filtered once
-//! and shared by battlefield views, and those that paint their own background draw the sky
+//! `sun_light`, `sun_transform` and `level_ground_light` share one admitted sky, whose file says how a
+//! light is set; `spawn_sun` is called only behind the world's window guard. The environment is filtered
+//! once and shared by battlefield views, and those that paint their own background draw the sky
 //! ([`draw_sky`]) at the fill's one luminance. All of them are drawn at the sky file's exposure and
-//! curve ([`expose_battlefield_views`]), through its haze ([`haze_battlefield_views`]). What the
+//! contrast ([`expose_battlefield_views`]), through its haze ([`haze_battlefield_views`]). What the
 //! weather left on the ground comes with the light ([`ground_weather`]). Each
 //! [`Bake`] holds the sky in world orientation ([`world_direction`]), so its glow lies on the side
 //! the key light comes from. See `.agents/docs/design/map-surroundings.md` for the design.
 
 use std::{
+    f32::consts::TAU,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex},
 };
@@ -22,10 +23,13 @@ use bevy::pbr::generate::{
 use bevy::prelude::*;
 use bevy::render::render_resource::{CachedPipelineState, PipelineCache};
 use bevy::render::sync_world::MainEntity;
+use bevy::render::view::ColorGrading;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::ShaderCacheError;
 use serde::Deserialize;
 
+use crate::checked::Positive;
+use crate::curve::{self, CURVE};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::render_policy::CameraProfile;
 
@@ -46,17 +50,13 @@ struct Lighting {
     sun_elevation_deg: Sourced<f32>,
     /// Sun azimuth, degrees from +X toward +Z.
     sun_azimuth_deg: Sourced<f32>,
-    /// Key-light intensity, lux. DERIVED: level-ground irradiance is illuminance times the sine
-    /// of elevation, so these two tastes jointly determine how bright a flat surface reads.
+    /// The sun's light on a face turned to it, lux, of which each channel keeps its share of `sun_srgb`.
     sun_illuminance_lux: Sourced<f32>,
-    /// Sun colour — a restrained golden-hour warm. Subtle on purpose: this is a legibility change, and
-    /// a strongly orange key would tint the albedo readings the gunner uses to tell surfaces apart.
+    /// Sun colour. A strongly orange key would tint the albedo readings the gunner uses to tell surfaces
+    /// apart.
     sun_srgb: Sourced<[f32; 3]>,
-    /// Fill luminance, cd/m². MEASURED: this analytic sky's cosine-weighted upper hemisphere
-    /// averages 0.41 of its scale. DERIVED example: a 600 cd/m² fill adds 246 cd/m² against the
-    /// roughly 2300 cd/m² diffuse radiance of a 25000 lux key at 17 degrees, about 11 percent.
-    /// The fill keeps shadowed faces legible without erasing the low sun's relief. It also gives
-    /// metals something to reflect: a fully metallic surface has no diffuse response.
+    /// The sky's luminance where a colour below is 1, cd/m². Its light fills the shadows, and gives metals
+    /// something to reflect: a fully metallic surface has no diffuse response.
     sky_intensity_cd_m2: Sourced<f32>,
     sun_debug_distance_m: Sourced<f32>,
     zenith_linear: Sourced<[f32; 3]>,
@@ -68,8 +68,8 @@ struct Lighting {
     /// How bright the battlefield's light is drawn: an exposure value at ISO 100, one stop darker for
     /// each one more.
     exposure_ev100: Sourced<f32>,
-    /// How the last pass lays that light on the screen.
-    curve: Sourced<Curve>,
+    /// How many stops of the curve one stop of that light becomes, from middle grey ([`curve::contrast`]).
+    contrast: Sourced<Positive>,
     /// How far off haze leaves land a twentieth of its contrast, the least an eye tells apart.
     visibility_m: Sourced<f32>,
     /// How wet the ground is, 0 dry to 1 soaked: what the weather before the match left in it. Rain in
@@ -79,15 +79,12 @@ struct Lighting {
     snow_left: Sourced<f32>,
 }
 
-/// The curves a map can choose from. Each is a pipeline of the last pass. There are two for the pick of
-/// the map's light, which is by eye; once it is made, the one no map names is deleted.
-#[derive(Clone, Copy, Debug, Deserialize)]
-enum Curve {
-    TonyMcMapface,
-    /// Blender's, where the Garage is mounted and lays its table in (`garage::curve`). The offline
-    /// game, a direct connection and the sandbox have no Garage, and draw Bevy's own AgX.
-    AgX,
-}
+/// What a view lays its light on the screen with.
+type Exposed = (
+    Option<&'static Exposure>,
+    Option<&'static ColorGrading>,
+    Option<&'static Tonemapping>,
+);
 
 impl Lighting {
     fn load(path: &Path) -> Self {
@@ -159,6 +156,12 @@ impl Lighting {
                 return Err(refuse(field, "author finite channels in [0, 1]"));
             }
         }
+        if data.sun_srgb.0 == [0.0; 3] {
+            return Err(refuse(
+                "sun_srgb",
+                "author a colour; a black sun gives no light",
+            ));
+        }
         Ok(data)
     }
 
@@ -168,17 +171,50 @@ impl Lighting {
         }
     }
 
-    fn curve(&self) -> Tonemapping {
-        match self.curve.0 {
-            Curve::TonyMcMapface => Tonemapping::TonyMcMapface,
-            Curve::AgX => Tonemapping::AgX,
-        }
+    fn contrast(&self) -> ColorGrading {
+        curve::contrast(self.contrast.0)
     }
 
-    /// Whether a view with these is drawn at this light's exposure and curve.
-    fn exposes(&self, exposure: Option<&Exposure>, curve: Option<&Tonemapping>) -> bool {
+    /// Whether a view with these is drawn at this light's exposure and contrast, through the curve.
+    fn exposes(
+        &self,
+        (exposure, contrast, curve): (
+            Option<&Exposure>,
+            Option<&ColorGrading>,
+            Option<&Tonemapping>,
+        ),
+    ) -> bool {
         exposure.is_some_and(|own| own.ev100 == self.exposure().ev100)
-            && curve == Some(&self.curve())
+            && contrast == Some(&self.contrast())
+            && curve == Some(&CURVE)
+    }
+
+    /// The light on level ground under a sun toward `toward_sun`, with nothing in its way.
+    fn level_ground(&self, toward_sun: Vec3) -> GroundLight {
+        // Resolution: rings of equal area round the zenith, and bearings on each. DERIVED: the sum over
+        // them is within 0.03 % of the integral.
+        const RINGS: u32 = 64;
+        const BEARINGS: u32 = 64;
+        let mut sky = Vec3::ZERO;
+        for ring in 0..RINGS {
+            let up = (ring as f32 + 0.5) / RINGS as f32;
+            let out = (1.0 - up * up).sqrt();
+            for bearing in 0..BEARINGS {
+                let (sin, cos) = (TAU * bearing as f32 / BEARINGS as f32).sin_cos();
+                let from = Vec3::new(out * cos, up, out * sin);
+                sky += up * sky_radiance(self, toward_sun, from, Bake::Light);
+            }
+        }
+        let sky = sky * self.sky_intensity_cd_m2.0 * TAU / (RINGS * BEARINGS) as f32;
+        let sun = Color::srgb_from_array(self.sun_srgb.0)
+            .to_linear()
+            .to_vec3();
+        let light = sun * self.sun_illuminance_lux.0 * toward_sun.y + sky;
+        let lux = light.max_element();
+        GroundLight {
+            lux,
+            colour: light / lux,
+        }
     }
 
     /// The air between a view and what it draws. Its colour is the drawn sky's at the horizon away from
@@ -219,8 +255,8 @@ pub(crate) fn ground_weather() -> GroundWeather {
 }
 
 /// Resolution: shadow lookup offset suppresses numerical self-shadowing at grazing incidence.
-/// Shadow normal bias for the sun. Bevy's default (1.8) is tuned for a mid-height light; at 17°
-/// the depth slope across one shadow-map texel grows by `cot(17°)/cot(55°)` ≈ 4.7×, which is
+/// Shadow normal bias for the sun. Bevy's default (1.8) is tuned for a mid-height light; at 14°
+/// the depth slope across one shadow-map texel grows by `cot(14°)/cot(55°)` ≈ 5.7×, which is
 /// exactly the geometry that produces acne (a surface shadowing itself in stripes). This is a
 /// deliberate but conservative nudge — the bias offsets the lookup ALONG the surface normal, so
 /// overshooting detaches contact shadows ("peter-panning", a tank hovering over its own shadow).
@@ -239,11 +275,19 @@ pub(crate) fn sun_light() -> DirectionalLight {
     }
 }
 
-/// The sun's irradiance on level ground, lux: `Lighting::sun_illuminance_lux` times the sine of the sun's
-/// elevation ([`sun_elevation_deg`]). The key light a lit view-only mass shares with the ground it
-/// rose from; the sky's share is not in it.
-pub(crate) fn level_ground_irradiance_lux() -> f32 {
-    LIGHTING.sun_illuminance_lux.0 * sun_elevation_deg().to_radians().sin()
+/// What the sun and the sky together give level ground.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GroundLight {
+    /// Of its strongest channel.
+    pub(crate) lux: f32,
+    /// Each channel's share of that, linear.
+    pub(crate) colour: Vec3,
+}
+
+/// The match's light on level ground, which a lit view-only mass shares with the ground it rose from.
+pub(crate) fn level_ground_light() -> GroundLight {
+    static LIGHT: LazyLock<GroundLight> = LazyLock::new(|| LIGHTING.level_ground(toward_sun()));
+    *LIGHT
 }
 
 /// The sun's elevation, degrees: `Lighting::sun_elevation_deg`, or a capture plan's
@@ -275,7 +319,7 @@ fn shipped_sun() -> Result<Sun, String> {
 struct Sun {
     /// The sun's angular radius, rad: the disc that softens the baked terrain shadow's edge
     /// (`terrain_shadow`). The penumbra is that disc seen past the occluder's edge, so it widens
-    /// with the occluder's distance: DERIVED ±0.25 m of depth at 50 m under the 17° sun, ±0.04 m at
+    /// with the occluder's distance: DERIVED ±0.25 m of depth at 50 m under a 17° sun, ±0.04 m at
     /// 8 m.
     sun_angular_radius_rad: Sourced<f32>,
 }
@@ -352,10 +396,10 @@ impl Bake {
     }
 }
 
-/// The analytic golden-hour sky as LINEAR radiance ratios in `0..1` toward world direction `dir`,
-/// under a sun toward `toward_sun`; the absolute level is `Lighting::sky_intensity_cd_m2`. Deep
-/// blue overhead, warm haze at the horizon, a broad warm glow on the sun's side, and a dim warm
-/// bounce below — the ground half matters as much as the sky half, because it is what keeps the
+/// The analytic sky as LINEAR radiance ratios in `0..1` toward world direction `dir`, under a sun
+/// toward `toward_sun`; the absolute level is `Lighting::sky_intensity_cd_m2`. The zenith's colour
+/// overhead, the haze's at the horizon, a broad glow on the sun's side, and the ground's dim bounce
+/// below — the ground half matters as much as the sky half, because it is what keeps the
 /// underside of a hull and the lower run of track darker than their tops (a uniform environment
 /// would flatten them exactly the way ambient light does).
 fn sky_radiance(look: &Lighting, toward_sun: Vec3, dir: Vec3, bake: Bake) -> Vec3 {
@@ -563,26 +607,18 @@ fn light_battlefield_views(
     }
 }
 
-/// Draw every battlefield view at the map's exposure and through its curve, whatever it was spawned
-/// with: Bevy gives each `Camera3d` a default of both. A view whose profile draws no battlefield
-/// keeps its own.
+/// Draw every battlefield view at the map's exposure and contrast and through the curve, whatever it was
+/// spawned with: Bevy gives each `Camera3d` a default of all three. A view whose profile draws no
+/// battlefield keeps its own.
 fn expose_battlefield_views(
     mut commands: Commands,
-    views: Query<
-        (
-            Entity,
-            Option<&CameraProfile>,
-            Option<&Exposure>,
-            Option<&Tonemapping>,
-        ),
-        With<Camera3d>,
-    >,
+    views: Query<(Entity, Option<&CameraProfile>, Exposed), With<Camera3d>>,
 ) {
-    for (view, profile, exposure, curve) in &views {
-        if draws_battlefield(profile) && !LIGHTING.exposes(exposure, curve) {
+    for (view, profile, exposed) in &views {
+        if draws_battlefield(profile) && !LIGHTING.exposes(exposed) {
             commands
                 .entity(view)
-                .insert((LIGHTING.exposure(), LIGHTING.curve()));
+                .insert((LIGHTING.exposure(), LIGHTING.contrast(), CURVE));
         }
     }
 }
@@ -607,8 +643,9 @@ fn haze_battlefield_views(
 }
 
 /// Whether every battlefield view has the sky's light and haze, or goes without one by ablation, and
-/// the map's exposure and curve; not before there is a view. Light and haze are in the key of every
-/// pipeline the view draws with, and the curve chooses its last pass's, so the warm-up waits for them.
+/// the map's exposure and contrast; not before there is a view. Light and haze are in the key of every
+/// pipeline the view draws with, and contrast and curve choose its last pass's, so the warm-up waits for
+/// them.
 pub(crate) fn settled(
     ablate: Option<Res<crate::render_cost::Ablate>>,
     views: Query<
@@ -616,8 +653,7 @@ pub(crate) fn settled(
             Option<&CameraProfile>,
             Has<EnvironmentMapLight>,
             Has<DistanceFog>,
-            Option<&Exposure>,
-            Option<&Tonemapping>,
+            Exposed,
         ),
         With<Camera3d>,
     >,
@@ -628,8 +664,8 @@ pub(crate) fn settled(
         .filter(|(profile, ..)| draws_battlefield(*profile))
         .peekable();
     views.peek().is_some()
-        && views.all(|(_, lit, hazed, exposure, curve)| {
-            (lit || unlit) && (hazed || clear) && LIGHTING.exposes(exposure, curve)
+        && views.all(|(_, lit, hazed, exposed)| {
+            (lit || unlit) && (hazed || clear) && LIGHTING.exposes(exposed)
         })
 }
 
@@ -774,7 +810,7 @@ mod tests {
     sun_elevation_deg: (17.0, Fixture("a low sun")),
     sun_azimuth_deg: (45.0, Fixture("between two axes")),
     sun_illuminance_lux: (25000.0, Fixture("a clear day")),
-    sun_srgb: ((1.0, 1.0, 1.0), Fixture("white")),
+    sun_srgb: ((1.0, 0.5, 0.0), Fixture("unlike the sky")),
     sky_intensity_cd_m2: (600.0, Fixture("a clear day")),
     sun_debug_distance_m: (100.0, Fixture("any distance")),
     zenith_linear: ((0.2, 0.3, 0.5), Fixture("blue")),
@@ -784,7 +820,7 @@ mod tests {
     glow_exponent: (6, Fixture("a lobe with one peak")),
     glow_strength: (0.6, Fixture("a glow that shows")),
     exposure_ev100: (12.0, Fixture("not Bevy's default")),
-    curve: (AgX, Fixture("not Bevy's default")),
+    contrast: (1.5, Fixture("not Bevy's default")),
     visibility_m: (2000.0, Fixture("a hazy day")),
     ground_wetness: (0.5, Fixture("a damp day")),
     snow_left: (0.5, Fixture("a thaw")),
@@ -839,8 +875,8 @@ mod tests {
             ("glow_exponent", "0"),
             ("glow_strength", "2.0"),
             ("sun_srgb", "(2.0, 0.0, 0.0)"),
+            ("sun_srgb", "(0.0, 0.0, 0.0)"),
             ("exposure_ev100", "NaN"),
-            ("curve", "Reinhard"),
             ("visibility_m", "0.0"),
             ("ground_wetness", "1.1"),
             ("ground_wetness", "NaN"),
@@ -858,9 +894,7 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n");
             let error = Lighting::parse(FILE, &text).unwrap_err();
-            // An unknown curve is refused by the name of its type.
-            let named = error.to_lowercase().contains(field);
-            assert!(error.contains(FILE) && named, "{error}");
+            assert!(error.contains(FILE) && error.contains(field), "{error}");
         }
         let error = Lighting::parse(FILE, SKY).unwrap_err();
         assert!(
@@ -1008,17 +1042,23 @@ mod tests {
         }
     }
 
-    /// Every battlefield view is drawn at the map's exposure and through its curve and haze, which
-    /// every colour on the map is chosen through, whatever the view was spawned with; one that draws a
-    /// stage of its own keeps its own. Mutants: values laid on every 3-D view, or only where one has
+    /// Every battlefield view is drawn at the map's exposure and contrast, through the curve and its haze,
+    /// which every colour on the map is chosen through, whatever the view was spawned with; one that draws
+    /// a stage of its own keeps its own. Mutants: values laid on every 3-D view, or only where one has
     /// none.
     #[test]
     fn a_battlefield_view_is_exposed_as_its_map_says_and_the_garages_keeps_its_own() {
         let look: Lighting = ron::from_str(SKY).unwrap();
         assert_eq!(look.exposure().ev100, look.exposure_ev100.0);
-        assert_eq!(look.curve(), Tonemapping::AgX);
 
-        let own = || (Exposure { ev100: 3.0 }, Tonemapping::Reinhard); // Fixture: no map's.
+        // Fixture: no map's.
+        let own = || {
+            (
+                Exposure { ev100: 3.0 },
+                curve::contrast(crate::checked::of(0.5)),
+                Tonemapping::Reinhard,
+            )
+        };
         let mut app = App::new();
         app.init_resource::<Assets<Image>>().add_plugins(plugin);
         let world = app.world_mut();
@@ -1034,16 +1074,47 @@ mod tests {
             let view = app.world().entity(view);
             (
                 view.get::<Exposure>().map(|exposure| exposure.ev100),
+                view.get::<ColorGrading>().cloned(),
                 view.get::<Tonemapping>().copied(),
                 view.contains::<DistanceFog>(),
             )
         };
-        let (exposure, curve) = (LIGHTING.exposure(), LIGHTING.curve());
-        for view in [sandbox, player, lesson] {
-            assert_eq!(drawn(view), (Some(exposure.ev100), Some(curve), true));
+        let of_the_map = (LIGHTING.exposure(), LIGHTING.contrast(), CURVE);
+        for (view, (exposure, contrast, curve), hazed) in [
+            (sandbox, of_the_map.clone(), true),
+            (player, of_the_map.clone(), true),
+            (lesson, of_the_map, true),
+            (garage, own(), false),
+        ] {
+            let expected = (Some(exposure.ev100), Some(contrast), Some(curve), hazed);
+            assert_eq!(drawn(view), expected);
         }
-        let (exposure, curve) = own();
-        assert_eq!(drawn(garage), (Some(exposure.ev100), Some(curve), false));
+    }
+
+    /// LEVEL GROUND IS LIT BY THE FILE'S SUN AND SKY, each in its colour: what lifted soil is drawn by, so a
+    /// cloud is as bright as the field it rose from, under a grey sky too. The sky's part is worked out by
+    /// hand. Mutants: the sky or the glow left out, its light counted without the sine of its height, the sun
+    /// counted straight on or white.
+    #[test]
+    fn level_ground_is_lit_by_the_files_sun_and_sky() {
+        let look: Lighting = ron::from_str(SKY).unwrap();
+        let toward = sun_direction(look.sun_elevation_deg.0, look.sun_azimuth_deg.0);
+        let light = look.level_ground(toward);
+
+        let [zenith, haze, glow] =
+            [look.zenith_linear.0, look.haze_linear.0, look.glow_linear.0].map(Vec3::from_array);
+        // DERIVED: the integral of `sky_radiance` over the upper half, by the sine of its height. With t the
+        // root of that sine, the sine by 1 - t comes to 1/10, by t to 2/5, by (1 - t)² to 1/30 and by
+        // t (1 - t) to 1/15; the sun's half of a sixth power of the cosine to 5π/16.
+        let glow = (glow / 10.0 - haze / 30.0 - zenith / 15.0) * look.glow_strength.0;
+        let sky = TAU * (haze / 10.0 + zenith * 0.4) + glow * TAU * 5.0 / 32.0;
+        // DERIVED: half of sRGB is 0.2140 of the light.
+        let sun = Vec3::new(1.0, 0.2140, 0.0) * 17.0_f32.to_radians().sin();
+        let expected = sun * look.sun_illuminance_lux.0 + sky * look.sky_intensity_cd_m2.0;
+
+        let off = (light.colour * light.lux / expected - Vec3::ONE).abs();
+        assert!(off.max_element() < 1e-3, "{light:?}, not {expected} lux");
+        assert_eq!(light.colour.max_element(), 1.0, "a palette holds it");
     }
 
     /// Where the light bake's glow lies, which every lit surface relies on: on the side the
@@ -1158,9 +1229,9 @@ mod tests {
         }
     }
 
-    /// The warm-up's rig waits for the light, the haze and the curve: one drawn before them builds
-    /// pipelines no match draws with, and leaves the match's own to it. A view that lights its own stage
-    /// is not waited for, and what is ablated never comes.
+    /// The warm-up's rig waits for the light, the haze, the contrast and the curve: one drawn before them
+    /// builds pipelines no match draws with, and leaves the match's own to it. A view that lights its own
+    /// stage is not waited for, and what is ablated never comes.
     #[test]
     fn the_sky_is_settled_once_every_battlefield_view_has_what_the_map_gives_it() {
         use crate::render_cost::Ablate;
@@ -1175,7 +1246,8 @@ mod tests {
                 Camera3d::default(),
                 CameraProfile::Battlefield,
                 LIGHTING.exposure(),
-                LIGHTING.curve(),
+                LIGHTING.contrast(),
+                CURVE,
             ))
             .id();
         world.init_resource::<Ablate>();
@@ -1190,7 +1262,12 @@ mod tests {
             .entity_mut(view)
             .insert(EnvironmentMapLight::default());
         assert!(settled(&mut world));
-        world.entity_mut(view).insert(Tonemapping::None);
-        assert!(!settled(&mut world), "a curve that is not the map's");
+        world.entity_mut(view).insert(Tonemapping::Reinhard);
+        assert!(!settled(&mut world), "another curve");
+        let twice = crate::checked::of(2.0 * LIGHTING.contrast.0.0);
+        world
+            .entity_mut(view)
+            .insert((CURVE, curve::contrast(twice)));
+        assert!(!settled(&mut world), "a contrast that is not the map's");
     }
 }

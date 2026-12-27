@@ -4,9 +4,8 @@
 //! The choice ([`Garage`]) is the client's alone until it connects, kept between runs in [`FILE`]:
 //! whoever changes it leaves the saving to [`plugin`]. The room is the view of it on a client with a
 //! window: [`building`] stands the walls and the yard before the doors, [`room`] lights the lamps,
-//! [`stand`] sets the picked tank down, [`shade`] darkens the floor under it, [`eye`] looks at it and
-//! walks, and [`curve`] makes the screen's colours of what it sees. The screen's controls are the
-//! matchmaker's (`net::matchmaking`) and `shell_choice`'s.
+//! [`stand`] sets the picked tank down, [`shade`] darkens the floor under it, and [`eye`] looks at it and
+//! walks. The screen's controls are the matchmaker's (`net::matchmaking`) and `shell_choice`'s.
 //! The design: `.agents/scratch/garage-room-2026-12-26.md`.
 
 use std::collections::BTreeMap;
@@ -24,7 +23,6 @@ use crate::spec::TankSpec;
 use crate::tank::shell_load::{LoadFault, ShellLoad};
 
 mod building;
-mod curve;
 mod eye;
 mod room;
 #[cfg(test)]
@@ -55,7 +53,6 @@ pub(crate) fn plugin(app: &mut App) {
     app.add_plugins((
         room::plugin,
         building::plugin,
-        curve::plugin,
         eye::plugin,
         stand::plugin,
         shade::plugin,

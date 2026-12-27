@@ -68,6 +68,7 @@ mod cost;
 /// The controlled tank's crew bar + swap input — a shared piece of the fixed player UI, mounted by
 /// both `GamePlugin` and the sandbox (each scoped to the `Controlled` tank).
 mod crew_ui;
+mod curve;
 pub(crate) mod damage;
 /// The damage cam: the `PenetrationReport` record, the wire that carries it, and the pen cam — the
 /// shipped view of a hit, mounted by both client roots. Its recorder runs in [`SimPlugin`] on the

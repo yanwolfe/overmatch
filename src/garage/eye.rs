@@ -6,19 +6,21 @@
 //! `PlayerView`, so the levels of detail are still chosen for it, and what stands in the Garage opts
 //! out of them.
 
-use bevy::camera::Exposure;
+use bevy::camera::{Exposure, Hdr, RenderTarget};
 use bevy::math::vec2;
 use bevy::prelude::*;
 use bevy::ui::IsDefaultUiCamera;
 use bevy::window::PrimaryWindow;
 
-use super::curve::CURVE;
 use super::room::{self, Walk, in_game};
 use crate::camera::window_view;
+use crate::curve::CURVE;
 use crate::flow::{Flow, FlowScoped};
 use crate::render_policy::CameraProfile;
+use crate::render_scale::NativeResolution;
 use crate::settings::Settings;
 use crate::view::PlayerView;
+use crate::warm_up;
 
 /// Resolution: how far off an edge of the walk a place still counts as on it, metres.
 const ON_THE_WALK: f32 = 1e-3;
@@ -134,7 +136,8 @@ pub(super) fn plugin(app: &mut App) {
                 look.run_if(resource_changed::<Eye>),
                 fit.run_if(in_state(Flow::Lobby)),
             ),
-        );
+        )
+        .add_observer(warm_the_last_pass);
 }
 
 fn bounce(mut images: ResMut<Assets<Image>>, mut commands: Commands) {
@@ -177,6 +180,27 @@ fn open(eye: Res<Eye>, settings: Res<Settings>, bounced: Res<Bounced>, mut comma
             ..default()
         },
         eye.pose(),
+    ));
+}
+
+/// The pass that lays the curve on is a pipeline of its own without a map's contrast, and no specimen in the
+/// player's view asks for that one. So a camera of the Garage does, under the map where nothing of it stands,
+/// and draws nowhere.
+fn warm_the_last_pass(add: On<Add<warm_up::Rig>>, mut commands: Commands) {
+    commands.spawn((
+        Name::new("Garage last pass specimen"),
+        Camera3d::default(),
+        Hdr,
+        CURVE,
+        CameraProfile::Garage,
+        RenderTarget::None { size: UVec2::ONE },
+        NativeResolution,
+        // Bevy skips a camera that clears and has nowhere to draw.
+        Camera {
+            clear_color: ClearColorConfig::None,
+            ..default()
+        },
+        ChildOf(add.entity),
     ));
 }
 

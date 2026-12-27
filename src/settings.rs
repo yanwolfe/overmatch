@@ -217,7 +217,7 @@ impl ShadowCascades {
 ///
 /// # Legacy distance aliases
 ///
-/// DERIVED: at the world's 17° sun, shadows run 3.27× caster height; 100 m relief needs ~327 m.
+/// DERIVED: under a 17° sun, shadows run 3.27× caster height; 100 m relief needs ~327 m.
 /// The 350 m floor avoids cutting ridge shadows off partway through a valley. Legacy 100/150/300 m
 /// values all fall below it; Bevy's stock 150 m envelope is for character-scale scenes.
 ///

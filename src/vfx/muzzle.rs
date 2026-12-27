@@ -238,7 +238,7 @@ pub(super) struct DustPalettes(BTreeMap<[u32; 3], Handle<Image>>);
 
 impl DustPalettes {
     /// The palette of soil of albedo `colour_srgb`: the albedo where the sprite signal is strong
-    /// (the sunlit face), tinted by the key light's linear colour, as Bevy lights the terrain.
+    /// (the sunlit face), in the colour of the light on level ground, as Bevy lights the terrain.
     /// ASSUMED cloud shading: a shadow floor of 0.16 of lit soil, ageing to 0.76 (Y).
     /// These are presentation contrast choices, not measured soil properties. The gain lane
     /// is one: the light's brightness and exposure ride the material.
@@ -250,20 +250,12 @@ impl DustPalettes {
         self.0
             .entry(colour_srgb.map(f32::to_bits))
             .or_insert_with(|| {
-                let albedo = LinearRgba::from(Color::srgb_from_array(colour_srgb));
-                // The world key's colour is constant for the session; only its elevation varies.
-                let sun = crate::sky::sun_light().color.to_linear();
+                let albedo = LinearRgba::from(Color::srgb_from_array(colour_srgb)).to_vec3();
+                let lit = albedo * crate::sky::level_ground_light().colour;
                 gradient_lut(images, |x, y| {
                     let shade = (look().soil_shade.x + look().soil_shade.y * x)
                         * (look().soil_shade.z + look().soil_shade.w * (1.0 - y));
-                    (
-                        LinearRgba::rgb(
-                            albedo.red * sun.red * shade,
-                            albedo.green * sun.green * shade,
-                            albedo.blue * sun.blue * shade,
-                        ),
-                        1.0,
-                    )
+                    (LinearRgba::from_vec3(lit * shade), 1.0)
                 })
             })
             .clone()
@@ -1439,28 +1431,23 @@ mod tests {
         ([texel[0], texel[1], texel[2]], light)
     }
 
-    /// The lit soil texel: linear albedo times the world key light's linear colour, in 8-bit RGB.
+    /// The lit soil texel: linear albedo times the colour of the light on level ground, in 8-bit RGB.
     fn stored_linear(colour_srgb: [f32; 3]) -> [u8; 3] {
-        let albedo = LinearRgba::from(Color::srgb_from_array(colour_srgb));
-        let sun = crate::sky::sun_light().color.to_linear();
-        [
-            albedo.red * sun.red,
-            albedo.green * sun.green,
-            albedo.blue * sun.blue,
-        ]
-        .map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
+        let albedo = LinearRgba::from(Color::srgb_from_array(colour_srgb)).to_vec3();
+        let lit = albedo * crate::sky::level_ground_light().colour;
+        lit.to_array()
+            .map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
     }
 
-    /// Lifted soil is the ground's own, lit by the key light like the ground it rose from: every
-    /// puff's sunlit texel is the lifting ground's albedo times the sun's linear colour;
-    /// its material carries the sun's
-    /// radiance per unit albedo on level ground under the default exposure. Two grounds differing
+    /// Lifted soil is the ground's own, lit like the ground it rose from: every puff's sunlit texel is the
+    /// lifting ground's albedo in the colour of the light on level ground, and its material carries that
+    /// light's strength as radiance per unit albedo under the default exposure. Two grounds differing
     /// only in colour lift differently coloured clouds. A mutant that keeps one shared earth
-    /// palette, drops the sun's colour, or draws the dust unlit, fails. FIXTURE DATA: the shipped table with the base
-    /// ground's colour replaced.
+    /// palette, drops the light's colour, or draws the dust unlit, fails. FIXTURE DATA: the shipped table
+    /// with the base ground's colour replaced.
     #[test]
-    fn each_puff_is_its_grounds_soil_lit_by_the_key_light() {
-        let light = crate::sky::level_ground_irradiance_lux() / std::f32::consts::PI
+    fn each_puff_is_its_grounds_soil_lit_as_the_ground_is() {
+        let light = crate::sky::level_ground_light().lux / std::f32::consts::PI
             * Exposure::default().exposure();
         for colour in [[0.6, 0.5, 0.3], [0.2, 0.25, 0.3]] {
             let mut app = harness_ground(0.0);
@@ -1483,7 +1470,7 @@ mod tests {
                 );
                 assert!(
                     (lit - light).abs() < 1e-4,
-                    "lit at {lit}, the key light is {light}"
+                    "lit at {lit}, the ground at {light}"
                 );
             }
         }

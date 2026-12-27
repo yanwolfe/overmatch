@@ -20,7 +20,7 @@
 //!
 //! 2. **NO SKIRTS.** Full-density borders match vertex-for-vertex at every tile/level pairing:
 //!    no neighbour state, 16 edge-index variants or metre-class curtains casting grid shadows
-//!    under the 17° sun. [`rtin::Rtin::error_pyramid`] enforces borders before extraction; post-
+//!    under a low sun. [`rtin::Rtin::error_pyramid`] enforces borders before extraction; post-
 //!    processing would break restricted-bintree agreement and crack tile interiors.
 //!
 //! 3. **Shared discrete thresholds.** Quantize each level's MEASURED deviation upward to the
@@ -38,7 +38,7 @@
 //!
 //! 1. **Shadows.** `terrain_shadow`'s baked field reads the canonical grid; terrain levels never
 //!    cast into cascades, so LOD cannot move the field. They receive at their own height:
-//!    DERIVED on a flat receiver, δh moves the edge by δh·cot 17° ≈ 3.27 δh.
+//!    DERIVED on a flat receiver under a 17° sun, δh moves the edge by δh·cot 17° ≈ 3.27 δh.
 //!
 //! 2. **Grazing-LOS first-hit slide.** Projected error cannot see motion ALONG a pixel ray. Near
 //!    tangency the intersection satisfies `δt ≈ δh / (d_y − ∇h·d_xz)`, whose denominator goes to

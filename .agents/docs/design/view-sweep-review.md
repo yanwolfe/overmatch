@@ -232,12 +232,12 @@ Subject: the game's rendering and HUD, game state only. The lane starts at main'
 "docs: point the sweep record at the blast-hit keying (#236)".
 
 Both reviewers' sun-colour P2s are **verified**. The regression
-`each_puff_is_its_grounds_soil_lit_by_the_key_light` failed before the fix: MEASURED linear
+`each_puff_is_its_grounds_soil_lit_as_the_ground_is` failed before the fix: MEASURED linear
 8-bit RGB `[81, 55, 19]` versus `[81, 47, 13]` for a synthetic soil under the world key.
-`DustPalettes::palette` now multiplies linear soil albedo by `sun_light`'s linear colour;
-the material still carries irradiance over pi and exposure. Bevy's directional-light
-extraction multiplies the same linear colour by illuminance. This remains a level-ground,
-key-only approximation: sky illumination, terrain shadowing and volumetric scattering are
+`DustPalettes::palette` multiplies linear soil albedo by the linear colour of the light on level
+ground, sun and sky (`sky::level_ground_light`); the material carries that light's strength over pi and
+exposure. Bevy's directional-light extraction multiplies the sun's linear colour by its illuminance too.
+This remains a level-ground approximation: terrain shadowing and volumetric scattering are
 not represented. No camera-distance scale or game-state change was added.
 
 Claude's palette-provenance P3 is **verified**: the shadow and ageing ratios were unlabelled.

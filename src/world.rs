@@ -112,7 +112,7 @@ pub fn plugin(app: &mut App) {
         Startup,
         (crate::terrain_grid::decode_height_grid, spawn_environment).chain(),
     );
-    app.add_plugins(crate::sky::plugin);
+    app.add_plugins((crate::sky::plugin, crate::curve::plugin));
     // The ground material `spawn_environment` builds above. Mounted here rather than in a client
     // composition because `spawn_environment` writes its asset collection on every composition:
     // the plugin's render half is behind the render app, which the dedicated server does not have.
@@ -578,6 +578,7 @@ pub fn ground_distance(spatial: &SpatialQuery, radius: f32, ray: Ray3d, max: f32
 #[cfg(test)]
 mod tests {
     use bevy::camera::CameraProjection;
+    use bevy::core_pipeline::tonemapping::TonemappingLuts;
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
@@ -740,9 +741,10 @@ mod tests {
         (app, rows, expected)
     }
 
-    /// The loading screen waits for every map the ground and the constructions wear
-    /// ([`PresentationLoads`]). The player relies on it: a map left out is a match with no ground, or
-    /// with walls that cannot be seen, until it has loaded.
+    /// The loading screen waits for every map the ground and the constructions wear, and for the table of
+    /// the screen's curve ([`PresentationLoads`]). The player relies on it: a map left out is a match with no
+    /// ground, or with walls that cannot be seen, until it has loaded, and a table that nobody lays is a
+    /// match in Bevy's colours.
     #[test]
     fn the_loading_screen_waits_for_every_map_the_world_wears() {
         let (app, ..) = installed();
@@ -770,7 +772,10 @@ mod tests {
             &secondary.secondary_arm,
             &secondary.twigs,
         ];
-        let worn = primary.into_iter().chain(extensions.map(Handle::clone));
+        let curve = &world.resource::<TonemappingLuts>().agx;
+        let worn = (primary.into_iter())
+            .chain(extensions.map(Handle::clone))
+            .chain([curve.clone()]);
         let loads = &world.resource::<PresentationLoads>().0;
         for map in worn {
             assert!(

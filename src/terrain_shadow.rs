@@ -68,7 +68,7 @@ const RECEIVER_BELOW_SURFACE_M: f32 =
 
 /// How far below a node on level ground its texel keeps a near miss, m (module doc): the deepest
 /// receiver, plus the sun line's drop across one cell diagonal. DERIVED 1.13 m for the shipped
-/// 1.465 m texel under the 17° sun.
+/// 1.465 m texel under a 17° sun.
 pub(crate) fn near_miss_depth(texel_m: f32, tan_elevation: f32) -> f32 {
     RECEIVER_BELOW_SURFACE_M + std::f32::consts::SQRT_2 * texel_m * tan_elevation
 }
