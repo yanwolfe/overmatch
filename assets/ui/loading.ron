@@ -7,7 +7,7 @@
     rim: (0.70, Taste("loading display: how dark the rim of every line and shape is, to read over sky and snow")),
     rim_px: (1.2, Taste("loading display: how far the rim reaches past a line")),
     edge_px: (1.0, Taste("loading display: the outline of an empty place")),
-    empty: (0.30, Taste("loading display: an empty place, quieter than a shell on ground and on black alike")),
+    empty: (0.60, Taste("loading display: an empty place, quieter than a shell on ground and on black alike")),
     word_shade: (0.78, Taste("loading display: how dark the shadow of the text is")),
     word_shade_px: (1.0, Taste("loading display: how far the text's shadow falls, right and down")),
     outside: (
