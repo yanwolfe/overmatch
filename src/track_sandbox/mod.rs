@@ -54,7 +54,7 @@ mod mesh_layers;
 // the belts to climb and push. `pub(crate)`: the track scorecard builds its heap with the yard's
 // own builder.
 pub(crate) mod rubble;
-// Binds glb wheel/sprocket/idler nodes by name and renders suspension travel + belt phase;
+// Binds glb wheel/arm/sprocket/idler nodes by name and renders suspension travel + belt phase;
 // otherwise `articulate_wheels_field` would update state without moving the rendered wheels.
 mod wheel_view;
 // Shared suspension laws and the running gear's geometry. Re-exports preserve submodules'

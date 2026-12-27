@@ -254,8 +254,7 @@ fn commit_drivetrain(
 
 /// The road wheels, placed directly from the terrain FIELD — wheels first, then the belt
 /// wraps them (`ground → wheels → belt`, acyclic; a belt-first order is circular). Probe + easing
-/// live in [`track::wheels`](crate::track::wheels): implicit critically-damped rise, ballistic
-/// fall, deepest of the physics' lateral columns along the lower arc.
+/// live in [`track::wheels`](crate::track::wheels).
 pub(super) fn articulate_wheels_field(
     hull: Query<(&GlobalTransform, &Kind), With<Hull>>,
     field: Res<TerrainField>,

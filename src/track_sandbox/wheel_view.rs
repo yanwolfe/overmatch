@@ -91,7 +91,7 @@ pub(super) enum AuthoredGear<'a> {
 /// What a bound glb node is, with what its pose is derived from.
 #[derive(Clone, Copy)]
 enum GearRole {
-    /// A sprung road wheel: rises and falls with its suspension carrier `station`, rolls on the shoe
+    /// A sprung road wheel: swings with its suspension carrier `station`, rolls on the shoe
     /// faces at its tread's radius (m).
     Road {
         station: Entity,

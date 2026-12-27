@@ -33,7 +33,7 @@ pub(crate) const CENTER_COLUMN_SHARE: f32 = 1.0 - 2.0 * EDGE_COLUMN_SHARE;
 /// built shorter than it is: at this share, each shoe by a two-hundredth of its pitch.
 const LOOP_CLOSURE_SHARE: f32 = 0.005;
 
-/// Which vertical offset the SPRUNG road wheels get before the belt envelope is built. Sprocket and
+/// How high the SPRUNG road wheels stand on their arms when the belt envelope is built. Sprocket and
 /// idler are hull-fixed in every pose.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Pose {
