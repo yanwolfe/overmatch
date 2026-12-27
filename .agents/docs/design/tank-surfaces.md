@@ -149,20 +149,15 @@ CLAIMED with its source in the file: today's RAL Classic approximations, not war
 ## 5. The livery
 
 `assets/<tank>/<tank>.livery.ron`, view-only: `paint` (an sRGB colour and a sheen; perceptual
-roughness is 1 − sheen) and an optional `camouflage` (a pattern key, the metres one repeat spans, up
-to three colours, and the parts it leaves alone, `unpatterned`). A second livery is a data edit: no
-code and no asset change.
+roughness is 1 − sheen), an optional `camouflage` (a pattern key, the metres one repeat spans and up
+to three colours), and `unpatterned`, the parts of this tank no pattern is sprayed on, whatever the
+paint. They stay out of the tank's sheet, which every peer hashes and the server reads. A second
+livery is a data edit: no code and no asset change.
 
 Patterns are shared: `assets/materials/camouflage/<pattern>.ktx2`, a linear RGB mask whose channels
 are the livery's colours' coverage, 0 where the paint shows. `stripes` and `patches` are generated
 in-project (`scripts/visuals/camo_<pattern>.py`, fixed seed, tiling by construction); their look is
 ASSUMED, not a reconstruction of a documented scheme.
-
-**Per-player liveries later.** Players will choose camouflage, so a livery must one day replicate.
-Stage 1 builds nothing for it, and leaves this room: the livery is plain data the client reads, the
-server never does, and the dress (§6) reads the coat made at startup for the tank's kind. A chosen
-livery becomes a component on the tank root that rides the wire; the dress then keys a material on
-(material, patterned, livery) instead of (material, patterned).
 
 ## 6. The tank surface material
 

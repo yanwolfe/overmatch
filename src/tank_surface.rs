@@ -346,12 +346,17 @@ fn shipped_text(file: &str) -> String {
         .unwrap_or_else(|err| panic!("tank surface: {} is unreadable: {err}", full.display()))
 }
 
-/// A kind's livery (`assets/<tank>/<tank>.livery.ron`): the paint, and optionally camouflage.
+/// A kind's livery (`assets/<tank>/<tank>.livery.ron`): the paint, optionally camouflage, and the
+/// parts no pattern is sprayed on.
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Livery {
     paint: Paint,
     camouflage: Option<Camouflage>,
+    /// The painted parts every pattern leaves alone, each with what hangs from it, beside the
+    /// running gear ([`crate::spec::TankSpec::running_gear_nodes`]). They are the tank's, whatever
+    /// it is painted.
+    unpatterned: Vec<String>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -370,9 +375,6 @@ struct Camouflage {
     metres_per_repeat: Sourced<f32>,
     /// The pattern's R, G and B coverage in turn.
     colours: Vec<Sourced<Srgb>>,
-    /// The painted parts the pattern leaves alone, each with what hangs from it, beside the running
-    /// gear, which it always leaves alone ([`crate::spec::TankSpec::running_gear_nodes`]).
-    unpatterned: Vec<String>,
 }
 
 impl Livery {
@@ -384,14 +386,14 @@ impl Livery {
             .unwrap_or_else(|err| panic!("tank surface: {err}"))
     }
 
-    /// Refuse a part the pattern is to leave alone that the view glb `file` does not hold.
+    /// Refuse a part patterns are to leave alone that the view glb `file` does not hold.
     pub(crate) fn verify_parts(&self, document: &gltf::Document, file: &str) {
         let held: HashSet<&str> = document.nodes().filter_map(|node| node.name()).collect();
-        for part in self.camouflage.iter().flat_map(|camo| &camo.unpatterned) {
+        for part in &self.unpatterned {
             assert!(
                 held.contains(part.as_str()),
-                "{file} holds no node {part:?}, which the livery's `camouflage.unpatterned` names; \
-                 correct the name there or remove it"
+                "{file} holds no node {part:?}, which the livery's `unpatterned` names; correct the \
+                 name there or remove it"
             );
         }
     }
@@ -1217,7 +1219,7 @@ fn coat(
         }
         CamouflageCoat {
             unpatterned: (sheet.running_gear_nodes().map(str::to_owned))
-                .chain(camouflage.unpatterned.iter().cloned())
+                .chain(livery.unpatterned.iter().cloned())
                 .collect(),
             colours,
             repeats_per_metre: 1.0 / camouflage.metres_per_repeat.0,
@@ -1541,7 +1543,7 @@ mod tests {
             Livery::parse(&format!(
                 r##"(paint: (colour: ("#9A8952", Fixture("fixture")), sheen: ({sheen}, Fixture("fixture"))),
                     camouflage: Some((pattern: "p", metres_per_repeat: ({repeat}, Fixture("fixture")),
-                    colours: [{colours}], unpatterned: [])))"##
+                    colours: [{colours}])), unpatterned: [])"##
             ))
         };
         assert!(livery("0.1", "4.0", 2).is_ok());
@@ -1558,7 +1560,7 @@ mod tests {
             );
         }
         let plain = Livery::parse(
-            r##"(paint: (colour: ("#9A8952", Fixture("fixture")), sheen: (0.1, Fixture("fixture"))), camouflage: None)"##,
+            r##"(paint: (colour: ("#9A8952", Fixture("fixture")), sheen: (0.1, Fixture("fixture"))), camouflage: None, unpatterned: [])"##,
         )
         .expect("a livery without camouflage parses");
         assert!(plain.camouflage.is_none());
@@ -2032,7 +2034,7 @@ mod tests {
         let text = format!(
             r##"(paint: (colour: ("#9A8952", Fixture("fixture")), sheen: (0.1, Fixture("fixture"))),
                 camouflage: Some((pattern: "p", metres_per_repeat: (4.0, Fixture("fixture")),
-                colours: [("#808080", Fixture("fixture"))], unpatterned: ["{part}"])))"##
+                colours: [("#808080", Fixture("fixture"))])), unpatterned: ["{part}"])"##
         );
         Livery::parse(&text).expect("the fixture livery parses")
     }
