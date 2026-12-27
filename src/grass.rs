@@ -100,6 +100,10 @@ struct Grown {
 
 /// The played map's straw, where the world stands on that map's own land; no other land has any, nor has a
 /// map whose picture shows none.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the last of them is the pricing lever, which goes when it has reported"
+)]
 fn read(
     painted: Res<GroundField>,
     grid: Option<Res<HeightGrid>>,
@@ -108,8 +112,10 @@ fn read(
     tiles: Query<&MeshMaterial3d<TerrainMaterial>>,
     grounds: Res<Assets<TerrainMaterial>>,
     images: Res<Assets<Image>>,
+    ablate: Option<Res<crate::render_cost::Ablate>>,
 ) -> Option<Grown> {
-    if !painted.is_the_maps() {
+    let ablate = ablate.as_deref().copied().unwrap_or_default();
+    if !painted.is_the_maps() || ablate.terrain.grass {
         return None;
     }
     let (grid, manifest) = grid
@@ -128,7 +134,10 @@ fn read(
         .expect("the ground holds its picture of the straw");
     let started = Instant::now();
     let look = Look::shipped();
-    let says = Says::load(&crate::assets::asset_root(), &look);
+    let mut says = Says::load(&crate::assets::asset_root(), &look);
+    if ablate.grass_fourfold {
+        says.fourfold();
+    }
     let land = Land {
         grid: &grid,
         ground: &painted,

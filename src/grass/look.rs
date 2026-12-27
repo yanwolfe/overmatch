@@ -229,6 +229,13 @@ impl Says {
             })
     }
 
+    /// Four tufts for each: how the pricing (`scripts/perf/run-grass-pricing.sh`) tells what one costs.
+    pub(super) fn fourfold(&mut self) {
+        for per_m2 in [&mut self.tall_per_m2, &mut self.short_per_m2] {
+            per_m2.0.0 *= 4.0;
+        }
+    }
+
     fn parse(file: &str, text: &str, look: &Look) -> Result<Self, String> {
         let says: Self = from_shipped_str(file, text)?;
         let gains: f32 = look.bunches.height.0.iter().map(|gain| gain.0).sum();

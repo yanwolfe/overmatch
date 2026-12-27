@@ -443,6 +443,8 @@ pub(crate) struct TerrainAblate {
     pub snow: bool,
     /// Defines `TERRAIN_BASE_ONLY`: the base pack draws everywhere, whatever the mask paints.
     pub base_only: bool,
+    /// Defines `TERRAIN_NO_GRASS`: the ground paints no straw. No tufts stand either ([`crate::grass`]).
+    pub grass: bool,
 }
 
 impl From<&TerrainBlend> for TerrainAblate {
@@ -473,6 +475,7 @@ impl MaterialExtension for TerrainBlend {
                 (ablate.wet, "TERRAIN_NO_WET"),
                 (ablate.snow, "TERRAIN_NO_SNOW"),
                 (ablate.base_only, "TERRAIN_BASE_ONLY"),
+                (ablate.grass, "TERRAIN_NO_GRASS"),
             ] {
                 if removed {
                     fragment.shader_defs.push(def.into());

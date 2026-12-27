@@ -817,7 +817,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     look = snowy_ground(look, place);
 }
 
-{
+@if(!TERRAIN_NO_GRASS) {
     // The straw that no tuft stands for. It is dry on any soil, and lit as the ground's plane is. The prints
     // press it flat.
     let to_eye = view_bindings::view.world_position - in.world_position.xyz;

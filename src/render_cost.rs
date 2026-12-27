@@ -62,6 +62,8 @@
 //!   of the ground's look out of the terrain shader, and `terrain_layers` draws the base pack
 //!   everywhere, whatever the mask paints, all through shader defs on the terrain material
 //!   (`terrain_blend::TerrainAblate`; `scripts/perf/run-terrain-pricing.sh`); the picture changes.
+//!   `terrain_grass` stands no straw and has the ground paint none, and `grass_fourfold` stands four times
+//!   as many tufts (`grass`; `scripts/perf/run-grass-pricing.sh`).
 //!   `terrain-casters`, `construction-casters`, `tank-casters` suppress only casting
 //!   through render policy; receivers and main-view geometry retain their roles.
 //! * `SPIKE_SHADOW_FILTER=gaussian|hardware|temporal`, `SPIKE_SHADOW_SPLITS=<metres,...>` and
@@ -121,6 +123,8 @@ pub(crate) struct Ablate {
     inset_bloom: bool,
     /// The terrain material's shader-def levers; read when `world` builds the material.
     pub(crate) terrain: TerrainAblate,
+    /// Four tufts for each of the map's.
+    pub(crate) grass_fourfold: bool,
 }
 
 impl Ablate {
@@ -150,6 +154,8 @@ impl Ablate {
                 "terrain_wet" => ablate.terrain.wet = true,
                 "terrain_snow" => ablate.terrain.snow = true,
                 "terrain_layers" => ablate.terrain.base_only = true,
+                "terrain_grass" => ablate.terrain.grass = true,
+                "grass_fourfold" => ablate.grass_fourfold = true,
                 unknown => return Err(RenderControlError::Ablation(unknown.to_owned())),
             }
         }
@@ -206,7 +212,7 @@ impl std::fmt::Display for RenderControlError {
             Self::Ablation(value) => (
                 "SPIKE_ABLATE",
                 value,
-                "bloom, env_light, sky, fog, depth_prepass, ui, terrain-casters, construction-casters, tank-casters, inset_half, inset_masks, inset_bloom, terrain_patches, terrain_furrows, terrain_wet, terrain_snow or terrain_layers",
+                "bloom, env_light, sky, fog, depth_prepass, ui, terrain-casters, construction-casters, tank-casters, inset_half, inset_masks, inset_bloom, terrain_patches, terrain_furrows, terrain_wet, terrain_snow, terrain_layers, terrain_grass or grass_fourfold",
             ),
         };
         write!(f, "{name}={value:?}: expected {expected}")
@@ -889,6 +895,13 @@ mod tests {
                 "terrain_layers",
                 TerrainAblate {
                     base_only: true,
+                    ..none
+                },
+            ),
+            (
+                "terrain_grass",
+                TerrainAblate {
+                    grass: true,
                     ..none
                 },
             ),
