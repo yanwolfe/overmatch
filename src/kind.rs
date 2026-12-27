@@ -14,7 +14,7 @@ use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 
 use crate::bake::{
-    CertifiedAsset, Check, Finding, Severity, Stage, Subject, TankBlueprint, certify_asset, render,
+    Check, Finding, Severity, Stage, Subject, TankAsset, TankBlueprint, read_asset, render,
 };
 use crate::ballistics::spall_cone::{BurstFields, ConeShape};
 use crate::damage_cam::wire::ShotVocabulary;
@@ -137,7 +137,7 @@ impl Kind {
         let mut sheet = self.sheet().clone();
         edit(&mut sheet);
         let model = member_path(&crate::assets::asset_root(), self.id(), TrioMember::Sim);
-        let asset = crate::bake::certify_sheet(&model, sheet, &SubstanceRegistry::shipped())?;
+        let asset = crate::bake::read_model(&model, sheet, &SubstanceRegistry::shipped())?;
         Self::build(self.id(), &model, asset)
     }
 
@@ -165,7 +165,8 @@ impl Kind {
     }
 
     /// Read the kind `id` from its folder under `root` and its embedded `sheet`. The certificate
-    /// comes first: nothing is measured off a model it does not vouch for. That model is the sim
+    /// comes first: nothing is measured off a model it does not vouch for, and its word stands for
+    /// the shells, whose proof is the asset door's alone (ADR-0035). That model is the sim
     /// artifact (ADR-0035), the one file the server and the clients all open, so every peer walks
     /// and drives on the same accessor bytes.
     fn read(
@@ -177,13 +178,13 @@ impl Kind {
         certificate::verify_member(&certificate::load(root, id), root, id, TrioMember::Sim);
         let model = member_path(root, id, TrioMember::Sim);
         let asset =
-            crate::provenance::with_shipped_policy(|| certify_asset(&model, sheet, substances))?;
+            crate::provenance::with_shipped_policy(|| read_asset(&model, sheet, substances))?;
         Self::build(id, &model, asset)
     }
 
     /// Every part of a kind, each from the ones before it: the aim chain's gate, running gear
     /// measured off `model`, drivetrain on the measured radii, support law, body.
-    fn build(id: &str, model: &Path, asset: CertifiedAsset) -> Result<Self, Vec<Finding>> {
+    fn build(id: &str, model: &Path, asset: TankAsset) -> Result<Self, Vec<Finding>> {
         let blueprint = TankBlueprint::new(folder_file(id, folders::SHEET), asset);
         let refused = |check: &'static Check, fault: String, repair: &str| {
             let sheet = Subject::spec(Path::new(&blueprint.file));
@@ -566,7 +567,7 @@ mod tests {
         let kind = fixture();
         let model = member_path(&crate::assets::asset_root(), kind.id(), TrioMember::Sim);
         let (sheet, substances) = (kind.sheet().clone(), SubstanceRegistry::shipped());
-        let mut asset = crate::bake::certify_sheet(&model, sheet, &substances)
+        let mut asset = crate::bake::read_model(&model, sheet, &substances)
             .unwrap_or_else(|findings| panic!("{}", render(&findings)));
         let gunner = (kind.sheet().gunner.as_ref()).expect("a shipped tank has a gunner");
         let yaw = asset.geometry.by_name[&gunner.yaw];

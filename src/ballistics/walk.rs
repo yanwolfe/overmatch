@@ -108,10 +108,10 @@ pub struct PrimitiveKey {
 /// drops by two, the other by one, and no rule over `t`, normals or triangle valence can tell them
 /// apart. Every such rule that shipped erased armour on some legal mesh.
 ///
-/// The identity is not invented here. `bake::manifold_gate` builds the edge-connected components to
-/// prove closure and outward winding per island; the shell id is those components, published
-/// instead of discarded. Edge-connected, deliberately: two legal shells may touch at one welded
-/// VERTEX (§13.7's islands), and vertex components would merge them back into one ambiguous name.
+/// The identity is not invented here: it is the edge-connected component `bake::manifold_gate`
+/// proves closure and outward winding of. Edge-connected, deliberately: two legal shells may touch
+/// at one welded VERTEX (§13.7's islands), and vertex components would merge them back into one
+/// ambiguous name.
 ///
 /// EPHEMERAL, AND DELIBERATELY NOT A WIRE IDENTITY. Two of its three fields are Bevy entities,
 /// allocated per world, and the third is dense in the bake's own triangle order — so an exporter
@@ -1016,11 +1016,10 @@ pub(super) fn last_exit(hits: &[FaceHit]) -> Option<f64> {
 /// alternation is required rather than assumed, and the first crossing that disproves it is named
 /// ([`WalkError::UnexpectedEntry`]) instead of counted.
 ///
-/// The bake certifies embedding over the surface (`bake::embedding`), so alternation is a
-/// redundant runtime backstop rather than the only guard: a shell that could disprove it never
-/// reaches the world. It is checked in every build because a live collider is not the buffer the bake
-/// judged — a pose, a scale or a collider swap can still put a ray somewhere the certificate does
-/// not cover.
+/// The asset door certifies embedding over the surface (`bake::embedding`), so alternation is a
+/// runtime backstop rather than the only guard. It is checked in every build because a live collider
+/// is not the buffer the door judged — a pose, a scale or a collider swap can still put a ray
+/// somewhere the certificate does not cover.
 struct Field {
     /// Per open shell: where its presence opened.
     open: BTreeMap<ShellKey, f64>,

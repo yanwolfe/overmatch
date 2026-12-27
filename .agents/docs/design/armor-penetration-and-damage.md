@@ -1847,7 +1847,7 @@ skid's deflection and speed loss. Witness stations have no material surface law.
 1. **All-hits collection** along the segment (not first-hit) — parry's double-sided triangles
    guarantee every crossing is seen.
 2. **Pairing per CERTIFIED SURFACE, into `[enter, exit]` intervals.** Every crossing names the
-   closed shell it came from (§13.6's manifold gate publishes its own edge-connected components)
+   closed shell it came from (the edge-connected components §13.6's manifold gate proves closed)
    and the welded FEATURE the ray met — a triangle interior, a welded edge, or a welded vertex.
    Both are exact and neither is a tolerance:
    - **Identity is the dedup rule.** Claims are the same crossing when they name one contact of one
@@ -1870,7 +1870,7 @@ skid's deflection and speed loss. Witness stations have no material surface law.
      no order between them and no thickness to charge.
    - **Occupancy is a boolean and alternation is required.** A certified shell is entered from
      outside and left from inside; a second entry is a violated certificate, not a deeper winding,
-     and it is named. Embedding — no self-intersection within one shell — is proven at the bake
+     and it is named. Embedding — no self-intersection within one shell — is proven at the asset door
      (§13.6), so this is a backstop against a live collider drifting from the buffer that was
      certified, not the only guard.
    - Identity survives the RESTART: a corridor resuming inside material declares which *shells* it
@@ -2114,7 +2114,7 @@ Enforced mechanically, not by eyeball:
   test per connected shell, on every substance primitive (classifier precedent 2026-08-07 — the gate
   keys off the material, not a name). Welding, degeneracy, closure, winding and signed volume are all
   judged on the authored buffer, and its edge-connected components ARE the surface identity §13.4
-  pairs on, published rather than discarded.
+  pairs on. The asset door proves it, not a start (ADR-0035).
 - **Embedding, per shell, unconditionally.** Closure says a shell has an inside; embedding says the
   ray that enters it leaves it. For every same-shell triangle pair whose closed AABBs overlap, the
   exact intersection `I` must lie inside the feature `F` the two DECLARE they share — their common

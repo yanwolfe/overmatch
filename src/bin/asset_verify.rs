@@ -1,7 +1,8 @@
 //! `asset_verify <id>.glb` — the consumer contract at the command line.
 //!
-//! A thin adapter over `overmatch::verify_asset`: the same implementation the runtime bake runs at
-//! startup and CI runs over every committed pair. The spec sheet is the model's sibling
+//! A thin adapter over `overmatch::verify_asset`, which CI also runs over every committed pair: the
+//! laws the game reads a tank under at startup and those it leaves to this proof (ADR-0035). The
+//! spec sheet is the model's sibling
 //! `<id>.tank.ron`, derived mechanically, so the model names the whole pair.
 //!
 //! `--canon <id>.tank.ron` is the other direction: it writes `overmatch::canon_lists`' one JSON

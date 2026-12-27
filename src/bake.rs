@@ -12,6 +12,7 @@ use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
+use crate::ballistics::BallisticSurfaces;
 use crate::kind::Kind;
 use crate::spec::{NodeReference, NodeRole, TankSpec};
 use crate::substances::{Matter, SubstanceRegistry};
@@ -172,9 +173,6 @@ pub(crate) struct MeshGeometry {
     /// because glTF splits a mesh by material and §13.7 authors a mixed-substance part as one object
     /// holding one closed shell per substance region (the Tiger road wheel: `MildSteel` bodies + `Rubber` rims in one object).
     pub substance: Option<PrimitiveSubstance>,
-    /// What [`manifold_gate`] proved about this primitive, and the identities it proved it with.
-    /// `None` for a non-substance primitive, which is not armour and is never walked.
-    pub certificate: Option<ShellCertificate>,
     /// Built on first use; later spawns clone the [`Collider`], sharing its shape.
     pub colliders: ColliderCache,
 }
@@ -186,20 +184,6 @@ pub(crate) struct MeshGeometry {
 pub(crate) struct ColliderCache {
     trimesh: std::sync::OnceLock<Collider>,
     hulls: std::sync::OnceLock<Option<Vec<Collider>>>,
-}
-
-/// Shell identities for §13.4 pairing. Without them, coincident shells of one primitive and duplicate
-/// claims of one shell present the same three numbers to the collector, leaving pairing ambiguous.
-#[derive(Debug)]
-pub(crate) struct ShellCertificate {
-    /// Which closed shell each triangle belongs to, index-aligned with `indices.chunks_exact(3)` —
-    /// the gate's own edge-connected components, dense and in first-triangle order. Shared with
-    /// every spawned collider's [`crate::ballistics::BallisticSurfaces`].
-    pub shells: Arc<[u32]>,
-    /// The WELDED vertex id of each triangle corner. Two triangles meeting at a welded edge or
-    /// vertex name it with the same two numbers however their own index buffers spell it, which is
-    /// what lets the collector canonicalize a whole fan onto one contact.
-    pub corners: Arc<[[u32; 3]]>,
 }
 
 /// A ballistic primitive's substance, resolved against the registry at extraction so the walk never
@@ -217,6 +201,31 @@ pub(crate) struct PrimitiveSubstance {
 }
 
 impl MeshGeometry {
+    /// The name of every triangle's shell and corners, for §13.4 pairing: without them, coincident
+    /// shells of one primitive and duplicate claims of one shell present the same three numbers to
+    /// the collector.
+    pub(crate) fn surfaces(&self) -> BallisticSurfaces {
+        let (corners, _) = self.welded_triangles();
+        BallisticSurfaces {
+            shells: edge_connected_shells(&corners).into(),
+            corners: corners.into(),
+        }
+    }
+
+    /// Every triangle in welded ids ([`weld`]), in index-buffer order, and the position of each id.
+    fn welded_triangles(&self) -> (Vec<[u32; 3]>, Vec<[f32; 3]>) {
+        let (welded, points) = weld(&self.positions);
+        let triangles = (self.indices.as_chunks::<3>().0.iter())
+            .map(|corners| {
+                corners.map(|corner| {
+                    *(welded.get(corner as usize))
+                        .expect("the asset door refuses a triangle past its vertices")
+                })
+            })
+            .collect();
+        (triangles, points)
+    }
+
     /// One convex hull per loose part of the primitive, consumed by both the game and the track
     /// sandbox. A loose part is a connected component of the triangle mesh after welding by exact
     /// position ([`weld`]): glTF splits a vertex wherever the normal or UV differs, so connectivity
@@ -388,12 +397,11 @@ pub(crate) struct TankBlueprint {
 }
 
 impl TankBlueprint {
-    pub(crate) fn new(file: String, asset: CertifiedAsset) -> Self {
-        let CertifiedAsset {
+    pub(crate) fn new(file: String, asset: TankAsset) -> Self {
+        let TankAsset {
             spec,
             geometry,
             transmission,
-            notes: _,
         } = asset;
         // DERIVED from the mark wire's unsigned part index and signed millimetre coordinates.
         assert!(
@@ -513,9 +521,8 @@ fn first_of(offenders: &[String]) -> Option<String> {
     })
 }
 
-/// The §13.6 gate runs at extraction on every substance primitive, before any consumer. Failure
-/// refuses extraction and names the node, primitive and defect. A hole leaves the walk without
-/// an exit to pair, silently producing zero armour (§13).
+/// The §13.6 proof of one substance primitive, naming the node, primitive and defect it refuses. A
+/// hole leaves the walk without an exit to pair, silently producing zero armour (§13).
 ///
 /// Weld by exact position first: glTF splits vertices at normal/UV seams, so index-level edge
 /// parity would falsely reject every seam of a flat-shaded plate instead of measuring its surface.
@@ -523,11 +530,11 @@ fn first_of(offenders: &[String]) -> Option<String> {
 /// * two triangles per undirected edge, each directed edge appearing once (closure and consistent
 ///   winding; repeated traversal in the same direction signals inconsistent winding);
 /// * positive signed volume `Σ v₀·(v₁×v₂)/6` (outward winding). Inward shells are closed but their
-///   normals make the walk read entries as exits.
+///   normals make the walk read entries as exits;
+/// * no two triangles that meet outside the welded feature they share ([`embedding`]).
 ///
 /// Multiple shells per primitive are legal (§13.7): a substance region may have several islands,
-/// e.g. a wheel's two steel bodies and axle. Return their surface identities for §13.4 pairing:
-/// one id per triangle, dense in first-triangle order.
+/// e.g. a wheel's two steel bodies and axle.
 ///
 /// `scale` is the composed authored scale ([`NodeGeometry::root_scale`]) and must be exactly `1`:
 /// the gate judges stored buffers. Componentwise scaling is injective over reals but not `f32`;
@@ -538,61 +545,52 @@ pub(crate) fn manifold_gate(
     index: usize,
     primitive: &MeshGeometry,
     scale: Vec3,
-) -> Result<ShellCertificate, Vec<Finding>> {
+) -> Result<(), Vec<Finding>> {
     let at = || Subject::node(node).element(format!("primitive {index}"));
-
-    let findings = form_refusals(&at, primitive, scale);
-    if !findings.is_empty() {
-        return Err(sorted(findings));
+    fn lawful(findings: impl IntoIterator<Item = Finding>) -> Result<(), Vec<Finding>> {
+        let findings: Vec<Finding> = findings.into_iter().collect();
+        if findings.is_empty() {
+            Ok(())
+        } else {
+            Err(sorted(findings))
+        }
     }
 
-    let (welded, points) = weld(&primitive.positions);
-    let (triangles, findings) = welded_triangles(&at, &primitive.indices, &welded, &points);
-    if !findings.is_empty() {
-        return Err(sorted(findings));
-    }
-
-    let findings = directed_edge_census(&at, &triangles);
-    if !findings.is_empty() {
-        return Err(sorted(findings));
-    }
-
-    let shells =
-        outward_shells(&at, primitive, &triangles).map_err(|hollow| sorted(vec![hollow]))?;
+    lawful(form_refusals(&at, primitive, scale))?;
+    let (triangles, points) = primitive.welded_triangles();
+    lawful(zero_area(&at, &triangles, &points))?;
+    lawful(directed_edge_census(&at, &triangles))?;
+    let shells = edge_connected_shells(&triangles);
+    lawful(hollow_shells(&at, &triangles, &shells, &points))?;
 
     // EMBEDDING, over the surface. Closure and outward winding give a shell an inside; this is
     // what says a ray that enters it leaves it. Unconditional — no flag and no allowlist, because
     // a shell that passes through itself charges a fraction of the plate it crossed and the walk's
     // one-dimensional evidence for that can cancel before it is read.
-    if let Err(evidence) = embedding::certify_embedding(&triangles, &shells, &points) {
-        return Err(sorted(vec![Finding::new(
+    embedding::certify_embedding(&triangles, &shells, &points).map_err(|evidence| {
+        vec![Finding::new(
             &L2_SHELL_EMBEDDING,
             at(),
             evidence,
             "separate the two faces in the .blend — a shell that passes through itself charges a \
              fraction of the plate the walk crossed, and the one-dimensional evidence for that can \
              cancel before it is read",
-        )]));
-    }
-
-    Ok(ShellCertificate {
-        shells: shells.into(),
-        corners: triangles.into(),
+        )]
     })
 }
 
-/// The [`manifold_gate`] preconditions every later stage reads the buffers under: a non-empty index
-/// buffer of whole triangles, a bit-exactly unit composed `scale`, and every coordinate inside
-/// [`CERTIFIED_RANGE`]. All three are judged, so one report names every form defect at once.
+/// The [`manifold_gate`] preconditions every later stage reads the buffers under: an index buffer of
+/// whole triangles over the vertices, a bit-exactly unit composed `scale`, and every coordinate
+/// inside [`CERTIFIED_RANGE`]. All three are judged, so one report names every form defect at once.
 fn form_refusals(at: &impl Fn() -> Subject, primitive: &MeshGeometry, scale: Vec3) -> Vec<Finding> {
     let mut findings: Vec<Finding> = Vec::new();
-    if primitive.indices.is_empty() || !primitive.indices.len().is_multiple_of(3) {
+    if let Some(evidence) = malformed_indices(&primitive.indices, primitive.positions.len()) {
         findings.push(Finding::new(
             &L2_PRIMITIVE_FORM,
             at(),
-            format!("{} indices", primitive.indices.len()),
+            evidence,
             "export the primitive as an indexed triangle soup — triangulate the mesh and keep the \
-             exporter's index buffer",
+             exporter's index buffer and all the vertices it names",
         ));
     }
     // Bit-exact, not near: there is no scale that is almost 1.
@@ -654,73 +652,51 @@ fn weld(positions: &[[f32; 3]]) -> (Vec<u32>, Vec<[f32; 3]>) {
     (welded, points)
 }
 
-/// Every triangle of `indices` in welded ids, in index-buffer order, with the refusals of the
-/// triangle pass: a corner that indexes past the POSITION accessor (that triangle is dropped), and
-/// a triangle that encloses exactly zero area (it is kept, and refused).
-fn welded_triangles(
+/// What of an index buffer is not whole triangles over `vertices` vertices.
+fn malformed_indices(indices: &[u32], vertices: usize) -> Option<String> {
+    if indices.is_empty() || !indices.len().is_multiple_of(3) {
+        return Some(format!("{} indices", indices.len()));
+    }
+    let past: Vec<String> = (indices.iter().enumerate())
+        .filter(|&(_, &vertex)| vertex as usize >= vertices)
+        .map(|(at, vertex)| format!("triangle {} indexes vertex {vertex} of {vertices}", at / 3))
+        .collect();
+    first_of(&past)
+}
+
+/// Refused unless every triangle encloses area. Zero area is repeated welded ids, or distinct
+/// collinear points by the exact integer plane normal, not a thresholded float cross product: an
+/// unoriented face breaks edge parity and gives embedding no plane to intersect.
+fn zero_area(
     at: &impl Fn() -> Subject,
-    indices: &[u32],
-    welded: &[u32],
+    triangles: &[[u32; 3]],
     points: &[[f32; 3]],
-) -> (Vec<[u32; 3]>, Vec<Finding>) {
-    let mut findings: Vec<Finding> = Vec::new();
-    let mut triangles: Vec<[u32; 3]> = Vec::with_capacity(indices.len() / 3);
-    let mut out_of_range: Vec<String> = Vec::new();
-    let mut degenerate: Vec<String> = Vec::new();
-    for (triangle, corners) in indices.as_chunks::<3>().0.iter().enumerate() {
-        let mut welded_corners = [0u32; 3];
-        let mut resolved = true;
-        for (slot, &corner) in welded_corners.iter_mut().zip(corners) {
-            match welded.get(corner as usize) {
-                Some(id) => *slot = *id,
-                None => {
-                    out_of_range.push(format!(
-                        "triangle {triangle} indexes vertex {corner} of {}",
-                        welded.len()
-                    ));
-                    resolved = false;
-                }
+) -> Option<Finding> {
+    let degenerate: Vec<String> = (triangles.iter().enumerate())
+        .filter_map(|(triangle, corners)| {
+            let [a, b, c] = *corners;
+            if a == b || b == c || a == c {
+                Some(format!("triangle {triangle} welds to corners {corners:?}"))
+            } else if embedding::encloses_zero_area(&corners.map(|id| points[id as usize])) {
+                Some(format!(
+                    "triangle {triangle} welds to corners {corners:?}, which are collinear — it \
+                     encloses exactly zero area"
+                ))
+            } else {
+                None
             }
-        }
-        if !resolved {
-            continue;
-        }
-        // Zero area: repeated welded ids, or distinct collinear points. Use the exact integer
-        // plane normal, not a thresholded float cross product: an unoriented face breaks edge
-        // parity and gives embedding no plane to intersect.
-        let [a, b, c] = welded_corners;
-        if a == b || b == c || a == c {
-            degenerate.push(format!(
-                "triangle {triangle} welds to corners {welded_corners:?}"
-            ));
-        } else if embedding::encloses_zero_area(&welded_corners.map(|id| points[id as usize])) {
-            degenerate.push(format!(
-                "triangle {triangle} welds to corners {welded_corners:?}, which are collinear — it \
-                 encloses exactly zero area"
-            ));
-        }
-        triangles.push(welded_corners);
-    }
-    if let Some(evidence) = first_of(&out_of_range) {
-        findings.push(Finding::new(
-            &L2_PRIMITIVE_FORM,
-            at(),
-            evidence,
-            "re-export the primitive — its index buffer addresses vertices its POSITION accessor \
-             does not hold",
-        ));
-    }
-    if let Some(evidence) = first_of(&degenerate) {
-        findings.push(Finding::new(
+        })
+        .collect();
+    first_of(&degenerate).map(|evidence| {
+        Finding::new(
             &L2_EXACT_DEGENERACY,
             at(),
             evidence,
             "dissolve the zero-area face in the .blend (Mesh → Clean Up → Degenerate Dissolve at \
              zero distance finds them) and re-export — a face with no orientation breaks edge \
              parity and has no plane for the walk to cross",
-        ));
-    }
-    (triangles, findings)
+        )
+    })
 }
 
 /// Directed-edge census: closure AND winding consistency over the welded triangles, refused unless
@@ -772,14 +748,9 @@ fn directed_edge_census(at: &impl Fn() -> Subject, triangles: &[[u32; 3]]) -> Ve
     findings
 }
 
-/// The closed shell each welded triangle belongs to, index-aligned with `triangles` — refused unless
-/// every edge-connected shell encloses finite, strictly positive signed volume over the primitive's
-/// stored positions.
-fn outward_shells(
-    at: &impl Fn() -> Subject,
-    primitive: &MeshGeometry,
-    triangles: &[[u32; 3]],
-) -> Result<Vec<u32>, Finding> {
+/// The edge-connected shell of each welded triangle, index-aligned with `triangles`: dense ids in
+/// first-triangle order.
+fn edge_connected_shells(triangles: &[[u32; 3]]) -> Vec<u32> {
     let mut parent: Vec<usize> = (0..triangles.len()).collect();
     fn find(parent: &mut [usize], mut node: usize) -> usize {
         while parent[node] != node {
@@ -803,49 +774,48 @@ fn outward_shells(
             }
         }
     }
+    let mut ids: HashMap<usize, u32> = HashMap::new();
+    (0..triangles.len())
+        .map(|triangle| {
+            let next = ids.len() as u32;
+            *ids.entry(find(&mut parent, triangle)).or_insert(next)
+        })
+        .collect()
+}
 
-    // Signed volume per shell. f64 because the divergence-theorem sum of a thin plate far from the
-    // origin cancels hard.
-    let mut volumes: BTreeMap<usize, f64> = BTreeMap::new();
-    for triangle in 0..triangles.len() {
-        let shell = find(&mut parent, triangle);
-        let corner = |slot: usize| -> [f64; 3] {
-            let position = primitive.positions[primitive.indices[triangle * 3 + slot] as usize];
-            [position[0] as f64, position[1] as f64, position[2] as f64]
-        };
-        let (a, b, c) = (corner(0), corner(1), corner(2));
+/// Refused unless every shell encloses finite, strictly positive signed volume.
+fn hollow_shells(
+    at: &impl Fn() -> Subject,
+    triangles: &[[u32; 3]],
+    shells: &[u32],
+    points: &[[f32; 3]],
+) -> Option<Finding> {
+    // Per shell, its first triangle and its volume. f64 because the divergence-theorem sum of a
+    // thin plate far from the origin cancels hard.
+    let mut volumes: BTreeMap<u32, (usize, f64)> = BTreeMap::new();
+    for (triangle, (corners, &shell)) in triangles.iter().zip(shells).enumerate() {
+        let [a, b, c] = corners.map(|id| points[id as usize].map(f64::from));
         let cross = [
             b[1] * c[2] - b[2] * c[1],
             b[2] * c[0] - b[0] * c[2],
             b[0] * c[1] - b[1] * c[0],
         ];
-        *volumes.entry(shell).or_insert(0.0) +=
+        volumes.entry(shell).or_insert((triangle, 0.0)).1 +=
             (a[0] * cross[0] + a[1] * cross[1] + a[2] * cross[2]) / 6.0;
     }
-    let hollow: Vec<String> = volumes
-        .iter()
-        .filter(|(_, volume)| !volume.is_finite() || **volume <= 0.0)
-        .map(|(shell, volume)| format!("the shell rooted at triangle {shell} encloses {volume} m³"))
+    let hollow: Vec<String> = (volumes.values())
+        .filter(|(_, volume)| !volume.is_finite() || *volume <= 0.0)
+        .map(|(first, volume)| format!("the shell of triangle {first} encloses {volume} m³"))
         .collect();
-    if let Some(evidence) = first_of(&hollow) {
-        return Err(Finding::new(
+    first_of(&hollow).map(|evidence| {
+        Finding::new(
             &L2_POSITIVE_SHELL_VOLUME,
             at(),
             evidence,
             "recompute the shell's outward normals in the .blend — a negative volume is an \
              inside-out shell whose entry faces the walk reads as exits, and a zero one is flat",
-        ));
-    }
-
-    // Dense surface ids follow shipped triangle order, independent of union-find root selection.
-    let mut ids: HashMap<usize, u32> = HashMap::new();
-    let mut shells: Vec<u32> = Vec::with_capacity(triangles.len());
-    for triangle in 0..triangles.len() {
-        let root = find(&mut parent, triangle);
-        let next = ids.len() as u32;
-        shells.push(*ids.entry(root).or_insert(next));
-    }
-    Ok(shells)
+        )
+    })
 }
 
 /// The view shadow alone: a kind's data needs no app ([`Kind`]).
@@ -855,18 +825,16 @@ pub(crate) fn plugin(app: &mut App) {
     app.add_observer(shadow_compare_on_instance_ready);
 }
 
-/// A GLB/spec pair that passed the whole L2 contract: the spec sheet, the certified geometry and
-/// the nominal transmission the sheet's admission parsed.
-pub(crate) struct CertifiedAsset {
+/// A GLB/spec pair read together: the spec sheet, the model's geometry and the nominal transmission
+/// the sheet's admission parsed.
+pub(crate) struct TankAsset {
     pub spec: TankSpec,
     pub geometry: TankGeometry,
     pub transmission: TransmissionParams,
-    /// What the report tells the author of a pair that passed.
-    pub notes: Vec<Finding>,
 }
 
 #[cfg(test)]
-impl CertifiedAsset {
+impl TankAsset {
     /// Fixture: `spec` with the nominal transmission its admission parses, beside geometry the
     /// test built.
     pub(crate) fn fixture(spec: TankSpec, geometry: TankGeometry) -> Self {
@@ -878,47 +846,53 @@ impl CertifiedAsset {
             spec,
             geometry,
             transmission,
-            notes: Vec::new(),
         }
     }
 }
 
-/// The single `L2.*` contract: certify a spec/model pair or return deterministic, ordered refusals.
-/// A [`Kind`] is read through it; [`verify_asset`] serves CLI export candidates before texture
-/// encode and CI's committed pairs, keeping all three on the same laws.
-pub(crate) fn certify_asset(
+/// Who answers for the shells of a model's armour.
+#[derive(Clone, Copy, PartialEq)]
+enum Shells {
+    /// The certificate that names the model's bytes: a start.
+    Certified,
+    /// [`manifold_gate`], while the model is read: the asset door.
+    ToProve,
+}
+
+/// Read the certified model of a spec/model pair under every `L2.*` law but [`manifold_gate`]'s, or
+/// return deterministic, ordered refusals.
+pub(crate) fn read_asset(
     glb: &Path,
     spec_ron: &str,
     registry: &SubstanceRegistry,
-) -> Result<CertifiedAsset, Vec<Finding>> {
-    let spec_subject = || spec_subject_for(glb);
-    let spec: TankSpec = ron::de::from_str(spec_ron).map_err(|err| {
+) -> Result<TankAsset, Vec<Finding>> {
+    read_model(glb, parse_sheet(glb, spec_ron)?, registry)
+}
+
+/// [`read_asset`] for a sheet already parsed.
+pub(crate) fn read_model(
+    glb: &Path,
+    spec: TankSpec,
+    registry: &SubstanceRegistry,
+) -> Result<TankAsset, Vec<Finding>> {
+    let transmission = admit_sheet(&spec, glb)?;
+    let (geometry, _) = capture_tank_geometry(glb, &spec, registry, Shells::Certified)?;
+    Ok(TankAsset {
+        spec,
+        geometry,
+        transmission,
+    })
+}
+
+fn parse_sheet(glb: &Path, spec_ron: &str) -> Result<TankSpec, Vec<Finding>> {
+    ron::de::from_str(spec_ron).map_err(|err| {
         vec![Finding::new(
             &L2_SPEC,
-            spec_subject(),
+            spec_subject_for(glb),
             err.to_string(),
             "fix the RON so it deserializes into TankSpec — the parser names the offending \
              position and field",
         )]
-    })?;
-    certify_sheet(glb, spec, registry)
-}
-
-/// [`certify_asset`] for a sheet already parsed. The one door to the capture: duplicate or
-/// overlapping declarations (e.g. collider + armour) would make it unsound, so the sheet is admitted
-/// first.
-pub(crate) fn certify_sheet(
-    glb: &Path,
-    spec: TankSpec,
-    registry: &SubstanceRegistry,
-) -> Result<CertifiedAsset, Vec<Finding>> {
-    let transmission = admit_sheet(&spec, glb)?;
-    let (geometry, notes) = capture_tank_geometry(glb, &spec, registry)?;
-    Ok(CertifiedAsset {
-        spec,
-        geometry,
-        transmission,
-        notes,
     })
 }
 
@@ -964,7 +938,8 @@ fn spec_subject_for(glb: &Path) -> Subject {
     }
 }
 
-/// Verify one asset pair and return the whole report, in order. Certified unless [`has_error`].
+/// Verify one asset pair under every `L2.*` law and return the whole report, in order. Certified
+/// unless [`has_error`].
 ///
 /// The pair is named by the model alone: the spec sheet is its sibling `<id>.tank.ron`.
 pub fn verify_asset(glb: &Path, registry: Option<&Path>) -> Vec<Finding> {
@@ -989,8 +964,12 @@ fn verify_asset_in_policy(glb: &Path, registry: Option<&Path>) -> Vec<Finding> {
             )];
         }
     };
-    match certify_asset(glb, &spec_ron, &registry) {
-        Ok(asset) => asset.notes,
+    let read = parse_sheet(glb, &spec_ron).and_then(|spec| {
+        admit_sheet(&spec, glb)?;
+        capture_tank_geometry(glb, &spec, &registry, Shells::ToProve)
+    });
+    match read {
+        Ok((_, notes)) => notes,
         Err(findings) => findings,
     }
 }
@@ -1069,11 +1048,13 @@ fn admit_sheet(spec: &TankSpec, path: &Path) -> Result<TransmissionParams, Vec<F
 }
 
 /// Capture an admitted sheet's geometry from the glb, using only `gltf`, independent of app state,
-/// for both runtime and offline compilation. Beside it, [`CertifiedAsset::notes`].
+/// for both runtime and offline compilation. Beside it, what the report tells the author of a pair
+/// that passed.
 fn capture_tank_geometry(
     path: &Path,
     spec: &TankSpec,
     registry: &SubstanceRegistry,
+    shells: Shells,
 ) -> Result<(TankGeometry, Vec<Finding>), Vec<Finding>> {
     let refused = |evidence: String, repair: &str| {
         vec![Finding::new(
@@ -1118,6 +1099,7 @@ fn capture_tank_geometry(
 
     let capture = MeshCapture {
         registry,
+        shells,
         declared_colliders: &declared_colliders,
         declared_armour: &declared_armour,
         buffers: &buffers,
@@ -1447,9 +1429,11 @@ fn collider_substances(spec: &TankSpec, registry: &SubstanceRegistry) -> Vec<Fin
         .collect()
 }
 
-/// Capture inputs: the substance registry ([`classify`]), declared proxies/armour and resolved buffers.
+/// Capture inputs: the substance registry ([`classify`]), who answers for the shells, declared
+/// proxies/armour and resolved buffers.
 struct MeshCapture<'a> {
     registry: &'a SubstanceRegistry,
+    shells: Shells,
     declared_colliders: &'a HashSet<&'a str>,
     declared_armour: &'a HashSet<&'a str>,
     buffers: &'a [Vec<u8>],
@@ -1495,8 +1479,9 @@ impl MeshCapture<'_> {
         }
     }
 
-    /// The primitives of the declared node `name`'s mesh, in primitive order: of armour gated by
-    /// [`manifold_gate`] at the node's composed `root_scale`, of a collision proxy as hull sources.
+    /// The primitives of the declared node `name`'s mesh, in primitive order: armour, whose
+    /// shells [`manifold_gate`] proves at the node's composed `root_scale` where that is due, and a
+    /// collision proxy's hull sources.
     /// Refusals are appended to `findings`: the node's role-coherence refusals first, then each
     /// captured primitive's, in primitive order.
     fn primitives(
@@ -1578,18 +1563,17 @@ impl MeshCapture<'_> {
                 .read_indices()
                 .map(|i| i.into_u32().collect())
                 .unwrap_or_default();
-            let mut geometry = MeshGeometry {
+            let geometry = MeshGeometry {
                 positions: positions.collect(),
                 indices,
                 substance,
-                certificate: None,
                 colliders: ColliderCache::default(),
             };
-            if geometry.substance.is_some() {
-                match manifold_gate(name, index, &geometry, root_scale) {
-                    Ok(certificate) => geometry.certificate = Some(certificate),
-                    Err(refusals) => findings.extend(refusals),
-                }
+            if self.shells == Shells::ToProve
+                && geometry.substance.is_some()
+                && let Err(refusals) = manifold_gate(name, index, &geometry, root_scale)
+            {
+                findings.extend(refusals);
             }
             primitives.push(geometry);
         }
@@ -2013,8 +1997,8 @@ mod tests {
                     poisson_ratio: (0.4, Fixture("fixture")))))})"#;
 
     /// The gate at scale 1 — the case every synthetic fixture below is about.
-    fn gate(node: &str, primitive: &MeshGeometry) -> Result<Vec<u32>, Vec<Finding>> {
-        manifold_gate(node, 0, primitive, Vec3::ONE).map(|certificate| certificate.shells.to_vec())
+    fn gate(node: &str, primitive: &MeshGeometry) -> Result<(), Vec<Finding>> {
+        manifold_gate(node, 0, primitive, Vec3::ONE)
     }
 
     fn refusals(findings: &[Finding]) -> Vec<&str> {
@@ -2033,7 +2017,6 @@ mod tests {
                     debris_ratio: 2.0,
                 },
             }),
-            certificate: None,
             colliders: ColliderCache::default(),
         }
     }
@@ -2096,7 +2079,7 @@ mod tests {
              max_length: (0.5, Fixture(\"fixture\"))), bore_length: (1.0,",
         );
         let asset = fixture::write("deck", &nodes, &sheet);
-        let certify = |sheet: &str| certify_asset(&asset.glb, sheet, &SubstanceRegistry::shipped());
+        let certify = |sheet: &str| read_asset(&asset.glb, sheet, &SubstanceRegistry::shipped());
         let report = render(&certify(&sheet).err().expect("the rod does not bend"));
         assert!(
             report.contains("`Rod`") && report.contains("flexible"),
@@ -2125,7 +2108,7 @@ mod tests {
         let (nodes, sheet) = sound_vehicle();
         let asset = fixture::write("assembly-root", &nodes, &sheet);
         let mut spec: TankSpec = ron::from_str(&sheet).unwrap();
-        let geometry = certify_sheet(&asset.glb, spec.clone(), &SubstanceRegistry::shipped())
+        let geometry = read_model(&asset.glb, spec.clone(), &SubstanceRegistry::shipped())
             .unwrap()
             .geometry;
         let expected = geometry.by_name["Hull"];
@@ -2152,8 +2135,8 @@ mod tests {
         let (mut nodes, sheet) = two_part_turret();
         let asset = fixture::write("independent-sight", &nodes, &sheet);
         let registry = SubstanceRegistry::shipped();
-        let certified = certify_asset(&asset.glb, &sheet, &registry)
-            .expect("independent construction certifies");
+        let certified =
+            read_asset(&asset.glb, &sheet, &registry).expect("independent construction certifies");
         let geometry = &certified.geometry;
         assert_eq!(
             geometry.by_name.get(&certified.spec.turret.node).copied(),
@@ -2174,7 +2157,7 @@ mod tests {
             ),
         ] {
             let report = render(
-                &certify_asset(&asset.glb, &sheet.replace(old, new), &registry)
+                &read_asset(&asset.glb, &sheet.replace(old, new), &registry)
                     .err()
                     .expect("invalid rig sheet is refused"),
             );
@@ -2193,7 +2176,7 @@ mod tests {
         nodes[index].parent = Some("Hull".into());
         let asset = fixture::write("unrelated-sight", &nodes, &unrelated);
         let report = render(
-            &certify_asset(&asset.glb, &unrelated, &registry)
+            &read_asset(&asset.glb, &unrelated, &registry)
                 .err()
                 .expect("yaw must turn its declared sight"),
         );
@@ -2497,7 +2480,7 @@ mod tests {
             let id = kind.id();
             let walked = |member: TrioMember| {
                 let path = member_path(&root, id, member);
-                let asset = certify_sheet(&path, kind.sheet().clone(), &registry);
+                let asset = read_model(&path, kind.sheet().clone(), &registry);
                 let asset = asset.unwrap_or_else(|findings| {
                     panic!("{} extracts: {}", path.display(), render(&findings))
                 });
@@ -2538,7 +2521,7 @@ mod tests {
         // axle alignment. Certification already checks every declared rigid frame's unit scale.
         let (nodes, spec) = sound_vehicle();
         let at_origin = fixture::write("origin-axles", &nodes, &spec);
-        let asset = certify_asset(&at_origin.glb, &spec, &SubstanceRegistry::shipped())
+        let asset = read_asset(&at_origin.glb, &spec, &SubstanceRegistry::shipped())
             .expect("the origin-axle fixture certifies");
         assert!(asset.geometry.roadwheels.iter().all(|&(index, _)| {
             asset.geometry.nodes[index].root_position.to_array() == [0.0; 3]
@@ -2547,7 +2530,7 @@ mod tests {
         for model in shipped {
             let spec_ron =
                 std::fs::read_to_string(spec_ron_name(&model)).expect("the sheet is readable");
-            let asset = certify_asset(&model, &spec_ron, &SubstanceRegistry::shipped())
+            let asset = read_asset(&model, &spec_ron, &SubstanceRegistry::shipped())
                 .expect("the pair certifies");
             let geometry = &asset.geometry;
 
@@ -2576,11 +2559,6 @@ mod tests {
                         volume.name,
                         substance.name
                     );
-                    assert!(
-                        primitive.certificate.is_some(),
-                        "`{}` passed the gate without a certificate",
-                        volume.name
-                    );
                 }
             }
         }
@@ -2596,7 +2574,7 @@ mod tests {
         for model in fixture::shipped_assets() {
             let spec_ron =
                 std::fs::read_to_string(spec_ron_name(&model)).expect("the sheet is readable");
-            let asset = certify_asset(&model, &spec_ron, &registry).expect("the pair certifies");
+            let asset = read_asset(&model, &spec_ron, &registry).expect("the pair certifies");
             let geometry = &asset.geometry;
             let declared: BTreeSet<&str> = asset.spec.volumes.keys().map(String::as_str).collect();
             let volumes: BTreeSet<&str> = geometry
@@ -2639,7 +2617,7 @@ mod tests {
         for model in fixture::shipped_assets() {
             let spec_ron =
                 std::fs::read_to_string(spec_ron_name(&model)).expect("the sheet is readable");
-            let asset = certify_asset(&model, &spec_ron, &SubstanceRegistry::shipped())
+            let asset = read_asset(&model, &spec_ron, &SubstanceRegistry::shipped())
                 .expect("the pair certifies");
             let geometry = &asset.geometry;
             let named = |what: &str| format!("{}: `{what}`", model.display());
@@ -2888,7 +2866,7 @@ mod tests {
         );
         let asset = fixture::write("unvalidated-extraction", &nodes, &spec);
         let parsed: TankSpec = ron::de::from_str(&spec).expect("it parses");
-        let findings = certify_sheet(&asset.glb, parsed, &SubstanceRegistry::shipped())
+        let findings = read_model(&asset.glb, parsed, &SubstanceRegistry::shipped())
             .err()
             .expect("an invalid sheet is refused before its model is captured");
         assert_eq!(refusals(&findings), ["L2.SPEC"], "{}", render(&findings));
@@ -3238,8 +3216,8 @@ mod tests {
                 .holding(solid(decor, [0.0, 3.0, 0.0])),
         );
         let asset = fixture::write("undeclared-decor", &nodes, &spec);
-        let certified = certify_asset(&asset.glb, &spec, &registry)
-            .expect("an undeclared decor node certifies");
+        let certified =
+            read_asset(&asset.glb, &spec, &registry).expect("an undeclared decor node certifies");
         let geometry = &certified.geometry;
         assert!(!geometry.is_ballistic("Decor"), "undeclared is no volume");
         let decor = &geometry.nodes[geometry.by_name["Decor"]];
@@ -3284,7 +3262,7 @@ mod tests {
                 .child_of("Hull")
                 .holding(solid(material, [0.0, 0.0, 0.0]));
             let asset = fixture::write(&format!("look-{material}"), &nodes, &spec);
-            let geometry = certify_asset(&asset.glb, &spec, &registry)
+            let geometry = read_asset(&asset.glb, &spec, &registry)
                 .unwrap_or_else(|findings| panic!("{}", render(&findings)))
                 .geometry;
             let plate = &geometry.nodes[geometry.by_name["Plate"]];
@@ -3568,9 +3546,13 @@ mod tests {
     #[test]
     fn open_inverted_and_doubled_shells_are_refused() {
         let closed = CLOSED.to_vec();
-        let shells =
-            gate("Good", &tetrahedron(closed.clone())).expect("a closed tetrahedron passes");
-        assert_eq!(shells, vec![0; 4], "one tetrahedron is one shell");
+        let good = tetrahedron(closed.clone());
+        gate("Good", &good).expect("a closed tetrahedron passes");
+        assert_eq!(
+            *good.surfaces().shells,
+            [0; 4],
+            "one tetrahedron is one shell"
+        );
 
         // One face removed: an open shell. This is the defect that makes armour worth ZERO — the
         // walk never finds the exit face and the volume is never charged.
@@ -3764,11 +3746,11 @@ mod tests {
                 indices.extend(face.map(|corner| if corner == 0 { 0 } else { base + corner - 1 }));
             }
         }
-        let shells = gate("Pair", &ballistic(positions, indices))
-            .expect("two closed outward tetrahedra pass");
+        let pair = ballistic(positions, indices);
+        gate("Pair", &pair).expect("two closed outward tetrahedra pass");
         assert_eq!(
-            shells,
-            vec![0, 0, 0, 0, 1, 1, 1, 1],
+            *pair.surfaces().shells,
+            [0, 0, 0, 0, 1, 1, 1, 1],
             "one key per edge-connected shell, dense and in triangle order",
         );
     }
@@ -3883,7 +3865,6 @@ mod tests {
             positions,
             indices,
             substance: None,
-            certificate: None,
             colliders: ColliderCache::default(),
         }
     }

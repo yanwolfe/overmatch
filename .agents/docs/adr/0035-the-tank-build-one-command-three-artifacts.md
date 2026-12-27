@@ -10,6 +10,15 @@ Amended 2026-12-27 (#507): a rung is a far shape the `.blend` declares, and the 
 itself (ADR-0033's amendment). `verify` exports and measures them again. The dedup by geometry digest
 went with the cutter: each near mesh declares its own far shape, and two equal meshes both or neither.
 
+Amended 2026-12-27 (#566): the certificate also vouches for the armour's shells. That they are
+closed, wound outward and never pass through themselves is a fact of the model alone, so the door
+proves it (`bake::verify_asset`) before a certificate is written, CI proves it again of every
+committed tank, and a start, behind the certificate's hash, takes its word. Proving it at every
+start cost MEASURED 1.6 of 1.7 s a tank on a hosted two-core machine. The certificate names the
+model, not the sheet nor the laws: a sheet that newly declares a drawn part a volume, or a law
+tightened since, is caught by CI and not by the start that first reads it. The door proves the view
+artifact; the sim artifact a start reads is its byte-strip, which `verify` and a test hold it to.
+
 ## Decision
 
 One command per tank — the **build** (`scripts/tank/build.py`; the asset door becomes its

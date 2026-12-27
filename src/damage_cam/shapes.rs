@@ -540,7 +540,6 @@ mod tests {
                     debris_ratio: 2.0,
                 },
             }),
-            certificate: None,
             colliders: Default::default(),
         });
         nodes.push(cube);

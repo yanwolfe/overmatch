@@ -2092,7 +2092,7 @@ impl TankSpec {
     /// Fail-fast semantic validation past what serde's shape check catches (ADR-0011: a competitive
     /// sim never runs on silently-bricked stats). serde proves the *fields* exist and typecheck; this
     /// proves the *values* yield a weapon that can actually fire and cycle. Each rejection names the
-    /// offending weapon. Called as a tank's folder is read (`bake::certify_sheet`).
+    /// offending weapon. Called as a tank's folder is read (`bake::read_model`).
     ///
     /// The rejections and their failure modes:
     /// - A weapon that cannot be loaded, fired or recoil ([`Self::check_armament`]); its delays, its
@@ -3400,7 +3400,7 @@ TankSpec(
 
     /// The servo window contract (`ServoSpec::admission_fault`): the sim clamps to the window
     /// so one that is inverted or excludes the spawn angle 0 is refused
-    /// at load, the same refusal `certify_asset` reports as `L2.SPEC`.
+    /// at load, the same refusal `read_asset` reports as `L2.SPEC`.
     #[test]
     fn validate_rejects_a_servo_window_that_excludes_its_spawn_angle() {
         use crate::tank::{ServoRole, ServoSpec};
