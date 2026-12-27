@@ -21,8 +21,8 @@ pub(super) const BENT_M: [f32; 2] = [12.0, 16.0];
 pub(super) const FULL_M: [f32; 2] = [24.0, 36.0];
 /// Resolution: the least strips that still make a tuft from any side.
 pub(super) const FEW_STRIPS: u32 = 3;
-/// Resolution: a strip is never narrower than this share of the picture's height, 2.7 pixels on LOW's 1,080
-/// lines: a narrower one breaks up and crawls.
+/// Resolution: a strip is never narrower than this share of the picture's height, 2 pixels of the 810 lines
+/// that LOW draws for a screen of 1,080: a narrower one breaks up and crawls.
 const LEAST_WIDTH: f32 = 0.0025;
 /// Resolution: metres that a full height stands for in a tuft's record, 8 mm a step.
 pub(super) const TALLEST_M: u8 = 2;
@@ -316,6 +316,14 @@ pub(super) mod tests {
             )"#,
         )
         .expect("a map's numbers")
+    }
+
+    /// THE PLAYED MAP'S STRAW IS ADMITTED: what the map's build wrote is what a client reads, under this look.
+    /// Whoever builds the map or tunes the look relies on it: else no client starts on it. Mutant: a field of
+    /// `Says` that `scripts/map/land/folder.py` does not write.
+    #[test]
+    fn the_shipped_maps_straw_is_admitted() {
+        Says::load(&crate::map::tests::shipped_assets(), &Look::shipped());
     }
 
     /// A map whose straw is higher than a tuft's record can say is refused by the file and the field: drawn, it
