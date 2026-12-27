@@ -78,7 +78,6 @@ use mesh_layers::{MeshState, VolumeState};
 use rig_geom::{Pose, Ride};
 // Re-export the shared geometry core for model submodules using `super::*`.
 pub(crate) use crate::track::oracle::{BlockField, TerrainBlock};
-pub(crate) use crate::track::route::{polyline_len, resample_loop};
 pub(crate) use crate::track::side::{PerSide, Side};
 
 // Rig lengths, radii, centres and counts come from the kind's `RigGeom`, derived from glb markers

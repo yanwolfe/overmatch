@@ -221,6 +221,10 @@ channels through the support's column quadrature. An overlapped row asks for its
 while the effective mass at it, times the square of the contact's angular frequency, is over the
 row's spring, `k'` × link; under that it asks for less, and the piece returns less than the law's
 load (DERIVED; pieces of 20 kg returned 0.89 of it in a 2D model).
+The run is cut from the support's own envelope (`forces::SideInput::links`), so it stands wherever
+the law can load a piece. It is convex, so it stands past the envelope over the hollow of an
+approach run, up to 28 mm on the shipped tanks (DERIVED); a piece there is held at nothing until the
+law loads it.
 
 Known differences between the channels, none tuned:
 
@@ -391,6 +395,10 @@ lateral pressure through a cubic profile.
   asks for, would hold the centre too; it has to carry each row's place and the load's moment into
   every substep and still say what a load outside the bearing feet does, which costs more than the
   centre's error (*Known differences*).
+- **A run cut from the belt round the drooped wheels.** The envelope is the rest belt moved out
+  along its own normals, and the arms carry the drooped wheels fore and aft of it. On the shipped
+  tanks such a run stood up to 84 mm past the envelope at one end and up to 31 mm inside it at the
+  other (DERIVED), where the law's load on a piece was returned by nothing.
 - **Ground that remembers its force under a long piece.** The engine starts a pair of more than four
   manifolds from nothing each step, and ground gives one a triangle, so a 29.6 kg board pressed at one
   end returned 0.12 to 0.18 of the law's load. Two forms that kept the force returned 0.83 to 0.96,

@@ -142,7 +142,7 @@ impl Kind {
         let (mut running_gear, mut drivetrain) = (running_gear.clone(), drivetrain.clone());
         edit(&mut running_gear, &mut drivetrain);
         let friction = blueprint.spec.track.friction();
-        let colliders = TrackColliders::new(running_gear.geometry(), running_gear.ride(), friction);
+        let colliders = TrackColliders::new(&running_gear, friction);
         Self(Arc::new(KindData {
             id: id.clone(),
             blueprint: blueprint.clone(),
@@ -193,9 +193,9 @@ impl Kind {
                     "correct the named field of the sheet, or the named node of the model",
                 )
             })?;
-        let colliders = TrackColliders::new(&geometry, &ride, blueprint.spec.track.friction());
         let (running_gear, drivetrain) =
             RunningGear::with_drivetrain(&blueprint, geometry, ride, transmission, inertia);
+        let colliders = TrackColliders::new(&running_gear, blueprint.spec.track.friction());
         let body = Body::new(&blueprint, colliders);
         Ok(Self(Arc::new(KindData {
             id: id.to_owned(),

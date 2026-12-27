@@ -51,10 +51,9 @@ fn points(collider: &Collider) -> &[Vec3] {
 /// FIXTURE: the shipped rig, its track shapes, and the height (m) of the stops' lowest point over
 /// the ground its rest belt kisses: a body wholly below it meets only the runs and the plates.
 fn rig() -> (RigGeom, TrackColliders, f32) {
-    let geom = crate::track::rig_geom::fixture_rig();
-    let spec = crate::track::rig_geom::fixture_sheet();
-    let ride = crate::track::rig_geom::fixture_ride();
-    let shapes = TrackColliders::new(&geom, &ride, spec.track.friction());
+    let kind = crate::kind::fixture();
+    let geom = kind.running_gear().geometry().clone();
+    let shapes = TrackColliders::new(kind.running_gear(), kind.sheet().track.friction());
     let clearance = points(shapes.colliders.get(Side::Right))
         .iter()
         .map(|p| p.y + geom.hull_rest_y)
@@ -101,18 +100,18 @@ fn body_at(app: &mut App, pose: Isometry3d, shapes: &TrackColliders, role: Rigid
 /// both faces. Geometry comparisons allow 1e-5 m (Resolution: f32 round-off).
 #[test]
 fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
-    let mut geom = crate::track::rig_geom::fixture_rig();
-    let ride = crate::track::rig_geom::fixture_ride();
+    let mut gear = crate::kind::fixture().running_gear().clone();
     // FIXTURE variants: lateral bias and width change independently of the pin plane.
     for (bias, width_scale) in [(0.0, 1.0), (0.13, 1.4)] {
-        geom.model.lateral_min += bias;
-        geom.model.lateral_max = geom.model.lateral_min + geom.model.width * width_scale;
-        geom.model.width = geom.model.lateral_max - geom.model.lateral_min;
+        let shoe = &mut gear.geometry.model;
+        shoe.lateral_min += bias;
+        shoe.lateral_max = shoe.lateral_min + shoe.width * width_scale;
+        shoe.width = shoe.lateral_max - shoe.lateral_min;
         let shapes = TrackColliders::new(
-            &geom,
-            &ride,
+            &gear,
             crate::track::rig_geom::fixture_sheet().track.friction(),
         );
+        let geom = gear.geometry();
         for side in Side::ALL {
             for (edge_index, plate) in shapes.side_plates.get(side).iter().enumerate() {
                 let edge = geom.grip_columns(side)[edge_index * 2].0;
@@ -657,7 +656,7 @@ fn a_tilted_body_with_one_end_clear_returns_the_whole_load_on_it() {
 /// The rows of a loose piece at a link that taller matter holds up start clear of it, and the
 /// piece's other rows return the whole load on it (`run_face`'s row starts): a hull whose belt
 /// stands on a wall's stub beside a loose slab bears on the slab where the belt reaches it.
-/// Mutants: the starts left at the run's droop face, or moved into the piece (the lifted link's
+/// Mutants: the starts left at the run's own face, or moved into the piece (the lifted link's
 /// rows return a part); a lifted row's part lost. Fixture: a box under two links, the forward one
 /// lifted well past what the box closes in the steps, the load at the box's middle.
 #[test]

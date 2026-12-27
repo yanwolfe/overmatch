@@ -34,7 +34,7 @@ use crate::track::sim::{DriveKind, PendingDrive};
 use avian3d::dynamics::solver::schedule::SubstepSolverSystems;
 use avian3d::dynamics::solver::solver_body::SolverBodyIndex;
 
-use crate::track::contact::forces::phase_decompose;
+use crate::track::contact::forces::StationLink;
 use crate::track::oracle::DepthOracle;
 use crate::track::transmission::{self, TransmissionInput};
 use crate::track::wheels::{
@@ -444,12 +444,10 @@ pub(super) fn conform_belts_field(
     }
 }
 
-/// The `9` viz layer: the collocation stations at the **physics** ring — the CONTACT ENVELOPE
-/// itself, pins + mids pushed to the measured outer face PLUS the local free travel (the same
-/// per-position [`TravelField`] the live law probes from: full droop over the road-wheel span,
-/// tapering to zero at the unsprung sprocket/idler). Grey when clear, orange when penetrating
-/// the terrain field, at the law's actual field-probe points. The rubble contact dots show the
-/// separate footprint contacts, including those between every probe line.
+/// The `9` viz layer: the support law's own field probes, on its contact envelope
+/// ([`crate::track::contact::forces::SideInput::links`]). Orange where one stands in the terrain
+/// field, grey when clear. Hull-fixed links and the return run have no probe. The rubble contact
+/// dots show the separate footprint contacts, including those between every probe line.
 pub(super) fn draw_sample_points(
     mut gizmos: Gizmos,
     viz: Res<VizLayers>,
@@ -466,51 +464,29 @@ pub(super) fn draw_sample_points(
         .field
         .as_ref()
         .expect("the sandbox publishes its field at Startup");
-    // Hull lateral axis: column offsets are hull-x measurements (per-side signed shoe faces).
-    let lat_axis = affine.transform_vector3(Vec3::X);
-    let reach = gear.params().probe_reach;
     for side in Side::ALL {
         let input = gear.side_input(side);
-        let pitch = polyline_len(input.loop_pts) / input.count as f32;
-        // Resample offset from the canonical decomposition (wrap count unused here).
-        let (_, offset) = phase_decompose(drive.sides[side.index()].phase, pitch);
-        let stations = resample_loop(input.loop_pts, pitch, offset, input.count);
-        let n = stations.len();
-        for i in 0..n {
-            let a = stations[i];
-            let b = stations[(i + 1) % n];
-            let seg = b - a;
-            let len = seg.length();
-            if len < 1e-4 {
-                continue; // Route joins can repeat a point; there is no segment to sample there.
-            }
-            let tan2 = seg / len;
-            let out2 = Vec2::new(tan2.y, -tan2.x);
-            let wa = affine.transform_point3(Vec3::new(input.plane_x, a.y, a.x));
-            let wb = affine.transform_point3(Vec3::new(input.plane_x, b.y, b.x));
+        let (_, links) = input.links(drive.sides[side.index()].phase);
+        for link in links.filter(StationLink::sprung) {
+            let out = link.out();
             let out = affine
-                .transform_vector3(Vec3::new(0.0, out2.y, out2.x))
+                .transform_vector3(Vec3::new(0.0, out.y, out.x))
                 .try_normalize().expect("a nonzero segment normal remains nonzero under the hull's nonsingular transform");
-            // The live law's datum, exactly: measured pin→outer face plus the local travel,
-            // gated to ground-facing segments like the law (the return run has no band).
-            let grounded = out2.y < 0.0;
-            let travel = |z: f32| -> f32 { if grounded { input.travel.at(z) } else { 0.0 } };
-            let face_a = out * (gear.face_offset() + travel(a.x));
-            let face_m = out * (gear.face_offset() + travel((a.x + b.x) / 2.0));
-            let face_b = out * (gear.face_offset() + travel(b.x));
-            for &(offset, _) in input.columns.samples() {
-                let shift = lat_axis * offset;
-                let (ca, cb) = (wa + shift, wb + shift);
-                for s in [ca + face_a, (ca + cb) / 2.0 + face_m, cb + face_b] {
-                    // Orange into the terrain field, grey when clear. Body contacts come from
-                    // the footprint pass and have their own contact dots.
-                    let depth = oracle.depth_along(s, out, reach);
+            for (at, travel) in link
+                .envelope(gear.face_offset())
+                .into_iter()
+                .zip(link.travel)
+            {
+                for &(offset, _) in input.columns.samples() {
+                    let at = Vec3::new(input.plane_x + offset, at.y, at.x);
+                    let probe = affine.transform_point3(at);
+                    let depth = oracle.depth_along(probe, out, gear.params().probe_reach + travel);
                     let color = if depth > 0.0 {
                         Color::srgb_from_array(scene().traction_force_srgb.0)
                     } else {
                         Color::srgb_from_array(scene().cast_srgb.0)
                     };
-                    gizmos.sphere(Isometry3d::from_translation(s), 0.015, color);
+                    gizmos.sphere(Isometry3d::from_translation(probe), 0.015, color);
                 }
             }
         }
@@ -522,6 +498,7 @@ mod tests {
     use super::super::rig_geom::{RigGeom, fixture_rig};
     use super::*;
     use crate::track::gear_phase::{first_shoe_angle, fold};
+    use crate::track::route::polyline_len;
 
     /// The flat-ground conformed loop of a side: rest circles (road wheels un-articulated), taut
     /// envelope + sag budgeted to the material length — the same construction family

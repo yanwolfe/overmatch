@@ -193,9 +193,10 @@ is one drivetrain law and no branch to pick between laws.
 
 **Suspension travel is not optional.** `SideInput::travel` is a required per-position
 `TravelField` — the contact envelope's local reach, built by `envelope::wheel_travel_knots` (0 at
-the unsprung sprocket/idler, full droop at every road wheel, linear tapers between). There is no
-`Option`, no lift-only compatibility mode, and no scalar fallback: the law reads the profile
-unconditionally.
+the unsprung sprocket/idler, full droop at every road wheel, linear tapers between).
+`SideInput::links` alone turns it into the envelope the law probes from, the run face is cut from
+and the sandbox draws. There is no `Option`, no lift-only compatibility mode, and no scalar
+fallback: the law reads the profile unconditionally.
 
 The wrap's filter memory is private inside `WrapState`; the sandbox's `ConformedBelts` and
 `TautReference` are its debug adapters. `RunningGear` is a part of the tank's `kind::Kind`, built

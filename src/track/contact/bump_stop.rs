@@ -1,7 +1,6 @@
 //! Rigid track contacts in the game's tank driving physics (game state only).
 //!
-//! [`TrackColliders`] caches body-local shapes from the measured running gear and authored bump
-//! travel. [`spawn_track_colliders`] attaches them synchronously with every simulated game or sandbox body:
+//! [`TrackColliders`] caches body-local shapes from the running gear. [`spawn_track_colliders`] attaches them synchronously with every simulated game or sandbox body:
 //! a full-width compression stop per side on [`Layer::Vehicle`], and thin slices at the true shoe
 //! faces on [`Layer::TrackSide`]. The slices extend the stop to the rest belt's outer surface;
 //! their thickness lies entirely inside the shoe width. Only their lateral planes meet bodies;
@@ -18,6 +17,7 @@ use super::stop_contacts::{Bearing, BeltFace};
 use crate::Layer;
 use crate::track::rig_geom::{Ride, RigGeom};
 use crate::track::route::build_route;
+use crate::track::running_gear::RunningGear;
 use crate::track::side::{PerSide, Side};
 
 /// One side's bump-stop collider, a child of its body.
@@ -42,9 +42,10 @@ pub(crate) struct TrackColliders {
 }
 
 impl TrackColliders {
-    /// Cut the compression prisms, shoe-edge slices and run faces from `geom` on its suspension
-    /// `ride`, carrying `friction`, the track's own ([`crate::spec::TrackSpec::friction`]).
-    pub(crate) fn new(geom: &RigGeom, ride: &Ride, friction: Friction) -> Self {
+    /// Cut the compression prisms, shoe-edge slices and run faces from `gear`, carrying
+    /// `friction`, the track's own ([`crate::spec::TrackSpec::friction`]).
+    pub(crate) fn new(gear: &RunningGear, friction: Friction) -> Self {
+        let (geom, ride) = (gear.geometry(), gear.ride());
         let colliders = PerSide(
             Side::ALL.map(|side| across_shoe(geom, side, &geom.hard_stop_polyline(side, ride))),
         );
@@ -72,7 +73,7 @@ impl TrackColliders {
             side_plates,
             friction,
             faces,
-            runs: PerSide(Side::ALL.map(|side| RunShape::build(geom, side, ride))),
+            runs: PerSide(Side::ALL.map(|side| RunShape::build(gear, side))),
         }
     }
 
@@ -88,7 +89,7 @@ impl TrackColliders {
     }
 
     /// The body-local corners of the shapes the tank stands on: the stops and the side plates,
-    /// which reach the rest belt's ground face. A run face hangs at the droop belt and meets loose
+    /// which reach the rest belt's ground face. A run face hangs at the contact envelope and meets loose
     /// pieces alone, never the ground, so how the tank stands leaves it out.
     pub(crate) fn stance_corners(&self) -> impl Iterator<Item = Vec3> + '_ {
         corners(self.stands_on())

@@ -220,12 +220,6 @@ impl RunningGear {
         self.params.face_offset
     }
 
-    /// The longest patch a force station holds on `side` ([`super::contact::forces::station_pitch`]).
-    #[cfg(test)]
-    pub(crate) fn station_pitch(&self, side: Side) -> f32 {
-        super::contact::forces::station_pitch(&self.loop_pts[side.index()], self.count)
-    }
-
     #[cfg(feature = "bitprobe")]
     pub(crate) fn bitprobe_startup(&self, out: &mut crate::bitprobe::StartupBuilder) {
         out.u32("track_gear.count", self.count as u32);

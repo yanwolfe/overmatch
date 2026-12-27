@@ -239,7 +239,7 @@ A solver collider per side (code: `BumpStop`) on the belt's outer face past the 
 _Avoid_: bump stop as a suspension spring; it is the hard limit past the travel
 
 **Run face**:
-A solver collider per side (code: `RunFace`) of the droop belt's outer face, the belt's channel for a loose piece (`track::contact::run_face`).
+A solver collider per side (code: `RunFace`) as far out as the sampled support reaches, the belt's channel for a loose piece (`track::contact::run_face`).
 _Avoid_: soft run, belt segment, conveyor, track collider
 
 **Belt element**:
