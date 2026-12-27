@@ -156,9 +156,13 @@ fn limbs_that_cannot_be_laid_are_refused_by_name() {
             |tree| limb(tree, "side").rings[0].0.x = 0.6,
             &["(side)", "stands off trunk"],
         ),
-        // It grows back into its bearer.
+        // It grows back into its bearer, by a turn of less than a right angle.
         (
-            |tree| limb(tree, "side").rings[2].0 = DVec3::new(0.1, 2.5, 0.1),
+            |tree| {
+                let side = limb(tree, "side");
+                side.rings[1].0 = DVec3::new(0.5, 2.0, 0.0);
+                side.rings[2].0 = DVec3::new(0.1, 2.9, 0.1);
+            },
             &["(side)", "rings[1] does not leave trunk"],
         ),
         // Its bearer bends where it leaves.
