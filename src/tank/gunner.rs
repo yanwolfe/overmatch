@@ -83,6 +83,24 @@ impl GunnerView {
             .map(|end| range_table(spec, coaxial(spec, pitch, geometry)?, end))
             .transpose()?;
 
+        // The mouse takes the wanted lay past the gun's stops by the cursor's reach, and a lay at the
+        // vertical or past it reads back as one that looks the other way.
+        let highest = (spec.servos[&gunner.pitch].travel_limits())
+            .map_or(f32::INFINITY, |(min, max)| max.max(-min));
+        if highest + cursor_reach(&instrument) >= std::f32::consts::FRAC_PI_2 {
+            return Err(GunnerFault {
+                field: format!("servos[{:?}].travel", gunner.pitch),
+                evidence: format!(
+                    "it ends {:.1} degrees off the level, and the cursor of {:?} reaches the \
+                     vertical from there",
+                    highest.to_degrees(),
+                    gunner.sight.instrument
+                ),
+                repair: "end the travel farther from the vertical, or give the tank an instrument \
+                         with a narrower glass",
+            });
+        }
+
         let lens = &gunner.sight.lens;
         let look = crate::sight::look::get();
         let sight = SightLine::new(
@@ -359,7 +377,7 @@ mod tests {
         fn instrument(spec: &mut TankSpec, key: &str) {
             spec.gunner.as_mut().unwrap().sight.instrument = key.into();
         }
-        let breaks: [(&str, &str, Break); 7] = [
+        let breaks: [(&str, &str, Break); 8] = [
             ("gunner.sight.instrument", "unknown", |spec, _| {
                 instrument(spec, "none such");
             }),
@@ -368,6 +386,11 @@ mod tests {
             }),
             ("gunner.sight.instrument", "cursor's reach", |spec, _| {
                 instrument(spec, "narrow");
+            }),
+            ("travel", "vertical", |spec, _| {
+                let pitch = spec.gunner.as_ref().unwrap().pitch.clone();
+                let steep = ServoSpec::test_limited(ServoRole::Pitch, 1.0, -5.0, 85.0);
+                spec.servos.insert(pitch, steep);
             }),
             ("gunner.yaw", "ancestor", |spec, geometry| {
                 let pitch = pitch(spec, geometry);
