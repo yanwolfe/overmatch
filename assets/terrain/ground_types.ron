@@ -13,7 +13,7 @@
 //                        match's water binds a part of it
 //   dust.colour_srgb     the lifted soil's albedo when dry, sRGB, each channel 0..1
 //   strike.lifted        the share of a round's strike read this ground throws when dry, 0..1, labelled;
-//                        the match's water binds a part of it
+//                        the match's water binds a part of its powder, none of its clods or its scar
 //   strike.sparks        whether a strike on this ground throws contact sparks, labelled
 //
 // Each softness is the ground-stamping note's §2 sinkage over its DERIVED 110.946 kPa: dirt 5.930 mm

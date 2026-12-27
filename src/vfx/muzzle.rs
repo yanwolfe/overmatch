@@ -634,7 +634,7 @@ fn dress_fire(fire: On<FireShell>, mut kit: MuzzleKit) {
         && let Some((table, painted)) = kit.ground.resolved()
     {
         let ground = painted.wetness_at(origin.xz());
-        let sources = crate::terrain_blend::dust_sources(table, ground.weights, ground.wetness);
+        let sources = crate::terrain_blend::dust_sources(table, &ground);
         // A palette holds a dry soil's albedo; what damp leaves of it rides the light instead, so the
         // many shades of damp share one.
         let light = soil_light(exposure) * ground.albedo_gain;

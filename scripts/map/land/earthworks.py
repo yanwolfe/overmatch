@@ -175,9 +175,10 @@ def limit_climb(heights, most):
 
 
 def fill_pond(rules, grid, heights, water, pond):
-    """The water that is joined to the pond's point, over a bed raised to wading depth."""
+    """The water that is joined to the pond's point, over a bed raised to wading depth. It spreads
+    through corners too, as the game's does (`src/ponds.rs`)."""
     level = pond.level_m
-    bodies, _ = ndimage.label(heights < level)
+    bodies, _ = ndimage.label(heights < level, structure=np.ones((3, 3)))
     row, column = (int(step) for step in grid.steps(*pond.at))
     body = bodies[row, column]
     entry = f'pond "{pond.name}"'

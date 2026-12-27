@@ -77,19 +77,18 @@ fn slot_grounds(table: &GroundTypes) -> [&crate::ground_types::GroundType; 4] {
     surface().grounds().map(|ground| table.get(ground))
 }
 
-/// What ground of print weights `weights` ([`print_weights`]) and `wetness` ([`wetness_of`]) gives a
-/// muzzle blast, per slot: its share of a dry, fully erodible ground's cloud (the slot's painted
-/// weight times its [`crate::ground_types::DustResponse::erodibility`], less the share that water
-/// binds) and that ground's dust response. The shares sum to 0..=1, and to 0 on soaked ground.
+/// What `ground` gives a muzzle blast, per slot: its share of a dry, fully erodible ground's cloud (the
+/// slot's painted weight times its [`crate::ground_types::DustResponse::erodibility`], less the share
+/// that water binds) and that slot's dust response. The shares sum to 0..=1, and to 0 on soaked ground.
 pub(crate) fn dust_sources(
     table: &GroundTypes,
-    weights: Vec4,
-    wetness: f32,
+    ground: &crate::track_prints::WetGround,
 ) -> [(f32, crate::ground_types::DustResponse); 4] {
     let grounds = slot_grounds(table);
     std::array::from_fn(|slot| {
         let dust = grounds[slot].dust;
-        (weights[slot] * dust.erodibility * (1.0 - wetness), dust)
+        let dry = ground.weights[slot] * dust.erodibility;
+        (dry * ground.loose(), dust)
     })
 }
 

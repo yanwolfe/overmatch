@@ -259,6 +259,13 @@ pub(crate) struct WetGround {
     pub(crate) albedo_gain: f32,
 }
 
+impl WetGround {
+    /// The share of this ground's dry powder that still flies: its water binds the rest.
+    pub(crate) fn loose(&self) -> f32 {
+        1.0 - self.wetness
+    }
+}
+
 impl PrintDepths {
     /// The same decoded mask and sampling law the simulation reads.
     pub(crate) fn ground_weights(&self, xz: Vec2) -> Vec4 {

@@ -155,13 +155,15 @@ def ponds(sheets, source):
     lines = [
         written_from(source),
         "// Where water stands in a pond: a point of it, world [x, z] in metres, and its level. The game fills",
-        "// the land round the point up to the level, so the shore is where the land cuts it.",
-        "[",
+        "// the land round the point up to the level, so the shore is where the land cuts it. The names are for",
+        "// whoever has to mend the drawing.",
+        "(",
+        f'    drawing: "{source}",',
+        "    ponds: [",
     ]
     for sheet in sheets:
         x, z = sheet.at
         lines += [
-            f"    // {sheet.name}",
-            f'    (inside: ({x:.2f}, {z:.2f}), level_m: ({sheet.level_m:.3f}, Derived("the drawing\'s: the bare land at this point, and the depth of water it asks for there"))),',
+            f'        (name: "{sheet.name}", inside: ({x:.2f}, {z:.2f}), level_m: ({sheet.level_m:.3f}, Derived("the drawing\'s: the bare land at this point, and the depth of water it asks for there"))),',
         ]
-    return "\n".join([*lines, "]", ""])
+    return "\n".join([*lines, "    ],", ")", ""])

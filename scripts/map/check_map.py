@@ -4,7 +4,8 @@
     python3 scripts/map/check_map.py <map folder> <assets folder>
 
 Checks what the tests of the shipped map say only after a build, or nothing says: the room between
-objects, level ground, start points, the map picture, the duel's places and the battle strip.
+objects, level ground, start points, the map picture, the depth of its ponds, the duel's places and the
+battle strip.
 Of what the game refuses to load, only the files that a person authors are looked for: `src/map.rs`
 owns the other rules. An authoring tool, not a CI gate; needs numpy and Pillow. Exits 1 on a fault;
 a warning is for an author to look at. The game accepts some of the faults too.
@@ -15,6 +16,7 @@ import json
 import math
 import re
 import sys
+import tomllib
 from pathlib import Path
 from typing import NamedTuple
 
@@ -244,6 +246,23 @@ def misdrawn(folder, ground):
         yield f"map_ui.png follows the ground at {found:.3f}, over {follows} wanted"
 
 
+def too_deep(folder, assets):
+    """The ponds of a drawing that lets water stand deeper than a tank wades."""
+    file = folder / "derived/ponds.ron"
+    if not file.is_file():
+        return  # Not every map's folder has ponds.
+    written = ron.load(file)
+    drawing = REPO / "scripts/map" / written["drawing"]
+    deepest = tomllib.loads(drawing.read_text())["ponds"]["deepest_m"]
+    wade, _ = ron.load(assets / "terrain/ponds.ron")["wade_m"]
+    if deepest > wade:
+        for pond in written["ponds"]:
+            yield (
+                f'pond "{pond["name"]}" may be {deepest} m deep, and a tank wades {wade} m; lower'
+                f" deepest_m in {drawing.name}"
+            )
+
+
 def duel_pairs():
     near = np.array(source("tank/scenario.rs", "DUEL_SPAWN_XZ"))
     return near, near + np.array(source("tank/scenario.rs", "PROBE_FAR_DUEL_XZ")) - near[0]
@@ -400,6 +419,7 @@ def check(folder, assets):
         ("start point", crowded(spawns, placed)),
         ("start points", lobby_short(spawns, assets)),
         ("map picture", misdrawn(folder, ground)),
+        ("pond", too_deep(folder, assets)),
         ("duel", bad_duel(placed, ground)),
         ("battle strip", bad_strip(placed, ground)),
     ):

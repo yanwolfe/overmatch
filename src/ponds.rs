@@ -79,10 +79,19 @@ impl Look {
     }
 }
 
-/// One pond, as the map's file writes it.
+/// The map's file as written. Its names are for a refusal alone: they lead to what has to be mended.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Written {
+    /// The drawing the land was made from, a file beside `scripts/map/build_map.py`.
+    drawing: String,
+    ponds: Vec<WrittenPond>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenPond {
+    name: String,
     /// World XZ of a point in it, m.
     inside: [f32; 2],
     level_m: Sourced<f32>,
@@ -121,21 +130,33 @@ fn load(root: &Path, grid: &HeightGrid, wade_m: f32) -> Vec<Mesh> {
         .unwrap_or_else(|error| panic!("{error}"))
 }
 
-/// The ponds `text` holds, filled on `grid`, or why `file` is refused.
+/// The ponds `text` holds, filled on `grid`, or what is wrong with `file`, or with the drawing it was
+/// made from.
 fn parse(file: &str, text: &str, grid: &HeightGrid, wade_m: f32) -> Result<Vec<Mesh>, String> {
-    let written: Vec<Written> = from_shipped_str(file, text)?;
-    let mut ponds = Vec::with_capacity(written.len());
-    for (index, pond) in written.iter().enumerate() {
+    let written: Written = from_shipped_str(file, text)?;
+    let mut wet = HashSet::new();
+    let mut ponds = Vec::with_capacity(written.ponds.len());
+    for pond in &written.ponds {
+        let refused = |fault: String| {
+            format!(
+                "{}: pond {:?} {fault}, then build the map's folder again with scripts/map/build_map.py",
+                written.drawing, pond.name
+            )
+        };
         let level_m = pond.level_m.0;
-        let cells = fill(grid, Vec2::from(pond.inside), level_m, wade_m)
-            .map_err(|fault| format!("{file}: [{index}], inside {:?}: {fault}", pond.inside))?;
+        let cells = fill(grid, Vec2::from(pond.inside), level_m, wade_m).map_err(refused)?;
+        if !cells.iter().all(|&cell| wet.insert(cell)) {
+            let fault = "meets the water of another; draw them as one, or a dam between them";
+            return Err(refused(fault.to_owned()));
+        }
         ponds.push(surface(grid, &cells, level_m));
     }
     Ok(ponds)
 }
 
 /// The cells of `grid`, each by its lowest node, that water at `level_m` wets when it spreads from
-/// `inside`, or why it makes no pond a tank can wade.
+/// `inside`, or why it makes no pond a tank can wade: worded to follow the pond's name, with the repair in
+/// the drawing's own terms.
 ///
 /// It spreads over every side with an end under the level. So no outer side of the cells lies over ground
 /// the water covers, and land as low behind a ridge stays dry.
@@ -146,13 +167,13 @@ fn fill(
     wade_m: f32,
 ) -> Result<Vec<[usize; 2]>, String> {
     if !grid.contains_xz(inside.x, inside.y) {
-        return Err("lies off the map; name a point in the pond".to_owned());
+        return Err("lies off the map; move `at` into it".to_owned());
     }
     let ground_m = grid.height_at(inside.x, inside.y);
     if !level_m.is_finite() || level_m <= ground_m {
         return Err(format!(
-            "is dry: the ground there is at {ground_m:.2} m and level_m is {level_m}; raise the level, or \
-             name a point in the pond"
+            "is dry: at its point the ground is at {ground_m:.2} m and its water at {level_m} m; raise \
+             depth_m, or move `at` to the lowest ground behind the dam"
         ));
     }
     let cells = grid.size() as usize - 1;
@@ -186,8 +207,8 @@ fn fill(
                 .filter(|&(i, j)| i < cells && j < cells);
             let Some((i, j)) = beyond else {
                 return Err(format!(
-                    "runs off the map's edge at level_m {level_m}; lower the level, or close the land \
-                     round the pond"
+                    "runs off the map's edge at its level, {level_m} m; lower depth_m, or draw the dam \
+                     right across the valley"
                 ));
             };
             if met.insert([i, j]) {
@@ -197,7 +218,7 @@ fn fill(
     }
     if deepest_m > wade_m {
         return Err(format!(
-            "is {deepest_m:.2} m deep, and a tank wades {wade_m} m; raise the bed, or lower the level"
+            "is {deepest_m:.2} m deep, and a tank wades {wade_m} m; lower deepest_m"
         ));
     }
     Ok(wet)
@@ -321,14 +342,17 @@ mod tests {
         land(|at, height| if at == HOLLOW { 0.0 } else { height })
     }
 
-    fn file(inside: [f32; 2], level_m: f32) -> String {
-        let [x, z] = inside;
+    /// Ponds at the points `inside`, all at one level, read as a map's are.
+    fn water(grid: &HeightGrid, inside: &[[f32; 2]], level_m: f32) -> Result<Vec<Mesh>, String> {
         // Not `Fixture`, which a shipped file's reader refuses.
-        format!(r#"[(inside: ({x:?}, {z:?}), level_m: ({level_m:?}, Taste("fixture")))]"#)
-    }
-
-    fn water(grid: &HeightGrid, inside: [f32; 2], level_m: f32) -> Result<Vec<Mesh>, String> {
-        parse("ponds.ron", &file(inside, level_m), grid, WADE)
+        let pond = |[x, z]: &[f32; 2]| {
+            format!(
+                r#"(name: "pool", inside: ({x:?}, {z:?}), level_m: ({level_m:?}, Taste("fixture"))),"#
+            )
+        };
+        let ponds: String = inside.iter().map(pond).collect();
+        let text = format!(r#"(drawing: "land.toml", ponds: [{ponds}])"#);
+        parse("ponds.ron", &text, grid, WADE)
     }
 
     fn vertices(water: &Mesh) -> Vec<Vec3> {
@@ -346,7 +370,7 @@ mod tests {
     #[test]
     fn the_shore_is_where_the_land_cuts_the_water() {
         let grid = bowl();
-        let ponds = water(&grid, [0.5, 0.5], LEVEL).expect("a bowl holds water");
+        let ponds = water(&grid, &[[0.5, 0.5]], LEVEL).expect("a bowl holds water");
         let [pond] = &ponds[..] else {
             panic!("one pond is written, not {}", ponds.len());
         };
@@ -377,8 +401,9 @@ mod tests {
         );
     }
 
-    /// A pond that cannot stand is refused by the file, the place and the repair. Whoever draws a map
-    /// relies on it: water over the map's edge, over a tank or under the ground is a fault of the drawing.
+    /// A pond that cannot stand is refused by its drawing, its name and the repair. Whoever draws a map
+    /// relies on it: water over the map's edge, over a tank, under the ground or in another pond is a fault
+    /// of the drawing.
     #[test]
     fn a_pond_that_cannot_stand_is_refused_by_name() {
         let notched = land(|at, height| {
@@ -390,15 +415,16 @@ mod tests {
         });
         let bowl = bowl();
         for (grid, inside, level_m, why) in [
-            (&notched, [0.5, 0.5], LEVEL, "off the map's edge"),
-            (&bowl, [0.5, 0.5], WADE + 0.1, "deep, and a tank wades"),
-            (&bowl, [5.5, 0.5], LEVEL, "is dry"),
-            (&bowl, [0.5, 0.5], f32::NAN, "is dry"),
-            (&bowl, [9.0, 0.5], LEVEL, "off the map;"),
+            (&notched, &[[0.5, 0.5]][..], LEVEL, "off the map's edge"),
+            (&bowl, &[[0.5, 0.5]], WADE + 0.1, "deep, and a tank wades"),
+            (&bowl, &[[5.5, 0.5]], LEVEL, "is dry"),
+            (&bowl, &[[0.5, 0.5]], f32::NAN, "is dry"),
+            (&bowl, &[[9.0, 0.5]], LEVEL, "off the map;"),
+            (&bowl, &[[0.5, 0.5], [-1.5, 0.5]], LEVEL, "of another"),
         ] {
             let refused = water(grid, inside, level_m).expect_err(why);
             assert!(
-                refused.starts_with("ponds.ron: [0], inside") && refused.contains(why),
+                refused.starts_with("land.toml: pond \"pool\" ") && refused.contains(why),
                 "{refused}"
             );
         }
@@ -452,7 +478,7 @@ mod tests {
             .add_systems(
                 Startup,
                 (|| {
-                    let ponds = water(&bowl(), [0.5, 0.5], LEVEL).expect("a bowl holds water");
+                    let ponds = water(&bowl(), &[[0.5, 0.5]], LEVEL).expect("a bowl holds water");
                     (Look::shipped(), ponds)
                 })
                 .pipe(stand),
