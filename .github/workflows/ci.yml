@@ -164,9 +164,12 @@ jobs:
       # (`assets.yml`, `field-casts.yml`) builds this one feature set and shares the
       # one `codegen-dev-tools` family above, so whichever job saves it saves the whole dep graph.
       # `--workspace` runs the asset tools' tests too: the bakes' determinism and invariants.
+      # The library, which the tools and the bins link, is compiled before its test build: side by side the
+      # two peak at 15.0 GB on the runner's 16 GB, one after the other at 12.9 GB (MEASURED, 2026-12-28).
       - name: Tests
         if: matrix.task == 'tests'
         run: |
+          cargo build --locked --workspace --lib --features dev_ui,bitprobe
           cargo test --locked --workspace --features dev_ui,bitprobe
 
   # One context that is green iff EVERY lane a push or a PR runs here is green — `fmt` included,
