@@ -1960,6 +1960,24 @@ impl TankSpec {
         references
     }
 
+    /// Every node that turns on an axle or a pivot of the running gear: the road wheels with their
+    /// arms, the sprockets and the idlers.
+    pub fn running_gear_nodes(&self) -> impl Iterator<Item = &str> {
+        let ends = [&self.track.sprocket.nodes, &self.track.idler.nodes];
+        (self.roadwheels.iter())
+            .flat_map(|wheel| [&*wheel.node, &*wheel.arm])
+            .chain((ends.into_iter()).flat_map(|nodes| [&*nodes.left, &*nodes.right]))
+    }
+
+    /// Every node drawn, if at all, with the model's own material rather than one the registry
+    /// names: collision and shadow proxies, the track shoes, which the belt draws, and their box.
+    pub fn own_material_nodes(&self) -> impl Iterator<Item = &str> {
+        (self.colliders.iter().map(|collider| &*collider.node))
+            .chain(self.shadow_proxies.iter().map(String::as_str))
+            .chain(self.track.shoes.iter().map(|shoe| &*shoe.node))
+            .chain([crate::track::marker_model::LINK_BOX])
+    }
+
     /// Every node the sheet moves relative to its parent: servo frames, recoiling barrels, roadwheel
     /// stations and their arms. A rigid stand-in parented above one of them cannot follow it.
     pub fn articulated_nodes(&self) -> impl Iterator<Item = &str> {

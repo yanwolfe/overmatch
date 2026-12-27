@@ -5,8 +5,8 @@
 // `paint` = one colour (sRGB) and a sheen (0 dead flat .. 1 mirror gloss; the surface's perceptual
 // roughness is 1 − sheen). `camouflage` = optional: one shared pattern
 // (`assets/materials/camouflage/<pattern>.ktx2`), the metres one repeat of it spans on the vehicle,
-// and up to three colours (sRGB), the pattern's R, G and B coverage in that order. `None` leaves the
-// paint alone.
+// up to three colours (sRGB), the pattern's R, G and B coverage in that order, and the painted parts
+// it leaves alone beside the running gear (`unpatterned`, node names). `None` leaves the paint alone.
 //
 // The default here: Dunkelgelb overall, matte, with Olivgrün and Rotbraun stripes over it, the
 // scheme the 18 Feb 1943 order allowed field units to apply
@@ -31,6 +31,14 @@
             ("#44322D", Measured("CLAIMED: RAL 8017, RAL Classic 'Chocolate brown' (the wartime
                 Rotbraun's number), sRGB approximation as Wikipedia's 'List of RAL colours' gives it
                 (read 2026-10-31); the modern swatch, not a wartime sample")),
+        ],
+        // Painted in the factory's one colour: nobody sprays a pattern under a hull or on a clip.
+        unpatterned: [
+            "Hull_Bottom", "Belly_Covers", "Hull_Rear_Lower",
+            "Hull_Side_Lower_L", "Hull_Side_Lower_R", "Hull_Side_Track_L", "Hull_Side_Track_R",
+            "Final_Drive_L", "Final_Drive_R", "Idler_Crank_L", "Idler_Crank_R",
+            "Shovel_Clips", "Track_Cable_Clips", "Tow_Cable_Clips_L", "Tow_Cable_Clips_R",
+            "Antenna_Base",
         ],
     )),
 )

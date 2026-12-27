@@ -6,16 +6,19 @@
 // visual is the bottom of a surface's stack; paint, camouflage, markings and wear are layered over it
 // at runtime from the vehicle's livery (`assets/<tank>/<tank>.livery.ron`).
 //
-// `takes_paint` belongs to the visual, not to the material: steel takes the livery's paint and
-// camouflage; rubber, glass, wood, brick and track steel keep their own look.
+// `takes_paint` belongs to the visual, not to the material: the three plate and gun steels take the
+// livery's paint and camouflage; every other visual keeps its own look.
 //
 // Two kinds:
+// - `Finish(..)`: no maps and no paint, a colour (sRGB) and two PBR factors, and over them a `grain`
+//   or `None`: a `second` colour on a `share` of the surface and a `relief`, drawn from the one shared
+//   noise (`surface_noise.ktx2`), in patches or, with `ring` (metres from one growth ring to the
+//   next), as wood along the piece.
 // - `Maps(..)`: a texture pack, three KTX2 maps at `<maps>_diff.ktx2` (albedo, sRGB),
 //   `<maps>_nor_gl.ktx2` (OpenGL-convention normal) and `<maps>_arm.ktx2` (R ambient occlusion,
 //   G roughness, B metallic), cut by `scripts/encode-visuals-ktx2.sh`. `metres_per_repeat` is the
 //   real-world size one repeat of the pack stands for; the pack's `cc.txt` names its source and
 //   licence.
-// - `Flat(..)`: no maps, a colour (sRGB) and two PBR factors.
 //
 // Every number carries its provenance (`src/provenance.rs`), and every colour too.
 (
@@ -47,11 +50,104 @@
                 publishes no size for Metal046B")),
             takes_paint: false,
         ),
-        "rubber": Maps(
-            maps: "materials/visuals/rubber/rubber",
-            metres_per_repeat: (0.5, Taste("material surface appearance: ASSUMED: ambientCG
-                publishes no size for Rubber004")),
-            takes_paint: false,
+        "rubber": Finish(
+            colour: ("#30302F", Taste("material surface appearance: ASSUMED: carbon-black rubber, dusty")),
+            roughness: (0.82, Taste("material surface appearance: ASSUMED: carbon-black rubber, dusty")),
+            metallic: (0.0, Derived("no metal at its surface")),
+            grain: Some((
+                second: ("#3A3835", Taste("material surface appearance: ASSUMED: carbon-black rubber, dusty")),
+                share: (0.21, Taste("material surface appearance: ASSUMED: carbon-black rubber, dusty")),
+                relief: (0.2, Taste("material surface appearance: ASSUMED: carbon-black rubber, dusty")),
+                ring: None,
+            )),
+        ),
+        "blued_steel": Finish(
+            colour: ("#4C4E56", Taste("material surface appearance: ASSUMED: gun-blued steel, wiped with oil")),
+            roughness: (0.36, Taste("material surface appearance: ASSUMED: gun-blued steel, wiped with oil")),
+            metallic: (0.92, Taste("material surface appearance: ASSUMED: gun-blued steel, wiped with oil")),
+            grain: Some((
+                second: ("#3F3D3B", Taste("material surface appearance: ASSUMED: gun-blued steel, wiped with oil")),
+                share: (0.21, Taste("material surface appearance: ASSUMED: gun-blued steel, wiped with oil")),
+                relief: (0.05, Taste("material surface appearance: ASSUMED: gun-blued steel, wiped with oil")),
+                ring: None,
+            )),
+        ),
+        "darkened_steel": Finish(
+            colour: ("#5F5D5C", Taste("material surface appearance: ASSUMED: a gun bore, dark and oiled")),
+            roughness: (0.45, Taste("material surface appearance: ASSUMED: a gun bore, dark and oiled")),
+            metallic: (0.95, Taste("material surface appearance: ASSUMED: a gun bore, dark and oiled")),
+            grain: Some((
+                second: ("#4F4B46", Taste("material surface appearance: ASSUMED: a gun bore, dark and oiled")),
+                share: (0.36, Taste("material surface appearance: ASSUMED: a gun bore, dark and oiled")),
+                relief: (0.0, Taste("material surface appearance: ASSUMED: a gun bore, dark and oiled")),
+                ring: None,
+            )),
+        ),
+        "burnt_steel": Finish(
+            colour: ("#58493F", Taste("material surface appearance: ASSUMED: steel scaled by heat")),
+            roughness: (0.9, Taste("material surface appearance: ASSUMED: the scale rusts in patches")),
+            metallic: (0.25, Taste("material surface appearance: ASSUMED: the scale rusts in patches")),
+            grain: Some((
+                second: ("#6C472F", Taste("material surface appearance: ASSUMED: the scale rusts in patches")),
+                share: (0.43, Taste("material surface appearance: ASSUMED: the scale rusts in patches")),
+                relief: (1.0, Taste("material surface appearance: ASSUMED: the scale rusts in patches")),
+                ring: None,
+            )),
+        ),
+        "coated_steel": Finish(
+            colour: ("#383634", Taste("material surface appearance: ASSUMED: a dark factory coat; no source for it is known")),
+            roughness: (0.6, Taste("material surface appearance: ASSUMED: a dark factory coat, handled")),
+            metallic: (0.2, Taste("material surface appearance: ASSUMED: a dark factory coat, handled")),
+            grain: Some((
+                second: ("#45403A", Taste("material surface appearance: ASSUMED: a dark factory coat, handled")),
+                share: (0.21, Taste("material surface appearance: ASSUMED: a dark factory coat, handled")),
+                relief: (0.2, Taste("material surface appearance: ASSUMED: a dark factory coat, handled")),
+                ring: None,
+            )),
+        ),
+        "wire_rope": Finish(
+            colour: ("#716E69", Taste("material surface appearance: ASSUMED: steel wire in old grease")),
+            roughness: (0.46, Taste("material surface appearance: ASSUMED: steel wire in old grease")),
+            metallic: (0.85, Taste("material surface appearance: ASSUMED: steel wire in old grease")),
+            grain: Some((
+                second: ("#38342F", Taste("material surface appearance: ASSUMED: steel wire in old grease")),
+                share: (0.5, Taste("material surface appearance: ASSUMED: steel wire in old grease")),
+                relief: (0.3, Taste("material surface appearance: ASSUMED: steel wire in old grease")),
+                ring: None,
+            )),
+        ),
+        "tool_steel": Finish(
+            colour: ("#797773", Taste("material surface appearance: ASSUMED: bare tool steel, handled")),
+            roughness: (0.46, Taste("material surface appearance: ASSUMED: bare tool steel, handled")),
+            metallic: (0.92, Taste("material surface appearance: ASSUMED: bare tool steel, handled")),
+            grain: Some((
+                second: ("#5B5650", Taste("material surface appearance: ASSUMED: bare tool steel, handled")),
+                share: (0.36, Taste("material surface appearance: ASSUMED: bare tool steel, handled")),
+                relief: (0.1, Taste("material surface appearance: ASSUMED: bare tool steel, handled")),
+                ring: None,
+            )),
+        ),
+        "bare_wood": Finish(
+            colour: ("#8C7355", Taste("material surface appearance: ASSUMED: ash, bare")),
+            roughness: (0.74, Taste("material surface appearance: ASSUMED: ash, bare: the dark wood of each summer")),
+            metallic: (0.0, Derived("no metal at its surface")),
+            grain: Some((
+                second: ("#674E35", Taste("material surface appearance: ASSUMED: ash, bare: the dark wood of each summer")),
+                share: (0.34, Taste("material surface appearance: ASSUMED: ash, bare: the dark wood of each summer")),
+                relief: (0.5, Taste("material surface appearance: ASSUMED: ash, bare: the dark wood of each summer")),
+                ring: Some((0.0026, Taste("material surface appearance: ASSUMED: a slow-grown ash"))),
+            )),
+        ),
+        "rubbered_cloth": Finish(
+            colour: ("#343230", Taste("material surface appearance: ASSUMED: rubbered cloth")),
+            roughness: (0.88, Taste("material surface appearance: ASSUMED: rubbered cloth")),
+            metallic: (0.0, Derived("no metal at its surface")),
+            grain: Some((
+                second: ("#403D38", Taste("material surface appearance: ASSUMED: rubbered cloth")),
+                share: (0.28, Taste("material surface appearance: ASSUMED: rubbered cloth")),
+                relief: (0.35, Taste("material surface appearance: ASSUMED: rubbered cloth")),
+                ring: None,
+            )),
         ),
         // The constructions' primary surface lane.
         "brick": Maps(
@@ -68,12 +164,19 @@
         ),
         // Neither Poly Haven nor ambientCG carries a glass pack (their APIs, queried 2026-10-31), and
         // a vision block's glass has no relief to map.
-        "glass": Flat(
+        "glass": Finish(
             colour: ("#1E2622", Taste("material surface appearance: ASSUMED: thick laminated glass
                 reads near black with a green cast")),
             roughness: (0.05, Taste("material surface appearance: ASSUMED: polished glass")),
             metallic: (0.0, Derived("glass is a dielectric")),
-            takes_paint: false,
+            grain: None,
+        ),
+        // A hole the model closes with a plate.
+        "dark_opening": Finish(
+            colour: ("#121212", Taste("material surface appearance: ASSUMED: an unlit inside")),
+            roughness: (1.0, Taste("material surface appearance: ASSUMED: an unlit inside")),
+            metallic: (0.0, Taste("material surface appearance: ASSUMED: an unlit inside")),
+            grain: None,
         ),
     },
 )

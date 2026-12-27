@@ -15,7 +15,7 @@
 //!   moment it lands.
 //! - The dress ([`Dress::vehicle`]): on a tank's `WorldInstanceReady`, every primitive whose glTF
 //!   material names a visual swaps its `StandardMaterial` for a surface material and takes a
-//!   [`MeshTag`] naming its rest frame. A primitive whose material names none (decor, proxies, a
+//!   [`MeshTag`] naming its rest frame. A primitive whose material names none (a proxy, a
 //!   crew witness), or that glTF leaves unnamed, wears its own look through a surface material too
 //!   ([`own_material`]), so it receives the terrain shadow (`terrain_shadow`) like the rest of the
 //!   tank. A bare track shoe and all that hangs under it is the track's
@@ -24,11 +24,12 @@
 //!
 //! # Invariants
 //!
-//! - ONE MATERIAL PER (VEHICLE, MATERIAL): made at the vehicle's first bind and shared by every
-//!   instance of it ([`SurfaceVehicles`]), so a battle of one vehicle type draws as many surface
-//!   materials as the glb has materials.
+//! - ONE MATERIAL PER (VEHICLE, MATERIAL, PATTERNED): made at the vehicle's first bind and shared by
+//!   every instance of it ([`SurfaceVehicles`]), so a battle of one vehicle type draws at most twice
+//!   as many surface materials as the glb has materials.
 //! - THE REST TABLE IS BUILT ONCE PER VEHICLE and never resized: row 0 is the identity, then one row
-//!   per node path of the first bind. A later instance finds its rows by node path; an untagged mesh
+//!   per node path of the first bind, and one more for a piece whose grain runs along it ([`along`]).
+//!   A later instance finds its rows by node path; an untagged mesh
 //!   reads row 0. The shader's rest frame (`assets/shaders/tank_surface.wesl`) is the mesh-local
 //!   frame through every node up to, and not including, the first the tank file articulates
 //!   ([`rest_row`]), so plates of one rigid part share it and a moving part carries it.
@@ -52,6 +53,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bevy::asset::RenderAssetUsages;
+use bevy::camera::primitives::MeshAabb;
 use bevy::ecs::schedule::{InternedSystemSet, ScheduleConfigs};
 use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfMaterialName;
@@ -85,13 +87,15 @@ use crate::warm_up;
 use crate::world::{MapEncoding, MapTiling, required_map, surface_sampler};
 
 /// A tank's drawn surface: bevy's `StandardMaterial` carrying the lighting parameters and, for a
-/// flat visual, its look; extended with [`TankSurface`] (the visual's maps, the livery, the rest
-/// table).
+/// finish, its look; extended with [`TankSurface`] (the visual's maps, the livery, the rest table,
+/// the shared noise).
 pub(crate) type TankSurfaceMaterial = ExtendedMaterial<StandardMaterial, TankSurface>;
 
 const SHADER: &str = "shaders/tank_surface.wesl";
 /// The shared visual library, relative to the asset root.
 const VISUALS_PATH: &str = "materials/visuals.ron";
+/// The noise every grain reads, relative to the asset root (`scripts/visuals/surface_noise.py`).
+const NOISE_PATH: &str = "materials/surface_noise.ktx2";
 
 /// The extension's flags (`FLAG_*` in the shader). The visual ships maps.
 const FLAG_MAPS: u32 = 1;
@@ -101,6 +105,8 @@ const FLAG_PAINT: u32 = 2;
 const FLAG_CAMO: u32 = 4;
 /// The glb material's own look: bevy's normal, its normal map included, stands.
 const FLAG_OWN: u32 = 8;
+/// The visual carries a [`Grain`].
+const FLAG_GRAIN: u32 = 16;
 /// The most camouflage colours a pattern carries: its R, G and B coverage.
 const CAMO_COLOURS: usize = 3;
 /// How far a rest row's axis lengths may differ, relative to the first, before its node is refused
@@ -109,6 +115,10 @@ const CAMO_COLOURS: usize = 3;
 /// (DERIVED: the angle between `M n` and `M⁻ᵀ n` for `M = diag(1 + s, 1, 1)`, at its worst 45° off
 /// the axis): under 0.06° here, below anything a pixel shows (ASSUMED).
 const UNIFORM_SCALE_TOLERANCE: f32 = 1e-3;
+
+/// Metres from one wooden piece's stretch of wood to the next, longer than any piece (`PIECE` in
+/// the shader).
+const PIECE: f32 = 5.0;
 
 /// Certify a kind's view scene before play, using the authored rigid-part boundary the dress
 /// uses. An articulated node's own transform is animated and excluded from its part's rest row.
@@ -219,13 +229,28 @@ pub(crate) enum Visual {
         construction_lane: Option<crate::construction_surface::SurfaceLane>,
         takes_paint: bool,
     },
-    /// No maps: a colour and two factors.
-    Flat {
+    /// No maps and no paint: a colour, two factors, and a grain over them.
+    Finish {
         colour: Sourced<Srgb>,
         roughness: Sourced<f32>,
         metallic: Sourced<f32>,
-        takes_paint: bool,
+        #[serde(deserialize_with = "Option::deserialize")]
+        grain: Option<Grain>,
     },
+}
+
+/// What breaks a finish's one colour up, drawn from the shared noise.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Grain {
+    second: Sourced<Srgb>,
+    /// How much of the surface the second colour holds, `0..=1`.
+    share: Sourced<f32>,
+    /// How uneven the surface is, `0..=1`.
+    relief: Sourced<f32>,
+    /// Wood: metres from one growth ring to the next, the fibres along the piece. `None`: patches.
+    #[serde(deserialize_with = "Option::deserialize")]
+    ring: Option<Sourced<f32>>,
 }
 
 impl Visual {
@@ -251,11 +276,23 @@ impl Visual {
                     metres_per_repeat.0,
                 )
             }
-            Self::Flat {
+            Self::Finish {
                 roughness,
                 metallic,
+                grain,
                 ..
-            } => unit("roughness", roughness.0).and(unit("metallic", metallic.0)),
+            } => {
+                unit("roughness", roughness.0)?;
+                unit("metallic", metallic.0)?;
+                let Some(grain) = grain else {
+                    return Ok(());
+                };
+                unit("grain share", grain.share.0)?;
+                unit("grain relief", grain.relief.0)?;
+                grain.ring.as_ref().map_or(Ok(()), |ring| {
+                    positive(&format!("visual {key:?}: grain ring"), ring.0)
+                })
+            }
         }
     }
 }
@@ -333,6 +370,9 @@ struct Camouflage {
     metres_per_repeat: Sourced<f32>,
     /// The pattern's R, G and B coverage in turn.
     colours: Vec<Sourced<Srgb>>,
+    /// The painted parts the pattern leaves alone, each with what hangs from it, beside the running
+    /// gear, which it always leaves alone ([`crate::spec::TankSpec::running_gear_nodes`]).
+    unpatterned: Vec<String>,
 }
 
 impl Livery {
@@ -342,6 +382,18 @@ impl Livery {
         let file = crate::kind::folder_file(id, ".livery.ron");
         crate::provenance::shipped(&file, || Self::parse(&shipped_text(&file)))
             .unwrap_or_else(|err| panic!("tank surface: {err}"))
+    }
+
+    /// Refuse a part the pattern is to leave alone that the view glb `file` does not hold.
+    pub(crate) fn verify_parts(&self, document: &gltf::Document, file: &str) {
+        let held: HashSet<&str> = document.nodes().filter_map(|node| node.name()).collect();
+        for part in self.camouflage.iter().flat_map(|camo| &camo.unpatterned) {
+            assert!(
+                held.contains(part.as_str()),
+                "{file} holds no node {part:?}, which the livery's `camouflage.unpatterned` names; \
+                 correct the name there or remove it"
+            );
+        }
     }
 
     /// The paint as [`TankSurfaceParams::paint`] holds it.
@@ -399,14 +451,17 @@ pub(crate) struct TankSurfaceParams {
     pub camo_r: Vec4,
     pub camo_g: Vec4,
     pub camo_b: Vec4,
-    /// x: the visual's repeats per metre. y: the pattern's repeats per metre. zw: unused.
+    /// x: the visual's repeats per metre. y: the pattern's repeats per metre. z: the grain's relief.
+    /// w: its growth rings per metre, 0 for patches.
     pub scale: Vec4,
-    /// `FLAG_MAPS`, `FLAG_PAINT`, `FLAG_CAMO`.
+    /// rgb: the grain's second colour, linear. a: the share of the surface it holds.
+    pub second: Vec4,
+    /// `FLAG_*`.
     pub flags: u32,
 }
 
 /// The surface half of [`TankSurfaceMaterial`]. Bindings start at 100, bevy's convention for a
-/// material extension. One sampler for every map and the pattern: each sampler a material declares
+/// material extension. One sampler for every map, the pattern and the noise: each sampler a material declares
 /// counts against the 16 a stage gets (MEASURED: wgpu's default `max_samplers_per_shader_stage`).
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub(crate) struct TankSurface {
@@ -416,8 +471,8 @@ pub(crate) struct TankSurface {
     /// binds the image's own sampler beside it, so a finished surface ([`surface_material`]) always
     /// holds an image carrying the repeating surface sampler here: left empty, bevy's fallback would
     /// clamp every map and the pattern. A glb material's own look ([`own_material`]) leaves it empty
-    /// and never samples through that fallback: the shader reads a map or the pattern only under
-    /// `FLAG_MAPS`, or `FLAG_PAINT` with `FLAG_CAMO`.
+    /// and never samples through that fallback: the shader reads only under `FLAG_MAPS`, `FLAG_GRAIN`,
+    /// or `FLAG_PAINT` with `FLAG_CAMO`.
     #[texture(101)]
     #[sampler(102)]
     pub visual_albedo: Option<Handle<Image>>,
@@ -431,6 +486,9 @@ pub(crate) struct TankSurface {
     /// primitive's [`MeshTag`].
     #[storage(106, read_only)]
     pub rest_frames: Handle<ShaderBuffer>,
+    /// The noise every grain reads ([`NOISE_PATH`]).
+    #[texture(107, dimension = "3d")]
+    pub noise: Option<Handle<Image>>,
     /// The terrain shadow ([`TerrainShadow`]).
     #[texture(150, sample_type = "float", filterable = false)]
     pub terrain_shadow_field: Option<Handle<Image>>,
@@ -447,6 +505,7 @@ impl TankSurface {
             &self.visual_normal,
             &self.visual_arm,
             &self.camo_pattern,
+            &self.noise,
         ]
         .into_iter()
         .flatten()
@@ -507,20 +566,37 @@ fn rest_table(rows: &[RestRow]) -> ShaderBuffer {
 /// A library visual with the images it binds: the visual's half of a surface.
 #[derive(Clone)]
 enum VisualLook {
-    /// The livery's paint over the visual. A pack's relief shows through; paint covers its albedo
-    /// whole, so the albedo is never loaded. A flat visual brings no relief.
-    Painted(Option<Relief>),
+    /// The livery's paint over a pack, whose relief shows through; paint covers its albedo whole, so
+    /// the albedo is never loaded.
+    Painted(Relief),
     /// A pack's own albedo over its relief.
     Pack {
         albedo: Handle<Image>,
         relief: Relief,
     },
-    /// A flat visual's own colour and factors.
-    Flat {
+    /// A finish's own colour, factors and grain.
+    Finish {
         colour: Srgb,
         roughness: f32,
         metallic: f32,
+        grain: Option<GrainLook>,
     },
+}
+
+/// A [`Grain`] as [`TankSurfaceParams`] holds it.
+#[derive(Clone, Copy)]
+struct GrainLook {
+    second: Vec4,
+    relief: f32,
+    /// One over the grain's `ring`; 0 for patches.
+    rings_per_metre: f32,
+}
+
+impl VisualLook {
+    /// Whether the grain runs along the piece, which then needs a frame of its own ([`along`]).
+    fn runs_along(&self) -> bool {
+        matches!(self, Self::Finish { grain: Some(grain), .. } if grain.rings_per_metre > 0.0)
+    }
 }
 
 /// The livery as a painted surface binds it: the paint, and the camouflage with its pattern.
@@ -534,6 +610,8 @@ struct Coat {
 /// A livery's camouflage with its pattern loaded.
 #[derive(Clone)]
 struct CamouflageCoat {
+    /// The nodes it leaves alone, each with what hangs from it.
+    unpatterned: HashSet<String>,
     /// For the pattern's R, G and B coverage in turn: the colour, linear rgb; a: 1 where the livery
     /// names that colour.
     colours: [Vec4; CAMO_COLOURS],
@@ -542,13 +620,24 @@ struct CamouflageCoat {
     pattern: Handle<Image>,
 }
 
+/// The images surfaces share, held by [`SurfaceVehicles`].
+#[derive(Clone)]
+struct Shared {
+    /// A 1×1 white image carrying the surface sampler ([`surface_sampler`]): what binding 101
+    /// holds where the surface draws no albedo, so the sampler beside it still repeats.
+    stand_in: Handle<Image>,
+    /// [`NOISE_PATH`], once asked for.
+    noise: Option<Handle<Image>>,
+}
+
 /// The surface material for the glb material `original`, of `look`, under `coat` and the terrain
-/// shadow. `stand_in` is [`SurfaceVehicles`]'s: binding 101 holds it where no albedo is drawn.
+/// shadow; `patterned` says whether the part wears the coat's camouflage.
 fn surface_material(
     original: &StandardMaterial,
     look: &VisualLook,
     coat: &Coat,
-    stand_in: &Handle<Image>,
+    patterned: bool,
+    shared: &Shared,
     rest_frames: Handle<ShaderBuffer>,
     terrain_shadow: &TerrainShadow,
 ) -> TankSurfaceMaterial {
@@ -565,19 +654,19 @@ fn surface_material(
     base.perceptual_roughness = 1.0;
     base.metallic = 1.0;
     let mut params = TankSurfaceParams::default();
-    let mut albedo = stand_in;
+    let mut albedo = &shared.stand_in;
     let mut camo_pattern = None;
     let relief = match look {
         VisualLook::Painted(relief) => {
             params.flags |= FLAG_PAINT;
             params.paint = coat.paint;
-            if let Some(camouflage) = &coat.camouflage {
+            if let Some(camouflage) = coat.camouflage.as_ref().filter(|_| patterned) {
                 [params.camo_r, params.camo_g, params.camo_b] = camouflage.colours;
                 params.scale.y = camouflage.repeats_per_metre;
                 params.flags |= FLAG_CAMO;
                 camo_pattern = Some(camouflage.pattern.clone());
             }
-            relief.as_ref()
+            Some(relief)
         }
         VisualLook::Pack {
             albedo: pack,
@@ -586,11 +675,18 @@ fn surface_material(
             albedo = pack;
             Some(relief)
         }
-        VisualLook::Flat {
+        VisualLook::Finish {
             colour,
             roughness,
             metallic,
+            grain,
         } => {
+            if let Some(grain) = grain {
+                params.second = grain.second;
+                params.scale.z = grain.relief;
+                params.scale.w = grain.rings_per_metre;
+                params.flags |= FLAG_GRAIN;
+            }
             let [r, g, b] = colour.0;
             base.base_color = Color::srgb_u8(r, g, b);
             base.perceptual_roughness = *roughness;
@@ -611,14 +707,16 @@ fn surface_material(
             visual_arm: relief.map(|relief| relief.arm.clone()),
             camo_pattern,
             rest_frames,
+            noise: shared.noise.clone(),
             terrain_shadow_field: terrain_shadow.field.clone(),
             terrain_shadow: terrain_shadow.uniform,
         },
     }
 }
 
-/// The surface material for a glb material `original` that names no visual: its own look, whole,
-/// under the terrain shadow. It binds no image of the surface's own and reads no rest frame, so it
+/// The surface material for a glb material `original` that names no visual, a crew box's or a
+/// proxy's (`L1.SUBSTANCE_IDENTITY` refuses any other): its own look, whole, under the terrain
+/// shadow. It binds no image of the surface's own and reads no rest frame, so it
 /// is final the frame it is made.
 fn own_material(
     original: &StandardMaterial,
@@ -637,6 +735,7 @@ fn own_material(
             visual_arm: None,
             camo_pattern: None,
             rest_frames,
+            noise: None,
             terrain_shadow_field: terrain_shadow.field.clone(),
             terrain_shadow: terrain_shadow.uniform,
         },
@@ -650,10 +749,11 @@ fn own_material(
 /// One vehicle's surface state, built at its first bind.
 struct Vehicle {
     rest_frames: Handle<ShaderBuffer>,
-    /// Node path → row of the rest table.
-    rows: HashMap<String, u32>,
-    /// glb material → its surface material, of a visual or its own look.
-    materials: HashMap<AssetId<StandardMaterial>, Handle<TankSurfaceMaterial>>,
+    /// Node path, and whether the grain runs along the piece → row of the rest table.
+    rows: HashMap<(String, bool), u32>,
+    /// glb material, and whether the part wears the pattern → its surface material, of a visual or
+    /// its own look.
+    materials: HashMap<(AssetId<StandardMaterial>, bool), Handle<TankSurfaceMaterial>>,
     /// The folder of its kind, by which its coat is found.
     kind: String,
 }
@@ -668,9 +768,7 @@ pub(crate) struct SurfaceVehicles {
     looks: HashMap<&'static str, VisualLook>,
     /// Each shown kind's livery, by the kind's folder.
     coats: HashMap<String, Coat>,
-    /// A 1×1 white image carrying the surface sampler ([`surface_sampler`]): what binding 101
-    /// holds where the surface draws no albedo, so the sampler beside it still repeats.
-    stand_in: Handle<Image>,
+    shared: Shared,
 }
 
 impl FromWorld for SurfaceVehicles {
@@ -691,7 +789,10 @@ impl FromWorld for SurfaceVehicles {
             vehicles: HashMap::new(),
             looks: HashMap::new(),
             coats: HashMap::new(),
-            stand_in: world.resource_mut::<Assets<Image>>().add(stand_in),
+            shared: Shared {
+                stand_in: world.resource_mut::<Assets<Image>>().add(stand_in),
+                noise: None,
+            },
         }
     }
 }
@@ -741,6 +842,22 @@ fn rest_row(
         node = parents.get(entity).ok().map(ChildOf::parent);
     }
     rest
+}
+
+/// The frame in which the grain of a piece runs along Z: from the mesh-local frame of `mesh`, whose
+/// rest frame is `rest`, to its box's middle, the box's longest side along Z. `nth` sets pieces
+/// apart along it by [`PIECE`], so that no two show the same stretch of wood.
+fn along(mesh: &Mesh, rest: Affine3A, nth: usize) -> Affine3A {
+    let aabb = mesh.get_aabb().expect("a drawn mesh has vertices");
+    let longest = match aabb.half_extents.max_position() {
+        0 => Vec3::X,
+        1 => Vec3::Y,
+        _ => Vec3::Z,
+    };
+    let turn = Quat::from_rotation_arc(rest.transform_vector3(longest).normalize(), Vec3::Z);
+    let middle = rest.transform_point3(aabb.center.into());
+    let shift = Vec3::Z * (PIECE * nth as f32) - turn * middle;
+    Affine3A::from_rotation_translation(turn, shift) * rest
 }
 
 /// The names of `primitive`'s ancestors below `root`, root-most first, joined by `/`: the key a
@@ -795,6 +912,7 @@ pub(crate) struct ViewTree<'w, 's> {
         'w,
         's,
         (
+            &'static Mesh3d,
             &'static MeshMaterial3d<StandardMaterial>,
             Option<&'static GltfMaterialName>,
         ),
@@ -806,11 +924,25 @@ pub(crate) struct ViewTree<'w, 's> {
 pub(crate) struct Dress<'w, 's> {
     tree: ViewTree<'w, 's>,
     vehicles: ResMut<'w, SurfaceVehicles>,
+    meshes: Res<'w, Assets<Mesh>>,
     standard: Res<'w, Assets<StandardMaterial>>,
     surfaces: ResMut<'w, Assets<TankSurfaceMaterial>>,
     buffers: ResMut<'w, Assets<ShaderBuffer>>,
     terrain_shadow: Res<'w, TerrainShadow>,
     commands: Commands<'w, 's>,
+}
+
+/// A primitive whose material names a library visual, as the dress finds it.
+struct Worn {
+    entity: Entity,
+    original: Handle<StandardMaterial>,
+    visual: &'static str,
+    /// Whether it wears the livery's pattern: it is painted, and neither it nor what it hangs from
+    /// is left alone.
+    patterned: bool,
+    /// Its key in [`Vehicle::rows`]: its [`node_path`], and whether its grain runs along it.
+    row: (String, bool),
+    mesh: Handle<Mesh>,
 }
 
 impl Dress<'_, '_> {
@@ -828,25 +960,39 @@ impl Dress<'_, '_> {
         let articulated: HashSet<&str> = kind.sheet().articulated_nodes().collect();
         let articulated = |name: &str| articulated.contains(name);
 
-        let under_a_shoe = |entity: Entity| {
+        let under = |entity: Entity, listed: &dyn Fn(&str) -> bool| {
             (self.tree.parents.iter_ancestors(entity))
                 .take_while(|node| *node != root)
-                .any(|node| (self.tree.names.get(node)).is_ok_and(|name| shoes.lists(name)))
+                .any(|node| (self.tree.names.get(node)).is_ok_and(|name| listed(name)))
         };
-        let mut worn: Vec<(Entity, Handle<StandardMaterial>, &'static str)> = Vec::new();
+        let camouflage = self.vehicles.coat(kind.id()).camouflage.as_ref();
+        let mut worn: Vec<Worn> = Vec::new();
         let mut own: Vec<(Entity, Handle<StandardMaterial>)> = Vec::new();
         for &entity in landed {
-            if under_a_shoe(entity) {
+            if under(entity, &|name| shoes.lists(name)) {
                 continue;
             }
-            let Ok((material, name)) = self.tree.primitives.get(entity) else {
+            let Ok((mesh, material, name)) = self.tree.primitives.get(entity) else {
                 // No standard material: a node of the tree.
                 continue;
             };
-            match visual_of(name.map(|name| name.0.as_str())) {
-                Some(visual) => worn.push((entity, material.0.clone(), visual)),
-                None => own.push((entity, material.0.clone())),
-            }
+            let Some(visual) = visual_of(name.map(|name| name.0.as_str())) else {
+                own.push((entity, material.0.clone()));
+                continue;
+            };
+            let drawn = self.vehicles.look(visual);
+            let path = node_path(entity, root, &self.tree.parents, &self.tree.names);
+            worn.push(Worn {
+                entity,
+                original: material.0.clone(),
+                visual,
+                patterned: matches!(drawn, VisualLook::Painted(_))
+                    && camouflage.is_some_and(|camouflage| {
+                        !under(entity, &|name| camouflage.unpatterned.contains(name))
+                    }),
+                row: (path, drawn.runs_along()),
+                mesh: mesh.0.clone(),
+            });
         }
         if worn.is_empty() && own.is_empty() {
             return;
@@ -856,21 +1002,28 @@ impl Dress<'_, '_> {
             let file = format!("the view glb of {}", kind.file());
             let mut rows = HashMap::new();
             let mut table = vec![RestRow::IDENTITY];
-            for (entity, ..) in &worn {
-                let path = node_path(*entity, root, &self.tree.parents, &self.tree.names);
-                if rows.contains_key(&path) {
+            let mut grained = 0;
+            for piece in &worn {
+                if rows.contains_key(&piece.row) {
                     continue;
                 }
-                let rest = rest_row(
-                    *entity,
+                let (path, runs_along) = &piece.row;
+                let mut rest = rest_row(
+                    piece.entity,
                     root,
                     &articulated,
                     &self.tree.parents,
                     &self.tree.names,
                     &self.tree.transforms,
                 );
-                require_uniform_frame(Mat4::from(rest), &file, &path);
-                rows.insert(path, table.len() as u32);
+                require_uniform_frame(Mat4::from(rest), &file, path);
+                if *runs_along {
+                    let mesh = self.meshes.get(&piece.mesh);
+                    let mesh = mesh.expect("a glb's meshes are in place before its scene lands");
+                    rest = along(mesh, rest, grained);
+                    grained += 1;
+                }
+                rows.insert(piece.row.clone(), table.len() as u32);
                 table.push(RestRow::of(rest));
             }
             let rest_frames = self.buffers.add(rest_table(&table));
@@ -885,16 +1038,15 @@ impl Dress<'_, '_> {
             );
         }
 
-        for (entity, original, visual) in worn {
-            let handle = self.material(scene, &original, visual);
-            let path = node_path(entity, root, &self.tree.parents, &self.tree.names);
+        for piece in worn {
+            let handle = self.material(scene, &piece);
             let vehicle = &self.vehicles.vehicles[&scene];
-            let row = *vehicle.rows.get(&path).expect(
+            let row = *vehicle.rows.get(&piece.row).expect(
                 "every worn node path was rowed when its scene's vehicle was built: instances of \
                  one scene share their node paths",
             );
             self.commands
-                .entity(entity)
+                .entity(piece.entity)
                 .remove::<MeshMaterial3d<StandardMaterial>>()
                 .insert((MeshMaterial3d(handle), MeshTag::new(row)));
         }
@@ -918,7 +1070,8 @@ impl Dress<'_, '_> {
             .vehicles
             .get_mut(&scene)
             .expect("the dress builds the vehicle before it wears a material");
-        if let Some(handle) = vehicle.materials.get(&original.id()) {
+        let key = (original.id(), false);
+        if let Some(handle) = vehicle.materials.get(&key) {
             return handle.clone();
         }
         let base = self.standard.get(original).expect(
@@ -930,31 +1083,31 @@ impl Dress<'_, '_> {
             vehicle.rest_frames.clone(),
             &self.terrain_shadow,
         ));
-        vehicle.materials.insert(original.id(), handle.clone());
+        vehicle.materials.insert(key, handle.clone());
         handle
     }
 
-    /// The vehicle's surface material for glb material `original`, of library visual `visual`,
-    /// made on first sight.
+    /// The vehicle's surface material for `piece`, made on first sight.
     fn material(
         &mut self,
         scene: AssetId<WorldAsset>,
-        original: &Handle<StandardMaterial>,
-        visual: &str,
+        piece: &Worn,
     ) -> Handle<TankSurfaceMaterial> {
-        if let Some(handle) = self.vehicles.vehicles[&scene].materials.get(&original.id()) {
+        let key = (piece.original.id(), piece.patterned);
+        if let Some(handle) = self.vehicles.vehicles[&scene].materials.get(&key) {
             return handle.clone();
         }
-        let base = self.standard.get(original).expect(
+        let base = self.standard.get(&piece.original).expect(
             "a glb's materials are labelled assets of its load, in place before its scene \
              instantiates, and the worn primitive's handle holds its own",
         );
         let vehicle = &self.vehicles.vehicles[&scene];
         let made = surface_material(
             base,
-            self.vehicles.look(visual),
+            self.vehicles.look(piece.visual),
             self.vehicles.coat(&vehicle.kind),
-            &self.vehicles.stand_in,
+            piece.patterned,
+            &self.vehicles.shared,
             vehicle.rest_frames.clone(),
             &self.terrain_shadow,
         );
@@ -964,7 +1117,7 @@ impl Dress<'_, '_> {
             .get_mut(&scene)
             .expect("made above")
             .materials
-            .insert(original.id(), handle.clone());
+            .insert(key, handle.clone());
         handle
     }
 }
@@ -978,6 +1131,13 @@ fn ask_for_maps(
     mut loads: ResMut<PresentationLoads>,
 ) {
     let library = VisualLibrary::shipped();
+    vehicles.shared.noise = Some(required_map(
+        &server,
+        &mut loads,
+        NOISE_PATH,
+        MapEncoding::Linear,
+        MapTiling::Repeat,
+    ));
     for (kind, livery, visuals) in asked.surfaces() {
         for (&key, material) in visuals {
             if vehicles.looks.contains_key(key) {
@@ -985,14 +1145,15 @@ fn ask_for_maps(
             }
             let visual = library.get(key).unwrap_or_else(|| {
                 panic!(
-                    "materials/materials.ron substance {material:?}, which {} wears, names visual \
+                    "materials/materials.ron material {material:?}, which {} wears, names visual \
                      {key:?}, and {VISUALS_PATH} carries none; author it there, or name one it does",
                     kind.id()
                 )
             });
             (vehicles.looks).insert(key, visual_look(visual, &server, &mut loads));
         }
-        (vehicles.coats).insert(kind.id().to_owned(), coat(livery, &server, &mut loads));
+        let coat = coat(kind.sheet(), livery, &server, &mut loads);
+        (vehicles.coats).insert(kind.id().to_owned(), coat);
     }
 }
 
@@ -1015,7 +1176,7 @@ fn visual_look(visual: &Visual, server: &AssetServer, loads: &mut PresentationLo
                 repeats_per_metre: 1.0 / metres_per_repeat.0,
             };
             if *takes_paint {
-                VisualLook::Painted(Some(relief))
+                VisualLook::Painted(relief)
             } else {
                 VisualLook::Pack {
                     albedo: load("diff", MapEncoding::Srgb),
@@ -1023,31 +1184,41 @@ fn visual_look(visual: &Visual, server: &AssetServer, loads: &mut PresentationLo
                 }
             }
         }
-        Visual::Flat {
-            takes_paint: true, ..
-        } => VisualLook::Painted(None),
-        Visual::Flat {
+        Visual::Finish {
             colour,
             roughness,
             metallic,
-            takes_paint: false,
-        } => VisualLook::Flat {
+            grain,
+        } => VisualLook::Finish {
             colour: colour.0,
             roughness: roughness.0,
             metallic: metallic.0,
+            grain: grain.as_ref().map(|grain| GrainLook {
+                second: grain.second.0.linear().extend(grain.share.0),
+                relief: grain.relief.0,
+                rings_per_metre: grain.ring.as_ref().map_or(0.0, |ring| 1.0 / ring.0),
+            }),
         },
     }
 }
 
-/// `livery` as a painted surface binds it, its camouflage pattern asked for. Two liveries of one
-/// pattern share its image, which is the pattern library's.
-fn coat(livery: &Livery, server: &AssetServer, loads: &mut PresentationLoads) -> Coat {
+/// `livery` as a painted surface of the tank `sheet` binds it, its camouflage pattern asked for. Two
+/// liveries of one pattern share its image, which is the pattern library's.
+fn coat(
+    sheet: &crate::spec::TankSpec,
+    livery: &Livery,
+    server: &AssetServer,
+    loads: &mut PresentationLoads,
+) -> Coat {
     let camouflage = livery.camouflage.as_ref().map(|camouflage| {
         let mut colours = [Vec4::ZERO; CAMO_COLOURS];
         for (slot, colour) in colours.iter_mut().zip(&camouflage.colours) {
             *slot = colour.0.linear().extend(1.0);
         }
         CamouflageCoat {
+            unpatterned: (sheet.running_gear_nodes().map(str::to_owned))
+                .chain(camouflage.unpatterned.iter().cloned())
+                .collect(),
             colours,
             repeats_per_metre: 1.0 / camouflage.metres_per_repeat.0,
             pattern: required_map(
@@ -1108,7 +1279,8 @@ fn show_specimens(
                 original,
                 vehicles.look(visual),
                 &coat,
-                &vehicles.stand_in,
+                false,
+                &vehicles.shared,
                 rest_frames,
                 &terrain_shadow,
             ),
@@ -1153,6 +1325,7 @@ pub(crate) fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::image::ImageAddressMode;
 
     use super::*;
     use crate::track::link_view::TrackShoes;
@@ -1234,7 +1407,7 @@ mod tests {
     fn the_shipped_library_carries_every_visual_a_material_names() {
         let library = VisualLibrary::shipped();
         let registry = SubstanceRegistry::shipped_static();
-        for name in registry.keys() {
+        for name in registry.material_names() {
             if let Some(visual) = registry.visual(name) {
                 assert!(
                     library.get(visual).is_some(),
@@ -1286,6 +1459,28 @@ mod tests {
         }
     }
 
+    /// THE SHIPPED NOISE IS A CUBE THAT ENDS IN ITS AVERAGE. The shader takes one edge for all three
+    /// and reads the level whose texel is a pixel: with fewer levels a grain shimmers far away, and as
+    /// a flat picture it does not bind at all.
+    #[test]
+    fn the_shipped_noise_is_a_mipmapped_cube() {
+        use bevy::image::{CompressedImageFormats, ktx2_buffer_to_image};
+        let full = crate::assets::asset_root().join(NOISE_PATH);
+        let bytes = std::fs::read(&full).unwrap_or_else(|err| panic!("{}: {err}", full.display()));
+        let image = ktx2_buffer_to_image(&bytes, CompressedImageFormats::NONE, false)
+            .unwrap_or_else(|err| panic!("{NOISE_PATH}: {err:?}"));
+        let described = &image.texture_descriptor;
+        assert_eq!(described.dimension, TextureDimension::D3);
+        let Extent3d {
+            width: edge,
+            height,
+            depth_or_array_layers: depth,
+        } = described.size;
+        assert_eq!((height, depth), (edge, edge));
+        // DERIVED: down to one texel.
+        assert_eq!(described.mip_level_count, edge.ilog2() + 1);
+    }
+
     /// A COLOUR IS `#RRGGBB` AND LIGHTS LINEAR. The livery's colours are authored as sRGB and the
     /// shader mixes them in linear light: a parser that read the channels in the wrong order, or a
     /// conversion that skipped the sRGB curve, would recolour every tank.
@@ -1303,7 +1498,8 @@ mod tests {
     }
 
     /// The library refuses what the shader cannot draw: a pack with no maps or no positive repeat,
-    /// a flat factor outside `0..=1`, a key declared twice, a value without its provenance.
+    /// a finish's factor or grain outside `0..=1` or left out, growth rings with no width, a key
+    /// declared twice, a value without its provenance.
     #[test]
     fn the_library_refuses_an_entry_it_cannot_draw() {
         let pack = |name: &str, repeat: &str| {
@@ -1312,7 +1508,13 @@ mod tests {
             )
         };
         let library = |entries: &str| VisualLibrary::parse(&format!("(visuals: {{ {entries} }})"));
+        let finish = |roughness: &str, share: &str, ring: &str| {
+            format!(
+                r##""wood": Finish(colour: ("#000000", Fixture("fixture")), roughness: ({roughness}, Fixture("fixture")), metallic: (0.0, Fixture("fixture")), grain: Some((second: ("#000000", Fixture("fixture")), share: ({share}, Fixture("fixture")), relief: (0.5, Fixture("fixture")), ring: Some(({ring}, Fixture("fixture")))))),"##
+            )
+        };
         assert!(library(&pack("steel", "1.0")).is_ok());
+        assert!(library(&finish("0.5", "0.5", "0.003")).is_ok());
         for refused in [
             pack("steel", "0.0"),
             pack("steel", "-1.0"),
@@ -1320,7 +1522,10 @@ mod tests {
             pack("steel", "1.0") + &pack("steel", "2.0"),
             r#""steel": Maps(maps: " ", metres_per_repeat: (1.0, Fixture("fixture")), takes_paint: true),"#.into(),
             r#""steel": Maps(maps: "x/y", metres_per_repeat: 1.0, takes_paint: true),"#.into(),
-            r##""glass": Flat(colour: ("#000000", Fixture("fixture")), roughness: (1.5, Fixture("fixture")), metallic: (0.0, Fixture("fixture")), takes_paint: false),"##.into(),
+            finish("1.5", "0.5", "0.003"),
+            finish("0.5", "1.5", "0.003"),
+            finish("0.5", "0.5", "0.0"),
+            r##""wood": Finish(colour: ("#000000", Fixture("fixture")), roughness: (0.5, Fixture("fixture")), metallic: (0.0, Fixture("fixture"))),"##.into(),
         ] {
             assert!(library(&refused).is_err(), "{refused}");
         }
@@ -1336,7 +1541,7 @@ mod tests {
             Livery::parse(&format!(
                 r##"(paint: (colour: ("#9A8952", Fixture("fixture")), sheen: ({sheen}, Fixture("fixture"))),
                     camouflage: Some((pattern: "p", metres_per_repeat: ({repeat}, Fixture("fixture")),
-                    colours: [{colours}])))"##
+                    colours: [{colours}], unpatterned: [])))"##
             ))
         };
         assert!(livery("0.1", "4.0", 2).is_ok());
@@ -1359,12 +1564,22 @@ mod tests {
         assert!(plain.camouflage.is_none());
     }
 
-    /// The app the dress runs in: the asset stores it writes, a look for every visual a material
-    /// names and the fixture kind's coat, none binding a map, and no render app.
+    /// A pack's relief, its maps no assets.
+    fn fixture_relief() -> Relief {
+        Relief {
+            normal: Handle::default(),
+            arm: Handle::default(),
+            repeats_per_metre: 1.0,
+        }
+    }
+
+    /// The app the dress runs in: the asset stores it writes, a painted look for every visual a
+    /// material names and the fixture kind's coat, and no render app.
     fn dress_app() -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Image>()
+            .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
             .init_asset::<TankSurfaceMaterial>()
             .init_asset::<ShaderBuffer>()
@@ -1372,64 +1587,73 @@ mod tests {
             .init_resource::<SurfaceVehicles>()
             .init_resource::<TerrainShadow>();
         let registry = SubstanceRegistry::shipped_static();
-        let named = (registry.keys().into_iter()).filter_map(|name| registry.visual(name));
+        let named =
+            (registry.material_names().into_iter()).filter_map(|name| registry.visual(name));
         let coat = Coat {
             paint: Vec4::ONE,
             camouflage: None,
         };
         let mut vehicles = app.world_mut().resource_mut::<SurfaceVehicles>();
-        vehicles.looks = named.map(|key| (key, VisualLook::Painted(None))).collect();
+        vehicles.looks = named
+            .map(|key| (key, VisualLook::Painted(fixture_relief())))
+            .collect();
         vehicles.coats = HashMap::from([(crate::kind::fixture().id().to_owned(), coat)]);
         app
     }
 
     /// EVERY SURFACE READS THROUGH A REPEATING SAMPLER. Bevy binds binding 101's image's own sampler
     /// at 102, the one every map and the pattern read through; with 101 empty it binds its fallback's,
-    /// which clamps, and a flat visual's camouflage smears its edge texels past the first repeat. So
-    /// a surface whose visual has no maps binds the stand-in at 101, and the stand-in carries the
-    /// repeating surface sampler. A mutant leaving 101 empty for a flat visual, or a stand-in that
-    /// clamps, fails here.
+    /// which clamps, and every map, pattern and grain smears its edge texels past the first repeat. So
+    /// a surface that draws no albedo binds the stand-in at 101, and the stand-in repeats in all three
+    /// directions, the noise's third included. A mutant leaving 101 empty under paint, or a stand-in
+    /// that clamps in any direction, fails here.
     #[test]
-    fn a_flat_visual_binds_the_stand_in_and_its_repeating_sampler() {
+    fn a_surface_without_an_albedo_binds_the_stand_in_and_its_repeating_sampler() {
         let mut app = dress_app();
         let world = app.world_mut();
-        let stand_in = world.resource::<SurfaceVehicles>().stand_in.clone();
+        let shared = world.resource::<SurfaceVehicles>().shared.clone();
         let image = world
             .resource::<Assets<Image>>()
-            .get(&stand_in)
+            .get(&shared.stand_in)
             .expect("the stand-in is in the store");
-        assert_eq!(
-            image.sampler,
-            ImageSampler::Descriptor(surface_sampler(MapTiling::Repeat))
-        );
+        let ImageSampler::Descriptor(sampler) = &image.sampler else {
+            panic!("the stand-in brings its own sampler");
+        };
+        let repeat = ImageAddressMode::Repeat;
+        assert_eq!(sampler.address_mode_u, repeat);
+        assert_eq!(sampler.address_mode_v, repeat);
+        assert_eq!(sampler.address_mode_w, repeat);
         let coat = Coat {
             paint: Vec4::ONE,
             camouflage: Some(CamouflageCoat {
+                unpatterned: HashSet::new(),
                 colours: [Vec4::ONE; CAMO_COLOURS],
                 repeats_per_metre: 0.25,
                 pattern: Handle::default(),
             }),
         };
-        let made = surface_material(
-            &StandardMaterial::default(),
-            &VisualLook::Painted(None),
-            &coat,
-            &stand_in,
-            Handle::default(),
-            &TerrainShadow::default(),
-        );
-        assert_ne!(
-            made.extension.params.flags & FLAG_CAMO,
-            0,
-            "camouflage drawn"
-        );
-        assert_eq!(made.extension.visual_albedo, Some(stand_in));
+        let made = |patterned| {
+            surface_material(
+                &StandardMaterial::default(),
+                &VisualLook::Painted(fixture_relief()),
+                &coat,
+                patterned,
+                &shared,
+                Handle::default(),
+                &TerrainShadow::default(),
+            )
+        };
+        for patterned in [true, false] {
+            let extension = made(patterned).extension;
+            assert_eq!(extension.params.flags & FLAG_CAMO != 0, patterned);
+            assert_eq!(extension.visual_albedo, Some(shared.stand_in.clone()));
+        }
     }
 
     /// A PAINTED VISUAL LOADS NO ALBEDO. The shader samples a pack's albedo only where no paint
     /// covers it, so a pack that takes paint looks [`VisualLook::Painted`] with its normal and ARM
-    /// alone, and its surface binds the stand-in at 101; a bare pack loads all three, and a flat
-    /// visual that takes paint loads nothing. A mutant loading every albedo, or none, fails here.
+    /// alone, and its surface binds the stand-in at 101; a bare pack loads all three. A mutant
+    /// loading every albedo, or none, fails here.
     #[test]
     fn a_painted_visual_loads_its_relief_and_no_albedo() {
         let app = dress_app();
@@ -1438,25 +1662,23 @@ mod tests {
                 r#""{key}": Maps(maps: "fixture/pack", metres_per_repeat: (0.5, Fixture("fixture")), takes_paint: {takes_paint}),"#
             )
         };
-        let flat = r##""flat": Flat(colour: ("#202020", Fixture("fixture")), roughness: (0.5, Fixture("fixture")), metallic: (0.0, Fixture("fixture")), takes_paint: true),"##;
         let library = VisualLibrary::parse(&format!(
-            "(visuals: {{ {} {} {flat} }})",
+            "(visuals: {{ {} {} }})",
             pack("painted", true),
             pack("bare", false),
         ))
         .expect("the fixture library parses");
         let mut loads = PresentationLoads::default();
-        let looks = ["painted", "bare", "flat"].map(|key| {
+        let looks = ["painted", "bare"].map(|key| {
             let visual = library.get(key).expect("a fixture visual");
             visual_look(visual, app.world().resource::<AssetServer>(), &mut loads)
         });
         let [
-            VisualLook::Painted(Some(painted)),
+            VisualLook::Painted(painted),
             VisualLook::Pack { relief: bare, .. },
-            VisualLook::Painted(None),
         ] = &looks
         else {
-            panic!("a painted pack, a bare pack and a painted flat visual look as such");
+            panic!("a painted pack and a bare pack look as such");
         };
         assert_eq!(painted.normal, bare.normal, "one relief, loaded once");
         let albedos = (loads.0.iter()).filter(|(map, _)| map.ends_with("_diff.ktx2"));
@@ -1468,14 +1690,10 @@ mod tests {
     /// match, when a tank of another livery lands.
     #[test]
     fn every_look_and_coat_of_a_surface_shares_a_pipeline() {
-        let relief = Relief {
-            normal: Handle::default(),
-            arm: Handle::default(),
-            repeats_per_metre: 1.0,
-        };
         let patterned = Coat {
             paint: Vec4::ONE,
             camouflage: Some(CamouflageCoat {
+                unpatterned: HashSet::new(),
                 colours: [Vec4::ONE; CAMO_COLOURS],
                 repeats_per_metre: 0.25,
                 pattern: Handle::default(),
@@ -1501,29 +1719,37 @@ mod tests {
             ..plain.clone()
         };
         let looks = [
-            ("painted", VisualLook::Painted(Some(relief.clone()))),
-            ("painted flat", VisualLook::Painted(None)),
+            ("painted", VisualLook::Painted(fixture_relief())),
             (
                 "pack",
                 VisualLook::Pack {
                     albedo: Handle::default(),
-                    relief,
+                    relief: fixture_relief(),
                 },
             ),
             (
-                "flat",
-                VisualLook::Flat {
+                "finish",
+                VisualLook::Finish {
                     colour: Srgb([10, 20, 30]),
                     roughness: 0.5,
                     metallic: 0.5,
+                    grain: Some(GrainLook {
+                        second: Vec4::ONE,
+                        relief: 0.5,
+                        rings_per_metre: 300.0,
+                    }),
                 },
             ),
         ];
         let shadow = TerrainShadow::default();
         for original in [&plain, &cut_out] {
             let made = |look, coat| {
-                let stand_in = Handle::default();
-                surface_material(original, look, coat, &stand_in, Handle::default(), &shadow)
+                let shared = Shared {
+                    stand_in: Handle::default(),
+                    noise: None,
+                };
+                let rest_frames = Handle::default();
+                surface_material(original, look, coat, true, &shared, rest_frames, &shadow)
             };
             let first = made(&looks[0].1, &plain_coat);
             for (name, look) in &looks {
@@ -1581,8 +1807,8 @@ mod tests {
         root: Entity,
         /// Its material names a visual.
         worn: Entity,
-        /// Its material names none.
-        decor: Entity,
+        /// Its material names none, as a proxy's does.
+        proxy: Entity,
         /// glTF gave its material no name.
         unnamed: Entity,
         /// A primitive on each listed shoe's node, and one on a node under a shoe; their material
@@ -1594,15 +1820,15 @@ mod tests {
         hung: Entity,
     }
 
-    /// A root with two nodes, the outer moved, the inner holding the worn, decor and unnamed
+    /// A root with two nodes, the outer moved, the inner holding the worn, proxy and unnamed
     /// primitives; two bare shoes beside them; and a primitive that is not the scene's. `materials`
-    /// are the worn, decor, unnamed and shoe primitives' glb materials, in that order.
+    /// are the worn, proxy, unnamed and shoe primitives' glb materials, in that order.
     fn spawn_view(
         app: &mut App,
         scene: &Handle<WorldAsset>,
         materials: &[Handle<StandardMaterial>; 4],
     ) -> View {
-        let [worn, decor, unnamed, shoe] = materials;
+        let [worn, proxy, unnamed, shoe] = materials;
         let registry = SubstanceRegistry::shipped_static();
         let worn_name = registry
             .keys()
@@ -1658,15 +1884,15 @@ mod tests {
         let nodes = [plain, horned, bare(world, "Lug", plain)];
         let hung = primitive(world, root, worn, Some(worn_name));
         let worn = primitive(world, inner, worn, Some(worn_name));
-        let decor = primitive(world, inner, decor, Some("not a material"));
+        let proxy = primitive(world, inner, proxy, Some("not a material"));
         let unnamed = primitive(world, inner, unnamed, None);
         let shoes = nodes.map(|node| primitive(world, node, shoe, Some(worn_name)));
-        let mut landed = vec![outer, inner, worn, decor, unnamed];
+        let mut landed = vec![outer, inner, worn, proxy, unnamed];
         landed.extend(nodes.into_iter().chain(shoes));
         View {
             root,
             worn,
-            decor,
+            proxy,
             unnamed,
             shoes,
             landed,
@@ -1681,7 +1907,7 @@ mod tests {
     /// a bare shoe keeps its standard material, whatever that is named, and so does a primitive under
     /// the root that is not the scene's. Every surface binds the world's terrain shadow, so no part
     /// of the tank draws lit inside a hill's shadow. A second instance of the vehicle shares the
-    /// first's materials and rest table and finds the same row by node path. A mutant that left decor
+    /// first's materials and rest table and finds the same row by node path. A mutant that left a proxy
     /// or an unnamed primitive in its standard material, dressed any listed shoe but the first, bound
     /// no shadow, tagged row 0, rebuilt the table per instance or minted a material per instance
     /// fails here.
@@ -1733,7 +1959,7 @@ mod tests {
                 "its rest row"
             );
             for (own, what) in [
-                (view.decor, "decor"),
+                (view.proxy, "a proxy"),
                 (view.unnamed, "an unnamed primitive"),
             ] {
                 let material = surface(own)
@@ -1783,7 +2009,7 @@ mod tests {
         );
         let vehicles = world.resource::<SurfaceVehicles>();
         let vehicle = &vehicles.vehicles[&scene.id()];
-        assert_eq!(vehicle.rows.get("Outer/Inner"), Some(&1));
+        assert_eq!(vehicle.rows.get(&("Outer/Inner".into(), false)), Some(&1));
         let rows = [
             RestRow::IDENTITY,
             RestRow::of(Affine3A::from_translation(Vec3::new(0.0, 1.0, 2.0))),
@@ -1798,6 +2024,106 @@ mod tests {
             table.cast_slice::<u8>(),
             Some(expected.into_inner().as_slice()),
             "row 0 the identity, row 1 the node chain's translation"
+        );
+    }
+
+    /// A livery whose pattern leaves `part` alone.
+    fn livery_sparing(part: &str) -> Livery {
+        let text = format!(
+            r##"(paint: (colour: ("#9A8952", Fixture("fixture")), sheen: (0.1, Fixture("fixture"))),
+                camouflage: Some((pattern: "p", metres_per_repeat: (4.0, Fixture("fixture")),
+                colours: [("#808080", Fixture("fixture"))], unpatterned: ["{part}"])))"##
+        );
+        Livery::parse(&text).expect("the fixture livery parses")
+    }
+
+    /// Startup refuses a livery that spares a part the view glb does not hold: the misspelt part
+    /// would wear the pattern and nobody would hear why.
+    #[test]
+    fn a_livery_spares_only_parts_the_view_holds() {
+        let view = r#"{"asset": {"version": "2.0"}, "nodes": [{"name": "Outer"}]}"#;
+        let view = gltf::Gltf::from_slice(view.as_bytes()).expect("the fixture view parses");
+        livery_sparing("Outer").verify_parts(&view, "fixture.glb");
+        let misspelt = std::panic::catch_unwind(|| {
+            livery_sparing("Outre").verify_parts(&view, "fixture.glb");
+        })
+        .expect_err("a part the view does not hold must be refused");
+        let message = misspelt.downcast_ref::<String>().unwrap();
+        for word in ["fixture.glb", "Outre", "unpatterned"] {
+            assert!(message.contains(word), "{message}");
+        }
+    }
+
+    /// THE PATTERN LEAVES THE RUNNING GEAR AND THE LIVERY'S PARTS ALONE, with what hangs from them.
+    /// The orders let wheels stay in one colour, and a pattern that turns with a wheel flickers.
+    /// Parts of one glb material on both sides of that line wear two surfaces, one with the
+    /// pattern. A mutant that kept one material a glb material would paint the pattern on the wheels
+    /// or take it off the hull, whichever landed first.
+    #[test]
+    fn the_pattern_leaves_the_running_gear_and_the_named_parts_alone() {
+        let mut app = dress_app();
+        let kind = crate::kind::fixture();
+        let livery = livery_sparing("Outer");
+        let mut loads = PresentationLoads::default();
+        let server = app.world().resource::<AssetServer>().clone();
+        let coat = coat(kind.sheet(), &livery, &server, &mut loads);
+        let camouflage = coat.camouflage.as_ref().expect("the livery has a pattern");
+        for part in kind.sheet().running_gear_nodes().chain(["Outer"]) {
+            assert!(camouflage.unpatterned.contains(part), "{part}");
+        }
+        assert!(!camouflage.unpatterned.contains("Plain"));
+        let mut vehicles = app.world_mut().resource_mut::<SurfaceVehicles>();
+        vehicles.coats.insert(kind.id().to_owned(), coat);
+
+        let scene: Handle<WorldAsset> = app
+            .world_mut()
+            .resource_mut::<Assets<WorldAsset>>()
+            .add(WorldAsset::new(World::new()));
+        let one = app
+            .world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
+        let view = spawn_view(&mut app, &scene, &[(); 4].map(|()| one.clone()));
+        let landed = [view.worn, view.hung];
+        let root = view.root;
+        app.world_mut()
+            .run_system_once(move |mut dress: Dress| dress.vehicle(root, &landed))
+            .expect("the dress runs");
+        let world = app.world();
+        let patterned = |entity: Entity| {
+            let surface = world.get::<MeshMaterial3d<TankSurfaceMaterial>>(entity);
+            let surfaces = world.resource::<Assets<TankSurfaceMaterial>>();
+            let surface = surfaces.get(surface.expect("dressed").id());
+            surface.expect("in its store").extension.params.flags & FLAG_CAMO != 0
+        };
+        assert!(!patterned(view.worn), "under the part the livery names");
+        assert!(patterned(view.hung), "under no such part");
+    }
+
+    /// THE GRAIN RUNS THE LENGTH OF THE PIECE. The shader draws wood along Z round the origin, so
+    /// the row carries the piece's longest side there and its middle onto the axis, whichever way
+    /// the piece lies on the tank; two pieces stand apart along it. A mutant that took another side,
+    /// or the node's origin for the middle, saws the wood across or draws rings from a far pith.
+    #[test]
+    fn a_piece_of_wood_lies_along_its_own_grain() {
+        // Fixture: a pole 1 m long, 4 cm thick, its origin off its middle along it and across.
+        let middle = Vec3::new(0.3, 0.2, 0.1);
+        let pole = Mesh::from(Cuboid::new(1.0, 0.04, 0.04)).translated_by(middle);
+        let rest = Affine3A::from_rotation_translation(
+            Quat::from_rotation_y(0.4) * Quat::from_rotation_z(1.1),
+            Vec3::new(1.0, 2.0, 3.0),
+        );
+        let ends = [middle - Vec3::X * 0.5, middle + Vec3::X * 0.5];
+        let [a, b] = ends.map(|end| along(&pole, rest, 1).transform_point3(end));
+        assert!(
+            a.truncate().length() < 1e-5 && b.truncate().length() < 1e-5,
+            "{a} {b}"
+        );
+        assert!(((b - a).length() - 1.0).abs() < 1e-5, "metres stay metres");
+        let next = along(&pole, rest, 2).transform_point3(ends[0]);
+        assert!(
+            (next.z - a.z).abs() > 1.0,
+            "the next piece's wood is another stretch"
         );
     }
 

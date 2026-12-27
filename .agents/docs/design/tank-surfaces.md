@@ -1,8 +1,8 @@
 # Tank surfaces: materials, visuals and the livery
 
-**Status:** stage 1 built (2026-10-31, epic #177): the shared visual library, the material table's
-visual column, the livery data and one generic tank surface material. Later stages are listed at the
-end. Labels: **MEASURED**, **DERIVED**, **ASSUMED**, **CLAIMED**. Research behind this doc:
+**Status:** built: the shared visual library, the material table's visual column, the livery data, one
+generic tank surface material (epic #177), and what each part wears (#525). Later stages are listed at
+the end. Labels: **MEASURED**, **DERIVED**, **ASSUMED**, **CLAIMED**. Research behind this doc:
 `.agents/scratch/tank-texturing/scout-2026-10-30.md` (survey, pipeline constraints) and
 `.agents/scratch/tank-texturing/tiger-materials-2026-10-30.md` (what the fixture tank's parts were).
 
@@ -10,13 +10,16 @@ end. Labels: **MEASURED**, **DERIVED**, **ASSUMED**, **CLAIMED**. Research behin
 
 - **A material is the one property a face wears in Blender** — the material slot. There is one
   material per distinct ballistic behaviour: Rolled Armour, Cast Armour, Mild Sheet, Cast Mild, Gun
-  Steel, Track Steel, Rubber, Glass, Wood and so on. Its numbers live in
+  Steel, Track Steel, Rubber, Wood and so on. Its numbers live in
   `assets/materials/materials.ron`; the material's name is the join key (design doc
   `armor-penetration-and-damage.md` §12: membership is the material, identity is never parsed).
+- **A material that differs from another only to the eye is a look**: a `materials.ron` row that names
+  the matter it is made of and a visual of its own. Blued machine-gun steel is gun steel to a round.
+  A look may have no matter (a wire rope, a pane of glass): then it is ordinary art to the simulation.
 - **Each material points to one visual** from a shared library (`visual: "<key>"`), and many
   materials share a visual: Cast Armour and Cast Mild both look like cast steel.
-- **Whether a surface takes paint belongs to the visual**, not to the material: steel visuals take
-  paint; rubber, glass, wood, brick and track steel do not. (This replaces the old per-substance
+- **Whether a surface takes paint belongs to the visual**, not to the material: the plate and gun
+  steels take paint; every other visual keeps its own look. (This replaces the old per-substance
   `paintable` flag, which nothing read.)
 - **The look stacks at runtime, bottom up:**
   1. the material's visual surface;
@@ -45,12 +48,26 @@ the column here says where they come from.
 | Gun Steel | `GunSteel` | `machined_steel` | yes | 4340 Q&T analogue (MakeItFrom) |
 | Track Steel | `TrackSteel` | `track_steel` | no | Hadfield austenitic manganese, ASTM A128 class (Total Materia, Columbia alloy paper, via search summaries: CLAIMED); factor UNKNOWN |
 | Rubber | `Rubber` | `rubber` | no | none sourced |
-| Glass | — (not yet a material) | `glass` | no | none; added when a vision block wears it |
-| Wood | `Wood` | `wood` | no | USDA FPL Wood Handbook |
+| Wood | `Wood` | `dark_planks` | no | USDA FPL Wood Handbook |
 | Engine block (interior) | `EngineBlock` | `cast_steel` | yes | grey cast iron × fill, DERIVED |
 | Stowed rounds (interior) | `Ammunition` | `machined_steel` | yes | unknown |
 | Penetrator core (worn by no tank) | `TungstenCarbide` | `machined_steel` | yes | CoorsTek datasheet |
 | Masonry (constructions) | `Brick` | `brick` | no | BIA Technical Note 3A |
+
+Looks, each a name of its own in the material slot:
+
+| Look | Matter | Visual | Worn by |
+|---|---|---|---|
+| `BluedSteel` | `GunSteel` | `blued_steel` | machine guns |
+| `BurntSteel` | `MildSteel` | `burnt_steel` | exhaust pipes |
+| `CoatedSteel` | `MildSteel` | `coated_steel` | the heads of tow cables |
+| `ToolSteel` | `MildSteel` | `tool_steel` | tools |
+| `BareWood` | `Wood` | `bare_wood` | handles, blocks, rods |
+| `DarkenedSteel` | none | `darkened_steel` | the main gun's bore |
+| `WireRope` | none | `wire_rope` | tow and track cables |
+| `RubberedCloth` | none | `rubbered_cloth` | air hoses |
+| `Glass` | none | `glass` | lamps, periscopes, sights |
+| `DarkOpening` | none | `dark_opening` | a hole the model closes with a plate |
 
 Every `Hard` row names a visual; the parser refuses one that does not. A `Witness` (crew, `Flesh`) is
 not matter and names none: crew boxes keep the glb's flat legibility colour. An `Unworn` row (a burst
@@ -60,7 +77,7 @@ The two interior rows take paint because their visual does. Nothing draws them t
 so the livery reaches them only in principle. If an interior ever shows (a launched turret's open
 ring), the honest fix is an interior livery, not a second copy of a visual.
 
-**Cast Mild and Track Steel are new rows with no mesh wearing them yet.** Each carries its handbook
+**Cast Mild is worn by no mesh yet, Track Steel by spare shoes alone.** Each carries its handbook
 facts; neither factor is a tuned fit. Cast Mild's factor is Mild Sheet's declared 800 on purpose: the
 machinery castings this row will take over (sprockets, idlers) are in `MildSteel` today, so moving
 them changes nothing ballistic until a law reads the facts (`balance-lives-in-data`: a declared factor
@@ -82,34 +99,46 @@ scout §1.4). Each folder's `cc.txt` names the source.
 | `cast_steel` | ambientCG Metal052C | CC0 | 0.5 m ASSUMED | yes |
 | `machined_steel` | ambientCG Metal009 | CC0 | 0.5 m ASSUMED | yes |
 | `track_steel` | ambientCG Metal046B (the track link's own source) | CC0 | 0.5 m ASSUMED | no |
-| `rubber` | ambientCG Rubber004 | CC0 | 0.5 m ASSUMED | no |
 | `brick` | Poly Haven brick_wall_006 (the constructions' wall pack, shared) | CC0 | 3.0 m MEASURED | no |
-| `glass` | flat colour and factors: neither source carries a glass pack (APIs queried 2026-10-31) | — | — | no |
+| `rubber` and every look's visual | a finish: no picture (below) | — | — | no |
+
+**A finish** has no picture: a colour and two factors, and over them a grain, a second colour on a
+share of the surface and a relief, drawn from one noise texture that repeats in three directions
+(`assets/materials/surface_noise.ktx2`, 128³, `scripts/visuals/surface_noise.py`). The noise is read
+at the point itself, so nothing is unwrapped and nothing shows a seam. Bare wood has growth rings
+instead of patches, round a pith beside the piece, its fibres along the piece's longest side.
 
 ambientCG publishes no real-world size, so those repeats are ASSUMED. Memory, DERIVED: a 1024² map
 transcodes to 1 B/texel (BC7 or ASTC 4×4), +⅓ for mips ≈ 1.33 MiB, paid once per map in use,
 whatever the number of tanks. A visual that takes paint loads its normal and ARM maps (≈ 2.7 MiB):
 paint covers its albedo, which never loads (§6). One that does not loads all three (≈ 4 MiB). The
-fixture tank wears three painted visuals (rolled, cast, machined) and one bare (rubber): ≈ 12 MiB,
-plus the 1024² camouflage pattern ≈ 1.3 MiB.
+fixture tank wears three painted visuals (rolled, cast, machined): ≈ 8 MiB, plus the 1024² camouflage
+pattern ≈ 1.3 MiB. The noise is ≈ 9.1 MiB, once for every tank and finish.
 
 ## 4. Worked example: the Tiger I
 
 The fixture tank's view glb wears these materials (MEASURED, parsing `assets/tiger_1/tiger_1.glb`'s
-JSON, 2026-12-26).
+JSON, 2026-12-27).
 
-| Part (primitives) | Material today | Visual | The research's verdict |
+| Part (primitives) | Material | Visual | The research's verdict |
 |---|---|---|---|
 | hull and turret plates, deck panels and grilles, cupola, hatches (42) | `RHA` | rolled | rolled plate (A/B) |
 | gun mantlet and shield, hull MG ball, mantlet and seat, deck caps, covers and hoods (21) | `Cast` | cast | mantlet cast: "robust cast steel mantlet", the British report on the captured tank (1943), with Tank Encyclopedia (B). MG ball and the small covers: no source (GAP) |
-| barrels, breech, MG bodies (6) | `GunSteel` | machined | forged and machined (B/C) |
-| road-wheel discs, sprockets, idlers, arms, final drives, smoke launchers, fenders, skirts, bin, tools, hoses and fittings, the steel behind the vision slits, sight and gun, engine bulkhead (132) | `MildSteel` | rolled | discs pressed or welded (C). **Sprocket and idler: unverified** (C: cast or forged) — `CastMild` once a source settles it |
+| main gun's barrel and breech (2) | `GunSteel` | machined | forged and machined (B/C) |
+| machine guns' barrels and bodies (4) | `BluedSteel`, of gun steel | blued steel | GAP: judged by eye |
+| inside of the main gun's barrel (1) | `DarkenedSteel` | darkened steel | GAP: judged by eye |
+| road-wheel discs, sprockets, idlers, arms, final drives, smoke launchers, fenders, skirts, bin, tools and fittings, the steel behind the vision slits, sight and gun, engine bulkhead (127) | `MildSteel` | rolled | discs pressed or welded (C). **Sprocket and idler: unverified** (C: cast or forged) — `CastMild` once a source settles it |
 | road-wheel tyres (16) | `Rubber` | rubber | solid rubber tyre (B) |
 | engine, transmission (2) | `EngineBlock` | cast | interior |
 | ammunition racks (4) | `Ammunition` | machined | interior |
 | crew stations (5) | `Flesh` (witness) | none | — |
 | track link | `Mat_Track_Link` (not a material) | — | **unverified** (C: cast steel; pins forged). `TrackSteel` once the link wears a material; the belt keeps its own textured look until then |
-| glass, cables, wooden handles, dark openings (21) | `Mat_Glass`, `Mat_Cable`, `Mat_Wood`, `Mat_Dark` (not materials) | — | one flat colour each, no texture |
+| exhaust pipes (2) | `BurntSteel`, of mild steel | burnt steel | GAP: judged by eye |
+| shovel's blade, cleaning rods (3) | `ToolSteel`, of mild steel | tool steel | GAP: judged by eye |
+| wooden handles, the jack's block (4) | `BareWood`, of wood | bare wood | GAP: judged by eye |
+| cables and their heads (3 and 3) | `WireRope`, and `CoatedSteel` of mild steel | wire rope, coated steel | GAP: judged by eye |
+| air hoses (2) | `RubberedCloth` | rubbered cloth | GAP: judged by eye |
+| glass (8), dark openings (4) | `Glass`, `DarkOpening` | glass, dark opening | — |
 
 The early drum cupola was rolled, the later one cast (B); the model's cupola wears `RHA`.
 
@@ -122,7 +151,8 @@ are today's RAL Classic approximations, not wartime samples.
 
 `assets/<tank>/<tank>.livery.ron`, view-only: `paint` (an sRGB colour and a sheen; perceptual
 roughness is 1 − sheen) and an optional `camouflage` (a pattern key, the metres one repeat spans, up
-to three colours). A second livery is a data edit: no code and no asset change.
+to three colours, and the parts it leaves alone, `unpatterned`). A second livery is a data edit: no
+code and no asset change.
 
 Patterns are shared: `assets/materials/camouflage/<pattern>.ktx2`, a linear RGB mask whose channels
 are the livery's colours' coverage, 0 where the paint shows. `stripes` is generated in-project
@@ -133,7 +163,7 @@ reconstruction of a documented scheme.
 Stage 1 builds nothing for it, and leaves this room: the livery is plain data the client reads, the
 server never does, and the dress (§6) reads the coat made at startup for the tank's kind. A chosen
 livery becomes a component on the tank root that rides the wire; the dress then keys a material on
-(material, livery) instead of material alone.
+(material, patterned, livery) instead of (material, patterned).
 
 ## 6. The tank surface material
 
@@ -142,8 +172,9 @@ livery becomes a component on the tank root that rides the wire; the dress then 
 
 - **Where it goes.** When a tank's view glb lands, every primitive wearing a material whose
   `materials.ron` row names a visual swaps its glb material for a surface material: one per
-  (vehicle, material), shared by every instance of the vehicle. A primitive whose material names no
-  visual (decor, the collision and shadow proxies, the crew boxes) wears its glb material's own
+  (vehicle, material, with or without the pattern), shared by every instance of the vehicle. A
+  primitive whose material names no visual (the collision and shadow proxies, the crew boxes; the
+  exporter refuses any other, `L1.SUBSTANCE_IDENTITY`) wears its glb material's own
   look, whole, through a surface material too (`own_material`), so the baked terrain shadow
   (`terrain_shadow`) falls on all of the tank; only the bare track shoes, which nothing
   draws, keep their `StandardMaterial`: the belt draws the shoe. LOD rungs wear their source primitive's
@@ -159,15 +190,18 @@ livery becomes a component on the tank root that rides the wire; the dress then 
   the tank file articulates (servo, recoiling barrel, road wheel, swing arm). Plates of one rigid part
   share one frame, so a stripe runs on across a weld; a part that moves carries its pattern with it,
   so nothing swims. The per-primitive transforms ride a storage table indexed by `MeshTag`, built once
-  per vehicle at its first bind.
+  per vehicle at its first bind. A wooden piece has a row of its own, its longest side along Z.
+- **One face.** Every part is a closed solid, so its back faces are never drawn; the exporter refuses
+  a part whose material draws them (`L1.BACK_FACES`).
 - **Layers.** A visual that takes paint: the livery's colour, matte by its sheen, metallic 0, the
   camouflage mixed over it by the pattern's coverage; the visual's normal and AO still show through.
-  A visual that does not: its own albedo, roughness and metallic. Normals are blended by the whiteout
-  rule; a projection whose weight is zero is not sampled.
+  A visual that does not: its own albedo, roughness and metallic. The camouflage leaves alone what
+  turns with the running gear and the parts the livery names (`unpatterned`), each with what hangs
+  from it. Normals are blended by the whiteout rule; a projection whose weight is zero is not sampled.
 - **Cost.** Not measured in the lane (other bays compile in parallel); the orchestrator prices it.
   Texture requests per pixel, DERIVED from the shader: a flat face reads one projection, 2 maps under
   paint (normal, ARM) plus 1 pattern, or 3 maps without paint; an edge blending two projections reads
-  twice that.
+  twice that. A finish reads no projection: 2 of the noise under patches, 3 on bare wood.
 
 ## 7. Not built yet
 
@@ -177,5 +211,3 @@ livery becomes a component on the tank root that rides the wire; the dress then 
   camouflage coverage per pixel, edge wear.
 - **The pen cam's own views** (the stage, the kill cam's shooter, the demo) are separate scene
   instances and keep the glb's flat colours.
-- **The glb's rubber textures** (BlenderKit, 2K) still ship inside the glb and load, unused, until the
-  next export drops them.

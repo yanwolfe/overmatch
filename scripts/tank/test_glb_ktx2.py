@@ -202,6 +202,12 @@ def normal_mapped(js):
     raise AssertionError("the fixture carries no normal-mapped primitive")
 
 
+def textured(js):
+    """The one material the fixture gives textures."""
+    mesh, primitive = normal_mapped(js)
+    return js["materials"][js["meshes"][mesh]["primitives"][primitive]["material"]]
+
+
 class Fires(unittest.TestCase):
     """One assertion for every case: the law fired, as an error, saying what it measured."""
 
@@ -334,14 +340,14 @@ class Roles(Fires):
 
     def test_an_image_sampled_as_two_roles_refuses(self):
         document = baked()
-        material = document.js["materials"][0]
+        material = textured(document.js)
         material["normalTexture"]["index"] = \
             material["pbrMetallicRoughness"]["baseColorTexture"]["index"]
         self.fires(document.findings(), "D.KTX2_MIPS", "sampled as", "and as")
 
     def test_an_image_no_material_samples_refuses(self):
         document = baked()
-        document.js["materials"][0].pop("normalTexture")
+        textured(document.js).pop("normalTexture")
         self.fires(document.findings(), "D.KTX2_MIPS", "no known material slot samples it")
 
     def test_a_texture_whose_declaration_selects_another_image_refuses(self):

@@ -53,8 +53,8 @@ impl Tier {
     ) -> Self {
         let substance = material.is_some_and(|name| {
             crate::substances::SubstanceRegistry::shipped_static()
-                .get(name)
-                .is_ok()
+                .matter_of(name)
+                .is_some()
         });
         if !substance {
             return Self::Detail;

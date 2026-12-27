@@ -539,7 +539,7 @@ def contract(registry: str, *arguments) -> List[str]:
 
 
 def canon_file(spec: str, root: str, work: str, registry: str) -> str:
-    """The two canonical lists the source pass may not maintain for itself, written where Blender
+    """The canonical lists the source pass may not maintain for itself, written where Blender
     can read them."""
     path = os.path.join(work, "canon.json")
     with open(path, "wb") as handle:
