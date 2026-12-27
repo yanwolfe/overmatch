@@ -1,9 +1,9 @@
 //! The game's damage-model view, game state only.
 //!
 //! The struck tank's stage view ([`StageView`]), which the corner draws: the view glb of the kind
-//! the record names, placed so the hull node sits at the origin (the record's frame), with
-//! collision proxies hidden and every servo the tank file declares turned to the record's angle for
-//! it, posed as the sim poses it ([`servo_pose`] of the node's authored rotation).
+//! the record names, placed so the hull node sits at the origin (the record's frame), with what only
+//! stands in for a part hidden and every servo the tank file declares turned to the record's angle
+//! for it, posed as the sim poses it ([`servo_pose`] of the node's authored rotation).
 
 use std::collections::BTreeMap;
 
@@ -14,7 +14,7 @@ use crate::geometry_lod::SourceDetail;
 use crate::kind::{Kind, Looks};
 use crate::render_policy::VisualScope;
 use crate::spec::TankSpec;
-use crate::tank::{ServoRole, servo_pose};
+use crate::tank::{ServoRole, proxy_of, servo_pose};
 
 /// The hull node every tank view names; the record's frame is its frame.
 pub(super) const HULL_NODE: &str = "Hull";
@@ -68,7 +68,7 @@ impl Tier {
     }
 }
 
-/// A collision proxy: never drawn.
+/// A mesh that only stands in for a part ([`proxy_of`]): never drawn.
 #[derive(Component)]
 pub struct Proxy;
 
@@ -153,14 +153,14 @@ pub(super) fn pose_under(
     pose
 }
 
-/// What the mesh `entity` of a tank is, whose tank file is `spec`: the names of its node chain up
-/// to the tank's root (where `is_root` holds), nearest first; its tier, wearing the material named
-/// `material` (its datablock name); and whether it is a collision proxy. The one classification of
-/// a tank's mesh, for a view's ([`classify`]) and the live tank's alike.
+/// What the mesh `entity` of a tank of `kind` is: the names of its node chain up to the tank's root
+/// (where `is_root` holds), nearest first; its tier, wearing the material named `material` (its
+/// datablock name); and whether it only stands in for a part ([`proxy_of`]). The one classification
+/// of a tank's mesh, for a view's ([`classify`]) and the live tank's alike.
 pub(super) fn chain_and_tier(
     entity: Entity,
     material: Option<&str>,
-    spec: &TankSpec,
+    kind: &Kind,
     parents: &Query<&ChildOf>,
     is_root: impl Fn(Entity) -> bool,
     names: &Query<&Name>,
@@ -174,27 +174,24 @@ pub(super) fn chain_and_tier(
             chain.push(name.as_str().to_owned());
         }
     }
-    let proxy = chain
-        .iter()
-        .any(|name| spec.colliders.iter().any(|collider| collider.node == *name));
-    let tier = Tier::of(material, &chain, &spec.volumes);
+    let proxy = chain.iter().any(|name| proxy_of(kind, name).is_some());
+    let tier = Tier::of(material, &chain, &kind.sheet().volumes);
     (chain, tier, proxy)
 }
 
-/// What the view mesh `entity` is, whose vehicle's tank file is `spec`: the
-/// names of its node chain up to the view's root (where `is_root` holds), nearest first, its
-/// authored material `original` named `material`, and its tier; and whether it is a collision
-/// proxy.
+/// What the view mesh `entity` of a tank of `kind` is: the names of its node chain up to the view's
+/// root (where `is_root` holds), nearest first, its authored material `original` named `material`,
+/// and its tier; and whether it only stands in for a part.
 fn classify(
     entity: Entity,
     original: Handle<StandardMaterial>,
     material: Option<&str>,
-    spec: &TankSpec,
+    kind: &Kind,
     parents: &Query<&ChildOf>,
     is_root: impl Fn(Entity) -> bool,
     names: &Query<&Name>,
 ) -> (ViewMesh, bool) {
-    let (chain, tier, proxy) = chain_and_tier(entity, material, spec, parents, is_root, names);
+    let (chain, tier, proxy) = chain_and_tier(entity, material, kind, parents, is_root, names);
     (
         ViewMesh {
             names: chain,
@@ -315,7 +312,7 @@ pub fn prepare_stage(
             entity,
             material.0.clone(),
             material_name.map(|name| name.0.as_str()),
-            spec,
+            &kind,
             &parents,
             |node| node == root,
             &names,
@@ -358,6 +355,31 @@ pub fn pose_stage(
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+
+    /// What the sheet says only stands in for a part is not a part to look at, whether for a
+    /// collision or for a shadow: drawn, a barrel would show the plain tube inside it that casts its
+    /// shadow. The hull node, of the same tank, is one.
+    #[test]
+    fn a_mesh_that_stands_in_for_a_part_is_no_part_to_look_at() {
+        for kind in crate::kind::shipped_kinds() {
+            let sheet = kind.sheet();
+            let colliders = sheet.colliders.iter().map(|collider| &collider.node);
+            let stand_ins = (colliders.chain(&sheet.shadow_proxies)).map(|node| (&**node, true));
+            for (name, stands_in) in stand_ins.chain([(HULL_NODE, false)]) {
+                let mut world = World::new();
+                let root = world.spawn_empty().id();
+                let node = (world.spawn((Name::new(name.to_owned()), ChildOf(root)))).id();
+                let mesh = world.spawn(ChildOf(node)).id();
+                let share = kind.share();
+                let (_, _, proxy) = world
+                    .run_system_once(move |parents: Query<&ChildOf>, names: Query<&Name>| {
+                        chain_and_tier(mesh, None, &share, &parents, |node| node == root, &names)
+                    })
+                    .unwrap();
+                assert_eq!(proxy, stands_in, "{}: {name}", kind.id());
+            }
+        }
+    }
 
     /// The game's damage-model stage must reject a certified view that lacks a declared servo;
     /// otherwise the recorded path is drawn against an invented rest pose. FIXTURE DATA: one yaw.

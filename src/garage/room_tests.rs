@@ -18,8 +18,9 @@ use bevy::pbr::{DistanceFog, ScreenSpaceAmbientOcclusion};
 use bevy::picking::pointer::{Location, PointerId};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
+use bevy::time::TimeUpdateStrategy;
 use bevy::ui::DefaultUiCamera;
-use bevy::window::PrimaryWindow;
+use bevy::window::{ExitSystems, PrimaryWindow, WindowCloseRequested, exit_on_all_closed};
 
 use super::building::Building;
 use super::eye::{Eye, EyeCamera};
@@ -27,14 +28,14 @@ use super::room::{self, Room};
 use super::shade::Shade;
 use super::stand::OnStand;
 use super::yard::{RainMaterial, YardMaterial};
-use super::{Garage, Step};
+use super::{Garage, REST, ShellStep, Step};
 use crate::battle_mode::Lineup;
 use crate::checked::Span;
 use crate::flow::Flow;
 use crate::headless_test::warm_up::{name, paints, shown, under, warm};
 use crate::headless_test::{BOOT_DEADLINE, BOOT_LEASE, finish_plugins, headless_shell};
 use crate::kind::{Kind, Look, Looks};
-use crate::settings::{BloomLevel, MsaaLevel, Settings};
+use crate::settings::{BloomLevel, MsaaLevel, ScratchDir, Settings};
 use crate::tank_surface::{Livery, TankSurfaceMaterial};
 use crate::track::belt_draw::{BeltMaterial, BeltMeshes};
 use crate::track::gear_phase::fold;
@@ -61,6 +62,7 @@ fn garage_app() -> App {
         .add_plugins((
             crate::offline_physics().disable::<avian3d::prelude::PhysicsInterpolationPlugin>(),
             crate::SimPlugin,
+            crate::damage_cam::delivery::offline_clock,
             crate::flow::plugin,
             crate::render_policy::plugin,
             crate::view::plugin,
@@ -163,6 +165,56 @@ fn one_camera_draws_each_screen_and_the_ui_is_laid_out_for_it() {
             .expect("the parameter asks for nothing an app may lack");
         assert_eq!(laid_out, Some(view), "{flow:?}: the UI's camera");
     }
+}
+
+/// What the player chose is in their file once the hand rests, and when they leave the screen or
+/// close the window before that. Kept in memory alone, it would be gone at the next start; written
+/// at each step, a held button would hold up every frame it counts in.
+#[test]
+fn a_choice_is_kept_when_the_hand_rests_and_when_the_player_leaves() {
+    let _lease = lease();
+    let scratch = ScratchDir::new("garage-kept");
+    let file = scratch.dir.join(super::FILE);
+    let mut app = garage_app();
+    let garage = Garage::kept(Some(file.clone()), app.world().resource::<Lineup>());
+    app.insert_resource(garage)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(REST))
+        .add_systems(Last, exit_on_all_closed.in_set(ExitSystems));
+    app.update();
+    let enter = |app: &mut App, flow| {
+        app.world_mut().resource_mut::<NextState<Flow>>().set(flow);
+        app.update();
+    };
+    let fewer = |app: &mut App| {
+        let mut garage = app.world_mut().resource_mut::<Garage>();
+        garage.change_shells(0, ShellStep::Fewer).unwrap();
+    };
+    let kept = |app: &App| {
+        let next_start = Garage::kept(Some(file.clone()), app.world().resource::<Lineup>());
+        next_start.shells() == app.world().resource::<Garage>().shells()
+    };
+    enter(&mut app, Flow::Lobby);
+    fewer(&mut app);
+    app.update();
+    assert!(!kept(&app), "one write for a held button, at its end");
+    app.update();
+    assert!(kept(&app));
+
+    fewer(&mut app);
+    enter(&mut app, Flow::Joining);
+    assert!(kept(&app));
+
+    enter(&mut app, Flow::Lobby);
+    let window = single::<With<PrimaryWindow>>(app.world_mut());
+    (app.world_mut()).write_message(WindowCloseRequested { window });
+    app.update();
+    fewer(&mut app);
+    app.update();
+    assert!(
+        app.should_exit().is_some(),
+        "the window closes in this frame"
+    );
+    assert!(kept(&app));
 }
 
 /// The eye opens with the player's settings, those they changed in the match before it too: they see
