@@ -5,9 +5,9 @@ and two passes compared.
   scripts/debris-lab run PASS CONTACT OUT  one ram run (collapse.py --ram --contact) with a labelled clip
   scripts/debris-lab compare A B OUT       two runs: a replay verdict and a side-by-side clip
 
-Tick cost is comparison only: every run is an unpriced local rehearsal whose client renders on the
-server's machine, so its times compare only with another run of the same plan on the same machine.
-Hosted cost is collapse.sh --ram without a clip (scripts/perf/collapse.md)."""
+Tick cost is comparison only: every run's client renders on the server's machine, so its times compare
+only with another run of the same plan on the same machine. Prices are the hosted drives'
+(scripts/aws/harness.py)."""
 
 import argparse
 import hashlib
@@ -130,7 +130,7 @@ def run(args):
     if out.exists() and any(out.iterdir()):
         refuse(f"{out} is not empty; give each run its own folder")
     status = subprocess.run([str(ROOT / "scripts/perf/collapse.sh"), "--ram", str(args.recipe.resolve()),
-                             "--contact", args.contact, "--rehearsal", "--clip", str(PLAN), "--out", str(out)], cwd=ROOT).returncode
+                             "--contact", args.contact, "--clip", str(PLAN), "--out", str(out)], cwd=ROOT).returncode
     if status:
         refuse(f"the ram run failed (status {status}); logs: {out}")
     result = json.loads((out / "result.json").read_text())

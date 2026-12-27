@@ -6,7 +6,7 @@ ram pass (scripts/perf/ram*.json) at every one of its contacts, one local run ea
   scripts/perf/proving.py OUT --only STEM  the same for one pass file (repeatable), by its stem
   scripts/perf/proving.py OUT --table      print the table of what OUT holds, running nothing
 
-Each run is `collapse.sh --target local --rehearsal --ram PASS --contact NAME` into
+Each run is `collapse.sh --ram PASS --contact NAME` into
 OUT/STEM/NAME, so a battery stopped part-way resumes where it stopped and a failed contact is run
 again. A kept result.json drops its per-tick `ticks` and `rows`, which the run's server.log holds
 (about 40 MB a run otherwise). A row is one run: compare two batteries row by row, never a row with its neighbour as if
@@ -82,7 +82,7 @@ def main():
             continue
         folder.mkdir(parents=True, exist_ok=True)
         wait_for_port()
-        status = subprocess.run([str(ROOT / "scripts/perf/collapse.sh"), "--target", "local", "--rehearsal", "--ram",
+        status = subprocess.run([str(ROOT / "scripts/perf/collapse.sh"), "--ram",
                                  str(passes[stem]), "--contact", name, "--out", str(folder)], cwd=ROOT,
                                 stdout=(folder / "collapse.log").open("w"), stderr=subprocess.STDOUT).returncode
         print(f"{stem} {name}: {'complete' if status == 0 else f'failed (status {status}); see {folder}/collapse.log'}", flush=True)

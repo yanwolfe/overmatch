@@ -120,21 +120,6 @@ class CollapseTests(unittest.TestCase):
             self.assertIn("/fixture/artifacts", output.getvalue())
             self.assertNotIn("COMPLETE", output.getvalue())
 
-    def test_only_kernel_allocation_evidence_admits_two_vcpu(self):
-        # Fixture: a wide cpuset with a two-core quota is the hosted contract, not pool sizing.
-        line = "server: host available_parallelism=2 pools(compute/async_compute/io)=2/1/1 compute_policy=batch cpu_quota=2.00 cpus (200000/100000 us) cpuset=0-15"
-        self.assertEqual(collapse.allocation(line), line)
-        # A refusal puts nested parentheses and a slash before the quota's own `(a/b us)`.
-        refused = line.replace("compute_policy=batch", "compute_policy=refused on 2/2 (Operation not permitted (os error 1))")
-        self.assertEqual(collapse.allocation(refused), refused)
-        for bad in ["", line + "\n" + line, line.replace("200000", "100000"),
-                    line.replace("available_parallelism=2", "available_parallelism=10"),
-                    line.replace("2.00 cpus (200000/100000 us)", "unknown"),
-                    line.replace("cpuset=0-15", "cpuset=0")]:
-            with self.subTest(bad=bad), self.assertRaisesRegex(RuntimeError, "allocation"):
-                collapse.allocation(bad)
-        self.assertIn("UNPRICED LOCAL REHEARSAL", collapse.allocation(line.replace("available_parallelism=2", "available_parallelism=10"), rehearsal=True))
-
     def match_fixture(self):
         # Fixture: two unequal server periods, with a real link and actual ledger outcomes.
         recipe = dict(tanks=2, events=[dict(at_s=0.5, instances=["a", "b"])])
@@ -155,54 +140,54 @@ class CollapseTests(unittest.TestCase):
                                   ticks=[tick_fixture(2, 2)], sends=[])
         return recipe, [row, second]
 
-    def run_hosted_batches(self, statuses, *, complete=True, complete_after=2, exit_client=False, slow_server=False, unfair=None):
-        # Fixture: server timestamps cover three seconds, fetched tens of seconds later.
+    def play_match(self, *, complete=True, exit_client=False, slow_server=False, unfair=None):
+        # Fixture: a server whose log carries each period as its clock passes it, and one client.
         recipe, rows = self.match_fixture()
         if slow_server:
             rows[1]["ticks"] -= 10
         if unfair == "link":
             rows[1]["send_clients"] = []
-        host = "server: host available_parallelism=2 cpu_quota=2.00 cpus (200000/100000 us) cpuset=0-15"
-        clock, polls, children, timeouts = [0.0], [], [], []
-        args = SimpleNamespace(target="192.0.2.1:5888", deployment="fixture", tanks=2,
-                               clients=1, duration=3, startup_grace=7 * collapse.HOSTED_LOG_POLL_S, rehearsal=False,
-                               bin=Path("/fixture/bin"), replication_trace=False)
-        class Client:
+        clock, children = [0.0], []
+        args = SimpleNamespace(tanks=2, clients=1, duration=3, startup_grace=5, bin=Path("/fixture/bin"),
+                               replication_trace=False, server_env=[])
+        class Child:
             killed = False
-            def poll(self):
-                return 1 if exit_client and clock[0] >= 1 else None
             def kill(self):
                 self.killed = True
             def wait(self):
                 return 0
-        def spawn(*args, **kwargs):
-            kwargs["stdout"].write("client: connected (entity fixture)\nharness: released frame_s=0.000\n")
+        class Server(Child):
+            def __init__(self, log):
+                self.log, self.due = log, rows if complete else rows[:1]
+                log.write("server: host available_parallelism=2\n")
+                log.flush()
+            def poll(self):
+                while self.due and clock[0] >= self.due[0]["loadtest"]["elapsed_s"]:
+                    self.log.write("server_stats " + json.dumps(self.due[0]) + "\n")
+                    self.log.flush()
+                    self.due = self.due[1:]
+                return None
+        class Client(Child):
+            def poll(self):
+                return 1 if exit_client and clock[0] >= 1 else None
+        def spawn(command, **kwargs):
+            log = kwargs["stdout"]
+            if command[0].endswith("overmatch-server"):
+                children.append(Server(log))
+                return children[-1]
+            log.write("client: connected (entity fixture)\nharness: released frame_s=0.000\n")
+            log.flush()
             frame_path = Path(kwargs["env"]["SPIKE_FRAME_COST"])
             frame_hz = 25 if unfair == "client" else 100
             frame_path.with_name(frame_path.stem + ".client.jsonl").write_text(json.dumps(dict(k="meta", tick_hz=64)) + "\n" + "".join(
                 json.dumps(dict(t=i / frame_hz, frame_ms=1000 / frame_hz)) + "\n"
                 for i in range(3 * frame_hz + 1)))
-            kwargs["stdout"].flush()
-            child = Client()
-            children.append(child)
-            return child
-        def fetch(command, **kwargs):
-            polls.append(clock[0])
-            timeouts.append(kwargs["timeout"])
-            code = statuses[min(len(polls) - 1, len(statuses) - 1)]
-            if code:
-                raise subprocess.CalledProcessError(code, command)
-            text = host
-            if len(polls) > 1:
-                batch = rows if complete and len(polls) >= complete_after else rows[:1]
-                text += "\n" + "\n".join("server_stats " + json.dumps(r) for r in batch)
-            Path(command[-1]).write_text(text)
-            return subprocess.CompletedProcess(command, 0)
+            children.append(Client())
+            return children[-1]
         def sleep(seconds):
             clock[0] = round(clock[0] + seconds, 6)
-        with tempfile.TemporaryDirectory() as directory, \
+        with tempfile.TemporaryDirectory() as directory, patch("socket.socket"), \
              patch("collapse.subprocess.Popen", side_effect=spawn), \
-             patch("collapse.subprocess.run", side_effect=fetch), \
              patch("collapse.time.monotonic", side_effect=lambda: clock[0]), \
              patch("collapse.time.sleep", side_effect=sleep), \
              contextlib.redirect_stdout(io.StringIO()) as output, \
@@ -221,71 +206,32 @@ class CollapseTests(unittest.TestCase):
             finally:
                 self.assertTrue(all(c.killed or c.poll() is not None for c in children))
                 counts_path = Path(directory) / "counts.json"
-                self.hosted_counts = json.loads(counts_path.read_text()) if counts_path.exists() else None
-                self.hosted_output = output.getvalue()
-                self.hosted_polls, self.hosted_clock = polls, clock[0]
-                self.hosted_errors = errors.getvalue()
-                self.hosted_timeouts = timeouts
-                self.hosted_deadline = (2 * args.startup_grace + args.duration
-                                        if children else args.startup_grace)
-        return rows
+                self.counts = json.loads(counts_path.read_text()) if counts_path.exists() else None
+                self.output, self.errors, self.clock = output.getvalue(), errors.getvalue(), clock[0]
+                self.deadline = 2 * args.startup_grace + args.duration
 
     def test_observed_slow_server_completes_and_saves_valid_counts(self):
         # The count-study consumer must retain a fair overloaded workload, including its rate.
-        self.run_hosted_batches([0], slow_server=True)
-        self.assertNotIn("INVALID", self.hosted_errors)
+        self.play_match(slow_server=True)
+        self.assertNotIn("INVALID", self.errors)
 
     def test_unfair_client_or_link_retains_counts_and_refuses_completion(self):
         # Workload comparisons need the refusal and its evidence even when server rate is healthy.
         for unfair in ("client", "link"):
             with self.subTest(unfair=unfair), self.assertRaisesRegex(RuntimeError, "INVALID RUN"):
-                self.run_hosted_batches([0], unfair=unfair)
-            self.assertFalse(self.hosted_counts["capacity"]["valid"])
-            self.assertFalse(self.hosted_counts["capacity"]["server_over_budget"])
-            self.assertNotIn("COMPLETE:", self.hosted_output)
-            self.assertIn("MATCH RUN INVALID", self.hosted_errors)
+                self.play_match(unfair=unfair)
+            self.assertFalse(self.counts["capacity"]["valid"])
+            self.assertFalse(self.counts["capacity"]["server_over_budget"])
+            self.assertNotIn("COMPLETE:", self.output)
+            self.assertIn("MATCH RUN INVALID", self.errors)
 
-    def test_hosted_batched_delivery_closes_on_server_time(self):
-        rows = self.run_hosted_batches([0], complete_after=3)
-        self.assertEqual(len(self.hosted_polls), 3, "a delayed prefix cannot close the window")
-        for previous, current in zip(self.hosted_polls, self.hosted_polls[1:]):
-            self.assertGreaterEqual(current - previous, collapse.HOSTED_LOG_POLL_S)
-        self.assertEqual(rows[-1]["loadtest"]["elapsed_s"], 3.1)
-        self.assertGreater(self.hosted_clock, rows[-1]["loadtest"]["elapsed_s"])
-
-    def test_hosted_rate_limit_backs_off_then_completes(self):
-        for statuses in ([0, 75, 0], [75, 0], [0, 75, 0, 75, 0]):
-            with self.subTest(statuses=statuses):
-                self.run_hosted_batches(statuses, complete_after=len(statuses))
-                for limited, status in enumerate(statuses):
-                    if status == 75:
-                        self.assertGreaterEqual(self.hosted_polls[limited + 1] - self.hosted_polls[limited], 2 * collapse.HOSTED_LOG_POLL_S)
-                self.assertIn("rate limited", self.hosted_errors)
-                self.assertNotIn("MATCH RUN INVALID", self.hosted_errors)
-
-    def test_hosted_incomplete_batch_and_repeated_rate_limits_keep_deadline(self):
-        for statuses in ([0], [0, 75], [75]):
-            with self.subTest(statuses=statuses), self.assertRaisesRegex(RuntimeError, "deadline"):
-                self.run_hosted_batches(statuses, complete=False)
-            self.assertEqual(self.hosted_clock, self.hosted_deadline)
-            self.assertTrue(all(0 < timeout <= self.hosted_deadline - polled
-                                for polled, timeout in zip(self.hosted_polls, self.hosted_timeouts)))
-        cadence = collapse.HOSTED_LOG_POLL_S
-        intervals = [current - previous for previous, current in zip(self.hosted_polls, self.hosted_polls[1:])]
-        self.assertEqual(intervals, [2 * cadence, 4 * cadence])
-        self.assertTrue(all(current > previous for previous, current in zip(intervals, intervals[1:])),
-                        "repeated 429s must increase the retry interval")
-
-    def test_hosted_other_log_errors_fail_fast(self):
-        with self.assertRaises(subprocess.CalledProcessError):
-            self.run_hosted_batches([0, 1, 0])
-        self.assertEqual(len(self.hosted_polls), 2)
-
-    def test_hosted_client_exit_is_seen_between_log_polls(self):
+    def test_a_match_that_never_closes_its_window_ends_at_the_deadline_and_a_dead_client_at_once(self):
+        with self.assertRaisesRegex(RuntimeError, "deadline"):
+            self.play_match(complete=False)
+        self.assertGreaterEqual(self.clock, self.deadline)
         with self.assertRaisesRegex(RuntimeError, "client exited"):
-            self.run_hosted_batches([0], exit_client=True)
-        self.assertLess(self.hosted_clock, 2)
-        self.assertEqual(len(self.hosted_polls), 1)
+            self.play_match(exit_client=True)
+        self.assertLess(self.clock, 2)
 
     def test_missing_or_malformed_windows_and_mismatched_recipe_refuse(self):
         recipe, rows = self.match_fixture()
@@ -492,7 +438,7 @@ class RamTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "replication window"):
             collapse.replication_windows(text.replace('"sequence":2', '"sequence":3'))
 
-    def test_a_local_server_is_handed_one_sky(self):
+    def test_the_server_is_handed_one_sky(self):
         """Two local runs are filmed and priced under one light: a server with no plan draws its first
         Battle's sky by lot. `debris-lab compare` relies on it. Mutant: either runner without the plan."""
         class Gone:
@@ -507,9 +453,8 @@ class RamTests(unittest.TestCase):
             return Gone()
 
         ram, _ = self.fixture()
-        args = SimpleNamespace(target="local", deployment=None, tanks=1, clients=1, duration=3, startup_grace=1,
-                               rehearsal=True, bin=Path("/fixture/bin"), replication_trace=False, server_env=[],
-                               clip=None)
+        args = SimpleNamespace(tanks=1, clients=1, duration=3, startup_grace=1, bin=Path("/fixture/bin"),
+                               replication_trace=False, server_env=[], clip=None)
         match = dict(tanks=1, events=[dict(at_s=0.5, instances=["a"])])
         for runner, recipe in [(collapse.run_match, match), (collapse.run_ram, ram)]:
             with tempfile.TemporaryDirectory() as directory, patch("socket.socket"), \
@@ -737,16 +682,15 @@ class RamTests(unittest.TestCase):
             with self.subTest(tick=bad), self.assertRaisesRegex(RuntimeError, "impact.tick"):
                 collapse.ram_summary(self.text(changed), recipe)
 
-    def test_local_log_reader_parses_only_new_snapshots(self):
+    def test_the_log_is_read_again_only_once_it_has_grown(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "server.log"
-            reader = collapse.ServerLogs(path, None)
-            self.assertEqual(reader.snapshot(100), "")
+            read = collapse.log_reader(path)
             path.write_text("first")
-            self.assertEqual(reader.snapshot(100), "first")
-            self.assertIsNone(reader.snapshot(100))
-            path.write_text("second snapshot")
-            self.assertEqual(reader.snapshot(100), "second snapshot")
+            self.assertEqual(read(), "first")
+            self.assertIsNone(read())
+            path.write_text("second read")
+            self.assertEqual(read(), "second read")
 
     def test_a_contact_over_its_admitted_speeds_refuses_the_run(self):
         # A pass named for a held speed must have met its instance at that speed: over the

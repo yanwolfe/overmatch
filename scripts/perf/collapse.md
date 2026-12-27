@@ -1,9 +1,9 @@
-The video game's environment-destruction instrument uses real match clients and ordinary server simulation. Run `collapse.sh --help` for the full interface. A rehearsal records counts on the local machine; the hosted server supplies pricing evidence.
+The video game's environment-destruction instrument uses real match clients and ordinary server simulation. Run `collapse.sh --help` for the full interface. It runs a server and its clients on this machine and prices nothing: its counts and shapes are evidence, its timings a comparison at most. Prices are taken on the hosted allocation by the drives of `scripts/aws/harness.py` (`scripts/aws/drive_price.py`).
 
 `rest-1.json` fells one house at 2 s on the recorder's tick clock (`src/net/loadtest.rs`) after combat admission, and schedules no further break. Observe for 65 seconds and check `counts.json`: the target must have `falls > 0`, `awake == 0`, `sleeping + frozen > 0`, and at least 30 seconds in its unchanged resting suffix. These are sampled per-second observations. `falls` and `dust` count chunks; `awake`, `sleeping` and `frozen` count physical groups (`src/debris/freeze.rs`). Replicated pose carriers do not count as additional matter.
 
 ```sh
-scripts/perf/collapse.sh --target local --rehearsal   --schedule scripts/perf/rest-1.json --tanks 30 --clients 2 --duration 65   --out tmp/harness-spread/clients-2
+scripts/perf/collapse.sh --schedule scripts/perf/rest-1.json --tanks 30 --clients 2 --duration 65 --out tmp/harness-spread/clients-2
 ```
 
 Repeat the same recipe with `--clients 4` and `--clients 8` for replication comparisons. Remaining tanks are ordinary bots. Each real client is a separate GPU-less process, with `OVERMATCH_UNATTENDED=1`, `OVERMATCH_WINDOW=headless`; it creates no window. For prebuilt binaries add `--bin /absolute/binary/directory` and set `BEVY_ASSET_ROOT` to this checkout.
@@ -13,16 +13,6 @@ Repeat the same recipe with `--clients 4` and `--clients 8` for replication comp
 A server falling behind is a measured result. The saved `capacity` object keeps `valid` true when the test is fair, and separately records `server_over_budget`, `server_keeping_up`, and measured `tick_hz`. The console prints a `MEASURED server_over_budget=...` line with that rate; a fair slow-server run prints `COMPLETE` and exits zero. Only the multi-client population-capacity comparison uses `capacity_supported`: it requires both fairness and the server sustaining its fixed rate over complete windows (one boundary tick allowed). A false `capacity_supported` does not invalidate workload counts. Ram captures use the same fairness and server-performance reporting, omitting pre-capture and admission-straddling server periods. Server periods retain their full precision for the rate calculation.
 
 Every armed `server_stats` period includes `send_clients` entries (`link`, `bytes`, `bytes_per_s`), aggregate `send_bytes`, `send_us`, and `send_us_per_client_s`. The last field amortizes shared send work over connected clients and wall seconds; it is not an independently timed path per client. The byte collector is timed as `send_census_us` and excluded from `send_us`. Without the stats lever, none of those collection systems is installed.
-
-For an operator-started hosted match, print its environment first, then run the same client population. Replace `HOSTED_ADDRESS` and `DEPLOYMENT_ID` below with the existing deployment's values. These commands neither create nor stop a deployment.
-
-```sh
-scripts/perf/collapse.sh --target HOSTED_ADDRESS --deployment DEPLOYMENT_ID   --schedule scripts/perf/rest-1.json --tanks 30 --clients 8 --duration 65   --print-server-env
-
-BEVY_ASSET_ROOT="$PWD" scripts/perf/collapse.sh   --target HOSTED_ADDRESS --deployment DEPLOYMENT_ID   --schedule scripts/perf/rest-1.json --tanks 30 --clients 8 --duration 65   --bin "$PWD/target/debug" --out "$PWD/tmp/harness-spread/hosted-8"
-```
-
-The operator passes the printed environment to the hosted server. It selects 22 bots for 8 clients (DERIVED: 30 total minus 8 real players). Repeat with the other client counts and generate the matching environment each time.
 
 The contact census snapshots the completed physics step before sleeping and structural retirement.
 `contact_census_us` is a subtractable tick leaf. The census precedes the sleep timer's opening bracket explicitly. First-contact
@@ -84,8 +74,7 @@ The run-up is free distance: from the hull's nearest point to the face it meets 
 (`plan.runup_m`), so a deep building costs no more of it than a thin wall. `runup_margin` scales
 the ideal distance to the contact's speed for terrain and rolling losses; below top gear the ideal
 overstates the distance, which only lengthens the approach. `--contact NAME` runs one contact
-into `--out`; without it every contact runs in turn, each into `--out/NAME`. A deployment runs
-one contact.
+into `--out`; without it every contact runs in turn, each into `--out/NAME`.
 
 The proving ground is a row of plain walls on kalinovo's level ground, each a construction of its
 own (`tools/constructions/wall_*.wall.ron`):
@@ -123,7 +112,7 @@ Beside them: `ram.json` (the village house `house_0001` end-on through its gable
 `ram-hall-gable.json` (its north gable at the doorway) and `ram-fir.json` (`fir_a_0144`, standing
 clear at (340, -342)).
 
-`scripts/perf/proving.py OUT` runs every shipped pass at every contact, one local rehearsal each
+`scripts/perf/proving.py OUT` runs every shipped pass at every contact, one run each
 into `OUT/PASS/CONTACT`, and writes `OUT/table.md`; it waits while another lane's local run holds
 the instrument's port, and keeps each `result.json` without its per-tick lists (the run's
 `server.log` holds them); it skips what `OUT` already holds, `--only
@@ -131,7 +120,7 @@ STEM` runs one pass file, `--table` prints without running. A row is one run. Tw
 the design asks for are absent because the game has no concrete material row, and no loose object
 (boulder, wreck) is placed.
 
-`--clip PLAN`, local `--ram` with one contact, is `scripts/debris-lab`'s (its plan follows behind
+`--clip PLAN`, `--ram` with one contact, is `scripts/debris-lab`'s (its plan follows behind
 the hull; `scripts/capture/proving-side.ron` follows square off its side): the driving client renders the
 capture plan's frames on a hidden window, in the run's folder (the plan's relative paths land
 there) and with its own settings folder. Its frames open on the tank's approach to the recipe's
