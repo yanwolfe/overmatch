@@ -28,8 +28,8 @@ elsewhere.
   relation (below and above a limit, symmetry, conservation, monotonicity); or state it as an owner's
   decision with its conditions; otherwise print it as an observation. Widening a window read off a
   run does not make it honest.
-- **Answered instrument**: a measuring test that no tracked command runs and no open issue it names
-  needs. Its `#[ignore]` reason names the one that keeps it (`"run by scripts/track-scorecard"`,
+- **Answered instrument**: a measuring test that no tracked script or workflow runs (a command in its
+  own doc is not one) and no open issue it names needs. Its `#[ignore]` reason names the one that keeps it (`"run by scripts/track-scorecard"`,
   `"#260"`); without one it is deleted, and git keeps it.
 
 ## Not a finding
