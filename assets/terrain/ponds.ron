@@ -5,8 +5,8 @@
     srgb: ((0.20, 0.175, 0.13), Taste("pond: muddy water, as it would look with no mirror over it")),
     ripple: (
         slope: (0.012, Taste("pond: a breath of wind; the water's slope, root mean square, 0.7 degrees")),
-        waves_m: ((0.35, 2.2), Taste("pond: ripples; the shortest and the longest")),
-        crest_m: (9.0, Taste("pond: ripples; how far a crest runs before it lies half a wave out of line")),
+        waves_m: ((0.2, 0.6), Taste("pond: ripples; the shortest, and the longest a gentle wind raises on 200 m of water")),
+        crest_m: (4.0, Taste("pond: ripples; how far a crest runs before it lies half a wave out of line")),
         patch_m: (30.0, Taste("pond: calm places and ruffled ones; across one of each")),
         patchy: (0.8, Taste("pond: calm places and ruffled ones; the share of the slope they lose and gain")),
     ),
