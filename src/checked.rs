@@ -72,6 +72,17 @@ impl TryFrom<(f32, f32)> for Span {
     }
 }
 
+/// An albedo, linear Rec.709: the share of the light that comes back, a channel each.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(from = "(Share, Share, Share)")]
+pub(crate) struct Albedo(pub(crate) Vec3, ());
+
+impl From<(Share, Share, Share)> for Albedo {
+    fn from((r, g, b): (Share, Share, Share)) -> Self {
+        Self(Vec3::new(r.0, g.0, b.0), ())
+    }
+}
+
 /// Light of a colour, linear Rec.709.
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(try_from = "(f32, f32, f32)")]

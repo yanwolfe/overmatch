@@ -251,9 +251,8 @@ pub(super) fn setup_muzzle_assets(
     });
 }
 
-/// One palette per lifted-soil colour ([`crate::ground_types::DustResponse::colour_srgb`]), made
-/// the first time that colour's ground lifts dust and kept while its sky lasts: the ground table is
-/// the colours' one home, and a tuned table makes its new colour's palette on its next shot.
+/// One palette per soil's albedo ([`crate::terrain_surface::Pack::albedo`]), made the first time a ground
+/// of it gives up dust and kept while its sky lasts.
 #[derive(Resource)]
 pub(super) struct DustPalettes {
     pub(super) light: GroundLight,
@@ -270,21 +269,16 @@ impl FromWorld for DustPalettes {
 }
 
 impl DustPalettes {
-    /// The palette of soil of albedo `colour_srgb`: the albedo where the sprite signal is strong
+    /// The palette of soil of linear `albedo`: the albedo where the sprite signal is strong
     /// (the sunlit face), in the colour of the light on level ground, as Bevy lights the terrain.
     /// ASSUMED cloud shading: a shadow floor of 0.16 of lit soil, ageing to 0.76 (Y).
     /// These are presentation contrast choices, not measured soil properties. The light's brightness
     /// rides the material.
-    pub(super) fn palette(
-        &mut self,
-        images: &mut Assets<Image>,
-        colour_srgb: [f32; 3],
-    ) -> Handle<Image> {
+    pub(super) fn palette(&mut self, images: &mut Assets<Image>, albedo: Vec3) -> Handle<Image> {
         let light = self.light;
         self.of
-            .entry(colour_srgb.map(f32::to_bits))
+            .entry(albedo.to_array().map(f32::to_bits))
             .or_insert_with(|| {
-                let albedo = LinearRgba::from(Color::srgb_from_array(colour_srgb)).to_vec3();
                 gradient_lut(images, |x, y| {
                     let shade = (look().soil_shade.x + look().soil_shade.y * x)
                         * (look().soil_shade.z + look().soil_shade.w * (1.0 - y));
@@ -757,7 +751,7 @@ fn spawn_ground_dust(
     muzzle: Vec3,
     dir: Vec3,
     ground_y: f32,
-    sources: [(f32, crate::ground_types::DustResponse); 4],
+    sources: [(f32, Vec3); 4],
     albedo_gain: f32,
     blast: &GroundBlast,
     kit: &mut MuzzleKit,
@@ -793,7 +787,7 @@ fn spawn_ground_dust(
         let spin = kit
             .rng
             .range(-look().ground_dust_spin_max, look().ground_dust_spin_max);
-        let palette = kit.palettes.palette(&mut kit.images, soil.colour_srgb);
+        let palette = kit.palettes.palette(&mut kit.images, soil);
         let material = kit
             .assets
             .dust_material(blast.opacity, palette, albedo_gain);
@@ -1469,31 +1463,27 @@ mod tests {
     }
 
     /// The lit soil texel: linear albedo times the colour of the light on level ground, in 8-bit RGB.
-    fn stored_linear(colour_srgb: [f32; 3]) -> [u8; 3] {
-        let albedo = LinearRgba::from(Color::srgb_from_array(colour_srgb)).to_vec3();
+    fn stored_linear(albedo: Vec3) -> [u8; 3] {
         let lit = albedo * Sky::default().level_ground_light().colour;
         lit.to_array()
             .map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
     }
 
     /// Lifted soil is the ground's own, lit like the ground it rose from: every puff's sunlit texel is the
-    /// lifting ground's albedo in the colour of the light on level ground, and its material carries that
-    /// light's strength as luminance per unit albedo. Two grounds differing
-    /// only in colour lift differently coloured clouds. A mutant that keeps one shared earth
-    /// palette, drops the light's colour, or draws the dust unlit, fails. FIXTURE DATA: the shipped table
-    /// with the base ground's colour replaced.
+    /// lifting pack's albedo in the colour of the light on level ground, and its material carries that
+    /// light's strength as luminance per unit albedo. A mutant that keeps one shared earth palette, takes
+    /// another slot's soil, drops the light's colour, or draws the dust unlit, fails. FIXTURE DATA: the
+    /// map painted all over with each of its packs in turn.
     #[test]
     fn each_puff_is_its_grounds_soil_lit_as_the_ground_is() {
         let light = Sky::default().level_ground_light().lux / std::f32::consts::PI;
-        for colour in [[0.6, 0.5, 0.3], [0.2, 0.25, 0.3]] {
+        let packs = crate::terrain_surface::surface().packs();
+        for (mask, pack) in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z]
+            .into_iter()
+            .zip(packs)
+        {
             let mut app = harness_ground(0.0);
-            app.world_mut()
-                .resource_mut::<crate::ground_types::GroundTypes>()
-                .types
-                .get_mut(crate::terrain_surface::surface().base.ground.as_str())
-                .expect("the base pack's ground")
-                .dust
-                .colour_srgb = colour;
+            app.insert_resource(crate::track_prints::PrintDepths::painted_everywhere(mask));
             cannon(&mut app, 0);
             let puffs = dust_puffs(&mut app);
             assert!(!puffs.is_empty());
@@ -1501,7 +1491,7 @@ mod tests {
                 let (texel, lit) = puff_soil(&mut app, puff);
                 assert_eq!(
                     texel,
-                    stored_linear(colour),
+                    stored_linear(pack.albedo),
                     "the puff is the ground's soil"
                 );
                 assert!(
@@ -1517,30 +1507,24 @@ mod tests {
     /// on the last lifting source. A mutant that ignores the shares draws the wrong soil.
     #[test]
     fn a_puffs_soil_is_drawn_by_its_grounds_share() {
-        let soil = |red: f32| crate::ground_types::DustResponse {
-            erodibility: 1.0,
-            colour_srgb: [red, 0.0, 0.0],
-        };
-        // FIXTURE DATA: four distinguishable soils, the first and third lifting nothing.
-        let sources = [
-            (0.0, soil(0.1)),
-            (0.25, soil(0.2)),
-            (0.0, soil(0.3)),
-            (0.5, soil(0.4)),
-        ];
-        let red = |draw: f32| soil_of(&sources, draw).colour_srgb[0];
-        assert_eq!(red(0.0), 0.2);
-        assert_eq!(red(0.249), 0.2);
-        assert_eq!(red(0.25), 0.4);
-        assert_eq!(red(0.749), 0.4);
-        assert_eq!(red(0.75), 0.4);
+        // FIXTURE DATA: four soils, the first and third lifting nothing.
+        let sources = [(0.0, 'a'), (0.25, 'b'), (0.0, 'c'), (0.5, 'd')];
+        for (draw, soil) in [
+            (0.0, 'b'),
+            (0.249, 'b'),
+            (0.25, 'd'),
+            (0.749, 'd'),
+            (0.75, 'd'),
+        ] {
+            assert_eq!(soil_of(&sources, draw), soil, "{draw}");
+        }
     }
 
     /// MEASURED, `--nocapture`: each shipped shot's ground blast on each shipped ground, the base
     /// slot standing in for that ground. Class invariants only: a ground lifts the shot's rolled
-    /// range scaled by its erodibility, every puff of its own soil, at the shot's metres and life.
+    /// range scaled by its erodibility, at the shot's metres and life.
     #[test]
-    fn every_shipped_blast_lifts_each_grounds_own_soil() {
+    fn every_shipped_blast_lifts_what_each_ground_gives_up() {
         const SHOTS: usize = 24;
         let shipped = crate::ground_types::GroundTypes::load_shipped();
         let blasts: Vec<(&str, &str, MuzzleEmission)> = crate::guns::GunRegistry::shipped()
@@ -1585,12 +1569,6 @@ mod tests {
                         "{gun}/{round} on {name}: {count} puffs outside {range:?}"
                     );
                     for &(puff, size, _) in &puffs {
-                        let soil = puff_soil(&mut app, puff).0;
-                        assert_eq!(
-                            soil,
-                            stored_linear(ground.dust.colour_srgb),
-                            "{gun}/{round} on {name}"
-                        );
                         assert!((size - blast.birth_diameter_m).abs() < 1e-4);
                         let billboard = app.world().get::<Billboard>(puff).expect("a billboard");
                         let end = billboard.end_size;
@@ -1611,14 +1589,9 @@ mod tests {
                     (least, most) = (least.min(count), most.max(count));
                 }
                 eprintln!(
-                    "MEASURED {gun}/{round} on {name} (erodibility {erodibility}, soil {:?}): {least}-{most} \
+                    "MEASURED {gun}/{round} on {name} (erodibility {erodibility}): {least}-{most} \
                      puffs over {SHOTS} shots, {:.2} m at birth to {:.2}-{:.2} m, {:.3}-{:.3} s",
-                    ground.dust.colour_srgb,
-                    blast.birth_diameter_m,
-                    ends.0,
-                    ends.1,
-                    lives.0,
-                    lives.1
+                    blast.birth_diameter_m, ends.0, ends.1, lives.0, lives.1
                 );
             }
         }

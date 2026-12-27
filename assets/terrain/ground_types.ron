@@ -11,7 +11,6 @@
 //   rolling_resistance   total motion resistance at grip.ron rolling_reference_kpa, labelled
 //   dust.erodibility     the share of a gun's muzzle dust cloud this ground lifts when dry, 0..1; the
 //                        match's water binds a part of it
-//   dust.colour_srgb     the lifted soil's albedo when dry, sRGB, each channel 0..1
 //   strike.lifted        the share of a round's strike read this ground throws when dry, 0..1, labelled;
 //                        the match's water binds a part of its powder, none of its clods or its scar
 //   strike.sparks        whether a strike on this ground throws contact sparks, labelled
@@ -29,11 +28,7 @@
 // Each strike value carries its own label and note. Every erodibility is ASSUMED, no source read:
 // ordered by hand, each ground dry: loose dirt, sand and loess giving the whole cloud, ploughed black
 // earth, dried mud, gravel and stony sandy loam most of it, turf less than half, intact paving little.
-// A dust colour is the ground's own colour dry. Turf's, black earth's, loess's and mud's are DERIVED:
-// the mean of the pack that draws them times its tint, both in the map's `surface.ron`. The others name
-// no pack a map draws: dirt's and sand's are the MEASURED means of Poly Haven's `dirt_aerial_03` and
-// `coast_sand_05`, sandy loam's and gravel's that of `coast_sand_rocks_02`, and concrete's light grey
-// is ASSUMED.
+// What colour the lifted and thrown soil is, the map says (its pack's `albedo` in `surface.ron`).
 (
     terrain_solver_friction: (0.5, StandIn("Avian solid-body contacts expose no soil contact footprint; retained base-terrain sliding coefficient pending an area-aware solid-body/soil contact law, and until then also what carries a tank's traction through a loose piece to the ground; on the ground itself the track reads each row's effective grip")),
     types: {
@@ -49,7 +44,6 @@
             rolling_resistance: (0.062346369, Unknown("stands in: dirt's motion resistance, the nearest sourced soil to ploughed black earth; no coast-down measured on this ground; settle with pressure-varied coast-down tests on it")),
             dust: (
                 erodibility: 0.8,
-                colour_srgb: (0.221, 0.196, 0.175),
             ),
             strike: (
                 lifted: (1.0, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: ploughed soil lies loose and gives the whole read")),
@@ -68,7 +62,6 @@
             rolling_resistance: (0.040000000, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED 0.04 + (0.04 - 0.04)*100/89.5 = 0.040000000 at Unit 100 kPa, from the CLAIMED 0.04 seed at 89.5 kPa; no coast-down measured on representative ground; settle with pressure-varied coast-down tests")),
             dust: (
                 erodibility: 0.1,
-                colour_srgb: (0.62, 0.61, 0.58),
             ),
             strike: (
                 lifted: (0.1, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: intact paving gives up little")),
@@ -87,7 +80,6 @@
             rolling_resistance: (0.062346369, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED 0.04 + (0.06 - 0.04)*100/89.5 = 0.062346369 at Unit 100 kPa, from the CLAIMED 0.06 seed at 89.5 kPa; no coast-down measured on representative ground; settle with pressure-varied coast-down tests")),
             dust: (
                 erodibility: 1.0,
-                colour_srgb: (0.48, 0.39, 0.31),
             ),
             strike: (
                 lifted: (1.0, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: loose dry soil gives the whole read")),
@@ -106,7 +98,6 @@
             rolling_resistance: (0.051173184, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED 0.04 + (0.05 - 0.04)*100/89.5 = 0.051173184 at Unit 100 kPa, from the CLAIMED 0.05 seed at 89.5 kPa; no coast-down measured on representative ground; settle with pressure-varied coast-down tests")),
             dust: (
                 erodibility: 0.8,
-                colour_srgb: (0.3, 0.28, 0.19),
             ),
             strike: (
                 lifted: (0.8, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: a stony ground gives most of the read")),
@@ -125,7 +116,6 @@
             rolling_resistance: (0.043340820, Unknown("stands in: sandy loam's motion resistance, the nearest sourced soil to bare loess; no coast-down measured on this ground; settle with pressure-varied coast-down tests on it")),
             dust: (
                 erodibility: 1.0,
-                colour_srgb: (0.443, 0.393, 0.324),
             ),
             strike: (
                 lifted: (0.8, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: a firm silt gives most of the read")),
@@ -144,7 +134,6 @@
             rolling_resistance: (0.162905028, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED 0.04 + (0.15 - 0.04)*100/89.5 = 0.162905028 at Unit 100 kPa, from the CLAIMED 0.15 seed at 89.5 kPa; no coast-down measured on representative ground; settle with pressure-varied coast-down tests")),
             dust: (
                 erodibility: 0.8,
-                colour_srgb: (0.215, 0.190, 0.168),
             ),
             strike: (
                 lifted: (0.8, Taste("impact effects: ASSUMED share of a round's strike read this ground throws when dry: the crust of dried mud breaks into fines and gives most of the read")),
@@ -163,7 +152,6 @@
             rolling_resistance: (0.129385475, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED 0.04 + (0.12 - 0.04)*100/89.5 = 0.129385475 at Unit 100 kPa, from the CLAIMED 0.12 seed at 89.5 kPa; no coast-down measured on representative ground; settle with pressure-varied coast-down tests")),
             dust: (
                 erodibility: 1.0,
-                colour_srgb: (0.27, 0.24, 0.19),
             ),
             strike: (
                 lifted: (1.0, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: loose dry sand gives the whole read")),
@@ -182,7 +170,6 @@
             rolling_resistance: (0.043340820, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED 0.04 + z/((n+1)L) = 0.04 + 0.0204458/(1.7*3.60) = 0.043340820 at Unit 100 kPa, Bekker's compaction resistance per unit weight from NASA TM-20250006958 Table 1's sandy loam at 15% moisture (kc 5.27, kphi 1515.04, n 0.7) under the ground-stamping note's 0.70 m wide, 3.60 m long track; compaction only, no bulldozing or slip sinkage, and the length the coefficient divides by is that track's; no coast-down measured on representative ground; settle with pressure-varied coast-down tests")),
             dust: (
                 erodibility: 0.8,
-                colour_srgb: (0.3, 0.28, 0.19),
             ),
             strike: (
                 lifted: (0.8, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: a sandy soil strewn with stones gives most of the read")),
@@ -201,7 +188,6 @@
             rolling_resistance: (0.043340820, Unknown("stands in: sandy loam's motion resistance, the nearest sourced soil to black earth bound by dead grass; no coast-down measured on this ground; settle with pressure-varied coast-down tests on it")),
             dust: (
                 erodibility: 0.4,
-                colour_srgb: (0.424, 0.389, 0.309),
             ),
             strike: (
                 lifted: (0.6, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: roots and matted straw hold part of the soil back")),

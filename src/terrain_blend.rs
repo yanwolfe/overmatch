@@ -81,16 +81,15 @@ fn slot_grounds(table: &GroundTypes) -> [&crate::ground_types::GroundType; 4] {
 
 /// What `ground` gives a muzzle blast, per slot: its share of a dry, fully erodible ground's cloud (the
 /// slot's painted weight times its [`crate::ground_types::DustResponse::erodibility`], less the share
-/// that water binds) and that slot's dust response. The shares sum to 0..=1, and to 0 on soaked ground.
+/// that water binds) and its soil's albedo when dry. The shares sum to 0..=1, and to 0 on soaked ground.
 pub(crate) fn dust_sources(
     table: &GroundTypes,
     ground: &crate::track_prints::WetGround,
-) -> [(f32, crate::ground_types::DustResponse); 4] {
-    let grounds = slot_grounds(table);
+) -> [(f32, Vec3); 4] {
+    let (packs, grounds) = (surface().packs(), slot_grounds(table));
     std::array::from_fn(|slot| {
-        let dust = grounds[slot].dust;
-        let dry = ground.weights[slot] * dust.erodibility;
-        (dry * ground.loose(), dust)
+        let dry = ground.weights[slot] * grounds[slot].dust.erodibility;
+        (dry * ground.loose(), packs[slot].albedo)
     })
 }
 
@@ -142,27 +141,19 @@ pub(crate) fn damp_gain(params: &TerrainBlendParams, weights: Vec4, damp: f32) -
 /// they hold the water. It has no snow on it, no tracks and nothing else the shader adds a pixel.
 pub(crate) struct GroundFromAfar {
     params: TerrainBlendParams,
-    /// Each slot's mean albedo when dry, linear.
-    soils: [Vec3; 4],
 }
 
 impl GroundFromAfar {
     pub(crate) fn new(manifest: &MapManifest, table: &GroundTypes, weather: GroundWeather) -> Self {
         Self {
             params: params(manifest, table, weather),
-            // A ground's dust has the mean colour of its pack, tint included (the map's `surface.ron`).
-            soils: slot_grounds(table).map(|ground| {
-                Color::srgb_from_array(ground.dust.colour_srgb)
-                    .to_linear()
-                    .to_vec3()
-            }),
         }
     }
 
     /// The linear albedo of ground of print weights `weights`.
     pub(crate) fn albedo(&self, weights: Vec4) -> Vec3 {
-        let dry: Vec3 = (self.soils.iter().zip(weights.to_array()))
-            .map(|(&soil, weight)| soil * weight)
+        let dry: Vec3 = (surface().packs().iter().zip(weights.to_array()))
+            .map(|(pack, weight)| pack.albedo * weight)
             .sum();
         dry * damp_gain(&self.params, weights, wetness_of(&self.params, weights))
     }
@@ -548,8 +539,8 @@ pub(crate) fn params(
         pack_uv_scale: Vec4::from_array(surface.packs().map(|pack| surface.uv_scale(pack))),
         mask_map: mask_map(manifest.extent, manifest.rows),
         blend_law: Vec4::new(
-            blend.ao_bias,
-            blend.window,
+            blend.ao_bias.0.0,
+            blend.window.0.0,
             SKIP_WEIGHT,
             1.0 / surface.base.authored_m,
         ),

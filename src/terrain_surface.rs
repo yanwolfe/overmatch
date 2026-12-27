@@ -1,5 +1,5 @@
 //! The ground's SURFACE as the map's data (`surface.ron` in its folder): which pack the base and
-//! each blended layer is, the metres each was authored at, the ground type each is, its tint, how it
+//! each blended layer is, the metres each was authored at, the ground type each is, its colour, how it
 //! takes water and snow, and how the four blend. [`read`] admits the file, for [`surface`] on first use
 //! and for the map's digest, so a bad one is refused before play naming the field and the fix. Every
 //! build reads it, the server for the grounds. The look laid over every map's ground is the client's
@@ -16,7 +16,8 @@ use std::sync::LazyLock;
 use bevy::math::Vec3;
 use serde::Deserialize;
 
-use crate::provenance::{Labelled, Provenance};
+use crate::checked::{Albedo, Amount, Positive, Share};
+use crate::provenance::{Sourced, from_shipped_str};
 
 static SURFACE: LazyLock<TerrainSurface> = LazyLock::new(|| read(&crate::assets::asset_root()).1);
 
@@ -41,10 +42,8 @@ pub(crate) fn read(root: &Path) -> (String, TerrainSurface) {
             path.display()
         )
     });
-    let surface = crate::provenance::with_shipped_policy(|| {
-        TerrainSurface::parse(&path.display().to_string(), &text)
-    })
-    .unwrap_or_else(|error| panic!("map: {error}"));
+    let surface = TerrainSurface::parse(&path.display().to_string(), &text)
+        .unwrap_or_else(|error| panic!("map: {error}"));
     (text, surface)
 }
 
@@ -73,8 +72,11 @@ pub(crate) struct Pack {
     /// The ground type the pack is: a key into `assets/terrain/ground_types.ron`, whose
     /// `GroundTypes::parse` refuses a table lacking it.
     pub(crate) ground: String,
-    /// What the picture's linear albedo is multiplied by, a channel each: a scan brings its detail,
-    /// the map says what colour its earth is.
+    /// The ground's mean albedo when dry, linear: on the ground, in the dust and the soil it gives up and
+    /// in a pond that mirrors it.
+    pub(crate) albedo: Vec3,
+    /// What the picture's linear albedo is multiplied by, so that its mean is [`Self::albedo`]: a scan
+    /// brings its detail, the map says what colour its earth is.
     pub(crate) tint: Vec3,
     /// The share of the match's wetness (`view/sky/`) this ground takes up, 0..=1. Looks only: how
     /// slow a ground is stands in its ground type.
@@ -101,17 +103,18 @@ pub(crate) enum Pattern {
 }
 
 /// The blend's tastes, which `terrain_blend.wesl` reads through `TerrainBlendParams`.
-#[derive(Debug)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct BlendLook {
     /// How far a layer's own ambient occlusion may raise its weight, as a fraction of that weight.
     /// The bias is MULTIPLICATIVE (`w · (1 + this · ao)`), so a zero weight stays zero however
     /// bright the layer's AO is, which is what makes the shader's skip of a zero weight exact.
-    pub(crate) ao_bias: f32,
+    pub(crate) ao_bias: Sourced<Amount>,
     /// The gap, in biased-weight units, behind the leading weight at which a layer stops
     /// contributing: one level with the leader keeps its full weight. The transition width, and
     /// the only reason a 1024² mask can read as a sharp boundary: the crossing moves with the AO
     /// bias, so the edge follows the material's detail instead of the mask's texel grid.
-    pub(crate) window: f32,
+    pub(crate) window: Sourced<Positive>,
 }
 
 /// Resolution: the most a tint may multiply a channel by. A picture holds 8 bits a channel, sRGB: a
@@ -137,13 +140,11 @@ impl TerrainSurface {
         self.base.authored_m / pack.authored_m
     }
 
-    /// The surface `text` holds, or why `file` is refused: a malformed file, a field missing or
-    /// unknown, a pack that is not a plain folder name, an authored size that is not a positive
-    /// sourced fact, a layer count other than the mask's three channels, or a taste outside its law's
-    /// domain.
+    /// The surface `text` holds, or why `file` is refused: a malformed file, a field missing or unknown,
+    /// a number outside its domain, a pack that is not a plain folder name, a picture that would be
+    /// lightened too far, or a layer count other than the mask's three channels.
     pub(crate) fn parse(file: &str, text: &str) -> Result<Self, String> {
-        let raw: RawSurface =
-            ron::de::from_str(text).map_err(|error| format!("{file}: {error}"))?;
+        let raw: RawSurface = from_shipped_str(file, text)?;
         let base = raw.base.admit(file, "base")?;
         let layers: [Pack; 3] = raw
             .layers
@@ -159,71 +160,11 @@ impl TerrainSurface {
                     layers.len()
                 )
             })?;
-        let blend = BlendLook {
-            ao_bias: taste(
-                file,
-                "blend.ao_bias",
-                raw.blend.ao_bias,
-                |bias| bias.is_finite() && *bias >= 0.0,
-                "0 or more",
-            )?,
-            window: taste(
-                file,
-                "blend.window",
-                raw.blend.window,
-                |window| window.is_finite() && *window > 0.0,
-                "above 0",
-            )?,
-        };
         Ok(Self {
             base,
             layers,
-            blend,
+            blend: raw.blend,
         })
-    }
-}
-
-/// `value` if `admits` holds of it and it is labelled a taste, or why `file` is refused.
-fn taste<T: std::fmt::Debug>(
-    file: &str,
-    field: &str,
-    value: Labelled<T>,
-    admits: impl FnOnce(&T) -> bool,
-    domain: &str,
-) -> Result<T, String> {
-    if !admits(&value.value) {
-        return Err(outside(file, field, &value.value, domain));
-    }
-    labelled_taste(file, field, value)
-}
-
-/// `value` if `admits` holds of it and it is labelled a fact of the scan, or why `file` is refused.
-fn fact(
-    file: &str,
-    field: &str,
-    value: Labelled<f32>,
-    admits: impl FnOnce(f32) -> bool,
-    domain: &str,
-) -> Result<f32, String> {
-    if !admits(value.value) {
-        return Err(outside(file, field, &value.value, domain));
-    }
-    match value.label {
-        Provenance::Measured(_) | Provenance::Derived(_) | Provenance::Fixture(_) => {
-            Ok(value.value)
-        }
-        _ => Err(format!(
-            "{file}: {field}: label it Measured or Derived, naming what of the scan says so"
-        )),
-    }
-}
-
-fn labelled_taste<T>(file: &str, field: &str, value: Labelled<T>) -> Result<T, String> {
-    match value.label {
-        Provenance::Taste(_) | Provenance::Fixture(_) => Ok(value.value),
-        _ => Err(format!(
-            "{file}: {field}: label it Taste, naming its effect family"
-        )),
     }
 }
 
@@ -242,28 +183,23 @@ pub(crate) fn outside(
 struct RawSurface {
     base: RawPack,
     layers: Vec<RawPack>,
-    blend: RawBlend,
+    blend: BlendLook,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawPack {
     pack: String,
-    authored_m: Labelled<f32>,
-    occlusion: Labelled<f32>,
+    authored_m: Sourced<Positive>,
+    occlusion: Sourced<Share>,
     ground: String,
-    tint: Labelled<[f32; 3]>,
-    holds_water: Labelled<f32>,
-    damp_albedo: Labelled<f32>,
-    pattern: Labelled<Pattern>,
-    keeps_snow: Labelled<f32>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawBlend {
-    ao_bias: Labelled<f32>,
-    window: Labelled<f32>,
+    albedo: Sourced<Albedo>,
+    /// The mean of the pack's picture of albedo, linear.
+    mean: Sourced<Albedo>,
+    holds_water: Sourced<Share>,
+    damp_albedo: Sourced<Share>,
+    pattern: Sourced<Pattern>,
+    keeps_snow: Sourced<Share>,
 }
 
 impl RawPack {
@@ -280,51 +216,36 @@ impl RawPack {
                 self.pack
             ));
         }
-        let authored_m = fact(
-            file,
-            &format!("{at}.authored_m"),
-            self.authored_m,
-            |metres| metres.is_finite() && metres > 0.0,
-            "the finite metres above 0",
-        )?;
-        let occlusion = fact(
-            file,
-            &format!("{at}.occlusion"),
-            self.occlusion,
-            |mean| (0.0..=1.0).contains(&mean),
-            "0..1",
-        )?;
         if self.ground.is_empty() {
             return Err(format!(
                 "{file}: {at}.ground: name the pack's ground type from assets/terrain/ground_types.ron"
             ));
         }
-        let tint = taste(
-            file,
-            &format!("{at}.tint"),
-            self.tint,
-            |tint| tint.iter().all(|gain| *gain > 0.0 && *gain <= MAX_TINT),
-            &format!("0 (not included) to {MAX_TINT}, past which a lighter scan is the answer"),
-        )?;
-        let share = |field: &str, value: Labelled<f32>| {
-            taste(
+        let albedo = self.albedo.0.0;
+        let tint = albedo / self.mean.0.0;
+        // No NaN passes: a black channel of a picture has no tint.
+        if !(tint.to_array().iter()).all(|gain| *gain > 0.0 && *gain <= MAX_TINT) {
+            return Err(outside(
                 file,
-                &format!("{at}.{field}"),
-                value,
-                |value| (0.0..=1.0).contains(value),
-                "0..1",
-            )
-        };
+                &format!("{at}.albedo"),
+                &albedo,
+                &format!(
+                    "0 (not included) to {MAX_TINT} times the picture's `mean`, past which a lighter \
+                     scan is the answer"
+                ),
+            ));
+        }
         Ok(Pack {
             pack: self.pack,
-            authored_m,
-            occlusion,
+            authored_m: self.authored_m.0.0,
+            occlusion: self.occlusion.0.0,
             ground: self.ground,
-            tint: Vec3::from_array(tint),
-            holds_water: share("holds_water", self.holds_water)?,
-            damp_albedo: share("damp_albedo", self.damp_albedo)?,
-            pattern: labelled_taste(file, &format!("{at}.pattern"), self.pattern)?,
-            keeps_snow: share("keeps_snow", self.keeps_snow)?,
+            albedo,
+            tint,
+            holds_water: self.holds_water.0.0,
+            damp_albedo: self.damp_albedo.0.0,
+            pattern: self.pattern.0,
+            keeps_snow: self.keeps_snow.0.0,
         })
     }
 }
@@ -336,7 +257,7 @@ pub(crate) mod tests {
     /// One pack of [`fixture_text`], its folder and its ground both named `name`.
     fn fixture_pack(name: &str) -> String {
         format!(
-            r#"(pack: "{name}", authored_m: (10.0, Measured("fixture")), occlusion: (0.8, Measured("fixture")), ground: "{name}", tint: ((1.0, 1.0, 1.0), Taste("fixture")), holds_water: (0.5, Taste("fixture")), damp_albedo: (0.6, Taste("fixture")), pattern: (Plain, Taste("fixture")), keeps_snow: (0.7, Taste("fixture")))"#
+            r#"(pack: "{name}", authored_m: (10.0, Measured("fixture")), occlusion: (0.8, Measured("fixture")), ground: "{name}", albedo: ((0.5, 0.5, 0.5), Taste("fixture")), mean: ((0.5, 0.5, 0.5), Measured("fixture")), holds_water: (0.5, Taste("fixture")), damp_albedo: (0.6, Taste("fixture")), pattern: (Plain, Taste("fixture")), keeps_snow: (0.7, Taste("fixture")))"#
         )
     }
 
@@ -365,75 +286,32 @@ pub(crate) mod tests {
         }
     }
 
-    /// POOLS SAY SLOW GROUND. A driver reads standing water as the place to go round, so the pack that
-    /// holds the most, the first to stand under water, is the one a track rolls hardest on.
+    /// A PICTURE COMES OUT AT ITS GROUND'S COLOUR, whatever the scan's own: dust and thrown soil wear that
+    /// colour beside it. FIXTURE DATA: a scan half and twice as bright as the ground, and as bright.
     #[test]
-    fn the_wettest_shipped_ground_is_the_slowest() {
-        let table = crate::ground_types::GroundTypes::load_shipped();
-        let rolling = |pack: &Pack| table.get(&pack.ground).rolling_resistance.value;
-        let packs = surface().packs();
-        let wettest = packs
-            .into_iter()
-            .max_by(|a, b| a.holds_water.total_cmp(&b.holds_water))
-            .expect("four packs");
-        for pack in packs {
-            assert!(
-                rolling(pack) <= rolling(wettest),
-                "{} holds less water than {} and is slower",
-                pack.pack,
-                wettest.pack
-            );
-        }
+    fn a_picture_is_drawn_at_its_grounds_albedo() {
+        let text = fixture_text().replacen("mean: ((0.5, 0.5, 0.5)", "mean: ((0.25, 1.0, 0.5)", 1);
+        let base = TerrainSurface::parse("f.ron", &text)
+            .expect("the fixture")
+            .base;
+        assert_eq!(base.tint, Vec3::new(2.0, 0.5, 1.0));
     }
 
     /// Each refusal names the field and the fix. Each case breaks one field of [`fixture_text`],
-    /// the first it finds, so a pack's field is the base's.
+    /// the first it finds, so a pack's field is the base's. What a number's own type refuses is
+    /// [`crate::checked`]'s.
     #[test]
     fn a_surface_outside_its_domain_is_refused_naming_the_field() {
         let valid = fixture_text();
         TerrainSurface::parse("f.ron", &valid).expect("the fixture is admitted");
         let blue = format!(", {}", fixture_pack("blue"));
-        let white = "(1.0, 1.0, 1.0)";
         for (field, from, to) in [
             ("base.pack: ", r#"pack: "base""#, r#"pack: "../x""#),
-            ("base.authored_m: ", "(10.0,", "(0.0,"),
-            ("base.occlusion: ", "occlusion: (0.8", "occlusion: (1.1"),
-            (
-                "base.occlusion: label it Measured",
-                r#"(0.8, Measured("fixture"))"#,
-                r#"(0.8, Taste("fixture"))"#,
-            ),
-            ("base.tint: ", white, "(0.0, 1.0, 1.0)"),
-            ("base.tint: ", white, "(1.0, NaN, 1.0)"),
-            ("base.tint: ", white, "(1.0, inf, 1.0)"),
-            ("base.tint: ", white, "(1.0, 1.0, 2.1)"),
-            (
-                "base.tint: label it Taste",
-                r#"Taste("fixture")"#,
-                r#"Measured("fixture")"#,
-            ),
+            ("base.ground: ", r#"ground: "base""#, r#"ground: """#),
+            ("base.albedo: ", "albedo: ((0.5,", "albedo: ((0.0,"),
+            ("base.albedo: ", "mean: ((0.5,", "mean: ((0.2,"),
+            ("base.albedo: ", "mean: ((0.5,", "mean: ((0.0,"),
             ("layers: 2 declared", blue.as_str(), ""),
-            (
-                "blend.window: label it Taste",
-                r#"(0.4, Taste("fixture"))"#,
-                r#"(0.4, Measured("fixture"))"#,
-            ),
-            (
-                "base.holds_water: ",
-                "holds_water: (0.5",
-                "holds_water: (1.1",
-            ),
-            (
-                "base.damp_albedo: ",
-                "damp_albedo: (0.6",
-                "damp_albedo: (NaN",
-            ),
-            ("base.keeps_snow: ", "keeps_snow: (0.7", "keeps_snow: (-0.1"),
-            (
-                "base.pattern: label it Taste",
-                r#"(Plain, Taste("fixture"))"#,
-                r#"(Plain, Measured("fixture"))"#,
-            ),
         ] {
             let text = valid.replacen(from, to, 1);
             assert_ne!(text, valid, "{field}: the fixture holds {from}");

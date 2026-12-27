@@ -454,7 +454,7 @@ fn spawn_ground_read(
     if lifted > 0.0 {
         let soil = soil_of(&sources, kit.rng.next_f32() * lifted);
         let powder = PowderRead {
-            palette: kit.palettes.palette(&mut kit.images, soil.colour_srgb),
+            palette: kit.palettes.palette(&mut kit.images, soil.albedo),
             amount: lifted,
             loose: ground.loose(),
             albedo_gain: ground.albedo_gain,
@@ -1128,20 +1128,21 @@ mod tests {
     }
 
     /// The game's damage-model view consumes the ground's own colour and strike share, never its
-    /// muzzle share. FIXTURE: vary all grounds together so this test owns no terrain pack's
-    /// identity, with no sparks stated so the powder read stands alone.
+    /// muzzle share. FIXTURE: every ground's strike share replaced, with no sparks stated so the powder
+    /// read stands alone; the map painted all over with its base pack, then with its first layer.
     #[test]
     fn ground_powder_density_and_colour_follow_the_authored_response() {
-        for (amount, colour) in [(0.25, [0.2, 0.3, 0.4]), (1.0, [0.6, 0.4, 0.2])] {
+        let [base, layer, ..] = crate::terrain_surface::surface().packs();
+        for (amount, mask, pack) in [(0.25, Vec3::ZERO, base), (1.0, Vec3::X, layer)] {
             let mut app = harness();
             let mut table = crate::ground_types::GroundTypes::load_shipped();
             for ground in table.types.values_mut() {
                 ground.strike.lifted.value = amount;
                 ground.strike.sparks.value = false;
                 ground.dust.erodibility = 1.0 - amount;
-                ground.dust.colour_srgb = colour;
             }
-            app.insert_resource(table);
+            app.insert_resource(table)
+                .insert_resource(crate::track_prints::PrintDepths::painted_everywhere(mask));
             trigger_impact(&mut app, Vec3::Y, COMPACT);
             let world = app.world_mut();
             let (billboard, material) = world
@@ -1156,8 +1157,7 @@ mod tests {
             let image = world.resource::<Assets<Image>>().get(&family.lut).unwrap();
             let data = image.data.as_ref().unwrap();
             let texel = (image.texture_descriptor.size.width as usize - 1) * 4;
-            let albedo = LinearRgba::from(Color::srgb_from_array(colour)).to_vec3();
-            let lit = albedo * Sky::default().level_ground_light().colour;
+            let lit = pack.albedo * Sky::default().level_ground_light().colour;
             let expected = lit
                 .to_array()
                 .map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
@@ -1440,14 +1440,12 @@ mod tests {
     fn a_blended_ground_reads_as_one_rolled_soil_per_contact() {
         let mut app = harness();
         let mut table = crate::ground_types::GroundTypes::load_shipped();
-        let soils = [[0.2, 0.2, 0.2], [0.8, 0.8, 0.8]];
         let lifts = [0.4, 0.8];
-        let [base, layer, ..] = crate::terrain_surface::surface().grounds();
-        for (name, lifted, colour) in [(base, lifts[0], soils[0]), (layer, lifts[1], soils[1])] {
-            let ground = table.types.get_mut(name).expect("a pack's ground");
+        let [base, layer, ..] = crate::terrain_surface::surface().packs();
+        for (pack, lifted) in [(base, lifts[0]), (layer, lifts[1])] {
+            let ground = table.types.get_mut(&pack.ground).expect("a pack's ground");
             ground.strike.lifted.value = lifted;
             ground.strike.sparks.value = false;
-            ground.dust.colour_srgb = colour;
         }
         app.insert_resource(table).insert_resource(
             crate::track_prints::PrintDepths::painted_everywhere(Vec3::new(0.5, 0.0, 0.0)),
@@ -1457,10 +1455,10 @@ mod tests {
             .resource::<crate::track_prints::PrintDepths>()
             .ground_weights(Vec2::ZERO);
         let lifted = weights.x * lifts[0] + weights.y * lifts[1];
-        let palettes = soils.map(|colour| {
+        let palettes = [base, layer].map(|pack| {
             app.world_mut()
                 .resource_scope(|world, mut palettes: Mut<DustPalettes>| {
-                    palettes.palette(&mut world.resource_mut::<Assets<Image>>(), colour)
+                    palettes.palette(&mut world.resource_mut::<Assets<Image>>(), pack.albedo)
                 })
         });
         let mut seen = [false; 2];
@@ -1494,16 +1492,10 @@ mod tests {
         );
 
         let mut app = harness();
-        let table = app
-            .world()
-            .resource::<crate::ground_types::GroundTypes>()
-            .clone();
-        let mut table = table;
-        let [base, layer, ..] = crate::terrain_surface::surface().grounds();
-        for (name, colour) in [(base, soils[0]), (layer, soils[1])] {
-            let ground = table.types.get_mut(name).expect("a pack's ground");
+        let mut table = crate::ground_types::GroundTypes::load_shipped();
+        for pack in [base, layer] {
+            let ground = table.types.get_mut(&pack.ground).expect("a pack's ground");
             ground.strike.sparks.value = false;
-            ground.dust.colour_srgb = colour;
         }
         app.insert_resource(table).insert_resource(
             crate::track_prints::PrintDepths::painted_everywhere(Vec3::new(0.5, 0.0, 0.0)),
@@ -1653,16 +1645,15 @@ mod tests {
     /// The game's damage-model view: a layered soil strike's scar is the struck ground's own
     /// colour, darker by `scar_shade`, as opaque as the ground gives up soil; a compact strike and
     /// a substance leave none. ADR-0023's surface evidence relies on this; a mutant with a fixed
-    /// earth palette or a constant opacity fails here. FIXTURE: every ground the same soil.
+    /// earth palette or a constant opacity fails here. FIXTURE: a map all of its base pack.
     #[test]
     fn the_ground_scar_takes_the_grounds_resolved_colour_and_share() {
-        let colour = [0.6, 0.4, 0.2];
+        let struck = crate::terrain_surface::surface().base.albedo;
         for amount in [0.25, 1.0] {
             let mut app = harness();
             let mut table = crate::ground_types::GroundTypes::load_shipped();
             for ground in table.types.values_mut() {
                 ground.strike.lifted.value = amount;
-                ground.dust.colour_srgb = colour;
             }
             app.insert_resource(table);
             trigger_impact(&mut app, Vec3::Y, LAYERED);
@@ -1684,7 +1675,7 @@ mod tests {
             let soil = app
                 .world_mut()
                 .resource_scope(|world, mut palettes: Mut<DustPalettes>| {
-                    palettes.palette(&mut world.resource_mut::<Assets<Image>>(), colour)
+                    palettes.palette(&mut world.resource_mut::<Assets<Image>>(), struck)
                 });
             assert_eq!(
                 lut_of(&app, scar),

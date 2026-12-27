@@ -90,8 +90,9 @@ impl PrintResponse {
     }
 }
 
-/// How readily one ground type gives up dust to a muzzle blast, and what that dust looks like
-/// (view only, `vfx::muzzle`). The domain is [`GroundTypes::parse`]'s.
+/// How readily one ground type gives up dust to a muzzle blast (view only, `vfx::muzzle`). What colour the
+/// dust is stands with the pack ([`crate::terrain_surface::Pack::albedo`]). The domain is
+/// [`GroundTypes::parse`]'s.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DustResponse {
@@ -99,14 +100,11 @@ pub(crate) struct DustResponse {
     /// all, paving little. The match's water takes its part of that share
     /// ([`crate::terrain_blend::dust_sources`]).
     pub(crate) erodibility: f32,
-    /// The lifted soil's albedo, sRGB, each channel 0..=1: the colour of the ground's own fines when
-    /// dry, which the key light lights like the ground they came from.
-    pub(crate) colour_srgb: [f32; 3],
 }
 
 /// What a round's strike on this ground throws (view only, `vfx::impact`): its own fact beside
 /// [`DustResponse`], since a muzzle blast's gas and a round's strike do not lift a ground alike.
-/// The thrown soil's colour is [`DustResponse::colour_srgb`]. The domain is [`GroundTypes::parse`]'s.
+/// The domain is [`GroundTypes::parse`]'s.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StrikeResponse {
@@ -120,7 +118,8 @@ pub(crate) struct StrikeResponse {
 /// One painted ground's part in a strike, per [`GroundTypes::strike_sources`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StrikeSource {
-    pub(crate) colour_srgb: [f32; 3],
+    /// Its soil's, when dry.
+    pub(crate) albedo: Vec3,
     pub(crate) sparks: bool,
 }
 
@@ -284,24 +283,6 @@ impl GroundTypes {
                     "a share in 0..=1",
                 ),
                 (
-                    "dust.colour_srgb",
-                    ground.dust.colour_srgb[0],
-                    (0.0..=1.0).contains(&ground.dust.colour_srgb[0]),
-                    "an sRGB channel in 0..=1",
-                ),
-                (
-                    "dust.colour_srgb",
-                    ground.dust.colour_srgb[1],
-                    (0.0..=1.0).contains(&ground.dust.colour_srgb[1]),
-                    "an sRGB channel in 0..=1",
-                ),
-                (
-                    "dust.colour_srgb",
-                    ground.dust.colour_srgb[2],
-                    (0.0..=1.0).contains(&ground.dust.colour_srgb[2]),
-                    "an sRGB channel in 0..=1",
-                ),
-                (
                     "strike.lifted",
                     ground.strike.lifted.value,
                     (0.0..=1.0).contains(&ground.strike.lifted.value),
@@ -390,13 +371,13 @@ impl GroundTypes {
     /// ground's read (the slot's painted weight times its [`StrikeResponse::lifted`]) and its soil. The
     /// shares sum to the blended lift, in 0..=1.
     pub(crate) fn strike_sources(&self, weights: Vec4) -> [(f32, StrikeSource); 4] {
-        let grounds = crate::terrain_surface::surface().grounds();
+        let packs = crate::terrain_surface::surface().packs();
         std::array::from_fn(|slot| {
-            let ground = self.get(grounds[slot]);
+            let ground = self.get(&packs[slot].ground);
             (
                 weights[slot] * ground.strike.lifted.value,
                 StrikeSource {
-                    colour_srgb: ground.dust.colour_srgb,
+                    albedo: packs[slot].albedo,
                     sparks: ground.strike.sparks.value,
                 },
             )
@@ -449,7 +430,7 @@ mod tests {
             "grip: (0.5, Fixture(\"fixture\")), elastic_length_m: (0.01, Fixture(\"fixture\")), \
                      print: (softness_mm_per_kpa: 0.5, depth_cap_mm: (50.0, Fixture(\"fixture\")), darkening: 0.2, \
                      roughness_gain: 1.0), rolling_resistance: ({hard}, \
-                     Fixture(\"fixture\")), dust: (erodibility: 0.5, colour_srgb: (0.5, 0.4, 0.3)), \
+                     Fixture(\"fixture\")), dust: (erodibility: 0.5), \
                      strike: (lifted: (0.5, Fixture(\"fixture\")), sparks: (false, \
                      Fixture(\"fixture\")))"
         );
@@ -548,9 +529,9 @@ mod tests {
             "grip: (0.5, Fixture(\"fixture\")), {shear}print: (softness_mm_per_kpa: 0.5, depth_cap_mm: (50.0, Fixture(\"fixture\")), darkening: 0.2, \
                      roughness_gain: 1.0)"
         );
-        let dust = "dust: (erodibility: 0.5, colour_srgb: (0.5, 0.4, 0.3)), strike: (lifted: (0.5, \
+        let dust = "dust: (erodibility: 0.5), strike: (lifted: (0.5, \
                     Fixture(\"fixture\")), sparks: (false, Fixture(\"fixture\")))";
-        let bare_dust = "dust: (erodibility: 0.5, colour_srgb: (0.5, 0.4, 0.3))";
+        let bare_dust = "dust: (erodibility: 0.5)";
         let hard = crate::track::contact::forces::rigid_rolling_resistance();
         let rolling = format!("rolling_resistance: ({hard}, Fixture(\"fixture\"))");
         let with_strike =
@@ -595,15 +576,9 @@ mod tests {
                 ),
             ),
             (
-                "colour_srgb",
-                format!(
-                    "{block}, {rolling}, dust: (erodibility: 0.5), strike: (lifted: (0.5, Fixture(\"fixture\")), sparks: (false, Fixture(\"fixture\")))"
-                ),
-            ),
-            (
                 "erodibility",
                 format!(
-                    "{block}, {rolling}, dust: (colour_srgb: (0.5, 0.4, 0.3)), strike: (lifted: (0.5, Fixture(\"fixture\")), sparks: (false, Fixture(\"fixture\")))"
+                    "{block}, {rolling}, dust: (), strike: (lifted: (0.5, Fixture(\"fixture\")), sparks: (false, Fixture(\"fixture\")))"
                 ),
             ),
         ] {
@@ -656,8 +631,7 @@ mod tests {
     /// (`track_prints::store`), and a roughness gain of 0 or less is no surface. Every terrain
     /// collider and the prints read the table through [`GroundTypes::parse`]. Mutant: a
     /// parse that skips a field's check, or checks only one of sign and finiteness, loads one of
-    /// these. Every soil colour channel is checked independently: lifting dust relies on all of
-    /// them. A zero grip and a zero elastic length are in domain and load, and a misspelt field is
+    /// these. A zero grip and a zero elastic length are in domain and load, and a misspelt field is
     /// refused rather than read as a ground that states none.
     #[test]
     fn a_value_out_of_domain_is_refused_at_load_naming_the_ground() {
@@ -670,18 +644,15 @@ mod tests {
             friction,
             rolling,
             erodibility,
-            red,
-            green,
-            blue,
             lifted,
             shear,
-        ]: [&str; 12]| {
+        ]: [&str; 9]| {
             format!(
                 "grip: ({friction}, Fixture(\"fixture\")), elastic_length_m: ({shear}, Fixture(\"fixture\")), \
                  print: (softness_mm_per_kpa: {softness}, depth_cap_mm: ({cap}, Fixture(\"fixture\")), darkening: \
                  {darkening}, roughness_gain: {roughness}), \
                  rolling_resistance: ({rolling}, Fixture(\"fixture\")), \
-                 dust: (erodibility: {erodibility}, colour_srgb: ({red}, {green}, {blue})), \
+                 dust: (erodibility: {erodibility}), \
                  strike: (lifted: ({lifted}, Fixture(\"fixture\")), sparks: (false, \
                  Fixture(\"fixture\")))"
             )
@@ -698,9 +669,6 @@ mod tests {
             hard.as_str(),
             "0.5",
             "0.5",
-            "0.4",
-            "0.3",
-            "0.5",
             "0.01",
         ];
         let fields = [
@@ -711,22 +679,16 @@ mod tests {
             "grip",
             "rolling_resistance",
             "dust.erodibility",
-            "dust.colour_srgb",
-            "dust.colour_srgb",
-            "dust.colour_srgb",
             "strike.lifted",
             "elastic_length_m",
         ];
-        let bad: [&[&str]; 12] = [
+        let bad: [&[&str]; 9] = [
             &["-0.1", "inf", "NaN"],
             &["-1.0", "256.0", "inf", "NaN"],
             &["-0.1", "1.1", "NaN"],
             &["0.0", "-1.0", "inf", "NaN"],
             &["-0.1", "inf", "-inf", "NaN"],
             &["-0.01", below_hard.as_str(), "inf", "NaN"],
-            &["-0.1", "1.1", "NaN"],
-            &["-0.1", "1.1", "NaN"],
-            &["-0.1", "1.1", "NaN"],
             &["-0.1", "1.1", "NaN"],
             &["-0.1", "1.1", "NaN"],
             &["-0.001", "inf", "NaN"],
@@ -747,7 +709,7 @@ mod tests {
         }
         let mut zero = ok;
         zero[4] = "0.0";
-        zero[11] = "0.0";
+        zero[8] = "0.0";
         let zero = GroundTypes::parse(&table_text(&row(zero)))
             .expect("zero grip and zero elastic length are in domain");
         assert_eq!(zero.get(base).contact().grip, 0.0);
@@ -766,22 +728,18 @@ mod tests {
     #[test]
     fn strike_sources_weigh_each_pack_by_its_own_lift() {
         let mut table = GroundTypes::load(&GroundTypes::shipped_path()).expect("the shipped table");
-        for (slot, name) in crate::terrain_surface::surface()
-            .grounds()
-            .iter()
-            .enumerate()
-        {
-            let ground = table.types.get_mut(*name).expect("a pack's ground");
+        let packs = crate::terrain_surface::surface().packs();
+        for (slot, pack) in packs.iter().enumerate() {
+            let ground = table.types.get_mut(&pack.ground).expect("a pack's ground");
             ground.strike.lifted.value = 0.1 * (slot + 1) as f32;
             ground.strike.sparks.value = slot == 2;
             ground.dust.erodibility = 1.0 - ground.strike.lifted.value;
-            ground.dust.colour_srgb = [0.1 * (slot + 1) as f32; 3];
         }
         let weights = Vec4::new(0.4, 0.3, 0.2, 0.1);
         for (slot, (share, soil)) in table.strike_sources(weights).into_iter().enumerate() {
             let own = 0.1 * (slot + 1) as f32;
             assert_eq!(share, weights[slot] * own, "slot {slot}");
-            assert_eq!(soil.colour_srgb, [own; 3], "slot {slot}");
+            assert_eq!(soil.albedo, packs[slot].albedo, "slot {slot}");
             assert_eq!(soil.sparks, slot == 2, "slot {slot}");
         }
     }
