@@ -156,7 +156,7 @@ livery becomes a component on the tank root that rides the wire; the dress then 
 - **Projection.** The plates' UVs are collapsed (scout §1.2), so the shader projects triplanar,
   never through UVs. The projection frame is the vehicle's **rest frame up to the nearest moving
   part**: each primitive's mesh-local position through its node chain, stopping below the first node
-  the tank file articulates (servo, recoiling barrel, road-wheel station). Plates of one rigid part
+  the tank file articulates (servo, recoiling barrel, road wheel, swing arm). Plates of one rigid part
   share one frame, so a stripe runs on across a weld; a part that moves carries its pattern with it,
   so nothing swims. The per-primitive transforms ride a storage table indexed by `MeshTag`, built once
   per vehicle at its first bind.

@@ -215,6 +215,10 @@ The whole belt-contact mechanism of one side — roadwheels, track, sprocket, id
 A load-bearing wheel that shapes the track route and its presentation. Roadwheels no longer own locomotion samples; the belt's contact stations carry support and traction.
 _Avoid_: wheel (ambiguous with the sprocket / idler / return rollers)
 
+**Swing arm**:
+The arm a roadwheel hangs on. It turns about its **pivot** on the hull, so a wheel that rises or drops also moves fore or aft. The wheel's **travel** is its axle's height over rest.
+_Avoid_: pivot for the axle
+
 **Sprocket / Idler**:
 The drive sprocket, where transmission output sets belt motion, and the idler, which closes and tensions the route at the other end. The sprocket may be the front or the rear one of the two.
 _Avoid_: drive wheel; front wheel for the sprocket, rear wheel for the idler
@@ -235,7 +239,7 @@ A solver collider per side (code: `BumpStop`) on the belt's outer face past the 
 _Avoid_: bump stop as a suspension spring; it is the hard limit past the travel
 
 **Run face**:
-A solver collider per side (code: `RunFace`) of the droop belt's outer face, the belt's channel for a loose piece (`track::contact::run_face`).
+A solver collider per side (code: `RunFace`) as far out as the sampled support reaches, the belt's channel for a loose piece (`track::contact::run_face`).
 _Avoid_: soft run, belt segment, conveyor, track collider
 
 **Belt element**:

@@ -124,6 +124,7 @@ and the pure-core surface is `wrap::step` + the route/envelope builders, with no
 ```
 src/track.rs              pub fn view_plugin(app), pub fn sim_plugin(app)
 src/track/side.rs         Side + PerSide — the one L/R encoding (left −X, right +X)
+src/track/circles.rs      one side's wheels as the belt wraps them, and the arm each swings on
 src/track/rig_geom.rs     RigGeom: the derived running-gear geometry contract
 src/track/marker_model.rs the glb's sharp sources of truth (Pin_* markers, Link_Box, rig meshes)
 src/track/derive.rs       the universal suspension-model derivations (pure)
@@ -136,7 +137,7 @@ src/track/contact.rs      the belts' pass in the physics step (Read, Settle, Clo
 src/track/transmission.rs the joint drivetrain step — ONE form, every architecture
 src/track/drive.rs        command seam: intent → slewed axes → per-side belt commands
 src/track/wrap.rs         the kinematic wrap + its two feel filters (pure struct + stepper)
-src/track/wheels.rs       view wheel-lift filter (pure)
+src/track/wheels.rs       the height the ground asks of a drawn wheel, and its filter (pure)
 src/track/gear_phase.rs   the phase law: belt travel → the angle every rotating node carries
 src/track/link_view.rs    the instanced shoe render layer (the §8 seam, as shipped)
 src/track/view.rs         ECS: presented-pose seam, belt derivation, view-node writes
@@ -164,9 +165,9 @@ pub fn step(fp: &ForceParams, tp: &TransmissionParams,
     state: &mut TransmissionState, inp: &TransmissionInput) -> TransmissionReport;
 
 // View
-pub fn wheel_lift_target<O: TerrainOracle>(oracle: &O, affine: &Affine3A, down: Vec3,
-    pivot_local: Vec3, params: &WheelParams) -> f32;
-pub fn wheel_lift_step(dy: &mut f32, dvel: &mut f32, target: f32, dt: f32,
+pub fn wheel_lift_target<O: DepthOracle>(oracle: &O, affine: &Affine3A, down: Vec3,
+    axle: Vec3, params: &WheelParams) -> f32;
+pub fn wheel_lift_step(lift: &mut Lift, dvel: &mut f32, target: f32, dt: f32,
     params: &WheelParams);
 pub fn step<O: TerrainOracle>(input: &WrapInput, oracle: &O,
     state: &mut [WrapState; 2]) -> [WrapSideOutput; 2];   // the ONE view stepper; no options
@@ -192,9 +193,10 @@ is one drivetrain law and no branch to pick between laws.
 
 **Suspension travel is not optional.** `SideInput::travel` is a required per-position
 `TravelField` — the contact envelope's local reach, built by `envelope::wheel_travel_knots` (0 at
-the unsprung sprocket/idler, full droop at every road wheel, linear tapers between). There is no
-`Option`, no lift-only compatibility mode, and no scalar fallback: the law reads the profile
-unconditionally.
+the unsprung sprocket/idler, full droop at every road wheel, linear tapers between).
+`SideInput::links` alone turns it into the envelope the law probes from, the run face is cut from
+and the sandbox draws. There is no `Option`, no lift-only compatibility mode, and no scalar
+fallback: the law reads the profile unconditionally.
 
 The wrap's filter memory is private inside `WrapState`; the sandbox's `ConformedBelts` and
 `TautReference` are its debug adapters. `RunningGear` is a part of the tank's `kind::Kind`, built
@@ -243,13 +245,11 @@ pub struct PresentedFrame {
   frame's raw targets, the wheel lift re-bases). Self-healing: the filters cannot carry stale
   state past a reset, so a missed signal costs at most a one-fall-period settle, never a tear.
 
-**Wheel articulation writes GLB view nodes only** (codex I). Roadwheel sim entities' transforms
-participate in tick-truth suspension casts — cosmetic writes there would feed view state back
-into the sim. Phase A: field-driven visual wheel lift at the presented pose; both Route and
-Simulated tiers build from those circles. Never feed tick-world `Suspension.contact` into the
-view during correction — it belongs to a different hull position. Sprocket/idler/axle view
-anchors: synchronously spawned non-rollback skeleton anchors in `SimParts` (fits the existing
-`ViewNode` machinery).
+**The wheels and their arms move as GLB view nodes only** (codex I). Their sim entities are
+ballistic volumes that stay in the rest pose, and a cosmetic write there would feed view state back
+into the sim. The lift is read from the field at the presented pose, and the belt is fitted round
+the wheels where it puts them. Sprocket/idler/axle view anchors: synchronously spawned non-rollback
+skeleton anchors in `SimParts` (fits the existing `ViewNode` machinery).
 
 ## 4. Belt kinematics
 
@@ -529,7 +529,7 @@ When `r_ground = hard`, rolling is exactly `hard` at every pressure.
 `GripParams::nominal_pressure_kpa` is derived once during spawn construction: weight divided
 by both tracks' nominal footprint, using the admitted shoe width and mean road-wheel-centre
 span from `RigGeom`. It is independent of instantaneous patch load, support stiffness, damping,
-pitch and contacts. Each side's finite positive station span is admitted by `RigGeom::validate`
+pitch and contacts. Each side's finite positive station span is admitted by `RigGeom::admit`
 during startup collider construction, before body spawning; the refusal names the sheet,
 `roadwheels` and the repair. A structural tooling sheet may retain one wheel per side, but
 such a construction cannot enter play. No spec field or footprint definition changes.
@@ -1636,7 +1636,7 @@ track: (
   are one number) and never mesh bounds; the alignment with the shoes is the sheet's
   `SprocketSpec::first_shoe_rad`. Signs (derived by codex, shipped in phase A):
   positive phase = lower run rearward; **every axle angle is negative** (Bevy +X rotation moves
-  a wheel's bottom toward −Z); the single flip point is `track::view::spin_angle`.
+  a wheel's bottom toward −Z); the single flip point is `track::gear_phase::spin_angle`.
 - **Drive end is derived** from the sprocket node's position; no `sprocket: Front` field can
   disagree with geometry. `track::circles::WrapCircles` orders a side's circles front to rear and
   remembers which end is the sprocket: the loop's builders read its front and rear, the drive its
@@ -1645,6 +1645,24 @@ track: (
   turns the same way at either end; the drive end only decides where the drawn loop starts, because
   belt phase zero seats a pin at the sprocket's end of the return run, the one point of its wrap
   that suspension travel does not move.
+- **A road wheel swings on its arm** (#508). The sheet names the arm's node, whose origin is
+  the pivot; the wheel's own node gives the arm's length and its angle at rest. The state stays
+  the axle's height over rest, because springs, stops and the contact band are heights, and
+  `track::circles::SwingArm::moved` alone turns a height into a place, for the sim's poses and
+  the drawn wheel alike; the drawn arm turns about its pivot to the same place, and the drawn
+  wheel rolls on the belt it swings along. Refused before play: an arm that ends inside its
+  springs' travel, a wheel or an arm hung under another moving part, and neighbours, an end
+  wheel included, that come level fore and aft in the travel, since the belly walk needs its
+  circles in order. `track::rig_geom::Ride` is a suspension that passed; whatever poses a wheel
+  asks for one, and the sandbox's sliders stop where it does. The support law has no wheel to
+  swing: its loop is the rest loop, its travel keyed to where the axles rest.
+- **The drawn wheel reads its ground in columns fixed to the hull** (`track::wheels`), over the whole
+  width its lower arc sweeps. Each column forbids the heights at which the arc covers it and stands
+  in it, and the wheel eases to the highest forbidden one; on an arm that carried it straight up that
+  would be the deepest press at rest. Rejected: probes that follow the wheel, whose answer moves the
+  question, and the lowest clear height, which near the droop of a steep arm lies under ground the
+  wheel would have to pass. The answer can jump as a wall passes a wheel near its droop; the rise
+  filter eases it like any other step.
 - **Bake extension**: bake today captures only collision/ballistic mesh data — add
   subtree-bounds extraction for wheel/idler radii (spec override allowed).
 - **De-specialization** (codex C): `TRACK_WIDTH/THICKNESS`, gravity and drive identity → data.

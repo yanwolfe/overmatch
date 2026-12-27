@@ -34,7 +34,7 @@ use crate::Layer;
 use crate::battle_mode::Lineup;
 use crate::kind::{Kind, Kinds, Looks};
 use crate::spec::{SuspensionSpec, TankSpec};
-use crate::track::circles::WrapRole;
+use crate::track::circles::Lift;
 use crate::track::contact::bump_stop::{BumpStop, SidePlate, spawn_track_colliders};
 use crate::track::contact::run_face::RunFace;
 use crate::track::sim::{TrackContacts, TrackGrip, TrackGripElements};
@@ -54,7 +54,7 @@ mod mesh_layers;
 // the belts to climb and push. `pub(crate)`: the track scorecard builds its heap with the yard's
 // own builder.
 pub(crate) mod rubble;
-// Binds glb wheel/sprocket/idler nodes by name and renders suspension travel + belt phase;
+// Binds glb wheel/arm/sprocket/idler nodes by name and renders suspension travel + belt phase;
 // otherwise `articulate_wheels_field` would update state without moving the rendered wheels.
 mod wheel_view;
 // Shared suspension laws and the running gear's geometry. Re-exports preserve submodules'
@@ -75,10 +75,9 @@ use belt::{
 };
 use derive::SuspensionParams;
 use mesh_layers::{MeshState, VolumeState};
-use rig_geom::Pose;
+use rig_geom::{Pose, Ride};
 // Re-export the shared geometry core for model submodules using `super::*`.
 pub(crate) use crate::track::oracle::{BlockField, TerrainBlock};
-pub(crate) use crate::track::route::{polyline_len, resample_loop};
 pub(crate) use crate::track::side::{PerSide, Side};
 
 // Rig lengths, radii, centres and counts come from the kind's `RigGeom`, derived from glb markers
@@ -115,32 +114,27 @@ pub(super) fn slope_pad_pose() -> (Vec3, Quat) {
 // Visuals flow ground → wheels → belt (`articulate_wheels_field`): belt-first would be circular.
 // Instant rise avoids terrain entering a lagging wheel; for feel the shared wheel law uses
 // critically damped rise instead (`crate::track::wheels::wheel_lift_step`). Fall is ballistic.
-// Cosmetic travel spans the physical envelope: `SuspensionParams::bump_stop` to
-// `RigGeom::droop_travel(..).effective`, not an arbitrary clamp.
+// Cosmetic travel spans the physical envelope (`Ride::travel`), not an arbitrary clamp.
 
-/// A single wheel of the code-generated rig: its side and which wheel of that side it is. Spawned
-/// as a child of the hull, so its `GlobalTransform` follows the hull (and, for road wheels, its own
+/// A single wheel of the code-generated rig, a road wheel if it has a [`Suspension`]. Spawned as a
+/// child of the hull, so its `GlobalTransform` follows the hull (and, for road wheels, its own
 /// cosmetic travel).
 #[derive(Component)]
-struct RigWheel {
-    side: Side,
-    role: WrapRole,
-}
-
-/// The physical tread belongs to the declared station from its construction flush onward.
-#[derive(Component)]
-struct RoadTread(crate::spec::WheelTread);
+struct RigWheel;
 
 /// The spec node whose baked station this carrier represents; names address, never classify.
 #[derive(Component)]
 struct StationAddress(String);
 
-/// Visual-only road-wheel placement: hull-local rest pivot, vertical lift and ballistic fall
-/// speed `dvel`. Rise/fall and travel bounds follow the wheel doctrine above [`RigWheel`].
+/// Visual-only road-wheel placement: its side and its station there, its hull-local axle at rest,
+/// where it stands on its arm and its ballistic fall speed `dvel`. Rise/fall and travel bounds follow
+/// the wheel doctrine above [`RigWheel`].
 #[derive(Component)]
 struct Suspension {
-    pivot_local: Vec3,
-    dy: f32,
+    side: Side,
+    station: usize,
+    axle_rest: Vec3,
+    lift: Lift,
     dvel: f32,
 }
 
@@ -905,21 +899,19 @@ fn build_rig(mut commands: Commands, lineup: Res<Lineup>, looks: Res<Looks>) {
             }
 
             for side in Side::ALL {
-                // Mesh-less, collider-less road-wheel carriers: `Suspension` for cosmetics,
-                // `RigWheel` for lookup. The glb renders wheels and the belt carries ground load.
+                // Mesh-less, collider-less road-wheel carriers. The glb renders wheels and the belt
+                // carries ground load.
                 // Preserve each node's lateral x: interleaved rows do not all sit on the track plane.
                 for (index, station) in geom.stations.get(side).iter().enumerate() {
                     parent.spawn((
                         StationAddress(spec.roadwheels[station.row].node.clone()),
-                        RoadTread(station.tread.clone()),
-                        RigWheel {
-                            side,
-                            role: WrapRole::RoadWheel(index),
-                        },
+                        RigWheel,
                         Transform::from_translation(station.centre),
                         Suspension {
-                            pivot_local: station.centre,
-                            dy: 0.0,
+                            side,
+                            station: index,
+                            axle_rest: station.centre,
+                            lift: Lift::REST,
                             dvel: 0.0,
                         },
                     ));
@@ -928,15 +920,14 @@ fn build_rig(mut commands: Commands, lineup: Res<Lineup>, looks: Res<Looks>) {
                 // Sprocket/idler data carriers for the hub-gizmo layer — NO colliders. The RED
                 // bump-stop prism (`track::contact::bump_stop`) is the whole rig's penetration backstop,
                 // its end arcs riding the unsprung wheels' outer shoe surface.
-                for (role, (centre, _radius)) in geom.rest.get(side).roles() {
-                    if let WrapRole::End(_) = role {
-                        parent.spawn((
-                            RigWheel { side, role },
-                            // Side-plane `(z, y)` back to 3-D on this side's track plane.
-                            Transform::from_xyz(geom.side_plane_x(side), centre.y, centre.x)
-                                .with_rotation(axle),
-                        ));
-                    }
+                let rest = geom.rest.get(side);
+                for (centre, _radius) in [rest.front(), rest.rear()] {
+                    parent.spawn((
+                        RigWheel,
+                        // Side-plane `(z, y)` back to 3-D on this side's track plane.
+                        Transform::from_xyz(geom.side_plane_x(side), centre.y, centre.x)
+                            .with_rotation(axle),
+                    ));
                 }
             }
         })
@@ -1096,24 +1087,26 @@ fn reset_rig(
     // Stale cosmetic wheel lift survives the teleport otherwise: for the first CLAIMED ~100 ms the
     // conform solves against phantom raised wheel circles while the hull settles.
     for mut susp in &mut wheels {
-        susp.dy = 0.0;
+        susp.lift = Lift::REST;
         susp.dvel = 0.0;
     }
     info!("reset → {label} (x = {x:.1}, z = {z:.1})");
 }
 
-/// What the tool tunes on the rig's sheet: the suspension's knobs and the belt's counts.
+/// What the tool tunes on the rig's sheet: the suspension, as the rig's gear follows it, and the
+/// belt's counts.
 #[derive(Clone, Copy, PartialEq)]
 struct Tuning {
-    suspension: SuspensionParams,
+    ride: Ride,
     link_count: usize,
     teeth: u32,
 }
 
 impl Tuning {
-    fn of(sheet: &TankSpec) -> Self {
+    fn of(kind: &Kind) -> Self {
+        let sheet = kind.sheet();
         Self {
-            suspension: sheet.track.suspension.params(),
+            ride: *kind.running_gear().ride(),
             link_count: sheet.track.link_count,
             teeth: sheet.track.sprocket.teeth,
         }
@@ -1124,7 +1117,7 @@ impl Tuning {
             ride_frequency,
             damping_ratio,
             bump_stop,
-        } = self.suspension;
+        } = *self.ride.params();
         let track = &mut sheet.track;
         track.suspension = SuspensionSpec {
             ride_frequency,
@@ -1154,7 +1147,7 @@ impl Retune {
     /// The tuning on show: the operator's, else the one the rig's kind declares.
     fn shown(self, kind: &Kind) -> Tuning {
         match self {
-            Self::Settled => Tuning::of(kind.sheet()),
+            Self::Settled => Tuning::of(kind),
             Self::Held(tuning) | Self::Asked(tuning) => tuning,
         }
     }
@@ -1211,7 +1204,7 @@ fn retune(
         commands.entity(entity).despawn();
     }
     spawn_track_colliders(&mut commands, hull, tuned.body().track_colliders());
-    let was = Tuning::of(kind.sheet());
+    let was = Tuning::of(kind);
     if (tuning.link_count, tuning.teeth) != (was.link_count, was.teeth) {
         belt_state.reseat();
     }
@@ -1219,7 +1212,7 @@ fn retune(
     info!(
         "tuned {}: {:?}, {} teeth, {}",
         tuned.file(),
-        tuning.suspension,
+        tuning.ride.params(),
         tuning.teeth,
         loop_readout(&tuned)
     );
@@ -1228,15 +1221,16 @@ fn retune(
 
 /// A kind's belt loop and its [`LinkWindow`](rig_geom::LinkWindow), for the rig and tuning logs.
 fn loop_readout(kind: &Kind) -> String {
-    let geom = kind.running_gear().geometry();
-    let params = &kind.sheet().track.suspension.params();
-    let window = geom.link_window(params);
+    let gear = kind.running_gear();
+    let (geom, ride) = (gear.geometry(), gear.ride());
+    let side = Side::Right;
+    let window = geom.link_window(side, ride);
     format!(
-        "{} links = {:.3} m loop vs a {:.3} m rest wrap (slack {:+.3} m, {:?}-limited; n_min {}, \
+        "{} links = {:.3} m loop vs a {:.3} m {side:?} rest wrap (slack {:+.3} m, {:?}-limited; n_min {}, \
          n_droop {}, n_max {})",
         geom.link_count,
         geom.belt_len(),
-        geom.taut_perimeter(Side::Right, Pose::Rest, params),
+        geom.taut_perimeter(side, Pose::Rest, ride),
         window.slack_rest,
         window.limiter,
         window.n_min,
@@ -1270,8 +1264,7 @@ fn log_state(
     let total: f32 = all_contacts(contacts).map(|c| c.load).sum();
     let weight = weight_n(kind);
     let speed = lin.0.dot(transform.forward().into());
-    let suspension = kind.sheet().track.suspension.params();
-    let taut = geom.taut_perimeter(Side::Right, Pose::Rest, &suspension);
+    let taut = geom.taut_perimeter(Side::Right, Pose::Rest, kind.running_gear().ride());
     let implied_links = derive::link_count(taut, geom.pitch);
     info!(
         "hull y = {:.3} m | stations = {count} | support = {:.0}% of weight | belt L/R = {:.1}/{:.1} m/s | tank = {:.1} m/s",
@@ -1291,18 +1284,19 @@ fn log_state(
 /// return. The procedural links follow this same path.
 fn draw_rig_gizmos(
     mut gizmos: Gizmos,
-    wheels: Query<(&RigWheel, &GlobalTransform)>,
+    wheels: Query<(&GlobalTransform, Has<Suspension>), With<RigWheel>>,
     belts: Res<ConformedBelts>,
     hull: Query<(&GlobalTransform, &Kind), With<Hull>>,
     viz: Res<VizLayers>,
 ) {
     // Distinguish sprocket/idler hubs from road wheels by colour.
     if viz.hubs {
-        for (wheel, gt) in &wheels {
-            let color = match wheel.role {
-                WrapRole::RoadWheel(_) => Color::srgb_from_array(scene().hub_srgb.0),
-                WrapRole::End(_) => Color::srgb_from_array(scene().drive_hub_srgb.0),
-            };
+        for (gt, sprung) in &wheels {
+            let color = Color::srgb_from_array(if sprung {
+                scene().hub_srgb.0
+            } else {
+                scene().drive_hub_srgb.0
+            });
             gizmos.sphere(
                 Isometry3d::from_translation(gt.translation()),
                 scene().hub_radius_m.0,
@@ -1499,11 +1493,13 @@ mod tests {
         assert!(!cut.is_empty());
 
         // FIXTURE DATA: a tenth less wheel travel.
-        let mut tuning = Tuning::of(kind.sheet());
-        tuning.suspension.bump_stop *= 0.9;
+        let mut tuning = Tuning::of(kind);
+        let mut knobs = *tuning.ride.params();
+        knobs.bump_stop *= 0.9;
+        let geom = kind.running_gear().geometry();
+        tuning.ride = (geom.ride(knobs)).expect("the arms reach a shorter travel");
         ask(&mut world, tuning);
-        let declared =
-            |world: &World| Tuning::of(world.get::<Kind>(hull).expect("the rig").sheet());
+        let declared = |world: &World| Tuning::of(world.get::<Kind>(hull).expect("the rig"));
         assert!(declared(&world) == tuning);
         let recut = hung(&mut world);
         assert_eq!(recut.len(), cut.len());

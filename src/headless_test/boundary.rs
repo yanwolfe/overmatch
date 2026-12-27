@@ -63,15 +63,15 @@ impl Bed {
             "the witness must observe the production hull proxies"
         );
         let kind = kind_of(world, tank);
-        let geom = kind.running_gear().geometry();
-        let params = kind.sheet().track.suspension.params();
+        let gear = kind.running_gear();
+        let geom = gear.geometry();
         let rest = geom.hull_rest_y;
         // DERIVED: each roadwheel's lowest reachable outer shoe point at full chain-limited droop.
         // If an end rises past this reach on flat ground, it has reared or climbed off support.
         let droop_feet = Side::ALL
             .into_iter()
             .flat_map(|side| {
-                let droop = geom.circles(side, Pose::Droop, &params);
+                let droop = geom.circles(side, Pose::Droop, gear.ride());
                 (droop.road_wheels().iter())
                     .map(|(c, r)| {
                         Vec3::new(

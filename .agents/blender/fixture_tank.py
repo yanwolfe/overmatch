@@ -9,7 +9,8 @@ Writes a whole asset under `<workdir>`, in the layout the door derives every pat
 
     assets/materials/materials.blend    the canonical substance library, linked from below
     assets/materials/materials.ron      its numeric half, which the consumer contract is handed
-    assets/testbed/testbed.blend        the model: a hull, a collision proxy, two roadwheels
+    assets/testbed/testbed.blend        the model: a hull, a collision proxy, two roadwheels on
+                                        their arms
     assets/testbed/testbed.tank.ron     the spec sheet those nodes are declared in
     assets/testbed/testbed_*.png        one texture per colour role, so the chain has work to do
 
@@ -142,9 +143,10 @@ TankSpec(
     },
     colliders: [(node: "Hull_Collider", substance: "RHA")],
     shadow_proxies: [],
+    flexible: [],
     roadwheels: [
-        (node: "Wheel_L", side: Left, spin_inertia_kgm2: (8.0, Derived("nominal rotating design: two 16 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 8 kg m^2")), tread: (radius: 0.5, spans: [(-0.5, 0.5)])),
-        (node: "Wheel_R", side: Right, spin_inertia_kgm2: (8.0, Derived("nominal rotating design: two 16 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 8 kg m^2")), tread: (radius: 0.5, spans: [(-0.5, 0.5)])),
+        (node: "Wheel_L", arm: "Arm_L", side: Left, spin_inertia_kgm2: (8.0, Derived("nominal rotating design: two 16 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 8 kg m^2")), tread: (radius: 0.5, spans: [(-0.5, 0.5)])),
+        (node: "Wheel_R", arm: "Arm_R", side: Right, spin_inertia_kgm2: (8.0, Derived("nominal rotating design: two 16 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 8 kg m^2")), tread: (radius: 0.5, spans: [(-0.5, 0.5)])),
     ],
     weapons: {},
     capabilities: {Drive: [Engine, Transmission]},
@@ -251,7 +253,7 @@ def link(path, name):
 
 
 def build(directory, library, defect):
-    """The tank blend: an art hull, a collision proxy, and a ballistic roadwheel per side."""
+    """The tank blend: an art hull, a collision proxy, and a ballistic roadwheel per side on its arm."""
     purge()
     scene = bpy.context.window.scene
     hull = place(scene, "Hull", cube("Hull", uv=True), (0.0, 0.0, 1.0),
@@ -266,6 +268,11 @@ def build(directory, library, defect):
     for name, offset in (("Wheel_L", -1.0), ("Wheel_R", 1.0)):
         place(scene, name, cube(name, faces=wheel_faces), (0.0, offset, 0.0),
               link(library, "MildSteel"))
+    # Each arm's pivot stands half a metre behind its axle and level with it.
+    for name, offset in (("Arm_L", -1.5), ("Arm_R", 0.5)):
+        arm = bpy.data.objects.new(name, None)
+        arm.location = (0.0, offset, 0.0)
+        scene.collection.objects.link(arm)
     for name, offset in (("Driver", 2.0), ("Commander", 4.0)):
         place(scene, name, cube(name), (offset, 0.0, 0.0), link(library, "Flesh"))
     for name, offset in (("Engine", -2.0), ("Transmission", -4.0)):

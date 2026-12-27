@@ -23,11 +23,12 @@ use crate::geometry_lod::GeometryLodLevel;
 use crate::geometry_lod::certificate;
 use crate::kind::{Look, Looks};
 use crate::render_policy::{self, CameraProfile, LightProfile};
-use crate::tank::{TankRoot, Weapon, WeaponIndex};
+use crate::tank::{TankRoot, ViewOf, Weapon, WeaponIndex};
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::terrain_blend::TerrainMaterial;
 use crate::track::belt_draw::BeltMaterial;
 use crate::track::link_view::ShoeBelt;
+use crate::track::side::Side;
 use crate::vfx::billboard::VfxBillboardMaterial;
 use crate::vfx::{MarkMaterial, VfxTrailMaterial};
 use crate::view::PlayerView;
@@ -449,10 +450,35 @@ fn two_paints() -> Lineup {
     Lineup::named("fixture", ids, crate::kind::shipped())
 }
 
+/// Every road wheel of `tank` is drawn by the two view nodes that one row of its sheet names, the
+/// wheel's and its arm's, or a wheel would hang on another's arm. Mutants: an arm looked up by the
+/// wheel's place from the front instead of its row, and a node of the sim skeleton, which shares the
+/// name, posed in its place.
+fn each_wheel_is_drawn_on_its_own_arm(world: &World, tank: Entity, kind: &Kind) {
+    let views = crate::track::view::wheel_views(world, tank);
+    for side in Side::ALL {
+        let stations = kind.running_gear().geometry().stations.get(side);
+        assert_eq!(views.get(side).len(), stations.len(), "{side:?}");
+        for (station, drawn) in stations.iter().zip(views.get(side)) {
+            let declared = &kind.sheet().roadwheels[station.row];
+            for (&view, node) in drawn.iter().zip([&declared.node, &declared.arm]) {
+                let name = world.get::<Name>(view).map(Name::as_str);
+                assert_eq!(name, Some(node.as_str()), "{}: {side:?}", kind.id());
+                assert!(
+                    world.get::<ViewOf>(view).is_some(),
+                    "{}: {node} is posed in the sim skeleton",
+                    kind.id()
+                );
+            }
+        }
+    }
+}
+
 /// EACH TANK IS DRAWN FROM ITS OWN KIND'S FILES, with two kinds in one client's world: its scene,
-/// the shoes its belts repeat, its levels of detail and its paint. The player tells one tank from
-/// another by them. Mutant: a view resource that holds one tank's, or a cache keyed by what two
-/// kinds share. What two kinds of one link count would share is held by
+/// the shoes its belts repeat, its levels of detail and its paint, and its wheels on the arms its own
+/// sheet gives them. The player tells one tank from another by them. Mutant: a view resource that
+/// holds one tank's, or a cache keyed by what two kinds share. What two kinds of one link count would
+/// share is held by
 /// `track::belt_draw::tests::two_shoes_of_one_count_share_no_mesh_material_or_eviction`: the
 /// shipped counts differ.
 #[test]
@@ -490,6 +516,7 @@ fn two_kinds_in_one_world_are_each_drawn_from_their_own_file() {
         let nodes = under(world, *tank);
         let scene = world.get::<WorldAssetRoot>(*tank).expect("a shown tank");
         assert_eq!(file_of(scene.0.id().untyped()), own, "{id}: its scene");
+        each_wheel_is_drawn_on_its_own_arm(world, *tank, kind);
         let look = world.get::<Look>(*tank).expect("a shown tank has its look");
         let levels = certificate::load(&crate::assets::asset_root(), id).chains;
 

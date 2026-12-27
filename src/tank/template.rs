@@ -1180,14 +1180,13 @@ fn stance_points(geometry: &TankGeometry, track_colliders: &TrackColliders) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::track::rig_geom::{fixture_geometry, fixture_rig, fixture_sheet};
+    use crate::track::rig_geom::{fixture_geometry, fixture_sheet};
 
     /// Build the body a sheet file named `fixture.tank.ron` holding `spec`, an edit of the fixture
     /// kind's sheet, would give that kind's model.
     fn body_on(spec: TankSpec) -> Body {
-        let track = &spec.track;
-        let colliders =
-            TrackColliders::new(&fixture_rig(), &track.suspension.params(), track.friction());
+        let gear = crate::kind::fixture().running_gear();
+        let colliders = TrackColliders::new(gear, spec.track.friction());
         let geometry = fixture_geometry(&fixture_sheet());
         let blueprint = TankBlueprint::new(
             "fixture.tank.ron".into(),
