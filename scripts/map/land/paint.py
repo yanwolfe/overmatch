@@ -1,4 +1,4 @@
-"""Which ground lies where: field, grass, road, slope and mud, as shares of every spot."""
+"""Which ground lies where: field, grass, road, yard, slope and mud, as shares of every spot."""
 
 from __future__ import annotations
 

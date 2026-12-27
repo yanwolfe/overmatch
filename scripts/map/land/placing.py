@@ -3,9 +3,6 @@
 Every rule asks for a place and is told whether it was free. A yard and a start point each take the
 best free place within the drawing's reach of theirs, and stop the build where there is none; a yard
 that moved is named. Streets, rows and woods take as many as fit and say how many.
-
-An edit stays where it is made: each entry has random numbers of its own (`accidents`), and draws
-those of a candidate before it is tested, so that a refused one shifts none of the others.
 """
 
 from __future__ import annotations
@@ -59,14 +56,15 @@ def place(drawing, grid, ground, footprints):
         builder.settle(settlement)
     planter = Planter(drawing, grid, ground, builder)
     planter.plant()
-    starts = find_starts(drawing, grid, ground, builder, planter.placed)
+    starts = find_starts(drawing, grid, builder, planter.placed)
     buildings = [rounded(one, 4) for one in builder.placed]
     trees = [rounded(one, 3) for one in planter.placed]
     return Standing(builder.heights, buildings, trees, starts)
 
 
 def accidents(drawing, *names):
-    """The random numbers of what has these names, the same whatever else is drawn."""
+    """The random numbers of what has these names. A candidate's are drawn before it is tested, so
+    that a refused one shifts none of the others."""
     marks = (zlib.crc32(str(name).encode()) for name in names)
     return np.random.default_rng([drawing.placing.seed, *marks])
 
@@ -162,13 +160,14 @@ class Builder:
                 yaw = np.arctan2(*ahead) + (np.pi / 2 if gable else 0) + askew
                 for step in rules.step_back_m:
                     x, z = place + right * side * (back + step)
-                    if self.build(street.kind, x, z, yaw, rules.from_road):
+                    if self.build(street.kind, x, z, yaw):
                         break
                 metres += rng.uniform(*street.every_m)
         return len(self.placed) - before
 
-    def build(self, kind, x, z, yaw, from_road):
-        """Puts the building up and levels its ground, or returns False where it has no room."""
+    def build(self, kind, x, z, yaw, from_road=0.0):
+        """Puts the building up and levels its ground, or returns False where it has no room. No plot
+        reaches into a road; `from_road` keeps the building itself farther off, in half widths."""
         rules, grid, half = self.drawing.buildings, self.grid, self.footprints[kind]
         if max(abs(x), abs(z)) > grid.side / 2 - rules.from_map_edge_m:
             return False
@@ -227,7 +226,7 @@ class Builder:
         levelled = land * (1 - flat) + height * flat
         worked = past < rules.apron_m + grid.spacing
         before, after = (grid.slope_deg(one)[worked].max() for one in (land, levelled))
-        if after > max(rules.steepest_deg, before + rules.steeper_by_deg):
+        if after > max(rules.steepest_deg, before):
             return False
         self.heights[window] = levelled
         self.plots[window] |= plot
@@ -395,7 +394,7 @@ def lonely(x, z, objects, metres):
 # ---- Start points ----
 
 
-def find_starts(drawing, grid, ground, builder, trees):
+def find_starts(drawing, grid, builder, trees):
     """The best clear place near every point of the lattice, row by row from the north-west."""
     rules = drawing.starts
     slope = grid.slope_deg(builder.heights, blur_steps=1)
@@ -410,7 +409,6 @@ def find_starts(drawing, grid, ground, builder, trees):
         slopes = grid.sample(steepest, *at)
         cost = np.maximum(slopes - rules.level_deg, 0)
         cost += rules.moved_deg_per_m * np.hypot(east, south)
-        cost += rules.on_road_deg * (grid.sample(ground.road, *at) < rules.road)
         cost[~clear(rules, grid, builder, trees, *at)] = np.inf
         for other in starts:
             cost[np.hypot(at[0] - other[0], at[1] - other[1]) < rules.apart_m] = np.inf

@@ -75,11 +75,9 @@ def asked_of_roads(drawing):
     widest_m = max(kind.crown_m for kind in drawing.tree_kinds.values())
     return max(
         drawing.buildings.road_bed,
-        drawing.streets.from_road,
         *(yard.from_road for one in drawing.settlement for yard in one.yards),
         trees.from_road + trees.from_road_per_crown_m * widest_m,
         *(wood.from_road for wood in trees.wood),
-        drawing.starts.road,
         *paint.grass.verge,
         *paint.pale.bed,
         paint.pale.bed_reach,

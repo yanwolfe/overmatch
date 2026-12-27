@@ -1,7 +1,5 @@
 """The drawing file as typed data. What an entry means stands beside it in the drawing; here is its
 shape, and every reason to refuse it that can be seen before any ground is made.
-
-All keys are required and no other is allowed, so a misspelt key is refused and never ignored.
 """
 
 from __future__ import annotations
@@ -191,14 +189,12 @@ class Buildings:
     apart_m: From0
     apron_m: Above0
     steepest_deg: From0
-    steeper_by_deg: From0
     road_bed: From0
     yard_moves_m: From0
 
 
 @dataclass(frozen=True)
 class Streets:
-    from_road: From0
     first_m: From0
     gable_share: Share
     gable_back_m: From0
@@ -329,8 +325,6 @@ class Starts:
     from_building_m: From0
     level_deg: From0
     moved_deg_per_m: From0
-    road: From0
-    on_road_deg: From0
     apart_m: From0
     steepest_deg: From0
 

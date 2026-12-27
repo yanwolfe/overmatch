@@ -16,10 +16,11 @@ another version may give another map.
 
 It writes `terrain_height.png`, `terrain_masks.png`, `level.json`, `prototypes.ron` and
 `derived/map_ui.png`, and prints what it placed. `boundary.ron` and `view/sky.ron` are authored by
-hand and left alone. A drawing that cannot be built stops it before anything is written, with the
-entry at fault and the repair. It ends by running `check_map.py` on the folder, since nothing before
-that holds the map to the game's limits. Exits 1 on a drawing it refuses or a fault the check finds;
-the folder of a faulty map stays, to be looked at.
+hand: it leaves them alone, and a folder without them is a fault. A drawing that cannot be built
+stops it before anything is written, with the entry at fault and the repair. It ends by running
+`check_map.py` on the folder, since nothing before that holds the map to the game's limits. Exits 1
+on a drawing it refuses or a fault the check finds; the folder of a faulty map stays, to be looked
+at.
 """
 
 from __future__ import annotations

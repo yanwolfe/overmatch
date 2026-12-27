@@ -16,13 +16,11 @@ HEIGHTS = "terrain_height.png"
 MASKS = "terrain_masks.png"
 #: A height's greatest value in the picture.
 FULL = 65535
-#: What the folder also needs and no drawing decides.
-BY_HAND = ("boundary.ron", "view/sky.ron")
 
 
 def write(folder, drawing, source, standing, grounds):
     """Writes the heights, the masks, the objects, the kinds and the player's map. `source` is the
-    drawing's file name. Files that are authored by hand are named when missing, never written."""
+    drawing's file name."""
     heights = encode(standing.heights, drawing.map.height_span_m)
     (folder / "derived").mkdir(parents=True, exist_ok=True)
     Image.fromarray(heights).save(folder / HEIGHTS)
@@ -30,9 +28,6 @@ def write(folder, drawing, source, standing, grounds):
     Image.fromarray(masks(drawing.masks, grounds)).save(folder / MASKS)
     (folder / "level.json").write_text(json.dumps(level(drawing, standing), indent=1))
     (folder / "prototypes.ron").write_text(prototypes(drawing, source))
-    for name in BY_HAND:
-        if not (folder / name).exists():
-            print(f"still missing, authored by hand: {name}")
 
 
 def encode(heights, span):

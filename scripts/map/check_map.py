@@ -5,9 +5,9 @@
 
 Checks what the tests of the shipped map say only after a build, or nothing says: the room between
 objects, level ground, start points, the map picture, the duel's places and the battle strip.
-The rules of the load gate (`src/map.rs`) are not repeated here. An authoring tool, not a CI gate;
-needs numpy and Pillow. Exits 1 on a fault; a warning is for an author to look at. The game accepts
-some of the faults too.
+Of what the game refuses to load, only the files that a person authors are looked for: `src/map.rs`
+owns the other rules. An authoring tool, not a CI gate; needs numpy and Pillow. Exits 1 on a fault;
+a warning is for an author to look at. The game accepts some of the faults too.
 """
 
 import ast
@@ -26,6 +26,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(REPO / "scripts/prop"))
 import ron  # noqa: E402
 
+# What a map's folder needs and `build_map.py` does not write.
+BY_HAND = "boundary.ron", "view/sky.ron"
 # Two objects' plans, m. Stricter than the load gate, which lets solids touch.
 APART_M = 0.01
 # How far ground under a building may leave its origin's height and still be called level, m.
@@ -151,6 +153,12 @@ def read_placed(folder, assets, level):
         turn = np.array([[math.cos(yaw), -math.sin(yaw)], [math.sin(yaw), math.cos(yaw)]])
         placed.append(Placed(record["id"], np.array([x, z]), turn, *kinds[record["prototype"]]))
     return placed
+
+
+def missing(folder):
+    for name in BY_HAND:
+        if not (folder / name).is_file():
+            yield f"{name} is not there; author it by hand, or copy another map's and change it"
 
 
 def too_close(placed):
@@ -387,6 +395,7 @@ def check(folder, assets):
         print(f"warning  {rule}: {text}")
     faults = 0
     for rule, found in (
+        ("folder", missing(folder)),
         ("too close", too_close(placed)),
         ("start point", crowded(spawns, placed)),
         ("start points", lobby_short(spawns, assets)),
