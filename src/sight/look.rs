@@ -57,7 +57,7 @@ pub(crate) struct SightLook {
 pub(crate) struct SignsLook {
     ink_srgba: Sourced<[f32; 4]>,
     /// The signs beside the main ones are the ink at this opacity.
-    pale_opacity: Sourced<f32>,
+    pub(crate) pale_opacity: Sourced<f32>,
     refused_srgba: Sourced<[f32; 4]>,
     /// Round every sign, so that it reads on any ground.
     rim_srgba: Sourced<[f32; 4]>,
