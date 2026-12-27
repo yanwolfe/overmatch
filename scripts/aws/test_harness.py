@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tarfile
 import tempfile
 import time
 import unittest
@@ -1448,11 +1449,10 @@ class Session(unittest.TestCase):
 
     def test_a_session_drives_every_trajectory_of_a_workload(self):
         """One drive reads one trajectory (`drive_price.trajectories`), so a session that drove only
-        the authored one would read a workload's spread from one sample. Each trajectory keeps its
+        the first would read a workload's spread from one sample. Each trajectory keeps its
         own folder and runs its own nudged script. Fixture workload of two trajectories."""
-        fixture = {"what": "fixture", "clients": 1, "bots": 0, "nudges_m": [[0, 0], [0.001, 0]],
-                   "server_script": "(server_drives: true, drive: Idle, spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))])",
-                   "events": [{"at_s": 1.0e6, "instances": ["a"]}], "expect_falls": False, "observe_s": 10}
+        fixture = {"what": "fixture", "clients": 1, "tanks": [{"open": 1}], "drive": "Shuttle(reach_m: 20, hold_m_s: 4)",
+                   "fells": [], "nudges_m": [[0, 0], [0.001, 0]], "observe_s": 10}
         with tempfile.TemporaryDirectory() as tmp, \
              mock.patch.object(harness, "cmd_session", return_value=0) as session, \
              mock.patch.object(harness, "arm", return_value=harness.Arm("a", "fixture", {}, {})):
@@ -1476,7 +1476,7 @@ class Session(unittest.TestCase):
         settings = mock.Mock(session_s=60, server_type="c7a.large", client_type="c7a.large")
         with mock.patch.object(harness, "git", side_effect=lambda _, file: modes[file.split(":")[0]]), \
              mock.patch.object(harness, "machine_script"), mock.patch.object(harness, "aws") as aws, \
-             mock.patch.object(harness, "cloud"):
+             mock.patch.object(harness, "cloud"), mock.patch.object(harness, "plays_this_map"):
             for commit, refusal in [("ours", None), ("yearless", "arm b: .*years"), ("other", f"arm b: .*{tank}/{year}")]:
                 drives = [harness.Drive(harness.Arm(name, built, {}, {}), workload, Path(name), 1)
                           for name, built in [("a", "ours"), ("b", commit)]]
@@ -1485,6 +1485,26 @@ class Session(unittest.TestCase):
                     harness.preflight_session(settings, drives)
                     continue
                 with self.subTest(commit), self.assertRaisesRegex(harness.Refused, refusal):
+                    harness.preflight_session(settings, drives)
+                aws.assert_not_called()
+
+    def test_a_build_of_another_map_is_refused_before_a_machine_is_asked_for(self):
+        """A drive puts this checkout's map, its houses in it, over the build's own. Over a build of another
+        map, or of the same one drawn anew, it would price ground that neither checkout has. Fixtures:
+        what git says of each build."""
+        name = harness.drive_price.ground.played().name
+        for played, changed, refusal in ((name, "", None), ("elsewhere", "", "arm b plays the map elsewhere"),
+                                         (name, f"assets/maps/{name}/level.json\n", f"arm b has another {name}.*level.json")):
+            says = {"show": f'pub(crate) const MAP_ID: &str = "{played}";', "diff": changed}
+            settings = mock.Mock(session_s=60, server_type="c7a.large", client_type="c7a.large")
+            drives = [harness.Drive(harness.Arm("b", "fixture", {}, {}), {"clients": 1, "observe_s": 60}, Path("b"), 1)]
+            with self.subTest(refusal=refusal), mock.patch.object(harness, "git", side_effect=lambda verb, *_: says[verb]), \
+                 mock.patch.object(harness, "fields_the_clients"), mock.patch.object(harness, "machine_script"), \
+                 mock.patch.object(harness, "aws") as aws, mock.patch.object(harness, "cloud"):
+                if refusal is None:
+                    harness.preflight_session(settings, drives)
+                    continue
+                with self.assertRaisesRegex(harness.Refused, refusal):
                     harness.preflight_session(settings, drives)
                 aws.assert_not_called()
 
@@ -1564,7 +1584,8 @@ class SessionFailures(unittest.TestCase):
             server.ssh.return_value = ""
             client.ssh.return_value = "unit active"
             server.drive_gz.return_value = ""
-            workload = {"clients": 1, "observe_s": 10, "server_script": "fixture"}
+            workload = {"clients": 1, "observe_s": 10, "server_script": "fixture", "map": "drawn",
+                        "map_files": {"level.json": "the houses", "prototypes.ron": "their kinds"}}
             drive = harness.Drive(harness.Arm("a", "fixture", {"server": ("", "fixture"), "client": ("", "fixture")}, {}),
                                   workload, Path(tmp) / "fixture/a-9", 3)
             result = {"valid": False, "invalid": ["fixture no clients"], "span_kernel_s": [0, 10]}
@@ -1579,6 +1600,13 @@ class SessionFailures(unittest.TestCase):
                     harness.measure_session(self.settings(), None, [drive], "fixture", Path(tmp))
             kept = json.loads((drive.out / "results.json").read_text())
             self.assertEqual((kept["round"], kept["arm"], kept["valid"]), (3, "a", False))
+            # The workload's map goes over the delivered build, on both machines, before the server reads it.
+            for machine in (server, client):
+                self.assertEqual([call.args[0] for call in machine.drive.call_args_list][:2], ["deliver", "bring-map"])
+                machine.copy.assert_called_once_with(str(drive.out / "map.tar.gz"), ":map.tar.gz")
+            with tarfile.open(drive.out / "map.tar.gz") as pack:
+                self.assertEqual({entry.name: pack.extractfile(entry).read().decode() for entry in pack},
+                                 {f"assets/maps/drawn/{name}": text for name, text in workload["map_files"].items()})
 
     def test_failed_ssh_polls_report_first_failure_and_still_reach_deadline(self):
         """SSH loss must not bypass the build's cap; one diagnostic names the first failure."""

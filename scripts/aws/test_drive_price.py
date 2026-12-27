@@ -5,6 +5,7 @@ import argparse
 import json
 import gzip
 import math
+import re
 import tempfile
 import sys
 import unittest
@@ -14,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import drive_price  # noqa: E402
 import harness  # noqa: E402
+import test_ground  # noqa: E402
 
 # Fixture data throughout: the timestep, the stage times and the counts are this file's own.
 DT_S = 0.01
@@ -28,23 +30,37 @@ def pose_at(k: int) -> tuple[int, int]:
 HULL_Y_M = 1.2
 
 
-def server_script(poses: int) -> str:
-    spawn = ", ".join(f"(at: {pose_at(k)}, rot: (0, 0, 0, 1))" for k in range(poses))
-    return f"(server_drives: true, drive: Idle, spawn_poses: [{spawn}])"
+def standing(bots: int) -> dict:
+    """What `placed` gives for two clients' tanks and `bots` more: the first two are sent into `a` and `b`."""
+    poses = [pose_at(k) for k in range(2 + bots)]
+    return {"bots": bots, "spawn_at_m": poses, "into": ["a", "b"] + [None] * bots,
+            "server_script": f"(server_drives: true, spawn_poses: [{', '.join(f'(at: {pose})' for pose in poses)}])"}
 
 
-FILE = {"what": "fixture", "clients": 2, "bots": 0, "server_script": server_script(2), "nudges_m": [[0, 0]],
-        "expect_falls": True, "observe_s": 10, "events": [{"at_s": 1.0e6, "instances": ["a", "b"]}]}
-WORKLOAD = drive_price.trajectory(drive_price.checked(FILE, "fixture"), 0)
-# A shuttle out of the two poses of `server_script(2)`, and the ticks before its first command.
-SHUTTLE = drive_price.trajectory(drive_price.checked(
-    FILE | {"server_script": server_script(2).replace("Idle", "Shuttle(reach_m: 20, hold_m_s: 4)")}, "fixture"), 0)
+RUN = {"what": "fixture", "clients": 2, "nudges_m": [[0, 0]], "expect_falls": True, "observe_s": 10, "hold_m_s": None,
+       "events": [{"at_s": 1.0e6, "instances": ["a", "b"]}], "map": "drawn", "map_files": {}, **standing(0)}
+WORKLOAD = drive_price.trajectory(RUN, 0)
+# A shuttle out of the same two poses, and the ticks before its first command.
+SHUTTLE = drive_price.trajectory(RUN | {"hold_m_s": 4.0}, 0)
 LEAD = 100
+# A workload file's words, on the map `test_ground.land` draws.
+WORDS = {"what": "fixture", "clients": 1, "tanks": [{"kind": "hut", "count": 2, "run_up_m": 14, "heading_deg": 90}, {"open": 1}],
+         "drive": "Shuttle(reach_m: 20, hold_m_s: 4)", "fells": [{"at_s": 5, "kind": "hut", "count": 1}],
+         "nudges_m": [[0, 0], [0.001, 0]], "observe_s": 10}
+MAP_DIGEST = "0123456789abcdef"
 LEAVES = ("intake_us", "structure_us", "refit_us", "publish_us", "contacts_us", "bound_us", "release_us", "crumble_us")
 
 
+def tank(k: int, x: float, **changed) -> dict:
+    """The row of the tank from spawn pose k, at `x` in its pose's z and at `HULL_Y_M`: still, asked
+    nothing, and touching the construction it is sent into, if any."""
+    return {"combatant": 100 - k, "at_m": [x, HULL_Y_M, pose_at(k)[1]], "forward_m_s": 0.0, "still_ticks": 1,
+            "drive": [0.0, 0.0], "lost": False, "touches": ["ab"[k]] if k < 2 else [], **changed}
+
+
 def tick(number: int, solve_us: float, bound_us: float, tanks: int = 2) -> dict:
-    """One recorder row: the step, the contact law, and 100 us in a phase no report row names."""
+    """One recorder row: the step, the contact law, 100 us in a phase no report row names, and its tanks at
+    their spawn poses."""
     leaves = dict.fromkeys(LEAVES, 0.0) | {"bound_us": bound_us}
     phases = {"physics_step_us": solve_us, "driving_us": 100.0, "publication_ecs_us": 0.0, "construction_ecs_us": 0.0}
     return {"tick": number, "tanks": tanks, "elapsed_s": number * DT_S, "dt_s": DT_S, "awake": number % 7,
@@ -53,23 +69,24 @@ def tick(number: int, solve_us: float, bound_us: float, tanks: int = 2) -> dict:
             "tick_cpu_us": sum(phases.values()) + sum(leaves.values()),
             "avian": {"constraints": 2, "pairs": 3, "points": 4, "touching_pairs": 2, "colors": 2, "narrow_phase_us": 0.0,
                       **dict.fromkeys(drive_price.SOLVER, 0.0)},
-            "contacts": {"kinds": {"piece_standing": {"points": 1}}}, **leaves}
+            "contacts": {"kinds": {"piece_standing": {"points": 1}}},
+            "tanks_at": [tank(k, pose_at(k)[0]) for k in range(tanks)], **leaves}
 
 
-def log(ticks: list[dict], falls: tuple[int, int] = (3, 4), clients: int = 2, stamped: bool = False,
-        per: int = round(1 / DT_S), period_s: float = 1.0, workload: dict = WORKLOAD) -> str:
-    """The ticks as one `server_stats` line per `per` ticks lasting `period_s`, each with both
-    targets and both links."""
-    lines = []
+def log(ticks: list[dict], falls=lambda second: (3, 4), clients: int = 2, stamped: bool = False,
+        per: int = round(1 / DT_S), period_s: float = 1.0, workload: dict = WORKLOAD, digest: str = MAP_DIGEST) -> str:
+    """The server's build line, then the ticks as one `server_stats` line per `per` ticks lasting
+    `period_s`, each with both targets, `falls` of their chunks fallen by that line, and both links."""
+    lines = [f"server: build: OVERMATCH rev=fixture ver=0 wire={'f' * 16} map={digest} dirty=0"]
     for second, start in enumerate(range(0, len(ticks), per), 1):
-        row ={"period_s": period_s, "tick_hz": per, "overruns": 0, "cpu_pct": 50.0, "clients": clients,
+        row = {"period_s": period_s, "tick_hz": per, "overruns": 0, "cpu_pct": 50.0, "clients": clients,
                "debris": {"live": 5, "sleeping": 1, "frozen": 2},
                "send_clients": [{"link": f"l{k}", "bytes_per_s": 1000.0 * (k + 1)} for k in range(clients)],
                "loadtest": {"recipe": drive_price.recipe(workload), "elapsed_s": second * period_s,
                             "window_start_s": (second - 1) * period_s, "ticks": ticks[start:start + per],
                             "sends": [{"tick": start + 1, "us": 10.0}],
                             "targets": [{"id": name, "falls": fallen, "awake": 1, "sleeping": 0, "frozen": 0}
-                                        for name, fallen in zip("ab", falls)],
+                                        for name, fallen in zip("ab", falls(second))],
                             "pieces": {"thresholds": None, "records": [], "episodes": [],
                                        "lifecycle_outside_tick_us": 0.0}}}
         lines.append((f"[{100 + second:12.6f}] host server[1]: " if stamped else "") + "server_stats " + json.dumps(row))
@@ -91,8 +108,8 @@ def driven(rows, lost: dict[int, int] | None = None) -> list[dict]:
     for row in ticks:
         tanks = rows(row["tick"])
         still = [0 if moved else count + 1 for count, (_, _, moved, _, _) in zip(still, tanks)]
-        row["tanks_at"] = [{"combatant": len(tanks) - k, "at_m": [x, HULL_Y_M, pose_at(k)[1]], "forward_m_s": forward,
-                            "still_ticks": count, "drive": [throttle, steer], "lost": row["tick"] >= lost.get(k, math.inf)}
+        row["tanks_at"] = [tank(k, x, forward_m_s=forward, still_ticks=count, drive=[throttle, steer],
+                                lost=row["tick"] >= lost.get(k, math.inf))
                            for k, ((x, forward, _, throttle, steer), count) in enumerate(zip(tanks, still))][::-1]
     return ticks
 
@@ -127,7 +144,7 @@ class Reading(unittest.TestCase):
     def test_a_run_that_did_not_measure_its_workload_is_invalid(self):
         """The baseline and the drive-through differ by what the named constructions lost, and
         every link must be there for every period; a slow server alone invalidates nothing."""
-        cases = [(log(quiet(), falls=(3, 0)), WORKLOAD, "lost no chunk"),
+        cases = [(log(quiet(), falls=lambda second: (3, 0)), WORKLOAD, "lost no chunk"),
                  (log(quiet()), WORKLOAD | {"expect_falls": False}, "leaves alone"),
                  (log(quiet(), clients=1), WORKLOAD, "every client"),
                  (log([tick(n, 3000.0, 500.0, tanks=1 + (n < 500)) for n in range(1, 1001)]), WORKLOAD, "tanks in play")]
@@ -164,15 +181,43 @@ class Reading(unittest.TestCase):
         plus bots, so a run is valid when every tick holds them all, and invalid when only the
         clients' stand. The hosted price of the 30-tank match (`scripts/aws/drive/e4-shuttle-30.json`)
         reads its tank count off this."""
-        workload = WORKLOAD | {"bots": 3, "server_script": server_script(5)}
+        workload = WORKLOAD | standing(3)
         ticks = [tick(n, 3000.0, 500.0, tanks=5) for n in range(1, 1001)]
         result = drive_price.analyse(log(ticks, workload=workload), workload)
         self.assertTrue(result["valid"], result["invalid"])
         self.assertEqual((result["tanks"], result["clients"], result["bots"]), (5, 2, 3))
         self.assertIn("3 scripted server tanks", drive_price.render(result))
-        clients_only = drive_price.analyse(log(quiet(), workload=workload), workload)
-        self.assertFalse(clients_only["valid"])
-        self.assertIn("tanks in play", "; ".join(clients_only["invalid"]))
+        with self.assertRaisesRegex(drive_price.Invalid, "not one at each"):
+            drive_price.analyse(log(quiet(), workload=workload), workload)
+
+    def test_a_tank_that_passed_its_construction_by_is_named_and_a_touch_without_a_break_is_told_apart(self):
+        """Nobody steers a scripted tank. One that missed says nothing about the construction, so the report
+        names the tank and never blames the construction; one that touched it and broke nothing is a
+        result about the construction. Fixture: the first tank touches from tick 300 or never."""
+        for touches_from, falls, invalid in ((300, 3, []), (math.inf, 0, ["the tank from spawn pose 0 never touched a"]),
+                                             (300, 0, ["a named construction lost no chunk: {'a': 0, 'b': 4}"])):
+            ticks = quiet()
+            for row in ticks:
+                if row["tick"] < touches_from:
+                    row["tanks_at"][0]["touches"] = ["b"]  # Another's is not its own.
+            result = drive_price.analyse(log(ticks, falls=lambda second: (falls, 4)), WORKLOAD)
+            self.assertEqual(result["invalid"], invalid)
+            self.assertEqual(result["arrivals"], [
+                {"pose": 0, "into": "a", "touched_at": touches_from if touches_from < math.inf else None},
+                {"pose": 1, "into": "b", "touched_at": 1}])
+            self.assertIn("spawn pose 0 into a: " + ("touched it at tick 300" if touches_from == 300 else "never touched it"),
+                          drive_price.render(result))
+
+    def test_rubble_is_priced_from_the_last_fall_with_the_pieces_still_settling_in_sight(self):
+        """A price of rubble at rest begins where nothing falls any more, wherever that is in the drive, and
+        carries the pieces awake at both its ends, or a settling pile reads as one at rest. Fixture: chunks
+        fall until the stats line at 4 s, the ticks after it cost a third, and pieces fall asleep."""
+        ticks = [tick(n, 9000.0 if n <= 400 else 2900.0, 0.0) | {"awake": max(20, 100 - n // 10)} for n in range(1, 1001)]
+        result = drive_price.analyse(log(ticks, falls=lambda second: (min(second, 4), 4)), WORKLOAD)
+        self.assertEqual(result["after_falls"], {"from_s": 4.0, "ticks": 600, "mean_us": 3000.0, "awake": [60, 20]})
+        self.assertIn("pieces awake 60 at its start, 20 at its end", drive_price.render(result))
+        for falls in (lambda second: (second, 4), lambda second: (0, 0)):
+            self.assertIsNone(drive_price.analyse(log(ticks, falls=falls), WORKLOAD)["after_falls"])
 
     def test_a_tank_its_shuttle_lost_invalidates_the_run_naming_it_and_the_tick(self):
         """The shuttle loses a hull that receded from its return outside its reach
@@ -265,14 +310,15 @@ class Reading(unittest.TestCase):
     def test_a_shuttle_log_the_reader_cannot_place_is_refused_naming_the_cause(self):
         """Tank states need every tank's rows, each carrying `lost`, its first command after the
         recorder's first tick, and one tank at each spawn pose; a log short of any is no reading of
-        its shuttle, refused naming which (`shuttle_tanks`). The second tank of the last case stands
+        its shuttle, refused naming which (`tanks_by_pose`, `shuttle_tanks`). The second tank of the last case stands
         nearer pose 0's point than pose 1's."""
         def standing(x: float, driven: bool):
             return lambda n: (x, 0.0, False, float(driven and n > LEAD), 0.0)
 
         unmarked = driven(lambda n: [standing(0.0, True)(n), standing(1.0, True)(n)])
         del unmarked[-1]["tanks_at"][0]["lost"]
-        for ticks, cause in ((quiet(), "no tank rows"), (unmarked, "no tank rows with a shuttle's `lost`"),
+        rowless = [{name: value for name, value in row.items() if name != "tanks_at"} for row in quiet()]
+        for ticks, cause in ((rowless, "no tank rows"), (unmarked, "no tank rows with `lost`"),
                              (driven(lambda n: [standing(0.0, True)(n), standing(1.0, False)(n)]), "never driven"),
                              (driven(lambda n: [standing(0.0, True)(n), standing(-2.0, True)(n)]), "not one at each")):
             with self.assertRaisesRegex(drive_price.Invalid, cause):
@@ -422,6 +468,20 @@ class SessionReading(unittest.TestCase):
         with self.assertRaisesRegex(drive_price.Invalid, "duplicate session/arm/round"):
             drive_price.read_session(self.root, "fixture", [("a", "b")], 5)
 
+    def test_drives_of_different_maps_are_never_laid_side_by_side(self):
+        """A price holds for the map it was taken on, its brought houses in it: two trajectories, or an arm's
+        rounds, from two maps are two worlds, whatever their files are called."""
+        rows = lambda n: [(k, 0.0, n > LEAD, float(n > LEAD), 0.0) for k in range(2)]  # noqa: E731
+        shuttles = [drive_price.analyse(log(driven(rows), digest=digest), SHUTTLE) for digest in (MAP_DIGEST, "f" * 16)]
+        with self.assertRaisesRegex(drive_price.Invalid, "different maps"):
+            drive_price.spread(shuttles)
+        for n in (1, 2):
+            self.keep(self.root, "host", "a", n, f"a-{n}")
+        path = self.root / "host/fixture/a-2/results.json"
+        path.write_text(json.dumps(json.loads(path.read_text()) | {"map_digest": "f" * 16}))
+        with self.assertRaisesRegex(drive_price.Invalid, "arm a: .*different maps"):
+            drive_price.read_session(self.root, "fixture", [("a", "a")], 5)
+
     def test_malformed_results_name_the_drive_folder(self):
         self.keep(self.root, "host", "a", 1, "a")
         folder = self.root / "host/fixture/a"
@@ -431,78 +491,84 @@ class SessionReading(unittest.TestCase):
                 drive_price.SessionDrive(folder)
             self.assertIn(str(folder), str(caught.exception))
 
-    def test_load_reads_the_server_script_once_and_refuses_what_it_cannot_read(self):
-        """Python admission requires authority playback and one spawn pose per client and per
-        scripted bot, the same population the server's own startup check refuses otherwise
-        (`ScriptedBotPoses::admit`, src/net/harness.rs). It reads each pose's point and a shuttle's
-        held speed once, in any field order and number form the server reads, and refuses a pose or
-        a held speed it cannot read, a script whose closing `)` is not last, where a trajectory's
-        nudge goes, and a script holding a comment, which RON admits and this reader does not read
-        past. Each refused case breaks one rule."""
-        path = self.root / "workload.json"
-        with_bots = FILE | {"bots": 3, "server_script": server_script(5)}
-        shuttle = server_script(2).replace("Idle", "Shuttle(hold_m_s: 4e0, reach_m: 20)")
-        for workload, hold in ((FILE, None), (with_bots, None), (FILE | {"server_script": shuttle}, 4.0)):
-            path.write_text(json.dumps(workload))
-            points = [pose_at(k) for k in range(workload["clients"] + workload["bots"])]
-            self.assertEqual(drive_price.load(path), workload | {"spawn_at_m": points, "hold_m_s": hold})
-        bare = dict(FILE)
-        del bare["bots"]
-        script = FILE["server_script"]
-        for workload in (FILE | {"clients": 1}, FILE | {"server_script": None},
-                         FILE | {"server_script": script.replace("true", "false")},
-                         FILE | {"bots": 1}, with_bots | {"bots": 2}, FILE | {"bots": -1, "server_script": server_script(1)},
-                         FILE | {"bots": True, "server_script": server_script(3)}, bare,
-                         FILE | {"server_script": script.replace("at: (1, -2)", "at: (x, -2)")},
-                         FILE | {"server_script": script + " x"},
-                         FILE | {"server_script": script.removesuffix(")") + " // (the authored world))"},
-                         FILE | {"server_script": "/* drive: Shuttle(reach_m: 9, hold_m_s: 9) */ " + shuttle},
-                         FILE | {"server_script": shuttle.replace("hold_m_s: 4e0", "hold_m_s: fast")},
-                         FILE | {"server_script": shuttle.replace("hold_m_s: 4e0, ", "")}):
-            path.write_text(json.dumps(workload))
-            with self.assertRaises(drive_price.Invalid, msg=json.dumps(workload)):
-                drive_price.load(path)
+    def test_a_workload_file_is_refused_naming_what_it_lacks(self):
+        """A file is read once, at its edge: every word a drive needs, of its kind, and no other, a drive the
+        reader knows, whose numbers say how much ground it takes, and trajectories told apart, the first
+        unnudged. Each refused case breaks one rule."""
+        self.assertEqual(drive_price.checked(WORDS, "file"), WORDS)
+        into, open_ = WORDS["tanks"]
+        for change, cause in (({"clients": None}, "`clients`"), ({"clients": True}, "`clients`"), ({"clients": 0}, "a client"),
+                              ({"clients": 4}, "a tank for each"), ({"observe_s": 9}, "10 s"), ({"pose": []}, "the fields"),
+                              ({"tanks": [into | {"count": 0}]}, "`tanks`"), ({"tanks": [into | {"run_up_m": 0}]}, "`tanks`"),
+                              ({"tanks": [into | {"heading_deg": "east"}]}, "`tanks`"), ({"tanks": [into | {"at": 1}]}, "`tanks`"),
+                              ({"tanks": [open_ | {"kind": "hut"}]}, "`tanks`"), ({"tanks": [3]}, "`tanks`"),
+                              ({"drive": "Idle"}, "`drive`"), ({"drive": "Shuttle(hold_m_s: 4, reach_m: 20)"}, "`drive`"),
+                              ({"nudges_m": []}, "`nudges_m`"), ({"nudges_m": [[0.001, 0]]}, "`nudges_m`"),
+                              ({"nudges_m": [[0, 0], [0, 0]]}, "`nudges_m`"), ({"nudges_m": [[0, 0], [0.001]]}, "`nudges_m`"),
+                              ({"nudges_m": [[0, 0], ["0", 0]]}, "`nudges_m`"), ({"nudges_m": [[0, 0], [math.nan, 0]]}, "`nudges_m`")):
+            with self.assertRaisesRegex(drive_price.Invalid, f"^file: .*{re.escape(cause)}", msg=change):
+                drive_price.checked(WORDS | change, "file")
+
+    def test_a_workload_stands_on_the_map_with_the_houses_it_brings(self):
+        """The server's script, the recorder's recipe and the map's files are worked out together: each tank
+        named by its pose has the house it is sent into, the houses it breaks are read but never felled
+        by the recorder, a scheduled one falls at its time, and every one of them is in the files. A
+        drive that breaks nothing reads a construction of the map's own and expects it whole."""
+        land = test_ground.land(self.root)
+        run = drive_price.placed(drive_price.checked(WORDS, "file"), land)
+        first, second = run["into"][:2]
+        self.assertEqual(run["into"], [first, second, None])
+        self.assertEqual((run["clients"], run["bots"], run["hold_m_s"], run["expect_falls"], run["map"]), (1, 2, 4.0, True, "drawn"))
+        falling, broken = run["events"]
+        self.assertEqual((falling["at_s"], len(falling["instances"])), (5, 1))
+        self.assertEqual(broken, {"at_s": drive_price.NEVER_S, "instances": [first, second]})
+        placed = {each["id"] for each in json.loads(run["map_files"]["level.json"])["instances"]}
+        self.assertEqual(placed, {"hut_0", first, second, *falling["instances"]})
+        self.assertEqual(run["server_script"].count("(at: ("), 3)
+        for (x, z), pose in zip(run["spawn_at_m"], re.findall(r"at: \(([-\d.]+), ([-\d.]+)\)", run["server_script"])):
+            self.assertEqual((x, z), tuple(map(float, pose)))
+        alone = drive_price.placed(WORDS | {"tanks": [{"open": 3}], "fells": [], "drive": "Ram(hold_m_s: Hold(4))"}, land)
+        self.assertEqual((alone["events"], alone["expect_falls"], alone["hold_m_s"]),
+                         ([{"at_s": drive_price.NEVER_S, "instances": ["hut_0"]}], False, None))
+
+    def test_every_shipped_workload_finds_its_ground_on_the_played_map(self):
+        """The hosted drives run these files on whatever map the game plays: one that no longer finds its
+        ground there must be seen here, not on two rented machines."""
+        files = sorted((HERE / "drive").glob("*.json"))
+        self.assertTrue(files)
+        for path in files:
+            with self.subTest(path=path.name):
+                run = drive_price.load(path)
+                self.assertEqual(len(run["spawn_at_m"]), drive_price.tanks(run))
 
     def test_spread_refuses_a_file_that_is_not_a_drive_result_with_tank_states(self):
         """`spread` reads files a person names, so each is read once at that edge and refused
         naming it, never indexed unread."""
         path = self.root / "result.json"
-        drive = {"what": "fixture", "trajectory": 0, "valid": True, "invalid": []}
+        drive = {"what": "fixture", "trajectory": 0, "map_digest": MAP_DIGEST, "valid": True, "invalid": []}
         for contents in ("{", "[]", drive | {"tanks_driven": None}, drive | {"tanks_driven": [{"pose": 0}]}):
             path.write_text(contents if isinstance(contents, str) else json.dumps(contents))
             with self.assertRaises(drive_price.Invalid) as caught:
                 drive_price.cmd_spread(argparse.Namespace(results=[path]))
             self.assertIn(f"{path}: not a drive result with tank states", str(caught.exception))
 
-    def test_a_trajectory_nudges_every_spawn_and_the_first_is_the_authored_script(self):
+    def test_a_trajectory_nudges_every_spawn_and_the_first_is_the_unnudged_script(self):
         """`nudges_m` are the workload's trajectories, each a nudge of every spawn pose
-        (`harness::Script::spawn_nudge`). Trajectory 0 drives the authored script; every other
-        trajectory is named apart, so a session keeps each. Load refuses a list whose first is not the authored
-        world, a repeated offset, an offset that is not two finite numbers, and a script that sets
-        the nudge itself, which would nudge every trajectory alike. Fixture offsets."""
-        workload = FILE | {"nudges_m": [[0, 0], [0.001, 0], [0, -0.002]]}
-        self.assertEqual(drive_price.trajectory(workload, 0)["server_script"], FILE["server_script"])
+        (`harness::Script::spawn_nudge`). Trajectory 0 drives the script as worked out; every other
+        trajectory is named apart, so a session keeps each. Fixture offsets."""
+        workload = RUN | {"nudges_m": [[0, 0], [0.001, 0], [0, -0.002]]}
+        self.assertEqual(drive_price.trajectory(workload, 0)["server_script"], RUN["server_script"])
         self.assertEqual(drive_price.trajectory(workload, 2)["server_script"],
-                         FILE["server_script"].removesuffix(")") + ", spawn_nudge_m: (0, -0.002))")
+                         RUN["server_script"].removesuffix(")") + ", spawn_nudge_m: (0, -0.002))")
         self.assertEqual([(name, each["trajectory"]) for name, each in drive_price.trajectories("w", workload)],
                          [("w", 0), ("w-t1", 1), ("w-t2", 2)])
         with self.assertRaises(drive_price.Invalid):
             drive_price.trajectory(workload, 3)
-        path = self.root / "workload.json"
-        path.write_text(json.dumps(workload))
-        self.assertEqual(drive_price.load(path)["nudges_m"], workload["nudges_m"])
-        for nudges, script in (([[0.001, 0]], FILE["server_script"]), ([[0, 0], [0, 0]], FILE["server_script"]),
-                               ([[0, 0], [0.001]], FILE["server_script"]), ([[0, 0], ["0", 0]], FILE["server_script"]),
-                               ([[0, 0], [math.nan, 0]], FILE["server_script"]),
-                               ([[0, 0]], FILE["server_script"].removesuffix(")") + ", spawn_nudge_m: (0.001, 0))")):
-            path.write_text(json.dumps(FILE | {"nudges_m": nudges, "server_script": script}))
-            with self.assertRaises(drive_price.Invalid, msg=json.dumps(nudges)):
-                drive_price.load(path)
 
     def test_scripted_bots_reach_the_server_as_its_bot_lever_and_the_recorders_tanks(self):
         """The server spawns the workload's bots from `OVERMATCH_BOT` and its recorder admits
         `tanks`; both hold the bots, or the recorder waits for a tank that never stands."""
-        workload = WORKLOAD | {"bots": 3, "server_script": server_script(5)}
+        workload = WORKLOAD | standing(3)
         levers = drive_price.server_levers(workload, "fixture.ron")
         self.assertEqual(levers["OVERMATCH_BOT"], "3")
         self.assertEqual(json.loads(levers["OVERMATCH_LOADTEST"])["tanks"], 5)
