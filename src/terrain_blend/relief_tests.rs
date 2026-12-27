@@ -174,7 +174,7 @@ fn water_darkens_and_stands_only_where_the_ground_holds_it() {
                 soil.roughness = 0.1;
             }
             let place = Place(
-                ground, plane, trodden, 0.0, Patches(vec3(0.0), vec3(1.0)), Furrows(), 0.0);
+                ground, plane, 0.0, trodden, 0.0, Patches(vec4(0.0), vec4(1.0)), Furrows(), 0.0);
             let wet = wet_ground(soil, place);
             result[slot * 7u + i] = vec4(
                 wet.albedo.r, wet.roughness, wet.occlusion, distance(wet.normal, soil.normal));
@@ -232,7 +232,7 @@ fn a_pools_share_of_the_ground_is_what_it_fades_to() {
                 let p = (vec2(f32(i % 64u), f32(i / 64u)) + 0.5) * 0.375 / blend.patches.y;
                 let patches = patches_at(p, widths[drawn]);
                 let ground = vec4(0.0, 0.0, 0.0, water);
-                let place = Place(ground, level, 0.0, 0.0, patches, Furrows(), 0.0);
+                let place = Place(ground, level, 0.0, 0.0, 0.0, patches, Furrows(), 0.0);
                 share += wet_ground(soil, place).occlusion / 4096.0;
             }
             result[tenth][drawn] = share;
@@ -274,7 +274,7 @@ fn the_cpu_reads_the_wetness_the_shader_draws() {
     let dry = Look(vec3(1.0), 1.0, level, 1.0, 0.2);
     for (var i = 0u; i < 5u; i++) {{
         let place = Place(
-            grounds[i], level, 0.0, 0.0, Patches(vec3(0.0), vec3(1.0)), Furrows(), 0.0);
+            grounds[i], level, 0.0, 0.0, 0.0, Patches(vec4(0.0), vec4(1.0)), Furrows(), 0.0);
         let wet = wet_ground(dry, place);
         result[i] = vec4((1.0 - wet.roughness) / (1.0 - blend.wet.y), wet.albedo.r, 0.0, 0.0);
     }}"
@@ -294,14 +294,14 @@ fn the_cpu_reads_the_wetness_the_shader_draws() {
 #[test]
 #[ignore = "needs a GPU, never a window: run by hand before the shader's change lands, as the module says"]
 fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
-    // Per slot: untouched and trodden, on a steep slope to the north, in a crevice of a trough.
+    // Per slot: untouched and trodden, on a steep slope to the north, in a crevice of a trough in a hollow.
     let body = "for (var slot = 0u; slot < SLOTS; slot++) {
         for (var trodden = 0u; trodden < 2u; trodden++) {
             var ground = vec4(0.0);
             ground[slot] = 1.0;
             let plane = normalize(vec3(0.0, 1.0, -0.5));
             let soil = Look(vec3(0.0), 0.5, plane, 0.5, 0.2);
-            let place = Place(ground, plane, 0.0, f32(trodden), Patches(),
+            let place = Place(ground, plane, 1.0, 0.0, f32(trodden), Patches(),
                 Furrows(1.0, 1.0, 1.0, vec3(0.0)), 0.5);
             let white = snowy_ground(soil, place);
             result[slot * 2u + trodden] = vec4(
@@ -317,6 +317,56 @@ fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
             let some = snow_left * keeps > 0.0;
             assert_eq!(untouched[0] > 0.0, some, "{snow_left} left, keeps {keeps}");
         }
+    }
+}
+
+/// SNOW COVERS AS MUCH OF A FIELD FROM AFAR AS NEAR BY, as a pool does, whichever of the patches that place
+/// it is too fine to draw; else a ring of more or less snow walks ahead of the player. To within a
+/// twentieth, for ground from nearly bare to covered, each patch alone. And a hollow of the land keeps more
+/// of it than a ridge. Mutants: a patch left out of what is lost, which moves the share by over a third; the
+/// hollow's sign turned.
+#[test]
+#[ignore = "needs a GPU, never a window: run by hand before the shader's change lands, as the module says"]
+fn the_last_snows_share_of_the_ground_is_what_it_fades_to() {
+    for patch in 0..4_usize {
+        let mut params = look(0.0, 1.0);
+        params.snow_left = Vec4::ONE;
+        params.snow_patches = Vec4::ZERO;
+        params.snow_patches[patch] = 0.5; // Fixture.
+        // Per tenth of the snow left: the share under it in a hollow, with the patch drawn whole, half and
+        // not at all, and on a ridge with it whole. The places stand 40 wide patches a side.
+        let results = evaluate_look(
+            "let per_m = 2.0 * dot(blend.patches, blend.snow_patches); // Of the patch.
+    var widths = array(0.0, 0.375 / per_m, 0.5 / per_m, 0.0); // Of a pixel, m.
+    let level = vec3(0.0, 1.0, 0.0);
+    let soil = Look(vec3(0.0), 0.5, level, 1.0, 0.2);
+    for (var tenth = 0u; tenth < 10u; tenth++) {
+        let ground = vec4(0.1 * f32(tenth + 1u), 0.0, 0.0, 0.0);
+        for (var seen = 0u; seen < 4u; seen++) {
+            let hollow = select(1.0, -1.0, seen == 3u);
+            var share = 0.0;
+            for (var i = 0u; i < 4096u; i++) {
+                let p = (vec2(f32(i % 64u), f32(i / 64u)) + 0.5) * 0.618 / blend.patches.x;
+                let place = Place(
+                    ground, level, hollow, 0.0, 0.0, patches_at(p, widths[seen]), Furrows(), 0.0);
+                share += snowy_ground(soil, place).albedo.r / blend.snow.r / 4096.0;
+            }
+            result[tenth][seen] = share;
+        }
+    }",
+            &params,
+            10,
+        );
+        let mut kept = false;
+        for [whole, half, gone, ridge] in &results {
+            let steady = [half, gone]
+                .iter()
+                .all(|share| (*share - whole).abs() < 0.05);
+            assert!(steady, "patch {patch}: {results:?}");
+            assert!(ridge <= whole, "patch {patch}: {results:?}");
+            kept |= whole - ridge > 0.1;
+        }
+        assert!(kept, "patch {patch}: no more in a hollow: {results:?}");
     }
 }
 
@@ -337,7 +387,7 @@ fn a_furrows_mean_is_what_it_fades_to() {
             let furrows = furrows_at(p, 0.0, 1.0, pixel, vec2(0.0), 0.0);
             let soil = Look(vec3(0.0), 0.5, vec3(0.0, 1.0, 0.0), 1.0, 0.2);
             let place = Place(
-                blend.ploughed, soil.normal, 0.0, 0.0, Patches(vec3(0.0), vec3(1.0)), furrows, 0.0);
+                blend.ploughed, soil.normal, 0.0, 0.0, 0.0, Patches(vec4(0.0), vec4(1.0)), furrows, 0.0);
             mean += vec4(furrow_gain(furrows), furrows.slope.x,
                 snowy_ground(soil, place).albedo.r / blend.snow.r, abs(furrows.slope.x)) / 256.0;
         }

@@ -18,7 +18,7 @@
         authored_m: (2.0, Measured("Poly Haven withered_grass `dimensions: [1999.9996, 1999.9996]` mm, api.polyhaven.com/info/withered_grass")),
         occlusion: (0.802, Measured("the mean of the red of the scan's `arm` picture, its ambient occlusion")),
         ground: "turf",
-        tint: ((0.547, 0.599, 0.511), Taste("ground colour: dead grass at a linear albedo of (0.235, 0.185, 0.105), over the scan's MEASURED mean (0.4300, 0.3086, 0.2054)")),
+        tint: ((0.349, 0.405, 0.380), Taste("ground colour: dead grass when the snow has just gone, olive and not sand, at a linear albedo of (0.150, 0.125, 0.078), over the scan's MEASURED mean (0.4300, 0.3086, 0.2054); on seven photographs of three places in March it is MEASURED at 0.10 to 0.15, R/G 1.07 to 1.34 and R/B 1.8 to 2.7")),
         holds_water: (0.22, Taste("wet ground: the share of the match's wetness this ground takes up")),
         damp_albedo: (0.59, Taste("wet ground: what is left of dead grass's albedo when it is soaked")),
         pattern: (Tufts, Taste("ground pattern: last year's grass stands in tufts")),

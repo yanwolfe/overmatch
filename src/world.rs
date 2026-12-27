@@ -176,15 +176,18 @@ pub(crate) fn surface_sampler(tiling: MapTiling) -> bevy::image::ImageSamplerDes
     sampler
 }
 
-/// GPU view of the one mask decode. File-row order matches the shader's existing mapping.
+/// GPU view of the one mask decode and of the hollows of `grid`'s land. File-row order matches the shader's
+/// existing mapping.
 fn ground_mask_image(
     field: &crate::ground_field::GroundField,
+    grid: &crate::terrain_grid::HeightGrid,
     rows: crate::terrain_grid::RowOrder,
 ) -> Image {
     use bevy::asset::RenderAssetUsages;
     use bevy::image::ImageSampler;
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-    let (size, rgba) = field.mask_rgba(rows);
+    let hollows = crate::terrain_blend::hollows::Hollows::of(grid);
+    let (size, rgba) = field.mask_rgba(rows, |at| hollows.stored(at));
     let mut image = Image::new(
         Extent3d {
             width: size.x,
@@ -325,7 +328,7 @@ pub(crate) fn spawn_environment(
             let field = ground_field
                 .as_ref()
                 .expect("heightmap rendering requires the ground field decoded with its map");
-            let masks = images.add(ground_mask_image(field, map.rows));
+            let masks = images.add(ground_mask_image(field, &grid, map.rows));
             // The ground-type table every pack's print response is read from; the prints keep it
             // as a resource, the one the owner tunes live (`track_prints::tuning`).
             let ground = crate::ground_types::GroundTypes::load_shipped();
@@ -704,7 +707,8 @@ mod tests {
 
     /// The production world installer with a component-only Window and no winit or GPU, after
     /// `Startup`; its map's file rows, and its ground.
-    /// FIXTURE: a 2x2 asymmetric mask over a small flat grid, without map instances.
+    /// FIXTURE: a 2x2 asymmetric mask over a small grid, flat but for a trench under the mask's first
+    /// column, without map instances.
     fn installed() -> (
         App,
         crate::terrain_grid::RowOrder,
@@ -715,7 +719,10 @@ mod tests {
         manifest.instances.clear();
         manifest.extent.world_size_m = 64.0;
         let rows = manifest.rows;
-        let grid = crate::terrain_grid::HeightGrid::new(vec![0.0; 81].into(), 9, manifest.extent);
+        let heights: Vec<f32> = (0..81)
+            .map(|node| if node % 9 == 2 { -1.0 } else { 0.0 })
+            .collect();
+        let grid = crate::terrain_grid::HeightGrid::new(heights.into(), 9, manifest.extent);
         let field = crate::ground_field::GroundField::fixture_mask(
             UVec2::splat(2),
             64.0,
@@ -786,7 +793,8 @@ mod tests {
         }
     }
 
-    /// The rendered material and PrintDepths must receive the exact simulation mask.
+    /// The rendered material and PrintDepths must receive the exact simulation mask, and the material the
+    /// hollows of the land it is laid on with it.
     #[test]
     fn world_installation_shares_the_simulation_mask_with_material_and_prints() {
         let (app, rows, expected) = installed();
@@ -801,7 +809,11 @@ mod tests {
         let image = images
             .get(&material.extension.masks)
             .expect("the material's mask image is installed");
-        let (size, bytes) = expected.mask_rgba(rows);
+        let grid = app.world().resource::<crate::terrain_grid::HeightGrid>();
+        let hollows = crate::terrain_blend::hollows::Hollows::of(grid);
+        let trench = hollows.stored(Vec2::splat(-16.0));
+        assert_ne!(trench, crate::terrain_blend::hollows::LEVEL);
+        let (size, bytes) = expected.mask_rgba(rows, |at| hollows.stored(at));
         assert_eq!(image.texture_descriptor.size.width, size.x);
         assert_eq!(image.texture_descriptor.size.height, size.y);
         assert_eq!(image.data.as_ref().unwrap(), &bytes);

@@ -232,12 +232,25 @@ impl GroundField {
         self.of_the_map
     }
 
-    /// Upload bytes in the file's row order for the shader's manifest mapping. The view
-    /// uploads the already decoded mask; it does not read or decode the PNG a second time.
-    pub(crate) fn mask_rgba(&self, rows: RowOrder) -> (UVec2, Vec<u8>) {
+    /// Upload bytes in the file's row order for the shader's manifest mapping: the weights, and in the
+    /// fourth channel what `hollow` stores at each texel's centre, world XZ. The view uploads the already
+    /// decoded mask; it does not read or decode the PNG a second time. An unpainted world's one texel is
+    /// level.
+    pub(crate) fn mask_rgba(
+        &self,
+        rows: RowOrder,
+        hollow: impl Fn(Vec2) -> u8,
+    ) -> (UVec2, Vec<u8>) {
         match &self.paint {
-            Paint::Unpainted => (UVec2::ONE, vec![0, 0, 0, 255]),
-            Paint::Painted { size, texels, .. } => {
+            Paint::Unpainted => (
+                UVec2::ONE,
+                vec![0, 0, 0, crate::terrain_blend::hollows::LEVEL],
+            ),
+            Paint::Painted {
+                size,
+                world_size_m,
+                texels,
+            } => {
                 let mut rgba = Vec::with_capacity(texels.len() * 4);
                 for file_row in 0..size.y {
                     let world_row = match rows {
@@ -245,8 +258,12 @@ impl GroundField {
                         RowOrder::TowardNegativeZ => size.y - 1 - file_row,
                     };
                     let start = (world_row * size.x) as usize;
-                    for [r, g, b] in &texels[start..start + size.x as usize] {
-                        rgba.extend_from_slice(&[*r, *g, *b, 255]);
+                    for (column, [r, g, b]) in
+                        texels[start..start + size.x as usize].iter().enumerate()
+                    {
+                        let centre = Vec2::new(column as f32, world_row as f32) + 0.5;
+                        let at = (centre / size.as_vec2() - 0.5) * *world_size_m;
+                        rgba.extend_from_slice(&[*r, *g, *b, hollow(at)]);
                     }
                 }
                 (*size, rgba)
@@ -392,8 +409,9 @@ mod tests {
 
     /// THE SIM READS THE MASK WHERE THE VIEW DRAWS IT: the field's rows run the way the map
     /// declares, so a `-Z` export lands its first row at `+Z` as the material's mask mapping
-    /// (`terrain_blend::mask_map`) puts it. A field that skipped the row fold reads the mirrored
-    /// patch; a mask at another resolution than the map declares is refused, naming the size.
+    /// (`terrain_blend::mask_map`) puts it, and the land's hollows lie under the texels they were measured
+    /// at. A field that skipped the row fold reads the mirrored patch; a mask at another resolution than the
+    /// map declares is refused, naming the size.
     /// FIXTURE DATA: a 4² mask over 40 m, its first row painted fully with the first layer.
     #[test]
     fn the_field_folds_the_declared_row_order() {
@@ -412,19 +430,21 @@ mod tests {
             (RowOrder::TowardNegativeZ, 15.0),
         ] {
             let field = GroundField::painted(&png, [side, side], rows, 40.0, &table).unwrap();
-            let (size, rgba) = field.mask_rgba(rows);
+            // A byte that tells the place: 85 to 115 by its X, and 100 more on the painted side.
+            let hollow = |at: Vec2| {
+                let painted = at.y * painted_z > 0.0;
+                (at.x + if painted { 200.0 } else { 100.0 }) as u8
+            };
+            let (size, rgba) = field.mask_rgba(rows, hollow);
             assert_eq!(size, UVec2::splat(side));
-            assert_eq!(rgba.len(), (side * side) as usize * 4);
-            for (index, texel) in rgba.as_chunks::<4>().0.iter().enumerate() {
-                assert_eq!(
-                    texel,
-                    if index < side as usize {
-                        &[255, 0, 0, 255]
-                    } else {
-                        &[0, 0, 0, 255]
-                    }
-                );
-            }
+            let expected: Vec<[u8; 4]> = (0..side * side)
+                .map(|texel| {
+                    let red = if texel < side { 255 } else { 0 };
+                    let half = if texel < side * side / 2 { 185 } else { 85 };
+                    [red, 0, 0, half + 10 * (texel % side) as u8]
+                })
+                .collect();
+            assert_eq!(rgba.as_chunks::<4>().0, expected, "{rows:?}");
             assert_eq!(
                 field.weights_at(Vec2::new(0.0, painted_z)),
                 Vec4::Y,

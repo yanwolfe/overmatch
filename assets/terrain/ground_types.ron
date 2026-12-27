@@ -201,7 +201,7 @@
             rolling_resistance: (0.043340820, Unknown("stands in: sandy loam's motion resistance, the nearest sourced soil to black earth bound by dead grass; no coast-down measured on this ground; settle with pressure-varied coast-down tests on it")),
             dust: (
                 erodibility: 0.4,
-                colour_srgb: (0.522, 0.467, 0.357),
+                colour_srgb: (0.424, 0.389, 0.309),
             ),
             strike: (
                 lifted: (0.6, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: roots and matted straw hold part of the soil back")),

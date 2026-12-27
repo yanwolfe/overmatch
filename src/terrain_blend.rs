@@ -64,6 +64,7 @@ use crate::terrain_grid::{RowOrder, TerrainExtent};
 use crate::terrain_surface::{Pack, Pattern, TerrainSurface, surface};
 use crate::warm_up;
 
+pub(crate) mod hollows;
 mod look;
 use look::GroundLook;
 
@@ -264,11 +265,11 @@ pub(crate) struct TerrainBlendParams {
     /// [`SKIP_WEIGHT`], `w`: the mesh's UV per world metre (1 / the base pack's authored metres),
     /// which moves the UV with a parallax offset.
     pub blend_law: Vec4,
-    /// [`look::Patches`]: `x` and `y` the wide and the narrow patches per metre, `z`
-    /// [`look::Tufts::every_m`]'s, `w` the narrow gain. World-space, so they ride no UV set and no pack's
-    /// authored size.
+    /// Patches of noise per metre: `x` and `y` the wide and the narrow ones ([`look::Patches`]), `z`
+    /// [`look::Tufts::every_m`]'s, `w` [`look::Snow::fray_m`]'s. World-space, so they ride no UV set and no
+    /// pack's authored size.
     pub patches: Vec4,
-    /// `xyz`: [`look::Patches::wide_gain`]; `w`: unused.
+    /// [`look::Patches`]: `xyz` `wide_gain`, `w` `narrow_gain`.
     pub wide_tint: Vec4,
     /// Per slot, `xyz`: [`crate::terrain_surface::Pack::tint`]; `w`: unused.
     pub pack_tint: [Vec4; 4],
@@ -328,9 +329,11 @@ pub(crate) struct TerrainBlendParams {
     pub pool_fill: Vec4,
     /// [`look::Snow`]: `xyz` `albedo`, `w` `roughness`.
     pub snow: Vec4,
-    /// `x` `north`, `y` `narrow`, `z` `gaps`, `w` `troughs`.
+    /// `x` `north`, `y` `hollows`, `z` `troughs`, `w` `crevices`.
     pub snow_keeps: Vec4,
-    /// `x` `edge`, `y` `buries`, `z` `crevices`, `w`: unused.
+    /// What each of [`Self::patches`] keeps: `x` `wide`, `y` `narrow`, `z` less `gaps`, `w` `fray`.
+    pub snow_patches: Vec4,
+    /// `x` `edge`, `y` `buries`, `zw`: unused.
     pub snow_edge: Vec4,
 }
 
@@ -355,8 +358,8 @@ pub(crate) struct TerrainBlend {
     #[texture(105, dimension = "2d_array")]
     #[sampler(106)]
     pub pack_arm: Handle<Image>,
-    /// The map's own weight masks, STRETCHED once over its world square: a channel for each layer,
-    /// linear weights that do not sum to 1.
+    /// The map's own weight masks, STRETCHED once over its world square: RGB a channel for each layer,
+    /// linear weights that do not sum to 1, and A the land's hollows ([`hollows`]).
     #[texture(107)]
     #[sampler(108)]
     pub masks: Handle<Image>,
@@ -476,9 +479,9 @@ fn set_look(
         1.0 / patches.wide_m.0,
         1.0 / patches.narrow_m.0,
         1.0 / tufts.every_m.0,
-        patches.narrow_gain.0,
+        1.0 / look.snow.fray_m.0,
     );
-    params.wide_tint = rgb(patches.wide_gain.0, 0.0);
+    params.wide_tint = rgb(patches.wide_gain.0, patches.narrow_gain.0);
     params.pattern = pair(patterns.share.0, [0.0; 2]);
     params.tuft = Vec4::new(
         tufts.between.0,
@@ -515,8 +518,14 @@ fn set_look(
     let snow = &look.snow;
     params.snow_left = lane(&|pack| weather.snow_left * pack.keeps_snow);
     params.snow = rgb(snow.albedo.0, snow.roughness.0);
-    params.snow_keeps = Vec4::new(snow.north.0, snow.narrow.0, snow.gaps.0, snow.troughs.0);
-    params.snow_edge = Vec4::new(snow.edge.0, snow.buries.0, snow.crevices.0, 0.0);
+    params.snow_keeps = Vec4::new(
+        snow.north.0,
+        snow.hollows.0,
+        snow.troughs.0,
+        snow.crevices.0,
+    );
+    params.snow_patches = Vec4::new(snow.wide.0, snow.narrow.0, -snow.gaps.0, snow.fray.0);
+    params.snow_edge = pair([snow.edge.0, snow.buries.0], [0.0; 2]);
 }
 
 /// How strongly standing water mirrors, as a `StandardMaterial` takes it ([`look::Water::reflectance`]).

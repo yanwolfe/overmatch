@@ -126,10 +126,19 @@ pub(super) struct Snow {
     pub(super) edge: Sourced<f32>,
     /// How far it evens out the ground's relief, 0..=1.
     pub(super) buries: Sourced<f32>,
-    /// What keeps it: the sine of a slope to the north, the narrow patches, the gaps of the tuft
-    /// patches, a furrow's trough, and the packs' crevices, each times its factor.
+    /// What keeps it: the sine of a slope to the north, the land's hollows, the wide and the narrow
+    /// patches, a finer one that frays its edge, the gaps of the tuft patches, a furrow's trough, and the
+    /// packs' crevices, each times its factor.
     pub(super) north: Sourced<f32>,
+    pub(super) hollows: Sourced<f32>,
+    /// Half the sides of the two squares a hollow is measured against, and the share of that at which it is
+    /// whole ([`super::hollows`]).
+    pub(super) hollow_reach_m: Sourced<[f32; 2]>,
+    pub(super) hollow_whole: Sourced<f32>,
+    pub(super) wide: Sourced<f32>,
     pub(super) narrow: Sourced<f32>,
+    pub(super) fray: Sourced<f32>,
+    pub(super) fray_m: Sourced<f32>,
     pub(super) gaps: Sourced<f32>,
     pub(super) troughs: Sourced<f32>,
     pub(super) crevices: Sourced<f32>,
@@ -299,12 +308,26 @@ impl Snow {
             "the finite numbers from 0",
             &[
                 ("snow.north", &[self.north.0]),
+                ("snow.hollows", &[self.hollows.0]),
+                ("snow.wide", &[self.wide.0]),
                 ("snow.narrow", &[self.narrow.0]),
+                ("snow.fray", &[self.fray.0]),
                 ("snow.gaps", &[self.gaps.0]),
                 ("snow.troughs", &[self.troughs.0]),
                 ("snow.crevices", &[self.crevices.0]),
             ],
-        )
+        )?;
+        within(
+            file,
+            POSITIVE,
+            "the finite numbers above 0",
+            &[
+                ("snow.hollow_reach_m", &self.hollow_reach_m.0),
+                ("snow.hollow_whole", &[self.hollow_whole.0]),
+                ("snow.fray_m", &[self.fray_m.0]),
+            ],
+        )?;
+        rising(file, &[("snow.hollow_reach_m", self.hollow_reach_m.0)])
     }
 }
 
@@ -356,7 +379,13 @@ pub(super) mod tests {
         edge: (0.07, Taste("fixture")),
         buries: (0.6, Taste("fixture")),
         north: (3.0, Taste("fixture")),
+        hollows: (0.4, Taste("fixture")),
+        hollow_reach_m: ((6.0, 25.0), Taste("fixture")),
+        hollow_whole: (0.1, Taste("fixture")),
+        wide: (0.3, Taste("fixture")),
         narrow: (0.4, Taste("fixture")),
+        fray: (0.2, Taste("fixture")),
+        fray_m: (2.0, Taste("fixture")),
         gaps: (0.1, Taste("fixture")),
         troughs: (0.4, Taste("fixture")),
         crevices: (1.0, Taste("fixture")),
@@ -401,6 +430,12 @@ pub(super) mod tests {
             ("snow.albedo: ", "(0.6, 0.7, 0.8)", "(0.6, 0.7, 1.8)"),
             ("snow.edge: ", "edge: (0.07", "edge: (0.0"),
             ("snow.north: ", "north: (3.0", "north: (-3.0"),
+            ("snow.hollows: ", "hollows: (0.4", "hollows: (-0.4"),
+            ("snow.hollow_reach_m: ", "(6.0, 25.0)", "(25.0, 6.0)"),
+            ("snow.hollow_whole: ", "whole: (0.1", "whole: (0.0"),
+            ("snow.wide: ", "wide: (0.3", "wide: (-0.3"),
+            ("snow.fray: ", "fray: (0.2", "fray: (-0.2"),
+            ("snow.fray_m: ", "fray_m: (2.0", "fray_m: (0.0"),
         ] {
             let text = FIXTURE.replacen(from, to, 1);
             assert_ne!(text, FIXTURE, "{field}: the fixture holds {from}");
