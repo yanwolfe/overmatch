@@ -703,16 +703,6 @@ impl RigGeom {
         (circles.phase_origin() - circles.sprocket().0).to_angle()
     }
 
-    /// Maximum roadwheel pin-line radius (m), for conservative probe bounds and diagnostics.
-    #[cfg(test)]
-    pub(crate) fn wheel_pin_radius(&self) -> f32 {
-        self.rest
-            .values()
-            .flat_map(WrapCircles::road_wheels)
-            .map(|(_, radius)| *radius)
-            .fold(0.0, f32::max)
-    }
-
     #[cfg(feature = "dev_ui")]
     pub(crate) fn wheel_count(&self, side: Side) -> usize {
         self.stations.get(side).len()

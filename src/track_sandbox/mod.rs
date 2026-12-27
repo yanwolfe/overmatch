@@ -34,7 +34,7 @@ use crate::Layer;
 use crate::battle_mode::Lineup;
 use crate::kind::{Kind, Kinds, Looks};
 use crate::spec::{SuspensionSpec, TankSpec};
-use crate::track::circles::{Lift, WrapRole};
+use crate::track::circles::Lift;
 use crate::track::contact::bump_stop::{BumpStop, SidePlate, spawn_track_colliders};
 use crate::track::contact::run_face::RunFace;
 use crate::track::sim::{TrackContacts, TrackGrip, TrackGripElements};
@@ -116,28 +116,22 @@ pub(super) fn slope_pad_pose() -> (Vec3, Quat) {
 // critically damped rise instead (`crate::track::wheels::wheel_lift_step`). Fall is ballistic.
 // Cosmetic travel spans the physical envelope (`Ride::travel`), not an arbitrary clamp.
 
-/// A single wheel of the code-generated rig: its side and which wheel of that side it is. Spawned
-/// as a child of the hull, so its `GlobalTransform` follows the hull (and, for road wheels, its own
+/// A single wheel of the code-generated rig, a road wheel if it has a [`Suspension`]. Spawned as a
+/// child of the hull, so its `GlobalTransform` follows the hull (and, for road wheels, its own
 /// cosmetic travel).
 #[derive(Component)]
-struct RigWheel {
-    side: Side,
-    role: WrapRole,
-}
-
-/// The physical tread belongs to the declared station from its construction flush onward.
-#[derive(Component)]
-struct RoadTread(crate::spec::WheelTread);
+struct RigWheel;
 
 /// The spec node whose baked station this carrier represents; names address, never classify.
 #[derive(Component)]
 struct StationAddress(String);
 
-/// Visual-only road-wheel placement: its station on its side, its hull-local axle at rest, where it
-/// stands on its arm and its ballistic fall speed `dvel`. Rise/fall and travel bounds follow the
-/// wheel doctrine above [`RigWheel`].
+/// Visual-only road-wheel placement: its side and its station there, its hull-local axle at rest,
+/// where it stands on its arm and its ballistic fall speed `dvel`. Rise/fall and travel bounds follow
+/// the wheel doctrine above [`RigWheel`].
 #[derive(Component)]
 struct Suspension {
+    side: Side,
     station: usize,
     axle_rest: Vec3,
     lift: Lift,
@@ -905,19 +899,16 @@ fn build_rig(mut commands: Commands, lineup: Res<Lineup>, looks: Res<Looks>) {
             }
 
             for side in Side::ALL {
-                // Mesh-less, collider-less road-wheel carriers: `Suspension` for cosmetics,
-                // `RigWheel` for lookup. The glb renders wheels and the belt carries ground load.
+                // Mesh-less, collider-less road-wheel carriers. The glb renders wheels and the belt
+                // carries ground load.
                 // Preserve each node's lateral x: interleaved rows do not all sit on the track plane.
                 for (index, station) in geom.stations.get(side).iter().enumerate() {
                     parent.spawn((
                         StationAddress(spec.roadwheels[station.row].node.clone()),
-                        RoadTread(station.tread.clone()),
-                        RigWheel {
-                            side,
-                            role: WrapRole::RoadWheel(index),
-                        },
+                        RigWheel,
                         Transform::from_translation(station.centre),
                         Suspension {
+                            side,
                             station: index,
                             axle_rest: station.centre,
                             lift: Lift::REST,
@@ -929,15 +920,14 @@ fn build_rig(mut commands: Commands, lineup: Res<Lineup>, looks: Res<Looks>) {
                 // Sprocket/idler data carriers for the hub-gizmo layer — NO colliders. The RED
                 // bump-stop prism (`track::contact::bump_stop`) is the whole rig's penetration backstop,
                 // its end arcs riding the unsprung wheels' outer shoe surface.
-                for (role, (centre, _radius)) in geom.rest.get(side).roles() {
-                    if let WrapRole::End(_) = role {
-                        parent.spawn((
-                            RigWheel { side, role },
-                            // Side-plane `(z, y)` back to 3-D on this side's track plane.
-                            Transform::from_xyz(geom.side_plane_x(side), centre.y, centre.x)
-                                .with_rotation(axle),
-                        ));
-                    }
+                let rest = geom.rest.get(side);
+                for (centre, _radius) in [rest.front(), rest.rear()] {
+                    parent.spawn((
+                        RigWheel,
+                        // Side-plane `(z, y)` back to 3-D on this side's track plane.
+                        Transform::from_xyz(geom.side_plane_x(side), centre.y, centre.x)
+                            .with_rotation(axle),
+                    ));
                 }
             }
         })
@@ -1293,18 +1283,19 @@ fn log_state(
 /// return. The procedural links follow this same path.
 fn draw_rig_gizmos(
     mut gizmos: Gizmos,
-    wheels: Query<(&RigWheel, &GlobalTransform)>,
+    wheels: Query<(&GlobalTransform, Has<Suspension>), With<RigWheel>>,
     belts: Res<ConformedBelts>,
     hull: Query<(&GlobalTransform, &Kind), With<Hull>>,
     viz: Res<VizLayers>,
 ) {
     // Distinguish sprocket/idler hubs from road wheels by colour.
     if viz.hubs {
-        for (wheel, gt) in &wheels {
-            let color = match wheel.role {
-                WrapRole::RoadWheel(_) => Color::srgb_from_array(scene().hub_srgb.0),
-                WrapRole::End(_) => Color::srgb_from_array(scene().drive_hub_srgb.0),
-            };
+        for (gt, sprung) in &wheels {
+            let color = Color::srgb_from_array(if sprung {
+                scene().hub_srgb.0
+            } else {
+                scene().drive_hub_srgb.0
+            });
             gizmos.sphere(
                 Isometry3d::from_translation(gt.translation()),
                 scene().hub_radius_m.0,

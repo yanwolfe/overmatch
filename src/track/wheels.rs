@@ -6,13 +6,11 @@
 //! The wheel's cosmetic travel spans the whole CONTACT ENVELOPE ([`WheelParams::travel`]): from the
 //! DROOP ("green") envelope, where the chain-clamped springs put a wheel over a dip or in the air,
 //! up to the bump stop, where an obstacle bottoms it.
-//! `wheel_lift_target` therefore reports the height over rest the ground asks for, negative on open
-//! ground (the wheel wants to drop to green) and positive under terrain, within that band.
 //!
 //! A wheel swings fore and aft on its arm as it travels, so the ground is read in columns fixed to
-//! the hull over the whole width the wheel's lower arc sweeps, and the height is solved from their
-//! depths: no reading follows the wheel's present place, which would feed the answer back into the
-//! question.
+//! the hull ([`Column`]) over the whole width the wheel's lower arc sweeps, and the height is solved
+//! from their depths: no reading follows the wheel's present place, which would feed the answer back
+//! into the question.
 //!
 //! Rise is a fast critically-damped ease integrated IMPLICITLY (unconditionally stable at any
 //! ω·Δt); fall is ballistic (the wheel drops at gravity, not at a tuned rate), toward the target —
@@ -22,7 +20,10 @@
 use bevy::math::{Affine3A, Vec2, Vec3};
 
 use super::circles::{Lift, SwingArm, Travel};
+use super::contact::forces::PROBE_REACH;
+use super::gear_phase::spin_angle;
 use super::oracle::DepthOracle;
+use crate::spec::WheelTread;
 
 /// Resolution: where along a wheel's lower arc its ground is read at rest, as sines of the angle from
 /// straight down, every 5° to ±50° — fixed samples, so the wheel's terrain read is deterministic
@@ -45,7 +46,8 @@ const WIDEST_GAP: f32 = WHEEL_ARC[WHEEL_ARC.len() / 2 + 1];
 /// what a column forbids, and f32 puts them a few micrometres to either side of it.
 const TOUCH: f32 = 1e-5;
 
-/// Running-gear animation taste, shared by every wheel view. Admitted before view startup.
+/// Running-gear animation taste, shared by every wheel view: how fast a rise eases (rad/s). Admitted
+/// before view startup.
 pub fn wheel_lift_rise_omega() -> f32 {
     static DATA: std::sync::LazyLock<crate::provenance::Labelled<f32>> = std::sync::LazyLock::new(
         || {
@@ -67,21 +69,102 @@ pub fn wheel_lift_rise_omega() -> f32 {
     DATA.value
 }
 
-/// View wheel-lift parameters. `reach` is the wheel's ground surface (wheel radius + the track
-/// plate riding between it and the ground); the lateral stations are the shoe's physics
-/// collocation columns.
-pub struct WheelParams<'a> {
-    pub reach: f32,
+/// One road wheel of a kind as the views place it: what carries it, what it rolls on and where it
+/// reads the ground, all worked out once
+/// ([`RunningGear::wheel`](super::running_gear::RunningGear::wheel)).
+#[cfg_attr(test, derive(Clone))]
+pub struct WheelParams {
     /// What carries the wheel over its travel.
-    pub arm: SwingArm,
-    /// Rise ease rate (rad/s) — [`wheel_lift_rise_omega`] for every production consumer.
-    pub ease_omega: f32,
+    pub(crate) arm: SwingArm,
     /// The contact envelope: the side's own travel with the belt on (`Ride::travel`).
-    pub travel: Travel,
-    pub lateral_spans: &'a [(f32, f32)],
+    pub(crate) travel: Travel,
+    /// Axle to the belt's inner face, which it rolls on (m).
+    tread_radius: f32,
+    /// Axle to the ground under it: the tread and the track plate between (m).
+    reach: f32,
+    /// Where across the hull it reads each column, from its axle (m): the edges and the middle of
+    /// each tread, never the gap between two.
+    across: Vec<f32>,
+    /// The one its arc covers at the greatest height first.
+    columns: Vec<Column>,
     /// How far either side of its station a probe reads (m): past the travel and the height of the
     /// lower arc together, or a hole reads shallower than the wheel hangs.
-    pub probe_reach: f32,
+    probe_reach: f32,
+}
+
+/// A column of ground, fixed to the hull, that a wheel's lower arc covers somewhere in its travel.
+#[cfg_attr(test, derive(Clone))]
+struct Column {
+    /// Aft of the rest axle (m).
+    aft: f32,
+    /// Its probes' height over the rest axle (m): the arc's at rest, level with its end beyond it.
+    station: f32,
+    /// The heights over rest (m) at which the arc's end passes it, and the bump stop if the arc
+    /// covers it there; the greatest first, over which it cannot hold the wheel. Never empty.
+    edges: Vec<f32>,
+}
+
+impl WheelParams {
+    /// The wheel with `tread` on `arm`, a track plate `plate` thick (m) between it and the ground.
+    pub(crate) fn new(arm: SwingArm, travel: Travel, tread: &WheelTread, plate: f32) -> Self {
+        let reach = tread.radius + plate;
+        let half_width = ARC_END * reach;
+        let (forward, aft) = arm.swept(travel);
+        let beyond = |end: f32, swung: f32| {
+            let count = (swung.abs() / (WIDEST_GAP * reach)).ceil();
+            (0..count as usize).map(move |i| end + swung * (i as f32 + 0.5) / count)
+        };
+        let mut columns: Vec<Column> = (WHEEL_ARC.into_iter().map(|sine| sine * reach))
+            .chain(beyond(-half_width, forward))
+            .chain(beyond(half_width, aft))
+            .map(|aft| {
+                let mut edges: Vec<f32> = [aft - half_width, aft + half_width]
+                    .into_iter()
+                    .filter_map(|axle| arm.heights_at(axle))
+                    .flatten()
+                    .chain([travel.rise()])
+                    .filter(|dy| (-travel.droop()..=travel.rise()).contains(dy))
+                    .filter(|&dy| (aft - arm.moved(travel.at(dy)).x).abs() <= half_width + TOUCH)
+                    .collect();
+                edges.sort_by(|a, b| b.total_cmp(a));
+                Column {
+                    aft,
+                    station: rim(reach, aft.clamp(-half_width, half_width)),
+                    edges,
+                }
+            })
+            .filter(|column| !column.edges.is_empty())
+            .collect();
+        columns.sort_by(|a, b| b.edges[0].total_cmp(&a.edges[0]));
+        Self {
+            arm,
+            travel,
+            tread_radius: tread.radius,
+            reach,
+            across: (tread.spans.iter())
+                .flat_map(|&(lo, hi)| [lo, (lo + hi) * 0.5, hi])
+                .collect(),
+            columns,
+            probe_reach: PROBE_REACH + travel.droop(),
+        }
+    }
+
+    /// How far from the wheel's arc at rest its probes read (m): no column stands farther out than
+    /// the arm carries the axle.
+    pub(crate) fn probes_within(&self) -> f32 {
+        self.arm.farthest(self.travel) + self.probe_reach
+    }
+
+    /// How far the wheel has turned (rad) with the belt at `phase` (m): it rolls on the belt's inner
+    /// face.
+    pub(crate) fn spin(&self, phase: f64) -> f32 {
+        spin_angle(phase, self.tread_radius)
+    }
+}
+
+/// The height over its axle (m) of a wheel's ground surface `reach` out, `along` the hull from it.
+fn rim(reach: f32, along: f32) -> f32 {
+    -(reach * reach - along * along).sqrt()
 }
 
 /// The height over rest (m) the ground asks of a wheel, within its travel: full droop over open
@@ -90,10 +173,9 @@ pub struct WheelParams<'a> {
 ///
 /// Each column of ground forbids the heights at which the lower arc covers it and stands in it. The
 /// answer is the highest forbidden one, where a wheel its spring presses down comes to rest; for a
-/// wheel that rises straight it is the deepest press at rest. The lowest clear height is another
-/// matter: near the droop of a steep arm the wheel moves into a column faster than it rises over it,
-/// so clear heights lie under forbidden ones too. For the same reason the answer can jump while a
-/// wall passes the wheel.
+/// wheel that rises straight it is the deepest press at rest. The answer can jump while a wall
+/// passes the wheel: near the droop of a steep arm the wheel moves into a column faster than it rises
+/// over it.
 pub fn wheel_lift_target<O: DepthOracle>(
     oracle: &O,
     affine: &Affine3A,
@@ -104,40 +186,28 @@ pub fn wheel_lift_target<O: DepthOracle>(
     let &WheelParams {
         reach, arm, travel, ..
     } = params;
-    let half_width = ARC_END * reach;
-    let rim = |across: f32| -(reach * reach - across * across).sqrt();
-    let (forward, aft) = arm.swept(travel);
-    let beyond = |end: f32, swung: f32| {
-        let count = (swung.abs() / (WIDEST_GAP * reach)).ceil();
-        (0..count as usize).map(move |i| end + swung * (i as f32 + 0.5) / count)
-    };
-    let columns = (WHEEL_ARC.into_iter().map(|sine| sine * reach))
-        .chain(beyond(-half_width, forward))
-        .chain(beyond(half_width, aft));
     let mut target = -travel.droop();
-    for column in columns {
-        let station = rim(column.clamp(-half_width, half_width));
-        let depth = (params.lateral_spans.iter())
-            .flat_map(|&(lo, hi)| [lo, (lo + hi) * 0.5, hi])
-            .map(|offset| {
-                let local = axle + Vec3::new(offset, station, column);
+    for column in &params.columns {
+        if column.edges[0] <= target {
+            break; // Neither this column nor any after it can hold the wheel higher.
+        }
+        let depth = (params.across.iter())
+            .map(|&across| {
+                let local = axle + Vec3::new(across, column.station, column.aft);
                 oracle.depth_along(affine.transform_point3(local), down, params.probe_reach)
             })
             .fold(f32::NEG_INFINITY, f32::max);
-        let ground = Vec2::new(column, station + depth);
+        let ground = Vec2::new(column.aft, column.station + depth);
         let presses = |dy: f32| {
             let moved = arm.moved(travel.at(dy));
-            let across = column - moved.x;
-            across.abs() <= half_width + TOUCH && moved.y + rim(across) <= ground.y + TOUCH
+            let along = column.aft - moved.x;
+            along.abs() <= ARC_END * reach + TOUCH
+                && moved.y + rim(reach, along) <= ground.y + TOUCH
         };
-        // The highest height this column forbids is the bump stop, or one where the arc's end or
-        // its rim leaves the column.
-        let edges = [
-            arm.heights_at(column - half_width),
-            arm.heights_at(column + half_width),
-            arm.heights_from(ground, reach),
-        ];
-        for dy in std::iter::once(travel.rise()).chain(edges.into_iter().flatten().flatten()) {
+        // The highest height this column forbids is one where the arc's end passes it, the bump
+        // stop, or one where the arc's rim leaves it.
+        let leaves = arm.heights_from(ground, reach).into_iter().flatten();
+        for dy in column.edges.iter().copied().chain(leaves) {
             if dy > target && dy <= travel.rise() && presses(dy) {
                 target = dy;
             }
@@ -167,9 +237,9 @@ pub fn wheel_lift_step(
     let dy = lift.height();
     let err = target - dy;
     let next = if err >= 0.0 {
-        let wdt = params.ease_omega * dt;
-        *dvel = (*dvel + params.ease_omega * params.ease_omega * err * dt)
-            / (1.0 + 2.0 * wdt + wdt * wdt);
+        let omega = wheel_lift_rise_omega();
+        let wdt = omega * dt;
+        *dvel = (*dvel + omega * omega * err * dt) / (1.0 + 2.0 * wdt + wdt * wdt);
         (dy + *dvel * dt).min(target)
     } else {
         *dvel -= super::derive::G * dt;
@@ -216,25 +286,26 @@ mod tests {
         wheel_lift_target(oracle, &Affine3A::IDENTITY, Vec3::NEG_Y, axle, params)
     }
 
+    /// FIXTURE: a wheel of 0.3 m on `arm`, 0.1 m of track plate under it, its travel `droop` down and
+    /// `rise` up.
+    fn hung(arm: Vec2, [droop, rise]: [f32; 2], spans: &[(f32, f32)]) -> WheelParams {
+        let tread = WheelTread {
+            radius: 0.3,
+            spans: spans.to_vec(),
+        };
+        let travel = Travel::fixture(droop, rise);
+        WheelParams::new(SwingArm::fixture(arm), travel, &tread, 0.1)
+    }
+
     /// FIXTURE: a wheel on an arm level and so long that it rises straight.
-    fn params(droop: f32, rise: f32) -> WheelParams<'static> {
-        WheelParams {
-            reach: 0.4,
-            arm: SwingArm::fixture(Vec2::new(1e4, 0.0)),
-            ease_omega: wheel_lift_rise_omega(),
-            travel: Travel::fixture(droop, rise),
-            lateral_spans: &[(-0.08, 0.08)],
-            probe_reach: crate::track::contact::forces::PROBE_REACH,
-        }
+    fn params(droop: f32, rise: f32) -> WheelParams {
+        hung(Vec2::new(1e4, 0.0), [droop, rise], &[(-0.08, 0.08)])
     }
 
     /// FIXTURE: a wheel behind its pivot (`side` 1) or ahead of it (−1), on an arm that stands
     /// steep at full droop, 0.15 m nearer the pivot than at rest, and passes level on the way up.
-    fn swinging(side: f32) -> WheelParams<'static> {
-        WheelParams {
-            arm: SwingArm::fixture(Vec2::new(0.3 * side, -0.15)),
-            ..params(0.15, 0.2)
-        }
+    fn swinging(side: f32) -> WheelParams {
+        hung(Vec2::new(0.3 * side, -0.15), [0.15, 0.2], &[(-0.08, 0.08)])
     }
 
     /// A wheel must not lift onto an obstacle between its two declared tread spans. The view
@@ -249,35 +320,44 @@ mod tests {
             }
         }
         let oracle = Between(RefCell::new(Vec::new()));
-        let params = WheelParams {
-            lateral_spans: &[(-0.4, -0.2), (0.2, 0.4)],
-            ..params(0.2, 0.2)
-        };
+        let params = hung(Vec2::new(1e4, 0.0), [0.2, 0.2], &[(-0.4, -0.2), (0.2, 0.4)]);
         assert_eq!(target(&oracle, Vec3::ZERO, &params), -0.2);
         assert!(oracle.0.borrow().iter().all(|x| x.abs() >= 0.2));
     }
 
     /// Over open ground every column reads clearance, so the target lands at exactly full droop, NOT
     /// the rest line — the whole point of the envelope: a wheel over a dip drops to green rather than
-    /// hanging at rest.
+    /// hanging at rest. Mutant: a probe that reads no farther on a softer suspension, whose end holds
+    /// the wheel up as a floor would.
     #[test]
     fn over_open_ground_the_wheel_droops_to_the_end_of_its_travel() {
         // Rest axle high above a distant floor: the lowest arc point is well clear.
         let axle = Vec3::new(0.0, 3.0, 0.0);
-        for p in [params(0.17, 0.12), swinging(1.0), swinging(-1.0)] {
+        let soft = params(PROBE_REACH + 0.2, 0.12);
+        for p in [params(0.17, 0.12), soft, swinging(1.0), swinging(-1.0)] {
             assert_eq!(target(&ground(|_| 0.0), axle, &p), -p.travel.droop());
         }
     }
 
     /// With the tread + plate exactly kissing flat ground (axle at `reach` above the surface) the
     /// deepest station sits on the plane — zero penetration, zero clearance — so the target is ~0
-    /// (rest), inside the envelope. Flat ground is as deep wherever an arm carries the wheel.
+    /// (rest), inside the envelope. Flat ground is as deep wherever an arm carries the wheel, and the
+    /// columns that only a drooping wheel reaches are not read: they could hold it no higher.
     #[test]
     fn on_flat_ground_kissing_the_tread_the_target_is_about_zero() {
         for p in [params(0.17, 0.12), swinging(1.0), swinging(-1.0)] {
             let axle = Vec3::new(0.0, p.reach, 0.0);
-            let target = target(&ground(|_| 0.0), axle, &p);
+            let flat = ground(|_| 0.0);
+            let target = target(&flat, axle, &p);
             assert!(target.abs() < 1e-6, "kissing target {target} should be ~0");
+            let read = flat.read.borrow();
+            for column in p.columns.iter().filter(|column| column.edges[0] <= target) {
+                assert!(
+                    read.iter().all(|(station, _)| station.z != column.aft),
+                    "the ray {} m aft could not hold the wheel over {target}",
+                    column.aft
+                );
+            }
         }
     }
 
@@ -329,8 +409,8 @@ mod tests {
     /// target itself touches it or is full droop: the wheel hangs no higher than the ground holds it.
     /// Mutants: a wheel solved as if it rose straight, the lowest clear height, and an arc's end that
     /// never leaves a column. Checked by standing the wheel at every
-    /// millimetre of its travel over the columns the solve read. Nothing here says the target moves
-    /// smoothly with the edge: near droop a wall makes it jump.
+    /// millimetre of its travel over every column, whether the solve read it or passed it over.
+    /// Nothing here says the target moves smoothly with the edge: near droop a wall makes it jump.
     #[test]
     fn a_swinging_wheel_clears_every_column_and_hangs_no_higher_than_one_holds_it() {
         for side in [1.0, -1.0] {
@@ -339,14 +419,13 @@ mod tests {
                 for (shape, height) in uneven(edge).into_iter().enumerate() {
                     let ground = ground(height);
                     let target = target(&ground, Vec3::ZERO, &p);
-                    let read = ground.read.borrow();
                     let presses = |dy: f32, slack: f32| {
                         let axle = p.arm.moved(p.travel.at(dy));
-                        read.iter().any(|&(station, depth)| {
-                            let across = station.z - axle.x;
+                        p.columns.iter().any(|column| {
+                            let across = column.aft - axle.x;
                             across.abs() <= ARC_END * p.reach + slack
                                 && axle.y - (p.reach * p.reach - across * across).sqrt()
-                                    <= station.y + depth + slack
+                                    <= (ground.height)(column.aft) + slack
                         })
                     };
                     let case = format!("side {side}, shape {shape}, edge at {edge}: {target}");

@@ -772,9 +772,7 @@ mod tests {
     };
     use crate::track::route::{SAG_CLIP_INSET, chord_inset, deepest_inside, on_circle};
     use crate::track::side::Side;
-    use crate::track::wheels::{
-        WheelParams, wheel_lift_rise_omega, wheel_lift_step, wheel_lift_target,
-    };
+    use crate::track::wheels::{wheel_lift_step, wheel_lift_target};
 
     /// Longest chord on a route circle, measured from the walk because fixed `route::arc`
     /// segmentation makes it pose-angle dependent; a skipped/lifted wheel returns zero.
@@ -1239,23 +1237,6 @@ mod tests {
             .fold(None, |lo: Option<f32>, y| Some(lo.map_or(y, |m| m.min(y))))
     }
 
-    /// The fixture's view wheel params for a crest run, by station — the same shape
-    /// [`super::super::view`] builds.
-    fn crest_wheel_params(rig: &crate::track::rig_geom::RigGeom) -> Vec<WheelParams<'static>> {
-        let rest = rig.rest.get(Side::Right);
-        let travel = fixture_ride().travel(Side::Right);
-        (0..rest.road_wheels().len())
-            .map(|station| WheelParams {
-                reach: rig.wheel_pin_radius() + rig.model.pin_to_outer,
-                arm: rest.arm(station),
-                ease_omega: wheel_lift_rise_omega(),
-                travel,
-                lateral_spans: &[(-0.08, 0.08)],
-                probe_reach: crate::track::contact::forces::PROBE_REACH,
-            })
-            .collect()
-    }
-
     /// Terrain conform must not lift the belt above its wheels beyond [`pin_polygon_budget`];
     /// the empty-field sweep cannot exercise that producer. Cross an analytic [`Ridge`] at driving
     /// speed with persistent [`WrapState`] and wheel-lift history: belt rise is instant while
@@ -1272,11 +1253,11 @@ mod tests {
     /// screenshots. This gate covers temporal lag; the static gate below isolates geometry.
     #[test]
     fn a_swept_crest_never_lifts_the_drawn_belt_above_a_wheel() {
-        let rig = fixture_rig();
+        let gear = crate::kind::fixture().running_gear();
+        let rig = gear.geometry();
         let dt = 1.0 / 60.0;
         let rest = rig.rest.get(Side::Right);
         let wheels = rest.road_wheels();
-        let wparams = crest_wheel_params(&rig);
 
         println!("\nswept crest — belt vs wheel rim (hull pinned at rest height)");
         let mut worst = (f32::NEG_INFINITY, String::new());
@@ -1296,16 +1277,17 @@ mod tests {
                     for f in 0..frames {
                         let z = -4.0 + speed * f as f32 * dt;
                         let affine = Affine3A::from_translation(Vec3::new(0.0, rig.hull_rest_y, z));
-                        for ((&(c, _), wparams), (lift, dvel)) in
-                            wheels.iter().zip(&wparams).zip(&mut lift)
+                        for (station, (&(c, _), (lift, dvel))) in
+                            wheels.iter().zip(&mut lift).enumerate()
                         {
+                            let wparams = gear.wheel(Side::Right, station);
                             let axle = Vec3::new(rig.plane_x, c.y, c.x);
                             let target =
                                 wheel_lift_target(&field, &affine, Vec3::NEG_Y, axle, wparams);
                             wheel_lift_step(lift, dvel, target, dt, wparams);
                         }
                         let circles = rest.lifted(|i| lift[i].0);
-                        let input = wrap_input(&rig, &circles, 0.0, dt, affine, false);
+                        let input = wrap_input(rig, &circles, 0.0, dt, affine, false);
                         let out = &mut step(&input, &field, &mut state)[1];
                         let link_spacing = out.spacing;
                         let joints = std::mem::take(&mut out.joints);
@@ -1356,10 +1338,10 @@ mod tests {
     /// while drawing through the crest.
     #[test]
     fn a_static_crest_never_lifts_the_drawn_belt_above_a_wheel() {
-        let rig = fixture_rig();
+        let gear = crate::kind::fixture().running_gear();
+        let rig = gear.geometry();
         let dt = 1.0 / 60.0;
         let rest = rig.rest.get(Side::Right);
-        let wparams = crest_wheel_params(&rig);
 
         println!("\nstatic crest — belt vs wheel rim (wheels snapped, no filter memory)");
         let mut worst = (f32::NEG_INFINITY, String::new());
@@ -1377,12 +1359,12 @@ mod tests {
                 let circles = rest.lifted(|station| {
                     let c = rest.road_wheels()[station].0;
                     let axle = Vec3::new(rig.plane_x, c.y, c.x);
-                    let wparams = &wparams[station];
+                    let wparams = gear.wheel(Side::Right, station);
                     let target = wheel_lift_target(&field, &affine, Vec3::NEG_Y, axle, wparams);
                     wparams.travel.at(target)
                 });
                 let (front, rear) = (circles.front().0.x, circles.rear().0.x);
-                let input = wrap_input(&rig, &circles, 0.0, dt, affine, false);
+                let input = wrap_input(rig, &circles, 0.0, dt, affine, false);
                 let mut state = [WrapState::default(), WrapState::default()];
                 let out = &mut step(&input, &field, &mut state)[1];
                 let link_spacing = out.spacing;

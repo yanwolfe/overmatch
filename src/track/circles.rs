@@ -182,6 +182,15 @@ impl SwingArm {
             })
     }
 
+    /// The farthest it carries its axle from rest over `travel` (m): at one of its ends, since a
+    /// chord grows with its angle.
+    pub(crate) fn farthest(self, travel: Travel) -> f32 {
+        [-travel.droop, travel.rise]
+            .map(|dy| self.moved(travel.at(dy)).length())
+            .into_iter()
+            .fold(0.0, f32::max)
+    }
+
     /// The heights over rest (m) at which the whole circle about the pivot stands `aft` of the
     /// rest axle, if it comes there.
     pub(crate) fn heights_at(self, aft: f32) -> Option<[f32; 2]> {
@@ -369,15 +378,6 @@ impl WrapCircles {
             ahead = Some((role, rearmost));
         }
         Ok(travel)
-    }
-
-    /// The farthest any axle stands from its rest place over `travel` (m): at one of its ends, since
-    /// a chord grows with its angle.
-    pub(crate) fn farthest_move(&self, travel: Travel) -> f32 {
-        (0..self.road_wheels().len())
-            .flat_map(|station| [-travel.droop, travel.rise].map(|dy| (station, dy)))
-            .map(|(station, dy)| self.arm(station).moved(travel.at(dy)).length())
-            .fold(0.0, f32::max)
     }
 
     /// The gear with each road wheel at its station's `lift`. The end wheels are hull-fixed, and an

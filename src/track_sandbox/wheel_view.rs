@@ -1,6 +1,6 @@
 //! The sandbox's RUNNING-GEAR RENDER LAYER: the glb's own wheel nodes, driven by the belt.
 //!
-//! The rig's wheel entities ([`super::RigWheel`] + [`super::Suspension`]) carry no mesh — the kind's
+//! The rig's wheel entities ([`super::RigWheel`]) carry no mesh — the kind's
 //! glb draws the visible running gear, and its wheel/sprocket/idler nodes are a SEPARATE set of
 //! entities. Left untouched, the suspension articulates a number nothing renders and the wheels sit
 //! frozen while the shoes scroll past them: the tank looks like it is skating.
@@ -91,12 +91,8 @@ pub(super) enum AuthoredGear<'a> {
 /// What a bound glb node is, with what its pose is derived from.
 #[derive(Clone, Copy)]
 enum GearRole {
-    /// A sprung road wheel: swings with its suspension carrier `station`, rolls on the shoe
-    /// faces at its tread's radius (m).
-    Road {
-        station: Entity,
-        rolling_radius: f32,
-    },
+    /// A sprung road wheel: swings with its suspension carrier `station` and rolls on the shoes.
+    Road { station: Entity },
     /// The arm the wheel of `station` hangs on: turns about its own origin, the pivot.
     Arm { station: Entity },
     /// The drive sprocket: hull-fixed, TOOTH-LOCKED to the belt (see the module doc), at the sheet's
@@ -199,10 +195,7 @@ fn bind_gear_nodes(
                     residual <= 1e-3,
                     "running gear: {name} scene/bake station residual {residual} m exceeds the transform round-trip tolerance"
                 );
-                GearRole::Road {
-                    station,
-                    rolling_radius: wheel.tread.radius,
-                }
+                GearRole::Road { station }
             }
             AuthoredGear::Arm(wheel) => GearRole::Arm {
                 station: carrier(wheel).0,
@@ -245,7 +238,8 @@ fn drive_running_gear(
     mut gear: Query<(&GearNode, &mut Transform)>,
 ) {
     let (drive, kind) = hull.single().expect(ONE_HULL);
-    let geom = kind.running_gear().geometry();
+    let running = kind.running_gear();
+    let geom = running.geometry();
     for (node, mut transform) in &mut gear {
         if !viz.running_gear {
             // The authored pose, not the last driven one: the layer's OFF state is the model as
@@ -257,20 +251,17 @@ fn drive_running_gear(
         let hung = |station| {
             let suspension = (stations.get(station))
                 .expect("the sandbox's bound suspension carrier lives with its hull");
-            let arm = geom.rest.get(node.side).arm(suspension.station);
-            (arm, suspension.lift)
+            let params = running.wheel(suspension.side, suspension.station);
+            (params, suspension.lift)
         };
         let (moved, angle) = match node.role {
-            GearRole::Road {
-                station,
-                rolling_radius,
-            } => {
-                let (arm, lift) = hung(station);
-                (arm.moved(lift), spin_angle(travel, rolling_radius))
+            GearRole::Road { station } => {
+                let (params, lift) = hung(station);
+                (params.arm.moved(lift), params.spin(travel))
             }
             GearRole::Arm { station } => {
-                let (arm, lift) = hung(station);
-                (Vec2::ZERO, arm.turned(lift))
+                let (params, lift) = hung(station);
+                (Vec2::ZERO, params.arm.turned(lift))
             }
             GearRole::Sprocket { first_shoe } => (
                 Vec2::ZERO,

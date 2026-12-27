@@ -37,9 +37,7 @@ use avian3d::dynamics::solver::solver_body::SolverBodyIndex;
 use crate::track::contact::forces::StationLink;
 use crate::track::oracle::DepthOracle;
 use crate::track::transmission::{self, TransmissionInput};
-use crate::track::wheels::{
-    WheelParams, wheel_lift_rise_omega, wheel_lift_step, wheel_lift_target,
-};
+use crate::track::wheels::{wheel_lift_step, wheel_lift_target};
 use crate::track::wrap;
 
 /// The sandbox's terrain resource: the track core's [`BlockField`](crate::track::oracle::BlockField), probed at
@@ -259,12 +257,7 @@ pub(super) fn articulate_wheels_field(
     hull: Query<(&GlobalTransform, &Kind), With<Hull>>,
     field: Res<TerrainField>,
     time: Res<Time>,
-    mut wheels: Query<(
-        &RigWheel,
-        &super::RoadTread,
-        &mut Suspension,
-        &mut Transform,
-    )>,
+    mut wheels: Query<(&mut Suspension, &mut Transform)>,
 ) {
     let (hull, kind) = hull.single().expect(ONE_HULL);
     let affine = hull.affine();
@@ -279,24 +272,19 @@ pub(super) fn articulate_wheels_field(
         .expect(
             "the sandbox hull pose has a finite nonsingular transform, so its down axis is nonzero",
         );
-    for (wheel, tread, mut susp, mut transform) in &mut wheels {
-        let arm = (gear.geometry().rest.get(wheel.side)).arm(susp.station);
-        let params = WheelParams {
-            reach: tread.0.radius + gear.geometry().thickness,
-            arm,
-            ease_omega: wheel_lift_rise_omega(),
-            travel: gear.ride().travel(wheel.side),
-            lateral_spans: &tread.0.spans,
-            probe_reach: crate::track::contact::forces::PROBE_REACH,
-        };
-        let params = &params;
-        let target = wheel_lift_target(oracle, &affine, down, susp.axle_rest, params);
-        let (mut lift, mut dvel) = (susp.lift, susp.dvel);
-        wheel_lift_step(&mut lift, &mut dvel, target, time.delta_secs(), params);
-        susp.lift = lift;
-        susp.dvel = dvel;
-        let moved = arm.moved(lift);
-        transform.translation = susp.axle_rest + Vec3::new(0.0, moved.y, moved.x);
+    for (mut suspension, mut transform) in &mut wheels {
+        let Suspension {
+            side,
+            station,
+            axle_rest,
+            lift,
+            dvel,
+        } = &mut *suspension;
+        let params = gear.wheel(*side, *station);
+        let target = wheel_lift_target(oracle, &affine, down, *axle_rest, params);
+        wheel_lift_step(lift, dvel, target, time.delta_secs(), params);
+        let moved = params.arm.moved(*lift);
+        transform.translation = *axle_rest + Vec3::new(0.0, moved.y, moved.x);
     }
 }
 
@@ -366,7 +354,7 @@ pub(super) struct ViewPerf {
 )]
 pub(super) fn conform_belts_field(
     hull: Query<(&GlobalTransform, &crate::track::sim::TrackDrive, &Kind), With<Hull>>,
-    wheels: Query<(&RigWheel, &Suspension)>,
+    wheels: Query<&Suspension>,
     field: Res<TerrainField>,
     time: Res<Time>,
     mut memory: ResMut<WrapMemory>,
@@ -384,9 +372,8 @@ pub(super) fn conform_belts_field(
     let circles = Side::ALL.map(|side| {
         geom.rest.get(side).lifted(|station| {
             (wheels.iter())
-                .find(|(wheel, susp)| wheel.side == side && susp.station == station)
+                .find(|wheel| wheel.side == side && wheel.station == station)
                 .expect("the rig spawns one suspension carrier per road-wheel station")
-                .1
                 .lift
         })
     });

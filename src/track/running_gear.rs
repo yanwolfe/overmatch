@@ -13,8 +13,9 @@ use super::contact::forces::{
 use super::contact::rubble::footprint_radius;
 use super::rig_geom::{Ride, RigGeom, com_rest_height_m, tank_ground_pressure_kpa};
 use super::route::build_route;
-use super::side::Side;
+use super::side::{PerSide, Side};
 use super::transmission::{DriveConstruction, TransmissionParams, coupled_mass};
+use super::wheels::WheelParams;
 use crate::bake::TankBlueprint;
 use crate::spec::ReflectedBeltInertia;
 
@@ -23,10 +24,10 @@ use crate::spec::ReflectedBeltInertia;
 pub(crate) struct RunningGear {
     /// The measured geometry everything here is derived from.
     pub(super) geometry: RigGeom,
-    /// The suspension the gear rides on.
     ride: Ride,
-    /// The farthest an arm carries a road wheel's axle from its rest place (m).
-    farthest_axle_m: f32,
+    /// Each side's road wheels, by station.
+    wheels: PerSide<Vec<WheelParams>>,
+    wheel_probes_m: f32,
     /// Each side's closed rest pin line, in `(z, y)`.
     pub(super) loop_pts: [Vec<Vec2>; 2],
     /// Force stations per side.
@@ -78,9 +79,16 @@ impl RunningGear {
         let travel_knots = Side::ALL.map(|side| {
             envelope::wheel_travel_knots(geometry.rest.get(side), ride.travel(side).droop())
         });
-        let farthest_axle_m = Side::ALL
-            .map(|side| geometry.rest.get(side).farthest_move(ride.travel(side)))
-            .into_iter()
+        let wheels = PerSide(Side::ALL.map(|side| -> Vec<WheelParams> {
+            let (rest, travel) = (geometry.rest.get(side), ride.travel(side));
+            (geometry.stations.get(side).iter().enumerate())
+                .map(|(station, wheel)| {
+                    WheelParams::new(rest.arm(station), travel, &wheel.tread, geometry.thickness)
+                })
+                .collect()
+        }));
+        let wheel_probes_m = (wheels.values().flatten())
+            .map(WheelParams::probes_within)
             .fold(0.0, f32::max);
         let (droop, sus) = (ride.droop(), ride.params());
         let law = envelope::calibrate(
@@ -146,7 +154,8 @@ impl RunningGear {
             rubble_radius: footprint_radius(pin_radius, column, face_offset, travel, PROBE_REACH),
             geometry,
             ride,
-            farthest_axle_m,
+            wheels,
+            wheel_probes_m,
             loop_pts,
             count: CONTACT_RESOLUTION.stations,
             travel_knots,
@@ -179,9 +188,14 @@ impl RunningGear {
         &self.ride
     }
 
-    /// The farthest an arm carries a road wheel's axle from its rest place (m).
-    pub(crate) fn farthest_axle_m(&self) -> f32 {
-        self.farthest_axle_m
+    /// The road wheel of `station` on `side`, as the views place it.
+    pub(crate) fn wheel(&self, side: Side, station: usize) -> &WheelParams {
+        &self.wheels.get(side)[station]
+    }
+
+    /// How far past the running gear's shapes the views' wheel probes read (m).
+    pub(crate) fn wheel_probes_m(&self) -> f32 {
+        self.wheel_probes_m
     }
 
     /// One side's force stations, as the contact pass reads them.
@@ -214,8 +228,8 @@ impl RunningGear {
         self.rubble_radius
     }
 
-    /// The measured ground face offset (m): pin line → the shoe's sole (`pin_to_outer`). The view's
-    /// wheel-probe reach adds it to the pin-line wheel radius — no mid-plate assumption.
+    /// The measured ground face offset (m): pin line → the shoe's sole (`pin_to_outer`), no mid-plate
+    /// assumption.
     pub(crate) fn face_offset(&self) -> f32 {
         self.params.face_offset
     }
