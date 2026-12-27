@@ -15,12 +15,12 @@ and tree comes from numpy's random numbers, the smoothing is scipy's and the pic
 another version may give another map.
 
 It writes `terrain_height.png`, `terrain_masks.png`, `level.json`, `prototypes.ron`,
-`derived/map_ui.png` and `derived/ploughing.png`, and prints what it placed. `boundary.ron`,
-`surface.ron` and `view/sky.ron` are authored by hand: it leaves them alone, and a folder without them
-is a fault. A drawing that cannot be built stops it before anything is written, with the entry at fault
-and the repair. It ends by running `check_map.py` on the folder, since nothing before that holds the map
-to the game's limits. Exits 1 on a drawing it refuses or a fault the check finds; the folder of a faulty
-map stays, to be looked at.
+`derived/map_ui.png`, `derived/ploughing.png` and `derived/ways.ron`, and prints what it placed.
+`boundary.ron`, `surface.ron` and `view/sky.ron` are authored by hand: it leaves them alone, and a
+folder without them is a fault. A drawing that cannot be built stops it before anything is written, with
+the entry at fault and the repair. It ends by running `check_map.py` on the folder, since nothing before
+that holds the map to the game's limits. Exits 1 on a drawing it refuses or a fault the check finds; the
+folder of a faulty map stays, to be looked at.
 """
 
 from __future__ import annotations

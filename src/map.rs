@@ -71,8 +71,8 @@ const BOUNDARY_FILE: &str = "boundary.ron";
 
 /// Map asset ownership (best practice): root files are authored inputs both binaries read,
 /// belonging in the content digest and server pack. `view/` holds authored client-only
-/// data; `derived/` holds generated client products (the UI map image, the ground's texture arrays
-/// [`crate::terrain_blend::PackMap`]). Neither client folder
+/// data; `derived/` holds generated client products (the UI map image, the roads' ruts, the ground's
+/// texture arrays [`crate::terrain_blend::PackMap`]). Neither client folder
 /// enters the digest or server pack. See `.agents/docs/design/map-surroundings.md`.
 const DERIVED_DIR: &str = "derived";
 

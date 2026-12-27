@@ -357,6 +357,7 @@ line = [
     [660, 551], [750, 566],
 ]
 half_width_m = 4.5
+passes = 3
 
 [[roads.road]]
 name = "village road"
@@ -365,6 +366,7 @@ line = [
     [-326, -166], [-300, -200], [-288, -280], [-262, -335], [-226, -372], [-180, -392],
 ]
 half_width_m = 4
+passes = 3
 
 [[roads.road]]
 name = "village to town"
@@ -373,6 +375,7 @@ line = [
     [-130, 492],
 ]
 half_width_m = 3.8
+passes = 3
 
 [[roads.road]]
 name = "lane"
@@ -381,16 +384,19 @@ line = [
     [190, -20], [248, 100], [256, 200], [228, 300], [166, 352], [128, 410], [110, 478],
 ]
 half_width_m = 3.6
+passes = 3
 
 [[roads.road]]
 name = "field track"
 line = [[-180, -392], [-120, -520], [-20, -680]]
 half_width_m = 3.2
+passes = 2
 
 [[roads.road]]
 name = "ridge track"
 line = [[-180, -392], [-138, -250], [-146, -80], [-110, 40], [10, 60], [80, 10]]
 half_width_m = 3.2
+passes = 2
 
 [[roads.road]]
 name = "north road"
@@ -400,26 +406,45 @@ line = [
     [504, 440], [488, 490],
 ]
 half_width_m = 3.6
+passes = 3
 
 [[roads.road]]
 name = "meadow track"
 line = [[435, 218], [520, 250], [640, 250], [750, 262]]
 half_width_m = 3.4
+passes = 2
 
 [[roads.road]]
 name = "upper west track"
 line = [[-499, -219], [-560, -200], [-660, -220], [-750, -210]]
 half_width_m = 3.4
+passes = 2
 
 [[roads.road]]
 name = "lower west track"
 line = [[-502, 70], [-560, 60], [-640, 55], [-750, 50]]
 half_width_m = 3.4
+passes = 2
 
 [[roads.road]]
 name = "hill track"
 line = [[0, 487], [24, 540], [90, 590], [190, 618], [250, 640], [236, 700], [150, 750]]
 half_width_m = 3.4
+passes = 2
+
+# The ruts that stand in the roads when a match begins: two for every one of a road's `passes`, 0 for
+# none. They are prints like a tank's own, laid by the game, and as deep as their ground lets them.
+[ruts]
+# The width of one, and from the middle of one to that of the other.
+tread_m = 0.35
+gauge_m = 2.4
+# A pass strays this far to a side of the road's middle, and from there toward another place in this
+# distance.
+wander_m = 0.4
+wander_over_m = 30
+# The pressure that pressed them, 255 kPa at the most. It stands in for the many carts and tanks that
+# deepen a rut, which the game has no law for.
+kpa = 255
 
 # ---- What stands on the land ----
 

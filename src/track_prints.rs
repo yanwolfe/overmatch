@@ -1,7 +1,7 @@
 //! Track prints in the ground (issue 125): cosmetic terrain marks, the view of where every shoe of
 //! every belt has rested. VIEW ONLY (ADR-0014): the ground's geometry, its collider, the oracle
 //! and the simulation are untouched, no print crosses the wire, and only a windowed client builds
-//! any of this. A late joiner misses the prints laid before it joined.
+//! any of this. A late joiner misses the prints that tanks laid before it joined.
 //!
 //! Design, alternatives and the numbers they rest on: `.agents/scratch/impact-feedback-2026-10-28/`
 //! (`track-prints-approaches.md` §4, `track-prints-ground-stamping.md` §1 and §4, and the
@@ -9,6 +9,8 @@
 //!
 //! # The pipeline
 //!
+//! 0. **The map's ruts** ([`ways`]). Every new pair of stores ([`LaidPrints`]) begins with what wheels
+//!    left in the map's roads before the match.
 //! 1. **The stamp** ([`stamp`]). Once a kind's look is made (`kind::look`), the underside of each
 //!    authored shoe its track lists is baked at full detail into a height-and-coverage stamp in its
 //!    canonical frame, then pooled to the near store's texel: one stamp a shoe ([`Shoes`]), and each
@@ -34,7 +36,7 @@
 //!
 //! # Entry points
 //!
-//! [`images`] and [`install`] are called where the ground's material is built
+//! [`lay`] and [`install`] are called where the ground's material is built
 //! (`world::spawn_environment`), which is the windowed heightmap world only; [`plugin`] is mounted
 //! by the track view (`track::view_plugin`), which only windowed clients compose. Every system is
 //! inert until [`TrackPrints`] exists.
@@ -46,6 +48,7 @@ mod store;
 #[cfg(feature = "dev_ui")]
 pub(crate) mod tuning;
 mod upload;
+mod ways;
 
 #[cfg(test)]
 use crate::track::rig_geom::ground_pressure_kpa;
@@ -78,6 +81,7 @@ use store::{
     WORLD_SIDE,
 };
 use upload::{PrintWrites, TileWrite};
+use ways::Ways;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -146,6 +150,8 @@ pub(crate) struct TrackPrints {
     world_image: Handle<Image>,
     material: Handle<TerrainMaterial>,
     law: PrintLaw,
+    /// What the stores of the next world begin with: `None` where the ground is not the map's own.
+    ways: Option<Ways>,
     shoes: Shoes,
     stores: PrintStores,
     tanks: HashMap<Entity, TankPrints>,
@@ -154,40 +160,47 @@ pub(crate) struct TrackPrints {
 }
 
 impl TrackPrints {
-    fn new(images: PrintImages, material: Handle<TerrainMaterial>, world_size_m: f32) -> Self {
+    fn new(laid: LaidPrints, material: Handle<TerrainMaterial>) -> Self {
         Self {
-            near_image: images.near,
-            world_image: images.world,
+            near_image: laid.near,
+            world_image: laid.world,
             material,
-            law: PrintLaw {
-                contact_m: print_appearance().contact_m.value,
-            },
-            shoes: Shoes::default(),
-            stores: PrintStores::new(world_size_m, WORLD_SIDE),
+            law: print_law(),
+            ways: laid.ways,
+            shoes: laid.shoes,
+            stores: laid.stores,
             tanks: HashMap::new(),
             told: None,
         }
     }
 }
 
-/// Construct empty print stores through the startup constructor. Fresh image identities also
-/// isolate pending render-world uploads: an old tile can only write an old, unbound image.
+fn print_law() -> PrintLaw {
+    PrintLaw {
+        contact_m: print_appearance().contact_m.value,
+    }
+}
+
+/// Lay the stores anew through the startup constructor: the map's ruts, and no tank's track. Fresh
+/// image identities also isolate pending render-world uploads: an old tile can only write an old,
+/// unbound image.
 pub(crate) fn reconstruct(world: &mut World) {
     let Some(old) = world.remove_resource::<TrackPrints>() else {
         return; // A composition without a drawn heightmap has no print stores.
     };
     let extent = world.resource::<HeightGrid>().world_size();
-    let fresh_images = images(&mut world.resource_mut::<Assets<Image>>());
+    let mut images = world.resource_mut::<Assets<Image>>();
+    let fresh = LaidPrints::new(&mut images, old.ways, extent);
     {
         let mut materials = world.resource_mut::<Assets<TerrainMaterial>>();
         let mut terrain = materials
             .get_mut(&old.material)
             .expect("the terrain retains the material its print stores were built for");
-        terrain.extension.prints_near = fresh_images.near.clone();
-        terrain.extension.prints_world = fresh_images.world.clone();
+        terrain.extension.prints_near = fresh.near.clone();
+        terrain.extension.prints_world = fresh.world.clone();
         terrain.extension.params.print_near = near_params(Vec2::ZERO);
     }
-    world.insert_resource(TrackPrints::new(fresh_images, old.material, extent));
+    world.insert_resource(TrackPrints::new(fresh, old.material));
     world.resource_mut::<PrintWrites>().0.clear();
 }
 
@@ -315,15 +328,58 @@ impl PrintDepths {
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ReliefOverride(pub(crate) TrackPrintRelief);
 
-/// The two images the ground's material reads the prints from.
-pub(crate) struct PrintImages {
+/// New stores with the map's ruts in them, and the two images the ground's material reads them from.
+pub(crate) struct LaidPrints {
     pub(crate) near: Handle<Image>,
     pub(crate) world: Handle<Image>,
+    ways: Option<Ways>,
+    shoes: Shoes,
+    stores: PrintStores,
 }
 
-/// A print store's GPU image: written only by [`upload`], so it is made without data, and zeroed by
-/// wgpu, which is the empty store.
-fn store_image(side: u32, format: TextureFormat, levels: u32) -> Image {
+impl LaidPrints {
+    /// The near store (`Rg8Unorm`, reach and bearing) begins empty and fills as it finds the eye
+    /// ([`follow_eye`]). The world layer (`R8Unorm`, coverage, full mip chain) begins whole: its ruts are
+    /// thousands of small tiles, and one texture's data costs less than as many writes.
+    fn new(images: &mut Assets<Image>, ways: Option<Ways>, world_size_m: f32) -> Self {
+        let mut shoes = Shoes::default();
+        let mut stores = PrintStores::new(world_size_m, WORLD_SIDE);
+        if let Some(ways) = &ways {
+            let started = Instant::now();
+            ways.lay(&mut shoes.stamps, &mut stores, &print_law());
+            info!(
+                "track prints: the ruts of the map's roads laid, {} stamps in {} ms MEASURED",
+                stores.log.len(),
+                started.elapsed().as_millis(),
+            );
+        }
+        let levels = stores.world.levels();
+        let world = Some(stores.world.take_whole());
+        Self {
+            near: images.add(store_image(NEAR_SIDE, TextureFormat::Rg8Unorm, 1, None)),
+            world: images.add(store_image(
+                WORLD_SIDE,
+                TextureFormat::R8Unorm,
+                levels,
+                world,
+            )),
+            ways,
+            shoes,
+            stores,
+        }
+    }
+}
+
+/// New prints for a world whose square is `world_size_m` a side, with the ruts of the played map's roads
+/// in them where the ground is that map's own ([`crate::ground_field::GroundField::is_the_maps`]).
+pub(crate) fn lay(images: &mut Assets<Image>, on_the_map: bool, world_size_m: f32) -> LaidPrints {
+    let ways = on_the_map.then(|| Ways::load(&crate::assets::asset_root(), world_size_m));
+    LaidPrints::new(images, ways, world_size_m)
+}
+
+/// A print store's GPU image, holding `data`, every level's texels in turn. Made without, it is zeroed by
+/// wgpu, which is the empty store. Written after that only by [`upload`].
+fn store_image(side: u32, format: TextureFormat, levels: u32, data: Option<Vec<u8>>) -> Image {
     let mut image = Image::new_uninit(
         Extent3d {
             width: side,
@@ -335,33 +391,21 @@ fn store_image(side: u32, format: TextureFormat, levels: u32) -> Image {
         RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_descriptor.mip_level_count = levels;
+    image.data = data;
     image
 }
 
-/// Make the two GPU images: the near store (`Rg8Unorm`, reach and bearing) and the world layer
-/// (`R8Unorm`, coverage, full mip chain).
-pub(crate) fn images(images: &mut Assets<Image>) -> PrintImages {
-    PrintImages {
-        near: images.add(store_image(NEAR_SIDE, TextureFormat::Rg8Unorm, 1)),
-        world: images.add(store_image(
-            WORLD_SIDE,
-            TextureFormat::R8Unorm,
-            WORLD_SIDE.ilog2() + 1,
-        )),
-    }
-}
-
-/// Start printing onto the map of side `world_size_m`, drawn through `material`, whose painted
-/// mask is shared with `field`, on the ground types of `ground`.
+/// Start printing over what is `laid` on the map of side `world_size_m`, drawn through `material`, whose
+/// painted mask is shared with `field`, on the ground types of `ground`.
 pub(crate) fn install(
     commands: &mut Commands,
-    images: PrintImages,
+    laid: LaidPrints,
     material: Handle<TerrainMaterial>,
     field: crate::ground_field::GroundField,
     world_size_m: f32,
     ground: GroundTypes,
 ) {
-    let prints = TrackPrints::new(images, material, world_size_m);
+    let prints = TrackPrints::new(laid, material);
     info!(
         "track prints: near store {NEAR_SIDE}² Rg8 over {NEAR_SPAN_M} m ({:.2} cm texels), world \
          layer {WORLD_SIDE}² R8 over {world_size_m} m ({:.1} cm texels, {} levels), {} ground types",
@@ -446,7 +490,7 @@ impl Shoes {
                     )
                 });
                 self.stamps.push(stamp);
-                u8::try_from(self.stamps.len() - 1).expect("the shipped tanks list at most 256 shoes")
+                u8::try_from(self.stamps.len() - 1).expect("the shipped tanks list at most 255 shoes")
             });
             worn.push(stamp);
         }
@@ -760,11 +804,13 @@ pub(crate) fn plugin(app: &mut App) {
 mod tests {
     use super::*;
 
-    /// A new construction has no print history, shoe memory or pending upload from the previous
-    /// world. Distinct GPU image identities prevent an extracted old tile resurrecting a rut.
-    /// Terrain rendering and belt sink both rely on this boundary.
+    /// A NEW WORLD HOLDS ITS MAP'S RUTS AND NOBODY'S TRACKS: no print, shoe memory or pending upload of
+    /// the world before. Distinct GPU image identities prevent an extracted old tile resurrecting a
+    /// track. Terrain rendering relies on this boundary, and the picture of the whole map on beginning
+    /// with the ruts, since nothing uploads them later. Mutant: the ruts are laid at startup alone, and
+    /// the second match's roads are bare.
     #[test]
-    fn a_fresh_world_constructs_empty_print_stores_and_new_gpu_images() {
+    fn a_fresh_world_holds_the_maps_ruts_and_nobodys_tracks() {
         // ASSUMED fixture dimensions, pressure and camera origin.
         let mut world = World::new();
         world.init_resource::<Assets<Image>>();
@@ -775,7 +821,11 @@ mod tests {
             3,
             crate::terrain_grid::FIXTURE_EXTENT,
         ));
-        let images = images(&mut world.resource_mut::<Assets<Image>>());
+        // FIXTURE: a way through the map's middle, along X.
+        let ways = Ways::fixture(&[&[[-8.0, 0.0], [8.0, 0.0]]]);
+        let size_m = crate::terrain_grid::FIXTURE_EXTENT.world_size_m;
+        let mut images = world.resource_mut::<Assets<Image>>();
+        let laid = LaidPrints::new(&mut images, Some(ways), size_m);
         let material = world
             .resource_mut::<Assets<TerrainMaterial>>()
             .add(TerrainMaterial {
@@ -794,11 +844,8 @@ mod tests {
                     terrain_shadow: default(),
                 },
             });
-        let mut prints = TrackPrints::new(
-            images,
-            material.clone(),
-            crate::terrain_grid::FIXTURE_EXTENT.world_size_m,
-        );
+        let mut prints = TrackPrints::new(laid, material.clone());
+        let ruts = prints.stores.log.len();
         let old_images = (prints.near_image.id(), prints.world_image.id());
         prints
             .shoes
@@ -808,11 +855,11 @@ mod tests {
         prints.stores.stamp(
             &StampEntry::new(
                 store::Placement {
-                    datum: Vec2::ZERO,
+                    datum: Vec2::new(0.0, 20.0),
                     yaw: 0.0,
                     lift: 0.0,
                     tilt: Vec2::ZERO,
-                    shoe: 0,
+                    shoe: 1,
                     mirrored: false,
                 },
                 1.0,
@@ -822,7 +869,32 @@ mod tests {
             &prints.law,
             &|_, _| 0.0,
         );
-        assert!(prints.stores.log.len() > 0);
+        // The coverage of the world layer's texel at world XZ, as the store counts it and as the image it
+        // was born with holds it.
+        let covered = |prints: &TrackPrints, images: &Assets<Image>, at: Vec2| {
+            let texel = ((at / size_m + 0.5) * WORLD_SIDE as f32).as_uvec2();
+            let drawn = images
+                .get(&prints.world_image)
+                .unwrap()
+                .data
+                .as_ref()
+                .unwrap();
+            (
+                prints.stores.world.coverage(0, texel.x, texel.y),
+                drawn[(texel.y * WORLD_SIDE + texel.x) as usize],
+            )
+        };
+        let (rut, track) = (Vec2::new(0.0, 1.2), Vec2::new(0.0, 20.0));
+        let images = world.resource::<Assets<Image>>();
+        let (counted, drawn) = covered(&prints, images, rut);
+        assert!(
+            counted > 0 && drawn == counted,
+            "{counted} counted, {drawn} drawn"
+        );
+        assert!(
+            covered(&prints, images, track).0 > 0,
+            "the tank has printed"
+        );
         let tank = world.spawn_empty().id();
         (prints.tanks).insert(tank, TankPrints::new(crate::kind::fixture()));
         prints.told = Some(Vec2::ONE);
@@ -837,8 +909,11 @@ mod tests {
         });
         reconstruct(&mut world);
         let fresh = world.resource::<TrackPrints>();
-        assert_eq!(fresh.stores.log.len(), 0);
-        assert!(fresh.shoes.stamps.is_empty() && fresh.tanks.is_empty() && fresh.told.is_none());
+        assert!(ruts > 0 && fresh.stores.log.len() == ruts);
+        let images = world.resource::<Assets<Image>>();
+        assert_eq!(covered(fresh, images, rut), (counted, counted));
+        assert_eq!(covered(fresh, images, track), (0, 0));
+        assert!(fresh.shoes.of_track.is_empty() && fresh.tanks.is_empty() && fresh.told.is_none());
         assert_ne!(old_images, (fresh.near_image.id(), fresh.world_image.id()));
         let terrain = world
             .resource::<Assets<TerrainMaterial>>()

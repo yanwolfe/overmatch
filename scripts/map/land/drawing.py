@@ -14,7 +14,7 @@ from typing import Annotated, NamedTuple, get_args, get_origin, get_type_hints
 
 import numpy as np
 
-from .plane import Walk, soften
+from .plane import Walk, lengths, soften
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "scripts/prop"))
@@ -26,6 +26,9 @@ GROUNDS = ("field", "grass", "road", "yard", "slope", "mud")
 # Resolution: metres of a road's and a stream's line in one piece.
 ROAD_PIECE_M = 4.0
 STREAM_PIECE_M = 8.0
+# Resolution: metres between two points of the line that wheels follow along a road, at the most: the
+# ruts are laid straight from point to point.
+WAY_PIECE_M = 2.0
 # A street or row starts and ends within this of its road or stream, metres: farther off is a slip
 # or another line.
 OFF_LINE_M = 25.0
@@ -48,6 +51,8 @@ Widths = Annotated[list[Above0], len, "a list of at least one number above 0"]
 Shares = Annotated[
     dict[str, Share], lambda s: math.isclose(sum(s.values()), 1), "shares that add up to 1"
 ]
+# A print holds a pressure in one byte of whole kilopascals (`src/track_prints/store.rs`).
+Pressure = Annotated[float, lambda n: 1 <= n <= 255, "a pressure from 1 to 255 kPa"]
 Side = Annotated[str, lambda s: s in ("both", "left", "right"), '"both", "left" or "right"']
 
 
@@ -149,17 +154,38 @@ class Ponds:
 
 
 @dataclass(frozen=True)
+class Road(Line):
+    passes: Whole
+
+
+@dataclass(frozen=True)
 class Roads:
     rounding_m: Above0
     climb_deg: Angle
     bank: Above0
     reach_m: Above0
     join_m: Above0
-    road: list[Line]
+    road: list[Road]
 
     def built(self, road):
         """The road's line as it is laid, its corners rounded."""
         return soften(road.line, ROAD_PIECE_M, self.rounding_m)
+
+    def way(self, road):
+        """The line that wheels follow along the road: as it is laid, in shorter pieces."""
+        line = soften(road.line, WAY_PIECE_M, self.rounding_m)
+        along = lengths(line)
+        even = np.linspace(0, along[-1], math.ceil(along[-1] / WAY_PIECE_M) + 1)
+        return np.stack([np.interp(even, along, column) for column in line.T], axis=1)
+
+
+@dataclass(frozen=True)
+class Ruts:
+    tread_m: Above0
+    gauge_m: Above0
+    wander_m: From0
+    wander_over_m: Above0
+    kpa: Pressure
 
 
 @dataclass(frozen=True)
@@ -403,6 +429,7 @@ class Drawing:
     streams: Streams
     ponds: Ponds
     roads: Roads
+    ruts: Ruts
     building_kinds: dict[str, BuildingKind]
     tree_kinds: dict[str, TreeKind]
     placing: Placing
@@ -434,6 +461,7 @@ def load(path):
     check_names(drawing)
     check_stretches(drawing)
     check_junctions(drawing)
+    check_ruts(drawing)
     return drawing
 
 
@@ -664,6 +692,24 @@ def check_junctions(drawing):
         if end.other.half_width_m < end.off_m < drawing.roads.reach_m
     ]
     refuse_all("roads", beside, "end each there, or farther off than roads.reach_m")
+
+
+def check_ruts(drawing):
+    """Two ruts lie side by side, and all of them on the bed of their road."""
+    ruts = drawing.ruts
+    need(
+        ruts.gauge_m > ruts.tread_m,
+        "ruts.gauge_m",
+        f"is {ruts.gauge_m:g}, which makes one rut of the two",
+        f"write more than the tread, {ruts.tread_m:g}",
+    )
+    reach_m = ruts.gauge_m / 2 + ruts.wander_m + ruts.tread_m / 2
+    beside = [
+        f'"{road.name}" is {road.half_width_m:g} m to a side'
+        for road in drawing.roads.road
+        if road.passes and road.half_width_m < reach_m
+    ]
+    refuse_all("ruts", beside, f"they reach {reach_m:g} m to a side: widen the bed, or lessen wander_m")
 
 
 def refuse_all(entry, faults, repair):

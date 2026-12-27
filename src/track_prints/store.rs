@@ -992,6 +992,25 @@ impl WorldStore {
         out
     }
 
+    /// The whole GPU copy, every level's texels in turn, finest first: a new texture's data. It leaves
+    /// nothing to upload.
+    pub(super) fn take_whole(&mut self) -> Vec<u8> {
+        let side = |level: u32| (self.side >> level) as usize;
+        let mut starts = vec![0];
+        for level in 0..self.levels() {
+            starts.push(starts[level as usize] + side(level) * side(level));
+        }
+        let (side, mut texels) = (self.side, vec![0; starts[self.levels() as usize]]);
+        for tile in self.take_uploads() {
+            let (width, at) = ((side >> tile.level) as usize, tile.origin.as_usizevec2());
+            let start = starts[tile.level as usize] + at.y * width + at.x;
+            for (row, data) in tile.data.chunks_exact(tile.size.x as usize).enumerate() {
+                texels[start + row * width..][..data.len()].copy_from_slice(data);
+            }
+        }
+        texels
+    }
+
     /// Rebuild `level`'s square of `tile` texels at `origin` from the level below: each texel the
     /// rounded mean of its four.
     fn rebuild(&mut self, level: u32, origin: UVec2, tile: u32) {

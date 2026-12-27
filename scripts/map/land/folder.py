@@ -15,13 +15,14 @@ from .paint import TEXELS
 HEIGHTS = "terrain_height.png"
 MASKS = "terrain_masks.png"
 PLOUGHING = "derived/ploughing.png"
+WAYS = "derived/ways.ron"
 #: A height's greatest value in the picture.
 FULL = 65535
 
 
 def write(folder, drawing, source, standing, painted, across):
-    """Writes the heights, the masks (`painted`), the way of the furrows (`across`), the objects, the kinds
-    and the player's map. `source` is the drawing's file name."""
+    """Writes the heights, the masks (`painted`), the way of the furrows (`across`), the objects, the kinds,
+    the ruts of the roads and the player's map. `source` is the drawing's file name."""
     heights = encode(standing.heights, drawing.map.height_span_m)
     (folder / "derived").mkdir(parents=True, exist_ok=True)
     Image.fromarray(heights).save(folder / HEIGHTS)
@@ -30,6 +31,7 @@ def write(folder, drawing, source, standing, painted, across):
     Image.fromarray(ploughing(across)).save(folder / PLOUGHING)
     (folder / "level.json").write_text(json.dumps(level(drawing, standing), indent=1))
     (folder / "prototypes.ron").write_text(prototypes(drawing, source))
+    (folder / WAYS).write_text(ways(drawing, source))
 
 
 def encode(heights, span):
@@ -114,5 +116,33 @@ def prototypes(drawing, source):
     rows = [
         f'    "{name}": Construction(asset: "{kind.construction}"),' for name, kind in kinds.items()
     ]
-    head = f"// Written by scripts/map/build_map.py from {source}: change the drawing, not this."
-    return "\n".join([head, "{", *rows, "}", ""])
+    return "\n".join([written_from(source), "{", *rows, "}", ""])
+
+
+def written_from(source):
+    return f"// Written by scripts/map/build_map.py from {source}: change the drawing, not this."
+
+
+def ways(drawing, source):
+    """Where wheels have run before the match, as `src/track_prints/ways.rs` lays them."""
+    ruts = drawing.ruts
+    lines = [
+        written_from(source),
+        "// The ruts that stand in the roads when a match begins: two along each way, for every pass that has",
+        "// gone along it. A way's points are world [x, z] in metres.",
+        "(",
+        f'    tread_m: ({ruts.tread_m}, Taste("road ruts: the width of one")),',
+        f'    gauge_m: ({ruts.gauge_m}, Taste("road ruts: from the middle of one to that of the other")),',
+        f'    wander_m: ({ruts.wander_m}, Taste("road ruts: how far a pass strays to a side of its way")),',
+        f'    wander_over_m: ({ruts.wander_over_m}, Taste("road ruts: the distance over which it strays from one side toward another")),',
+        f'    kpa: ({ruts.kpa}, StandIn("a print holds one pass of one pressure; many carts and tanks deepen a rut by a law the game does not have")),',
+        "    ways: [",
+    ]
+    for road in drawing.roads.road:
+        if road.passes:
+            points = ", ".join(f"({x:.2f}, {z:.2f})" for x, z in drawing.roads.way(road))
+            lines += [
+                f"        // {road.name}",
+                f'        (passes: ({road.passes}, Taste("road ruts: how many times wheels have gone along it")), points: [{points}]),',
+            ]
+    return "\n".join([*lines, "    ],", ")", ""])

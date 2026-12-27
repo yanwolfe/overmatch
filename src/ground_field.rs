@@ -54,6 +54,8 @@ pub struct GroundField {
     /// Each pack's ground, in the shader's slot order: the base pack, then the layers.
     slots: [ContactGround; 4],
     paint: Paint,
+    /// [`Self::is_the_maps`].
+    of_the_map: bool,
 }
 
 /// Whether a map paints this world's ground.
@@ -111,6 +113,7 @@ impl GroundField {
         Self {
             slots: Self::slots(table),
             paint: Paint::Unpainted,
+            of_the_map: false,
         }
     }
 
@@ -120,6 +123,7 @@ impl GroundField {
         Self {
             slots: [ground; 4],
             paint: Paint::Unpainted,
+            of_the_map: false,
         }
     }
 
@@ -137,6 +141,7 @@ impl GroundField {
                     .collect::<Vec<_>>()
                     .into(),
             },
+            of_the_map: false,
         }
     }
 
@@ -179,6 +184,7 @@ impl GroundField {
                 world_size_m,
                 texels: texels.into(),
             },
+            of_the_map: false,
         })
     }
 
@@ -199,7 +205,7 @@ impl GroundField {
                 path.display(),
             )
         });
-        let field = Self::painted(
+        let mut field = Self::painted(
             &bytes,
             manifest.masks_resolution,
             manifest.rows,
@@ -207,6 +213,7 @@ impl GroundField {
             table,
         )
         .unwrap_or_else(|err| panic!("ground field: {}: {err}", path.display()));
+        field.of_the_map = true;
         bevy::log::info!(
             "ground field: masks {}x{} decoded for the sim in {:.1} ms ({} KiB)",
             manifest.masks_resolution[0],
@@ -216,6 +223,13 @@ impl GroundField {
                 / 1024,
         );
         field
+    }
+
+    /// Whether this is the played map's own land, which [`Self::load_painted`] alone reads. A preset or
+    /// flattened grid is not, so what lies on the map's land, the ruts in its roads for one, does not lie
+    /// there.
+    pub(crate) fn is_the_maps(&self) -> bool {
+        self.of_the_map
     }
 
     /// Upload bytes in the file's row order for the shader's manifest mapping. The view
@@ -446,6 +460,10 @@ mod tests {
         );
         assert!(
             matches!(field.paint, Paint::Painted { size, .. } if size.to_array() == manifest.masks_resolution)
+        );
+        assert!(
+            field.is_the_maps(),
+            "the roads' ruts and the ponds are left out"
         );
     }
 }

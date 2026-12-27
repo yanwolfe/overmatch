@@ -91,7 +91,7 @@ Only rules the pieces below exercise.
 |---|---|---|---|
 | `assets/maps/<id>/` | authored data both binaries read: manifest, library, heightmap, masks, `boundary.ron`, `surface.ron` | folded | packed |
 | `assets/maps/<id>/view/` (new) | authored data only the client reads: `sky.ron`, `outland.ron` | not folded | excluded by one `-not -path 'assets/maps/*/view/*'` line, plus a line in the allowlist comment |
-| `assets/maps/<id>/derived/` | products we generate for the client: `map_ui.png`, the way of the furrows (`ploughing.png`), the ground's texture arrays (`ground_{diff,nor_gl,arm}.ktx2`) and the packs they are cut from (`ground_packs.txt`) | not folded | excluded (today) |
+| `assets/maps/<id>/derived/` | products we generate for the client: `map_ui.png`, the way of the furrows (`ploughing.png`), where wheels have run on the roads (`ways.ron`), the ground's texture arrays (`ground_{diff,nor_gl,arm}.ktx2`) and the packs they are cut from (`ground_packs.txt`) | not folded | excluded (today) |
 
 - A look edit then moves neither the protocol id nor the server.
 - Changing who reads a file means moving it between folders.

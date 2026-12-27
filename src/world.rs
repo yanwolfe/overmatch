@@ -327,7 +327,8 @@ pub(crate) fn spawn_environment(
             // The ground-type table every pack's print response is read from; the prints keep it
             // as a resource, the one the owner tunes live (`track_prints::tuning`).
             let ground = crate::ground_types::GroundTypes::load_shipped();
-            let prints = crate::track_prints::images(&mut images);
+            let prints =
+                crate::track_prints::lay(&mut images, field.is_the_maps(), map.extent.world_size_m);
             let material = terrain_materials.add(crate::terrain_blend::TerrainMaterial {
                 base: StandardMaterial {
                     // The shader multiplies this into every pack's roughness, so 1.0 passes the maps
