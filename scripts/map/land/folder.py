@@ -11,8 +11,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .drawing import REPO, WrongDrawing
-from .paint import TEXELS
+from .drawing import REPO, TEXELS, WrongDrawing
 from .straw import TONE_ONE
 
 LEVEL = "level.json"

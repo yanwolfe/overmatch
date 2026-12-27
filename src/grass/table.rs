@@ -158,10 +158,13 @@ pub(super) struct Land<'a> {
 impl Land<'_> {
     /// The table of this land, worked out on `pool`'s threads.
     pub(super) fn table(&self, pool: &TaskPool) -> Table {
-        let reach_m = self.spot_m() + self.look.bunches.reach_m.0.0;
+        let strays_m = 0.5 * f32::from(TILE_M) - self.look.bunches.reach_m.0.0;
         assert!(
-            reach_m <= 0.5 * f32::from(TILE_M),
-            "a tuft stands up to {reach_m} m from its spot, and a record reaches half a tile past its own"
+            self.spot_m() <= strays_m,
+            "straw: on a map of {} m a side a tuft strays farther than its record can say: draw the map no \
+             wider than {} m, or lessen bunches.reach_m in assets/terrain/tufts.ron",
+            self.grid.world_size(),
+            strays_m * self.spots as f32,
         );
         let rows = pool.scope(|scope| {
             for row in 0..self.tiles() {

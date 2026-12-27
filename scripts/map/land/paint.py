@@ -10,12 +10,9 @@ import numpy as np
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
-from .drawing import GROUNDS
+from .drawing import GROUNDS, TEXELS
 from .plane import clamp, fade
 
-#: Spots a side. The masks are stretched over the map, so this is about one to a ground cell; a
-#: finer picture would describe shape the ground does not have.
-TEXELS = 1024
 # Resolution, in grid steps: what is evened out before the slope is read, before a place is compared
 # with its hollow, and before a block's one way of ploughing is read off the hill.
 SLOPE_BLUR, HOLLOW_BLUR, PLOUGH_BLUR = 0.8, 4, 16
