@@ -1737,8 +1737,8 @@ fn declared_roles_resolve(
             // silenced and stood in for by itself.
             NodeRole::ShadowProxy if ballistic => Some("it is declared armour".to_string()),
             // The engine is heard from its origin.
-            NodeRole::Exhaust if node.transform.translation == Vec3::ZERO => {
-                Some("its origin is its parent's, not at the exhaust".to_string())
+            NodeRole::Exhaust if node.root_position == Vec3::ZERO => {
+                Some("its origin is the model's, not at the exhaust".to_string())
             }
             _ => None,
         };
@@ -3176,7 +3176,7 @@ mod tests {
         assert_eq!(findings[0].subject.name, "Shield");
     }
 
-    /// L2.ROLE_COHERENCE — an exporter that applies transforms leaves every origin at the hull's,
+    /// L2.ROLE_COHERENCE — an exporter that applies transforms leaves every origin at the model's,
     /// and the engine would sound from the tank's middle. The mutant takes any node for an exhaust.
     #[test]
     fn an_exhaust_without_a_place_of_its_own_is_refused() {

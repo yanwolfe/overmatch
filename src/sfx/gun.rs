@@ -92,7 +92,6 @@ impl Player<'_, '_> {
 #[derive(SystemParam)]
 pub(super) struct Hands<'w, 's> {
     clips: ResMut<'w, Clips>,
-    view: Res<'w, SightMode>,
     pub(super) rng: ResMut<'w, ViewRng>,
     time: Res<'w, Time>,
     commands: Commands<'w, 's>,
@@ -125,7 +124,7 @@ impl Hands<'_, '_> {
     /// A sound made inside the player's own `tank`, which goes along with it: heard from outside, it
     /// falls with distance as `placed` says.
     pub(super) fn play_aboard(&mut self, voice: Voice, tank: Entity, placed: SpatialBasicNode) {
-        let place = (ChildOf(tank), Transform::IDENTITY, own(placed, *self.view));
+        let place = (ChildOf(tank), Transform::IDENTITY, own(placed));
         let (after_s, sound) = (voice.after_s, self.sound(voice, place));
         self.when_due(after_s, move |world: &mut World| {
             // A tank that has left the battle took its sounds along.
@@ -294,7 +293,7 @@ fn on_shot(
         match voice.layer {
             Layer::Edge | Layer::Shot => {
                 let muzzle = Transform::from_translation(fire.origin);
-                hands.play(voice, (muzzle, own(law.placed(), *player.view)));
+                hands.play(voice, (muzzle, own(law.placed())));
             }
             // The land about the player answers from all sides, and a far gun's from over there.
             Layer::Land => hands.play(voice, sample_effects![around()]),

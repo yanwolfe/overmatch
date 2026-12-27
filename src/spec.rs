@@ -1547,7 +1547,8 @@ pub struct NodeReference<'a> {
 
 impl NodeRole {
     /// Whether a node in this role is posed rigidly, position and rotation only: by
-    /// `crate::tank::rig_world_pose`, or as the belt lays its shoes. Such a node and every ancestor
+    /// `crate::tank::rig_world_pose`, as the belt lays its shoes, or as the bake reads its
+    /// `root_position`. Such a node and every ancestor
     /// of it must be authored at unit scale, or the sim and the view disagree about the part.
     pub(crate) fn rigid_pose(self) -> bool {
         match self {

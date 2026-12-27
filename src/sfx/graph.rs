@@ -168,12 +168,12 @@ pub(super) fn plugin(app: &mut App) {
             (
                 set_volume.run_if(resource_changed::<Settings>),
                 take_seat.run_if(resource_changed::<SightMode>),
-                sit,
                 furnish_room.run_if(resource_exists::<Unfurnished>),
             ),
         )
-        // After every strike of the frame, so that the ear falls under the shot that struck it.
-        .add_systems(PostUpdate, hurt.run_if(resource_changed::<Ear>));
+        // After every strike of the frame, so that the ear falls under the shot that struck it, and
+        // after its last sound was started. The library plays them in `Last`.
+        .add_systems(PostUpdate, (hurt.run_if(resource_changed::<Ear>), sit));
 }
 
 fn lowpass(hz: f32) -> Filter {
@@ -327,10 +327,9 @@ pub(super) struct Own;
 
 /// What places a sound of the player's own tank: as `placed` says from outside, as wide as it was
 /// recorded, and around them while they sit in it.
-pub(super) fn own(placed: SpatialBasicNode, view: SightMode) -> impl Bundle {
+pub(super) fn own(placed: SpatialBasicNode) -> impl Bundle {
     let wide = SpatialBasicNode {
         downmix: false,
-        panning_threshold: own_leans(view),
         ..placed
     };
     sample_effects![(wide, Own)]
@@ -344,7 +343,8 @@ pub(super) fn own_leans(view: SightMode) -> f32 {
     }
 }
 
-/// A player who changes their view takes what already sounds with them.
+/// Each sound of the player's own tank leans as their view has it, one that began in another view
+/// too.
 fn sit(view: Res<SightMode>, mut sounding: Query<&mut SpatialBasicNode, With<Own>>) {
     for mut place in &mut sounding {
         let leans = own_leans(*view);
