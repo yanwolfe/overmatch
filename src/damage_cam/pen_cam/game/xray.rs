@@ -741,8 +741,8 @@ pub(super) fn forget_shown(_new: On<NewMatch>, mut state: ResMut<XRayState>) {
 /// ladder's scan — a glTF primitive the ladder has not scanned yet (it binds the primitive's rungs
 /// off the handle this would take), which the next frame looks at again; under
 /// [`SourceDetailOnly`] no ladder scans, and every primitive is dressed as it lands. Left as they
-/// are: the shadow ribbon (no camera draws it, and a copy of it in a mask would), a collision
-/// proxy, and the x-ray's own meshes.
+/// are: the shadow ribbon (no camera draws it, and a copy of it in a mask would), what only stands
+/// in for a part, and the x-ray's own meshes.
 #[expect(
     clippy::too_many_arguments,
     reason = "dresses one tank: the command sink, the tank, its kind and live state, the build, the material stores and the hierarchy and held reads are separate inputs"
@@ -763,7 +763,6 @@ fn dress(
         Mesh(&'a Mesh3d, Original),
         Belt(&'a Mesh3d, &'a Handle<BeltMaterial>, &'a MeshTag),
     }
-    let spec = kind.sheet();
     let potency = crew_face(kind).map(Potency::of_crew_face);
     let mut any = false;
     let mut skipped = false;
@@ -811,7 +810,7 @@ fn dress(
         let (names, tier, proxy) = view::chain_and_tier(
             entity,
             material_name,
-            spec,
+            kind,
             &scene.parents,
             |node| node == root,
             &scene.names,
