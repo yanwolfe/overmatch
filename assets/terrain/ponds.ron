@@ -10,5 +10,5 @@
         patch_m: (30.0, Taste("pond: calm places and ruffled ones; across one of each")),
         patchy: (0.8, Taste("pond: calm places and ruffled ones; the share of the slope they lose and gain")),
     ),
-    wade_m: (1.0, Taste("pond: the deepest water a tank may stand in")),
+    wade_m: (1.0, StandIn("a tank in water: neither its drag nor how deep each tank wades is in the game, so no map may hold deeper water than this")),
 )

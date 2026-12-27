@@ -313,19 +313,12 @@ on the shipped composition.
 - It is the same for every preset, because fog may not vary by preset (#159).
 - V also sets the outland's reach (§3.3), the clump band (§3.5) and the cloud fade (§3.4).
 
-| V | contrast kept at 600 m | at 1 km | at the map diagonal, 2.12 km | outland width 1.25·V |
-|---|---|---|---|---|
-| 3.5 km | 60 % | 42 % | 16 % | 4.4 km |
-| 5 km | 70 % | 55 % | 28 % | 6.3 km |
-| **8 km (default)** | **80 %** | **69 %** | **45 %** | **10 km** |
-| 12 km | 86 % | 78 % | 59 % | 15 km |
-| 15 km | 89 % | 82 % | 66 % | 19 km |
-
-DERIVED: e^(−2.996·d/V). Every sightline in the map keeps contrast above the 5 % threshold at any V
-above 2.12 km. The haze softens distance and never hides a tank: no abstract spotting (PRODUCT.md).
+The outland reaches 1.25·V: 10 km at the default, 8 km (DERIVED). Every sightline in the map keeps contrast
+above the 5 % threshold at any V above 2.12 km, the map's diagonal. The haze softens distance and never
+hides a tank: no abstract spotting (PRODUCT.md).
 
 **The playtest fork.** `.agents/scratch/playtest-forks/haze-visibility.md` holds the default, the
-alternatives and what settles them.
+alternatives with the contrast each leaves by distance, and what settles them.
 
 **VFX (L2c).** The billboard and trail fragments apply no fog
 (`assets/shaders/vfx_billboard.wgsl:51-52`, `vfx_trail.wgsl:38-39`). L2c applies the same factor
