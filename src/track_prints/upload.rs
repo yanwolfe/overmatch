@@ -124,7 +124,7 @@ mod tests {
             main.init_resource::<Assets<Image>>();
             let mut images = main.resource_mut::<Assets<Image>>();
             let [old, current] =
-                std::array::from_fn(|_| super::super::LaidPrints::new(&mut images, None, 64.0));
+                std::array::from_fn(|_| super::super::lay(&mut images, false, 64.0));
             let current_id = current.world.id();
             main.insert_resource(super::super::TrackPrints::new(current, Handle::default()));
             (old.near.id(), current_id)

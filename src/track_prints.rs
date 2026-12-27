@@ -9,8 +9,8 @@
 //!
 //! # The pipeline
 //!
-//! 0. **The map's ruts** ([`ways`]). Every new pair of stores ([`LaidPrints`]) begins with what wheels
-//!    left in the map's roads before the match.
+//! 0. **The map's ruts** ([`ways`]). What wheels left in the map's roads before the match is laid once,
+//!    at startup ([`lay`]), and the stores of every match begin as a copy of it ([`LaidPrints`]).
 //! 1. **The stamp** ([`stamp`]). Once a kind's look is made (`kind::look`), the underside of each
 //!    authored shoe its track lists is baked at full detail into a height-and-coverage stamp in its
 //!    canonical frame, then pooled to the near store's texel: one stamp a shoe ([`Shoes`]), and each
@@ -150,8 +150,8 @@ pub(crate) struct TrackPrints {
     world_image: Handle<Image>,
     material: Handle<TerrainMaterial>,
     law: PrintLaw,
-    /// What the stores of the next world begin with: `None` where the ground is not the map's own.
-    ways: Option<Ways>,
+    /// What the stores of every world begin as ([`LaidPrints`]).
+    ruts: PrintStores,
     shoes: Shoes,
     stores: PrintStores,
     tanks: HashMap<Entity, TankPrints>,
@@ -166,8 +166,8 @@ impl TrackPrints {
             world_image: laid.world,
             material,
             law: print_law(),
-            ways: laid.ways,
-            shoes: laid.shoes,
+            ruts: laid.ruts,
+            shoes: Shoes::default(),
             stores: laid.stores,
             tanks: HashMap::new(),
             told: None,
@@ -181,16 +181,20 @@ fn print_law() -> PrintLaw {
     }
 }
 
-/// Lay the stores anew through the startup constructor: the map's ruts, and no tank's track. Fresh
+/// Begin the stores anew through the startup constructor: the map's ruts, and no tank's track. Fresh
 /// image identities also isolate pending render-world uploads: an old tile can only write an old,
 /// unbound image.
 pub(crate) fn reconstruct(world: &mut World) {
     let Some(old) = world.remove_resource::<TrackPrints>() else {
         return; // A composition without a drawn heightmap has no print stores.
     };
-    let extent = world.resource::<HeightGrid>().world_size();
+    let started = Instant::now();
     let mut images = world.resource_mut::<Assets<Image>>();
-    let fresh = LaidPrints::new(&mut images, old.ways, extent);
+    let fresh = LaidPrints::new(&mut images, old.ruts);
+    info!(
+        "track prints: a new world's stores begun in {} ms MEASURED",
+        started.elapsed().as_millis()
+    );
     {
         let mut materials = world.resource_mut::<Assets<TerrainMaterial>>();
         let mut terrain = materials
@@ -329,12 +333,12 @@ impl PrintDepths {
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ReliefOverride(pub(crate) TrackPrintRelief);
 
-/// New stores with the map's ruts in them, and the two images the ground's material reads them from.
+/// One world's new stores and the two images the ground's material reads them from.
 pub(crate) struct LaidPrints {
     pub(crate) near: Handle<Image>,
     pub(crate) world: Handle<Image>,
-    ways: Option<Ways>,
-    shoes: Shoes,
+    /// The map's ruts and nothing else, no upload of theirs taken: what the next world begins as too.
+    ruts: PrintStores,
     stores: PrintStores,
 }
 
@@ -342,18 +346,8 @@ impl LaidPrints {
     /// The near store (`Rg8Unorm`, reach and bearing) begins empty and fills as it finds the eye
     /// ([`follow_eye`]). The world layer (`R8Unorm`, coverage, full mip chain) begins whole: its ruts are
     /// thousands of small tiles, and one texture's data costs less than as many writes.
-    fn new(images: &mut Assets<Image>, ways: Option<Ways>, world_size_m: f32) -> Self {
-        let mut shoes = Shoes::default();
-        let mut stores = PrintStores::new(world_size_m, WORLD_SIDE);
-        if let Some(ways) = &ways {
-            let started = Instant::now();
-            ways.lay(&mut shoes.stamps, &mut stores, &print_law());
-            info!(
-                "track prints: the ruts of the map's roads laid, {} stamps in {} ms MEASURED",
-                stores.log.len(),
-                started.elapsed().as_millis(),
-            );
-        }
+    fn new(images: &mut Assets<Image>, ruts: PrintStores) -> Self {
+        let mut stores = ruts.clone();
         let levels = stores.world.levels();
         let world = Some(stores.world.take_whole());
         Self {
@@ -364,8 +358,7 @@ impl LaidPrints {
                 levels,
                 world,
             )),
-            ways,
-            shoes,
+            ruts,
             stores,
         }
     }
@@ -373,9 +366,20 @@ impl LaidPrints {
 
 /// New prints for a world whose square is `world_size_m` a side, with the ruts of the played map's roads
 /// in them where the ground is that map's own ([`crate::ground_field::GroundField::is_the_maps`]).
+/// Pressing the ruts is the dear part, so it is done here alone, before a frame is drawn.
 pub(crate) fn lay(images: &mut Assets<Image>, on_the_map: bool, world_size_m: f32) -> LaidPrints {
-    let ways = on_the_map.then(|| Ways::load(&crate::assets::asset_root(), world_size_m));
-    LaidPrints::new(images, ways, world_size_m)
+    let started = Instant::now();
+    let mut ruts = PrintStores::new(world_size_m, WORLD_SIDE);
+    if on_the_map {
+        Ways::load(&crate::assets::asset_root(), world_size_m).lay(&mut ruts, &print_law());
+    }
+    let laid = LaidPrints::new(images, ruts);
+    info!(
+        "track prints: the ruts of the map's roads laid, {} stamps in {} ms MEASURED",
+        laid.ruts.log.len(),
+        started.elapsed().as_millis(),
+    );
+    laid
 }
 
 /// A print store's GPU image, holding `data`, every level's texels in turn. Made without, it is zeroed by
@@ -808,8 +812,8 @@ mod tests {
     /// A NEW WORLD HOLDS ITS MAP'S RUTS AND NOBODY'S TRACKS: no print, shoe memory or pending upload of
     /// the world before. Distinct GPU image identities prevent an extracted old tile resurrecting a
     /// track. Terrain rendering relies on this boundary, and the picture of the whole map on beginning
-    /// with the ruts, since nothing uploads them later. Mutant: the ruts are laid at startup alone, and
-    /// the second match's roads are bare.
+    /// with the ruts, since nothing uploads them later. Mutants: the ruts are drawn at startup alone, and
+    /// the second match's roads are bare; the next world begins as the last one ended, tracks and all.
     #[test]
     fn a_fresh_world_holds_the_maps_ruts_and_nobodys_tracks() {
         // ASSUMED fixture dimensions, pressure and camera origin.
@@ -817,16 +821,12 @@ mod tests {
         world.init_resource::<Assets<Image>>();
         world.init_resource::<Assets<TerrainMaterial>>();
         world.init_resource::<PrintWrites>();
-        world.insert_resource(HeightGrid::new(
-            vec![0.0; 9].into(),
-            3,
-            crate::terrain_grid::FIXTURE_EXTENT,
-        ));
         // FIXTURE: a way through the map's middle, along X.
-        let ways = Ways::fixture(&[&[[-8.0, 0.0], [8.0, 0.0]]]);
         let size_m = crate::terrain_grid::FIXTURE_EXTENT.world_size_m;
+        let mut ruts = PrintStores::new(size_m, WORLD_SIDE);
+        Ways::fixture(&[&[[-8.0, 0.0], [8.0, 0.0]]]).lay(&mut ruts, &print_law());
         let mut images = world.resource_mut::<Assets<Image>>();
-        let laid = LaidPrints::new(&mut images, Some(ways), size_m);
+        let laid = LaidPrints::new(&mut images, ruts);
         let material = world
             .resource_mut::<Assets<TerrainMaterial>>()
             .add(TerrainMaterial {
@@ -860,7 +860,7 @@ mod tests {
                     yaw: 0.0,
                     lift: 0.0,
                     tilt: Vec2::ZERO,
-                    shoe: 1,
+                    shoe: 0,
                     mirrored: false,
                 },
                 1.0,

@@ -492,14 +492,14 @@ fn deeper(at: IVec2, old: [u8; 2], new: [u8; 2], depth: TexelDepth) -> [u8; 2] {
 }
 
 /// Spatial stamp history, checkpointed on the global near raster ([module doc](self)).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct StampLog {
     count: usize,
     cells: HashMap<IVec2, LogCell>,
     active: Vec<IVec2>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct LogCell {
     checkpoint: Checkpoint,
     last: usize,
@@ -508,12 +508,13 @@ struct LogCell {
 
 /// Exclusive end of a row-major run, and its value. DERIVED: a cell has 16384 texels,
 /// so an end fits in u16. Raw storage bounds incompressible checkpoints to 32 KiB.
+#[derive(Clone)]
 struct Run {
     end: u16,
     value: [u8; 2],
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 enum Checkpoint {
     #[default]
     Empty,
@@ -682,6 +683,7 @@ pub(crate) struct Upload {
 
 /// The near store ([module doc](self)): which cells the GPU copy holds, which of their tiles wait
 /// for an upload, and where the GPU copy may still hold marks.
+#[derive(Clone)]
 pub(crate) struct NearStore {
     /// The window's low corner in global texels, a multiple of [`CELL`]; `None` before the first
     /// placement.
@@ -807,6 +809,7 @@ impl NearStore {
 }
 
 /// The world layer ([module doc](self)).
+#[derive(Clone)]
 pub(crate) struct WorldStore {
     side: u32,
     /// The world texel (along either axis) the near texel `near_min + k` falls in, or `u16::MAX`
@@ -1029,6 +1032,7 @@ impl WorldStore {
 
 /// The three stores together: every stamp goes through [`Self::stamp`], every frame's GPU writes
 /// come out of [`Self::take_uploads`].
+#[derive(Clone)]
 pub(crate) struct PrintStores {
     pub(crate) log: StampLog,
     pub(crate) near: NearStore,
@@ -1736,6 +1740,32 @@ mod tests {
             stores.take_uploads().is_empty(),
             "nothing new, nothing sent"
         );
+    }
+
+    /// A NEW TEXTURE'S DATA IS THE WHOLE LAYER, each level's texels where the GPU reads that level, and
+    /// nothing is left to send. The picture of the map from the first frame on relies on it. Mutant: a
+    /// level written at the place of the next, or over the one before.
+    #[test]
+    fn the_whole_layer_holds_every_level_at_its_place() {
+        let shoes = vec![ClearanceStamp::pooled(&sole(), NEAR_TEXEL_M)];
+        let side = 256; // FIXTURE DATA: a small map.
+        let mut stores = PrintStores::new(64.0, side);
+        for entry in scatter(Vec2::ZERO, 30.0, 3000, 3) {
+            stores.stamp(&entry, &shoes, &LAW, &hard);
+        }
+        let whole = stores.world.take_whole();
+        let mut texels = whole.iter();
+        for level in 0..stores.world.levels() {
+            let mut printed = false;
+            for (j, i) in (0..side >> level).flat_map(|j| (0..side >> level).map(move |i| (j, i))) {
+                let want = stores.world.coverage(level, i, j);
+                assert_eq!(texels.next(), Some(&want), "level {level}, ({i}, {j})");
+                printed |= want > 0;
+            }
+            assert!(printed, "level {level} shows the tracks");
+        }
+        assert!(texels.next().is_none(), "one texel for each");
+        assert!(stores.take_uploads().is_empty(), "nothing left to send");
     }
 
     /// Manual headless CPU measurement of contact, resampling, the press, history, the raster,

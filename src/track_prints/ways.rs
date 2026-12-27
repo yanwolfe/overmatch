@@ -17,13 +17,14 @@ use super::stamp::{self, ClearanceStamp};
 use super::store::{KPA_PER_UNIT, NEAR_TEXEL_M, Placement, PrintLaw, PrintStores, StampEntry};
 use crate::provenance::{Sourced, from_shipped_str};
 
-/// From one pressing of the tread to the next along the way, m. Resolution: ten near texels, so a
-/// texel is pressed once or twice a pass.
-const STEP_M: f32 = 0.5;
-/// The tread's length, m. Resolution: a fifth over the step, so that the outer rut of a bend closes while
-/// the bend's radius is five times that rut's distance from the way, or more. A straight tread this long
-/// strays 6 mm from a bend of 8 m, an eighth of a near texel.
-const PLATE_M: f32 = 0.6;
+/// From one pressing of the tread to the next along the way, m. Resolution: twenty near texels, so few
+/// texels are pressed twice in a pass, and a pass that strays 0.4 m over 30 m moves aside by less than one
+/// between two pressings.
+const STEP_M: f32 = 1.0;
+/// The tread's length, m. Resolution: a tenth over the step, so that the outer rut of a bend closes while
+/// the bend's radius is ten times that rut's distance from the way, or more. A straight tread this long
+/// strays 19 mm from a bend of 8 m, under half a near texel.
+const PLATE_M: f32 = 1.1;
 
 /// The file as written.
 #[derive(Deserialize)]
@@ -74,6 +75,13 @@ struct Point {
     ahead: Vec2,
     /// Metres along the line from its start.
     along: f32,
+}
+
+impl Point {
+    /// The place `right_m` to the right of the way here.
+    fn beside(&self, right_m: f32) -> Vec2 {
+        self.at + right_m * Vec2::new(-self.ahead.y, self.ahead.x)
+    }
 }
 
 impl Ways {
@@ -153,35 +161,28 @@ impl Ways {
         }
     }
 
-    /// Press every way's ruts into `stores`, with a tread of their own: the next of `shoes`.
-    pub(super) fn lay(
-        &self,
-        shoes: &mut Vec<ClearanceStamp>,
-        stores: &mut PrintStores,
-        law: &PrintLaw,
-    ) {
-        let shoe = u8::try_from(shoes.len()).expect("the ruts are laid before any tank's shoes");
-        shoes.push(self.tread());
+    /// Press every way's ruts into `stores`.
+    pub(super) fn lay(&self, stores: &mut PrintStores, law: &PrintLaw) {
+        let tread = [self.tread()];
         let crossing = |_: IVec2, _: [u8; 2]| -> f32 {
             unreachable!("one flat tread at one pressure leaves one mark, so no two marks cross")
         };
         for (index, way) in self.ways.iter().enumerate() {
             for point in way.steps() {
-                let right = Vec2::new(-point.ahead.y, point.ahead.x);
                 for pass in 0..way.passes {
                     let at = point.along / self.wander_over_m;
                     let strayed = self.wander_m * stray(index, pass, at);
                     for side in [-0.5, 0.5] {
                         let rut = Placement {
-                            datum: point.at + right * (strayed + side * self.gauge_m),
+                            datum: point.beside(strayed + side * self.gauge_m),
                             yaw: point.ahead.x.atan2(point.ahead.y),
                             lift: 0.0,
                             tilt: Vec2::ZERO,
-                            shoe,
+                            shoe: 0,
                             mirrored: false,
                         };
                         let entry = StampEntry::new(rut, 1.0, self.kpa);
-                        stores.stamp(&entry, shoes, law, &crossing);
+                        stores.stamp(&entry, &tread, law, &crossing);
                     }
                 }
             }
@@ -289,7 +290,7 @@ mod tests {
 
     fn laid(ways: &Ways) -> PrintStores {
         let mut stores = PrintStores::new(SIZE_M, SIDE);
-        ways.lay(&mut Vec::new(), &mut stores, &LAW);
+        ways.lay(&mut stores, &LAW);
         stores
     }
 
@@ -331,6 +332,30 @@ mod tests {
                 [18.5, 18.75, 21.0, 21.25],
                 "across the way along Z, at z = {z} m"
             );
+        }
+    }
+
+    /// THE PLAYED MAP'S RUTS ARE UNBROKEN: its file is admitted, and in every bend of its ways the rut
+    /// farthest out moves less from one pressing to the next than the tread is long. Mutant: a tread as
+    /// long as the step, which leaves a gap at each pressing.
+    #[test]
+    fn the_shipped_ways_are_laid_without_a_gap() {
+        let size_m = crate::map::tests::shipped_manifest().extent.world_size_m;
+        let shipped = Ways::load(&crate::map::tests::shipped_assets(), size_m);
+        assert!(!shipped.ways.is_empty());
+        let farthest_m = 0.5 * shipped.gauge_m + shipped.wander_m;
+        for (index, way) in shipped.ways.iter().enumerate() {
+            let steps: Vec<Point> = way.steps().collect();
+            for pair in steps.windows(2) {
+                for right_m in [-farthest_m, farthest_m] {
+                    let moved_m = pair[0].beside(right_m).distance(pair[1].beside(right_m));
+                    assert!(
+                        moved_m < PLATE_M,
+                        "way {index}, {} m along: a gap, {moved_m} m from the pressing before",
+                        pair[1].along
+                    );
+                }
+            }
         }
     }
 
