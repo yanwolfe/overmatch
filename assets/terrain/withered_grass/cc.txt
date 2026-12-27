@@ -8,3 +8,7 @@ px/m.
 ON THE MAP hreblyn: dead grass, the base, where the masks are silent. No file of its own ships from
 this folder: the pack is one slice of the map's `derived/ground_*.ktx2`, cut from the 4k masters by
 `scripts/encode-terrain-ktx2.sh ground`.
+
+CHANGED, not as downloaded: the scan's dark and light spots wider than a hand are taken off all three
+pictures (`scripts/visuals/even_scan.py`), as they would stand in rows on a meadow. Its mean and its grain
+are the scan's.

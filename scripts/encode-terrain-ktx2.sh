@@ -15,15 +15,15 @@
 #
 #   usage: scripts/encode-terrain-ktx2.sh [pack | ground ...]   (default: everything below)
 #   needs: basisu (brew install basis_universal), magick (only for 16-bit source normalization),
-#          python3 (reads the ground's packs from the played map's `surface.ron`)
+#          python3 (reads the ground's packs from the played map's `surface.ron`), uv (evens a scan)
 #
 # TWO CUTS, ONE CODEC POLICY. A pack named alone is cut as three standalone maps into its own
 # folder. `ground` cuts the SAME three map types as 2D ARRAYS holding the map's four packs, the base
 # and then the layers — one array per map type, because the ground material's texture slots are the
 # constraint: twelve separate bindings do not fit beside bevy's PBR bind group, three array bindings
-# do. A slice cannot be cut on its own. Run it when the packs of the map's `surface.ron`, or their
-# order, change: it leaves the names it cut in `ground_packs.txt` beside the arrays, and the game
-# refuses to start on others.
+# do. A slice cannot be cut on its own. Run it when the packs of the map's `surface.ron`, their order
+# or which of them grow straw change: it leaves the names it cut in `ground_packs.txt` beside the
+# arrays, and the game refuses to start on others.
 #
 #   pack                                res   source
 #   each of the ground's four           2048  4k  one slice of the ground's arrays
@@ -32,7 +32,10 @@
 #   concrete_floor_damaged_01           2048  4k  the Garage's floor (scripts/garage/parts.py)
 #   whitewashed_brick                   1024  2k  the Garage's walls (scripts/garage/parts.py)
 #
-# Every pack's albedo ships as Poly Haven's `diff`.
+# Every pack's albedo ships as Poly Haven's `diff`, and every pack as it was scanned but one kind: a ground
+# pack that grows straw (`pattern: Tufts`). How light and dark such ground lies is the map's own picture
+# (`derived/terrain_straw.png`), so the scan's marks come off it first (`scripts/visuals/even_scan.py`):
+# nothing else covers them, and they would stand in rows, one a repeat.
 #
 # A ground pack is cut at 2048²: a scan 1.3 to 2 m wide then has 1000 to 1600 texels a metre. A view
 # 1440 lines high and 45 degrees tall (the commander's, assets/ui/camera.ron) draws that many pixels a
@@ -52,14 +55,23 @@ CDN="https://dl.polyhaven.org/file/ph-assets/Textures"
 # The folder of the map the game plays, and its ground's packs from their owner, `surface.ron`, in the
 # order of the arrays' slices (`terrain_surface::TerrainSurface::packs`): the base, then the layers.
 MAP_DIR="assets/maps/$(sed -n 's/^pub(crate) const MAP_ID: &str = "\(.*\)";$/\1/p' src/map.rs)"
-GROUND_PACKS="$(python3 -I - "$MAP_DIR/surface.ron" <<'PY'
+ground_packs() {
+    python3 -I - "$MAP_DIR/surface.ron" "$1" <<'PY'
 import sys
 sys.path.insert(0, "scripts/prop")
 import ron
 surface = ron.load(sys.argv[1])
-print(" ".join(pack["pack"] for pack in [surface["base"], *surface["layers"]]))
+packs = [surface["base"], *surface["layers"]]
+if sys.argv[2] == "straw":
+    straw = [pack for pack in packs if pack["pattern"][0].name == "Tufts"]
+    print(" ".join("{}:{}".format(pack["pack"], pack["authored_m"][0]) for pack in straw))
+else:
+    print(" ".join(pack["pack"] for pack in packs))
 PY
-)"
+}
+GROUND_PACKS="$(ground_packs all)"
+# Those of them that grow straw, each as `pack:metres a side`.
+STRAW_PACKS="$(ground_packs straw)"
 GROUND_RES=2048
 
 # The packs cut as standalone maps, each as `pack:texels`: the scatter constructions' into
@@ -72,7 +84,7 @@ TARGETS="${*:-ground $(echo "$BUILDING_PACKS $GARAGE_PACKS" | sed 's/:[0-9]*//g'
 command -v basisu >/dev/null || { echo "need basisu: brew install basis_universal" >&2; exit 1; }
 mkdir -p "$SRC"
 
-# The texels of pack $1 in the list $2; fails for a pack the list does not hold.
+# What pack $1 stands with in the list $2, its texels or metres; fails for a pack the list does not hold.
 size_in() {
     for entry in $2; do
         if [ "${entry%:*}" = "$1" ]; then
@@ -126,6 +138,16 @@ stage_sources() {
     fetch "$1" arm png
     to_8bit "$(source_of "$1" nor_gl png)"
     to_8bit "$(source_of "$1" arm png)"
+}
+
+# The picture a ground slice is cut from. $1 = pack, $2 = map kind (albedo | nor_gl | arm), $3 = its master.
+ground_source() {
+    if metres="$(size_in "$1" "$STRAW_PACKS")"; then
+        uv run scripts/visuals/even_scan.py "$2" "$metres" "$3" "$SRC/$1_$2_even.png" >&2 || exit 1
+        echo "$SRC/$1_$2_even.png"
+    else
+        echo "$3"
+    fi
 }
 
 # Cut one KTX2. $1 = map kind (albedo | nor_gl | arm), $2 = side in texels, $3 = output path, rest
@@ -190,9 +212,12 @@ encode_ground() {
     arm_sources=""
     for pack in $GROUND_PACKS; do
         stage_sources "$pack"
-        albedo_sources="$albedo_sources $(source_of "$pack" diff jpg)"
-        nor_sources="$nor_sources $(source_of "$pack" nor_gl png)"
-        arm_sources="$arm_sources $(source_of "$pack" arm png)"
+        albedo="$(ground_source "$pack" albedo "$(source_of "$pack" diff jpg)")"
+        nor="$(ground_source "$pack" nor_gl "$(source_of "$pack" nor_gl png)")"
+        arm="$(ground_source "$pack" arm "$(source_of "$pack" arm png)")"
+        albedo_sources="$albedo_sources $albedo"
+        nor_sources="$nor_sources $nor"
+        arm_sources="$arm_sources $arm"
     done
     # No names while the arrays are being cut, so a run that stops half way leaves none that hold.
     : > "$out/ground_packs.txt"
