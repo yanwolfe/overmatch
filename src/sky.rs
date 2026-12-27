@@ -2,7 +2,8 @@
 //! `sun_light`, `sun_transform` and `level_ground_irradiance_lux` share one admitted sky;
 //! `spawn_sun` is called only behind the world's window guard. The environment is filtered once
 //! and shared by battlefield views, and those that paint their own background draw the sky
-//! ([`draw_sky`]) at the fill's one luminance. Each [`Bake`] holds the sky in world orientation
+//! ([`draw_sky`]) at the fill's one luminance. All of them are drawn at the sky file's exposure and
+//! curve ([`expose_battlefield_views`]). Each [`Bake`] holds the sky in world orientation
 //! ([`world_direction`]), so its glow lies on the side the key light comes from. See
 //! `.agents/docs/design/map-surroundings.md` for the design.
 
@@ -11,7 +12,8 @@ use std::{
     sync::{Arc, LazyLock, Mutex},
 };
 
-use bevy::camera::ClearColorConfig;
+use bevy::camera::{ClearColorConfig, Exposure};
+use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::Skybox;
 use bevy::pbr::generate::{
     GeneratorBindGroups, GeneratorPipelines, RenderEnvironmentMap, filtering_system,
@@ -62,7 +64,22 @@ struct Lighting {
     ground_linear: Sourced<[f32; 3]>,
     glow_exponent: Sourced<i32>,
     glow_strength: Sourced<f32>,
+    /// How bright the battlefield's light is drawn: an exposure value at ISO 100, one stop darker for
+    /// each one more.
+    exposure_ev100: Sourced<f32>,
+    /// How the last pass lays that light on the screen.
+    curve: Sourced<Curve>,
 }
+
+/// The curves a map can choose from. Each is a pipeline of the last pass.
+#[derive(Clone, Copy, Debug, Deserialize)]
+enum Curve {
+    TonyMcMapface,
+    /// Blender's, where the Garage is mounted and lays its table in (`garage::curve`). The offline
+    /// game, a direct connection and the sandbox have no Garage, and draw Bevy's own AgX.
+    AgX,
+}
+
 impl Lighting {
     fn load(path: &Path) -> Self {
         let text = std::fs::read_to_string(path).unwrap_or_else(|error| {
@@ -93,6 +110,9 @@ impl Lighting {
                 "sun_azimuth_deg",
                 "author a finite bearing in degrees",
             ));
+        }
+        if !data.exposure_ev100.0.is_finite() {
+            return Err(refuse("exposure_ev100", "author a finite exposure value"));
         }
         for (field, value) in [
             ("sun_illuminance_lux", data.sun_illuminance_lux.0),
@@ -127,6 +147,25 @@ impl Lighting {
             }
         }
         Ok(data)
+    }
+
+    fn exposure(&self) -> Exposure {
+        Exposure {
+            ev100: self.exposure_ev100.0,
+        }
+    }
+
+    fn curve(&self) -> Tonemapping {
+        match self.curve.0 {
+            Curve::TonyMcMapface => Tonemapping::TonyMcMapface,
+            Curve::AgX => Tonemapping::AgX,
+        }
+    }
+
+    /// Whether a view with these is drawn at this light's exposure and curve.
+    fn exposes(&self, exposure: Option<&Exposure>, curve: Option<&Tonemapping>) -> bool {
+        exposure.is_some_and(|own| own.ev100 == self.exposure().ev100)
+            && curve == Some(&self.curve())
     }
 }
 /// Resolution: shadow lookup offset suppresses numerical self-shadowing at grazing incidence.
@@ -404,6 +443,7 @@ pub(crate) fn plugin(app: &mut App) {
             )
                 .chain(),
             draw_sky,
+            expose_battlefield_views,
         ),
     );
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
@@ -472,19 +512,53 @@ fn light_battlefield_views(
     }
 }
 
-/// Whether every battlefield view has the sky's light, or goes without it by ablation; not before
-/// there is a view. The light is in the key of every pipeline the view draws with, so the warm-up
-/// waits for it.
+/// Draw every battlefield view at the map's exposure and through its curve, whatever it was spawned
+/// with: Bevy gives each `Camera3d` a default of both. A view whose profile draws no battlefield
+/// keeps its own.
+fn expose_battlefield_views(
+    mut commands: Commands,
+    views: Query<
+        (
+            Entity,
+            Option<&CameraProfile>,
+            Option<&Exposure>,
+            Option<&Tonemapping>,
+        ),
+        With<Camera3d>,
+    >,
+) {
+    for (view, profile, exposure, curve) in &views {
+        if draws_battlefield(profile) && !LIGHTING.exposes(exposure, curve) {
+            commands
+                .entity(view)
+                .insert((LIGHTING.exposure(), LIGHTING.curve()));
+        }
+    }
+}
+
+/// Whether every battlefield view has the sky's light, or goes without it by ablation, and the map's
+/// exposure and curve; not before there is a view. The light is in the key of every pipeline the view
+/// draws with, and the curve chooses its last pass's, so the warm-up waits for them.
 pub(crate) fn settled(
     ablate: Option<Res<crate::render_cost::Ablate>>,
-    views: Query<(Option<&CameraProfile>, Has<EnvironmentMapLight>), With<Camera3d>>,
+    views: Query<
+        (
+            Option<&CameraProfile>,
+            Has<EnvironmentMapLight>,
+            Option<&Exposure>,
+            Option<&Tonemapping>,
+        ),
+        With<Camera3d>,
+    >,
 ) -> bool {
     let unlit = ablate.is_some_and(|ablate| ablate.env_light);
     let mut views = views
         .iter()
-        .filter(|(profile, _)| draws_battlefield(*profile))
+        .filter(|(profile, ..)| draws_battlefield(*profile))
         .peekable();
-    views.peek().is_some() && views.all(|(_, lit)| lit || unlit)
+    views.peek().is_some()
+        && views
+            .all(|(_, lit, exposure, curve)| (lit || unlit) && LIGHTING.exposes(exposure, curve))
 }
 
 /// Whether a 3-D view draws the battlefield: a battlefield profile, or none (the armour
@@ -637,6 +711,8 @@ mod tests {
     ground_linear: ((0.1, 0.1, 0.1), Fixture("darker than the haze")),
     glow_exponent: (6, Fixture("a lobe with one peak")),
     glow_strength: (0.6, Fixture("a glow that shows")),
+    exposure_ev100: (12.0, Fixture("not Bevy's default")),
+    curve: (AgX, Fixture("not Bevy's default")),
 )"#;
 
     /// Client startup requires readable, admitted sky data; every refusal names its file,
@@ -673,11 +749,12 @@ mod tests {
     fn lighting_is_required_and_checked_before_play() {
         Lighting::load(&sky_path(&crate::map::tests::shipped_assets()));
         let admissible = SKY.replace("Fixture(", "Taste(");
-        let error = Lighting::parse(FILE, "()").unwrap_err();
-        assert!(
-            error.contains(FILE) && error.contains("sun_elevation_deg"),
-            "{error}"
-        );
+        Lighting::parse(FILE, &admissible).unwrap();
+        for row in admissible.lines().filter(|line| line.contains("Taste(")) {
+            let (field, _) = row.trim_start().split_once(':').expect("a row is a field");
+            let error = Lighting::parse(FILE, &admissible.replace(row, "")).unwrap_err();
+            assert!(error.contains(FILE) && error.contains(field), "{error}");
+        }
         for (field, value) in [
             ("sun_elevation_deg", "90.0"),
             ("sun_azimuth_deg", "NaN"),
@@ -687,6 +764,8 @@ mod tests {
             ("glow_exponent", "0"),
             ("glow_strength", "2.0"),
             ("sun_srgb", "(2.0, 0.0, 0.0)"),
+            ("exposure_ev100", "NaN"),
+            ("curve", "Reinhard"),
         ] {
             let text = admissible
                 .lines()
@@ -700,7 +779,9 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n");
             let error = Lighting::parse(FILE, &text).unwrap_err();
-            assert!(error.contains(FILE) && error.contains(field), "{error}");
+            // An unknown curve is refused by the name of its type.
+            let named = error.to_lowercase().contains(field);
+            assert!(error.contains(FILE) && named, "{error}");
         }
         let error = Lighting::parse(FILE, SKY).unwrap_err();
         assert!(
@@ -824,6 +905,47 @@ mod tests {
         }
     }
 
+    /// Every battlefield view is drawn at the map's exposure and through its curve, which every colour
+    /// on the map is chosen through, whatever the view was spawned with; one that draws a stage of its
+    /// own keeps its own. Mutants: values laid on every 3-D view, or only where one has none.
+    #[test]
+    fn a_battlefield_view_takes_the_maps_exposure_and_curve_and_the_garages_keeps_its_own() {
+        let look: Lighting = ron::from_str(SKY).unwrap();
+        assert_eq!(look.exposure().ev100, look.exposure_ev100.0);
+        assert_eq!(look.curve(), Tonemapping::AgX);
+
+        let own = || (Exposure { ev100: 3.0 }, Tonemapping::Reinhard); // Fixture: no map's.
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>().add_plugins(plugin);
+        let world = app.world_mut();
+        let sandbox = world.spawn(Camera3d::default()).id();
+        let commander = world
+            .spawn((
+                Camera3d::default(),
+                CameraProfile::BattlefieldThirdPerson,
+                own(),
+            ))
+            .id();
+        let garage = world
+            .spawn((Camera3d::default(), CameraProfile::Garage, own()))
+            .id();
+        app.update();
+
+        let drawn = |view: Entity| {
+            let view = app.world().entity(view);
+            let exposure = view.get::<Exposure>().map(|exposure| exposure.ev100);
+            (exposure, view.get::<Tonemapping>().copied())
+        };
+        for view in [sandbox, commander] {
+            assert_eq!(
+                drawn(view),
+                (Some(LIGHTING.exposure().ev100), Some(LIGHTING.curve()))
+            );
+        }
+        let (exposure, curve) = own();
+        assert_eq!(drawn(garage), (Some(exposure.ev100), Some(curve)));
+    }
+
     /// Where the light bake's glow lies, which every lit surface relies on: on the side the
     /// directional light comes from. For two sun bearings asymmetric about both world axes, the
     /// bake, read the way Bevy samples a cubemap, is brightest along the horizon at the sun's own
@@ -936,11 +1058,11 @@ mod tests {
         }
     }
 
-    /// The warm-up's rig waits for the light: one drawn before it builds pipelines no match draws
-    /// with, and leaves the match's own to it. A view that lights its own stage is not waited for,
-    /// and an ablated light never comes.
+    /// The warm-up's rig waits for the light and the curve: one drawn before them builds pipelines no
+    /// match draws with, and leaves the match's own to it. A view that lights its own stage is not
+    /// waited for, and an ablated light never comes.
     #[test]
-    fn the_sky_is_settled_once_every_battlefield_view_is_lit() {
+    fn the_sky_is_settled_once_every_battlefield_view_is_lit_and_exposed() {
         use bevy::ecs::system::RunSystemOnce;
 
         let mut world = World::new();
@@ -951,6 +1073,10 @@ mod tests {
             .spawn((Camera3d::default(), CameraProfile::BattlefieldThirdPerson))
             .id();
         assert!(!settled(&mut world), "an unlit view");
+        world
+            .entity_mut(view)
+            .insert((LIGHTING.exposure(), LIGHTING.curve()));
+        assert!(!settled(&mut world), "an exposed view, still unlit");
         world.init_resource::<crate::render_cost::Ablate>();
         world.resource_mut::<crate::render_cost::Ablate>().env_light = true;
         assert!(settled(&mut world), "no light is coming");
@@ -959,5 +1085,7 @@ mod tests {
             .entity_mut(view)
             .insert(EnvironmentMapLight::default());
         assert!(settled(&mut world));
+        world.entity_mut(view).insert(Tonemapping::None);
+        assert!(!settled(&mut world), "a curve that is not the map's");
     }
 }

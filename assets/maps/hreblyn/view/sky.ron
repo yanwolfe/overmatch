@@ -13,4 +13,6 @@
     ground_linear: ((0.10, 0.085, 0.07), Taste("battlefield lighting: ground linear")),
     glow_exponent: (6, Taste("battlefield lighting: glow exponent")),
     glow_strength: (0.6, Taste("battlefield lighting: glow strength")),
+    exposure_ev100: (9.7, Taste("battlefield lighting: exposure ev100")),
+    curve: (TonyMcMapface, Taste("battlefield lighting: tone curve")),
 )

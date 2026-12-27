@@ -1,10 +1,9 @@
 //! How the Garage's light becomes the screen's colours: Blender's AgX, which the owner approved the
-//! room and the yard through. Every other view keeps Bevy's default, which lifts the dark and holds
-//! colours stronger.
+//! room and the yard through. A battlefield view has its map's curve (`sky`).
 //!
 //! Bevy's `Tonemapping::AgX` is another AgX. It reads its curve from a table, so the Garage puts
-//! Blender's there, laid out as Bevy looks it up (`scripts/garage/curve.py`): no other view uses that
-//! method.
+//! Blender's there, laid out as Bevy looks it up (`scripts/garage/curve.py`). In a client that has
+//! the Garage, a map that names AgX is drawn through the same table.
 
 use bevy::camera::{Hdr, RenderTarget};
 use bevy::core_pipeline::tonemapping::{Tonemapping, TonemappingLuts};

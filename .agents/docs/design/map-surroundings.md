@@ -209,6 +209,10 @@ intensity (`sky::light_battlefield_views`).
 - L1b reports the drawn sky's luminance against the lit ground in frame 1. Raising the number also
   raises the fill; that is the settled trade.
 
+**Exposure and curve.** `exposure_ev100` and `curve` in the same file: every colour on the map is
+chosen through them, so every battlefield view carries both (`sky::expose_battlefield_views`), and a
+view with a stage of its own (the Garage, the pen cam) keeps its own.
+
 **Startup cost (ESTIMATE).** About 1.6 M radiance evaluations for the drawn bake, tens of ms before
 clouds. L4b splits it per face over `ComputeTaskPool` if it measures above one frame.
 
@@ -247,10 +251,9 @@ on the shipped composition.
 - Haze reaches 90 % at 0.77·V (DERIVED).
 
 **Fog colour.** `haze_linear × sky_intensity_cd_m2 × exposure`.
-- The view's `Exposure`, or `Exposure::default()` (EV100 9.7, `bevy_camera-0.20.1/src/camera.rs`)
-  when it has none; today no camera carries one.
+- The exposure is the sky file's (§3.1), as the views that carry the fog are drawn at it.
 - Bevy does not scale the fog's base colour by exposure (`render/fog.rs:70-110`), so the fog system
-  multiplies once, reading `Option<&Exposure>` as `vfx/muzzle.rs:426-438` does.
+  multiplies once.
 - DERIVED for today's rows: (0.51, 0.39, 0.25) linear.
 
 **Toward the sun: one unshadowed scattering law for sky and fog (L2b).**
