@@ -62,7 +62,7 @@ impl Overlay {
     pub(crate) const MATCH_ACTIONS_Z: i32 = Overlay::ConnectStatus.zindex() + 1;
 
     /// Optic surround with glass cut out (`sight::glass`) and its plates: below world labels, fixed HUD,
-    /// intent cursor and every overlay, so overlays cover it whole. Keep its rung here, like
+    /// aiming signs and every overlay, so overlays cover it whole. Keep its rung here, like
     /// [`Self::MENU_CONTENT_Z`], rather than in the consumer. Part of the view, not an overlay:
     /// no [`OverlayNode`], presence, input capture or scrim; the one-scrim rule never suppresses it.
     pub(crate) const SIGHT_FURNITURE_Z: i32 = -10;
@@ -70,8 +70,8 @@ impl Overlay {
     /// World-anchored labels sit above optic furniture and below every fixed HUD panel.
     pub(crate) const WORLD_LABEL_Z: i32 = Self::SIGHT_FURNITURE_Z + 1;
 
-    /// The arcs of the gun's load (`loading_hud::reticle`): over the glass and its black surround,
-    /// under every fixed HUD panel.
+    /// The aiming signs (`sight::signs`) and the arcs of the gun's load (`loading_hud::reticle`): over
+    /// the glass and its black surround, under every fixed HUD panel.
     pub(crate) const RETICLE_Z: i32 = Self::WORLD_LABEL_Z + 1;
 
     /// Fixed HUD panels share the ordinary UI rung; their labels cover world-anchored labels.

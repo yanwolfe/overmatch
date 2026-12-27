@@ -51,9 +51,9 @@ _Avoid_: piece, debris (both are server bodies)
 The instrument the gunner aims through, hung beside the bore: a lens, a round glass, the **mark** on it and a way of reading the range set. Each kind is a file, `assets/sights/<id>.ron`.
 _Avoid_: reticle, optic (the player's view through it)
 
-**Centre dot** (code: `CentreReticle`):
-The fixed dot at screen centre in third person: the camera's view direction. Where the player is *looking*.
-_Avoid_: sight, crosshair, cursor
+**Aiming signs** (code: `sight::signs`):
+What the screen says of the aim and the gun, in either view: a dot on the **aim point**, and the main **mark** of the tank's own **sight** for the gun, hollow while it comes and solid when it is there.
+_Avoid_: reticle (the load's arcs), crosshair, cursor
 
 **Aim point**:
 The point the gunner's **mark** is meant to lie on: picked through screen centre in third person, moved by the mouse in the optic. Intent — where we've told the gunner to aim, not where the gun points. Held in the hull's local frame, so a hold is a bearing off the tank (ADR-0001). It stays with the player: the wire carries the **gun's point** worked out from it.
@@ -72,7 +72,7 @@ The line straight down the barrel (the muzzle's forward direction); shells depar
 _Avoid_: gun line, muzzle direction
 
 **Bore point**:
-Where the bore axis currently meets the ground; what the green bore indicator marks. The gun's *reality*, as opposed to the aim point's intent.
+Where the **bore axis** first meets the ground, a wall or a tank. Short of the **aim point**, it blocks the gun, and the **aiming signs** strike the mark out there.
 _Avoid_: bore aim point
 
 **Target**:

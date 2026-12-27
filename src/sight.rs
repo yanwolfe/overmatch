@@ -10,6 +10,7 @@ pub(crate) mod instrument;
 pub(crate) mod look;
 mod plate;
 mod reticle;
+mod signs;
 
 use avian3d::prelude::SpatialQuery;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};

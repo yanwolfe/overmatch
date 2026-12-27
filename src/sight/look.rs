@@ -2,7 +2,7 @@
 
 use std::sync::LazyLock;
 
-use bevy::prelude::Color;
+use bevy::prelude::{Alpha, Color};
 use serde::Deserialize;
 
 use crate::provenance::{Sourced, from_shipped_str};
@@ -39,29 +39,119 @@ pub(crate) struct SightLook {
     pub(crate) optic_feather_fraction: Sourced<f32>,
     pub(crate) optic_surround_linear_rgba: Sourced<[f32; 4]>,
     marks_srgba: Sourced<[f32; 4]>,
-    /// How far from the mark the cursor's dot is gone, and is whole.
-    pub(crate) intent_fade_ui_px: Sourced<(f32, f32)>,
     view_surround_srgba: Sourced<[f32; 4]>,
     pub(crate) toast_seconds: Sourced<f32>,
     pub(crate) toast_top_percent: Sourced<f32>,
-    pub(crate) intent: DotLook,
-    pub(crate) centre: DotLook,
-    pub(crate) bore: DotLook,
-    pub(crate) aim: DotLook,
+    pub(crate) signs: SignsLook,
     pub(crate) view_prompt: LabelLook,
     pub(crate) toast: LabelLook,
 }
 
+/// The aiming signs (`sight::signs`).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DotLook {
-    pub(crate) diameter_ui_px: Sourced<f32>,
-    colour_srgba: Sourced<[f32; 4]>,
+pub(crate) struct SignsLook {
+    ink_srgba: Sourced<[f32; 4]>,
+    /// The signs beside the main ones are the ink at this opacity.
+    pale_opacity: Sourced<f32>,
+    refused_srgba: Sourced<[f32; 4]>,
+    /// Round every sign, so that it reads on any ground.
+    rim_srgba: Sourced<[f32; 4]>,
+    pub(crate) rim_ui_px: Sourced<f32>,
+    /// How wide the line of an open or hollow sign is.
+    pub(crate) line_ui_px: Sourced<f32>,
+    /// The aim's dot, across.
+    pub(crate) aim_ui_px: Sourced<f32>,
+    /// The dot in the view's middle while the player looks away from the aim, across.
+    pub(crate) middle_ui_px: Sourced<f32>,
+    /// The longer side of the gun's mark, whatever its shape.
+    pub(crate) mark_ui_px: Sourced<f32>,
+    /// The bar's length and width.
+    pub(crate) bar_ui_px: Sourced<(f32, f32)>,
+    /// A dash's length, and how far on the next one starts.
+    pub(crate) dashes_ui_px: Sourced<(f32, f32)>,
+    /// Between one sign and the next.
+    pub(crate) gap_ui_px: Sourced<f32>,
+    /// How far from the view's middle a gun off the screen is shown, at the reticle's full size.
+    pub(crate) edge_ui_px: Sourced<f32>,
+    /// How far from the glass's own mark the wanted place's sign is gone, and is whole.
+    pub(crate) fade_ui_px: Sourced<(f32, f32)>,
+    /// How near its rest the gun is there, and how far from it no longer is.
+    pub(crate) there_deg: Sourced<(f32, f32)>,
+    /// The bore is blocked where it ends within this share of the player's own distance to the aim.
+    pub(crate) blocked_share: Sourced<f32>,
 }
 
-impl DotLook {
-    pub(crate) fn colour(&self) -> Color {
-        colour(self.colour_srgba.0)
+impl SignsLook {
+    pub(crate) fn ink(&self) -> Color {
+        colour(self.ink_srgba.0)
+    }
+
+    pub(crate) fn pale(&self) -> Color {
+        self.ink().with_alpha(self.pale_opacity.0)
+    }
+
+    pub(crate) fn refused(&self) -> Color {
+        colour(self.refused_srgba.0)
+    }
+
+    pub(crate) fn rim(&self) -> Color {
+        colour(self.rim_srgba.0)
+    }
+
+    /// The open aim, across: a line round where the aim's dot would be.
+    pub(crate) fn open_aim_ui_px(&self) -> f32 {
+        self.aim_ui_px.0 + 2.0 * self.line_ui_px.0
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        // Each is two finite values, the first the smaller.
+        for (field, (less, more)) in [
+            ("signs.dashes_ui_px", self.dashes_ui_px.0),
+            ("signs.fade_ui_px", self.fade_ui_px.0),
+            ("signs.there_deg", self.there_deg.0),
+        ] {
+            if !(less > 0.0 && less < more && more.is_finite()) {
+                return Err(refuse(
+                    field,
+                    "author two finite positive values, the first the smaller",
+                ));
+            }
+        }
+        let (length, width) = self.bar_ui_px.0;
+        if !(width > 0.0 && width < length && length.is_finite()) {
+            return Err(refuse(
+                "signs.bar_ui_px",
+                "author a finite length and a smaller positive width",
+            ));
+        }
+        for (field, value) in [
+            ("signs.rim_ui_px", self.rim_ui_px.0),
+            ("signs.line_ui_px", self.line_ui_px.0),
+            ("signs.aim_ui_px", self.aim_ui_px.0),
+            ("signs.middle_ui_px", self.middle_ui_px.0),
+            ("signs.mark_ui_px", self.mark_ui_px.0),
+            ("signs.gap_ui_px", self.gap_ui_px.0),
+            ("signs.edge_ui_px", self.edge_ui_px.0),
+        ] {
+            positive(field, value)?;
+        }
+        for (field, value) in [
+            ("signs.pale_opacity", self.pale_opacity.0),
+            ("signs.blocked_share", self.blocked_share.0),
+        ] {
+            if !(value > 0.0 && value < 1.0) {
+                return Err(refuse(field, "author a share in (0, 1)"));
+            }
+        }
+        for (field, channels) in [
+            ("signs.ink_srgba", self.ink_srgba.0),
+            ("signs.refused_srgba", self.refused_srgba.0),
+            ("signs.rim_srgba", self.rim_srgba.0),
+        ] {
+            rgba(field, channels)?;
+        }
+        Ok(())
     }
 }
 
@@ -121,13 +211,7 @@ impl SightLook {
                 "author a share of the glass's radius in (0, 1)",
             ));
         }
-        let (gone, whole) = self.intent_fade_ui_px.0;
-        if !(gone >= 0.0 && gone < whole && whole.is_finite()) {
-            return Err(refuse(
-                "intent_fade_ui_px",
-                "author two finite distances, the first the nearer",
-            ));
-        }
+        self.signs.validate()?;
         for (field, value) in [
             ("toast_seconds", self.toast_seconds.0),
             ("lined_up_at_m", self.lined_up_at_m.0),
@@ -137,16 +221,10 @@ impl SightLook {
                 "mouse_sensitivity_per_fov",
                 self.mouse_sensitivity_per_fov.0,
             ),
-            ("intent.diameter_ui_px", self.intent.diameter_ui_px.0),
-            ("centre.diameter_ui_px", self.centre.diameter_ui_px.0),
-            ("bore.diameter_ui_px", self.bore.diameter_ui_px.0),
-            ("aim.diameter_ui_px", self.aim.diameter_ui_px.0),
             ("view_prompt.font_ui_px", self.view_prompt.font_ui_px.0),
             ("toast.font_ui_px", self.toast.font_ui_px.0),
         ] {
-            if !value.is_finite() || value <= 0.0 {
-                return Err(refuse(field, "author a finite positive value"));
-            }
+            positive(field, value)?;
         }
         if !self.toast_top_percent.0.is_finite()
             || !(0.0..=100.0).contains(&self.toast_top_percent.0)
@@ -163,22 +241,27 @@ impl SightLook {
                 self.optic_surround_linear_rgba.0,
             ),
             ("marks_srgba", self.marks_srgba.0),
-            ("intent.colour_srgba", self.intent.colour_srgba.0),
-            ("centre.colour_srgba", self.centre.colour_srgba.0),
-            ("bore.colour_srgba", self.bore.colour_srgba.0),
-            ("aim.colour_srgba", self.aim.colour_srgba.0),
             ("view_prompt.colour_srgba", self.view_prompt.colour_srgba.0),
             ("toast.colour_srgba", self.toast.colour_srgba.0),
         ] {
-            if channels
-                .iter()
-                .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
-            {
-                return Err(refuse(field, "author finite RGBA channels in [0, 1]"));
-            }
+            rgba(field, channels)?;
         }
         Ok(())
     }
+}
+
+fn positive(field: &str, value: f32) -> Result<(), String> {
+    if value.is_finite() && value > 0.0 {
+        return Ok(());
+    }
+    Err(refuse(field, "author a finite positive value"))
+}
+
+fn rgba(field: &str, channels: [f32; 4]) -> Result<(), String> {
+    if channels.iter().all(|value| (0.0..=1.0).contains(value)) {
+        return Ok(());
+    }
+    Err(refuse(field, "author finite RGBA channels in [0, 1]"))
 }
 
 fn refuse(field: &str, fix: &str) -> String {
@@ -204,14 +287,25 @@ mod tests {
             "optic_feather_fraction",
             "optic_surround_linear_rgba",
             "marks_srgba",
-            "intent_fade_ui_px",
             "view_surround_srgba",
             "toast_seconds",
             "toast_top_percent",
-            "intent",
-            "centre",
-            "bore",
-            "aim",
+            "ink_srgba",
+            "pale_opacity",
+            "refused_srgba",
+            "rim_srgba",
+            "rim_ui_px",
+            "line_ui_px",
+            "aim_ui_px",
+            "middle_ui_px",
+            "mark_ui_px",
+            "bar_ui_px",
+            "dashes_ui_px",
+            "gap_ui_px",
+            "edge_ui_px",
+            "fade_ui_px",
+            "there_deg",
+            "blocked_share",
             "view_prompt",
             "toast",
         ] {
@@ -232,7 +326,13 @@ mod tests {
             ("lined_up_at_m", "0.0"),
             ("optic_span_fraction", "0.0"),
             ("optic_feather_fraction", "0.0"),
-            ("intent_fade_ui_px", "(7.0, 2.0)"),
+            ("pale_opacity", "0.0"),
+            ("line_ui_px", "0.0"),
+            ("bar_ui_px", "(2.0, 7.0)"),
+            ("dashes_ui_px", "(3.0, 3.0)"),
+            ("fade_ui_px", "(7.0, 2.0)"),
+            ("there_deg", "(0.0, 0.5)"),
+            ("blocked_share", "1.0"),
             ("toast_seconds", "NaN"),
             ("toast_top_percent", "101.0"),
         ] {
@@ -251,10 +351,9 @@ mod tests {
             assert!(error.contains(FILE) && error.contains(field), "{error}");
         }
         for field in [
-            "intent",
-            "centre",
-            "bore",
-            "aim",
+            "ink_srgba",
+            "refused_srgba",
+            "rim_srgba",
             "view_prompt",
             "toast",
             "optic_surround_linear_rgba",
@@ -263,10 +362,9 @@ mod tests {
         ] {
             let mut data = SightLook::parse(DATA).unwrap();
             match field {
-                "intent" => data.intent.diameter_ui_px.0 = 0.0,
-                "centre" => data.centre.diameter_ui_px.0 = f32::NAN,
-                "bore" => data.bore.colour_srgba.0[0] = 2.0,
-                "aim" => data.aim.colour_srgba.0[0] = f32::NAN,
+                "ink_srgba" => data.signs.ink_srgba.0[0] = 2.0,
+                "refused_srgba" => data.signs.refused_srgba.0[0] = f32::NAN,
+                "rim_srgba" => data.signs.rim_srgba.0[3] = -1.0,
                 "view_prompt" => data.view_prompt.font_ui_px.0 = 0.0,
                 "toast" => data.toast.colour_srgba.0[0] = -1.0,
                 "view_surround_srgba" => data.view_surround_srgba.0[0] = -1.0,
