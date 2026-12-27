@@ -8,29 +8,26 @@
 // up to three colours (sRGB), the pattern's R, G and B coverage in that order, and the painted parts
 // it leaves alone beside the running gear (`unpatterned`, node names). `None` leaves the paint alone.
 //
-// The default here: Dunkelgelb overall, matte, with Olivgrün and Rotbraun stripes over it, the
-// scheme the 18 Feb 1943 order allowed field units to apply
-// (`.agents/scratch/tank-texturing/tiger-materials-2026-10-30.md`, Factory finish). Every colour is
-// a published approximation of a paint standard, not a measurement of a vehicle.
+// The default here: the two-colour "tropical" coat the factory laid on most Tigers until February
+// 1943, yellow-brown with patches of grey-green, about two parts to one
+// (`.agents/scratch/factory-and-field-paint-2026-12-26.md`). Every colour is a published
+// approximation of a paint standard, not a measurement of a vehicle; the traces found on Tiger 131
+// are of these two.
 (
     paint: (
-        colour: ("#9A8952", Measured("CLAIMED: RAL 7028 Dunkelgelb, the initial 1943 shade, as AK
-            Interactive's matched paint AK11318 is published (encycolorpedia.com/9a8952, read
-            2026-10-31). Its 'variant' AK11320 is #B59A58 and its 'Ausgabe 1944' AK11319 #B7A277; no
-            RAL-published sRGB for 7028 was found")),
+        colour: ("#887142", Measured("CLAIMED: RAL 8000, 'green brown', the wartime Gelbbraun, as
+            encycolorpedia.com/paints/ral gives it (read 2026-12-27); other charts have #89693F. The
+            modern swatch, not a wartime sample")),
         sheen: (0.1, Taste("livery surface appearance: ASSUMED: a matte military finish")),
     ),
     camouflage: Some((
-        pattern: "stripes",
-        metres_per_repeat: (4.0, Taste("livery surface appearance: ASSUMED: field-sprayed bands a
-            few tens of centimetres wide")),
+        pattern: "patches",
+        metres_per_repeat: (3.0, Taste("livery surface appearance: ASSUMED: sprayed patches of half a
+            metre to three metres, so that every face of a tank carries some")),
         colours: [
-            ("#4B573E", Measured("CLAIMED: RAL 6003 Olivgrün, RAL Classic sRGB approximation as
-                Wikipedia's 'List of RAL colours' gives it (read 2026-10-31); the modern swatch, not a
-                wartime sample")),
-            ("#44322D", Measured("CLAIMED: RAL 8017, RAL Classic 'Chocolate brown' (the wartime
-                Rotbraun's number), sRGB approximation as Wikipedia's 'List of RAL colours' gives it
-                (read 2026-10-31); the modern swatch, not a wartime sample")),
+            ("#746643", Measured("CLAIMED: RAL 7008, 'khaki grey', the wartime Graugruen, as
+                encycolorpedia.com/paints/ral gives it (read 2026-12-27); other charts have #745F3D.
+                The modern swatch, not a wartime sample")),
         ],
         // Painted in the factory's one colour: nobody sprays a pattern under a hull or on a clip.
         unpatterned: [

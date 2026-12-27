@@ -142,10 +142,9 @@ JSON, 2026-12-27).
 
 The early drum cupola was rolled, the later one cast (B); the model's cupola wears `RHA`.
 
-The default livery (`assets/tiger_1/tiger_1.livery.ron`): Dunkelgelb (RAL 7028) matte, with Olivgrün
-(RAL 6003) and Rotbraun (RAL 8017) stripes. Each colour is CLAIMED with its source in the file: no
-RAL-published sRGB exists for 7028, so its value is a paint maker's matched swatch, and 6003 and 8017
-are today's RAL Classic approximations, not wartime samples.
+The default livery (`assets/tiger_1/tiger_1.livery.ron`): the factory's two-colour coat of 1942,
+Gelbbraun (RAL 8000) matte with patches of Graugrün (RAL 7008), about two parts to one. Each colour is
+CLAIMED with its source in the file: today's RAL Classic approximations, not wartime samples.
 
 ## 5. The livery
 
@@ -155,9 +154,9 @@ to three colours, and the parts it leaves alone, `unpatterned`). A second livery
 code and no asset change.
 
 Patterns are shared: `assets/materials/camouflage/<pattern>.ktx2`, a linear RGB mask whose channels
-are the livery's colours' coverage, 0 where the paint shows. `stripes` is generated in-project
-(`scripts/visuals/camo_stripes.py`, fixed seed, tiling by construction); its look is ASSUMED, not a
-reconstruction of a documented scheme.
+are the livery's colours' coverage, 0 where the paint shows. `stripes` and `patches` are generated
+in-project (`scripts/visuals/camo_<pattern>.py`, fixed seed, tiling by construction); their look is
+ASSUMED, not a reconstruction of a documented scheme.
 
 **Per-player liveries later.** Players will choose camouflage, so a livery must one day replicate.
 Stage 1 builds nothing for it, and leaves this room: the livery is plain data the client reads, the

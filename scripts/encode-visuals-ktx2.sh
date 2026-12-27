@@ -14,7 +14,7 @@
 # ~/Downloads/overmatch-visuals-src) and reused when already there. Every pack is CC0; each visual's
 # folder carries a `cc.txt` naming its source.
 #
-#   usage: scripts/encode-visuals-ktx2.sh [visual | stripes | noise ...]   (default: everything below)
+#   usage: scripts/encode-visuals-ktx2.sh [visual | stripes | patches | noise ...]   (default: everything below)
 #   needs: basisu (brew install basis_universal), magick, unzip, python3 with numpy and Pillow
 #
 #   visual           source     pack        maps the pack ships
@@ -26,8 +26,9 @@
 # An ambientCG pack ships separate maps, so the ARM is packed here: R white (unoccluded: none of
 # these packs ships an AmbientOcclusion), G the pack's Roughness, B its Metalness.
 #
-# `stripes` is generated, not fetched: `scripts/visuals/camo_stripes.py` writes the pattern as a
-# linear RGB mask, one palette colour's coverage per channel, and it is cut like an ARM map.
+# `stripes` and `patches` are generated, not fetched: `scripts/visuals/camo_<pattern>.py` writes the
+# pattern as a linear RGB mask, one palette colour's coverage per channel, and it is cut like an ARM
+# map.
 # `noise` is generated too: `scripts/visuals/surface_noise.py` writes `surface_noise.ktx2` itself,
 # uncompressed, since block codecs have no third dimension.
 set -e
@@ -38,7 +39,7 @@ OUT="assets/materials/visuals"
 CAMO="assets/materials/camouflage"
 RES=1024
 
-ALL="rolled_steel cast_steel machined_steel track_steel stripes noise"
+ALL="rolled_steel cast_steel machined_steel track_steel stripes patches noise"
 TARGETS="${*:-$ALL}"
 
 for tool in basisu magick unzip python3; do
@@ -102,11 +103,11 @@ cut_acg() {
 }
 
 for target in $TARGETS; do
-    if [ "$target" = stripes ]; then
+    if [ "$target" = stripes ] || [ "$target" = patches ]; then
         mkdir -p "$CAMO"
-        python3 scripts/visuals/camo_stripes.py "$SRC/stripes.png"
-        encode arm "$SRC/stripes.png" "$CAMO/stripes.ktx2"
-        echo "ktx2  ▸ camouflage stripes — $(du -h "$CAMO/stripes.ktx2" | cut -f1)"
+        python3 "scripts/visuals/camo_$target.py" "$SRC/$target.png"
+        encode arm "$SRC/$target.png" "$CAMO/$target.ktx2"
+        echo "ktx2  ▸ camouflage $target — $(du -h "$CAMO/$target.ktx2" | cut -f1)"
         continue
     fi
     if [ "$target" = noise ]; then
