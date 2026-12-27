@@ -129,7 +129,7 @@ COVERAGE = {
         BUILD, "test_a_tampered_certificate_digest_refuses_at_the_certificate"
     ),
     "build.sim-not-derived": (
-        BUILD, "test_a_sim_artifact_that_hashes_right_and_is_not_the_strip_refuses"
+        BUILD, "test_a_sim_artifact_that_hashes_right_and_is_not_the_derived_one_refuses"
     ),
     "build.far-shapes-stale": (
         BUILD, "test_far_shapes_that_are_not_the_declared_ones_refuse"

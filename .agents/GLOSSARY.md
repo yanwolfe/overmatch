@@ -176,8 +176,8 @@ The per-tank record of what was measured — `view_glb_sha` + `sim_glb_sha`, `me
 _Avoid_: manifest (the retired global `lod_manifest.json` was one; a certificate is per tank)
 
 **Sim artifact** (`<id>.sim.glb`):
-A byte-strip of the certified view glb — LOD0 geometry and material names, no textures, no UVs, no rungs — so server and client walk identical accessor bytes by construction.
-_Avoid_: collision mesh, physics glb (it is the same bytes as the view artifact's LOD0, not a second authoring)
+The certified view glb's LOD0 triangles, bit for bit and in order, each position stored once, and the material names. Server and client walk this one file. How the view stores its vertices and what its materials look like moves no byte of it.
+_Avoid_: collision mesh, physics glb (its triangles are the view artifact's own, not a second authoring)
 
 ## Gunnery
 

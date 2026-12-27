@@ -18,7 +18,7 @@ WHAT `build` DOES, IN ORDER
 3. the far shapes the source declares, exported and measured by `scripts/tank/far_shapes.py` inside
    Blender. A part that declares none is drawn whole at every distance;
 4. those appended to the candidate as additional mesh records, the rungs — the view artifact;
-5. the byte-strip of that — the sim artifact;
+5. that one's near triangles, welded by position — the sim artifact;
 6. the four-field certificate;
 7. a STAGED publish: both binaries land, and the certificate last, so an interruption leaves a
    certificate naming bytes that are not there and every reader says so.
@@ -87,9 +87,8 @@ SIM_NOT_DERIVED = Check(
     id="build.sim-not-derived",
     stage=Stage.DERIVATION,
     severity=Severity.ERROR,
-    law="the sim artifact is the byte-strip of the certified view artifact — rung-0 geometry and "
-        "material names, no textures, no UVs, no rungs — and its geometry accessors carry the view "
-        "artifact's own bytes",
+    law="the sim artifact is what the build derives from the certified view artifact: its rung-0 "
+        "triangles, the same positions in the same order, and its material names",
 )
 
 
@@ -309,21 +308,21 @@ def verify(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
         if rebuilt != sim_blob:
             findings.append(finding(
                 SIM_NOT_DERIVED, Subject(SubjectKind.FILE, os.path.relpath(sim_path, root)),
-                "the sim artifact is {} byte(s) and the strip of the tracked view artifact is {} "
-                "byte(s)".format(len(sim_blob), len(rebuilt)),
+                "the sim artifact is {} byte(s) and the one derived from the tracked view artifact "
+                "is {} byte(s)".format(len(sim_blob), len(rebuilt)),
                 REBUILD,
             ))
         else:
-            view_geometry = TRIO.geometry_payloads(view_blob, cert["mesh_count"])
-            sim_geometry = TRIO.geometry_payloads(sim_blob, cert["mesh_count"])
+            view_triangles = TRIO.triangles(view_blob, cert["mesh_count"])
+            sim_triangles = TRIO.triangles(sim_blob, cert["mesh_count"])
             moved = sorted(
-                key for key in view_geometry
-                if view_geometry[key] != sim_geometry.get(key)
+                key for key in view_triangles
+                if view_triangles[key] != sim_triangles.get(key)
             )
             if moved:
                 findings.append(finding(
                     SIM_NOT_DERIVED, Subject(SubjectKind.FILE, os.path.relpath(sim_path, root)),
-                    "{} geometry accessor(s) hold different bytes on the two sides, the first "
+                    "{} primitive(s) hold different triangles on the two sides, the first "
                     "being {}".format(len(moved), moved[0]),
                     REBUILD,
                 ))
