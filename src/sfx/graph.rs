@@ -28,64 +28,51 @@ use crate::sight::SightMode;
 #[derive(PoolLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Hand;
 
-/// One sound that plays once: a piece of a gun's, of the loader's work, or the gearbox's.
-#[derive(PoolLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Layer {
-    /// The first milliseconds.
-    Edge,
-    /// A round going past.
-    Passing,
-    Shot,
-    Hull,
-    Land,
-    RunOut,
-    Breech,
-    Case,
-    GearChange,
-    Loader,
+/// The layers, each in one line: its name, how many of it sound at once, and its place in a [`Seat`].
+macro_rules! layers {
+    ($($(#[$doc:meta])* $layer:ident: $voices:literal, $seat:ident;)+) => {
+        /// One sound that plays once: a piece of a gun's, of the loader's work, or the gearbox's.
+        #[derive(PoolLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub(super) enum Layer {
+            $($(#[$doc])* $layer,)+
+        }
+
+        impl Layer {
+            const ALL: &[Self] = &[$(Self::$layer),+];
+
+            /// Resolution: how many of it sound at once, a bound on what a frame of sound costs. Past
+            /// it the one that has played longest gives way ([`starting_at`]), by then a tail under
+            /// all the others.
+            const fn voices(self) -> usize {
+                match self {
+                    $(Self::$layer => $voices,)+
+                }
+            }
+
+            fn through(self) -> Through {
+                match self {
+                    $(Self::$layer => |seat| seat.$seat,)+
+                }
+            }
+        }
+    };
 }
 
-impl Layer {
-    const ALL: [Self; 10] = [
-        Self::Edge,
-        Self::Passing,
-        Self::Shot,
-        Self::Hull,
-        Self::Land,
-        Self::RunOut,
-        Self::Breech,
-        Self::Case,
-        Self::GearChange,
-        Self::Loader,
-    ];
-
-    /// Resolution: how many of it sound at once, a bound on what a frame of sound costs. Past it
-    /// the one that has played longest gives way ([`starting_at`]), by then a tail under all the
-    /// others. Those of a shot, a passing round and the land hold every gun of a battle; the rest
-    /// are the player's own tank's.
-    const fn voices(self) -> usize {
-        match self {
-            Self::Edge | Self::Passing => 16,
-            Self::Shot => 32,
-            Self::Land => 24,
-            Self::Loader => 8,
-            Self::Hull | Self::RunOut | Self::Breech | Self::Case | Self::GearChange => 4,
-        }
-    }
-
-    fn through(self) -> Through {
-        match self {
-            Self::Edge | Self::Passing => |seat| seat.edge,
-            Self::Shot => |seat| seat.shot,
-            Self::Hull => |seat| seat.hull,
-            Self::Land => |seat| seat.land,
-            Self::RunOut => |seat| seat.run_out,
-            Self::Breech => |seat| seat.breech,
-            Self::Case => |seat| seat.case,
-            Self::GearChange => |seat| seat.gear_change,
-            Self::Loader => |seat| seat.loader,
-        }
-    }
+layers! {
+    // Every gun of a battle.
+    /// The first milliseconds.
+    Edge: 16, edge;
+    /// A round going past.
+    Passing: 16, edge;
+    Shot: 32, shot;
+    Land: 24, land;
+    // The player's own tank.
+    Hull: 4, hull;
+    RunOut: 4, run_out;
+    Breech: 4, breech;
+    Case: 4, case;
+    GearChange: 4, gear_change;
+    Loader: 8, loader;
 }
 
 /// What a seat lets through of one sound: dB, and the highest note in Hz.
@@ -268,7 +255,7 @@ fn build(mut commands: Commands) {
     };
     let edges = rounded(mix.edge_rounds_at.0);
     let bodies = rounded(mix.body_rounds_at.0);
-    for layer in Layer::ALL {
+    for &layer in Layer::ALL {
         let filter = commands.spawn(lowpass(OPEN_HZ)).id();
         match layer {
             Layer::Edge | Layer::Passing => commands.entity(filter).connect(edges),
@@ -477,7 +464,7 @@ mod tests {
     #[test]
     fn a_volley_stays_under_full_scale() {
         let mut studio = Studio::new(100);
-        for layer in Layer::ALL {
+        for &layer in Layer::ALL {
             for _ in 0..layer.voices() {
                 sound(&mut studio, layer, 4.0, 1.0);
             }
