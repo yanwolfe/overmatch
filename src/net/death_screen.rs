@@ -599,11 +599,11 @@ mod tests {
         });
         world.insert_resource(awaiting(true, 1000.0));
         world.spawn(BattleState {
-            number: 1,
             phase: BattlePhase::Results {
                 ends_at: crate::sim_tick::SimTick::new(100),
                 outcome: BattleOutcome::NoContest,
             },
+            ..default()
         });
         let own = world
             .spawn((

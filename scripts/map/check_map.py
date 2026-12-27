@@ -28,8 +28,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(REPO / "scripts/prop"))
 import ron  # noqa: E402
 
-# What a map's folder needs and `build_map.py` does not write.
-BY_HAND = "boundary.ron", "surface.ron", "view/sky.ron"
+# What a map's folder needs and `build_map.py` does not write, with a file in `view/sky/` for each sky that
+# `skies.ron` lists.
+BY_HAND = "boundary.ron", "surface.ron", "skies.ron"
 # Two objects' plans, m. Stricter than the load gate, which lets solids touch.
 APART_M = 0.01
 # How far ground under a building may leave its origin's height and still be called level, m.
@@ -158,7 +159,9 @@ def read_placed(folder, assets, level):
 
 
 def missing(folder):
-    for name in BY_HAND:
+    skies = folder / "skies.ron"
+    listed = ron.load(skies) if skies.is_file() else []
+    for name in *BY_HAND, *(f"view/sky/{sky}.ron" for sky in listed):
         if not (folder / name).is_file():
             yield f"{name} is not there; author it by hand, or copy another map's and change it"
 

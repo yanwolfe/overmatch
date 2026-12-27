@@ -3,8 +3,8 @@
 // client reads it, so no server has to match it.
 //
 // What a soil is stands with the map's packs (`surface.ron`: its colour, its pattern, how much water it
-// holds and snow it keeps), and how wet the match is and how much snow is left with its light
-// (`view/sky.ron`).
+// holds and snow it keeps), and how wet the match is and how much snow is left with its sky
+// (`view/sky/`).
 (
     patterns: (
         share: ((0.35, 0.8), Taste("ground pattern: the share of a ploughed or tufted ground at which its pattern starts and is whole, so it ends inside a pack's edge")),

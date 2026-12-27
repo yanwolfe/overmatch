@@ -790,6 +790,7 @@ impl Plugin for ClientPlugin {
         // a windowed root that mounts a ladder without it has a terrain layer that never reselects.
         app.add_plugins((
             view::plugin,
+            sky::plugin,
             geometry_lod::plugin,
             ballistics::view_plugin,
             // The broken constructions and their fallen pieces (view-only, ADR-0014).
@@ -865,7 +866,12 @@ impl Plugin for NetClientPlugin {
             track::view_plugin,
         ));
         // Both LOD ladders require `view`; see `ClientPlugin`.
-        app.add_plugins((view::plugin, geometry_lod::plugin, warm_up::plugin));
+        app.add_plugins((
+            view::plugin,
+            sky::plugin,
+            geometry_lod::plugin,
+            warm_up::plugin,
+        ));
         app.add_plugins((
             // The render half of ballistics (see `ClientPlugin`): the shell glb, the tracer streak
             // and hold visibility. `SimPlugin` mounts only the sim half.

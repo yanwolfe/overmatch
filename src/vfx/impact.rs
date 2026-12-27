@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 use crate::ballistics::{Impact, ImpactOutcome, ImpactSurface};
 use crate::rounds::{ImpactPreset, ImpactStyle};
+use crate::sky::{GroundLight, Sky};
 use crate::view::PlayerView;
 
 use super::ViewRng;
@@ -62,6 +63,8 @@ pub(super) struct ImpactAssets {
     powder_luts: BTreeMap<[u8; 3], Handle<Image>>,
     /// Hot contact and spark palette; compact sparks use the warmer `spark_lut`.
     hot_lut: Handle<Image>,
+    /// What lights a mass in the air: the sky's light on level ground.
+    pub(super) light: GroundLight,
 }
 
 #[cfg(test)]
@@ -80,6 +83,7 @@ impl ImpactAssets {
                 .into_iter()
                 .collect(),
             hot_lut: Handle::default(),
+            light: Sky::default().level_ground_light(),
         }
     }
 }
@@ -99,7 +103,7 @@ impl ImpactAssets {
                 frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
                 // Moderate sharpness for soft dissolve edges; look().dust_alpha overall.
                 fade: Vec4::new(0.0, look().dust_sharpness, 0.0, look().dust_alpha),
-                glow: Vec4::new(0.0, 0.0, soft_particle_depth(), mass_luminance()),
+                glow: Vec4::new(0.0, 0.0, soft_particle_depth(), mass_luminance(self.light)),
             },
             atlas: self.dust_atlas.clone(),
             lut: palette,
@@ -145,7 +149,7 @@ impl ImpactAssets {
             params: VfxParams {
                 frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
                 fade: Vec4::new(0.0, sharpness, 0.0, alpha),
-                glow: Vec4::new(0.0, 0.0, soft_particle_depth(), mass_luminance()),
+                glow: Vec4::new(0.0, 0.0, soft_particle_depth(), mass_luminance(self.light)),
             },
             atlas: self.dust_atlas.clone(),
             lut: palette,
@@ -172,7 +176,7 @@ impl ImpactAssets {
             params: VfxParams {
                 frame: Vec4::new(CLOD_CELL, 2.0, 2.0, 0.0),
                 fade: look().scar_fade,
-                glow: Vec4::new(0.0, 0.0, 0.0, mass_luminance()),
+                glow: Vec4::new(0.0, 0.0, 0.0, mass_luminance(self.light)),
             },
             atlas: self.dust_atlas.clone(),
             lut: palette,
@@ -187,7 +191,7 @@ impl ImpactAssets {
             params: VfxParams {
                 frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
                 fade: Vec4::new(0.0, look().ejecta_sharpness, 0.0, 1.0),
-                glow: Vec4::new(0.0, 0.0, 0.0, mass_luminance()),
+                glow: Vec4::new(0.0, 0.0, 0.0, mass_luminance(self.light)),
             },
             atlas: self.spark_atlas.clone(),
             lut: palette,
@@ -201,7 +205,7 @@ impl ImpactAssets {
             params: VfxParams {
                 frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
                 fade: Vec4::new(0.0, look().spall_sharpness, 0.0, alpha),
-                glow: Vec4::new(0.0, 0.0, soft_particle_depth(), mass_luminance()),
+                glow: Vec4::new(0.0, 0.0, soft_particle_depth(), mass_luminance(self.light)),
             },
             atlas: self.dust_atlas.clone(),
             lut: self.powder_lut(feedback),
@@ -257,8 +261,9 @@ impl ImpactAssets {
     }
 }
 
-fn setup_impact_assets(
+pub(super) fn setup_impact_assets(
     mut commands: Commands,
+    sky: Res<Sky>,
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
@@ -277,13 +282,14 @@ fn setup_impact_assets(
             x * (look().spark_heat.0 + look().spark_heat.1 * cool),
         )
     });
+    let light = sky.level_ground_light();
     let mut powder_luts = BTreeMap::new();
     for feedback in crate::substances::SubstanceRegistry::shipped_static().feedbacks() {
         powder_luts.entry(feedback.powder).or_insert_with(|| {
             let albedo = Vec3::from_array(feedback.powder_linear());
             gradient_lut(&mut images, |x, _| {
                 let shade = look().powder_luma.0 + look().powder_luma.1 * x;
-                (lit(albedo * shade), 0.0)
+                (lit(light, albedo * shade), 0.0)
             })
         });
     }
@@ -309,6 +315,7 @@ fn setup_impact_assets(
         spark_lut,
         powder_luts,
         hot_lut,
+        light,
     });
 }
 
@@ -1088,7 +1095,7 @@ mod tests {
         ] {
             let expected = match look.alpha_mode {
                 AlphaMode::Add => (1.0, 0.0),
-                _ => (0.0, mass_luminance()),
+                _ => (0.0, mass_luminance(Sky::default().level_ground_light())),
             };
             assert_eq!((look.params.glow.y, look.params.glow.w), expected);
         }
@@ -1150,12 +1157,12 @@ mod tests {
             let data = image.data.as_ref().unwrap();
             let texel = (image.texture_descriptor.size.width as usize - 1) * 4;
             let albedo = LinearRgba::from(Color::srgb_from_array(colour)).to_vec3();
-            let lit = albedo * crate::sky::level_ground_light().colour;
+            let lit = albedo * Sky::default().level_ground_light().colour;
             let expected = lit
                 .to_array()
                 .map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
             assert_eq!(&data[texel..texel + 3], &expected);
-            let light = crate::sky::level_ground_light().lux / std::f32::consts::PI;
+            let light = Sky::default().level_ground_light().lux / std::f32::consts::PI;
             assert_eq!(billboard.lanes.glow.w, light);
         }
     }
@@ -1668,7 +1675,7 @@ mod tests {
                 .expect("a layered soil strike leaves one scar");
             let billboard = app.world().get::<Billboard>(scar).expect("a live scar");
             assert_eq!(billboard.lanes.fade.w, look().scar_fade.w * amount);
-            let light = crate::sky::level_ground_light().lux / std::f32::consts::PI;
+            let light = Sky::default().level_ground_light().lux / std::f32::consts::PI;
             assert_eq!(billboard.lanes.glow.w, light * look().scar_shade);
             assert_eq!(
                 billboard.lanes.glow.z, 0.0,

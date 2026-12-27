@@ -1,0 +1,28 @@
+// The skies this map is fought under, each the light and the weather of a whole match. A server draws the
+// first match's, and every match after it takes the next in this list (`src/sky/listed.rs`). A name is a file
+// in `view/sky/`.
+//
+// Both sides of a match read this list and the map's digest covers it: change it, and only a server with the
+// same list lets you in. What a sky looks like is the client's alone.
+//
+// How a sky is set, in this order:
+//
+// 1. The hour and the cover: how high the sun stands, h, and whether the sky is clear or overcast.
+//
+// 2. The light that such an hour gives, lux, by the IES's daylight formulas:
+//      the sun, on a face turned to it    127,500 exp(-c / sin h)    c = 0.21 clear, 0.80 partly cloudy
+//      the sky, on level ground           800 + 15,500 sqrt(sin h)   clear
+//                                         300 + 21,000 sin h         overcast
+//    `sun_illuminance_lux` is stated before the sun's colour takes its share: the first formula over the
+//    luminance of `sun_srgb` made linear.
+//
+// 3. The sky's colours, each channel a share from 0 to 1. At an intensity of 1 they give level ground
+//      2 pi (haze / 10 + 2 zenith / 5) + W strength (glow / 10 - haze / 30 - zenith / 15)
+//    where W is 5 pi / 16 for a glow of exponent 6. The second formula over the luminance of that sum
+//    (0.2126 red + 0.7152 green + 0.0722 blue) is `sky_intensity_cd_m2`.
+//
+// 4. The exposure last, by eye, on a picture of the map.
+//
+// A low sun stands to the south-east or the north-west of the land, so that neither of two sides that meet
+// between the south-west and the north-east looks into it.
+["low_sun_after_rain", "grey_noon", "dusk"]

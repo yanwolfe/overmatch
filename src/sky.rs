@@ -1,16 +1,17 @@
-//! Client-only, per-map sky admission, sun and analytic environment light.
-//! `sun_light`, `sun_transform` and `level_ground_light` share one admitted sky, whose file says how a
-//! light is set; `spawn_sun` is called only behind the world's window guard. The environment is filtered
-//! once and shared by battlefield views, and those that paint their own background draw the sky
-//! ([`draw_sky`]) at the fill's one luminance. All of them are drawn at the sky file's exposure and
-//! contrast ([`expose_battlefield_views`]), through its haze ([`haze_battlefield_views`]). What the
-//! weather left on the ground comes with the light ([`ground_weather`]). Each
-//! [`Bake`] holds the sky in world orientation ([`world_direction`]), so its glow lies on the side
-//! the key light comes from. See `.agents/docs/design/map-surroundings.md` for the design.
+//! The match's sky: its sun, the analytic environment light, and what the weather left on the ground.
+//! A map lists several ([`listed`], both sides); how each looks is the client's, and the world is drawn
+//! under one, [`Sky`]. A network client's follows its Battle (`world::relight`).
+//!
+//! The environment is filtered once a sky and shared by battlefield views, and those that paint their own
+//! background draw the sky ([`draw_sky`]) at the fill's one luminance. All of them are drawn at the sky
+//! file's exposure and contrast ([`expose_battlefield_views`]), through its haze
+//! ([`haze_battlefield_views`]). Each [`Bake`] holds the sky in world orientation ([`world_direction`]), so
+//! its glow lies on the side the key light comes from. See `.agents/docs/design/map-surroundings.md` for
+//! the design.
 
 use std::{
     f32::consts::{PI, TAU},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, LazyLock, Mutex},
 };
 
@@ -31,14 +32,165 @@ use serde::Deserialize;
 use crate::checked::Positive;
 use crate::curve::{self, CURVE};
 use crate::provenance::{Sourced, from_shipped_str};
-use crate::render_policy::CameraProfile;
+use crate::render_policy::{CameraProfile, LightProfile};
 
-static LIGHTING: LazyLock<Lighting> =
-    LazyLock::new(|| Lighting::load(&sky_path(&crate::assets::asset_root())));
+pub(crate) mod listed;
+use listed::SkyTurn;
 
-/// The selected map's sky file.
-fn sky_path(root: &Path) -> PathBuf {
-    crate::map::map_dir(root).join("view/sky.ron")
+/// Every sky the map lists, in its order. All are read when the first is asked for, so a bad one is
+/// refused before play whichever a match picks.
+static SKIES: LazyLock<Vec<Admitted>> = LazyLock::new(|| load(&crate::assets::asset_root()));
+
+fn load(root: &Path) -> Vec<Admitted> {
+    let folder = crate::map::map_dir(root).join("view/sky");
+    let sky = |name| Lighting::load(&folder.join(name).with_extension("ron")).admitted(name);
+    (listed::names().iter())
+        .map(|name| sky(name.as_str()))
+        .collect()
+}
+
+/// A sky with what follows from it alone.
+struct Admitted {
+    name: &'static str,
+    look: Lighting,
+    toward_sun: Vec3,
+    land: LandLight,
+    level_ground: GroundLight,
+}
+
+/// The sky the world is drawn under, one of its map's.
+#[derive(Resource, Clone, Copy)]
+pub(crate) struct Sky(&'static Admitted);
+
+impl PartialEq for Sky {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.0, other.0)
+    }
+}
+
+/// A client's before it has a Battle, and an offline run's: the one a capture plan names, else the first
+/// listed.
+impl Default for Sky {
+    fn default() -> Self {
+        Self::of(SkyTurn::asked().unwrap_or(SkyTurn::FIRST))
+    }
+}
+
+impl Sky {
+    /// The sky of a Battle fought under `turn`.
+    pub(crate) fn of(turn: SkyTurn) -> Self {
+        Self(&SKIES[turn.place()])
+    }
+
+    /// As its map lists it.
+    pub(crate) fn name(self) -> &'static str {
+        self.0.name
+    }
+
+    /// Unit vector pointing FROM the scene TOWARD the sun: the one direction the key light and the sky it
+    /// is baked into share.
+    pub(crate) fn toward_sun(self) -> Vec3 {
+        self.0.toward_sun
+    }
+
+    /// What the weather left on the ground.
+    pub(crate) fn ground_weather(self) -> GroundWeather {
+        self.0.look.ground_weather()
+    }
+
+    /// The light on open land.
+    pub(crate) fn land_light(self) -> LandLight {
+        self.0.land
+    }
+
+    /// The light on level ground, which a lit view-only mass shares with the ground it rose from.
+    pub(crate) fn level_ground_light(self) -> GroundLight {
+        self.0.level_ground
+    }
+
+    /// The sun as ONE definition, so the armor sandbox's overlay-layer copy
+    /// (`sandbox::spawn_overlay_light`) cannot drift from the light the world actually uses. Shadow
+    /// casting is the caller's call — the overlay light must not cast.
+    pub(crate) fn sun_light(self) -> DirectionalLight {
+        DirectionalLight {
+            color: Color::srgb_from_array(self.0.look.sun_srgb.0),
+            illuminance: self.0.look.sun_illuminance_lux.0,
+            shadow_normal_bias: SUN_SHADOW_NORMAL_BIAS,
+            ..default()
+        }
+    }
+
+    /// Where the sun sits. Only the ROTATION reaches the shader — bevy fits the shadow cascades around the
+    /// camera, not around the light's position — so the authored stand-off is purely so the entity reads
+    /// sensibly in debug views.
+    pub(crate) fn sun_transform(self) -> Transform {
+        Transform::from_translation(self.toward_sun() * self.0.look.sun_debug_distance_m.0)
+            .looking_at(Vec3::ZERO, Vec3::Y)
+    }
+
+    fn bake(self, bake: Bake) -> Image {
+        bake_cubemap(&self.0.look, self.toward_sun(), bake)
+    }
+
+    /// Both of its cube maps.
+    pub(crate) fn cube_maps(self) -> CubeMaps {
+        CubeMaps {
+            light: self.bake(Bake::Light),
+            drawn: self.bake(Bake::Drawn),
+        }
+    }
+
+    /// What filters the sky's light out of `source`, its [`Bake::Light`].
+    fn filter(self, source: Handle<Image>) -> impl Bundle {
+        (
+            Name::new("Sky light filter"),
+            GeneratedEnvironmentMapLight {
+                environment_map: source,
+                intensity: self.0.look.sky_intensity_cd_m2.0,
+                ..default()
+            },
+        )
+    }
+
+    /// The sky behind a view, from `picture`, its [`Bake::Drawn`], at the fill's luminance: one number for
+    /// the sky's light and its look.
+    fn skybox(self, picture: Handle<Image>) -> Skybox {
+        Skybox {
+            image: Some(picture),
+            brightness: self.0.look.sky_intensity_cd_m2.0,
+            rotation: Quat::IDENTITY,
+        }
+    }
+}
+
+/// A sky's two cube maps, one for each [`Bake`].
+pub(crate) struct CubeMaps {
+    light: Image,
+    drawn: Image,
+}
+
+/// Put `sky` over a world that stands under another: its sun, the sky behind the views from `maps`, and the
+/// haze and exposure they take from [`Sky`]. A view keeps the old sky's light until the new one's is
+/// filtered: with none it would draw with other pipelines.
+pub(crate) fn lay(world: &mut World, sky: Sky, maps: CubeMaps) {
+    world.insert_resource(sky);
+    let mut lights = world.query::<(&LightProfile, &mut DirectionalLight, &mut Transform)>();
+    for (profile, mut light, mut pose) in lights.iter_mut(world) {
+        if *profile == LightProfile::BattlefieldSun {
+            let sun = sky.sun_light();
+            (light.color, light.illuminance) = (sun.color, sun.illuminance);
+            *pose = sky.sun_transform();
+        }
+    }
+    let mut images = world.resource_mut::<Assets<Image>>();
+    let [light, drawn] = [maps.light, maps.drawn].map(|map| images.add(map));
+    world.insert_resource(DrawnSky(sky.skybox(drawn)));
+    let filter = world.spawn(sky.filter(light)).id();
+    let before = world.remove_resource::<SkyLight>();
+    if let Some(SkyLight::Filtering(unfinished)) = before {
+        world.despawn(unfinished);
+    }
+    world.insert_resource(SkyLight::Filtering(filter));
 }
 
 #[derive(Debug, Deserialize)]
@@ -91,7 +243,7 @@ impl Lighting {
     fn load(path: &Path) -> Self {
         let text = std::fs::read_to_string(path).unwrap_or_else(|error| {
             panic!(
-                "{}: sky: {error}; restore the map's required view/sky.ron",
+                "{}: sky: {error}; restore the file, or take its name off the map's skies.ron",
                 path.display()
             )
         });
@@ -163,7 +315,32 @@ impl Lighting {
                 "author a colour; a black sun gives no light",
             ));
         }
+        // Bevy leaves the grading out of a last pass that has none, which is a pipeline of its own: a match
+        // that came to it from another sky would build it in play.
+        if data.contrast.0.0 == 1.0 {
+            return Err(refuse(
+                "contrast",
+                "author any other than exactly 1, which draws with another pipeline",
+            ));
+        }
         Ok(data)
+    }
+
+    /// A capture plan's `scene.sun_elevation_deg` (`dev_capture::plan`, validated there) stands in for the
+    /// file's: it moves the key light, its sky and the baked terrain shadow (`terrain_shadow`) together, so
+    /// a capture can judge terrain shadows on a map whose slopes stay under the shipped sun.
+    fn admitted(self, name: &'static str) -> Admitted {
+        let elevation_deg = crate::dev_capture::plan()
+            .and_then(|plan| plan.scene.sun_elevation_deg)
+            .unwrap_or(self.sun_elevation_deg.0);
+        let toward_sun = sun_direction(elevation_deg, self.sun_azimuth_deg.0);
+        Admitted {
+            name,
+            toward_sun,
+            land: self.land(toward_sun),
+            level_ground: self.level_ground(toward_sun),
+            look: self,
+        }
     }
 
     fn exposure(&self) -> Exposure {
@@ -261,11 +438,6 @@ pub(crate) struct GroundWeather {
     pub(crate) snow_left: f32,
 }
 
-/// The match's ground weather.
-pub(crate) fn ground_weather() -> GroundWeather {
-    LIGHTING.ground_weather()
-}
-
 /// Resolution: shadow lookup offset suppresses numerical self-shadowing at grazing incidence.
 /// Shadow normal bias for the sun. Bevy's default (1.8) is tuned for a mid-height light; at 14°
 /// the depth slope across one shadow-map texel grows by `cot(14°)/cot(55°)` ≈ 5.7×, which is
@@ -274,18 +446,6 @@ pub(crate) fn ground_weather() -> GroundWeather {
 /// overshooting detaches contact shadows ("peter-panning", a tank hovering over its own shadow).
 /// If shadows look detached at the tracks, lower this before touching `shadow_depth_bias`.
 const SUN_SHADOW_NORMAL_BIAS: f32 = 2.6;
-
-/// The scene's sun as ONE definition, so the armor sandbox's overlay-layer copy
-/// (`sandbox::spawn_overlay_light`) cannot drift from the light the world actually uses. Shadow
-/// casting is the caller's call — the overlay light must not cast.
-pub(crate) fn sun_light() -> DirectionalLight {
-    DirectionalLight {
-        color: Color::srgb_from_array(LIGHTING.sun_srgb.0),
-        illuminance: LIGHTING.sun_illuminance_lux.0,
-        shadow_normal_bias: SUN_SHADOW_NORMAL_BIAS,
-        ..default()
-    }
-}
 
 /// A match's light on open land, and the air that land is seen through.
 #[derive(Clone, Copy, Debug)]
@@ -316,11 +476,6 @@ impl LandLight {
     }
 }
 
-/// The match's [`LandLight`].
-pub(crate) fn land_light() -> LandLight {
-    LIGHTING.land(toward_sun())
-}
-
 /// What the sun and the sky together give level ground.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GroundLight {
@@ -330,24 +485,8 @@ pub(crate) struct GroundLight {
     pub(crate) colour: Vec3,
 }
 
-/// The match's light on level ground, which a lit view-only mass shares with the ground it rose from.
-pub(crate) fn level_ground_light() -> GroundLight {
-    static LIGHT: LazyLock<GroundLight> = LazyLock::new(|| LIGHTING.level_ground(toward_sun()));
-    *LIGHT
-}
-
-/// The sun's elevation, degrees: `Lighting::sun_elevation_deg`, or a capture plan's
-/// `scene.sun_elevation_deg` (`dev_capture::plan`, validated there). It moves the key light, its
-/// sky and the baked terrain shadow (`terrain_shadow`) together, so a capture can judge terrain
-/// shadows on a map whose slopes stay under the shipped sun.
-fn sun_elevation_deg() -> f32 {
-    crate::dev_capture::plan()
-        .and_then(|plan| plan.scene.sun_elevation_deg)
-        .unwrap_or(LIGHTING.sun_elevation_deg.0)
-}
-
 /// The sun's universal facts (`assets/world/sun.ron`), which belong to no map, so they live once
-/// rather than in each map's `sky.ron` (`.agents/docs/design/map-surroundings.md`, R1).
+/// rather than in each sky's file (`.agents/docs/design/map-surroundings.md`, R1).
 const SUN_FILE: &str = "assets/world/sun.ron";
 static SUN: LazyLock<Sun> = LazyLock::new(|| {
     shipped_sun()
@@ -387,12 +526,6 @@ pub(crate) fn sun_angular_radius_rad() -> f32 {
     SUN.sun_angular_radius_rad.0
 }
 
-/// Unit vector pointing FROM the scene TOWARD the sun, from [`sun_elevation_deg`] and
-/// `Lighting::sun_azimuth_deg`: the one direction the key light and the sky it is baked into share.
-pub(crate) fn toward_sun() -> Vec3 {
-    sun_direction(sun_elevation_deg(), LIGHTING.sun_azimuth_deg.0)
-}
-
 /// The one place that turns a sun's two angles, degrees, into a unit vector toward it: elevation
 /// above the horizon, azimuth from +X toward +Z.
 fn sun_direction(elevation_deg: f32, azimuth_deg: f32) -> Vec3 {
@@ -403,14 +536,6 @@ fn sun_direction(elevation_deg: f32, azimuth_deg: f32) -> Vec3 {
         sin_elevation,
         cos_elevation * sin_azimuth,
     )
-}
-
-/// Where the sun sits, from [`toward_sun`]. Only the ROTATION reaches the shader — bevy fits the
-/// shadow cascades around the camera, not around the light's position — so the authored stand-off is
-/// purely so the entity reads sensibly in debug views.
-pub(crate) fn sun_transform() -> Transform {
-    Transform::from_translation(toward_sun() * LIGHTING.sun_debug_distance_m.0)
-        .looking_at(Vec3::ZERO, Vec3::Y)
 }
 
 /// What a cubemap of [`sky_radiance`] is baked for. Every bake is a cube view of six square
@@ -542,16 +667,14 @@ fn bake_cubemap(look: &Lighting, toward_sun: Vec3, bake: Bake) -> Image {
     image
 }
 
-/// The sky's environment light: the [`Bake::Light`] cubemap filtered into diffuse and specular maps ONCE per
-/// app, then carried by every battlefield view as a plain `EnvironmentMapLight`. Inserted when the
-/// first battlefield view appears, so an app with no camera (the dedicated server) never builds
-/// the cubemap.
+/// The sky's environment light: the [`Bake::Light`] cubemap filtered into diffuse and specular maps ONCE a
+/// sky ([`lay`] begins the next one's), then carried by every battlefield view as a plain
+/// `EnvironmentMapLight`. The first is begun when the first battlefield view appears, so a root with no
+/// camera never builds the cubemap.
 ///
-/// Once is enough because the sky never changes for the life of the app; a sky that changes must
-/// start a new filtering. Bevy's `GeneratedEnvironmentMapLight` re-runs its compute passes on
-/// every frame the component exists (vendored `bevy_pbr` `light_probe/generate.rs`,
-/// `downsampling_system` and `filtering_system`), so the filter is despawned as soon as they have
-/// been recorded.
+/// Bevy's `GeneratedEnvironmentMapLight` re-runs its compute passes on every frame the component
+/// exists (vendored `bevy_pbr` `light_probe/generate.rs`, `downsampling_system` and
+/// `filtering_system`), so the filter is despawned as soon as they have been recorded.
 ///
 /// The filtered maps exist only on the GPU: bevy creates both images with placeholder contents and
 /// its passes write the textures. Nothing may mutate either `Image` asset: a mutation re-uploads
@@ -564,15 +687,24 @@ enum SkyLight {
     Filtered(EnvironmentMapLight),
 }
 
+/// The sky as the views draw it behind the world. Made when the first such view appears, or with the sky
+/// ([`lay`]).
+#[derive(Resource)]
+struct DrawnSky(Skybox);
+
 /// Main-world ids of the sky filters whose passes the render world has recorded. One `Arc` in both
 /// worlds: the render world appends, the main world reads and clears.
 #[derive(Resource, Clone, Default)]
 struct RecordedSkyFilters(Arc<Mutex<Vec<Entity>>>);
 
-/// The sky light's two halves: the main world's [`SkyLight`] systems, and the render world's
-/// report of when the filter has run. An app without a render world (the dedicated server, the
-/// headless fixtures) never sees its filter retire, and never needs to.
+/// Mounted by every root that draws the world, beside `world::plugin`. The dedicated server has no `view/`
+/// folder to read a sky from.
+///
+/// The sky light has two halves: the main world's [`SkyLight`] systems, and the render world's
+/// report of when the filter has run. An app without a render world (the headless fixtures) never sees its
+/// filter retire, and never needs to.
 pub(crate) fn plugin(app: &mut App) {
+    app.init_resource::<Sky>();
     let recorded = RecordedSkyFilters::default();
     // Shade is the sky's light alone, and the Garage's its bounce: Bevy would add an even 80 cd/m² to every
     // view that states no `AmbientLight`.
@@ -614,88 +746,82 @@ pub(crate) fn plugin(app: &mut App) {
 fn light_battlefield_views(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
-    sky: Option<Res<SkyLight>>,
+    sky: Res<Sky>,
+    light: Option<Res<SkyLight>>,
     ablate: Option<Res<crate::render_cost::Ablate>>,
-    views: Query<(Entity, Option<&CameraProfile>), (With<Camera3d>, Without<EnvironmentMapLight>)>,
+    views: Query<(Entity, Option<&CameraProfile>, Option<&EnvironmentMapLight>), With<Camera3d>>,
 ) {
     if ablate.is_some_and(|ablate| ablate.env_light) {
         return;
     }
     let mut views = views
         .iter()
-        .filter(|(_, profile)| draws_battlefield(*profile))
-        .map(|(view, _)| view)
+        .filter(|(_, profile, _)| draws_battlefield(*profile))
         .peekable();
     if views.peek().is_none() {
         return;
     }
-    match sky.as_deref() {
+    match light.as_deref() {
         None => {
-            let filter = commands
-                .spawn((
-                    Name::new("Sky light filter"),
-                    GeneratedEnvironmentMapLight {
-                        environment_map: images.add(bake_cubemap(
-                            &LIGHTING,
-                            toward_sun(),
-                            Bake::Light,
-                        )),
-                        intensity: LIGHTING.sky_intensity_cd_m2.0,
-                        ..default()
-                    },
-                ))
-                .id();
+            let source = images.add(sky.bake(Bake::Light));
+            let filter = commands.spawn(sky.filter(source)).id();
             commands.insert_resource(SkyLight::Filtering(filter));
         }
         Some(SkyLight::Filtering(_)) => {}
         Some(SkyLight::Filtered(light)) => {
-            for view in views {
-                commands.entity(view).insert(light.clone());
+            for (view, _, own) in views {
+                if own.is_none_or(|own| own.diffuse_map != light.diffuse_map) {
+                    commands.entity(view).insert(light.clone());
+                }
             }
         }
     }
 }
 
-/// Draw every battlefield view at the map's exposure and contrast and through the curve, whatever it was
+/// Draw every battlefield view at the sky's exposure and contrast and through the curve, whatever it was
 /// spawned with: Bevy gives each `Camera3d` a default of all three. A view whose profile draws no
 /// battlefield keeps its own.
 fn expose_battlefield_views(
     mut commands: Commands,
+    sky: Res<Sky>,
     views: Query<(Entity, Option<&CameraProfile>, Exposed), With<Camera3d>>,
 ) {
+    let look = &sky.0.look;
     for (view, profile, exposed) in &views {
-        if draws_battlefield(profile) && !LIGHTING.exposes(exposed) {
+        if draws_battlefield(profile) && !look.exposes(exposed) {
             commands
                 .entity(view)
-                .insert((LIGHTING.exposure(), LIGHTING.contrast(), CURVE));
+                .insert((look.exposure(), look.contrast(), CURVE));
         }
     }
 }
 
-/// Put the map's haze between every battlefield view and what it draws. No setting thins it: haze is
+/// Put the sky's haze between every battlefield view and what it draws. No setting thins it: haze is
 /// contrast, and contrast is how a tank is seen.
 ///
 /// A frame-cost ablation (`SPIKE_ABLATE=fog`, `render_cost`) leaves every view without it.
 fn haze_battlefield_views(
     mut commands: Commands,
+    sky: Res<Sky>,
     ablate: Option<Res<crate::render_cost::Ablate>>,
-    views: Query<(Entity, Option<&CameraProfile>), (With<Camera3d>, Without<DistanceFog>)>,
+    views: Query<(Entity, Option<&CameraProfile>, Has<DistanceFog>), With<Camera3d>>,
 ) {
     if ablate.is_some_and(|ablate| ablate.fog) {
         return;
     }
-    for (view, profile) in &views {
-        if draws_battlefield(profile) {
-            commands.entity(view).insert(LIGHTING.haze());
+    for (view, profile, hazed) in &views {
+        if draws_battlefield(profile) && (!hazed || sky.is_changed()) {
+            commands.entity(view).insert(sky.0.look.haze());
         }
     }
 }
 
 /// Whether every battlefield view has the sky's light and haze, or goes without one by ablation, and
-/// the map's exposure and contrast; not before there is a view. Light and haze are in the key of every
+/// the sky's exposure and contrast; not before there is a view. Light and haze are in the key of every
 /// pipeline the view draws with, and contrast and curve choose its last pass's, so the warm-up waits for
 /// them.
 pub(crate) fn settled(
+    sky: Res<Sky>,
     ablate: Option<Res<crate::render_cost::Ablate>>,
     views: Query<
         (
@@ -714,7 +840,7 @@ pub(crate) fn settled(
         .peekable();
     views.peek().is_some()
         && views.all(|(_, lit, hazed, exposed)| {
-            (lit || unlit) && (hazed || clear) && LIGHTING.exposes(exposed)
+            (lit || unlit) && (hazed || clear) && sky.0.look.exposes(exposed)
         })
 }
 
@@ -724,9 +850,7 @@ fn draws_battlefield(profile: Option<&CameraProfile>) -> bool {
     profile.is_none_or(|profile| profile.draws_battlefield())
 }
 
-/// Draw the sky behind every battlefield view that paints its own background: the
-/// [`Bake::Drawn`] cubemap, baked when the first such view appears, as a `Skybox` at the fill's
-/// luminance, `Lighting::sky_intensity_cd_m2` (one number for the sky's light and its look). A view
+/// Draw the sky behind every battlefield view that paints its own background ([`DrawnSky`]). A view
 /// that does not clear its target (the sandbox's overlay and UI cameras) composites over a lower
 /// view's picture, which a skybox would paint over.
 ///
@@ -734,23 +858,32 @@ fn draws_battlefield(profile: Option<&CameraProfile>) -> bool {
 fn draw_sky(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
-    mut drawn: Local<Option<Skybox>>,
+    sky: Res<Sky>,
+    drawn: Option<Res<DrawnSky>>,
     ablate: Option<Res<crate::render_cost::Ablate>>,
-    views: Query<(Entity, &Camera, Option<&CameraProfile>), (With<Camera3d>, Without<Skybox>)>,
+    views: Query<(Entity, &Camera, Option<&CameraProfile>, Option<&Skybox>), With<Camera3d>>,
 ) {
     if ablate.is_some_and(|ablate| ablate.sky) {
         return;
     }
-    for (view, camera, profile) in &views {
-        if !draws_battlefield(profile) || matches!(camera.clear_color, ClearColorConfig::None) {
-            continue;
+    let mut views = views
+        .iter()
+        .filter(|(_, camera, profile, _)| {
+            draws_battlefield(*profile) && !matches!(camera.clear_color, ClearColorConfig::None)
+        })
+        .peekable();
+    if views.peek().is_none() {
+        return;
+    }
+    let Some(drawn) = drawn else {
+        let picture = images.add(sky.bake(Bake::Drawn));
+        commands.insert_resource(DrawnSky(sky.skybox(picture)));
+        return;
+    };
+    for (view, _, _, own) in views {
+        if own.is_none_or(|own| own.image != drawn.0.image) {
+            commands.entity(view).insert(drawn.0.clone());
         }
-        let skybox = drawn.get_or_insert_with(|| Skybox {
-            image: Some(images.add(bake_cubemap(&LIGHTING, toward_sun(), Bake::Drawn))),
-            brightness: LIGHTING.sky_intensity_cd_m2.0,
-            rotation: Quat::IDENTITY,
-        });
-        commands.entity(view).insert(skybox.clone());
     }
 }
 
@@ -832,27 +965,27 @@ fn report_recorded_sky_filters(
     }
 }
 
-pub(crate) fn spawn_sun(commands: &mut Commands) {
+pub(crate) fn spawn_sun(commands: &mut Commands, sky: Sky) {
     // Settings owns the cascade ladder; this spawn supplies only the key light and its pose.
     commands.spawn((
         DirectionalLight {
             shadow_maps_enabled: true,
-            ..sun_light()
+            ..sky.sun_light()
         },
-        sun_transform(),
+        sky.sun_transform(),
         // WHAT THE SUN LIGHTS AND CASTS FROM. Not optional and not cosmetic: the vendored bevy_pbr
         // patch gives every shadow view its LIGHT's mask, so a sun with no profile is layer-0-only
         // and silently stops shadowing everything `render_policy` has moved off the world channel —
         // the local tank's whole body, and the track shadow ribbon. Pinned by
         // `render_policy::tests::the_sun_reaches_every_channel`.
-        crate::render_policy::LightProfile::BattlefieldSun,
+        LightProfile::BattlefieldSun,
     ));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    const FILE: &str = "fixture/view/sky.ron";
+    const FILE: &str = "fixture/view/sky/fixture.ron";
     /// A sky for the laws: its glow shows, and its ground is unlike its haze. One field a line,
     /// because the refusals below edit it by line.
     const SKY: &str = r#"(
@@ -884,7 +1017,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sky.ron");
         for (text, field, fix) in [
-            (None, "sky:", "restore"),
+            (None, "sky:", "skies.ron"),
             (Some("()"), "sun_elevation_deg", "author"),
             (Some("("), "sky:", "author"),
         ] {
@@ -907,7 +1040,6 @@ mod tests {
     /// The world refuses malformed authored light before startup, including test-only provenance.
     #[test]
     fn lighting_is_required_and_checked_before_play() {
-        Lighting::load(&sky_path(&crate::map::tests::shipped_assets()));
         let admissible = SKY.replace("Fixture(", "Taste(");
         Lighting::parse(FILE, &admissible).unwrap();
         for row in admissible.lines().filter(|line| line.contains("Taste(")) {
@@ -926,6 +1058,7 @@ mod tests {
             ("sun_srgb", "(2.0, 0.0, 0.0)"),
             ("sun_srgb", "(0.0, 0.0, 0.0)"),
             ("exposure_ev100", "NaN"),
+            ("contrast", "1.0"),
             ("visibility_m", "0.0"),
             ("ground_wetness", "1.1"),
             ("ground_wetness", "NaN"),
@@ -975,9 +1108,7 @@ mod tests {
         for bake in [Bake::Light, Bake::Drawn] {
             let face = bake.face_px();
             assert!(face.is_power_of_two());
-            let size = bake_cubemap(&LIGHTING, toward_sun(), bake)
-                .texture_descriptor
-                .size;
+            let size = Sky::default().bake(bake).texture_descriptor.size;
             assert_eq!(
                 (size.width, size.height, size.depth_or_array_layers),
                 (face, face, 6),
@@ -990,7 +1121,7 @@ mod tests {
     /// (`sanity_check_skybox_image_and_warn`): the battlefield would show the clear colour.
     #[test]
     fn the_drawn_bake_is_a_cube_view() {
-        let view = bake_cubemap(&LIGHTING, toward_sun(), Bake::Drawn).texture_view_descriptor;
+        let view = Sky::default().bake(Bake::Drawn).texture_view_descriptor;
         assert_eq!(
             view.and_then(|view| view.dimension),
             Some(bevy::render::render_resource::TextureViewDimension::Cube),
@@ -1105,7 +1236,8 @@ mod tests {
         let drawn = world
             .get::<Skybox>(commander)
             .expect("the commander view draws the sky");
-        assert_eq!(drawn.brightness, LIGHTING.sky_intensity_cd_m2.0);
+        let look = &Sky::default().0.look;
+        assert_eq!(drawn.brightness, look.sky_intensity_cd_m2.0);
         for view in [sandbox, lesson] {
             let skybox = world
                 .get::<Skybox>(view)
@@ -1154,7 +1286,8 @@ mod tests {
                 view.contains::<DistanceFog>(),
             )
         };
-        let of_the_map = (LIGHTING.exposure(), LIGHTING.contrast(), CURVE);
+        let look = &Sky::default().0.look;
+        let of_the_map = (look.exposure(), look.contrast(), CURVE);
         for (view, (exposure, contrast, curve), hazed) in [
             (sandbox, of_the_map.clone(), true),
             (player, of_the_map.clone(), true),
@@ -1239,28 +1372,17 @@ mod tests {
         colour.red + colour.green + colour.blue
     }
 
-    /// The sky light's steady state, which the frame cost depends on: once the render world
-    /// reports the filter's passes recorded, no `GeneratedEnvironmentMapLight` is left for bevy to
-    /// re-filter every frame, and every battlefield view (present then, or spawned later) carries
-    /// the one filtered pair. Until that report the filter must survive: retiring it early leaves
-    /// the views with maps nothing ever wrote.
-    #[test]
-    fn the_sky_is_filtered_once_and_then_shared_by_every_battlefield_view() {
-        let mut app = App::new();
-        app.init_resource::<Assets<Image>>().add_plugins(plugin);
-        let view = app.world_mut().spawn(Camera3d::default()).id();
-        app.update();
+    /// Do for the filter that runs what Bevy and the render world do: give it its maps, then report its
+    /// passes recorded. The maps.
+    fn run_filter(app: &mut App) -> EnvironmentMapLight {
         let SkyLight::Filtering(filter) = *app.world().resource::<SkyLight>() else {
-            panic!("the first battlefield view starts the filter");
+            panic!("a filter runs");
         };
-
-        // What bevy's generator gives the filter before the render world first sees it.
         let maps = {
             let mut images = app.world_mut().resource_mut::<Assets<Image>>();
             EnvironmentMapLight {
                 diffuse_map: images.add(Image::default()),
                 specular_map: images.add(Image::default()),
-                intensity: LIGHTING.sky_intensity_cd_m2.0,
                 ..default()
             }
         };
@@ -1272,36 +1394,101 @@ mod tests {
                 .is_some(),
             "the filter is retired only once its passes have been recorded",
         );
-
-        app.world()
-            .resource::<RecordedSkyFilters>()
-            .0
-            .lock()
-            .unwrap()
-            .push(filter);
+        let recorded = app.world().resource::<RecordedSkyFilters>().clone();
+        recorded.0.lock().unwrap().push(filter);
         app.update();
+        maps
+    }
+
+    /// The maps `view` is lit by.
+    fn lit_by(app: &App, view: Entity) -> (&Handle<Image>, &Handle<Image>) {
+        let light = (app.world().get::<EnvironmentMapLight>(view))
+            .expect("every battlefield view carries the filtered maps");
+        (&light.diffuse_map, &light.specular_map)
+    }
+
+    /// The sky light's steady state, which the frame cost depends on: once the render world
+    /// reports the filter's passes recorded, no `GeneratedEnvironmentMapLight` is left for bevy to
+    /// re-filter every frame, and every battlefield view (present then, or spawned later) carries
+    /// the one filtered pair. Until that report the filter must survive: retiring it early leaves
+    /// the views with maps nothing ever wrote.
+    #[test]
+    fn the_sky_is_filtered_once_and_then_shared_by_every_battlefield_view() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>().add_plugins(plugin);
+        let view = app.world_mut().spawn(Camera3d::default()).id();
+        app.update();
+        let maps = run_filter(&mut app);
         let later_view = app.world_mut().spawn(Camera3d::default()).id();
         app.update();
 
         let world = app.world_mut();
-        assert_eq!(
-            world
-                .query::<&GeneratedEnvironmentMapLight>()
-                .iter(world)
-                .count(),
-            0,
-            "nothing is left for bevy to filter again",
-        );
-        for lit in [view, later_view] {
-            let light = world
-                .get::<EnvironmentMapLight>(lit)
-                .expect("every battlefield view carries the filtered maps");
-            assert_eq!(
-                (&light.diffuse_map, &light.specular_map),
-                (&maps.diffuse_map, &maps.specular_map),
-            );
-            assert_eq!(light.intensity, LIGHTING.sky_intensity_cd_m2.0);
+        let mut filters = world.query::<&GeneratedEnvironmentMapLight>();
+        let left = filters.iter(world).count();
+        assert_eq!(left, 0, "nothing is left for bevy to filter again");
+        for view in [view, later_view] {
+            assert_eq!(lit_by(&app, view), (&maps.diffuse_map, &maps.specular_map));
         }
+    }
+
+    /// ANOTHER SKY REPLACES ALL OF THE ONE BEFORE IT, whose light a view keeps until its own is filtered. The
+    /// player relies on it: a match under a mixture of two skies has shadows that point away from its sun, and
+    /// a view with no sky's light draws with other pipelines, which is a freeze in play. Mutants: a part of
+    /// the sky that is laid only on a view that has none; the old light taken away at once.
+    #[test]
+    fn another_sky_replaces_all_of_the_one_before_it() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>().add_plugins(plugin);
+        let world = app.world_mut();
+        let view = world.spawn(Camera3d::default()).id();
+        spawn_sun(&mut world.commands(), Sky::default());
+        world.flush();
+        app.update();
+        let old = run_filter(&mut app);
+
+        let look: Lighting = ron::from_str(SKY).unwrap();
+        let sky = Sky(Box::leak(Box::new(look.admitted("fixture"))));
+        lay(app.world_mut(), sky, sky.cube_maps());
+        app.update();
+        assert_eq!(lit_by(&app, view), (&old.diffuse_map, &old.specular_map));
+
+        let world = app.world_mut();
+        let mut suns = world.query::<(&DirectionalLight, &Transform)>();
+        let (light, pose) = suns.single(world).expect("one sun shines");
+        assert!(pose.back().abs_diff_eq(sky.toward_sun(), 1e-5));
+        assert_eq!(light.illuminance, sky.sun_light().illuminance);
+        assert_eq!(light.color, sky.sun_light().color);
+        assert!(light.shadow_maps_enabled, "the sun still casts");
+        let drawn = app.world().entity(view);
+        let behind = drawn.get::<Skybox>().expect("the view draws the sky");
+        assert_eq!(behind.brightness, sky.0.look.sky_intensity_cd_m2.0);
+        let haze = drawn.get::<DistanceFog>().expect("the view has the haze");
+        assert_eq!(haze.color, sky.0.look.haze().color);
+        assert!(sky.0.look.exposes((
+            drawn.get::<Exposure>(),
+            drawn.get::<ColorGrading>(),
+            drawn.get::<Tonemapping>(),
+        )));
+
+        let new = run_filter(&mut app);
+        assert_eq!(lit_by(&app, view), (&new.diffuse_map, &new.specular_map));
+    }
+
+    /// Every sky of the shipped map loads, and every sky it ships can be picked. The player relies on the
+    /// first and whoever adds a sky on the second: a file that no list names is never seen. Mutants: a file
+    /// left out of the list; a sky with a value outside its domain.
+    #[test]
+    fn the_map_lists_every_sky_it_ships_and_each_loads() {
+        let root = crate::map::tests::shipped_assets();
+        assert_eq!(load(&root).len(), listed::names().len());
+        let files = std::fs::read_dir(crate::map::map_dir(&root).join("view/sky")).unwrap();
+        let mut shipped: Vec<_> = files.map(|file| file.unwrap().file_name()).collect();
+        shipped.sort();
+        let mut listed: Vec<_> = (listed::names().iter())
+            .map(|name| std::ffi::OsString::from(format!("{name}.ron")))
+            .collect();
+        listed.sort();
+        assert_eq!(shipped, listed);
     }
 
     /// The warm-up's rig waits for the light, the haze, the contrast and the curve: one drawn before them
@@ -1313,6 +1500,8 @@ mod tests {
         use bevy::ecs::system::RunSystemOnce;
 
         let mut world = World::new();
+        world.init_resource::<Sky>();
+        let look = &Sky::default().0.look;
         let settled = |world: &mut World| world.run_system_once(settled).unwrap();
         world.spawn((Camera3d::default(), CameraProfile::PenCamInset));
         assert!(!settled(&mut world), "no battlefield view yet");
@@ -1320,8 +1509,8 @@ mod tests {
             .spawn((
                 Camera3d::default(),
                 CameraProfile::Battlefield,
-                LIGHTING.exposure(),
-                LIGHTING.contrast(),
+                look.exposure(),
+                look.contrast(),
                 CURVE,
             ))
             .id();
@@ -1331,7 +1520,7 @@ mod tests {
         world.resource_mut::<Ablate>().fog = true;
         assert!(settled(&mut world), "neither light nor haze is coming");
         world.remove_resource::<Ablate>();
-        world.entity_mut(view).insert(LIGHTING.haze());
+        world.entity_mut(view).insert(look.haze());
         assert!(!settled(&mut world), "no light yet");
         world
             .entity_mut(view)
@@ -1339,7 +1528,7 @@ mod tests {
         assert!(settled(&mut world));
         world.entity_mut(view).insert(Tonemapping::Reinhard);
         assert!(!settled(&mut world), "another curve");
-        let twice = crate::checked::of(2.0 * LIGHTING.contrast.0.0);
+        let twice = crate::checked::of(2.0 * look.contrast.0.0);
         world
             .entity_mut(view)
             .insert((CURVE, curve::contrast(twice)));

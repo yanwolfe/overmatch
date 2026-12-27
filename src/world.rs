@@ -9,6 +9,7 @@ use avian3d::prelude::{
 use bevy::prelude::*;
 
 mod boundary;
+pub(crate) mod relight;
 /// Identifies the boundary data as this collider's material source; contact laws use no tag.
 #[derive(Component)]
 pub(crate) struct BoundaryWall;
@@ -40,7 +41,7 @@ impl Default for WorldGeneration {
 }
 
 /// Replace mutable environment entities with the startup construction. Terrain, its immutable
-/// height samples and field, lighting and shared asset handles survive. Map roots and released
+/// height samples and field, the sky and shared asset handles survive. Map roots and released
 /// construction bodies own disjoint entity subtrees.
 pub(crate) fn reconstruct(world: &mut World) {
     let roots: Vec<Entity> = world
@@ -112,7 +113,7 @@ pub fn plugin(app: &mut App) {
         Startup,
         (crate::terrain_grid::decode_height_grid, spawn_environment).chain(),
     );
-    app.add_plugins((crate::sky::plugin, crate::curve::plugin));
+    app.add_plugins(crate::curve::plugin);
     // The ground material `spawn_environment` builds above. Mounted here rather than in a client
     // composition because `spawn_environment` writes its asset collection on every composition:
     // the plugin's render half is behind the render app, which the dedicated server does not have.
@@ -226,8 +227,8 @@ pub(crate) fn required_map(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "spawns the environment: six asset stores, terrain, map, window, view profile, loader, \
-              what the loading screen waits for and the ablation lever"
+    reason = "spawns the environment: six asset stores, terrain, map, window, sky, view profile, \
+              loader, what the loading screen waits for and the ablation lever"
 )]
 pub(crate) fn spawn_environment(
     mut commands: Commands,
@@ -247,6 +248,8 @@ pub(crate) fn spawn_environment(
     // the scatter's placement is read out of.
     manifest: Option<Res<crate::map::MapManifest>>,
     windows: Query<&Window>,
+    // The one over a world that is drawn (`sky::plugin`).
+    sky: Option<Res<crate::sky::Sky>>,
     // The tank ladder's own profile, or NONE on the frames before the declared view has been read
     // — which at Startup is always, so the terrain ladder spawns at its finest level and
     // `terrain_lod::adapt_ranges` writes the real thresholds on the first frame with facts.
@@ -256,8 +259,10 @@ pub(crate) fn spawn_environment(
     ablate: Option<Res<crate::render_cost::Ablate>>,
 ) {
     let mut blocks: Vec<Transform> = Vec::new();
-    if !windows.is_empty() {
-        crate::sky::spawn_sun(&mut commands);
+    let sky = (!windows.is_empty())
+        .then(|| *sky.expect("every composition with a window mounts `sky::plugin`"));
+    if let Some(sky) = sky {
+        crate::sky::spawn_sun(&mut commands, sky);
     }
 
     // The heightmap world: when the grid decoded, the heightfield IS the world — no flat slab,
@@ -289,7 +294,7 @@ pub(crate) fn spawn_environment(
         // dedicated server (and the headless harness) has none and must not pay for it.
         // `view_shadow` is the baked terrain shadow, made exactly where the window is.
         let mut view_shadow = None;
-        if !windows.is_empty() {
+        if let Some(sky) = sky {
             // The ground's packs (`terrain_surface`; Poly Haven, CC0, see each pack folder's
             // `cc.txt`), one 2D array per kind of map, tiled in world space by the mesh's UVs.
             use crate::terrain_blend::PackMap;
@@ -316,12 +321,9 @@ pub(crate) fn spawn_environment(
             // The same heightfield supplies the baked sun shadow every receiver binds, so it is
             // installed before any of their materials is made. Terrain geometry does not also cast
             // into the cascades.
-            let shadow = crate::terrain_shadow::install(
-                &mut commands,
-                &mut images,
-                &grid,
-                crate::sky::toward_sun(),
-            );
+            let shadow =
+                crate::terrain_shadow::Baked::toward(&grid, sky.toward_sun()).bound(&mut images);
+            commands.insert_resource(shadow.clone());
             let field = ground_field
                 .as_ref()
                 .expect("heightmap rendering requires the ground field decoded with its map");
@@ -344,11 +346,7 @@ pub(crate) fn spawn_environment(
                         .as_deref()
                         .map(|ablate| ablate.terrain)
                         .unwrap_or_default(),
-                    params: crate::terrain_blend::params(
-                        map,
-                        &ground,
-                        crate::sky::ground_weather(),
-                    ),
+                    params: crate::terrain_blend::params(map, &ground, sky.ground_weather()),
                     pack_albedo,
                     pack_normal,
                     pack_arm,
@@ -687,6 +685,7 @@ mod tests {
             app.insert_resource(crate::terrain_grid::ForceFlatWorld)
                 .add_plugins(plugin);
             if windowed {
+                app.add_plugins(crate::sky::plugin);
                 app.world_mut().spawn(Window {
                     visible: false,
                     ..default()
@@ -724,7 +723,7 @@ mod tests {
         let expected = field.clone();
         app.insert_resource(manifest)
             .insert_resource(grid)
-            .add_plugins(plugin)
+            .add_plugins((plugin, crate::sky::plugin))
             .add_systems(
                 Startup,
                 (move |mut commands: Commands| {

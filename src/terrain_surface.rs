@@ -76,14 +76,14 @@ pub(crate) struct Pack {
     /// What the picture's linear albedo is multiplied by, a channel each: a scan brings its detail,
     /// the map says what colour its earth is.
     pub(crate) tint: Vec3,
-    /// The share of the match's wetness (`view/sky.ron`) this ground takes up, 0..=1. Looks only: how
+    /// The share of the match's wetness (`view/sky/`) this ground takes up, 0..=1. Looks only: how
     /// slow a ground is stands in its ground type.
     pub(crate) holds_water: f32,
     /// What is left of the pack's albedo when it is soaked, 0..=1: the one statement of how far damp
     /// darkens this soil, on the ground and off it ([`crate::terrain_blend::damp_gain`]).
     pub(crate) damp_albedo: f32,
     pub(crate) pattern: Pattern,
-    /// The share of the match's snow (`view/sky.ron`) that is left on this ground, 0..=1.
+    /// The share of the match's snow (`view/sky/`) that is left on this ground, 0..=1.
     pub(crate) keeps_snow: f32,
 }
 

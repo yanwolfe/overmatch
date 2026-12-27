@@ -13,12 +13,14 @@
 #                                    time. `derived/` is excluded — `map_ui.png` is
 #                                    loaded only by `net::spawn_map`, a client plugin, and the
 #                                    ground's texture arrays only where there is a window.
-#                                    `view/` is excluded: authored client-only sky and outland.
+#                                    `view/` is excluded: how each sky looks is client-only.
 #   maps/*/prototypes.ron            crate::map::read_prototypes, what each id a map places
 #                                    means (a block's bounds or a construction asset), and the
 #                                    content digest; `map::load` panics without it
 #   maps/*/surface.ron               crate::terrain_surface::read, the ground type each painted layer
 #                                    is, and the content digest; both panic without it
+#   maps/*/skies.ron                 crate::sky::listed::read, the names a Battle's sky is picked from,
+#                                    and the content digest; both panic without it
 #   constructions/**/*.construction.ron, *.dressing.ron
 #                                    ConstructionLibrary::load and the content digest read the
 #                                    admitted geometry and chunk-owned dressing on every peer.

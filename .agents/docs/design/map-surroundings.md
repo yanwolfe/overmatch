@@ -39,8 +39,8 @@ Where code and prose disagree, the code wins, and the row says so.
 
 The game loads `assets/maps/hreblyn/`, which `scripts/map/build_map.py` writes from a tracked drawing,
 `scripts/map/hreblyn.toml`. These rows survey the folder it replaces, which the game can no longer
-load: a map needs a `surface.ron` with its ground's texture arrays, and a `view/sky.ron` that states the
-exposure, the contrast, the haze and the ground's weather, and this one has none of them.
+load: a map needs a `surface.ron` with its ground's texture arrays, and a `skies.ron` with a file for each
+sky it lists, and this one has none of them.
 
 | File | Producer | Read by | Class | Evidence |
 |---|---|---|---|---|
@@ -89,8 +89,8 @@ Only rules the pieces below exercise.
 
 | Folder | Holds | Digest | Server pack |
 |---|---|---|---|
-| `assets/maps/<id>/` | authored data both binaries read: manifest, library, heightmap, masks, `boundary.ron`, `surface.ron` | folded | packed |
-| `assets/maps/<id>/view/` (new) | authored data only the client reads: `sky.ron`, `outland.ron` | not folded | excluded by one `-not -path 'assets/maps/*/view/*'` line, plus a line in the allowlist comment |
+| `assets/maps/<id>/` | authored data both binaries read: manifest, library, heightmap, masks, `boundary.ron`, `surface.ron`, `skies.ron` | folded | packed |
+| `assets/maps/<id>/view/` (new) | authored data only the client reads: a file for each sky in `sky/`, `outland.ron` | not folded | excluded by one `-not -path 'assets/maps/*/view/*'` line, plus a line in the allowlist comment |
 | `assets/maps/<id>/derived/` | products we generate for the client: `map_ui.png`, the way of the furrows (`ploughing.png`), where wheels have run on the roads (`ways.ron`), where water stands in a pond and how high (`ponds.ron`), the ground's texture arrays (`ground_{diff,nor_gl,arm}.ktx2`) and the packs they are cut from (`ground_packs.txt`) | not folded | excluded (today) |
 
 - A look edit then moves neither the protocol id nor the server.
@@ -163,17 +163,28 @@ numbers, each with its reason.
 ### 3.1 Sky (V0, V1, L1a, L1b)
 
 **Data and owner.**
-- `assets/maps/<id>/view/sky.ron` replaces `assets/world/lighting.ron` (V0). All 12 rows move with
-  their labels, and the old file is deleted. The file is read from `map_dir(asset_root)/view/` at
-  first use, client only.
-- The sun's `DirectionalLight` spawns under the window guard, as the terrain mesh does
-  (`world::spawn_environment`), and `world::plugin` stops parsing at build. The server parses and
-  spawns nothing of the sky.
-- V1 moves the parse, `sky_radiance`, the bakes and the filter-once light out of `world.rs`
-  and `world/look.rs` into a client-only `src/sky.rs`, with no behaviour change. `world.rs` keeps the
-  ground, the scatter and the colliders. The world passes `sky::toward_sun()` to `terrain_shadow::install`; the shadow module already
-  takes a direction rather than calling the sky itself. The sandbox calls `sky::sun_light` and
-  `sky::sun_transform`.
+- `assets/maps/<id>/skies.ron` lists the map's skies by name, in turn order, and its head keeps the recipe a
+  sky is set by. Each is a file, `view/sky/<name>.ron`: sun, sky, haze, exposure, contrast, how wet the
+  ground is and how much old snow is left. No code knows a sky by name.
+- `src/sky.rs` owns how a sky looks, for the roots that draw. The sun's `DirectionalLight` spawns under the
+  window guard, as the terrain mesh does (`world::spawn_environment`). The server reads the names alone.
+
+**Each match its own (#544).** Looks only: no rule of a Battle reads its sky.
+- The pick is a turn in the list (`sky::listed::SkyTurn`), a field of the replicated `BattleState`, which every
+  client already builds its world for, a late joiner too. A server draws its first Battle's by lot and each
+  next Battle takes the next. The list is in the content digest, so a turn means one sky to both sides.
+- A client builds its world under the first listed, before any link, and comes to its Battle's by
+  `world::relight`. A task beside the frames works out what is slow: the terrain shadow field, the two cube
+  maps and the ponds' banks. One frame lays them with the sun, the haze, the ground's weather and the
+  effects' palettes. The results start the task for the next Battle, and the loading screen of a joining
+  player waits for it.
+- A view keeps the old sky's light until the new one's is filtered, and a contrast of exactly 1 is refused:
+  either would ask for pipelines the warm-up did not draw.
+- An offline run stands under the first listed unless its capture plan names another (`scene.sky`), so its
+  pictures compare.
+- Rejected: a new world for each sky, which spends the loading a rematch skips; a message that carries the
+  pick, which a late joiner would need sent again; a lot for every Battle, which can fall on one sky twice
+  running.
 
 **Orientation (L1a).** Each bake evaluates `sky_radiance` at the world direction its texel is
 sampled for: `(c.x, c.y, −c.z)` of the cube direction `c`, the inverse of Bevy's sampling flip
@@ -209,9 +220,9 @@ sampled for: `(c.x, c.y, −c.z)` of the cube direction `c`, the inverse of Bevy
 **Brightness.** One number, `sky_intensity_cd_m2`: the `Skybox` brightness and the environment
 intensity (`sky::light_battlefield_views`).
 - Bevy scales the skybox by the view's exposure (`skybox/mod.rs:63-80`).
-- It follows from the light a real sky gives level ground at the light's hour: `sky.ron` states the
+- It follows from the light a real sky gives level ground at the light's hour: `skies.ron` states the
   formula.
-- `sky::level_ground_light` is what sun and sky together give level ground. Lifted soil is drawn by it.
+- `Sky::level_ground_light` is what sun and sky together give level ground. Lifted soil is drawn by it.
 
 **Exposure and contrast.** `exposure_ev100` and `contrast` in the same file: every colour on the map is
 chosen through them, so every battlefield view carries both (`sky::expose_battlefield_views`), and a
@@ -222,7 +233,9 @@ battlefield and the Garage, Blender's AgX (`src/curve.rs`).
 clouds. L4b splits it per face over `ComputeTaskPool` if it measures above one frame.
 
 **Failures.**
-- `sky.ron` absent or malformed: refused before play, naming the file, the field and the fix.
+- `skies.ron` absent, empty or with a name twice: refused before play on both sides. A listed sky absent or
+  malformed: refused before play by the client, whichever the match picks. Each names the file, the field and
+  the fix.
 - `sky_intensity_cd_m2 = 0`: now refused (R5). A sky that casts and shows nothing divides §3.4's
   disk ratio by zero.
 - A cubemap without a Cube view: Bevy skips the skybox with only a `warn_once`
@@ -292,7 +305,7 @@ on the shipped composition.
   the M4.
 
 **Visibility V.**
-- One per-map row in `view/sky.ron`:
+- One row in each sky's file:
   `visibility_m: (8000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility"))`.
 - It is the same for every preset, because fog may not vary by preset (#159).
 - V also sets the outland's reach (§3.3), the clump band (§3.5) and the cloud fade (§3.4).
@@ -412,12 +425,12 @@ Both are baked by `sky_radiance` and stay static, since the sun is fixed per map
   per R1's universal-fact rule, which the baked terrain shadow's penumbra already reads. The drawn
   disk reads the same owner.
 - Radiance = `sun_illuminance_lux` / disk solid angle (DERIVED) × `sun_disk_gain`, a
-  `Taste("sky: sun disk brightness under bloom")` in `view/sky.ron`. The taste scales the physical
+  `Taste("sky: sun disk brightness under bloom")` in the sky's file. The taste scales the physical
   quantity rather than replacing it.
 - At 512² the disk is about 3 texels across: soft, judged by eye.
 
 **Clouds (L4b).**
-- One cumulus layer in `view/sky.ron`:
+- One cumulus layer in a sky's file:
   - `cloud_base_m: Taste("sky: cloud layer altitude")`;
   - `cloud_cover: Taste("sky: share of the sky clouded")`;
   - `cloud_seed: Taste("sky: cloud pattern")`.
@@ -718,7 +731,7 @@ does not refuse it.
 
 | Piece | Best practice now | Provisional now | Replaced by |
 |---|---|---|---|
-| Sky data (V0 delivered) | per-map `view/sky.ron`, admitted at client first use; sun behind the window gate; server pack excludes `view/` | none | none |
+| Sky data (V0 delivered) | the map's `view/sky/`, admitted at client first use; sun behind the window gate; server pack excludes `view/` | none | none |
 | Sky module (V1 delivered) | `src/sky.rs` owns admission, the sun, analytic bake and filter-once light; existing sky witnesses retain their assertions | none | none |
 | Sky light bake (L1a delivered) | `Bake`; the light bake evaluated in world orientation (`world_direction`), `Rgba16Float`; `sky_intensity_cd_m2 = 0` refused | none | none |
 | Drawn sky (L1b delivered) | `Bake::Drawn`, 512² cube view in world orientation, the horizon value below the horizon; `Skybox` on battlefield views that clear, at `sky_intensity_cd_m2`; ablate key `sky` | none | none |

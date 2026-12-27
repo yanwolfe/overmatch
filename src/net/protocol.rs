@@ -42,7 +42,7 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// history; the hull marks replicate whole. A kind crosses the wire as its place among the folders
 /// the compatibility record covers: a tank's before the rest of its root, a player's own from the
 /// client as its link connects, with the shells it takes along.
-pub const PROTOCOL_REV: u32 = 121;
+pub const PROTOCOL_REV: u32 = 122;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
 /// simulation step and the crate version. The step is in it because every tick a peer sends or
@@ -866,7 +866,7 @@ const WIRE_SURFACE_HASH: u64 = 0x24abada61b7c6157;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0x54b1478466232b15;
+const WIRE_TYPES_HASH: u64 = 0x969a432c91c973e7;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's
@@ -1719,6 +1719,7 @@ mod tests {
         ("src/net/score.rs", "Scoreboard"),
         ("src/net/tick_stamp.rs", "TickStamp"),
         ("src/net/battle.rs", "BattleState"),
+        ("src/sky/listed.rs", "SkyTurn"),
         ("src/world.rs", "WorldGeneration"),
         ("src/net/battle.rs", "BattlePhase"),
         ("src/net/battle.rs", "LateJoin"),

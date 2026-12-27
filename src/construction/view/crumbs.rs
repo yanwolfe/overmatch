@@ -46,6 +46,7 @@ use crate::vfx::{RubbleDust, ViewRng};
 
 mod beds;
 mod draw;
+pub(crate) use draw::CrumbMaterial;
 mod matter;
 mod motion;
 

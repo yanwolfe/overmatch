@@ -28,6 +28,7 @@ use crate::hull_marks::HullMarks;
 use crate::kind::Kind;
 use crate::provenance::Sourced;
 use crate::sim_tick::TickSpan;
+use crate::sky::listed::SkyTurn;
 use crate::state::{GameplaySet, SimPhase};
 // The spawn-height rule lives in `terrain_grid` (`spawn_pos`): ONE rule for every spawn path in
 // every composition, so the offline duel, the lanes, the bot and the spawn-map overrides cannot
@@ -216,7 +217,7 @@ pub(super) fn install_battle(app: &mut App, mode: BattleMode) {
     super::score::install_server(
         app,
         RespawnWait::new(mode.respawn_wait),
-        BattleState::default(),
+        BattleState::first(SkyTurn::drawn()),
     );
     app.insert_resource(SpawnPlacement::new(mode.spawn));
     app.add_systems(
@@ -284,8 +285,9 @@ fn cycle_battles(
     if previous != next {
         *battle = next;
         info!(
-            "server: Battle {} {:?} at tick {}",
+            "server: Battle {} under {} {:?} at tick {}",
             battle.number,
+            battle.sky.name(),
             battle.phase,
             clock.0.raw()
         );

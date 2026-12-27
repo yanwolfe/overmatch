@@ -66,9 +66,11 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use crate::ground_types::GroundTypes;
 use crate::kind::{Kind, Looks};
 use crate::settings::{Settings, TrackPrintRange, TrackPrintRelief};
+use crate::sky::GroundWeather;
 use crate::tank::Tank;
 use crate::terrain_blend::{TerrainBlendParams, TerrainMaterial};
 use crate::terrain_grid::HeightGrid;
+use crate::terrain_surface::surface;
 use crate::track::link_view::{BeltFrames, LinkFrame, ShoeBelt, TrackShoes};
 use crate::track::side::Side;
 use crate::view::PlayerView;
@@ -206,6 +208,20 @@ pub(crate) fn reconstruct(world: &mut World) {
     }
     world.insert_resource(TrackPrints::new(fresh, old.material));
     world.resource_mut::<PrintWrites>().0.clear();
+}
+
+/// Put the standing ground under another sky's `weather`: as it is drawn, and as what lifts soil reads it.
+pub(crate) fn set_weather(world: &mut World, weather: GroundWeather) {
+    let set = |lanes: &mut TerrainBlendParams| {
+        crate::terrain_blend::set_weather(lanes, surface(), weather)
+    };
+    let ground = world.resource::<TrackPrints>().material.clone();
+    set(&mut (world.resource_mut::<Assets<TerrainMaterial>>())
+        .get_mut(&ground)
+        .expect("the terrain retains the material its print stores were built for")
+        .extension
+        .params);
+    set(&mut world.resource_mut::<PrintDepths>().params);
 }
 
 /// One tank's stamping memory, and the two facts of its kind a stamp reads.
@@ -764,6 +780,12 @@ fn sync_material(
     params.print_relief = relief_params(relief, settings.track_print_range);
     depths.params = params.clone();
     *synced = true;
+}
+
+/// The lanes what lifts soil reads the ground by ([`PrintDepths`]).
+#[cfg(test)]
+pub(crate) fn lanes(world: &World) -> &TerrainBlendParams {
+    &world.resource::<PrintDepths>().params
 }
 
 /// Whether anything of the prints exists in `world`: their stores, their upload queue, the depth

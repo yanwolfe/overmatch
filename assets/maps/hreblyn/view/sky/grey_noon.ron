@@ -1,0 +1,21 @@
+// An overcast March noon, which gives level ground 13,200 lux: 1,500 from the sun, so that things still throw
+// a soft shadow, and the rest from the sky. How a sky is set: `skies.ron`.
+(
+    sun_elevation_deg: (38.0, Derived("90 deg less the latitude of western Ukraine, 50 deg, less 2 deg for mid March")),
+    sun_azimuth_deg: (90.0, Derived("noon: the sun stands in the south, which is +Z")),
+    sun_illuminance_lux: (2500.0, Taste("battlefield lighting: how much of the sun comes through the cloud; its shadows just show")),
+    sun_srgb: ((1.0, 1.0, 1.0), Taste("battlefield lighting: a sun through cloud has no warmth")),
+    sky_intensity_cd_m2: (4800.0, Derived("300 + 21,000 sin 38 deg = 13,200 lux, an overcast sky, less the sun's 2,500 sin 38 deg = 1,540, over 2.46, the luminance of the sum of the colours below")),
+    sun_debug_distance_m: (100.0, Taste("battlefield lighting: sun debug distance m")),
+    zenith_linear: ((0.70, 0.75, 0.80), Taste("battlefield lighting: zenith linear")),
+    haze_linear: ((0.92, 0.94, 0.96), Taste("battlefield lighting: haze linear")),
+    glow_linear: ((1.0, 0.99, 0.97), Taste("battlefield lighting: glow linear")),
+    ground_linear: ((0.10, 0.085, 0.07), Taste("battlefield lighting: ground linear")),
+    glow_exponent: (6, Taste("battlefield lighting: glow exponent")),
+    glow_strength: (0.15, Taste("battlefield lighting: glow strength")),
+    exposure_ev100: (11.4, Taste("battlefield lighting: exposure ev100")),
+    contrast: (1.35, Taste("battlefield lighting: contrast; as under the low sun after rain")),
+    visibility_m: (8000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility")),
+    ground_wetness: (0.6, Taste("wet ground: how wet the ground is, 0 dry to 1 soaked; no sun to dry it, and no rain since yesterday")),
+    snow_left: (0.8, Taste("last snow: how much of the winter's is left, 0 to 1; a colder day than the others")),
+)

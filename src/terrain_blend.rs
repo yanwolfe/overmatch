@@ -456,14 +456,19 @@ pub(crate) fn ploughing_asset() -> String {
     crate::map::derived_asset("ploughing.png")
 }
 
-/// Write the ground's `look` into `params`: laid over what `surface` says of its packs, under the match's
-/// `weather`.
-fn set_look(
+/// Write what `weather` left on each pack of `surface` into `params`.
+pub(crate) fn set_weather(
     params: &mut TerrainBlendParams,
     surface: &TerrainSurface,
-    look: &GroundLook,
     weather: GroundWeather,
 ) {
+    let packs = surface.packs();
+    params.wetness = Vec4::from_array(packs.map(|pack| weather.wetness * pack.holds_water));
+    params.snow_left = Vec4::from_array(packs.map(|pack| weather.snow_left * pack.keeps_snow));
+}
+
+/// Write the ground's `look` into `params`: laid over what `surface` says of its packs.
+fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &GroundLook) {
     let lane = |of: &dyn Fn(&Pack) -> f32| Vec4::from_array(surface.packs().map(of));
     let wearing = |pattern: Pattern| lane(&|pack| f32::from(u8::from(pack.pattern == pattern)));
     let rgb = |[r, g, b]: [f32; 3], w: f32| Vec4::new(r, g, b, w);
@@ -496,7 +501,6 @@ fn set_look(
     );
 
     let water = &look.water;
-    params.wetness = lane(&|pack| weather.wetness * pack.holds_water);
     params.damp_albedo = lane(&|pack| pack.damp_albedo);
     params.wet = Vec4::new(water.track_gain.0, water.damp_roughness.0, 0.0, 0.0);
     params.wet_low = Vec4::new(
@@ -513,7 +517,6 @@ fn set_look(
     );
 
     let snow = &look.snow;
-    params.snow_left = lane(&|pack| weather.snow_left * pack.keeps_snow);
     params.snow = rgb(snow.albedo.0, snow.roughness.0);
     params.snow_keeps = Vec4::new(snow.north.0, snow.narrow.0, snow.gaps.0, snow.troughs.0);
     params.snow_edge = Vec4::new(snow.edge.0, snow.buries.0, snow.crevices.0, 0.0);
@@ -554,7 +557,8 @@ pub(crate) fn params(
         ..default()
     };
     set_print_lanes(&mut params, ground);
-    set_look(&mut params, surface, &GroundLook::shipped(), weather);
+    set_look(&mut params, surface, &GroundLook::shipped());
+    set_weather(&mut params, surface, weather);
     params
 }
 

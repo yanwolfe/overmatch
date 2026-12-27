@@ -7,7 +7,8 @@ use bevy::prelude::*;
 use lightyear::prelude::ReplicationSystems;
 
 use super::battle::BattleState;
-use crate::world::{CurrentWorld, WorldGeneration};
+use crate::sky::Sky;
+use crate::world::{CurrentWorld, WorldGeneration, relight};
 
 /// Who has had the world standing on this client, and so whether it is still as built. Only a
 /// selected Battle marks it: records and pieces wait for [`CurrentWorld`], and no tank or round
@@ -66,9 +67,9 @@ pub(super) fn install_client(app: &mut App) {
         );
 }
 
-fn follow_battle(world: &mut World) {
-    let (authority, number) = match world.query::<(Entity, &BattleState)>().single(world) {
-        Ok((entity, battle)) => (entity, battle.number),
+fn follow_battle(world: &mut World, mut ahead: Local<Option<relight::Ahead>>) {
+    let (authority, battle) = match world.query::<(Entity, &BattleState)>().single(world) {
+        Ok((entity, battle)) => (entity, *battle),
         Err(QuerySingleError::NoEntities(_)) => {
             // Before the first Battle and between links. A ledger may arrive first, including on
             // reconnect: with no world selected, it waits.
@@ -79,15 +80,20 @@ fn follow_battle(world: &mut World) {
             panic!("a client has one active authority Battle after replication receive")
         }
     };
+    let number = battle.number;
     let selected = BuiltWorld::Battle { authority, number };
     let had = std::mem::replace(&mut *world.resource_mut::<BuiltWorld>(), selected);
-    if had == selected {
-        return;
+    if had != selected {
+        world.insert_resource(CurrentWorld(Some(WorldGeneration(number))));
+        match had {
+            BuiltWorld::Unused => {}
+            BuiltWorld::Battle { .. } => crate::world::reconstruct(world),
+        }
     }
-    world.insert_resource(CurrentWorld(Some(WorldGeneration(number))));
-    match had {
-        BuiltWorld::Unused => {}
-        BuiltWorld::Battle { .. } => crate::world::reconstruct(world),
+    // A client that draws nothing has no sky.
+    if world.contains_resource::<Sky>() {
+        let [now, soon] = [battle.sky, battle.coming_sky()].map(Sky::of);
+        relight::follow(world, &mut ahead, now, soon);
     }
 }
 

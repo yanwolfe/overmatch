@@ -72,9 +72,9 @@ pub(crate) struct CrumbTable {
     table: Handle<ShaderBuffer>,
     /// The terrain shadow ([`TerrainShadow`]).
     #[texture(150, sample_type = "float", filterable = false)]
-    terrain_shadow_field: Option<Handle<Image>>,
+    pub(crate) terrain_shadow_field: Option<Handle<Image>>,
     #[uniform(151)]
-    terrain_shadow: TerrainShadowUniform,
+    pub(crate) terrain_shadow: TerrainShadowUniform,
 }
 
 impl MaterialExtension for CrumbTable {
@@ -104,7 +104,7 @@ impl MaterialExtension for CrumbTable {
     }
 }
 
-type CrumbMaterial = ExtendedMaterial<StandardMaterial, CrumbTable>;
+pub(crate) type CrumbMaterial = ExtendedMaterial<StandardMaterial, CrumbTable>;
 
 /// What the crumbs are drawn with.
 #[derive(Resource)]
