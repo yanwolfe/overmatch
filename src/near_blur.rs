@@ -107,6 +107,18 @@ enum Step {
     LayOver,
 }
 
+impl Step {
+    /// The entry point, and the name its time is recorded under, inside `near_blur`.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Widest => "widest",
+            Self::Spread => "spread",
+            Self::Gather => "gather",
+            Self::LayOver => "lay_over",
+        }
+    }
+}
+
 /// The passes' shared GPU state.
 #[derive(Resource)]
 struct NearBlur {
@@ -164,15 +176,11 @@ impl SpecializedRenderPipeline for NearBlur {
     type Key = Key;
 
     fn specialize(&self, key: Key) -> RenderPipelineDescriptor {
-        let (entry_point, format, blend) = match key.step {
-            Step::Widest => ("widest", REACH_FORMAT, None),
-            Step::Spread => ("spread", REACH_FORMAT, None),
-            Step::Gather => ("gather", PICTURE_FORMAT, None),
-            Step::LayOver => (
-                "lay_over",
-                key.format,
-                Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-            ),
+        let entry_point = key.step.name();
+        let (format, blend) = match key.step {
+            Step::Widest | Step::Spread => (REACH_FORMAT, None),
+            Step::Gather => (PICTURE_FORMAT, None),
+            Step::LayOver => (key.format, Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
         };
         RenderPipelineDescriptor {
             label: Some(format!("near_blur_{entry_point}").into()),
@@ -356,31 +364,48 @@ fn soften(
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
     let time_span = diagnostics.time_span(ctx.command_encoder(), "near_blur");
-    let mut draw = |onto: RenderPassColorAttachment,
+    let mut draw = |step: Step,
+                    onto: RenderPassColorAttachment,
                     pipeline: &RenderPipeline,
                     group: &BindGroup,
                     offsets: &[u32]| {
-        let mut pass = ctx
-            .command_encoder()
-            .begin_render_pass(&RenderPassDescriptor {
-                label: Some("near_blur"),
-                color_attachments: &[Some(onto)],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, group, offsets);
-        pass.draw(0..3, 0..1);
+        let time_span = diagnostics.time_span(ctx.command_encoder(), step.name());
+        {
+            let mut pass = ctx
+                .command_encoder()
+                .begin_render_pass(&RenderPassDescriptor {
+                    label: Some("near_blur"),
+                    color_attachments: &[Some(onto)],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, group, offsets);
+            pass.draw(0..3, 0..1);
+        }
+        time_span.end(ctx.command_encoder());
     };
     let both = [view_at.offset, pupil_at.index()];
-    draw(fresh(&passes.widest), widest, &groups[0], &both);
-    draw(fresh(&passes.spread), spread, &groups[1], &[]);
-    draw(fresh(&passes.picture), gather, &groups[2], &both);
+    draw(
+        Step::Widest,
+        fresh(&passes.widest),
+        widest,
+        &groups[0],
+        &both,
+    );
+    draw(Step::Spread, fresh(&passes.spread), spread, &groups[1], &[]);
+    draw(
+        Step::Gather,
+        fresh(&passes.picture),
+        gather,
+        &groups[2],
+        &both,
+    );
     // Over the view's own texture, so that nothing is copied where the picture is empty.
     let over = target.get_unsampled_color_attachment();
-    draw(over, lay_over, &groups[3], &[view_at.offset]);
+    draw(Step::LayOver, over, lay_over, &groups[3], &[view_at.offset]);
     time_span.end(ctx.command_encoder());
 }
 
