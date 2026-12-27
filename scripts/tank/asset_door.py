@@ -347,6 +347,12 @@ def image_sections(tracked, tracked_bin, rebuilt, rebuilt_bin, glb: str) -> List
     findings = []
     for index in range(min(len(tracked.get("images", [])), len(images))):
         subject = glb_ktx2.image_subject(glb, index, images[index])
+        view = tracked["images"][index].get("bufferView")
+        held = len(tracked.get("bufferViews", []))
+        if view is not None and view >= held:
+            findings.append(mismatch(subject, "names bufferView {}, and the document holds {}".format(
+                view, held)))
+            continue
         data = payloads[0](index)
         if data is None:
             findings.append(mismatch(subject, "carries no embedded payload"))
