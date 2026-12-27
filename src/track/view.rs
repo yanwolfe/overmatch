@@ -570,6 +570,19 @@ fn bind_track_rigs(
     }
 }
 
+/// What draws each road wheel of `tank`, by station: its own node, then its arm's.
+#[cfg(test)]
+pub(crate) fn wheel_views(world: &World, tank: Entity) -> super::side::PerSide<Vec<[Entity; 2]>> {
+    let rig = world
+        .get::<TrackRig>(tank)
+        .expect("a tank with its tracks drawn");
+    super::side::PerSide(rig.sides.each_ref().map(|side| {
+        (side.wheels.iter())
+            .map(|wheel| [wheel.view, wheel.arm_view])
+            .collect()
+    }))
+}
+
 /// The view scene of `kind` has landed without the node that its sheet names in `field`.
 fn no_view_node(kind: &Kind, field: &str) -> ! {
     panic!(
@@ -1108,6 +1121,37 @@ mod tests {
         }
     }
 
+    /// The fixture kind's tank at rest on flat ground, wearing `rig`, with what
+    /// [`drive_track_views`] reads.
+    fn stand(world: &mut World, rig: TrackRig) -> Entity {
+        let (kind, geom) = fixture_gear();
+        world.insert_resource(Assets::<Mesh>::default());
+        world.insert_resource(TrackField {
+            revision: Some(0),
+            field: Some(print_ground(vec![])),
+        });
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
+        world
+            .spawn((
+                kind.share(),
+                Transform::from_translation(Vec3::Y * geom.hull_rest_y),
+                TrackDrive::default(),
+                rig,
+            ))
+            .id()
+    }
+
+    /// Run `schedule` for one frame. FIXTURE: at 128 Hz.
+    fn frame(world: &mut World, schedule: &mut Schedule) {
+        let dt = std::time::Duration::from_secs_f64(1.0 / 128.0);
+        world.resource_mut::<Time>().advance_by(dt);
+        world.resource_mut::<Time<Fixed>>().advance_by(dt);
+        schedule.run(world);
+    }
+
     /// One side's ribbon section, from the measured shoe.
     fn fixture_section(geom: &RigGeom, side: Side) -> shadow_proxy::Section {
         shadow_proxy::Section::from_shoe(
@@ -1142,7 +1186,7 @@ mod tests {
             writes.tables.extend(&tables);
             writes.meshes |= meshes.is_changed();
         }
-        let (kind, geom) = fixture_gear();
+        let (_, geom) = fixture_gear();
         let world = &mut World::new();
         let mut rig = fixture_rig(world, geom);
         for (side, rig_side) in [Side::Left, Side::Right].into_iter().zip(&mut rig.sides) {
@@ -1154,43 +1198,24 @@ mod tests {
         let ends = (rig.sides.iter()).flat_map(|side| [side.sprocket_view, side.idler_view]);
         let turning: HashSet<Entity> = wheels().map(|wheel| wheel.view).chain(ends).collect();
         let belts: HashSet<Entity> = rig.sides.iter().map(|side| side.belt).collect();
-        let tank = world
-            .spawn((
-                kind.share(),
-                Transform::from_translation(Vec3::Y * geom.hull_rest_y),
-                TrackDrive::default(),
-                rig,
-            ))
-            .id();
-        world.insert_resource(Assets::<Mesh>::default());
-        world.insert_resource(TrackField {
-            revision: Some(0),
-            field: Some(print_ground(vec![])),
-        });
-        world.insert_resource(Time::<()>::default());
-        world.insert_resource(Time::<Fixed>::from_duration(
-            crate::sim_tick::SIM_STEP.timestep,
-        ));
+        let tank = stand(world, rig);
         world.init_resource::<Writes>();
         let mut schedule = Schedule::default();
         schedule.add_systems((drive_track_views, count_writes).chain());
         // What `frames` frames write between them.
         let mut run = |world: &mut World, frames: usize| {
-            let dt = std::time::Duration::from_secs_f64(1.0 / 128.0);
             for _ in 0..frames {
-                world.resource_mut::<Time>().advance_by(dt);
-                world.resource_mut::<Time<Fixed>>().advance_by(dt);
-                schedule.run(world);
+                frame(world, &mut schedule);
             }
             std::mem::take(&mut *world.resource_mut::<Writes>())
         };
         let mut settle = |world: &mut World, case: &str| {
             let written = run(world, 768);
-            for frame in 0..256 {
+            for still in 0..256 {
                 let late = run(world, 1);
                 assert!(
                     late.transforms.is_empty() && late.tables.is_empty() && !late.meshes,
-                    "{case}, settled frame {frame}: {} poses, {} belt tables, ribbon {}",
+                    "{case}, settled frame {still}: {} poses, {} belt tables, ribbon {}",
                     late.transforms.len(),
                     late.tables.len(),
                     late.meshes
@@ -1223,6 +1248,51 @@ mod tests {
         );
     }
 
+    /// Invariant: every drawn arm ends at its own wheel, however the hull leans over its ground: turned
+    /// about its pivot, it carries the model's own line from pivot to axle to where that wheel is
+    /// drawn. Mutants: an arm turned the other way, one posed by the other side's arm, and one posed
+    /// by its wheel's row in the sheet. FIXTURE: the shipped model's own nodes, and a hull pitched and
+    /// rolled on flat ground until its wheels settle, each at a height of its own.
+    #[test]
+    fn a_drawn_arm_ends_at_its_own_wheel_on_a_leaning_hull() {
+        let (kind, geom) = fixture_gear();
+        let sheet = kind.sheet();
+        let model = super::super::rig_geom::fixture_geometry(sheet);
+        let node = |name: &String| model.nodes[model.by_name[name]].root_position;
+        let world = &mut World::new();
+        let rig = fixture_rig(world, geom);
+        let tank = stand(world, rig);
+        world.get_mut::<Transform>(tank).unwrap().rotation =
+            Quat::from_rotation_z(0.03) * Quat::from_rotation_x(0.02);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(drive_track_views);
+        for _ in 0..768 {
+            frame(world, &mut schedule);
+        }
+        let rig = world.get::<TrackRig>(tank).expect("the rig");
+        for (side, drawn) in Side::ALL.into_iter().zip(&rig.sides) {
+            let heights = (drawn.wheels.iter()).map(|wheel| wheel.lift.height());
+            let [low, high] = [f32::min, f32::max].map(|pick| heights.clone().reduce(pick));
+            assert!(
+                high.zip(low).is_some_and(|(high, low)| high - low > 0.01),
+                "fixture: the {side:?} wheels stand at one height"
+            );
+            for (station, wheel) in geom.stations.get(side).iter().zip(&drawn.wheels) {
+                let declared = &sheet.roadwheels[station.row];
+                let (axle, pivot) = (node(&declared.node), node(&declared.arm));
+                let pose = |view| *world.get::<Transform>(view).expect("a view keeps its pose");
+                let end = pivot + pose(wheel.arm_view).rotation * (axle - pivot);
+                let apart = end - pose(wheel.view).translation;
+                // Resolution: the f32 rounding of a pose a few metres from the hull's origin.
+                assert!(
+                    apart.y.hypot(apart.z) < 1e-5,
+                    "{side:?} {}: its arm ends {apart} m from it",
+                    declared.node
+                );
+            }
+        }
+    }
+
     /// Invariant: a still hull's wheels and belt follow the drawn pieces under them. A piece shown
     /// under one side, its top past the wheels' bump travel, lifts the wheels to that travel and
     /// the belt's sampled depth past them; raised further, the wheels stay at their travel and the
@@ -1244,13 +1314,7 @@ mod tests {
             schedule: &mut Schedule,
             tank: Entity,
         ) -> (Vec<f32>, Vec<f32>) {
-            let tick = |world: &mut World, schedule: &mut Schedule| {
-                let dt = std::time::Duration::from_secs_f64(1.0 / 128.0);
-                world.resource_mut::<Time>().advance_by(dt);
-                world.resource_mut::<Time<Fixed>>().advance_by(dt);
-                schedule.run(world);
-            };
-            tick(world, schedule);
+            frame(world, schedule);
             let mut rig = world.get_mut::<TrackRig>(tank).expect("the rig");
             let (kind, _) = fixture_gear();
             for (side, drawn) in Side::ALL.into_iter().zip(&mut rig.sides) {
@@ -1262,7 +1326,7 @@ mod tests {
                 }
             }
             // The wheels stay on their unchanged targets; the belt wraps them where they stand.
-            tick(world, schedule);
+            frame(world, schedule);
             let rig = world.get::<TrackRig>(tank).expect("the rig");
             (
                 rig.sides
@@ -1310,23 +1374,7 @@ mod tests {
         let half = Vec3::new(right - left, first, 2.0 * reach) / 2.0;
         let (middle_x, under_z) = ((left + right) / 2.0, wheel.axle_rest.z);
         let at = |top: f32| Transform::from_xyz(middle_x, top - half.y, under_z);
-        let tank = world
-            .spawn((
-                kind.share(),
-                Transform::from_translation(Vec3::Y * geom.hull_rest_y),
-                TrackDrive::default(),
-                rig,
-            ))
-            .id();
-        world.insert_resource(Assets::<Mesh>::default());
-        world.insert_resource(TrackField {
-            revision: Some(0),
-            field: Some(print_ground(vec![])),
-        });
-        world.insert_resource(Time::<()>::default());
-        world.insert_resource(Time::<Fixed>::from_duration(
-            crate::sim_tick::SIM_STEP.timestep,
-        ));
+        let tank = stand(world, rig);
         let mut schedule = Schedule::default();
         schedule.add_systems(drive_track_views);
         let bare = sample(world, &mut schedule, tank);
@@ -1406,37 +1454,20 @@ mod tests {
     fn no_empty_mesh_reaches_a_render_entity_before_or_after_the_first_fit() {
         /// Frames the fixture runs before the belt state lands. ASSUMED.
         const LATE_FRAMES: usize = 5;
-        let (kind, geom) = fixture_gear();
+        let (_, geom) = fixture_gear();
         let world = &mut World::new();
         let rig = fixture_rig(world, geom);
         let belts: Vec<Entity> = rig.sides.iter().map(|side| side.belt).collect();
-        let tank = world
-            .spawn((
-                kind.share(),
-                Transform::from_translation(Vec3::Y * geom.hull_rest_y),
-            ))
-            .id();
-        world.insert_resource(Assets::<Mesh>::default());
+        let tank = stand(world, rig);
+        world.entity_mut(tank).remove::<TrackDrive>();
         world.insert_resource(Assets::<StandardMaterial>::default());
-        world.insert_resource(TrackField {
-            revision: Some(0),
-            field: Some(print_ground(vec![])),
-        });
-        world.insert_resource(Time::<()>::default());
-        world.insert_resource(Time::<Fixed>::from_duration(
-            crate::sim_tick::SIM_STEP.timestep,
-        ));
         let mut schedule = Schedule::default();
         schedule.add_systems((attach_shadow_proxies, drive_track_views).chain());
-        world.entity_mut(tank).insert(rig);
-        let dt = std::time::Duration::from_secs_f64(1.0 / 128.0);
-        for frame in 0..LATE_FRAMES + 3 {
-            if frame == LATE_FRAMES {
+        for ran in 0..LATE_FRAMES + 3 {
+            if ran == LATE_FRAMES {
                 world.entity_mut(tank).insert(TrackDrive::default());
             }
-            world.resource_mut::<Time>().advance_by(dt);
-            world.resource_mut::<Time<Fixed>>().advance_by(dt);
-            schedule.run(world);
+            frame(world, &mut schedule);
 
             let drawn: Vec<Handle<Mesh>> = world
                 .query::<&Mesh3d>()
@@ -1449,12 +1480,12 @@ mod tests {
             };
             assert!(
                 meshes.iter().all(|(_, mesh)| drawable(mesh)),
-                "an empty mesh asset on frame {frame}"
+                "an empty mesh asset on frame {ran}"
             );
             for mesh in &drawn {
                 assert!(
                     meshes.get(mesh).is_some_and(drawable),
-                    "a Mesh3d names an empty or absent mesh on frame {frame}"
+                    "a Mesh3d names an empty or absent mesh on frame {ran}"
                 );
             }
             let rig = world.get::<TrackRig>(tank).expect("the rig");
@@ -1464,13 +1495,13 @@ mod tests {
                 let silenced = world.get::<VisualScope>(belt) == Some(&VisualScope::PROXIED_CASTER);
                 assert_eq!(
                     ribbon.is_some(),
-                    frame >= LATE_FRAMES,
-                    "a ribbon has a mesh from the frame its first fit lands, frame {frame}"
+                    ran >= LATE_FRAMES,
+                    "a ribbon has a mesh from the frame its first fit lands, frame {ran}"
                 );
                 assert_eq!(
                     ribbon.is_some(),
                     silenced,
-                    "the ribbon's mesh and its silenced shoes arrive together, frame {frame}"
+                    "the ribbon's mesh and its silenced shoes arrive together, frame {ran}"
                 );
                 assert_eq!(ribbon, proxy.mesh.as_ref().map(Handle::id));
             }

@@ -605,18 +605,24 @@ mod tests {
     }
 
     /// A height past an arm's reach has no place to stand the wheel, so no travel holds one: the
-    /// refusal names the station and how far its arm goes. A mutant that checks one end of the
-    /// travel, or takes a wheel right under its pivot, fails.
+    /// refusal names the station and how far its arm goes. A mutant that checks the first arm alone or
+    /// one end of the travel, or takes a wheel right under its pivot, fails. FIXTURE: the wheel in
+    /// front hangs on an arm twice as long, which reaches every travel asked but the endless one.
     #[test]
     fn a_travel_past_an_arms_reach_is_refused() {
         for side in [1.0, -1.0] {
-            let gear = gear(&[hung(-1.0, side), hung(1.0, side)], 2.0);
+            let long = SprungWheel {
+                pivot: at(-1.0).0 + Vec2::new(-0.8 * side, 0.6),
+                ..hung(-1.0, side)
+            };
+            let gear = gear(&[long, hung(1.0, side)], 2.0);
             assert!(gear.travel(0.19, 0.79).is_ok());
-            for (droop, rise) in [(0.21, 0.1), (0.1, 0.81), (f32::INFINITY, 0.1)] {
+            assert!(gear.travel(f32::INFINITY, 0.1).is_err());
+            for (droop, rise) in [(0.21, 0.1), (0.1, 0.81)] {
                 let Err(TravelFault::Reach { station, down, up }) = gear.travel(droop, rise) else {
                     panic!("{side}: {droop} m down and {rise} m up is past the arm");
                 };
-                assert_eq!(station, 0);
+                assert_eq!(station, 1);
                 assert!((down - 0.2).abs() < 1e-6 && (up - 0.8).abs() < 1e-6);
             }
         }
@@ -667,8 +673,9 @@ mod tests {
     /// The loop builders draw a tangent from an end wheel to whatever wheel comes next, and two
     /// nested circles have none: the belt would run through the wheel, or fold the loop inside
     /// out. FIXTURE: a 0.3 m sprocket and idler round two 0.5 m road wheels, one circle changed at
-    /// a time. In the last case the road wheel nests only while it passes the idler's height,
-    /// which neither end of its travel shows.
+    /// a time. In one case the road wheel nests only while it passes the idler's height, which
+    /// neither end of its travel shows. In the last a wheel droops past the idler: nearly straight
+    /// down it nests, and on a short steep arm it swings clear.
     #[test]
     fn an_end_wheel_nested_with_another_wheel_is_found_in_any_pose() {
         use WrapRole::{End, RoadWheel};
@@ -707,5 +714,26 @@ mod tests {
                 inner: End(EndWheel::Idler),
             })
         );
+        let axle = Vec2::new(0.85, 0.65);
+        let drooped = |pivot| {
+            let wheel = SprungWheel {
+                axle,
+                radius: 0.48,
+                pivot,
+            };
+            let gear = gear(&[wheel], 1.0);
+            let travel = gear
+                .travel(0.15, 0.0)
+                .expect("the fixture's arm reaches it");
+            gear.nested_end(travel)
+        };
+        assert_eq!(
+            drooped(axle - Vec2::X),
+            Some(Nested {
+                outer: RoadWheel(0),
+                inner: End(EndWheel::Idler),
+            })
+        );
+        assert_eq!(drooped(axle + Vec2::new(-0.3, 0.15)), None);
     }
 }

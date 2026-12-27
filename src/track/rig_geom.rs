@@ -1315,46 +1315,40 @@ mod tests {
     /// admission refuses the rest before any body poses a wheel, naming each arm by its row in the
     /// sheet and what to correct. A mutant that names a wheel by its place from the front, or drops
     /// either refusal, fails. FIXTURE DATA: the shipped geometry with one arm's pivot straight over
-    /// its axle, or with one wheel and its arm moved onto another's axle.
+    /// its axle, or with one wheel and its arm moved onto another's axle; right-side wheels, whose
+    /// rows follow the left's.
     #[test]
     fn running_gear_admission_refuses_arms_that_cannot_follow_the_suspension() {
         let spec = fixture_sheet();
-        let mut left = (spec.roadwheels.iter().enumerate())
-            .filter(|(_, wheel)| wheel.side == TrackSide::Left)
+        let mut right = (spec.roadwheels.iter().enumerate())
+            .filter(|(_, wheel)| wheel.side == TrackSide::Right)
             .map(|(row, _)| row);
-        let mut row = || left.next().expect("the fixture has two left road wheels");
+        let mut row = || right.next().expect("the fixture has two right road wheels");
         let (moved, other) = (row(), row());
-        for (onto_the_other, named) in [
-            (false, vec![format!("roadwheels[{moved}].arm")]),
+        let (wheel, beside) = (&spec.roadwheels[moved], &spec.roadwheels[other]);
+        // The nodes that move, how far aft (from one node's place to another's), the arms named.
+        let cases: [(&[&String], [&String; 2], &[usize]); 2] = [
+            (&[&wheel.arm], [&wheel.arm, &wheel.node], &[moved]),
             (
-                true,
-                [moved, other]
-                    .map(|row| format!("roadwheels[{row}].arm"))
-                    .to_vec(),
+                &[&wheel.node, &wheel.arm],
+                [&wheel.node, &beside.node],
+                &[moved, other],
             ),
-        ] {
+        ];
+        for (nodes, ends, named) in cases {
             let mut geometry = fixture_geometry(&spec);
-            let place = |geometry: &crate::bake::TankGeometry, node: &String| {
-                geometry.nodes[geometry.by_name[node]].root_position.z
-            };
-            let wheel = &spec.roadwheels[moved];
-            let axle = place(&geometry, &wheel.node);
-            let shifts = if onto_the_other {
-                let shift = place(&geometry, &spec.roadwheels[other].node) - axle;
-                vec![(&wheel.node, shift), (&wheel.arm, shift)]
-            } else {
-                vec![(&wheel.arm, axle - place(&geometry, &wheel.arm))]
-            };
-            for (node, shift) in shifts {
+            let [from, onto] =
+                ends.map(|node| geometry.nodes[geometry.by_name[node]].root_position.z);
+            for &node in nodes {
                 let index = geometry.by_name[node];
-                geometry.nodes[index].root_position.z += shift;
+                geometry.nodes[index].root_position.z += onto - from;
             }
             let message = refusal(spec.clone(), geometry);
-            for part in named.iter().map(String::as_str).chain([
-                "track.suspension.ride_frequency",
-                "track.suspension.bump_stop",
-            ]) {
-                assert!(message.contains(part), "{part}: {message}");
+            let arms = named.iter().map(|row| format!("roadwheels[{row}].arm"));
+            for part in arms.chain(
+                ["ride_frequency", "bump_stop"].map(|knob| format!("track.suspension.{knob}")),
+            ) {
+                assert!(message.contains(&part), "{part}: {message}");
             }
         }
     }
@@ -1370,14 +1364,15 @@ mod tests {
         ));
     }
 
-    /// The 2D belt route cannot certify an axle's lateral position. Wheel posing and footprint
-    /// projection rely on all three coordinates being finite, so admission refuses a node that is
-    /// not, naming the field and the node. FIXTURE DATA: the shipped geometry with one
-    /// axle's lateral coordinate lost.
+    /// The 2D belt route cannot certify the lateral position of an axle or an arm. Wheel posing and
+    /// footprint projection rely on all three coordinates being finite, so admission refuses a node
+    /// that is not, naming the field and the node. FIXTURE DATA: the shipped geometry with one
+    /// node's lateral coordinate lost.
     #[test]
     fn admission_refuses_a_nonfinite_lateral_axle() {
-        let axles: [(&str, fn(&crate::spec::TankSpec) -> &String); 2] = [
+        let axles: [(&str, fn(&crate::spec::TankSpec) -> &String); 3] = [
             ("roadwheels[0].node", |spec| &spec.roadwheels[0].node),
+            ("roadwheels[0].arm", |spec| &spec.roadwheels[0].arm),
             ("track.sprocket.nodes", |spec| {
                 &spec.track.sprocket.nodes.left
             }),
