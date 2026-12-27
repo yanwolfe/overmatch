@@ -106,7 +106,8 @@ enum Kind {
     PieceHull,
     PieceBelt,
     PieceOther,
-    /// No piece on either side.
+    TankStanding,
+    /// No piece on either side, and no tank against a standing construction.
     Other,
 }
 
@@ -120,6 +121,7 @@ impl Kind {
             (Piece(_), Hull) | (Hull, Piece(_)) => Self::PieceHull,
             (Piece(_), Belt) | (Belt, Piece(_)) => Self::PieceBelt,
             (Piece(_), Other) | (Other, Piece(_)) => Self::PieceOther,
+            (Hull | Belt, Standing) | (Standing, Hull | Belt) => Self::TankStanding,
             _ => Self::Other,
         }
     }
@@ -134,6 +136,7 @@ pub(crate) struct Kinds {
     piece_hull: KindCounts,
     piece_belt: KindCounts,
     piece_other: KindCounts,
+    tank_standing: KindCounts,
     other: KindCounts,
 }
 
@@ -146,11 +149,12 @@ impl Kinds {
             Kind::PieceHull => &mut self.piece_hull,
             Kind::PieceBelt => &mut self.piece_belt,
             Kind::PieceOther => &mut self.piece_other,
+            Kind::TankStanding => &mut self.tank_standing,
             Kind::Other => &mut self.other,
         }
     }
 
-    fn all_mut(&mut self) -> [&mut KindCounts; 7] {
+    fn all_mut(&mut self) -> [&mut KindCounts; 8] {
         [
             &mut self.piece_piece,
             &mut self.piece_standing,
@@ -158,6 +162,7 @@ impl Kinds {
             &mut self.piece_hull,
             &mut self.piece_belt,
             &mut self.piece_other,
+            &mut self.tank_standing,
             &mut self.other,
         ]
     }
@@ -243,6 +248,9 @@ pub(crate) struct ContactTick {
     airborne: Airborne,
     islands: Islands,
     piece_lift: PieceLift,
+    /// Each tank and a standing construction that its hull or belts touch.
+    #[serde(skip)]
+    pub(super) tank_standing: Vec<(Entity, Entity)>,
 }
 
 /// One piece's rest history, on the census's tick numbers (the trace's row numbers).
@@ -886,8 +894,13 @@ impl ContactCensus<'_, '_> {
         // Incidence spans batches; only the keyed reduction is serial.
         body_pairs.sort_unstable();
         body_pairs.dedup();
-        for &(kind, ..) in body_pairs.iter() {
+        for &(kind, a, b) in body_pairs.iter() {
             row.kinds.get_mut(kind).body_pairs += 1;
+            if kind == Kind::TankStanding {
+                let tank_first = self.tank_marks.contains(a);
+                row.tank_standing
+                    .push(if tank_first { (a, b) } else { (b, a) });
+            }
         }
 
         // First every piece's ground state, so a pair reads both ends as of this tick.
@@ -1120,6 +1133,16 @@ mod tests {
         ));
         piece(&mut app, 30.0, 6.5);
         piece(&mut app, 33.0, 6.5);
+        // Fixture: a standing construction under both, two collider pairs of one tank.
+        let wall = app
+            .world_mut()
+            .spawn((
+                RigidBody::Static,
+                Body,
+                Transform::from_xyz(31.5, 4.5, 0.0),
+                Collider::cuboid(4.0, CUBE, CUBE),
+            ))
+            .id();
         // Fixture: a piece on an unmarked dynamic body, itself on the slab (a pair with no piece).
         app.world_mut()
             .spawn((RigidBody::Dynamic, cube_at(40.0, 0.5)));
@@ -1134,6 +1157,7 @@ mod tests {
             ("piece_hull", kinds.piece_hull, 1, 1),
             ("piece_belt", kinds.piece_belt, 1, 1),
             ("piece_other", kinds.piece_other, 1, 1),
+            ("tank_standing", kinds.tank_standing, 2, 1),
             ("other", kinds.other, 1, 1),
         ] {
             assert_eq!(counts.pairs, pairs, "{name} collider pairs");
@@ -1143,6 +1167,7 @@ mod tests {
             assert!(counts.points >= pairs, "{name} carries points");
             assert_eq!(counts.seam_points, counts.points, "{name} seam points");
         }
+        assert_eq!(row.tank_standing, [(tank, wall)]);
     }
 
     /// Seam share's definition: a pressed pair is no seam, and an unpressed pair is banded by its

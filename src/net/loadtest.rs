@@ -128,9 +128,10 @@ pub(super) struct MatchTick {
 /// from one its shuttle lost (`scripts/aws/drive_price.py`): its combatant; its place, m; its
 /// velocity along its forward axis, m/s, positive forward; `still_ticks`, the recorded ticks since
 /// its pose last moved visibly ([`super::contact_census::moved_visibly`] at its bounding radius),
-/// zero on the tick it moved; its drive's demand, `[throttle, steer]`; and `lost`, whether the
+/// zero on the tick it moved; its drive's demand, `[throttle, steer]`; `lost`, whether the
 /// server's shuttle has lost it ([`super::harness::ServerDrive::lost`]), false under any other
-/// drive.
+/// drive; and `touches`, the map IDs of the standing constructions its hull or belts touched in the
+/// tick's step.
 #[derive(Serialize)]
 pub(super) struct TankRow {
     combatant: u64,
@@ -139,6 +140,7 @@ pub(super) struct TankRow {
     still_ticks: u32,
     drive: [f32; 2],
     lost: bool,
+    touches: Vec<String>,
 }
 
 /// What a match tick reads of each tank, of its colliders for its bounding radius, and of the
@@ -160,6 +162,7 @@ pub(super) struct Tanks<'w, 's> {
         With<Tank>,
     >,
     colliders: Query<'w, 's, (&'static Collider, &'static ColliderTransform)>,
+    constructions: Query<'w, 's, &'static MapInstance, With<Body>>,
     drive: Option<Res<'w, super::harness::ServerDrive>>,
 }
 
@@ -171,7 +174,11 @@ pub(super) struct Stillness(HashMap<u64, (f32, (Vec3, Quat), u32)>);
 /// Every tank's row, in combatant order, so no query order reaches the trace. Serial: a few reads
 /// per tank and an update of that tank's stillness entry, over a population of at most 60
 /// (`scripts/aws/drive/`), in the collector, outside the tick.
-pub(super) fn tank_rows(tanks: &Tanks, stillness: &mut Stillness) -> Vec<TankRow> {
+pub(super) fn tank_rows(
+    tanks: &Tanks,
+    contacts: &ContactTick,
+    stillness: &mut Stillness,
+) -> Vec<TankRow> {
     let mut rows: Vec<_> = (tanks.tanks.iter())
         .map(
             |(tank, combatant, position, rotation, velocity, drive, members)| {
@@ -199,6 +206,16 @@ pub(super) fn tank_rows(tanks: &Tanks, stillness: &mut Stillness) -> Vec<TankRow
                     still_ticks,
                     drive: [drive.throttle, drive.steer],
                     lost: (tanks.drive.as_ref()).is_some_and(|server| server.lost(tank)),
+                    touches: (contacts.tank_standing.iter())
+                        .filter(|(touching, _)| *touching == tank)
+                        .map(|&(_, construction)| {
+                            let placed = tanks.constructions.get(construction);
+                            placed
+                                .expect("every construction is a placement of the map")
+                                .id
+                                .clone()
+                        })
+                        .collect(),
                 }
             },
         )
@@ -246,12 +263,12 @@ impl Loadtest {
         sample: TickSample,
         work: NamedCounts,
         contacts: ContactTick,
-        tanks: impl FnOnce(&mut Stillness) -> Vec<TankRow>,
+        tanks: impl FnOnce(&ContactTick, &mut Stillness) -> Vec<TankRow>,
     ) -> Option<&mut f64> {
         let RunState::Running { started, next, .. } = &self.state else {
             return None;
         };
-        let tanks_at = tanks(&mut self.stillness);
+        let tanks_at = tanks(&contacts, &mut self.stillness);
         assert_eq!(
             tanks_at.len(),
             sample.tanks,
@@ -570,7 +587,8 @@ mod tests {
     /// drove it, true once its shuttle has lost it. Mutants comparing each tick with the last,
     /// dropping the angle term, or sizing the radius without the offset collider read the last two
     /// ticks still; one writing `lost` false always misses the lost tank; one reading another
-    /// tank's driver reports a tank the drive never drove as lost.
+    /// tank's driver reports a tank the drive never drove as lost. `touches` names what this tank
+    /// touches: a mutant dropping the tank from the test gives it another tank's house.
     #[test]
     fn a_tank_row_is_the_drive_readers_format() {
         use crate::net::contact_census::VISIBLE_MOTION_M as VISIBLE;
@@ -602,6 +620,14 @@ mod tests {
             ColliderTransform::default(),
             ColliderOf { body },
         ));
+        // Fixture: this tank at one house, and another tank at a second.
+        let mut house = |id: &str, ordinal| {
+            let id = id.to_owned();
+            world.spawn((Body, MapInstance { id, ordinal })).id()
+        };
+        let (own, others) = (house("own", 0), house("others", 1));
+        let mut contacts = ContactTick::default();
+        contacts.tank_standing = vec![(body, own), (own, others)];
         let radius = Vec3::new(4.0, 1.0, 1.0).length();
         let mut state = SystemState::<Tanks>::new(&mut world);
         let mut stillness = Stillness::default();
@@ -609,7 +635,7 @@ mod tests {
             world
                 .entity_mut(body)
                 .insert((Position(at), Rotation(rotation)));
-            let rows = tank_rows(&state.get(world).unwrap(), &mut stillness);
+            let rows = tank_rows(&state.get(world).unwrap(), &contacts, &mut stillness);
             assert_eq!(rows.len(), 1, "one tank, one row");
             serde_json::to_value(&rows[0]).unwrap()
         };
@@ -625,7 +651,8 @@ mod tests {
                 "forward_m_s",
                 "still_ticks",
                 "drive",
-                "lost"
+                "lost",
+                "touches"
             ])
         );
         assert_eq!(first["combatant"], 7);
@@ -636,6 +663,7 @@ mod tests {
         );
         assert_eq!(first["drive"], json!([-1.0, 0.5]));
         assert_eq!(first["lost"], false);
+        assert_eq!(first["touches"], json!(["own"]));
         let step = Vec3::X * 0.6 * VISIBLE;
         let turned = facing * Quat::from_rotation_y(1.2 * VISIBLE / radius);
         let still: Vec<_> = [
@@ -671,12 +699,9 @@ mod tests {
         let counts = || NamedCounts::new(&WORK_NAMES, [0; WORK_COUNT]);
         let contacts = crate::net::contact_census::ContactTick::default();
         assert!(
-            load.record(
-                TickSample::idle(),
-                counts(),
-                contacts.clone(),
-                |_| Vec::new()
-            )
+            load.record(TickSample::idle(), counts(), contacts.clone(), |_, _| {
+                Vec::new()
+            })
             .is_none()
         );
         load.trace.send(1.0);
@@ -687,7 +712,7 @@ mod tests {
             tick: 0,
         };
         assert!(
-            load.record(TickSample::idle(), counts(), contacts, |_| Vec::new())
+            load.record(TickSample::idle(), counts(), contacts, |_, _| Vec::new())
                 .is_some()
         );
         let (ticks, sends) = load.trace.drain();
