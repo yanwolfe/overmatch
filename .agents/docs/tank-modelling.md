@@ -119,7 +119,7 @@ The T-34-85's wheel has 1,362 triangles for 6,060, its shoes 40 and 20 for 900 a
 - Names say what a part is, not when: `Cupola_Two_Leaf`. A year in a name turns false once two years share the part. `_Look` stays last.
 - Another lower hull or turret ring makes another tank, not a year.
 
-**Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`; never edit those. It compiles the game's checks, so it needs a machine that may compile. Before that, run `tools/tank-modelling/shells.py` on an exported `.glb`: it needs no compiler and finds the shapes that pass through themselves, which the build refuses. The Tiger's upper side plate did, by 2 mm (MEASURED).
+**Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb`, `<id>.<year>.open.ktx2` for each year and `<id>.lod.json`; never edit those. Run it again after an edit of the sheet's belts, turret node or `varies`: the game refuses a picture of the open sky made before it. It compiles the game's checks, so it needs a machine that may compile. Before that, run `tools/tank-modelling/shells.py` on an exported `.glb`: it needs no compiler and finds the shapes that pass through themselves, which the build refuses. The Tiger's upper side plate did, by 2 mm (MEASURED).
 
 ## Replacing a tank that is already in the game
 

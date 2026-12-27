@@ -23,7 +23,9 @@ use crate::damage_cam::wire::ShotVocabulary;
 use crate::geometry_lod::certificate::{CertifiedModel, TrioMember, certified, member_path};
 use crate::rounds::RoundRegistry;
 use crate::spec::TankSpec;
-use crate::spec::versions::{Parts, Version};
+use crate::spec::versions::Parts;
+#[cfg(any(feature = "dev_ui", test))]
+use crate::spec::versions::Version;
 use crate::substances::SubstanceRegistry;
 use crate::tank::Body;
 use crate::tank::shell_load::ShellLoad;
@@ -34,6 +36,7 @@ use crate::track::running_gear::{Drivetrain, RunningGear};
 mod aim_chain;
 mod folders;
 pub(crate) mod look;
+pub(crate) mod stance;
 /// Every tank folder's sheet as `(id, text)`, in byte order of the id. Written by `build.rs`.
 mod index {
     include!(concat!(env!("OUT_DIR"), "/tank_sheets.rs"));
@@ -42,6 +45,7 @@ mod index {
 pub(crate) use folders::file as folder_file;
 use index::TANK_SHEETS;
 pub(crate) use look::{Look, Looks};
+pub use stance::stances;
 
 static FOLDER: Check = Check {
     id: "KIND.FOLDER",

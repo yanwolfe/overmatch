@@ -8,16 +8,16 @@ y and z in R, G and B, the height in A, so one read gives a shader both. Stored 
 linear, with a full chain of box-filtered levels, whose last is the average the shader falls back to
 far away (`assets/shaders/tank_surface.wesl`: `NOISE_SLOPE`).
 
-Uncompressed: block codecs have no third dimension, and noise hardly packs. Deterministic: the
-lattice's directions come from an integer hash.
+Deterministic: the lattice's directions come from an integer hash.
 """
 
 from __future__ import annotations
 
-import struct
 import sys
 
 import numpy as np
+
+import volume_ktx2
 
 #: Texels along each edge.
 SIZE = 128
@@ -26,8 +26,6 @@ CELLS = (4, 8, 16, 32)
 FALLOFF = 0.52
 #: What the stored 0..1 spans: a slope of ±12 per repeat, a height of ±1.
 SPAN = np.array([24.0, 24.0, 24.0, 2.0], dtype=np.float32)
-
-VK_FORMAT_R8G8B8A8_UNORM = 37
 
 
 def directions(cells: int, seed: int) -> np.ndarray:
@@ -85,34 +83,10 @@ def levels() -> list[bytes]:
         noise = noise.reshape(side // 2, 2, side // 2, 2, side // 2, 2, 4).mean((1, 3, 5))
 
 
-def descriptor() -> bytes:
-    """KTX2's data format descriptor for linear RGBA8 (Khronos Data Format 1.3, basic block)."""
-    samples = b"".join(
-        struct.pack("<HBBIII", 8 * i, 7, channel, 0, 0, 255) for i, channel in enumerate((0, 1, 2, 15))
-    )
-    # Texel block 1×1×1 (stored less one), plane 0 of 4 bytes.
-    block = struct.pack("<IHHBBBB4B8B", 0, 2, 24 + len(samples), 1, 1, 1, 0, 0, 0, 0, 0, 4, *([0] * 7))
-    return struct.pack("<I", 4 + len(block) + len(samples)) + block + samples
-
-
-def ktx2(chain: list[bytes]) -> bytes:
-    dfd = descriptor()
-    dfd_at = 80 + 24 * len(chain)
-    header = b"\xabKTX 20\xbb\r\n\x1a\n" + struct.pack(
-        "<9I", VK_FORMAT_R8G8B8A8_UNORM, 1, SIZE, SIZE, SIZE, 0, 1, len(chain), 0)
-    header += struct.pack("<4I2Q", dfd_at, len(dfd), 0, 0, 0, 0)
-    index, body, offset = [], b"", dfd_at + len(dfd)
-    # The smallest level stands first in the file, the index largest first.
-    for level in reversed(chain):
-        index.append(struct.pack("<3Q", offset + len(body), len(level), len(level)))
-        body += level
-    return header + b"".join(reversed(index)) + dfd + body
-
-
 def main() -> None:
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    out = ktx2(levels())
+    out = volume_ktx2.encode((SIZE, SIZE, SIZE), levels())
     with open(sys.argv[1], "wb") as file:
         file.write(out)
     print(f"ktx2  ▸ surface noise at {SIZE}³ — {len(out) / 1e6:.1f} MB")

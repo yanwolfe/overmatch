@@ -172,12 +172,16 @@ What happens closer than a shape's band, including closer than the source's own 
 The guarantee is positional only. Silhouette IS covered (silhouette error is surface deviation). Light is not: normals, UVs and a defaulted tangent can be wrong over a whole triangle while its surface lies within the budget.
 
 **Build** (the one command):
-`scripts/tank/build.py` — one command per tank, a `.blend` in and three shipped artifacts out (view glb, sim artifact, certificate); the asset door is its certification step.
+`scripts/tank/build.py` — one command per tank, a `.blend` in and its shipped artifacts out (view glb, sim artifact, a picture of the open sky per year, certificate); the asset door is its certification step.
 _Avoid_: export, generate (those are stages inside it, not the command)
 
 **Certificate** (`<id>.lod.json`):
-The per-tank record of what was measured — `view_glb_sha` + `sim_glb_sha`, `mesh_count`, and per source primitive a bounding `radius_m` with ordered `rungs[{mesh, deviation_mm}]`. Carries no metre distances: the runtime derives those from certified deviation and the active view profile. Carries no staleness field either: whether a trio is stale is `build.py verify`'s re-export compare.
+The per-tank record of what was measured — `view_glb_sha` + `sim_glb_sha`, `mesh_count`, and per source primitive a bounding `radius_m` with ordered `rungs[{mesh, deviation_mm}]`, and per year where its picture of the open sky lies. Carries no metre distances for a rung: the runtime derives those from certified deviation and the active view profile. Only a picture's row says what it was made from (`sources`), which a client compares with its sheet; whether the models are stale is `build.py verify`'s re-export compare.
 _Avoid_: manifest (the retired global `lod_manifest.json` was one; a certificate is per tank)
+
+**Picture of the open sky** (`<id>.<year>.open.ktx2`):
+How much of the sky each spot on and round one year of a tank sees, worked out once by the build with the tank at rest: a 3D picture of three blocks of cells, the hull's, the turret's and the ground's.
+_Avoid_: ambient occlusion map (that is a texture over a surface), contact shade (the look drawn from it)
 
 **Sim artifact** (`<id>.sim.glb`):
 The certified view glb's LOD0 triangles, bit for bit and in order, each position stored once, and the material names. Server and client walk this one file. How the view stores its vertices and what its materials look like moves no byte of it.

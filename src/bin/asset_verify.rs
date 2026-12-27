@@ -10,13 +10,16 @@
 //! keep a second copy of. Nothing Blender-shaped exists here — the door's wrapper generates the
 //! file and hands the path to `export_tank.py --canon`.
 //!
-//! `--registry <materials.ron>` names the substance data both directions are read against. The door
+//! `--stance <id>.tank.ron` tells the build how each year of the tank stands at rest
+//! (`overmatch::stances`), one JSON document on stdout for `scripts/tank/openness.py`.
+//!
+//! `--registry <materials.ron>` names the substance data every direction is read against. The door
 //! passes the registry beside the model — which, in the lanes that verify a REVISION rather than the
 //! work tree, is that revision's file. Omitted, the registry compiled into this binary is used: the
 //! game ships the two together, so for the game they cannot disagree.
 //!
-//! Exit 1 means the report contains an error. Verification reports go to stdout; a canon
-//! refusal goes to stderr so stdout remains exclusively the canon document.
+//! Exit 1 means the report contains an error. Verification reports go to stdout; the refusal of a
+//! document goes to stderr so stdout remains exclusively that document.
 
 use std::path::{Path, PathBuf};
 
@@ -24,7 +27,7 @@ const REPORT_PREFIX: &str = "overmatch-report ▸ ";
 
 const USAGE: &str = "usage: asset_verify [--registry <materials.ron>] <assets/<id>/<id>.glb> \
                      [more models…]\n       \
-                     asset_verify [--registry <materials.ron>] --canon \
+                     asset_verify [--registry <materials.ron>] --canon|--stance \
                      <assets/<id>/<id>.tank.ron>";
 
 fn main() {
@@ -45,7 +48,12 @@ fn main() {
     };
     let registry = registry.as_deref();
     match rest.split_first() {
-        Some((first, models)) if first == "--canon" => canon(models, registry),
+        Some((first, sheet)) if first == "--canon" => {
+            document(sheet, registry, overmatch::canon_lists);
+        }
+        Some((first, sheet)) if first == "--stance" => {
+            document(sheet, registry, overmatch::stances);
+        }
         Some(_) => verify(&rest, registry),
         None => {
             eprintln!("{USAGE}");
@@ -54,14 +62,18 @@ fn main() {
     }
 }
 
-/// Write the canon file's one JSON document to stdout. A sheet that does not parse is a report on
+/// Write what `told` says of a sheet, one JSON document, to stdout. A sheet it refuses is a report on
 /// stderr and exit 1, so a wrapper redirecting stdout into a file never captures half a document.
-fn canon(arguments: &[PathBuf], registry: Option<&Path>) {
+fn document(
+    arguments: &[PathBuf],
+    registry: Option<&Path>,
+    told: fn(&Path, Option<&Path>) -> Result<String, Vec<overmatch::Finding>>,
+) {
     let [spec] = arguments else {
         eprintln!("{USAGE}");
         std::process::exit(2);
     };
-    match overmatch::canon_lists(spec, registry) {
+    match told(spec, registry) {
         Ok(json) => println!("{json}"),
         Err(findings) => {
             let text = overmatch::render(&findings);

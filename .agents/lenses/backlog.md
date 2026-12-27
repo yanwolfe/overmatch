@@ -22,7 +22,6 @@ This file only shrinks, and a closed row is deleted, never struck through.
 
 | id | P | file::symbol | lens: class | finding, one line with the concrete case | fix, one line | owner |
 |---|---|---|---|---|---|---|
-| dev-19 | P3 | `scripts/hooks/pushed_assets.sh::assets_push_targets` | code-branching: Kept alternative | The retired pre-push selection and hydration route stays implemented and tested with no production caller; CI uses the range route. | Delete the route, its exclusive helpers and test arms; keep the shared predicates and CI-range evidence. | ratchet |
 | dev-24 | P3 | `.agents/lenses/parallel-work.md` (Sources, lines 14-15) | base-truths: Claim beyond the evidence | The lens cites `bevy_ecs-0.19.1/src/` and `vendor/avian3d-0.7.0-child-pose/src/`; the tree pins bevy_ecs 0.20.1 and `vendor/avian3d-0.8.0-overmatch`, so every `E/` and `A/` citation in the lens is unchecked against the pinned sources. | Recheck each citation against the pinned sources and name them. | ratchet |
 
 ## destruction

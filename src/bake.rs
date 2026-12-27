@@ -943,7 +943,7 @@ pub(crate) fn by_year(all: usize, years: Vec<(u16, Vec<Finding>)>) -> Vec<Findin
 
 /// The substance registry one verification runs against: the file the door named, or — for the
 /// game, which ships its own registry inside the binary that reads it — the compiled-in one.
-fn registry_at(path: Option<&Path>) -> Result<SubstanceRegistry, Vec<Finding>> {
+pub(crate) fn registry_at(path: Option<&Path>) -> Result<SubstanceRegistry, Vec<Finding>> {
     let Some(path) = path else {
         return Ok(SubstanceRegistry::shipped());
     };
@@ -1040,7 +1040,7 @@ fn verify_asset_in_policy(glb: &Path, registry: Option<&Path>) -> Vec<Finding> {
 /// the top node of every fit ([`Parts`]), which `L1.FIT_PARTS` holds the source to. All are ordered.
 ///
 /// The document is also everything the tank build's source pass reads of the sheet, in place of
-/// the sheet's bytes: a field it omits reaches no artifact byte, so its edits never move what
+/// the sheet's bytes: a field it omits reaches no byte of either model, so its edits never move what
 /// `scripts/tank/build.py verify` re-exports and compares. `spec_validates` is the verdict alone,
 /// not its message.
 ///
@@ -3727,6 +3727,7 @@ mod tests {
             sim_glb_sha: String::new(),
             mesh_count: 0,
             chains: BTreeMap::new(),
+            open: BTreeMap::new(),
         };
         let model = verify_member(&certificate, asset.root(), id, TrioMember::View);
         let registry = SubstanceRegistry::shipped();
