@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""check_map.py: whether things stand where the game needs them on a map.
+
+    python3 scripts/map/check_map.py <map folder> <assets folder>
+
+Checks what the tests of the shipped map say only after a build, or nothing says: the room between
+objects, level ground, start points, the map picture, the duel's places and the battle strip.
+The load gate (`src/map.rs`) owns every other rule. An authoring tool, not a CI gate; needs numpy
+and Pillow. Exits 1 on a fault; a warning is what the game accepts and an author should look at.
+"""
+
+import ast
+import json
+import math
+import re
+import sys
+from pathlib import Path
+from typing import NamedTuple
+
+import numpy as np
+from PIL import Image
+
+REPO = Path(__file__).resolve().parents[2]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(REPO / "scripts/prop"))
+import ron  # noqa: E402
+
+# Two objects' plans, m. Stricter than the load gate, which lets solids touch.
+APART_M = 0.01
+# How far ground under a building may leave its origin's height and still be called level, m.
+PAD_M = 0.02
+# From a parked tank to an object, m. Stricter than the start points' test, which asks for the
+# widest tank's radius along one axis: 10 m leaves at least 7 m there, and the tanks that ship
+# reach 3.7 m and 3.3 m (MEASURED from their collision shapes).
+CLEAR_M = 10.0
+# A slope to look at under the duel's parked tanks, degrees (ASSUMED).
+LEVEL_DEG = 3.0
+# How far the ground may rise over the line between the duel's places, m: well under the 1.2 m
+# above the hull's root at which `src/headless_test.rs` draws its sight line.
+SIGHT_RISE_M = 0.5
+# The battle strip's search: steps of its anchor, m, and heading, degrees; the raster it reads
+# slopes from, m; the room between two anchors it tells apart, m; and how many it names.
+ANCHOR_STEP_M, HEADING_STEP_DEG, RASTER_M, SPREAD_M, NAMED = 10.0, 5, 2.0, 50.0, 5
+
+
+def source(file, name):
+    """The value the game's source `file` binds to the constant `name`."""
+    text = (REPO / "src" / file).read_text()
+    found = re.search(rf"\b(?:const|let) {name}\b[^=]*= (.*?);", text, re.S)
+    if not found:
+        sys.exit(f"check_map: src/{file} binds no {name}; read this limit where it lives now")
+    return ast.literal_eval(found[1].replace("Vec2::new", ""))
+
+
+def battle(name):
+    return source("tank/battle.rs", name)
+
+
+def spot(point):
+    return "({:.1f}, {:.1f})".format(*point)
+
+
+class Ground:
+    """The heights the game stands things on: `src/terrain_grid.rs`'s `height_at`, two triangles a
+    cell."""
+
+    def __init__(self, heights, half):
+        self.heights, self.half = heights, half
+
+    def at(self, x, z):
+        last = len(self.heights) - 1
+        share = ((np.asarray(w) + self.half) / (2 * self.half) for w in (x, z))
+        u, v = (np.clip(s * last, 0, last) for s in share)
+        i, j = (np.minimum(w.astype(int), last - 1) for w in (u, v))
+        u, v = u - i, v - j
+        h00, h10 = self.heights[j, i], self.heights[j, i + 1]
+        h01, h11 = self.heights[j + 1, i], self.heights[j + 1, i + 1]
+        return np.where(
+            u + v <= 1,
+            h00 + (h10 - h00) * u + (h01 - h00) * v,
+            h11 + (h10 - h11) * (1 - v) + (h01 - h11) * (1 - u),
+        )
+
+    def slope_deg(self, x, z):
+        """Over 6 m each way, as the battle scene's test reads it."""
+        dx = (self.at(x + 3, z) - self.at(x - 3, z)) / 6
+        dz = (self.at(x, z + 3) - self.at(x, z - 3)) / 6
+        return np.degrees(np.arctan(np.hypot(dx, dz)))
+
+
+def read_ground(folder, level):
+    block = level["terrain"]["heightmap"]
+    decode, half = block["height_decode"], block["world_extent_xz"]["maximum"][0]
+    heights = np.asarray(Image.open(folder / block["asset"])).astype(float)
+    heights = heights / 65535 * decode["scale_m"] + decode["offset_m"]
+    if block["image_axes"]["row_increases_toward"] == "-Z":
+        heights = heights[::-1]
+    size = source("terrain_grid.rs", "GRID_RESOLUTION")
+    if len(heights) > size:
+        line = np.linspace(-half, half, size)
+        heights = Ground(heights, half).at(line[None, :], line[:, None])
+    return Ground(heights, half)
+
+
+class Placed(NamedTuple):
+    """An object: its bounds `low..high` in its own frame, turned by `turn` and moved to `at`."""
+
+    id: str
+    at: np.ndarray
+    turn: np.ndarray
+    low: np.ndarray
+    high: np.ndarray
+
+    def world(self, plan):
+        """Points (x, z) of its own frame, in the world."""
+        return self.at + np.asarray(plan) @ self.turn
+
+    def corners(self):
+        (a, _, b), (c, _, d) = self.low, self.high
+        return self.world([(a, b), (c, b), (c, d), (a, d)])
+
+    def reach(self):
+        """The radius the battle scene's test gives it about its origin, m."""
+        return math.hypot(*np.maximum(np.abs(self.low), np.abs(self.high))[[0, 2]])
+
+
+def read_placed(folder, assets, level):
+    kinds = {}
+    for name, kind in ron.load(folder / "prototypes.ron").items():
+        if kind["__struct__"] == "Block":
+            points = [kind["min"], kind["max"]]
+        else:
+            asset = kind["asset"]
+            baked = ron.load(assets / "constructions" / asset / f"{asset}.construction.ron")
+            points = [p for part in baked["elements"] + baked["chunks"] for p in part["hull"]]
+        kinds[name] = np.min(points, axis=0), np.max(points, axis=0)
+    placed = []
+    for record in level["instances"]:
+        x, _, z = record["translation"]
+        _, y, _, w = record["rotation"]
+        yaw = 2 * math.atan2(y, w)
+        turn = np.array([[math.cos(yaw), -math.sin(yaw)], [math.sin(yaw), math.cos(yaw)]])
+        placed.append(Placed(record["id"], np.array([x, z]), turn, *kinds[record["prototype"]]))
+    return placed
+
+
+def too_close(placed):
+    boxes = sorted(((thing, thing.corners()) for thing in placed), key=lambda b: b[1][:, 0].min())
+    for k, (a, box_a) in enumerate(boxes):
+        for b, box_b in boxes[k + 1 :]:
+            if box_b[:, 0].min() >= box_a[:, 0].max() + APART_M:
+                break
+            # The widest gap along a side of either: never more than their distance.
+            axes = np.array([box[i] - box[0] for box in (box_a, box_b) for i in (1, 3)])
+            axes /= np.hypot(*axes.T)[:, None]
+            on_a, on_b = axes @ box_a.T, axes @ box_b.T
+            gaps = on_b.min(axis=1) - on_a.max(axis=1), on_a.min(axis=1) - on_b.max(axis=1)
+            if np.max(gaps) < APART_M:
+                yield (
+                    f"{a.id} at {spot(a.at)} and {b.id} at {spot(b.at)} are {np.max(gaps):.3f} m "
+                    f"apart in plan, under {APART_M} m"
+                )
+
+
+def unlevel(placed, ground):
+    """A building's foot reaches below its origin; what has none, a tree, stands on any ground."""
+    for thing in placed:
+        if thing.low[1] >= 0:
+            continue
+        sides = zip(thing.low[[0, 2]], thing.high[[0, 2]])
+        lines = (np.linspace(a, b, math.ceil((b - a) / 0.25) + 1) for a, b in sides)
+        under = thing.world(np.stack(np.meshgrid(*lines), axis=-1).reshape(-1, 2))
+        relief = ground.at(*under.T) - ground.at(*thing.at)
+        if np.abs(relief).max() > PAD_M:
+            yield (
+                f"{thing.id} at {spot(thing.at)}: the ground under it runs from "
+                f"{relief.min():.3f} to {relief.max():.3f} m about its origin, its foot is at "
+                f"{thing.low[1]:.2f} m"
+            )
+
+
+def crowded(points, placed):
+    for thing in placed:
+        box = thing.corners()
+        apart = np.maximum(0, np.maximum(box.min(axis=0) - points, points - box.max(axis=0)))
+        for point, room in zip(points, np.hypot(*apart.T)):
+            if room < CLEAR_M:
+                yield f"{spot(point)} is {room:.1f} m from {thing.id}, under {CLEAR_M} m"
+
+
+def lobby_short(spawns, assets):
+    """`src/net/spawn_placement.rs`'s choice, from every first point, for a full standing lobby."""
+    mode = ron.load(assets / "modes/battle.ron")
+    lobby = source("net/spawn_placement.rs", "capacity")
+    apart = np.hypot(*(spawns[:, None] - spawns[None]).transpose(2, 0, 1))
+    for first, nearest in enumerate(apart):
+        for standing in range(1, lobby):
+            free = np.flatnonzero(nearest >= mode["minimum_distance_m"])
+            if not len(free):
+                yield (
+                    f"from {spot(spawns[first])} first, {standing} of {lobby} tanks stand and no "
+                    f"point is {mode['minimum_distance_m']} m clear of them"
+                )
+                break
+            miss = np.abs(nearest[free] - np.float32(mode["target_distance_m"]))
+            nearest = np.minimum(nearest, apart[free[miss.argmin()]])
+
+
+def misdrawn(folder, ground):
+    """`src/net/spawn_map.rs`'s two readings of the map picture against the ground, with the
+    limits its test states."""
+    # `ImageBuffer::to_luma8`'s weights.
+    picture = np.asarray(Image.open(folder / "derived/map_ui.png")) @ [0.2126, 0.7152, 0.0722]
+    samples = source("net/spawn_map.rs", "SAMPLES")
+    share = (np.arange(samples) + 0.5) / samples
+    pixels = (share * len(picture)).astype(int)
+    drawn = picture[np.ix_(pixels, pixels)]
+    line = (share - 0.5) * 2 * ground.half
+    heights = ground.at(line[None, :], line[:, None])
+    honest, mirrored = (
+        np.corrcoef(read.ravel(), heights.ravel())[0, 1] for read in (drawn, drawn[::-1])
+    )
+    # Written so that a flat picture, which correlates as NaN, is a fault.
+    if not honest > 0.95:
+        yield f"map_ui.png follows the ground at {honest:.3f}, over 0.95 wanted"
+    elif not mirrored < honest - 0.2:
+        yield (
+            f"mirrored north to south it follows the ground at {mirrored:.3f} against {honest:.3f}; "
+            "0.2 between them is wanted, so the land is too much the same north and south"
+        )
+
+
+def duel_pairs():
+    near = np.array(source("tank/scenario.rs", "DUEL_SPAWN_XZ"))
+    return near, near + np.array(source("tank/scenario.rs", "PROBE_FAR_DUEL_XZ")) - near[0]
+
+
+def bad_duel(placed, ground):
+    for pair in duel_pairs():
+        if np.abs(pair).max() > ground.half:
+            yield f"{spot(pair[0])} or {spot(pair[1])} is off the map"
+            continue
+        yield from crowded(pair, placed)
+        share = np.linspace(0, 1, 69)
+        between = ground.at(*(pair[0] + share[:, None] * (pair[1] - pair[0])).T)
+        rise = (between - between[0] - share * (between[-1] - between[0])).max()
+        if rise > SIGHT_RISE_M:
+            yield f"the ground rises {rise:.2f} m between {spot(pair[0])} and {spot(pair[1])}"
+
+
+def sloping_duel(ground):
+    for place in np.concatenate(duel_pairs()):
+        slope = ground.slope_deg(*place)
+        if slope > LEVEL_DEG:
+            yield f"{spot(place)} slopes {slope:.1f} degrees"
+
+
+class Strip:
+    """The battle scene's layout in its own frame, (lateral, depth): `src/tank/battle.rs`'s
+    `layout` and `lines_of_fire`, held to the limits of its test. A place is (x, z, heading)."""
+
+    def __init__(self):
+        lane, first = battle("LANE_M"), battle("FIRST_ROW_M")
+        depths, offsets = battle("CAMERA_AIM_DEPTHS_M"), battle("CAMERA_AIM_OFFSETS_M")
+        lanes, aims = [((0.0, 0.0), (0.0, lane))], [[(o, d) for d in depths for o in offsets]]
+        for side, rows, stagger in zip((1, -1), battle("ROWS"), (0.0, -0.5)):
+            for row in range(rows):
+                depth = first + (row + stagger) * battle("ROW_SPACING_M")
+                half = battle("FIRST_HALF_GAP_M") + battle("GAP_OPENING") * (depth - first)
+                front = side * (half - lane / 2)
+                lanes.append(((side * (half + lane / 2), depth), (front, depth)))
+                aims.append([(front * (1 - 2 * f), depth) for f in battle("AIM_FRACTIONS")])
+        lanes = np.array(lanes)
+        ahead = np.stack([lanes[:, 0] - lanes[:, 1], lanes[:, 1] - lanes[:, 0]], axis=1) / lane
+        self.lanes = lanes + battle("OVERRUN_M") * ahead
+        hulls = (self.lanes + battle("HULL_HALF_LENGTH_M") * ahead).reshape(-1, 2)
+        metres = math.ceil(lane + 2 * battle("OVERRUN_M"))
+        self.on_lanes = np.concatenate([np.linspace(*ends, metres + 1) for ends in self.lanes])
+        turns = np.radians(battle("AIM_ERROR_DEG")) * np.linspace(-1, 1, 5)
+        fire = []
+        for ends, targets in zip(self.lanes, aims):
+            for start in np.linspace(*ends, 9):
+                toward = np.array(targets) - start
+                bearing = np.arctan2(toward[:, 1], toward[:, 0])[:, None] + turns
+                rays = np.stack([np.cos(bearing), np.sin(bearing)], axis=-1).reshape(-1, 2)
+                # Followed until it has passed the farthest end of every lane.
+                length = np.maximum((hulls - start) @ rays.T, 0).max(axis=0)
+                fire += [(start, start + ray * m) for ray, m in zip(rays, length)]
+        self.fire = np.array(fire)
+        self.steepest, self.margin = battle("MAX_SLOPE_DEG"), battle("EDGE_MARGIN_M")
+        self.rooms = (self.lanes, battle("LANE_CLEAR_M")), (self.fire, battle("FIRE_CLEAR_M"))
+
+    @staticmethod
+    def turn(heading):
+        """Takes (lateral, depth) to world (x, z), and back: it is its own inverse."""
+        sin, cos = math.sin(math.radians(heading)), math.cos(math.radians(heading))
+        return np.array([[-cos, sin], [sin, cos]])
+
+    def slope(self, ground, place):
+        """The steepest a lane gets, degrees; infinite where one leaves the map's margin."""
+        lanes = np.array(place[:2]) + self.on_lanes @ self.turn(place[2])
+        if np.abs(lanes).max() > ground.half - self.margin:
+            return math.inf
+        return float(ground.slope_deg(*lanes.T).max())
+
+    def in_the_way(self, placed, place):
+        """The ids of the objects too near a lane or a line of fire."""
+        ids = []
+        for thing in placed:
+            at = (thing.at - np.array(place[:2])) @ self.turn(place[2])
+            for segments, room in self.rooms:
+                room += thing.reach()
+                # An object outside the box round the segments needs no closer look.
+                if (at < segments.min(axis=(0, 1)) - room).any():
+                    continue
+                if (at > segments.max(axis=(0, 1)) + room).any():
+                    continue
+                start, along = segments[:, 0], segments[:, 1] - segments[:, 0]
+                share = ((at - start) * along).sum(axis=1) / (along * along).sum(axis=1)
+                nearest = start + np.clip(share, 0, 1)[:, None] * along
+                if np.hypot(*(at - nearest).T).min() < room:
+                    ids.append(thing.id)
+                    break
+        return ids
+
+    def best(self, ground, placed):
+        """Places level enough, those with the least in the way first, then the most level."""
+        centre = np.arange(RASTER_M / 2, 2 * ground.half, RASTER_M) - ground.half
+        steep = ground.slope_deg(centre[None, :], centre[:, None])
+        anchors = np.arange(-ground.half, ground.half + 1, ANCHOR_STEP_M)
+        edge = ground.half - self.margin
+        # Each anchor's most level heading. The raster is coarse, so a degree over still counts.
+        level = {}
+        for heading in range(0, 360, HEADING_STEP_DEG):
+            lanes = self.on_lanes[::2] @ self.turn(heading)  # 2 m steps, as the raster
+            low, high = lanes.min(axis=0), lanes.max(axis=0)
+            xs, zs = (
+                anchors[(anchors + low[k] >= -edge) & (anchors + high[k] <= edge)] for k in (0, 1)
+            )
+            rows = ((lanes[None, :, 1] + zs[:, None] + ground.half) / RASTER_M).astype(int)
+            for x in xs.tolist():
+                columns = ((lanes[:, 0] + x + ground.half) / RASTER_M).astype(int)
+                for z, slope in zip(zs.tolist(), steep[rows, columns].max(axis=1).tolist()):
+                    if slope < level.get((x, z), (self.steepest + 1, 0))[0]:
+                        level[x, z] = slope, heading
+        found = []
+        for (x, z), (_, heading) in sorted(level.items(), key=lambda entry: entry[1]):
+            if all(math.hypot(x - a, z - b) >= SPREAD_M for _, _, (a, b, _) in found):
+                slope = self.slope(ground, (x, z, heading))
+                if slope <= self.steepest:
+                    ids = self.in_the_way(placed, (x, z, heading))
+                    found.append((ids, slope, (x, z, heading)))
+        return sorted(found, key=lambda entry: (len(entry[0]), entry[1]))[:NAMED]
+
+
+def bad_strip(placed, ground):
+    strip = Strip()
+    today = (*battle("ANCHOR_XZ"), battle("AXIS_HEADING_DEG"))
+    ids, slope = strip.in_the_way(placed, today), strip.slope(ground, today)
+    if slope <= strip.steepest and not ids:
+        return
+    best = strip.best(ground, placed)
+    text = "the first place, the code's ANCHOR_XZ and AXIS_HEADING_DEG, does not fit; "
+    text += "the best others:" if best else "no other is level enough"
+    for ids, slope, (x, z, heading) in [(ids, slope, today), *best]:
+        lanes = f"lanes to {slope:.1f} degrees of {strip.steepest:g}"
+        if slope == math.inf:
+            lanes = f"a lane comes within {strip.margin:g} m of the map's edge"
+        text += f"\n    ({x:g}, {z:g}) heading {heading:g}: {lanes}, "
+        text += f"in the way: {', '.join(ids) or 'nothing'}"
+    yield text
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    folder, assets = map(Path, sys.argv[1:])
+    level = json.loads((folder / "level.json").read_text())
+    ground = read_ground(folder, level)
+    placed = read_placed(folder, assets, level)
+    spawns = np.array(level["spawn_points"], np.float32)
+    for rule, found in (("not level", unlevel(placed, ground)), ("duel", sloping_duel(ground))):
+        for text in found:
+            print(f"warning  {rule}: {text}")
+    faults = 0
+    for rule, found in (
+        ("too close", too_close(placed)),
+        ("start point", crowded(spawns, placed)),
+        ("start points", lobby_short(spawns, assets)),
+        ("map picture", misdrawn(folder, ground)),
+        ("duel", bad_duel(placed, ground)),
+        ("battle strip", bad_strip(placed, ground)),
+    ):
+        for text in found:
+            print(f"FAULT    {rule}: {text}")
+            faults += 1
+    print(f"{faults} faults")
+    return 1 if faults else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
