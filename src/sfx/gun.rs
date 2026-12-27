@@ -49,7 +49,7 @@ fn fall_silent(
 }
 
 /// One recording to play, `after_s` from now.
-struct Voice {
+pub(super) struct Voice {
     layer: Layer,
     clip: Handle<AudioSample>,
     /// Amplitude, and playback speed.
@@ -90,7 +90,7 @@ impl Player<'_, '_> {
 
 /// What plays the takes, and the chance in each.
 #[derive(SystemParam)]
-struct Hands<'w, 's> {
+pub(super) struct Hands<'w, 's> {
     clips: ResMut<'w, Clips>,
     rng: ResMut<'w, ViewRng>,
     time: Res<'w, Time>,
@@ -98,7 +98,7 @@ struct Hands<'w, 's> {
 }
 
 impl Hands<'_, '_> {
-    fn voice(
+    pub(super) fn voice(
         &mut self,
         layer: Layer,
         takes: fn(&mut Clips) -> &mut Takes,
@@ -114,7 +114,7 @@ impl Hands<'_, '_> {
         }
     }
 
-    fn play(&mut self, voice: Voice, place: impl Bundle) {
+    pub(super) fn play(&mut self, voice: Voice, place: impl Bundle) {
         let sound = (
             voice.layer,
             SamplePlayer::new(voice.clip).with_volume(Volume::Decibels(amp_to_db(voice.level))),
@@ -248,8 +248,8 @@ fn on_shot(
             let place = (
                 Transform::from_translation(fire.origin),
                 sample_effects![
-                    placed(mix().authored_level_within_m.0, law.far_falls.0),
-                    dulled(law.far_dulls_hz_m.0 / distance_m)
+                    placed(law.near_m.0, law.far_falls.0),
+                    dulled(mix().air_dulls_hz_m.0 / distance_m)
                 ],
             );
             hands.play(voice, place);
@@ -380,6 +380,7 @@ mod tests {
     use crate::battle_mode::Lineup;
     use crate::guns::MuzzleBlast;
     use crate::rounds::Round;
+    use crate::track::sim::TankTransmission;
 
     /// A tank of the first shipped kind at the origin, the player's own if `own`; and of its first
     /// gun that runs back, a round and the spring.
@@ -395,7 +396,8 @@ mod tests {
             .find(|weapon| weapon.recoil.is_some())
             .expect("a shipped tank has a gun that runs back");
         let (round, spring) = (weapon.rounds[0].round, weapon.recoil.unwrap());
-        let tank = world.spawn((kind, GlobalTransform::IDENTITY)).id();
+        let gearbox = TankTransmission::from_spec(kind.drivetrain().trans());
+        let tank = (world.spawn((kind, gearbox, GlobalTransform::IDENTITY))).id();
         if own {
             world.entity_mut(tank).insert(Controlled);
         }

@@ -124,13 +124,13 @@
 // one, and many rows share one: cast armour and cast machinery steel both look like cast steel. The
 // server parses it as a key and nothing more. Design: `.agents/docs/design/tank-surfaces.md`.
 //
-// THIS FILE IS THE CLASSIFIER. A glTF primitive is a ballistic volume iff its material name is a
-// key here, and the bake refuses one wearing an `Unworn` key; the tank RON carries no per-node
-// material factor. Adding a key
-// makes every mesh wearing that material armour — and removing one silently un-declares them. What
-// SHOWS that is `L1.SOURCE_CENSUS`, which prints per-substance primitive counts against the
-// previous committed source: evidence for a human to read, never a pass condition. No test pins
-// those counts, because a second vehicle is a different model and not a broken one.
+// `decor: true` = a part the tank sheet declares no volume may wear it: what fenders, stowage, tools
+// and spare parts are made of. Rounds pass through such a part, so a row that only means armour, a
+// gun, a crew box or a module leaves the field out, and the bake refuses an undeclared part in it.
+//
+// A volume is a node the tank sheet lists in `volumes`; this file says what its primitives are made
+// of, by material name, and the bake refuses one wearing an `Unworn` key. The tank RON carries no
+// per-node material factor.
 (
     substances: {
         "RHA": Hard(
@@ -214,6 +214,7 @@
                 (research pass 2026-08-07). Not derived from the facts below, which give ≈ 460
                 (DERIVED)"))),
             visual: "rolled_steel",
+            decor: true,
             feedback: (
                 exposed_linear_rgb: ((0.5, 0.51, 0.53), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 powder_linear_rgb: ((0.47, 0.47, 0.47), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
@@ -239,6 +240,7 @@
                 ballistic until a law reads the facts. Not derived from the facts below, which give
                 ≈ 385 (DERIVED)"))),
             visual: "cast_steel",
+            decor: true,
             feedback: (
                 exposed_linear_rgb: ((0.5, 0.51, 0.53), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 powder_linear_rgb: ((0.47, 0.47, 0.47), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
@@ -265,6 +267,7 @@
                 derived from the facts below, which give ≈ 673 (DERIVED). Settled by a reading of
                 Hadfield steel against the force law"))),
             visual: "track_steel",
+            decor: true,
             feedback: (
                 exposed_linear_rgb: ((0.5, 0.51, 0.53), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 powder_linear_rgb: ((0.47, 0.47, 0.47), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
@@ -325,6 +328,7 @@
                 per-node factors of the first tank file (2026-08-06). Settled by a penetration
                 equivalence for road-wheel rubber"))),
             visual: "rubber",
+            decor: true,
             feedback: (
                 exposed_linear_rgb: ((0.028, 0.025, 0.023), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 powder_linear_rgb: ((0.04, 0.035, 0.03), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
@@ -381,6 +385,7 @@
                 strength along the grain ~40 MPa (birch ~55) over the reference flow strength
                 ~1 GPa, × 1000; the conifers' value, the forest's wood"))),
             visual: "dark_planks",
+            decor: true,
             feedback: (
                 exposed_linear_rgb: ((0.32, 0.18, 0.08), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 powder_linear_rgb: ((0.34, 0.22, 0.12), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),

@@ -82,7 +82,7 @@ The gap between the two surfaces is MEASURED by the build; the distances are DER
 | Tiger I, road wheel | 13.1 mm | 23 m | 18 m | 9 m | 6.9 m |
 | Tiger I, track | 31.2 mm | 55 m | 41 m | 21 m | 16 m |
 
-At the 18 m orbit (READ, above) the player's own tank therefore wears far parts on LOW: the track of both tanks at 1080 lines, the T-34-85's at 1440, and the Tiger's wheels at either; the Tiger's wheels at 1080 lines on the other presets as well. Whether that shows is for the owner's eye.
+At the 18 m orbit (READ, above) the player's own tank would by distance wear far parts on LOW: the track of both tanks at 1080 lines, the T-34-85's at 1440, and the Tiger's wheels at either; the Tiger's wheels at 1080 lines on the other presets as well. The owner decided on 27 December that it does not: the tank a client drives draws its near parts at every distance (#545, ADR-0035).
 
 **What the far shapes save, and what a finer LOW would pay**
 
@@ -100,4 +100,4 @@ MEASURED 2026-12-27: M4, LOW, hidden window, 60 s a run, mean of the runs' p50. 
 | The crowd | 14.01 ms | 14.08 ms | +0.07, inside the spread (0.17) |
 | Close: six tanks 30 to 36 m from the eye, two at 39 to 42 m | 10.99 ms | 11.80 ms | +0.81 (spreads 0.45 and 0.26) |
 
-At 1.0 LOW's switches move to twice the distance: at 1440 lines the T-34-85's track to 35 m and its wheel to 61 m, the Tiger's to 41 m and 18 m (DERIVED). The player's own tank then keeps its near track at the 18 m orbit. The price is about 0.1 ms for each tank within some 35 m (DERIVED, 0.81 over eight). A T-34-85 between 35 and 61 m pays for its wheels alone, about 0.07 ms (DERIVED from their triangles; neither scene has one there). Farther out nothing changes.
+At 1.0 LOW's switches move to twice the distance: at 1440 lines the T-34-85's track to 35 m and its wheel to 61 m, the Tiger's to 41 m and 18 m (DERIVED). The price is about 0.1 ms for each tank within some 35 m (DERIVED, 0.81 over eight). A T-34-85 between 35 and 61 m pays for its wheels alone, about 0.07 ms (DERIVED from their triangles; neither scene has one there). Farther out nothing changes.

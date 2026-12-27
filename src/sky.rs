@@ -7,7 +7,7 @@
 //! `.agents/docs/design/map-surroundings.md` for the design.
 
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex},
 };
 
@@ -26,9 +26,14 @@ use serde::Deserialize;
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::render_policy::CameraProfile;
 
-static LIGHTING: LazyLock<Lighting> = LazyLock::new(|| {
-    Lighting::load(&crate::map::map_dir(&crate::assets::asset_root()).join("view/sky.ron"))
-});
+static LIGHTING: LazyLock<Lighting> =
+    LazyLock::new(|| Lighting::load(&sky_path(&crate::assets::asset_root())));
+
+/// The selected map's sky file.
+fn sky_path(root: &Path) -> PathBuf {
+    crate::map::map_dir(root).join("view/sky.ron")
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Lighting {
@@ -617,7 +622,6 @@ pub(crate) fn spawn_sun(commands: &mut Commands) {
 mod tests {
     use super::*;
     const FILE: &str = "fixture/view/sky.ron";
-    const DATA: &str = include_str!("../assets/maps/kalinovo/view/sky.ron");
 
     /// Client startup requires readable, admitted sky data; every refusal names its file,
     /// field and repair so a map author can correct it before play.
@@ -651,7 +655,9 @@ mod tests {
     /// The world refuses malformed authored light before startup, including test-only provenance.
     #[test]
     fn lighting_is_required_and_checked_before_play() {
-        Lighting::parse(FILE, DATA).unwrap();
+        let shipped =
+            std::fs::read_to_string(sky_path(&crate::map::tests::shipped_assets())).unwrap();
+        Lighting::parse(FILE, &shipped).unwrap();
         let error = Lighting::parse(FILE, "()").unwrap_err();
         assert!(
             error.contains(FILE) && error.contains("sun_elevation_deg"),
@@ -667,7 +673,7 @@ mod tests {
             ("glow_strength", "2.0"),
             ("sun_srgb", "(2.0, 0.0, 0.0)"),
         ] {
-            let text = DATA
+            let text = shipped
                 .lines()
                 .map(|line| {
                     if line.trim_start().starts_with(&format!("{field}:")) {
@@ -681,7 +687,7 @@ mod tests {
             let error = Lighting::parse(FILE, &text).unwrap_err();
             assert!(error.contains(FILE) && error.contains(field), "{error}");
         }
-        let error = Lighting::parse(FILE, &DATA.replace("Taste(", "Fixture(")).unwrap_err();
+        let error = Lighting::parse(FILE, &shipped.replace("Taste(", "Fixture(")).unwrap_err();
         assert!(
             error.contains(FILE) && error.contains("Fixture provenance is test-only"),
             "{error}"
@@ -738,18 +744,17 @@ mod tests {
     /// bake keeps the ground's bounce there. FIXTURE DATA: the sampled azimuths and depressions.
     #[test]
     fn the_drawn_sky_below_the_horizon_is_the_horizon() {
-        let look = Lighting::parse(FILE, DATA).unwrap();
         let toward = toward_sun();
         for azimuth_deg in [0.0_f32, 45.0, 200.0] {
             let (sin, cos) = azimuth_deg.to_radians().sin_cos();
-            let horizon = sky_radiance(&look, toward, Vec3::new(cos, 0.0, sin), Bake::Drawn);
+            let horizon = sky_radiance(&LIGHTING, toward, Vec3::new(cos, 0.0, sin), Bake::Drawn);
             for depression in [0.05_f32, 0.5, 2.0] {
                 let below = Vec3::new(cos, -depression, sin).normalize();
-                let drawn = sky_radiance(&look, toward, below, Bake::Drawn);
+                let drawn = sky_radiance(&LIGHTING, toward, below, Bake::Drawn);
                 // Resolution: the azimuth is renormalized from a shortened vector, a few ulps.
                 assert!(drawn.abs_diff_eq(horizon, 1e-6), "{drawn} under {horizon}");
                 assert!(
-                    !sky_radiance(&look, toward, below, Bake::Light).abs_diff_eq(horizon, 1e-3)
+                    !sky_radiance(&LIGHTING, toward, below, Bake::Light).abs_diff_eq(horizon, 1e-3)
                 );
             }
         }
@@ -810,10 +815,9 @@ mod tests {
     /// face-size test cannot see that. FIXTURE DATA: the bearings.
     #[test]
     fn the_light_bake_glows_on_the_suns_side() {
-        let look = Lighting::parse(FILE, DATA).unwrap();
         for bearing_deg in [30.0_f32, 235.0] {
-            let toward = sun_direction(look.sun_elevation_deg.0, bearing_deg);
-            let bake = bake_cubemap(&look, toward, Bake::Light);
+            let toward = sun_direction(LIGHTING.sun_elevation_deg.0, bearing_deg);
+            let bake = bake_cubemap(&LIGHTING, toward, Bake::Light);
             let brightest = (0..360)
                 .map(|degree| degree as f32)
                 .max_by(|a, b| horizon(&bake, *a).total_cmp(&horizon(&bake, *b)))

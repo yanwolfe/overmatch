@@ -113,6 +113,8 @@
 //!   * On a TRANSITION only: the steady state is one scan of the belt's table and no write at all.
 //!   * On the certificates' half-open `[start, end)` boundaries
 //!     ([`crate::geometry_lod::Chain::level_at`]), derived from this frame's view profile.
+//!   * The tank this client drives draws its authored shoes at every distance
+//!     ([`crate::geometry_lod::DrivenTank`]).
 //!
 //! # What the belt selection COSTS
 //!
@@ -154,7 +156,7 @@ use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldAsset, WorldInstanceReady};
 
-use crate::geometry_lod::{Chains, ResolvedChain, certificate};
+use crate::geometry_lod::{Chains, DrivenTank, ResolvedChain, certificate};
 use crate::kind::{Kind, Look};
 use crate::spec::ShoeSpec;
 use crate::view::{PlayerView, ViewError, ViewProfile};
@@ -1007,7 +1009,8 @@ pub(crate) fn spawn_belt(
 
 /// Select from the declared [`PlayerView`]'s eye to the nearest shoe mesh origin, transformed
 /// by this frame's belt `GlobalTransform`. The whole belt draws that rung conservatively: every
-/// other shoe earns a coarser-or-equal rung. Parked, unfitted links read a kilometre away.
+/// other shoe earns a coarser-or-equal rung. Parked, unfitted links read a kilometre away. A belt of
+/// the tank this client drives ([`DrivenTank`]) draws the authored shoe instead.
 ///
 /// ADR-0035 permits one mesh handle per belt for all views. As with `view::track_view_facts`,
 /// resolve the declaration, never the nearest of all cameras: a mirror, spotter or texture pass
@@ -1022,7 +1025,14 @@ fn select_belt_rungs(
     mut cache: ResMut<super::belt_draw::BeltMeshes>,
     mut assets: ResMut<Assets<Mesh>>,
     views: Query<&GlobalTransform, With<PlayerView>>,
-    mut belts: Query<(&ShoeBelt, &BeltFrames, &GlobalTransform, &mut Mesh3d)>,
+    driven: DrivenTank,
+    mut belts: Query<(
+        Entity,
+        &ShoeBelt,
+        &BeltFrames,
+        &GlobalTransform,
+        &mut Mesh3d,
+    )>,
 ) -> Result<(), BevyError> {
     // `PlayerView` requires its camera and pose: count declarations exactly as
     // `view::track_view_facts` does, so neither reader can resolve what the other refuses.
@@ -1030,9 +1040,10 @@ fn select_belt_rungs(
         return Err(ViewError::resolving(views.iter().count()).into());
     };
     let eye = eye.translation();
-    for (belt, frames, at, mut mesh) in &mut belts {
+    for (entity, belt, frames, at, mut mesh) in &mut belts {
         let wanted = match belt.pin {
             Some(rung) => rung,
+            None if driven.wears(entity) => 0,
             None => {
                 // An empty table has no nearest shoe or selection to write.
                 if frames.count() == 0 {
@@ -1065,6 +1076,7 @@ mod tests {
 
     use super::*;
     use crate::geometry_lod::certificate::Chain;
+    use crate::tank::Controlled;
 
     /// Every bare shoe is hidden by the end of the frame its scene lands in. The warm-up relies on it,
     /// with no specimen of them: drawn for one frame, each would build its pipelines as the player's own
@@ -1773,6 +1785,28 @@ mod tests {
             err.to_string().contains("2 entities declare"),
             "the report counts the declarations: {err}",
         );
+    }
+
+    /// A belt of the tank this client drives draws the authored shoe past its switch, and goes by
+    /// distance again once the tank is not the driven one. A player relies on it ([`DrivenTank`]).
+    #[test]
+    fn the_driven_tanks_belt_draws_the_authored_shoe_at_every_distance() {
+        const COUNT: usize = 2;
+        let mut assets = Assets::<Mesh>::default();
+        let look = fixture_look(&mut assets);
+        let switch = switches(&look)[0];
+        let side = Side::Right;
+        let (mut app, camera, tank) = selector_app(look, assets, &[COUNT]);
+        let belt = spawn_table_in(&mut app, side, table_at(&point_belt(COUNT)), tank);
+        let [authored, reduced] = [0, 1].map(|rung| belt_mesh(&app, COUNT, rung, side));
+        look_from(&mut app, camera, switch + 1.0);
+        assert_eq!(mesh_of(app.world(), belt), reduced);
+        app.world_mut().entity_mut(tank).insert(Controlled);
+        app.update();
+        assert_eq!(mesh_of(app.world(), belt), authored);
+        app.world_mut().entity_mut(tank).remove::<Controlled>();
+        app.update();
+        assert_eq!(mesh_of(app.world(), belt), reduced);
     }
 
     /// Unchanged rungs write neither `Mesh3d` nor `ShoeBelt`: downstream readers must not re-extract

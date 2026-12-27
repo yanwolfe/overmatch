@@ -11,18 +11,12 @@ use crate::sight::SightMode;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Mix {
-    /// Metres. Nearer than this a sound is no louder; past it the law of distance takes over.
-    pub authored_level_within_m: Sourced<f32>,
+    pub air_dulls_hz_m: Sourced<f32>,
     /// 0 is both ears alike, 1 a sound at the side heard in one ear only.
     pub panning: Sourced<f32>,
     pub limiter_release_s: Sourced<f32>,
     pub click_level_db: Sourced<f32>,
-    pub engine_level_db: Sourced<f32>,
-    pub engine_speed_tau: Sourced<f32>,
-    /// How many times as high the governed crank sounds as the idling one.
-    pub engine_pitch_span: Sourced<f32>,
-    pub engine_lug_fraction: Sourced<f32>,
-    pub engine_overshoot_fraction: Sourced<f32>,
+    pub engine: EngineMix,
     pub gun: GunMix,
     pub edge_rounds_at: Sourced<f32>,
     pub body_rounds_at: Sourced<f32>,
@@ -31,6 +25,172 @@ pub(super) struct Mix {
     pub seats: Seats,
     pub filters_ring: Sourced<f32>,
     pub ear: EarMix,
+}
+
+/// The one law of every engine ([`super::engine`]).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EngineMix {
+    pub pitch: Sourced<Pitch>,
+    pub dies_between: Sourced<(f32, f32)>,
+    pub load_follows_s: Sourced<f32>,
+    pub torque_nm: Sourced<f32>,
+    pub size_grows: Sourced<f32>,
+    pub revs_level: Sourced<(f32, f32)>,
+    pub notes: Sourced<Notes>,
+    pub breath: Sourced<Breath>,
+    pub bangs: Sourced<Bangs>,
+    pub pipes_ring: Sourced<[(f32, f32); 3]>,
+    pub torn: Sourced<Torn>,
+    pub spits: Sourced<Spits>,
+    pub weight_drives: Sourced<f32>,
+    pub near_m: Sourced<f32>,
+    pub far_falls: Sourced<f32>,
+    pub gear_change: Sourced<Piece>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Pitch {
+    pub true_to: f32,
+    pub reaches: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Notes {
+    pub growls: (f32, f32),
+    pub level: (f32, f32),
+    pub bright_from_hz: f32,
+    pub bright: (f32, f32),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Breath {
+    pub level: (f32, f32),
+    pub swells: (f32, f32),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Bangs {
+    pub level: (f32, f32),
+    pub grows: f32,
+    pub rise_s: (f32, f32),
+    pub fall_s: f32,
+    pub uneven: (f32, f32),
+    pub pulling_strays: f32,
+    pub cylinders_differ: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Torn {
+    pub level: (f32, f32),
+    pub grows: f32,
+    pub silenced: f32,
+    pub from_hz: f32,
+    pub to_hz: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Spits {
+    pub under_burn: f32,
+    pub chance: f32,
+    pub level: f32,
+    pub for_s: f32,
+}
+
+impl EngineMix {
+    /// The first number the law cannot take, and why. Its numbers are divided by, raised to powers
+    /// and played, so each is above 0.
+    fn refused(&self) -> Option<String> {
+        let Self {
+            pitch: Sourced(pitch),
+            dies_between,
+            load_follows_s,
+            torque_nm,
+            size_grows,
+            revs_level,
+            notes: Sourced(notes),
+            breath: Sourced(breath),
+            bangs: Sourced(bangs),
+            pipes_ring,
+            torn: Sourced(torn),
+            spits: Sourced(spits),
+            weight_drives,
+            near_m,
+            far_falls,
+            gear_change: _, // Checked with the guns' pieces.
+        } = self;
+        let pairs = [
+            ("pitch", (pitch.true_to, pitch.reaches)),
+            ("dies_between", dies_between.0),
+            ("revs_level", revs_level.0),
+            ("notes.growls", notes.growls),
+            ("notes.level", notes.level),
+            ("notes.bright", notes.bright),
+            ("breath.level", breath.level),
+            ("breath.swells", breath.swells),
+            ("bangs.level", bangs.level),
+            ("bangs.rise_s", bangs.rise_s),
+            ("bangs.uneven", bangs.uneven),
+            ("torn.level", torn.level),
+            ("pipes_ring", pipes_ring.0[0]),
+            ("pipes_ring", pipes_ring.0[1]),
+            ("pipes_ring", pipes_ring.0[2]),
+        ];
+        let others = [
+            ("load_follows_s", load_follows_s.0),
+            ("torque_nm", torque_nm.0),
+            ("size_grows", size_grows.0),
+            ("notes.bright_from_hz", notes.bright_from_hz),
+            ("bangs.grows", bangs.grows),
+            ("bangs.fall_s", bangs.fall_s),
+            ("bangs.pulling_strays", bangs.pulling_strays),
+            ("bangs.cylinders_differ", bangs.cylinders_differ),
+            ("torn.grows", torn.grows),
+            ("torn.silenced", torn.silenced),
+            ("torn.from_hz", torn.from_hz),
+            ("torn.to_hz", torn.to_hz),
+            ("spits.under_burn", spits.under_burn),
+            ("spits.chance", spits.chance),
+            ("spits.level", spits.level),
+            ("spits.for_s", spits.for_s),
+            ("weight_drives", weight_drives.0),
+            ("near_m", near_m.0),
+            ("far_falls", far_falls.0),
+        ];
+        let numbers = (pairs.iter())
+            .flat_map(|&(field, (one, other))| [(field, one), (field, other)])
+            .chain(others);
+        for (field, number) in numbers {
+            if !(number.is_finite() && number > 0.0) {
+                return Some(format!("{field} must be above 0"));
+            }
+        }
+        let rising = [
+            ("pitch", (pitch.true_to, pitch.reaches)),
+            ("dies_between", dies_between.0),
+            ("torn: from_hz to to_hz", (torn.from_hz, torn.to_hz)),
+        ];
+        if let Some((field, _)) = rising.iter().find(|(_, (from, to))| from >= to) {
+            return Some(format!("{field} must rise"));
+        }
+        let shares = [
+            ("spits.under_burn", spits.under_burn),
+            ("spits.chance", spits.chance),
+            ("bangs.cylinders_differ", bangs.cylinders_differ),
+            (
+                "bangs.uneven, with what pulling_strays adds to it",
+                bangs.uneven.0.max(bangs.uneven.1) * (1.0 + bangs.pulling_strays),
+            ),
+        ];
+        (shares.iter().find(|(_, share)| *share > 1.0))
+            .map(|(field, _)| format!("{field} is a share, of 1 at most"))
+    }
 }
 
 /// The one law of every gun ([`super::gun`]).
@@ -55,12 +215,12 @@ pub(super) struct GunMix {
     pub passing: Sourced<Piece>,
     pub passing_within_m: Sourced<f32>,
     pub passing_falls: Sourced<f32>,
+    pub near_m: Sourced<f32>,
     pub far_falls: Sourced<f32>,
-    pub far_dulls_hz_m: Sourced<f32>,
     pub sound_speed_mps: Sourced<f32>,
 }
 
-/// One piece of a gun's sound, by the gun's size.
+/// A sound that plays once, by the size of what makes it.
 #[derive(Deserialize, Clone, Copy)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Piece {
@@ -77,12 +237,12 @@ impl Piece {
             && (0.0..1.0).contains(&self.wanders)
     }
 
-    /// Amplitude, for a gun of `size`.
+    /// Amplitude, at `size`.
     pub(super) fn level(&self, size: f32) -> f32 {
         self.level * size.powf(self.grows)
     }
 
-    /// Playback speed, for a gun of `size`; `stray`, from -1 to 1, is this shot's own.
+    /// Playback speed, at `size`; `stray`, from -1 to 1, is this one's own.
     pub(super) fn speed(&self, size: f32, stray: f32) -> f32 {
         size.powf(-self.deepens) * (1.0 + self.wanders * stray)
     }
@@ -126,6 +286,10 @@ pub(super) struct Seat {
     pub run_out: (f32, f32),
     pub breech: (f32, f32),
     pub case: (f32, f32),
+    pub gear_change: (f32, f32),
+    pub exhaust: (f32, f32),
+    pub engine: (f32, f32),
+    pub weight: (f32, f32),
     /// The room's answer, whose recording is far louder than what it answers.
     pub room_db: f32,
 }
@@ -141,6 +305,10 @@ impl Seat {
                 self.run_out,
                 self.breech,
                 self.case,
+                self.gear_change,
+                self.exhaust,
+                self.engine,
+                self.weight,
             ]
             .iter()
             .all(|(db, hz)| db.is_finite() && hz.is_finite() && *hz > 0.0)
@@ -175,29 +343,27 @@ pub(super) struct EarMix {
 }
 
 impl Mix {
+    pub(super) fn shipped() -> Self {
+        from_shipped_str("assets/sfx.ron", include_str!("../../assets/sfx.ron"))
+            .unwrap_or_else(|error| panic!("{error}; fix the mix data"))
+    }
+
     /// The first number the laws cannot take, and why. One that is not finite would stay in the
     /// filters every sound goes through.
     fn refused(&self) -> Option<String> {
         let (gun, ear, speakers) = (&self.gun, &self.ear, &self.small_speakers.0);
         let [small, middle, big] = gun.shot_sizes.0;
         let positive = [
-            ("authored_level_within_m", self.authored_level_within_m.0),
+            ("air_dulls_hz_m", self.air_dulls_hz_m.0),
             ("limiter_release_s", self.limiter_release_s.0),
-            ("engine_speed_tau", self.engine_speed_tau.0),
-            ("engine_pitch_span", self.engine_pitch_span.0),
-            ("engine_lug_fraction", self.engine_lug_fraction.0),
-            (
-                "engine_overshoot_fraction",
-                self.engine_overshoot_fraction.0,
-            ),
             ("gun.blast_j", gun.blast_j.0),
             ("gun.bore_m", gun.bore_m.0),
             ("gun.speed_mps", gun.speed_mps.0),
             ("gun.run_out_lasts_s", gun.run_out_lasts_s.0),
             ("gun.passing_within_m", gun.passing_within_m.0),
             ("gun.passing_falls", gun.passing_falls.0),
+            ("gun.near_m", gun.near_m.0),
             ("gun.far_falls", gun.far_falls.0),
-            ("gun.far_dulls_hz_m", gun.far_dulls_hz_m.0),
             ("gun.sound_speed_mps", gun.sound_speed_mps.0),
             ("gun.shot_sizes", small),
             ("edge_rounds_at", self.edge_rounds_at.0),
@@ -231,7 +397,6 @@ impl Mix {
         ];
         let finite = [
             ("click_level_db", self.click_level_db.0),
-            ("engine_level_db", self.engine_level_db.0),
             ("gun.edge_sharpens", gun.edge_sharpens.0),
             ("small_speakers.bias", speakers.bias),
             ("ear.peak_db", ear.peak_db.0),
@@ -249,19 +414,20 @@ impl Mix {
             }
         }
         let pieces = [
-            ("edge", gun.edge.0),
-            ("shot", gun.shot.0),
-            ("slap", gun.slap.0),
-            ("hull", gun.hull.0),
-            ("land", gun.land.0),
-            ("run_out", gun.run_out.0),
-            ("breech", gun.breech.0),
-            ("case", gun.case.0),
-            ("passing", gun.passing.0),
+            ("gun.edge", gun.edge.0),
+            ("gun.shot", gun.shot.0),
+            ("gun.slap", gun.slap.0),
+            ("gun.hull", gun.hull.0),
+            ("gun.land", gun.land.0),
+            ("gun.run_out", gun.run_out.0),
+            ("gun.breech", gun.breech.0),
+            ("gun.case", gun.case.0),
+            ("gun.passing", gun.passing.0),
+            ("engine.gear_change", self.engine.gear_change.0),
         ];
         if let Some((piece, _)) = pieces.iter().find(|(_, piece)| !piece.sounds()) {
             return Some(format!(
-                "gun.{piece}: `level` is an amplitude of at least 0, `grows` and `deepens` are \
+                "{piece}: `level` is an amplitude of at least 0, `grows` and `deepens` are \
                  powers, and `wanders` is a share under 1"
             ));
         }
@@ -278,12 +444,8 @@ impl Mix {
         if !(0.0..=1.0).contains(&self.panning.0) {
             return Some("panning must be from 0 to 1".into());
         }
-        if self.engine_lug_fraction.0 > 1.0 || self.engine_overshoot_fraction.0 < 1.0 {
-            return Some(
-                "the engine's playback floor must be at or below idle, its ceiling at or above \
-                 governed"
-                    .into(),
-            );
+        if let Some(wrong) = self.engine.refused() {
+            return Some(format!("engine.{wrong}"));
         }
         if !(small < middle && middle < big && big.is_finite()) {
             return Some("gun.shot_sizes must rise".into());
@@ -299,8 +461,7 @@ impl Mix {
 
 pub(super) fn mix() -> &'static Mix {
     static MIX: LazyLock<Mix> = LazyLock::new(|| {
-        let mix: Mix = from_shipped_str("assets/sfx.ron", include_str!("../../assets/sfx.ron"))
-            .unwrap_or_else(|error| panic!("{error}; fix the mix data"));
+        let mix = Mix::shipped();
         if let Some(refused) = mix.refused() {
             panic!("assets/sfx.ron: {refused}; fix the mix data");
         }
@@ -318,13 +479,20 @@ mod tests {
     #[test]
     fn a_mix_the_laws_cannot_take_is_refused() {
         type Spoil = fn(&mut Mix);
-        let spoiled: [(&str, Spoil); 10] = [
+        let spoiled: [(&str, Spoil); 13] = [
             ("gun.blast_j", |mix| mix.gun.blast_j.0 = 0.0),
             ("ear.shuts_at_db", |mix| mix.ear.shuts_at_db.0 = f32::NAN),
             ("panning", |mix| mix.panning.0 = 1.5),
-            ("playback floor", |mix| mix.engine_lug_fraction.0 = 1.5),
-            ("playback floor", |mix| {
-                mix.engine_overshoot_fraction.0 = 0.5
+            ("engine.bangs.rise_s", |mix| {
+                mix.engine.bangs.0.rise_s.1 = 0.0
+            }),
+            ("engine.near_m", |mix| mix.engine.near_m.0 = f32::NAN),
+            ("engine.pitch must rise", |mix| {
+                mix.engine.pitch.0.true_to = 1.5
+            }),
+            ("engine.spits.chance", |mix| mix.engine.spits.0.chance = 1.5),
+            ("engine.bangs.uneven", |mix| {
+                mix.engine.bangs.0.uneven.0 = 0.8
             }),
             ("ear.ring_notes_hz", |mix| {
                 mix.ear.ring_notes_hz.0[2].0 = 30_000
@@ -337,8 +505,7 @@ mod tests {
             }),
         ];
         for (field, spoil) in spoiled {
-            let text = include_str!("../../assets/sfx.ron");
-            let mut mix: Mix = from_shipped_str("assets/sfx.ron", text).unwrap();
+            let mut mix = Mix::shipped();
             assert_eq!(mix.refused(), None);
             spoil(&mut mix);
             let refused = mix.refused().unwrap_or_default();

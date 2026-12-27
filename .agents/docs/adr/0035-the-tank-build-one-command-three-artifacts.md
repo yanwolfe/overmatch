@@ -80,6 +80,14 @@ budget holds for the one view a player actually looks through; every other view 
 declaration that fails to resolve refuses loudly rather than holding its last rung; "no view yet" is
 scheduling, not a value the selector encodes. Scene primitives keep the siblings.
 
+AMENDED 2026-12-27 — the tank this client DRIVES draws its near parts at every distance and on every
+setting (`geometry_lod::DrivenTank`); the owner's words: "own tank keeps higher detail". The follow
+camera can stand past a switch (on LOW past most of them), so by distance alone the player would look
+at far wheels or shoes all the time. No far shape hangs under a turret, so a turret that leaves its
+tank takes none along. Price: about 0.1 ms on LOW (DERIVED). Rejected: LOW's pixel budget from 2 to 1 for every
+tank, 0.81 ms with eight tanks within 42 m (MEASURED, M4), which still leaves the Tiger's wheels
+plain. The bands are two constants, so bevy's table gains two slots for good.
+
 ## Locality and the source/product boundary
 
 The certificate is PER TANK — building tank #2 touches zero tiger files. Retired with this
