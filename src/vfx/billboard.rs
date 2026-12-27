@@ -83,7 +83,7 @@ pub(crate) struct VfxParams {
     /// x: emissive boost at LUT heat 1.0, y: blend flag (`vfx_billboard.wesl`'s fragment output),
     /// `1.0` = additive glow (`AlphaMode::Add`), `0.0` = alpha-over mass (`AlphaMode::Blend`).
     /// z: soft-particle fade depth in metres ([`soft_particle_depth`]), `0.0` = hard-edged.
-    /// w: reserved.
+    /// w: a mass's light ([`mass_luminance`]); a glow has none.
     pub glow: Vec4,
 }
 
@@ -106,6 +106,17 @@ fn lane_stride() -> usize {
 /// solid thrown mass whose silhouette is its own edge, not a gas boundary.
 pub(crate) fn soft_particle_depth() -> f32 {
     super::look::impact().soft_particle_depth
+}
+
+/// What a mass of albedo one gives off, lit as level ground is, cd/m² in the strongest channel of that light:
+/// the lane `vfx_billboard.wesl` reads out of `VfxParams::glow.w`. Its palette is [`lit`].
+pub(super) fn mass_luminance() -> f32 {
+    crate::sky::level_ground_light().lux / std::f32::consts::PI
+}
+
+/// Linear `albedo` in the colour of the light on level ground, as a mass's palette holds it.
+pub(super) fn lit(albedo: Vec3) -> LinearRgba {
+    LinearRgba::from_vec3(albedo * crate::sky::level_ground_light().colour)
 }
 
 /// One FAMILY's flipbook + erosion + gradient-map billboard material (fragment:

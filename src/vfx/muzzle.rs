@@ -20,7 +20,6 @@ use std::collections::BTreeMap;
 
 use super::look::muzzle as look;
 
-use bevy::camera::Exposure;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -36,10 +35,10 @@ use crate::warm_up;
 use super::ViewRng;
 use super::billboard::{
     BillboardLook, BillboardMaterials, BillboardRing, BillboardSpec, Flipbook, POWDER_CELLS,
-    VfxParams, gradient_lut, powder_flipbook, smoothstep, soft_particle_depth, spawn_billboard,
-    unit_quad,
+    VfxParams, gradient_lut, lit, mass_luminance, powder_flipbook, smoothstep, soft_particle_depth,
+    spawn_billboard, unit_quad,
 };
-use super::ground::{PaintedGround, soil_light, soil_of};
+use super::ground::{PaintedGround, soil_of};
 
 /// Atlas grid and frame count — [`MuzzleVfxAssets::blast_atlas`]'s two sheets share it
 /// (`scripts/vfx/blast_atlas.py`).
@@ -130,7 +129,12 @@ impl MuzzleVfxAssets {
                 // Moderate sharpness: soft dissolve edges on the puff. w, the overall opacity, is
                 // the emission's: the consumer writes it per puff.
                 fade: Vec4::new(0.0, self.renderer.smoke_sharpness, 0.0, 1.0),
-                glow: Vec4::new(self.renderer.smoke_boost, 0.0, soft_particle_depth(), 0.0),
+                glow: Vec4::new(
+                    self.renderer.smoke_boost,
+                    0.0,
+                    soft_particle_depth(),
+                    mass_luminance(),
+                ),
             },
             atlas: self.smoke_atlas.clone(),
             lut: self.smoke_lut.clone(),
@@ -139,16 +143,24 @@ impl MuzzleVfxAssets {
     }
 
     /// The ground-dust material template at overall `opacity`: the billow atlas through the lifting
-    /// ground's `palette` ([`DustPalettes`]), alpha-blend occluding mass. Lifted soil is lit mass,
-    /// never an emitter: the palette's gain lane is one everywhere, so the shader's
-    /// `1 + gain · glow.x` is `light`, the key light's radiance per unit albedo. Rides the smoke's
-    /// already-warmed Blend pipeline.
-    fn dust_material(&self, opacity: f32, palette: Handle<Image>, light: f32) -> BillboardLook {
+    /// ground's `palette` ([`DustPalettes`]), alpha-blend occluding mass, keeping `albedo_gain` of its dry
+    /// albedo. Rides the smoke's already-warmed Blend pipeline.
+    fn dust_material(
+        &self,
+        opacity: f32,
+        palette: Handle<Image>,
+        albedo_gain: f32,
+    ) -> BillboardLook {
         BillboardLook {
             params: VfxParams {
                 frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
                 fade: Vec4::new(0.0, self.renderer.dust_sharpness, 0.0, opacity),
-                glow: Vec4::new(light - 1.0, 0.0, soft_particle_depth(), 0.0),
+                glow: Vec4::new(
+                    0.0,
+                    0.0,
+                    soft_particle_depth(),
+                    mass_luminance() * albedo_gain,
+                ),
             },
             atlas: self.dust_atlas.clone(),
             lut: palette,
@@ -198,17 +210,17 @@ fn setup_muzzle_assets(
         ) * cool;
         (color, hot * cool)
     });
-    // Smoke LUT: warm powder-gray at birth cooling to a pale neutral, luminance riding the sprite
+    // Smoke LUT: warm powder-gray at birth cooling to a pale neutral, albedo riding the sprite
     // signal; heat only in the young, bright texels (flash-lit smoke blooms for the first instants,
     // then it is inert mass).
     let smoke_lut = gradient_lut(&mut images, |x, y| {
         let lum = look().smoke_luma.0 + look().smoke_luma.1 * x;
         let warm = (1.0 - y) * look().smoke_warmth;
-        let color = LinearRgba::rgb(
+        let color = lit(Vec3::new(
             lum * (look().smoke_red + warm),
             lum * (look().smoke_green.0 + look().smoke_green.1 * warm),
             lum * look().smoke_blue,
-        );
+        ));
         let heat = x * (-y * look().smoke_cooling).exp();
         (color, heat)
     });
@@ -240,8 +252,8 @@ impl DustPalettes {
     /// The palette of soil of albedo `colour_srgb`: the albedo where the sprite signal is strong
     /// (the sunlit face), in the colour of the light on level ground, as Bevy lights the terrain.
     /// ASSUMED cloud shading: a shadow floor of 0.16 of lit soil, ageing to 0.76 (Y).
-    /// These are presentation contrast choices, not measured soil properties. The gain lane
-    /// is one: the light's brightness and exposure ride the material.
+    /// These are presentation contrast choices, not measured soil properties. The light's brightness
+    /// rides the material.
     pub(super) fn palette(
         &mut self,
         images: &mut Assets<Image>,
@@ -251,11 +263,10 @@ impl DustPalettes {
             .entry(colour_srgb.map(f32::to_bits))
             .or_insert_with(|| {
                 let albedo = LinearRgba::from(Color::srgb_from_array(colour_srgb)).to_vec3();
-                let lit = albedo * crate::sky::level_ground_light().colour;
                 gradient_lut(images, |x, y| {
                     let shade = (look().soil_shade.x + look().soil_shade.y * x)
                         * (look().soil_shade.z + look().soil_shade.w * (1.0 - y));
-                    (LinearRgba::from_vec3(lit * shade), 1.0)
+                    (lit(albedo * shade), 0.0)
                 })
             })
             .clone()
@@ -403,7 +414,7 @@ struct MuzzleKit<'w, 's> {
     light_ring: ResMut<'w, MuzzleLightRing>,
     cadence: ResMut<'w, SmokeCadence>,
     rng: ResMut<'w, ViewRng>,
-    camera: Query<'w, 's, (&'static GlobalTransform, Option<&'static Exposure>), With<PlayerView>>,
+    camera: Query<'w, 's, &'static GlobalTransform, With<PlayerView>>,
     weapons: Query<'w, 's, (&'static Weapon, &'static TankRoot, &'static WeaponIndex)>,
     /// The decoded terrain surface, when the world has one: the ground blast's only height query.
     grid: Option<Res<'w, crate::terrain_grid::HeightGrid>>,
@@ -441,22 +452,14 @@ fn dress_fire(fire: On<FireShell>, mut kit: MuzzleKit) {
         .is_some_and(|smoke| kit.cadence.puff(fire.shooter, smoke.every_rounds));
     let origin = fire.origin;
     let dir = Vec3::from(fire.direction);
-    // The headless effect harness has no viewer: it exercises the complete recipe, under the
-    // exposure Bevy renders a camera without an `Exposure` at.
-    let (near, exposure) = if kit.camera.is_empty() {
-        (true, Exposure::default())
-    } else {
-        let (eye, exposure) = kit
+    // The headless effect harness has no viewer: it exercises the complete recipe.
+    let near = kit.camera.is_empty() || {
+        let eye = kit
             .camera
             .single()
             .expect("exactly one camera declares PlayerView");
-        (
-            eye.translation().distance_squared(origin)
-                < look().far_full_dressing * look().far_full_dressing,
-            // Bevy's own rule (`bevy_render::camera::extract_cameras`): a camera with no
-            // `Exposure` renders at the default one.
-            exposure.copied().unwrap_or_default(),
-        )
+        eye.translation().distance_squared(origin)
+            < look().far_full_dressing * look().far_full_dressing
     };
 
     // --- Flash core: one camera-facing additive billboard, born at its largest. The starburst
@@ -627,10 +630,17 @@ fn dress_fire(fire: On<FireShell>, mut kit: MuzzleKit) {
     {
         let ground = painted.wetness_at(origin.xz());
         let sources = crate::terrain_blend::dust_sources(table, &ground);
-        // A palette holds a dry soil's albedo; what damp leaves of it rides the light instead, so the
+        // A palette holds a dry soil's albedo; what damp leaves of it rides the material instead, so the
         // many shades of damp share one.
-        let light = soil_light(exposure) * ground.albedo_gain;
-        spawn_ground_dust(origin, dir, ground_y, sources, light, &blast, &mut kit);
+        spawn_ground_dust(
+            origin,
+            dir,
+            ground_y,
+            sources,
+            ground.albedo_gain,
+            &blast,
+            &mut kit,
+        );
     }
 
     // --- Muzzle light: transient, first frame hottest. Its lifetime and refire cadence decide
@@ -720,13 +730,13 @@ fn dust_ground_y(
 /// pushed outward, each along an azimuth pulled toward the bore's by the emission's `bore_bias`.
 /// The painted grounds under the muzzle are the cloud's `sources` (`terrain_blend::dust_sources`):
 /// their shares sum to the share of the shot's rolled puff count the ground lifts, and each puff
-/// is one source's soil, drawn by share, in that ground's dry albedo lit by `light`.
+/// is one source's soil, drawn by share, keeping `albedo_gain` of its dry albedo.
 fn spawn_ground_dust(
     muzzle: Vec3,
     dir: Vec3,
     ground_y: f32,
     sources: [(f32, crate::ground_types::DustResponse); 4],
-    light: f32,
+    albedo_gain: f32,
     blast: &GroundBlast,
     kit: &mut MuzzleKit,
 ) {
@@ -762,7 +772,9 @@ fn spawn_ground_dust(
             .rng
             .range(-look().ground_dust_spin_max, look().ground_dust_spin_max);
         let palette = kit.palettes.palette(&mut kit.images, soil.colour_srgb);
-        let material = kit.assets.dust_material(blast.opacity, palette, light);
+        let material = kit
+            .assets
+            .dust_material(blast.opacity, palette, albedo_gain);
         kit.billboard(BillboardSpec {
             material,
             lifetime,
@@ -1158,6 +1170,9 @@ mod tests {
                 if let Some(opacity) = opacity {
                     assert_eq!(lanes.fade.w, opacity, "{layer} opacity");
                 }
+                let mass = matches!(layer, "smoke" | "dust");
+                assert_eq!(lanes.glow.w > 0.0, mass, "the match's light on {layer}");
+                assert_eq!(lanes.glow.y == 0.0, mass, "{layer} is blended as it is lit");
                 seen.insert((layer, billboard.frames));
             }
         }
@@ -1401,7 +1416,7 @@ mod tests {
     }
 
     /// The sunlit (young, full-signal) texel of a dust puff's palette, linear 8-bit RGB, and the
-    /// light its material carries (`1 + glow.x`, the palette's gain lane being one).
+    /// light its material carries, cd/m².
     fn puff_soil(app: &mut App, puff: Entity) -> ([u8; 3], f32) {
         let world = app.world();
         let material = world
@@ -1426,8 +1441,7 @@ mod tests {
             .expect("a billboard")
             .lanes
             .glow
-            .x
-            + 1.0;
+            .w;
         ([texel[0], texel[1], texel[2]], light)
     }
 
@@ -1441,14 +1455,13 @@ mod tests {
 
     /// Lifted soil is the ground's own, lit like the ground it rose from: every puff's sunlit texel is the
     /// lifting ground's albedo in the colour of the light on level ground, and its material carries that
-    /// light's strength as radiance per unit albedo under the default exposure. Two grounds differing
+    /// light's strength as luminance per unit albedo. Two grounds differing
     /// only in colour lift differently coloured clouds. A mutant that keeps one shared earth
     /// palette, drops the light's colour, or draws the dust unlit, fails. FIXTURE DATA: the shipped table
     /// with the base ground's colour replaced.
     #[test]
     fn each_puff_is_its_grounds_soil_lit_as_the_ground_is() {
-        let light = crate::sky::level_ground_light().lux / std::f32::consts::PI
-            * Exposure::default().exposure();
+        let light = crate::sky::level_ground_light().lux / std::f32::consts::PI;
         for colour in [[0.6, 0.5, 0.3], [0.2, 0.25, 0.3]] {
             let mut app = harness_ground(0.0);
             app.world_mut()
@@ -1469,7 +1482,7 @@ mod tests {
                     "the puff is the ground's soil"
                 );
                 assert!(
-                    (lit - light).abs() < 1e-4,
+                    (lit / light - 1.0).abs() < 1e-4,
                     "lit at {lit}, the ground at {light}"
                 );
             }

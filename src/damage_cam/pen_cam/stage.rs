@@ -308,12 +308,15 @@ pub(super) fn inset_camera(
         Bloom::NATURAL,
         lens,
         profile,
+        // The stage has no sky: an even fill stands in for one.
+        AmbientLight::default(),
         crate::render_scale::NativeResolution,
     )
 }
 
 /// The inset camera, inactive, into a placeholder image until the corner's layout sizes one; the
-/// stage's two key lights; the shell, hidden.
+/// stage's two key lights, for that camera alone (in the kill cam's lesson the round stands in the
+/// battlefield's light); the shell, hidden.
 pub fn spawn_inset(commands: &mut Commands, images: &mut Assets<Image>, stage: &mut Stage) {
     let lens = Projection::Perspective(PerspectiveProjection {
         fov: CORNER_FOV_DEG.to_radians(),

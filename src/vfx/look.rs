@@ -270,7 +270,7 @@ look_table! { pub(super) TrailLook {
     warmth: f32 => finite,
     heat: (f32, f32) => finite,
     shape: Vec4 => finite,
-    glow: Vec4 => finite,
+    glow: (f32, f32) => finite,
     lateral_variation: (f32, f32) => finite,
     noise_blend: f32 => fraction,
     noise_cells: (u32, u32) => count_pair,

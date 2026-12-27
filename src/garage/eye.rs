@@ -173,12 +173,6 @@ fn open(eye: Res<Eye>, settings: Res<Settings>, bounced: Res<Bounced>, mut comma
             falloff: FogFalloff::Exponential { density: 0.0 },
             ..default()
         },
-        // The bounce is all the indirect light there is: Bevy's global 80 cd/m2 would drown a night's
-        // lamps.
-        AmbientLight {
-            brightness: 0.0,
-            ..default()
-        },
         eye.pose(),
     ));
 }

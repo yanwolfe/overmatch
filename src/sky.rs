@@ -50,7 +50,8 @@ struct Lighting {
     sun_elevation_deg: Sourced<f32>,
     /// Sun azimuth, degrees from +X toward +Z.
     sun_azimuth_deg: Sourced<f32>,
-    /// The sun's light on a face turned to it, lux, of which each channel keeps its share of `sun_srgb`.
+    /// The sun's light on a face turned to it, lux, before its colour takes its share: each channel keeps
+    /// that of `sun_srgb`.
     sun_illuminance_lux: Sourced<f32>,
     /// Sun colour. A strongly orange key would tint the albedo readings the gunner uses to tell surfaces
     /// apart.
@@ -528,6 +529,9 @@ struct RecordedSkyFilters(Arc<Mutex<Vec<Entity>>>);
 /// headless fixtures) never sees its filter retire, and never needs to.
 pub(crate) fn plugin(app: &mut App) {
     let recorded = RecordedSkyFilters::default();
+    // Shade is the sky's light alone, and the Garage's its bounce: Bevy would add an even 80 cd/m² to every
+    // view that states no `AmbientLight`.
+    app.insert_resource(GlobalAmbientLight::NONE);
     app.insert_resource(recorded.clone()).add_systems(
         Update,
         (

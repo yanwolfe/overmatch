@@ -8,7 +8,6 @@
 use super::look::impact as look;
 use crate::substances::SurfaceFeedback;
 
-use bevy::camera::Exposure;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use std::collections::BTreeMap;
@@ -20,10 +19,10 @@ use crate::view::PlayerView;
 use super::ViewRng;
 use super::billboard::{
     BILLBOARD_CAP, BillboardLook, BillboardMaterials, BillboardRing, BillboardSpec, CLOD_CELL,
-    Flipbook, POWDER_CELLS, VfxParams, gradient_lut, powder_flipbook, soft_particle_depth,
-    spawn_ballistic_billboard, spawn_billboard, unit_quad,
+    Flipbook, POWDER_CELLS, VfxParams, gradient_lut, lit, mass_luminance, powder_flipbook,
+    soft_particle_depth, spawn_ballistic_billboard, spawn_billboard, unit_quad,
 };
-use super::ground::{PaintedGround, soil_light, soil_of};
+use super::ground::{PaintedGround, soil_of};
 use super::muzzle::DustPalettes;
 
 // Alpha blending lets dust darken and occlude rather than behave as an emissive effect.
@@ -100,7 +99,7 @@ impl ImpactAssets {
                 frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
                 // Moderate sharpness for soft dissolve edges; look().dust_alpha overall.
                 fade: Vec4::new(0.0, look().dust_sharpness, 0.0, look().dust_alpha),
-                glow: Vec4::new(0.0, 0.0, soft_particle_depth(), 0.0),
+                glow: Vec4::new(0.0, 0.0, soft_particle_depth(), mass_luminance()),
             },
             atlas: self.dust_atlas.clone(),
             lut: palette,
@@ -146,7 +145,7 @@ impl ImpactAssets {
             params: VfxParams {
                 frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
                 fade: Vec4::new(0.0, sharpness, 0.0, alpha),
-                glow: Vec4::new(0.0, 0.0, soft_particle_depth(), 0.0),
+                glow: Vec4::new(0.0, 0.0, soft_particle_depth(), mass_luminance()),
             },
             atlas: self.dust_atlas.clone(),
             lut: palette,
@@ -173,7 +172,7 @@ impl ImpactAssets {
             params: VfxParams {
                 frame: Vec4::new(CLOD_CELL, 2.0, 2.0, 0.0),
                 fade: look().scar_fade,
-                glow: Vec4::ZERO,
+                glow: Vec4::new(0.0, 0.0, 0.0, mass_luminance()),
             },
             atlas: self.dust_atlas.clone(),
             lut: palette,
@@ -188,7 +187,7 @@ impl ImpactAssets {
             params: VfxParams {
                 frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
                 fade: Vec4::new(0.0, look().ejecta_sharpness, 0.0, 1.0),
-                glow: Vec4::new(0.0, 0.0, 0.0, 0.0),
+                glow: Vec4::new(0.0, 0.0, 0.0, mass_luminance()),
             },
             atlas: self.spark_atlas.clone(),
             lut: palette,
@@ -202,7 +201,7 @@ impl ImpactAssets {
             params: VfxParams {
                 frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
                 fade: Vec4::new(0.0, look().spall_sharpness, 0.0, alpha),
-                glow: Vec4::new(0.0, 0.0, soft_particle_depth(), 0.0),
+                glow: Vec4::new(0.0, 0.0, soft_particle_depth(), mass_luminance()),
             },
             atlas: self.dust_atlas.clone(),
             lut: self.powder_lut(feedback),
@@ -281,10 +280,10 @@ fn setup_impact_assets(
     let mut powder_luts = BTreeMap::new();
     for feedback in crate::substances::SubstanceRegistry::shipped_static().feedbacks() {
         powder_luts.entry(feedback.powder).or_insert_with(|| {
-            let [r, g, b] = feedback.powder_linear();
+            let albedo = Vec3::from_array(feedback.powder_linear());
             gradient_lut(&mut images, |x, _| {
-                let lum = look().powder_luma.0 + look().powder_luma.1 * x;
-                (LinearRgba::rgb(r * lum, g * lum, b * lum), 0.0)
+                let shade = look().powder_luma.0 + look().powder_luma.1 * x;
+                (lit(albedo * shade), 0.0)
             })
         });
     }
@@ -331,31 +330,22 @@ pub(super) struct ImpactKit<'w, 's> {
 fn spawn_impact_read(
     impact: On<Impact>,
     mut kit: ImpactKit,
-    camera: Query<(&GlobalTransform, Option<&Exposure>), With<PlayerView>>,
+    camera: Query<&GlobalTransform, With<PlayerView>>,
 ) {
     let normal = *Dir3::new(impact.normal)
         .expect("the resolved impact carries a finite nonzero surface normal");
-    let (to_camera, exposure) = if camera.is_empty() {
-        (Vec3::Z, Exposure::default()) // An undrawn effect harness has no viewer.
+    let to_camera = if camera.is_empty() {
+        Vec3::Z // An undrawn effect harness has no viewer.
     } else {
-        let (eye, exposure) = camera
+        let eye = camera
             .single()
             .expect("exactly one camera declares PlayerView");
-        // Bevy 0.20.1 camera extraction uses its default exposure when the component is absent.
-        (
-            eye.translation() - impact.position,
-            exposure.copied().unwrap_or_default(),
-        )
+        eye.translation() - impact.position
     };
     match impact.surface {
-        ImpactSurface::Terrain => spawn_ground_read(
-            impact.position,
-            normal,
-            to_camera,
-            impact.style,
-            soil_light(exposure),
-            &mut kit,
-        ),
+        ImpactSurface::Terrain => {
+            spawn_ground_read(impact.position, normal, to_camera, impact.style, &mut kit)
+        }
         ImpactSurface::Material(feedback) => spawn_material_read(
             impact.position,
             normal,
@@ -416,17 +406,18 @@ struct PowderRead {
     amount: f32,
     /// Fraction of its powder that no water binds, in [0,1]; clods and the scar are thrown whole.
     loose: f32,
-    light: f32,
+    /// What damp leaves of its dry albedo, in [0,1].
+    albedo_gain: f32,
 }
 
 impl PowderRead {
     fn material(&self, mut material: BillboardLook) -> BillboardLook {
         material.params.fade.w *= self.amount * self.loose;
-        self.illuminate(material)
+        self.dampen(material)
     }
 
-    fn illuminate(&self, mut material: BillboardLook) -> BillboardLook {
-        material.params.glow.x = self.light - 1.0;
+    fn dampen(&self, mut material: BillboardLook) -> BillboardLook {
+        material.params.glow.w *= self.albedo_gain;
         material
     }
 }
@@ -441,7 +432,6 @@ fn spawn_ground_read(
     normal: Vec3,
     to_camera: Vec3,
     style: ImpactStyle,
-    light: f32,
     kit: &mut ImpactKit,
 ) {
     let Some((table, painted)) = kit.ground.resolved() else {
@@ -460,7 +450,7 @@ fn spawn_ground_read(
             palette: kit.palettes.palette(&mut kit.images, soil.colour_srgb),
             amount: lifted,
             loose: ground.loose(),
-            light: light * ground.albedo_gain,
+            albedo_gain: ground.albedo_gain,
         };
         if style.preset == ImpactPreset::Compact {
             spawn_small_impact(position, normal, style, powder, kit);
@@ -492,7 +482,7 @@ pub(super) fn spawn_material_read(
             palette: kit.assets.powder_lut(feedback),
             amount: 1.0,
             loose: 1.0,
-            light: 1.0,
+            albedo_gain: 1.0,
         };
         spawn_small_impact(position, normal, style, powder, kit);
         if feedback.sparks {
@@ -672,7 +662,7 @@ fn spawn_big_splash(
             ring,
             assets.quad.clone(),
             BillboardSpec {
-                material: powder.illuminate(assets.ejecta_material(powder.palette.clone())),
+                material: powder.dampen(assets.ejecta_material(powder.palette.clone())),
                 lifetime: rng.range(look().ejecta_lifetime.0, look().ejecta_lifetime.1),
                 origin: position + dir * (length * 0.5),
                 drift: dir * speed,
@@ -787,7 +777,7 @@ fn spawn_big_splash(
     // colour the ground's own, darker by `scar_shade` than the soil in the air.
     let mut scar = assets.ground_mark_material(powder.palette.clone());
     scar.params.fade.w *= powder.amount;
-    scar.params.glow.x = powder.light * look().scar_shade - 1.0;
+    scar.params.glow.w *= powder.albedo_gain * look().scar_shade;
     spawn_billboard(
         commands,
         materials,
@@ -1078,6 +1068,32 @@ mod tests {
             .clone()
     }
 
+    /// A MASS IS LIT AND A GLOW IS NOT, told apart by the flag the shader tells them apart by: a cloud whose
+    /// light was left out is black, and how well a spark is seen must not follow the match's light.
+    #[test]
+    fn a_mass_is_lit_and_a_glow_is_not() {
+        let assets = ImpactAssets::test_stub();
+        for look in [
+            assets.dust_material(Handle::default()),
+            assets.dirt_material(1.0, 1.0, Handle::default()),
+            assets.shock_ring_material(Handle::default()),
+            assets.ground_mark_material(Handle::default()),
+            assets.ejecta_material(Handle::default()),
+            assets.spall_material(1.0, SurfaceFeedback::fixture()),
+            assets.ping_material(),
+            assets.spark_material(),
+            assets.armor_flash_material(),
+            assets.armor_spark_material(),
+            assets.flame_material(),
+        ] {
+            let expected = match look.alpha_mode {
+                AlphaMode::Add => (1.0, 0.0),
+                _ => (0.0, mass_luminance()),
+            };
+            assert_eq!((look.params.glow.y, look.params.glow.w), expected);
+        }
+    }
+
     fn billboards(app: &mut App) -> usize {
         app.world_mut()
             .query_filtered::<Entity, With<Billboard>>()
@@ -1139,9 +1155,8 @@ mod tests {
                 .to_array()
                 .map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
             assert_eq!(&data[texel..texel + 3], &expected);
-            let light = crate::sky::level_ground_light().lux / std::f32::consts::PI
-                * Exposure::default().exposure();
-            assert!((billboard.lanes.glow.x + 1.0 - light).abs() < f32::EPSILON * light.max(1.0));
+            let light = crate::sky::level_ground_light().lux / std::f32::consts::PI;
+            assert_eq!(billboard.lanes.glow.w, light);
         }
     }
 
@@ -1164,7 +1179,7 @@ mod tests {
             trigger_impact(&mut app, Vec3::Y, COMPACT);
             let world = app.world_mut();
             (world.query::<&Billboard>().iter(world))
-                .map(|puff| (puff.lanes.fade.w, puff.lanes.glow.x + 1.0))
+                .map(|puff| (puff.lanes.fade.w, puff.lanes.glow.w))
                 .collect::<Vec<_>>()
         };
         let (dry, damp) = (strike(0.0), strike(0.5));
@@ -1653,9 +1668,8 @@ mod tests {
                 .expect("a layered soil strike leaves one scar");
             let billboard = app.world().get::<Billboard>(scar).expect("a live scar");
             assert_eq!(billboard.lanes.fade.w, look().scar_fade.w * amount);
-            let light = crate::sky::level_ground_light().lux / std::f32::consts::PI
-                * Exposure::default().exposure();
-            assert_eq!(billboard.lanes.glow.x, light * look().scar_shade - 1.0);
+            let light = crate::sky::level_ground_light().lux / std::f32::consts::PI;
+            assert_eq!(billboard.lanes.glow.w, light * look().scar_shade);
             assert_eq!(
                 billboard.lanes.glow.z, 0.0,
                 "the scar lies in the fade band"

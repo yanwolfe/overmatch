@@ -26,7 +26,7 @@ use crate::warm_up;
 use crate::{ShotClock, ShotId};
 
 use super::ViewRng;
-use super::billboard::{gradient_lut, smoothstep};
+use super::billboard::{gradient_lut, lit, mass_luminance, smoothstep};
 
 /// Resolution: minimum ribbon station spacing (m), bounding mesh updates along flight.
 const TRAIL_MIN_SPACING: f32 = 14.0;
@@ -126,7 +126,7 @@ pub(crate) struct VfxTrailMaterial {
 pub(crate) struct TrailParams {
     /// x: noise scale along the trail (1/m), y: scroll speed, z: erosion sharpness, w: alpha.
     pub shape: Vec4,
-    /// x: emissive boost at LUT heat 1.0, y: erosion floor at age 0.
+    /// x: emissive boost at LUT heat 1.0, y: erosion floor at age 0, z: its light ([`mass_luminance`]).
     pub glow: Vec4,
 }
 
@@ -166,18 +166,18 @@ fn setup_trail_assets(
     let lut = gradient_lut(&mut images, |x, y| {
         let lum = look().luma.0 + look().luma.1 * x;
         let warm = (1.0 - y) * look().warmth;
-        let color = LinearRgba::rgb(
+        let color = lit(Vec3::new(
             lum * (look().red + warm),
             lum * (look().green.0 + look().green.1 * warm),
             lum * (look().blue.0 + look().blue.1 * y),
-        );
+        ));
         let heat = look().heat.0 * x * (-y * look().heat.1).exp();
         (color, heat)
     });
     let material = materials.add(VfxTrailMaterial {
         params: TrailParams {
             shape: look().shape,
-            glow: look().glow,
+            glow: Vec4::new(look().glow.0, look().glow.1, mass_luminance(), 0.0),
         },
         noise,
         lut,

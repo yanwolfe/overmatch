@@ -1,7 +1,6 @@
 //! The game's damage-model view: the painted ground under an effect, one seam for everything that
 //! lifts soil ([`super::impact`], [`super::muzzle`]).
 
-use bevy::camera::Exposure;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
@@ -25,12 +24,6 @@ impl PaintedGround<'_> {
             _ => panic!("drawn terrain installs its ground table and painted mask together"),
         }
     }
-}
-
-/// What level ground of albedo one draws at under this camera, lit by the sun and the sky, in the strongest
-/// channel of their light. Each soil's palette holds its colour (`super::muzzle::DustPalettes`).
-pub(super) fn soil_light(exposure: Exposure) -> f32 {
-    crate::sky::level_ground_light().lux / std::f32::consts::PI * exposure.exposure()
 }
 
 /// The source whose share interval holds `draw`, a point in `[0, Σ share)`: the sources laid end

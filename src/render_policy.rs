@@ -31,6 +31,7 @@
 //! | `PenCamHullMask`   | the stage's hull as the glass looks' mask camera draws it           |
 //! | `PenCamPartMask`   | the stage's components and round as the part mask camera draws them |
 //! | `Garage`           | the start screen's room and the picked tank standing in it          |
+//! | `PenCamLamps`      | no mesh: it joins the stage's key lights to the inset's view alone  |
 //!
 //! `ViewSubjectBody` is deliberately NOT called `Self` or `Local`: the channel means "the body this
 //! camera is riding", which is the right answer for a future spectator or replay camera too, and
@@ -106,6 +107,9 @@ enum Channel {
     PenCamPartMask,
     /// The Garage: its room and the picked tank, drawn by the Garage's camera alone.
     Garage,
+    /// No mesh: what the stage's key lights share with the inset's view and with no other
+    /// ([`LightProfile::PenCamKey`]).
+    PenCamLamps,
 }
 
 impl Channel {
@@ -119,6 +123,8 @@ impl Channel {
             Self::PenCamHullMask => 4,
             Self::PenCamPartMask => 5,
             Self::Garage => 6,
+            // 7 and 8 are the armour sandbox's own.
+            Self::PenCamLamps => 9,
         }
     }
 
@@ -142,6 +148,7 @@ pub(crate) fn is_channel_layer(layer: usize) -> bool {
         Channel::PenCamHullMask,
         Channel::PenCamPartMask,
         Channel::Garage,
+        Channel::PenCamLamps,
     ];
     // A new channel fails this match until it is listed in `every`.
     let _every_channel = |channel: Channel| match channel {
@@ -151,7 +158,8 @@ pub(crate) fn is_channel_layer(layer: usize) -> bool {
         | Channel::PenCamStage
         | Channel::PenCamHullMask
         | Channel::PenCamPartMask
-        | Channel::Garage => (),
+        | Channel::Garage
+        | Channel::PenCamLamps => (),
     };
     every.into_iter().any(|channel| channel.bit() == layer)
 }
@@ -368,7 +376,7 @@ impl CameraProfile {
             Self::Battlefield => {
                 Channel::mask(&[Channel::BattlefieldWorld, Channel::ViewSubjectBody])
             }
-            Self::PenCamInset => Channel::mask(&[Channel::PenCamStage]),
+            Self::PenCamInset => Channel::mask(&[Channel::PenCamStage, Channel::PenCamLamps]),
             Self::KillCamLesson => {
                 Channel::mask(&[Channel::BattlefieldWorld, Channel::PenCamStage])
             }
@@ -394,7 +402,9 @@ pub(crate) enum LightProfile {
     BattlefieldSun,
     /// A transient muzzle flash.
     BattlefieldMuzzleFlash,
-    /// The pen cam stage's key light: the stage alone.
+    /// The pen cam stage's key light: the inset's view alone. Bevy lays a directional light on every mesh of
+    /// each view whose mask meets the light's own, so one on `PenCamStage` would fall on the battlefield
+    /// behind the kill cam's lesson too.
     PenCamKey,
     /// A lamp of the Garage: the room and its tank alone.
     GarageLamp,
@@ -413,7 +423,7 @@ impl LightProfile {
                 Channel::ViewSubjectBody,
                 Channel::ShadowOnly,
             ]),
-            Self::PenCamKey => Channel::mask(&[Channel::PenCamStage]),
+            Self::PenCamKey => Channel::mask(&[Channel::PenCamLamps]),
             Self::GarageLamp => Channel::mask(&[Channel::Garage]),
         }
     }
@@ -741,9 +751,10 @@ mod tests {
     }
 
     /// The pen cam inset and the battlefield never see each other: the inset draws its stage and
-    /// nothing else, no battlefield camera or light reaches the stage, and the stage's key light
-    /// reaches the stage alone. The kill cam's lesson draws the world and the stage, and not the
-    /// body it rides: the victim's own tank leaves the view as its glass arrives.
+    /// nothing else, no battlefield camera or light reaches the stage, and the stage's key light falls
+    /// on the inset's view alone: on the lesson's it would brighten the battlefield behind. The kill
+    /// cam's lesson draws the world and the stage, and not the body it rides: the victim's own tank
+    /// leaves the view as its glass arrives.
     #[test]
     fn the_pen_cam_inset_and_the_battlefield_are_disjoint() {
         let mut f = Fixture::new();
@@ -758,15 +769,17 @@ mod tests {
         f.app.update();
         for target in [stage, under_stage] {
             assert!(f.reaches(inset, target));
-            assert!(f.reaches(key, target));
             for viewer in [f.player, f.sun] {
                 assert!(!f.reaches(viewer, target), "the battlefield sees the stage");
             }
         }
         for target in [f.world_solid, f.view_subject, f.effect, f.unscoped] {
             assert!(!f.reaches(inset, target), "the inset draws the battlefield");
+        }
+        assert!(f.reaches(key, inset));
+        for view in [f.player, f.lesson] {
             assert!(
-                !f.reaches(key, target),
+                !f.reaches(key, view),
                 "the stage light lights the battlefield"
             );
         }
