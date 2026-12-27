@@ -519,6 +519,12 @@ impl OnScreen<'_, '_> {
             .map(|picture| (picture.centre, radius(picture.viewport)))
     }
 
+    /// The line of sight through the view's middle.
+    pub(super) fn middle(&self) -> Ray3d {
+        let (_, pose) = self.camera();
+        Ray3d::new(pose.translation(), pose.forward())
+    }
+
     /// Where the view draws `point`, or `None` for one behind it.
     pub(super) fn project(&self, point: Vec3) -> Option<Vec2> {
         let (camera, pose) = self.camera();
