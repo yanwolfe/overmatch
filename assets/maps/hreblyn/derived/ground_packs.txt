@@ -1,4 +1,4 @@
-withered_grass
+withered_grass:2.0
 farm_soil
 dirt_floor
 brown_mud_03

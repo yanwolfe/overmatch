@@ -207,17 +207,29 @@ impl PackMap {
     }
 }
 
-/// The packs the arrays are cut from, a name a line in slot order. The script that cuts them writes it.
+/// What the arrays are cut from, a line a slice ([`slices`]). The script that cuts them writes it.
 const CUT_PACKS: &str = "ground_packs.txt";
 
-/// Refuse the played map's arrays under the asset root `root` unless they are cut from the packs its
-/// surface names, in that order. The arrays hold no names: the old picture would be drawn, unseen,
-/// at the new pack's size, under its tint and on its ground.
+/// What each slice of `surface`'s arrays is cut from, in slot order: a pack, and its metres a side if it
+/// grows straw, as its scan is evened out over them first.
+fn slices(surface: &TerrainSurface) -> [String; 4] {
+    surface.packs().map(|pack| {
+        if pack.pattern == Pattern::Tufts {
+            format!("{}:{:?}", pack.pack, pack.authored_m)
+        } else {
+            pack.pack.clone()
+        }
+    })
+}
+
+/// Refuse the played map's arrays under the asset root `root` unless they are cut from what its surface
+/// states. The arrays hold no names: the old picture would be drawn, unseen, at the new pack's size,
+/// under its tint and on its ground.
 pub(crate) fn check_cut(root: &Path) {
     let path = root.join(crate::map::derived_asset(CUT_PACKS));
     std::fs::read_to_string(&path)
         .map_err(|error| error.to_string())
-        .and_then(|cut| cut_from(&cut, surface().packs().map(|pack| pack.pack.as_str())))
+        .and_then(|cut| cut_from(&cut, &slices(surface())))
         .unwrap_or_else(|error| {
             panic!(
                 "map: {}: {error}; run `scripts/encode-terrain-ktx2.sh ground`",
@@ -226,13 +238,13 @@ pub(crate) fn check_cut(root: &Path) {
         });
 }
 
-fn cut_from(cut: &str, packs: [&str; 4]) -> Result<(), String> {
+fn cut_from(cut: &str, slices: &[String; 4]) -> Result<(), String> {
     let cut: Vec<&str> = cut.lines().collect();
-    if cut == packs {
+    if cut == slices {
         return Ok(());
     }
     Err(format!(
-        "the ground's pictures are cut from {cut:?}, and surface.ron names {packs:?}"
+        "the ground's pictures are cut from {cut:?}, and surface.ron states {slices:?}"
     ))
 }
 
@@ -669,22 +681,28 @@ mod tests {
         }
     }
 
-    /// THE PICTURES ARE THE PACKS': the shipped arrays are cut from the packs the shipped surface names,
-    /// and a pack swapped, moved, left out or added since the last cut is refused.
+    /// THE PICTURES ARE THE PACKS': the shipped arrays are cut from what the shipped surface states, and
+    /// a pack swapped, moved, left out or added since the last cut is refused, as is one that grew no straw
+    /// then or has other metres now. FIXTURE DATA: four packs of 10 m, straw on the first.
     #[test]
     fn pictures_cut_from_other_packs_are_refused() {
         check_cut(&crate::map::tests::shipped_assets());
 
-        let packs = ["a", "b", "c", "d"];
-        assert_eq!(cut_from("a\nb\nc\nd\n", packs), Ok(()));
+        let text = crate::terrain_surface::tests::fixture_text();
+        let mut surface = TerrainSurface::parse("surface", &text).expect("the fixture surface");
+        surface.base.pattern = Pattern::Tufts;
+        let slices = slices(&surface);
+        assert_eq!(cut_from("base:10.0\nred\ngreen\nblue\n", &slices), Ok(()));
         for cut in [
             "",
-            "a\nb\nc\ne\n",
-            "a\nc\nb\nd\n",
-            "a\nb\nc\n",
-            "a\nb\nc\nd\ne\n",
+            "base:10.0\nred\ngreen\ngrey\n",
+            "base:10.0\ngreen\nred\nblue\n",
+            "base:10.0\nred\ngreen\n",
+            "base:10.0\nred\ngreen\nblue\ngrey\n",
+            "base\nred\ngreen\nblue\n",
+            "base:9.0\nred\ngreen\nblue\n",
         ] {
-            assert!(cut_from(cut, packs).is_err(), "{cut:?}");
+            assert!(cut_from(cut, &slices).is_err(), "{cut:?}");
         }
     }
 

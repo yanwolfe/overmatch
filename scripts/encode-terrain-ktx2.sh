@@ -21,9 +21,9 @@
 # folder. `ground` cuts the SAME three map types as 2D ARRAYS holding the map's four packs, the base
 # and then the layers — one array per map type, because the ground material's texture slots are the
 # constraint: twelve separate bindings do not fit beside bevy's PBR bind group, three array bindings
-# do. A slice cannot be cut on its own. Run it when the packs of the map's `surface.ron`, their order
-# or which of them grow straw change: it leaves the names it cut in `ground_packs.txt` beside the
-# arrays, and the game refuses to start on others.
+# do. A slice cannot be cut on its own. Run it when the packs of the map's `surface.ron`, their order,
+# which of them grow straw or the metres of one that does change: it leaves what it cut in
+# `ground_packs.txt` beside the arrays, and the game refuses to start on anything else.
 #
 #   pack                                res   source
 #   each of the ground's four           2048  4k  one slice of the ground's arrays
@@ -52,26 +52,21 @@ cd "$(git rev-parse --show-toplevel)"
 SRC="${TERRAIN_SRC:-$HOME/Downloads/overmatch-terrain-src}"
 CDN="https://dl.polyhaven.org/file/ph-assets/Textures"
 
-# The folder of the map the game plays, and its ground's packs from their owner, `surface.ron`, in the
-# order of the arrays' slices (`terrain_surface::TerrainSurface::packs`): the base, then the layers.
+# The folder of the map the game plays, and what its ground's slices are cut from by their owner,
+# `surface.ron`, in the arrays' order: the base, then the layers, each `pack`, or `pack:metres a side` where
+# it grows straw. The game works out the same (`terrain_blend::slices`).
 MAP_DIR="assets/maps/$(sed -n 's/^pub(crate) const MAP_ID: &str = "\(.*\)";$/\1/p' src/map.rs)"
-ground_packs() {
-    python3 -I - "$MAP_DIR/surface.ron" "$1" <<'PY'
+GROUND_SLICES="$(python3 -I - "$MAP_DIR/surface.ron" <<'PY'
 import sys
 sys.path.insert(0, "scripts/prop")
 import ron
 surface = ron.load(sys.argv[1])
-packs = [surface["base"], *surface["layers"]]
-if sys.argv[2] == "straw":
-    straw = [pack for pack in packs if pack["pattern"][0].name == "Tufts"]
-    print(" ".join("{}:{}".format(pack["pack"], pack["authored_m"][0]) for pack in straw))
-else:
-    print(" ".join(pack["pack"] for pack in packs))
+def cut(pack):
+    straw = pack["pattern"][0].name == "Tufts"
+    return "{}:{}".format(pack["pack"], float(pack["authored_m"][0])) if straw else pack["pack"]
+print(*map(cut, [surface["base"], *surface["layers"]]))
 PY
-}
-GROUND_PACKS="$(ground_packs all)"
-# Those of them that grow straw, each as `pack:metres a side`.
-STRAW_PACKS="$(ground_packs straw)"
+)"
 GROUND_RES=2048
 
 # The packs cut as standalone maps, each as `pack:texels`: the scatter constructions' into
@@ -84,7 +79,7 @@ TARGETS="${*:-ground $(echo "$BUILDING_PACKS $GARAGE_PACKS" | sed 's/:[0-9]*//g'
 command -v basisu >/dev/null || { echo "need basisu: brew install basis_universal" >&2; exit 1; }
 mkdir -p "$SRC"
 
-# What pack $1 stands with in the list $2, its texels or metres; fails for a pack the list does not hold.
+# The texels pack $1 stands with in the list $2; fails for a pack the list does not hold.
 size_in() {
     for entry in $2; do
         if [ "${entry%:*}" = "$1" ]; then
@@ -140,13 +135,14 @@ stage_sources() {
     to_8bit "$(source_of "$1" arm png)"
 }
 
-# The picture a ground slice is cut from. $1 = pack, $2 = map kind (albedo | nor_gl | arm), $3 = its master.
+# The picture a ground slice is cut from. $1 = slice, $2 = map kind (albedo | nor_gl | arm), $3 = its master.
 ground_source() {
-    if metres="$(size_in "$1" "$STRAW_PACKS")"; then
-        uv run scripts/visuals/even_scan.py "$2" "$metres" "$3" "$SRC/$1_$2_even.png" >&2 || exit 1
-        echo "$SRC/$1_$2_even.png"
-    else
+    pack="${1%:*}"
+    if [ "$pack" = "$1" ]; then
         echo "$3"
+    else
+        uv run scripts/visuals/even_scan.py "$2" "${1#*:}" "$3" "$SRC/${pack}_$2_even.png" >&2 || exit 1
+        echo "$SRC/${pack}_$2_even.png"
     fi
 }
 
@@ -203,18 +199,19 @@ encode_pack() {
     echo "ktx2  ▸ $pack at ${res}² — $(du -ch "$out"/*.ktx2 | tail -1 | cut -f1)"
 }
 
-# The ground's three arrays: one per map type, $GROUND_PACKS as slices 0..3 in that order.
+# The ground's three arrays: one per map type, $GROUND_SLICES in their order.
 encode_ground() {
     out="$MAP_DIR/derived"
     mkdir -p "$out"
     albedo_sources=""
     nor_sources=""
     arm_sources=""
-    for pack in $GROUND_PACKS; do
+    for slice in $GROUND_SLICES; do
+        pack="${slice%:*}"
         stage_sources "$pack"
-        albedo="$(ground_source "$pack" albedo "$(source_of "$pack" diff jpg)")"
-        nor="$(ground_source "$pack" nor_gl "$(source_of "$pack" nor_gl png)")"
-        arm="$(ground_source "$pack" arm "$(source_of "$pack" arm png)")"
+        albedo="$(ground_source "$slice" albedo "$(source_of "$pack" diff jpg)")"
+        nor="$(ground_source "$slice" nor_gl "$(source_of "$pack" nor_gl png)")"
+        arm="$(ground_source "$slice" arm "$(source_of "$pack" arm png)")"
         albedo_sources="$albedo_sources $albedo"
         nor_sources="$nor_sources $nor"
         arm_sources="$arm_sources $arm"
@@ -228,8 +225,8 @@ encode_ground() {
     # shellcheck disable=SC2086
     encode arm "$GROUND_RES" "$out/ground_arm.ktx2" $arm_sources
     # shellcheck disable=SC2086
-    printf '%s\n' $GROUND_PACKS > "$out/ground_packs.txt"
-    echo "ktx2  ▸ the ground at ${GROUND_RES}², slices: $GROUND_PACKS —" \
+    printf '%s\n' $GROUND_SLICES > "$out/ground_packs.txt"
+    echo "ktx2  ▸ the ground at ${GROUND_RES}², slices: $GROUND_SLICES —" \
         "$(du -ch "$out"/ground_*.ktx2 | tail -1 | cut -f1)"
 }
 
