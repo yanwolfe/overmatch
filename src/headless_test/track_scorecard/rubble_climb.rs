@@ -17,7 +17,22 @@
 //! `rubble_park_probe` (same command, that name) parks the tank on each heap and, as the control,
 //! on the flat ground beside the standing house, and prints one `RUBBLEPARK {json}` line per case:
 //! what Avian's rest test sees on the tank and on every awake piece, and the tick's contact and
-//! belt work counts. Avian zeroes a body's rest timer when a waking force is applied to it, and
+//! belt work counts. The probe holds the tank awake, so a swing the rest rule would stop still
+//! shows; `rule_rests` says when the hull's motion alone would have let it sleep, and how fast it
+//! then moved. Its other lines, each named by start and arm ([`Arm`]):
+//! - `PARKTRAVEL`: how far a body went in half a second, mean over its mass ([`Travel`]), mm: the
+//!   hull's and the awake pieces' greatest per second, and each piece's greatest in the last
+//!   `SHAKE_S`, with its mass;
+//! - `PARKTOUCH`: each body the belly or a stop met after `PARK_SETTLE_S`: ticks, the range of the
+//!   overlap (mm) and of the upward force (N);
+//! - `PARKARM`: the loose pieces that bore the belly up in the second before `PARK_SETTLE_S`, or
+//!   that there were none;
+//! - `PARKSHAKE`: the hull's greatest speed in the last `SHAKE_S`, and whether that is a shake;
+//! - for a shake, `CARRY` per tick over `CARRY_S` more seconds: the hull's motion after the step
+//!   and everything that pushed it over the step ([`Carried`]), `PIECE` for each loose piece the
+//!   belly or a stop meets ([`wedge_read`]), and `CARRYSUM`: what each did to the hull's energy.
+//!
+//! Avian zeroes a body's rest timer when a waking force is applied to it, and
 //! adds the step when the step finds the body at rest; an island sleeps once every body in it
 //! has rested `TimeToSleep` (`dynamics/solver/islands/sleeping.rs` in the vendored crate). So a
 //! timer read after the tick tells a force's reset (one step) from motion (zero).
@@ -68,6 +83,17 @@ const PARK_SETTLE_S: usize = 5;
 /// graybox block at its origin stands 16 m short of the house's near wall, and the whole tank
 /// must start past it.
 const PARK_RUNUP_M: f32 = 5.0;
+/// Fixture: hull speed under which a braked arrival counts as stopped (m/s). It is over the shake a
+/// parked hull may keep: the park probe reads that shake, and the arrival does not wait it out.
+const ARRIVED_M_S: f32 = 0.15;
+/// Fixture: hull speed from which a parked hull counts as shaking (m/s): over the 1 mm/s of a hull
+/// that stands still among moving pieces.
+const SHAKE_M_S: f32 = 0.005;
+/// Fixture: the end of the park a shake is judged on, and how long its carriers are then read (s).
+const SHAKE_S: usize = 10;
+const CARRY_S: usize = 2;
+/// Fixture: how many times heavier [`Arm::Heavy`] makes a piece.
+const HEAVIER: f32 = 10.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Mode {
@@ -1304,15 +1330,17 @@ pub(super) fn park_arrival(heap: Option<(Heap, f32)>, label: &str) -> (Bed, Valu
                 .world_mut()
                 .entity_mut(bed.tank)
                 .insert(ArrivalBrakes);
+            let stopped =
+                |bed: &Bed| !belts_moving(bed) && bed.hull().velocity.length() < ARRIVED_M_S;
             let mut braked = 0;
-            // Fixture watchdog: refusal is visible if this arrival never reaches rest.
-            while !bed.at_rest() && braked < 30 * TICKS {
+            // Fixture watchdog: refusal is visible if this arrival never stops.
+            while !stopped(&bed) && braked < 30 * TICKS {
                 bed.tick(0.0, 0.0);
                 braked += 1;
             }
             assert!(
-                bed.at_rest(),
-                "{label}: arrival did not rest under service brakes"
+                stopped(&bed),
+                "{label}: arrival did not stop under service brakes"
             );
             bed.app
                 .world_mut()
@@ -1330,26 +1358,462 @@ pub(super) fn park_arrival(heap: Option<(Heap, f32)>, label: &str) -> (Bed, Valu
     }
 }
 
-/// One parked case ([`park_arrival`]), parked `PARK_S` with no demand, read after `PARK_SETTLE_S`.
-fn park_case(heap: Option<(Heap, f32)>, label: &str) {
-    let (mut bed, arrival) = park_arrival(heap, label);
-    // Flat starts settled; every heap arrival has already reached its first resting tick.
-    // Fixture watchdog for the flat bed's initial settling as well.
-    for _ in 0..30 * TICKS {
-        if bed.at_rest() {
-            break;
+/// What the probe does, at `PARK_SETTLE_S`, to every loose piece that bore the belly up in the
+/// second before.
+#[derive(Clone, Copy)]
+enum Arm {
+    AsIs,
+    /// The piece gives way to fixed matter of its shape, friction and place, as the map makes a
+    /// block: Avian and the belts then read it as they read any.
+    Fixed,
+    /// The piece stays loose at `HEAVIER` times its mass and inertia.
+    Heavy,
+}
+
+impl Arm {
+    fn name(self) -> &'static str {
+        match self {
+            Self::AsIs => "as is",
+            Self::Fixed => "fixed",
+            Self::Heavy => "heavy",
         }
-        bed.tick(0.0, 0.0);
     }
-    assert!(
-        bed.at_rest(),
-        "{label}: park measurement requires a resting start"
-    );
+
+    fn act(self, world: &mut World, piece: Entity) {
+        match self {
+            Self::AsIs => {}
+            Self::Fixed => fix_in_place(world, piece),
+            Self::Heavy => weigh_down(world, piece),
+        }
+    }
+}
+
+fn fix_in_place(world: &mut World, piece: Entity) {
+    let at = world
+        .get::<Position>(piece)
+        .expect("a loose piece has a position")
+        .0;
+    let turn = world
+        .get::<Rotation>(piece)
+        .expect("a loose piece has a rotation")
+        .0;
+    let own_friction = world.get::<Friction>(piece).copied();
+    let blocks: Vec<_> = world
+        .get::<RigidBodyColliders>(piece)
+        .expect("a loose piece lists its colliders")
+        .iter()
+        .filter(|&collider| world.get::<Sensor>(collider).is_none())
+        .map(|collider| {
+            let shape = world
+                .get::<Collider>(collider)
+                .expect("a listed collider has its shape")
+                .clone();
+            let (offset, tilt) = world
+                .get::<ColliderTransform>(collider)
+                .map_or((Vec3::ZERO, Quat::IDENTITY), |local| {
+                    (local.translation, local.rotation.0)
+                });
+            let friction = world
+                .get::<Friction>(collider)
+                .copied()
+                .or(own_friction)
+                .expect("a loose piece states its friction");
+            (shape, friction, at + turn * offset, turn * tilt)
+        })
+        .collect();
+    world.entity_mut(piece).despawn();
+    for (shape, friction, at, turn) in blocks {
+        world.spawn((
+            Name::new("a piece fixed in place"),
+            Transform::from_translation(at).with_rotation(turn),
+            Position(at),
+            Rotation(turn),
+            RigidBody::Static,
+            shape,
+            CollisionLayers::new([Layer::Terrain], LayerMask::ALL),
+            friction,
+        ));
+    }
+}
+
+fn weigh_down(world: &mut World, piece: Entity) {
+    let mass = world
+        .get::<ComputedMass>(piece)
+        .expect("a loose piece has a mass")
+        .value();
+    let (principal, frame) = world
+        .get::<ComputedAngularInertia>(piece)
+        .expect("a loose piece has an inertia")
+        .principal_angular_inertia_with_local_frame();
+    let centre = world
+        .get::<ComputedCenterOfMass>(piece)
+        .expect("a loose piece has a centre of mass")
+        .0;
+    world.entity_mut(piece).insert((
+        Mass(HEAVIER * mass),
+        AngularInertia::new_with_local_frame(principal * HEAVIER, frame),
+        CenterOfMass(centre),
+        NoAutoMass,
+        NoAutoAngularInertia,
+        NoAutoCenterOfMass,
+    ));
+}
+
+/// The hull over one step: its pose and motion before and after, and before it its centre of mass
+/// and its right axis.
+struct HullStep {
+    before: Hull,
+    after: Hull,
+    centre: Vec3,
+    right: Vec3,
+}
+
+impl HullStep {
+    fn of(bed: &Bed, before: Hull) -> Self {
+        let local = bed
+            .app
+            .world()
+            .get::<ComputedCenterOfMass>(bed.tank)
+            .expect("tank centre of mass")
+            .0;
+        Self {
+            before,
+            after: bed.hull(),
+            centre: before.position + before.rotation * local,
+            right: before.rotation * Vec3::X,
+        }
+    }
+
+    /// How far the hull's point at world `at` went over the step (m).
+    fn moved(&self, at: Vec3) -> Vec3 {
+        let local = self.before.rotation.inverse() * (at - self.before.position);
+        self.after.position + self.after.rotation * local - at
+    }
+}
+
+/// What one thing did to the hull over a step: its mean force (N, world), that force's moment about
+/// the hull's centre of mass (N m, nose up positive), its work on the hull along the contact normal
+/// and along the surface (J, the mean force over the way its point went, so the solver's changes
+/// within the step are left out), and the deepest overlap the narrow phase found (m, negative for a
+/// gap; none for the sampled support, whose depth is the tick's `lift_mm`).
+#[derive(Default, Clone)]
+struct Carried {
+    force: Vec3,
+    pitch: f32,
+    normal_work: f32,
+    surface_work: f32,
+    depth: Option<f32>,
+}
+
+impl Carried {
+    fn add(&mut self, force: Vec3, normal: Vec3, at: Vec3, step: &HullStep) {
+        let moved = step.moved(at);
+        let pressed = normal * force.dot(normal);
+        self.force += force;
+        self.pitch += (at - step.centre).cross(force).dot(step.right);
+        self.normal_work += pressed.dot(moved);
+        self.surface_work += (force - pressed).dot(moved);
+    }
+
+    /// It holds the hull up, more than it pushes it aside.
+    fn bears_up(&self) -> bool {
+        self.force.y > 0.5 * self.force.length()
+    }
+}
+
+/// What pushed the hull (the part of the sampled support, or the tank collider's role, with its
+/// side), and the body it met; `None` is the terrain field.
+type Carriers = std::collections::BTreeMap<(String, Option<Entity>), Carried>;
+
+const BELLY: &str = "hull proxy";
+const STOP: &str = "bump stop";
+
+/// Everything outside the tank that pushed its hull over `step`: the sampled support by part
+/// (spring, damper, grip, rolling) and every solver contact.
+fn carriers(bed: &Bed, step: &HullStep) -> Carriers {
+    let world = bed.app.world();
+    let inverse = step.before.rotation.inverse();
+    let side = |at: Vec3| {
+        if (inverse * (at - step.before.position)).x < 0.0 {
+            "L"
+        } else {
+            "R"
+        }
+    };
+    let mut out = Carriers::new();
+    let sampled = &world
+        .get::<TrackContacts>(bed.tank)
+        .expect("a driving tank reports its belt contacts")
+        .0;
+    for (contacts, side) in sampled.iter().zip(["L", "R"]) {
+        for c in contacts {
+            let body = c.collider.map(|collider| {
+                world
+                    .get::<ColliderOf>(collider)
+                    .map_or(collider, |of| of.body)
+            });
+            for (part, force) in [
+                ("spring", c.normal * c.load_elastic),
+                ("damper", c.normal * (c.load - c.load_elastic)),
+                ("grip", c.traction),
+                ("rolling", c.rolling_force),
+            ] {
+                out.entry((format!("support {part} {side}"), body))
+                    .or_default()
+                    .add(force, c.normal, c.point, step);
+            }
+        }
+    }
+    for (point, force) in bed.solver_points() {
+        let (collider, other, force) = if point.other == bed.tank {
+            (point.other_collider, point.reference, force)
+        } else if point.reference == bed.tank {
+            (point.reference_collider, point.other, -force)
+        } else {
+            continue;
+        };
+        let who = format!("{} {}", bed.role(collider), side(point.point));
+        out.entry((who, Some(other)))
+            .or_default()
+            .add(force, point.normal, point.point, step);
+    }
+    for pair in world.resource::<ContactGraph>().iter_active_touching() {
+        let (collider, other) = match (pair.body1, pair.body2) {
+            (Some(body), Some(tank)) if tank == bed.tank => (pair.collider2, body),
+            (Some(tank), Some(body)) if tank == bed.tank => (pair.collider1, body),
+            _ => continue,
+        };
+        if !pair.generates_constraints() {
+            continue;
+        }
+        let role = bed.role(collider);
+        for point in pair.manifolds.iter().flat_map(|manifold| &manifold.points) {
+            let who = format!("{role} {}", side(point.point));
+            let depth = &mut out.entry((who, Some(other))).or_default().depth;
+            *depth = Some(depth.map_or(point.penetration, |d| d.max(point.penetration)));
+        }
+    }
+    out
+}
+
+/// What the hull met: `[kind, entity, mass (kg)]`. `ground` is the field the belts sample, `terrain`
+/// its collider. A `bare piece` is loose with no construction behind it, so with no strength it
+/// could give way at; a `group piece` has one.
+fn met(bed: &Bed, body: Option<Entity>) -> Value {
+    let Some(body) = body else {
+        return json!(["ground", null, null]);
+    };
+    let world = bed.app.world();
+    let mut standing = (world.try_query_filtered::<(), StandingConstruction>())
+        .expect("the belts' own query registers the standing filter's components");
+    let grouped = world
+        .get::<crate::construction::breakage::Piece>(body)
+        .is_some();
+    let field = world.get::<crate::track::terrain::FieldSurface>(body);
+    let kind = match Solid::of(world, &mut standing, body) {
+        _ if field.is_some() => "terrain",
+        Solid::Piece if grouped => "group piece",
+        Solid::Piece => "bare piece",
+        Solid::Standing => "standing",
+        Solid::Other => "other",
+    };
+    let mass = world
+        .get::<ComputedMass>(body)
+        .filter(|mass| mass.is_finite())
+        .map(|mass| mass.value());
+    json!([kind, body.to_bits(), mass])
+}
+
+/// `x` rounded to `places` decimals, to keep the lines short.
+fn short(x: f32, places: i32) -> Value {
+    let scale = 10.0_f64.powi(places);
+    json!((f64::from(x) * scale).round() / scale)
+}
+
+/// The range a value took.
+#[derive(Clone, Copy)]
+struct Range(f32, f32);
+
+impl Range {
+    const NONE: Self = Self(f32::INFINITY, f32::NEG_INFINITY);
+
+    fn take(&mut self, x: f32) {
+        *self = Self(self.0.min(x), self.1.max(x));
+    }
+
+    /// `[least, greatest]` times `scale`; nulls for a range that took nothing.
+    fn print(self, scale: f32) -> Value {
+        json!([short(self.0 * scale, 1), short(self.1 * scale, 1)])
+    }
+}
+
+/// Where the tank and every live piece stood over the last `TimeToSleep`, oldest first: each
+/// centre of mass (world, m) and rotation.
+#[derive(Default)]
+struct Travel(std::collections::VecDeque<std::collections::HashMap<Entity, (Vec3, Quat)>>);
+
+impl Travel {
+    /// Take this tick's poses, and return how far each awake body stands from its own pose
+    /// `TimeToSleep` before, the mean over its mass: `|Δx|² + θ² n·I·n / m`, the root of it (m).
+    fn read(&mut self, bed: &Bed) -> Vec<(Entity, f32)> {
+        let world = bed.app.world();
+        let bodies = || std::iter::once(bed.tank).chain(bed.pieces.iter().copied());
+        let now: std::collections::HashMap<Entity, (Vec3, Quat)> = bodies()
+            .map(|body| {
+                let at = world
+                    .get::<Position>(body)
+                    .expect("a body has a position")
+                    .0;
+                let turn = world
+                    .get::<Rotation>(body)
+                    .expect("a body has a rotation")
+                    .0;
+                let centre = world
+                    .get::<ComputedCenterOfMass>(body)
+                    .expect("a body has a centre of mass")
+                    .0;
+                (body, (at + turn * centre, turn))
+            })
+            .collect();
+        let back = (world.resource::<TimeToSleep>().0 / DT).round() as usize;
+        let mut out = Vec::new();
+        if self.0.len() == back {
+            let then = self.0.pop_front().expect("the window is full");
+            for body in bodies() {
+                if world.get::<Sleeping>(body).is_some()
+                    || world.get::<crate::debris::freeze::Frozen>(body).is_some()
+                {
+                    continue;
+                }
+                let Some(&(from, was)) = then.get(&body) else {
+                    continue; // Born within the window.
+                };
+                let (at, turn) = now[&body];
+                let (axis, angle) = (turn * was.inverse()).to_axis_angle();
+                // The shorter way round.
+                let angle = angle.min(std::f32::consts::TAU - angle);
+                let axis = turn.inverse() * axis;
+                let inertia = world
+                    .get::<ComputedAngularInertia>(body)
+                    .expect("a body has an inertia")
+                    .value();
+                let mass = world
+                    .get::<ComputedMass>(body)
+                    .expect("a body has a mass")
+                    .value();
+                let turned = angle * angle * axis.dot(inertia.mul_vec3(axis)) / mass;
+                out.push((body, (at.distance_squared(from) + turned).sqrt()));
+            }
+        }
+        self.0.push_back(now);
+        out
+    }
+}
+
+/// The loose pieces under `carried` that hold the belly up.
+fn under_belly(bed: &Bed, carried: &Carriers) -> Vec<Entity> {
+    let world = bed.app.world();
+    (carried.iter())
+        .filter(|((who, _), load)| who.starts_with(BELLY) && load.bears_up())
+        .filter_map(|((_, body), _)| *body)
+        .filter(|&body| world.get::<crate::debris::DebrisPiece>(body).is_some())
+        .collect()
+}
+
+/// One tick with no demand, the tank held awake: its rest timer starts again before it, as the
+/// belts' own Close restarts it. Returns the step as the hull took it.
+fn park_tick(bed: &mut Bed) -> HullStep {
+    bed.app
+        .world_mut()
+        .get_mut::<SleepTimer>(bed.tank)
+        .expect("a dynamic tank carries its rest timer")
+        .0 = 0.0;
+    let before = bed.hull();
+    bed.tick(0.0, 0.0);
+    HullStep::of(bed, before)
+}
+
+/// One parked case ([`park_arrival`]) under `arm`, parked `PARK_S` with no demand and held awake,
+/// its summary read after `PARK_SETTLE_S` (the lines: module doc). Returns whether a loose piece
+/// bore the belly up in the second before `PARK_SETTLE_S`.
+fn park_case(heap: Option<(Heap, f32)>, label: &str, arm: Arm) -> bool {
+    use std::collections::{BTreeMap, BTreeSet};
+    let named = |line: Value| {
+        let mut out = json!({"start": label, "arm": arm.name()});
+        (out.as_object_mut().expect("an object"))
+            .extend(line.as_object().expect("an object").clone());
+        out
+    };
+    let (mut bed, arrival) = park_arrival(heap, label);
     let begin = bed.hull().position;
     let mut ticks = Vec::with_capacity(PARK_S * TICKS);
-    for _ in 0..PARK_S * TICKS {
-        bed.tick(0.0, 0.0);
-        ticks.push(park_read(&mut bed));
+    let mut travel = Travel::default();
+    // Per second, the hull's and the pieces' greatest; per piece, its mass and greatest at the end.
+    let mut gone = vec![[0.0_f32; 2]; PARK_S];
+    let mut piece_gone = BTreeMap::<Entity, (f32, f32)>::new();
+    let mut touched = BTreeMap::<(String, Option<Entity>), (Value, usize, Range, Range)>::new();
+    let mut belly = BTreeSet::new();
+    let mut at_arm = Vec3::ZERO;
+    let (mut rested, mut rule_rests) = (0, Value::Null);
+    for tick in 0..PARK_S * TICKS {
+        if tick == PARK_SETTLE_S * TICKS {
+            at_arm = bed.hull().position;
+            // A piece that broke up within the second is no longer there to act on.
+            belly.retain(|&piece| {
+                let world = bed.app.world();
+                world.get::<crate::debris::DebrisPiece>(piece).is_some()
+            });
+            let pieces: Vec<Value> = (belly.iter())
+                .map(|&piece| met(&bed, Some(piece)))
+                .collect();
+            let line = if pieces.is_empty() {
+                json!({"belly": "no loose piece bears the belly up: no arm to run"})
+            } else {
+                json!({"belly": pieces})
+            };
+            println!("PARKARM {}", named(line));
+            for &piece in &belly {
+                arm.act(bed.app.world_mut(), piece);
+            }
+        }
+        let step = park_tick(&mut bed);
+        let now = park_read(&mut bed);
+        rested = if bed.at_rest() { rested + 1 } else { 0 };
+        if rested == TICKS / 2 && rule_rests.is_null() {
+            rule_rests = json!([(tick + 1) as f32 * DT, now.tank_speed]);
+        }
+        ticks.push(now);
+        for (body, far) in travel.read(&bed) {
+            let piece = body != bed.tank;
+            let most = &mut gone[tick / TICKS][usize::from(piece)];
+            *most = most.max(far);
+            if piece && tick >= (PARK_S - SHAKE_S) * TICKS {
+                let mass = (bed.app.world().get::<ComputedMass>(body))
+                    .expect("a loose piece has a mass")
+                    .value();
+                let most = piece_gone.entry(body).or_insert((mass, 0.0));
+                most.1 = most.1.max(far);
+            }
+        }
+        let carried = carriers(&bed, &step);
+        if ((PARK_SETTLE_S - 1) * TICKS..PARK_SETTLE_S * TICKS).contains(&tick) {
+            belly.extend(under_belly(&bed, &carried));
+        }
+        if tick >= PARK_SETTLE_S * TICKS {
+            for ((who, body), load) in &carried {
+                if !(who.starts_with(BELLY) || who.starts_with(STOP)) {
+                    continue;
+                }
+                let (_, count, depth, up) = touched
+                    .entry((who.clone(), *body))
+                    .or_insert_with(|| (met(&bed, *body), 0, Range::NONE, Range::NONE));
+                *count += 1;
+                if let Some(deep) = load.depth {
+                    depth.take(deep);
+                }
+                up.take(load.force.y);
+            }
+        }
     }
     let end = bed.hull().position;
     // Per second: awake pieces, those in the tank's island, and ticks the tank slept.
@@ -1364,44 +1828,215 @@ fn park_case(heap: Option<(Heap, f32)>, label: &str) {
             ])
         })
         .collect();
+    let greatest =
+        |second: &[ParkTick], key: fn(&ParkTick) -> f32| second.iter().map(key).fold(0.0, f32::max);
+    let per_second_shake: Vec<Value> = ticks
+        .chunks(TICKS)
+        .map(|s| json!([greatest(s, |t| t.tank_speed), greatest(s, |t| t.tank_spin)]))
+        .collect();
     let line = json!({
         "label": label,
+        "arm": arm.name(),
         "arrival": arrival,
         "parked_z": begin.z,
+        "hull_at_arm": at_arm.to_array(),
         "park_travel_m": (end - begin).length(),
         "pieces_live": bed.pieces.len(),
         "per_second_awake_in_island_asleep": per_second,
+        "per_second_speed_spin_max": per_second_shake,
+        "rule_rests": rule_rests,
         "window": park_summary(&ticks[PARK_SETTLE_S * TICKS..]),
     });
     println!("RUBBLEPARK {line}");
+    let mut pieces: Vec<(f32, f32)> = piece_gone.into_values().collect();
+    pieces.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let column = |of: usize| -> Vec<Value> {
+        (gone.iter())
+            .map(|second| short(1e3 * second[of], 2))
+            .collect()
+    };
+    let line = json!({
+        "hull_mm_per_second": column(0),
+        "pieces_mm_per_second": column(1),
+        "last_pieces_kg_mm": pieces.iter()
+            .map(|&(mass, far)| json!([short(mass, 1), short(1e3 * far, 2)]))
+            .collect::<Vec<_>>(),
+    });
+    println!("PARKTRAVEL {}", named(line));
+    for ((who, _), (met, count, depth, up)) in touched {
+        let line = json!({
+            "who": who, "met": met, "ticks": count,
+            "depth_mm": depth.print(1e3), "up_n": up.print(1.0),
+        });
+        println!("PARKTOUCH {}", named(line));
+    }
     bed.assignment_work.print(label);
+    let speed = greatest(&ticks[(PARK_S - SHAKE_S) * TICKS..], |t| t.tank_speed);
+    let shakes = speed >= SHAKE_M_S;
+    let line = json!({"speed_max_m_s": speed, "shakes": shakes});
+    println!("PARKSHAKE {}", named(line));
+    if shakes {
+        carry_case(&mut bed, &named);
+    }
+    !belly.is_empty()
 }
 
-/// Each piece in the tank's island still failing the rest test this tick (awake, its rest timer
-/// under `TimeToSleep`), with its motion and every touching manifold in the hull's frame: the other
-/// collider's role, the normal into the piece, the deepest overlap and the solver's mean force on
-/// the piece over the step. The force is the collider pair's, repeated on each of its manifolds.
-fn wedge_read(bed: &mut Bed, tick: usize) -> Vec<Value> {
+/// `CARRY_S` more of a shaking hull, tick by tick (the lines: module doc).
+fn carry_case(bed: &mut Bed, named: &dyn Fn(Value) -> Value) {
+    use crate::track::contact::{LooseLoads, Step};
+    let begin = bed.hull().position;
+    let ke_begin = bed.kinetic_energy();
+    let mut weight_work = 0.0;
+    // By carrier, its bodies together: the upward force's range and sum, and its work.
+    let mut sums = std::collections::BTreeMap::<String, (Range, f32, [f32; 2])>::new();
+    for tick in 0..CARRY_S * TICKS {
+        let step = park_tick(bed);
+        bed.pieces = live_pieces(bed);
+        let carried = carriers(bed, &step);
+        let fell = -bed.weight() * step.moved(step.centre).y;
+        weight_work += fell;
+        let world = bed.app.world();
+        let drive = world
+            .get::<crate::track::sim::TrackDrive>(bed.tank)
+            .expect("a driven tank carries its belt state");
+        let effect = world
+            .get::<crate::track::sim::TrackGripEffect>(bed.tank)
+            .expect("a tank reports its drive");
+        let rise = world
+            .get::<crate::track::sim::TrackRise>(bed.tank)
+            .expect("a tank carries its belts' rise");
+        let lift = (rise.0.each_ref())
+            .map(|links| short(1e3 * links.iter().map(|l| l.lift).fold(0.0, f32::max), 1));
+        // The most the support law lets the run return to each loose body.
+        let loose = world.resource::<LooseLoads>();
+        let now = *world.resource::<Step>();
+        let mut law = Vec::new();
+        for (side, name) in Side::ALL.into_iter().zip(["L", "R"]) {
+            let mut on = std::collections::BTreeMap::<Entity, f32>::new();
+            for patch in loose.get(now, bed.tank, side).into_iter().flatten() {
+                *on.entry(patch.body).or_default() += patch.load;
+            }
+            law.extend((on.iter()).map(|(body, n)| json!([name, body.to_bits(), short(*n, 0)])));
+        }
+        let Hull {
+            position,
+            velocity,
+            angular,
+            ..
+        } = step.after;
+        let mut by_tick = std::collections::BTreeMap::<&str, f32>::new();
+        let mut rows = Vec::new();
+        let forward = step.before.forward();
+        for ((who, body), load) in &carried {
+            *by_tick.entry(who).or_default() += load.force.y;
+            let work = &mut sums
+                .entry(who.clone())
+                .or_insert((Range::NONE, 0.0, [0.0; 2]))
+                .2;
+            work[0] += load.normal_work;
+            work[1] += load.surface_work;
+            rows.push(json!([
+                who,
+                met(bed, *body),
+                load.depth.map(|d| short(1e3 * d, 1)),
+                short(load.force.y, 0),
+                short(load.force.dot(forward), 0),
+                short(load.pitch, 0),
+                short(load.normal_work, 2),
+                short(load.surface_work, 2),
+            ]));
+        }
+        for (who, up) in by_tick {
+            let sum = sums
+                .get_mut(who)
+                .expect("every carrier of the tick is summed");
+            sum.0.take(up);
+            sum.1 += up;
+        }
+        let line = json!({
+            "tick": tick,
+            "y_mm": short(1e3 * (position.y - begin.y), 2),
+            "vy_mm_s": short(1e3 * velocity.y, 1),
+            "along_mm_s": short(1e3 * step.after.speed(), 1),
+            "pitch_mrad": short(1e3 * step.after.pitch(), 3),
+            "pitch_mrad_s": short(1e3 * angular.dot(step.right), 2),
+            "roll_mrad_s": short(1e3 * angular.dot(forward), 2),
+            "ke_j": short(bed.kinetic_energy(), 2),
+            "weight_j": short(fell, 2),
+            "belt_mm_s": drive.sides.map(|side| short(1e3 * side.speed, 2)),
+            "belt_reaction_n": effect.belt_reaction.map(|n| short(n, 0)),
+            "lift_mm": lift,
+            "law_n": law,
+            "who_met_depth_up_along_pitch_wn_ws": rows,
+        });
+        println!("CARRY {}", named(line));
+        let mut pieces: Vec<Entity> = (carried.keys())
+            .filter(|(who, _)| who.starts_with(BELLY) || who.starts_with(STOP))
+            .filter_map(|(_, body)| *body)
+            .filter(|&body| world.get::<crate::debris::DebrisPiece>(body).is_some())
+            .collect();
+        pieces.sort_unstable();
+        pieces.dedup();
+        for piece in wedge_read(bed, tick, &pieces) {
+            println!("PIECE {}", named(json!({ "piece": piece })));
+        }
+    }
+    let n = (CARRY_S * TICKS) as f32;
+    let by: serde_json::Map<String, Value> = (sums.into_iter())
+        .map(|(who, (up, sum, [normal, surface]))| {
+            let line = json!({
+                "up_n_range_while_met": up.print(1.0),
+                "up_n_mean": short(sum / n, 0),
+                "work_normal_j": short(normal, 1),
+                "work_surface_j": short(surface, 1),
+            });
+            (who, line)
+        })
+        .collect();
+    let line = json!({
+        "weight_n": short(bed.weight(), 0),
+        "weight_work_j": short(weight_work, 1),
+        "ke_change_j": short(bed.kinetic_energy() - ke_begin, 2),
+        "by": by,
+    });
+    println!("CARRYSUM {}", named(line));
+}
+
+/// The pieces in the tank's island still failing the rest test this tick: awake, the rest timer
+/// under `TimeToSleep`.
+fn unrested(bed: &mut Bed) -> Vec<Entity> {
     use avian3d::dynamics::solver::islands::BodyIslandNode;
     bed.pieces = live_pieces(bed);
     let world = bed.app.world();
     let to_sleep = world.resource::<TimeToSleep>().0;
+    let island = |e: Entity| world.get::<BodyIslandNode>(e).map(|n| n.island_id());
+    (bed.pieces.iter().copied())
+        .filter(|&piece| {
+            world.get::<Sleeping>(piece).is_none()
+                && world.get::<crate::debris::freeze::Frozen>(piece).is_none()
+                && island(piece) == island(bed.tank)
+                && world
+                    .get::<SleepTimer>(piece)
+                    .is_none_or(|timer| timer.0 < to_sleep)
+        })
+        .collect()
+}
+
+/// Each of `pieces`, loose and awake, with its motion and every touching manifold in the hull's
+/// frame: the other collider's role, the normal into the piece, the deepest overlap, the solver's
+/// mean force on the piece over the step, and per point its two feature ids, overlap (mm), the
+/// normal impulse of its last substep (N s) and place. A point takes that impulse into the next
+/// step if the pair then holds the same ids, and starts with none if not
+/// (`avian_ext::contact_match`). The force is the collider pair's, repeated on each of its
+/// manifolds.
+fn wedge_read(bed: &Bed, tick: usize, pieces: &[Entity]) -> Vec<Value> {
+    let world = bed.app.world();
     let hull = bed.hull();
     let local = |v: Vec3| (hull.rotation.inverse() * v).to_array();
-    let island = |e: Entity| world.get::<BodyIslandNode>(e).map(|n| n.island_id());
     let transfers = world.resource::<crate::contact_transfer::ContactTransfers>();
     let graph = world.resource::<ContactGraph>();
     let mut out = Vec::new();
-    for &piece in &bed.pieces {
-        if world.get::<Sleeping>(piece).is_some()
-            || world.get::<crate::debris::freeze::Frozen>(piece).is_some()
-            || island(piece) != island(bed.tank)
-            || world
-                .get::<SleepTimer>(piece)
-                .is_some_and(|t| t.0 >= to_sleep)
-        {
-            continue;
-        }
+    for &piece in pieces {
         let mut contacts = Vec::new();
         for collider in world.get::<RigidBodyColliders>(piece).into_iter().flatten() {
             for pair in graph.contact_pairs_with(collider) {
@@ -1446,11 +2081,22 @@ fn wedge_read(bed: &mut Bed, tick: usize) -> Vec<Value> {
                         .iter()
                         .map(|p| p.penetration)
                         .fold(f32::NEG_INFINITY, f32::max);
+                    let points: Vec<Value> = (manifold.points.iter())
+                        .map(|p| {
+                            json!([
+                                p.feature_id1.0,
+                                p.feature_id2.0,
+                                short(1e3 * p.penetration, 1),
+                                short(p.warm_start_normal_impulse, 1),
+                                local(p.point - hull.position).map(|x| short(x, 3)),
+                            ])
+                        })
+                        .collect();
                     contacts.push(json!({
                         "role": role,
                         "n": local(into),
                         "pen": pen,
-                        "points": manifold.points.len(),
+                        "points": points,
                         "force": local(force),
                     }));
                 }
@@ -1485,7 +2131,7 @@ fn wedge_read(bed: &mut Bed, tick: usize) -> Vec<Value> {
     out
 }
 
-/// Probe the house heap's wedged pieces: a `WEDGE` line per [`wedge_read`] piece per tick over the
+/// Probe the house heap's wedged pieces: a `WEDGE` line per [`unrested`] piece per tick over the
 /// 4 s after `PARK_SETTLE_S`, from the same arrival as the park probe.
 #[test]
 #[ignore = "the wedged-piece probe, run on demand"]
@@ -1497,21 +2143,53 @@ fn rubble_wedge_probe() {
     for tick in 0..4 * TICKS {
         bed.tick(0.0, 0.0);
         let asleep = is_asleep(&bed);
-        for line in wedge_read(&mut bed, tick) {
+        let pieces = unrested(&mut bed);
+        for line in wedge_read(&bed, tick, &pieces) {
             println!("WEDGE {}", json!({"asleep": asleep, "piece": line}));
         }
     }
 }
 
+/// Fixture: the nudged starts a heap, and the nudge (m). A drive repeats bit for bit, so one start
+/// is one trajectory.
+const STARTS: usize = 8;
+const NUDGE_M: f32 = 0.013;
+
+/// Every start as it is, then the two arms of each whose belly a loose piece bears up. A case that
+/// panics is named and the rest still run.
 #[test]
 #[ignore = "the rubble park probe, run on demand"]
 fn rubble_park_probe() {
-    for (heap, label) in [
-        (None, "flat"),
-        (Some((Heap::Standing, PARK_RUNUP_M)), "rammed"),
-        (Some((Heap::House, APPROACH_M)), "house"),
-        (Some((Heap::Yard, APPROACH_M)), "yard"),
-    ] {
-        park_case(heap, label);
+    let mut cases = vec![("flat".to_owned(), None)];
+    for start in 0..STARTS {
+        let off = start as f32 * NUDGE_M;
+        for (heap, name, approach_m) in [
+            (Heap::Standing, "rammed", PARK_RUNUP_M),
+            (Heap::House, "house", APPROACH_M),
+            (Heap::Yard, "yard", APPROACH_M),
+        ] {
+            cases.push((format!("{name}-{start}"), Some((heap, approach_m + off))));
+        }
     }
+    let mut failed = Vec::new();
+    let mut run = |label: &str, heap, arm: Arm| {
+        let case = std::panic::AssertUnwindSafe(|| park_case(heap, label, arm));
+        std::panic::catch_unwind(case).unwrap_or_else(|_| {
+            println!("PARKFAILED {label} {}", arm.name());
+            failed.push(format!("{label} {}", arm.name()));
+            false
+        })
+    };
+    let mut beached = Vec::new();
+    for (label, heap) in &cases {
+        if run(label, *heap, Arm::AsIs) {
+            beached.push((label, *heap));
+        }
+    }
+    for (label, heap) in beached {
+        for arm in [Arm::Fixed, Arm::Heavy] {
+            run(label, heap, arm);
+        }
+    }
+    assert!(failed.is_empty(), "cases that panicked: {failed:?}");
 }
