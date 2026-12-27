@@ -3281,6 +3281,7 @@ fn shipped_terrain_does_not_hide_armour_from_a_round() {
     app.world_mut().trigger(FireShell {
         effects: crate::rounds::FlightEffects::fixture_traced(),
         muzzle: crate::guns::MuzzleEmission::fixture_cannon(),
+        blast: crate::guns::MuzzleBlast::fixture(),
         birth: origin,
         origin,
         direction,

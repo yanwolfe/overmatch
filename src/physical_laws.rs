@@ -15,6 +15,8 @@ struct File {
     reflected_pressure: Sourced<SwisdakFit>,
     tnt_energy_j_per_kg: Sourced<f32>,
     surface_burst_factor: Sourced<f32>,
+    propellant_energy_j_per_kg: Sourced<f32>,
+    propellant_lost_share: Sourced<f32>,
     gravity_mps2: Sourced<f32>,
     air_density: Sourced<f64>,
     cavity_inertia: Sourced<f64>,
@@ -32,6 +34,9 @@ pub(crate) struct PhysicalLaws {
     pub reflected_pressure: SwisdakFit,
     pub tnt_energy_j_per_kg: f32,
     pub surface_burst_factor: f32,
+    pub propellant_energy_j_per_kg: f32,
+    /// What a shot loses in the barrel, as a share of its shell's energy.
+    pub propellant_lost_share: f32,
     pub gravity_mps2: f32,
     pub air_density: f64,
     pub cavity_inertia: f64,
@@ -52,6 +57,14 @@ impl PhysicalLaws {
             (
                 "surface_burst_factor",
                 f64::from(file.surface_burst_factor.0),
+            ),
+            (
+                "propellant_energy_j_per_kg",
+                f64::from(file.propellant_energy_j_per_kg.0),
+            ),
+            (
+                "propellant_lost_share",
+                f64::from(file.propellant_lost_share.0),
             ),
             ("air_density", file.air_density.0),
             ("cavity_inertia", file.cavity_inertia.0),
@@ -85,6 +98,8 @@ impl PhysicalLaws {
             reflected_pressure: file.reflected_pressure.0,
             tnt_energy_j_per_kg: file.tnt_energy_j_per_kg.0,
             surface_burst_factor: file.surface_burst_factor.0,
+            propellant_energy_j_per_kg: file.propellant_energy_j_per_kg.0,
+            propellant_lost_share: file.propellant_lost_share.0,
             gravity_mps2: file.gravity_mps2.0,
             air_density: file.air_density.0,
             cavity_inertia: file.cavity_inertia.0,
@@ -201,6 +216,8 @@ mod tests {
     const VALID: &str = r#"(
         gravity_mps2: (9.0, Fixture("fixture")),
         tnt_energy_j_per_kg: (4.0e6, Fixture("fixture")),
+        propellant_energy_j_per_kg: (4.5e6, Fixture("fixture")),
+        propellant_lost_share: (0.4, Fixture("fixture")),
         surface_burst_factor: (1.5, Fixture("fixture")),
         air_density: (1.5, Fixture("fixture")),
         cavity_inertia: (2.0, Fixture("fixture")),
@@ -223,6 +240,8 @@ mod tests {
         for (field, good) in [
             ("gravity_mps2", "9.0"),
             ("tnt_energy_j_per_kg", "4.0e6"),
+            ("propellant_energy_j_per_kg", "4.5e6"),
+            ("propellant_lost_share", "0.4"),
             ("surface_burst_factor", "1.5"),
             ("air_density", "1.5"),
             ("cavity_inertia", "2.0"),

@@ -598,7 +598,8 @@ impl Playback {
                     let Decision::Bite(bite) = self.world_decision() else {
                         panic!("only a bite schedules a crossing mark");
                     };
-                    self.mark = Some(shell.marks.log.len());
+                    let mark = shell.marks.log.len();
+                    self.mark = Some(mark);
                     shell.marks.log.push(ArmourMark::Crossing {
                         entrance: bite.entrance,
                         normal: bite.normal,
@@ -614,6 +615,7 @@ impl Playback {
                         },
                         cones: 0,
                     });
+                    strike_bite(&bite, self.incoming_body.caliber, mark, shell, commands);
                 }
                 Effect::Reach(tank) => shell.marks.reached.push((
                     self.mark
@@ -712,15 +714,7 @@ impl Playback {
                         });
                         removed += shell.dose.settle(health, shell.marks.log.len() - 1);
                     }
-                    Decision::Bite(bite) => finish_bite(
-                        bite,
-                        self.incoming_body.caliber,
-                        self.mark
-                            .expect("a finished bite has its own crossing mark"),
-                        shell,
-                        terminal_emitted,
-                        commands,
-                    ),
+                    Decision::Bite(bite) => finish_bite(bite, shell, terminal_emitted, commands),
                 },
             }
             for mark in first_mark..shell.marks.log.len() {

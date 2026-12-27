@@ -1,6 +1,5 @@
 //! The shipped sound layer with a test for its output, so the test hears what a player would.
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use bevy::platform::cell::SyncCell;
@@ -11,6 +10,7 @@ use bevy_seedling::platform::initialize_stream;
 use bevy_seedling::prelude::{AudioSample, SeedlingStartupSystems};
 
 use super::output::{BLOCK, EARS, Engine, RATE};
+use crate::assets::PresentationLoads;
 use crate::battle_mode::Lineup;
 use crate::settings::{Settings, VolumePercent};
 
@@ -23,22 +23,19 @@ pub(super) struct Studio {
 
 impl Studio {
     /// The layer as it ships with every shipped kind in the battle, at `volume` percent, heard from
-    /// the world's origin facing -Z.
+    /// the world's origin facing -Z. Nobody sits at a test: its recordings are silence.
     pub(super) fn new(volume: u16) -> Self {
-        Self::reading(&crate::assets::asset_root(), volume)
-    }
-
-    /// The same, with its files under `root`.
-    pub(super) fn reading(root: &Path, volume: u16) -> Self {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
             AssetPlugin {
-                file_path: root.display().to_string(),
+                file_path: crate::assets::asset_root().display().to_string(),
                 ..default()
             },
             TransformPlugin,
         ))
+        .insert_resource(crate::unattended::Unattended)
+        .init_resource::<crate::sight::SightMode>()
         .insert_resource(Lineup::of_every_shipped_kind())
         .insert_resource(Settings {
             volume: VolumePercent(volume),
@@ -67,6 +64,14 @@ impl Studio {
         Self { app }
     }
 
+    /// The same with a tone of a second for each recording.
+    pub(super) fn sounding(volume: u16) -> Self {
+        let mut studio = Self::new(volume);
+        let tone = studio.tone(1.0);
+        (studio.app).insert_resource(super::clips::Clips::of(|_| tone.clone()));
+        studio
+    }
+
     /// Run game frames and the sound that belongs to them in step; return that sound.
     pub(super) fn roll(&mut self, seconds: f32) -> Vec<[f32; EARS]> {
         let samples = (seconds * RATE.get() as f32) as usize;
@@ -81,13 +86,13 @@ impl Studio {
         heard
     }
 
-    /// Run until `loaded`, a question to the game's own loading gate, lets it play. The gate panics
-    /// on a clip that cannot be read, as the loading screen does.
-    pub(super) fn wait(&mut self, loaded: impl Fn(&World, &AssetServer) -> bool) {
+    /// Run until the game's own loading gate lets it play. The gate panics on a clip that cannot be
+    /// read, as the loading screen does.
+    pub(super) fn wait(&mut self) {
         // Resolution: a stuck load fails here rather than at the CI timeout.
         let deadline = Instant::now() + Duration::from_secs(30);
         let server = self.app.world().resource::<AssetServer>().clone();
-        while !loaded(self.app.world(), &server) {
+        while !(self.app.world().resource::<PresentationLoads>()).loaded(&server) {
             assert!(Instant::now() < deadline, "the clips never loaded");
             self.app.update();
             std::thread::sleep(Duration::from_millis(1));
@@ -97,9 +102,14 @@ impl Studio {
 
     /// A clip `seconds` long: a 400 Hz tone at full scale.
     pub(super) fn tone(&mut self, seconds: f32) -> Handle<AudioSample> {
+        self.note(400.0, seconds)
+    }
+
+    /// The same at `hz`.
+    pub(super) fn note(&mut self, hz: f32, seconds: f32) -> Handle<AudioSample> {
         let rate = RATE.get() as f32;
         let wave: Vec<f32> = (0..(seconds * rate) as usize)
-            .map(|sample| (sample as f32 / rate * 400.0 * std::f32::consts::TAU).sin())
+            .map(|sample| (sample as f32 / rate * hz * std::f32::consts::TAU).sin())
             .collect();
         self.app
             .world_mut()

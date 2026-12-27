@@ -1642,7 +1642,6 @@ mod tests {
                 fire: Vec::new(),
                 load: only(by),
                 trigger: crate::spec::Trigger::Primary,
-                report_clips: Vec::new(),
             };
             let belts = FireCycle::Automatic {
                 cyclic: TickSpan::of(2),

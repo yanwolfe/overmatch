@@ -301,22 +301,17 @@ mod tests {
         ] {
             std::fs::write(root.join("clip.ogg"), bytes).unwrap();
             assert!(
-                std::panic::catch_unwind(|| require_file(
-                    &root,
-                    "clip.ogg",
-                    "fixture.report_clips"
-                ))
-                .is_err()
+                std::panic::catch_unwind(|| require_file(&root, "clip.ogg", "fixture.clip"))
+                    .is_err()
             );
         }
         assert!(
-            std::panic::catch_unwind(|| require_file(&root, "missing.ogg", "fixture.report_clips"))
+            std::panic::catch_unwind(|| require_file(&root, "missing.ogg", "fixture.clip"))
                 .is_err()
         );
         for path in ["", "../clip.ogg", "/clip.ogg"] {
             assert!(
-                std::panic::catch_unwind(|| require_file(&root, path, "fixture.report_clips"))
-                    .is_err()
+                std::panic::catch_unwind(|| require_file(&root, path, "fixture.clip")).is_err()
             );
         }
         std::fs::write(
@@ -324,7 +319,7 @@ mod tests {
             b"a nonempty fixture; the loader checks its codec",
         )
         .unwrap();
-        require_file(&root, "clip.ogg", "fixture.report_clips");
+        require_file(&root, "clip.ogg", "fixture.clip");
         std::fs::remove_dir_all(root).unwrap();
     }
 
