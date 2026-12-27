@@ -143,6 +143,7 @@ TankSpec(
     },
     colliders: [(node: "Hull_Collider", substance: "RHA")],
     shadow_proxies: [],
+    flexible: [],
     roadwheels: [
         (node: "Wheel_L", arm: "Arm_L", side: Left, spin_inertia_kgm2: (8.0, Derived("nominal rotating design: two 16 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 8 kg m^2")), tread: (radius: 0.5, spans: [(-0.5, 0.5)])),
         (node: "Wheel_R", arm: "Arm_R", side: Right, spin_inertia_kgm2: (8.0, Derived("nominal rotating design: two 16 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 8 kg m^2")), tread: (radius: 0.5, spans: [(-0.5, 0.5)])),

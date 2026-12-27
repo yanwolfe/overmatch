@@ -24,7 +24,7 @@ use super::model::{
     TankRoot, TankServos, TankSim, TankViews, TrackSide, Turret, TurretBody, Weapon, WeaponFuzes,
     WeaponIndex, WeaponSlots, WeaponState, explicit_mass,
 };
-use super::servo::{ServoCommand, ServoIndex, ServoMechanism, ServoRest, ServoSpec};
+use super::servo::{OverDeck, ServoCommand, ServoIndex, ServoMechanism, ServoRest, ServoSpec};
 use super::view::SimParts;
 use crate::Layer;
 use crate::bake::{MeshGeometry, TankBlueprint, TankGeometry};
@@ -115,6 +115,8 @@ struct ServoEntry {
     spec: ServoSpec,
     /// Spawn data, never a first-tick capture.
     rest: ServoRest,
+    /// `None` for every servo but a gunner's Pitch servo.
+    deck: Option<OverDeck>,
 }
 
 struct WeaponEntry {
@@ -218,10 +220,18 @@ impl Body {
             .servo_entries
             .iter()
             .zip(&rig.servo_nodes)
-            .map(|((_, servo), &index)| ServoEntry {
+            .map(|(&(name, servo), &index)| ServoEntry {
                 node: at(index),
-                spec: (*servo).clone(),
+                spec: servo.clone(),
                 rest: ServoRest(geometry.nodes[index].transform.rotation),
+                deck: (spec.gunner.as_ref().filter(|gunner| gunner.pitch == *name))
+                    .zip(geometry.deck_stop.clone())
+                    .map(|(gunner, stop)| OverDeck {
+                        turret: (rig.servo_entries.iter())
+                            .position(|(name, _)| **name == gunner.yaw)
+                            .expect("the sheet's validate() declares the gunner's servos"),
+                        stop,
+                    }),
             })
             .collect();
         let weapons: Vec<_> = rig
@@ -490,6 +500,9 @@ impl Body {
                 servo.spec.role,
                 servo.rest,
             ));
+            if let Some(deck) = &servo.deck {
+                commands.entity(members[servo.node]).insert(deck.clone());
+            }
         }
         for (slot, weapon) in self.weapons.iter().enumerate() {
             commands.entity(members[weapon.muzzle]).insert((

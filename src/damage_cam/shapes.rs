@@ -561,6 +561,7 @@ mod tests {
             roadwheels: Vec::new(),
             collision_proxies: Vec::new(),
             ballistic_volumes: vec![3],
+            deck_stop: None,
         }
     }
 
