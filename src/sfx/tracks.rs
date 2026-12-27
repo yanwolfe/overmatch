@@ -1,6 +1,6 @@
-//! Every tank's running gear, heard from its tank: what its belts do and what the ground does under
-//! them. One law ([`synth`]) makes both from the belts' speed, the hull's and the ground's paint; the
-//! numbers are the mix's.
+//! The running gear of the loudest tanks, each heard from its tank: what its belts do and what the
+//! ground does under them. One law ([`synth`]) makes both from the belts' speed, the hull's and the
+//! ground's paint; the numbers are the mix's.
 
 use avian3d::prelude::LinearVelocity;
 use bevy::prelude::*;
@@ -25,7 +25,8 @@ pub(super) mod synth;
 use synth::{Ground, Make, Recorded, TracksNode};
 
 /// Resolution: running gears at once, the loudest around the player, a bound on what they cost: at top
-/// speed some 5 % of the sound thread's time (DERIVED from what one takes).
+/// speed some 5 % of the sound thread's time (DERIVED from what one takes), and for as long as one
+/// that has lost its place fades, a little more.
 const LOUDEST: usize = 8;
 
 pub(super) fn plugin(app: &mut App) {

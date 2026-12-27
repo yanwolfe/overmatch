@@ -235,7 +235,8 @@ impl Pieces {
 
 /// Adds the samples `around` to `out`, on straight lines between them, from `begins` on at `speed`, as
 /// the level goes from one of `levels` to the other. Its place is a whole number of 1/65,536 of a
-/// sample: kept as a float, and turned into a place each time, it took twice as long.
+/// sample: kept as a float, and turned into a place each time, it took twice as long (MEASURED on
+/// hosted Linux and Windows).
 fn play(around: &[f32; READ], begins: f32, speed: f32, levels: [f32; 2], out: &mut [f32]) {
     const SAMPLE: f32 = 65_536.0;
     let (mut at, on) = ((begins * SAMPLE) as u32, (speed * SAMPLE) as u32);
@@ -395,7 +396,8 @@ impl Tracks {
         tracks
     }
 
-    /// What its tank did unheard is over: one that comes on the move does not pull away then.
+    /// What its tank did unheard is over: nothing of it sounds on, and one that comes on the move does
+    /// not pull away then.
     fn catch_up(&mut self) {
         for (belt, told) in self.belts.iter_mut().zip(self.node.belts) {
             belt.mps = told;
@@ -403,6 +405,15 @@ impl Tracks {
         (self.rolls, self.weights) = (self.node.rolls, self.node.weights);
         self.belts_move.turned(self.fastest_belt(), self.law);
         self.hull_moves.turned(self.rolls, self.law);
+        self.pieces.sounding.clear();
+        self.bumps.clear();
+        for bed in [&mut self.dirt, &mut self.mud, &mut self.rumble] {
+            bed.level = 0.0;
+        }
+        // Of one that stands nothing sounds that could click: it pulls away as loud as any.
+        if self.node.heard && !self.belts_move.0 && !self.hull_moves.0 {
+            self.fade = 1.0;
+        }
     }
 
     /// Lets through what is heard, and what comes or goes in part.
@@ -426,7 +437,8 @@ impl Tracks {
     }
 
     /// Runs one belt on, and lays the link that comes down in this step. There is never a second: at
-    /// a step's length one a step would be a belt at more than 70 m/s (DERIVED: a link of 0.1 m in 1.3 ms).
+    /// a step's length one a step would be a belt at more than 70 m/s (DERIVED: a link of 0.1 m in
+    /// 1.3 ms).
     fn run_belt(&mut self, side: usize, frames: usize, ground: &Ground) {
         let make = &self.node.make;
         let belt = &mut self.belts[side];
@@ -943,31 +955,36 @@ mod tests {
     }
 
     /// Tracks that louder ones drown cost nothing, and come back as they run by then. Mutants: made
-    /// all the same, or a hull heard to settle long after it stopped.
+    /// all the same, links from before the silence heard after it, or a hull heard to settle long
+    /// after it stopped.
     #[test]
     fn unheard_tracks_rest_and_come_back() {
         let mut tracks = tracks([3.0; 2], 3.0, true, |recorded| {
-            (recorded.links, recorded.bumps) = (click(), click());
+            // Each sounds for longer than a tank takes to fade.
+            let long = || vec![clip(vec![1.0; 24_000])];
+            (recorded.links, recorded.bumps) = (long(), long());
         });
         let mut told = |heard_now, mps| {
             tracks.node.heard = heard_now;
             (tracks.node.belts, tracks.node.rolls) = ([mps; 2], mps);
-            let wakes = !tracks.rests();
             let [mut links, mut bumps] = [0.0_f32; 2];
             for _ in 0..(rate() as usize / STEP) {
+                if tracks.rests() {
+                    break;
+                }
                 let ports = tracks.step(STEP);
                 links = links.max(loudest(&ports[LINKS[0]]));
                 bumps = bumps.max(loudest(&ports[BUMPS]));
             }
-            (wakes, links > 0.0, bumps > 0.0, tracks.rests())
+            (links > 0.0, bumps > 0.0, tracks.rests())
         };
-        assert_eq!(told(true, 3.0), (true, true, false, false));
-        assert_eq!(told(false, 3.0), (true, true, false, true));
-        assert_eq!(told(false, 3.0), (false, false, false, true));
-        assert_eq!(told(true, 3.0), (true, true, false, false));
-        assert!(told(false, 0.0).3);
-        let (_, links, bumps, rests) = told(true, 0.0);
-        assert_eq!((links, bumps, rests), (false, false, true));
+        assert_eq!(told(true, 3.0), (true, false, false));
+        assert_eq!(told(false, 3.0), (true, false, true));
+        assert_eq!(told(false, 3.0), (false, false, true));
+        assert_eq!(told(true, 3.0), (true, false, false));
+        assert_eq!(told(false, 3.0), (true, false, true));
+        assert_eq!(told(true, 0.0), (false, false, true));
+        assert_eq!(tracks.fade, 1.0, "it pulls away as loud as any");
     }
 
     /// The crew feel each link through the hull.
