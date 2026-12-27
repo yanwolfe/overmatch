@@ -376,8 +376,8 @@ is "…and the tree lane every source scripts/prop/build.py declares" "" "$uncov
 for path in \
     assets/tiger_1/tiger_1.glb \
     assets/tiger_1/tiger_1.blend \
-    assets/maps/kalinovo/derived/map_ui.png \
-    assets/maps/kalinovo/level.json \
+    assets/maps/hreblyn/derived/map_ui.png \
+    assets/maps/hreblyn/level.json \
     src/net.rs \
     src/lib.rs \
     scripts/tank/test_asset_door.py \
