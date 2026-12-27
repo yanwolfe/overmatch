@@ -146,16 +146,13 @@ pub(crate) enum Demo {
     /// The hull marks, struck on the parked target (`hull_marks::demo`).
     HullMarks,
     /// The track prints, set down at anchored second `at` at world `(x, z)` on travel heading
-    /// `heading_deg` (from `+Z` toward `+X`) and driven, pivoting at `steer` (default 1, right)
-    /// (`track_prints::demo`). The anchor guarantees the player's tank is placed before `at`;
-    /// the phases run from the set-down.
+    /// `heading_deg` (from `+Z` toward `+X`) and driven (`track_prints::demo`). The anchor guarantees the
+    /// player's tank is placed before `at`; the phases run from the set-down.
     TrackPrints {
         x: f32,
         z: f32,
         heading_deg: f32,
         at: f32,
-        #[serde(default = "right")]
-        steer: f32,
         /// Hold one view for good in place of the relief level cycle.
         #[serde(default)]
         hold: Option<DemoHold>,
@@ -171,10 +168,6 @@ pub(crate) enum DemoHold {
 
 fn default_scale_factor() -> f32 {
     2.0
-}
-
-fn right() -> f32 {
-    1.0
 }
 
 /// What the frames are and where they go.
@@ -826,12 +819,11 @@ impl CapturePlan {
             z,
             heading_deg,
             at,
-            steer,
             ..
         }) = scene.demo
         {
             finite_at("scene.demo.at", at)?;
-            if ![x, z, heading_deg, steer].iter().all(|n| n.is_finite()) {
+            if ![x, z, heading_deg].iter().all(|n| n.is_finite()) {
                 return Err("scene.demo: a track-print drive needs finite numbers".into());
             }
         }
@@ -1225,7 +1217,6 @@ mod tests {
                     z: -20.0,
                     heading_deg: 90.0,
                     at: 10.0,
-                    steer: 1.0,
                     hold: Some(DemoHold::Pivot),
                 }),
             }
