@@ -150,6 +150,10 @@ pub(crate) struct RingLook {
 }
 
 impl Instrument {
+    pub(crate) fn magnification(&self) -> f32 {
+        self.magnification.0
+    }
+
     /// The true field, edge to edge (radians).
     pub(crate) fn field(&self) -> f32 {
         self.field_deg.0.to_radians()

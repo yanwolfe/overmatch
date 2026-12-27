@@ -130,6 +130,9 @@ mod lod_showcase;
 /// Select/parse `assets/maps/<id>/level.json` once: terrain, placements and export coordinates.
 /// `terrain_grid` reads at Startup; `scatter` uses the same struct.
 mod map;
+/// What stands near a gunner's lens, as soft as an eye that looks far off sees it. `camera` mounts it;
+/// `camera::Eye` says how wide the pupil is and how far the eye looks past.
+mod near_blur;
 /// The networking implementation. Executables enter through [`run_client`] and [`run_server`];
 /// the adapter tree is private to the library.
 mod net;

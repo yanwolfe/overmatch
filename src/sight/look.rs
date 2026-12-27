@@ -38,6 +38,10 @@ pub(crate) struct SightLook {
     /// How far in from its rim the glass blurs into the surround / its radius.
     pub(crate) optic_feather_fraction: Sourced<f32>,
     pub(crate) optic_surround_linear_rgba: Sourced<[f32; 4]>,
+    /// Nothing nearer to the sight's lens is drawn (m).
+    pub(crate) optic_near_m: Sourced<f32>,
+    /// The pupil of the eye at the eyepiece, across.
+    eye_pupil_mm: Sourced<f32>,
     marks_srgba: Sourced<[f32; 4]>,
     view_surround_srgba: Sourced<[f32; 4]>,
     pub(crate) toast_seconds: Sourced<f32>,
@@ -182,6 +186,11 @@ impl SightLook {
         colour(self.view_surround_srgba.0)
     }
 
+    /// The pupil of the eye at the eyepiece, across (m).
+    pub(crate) fn eye_pupil_m(&self) -> f32 {
+        self.eye_pupil_mm.0 / 1000.0
+    }
+
     fn parse(text: &str) -> Result<Self, String> {
         let data: Self = from_shipped_str(FILE, text)?;
         data.validate()?;
@@ -215,6 +224,8 @@ impl SightLook {
         for (field, value) in [
             ("toast_seconds", self.toast_seconds.0),
             ("lined_up_at_m", self.lined_up_at_m.0),
+            ("optic_near_m", self.optic_near_m.0),
+            ("eye_pupil_mm", self.eye_pupil_mm.0),
             ("range_at_start_m", self.range_at_start_m.0),
             ("range_step_m", self.range_step_m.0),
             (
@@ -286,6 +297,8 @@ mod tests {
             "optic_span_fraction",
             "optic_feather_fraction",
             "optic_surround_linear_rgba",
+            "optic_near_m",
+            "eye_pupil_mm",
             "marks_srgba",
             "view_surround_srgba",
             "toast_seconds",
@@ -326,6 +339,8 @@ mod tests {
             ("lined_up_at_m", "0.0"),
             ("optic_span_fraction", "0.0"),
             ("optic_feather_fraction", "0.0"),
+            ("optic_near_m", "0.0"),
+            ("eye_pupil_mm", "0.0"),
             ("pale_opacity", "0.0"),
             ("line_ui_px", "0.0"),
             ("bar_ui_px", "(2.0, 7.0)"),

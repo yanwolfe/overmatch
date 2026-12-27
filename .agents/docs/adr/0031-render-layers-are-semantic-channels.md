@@ -70,9 +70,10 @@ is the right answer for a spectator or replay camera too.
 
 ### Profiles, and the invariant
 
-`BattlefieldThirdPerson` = {World, ViewSubjectBody}. `BattlefieldOptic` = {World}. **A battlefield
-camera never stops drawing `BattlefieldWorld`** — the optic drops exactly one channel. That
-invariant is what lets the other ~30 view modules ignore this one entirely: nothing in `vfx`, no
+`Battlefield` = {World, ViewSubjectBody}, the player's view from outside and through the sight.
+`KillCamLesson` = {World, PenCamStage}: the ridden body leaves the view and its glass stands in its
+place. **A battlefield camera never stops drawing `BattlefieldWorld`** — the lesson drops exactly one
+channel. That invariant is what lets the other ~30 view modules ignore this one entirely: nothing in `vfx`, no
 gizmo, no impact marker needs a scope to be seen, so all of it is on `BattlefieldWorld` by
 construction and survives every view. An effect takes a scope for its shadow role alone: `WORLD_EFFECT`, which
 names that same channel. The warm-up's specimens take scopes too, each one that puts it before the
@@ -90,8 +91,8 @@ oversight: a shadow proxy is a caster stand-in for ALL lights, and a light that 
 authors pick from a menu instead of composing raw values: `WORLD_SOLID`, `VIEW_SUBJECT_BODY`,
 `WORLD_EFFECT`, `SHADOW_PROXY`, and `PROXIED_CASTER`. The fifth is the caster swap — geometry whose
 shadow has been handed to a proxy — and it is the reason the channel is optional: a silenced track
-shoe must override its shadow role while STILL inheriting its tank's channel, so it follows the
-tank into and out of the optic exactly like the hull does.
+shoe must override its shadow role while STILL inheriting its tank's channel, so it leaves and
+returns to a view exactly like the hull does.
 
 `RenderLayers` does not inherit in Bevy, so the module supplies application-level inheritance:
 nearest scope on the entity or an ancestor wins, resolved independently for the channel and the
@@ -101,7 +102,8 @@ loaded yet.
 Resolution runs on change only — `Added<Mesh3d>`, `Changed<VisualScope>`, `Changed`/removed
 `ChildOf` — in `PostUpdate` ahead of `VisibilitySystems::CheckVisibility`, so an entity spawned
 anywhere from `Startup` through the scene-spawner schedules resolves in the same frame it appears.
-Steady state is three empty queries. Entering the optic is one component write on one camera.
+Steady state is three empty queries. A view that leaves its body out is one component write on one
+camera.
 
 An absent `RenderLayers` already IS `BattlefieldWorld`, so world geometry is left untouched rather
 than stamped with an explicit default; the resolver costs a parent lookup per new mesh and nothing
@@ -140,8 +142,9 @@ not paid for now.
 
 - `OPTIC_HIDDEN_LAYER`, `desired_optic_layer` and `reconcile_optic_render_layers` are deleted, along
   with the `Without<TrackShadowProxy>` exemption and the `TrackShadowProxy` marker itself (it had
-  exactly one consumer). `sight` now writes two components: `VisualScope` on each tank root from
-  control ownership, and `CameraProfile` on the one camera from `SightMode`.
+  exactly one consumer). `sight` writes `VisualScope` on each tank root from control ownership. The
+  gunner's view has no profile of its own since the player's own barrel is drawn in it; the profile
+  that leaves the ridden body out is the kill cam's lesson.
 - The track ribbon carries `VisualScope::SHADOW_PROXY` and an ORDINARY OPAQUE material. The
   zero-alpha `AlphaMode::Multiply` trick and its ~60 lines of justification are retired; what
   survives in `track::shadow_proxy` is the historical record of why `AlphaMode::Blend` cast NOTHING
@@ -154,7 +157,7 @@ not paid for now.
 - The launched turret is re-scoped to `WORLD_SOLID` at both view-side entry points, and the
   `Changed<ChildOf>` half of the resolver would catch it anyway. Stated explicitly because it is a
   claim about the turret, not about the absence of a parent.
-- Steady-state cost of the whole subsystem is zero; the optic switch went from
+- Steady-state cost of the whole subsystem is zero; leaving a body out of a view went from
   O(tanks × descendants) per frame to O(1) on the transition.
 - `damage.rs` was left alone. It is the SIM half of the turret launch and runs on the dedicated
   server, which mounts no render policy at all; the view-side observer it triggers is the correct

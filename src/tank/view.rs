@@ -157,13 +157,11 @@ fn sync_view_barrels(
 /// Reparent a launched turret's view subtree under its free simulation body.
 ///
 /// The free body is no longer part of ANY tank, which makes it no longer part of the view subject's
-/// body either: it becomes ordinary world geometry, visible from the gunner optic like any other
-/// wreckage. Stated here rather than left to `render_policy`'s "no ancestor scope" default, because
-/// this is a claim about the turret and not about the absence of a parent.
+/// body either: it becomes ordinary world geometry, drawn in every view like any other wreckage.
+/// Stated here rather than left to `render_policy`'s "no ancestor scope" default, because this is a
+/// claim about the turret and not about the absence of a parent.
 ///
-/// The mechanism this replaces walked descendants of a `Tank` and therefore lost track of the
-/// subtree the moment it escaped: a turret blown off while the player sat in the optic stayed
-/// invisible for the rest of the round.
+/// A walk over a `Tank`'s descendants would lose track of the subtree the moment it escaped.
 fn detach_view_on_turret_launch(
     add: On<Add<crate::damage::LaunchedTurret>>,
     views: Query<&ViewNode>,
@@ -202,25 +200,23 @@ mod tests {
 
     /// A turret blown off the body the player is riding stops being part of that body.
     ///
-    /// The regression this pins is silent and permanent: the mechanism this replaces swept
-    /// descendants of a `Tank`, so an escaped subtree froze at whatever it last held. Brew up while
-    /// in the gunner optic and the flying turret stayed invisible for the rest of the round —
-    /// visible to every other player, and to you from third person, but not from the sight you were
-    /// looking through when it happened.
+    /// The failure this rules out is silent and permanent: an escaped subtree frozen at what its body
+    /// last held. The kill cam's lesson leaves the body out of the view, so the flying turret would
+    /// be missing from it, visible to every other player and from any other view of one's own.
     #[test]
     fn a_launched_turret_leaves_the_view_subject() {
         let mut app = App::new();
         app.add_plugins((render_policy::plugin, view_attach_plugin));
         let world = app.world_mut();
-        let optic = world.spawn(CameraProfile::BattlefieldOptic).id();
+        let lesson = world.spawn(CameraProfile::KillCamLesson).id();
         let tank = world.spawn(VisualScope::VIEW_SUBJECT_BODY).id();
         let view = world.spawn(ChildOf(tank)).id();
         let armour = world.spawn((Mesh3d(Handle::default()), ChildOf(view))).id();
         let turret = world.spawn((ChildOf(tank), ViewNode(view))).id();
         app.update();
         assert!(
-            !render_policy::reaches(app.world(), optic, armour),
-            "while attached, the turret is part of the body the optic drops"
+            !render_policy::reaches(app.world(), lesson, armour),
+            "while attached, the turret is part of the body the lesson drops"
         );
 
         // The launch, exactly as `damage::launch_turrets_on_cookoff` batches it.
@@ -230,8 +226,8 @@ mod tests {
             .insert(crate::damage::LaunchedTurret);
         app.update();
         assert!(
-            render_policy::reaches(app.world(), optic, armour),
-            "an escaped turret is world geometry — visible from the sight it was blown off in"
+            render_policy::reaches(app.world(), lesson, armour),
+            "an escaped turret is world geometry — visible in the lesson about the hit that blew it off"
         );
     }
 
@@ -263,7 +259,7 @@ mod tests {
             .resource_mut::<Assets<WorldAsset>>()
             .add(WorldAsset::new(scene));
 
-        let optic = world.spawn(CameraProfile::BattlefieldOptic).id();
+        let lesson = world.spawn(CameraProfile::KillCamLesson).id();
         let tank = world.spawn(VisualScope::VIEW_SUBJECT_BODY).id();
         let hull = world.spawn((Name::new("Hull"), ChildOf(tank))).id();
         // Off its tank, as `damage::launch_turrets_on_cookoff` leaves it.
@@ -292,12 +288,12 @@ mod tests {
                 .expect("each body draws its part")
         };
         assert!(
-            render_policy::reaches(world, optic, under(turret)),
+            render_policy::reaches(world, lesson, under(turret)),
             "the escaped turret is world geometry"
         );
         assert!(
-            !render_policy::reaches(world, optic, under(tank)),
-            "the hull is still the body the optic drops"
+            !render_policy::reaches(world, lesson, under(tank)),
+            "the hull is still the body the lesson drops"
         );
     }
 }

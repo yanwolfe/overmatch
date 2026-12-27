@@ -39,7 +39,7 @@
 //!   the gate and the HUD turn together.
 //! * **Teardown.** A new life, no tank, a disconnect ([`super::CloseCorner`]), the spawn map, a
 //!   change of the kill cam or reduce-motion setting: the run ends, the camera is handed back on
-//!   the third-person profile and the stage goes with the slot's [`super::Rig::teardown`]. The
+//!   the player's own profile and the stage goes with the slot's [`super::Rig::teardown`]. The
 //!   killing record is kept through a disconnect: back on the same dead life, the death screen
 //!   offers the replay (presentation only; never re-requested).
 //!
@@ -64,7 +64,7 @@ use super::super::timeline;
 use super::super::{Corner, CornerRig, Exhibit, WorldViewer};
 use super::{CloseCorner, Rig as SlotRig, Slot};
 use crate::camera::{
-    CameraCaptive, CaptiveCameraPlaced, OrbitCamera, commander_view, eye_ball, lens_of, orbit_body,
+    CameraCaptive, CaptiveCameraPlaced, Eye, OrbitCamera, commander_view, eye_ball, orbit_body,
     orbit_pivot,
 };
 use crate::command::{Bindings, ButtonBinding, TankCommand};
@@ -350,7 +350,7 @@ fn log_run(victim: Res<Victim>, time: Res<Time<Real>>, mut running: Local<bool>)
     *running = now;
 }
 
-/// Hand the camera back on the third-person profile, the lesson's mask owner gone, if the kill cam
+/// Hand the camera back on the player's own profile, the lesson's mask owner gone, if the kill cam
 /// holds it.
 fn release(
     captive: &mut CameraCaptive,
@@ -365,7 +365,7 @@ fn release(
         let mut camera = commands.entity(entity);
         camera.remove::<WorldViewer>();
         if *profile == CameraProfile::KillCamLesson {
-            camera.insert(CameraProfile::BattlefieldThirdPerson);
+            camera.insert(CameraProfile::Battlefield);
         }
     }
 }
@@ -796,7 +796,7 @@ fn place(
     tank: Query<&Transform, (With<Tank>, With<Controlled>, Without<PlayerView>)>,
     others: Query<&Transform, (With<Tank>, Without<PlayerView>)>,
     views: Query<Option<&TankViews>, With<Controlled>>,
-    mut camera: Query<(Entity, &mut Transform, &mut Projection, &CameraProfile), With<PlayerView>>,
+    mut camera: Query<(Entity, &mut Transform, Eye, &CameraProfile), With<PlayerView>>,
     mut commands: Commands,
 ) {
     if !captive.0 {
@@ -808,7 +808,7 @@ fn place(
     let Some(tank) = crate::tank::controlled_one(tank.single()) else {
         return; // The own tank despawned; the driver's next pass releases the captive camera.
     };
-    let (entity, mut transform, mut projection, profile) = camera.single_mut().expect(
+    let (entity, mut transform, mut eye, profile) = camera.single_mut().expect(
         "the game's damage-model captive view has exactly one player camera while its tank remains",
     );
     let view = commander_view(&views).expect(
@@ -833,8 +833,7 @@ fn place(
     let forward = Dir3::new(look * Vec3::NEG_Z).expect(
         "the game's damage-model captive camera rotation defines a finite, nonzero look direction",
     );
-    let lens = lens_of(&mut projection);
-    lens.fov = view.fov;
+    let lens = eye.unaided(view.fov);
     let body = orbit_body(centre, forward, run.radius, |ray, max| {
         ground_distance(&spatial, eye_ball(lens), ray, max)
     });
@@ -845,7 +844,7 @@ fn place(
     let want = if run.beat() == Beat::Lesson {
         CameraProfile::KillCamLesson
     } else {
-        CameraProfile::BattlefieldThirdPerson
+        CameraProfile::Battlefield
     };
     if *profile != want {
         commands.entity(entity).insert(want);

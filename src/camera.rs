@@ -29,9 +29,12 @@
 //! The copiers order after all three sets: `look::follow_lens` before `CameraUpdateSystems`,
 //! `look::follow_pose` before `UpdateFrusta`.
 
+use std::sync::Arc;
+
 use avian3d::prelude::{PhysicsSystems, SpatialQuery};
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::camera::{CameraProjection, CameraUpdateSystems, Hdr};
+use bevy::ecs::query::QueryData;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
@@ -39,8 +42,10 @@ use bevy::prelude::*;
 use crate::aim::CommittedAim;
 use crate::aim::laying::GunnerPost;
 use crate::firecontrol::Ranging;
+use crate::near_blur::Pupil;
 use crate::settings::Settings;
 use crate::sight::glass::{DrawnSight, lens_fov};
+use crate::sight::instrument::Instrument;
 use crate::sight::{SightMode, in_gunner, in_third_person};
 use crate::state::{GameplaySet, PlayerInputSet};
 use crate::tank::{CommanderView, Controlled, Hull, Rig, Tank, TankViews};
@@ -157,8 +162,8 @@ pub(crate) fn orbit_pivot(tank_transform: &Transform, turret_local: Vec3) -> Vec
 }
 
 pub fn plugin(app: &mut App) {
-    // The owner of the camera's `MainPassDepth`, mounted by the module that spawns it.
-    app.add_plugins(crate::scene_depth::plugin);
+    // The camera's `MainPassDepth` and `Pupil`, mounted by the module that spawns it.
+    app.add_plugins((crate::scene_depth::plugin, crate::near_blur::plugin));
     app.init_resource::<CameraCaptive>()
         .configure_sets(
             PostUpdate,
@@ -265,10 +270,8 @@ pub(crate) fn spawn_camera(mut commands: Commands) {
             target_zoom: 0.0,
         },
         // WHAT THIS CAMERA DRAWS. The player's camera starts in the commander view, which sees
-        // the world AND the body it is riding; `sight::apply_sight_camera_profile` swaps this one
-        // component for the optic's profile and back. That single write is the whole "hide my own
-        // tank in the gunner sight" mechanism — see `render_policy`.
-        crate::render_policy::CameraProfile::BattlefieldThirdPerson,
+        // the world AND the body it is riding, in the sight too. See `render_policy`.
+        crate::render_policy::CameraProfile::Battlefield,
         // WHAT THIS CAMERA HEARS: the one listener every placed sound pans and fades against.
         #[cfg(feature = "audio")]
         crate::sfx::listener(),
@@ -306,12 +309,46 @@ pub(crate) fn orbit_rotation(rotation: Quat, mouse_delta: Vec2) -> Quat {
     Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0)
 }
 
-/// The lens of the player's camera, which is spawned with a perspective one.
-pub(crate) fn lens_of(projection: &mut Projection) -> &mut PerspectiveProjection {
-    let Projection::Perspective(lens) = projection else {
-        panic!("every writer of the player camera's projection keeps it a perspective one");
-    };
-    lens
+/// How the player's camera sees: its lens, and the pupil behind it. Each writer of the camera says it
+/// whole, so nothing of the sight stays behind when the player leaves it.
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub(crate) struct Eye {
+    projection: &'static mut Projection,
+    pupil: &'static mut Pupil,
+}
+
+impl EyeItem<'_, '_> {
+    /// The picture from outside, of the vertical field `fov`: sharp from the lens on.
+    pub(crate) fn unaided(&mut self, fov: f32) -> &PerspectiveProjection {
+        self.see(fov, PerspectiveProjection::default().near, Pupil::PINHOLE)
+    }
+
+    /// A gunner's eye behind `instrument`, looking past the muzzle, `muzzle_m` off: what stands nearer
+    /// is soft, and the sight's own tube, nearer still, is not drawn.
+    fn through(&mut self, instrument: &Instrument, muzzle_m: f32) {
+        let look = crate::sight::look::get();
+        let fov = lens_fov(instrument.field(), self.lens().aspect_ratio);
+        let pupil = Pupil {
+            width_m: look.eye_pupil_m() * instrument.magnification(),
+            past_m: muzzle_m,
+        };
+        self.see(fov, look.optic_near_m.0, pupil);
+    }
+
+    fn see(&mut self, fov: f32, near: f32, pupil: Pupil) -> &PerspectiveProjection {
+        self.pupil.set_if_neq(pupil);
+        let lens = self.lens();
+        (lens.fov, lens.near) = (fov, near);
+        lens
+    }
+
+    fn lens(&mut self) -> &mut PerspectiveProjection {
+        let Projection::Perspective(lens) = &mut *self.projection else {
+            panic!("every writer of the player camera's projection keeps it a perspective one");
+        };
+        lens
+    }
 }
 
 /// How large the eye is: the radius (m) of the ball about it that holds the whole near plane. The
@@ -336,26 +373,21 @@ pub(crate) fn orbit_body(
 }
 
 fn orbit_camera(
-    mut camera: Query<
-        (&mut Transform, Option<&mut OrbitCamera>, &mut Projection),
-        With<PlayerView>,
-    >,
+    mut camera: Query<(&mut Transform, Option<&mut OrbitCamera>, Eye), With<PlayerView>>,
     spatial: SpatialQuery,
     tank: Query<&Transform, (With<Tank>, With<Controlled>, Without<PlayerView>)>,
     views: Query<Option<&TankViews>, With<Controlled>>,
     mouse_scroll: Res<AccumulatedMouseScroll>,
     time: Res<Time>,
 ) {
-    let (mut transform, orbit, mut projection) = camera
+    let (mut transform, orbit, mut eye) = camera
         .single_mut()
         .expect("the installed orbit camera has exactly one declared player view");
     let mut orbit =
         orbit.expect("the player camera carries OrbitCamera while orbit placement is active");
 
-    // Restore the wide commander-view FOV when returning from the gunner optic (which narrows it).
     let view = commander_view(&views);
-    let lens = lens_of(&mut projection);
-    lens.fov = view.map_or(COMMANDER_FOV_BEFORE_BIND, |view| view.fov);
+    let lens = eye.unaided(view.map_or(COMMANDER_FOV_BEFORE_BIND, |view| view.fov));
     let (Some(view), Some(tank_transform)) = (view, crate::tank::controlled_one(tank.single()))
     else {
         return;
@@ -429,12 +461,15 @@ fn reaim_orbit_on_optic_exit(
     camera.into_inner().look_to(direction, Vec3::Y);
 }
 
-/// The optic camera's pose and the true field its glass shows.
+/// The optic camera's pose and the instrument it looks through.
 struct OpticPose {
     eye: Vec3,
     look: Dir3,
     up: Vec3,
-    field: f32,
+    instrument: Arc<Instrument>,
+    /// How far off the gun's muzzle stands. Relies on no part of the own tank in the glass standing
+    /// deeper: it would turn from soft to sharp there.
+    muzzle_m: f32,
 }
 
 /// Look through the Gunner's sight: from its lens on the drawn gun, along the glass's axis turned
@@ -443,8 +478,8 @@ struct OpticPose {
 ///
 /// Up is the gun's own, so the picture rolls with the hull. `None` between possessions.
 ///
-/// The optic's profile hides the player's own tank (`sight::apply_sight_camera_profile`), so
-/// nothing of it stands before the lens.
+/// The player's own tank is in the picture, soft as a near thing is ([`Eye`]): the barrel beside the
+/// glass, which recoils there and leads or trails the view as the gun turns.
 ///
 /// [`Laying::lead`]: crate::aim::laying::Laying::lead
 fn gunner_look(
@@ -465,11 +500,15 @@ fn gunner_look(
         )
     });
     let facing = sight.gun.rotation * lead;
+    let eye = sight.lens();
     Some(OpticPose {
-        eye: sight.lens(),
+        eye,
         look: facing * sight.gunner.sight.axis(),
         up: facing * Vec3::Y,
-        field: sight.gunner.instrument.field(),
+        instrument: sight.gunner.instrument.clone(),
+        // Not its depth, a little less: the muzzle's rim stands deeper than its middle when the view
+        // leads the gun.
+        muzzle_m: sight.muzzle.distance(eye),
     })
 }
 
@@ -478,26 +517,26 @@ fn gunner_look(
 /// already ran), and its lens.
 fn place_optic_camera(
     In(pose): In<Option<OpticPose>>,
-    mut camera: Query<(&mut Transform, &mut GlobalTransform, &mut Projection), With<PlayerView>>,
+    mut camera: Query<(&mut Transform, &mut GlobalTransform, Eye), With<PlayerView>>,
 ) {
-    let (mut transform, mut global_transform, mut projection) = camera
+    let (mut transform, mut global_transform, mut seeing) = camera
         .single_mut()
         .expect("gunner placement requires exactly one player camera with its pose and projection");
     let Some(OpticPose {
         eye,
         look,
         up,
-        field,
+        instrument,
+        muzzle_m,
     }) = pose
     else {
         return;
     };
     assert!(
-        eye.is_finite() && look.is_finite() && up.is_finite(),
+        eye.is_finite() && look.is_finite() && up.is_finite() && muzzle_m.is_finite(),
         "the gun's optic pose is finite"
     );
-    let lens = lens_of(&mut projection);
-    lens.fov = lens_fov(field, lens.aspect_ratio);
+    seeing.through(&instrument, muzzle_m);
     let pose = Transform::from_translation(eye).looking_to(look, up);
     *transform = pose;
     *global_transform = GlobalTransform::from(pose);
@@ -511,7 +550,6 @@ mod tests {
         RangeTable,
         lay::{Lay, SightLine},
     };
-    use crate::sight::instrument::Instrument;
     use crate::tank::{
         GunnerView, ServoIndex, ServoRest, ServoRole, ServoSpec, TankServos, rig_world_pose,
         shortest_angle,
@@ -554,6 +592,34 @@ mod tests {
             .unwrap();
     }
 
+    /// In the sight the pupil stands at the lens as many times wider as the glass magnifies, softens
+    /// nothing beyond the muzzle, and the sight's own tube is cut off; back outside all is as before,
+    /// sharp and drawn from near on.
+    /// Mutants: the eye's bare pupil; the muzzle's distance not handed on; a view that stays soft, or
+    /// cut off, when the player leaves the sight.
+    #[test]
+    fn near_things_are_soft_in_the_sight_alone() {
+        let mut world = optic_placement_world(1);
+        let mut eyes = world.query_filtered::<Eye, With<PlayerView>>();
+        let mut eye = eyes.single_mut(&mut world).unwrap();
+        let near = eye.unaided(1.0).near;
+        assert_eq!(*eye.pupil, Pupil::PINHOLE);
+
+        let (glass, look) = (Instrument::threaded(), crate::sight::look::get());
+        eye.through(&glass, 3.0);
+        assert!(glass.magnification() > 1.0);
+        let pupil = Pupil {
+            width_m: look.eye_pupil_m() * glass.magnification(),
+            past_m: 3.0,
+        };
+        assert_eq!(*eye.pupil, pupil);
+        assert_eq!(eye.lens().near, look.optic_near_m.0);
+
+        let lens = eye.unaided(1.0);
+        assert_eq!((lens.fov, lens.near), (1.0, near));
+        assert_eq!(*eye.pupil, Pupil::PINHOLE);
+    }
+
     /// A valid camera can wait for possession without requiring a nonexistent rig's view.
     #[test]
     fn gunner_placement_allows_a_possession_gap() {
@@ -569,7 +635,8 @@ mod tests {
     /// game's damage model with the turret launched off a tank that had one, nothing leads it.
     ///
     /// Mutants: the true field written for the camera's own; a lead dropped, or worked from the gun's
-    /// place in the world; the lost turret's servos asked for a lay.
+    /// place in the world; the lost turret's servos asked for a lay; what is soft ended by the bore's
+    /// length instead of the way from the lens.
     #[test]
     fn the_optic_looks_through_the_drawn_guns_own_glass() {
         // Fixture sight: lens and axis off the pivot and the bore.
@@ -626,6 +693,7 @@ mod tests {
             let hull = node(tank, hull_at);
             let turret = node(hull, gun_at);
             let gun = node(turret, gun_at);
+            let muzzle = node(gun, gun_at * Transform::from_xyz(0.0, 0.0, -4.0));
             for (servo, role, slot) in [(turret, ServoRole::Yaw, 0), (gun, ServoRole::Pitch, 1)] {
                 world.entity_mut(servo).insert((
                     ServoSpec::test_continuous(role, 1.0),
@@ -638,7 +706,7 @@ mod tests {
                 turret,
                 gunner_yaw: turret,
                 gun,
-                muzzle: gun,
+                muzzle,
             });
             if aimed {
                 let mark = sight.mark(asked, round.superelevation(0.0));
@@ -656,8 +724,8 @@ mod tests {
                 .run_system_once(gunner_look.pipe(place_optic_camera))
                 .unwrap();
 
-            let (camera, projection) = world
-                .query_filtered::<(&GlobalTransform, &Projection), With<PlayerView>>()
+            let (camera, projection, pupil) = world
+                .query_filtered::<(&GlobalTransform, &Projection, &Pupil), With<PlayerView>>()
                 .single(&world)
                 .unwrap();
             let led = Lay {
@@ -681,6 +749,11 @@ mod tests {
             // The view is wider than high, so its height is the smaller side.
             let span = (FIELD_DEG.to_radians() / 2.0).tan() / (lens.fov / 2.0).tan();
             assert!((span - look.optic_span_fraction.0).abs() < 1e-5, "{case}");
+            // The muzzle is the last thing drawn soft.
+            let off = camera
+                .translation()
+                .distance(gun_at * Vec3::new(0.0, 0.0, -4.0));
+            assert!((off - pupil.past_m).abs() < 1e-3, "{case}");
         }
     }
 
