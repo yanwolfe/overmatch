@@ -691,8 +691,8 @@ fn the_record_a_replica_derives_from_is_the_authoritys() {
 
 /// A ROUND MEETS A FALLEN PIECE AS ITS SUBSTANCE: a fallen group's body carries each chunk as a
 /// collider on the layer the walk reads, a ballistic volume of its element's substance, so the
-/// march of the next tick through the piece reaches its chunk. A piece spawned out of ballistics
-/// (the sandbox's old default layer) or as no volume fails here.
+/// march of the next tick through the piece reaches its chunk. A piece spawned out of ballistics or
+/// as no volume fails here.
 #[test]
 fn a_round_meets_a_fallen_piece_as_its_substance() {
     let (mut app, _) = composed(false);
@@ -2161,7 +2161,6 @@ fn a_burst_or_cone_inside_a_tank_box_loads_no_construction() {
                 },
                 SpallMarks {
                     cones: vec![SpallCone {
-                        exited: Vec::new(),
                         inside,
                         origin: Vec3::ZERO,
                         axis: Dir3::X,
@@ -2220,7 +2219,9 @@ fn a_burst_or_cone_inside_a_tank_box_loads_no_construction() {
 /// the wrong offset moves the centre of mass and every lever arm taken about it.
 #[test]
 fn a_launch_from_baked_chunk_mass_matches_the_chunks_hulls() {
-    use crate::debris::launch::launch_colliders;
+    use avian3d::dynamics::rigid_body::mass_properties::bevy_heavy::{
+        ComputeMassProperties3d, MassProperties3d,
+    };
     let kind = shipped_house();
     let live = Live::new(&kind);
     // A clear chunk's hull is the kind's; a footed one's is its site's part's.
@@ -2228,15 +2229,12 @@ fn a_launch_from_baked_chunk_mass_matches_the_chunks_hulls() {
     let baked = launch(&kind, &live, &group, &[]);
     let hulls = group
         .iter()
-        .map(|&c| (c, chunk_collider(&kind, c, baked.centroid)))
-        .collect();
-    let direct = launch_colliders(
-        baked.centroid,
-        hulls,
-        |c| kind.structure.chunks[c].material.density,
-        &[],
-    );
-    let (a, b) = (baked.mass_properties, direct.mass_properties);
+        .map(|&c| {
+            chunk_collider(&kind, c, baked.centroid)
+                .mass_properties(kind.structure.chunks[c].material.density)
+        })
+        .fold(MassProperties3d::default(), |sum, part| sum + part);
+    let (a, b) = (baked.mass_properties, hulls);
     // DERIVED allowance: f32 rounding of a 64-term sum of hull properties.
     assert!((a.mass - b.mass).abs() <= 1e-3 * b.mass);
     assert!(a.center_of_mass.distance(b.center_of_mass) <= 1e-3);
@@ -3155,7 +3153,6 @@ fn a_wall_crushes_with_the_energy_a_cone_carries() {
         })
         .collect();
     let cone = SpallCone {
-        exited: Vec::new(),
         inside: None,
         origin: Vec3::ZERO,
         axis: Dir3::NEG_Z,
@@ -3990,7 +3987,6 @@ fn construction_refuses_a_recorded_cone_without_its_direction_set() {
             PenetrationMarks::default(),
             crate::ballistics::SpallMarks {
                 cones: vec![crate::ballistics::SpallCone {
-                    exited: Vec::new(),
                     inside: None,
                     origin: Vec3::ZERO,
                     axis: Dir3::Z,
@@ -5520,7 +5516,6 @@ fn a_joint_under_the_cut_still_touches() {
     let hit = fracture::RayHit {
         at: Vec3::new(0.0, 0.4, 0.0),
         normal: Vec3::Y,
-        energy: 0.0,
         impulse: Vec3::NEG_Y * force / (4.0 * material.spall.bar_speed),
         peak: Vec3::NEG_Y * force,
         pressure: material.compaction.strength,

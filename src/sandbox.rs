@@ -1,10 +1,10 @@
 //! The armour sandbox, mounted only by `bin/armor_sandbox`: a shooting range for the game's damage
 //! model.
 //!
-//! The range has one tank, the folder `assets/dev/wall-tool.ron` names. The free-fly camera holds
-//! its primary weapon as a [`FreeShooter`] ([`RangeGun`]) and fires the selected round down the view
-//! axis through the game's round-to-shell mapping ([`FireShell::of_round`]). Downrange stand four
-//! static RHA plates and the tank itself.
+//! The range has one tank, the folder `assets/dev/armor_sandbox.ron` names. The free-fly camera
+//! holds its primary weapon as a [`FreeShooter`] ([`RangeGun`]) and fires the selected round down
+//! the view axis through the game's round-to-shell mapping ([`FireShell::of_round`]). Downrange
+//! stand four static RHA plates and the tank itself.
 //!
 //! * **The look explains the tank.** A shot on the tank is recorded and delivered as in
 //!   single-player (`damage_cam::recorder`, `delivery::offline_plugin`). The game's x-ray draws it:
@@ -53,7 +53,7 @@ use crate::battle_mode::Lineup;
 use crate::command::Bindings;
 use crate::damage::{self, CookedOff, Dead, LaunchedTurret, TankKnockedOut, VolumeOf};
 use crate::damage_cam::pen_cam::game::{PenCamSet, XRay, XRayRelease, XRaySubject};
-use crate::kind::Kind;
+use crate::kind::{Kind, Kinds};
 use crate::settings::{PenCamCorner, Settings};
 use crate::tank::{Tank, TankRoot, ViewOf, Weapon, WeaponIndex};
 use crate::view::PlayerView;
@@ -70,10 +70,6 @@ mod panel;
 #[cfg(test)]
 mod tests;
 
-// The wall prototype: a brick wall the range's rounds, a point deposit and a blast break up under
-// the game’s fracture laws (game state only).
-mod wall;
-
 /// The free-fly camera's combatant: the shooter every range round names.
 const RANGE_SHOOTER: CombatantId = CombatantId(1);
 
@@ -87,7 +83,7 @@ const PANEL_WIDTH: f32 = 300.0;
 /// Where the key legend starts, logical pixels: clear of the panel.
 const UI_LEFT: f32 = PANEL_WIDTH + 10.0;
 
-/// The round the range fires: an index into the [`RangeGun`]'s rounds (E/Q, or the panel), and an
+/// The round the range fires: an index into the [`RangeGun`]'s rounds (`1` to `9`, or the panel), and an
 /// optional muzzle-speed override, m/s, that stands in for range; `None` fires the round at its own
 /// speed. Every other property of the shot is the round's data. `Copy + PartialEq` for the panel's
 /// local-copy, write-on-change pattern.
@@ -102,6 +98,29 @@ struct ShotParams {
 /// recorder finds it from a round's [`ShotSource`] as it finds a tank's weapon.
 #[derive(Component)]
 struct RangeGun;
+
+/// What the range starts from, `assets/dev/armor_sandbox.ron`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RangeData {
+    /// The folder of the range's tank.
+    tank: String,
+}
+
+/// The range's lineup: the tank its data names, alone. Mounted after [`kind::plugin`].
+fn lineup(app: &mut App) {
+    let data: RangeData = crate::provenance::from_shipped_str(
+        "assets/dev/armor_sandbox.ron",
+        include_str!("../assets/dev/armor_sandbox.ron"),
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    let lineup = Lineup::named(
+        "assets/dev/armor_sandbox.ron: tank",
+        [data.tank.as_str()],
+        app.world().resource::<Kinds>(),
+    );
+    app.insert_resource(lineup);
+}
 
 /// The primary weapon of a tank of `kind`, every round it stows fired from its gun.
 fn primary_weapon(kind: &Kind) -> Weapon {
@@ -246,7 +265,7 @@ pub fn plugin(app: &mut App) {
         crate::geometry_lod::plugin,
         // The kinds, the target's among them, and the shadow that holds its drawn mesh to the
         // walked one.
-        (bake::plugin, kind::plugin, wall::lineup),
+        (bake::plugin, kind::plugin, lineup),
         // What the target is drawn with, as the game's client holds it.
         kind::look::plugin,
         // The render-side view attach: the target is static, but cook-off detaches the sim
@@ -355,7 +374,6 @@ pub fn plugin(app: &mut App) {
     // `EguiPlugin` and runs in `EguiPrimaryContextPass`. Launch it with the `cargo armor` alias.
 
     app.add_plugins(panel::plugin);
-    wall::plugin(app);
     // The per-frame wall-clock recorder (idle unless `SPIKE_FRAME_COST` is set): the frame cost of
     // a capture plan's scene.
     app.add_plugins(crate::frame_cost::client_plugin);
@@ -894,8 +912,7 @@ fn reset_world(
 }
 
 /// Time controls on the **virtual** clock (which drives the fixed timestep the march/physics run
-/// on): `P` toggles pause; `1`/`2`/`3` set 1×/0.25×/0.1× for slow-motion study. Single-step lands
-/// in a later increment.
+/// on): Space toggles pause; Up and Down step through [`SPEEDS`].
 fn time_controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut time: ResMut<Time<Virtual>>,
@@ -1072,10 +1089,7 @@ fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui_font::UiFonts>) {
              Space  freeze\n\
              Up / Down  slow-mo\n\
              Esc  free cursor\n\
-             H  keys\n\
-             wall: K cut  N new  B round  F fire\n\
-             wall: P point  [ ] energy  O blast  , . mass  ; ' standoff\n\
-             wall: V casing  U structural  J spall  G camera",
+             H  keys",
         ),
         TextFont {
             font_size: FontSize::Px(14.0),

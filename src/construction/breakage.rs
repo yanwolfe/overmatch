@@ -1017,7 +1017,7 @@ impl Live {
 
     /// Complete live state built synchronously from a structure with no footed chunk and its
     /// authored element count.
-    #[cfg(any(test, feature = "dev_ui"))]
+    #[cfg(test)]
     pub(crate) fn from_structure(structure: Structure, elements: usize) -> Self {
         let structure = Arc::new(fracture::bound::Built::new(structure));
         Self::from_shared(structure, Arc::default(), elements)
@@ -1930,14 +1930,9 @@ fn take_owner_lines(layout: &Layout, frame: Frame, lines: &[LineInput<'_>]) -> T
 }
 
 /// The game's damage-model construction loads: entrance work and momentum stay at entry;
-/// the remaining work and momentum follow the chord. The construction and wall inspector read this
-/// same owner. The line's total energy sizes its chunk's visual channel independently of how
-/// the solver samples its loads.
-pub(crate) fn resolved_line_loads(
-    chunk: usize,
-    material: &Material,
-    line: &DeliveredLine,
-) -> Vec<Load> {
+/// the remaining work and momentum follow the chord. The line's total energy sizes its chunk's
+/// visual channel independently of how the solver samples its loads.
+fn resolved_line_loads(chunk: usize, material: &Material, line: &DeliveredLine) -> Vec<Load> {
     let crossing = line.crossing;
     Load::field(
         &[(
@@ -2540,32 +2535,16 @@ fn holes_of(
     lines: &[(usize, Vec3, Vec3, f32)],
     scabs: &[fracture::Scab],
 ) -> Vec<(usize, Hole)> {
-    let layout = &kind.layout;
-    cut_holes(
-        &layout.blocks,
-        |c| Vec3::from_array(kind.asset.chunks[layout.chunks[c] as usize].centroid),
-        |c| layout.materials[c],
-        lines,
-        scabs,
-    )
-}
-
-/// [`holes_of`] on any chunk table: each law chunk's hull `blocks`, its baked `centroid` (the
-/// hole's frame) and its `material`, all at authored size. The sandbox's wall cuts its holes here
-/// too, so its deposits reach [`HOLES_PER_CHUNK`] as the game's do.
-pub(crate) fn cut_holes(
-    blocks: &[Block],
-    centroid: impl Fn(usize) -> Vec3,
-    material: impl Fn(usize) -> fracture::Material,
-    lines: &[(usize, Vec3, Vec3, f32)],
-    scabs: &[fracture::Scab],
-) -> Vec<(usize, Hole)> {
     use std::f32::consts::PI;
+    let layout = &kind.layout;
+    let material = |c: usize| layout.materials[c];
+    let centroid =
+        |c: usize| Vec3::from_array(kind.asset.chunks[layout.chunks[c] as usize].centroid);
     let channels = lines.iter().filter_map(|&(c, from, to, energy)| {
         let volume = energy / material(c).crush;
         let ball = (0.75 * volume / PI).cbrt();
         let radius = (volume / (PI * from.distance(to))).sqrt().min(ball);
-        let (from, to) = open_ends(&blocks[c], from, to);
+        let (from, to) = open_ends(&layout.blocks[c], from, to);
         Hole::cut(centroid(c), from, to, radius).map(|hole| (c, hole))
     });
     let dishes = scabs.iter().filter_map(|scab| {
