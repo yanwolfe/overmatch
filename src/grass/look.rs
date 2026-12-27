@@ -344,6 +344,62 @@ pub(super) mod tests {
         assert_eq!(rust_lanes(&StrawLanes::default()), read);
     }
 
+    /// ONE LAW OF THINNING, TWO READERS, AND NO TUFT IN A RUT: the shader thins tufts out by the share this
+    /// module counts a pile's by, and lays each of them flat where soles have been everywhere and none where
+    /// none has. The player relies on it: tufts that still stand are left out of their batch and go all at
+    /// once, or straw stands in a rut. Mutants: the end left out of the shader's law; its look at the soles
+    /// turned round.
+    #[test]
+    fn the_shader_thins_and_presses_by_these_laws() {
+        let look = Look::shipped();
+        let far_m = 1.05 * look.tall.ends_m.0.high;
+        let lanes = look.lanes(&says(), Vec3::ONE);
+        let listed = [
+            lanes.tall,
+            lanes.short,
+            lanes.grey,
+            lanes.dry,
+            lanes.bleached,
+            lanes.chance,
+            lanes.lean,
+            lanes.bend,
+            lanes.foot,
+            lanes.strip,
+            lanes.detail,
+            lanes.full,
+        ]
+        .map(|lane| format!("vec4{:?}", <(f32, f32, f32, f32)>::from(lane)))
+        .join(", ");
+        let body = format!(
+            "let straw = StrawLanes({listed});
+    for (var i = 0u; i < 64u; i++) {{
+        let off = f32(i) / 63.0 * {far_m:?};
+        let lot = chance(i);
+        result[i] = vec4(standing(straw.tall, off), standing(straw.short, off),
+            f32(pressed(straw, 0.0, lot)), f32(pressed(straw, 1.0, lot)));
+    }}"
+        );
+        let values = crate::terrain_blend::relief_tests::evaluate(
+            &shader("straw.wesl"),
+            &body,
+            &default(),
+            1,
+            &[0, 0],
+            64,
+        );
+        for (i, [tall, short, bare, rut]) in values.as_chunks::<4>().0.iter().enumerate() {
+            let off_m = i as f32 / 63.0 * far_m;
+            for (thinning, drawn) in [(look.tall, tall), (look.short, short)] {
+                let counted = thinning.standing(off_m);
+                assert!(
+                    (drawn - counted).abs() < 1e-5,
+                    "{off_m} m: {drawn}, not {counted}"
+                );
+            }
+            assert_eq!([*bare, *rut], [0.0, 1.0], "tuft {i}");
+        }
+    }
+
     /// NO TUFT COMES BACK AS THE EYE DRAWS AWAY, and none stands where its law ends: the share that stands
     /// only falls with distance, from all to none. The player relies on it: tufts that came back would be a
     /// ring that walks with the tank. Mutants: the fall over distance alone, which never ends; the end added

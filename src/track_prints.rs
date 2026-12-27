@@ -1176,6 +1176,7 @@ mod tests {
         let mut params = fixture_lanes();
         params.print_near = Vec4::new(0.0, 0.0, SIDE as f32 * NEAR_TEXEL_M, NEAR_TEXEL_M);
         let values = crate::terrain_blend::relief_tests::evaluate(
+            "",
             "let t = blend.print_near.w;
     for (var k = 0u; k < 3u; k++) {
         var ground = vec4(0.0);
@@ -1243,6 +1244,7 @@ mod tests {
         );
         // Five points from the left texel's centre (window column 12) to the right's.
         let values = crate::terrain_blend::relief_tests::evaluate(
+            "",
             "let t = blend.print_near.w;
     for (var k = 0u; k < 5u; k++) {
         let p = blend.print_near.xy + vec2(12.5 + 0.25 * f32(k), 8.5) * t;

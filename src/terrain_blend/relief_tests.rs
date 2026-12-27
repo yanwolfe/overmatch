@@ -73,6 +73,7 @@ fn terrain_blend_relief_landings_ridges_fade_and_window_are_correct() {
         crate::settings::TrackPrintRange::Far,
     );
     let values = evaluate(
+        "",
         "let normal = normalize(vec3(-0.5, 1.0, 0.0));
     let into = normalize(vec3(0.8, -0.3, 0.1));
     let ray = vertical_depth_ray(into, normal, -dot(into, normal));
@@ -147,7 +148,7 @@ fn look(wetness: f32, snow_left: f32) -> TerrainBlendParams {
 
 /// The laws alone: they read no print.
 fn evaluate_look(body: &str, params: &TerrainBlendParams, results: u32) -> Vec<[f32; 4]> {
-    let lanes = evaluate(body, params, 1, &[0, 0], results);
+    let lanes = evaluate("", body, params, 1, &[0, 0], results);
     lanes.as_chunks::<4>().0.to_vec()
 }
 
@@ -541,10 +542,12 @@ fn a_furrows_mean_is_what_it_fades_to() {
     }
 }
 
-/// Run `body`, WGSL statements writing `results` vec4s into `result`, after the shipped helpers on
-/// a surface-free compute device: `params` is the material's uniform and `texels` (`Rg8Unorm`,
-/// `side` square, linearly filtered, repeating) the near store. Returns the vec4s' lanes in order.
+/// Run `body`, WGSL statements writing `results` vec4s into `result`, after the shipped helpers and
+/// `laws`, WGSL of the caller's own, on a surface-free compute device: `params` is the material's
+/// uniform and `texels` (`Rg8Unorm`, `side` square, linearly filtered, repeating) the near store.
+/// Returns the vec4s' lanes in order.
 pub(crate) fn evaluate(
+    laws: &str,
     body: &str,
     params: &TerrainBlendParams,
     side: u32,
@@ -556,7 +559,7 @@ pub(crate) fn evaluate(
     let gpu = crate::tests::gpu::Gpu::take();
     let (device, queue) = gpu.device();
     let source = format!(
-        r#"{}{BARE}
+        r#"{}{BARE}{laws}
 @group(0) @binding(200) var<storage, read_write> result: array<vec4<f32>, {results}>;
 @compute @workgroup_size(1)
 fn check() {{
