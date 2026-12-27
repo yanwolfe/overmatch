@@ -15,7 +15,9 @@
 // `crown_base_frac`, `crown_width_frac` and `whorl_spacing_m` are the generator's view-only look
 // parameters (placeholder era, chosen by eye): the live crown starts at that fraction of the
 // height, its widest branch reaches that fraction of the height, and whorls sit that far apart at
-// the crown base. The sim reads none of them.
+// the crown base. `bark_srgb` tints the wood's own surface on a trunk's exterior and
+// `foliage_srgb` a branch card's; both reach the game in the tree's dressing. The sim reads none
+// of them.
 {
     "norway_spruce": Species(
         // Wikipedia "Picea abies": "growing 35–55 m (115–180 ft) tall and with a trunk diameter of
@@ -26,6 +28,8 @@
         crown_base_frac: 0.22,
         crown_width_frac: 0.11,
         whorl_spacing_m: 0.6,
+        bark_srgb: ((0.42, 0.34, 0.28), Taste("tree bark: ASSUMED, darker and duller than the wood a break exposes")),
+        foliage_srgb: ((0.24, 0.42, 0.2), Taste("tree foliage: ASSUMED, needles that read green")),
         trunk: Trunk(
             shape: (
                 breast_height_m: (1.3, Measured("forestry DBH convention: diameter 1.3 m above ground")),
@@ -50,6 +54,8 @@
         crown_base_frac: 0.55,
         crown_width_frac: 0.14,
         whorl_spacing_m: 0.9,
+        bark_srgb: ((0.42, 0.34, 0.28), Taste("tree bark: ASSUMED, the spruce's until a pine is drawn")),
+        foliage_srgb: ((0.24, 0.42, 0.2), Taste("tree foliage: ASSUMED, the spruce's until a pine is drawn")),
         trunk: Trunk(
             shape: (
                 breast_height_m: (1.3, Measured("forestry DBH convention: diameter 1.3 m above ground")),
@@ -75,6 +81,8 @@
         crown_base_frac: 0.35,
         crown_width_frac: 0.16,
         whorl_spacing_m: 0.7,
+        bark_srgb: ((0.42, 0.34, 0.28), Taste("tree bark: ASSUMED, the spruce's until a birch is drawn")),
+        foliage_srgb: ((0.24, 0.42, 0.2), Taste("tree foliage: ASSUMED, the spruce's until a birch is drawn")),
         trunk: Trunk(
             shape: (
                 breast_height_m: (1.3, Measured("forestry DBH convention: diameter 1.3 m above ground")),

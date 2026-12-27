@@ -164,7 +164,7 @@ already correct post-1b).
 
 **C. View-attach contract:** when the glb scene instantiates, a name-keyed bind parents render
 nodes onto (or maps them to) the sim skeleton's parts. Consumers re-point:
-- pose-followers (cameras, HUD dots, optic): read sim-part poses — most can read baked scalars or
+- pose-followers (cameras, aiming signs, optic): read sim-part poses — most can read baked scalars or
   the sim entities directly; render smoothing (`interpolate_servos`, `apply_recoil` writes) moves
   to the **view** nodes.
 - `sync_optic_render_layer` walks render meshes — becomes a view-tree walk.

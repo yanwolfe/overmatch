@@ -399,14 +399,6 @@ pub(crate) fn construction_cracks() -> &'static ConstructionCracks {
     &load().construction_cracks
 }
 
-look_table! { pub(crate) ConstructionDressing {
-    skin_srgb: Vec3 => fraction_vec3,
-    card_srgb: Vec3 => fraction_vec3,
-}}
-pub(crate) fn construction_dressing() -> &'static ConstructionDressing {
-    &load().construction_dressing
-}
-
 look_table! { pub(super) RubbleDustLook {
     cloud_per_matter: f32 => positive,
     radius_m: (f32, f32) => sampled_pair,
@@ -428,7 +420,6 @@ pub(super) struct VfxLook {
     marks: MarksLook,
     diagram: DiagramLook,
     construction_cracks: ConstructionCracks,
-    construction_dressing: ConstructionDressing,
     rubble_dust: RubbleDustLook,
 }
 
@@ -491,8 +482,6 @@ mod tests {
             "half_width_m",
             "standoff_m",
             "color_srgb",
-            "skin_srgb",
-            "card_srgb",
             "dust_size",
         ] {
             let missing = DATA

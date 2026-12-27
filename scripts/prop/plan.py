@@ -149,13 +149,18 @@ def gltf(point: tuple) -> tuple:
     return (x, z, -y)
 
 
-def dressing_ron(whorl_rows: List[dict], header: str) -> str:
+def dressing_ron(whorl_rows: List[dict], row: dict, header: str) -> str:
     """`assets/constructions/<id>/<id>.dressing.ron`, the trunk's view dressing
-    (`construction::view::Dressing`): the `trunk` part skinned with bark, and every branch card of
-    `whorl_rows` as its base on the trunk axis and its outline (`KITE_OUTLINE`), glTF metres. The
-    game gives each card to the law chunk holding its base. `header` leads as a comment."""
+    (`construction::view::Dressing`): the `trunk` part skinned in species `row`'s bark, and every
+    branch card of `whorl_rows`, in its foliage colour, as its base on the trunk axis and its outline
+    (`KITE_OUTLINE`), glTF metres. The game gives each card to the law chunk holding its base.
+    `header` leads as a comment."""
     lines = ["// " + line for line in header.splitlines()]
-    lines += ["(", '    skin: ["trunk"],', "    cards: ["]
+    lines += [
+        "(",
+        '    skin: Some((parts: ["trunk"], srgb: {})),'.format(_choice(row["bark_srgb"])),
+        "    crown: Cards(srgb: {}, cards: [".format(_choice(row["foliage_srgb"])),
+    ]
     for whorl in whorl_rows:
         for branch in whorl["branches"]:
             points = [gltf(p) for p in kite(branch, whorl["z_m"])]
@@ -163,7 +168,7 @@ def dressing_ron(whorl_rows: List[dict], header: str) -> str:
                                 for i in KITE_OUTLINE)
             lines.append("        (base: ({}, {}, {}), corners: [{}]),".format(
                 *(_num(c) for c in points[0]), corners))
-    lines += ["    ],", ")", ""]
+    lines += ["    ]),", ")", ""]
     return "\n".join(lines)
 
 
@@ -221,9 +226,12 @@ def _ron_string(text: str) -> str:
 
 
 def _choice(pair) -> str:
-    """A `(value, Job("why"))` pair as RON, the reason carried verbatim."""
+    """A `(value, Job("why"))` pair as RON, its value a number or a tuple of them, the reason
+    carried verbatim."""
     value, job = pair
-    return "({}, {}({}))".format(_num(float(value)), job.name, _ron_string(job.args[0]))
+    written = ("({})".format(", ".join(_num(float(v)) for v in value)) if isinstance(value, tuple)
+               else _num(float(value)))
+    return "({}, {}({}))".format(written, job.name, _ron_string(job.args[0]))
 
 
 def construction_ron(stem: str, trunk: dict, ring_rows: List[tuple], header: str) -> str:
