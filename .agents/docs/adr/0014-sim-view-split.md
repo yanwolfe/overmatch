@@ -35,7 +35,7 @@ does not weaken the target; it names the remaining work honestly.
 
 ## The architecture
 
-**Extract once, as pure data.** `bake::read_model` parses the tank's `.glb` **as data** — the `gltf` crate against the file, no Bevy scene, no asset dependency — into `TankGeometry`: every node's name, parent, local transform, root-relative pose, and (for sim-consumed meshes) raw vertex/index buffers. It runs once per tank folder, into that kind, before any schedule. The same function is phase 2's offline-compiler core: one parser, two mounting points.
+**Extract once, as pure data.** `bake` parses the tank's `.glb` **as data** — the `gltf` crate against the file, no Bevy scene, no asset dependency — into `TankGeometry`: every node's name, parent, local transform, root-relative pose, and (for sim-consumed meshes) raw vertex/index buffers. It runs once per tank folder, into that kind, before any schedule. The asset door runs the same capture on a model before it is certified, and there proves its armour as well (ADR-0035): one parser, two ways in, `bake::read_asset` and `bake::verify_asset`.
 
 **Construct the complete sim body synchronously from data.** `kind::Kind::spawn` creates
 normal roots and queues the private body assembler in the same command batch. The client exception

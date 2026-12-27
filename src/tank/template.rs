@@ -905,12 +905,14 @@ fn classify_volume(
     let mut shapes = Vec::new();
     for primitives in groups.values() {
         for primitive in primitives {
-            let triangles = primitive.indices.as_chunks::<3>().0.len();
-            // Name the broken volume before Avian rejects an empty triangle list.
-            assert!(
-                triangles > 0,
-                "{file}: ballistic volume `{name}` has an unindexed or triangle-less mesh primitive"
-            );
+            // The certificate names the model, not the sheet: a part the sheet has declared a volume
+            // since comes here unproven (ADR-0035), and the collider's own panic would not name it.
+            if let Some(fault) = primitive.malformed_indices() {
+                panic!(
+                    "{file}: the mesh of ballistic volume `{name}` holds {fault}, which the asset \
+                     door refuses: mend it in the .blend and build the tank again"
+                );
+            }
             // The volume a part belongs to: the witness node, the node, or (split) the primitive
             // itself.
             let role = match &single {
