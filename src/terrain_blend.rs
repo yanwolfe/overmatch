@@ -269,8 +269,8 @@ pub(crate) struct TerrainBlendParams {
     /// [`SKIP_WEIGHT`], `w`: the mesh's UV per world metre (1 / the base pack's authored metres),
     /// which moves the UV with a parallax offset.
     pub blend_law: Vec4,
-    /// Patches of noise per metre: `xyz` the wide, the narrow and the small ones ([`look::Patches`]), `w`
-    /// [`look::Snow::fray_m`]'s. World-space, so they ride no UV set and no pack's authored size.
+    /// Patches of noise per metre: `xyz` the wide, the narrow and the small ones ([`look::Patches`]), `w`:
+    /// unused. World-space, so they ride no UV set and no pack's authored size.
     pub patches: Vec4,
     /// [`look::Patches`]: `xyz` `wide_gain`, `w` `narrow_gain`.
     pub wide_tint: Vec4,
@@ -334,9 +334,12 @@ pub(crate) struct TerrainBlendParams {
     pub snow: Vec4,
     /// `x` `north`, `y` `hollows`, `z` `troughs`, `w` `crevices`.
     pub snow_keeps: Vec4,
-    /// What each of [`Self::patches`] keeps: `x` `wide`, `y` `narrow`, `z` less `small`, `w` `fray`.
+    /// What each of [`Self::patches`] keeps: `x` `wide`, `y` `narrow`, `z` less `small`, `w`: unused.
     pub snow_patches: Vec4,
-    /// `x` `edge`, `y` `buries`, `zw`: unused.
+    /// `xyz`: what each size of the fray keeps, coarsest first: `fray` in all, as the root of the sum of
+    /// their squares, each [`look::Snow::fray_falls`] of the one before. `w`: the coarsest per metre.
+    pub snow_fray: Vec4,
+    /// `x` `edge`, `y` `buries`, `z` the variance `clods` and `crevices` make, `w` `clods_m`.
     pub snow_edge: Vec4,
 }
 
@@ -487,7 +490,7 @@ fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &Gr
         1.0 / patches.wide_m.0.0,
         1.0 / patches.narrow_m.0.0,
         1.0 / patches.small_m.0.0,
-        1.0 / look.snow.fray_m.0.0,
+        0.0,
     );
     params.wide_tint =
         Vec3::from_array(patches.wide_gain.0.map(|gain| gain.0)).extend(patches.narrow_gain.0.0);
@@ -528,13 +531,17 @@ fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &Gr
         snow.troughs.0.0,
         snow.crevices.0.0,
     );
-    params.snow_patches = Vec4::new(
-        snow.wide.0.0,
-        snow.narrow.0.0,
-        -snow.small.0.0,
-        snow.fray.0.0,
+    params.snow_patches = Vec4::new(snow.wide.0.0, snow.narrow.0.0, -snow.small.0.0, 0.0);
+    let falls = snow.fray_falls.0.0;
+    let sizes = Vec3::new(1.0, falls, falls * falls).normalize();
+    params.snow_fray = (snow.fray.0.0 * sizes).extend(1.0 / snow.fray_m.0.0);
+    let clods = snow.crevices.0.0 * snow.clods.0.0;
+    params.snow_edge = Vec4::new(
+        snow.edge.0.0,
+        snow.buries.0.0,
+        clods * clods,
+        snow.clods_m.0.0,
     );
-    params.snow_edge = Vec4::new(snow.edge.0.0, snow.buries.0.0, 0.0, 0.0);
 }
 
 /// How strongly standing water mirrors, as a `StandardMaterial` takes it ([`look::Water::reflectance`]).

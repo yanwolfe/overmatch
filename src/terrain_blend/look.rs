@@ -162,9 +162,15 @@ pub(super) struct Snow {
     pub(super) narrow: Sourced<Amount>,
     pub(super) fray: Sourced<Amount>,
     pub(super) fray_m: Sourced<Positive>,
+    /// How strong each size of the fray is against the one before it.
+    pub(super) fray_falls: Sourced<Share>,
     pub(super) small: Sourced<Amount>,
     pub(super) troughs: Sourced<Amount>,
     pub(super) crevices: Sourced<Amount>,
+    /// How far the crevices of ploughed ground spread about their mean, and the width of a pixel that
+    /// leaves half of their variance to see.
+    pub(super) clods: Sourced<Amount>,
+    pub(super) clods_m: Sourced<Positive>,
 }
 
 #[cfg(test)]
@@ -217,9 +223,12 @@ pub(super) mod tests {
         narrow: (0.4, Taste("fixture")),
         fray: (0.2, Taste("fixture")),
         fray_m: (2.0, Taste("fixture")),
+        fray_falls: (0.6, Taste("fixture")),
         small: (0.1, Taste("fixture")),
         troughs: (0.4, Taste("fixture")),
         crevices: (1.0, Taste("fixture")),
+        clods: (0.15, Taste("fixture")),
+        clods_m: (0.005, Taste("fixture")),
     ),
 )"#;
 
