@@ -1,0 +1,133 @@
+# Never merged. What the new map costs with its houses cut as fine as planned (scripts/village).
+# Again with other piece counts: change scripts/village/counts.json, commit, push. A build is kept by
+# what goes into it, so a change under scripts/village/ alone (probe.py apart) builds nothing.
+name: Village (never merged)
+on:
+  push:
+    branches: [try/village]
+permissions:
+  contents: read
+concurrency:
+  group: village
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: lane
+            ref: ${{ github.sha }}
+            probe: --bake
+          # Main's build with the old map: arm A.
+          - name: main
+            ref: e66e1021a5b146f7ebeb6e85ae20dec63e68f4e6
+            probe: ""
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.ref }}
+          lfs: false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          path: tmp/run
+          sparse-checkout: scripts/village
+          lfs: false
+      - name: Name the build by what goes into it
+        id: tree
+        run: |
+          set -euo pipefail
+          key="$(git ls-tree -r HEAD | grep -vP '\t(scripts/|\.agents/|\.claude/|\.github/|upstream/)' \
+            | cat - tmp/run/scripts/village/probe.py | sha256sum | cut -c1-20)"
+          echo "key=village-${{ matrix.name }}-${key}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/cache@v4
+        id: kept
+        with:
+          path: tmp/bin
+          key: ${{ steps.tree.outputs.key }}
+      - name: Git LFS pull (R2)
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          git lfs install --local
+          git lfs pull
+      - uses: ./.github/actions/rust-toolchain
+        if: steps.kept.outputs.cache-hit != 'true'
+      - name: Install Linux build dependencies
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update || echo "apt-get update failed; installing from the indexes on the image"
+          sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev
+      # One binary at a time: two whole-program links at once would not fit the machine's memory.
+      - name: Build
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          python3 tmp/run/scripts/village/probe.py . ${{ matrix.probe }}
+          cargo build --release --locked --bin overmatch-server
+          cargo build --release --locked --bin overmatch
+          mkdir -p tmp/bin
+          cp target/release/overmatch-server target/release/overmatch tmp/bin/
+          if [ "${{ matrix.name }}" = lane ]; then
+            cargo build --release --locked -p overmatch-tools --bin bake-constructions
+            cp target/release/bake-constructions tmp/bin/
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.name }}
+          path: tmp/bin
+          retention-days: 3
+
+  run:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: e66e1021a5b146f7ebeb6e85ae20dec63e68f4e6
+          path: tmp/main
+          lfs: false
+      - name: Git LFS pull (R2)
+        run: |
+          set -euo pipefail
+          for tree in . tmp/main; do
+            (cd "${tree}" && git lfs install --local && git lfs pull)
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          path: tmp/bins
+      - name: What the binaries link, and a line's worth of socket buffer
+        run: |
+          set -euo pipefail
+          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update || echo "apt-get update failed; installing from the indexes on the image"
+          sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev
+          chmod +x tmp/bins/*/*
+          sudo sysctl -w net.core.rmem_max=16777216
+          lscpu | head -20
+      - name: Cut, run, read
+        run: |
+          set -o pipefail
+          python3 -u scripts/village/village.py all --lane-bin tmp/bins/bin-lane --main-bin tmp/bins/bin-main \
+            --main-tree tmp/main --out "${RUNNER_TEMP}/village" 2>&1 | tee "${RUNNER_TEMP}/village.log"
+      - name: The report, on the run's own page
+        if: always()
+        run: cat "${RUNNER_TEMP}/village/report.md" >> "${GITHUB_STEP_SUMMARY}" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: village
+          path: |
+            ${{ runner.temp }}/village.log
+            ${{ runner.temp }}/village/
+          retention-days: 30

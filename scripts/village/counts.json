@@ -1,0 +1,14 @@
+{
+  "kinds": {
+    "hut": {"from": "house_1", "pieces": 530, "buildings": 11},
+    "long_hut": {"from": "house_1", "pieces": 540, "buildings": 12},
+    "barn": {"from": "house_1", "pieces": 620, "buildings": 8},
+    "shed": {"from": "house_1", "pieces": 380, "buildings": 6},
+    "town_house": {"from": "house_1", "pieces": 680, "buildings": 18},
+    "two_storey": {"from": "house_1", "pieces": 1000, "buildings": 9},
+    "mill": {"from": "house_1", "pieces": 910, "buildings": 1},
+    "church": {"from": "hall_1", "pieces": 1000, "buildings": 1}
+  },
+  "rammed": ["church", "two_storey", "town_house", "hut", "two_storey", "two_storey", "town_house", "town_house", "barn", "long_hut"],
+  "line": {"mbit_s": 10, "one_way_ms": 20, "queue_ms": 200}
+}
