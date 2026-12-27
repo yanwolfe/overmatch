@@ -28,9 +28,12 @@
 //! - `PARKARM`: the loose pieces that bore the belly up in the second before `PARK_SETTLE_S`, or
 //!   that there were none;
 //! - `PARKSHAKE`: the hull's greatest speed in the last `SHAKE_S`, and whether that is a shake;
+//! - `SHORTFALL`: over the last `SHAKE_S`, and for a shake over the `CARRY` ticks too, what of the
+//!   impulse stored under the hull the next step was not handed ([`Shortfall`]);
 //! - for a shake, `CARRY` per tick over `CARRY_S` more seconds: the hull's motion after the step
 //!   and everything that pushed it over the step ([`Carried`]), `PIECE` for each loose piece the
-//!   belly or a stop meets ([`wedge_read`]), and `CARRYSUM`: what each did to the hull's energy.
+//!   hull meets, by belly, stop or run ([`wedge_read`]), and `CARRYSUM`: what each did to the
+//!   hull's energy.
 //!
 //! Avian zeroes a body's rest timer when a waking force is applied to it, and
 //! adds the step when the step finds the body at rest; an island sleeps once every body in it
@@ -1720,6 +1723,127 @@ fn under_belly(bed: &Bed, carried: &Carriers) -> Vec<Entity> {
         .collect()
 }
 
+/// The loose pieces among what the hull meets, by any of its parts.
+fn pieces_met(bed: &Bed, carried: &Carriers) -> Vec<Entity> {
+    let world = bed.app.world();
+    let mut pieces: Vec<Entity> = (carried.keys())
+        .filter_map(|(_, body)| *body)
+        .filter(|&body| world.get::<crate::debris::DebrisPiece>(body).is_some())
+        .collect();
+    pieces.sort_unstable();
+    pieces.dedup();
+    pieces
+}
+
+/// Each touching pair's colliders and the sum of its points' normal impulses (N s, one substep's):
+/// after a tick what the pair stored, before the solve what it was handed.
+type Impulses = std::collections::HashMap<[Entity; 2], f32>;
+
+fn normal_impulses(graph: &ContactGraph) -> Impulses {
+    (graph.iter_active_touching())
+        .map(|pair| {
+            let points = pair.manifolds.iter().flat_map(|manifold| &manifold.points);
+            (
+                [pair.collider1, pair.collider2],
+                points.map(|point| point.warm_start_normal_impulse).sum(),
+            )
+        })
+        .collect()
+}
+
+/// What the tick's solve was handed, matched and reduced, until [`Shortfall::read`] takes it.
+#[derive(Resource)]
+struct Handed(Option<Impulses>);
+
+fn note_handed(graph: Res<ContactGraph>, mut handed: ResMut<Handed>) {
+    let unread = handed.0.replace(normal_impulses(&graph));
+    assert!(unread.is_none(), "a tick takes one physics step");
+}
+
+/// What became of the impulse that the loose pieces the hull meets stored at each tick's end, by
+/// what the piece touched: `ground` is anything that is not loose.
+struct Shortfall {
+    /// The last tick's pairs of those pieces: colliders, place in `TOUCHED`, impulse stored.
+    stored: Vec<([Entity; 2], usize, f32)>,
+    /// Per tick and `TOUCHED`, of what the tick before stored (N s): all of it, the part a pair that
+    /// still touches was not handed, and the part of pairs that touch no more.
+    ticks: Vec<[[f32; 3]; 3]>,
+}
+
+impl Shortfall {
+    const TOUCHED: [&str; 3] = ["ground", "piece", "tank"];
+
+    fn begin(bed: &mut Bed) -> Self {
+        bed.app.insert_resource(Handed(None)).add_systems(
+            PhysicsSchedule,
+            note_handed
+                .after(PhysicsStepSystems::NarrowPhase)
+                .before(PhysicsStepSystems::Solver),
+        );
+        Self {
+            stored: Vec::new(),
+            ticks: Vec::new(),
+        }
+    }
+
+    /// Reads the tick just run, in which the hull met `carried`. The first has nothing stored.
+    fn read(&mut self, bed: &mut Bed, carried: &Carriers) {
+        let handed = (bed.app.world_mut().resource_mut::<Handed>().0)
+            .take()
+            .expect("a tick takes a physics step");
+        let mut tick = [[0.0_f32; 3]; 3];
+        for (pair, touched, stored) in self.stored.drain(..) {
+            let [all, missing, ended] = &mut tick[touched];
+            *all += stored;
+            match handed.get(&pair) {
+                Some(handed) => *missing += stored - handed,
+                None => *ended += stored,
+            }
+        }
+        self.ticks.push(tick);
+
+        let world = bed.app.world();
+        let met = pieces_met(bed, carried);
+        let graph = world.resource::<ContactGraph>();
+        let impulses = normal_impulses(graph);
+        for pair in graph.iter_active_touching() {
+            // A collider with no body takes no contact force.
+            let (Some(body1), Some(body2)) = (pair.body1, pair.body2) else {
+                continue;
+            };
+            let bodies = [body1, body2];
+            if !bodies.iter().any(|body| met.contains(body)) {
+                continue;
+            }
+            let loose = |&body: &Entity| world.get::<crate::debris::DebrisPiece>(body).is_some();
+            let touched = if bodies.contains(&bed.tank) {
+                2
+            } else {
+                usize::from(bodies.iter().all(loose))
+            };
+            let pair = [pair.collider1, pair.collider2];
+            self.stored.push((pair, touched, impulses[&pair]));
+        }
+    }
+
+    /// Prints the ticks read since the last line, and starts the next.
+    fn print(&mut self, over: &str, named: &dyn Fn(Value) -> Value) {
+        let ticks = std::mem::take(&mut self.ticks);
+        let mut line = json!({"over": over, "columns": ["stored", "missing", "ended"]});
+        for (k, touched) in Self::TOUCHED.into_iter().enumerate() {
+            let column = |of: usize| ticks.iter().map(move |tick| tick[k][of]);
+            line[touched] = json!({
+                "sum_ns": [0, 1, 2].map(|of| short(column(of).sum(), 1)),
+                "missing_max_ns": short(column(1).fold(0.0, f32::max), 1),
+                "per_tick_ns": (ticks.iter())
+                    .map(|tick| tick[k].map(|x| short(x, 1)))
+                    .collect::<Vec<_>>(),
+            });
+        }
+        println!("SHORTFALL {}", named(line));
+    }
+}
+
 /// One tick with no demand, the tank held awake: its rest timer starts again before it, as the
 /// belts' own Close restarts it. Returns the step as the hull took it.
 fn park_tick(bed: &mut Bed) -> HullStep {
@@ -1755,7 +1879,11 @@ fn park_case(heap: Option<(Heap, f32)>, label: &str, arm: Arm) -> bool {
     let mut belly = BTreeSet::new();
     let mut at_arm = Vec3::ZERO;
     let (mut rested, mut rule_rests) = (0, Value::Null);
+    let mut shortfall = None;
     for tick in 0..PARK_S * TICKS {
+        if tick == (PARK_S - SHAKE_S) * TICKS {
+            shortfall = Some(Shortfall::begin(&mut bed));
+        }
         if tick == PARK_SETTLE_S * TICKS {
             at_arm = bed.hull().position;
             // A piece that broke up within the second is no longer there to act on.
@@ -1796,6 +1924,9 @@ fn park_case(heap: Option<(Heap, f32)>, label: &str, arm: Arm) -> bool {
             }
         }
         let carried = carriers(&bed, &step);
+        if let Some(shortfall) = &mut shortfall {
+            shortfall.read(&mut bed, &carried);
+        }
         if ((PARK_SETTLE_S - 1) * TICKS..PARK_SETTLE_S * TICKS).contains(&tick) {
             belly.extend(under_belly(&bed, &carried));
         }
@@ -1875,14 +2006,16 @@ fn park_case(heap: Option<(Heap, f32)>, label: &str, arm: Arm) -> bool {
     let shakes = speed >= SHAKE_M_S;
     let line = json!({"speed_max_m_s": speed, "shakes": shakes});
     println!("PARKSHAKE {}", named(line));
+    let mut shortfall = shortfall.expect("the park outlasts the time before its last seconds");
+    shortfall.print("the last seconds of the park", &named);
     if shakes {
-        carry_case(&mut bed, &named);
+        carry_case(&mut bed, &mut shortfall, &named);
     }
     !belly.is_empty()
 }
 
 /// `CARRY_S` more of a shaking hull, tick by tick (the lines: module doc).
-fn carry_case(bed: &mut Bed, named: &dyn Fn(Value) -> Value) {
+fn carry_case(bed: &mut Bed, shortfall: &mut Shortfall, named: &dyn Fn(Value) -> Value) {
     use crate::track::contact::{LooseLoads, Step};
     let begin = bed.hull().position;
     let ke_begin = bed.kinetic_energy();
@@ -1893,6 +2026,7 @@ fn carry_case(bed: &mut Bed, named: &dyn Fn(Value) -> Value) {
         let step = park_tick(bed);
         bed.pieces = live_pieces(bed);
         let carried = carriers(bed, &step);
+        shortfall.read(bed, &carried);
         let fell = -bed.weight() * step.moved(step.centre).y;
         weight_work += fell;
         let world = bed.app.world();
@@ -1970,17 +2104,11 @@ fn carry_case(bed: &mut Bed, named: &dyn Fn(Value) -> Value) {
             "who_met_depth_up_along_pitch_wn_ws": rows,
         });
         println!("CARRY {}", named(line));
-        let mut pieces: Vec<Entity> = (carried.keys())
-            .filter(|(who, _)| who.starts_with(BELLY) || who.starts_with(STOP))
-            .filter_map(|(_, body)| *body)
-            .filter(|&body| world.get::<crate::debris::DebrisPiece>(body).is_some())
-            .collect();
-        pieces.sort_unstable();
-        pieces.dedup();
-        for piece in wedge_read(bed, tick, &pieces) {
+        for piece in wedge_read(bed, tick, &pieces_met(bed, &carried)) {
             println!("PIECE {}", named(json!({ "piece": piece })));
         }
     }
+    shortfall.print("the CARRY ticks", named);
     let n = (CARRY_S * TICKS) as f32;
     let by: serde_json::Map<String, Value> = (sums.into_iter())
         .map(|(who, (up, sum, [normal, surface]))| {
@@ -2025,10 +2153,8 @@ fn unrested(bed: &mut Bed) -> Vec<Entity> {
 /// Each of `pieces`, loose and awake, with its motion and every touching manifold in the hull's
 /// frame: the other collider's role, the normal into the piece, the deepest overlap, the solver's
 /// mean force on the piece over the step, and per point its two feature ids, overlap (mm), the
-/// normal impulse of its last substep (N s) and place. A point takes that impulse into the next
-/// step if the pair then holds the same ids, and starts with none if not
-/// (`avian_ext::contact_match`). The force is the collider pair's, repeated on each of its
-/// manifolds.
+/// normal impulse of its last substep (N s) and place. What becomes of that impulse in the next
+/// step: [`Shortfall`]. The force is the collider pair's, repeated on each of its manifolds.
 fn wedge_read(bed: &Bed, tick: usize, pieces: &[Entity]) -> Vec<Value> {
     let world = bed.app.world();
     let hull = bed.hull();
