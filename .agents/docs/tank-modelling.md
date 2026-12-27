@@ -123,7 +123,7 @@ Done once, with the Tiger. The present model is one more source to measure, and 
 
 - Crew, engine, gearbox and ammunition boxes may come over from the old model until the inside is made. Move them with the hull or the turret and cut them back where the measured hull is smaller.
 - Count the rays that get in on the old model too, with the same seeds. That is the yardstick for the new one.
-- A gun that swings in a port: turn it through the sheet's whole range in small steps and look for contact, as with the main gun and its recoil. If the port stops it sooner, the sheet's range is wrong or the port is.
+- A gun that swings in a port: turn it through the sheet's whole range in small steps and look for contact, as with the main gun and its recoil. If the port stops it sooner, the sheet's range is wrong or the port is. The hull under the gun needs no such search: the game reads off the model how high each part on the deck holds the barrel, so a part drawn too tall there costs the gun its depression.
 - Expect the drive to feel different. The Tiger's centre of mass rose from 0.88 to 1.13 m, and its turret's moment about the ring grew. Show the owner a drive before and after.
 
 ## Blender traps

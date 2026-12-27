@@ -5,6 +5,7 @@
 use bevy::prelude::*;
 use serde::Deserialize;
 
+use super::deck_stop::DeckStop;
 use super::model::{TankRoot, TankServos};
 use super::view::{ViewOf, ViewServo};
 use crate::damage::{
@@ -284,6 +285,14 @@ pub struct ServoCommand {
     pub target: f32,
 }
 
+/// On a gun's servo: what stands on the hull holds the barrel up, by the turn of the turret's servo.
+#[derive(Component, Clone)]
+pub(crate) struct OverDeck {
+    /// The slot of the servo that turns the gun over the hull.
+    pub(super) turret: usize,
+    pub(crate) stop: DeckStop,
+}
+
 /// Root-resident servo mechanism state. `drive_servos` writes fixed-step truth to the sim node;
 /// `interpolate_servos` blends `previous` to `current` only on its view node.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -312,6 +321,15 @@ impl ServoState {
     /// gunner sight to clamp how far the aim intent may lead the gun (the on-screen margin).
     pub fn current(&self) -> f32 {
         self.current
+    }
+
+    /// Lifts the servo to `lowest` (radians) if it stands under it, by a stop that takes up whatever
+    /// momentum it had downward.
+    fn stand_on(&mut self, lowest: f32) {
+        if self.current < lowest {
+            self.current = lowest;
+            self.velocity = self.velocity.max(0.0);
+        }
     }
 
     /// Canonical fixed-field order consumed by the passive divergence hash.
@@ -438,7 +456,8 @@ pub(crate) fn restore_servo_truth(
 }
 
 /// Each tank integrates its own slots from its own crew, modules and crank and this update's
-/// commands. An engine-powered mount reads the previous tick's EngineRpm: crank publication follows
+/// commands. Last, a gun over its own deck is held up by it, where the turret has just turned to.
+/// An engine-powered mount reads the previous tick's EngineRpm: crank publication follows
 /// driving physics, after this fixed-update reader. Tanks write only their own integrators (Bevy
 /// 0.20.1's `QueryParIter`); a tank's slots step in slot order.
 pub(crate) fn drive_servos(
@@ -449,6 +468,7 @@ pub(crate) fn drive_servos(
         &ServoSpec,
         &ServoRest,
         &ServoCommand,
+        Option<&OverDeck>,
         &ServoIndex,
         &TankRoot,
     )>,
@@ -517,11 +537,20 @@ pub(crate) fn drive_servos(
                 };
                 advance_servo(state, spec, command.target, motor_w, slew, dt);
             }
+            for &(_, slot, node) in servos {
+                let (.., deck, _, _) = nodes
+                    .get(node)
+                    .expect("gathered from this query in this update");
+                if let Some(deck) = deck {
+                    let turned = slot_state(states, deck.turret).current;
+                    states[slot].stand_on(deck.stop.lowest(turned));
+                }
+            }
         });
     // The sim node always carries fixed-step truth; smoothing writes the view tree only.
     nodes
         .par_iter_mut()
-        .for_each(|(_, mut transform, spec, rest, _, slot, root)| {
+        .for_each(|(_, mut transform, spec, rest, _, _, slot, root)| {
             // Replica sim nodes were restored before gameplay; only authority state advanced.
             if streamed.contains(root.0) {
                 return;
@@ -1267,6 +1296,63 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The barrel the player sees never sinks into the deck: with the gun sent under it, the turret's
+    /// turn carries the gun up and over, down to its own stop again past it, and a gun sent above the
+    /// deck goes there. Mutants: the deck read where the turret stood a tick before; a gun put on the
+    /// deck from above; a lifted gun that keeps its fall.
+    #[test]
+    fn the_deck_holds_the_gun_up_as_the_turret_turns() {
+        // Fixture mounts and deck (rad): a ridge over the gun's stop, highest with the turret at 0.5.
+        const STOP: f32 = -0.1;
+        let stop = DeckStop::test(|yaw| (-(yaw - 0.5).abs()).max(STOP));
+        let (mut world, root, turret, _) = powered_world(1.0);
+        world.entity_mut(root).insert(TankServos::for_count(2));
+        world
+            .entity_mut(turret)
+            .insert(ServoSpec::test_continuous(ServoRole::Yaw, 60.0));
+        let gun = world
+            .spawn((
+                Transform::default(),
+                ServoSpec::test_limited(ServoRole::Pitch, 20.0, STOP.to_degrees(), 20.0),
+                ServoRest(Quat::IDENTITY),
+                ServoCommand::default(),
+                OverDeck {
+                    turret: 0,
+                    stop: stop.clone(),
+                },
+                ServoIndex(1),
+                TankRoot(root),
+            ))
+            .id();
+        let mut settle = |yaw: f32, pitch: f32| {
+            world.get_mut::<ServoCommand>(turret).unwrap().target = yaw;
+            world.get_mut::<ServoCommand>(gun).unwrap().target = pitch;
+            let mut held_up = 0;
+            for tick in 0..300 {
+                world
+                    .resource_mut::<Time<()>>()
+                    .advance_by(Duration::from_secs_f32(DT));
+                world.run_system_once(drive_servos).unwrap();
+                let states = &world.get::<TankServos>(root).unwrap().states;
+                let (gun, deck) = (states[1], stop.lowest(states[0].current));
+                assert!(gun.current >= deck, "tick {tick}: {gun:?} under {deck}");
+                if gun.current == deck && deck > STOP {
+                    assert!(gun.velocity >= 0.0, "tick {tick}: {gun:?}");
+                    held_up += 1;
+                }
+            }
+            let gun = world.get::<TankServos>(root).unwrap().states[1].current;
+            (gun, held_up)
+        };
+
+        let (gun, held_up) = settle(1.2, 2.0 * STOP);
+        assert!((gun - STOP).abs() < 1e-6 && held_up > 3, "{gun}, {held_up}");
+        let (gun, _) = settle(0.5, 0.2);
+        assert!((gun - 0.2).abs() < 1e-6, "{gun}");
+        let (gun, _) = settle(0.5, 2.0 * STOP);
+        assert!((gun - stop.lowest(0.5)).abs() < 1e-5, "{gun}");
     }
 
     /// Travel refusals must quote the authored unit so an artist can repair the sheet directly.
