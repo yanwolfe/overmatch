@@ -157,8 +157,9 @@ fn sync_view_barrels(
 /// Reparent a launched turret's view subtree under its free simulation body.
 ///
 /// The free body is no longer part of ANY tank, which makes it no longer part of the view subject's
-/// body either: it becomes ordinary world geometry, drawn in every view like any other wreckage. Stated here rather than left to `render_policy`'s "no ancestor scope" default, because
-/// this is a claim about the turret and not about the absence of a parent.
+/// body either: it becomes ordinary world geometry, drawn in every view like any other wreckage.
+/// Stated here rather than left to `render_policy`'s "no ancestor scope" default, because this is a
+/// claim about the turret and not about the absence of a parent.
 ///
 /// A walk over a `Tank`'s descendants would lose track of the subtree the moment it escaped.
 fn detach_view_on_turret_launch(

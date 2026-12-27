@@ -61,10 +61,9 @@ start from where the gun stands.
 - The glass is the instrument's true field, drawn as a circle over nearly all of the view's *smaller*
   side, so every tank's glass is as large and a wider field shows as less magnification.
 - The player's own barrel is in the picture, beside the glass where the lens stands beside the gun. It
-  turns with the gun while the view leads, and recoils there. An eye that looks far off sees a near
-  thing soft, spread over the angle its pupil takes up from there, and a glass makes the pupil at the
-  lens as many times wider as it magnifies (`src/near_blur.rs`); nothing says that a barrel is to be
-  soft. Nothing nearer to the lens than `optic_near_m` is drawn, which leaves out the sight's own tube.
+  turns with the gun while the view leads, and recoils there. It is soft as anything so near is to an
+  eye that looks far off (`src/near_blur.rs` states the law); nothing says that a barrel is to be soft.
+  Nothing nearer to the lens than `optic_near_m` is drawn, which leaves out the sight's own tube.
 - A hollow copy of the mark stands where it is wanted and fades as the mark arrives; at a stop it
   stays, amber, with a bar on the side the gun cannot leave.
 

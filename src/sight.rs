@@ -139,8 +139,9 @@ fn toggle_sight(
 /// that has not even loaded yet) follows this one component.
 ///
 /// Runs every frame with no `run_if` and no ordering edge: control can move between tanks with no
-/// event of the view's (a multiplayer respawn), and a tank can appear at any time. `set_if_neq` makes the steady state a read of one component
-/// per tank and nothing downstream — `render_policy` only re-resolves the subtree on a CHANGE.
+/// event of the view's (a multiplayer respawn), and a tank can appear at any time. `set_if_neq` makes
+/// the steady state a read of one component per tank and nothing downstream: `render_policy` only
+/// re-resolves the subtree on a CHANGE.
 fn mark_view_subject_body(
     controlled: Query<Entity, With<Controlled>>,
     mut tanks: Query<(Entity, &mut VisualScope), With<Tank>>,

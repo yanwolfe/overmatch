@@ -13,15 +13,15 @@ import bevy_render::view::View;
 // their texture).
 override TILES_HIGH: f32;
 // Resolution: how many tiles a disc reaches at most. DERIVED: a tenth of the view's height, where a
-// 4x glass spreads what stands a hand's breadth before it; a wider disc is a haze all the same.
+// 4x glass spreads what stands 0.22 m before it, nearer than a sight draws (`optic_near_m`).
 const REACH_TILES: i32 = 6;
-// Resolution: how many places of its disc a pixel looks at: at the widest, one for every 14 pixels
-// across on 1080 lines, a tenth of the disc's radius.
+// Resolution: how many places of its disc a pixel looks at. DERIVED: they stand a quarter of the
+// disc's radius apart, 26 pixels at the widest on 1080 lines.
 const SAMPLES: i32 = 48;
 // Radians between one sample and the next on a sunflower's spiral, which covers a disc evenly.
 const GOLDEN_ANGLE: f32 = 2.39996323;
-// A disc this wide in radius (pixels) fills one pixel of the half picture: nearer to sharp than that
-// it would only lose detail.
+// Resolution: a disc this wide in radius (pixels) fills one pixel of the half picture: nearer to sharp
+// than that it would only lose detail.
 const SHARP: f32 = 1.0;
 
 struct Pupil {
@@ -59,6 +59,12 @@ fn reach(texel: vec2<i32>) -> f32 {
     let px_per_radian = view.main_pass_viewport.w / 2.0 * view.clip_from_view[1][1];
     let widest = f32(REACH_TILES) * tile_px();
     return min(pupil.width_m / 2.0 * per_metre * px_per_radian, widest);
+}
+
+// How far what spreads its light this wide counts as a near thing. It grows over one more pixel, so
+// that no line shows where the ground begins to be soft, on the ground or on a barrel before it.
+fn nearness(radius: f32) -> f32 {
+    return saturate(radius - SHARP);
 }
 
 @fragment
@@ -124,11 +130,11 @@ fn gather(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         }
         let own = reach(texel);
         let seen = textureLoad(colour, texel, 0).rgb;
-        if own <= SHARP {
-            behind += seen;
-            open += 1.0;
-        } else if own >= out {
-            let share = radius * radius / (own * own * f32(SAMPLES));
+        let near = nearness(own);
+        behind += seen * (1.0 - near);
+        open += 1.0 - near;
+        if own >= out {
+            let share = near * radius * radius / (own * own * f32(SAMPLES));
             light += seen * share;
             cover += share;
         }
@@ -139,18 +145,13 @@ fn gather(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let covered = min(cover, 1.0);
     let soft = vec4<f32>(light / cover * covered, covered);
 
-    let own = reach(here);
-    if own <= SHARP {
-        return soft;
-    }
-    // The near thing itself is in the view here. Through its soft edge shows what is seen beside it.
+    // Where a near thing itself is in the view, what is seen beside it shows through its soft edge.
     var through = light / cover;
     if open > 0.0 {
         through = behind / open;
     }
     let whole = vec4<f32>(soft.rgb + through * (1.0 - covered), 1.0);
-    // Comes in over one more pixel, so that no line shows where the ground begins to be soft.
-    return whole * saturate(own - SHARP);
+    return mix(soft, whole, nearness(reach(here)));
 }
 
 @fragment

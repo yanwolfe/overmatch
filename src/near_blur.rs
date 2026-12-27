@@ -294,7 +294,7 @@ fn soften(
     view: ViewQuery<(
         &ViewTarget,
         &Passes,
-        &ViewPrepassTextures,
+        Option<&ViewPrepassTextures>,
         &ViewUniformOffset,
         &DynamicUniformIndex<Pupil>,
     )>,
@@ -313,7 +313,7 @@ fn soften(
     let (Some(view), Some(pupil)) = (views.uniforms.binding(), pupils.uniforms().binding()) else {
         return; // The first frame's uniforms are not up yet.
     };
-    let depth = (prepass.depth_only_view())
+    let depth = (prepass.and_then(ViewPrepassTextures::depth_only_view))
         .expect("the player's camera copies its main pass's depth (`scene_depth::MainPassDepth`)");
 
     let layout = |step| cache.get_bind_group_layout(&NearBlur::layout(step, passes.multisampled));
