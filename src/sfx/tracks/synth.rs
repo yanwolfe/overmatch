@@ -42,6 +42,9 @@ pub(in crate::sfx) const FASTEST: usize = 2;
 const READ: usize = FASTEST * STEP + 2;
 /// Resolution: m/s. Slower than this nothing is heard to move, and the node rests.
 pub(in crate::sfx) const STILL: f32 = 0.01;
+/// Resolution: s. What is no longer heard goes over this long, and comes back as slowly: at once, it
+/// clicks.
+const FADES_S: f32 = 0.3;
 
 pub(super) type Clip = ArcGc<dyn SampleResource + Send + Sync>;
 
@@ -137,6 +140,8 @@ pub(in crate::sfx) struct TracksNode {
     pub weights: [f32; 4],
     /// The player sits in this tank.
     pub own: bool,
+    /// It is made at all: louder tanks have not taken its place.
+    pub heard: bool,
 }
 
 impl AudioNode for TracksNode {
@@ -320,6 +325,8 @@ struct Tracks {
     beside_links: [f32; 2],
     pieces: Pieces,
     belts: [Belt; 2],
+    /// How much of it is let through: all of it, 1, while it is heard.
+    fade: f32,
     rolls: f32,
     rolled_m: f64,
     weights: [f32; 4],
@@ -361,6 +368,7 @@ impl Tracks {
             beside_links: [outside.ground, outside.bumps]
                 .map(|(level_db, _)| db_to_amp(level_db.0 - outside.links.0.0)),
             belts,
+            fade: if node.heard { 1.0 } else { 0.0 },
             rolls: node.rolls,
             rolled_m: 0.0,
             weights: node.weights,
@@ -383,10 +391,33 @@ impl Tracks {
             },
             node,
         };
-        // A tank that comes into sight on the move does not pull away then.
-        tracks.belts_move.turned(tracks.fastest_belt(), law);
-        tracks.hull_moves.turned(tracks.rolls, law);
+        tracks.catch_up();
         tracks
+    }
+
+    /// What its tank did unheard is over: one that comes on the move does not pull away then.
+    fn catch_up(&mut self) {
+        for (belt, told) in self.belts.iter_mut().zip(self.node.belts) {
+            belt.mps = told;
+        }
+        (self.rolls, self.weights) = (self.node.rolls, self.node.weights);
+        self.belts_move.turned(self.fastest_belt(), self.law);
+        self.hull_moves.turned(self.rolls, self.law);
+    }
+
+    /// Lets through what is heard, and what comes or goes in part.
+    fn let_through(&mut self, frames: usize) {
+        let was = self.fade;
+        let by = frames as f32 / rate() / FADES_S;
+        self.fade = (was + if self.node.heard { by } else { -by }).clamp(0.0, 1.0);
+        if was.min(self.fade) == 1.0 {
+            return;
+        }
+        for port in &mut self.pieces.out {
+            for (n, sample) in port[..frames].iter_mut().enumerate() {
+                *sample *= was.lerp(self.fade, n as f32 / frames as f32);
+            }
+        }
     }
 
     fn fastest_belt(&self) -> f32 {
@@ -603,8 +634,11 @@ impl Tracks {
 }
 
 impl InSteps<PORTS> for Tracks {
-    /// Nothing moves, and what sounded last has died away.
+    /// Nothing moves, and what sounded last has died away; or it is not heard.
     fn rests(&self) -> bool {
+        if !self.node.heard && self.fade == 0.0 {
+            return true;
+        }
         let told = (self.node.belts.iter().map(|mps| mps.abs())).fold(self.node.rolls, f32::max);
         told < STILL
             && self.fastest_belt() < STILL
@@ -614,6 +648,9 @@ impl InSteps<PORTS> for Tracks {
     }
 
     fn step(&mut self, frames: usize) -> [[f32; STEP]; PORTS] {
+        if self.fade == 0.0 {
+            self.catch_up();
+        }
         self.pieces.out = [[0.0; STEP]; PORTS];
         self.pieces.kicks = [0.0; STEP];
         let follows = goes(frames, TOLD_FOLLOWS_S);
@@ -646,6 +683,7 @@ impl InSteps<PORTS> for Tracks {
                 (*right, *ground, *bump) = (*left, 0.0, 0.0);
             }
         }
+        self.let_through(frames);
         self.pieces.out
     }
 }
@@ -756,6 +794,7 @@ mod tests {
             rolls,
             weights: SMOOTH,
             own,
+            heard: true,
         };
         Tracks::new(node, mix())
     }
@@ -901,6 +940,34 @@ mod tests {
         let grounds = [ground(0.0), ground(100.0), ground(0.0), ground(0.0)];
         let blended = Ground::blended(&grounds, [0.5, 0.5, 0.0, 0.0]);
         assert_eq!(blended, ground(50.0));
+    }
+
+    /// Tracks that louder ones drown cost nothing, and come back as they run by then. Mutants: made
+    /// all the same, or a hull heard to settle long after it stopped.
+    #[test]
+    fn unheard_tracks_rest_and_come_back() {
+        let mut tracks = tracks([3.0; 2], 3.0, true, |recorded| {
+            (recorded.links, recorded.bumps) = (click(), click());
+        });
+        let mut told = |heard_now, mps| {
+            tracks.node.heard = heard_now;
+            (tracks.node.belts, tracks.node.rolls) = ([mps; 2], mps);
+            let wakes = !tracks.rests();
+            let [mut links, mut bumps] = [0.0_f32; 2];
+            for _ in 0..(rate() as usize / STEP) {
+                let ports = tracks.step(STEP);
+                links = links.max(loudest(&ports[LINKS[0]]));
+                bumps = bumps.max(loudest(&ports[BUMPS]));
+            }
+            (wakes, links > 0.0, bumps > 0.0, tracks.rests())
+        };
+        assert_eq!(told(true, 3.0), (true, true, false, false));
+        assert_eq!(told(false, 3.0), (true, true, false, true));
+        assert_eq!(told(false, 3.0), (false, false, false, true));
+        assert_eq!(told(true, 3.0), (true, true, false, false));
+        assert!(told(false, 0.0).3);
+        let (_, links, bumps, rests) = told(true, 0.0);
+        assert_eq!((links, bumps, rests), (false, false, true));
     }
 
     /// The crew feel each link through the hull.

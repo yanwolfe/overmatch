@@ -57,7 +57,8 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 - A shoe's mass makes it sound deeper, and of a belt's shoes the lighter knock softer: the T-34-85's plain ones between its horned ones.
 - Pins squeak as on a dry night, for no rain falls in the game; on the owner's page, in rain, less than a third as many did.
 - The game's grounds are natural, so the page's paved road, where links clunk most, has none here.
-- Another's tank is one sound with no shake in it, as with engines. Its links are single ones however far off it is: COST
+- Another's tank is one sound with no shake in it, as with engines.
+- **The eight loudest are heard**, by speed and nearness, the player's own always among them; the others fade out and cost nothing. One running gear at 14 m/s takes 0.6 to 0.8 % of the sound thread's time (MEASURED on hosted machines of all three systems), and a battle's thirty together took over a fifth. One more sound for the drowned ones together is the next step if a big attack sounds thin.
 
 ## The gun's numbers
 

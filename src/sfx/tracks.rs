@@ -4,7 +4,7 @@
 
 use avian3d::prelude::LinearVelocity;
 use bevy::prelude::*;
-use bevy_seedling::prelude::{AudioSample, SpatialBasicNode};
+use bevy_seedling::prelude::{AudioSample, SpatialBasicNode, SpatialListener3D};
 use firewheel::collector::ArcGc;
 
 use super::clips::{Clips, Takes};
@@ -23,6 +23,10 @@ use crate::vfx::ViewRng;
 pub(super) mod synth;
 
 use synth::{Ground, Make, Recorded, TracksNode};
+
+/// Resolution: running gears at once, the loudest around the player, a bound on what they cost: at top
+/// speed some 5 % of the sound thread's time (DERIVED from what one takes).
+const LOUDEST: usize = 8;
 
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(
@@ -116,6 +120,7 @@ fn fit(
             rolls: 0.0,
             weights: [0.0; 4],
             own: false,
+            heard: false,
         };
         let place = SpatialBasicNode {
             downmix: false,
@@ -136,9 +141,10 @@ fn behind_the_first(stations: &[RoadStation]) -> Vec<f32> {
         .collect()
 }
 
-/// Every running gear sounds as its tank moves, by the view's own clock.
+/// The [`LOUDEST`] running gears sound as their tanks move, by the view's own clock.
 fn follow(
     field: Res<GroundField>,
+    ears: Query<&GlobalTransform, With<SpatialListener3D>>,
     tanks: Query<(
         &TrackDrive,
         &LinearVelocity,
@@ -148,6 +154,7 @@ fn follow(
     )>,
     mut nodes: Query<&mut TracksNode>,
 ) {
+    let mut loudness = Vec::new();
     for (drive, hull, at, stands, own) in &tanks {
         let mut node = nodes.get_mut(stands.node).expect(GOES_ALONG);
         let [left, right] = drive.sides.map(|side| side.speed);
@@ -158,6 +165,16 @@ fn follow(
         node.rolls = along.length().max(0.5 * (left - right).abs());
         node.weights = field.weights_at(at.translation().xz()).to_array();
         node.own = own;
+        // Near enough: the mix's levels grow about as the speed, and fall about as the distance.
+        let ears = (ears.single()).expect("the player's camera wears the one pair of ears");
+        let off_m = at.translation().distance(ears.translation());
+        let fastest = left.abs().max(right.abs()).max(node.rolls);
+        let loud = fastest / off_m.max(mix().engine.near_m.0.0);
+        loudness.push((if own { f32::INFINITY } else { loud }, stands.node));
+    }
+    loudness.sort_by(|(one, _), (other, _)| other.total_cmp(one));
+    for (place, (_, node)) in loudness.into_iter().enumerate() {
+        nodes.get_mut(node).expect(GOES_ALONG).heard = place < LOUDEST;
     }
 }
 
@@ -191,6 +208,11 @@ mod tests {
         });
         (studio.app).insert_resource(GroundField::unpainted(&GroundTypes::load_shipped()));
         studio.app.insert_resource(ViewRng::seeded(7));
+        let tank = tank(&mut studio, at);
+        (studio, tank)
+    }
+
+    fn tank(studio: &mut Studio, at: Vec3) -> Entity {
         let world = studio.app.world_mut();
         let kind = world.resource::<Lineup>().kinds().next().unwrap().share();
         let gearbox = TankTransmission::from_spec(kind.drivetrain().trans());
@@ -203,8 +225,8 @@ mod tests {
                 Transform::from_translation(at),
             ))
             .id();
-        drive(&mut studio, tank, [5.0; 2]);
-        (studio, tank)
+        drive(studio, tank, [5.0; 2]);
+        tank
     }
 
     fn drive(studio: &mut Studio, tank: Entity, belts: [f32; 2]) {
@@ -267,6 +289,32 @@ mod tests {
         studio.app.world_mut().entity_mut(tank).insert(Controlled);
         studio.app.update();
         assert!(node(&mut studio).own);
+    }
+
+    /// Of a battle's tanks the player hears the loudest, and their own even as it pulls away. Mutants:
+    /// all of them, the nearest whatever their speed, or their own left out while it stands.
+    #[test]
+    fn the_loudest_tracks_are_heard() {
+        let (mut studio, own) = battle(Vec3::ZERO);
+        studio.app.world_mut().entity_mut(own).insert(Controlled);
+        drive(&mut studio, own, [0.0; 2]);
+        let others: Vec<_> = (1..=LOUDEST)
+            .map(|n| tank(&mut studio, Vec3::X * 20.0 * n as f32))
+            .collect();
+        // A tank has its place from its second frame on.
+        studio.app.update();
+        let heard = |studio: &mut Studio| -> Vec<bool> {
+            studio.app.update();
+            let world = studio.app.world();
+            (std::iter::once(&own).chain(&others))
+                .map(|tank| world.get::<Stands<TracksNode>>(*tank).unwrap().node)
+                .map(|node| world.get::<TracksNode>(node).unwrap().heard)
+                .collect()
+        };
+        let but = |unheard: usize| -> Vec<bool> { (0..=LOUDEST).map(|n| n != unheard).collect() };
+        assert_eq!(heard(&mut studio), but(LOUDEST));
+        drive(&mut studio, others[LOUDEST - 1], [14.0; 2]);
+        assert_eq!(heard(&mut studio), but(LOUDEST - 1));
     }
 
     /// Each recording comes to the sound it is of: swapped, a squeak is a clod. Mutants: two banks
