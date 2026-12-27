@@ -4,7 +4,7 @@
 //! components ([`super::schema::Bond::Attached`]) and each foundation anchor; the list says what
 //! that kind holds by, as the
 //! fracture laws read it ([`Bond`]): the seam of a substance (`materials.ron` owns those numbers),
-//! a seam the list states with its sources, or a rest. Each foundation declares its attachment
+//! a share of a section of grained wood, a seam the list states with its sources, or a rest. Each foundation declares its attachment
 //! independently of the joints between parts.
 //!
 //! Embedded in the build as `materials.ron` is, and parsed once ([`Attachments::shipped_static`]).
@@ -39,6 +39,10 @@ enum Row {
         fracture_energy_j_per_m2: Sourced<f64>,
         shear_cohesion_pa: Sourced<f64>,
         shear_fracture_energy_j_per_m2: Sourced<f64>,
+    },
+    Union {
+        substance: String,
+        strength_share: Sourced<f64>,
     },
     Resting,
     RootPlate {
@@ -120,7 +124,7 @@ impl Attachments {
     fn from_ron(text: &str, registry: &SubstanceRegistry) -> Result<Self, String> {
         let KeyedMap(rows) = ron::from_str::<KeyedMap<Row>>(text).map_err(|err| {
             format!(
-                "{err} — in {ATTACHMENTS_PATH}, declare Seam, Resting, RootPlate, or Stated with sourced normal/shear stiffness, strengths and fracture work; every required field must name its source"
+                "{err} — in {ATTACHMENTS_PATH}, declare Seam, Union, Resting, RootPlate, or Stated with sourced normal/shear stiffness, strengths and fracture work; every required field must name its source"
             )
         })?;
         let kinds = rows
@@ -136,19 +140,44 @@ impl Attachments {
                         ))
                     }
                 };
+                let material = |substance: &str| {
+                    Material::of(registry, substance)
+                        .map_err(|err| format!("kind {name:?}: {err}"))?
+                        .ok_or_else(|| {
+                            format!(
+                                "kind {name:?} takes the seam of {substance:?}, whose \
+                                 materials.ron row states no bulk facts: name a substance \
+                                 that states a seam, or state the kind's opening and shear facts"
+                            )
+                        })
+                };
                 let kind = match row {
-                    Row::Seam(substance) => Kind::Joint(Bond::Bonded(
-                        Material::of(registry, &substance)
-                            .map_err(|err| format!("kind {name:?}: {err}"))?
-                            .ok_or_else(|| {
-                                format!(
-                                    "kind {name:?} takes the seam of {substance:?}, whose \
-                                     materials.ron row states no bulk facts: name a substance \
-                                     that states a seam, or state the kind's opening and shear facts"
-                                )
-                            })?
-                            .seam,
-                    )),
+                    Row::Seam(substance) => Kind::Joint(Bond::Bonded(material(&substance)?.seam)),
+                    Row::Union {
+                        substance,
+                        strength_share: Sourced(share),
+                    } => {
+                        let share = positive("strength_share", share)?;
+                        if share > 1.0 {
+                            return Err(format!(
+                                "kind {name:?} in {ATTACHMENTS_PATH}: strength_share {share} lies \
+                                 above 1: a union holds at most what its wood does; author its \
+                                 strength over its limb's"
+                            ));
+                        }
+                        let section = material(&substance)?.section().ok_or_else(|| {
+                            format!(
+                                "kind {name:?} in {ATTACHMENTS_PATH} is a union of {substance:?}, \
+                                 whose materials.ron row bears by no grain: name a grained wood, or \
+                                 author its bulk.along_grain_* with their sources"
+                            )
+                        })?;
+                        Kind::Joint(Bond::Bonded(Seam {
+                            tensile: section.tensile * share,
+                            bending: section.bending * share,
+                            ..section
+                        }))
+                    }
                     Row::Stated {
                         normal_stiffness_n_per_m3: Sourced(normal),
                         shear_stiffness_n_per_m3: Sourced(slip),
@@ -314,6 +343,23 @@ mod tests {
                         .expect("a declared seam has bulk facts")
                         .seam,
                 )),
+                Row::Union {
+                    substance,
+                    strength_share: Sourced(share),
+                } => {
+                    let bulk = registry().hard(&substance).unwrap().bulk.unwrap();
+                    let along = bulk.along_grain.expect("a union is of grained wood");
+                    Kind::Joint(Bond::Bonded(Seam {
+                        fixing: None,
+                        tensile: along.tensile_strength as f32 * share as f32,
+                        bending: along.bending_strength as f32 * share as f32,
+                        fracture_energy: along.fracture_energy as f32,
+                        shear: Shear {
+                            cohesion: bulk.shear_cohesion.unwrap() as f32,
+                            energy: bulk.shear_fracture_energy.unwrap() as f32,
+                        },
+                    }))
+                }
                 Row::Stated {
                     normal_stiffness_n_per_m3: Sourced(normal),
                     shear_stiffness_n_per_m3: Sourced(slip),
@@ -361,6 +407,61 @@ mod tests {
                     assert!(list.bond(&name).is_err(), "{name}");
                 }
             }
+        }
+    }
+
+    /// A TREE STANDS BECAUSE EACH LIMB'S UNION BEARS THE LIMB, and a limb no tree carries falls: of
+    /// every shipped union's wood, a level limb 8 m long and 0.3 m thick holds its own weight and one
+    /// of 30 m does not. DERIVED: a uniform round limb of length `L` and thickness `d` bends its foot
+    /// at `ρ g L² (π d² / 8) / (π d³ / 32) = 4 ρ g L² / d`; its own taper and lean only lower that.
+    /// A unit slip in a row (MPa read as kPa, the seam across the grain read for the one along it)
+    /// falls outside the range. Fixture sizes.
+    #[test]
+    fn a_union_bears_a_limb_of_believable_length() {
+        const THICK: f32 = 0.3;
+        let KeyedMap(rows) =
+            crate::provenance::from_shipped_str::<KeyedMap<Row>>(ATTACHMENTS_PATH, ATTACHMENTS_RON)
+                .unwrap();
+        let mut unions = 0;
+        for (name, row) in rows {
+            let Row::Union { substance, .. } = row else {
+                continue;
+            };
+            unions += 1;
+            let Bond::Bonded(seam) = Attachments::shipped_static().bond(&name).unwrap() else {
+                panic!("{name}: a union is bonded");
+            };
+            let density = registry().hard(&substance).unwrap().bulk.unwrap().density as f32;
+            let foot = |length: f32| 4.0 * density * gravity_mps2() * length * length / THICK;
+            assert!(foot(8.0) < seam.bending, "{name} drops an 8 m limb");
+            assert!(foot(30.0) > seam.bending, "{name} bears a 30 m limb");
+        }
+        assert!(unions > 0, "the premise: the shipped list holds a union");
+    }
+
+    /// A union reads its substance's facts along the grain, so a substance with none, and a share
+    /// that is no share, are refused at load, naming the fix. Fixture rows over shipped substances.
+    #[test]
+    fn a_union_of_ungrained_matter_or_past_its_wood_is_refused() {
+        let row = |substance: &str, share: &str| {
+            format!(
+                "{{\"fixture\": Union(substance: \"{substance}\", strength_share: ({share}, \
+                 Fixture(\"fixture\")))}}"
+            )
+        };
+        Attachments::from_ron(&row("Wood", "1.0"), registry()).unwrap();
+        for (substance, share, fix) in [
+            ("Brick", "0.5", "along_grain_"),
+            ("RHA", "0.5", "no bulk facts"),
+            ("Wood", "1.01", "at most what its wood does"),
+            ("Wood", "0.0", "strength_share"),
+            ("Wood", "NaN", "strength_share"),
+        ] {
+            let error = Attachments::from_ron(&row(substance, share), registry()).unwrap_err();
+            assert!(
+                error.contains("fixture") && error.contains(fix),
+                "{substance} {share}: {error}"
+            );
         }
     }
 
