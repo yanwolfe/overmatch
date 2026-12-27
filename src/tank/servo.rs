@@ -1311,7 +1311,7 @@ mod tests {
         world.entity_mut(root).insert(TankServos::for_count(2));
         world
             .entity_mut(turret)
-            .insert(ServoSpec::test_continuous(ServoRole::Yaw, 60.0));
+            .insert(ServoSpec::test_continuous(ServoRole::Yaw, 30.0));
         let gun = world
             .spawn((
                 Transform::default(),

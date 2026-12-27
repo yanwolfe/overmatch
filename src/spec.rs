@@ -1453,6 +1453,10 @@ pub struct TankSpec {
     /// collision role, and a node listed here alone is shadow-only and collides with nothing.
     /// Required; `[]` is a tank whose drawn geometry casts its own shadow at every range.
     pub shadow_proxies: Vec<String>,
+    /// Drawn parts of the hull that bend, by node name: the gun goes through where one stands, as a
+    /// barrel pushes a whip aerial aside, and comes to rest on every other (`tank::DeckStop`).
+    /// Required; `[]` is a hull with nothing on it that bends.
+    pub flexible: Vec<String>,
     /// Roadwheel stations in wire-slot order. Explicit, replacing the `Wheel_{L,R}_{n}` pattern.
     pub roadwheels: Vec<RoadwheelSpec>,
     /// Weapons keyed by logical name — the **source of truth** for the tank's armament. Each names
@@ -1485,6 +1489,8 @@ pub enum NodeRole {
     /// A shadow proxy — a caster standing in for its parent's drawn geometry at range, never
     /// armour.
     ShadowProxy,
+    /// A drawn part that bends out of the gun's way.
+    Flexible,
     /// A roadwheel station, which carries its own wheel mesh.
     Roadwheel,
     /// A shoe the belt repeats, or one of its pin markers.
@@ -1516,7 +1522,7 @@ impl NodeRole {
     pub(crate) fn rigid_pose(self) -> bool {
         match self {
             Self::Servo | Self::Roadwheel | Self::Shoe | Self::Weapon | Self::Assembly => true,
-            Self::Volume | Self::Collider | Self::ShadowProxy => false,
+            Self::Volume | Self::Collider | Self::ShadowProxy | Self::Flexible => false,
         }
     }
 }
@@ -1853,9 +1859,9 @@ impl TankSpec {
         fn at(role: NodeRole, node: &str, field: String) -> NodeReference<'_> {
             NodeReference { role, node, field }
         }
-        // `servos` and `volumes` are keyed BY the node name and `colliders` and `shadow_proxies`
-        // are lists of them, so the field alone names the entry; the rest hold the name inside a
-        // keyed or indexed one.
+        // `servos` and `volumes` are keyed BY the node name and `colliders`, `shadow_proxies` and
+        // `flexible` are lists of them, so the field alone names the entry; the rest hold the name
+        // inside a keyed or indexed one.
         references.extend(
             self.servos
                 .keys()
@@ -1875,6 +1881,11 @@ impl TankSpec {
             self.shadow_proxies
                 .iter()
                 .map(|node| at(NodeRole::ShadowProxy, node, "shadow_proxies".to_owned())),
+        );
+        references.extend(
+            self.flexible
+                .iter()
+                .map(|node| at(NodeRole::Flexible, node, "flexible".to_owned())),
         );
         references.extend(self.roadwheels.iter().enumerate().map(|(index, wheel)| {
             at(
@@ -2430,6 +2441,7 @@ TankSpec(
     },
     colliders: [(node: "Hull_Collider", substance: "RHA")],
     shadow_proxies: [],
+    flexible: [],
     roadwheels: [
         (node: "Wheel_L_0", side: Left, spin_inertia_kgm2: (8.0, Fixture("fixture station")), tread: (radius: 0.4, spans: [(-0.1, 0.1)])),
         (node: "Wheel_R_0", side: Right, spin_inertia_kgm2: (8.0, Fixture("fixture station")), tread: (radius: 0.4, spans: [(-0.1, 0.1)])),
@@ -3663,6 +3675,7 @@ TankSpec(
             ),
             ("neutral_hold", "neutral_hold: None,", ""),
             ("shadow_proxies", "shadow_proxies: [],", ""),
+            ("flexible", "flexible: [],", ""),
             (
                 "capabilities",
                 "capabilities: { Drive: [Engine, Transmission] },",

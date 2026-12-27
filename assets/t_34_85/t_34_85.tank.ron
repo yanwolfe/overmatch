@@ -244,6 +244,7 @@ TankSpec(
         (node: "Turret_Collider", substance: "RHA"),
     ],
     shadow_proxies: ["Hull_Collider", "Turret_Collider", "Main_Gun_Barrel_Shadow"],
+    flexible: [],
     // Front to rear; the order is the wheels' wire slots. The spans are the tyres' flat tread: each is
     // 150 mm wide, its shoulders bevelled.
     roadwheels: [

@@ -23,7 +23,7 @@ mod spawn;
 mod template;
 mod view;
 
-pub(crate) use deck_stop::{Barrel, DeckStop};
+pub(crate) use deck_stop::{Barrel, DeckStop, Overtopped};
 pub use gunner::GunnerView;
 pub(crate) use integrity::authored_attachment;
 pub use loading::{WeaponGate, WeaponGateState};

@@ -21,36 +21,50 @@ const STEP_M: f32 = 0.03;
 #[derive(Clone)]
 pub(crate) struct DeckStop(Arc<[f32]>);
 
+/// A part of the hull in the gun's way at the turn `yaw` (radians), too tall to raise the gun over.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Overtopped<N> {
+    pub(crate) part: N,
+    pub(crate) yaw: f32,
+}
+
 impl DeckStop {
-    /// `parts` are the surfaces of the things on the hull, in the yaw servo's rest frame; `travel` is
-    /// the pitch servo's own.
-    ///
-    /// A part the gun cannot be raised over stops nothing: a whip aerial gives way to the barrel.
-    pub(crate) fn new(
+    /// `parts` are the names and the surfaces of the things on the hull, in the yaw servo's rest
+    /// frame; `travel` is the pitch servo's own.
+    pub(crate) fn new<N>(
         barrel: &Barrel,
         travel: RangeInclusive<f32>,
-        parts: impl Iterator<Item = Vec<[Vec3; 3]>>,
-    ) -> Self {
+        parts: impl Iterator<Item = (N, Vec<[Vec3; 3]>)>,
+    ) -> Result<Self, Overtopped<N>> {
         let mut lowest = vec![*travel.start(); TURNS];
-        for part in parts {
-            let mut rests = [*travel.start(); TURNS];
-            for triangle in part {
-                if barrel.passes_over(triangle, *travel.start()) {
+        for (part, surface) in parts {
+            for triangle in surface {
+                let top = triangle
+                    .map(|corner| corner.y)
+                    .into_iter()
+                    .fold(f32::MIN, f32::max);
+                let farthest =
+                    (triangle.map(|corner| corner.xz().length()).into_iter()).fold(0.0, f32::max);
+                if top < barrel.clears(farthest, *travel.start()) {
                     continue;
                 }
                 for_points(triangle, |point| {
-                    barrel.for_rests(point, |turn, pitch| {
-                        rests[turn] = rests[turn].max(pitch);
-                    });
+                    // Most points of a triangle that reaches into the gun's way do not.
+                    if point.y >= barrel.clears(point.xz().length(), *travel.start()) {
+                        barrel.for_rests(point, |turn, pitch| {
+                            lowest[turn] = lowest[turn].max(pitch);
+                        });
+                    }
                 });
             }
-            for (lowest, rest) in lowest.iter_mut().zip(rests) {
-                if travel.contains(&rest) {
-                    *lowest = lowest.max(rest);
-                }
+            if let Some(turn) = lowest.iter().position(|rest| rest > travel.end()) {
+                return Err(Overtopped {
+                    part,
+                    yaw: turn as f32 * TURN,
+                });
             }
         }
-        Self(lowest.into())
+        Ok(Self(lowest.into()))
     }
 
     /// The lowest pitch with the turret turned to `yaw`, an angle that may count whole turns.
@@ -109,20 +123,12 @@ impl Barrel {
         }
     }
 
-    /// Whether the barrel, no lower than the pitch `lowest`, passes over all of `triangle` at every
-    /// turn, by a bound that costs less than its points.
-    fn passes_over(&self, triangle: [Vec3; 3], lowest: f32) -> bool {
-        let top = triangle
-            .map(|corner| corner.y)
-            .into_iter()
-            .fold(f32::MIN, f32::max);
-        let farthest = triangle
-            .map(|corner| corner.xz().length())
-            .into_iter()
-            .fold(0.0, f32::max);
-        let ahead = (farthest + self.pivot.z).max(0.0);
+    /// A height the barrel, no lower than the pitch `lowest`, stays above as far as `out` from the
+    /// turret's axis, at every turn: a bound that costs less than working out where it rests.
+    fn clears(&self, out: f32, lowest: f32) -> f32 {
+        let ahead = (out + self.pivot.z).max(0.0);
         let hangs = (self.thickest - self.bore.y).max(0.0) / lowest.cos();
-        top < self.pivot.y + ahead * lowest.min(0.0).tan() - hangs
+        self.pivot.y + ahead * lowest.min(0.0).tan() - hangs
     }
 
     /// Visits each turn at which the barrel, lowered far enough, comes to rest on `point` of the yaw
@@ -157,14 +163,21 @@ impl Barrel {
     }
 }
 
-/// Visits points of `triangle` no farther than [`STEP_M`] apart, its corners among them.
+/// Visits points of the triangle no farther than [`STEP_M`] apart, its corners among them, in rows
+/// along its shortest side: a barrel's long slivers would take twenty times as many along another.
 fn for_points([a, b, c]: [Vec3; 3], mut visit: impl FnMut(Vec3)) {
-    let longest = a.distance(b).max(b.distance(c)).max(c.distance(a));
-    let steps = (longest / STEP_M).ceil().max(1.0) as usize;
-    for i in 0..=steps {
-        for j in 0..=steps - i {
-            let [i, j] = [i, j].map(|step| step as f32 / steps as f32);
-            visit(a + (b - a) * i + (c - a) * j);
+    let [apex, from, to] = [[a, b, c], [b, c, a], [c, a, b]]
+        .into_iter()
+        .min_by(|[_, a, b], [_, c, d]| a.distance(*b).total_cmp(&c.distance(*d)))
+        .expect("a triangle has three sides");
+    let longest = apex.distance(from).max(apex.distance(to));
+    let rows = (longest / STEP_M).ceil().max(1.0);
+    for row in 0..=rows as usize {
+        let share = row as f32 / rows;
+        let (from, to) = (apex.lerp(from, share), apex.lerp(to, share));
+        let steps = (from.distance(to) / STEP_M).ceil();
+        for step in 0..=steps as usize {
+            visit(from.lerp(to, step as f32 / steps.max(1.0)));
         }
     }
 }
@@ -207,9 +220,9 @@ mod tests {
         Barrel::new(PIVOT, BORE, slivers)
     }
 
-    /// A ridge from `from` to `to`, as a triangle with no width.
-    fn ridge(from: Vec3, to: Vec3) -> Vec<[Vec3; 3]> {
-        vec![[from, to, to]]
+    /// A ridge from `from` to `to`, as a named triangle with no width.
+    fn ridge(name: &str, [from, to]: [Vec3; 2]) -> (&str, Vec<[Vec3; 3]>) {
+        (name, vec![[from, to, to]])
     }
 
     /// How deep `point` stands in the barrel laid at `yaw` and `pitch`, worked from the bore's line
@@ -228,28 +241,32 @@ mod tests {
     /// clears the ridges, and where the hull holds it up, it touches one.
     ///
     /// Mutants: the pivot's or the bore's place left out or on the wrong side, a turn the wrong way
-    /// round, one thickness for the whole barrel, a part's points read at its corners only.
+    /// round, one thickness for the whole barrel, a part's points read at its corners only, a bound
+    /// that forgets how far the barrel hangs under its bore.
     #[test]
     fn a_lowered_barrel_comes_to_rest_on_what_stands_under_it() {
         /// Slack (m): what two steps of the turret, a step along the surface and a step along the
         /// barrel leave.
         const SLACK: f32 = 0.004;
-        // Fixture ridges behind the turret: one across, high and near; one along, low and far.
-        let across = [Vec3::new(-0.9, 0.2, 2.2), Vec3::new(0.3, 0.3, 2.2)];
-        let along = [Vec3::new(1.2, 0.12, 1.9), Vec3::new(1.4, 0.05, 3.1)];
+        // Fixture ridges behind the turret: one across, high and near; one along, low and far; and one
+        // that only the thick muzzle touches, under the bore's own lowest line.
+        let ridges = [
+            [Vec3::new(-0.9, 0.2, 2.2), Vec3::new(0.3, 0.3, 2.2)],
+            [Vec3::new(1.2, 0.12, 1.9), Vec3::new(1.4, 0.05, 3.1)],
+            [Vec3::new(-3.0, -0.1, 1.9), Vec3::new(-2.9, -0.1, 2.05)],
+        ];
         let stop = DeckStop::new(
             &barrel(),
             TRAVEL,
-            [across, along]
-                .into_iter()
-                .map(|[from, to]| ridge(from, to)),
-        );
+            ridges.map(|at| ridge("ridge", at)).into_iter(),
+        )
+        .expect("the gun can be raised over each ridge");
 
         let (mut held, mut free) = (0, 0);
         for turn in 0..TURNS {
             let yaw = turn as f32 * TURN;
             let pitch = stop.lowest(yaw);
-            let deepest = [across, along]
+            let deepest = ridges
                 .into_iter()
                 .flat_map(|[from, to]| (0..=400).map(move |i| from.lerp(to, i as f32 / 400.0)))
                 .map(|point| depth(point, yaw, pitch))
@@ -265,15 +282,20 @@ mod tests {
         assert!(held > 60 && free > TURNS / 2, "{held} held, {free} free");
     }
 
-    /// The gun is laid over the deck beside a whip aerial as if it were not there: a part that no
-    /// raising clears would otherwise hold the gun at its highest.
+    /// A part the gun cannot be raised over would otherwise be passed through, or hold the gun at its
+    /// highest, with nobody told: the sheet hears which part it is, and where. Mutants: such a part
+    /// left out in silence; the turn of another part.
     #[test]
-    fn a_part_the_gun_cannot_be_raised_over_gives_way() {
-        let foot = Vec3::new(0.0, 0.2, 2.0);
-        let aerial = ridge(foot, foot + 2.0 * Vec3::Y);
-        let stop = DeckStop::new(&barrel(), TRAVEL, [aerial].into_iter());
-        for turn in 0..TURNS {
-            assert_eq!(stop.lowest(turn as f32 * TURN), *TRAVEL.start());
-        }
+    fn a_part_the_gun_cannot_be_raised_over_is_refused() {
+        let low = ridge("low", [Vec3::new(-0.9, 0.2, 2.2), Vec3::new(0.3, 0.3, 2.2)]);
+        let foot = Vec3::new(2.0, 0.2, 0.0);
+        let tall = ridge("tall", [foot, foot + 2.0 * Vec3::Y]);
+        let refused = DeckStop::new(&barrel(), TRAVEL, [low, tall].into_iter())
+            .err()
+            .expect("two metres stand above the gun's highest");
+        assert_eq!(refused.part, "tall");
+        // On the turret's right, a quarter turn clockwise.
+        let off = refused.yaw - 0.75 * TAU;
+        assert!(off.abs() < 0.1, "found {off} rad off the part");
     }
 }

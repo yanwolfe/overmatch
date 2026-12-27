@@ -1497,8 +1497,9 @@ inertia: it holds at once and otherwise keeps its kinematic, operator-scaled han
 
 The Gunner's gun also comes to rest on its own hull (#543). The sheet's lower stop is the mounting's,
 the same all round; how much higher the barrel is held at each turn of the turret is read off the
-model at load (`tank::DeckStop`), from everything drawn on the hull. **DERIVED** on the Tiger: held
-3.4 to 7.7 degrees down over its rear corners, where the sheet allows 8, by its air cleaners, their
+model at load (`tank::DeckStop`), from everything drawn on the hull but what the sheet says bends (the
+Tiger's whip aerial); any other part too tall to raise the gun over is refused. **DERIVED** on the
+Tiger: held 3.3 to 7.9 degrees down over its rear corners, where the sheet allows 8, by its air cleaners, their
 hoses and the exhausts; the T-34-85 clears its deck all round. The gun stands on the deck while the
 turret turns, so it is carried up and over: the turret is never stopped by it. Rejected: a table in
 the sheet, a second copy of the shape that goes stale with it; and a gun raised ahead of the deck by

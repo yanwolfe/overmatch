@@ -15,7 +15,7 @@ use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 use crate::kind::Kind;
 use crate::spec::{NodeReference, NodeRole, TankSpec, Trigger};
 use crate::substances::{Matter, SubstanceRegistry};
-use crate::tank::{Barrel, DeckStop, Tank, TrackSide, rig_world_pose};
+use crate::tank::{Barrel, DeckStop, Overtopped, Tank, TrackSide, rig_world_pose};
 use crate::track::transmission::TransmissionParams;
 
 mod embedding;
@@ -1225,29 +1225,42 @@ fn capture_tank_geometry(
     if report::has_error(&findings) {
         return Err(sorted(findings));
     }
-    geometry.deck_stop = deck_stop(&document, &buffers, &geometry, spec);
+    match deck_stop(path, &document, &buffers, &geometry, spec) {
+        Ok(stop) => geometry.deck_stop = stop,
+        Err(refusal) => {
+            findings.push(refusal);
+            return Err(sorted(findings));
+        }
+    }
     Ok(geometry)
 }
 
 /// Where the Gunner's gun comes to rest on the hull, read off every surface drawn there: an air
 /// cleaner holds a barrel up though the sheet declares no volume for it.
 fn deck_stop(
+    path: &Path,
     document: &gltf::Document,
     buffers: &[Vec<u8>],
     geometry: &TankGeometry,
     spec: &TankSpec,
-) -> Option<DeckStop> {
-    let gunner = spec.gunner.as_ref()?;
+) -> Result<Option<DeckStop>, Finding> {
+    let Some(gunner) = &spec.gunner else {
+        return Ok(None); // Unarmed tooling sheets have no gun.
+    };
     let main = (spec.weapons.values())
         .find(|weapon| weapon.trigger == Trigger::Primary)
         .expect("the sheet's validate() pairs a gunner with a Primary weapon");
-    let recoiling = geometry.by_name[main.barrel.as_ref()?];
+    let Some(barrel) = &main.barrel else {
+        return Ok(None);
+    };
+    let recoiling = geometry.by_name[barrel];
     let [hull, yaw, pitch, muzzle] =
         ["Hull", &gunner.yaw, &gunner.pitch, &main.muzzle].map(|name| geometry.by_name[name]);
     let (min, max) = (spec.servos[&gunner.pitch].travel_limits())
         .expect("the gunner's gate refuses a gun that turns past the vertical");
-    let undrawn: HashSet<usize> = (spec.shadow_proxies.iter())
+    let passed_through: HashSet<usize> = (spec.shadow_proxies.iter())
         .chain(spec.colliders.iter().map(|collider| &collider.node))
+        .chain(&spec.flexible)
         .map(|name| geometry.by_name[name])
         .collect();
 
@@ -1277,29 +1290,45 @@ fn deck_stop(
                     Some(indices) => indices.into_u32().map(|index| index as usize).collect(),
                     None => (0..positions.len()).collect(),
                 };
-                (indices.chunks_exact(3))
-                    .map(|corners| [0, 1, 2].map(|corner| positions[corners[corner]]))
+                let (triangles, _) = indices.as_chunks::<3>();
+                (triangles.iter())
+                    .map(|corners| corners.map(|corner| positions[corner]))
                     .collect::<Vec<_>>()
             })
             .collect()
     };
-    let drawn: Vec<(usize, gltf::Mesh)> = document
+    let solid: Vec<(usize, gltf::Mesh)> = document
         .nodes()
         .filter_map(|node| Some((*geometry.by_name.get(&node_name(&node))?, node.mesh()?)))
-        .filter(|(index, _)| !undrawn.contains(index))
+        .filter(|(index, _)| !passed_through.contains(index))
         .collect();
 
     let barrel = Barrel::new(
         in_frame(yaw, geometry.nodes[pitch].root_position),
         in_frame(pitch, geometry.nodes[muzzle].root_position).xy(),
-        (drawn.iter())
+        (solid.iter())
             .filter(|(index, _)| under(*index, recoiling))
             .flat_map(|part| surface(part, pitch)),
     );
-    let on_the_hull = (drawn.iter())
+    let on_the_hull = (solid.iter())
         .filter(|&&(index, _)| under(index, hull) && !under(index, yaw))
-        .map(|part| surface(part, yaw));
-    Some(DeckStop::new(&barrel, min..=max, on_the_hull))
+        .map(|part| (part.0, surface(part, yaw)));
+    DeckStop::new(&barrel, min..=max, on_the_hull)
+        .map(Some)
+        .map_err(|Overtopped { part, yaw }| {
+            let part = &geometry.nodes[part].name;
+            Finding::new(
+                &L2_SPEC,
+                spec_subject_for(path).element("flexible"),
+                format!(
+                    "`{part}` stands in the main gun's way with the turret turned {:.0} degrees left, \
+                     too tall to raise the gun over",
+                    yaw.to_degrees()
+                ),
+                "name the node in `flexible` if the barrel pushes it aside; otherwise lower it on the \
+                 model, or raise the pitch servo's upper stop",
+            )
+        })
 }
 
 /// bevy_gltf's `node_name` rule, verbatim: every node ends up named.
@@ -1943,14 +1972,15 @@ mod tests {
     }
 
     /// What is only drawn holds the gun up too, where it stands on the hull: a box behind the turret
-    /// that no volume of the sheet names. What the gun turns with it, and a proxy nobody sees, hold up
-    /// nothing. Mutants: declared surfaces alone read; the turret's parts, or the proxies, read with
-    /// the hull's; a part or the gun read in another node's frame.
+    /// that no volume of the sheet names. What the gun turns with it, a proxy nobody sees and a part
+    /// that bends hold up nothing, and one too tall that is not said to bend is refused by name.
+    /// Mutants: declared surfaces alone read; the turret's parts, the proxies or the flexible parts
+    /// read with the hull's; a part or the gun read in another node's frame.
     #[test]
     fn a_drawn_part_of_the_hull_holds_the_gun_up() {
         let (mut nodes, sheet) = two_part_turret();
-        // Fixture: a square barrel 3 m long and 0.2 m thick, its pivot at `PIVOT`, and three things
-        // whose tops stand 0.1 m under that.
+        // Fixture: a square barrel 3 m long and 0.2 m thick, its pivot at `PIVOT`, three things whose
+        // tops stand 0.1 m under that, and a rod ahead that stands far over it.
         const PIVOT: [f32; 3] = [2.0, 30.0, 1.0];
         for node in &mut nodes {
             match node.name.as_str() {
@@ -1974,6 +2004,11 @@ mod tests {
                 .child_of("Hull")
                 .at([1.5, 28.9, 2.5])
                 .holding(boxed(ART, [0.0; 3])),
+            Node::new("Rod")
+                .child_of("Hull")
+                .at([1.9, 29.0, -1.0])
+                .scaled([0.2, 9.0, 0.2])
+                .holding(boxed(ART, [0.0; 3])),
         ]);
         let sheet = sheet.replace(
             "bore_length: (1.0,",
@@ -1981,7 +2016,14 @@ mod tests {
              max_length: (0.5, Fixture(\"fixture\"))), bore_length: (1.0,",
         );
         let asset = fixture::write("deck", &nodes, &sheet);
-        let certified = certify_asset(&asset.glb, &sheet, &SubstanceRegistry::shipped())
+        let certify = |sheet: &str| certify_asset(&asset.glb, sheet, &SubstanceRegistry::shipped());
+        let report = render(&certify(&sheet).err().expect("the rod does not bend"));
+        assert!(
+            report.contains("`Rod`") && report.contains("flexible"),
+            "{report}"
+        );
+
+        let certified = certify(&sheet.replace("flexible: []", "flexible: [\"Rod\"]"))
             .unwrap_or_else(|findings| panic!("{}", render(&findings)));
         let stop = (certified.geometry.deck_stop.as_ref()).expect("the gun has a barrel");
 
@@ -2027,7 +2069,7 @@ mod tests {
     /// at L2.SPEC instead of a complete spawn or the player's first optic input.
     #[test]
     fn certification_separates_assembly_from_the_gunner_chain() {
-        let (nodes, sheet) = two_part_turret();
+        let (mut nodes, sheet) = two_part_turret();
         let asset = fixture::write("independent-sight", &nodes, &sheet);
         let registry = SubstanceRegistry::shipped();
         let certified = certify_asset(&asset.glb, &sheet, &registry)
