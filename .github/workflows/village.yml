@@ -1,6 +1,5 @@
-# Never merged. What the new map costs with its houses cut as fine as planned (scripts/village).
-# Again with other piece counts: change scripts/village/counts.json, commit, push. A build is kept by
-# what goes into it, so a change under scripts/village/ alone (probe.py apart) builds nothing.
+# Never merged. What keeps the new map's rubble awake (scripts/village, `village.py awake`). A build is
+# kept by what goes into it, so a change under scripts/village/ alone (the probe apart) builds nothing.
 name: Village (never merged)
 on:
   push:
@@ -20,11 +19,7 @@ jobs:
         include:
           - name: lane
             ref: ${{ github.sha }}
-            probe: --bake
-          # Main's build with the old map: arm A.
-          - name: main
-            ref: e66e1021a5b146f7ebeb6e85ae20dec63e68f4e6
-            probe: ""
+            probe: --awake
     steps:
       - uses: actions/checkout@v7
         with:
@@ -42,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           key="$(git ls-tree -r HEAD | grep -vP '\t(scripts/|\.agents/|\.claude/|\.github/|upstream/)' \
-            | cat - tmp/run/scripts/village/probe.py | sha256sum | cut -c1-20)"
+            | cat - tmp/run/scripts/village/probe.py tmp/run/scripts/village/awake.rs | sha256sum | cut -c1-20)"
           echo "key=village-${{ matrix.name }}-${key}" >> "${GITHUB_OUTPUT}"
       - uses: actions/cache@v4
         id: kept
@@ -72,10 +67,6 @@ jobs:
           cargo build --release --locked --bin overmatch
           mkdir -p tmp/bin
           cp target/release/overmatch-server target/release/overmatch tmp/bin/
-          if [ "${{ matrix.name }}" = lane ]; then
-            cargo build --release --locked -p overmatch-tools --bin bake-constructions
-            cp target/release/bake-constructions tmp/bin/
-          fi
       - uses: actions/upload-artifact@v4
         with:
           name: bin-${{ matrix.name }}
@@ -91,18 +82,11 @@ jobs:
         with:
           persist-credentials: false
           lfs: false
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          ref: e66e1021a5b146f7ebeb6e85ae20dec63e68f4e6
-          path: tmp/main
-          lfs: false
       - name: Git LFS pull (R2)
         run: |
           set -euo pipefail
-          for tree in . tmp/main; do
-            (cd "${tree}" && git lfs install --local && git lfs pull)
-          done
+          git lfs install --local
+          git lfs pull
       - uses: actions/download-artifact@v4
         with:
           path: tmp/bins
@@ -115,14 +99,11 @@ jobs:
           chmod +x tmp/bins/*/*
           sudo sysctl -w net.core.rmem_max=16777216
           lscpu | head -20
-      - name: Cut, run, read
+      - name: Run
         run: |
           set -o pipefail
-          python3 -u scripts/village/village.py all --lane-bin tmp/bins/bin-lane --main-bin tmp/bins/bin-main \
-            --main-tree tmp/main --out "${RUNNER_TEMP}/village" 2>&1 | tee "${RUNNER_TEMP}/village.log"
-      - name: The report, on the run's own page
-        if: always()
-        run: cat "${RUNNER_TEMP}/village/report.md" >> "${GITHUB_STEP_SUMMARY}" || true
+          python3 -u scripts/village/village.py awake --lane-bin tmp/bins/bin-lane \
+            --out "${RUNNER_TEMP}/village" 2>&1 | tee "${RUNNER_TEMP}/village.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

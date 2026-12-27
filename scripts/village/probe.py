@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes this experiment's readings into a checkout's Rust: `probe.py TREE [--bake]`. Never committed.
+"""Writes this experiment's readings into a checkout's Rust: `probe.py TREE [--bake] [--awake]`. Never committed.
 
 Every edit names text that occurs exactly once, so a tree it does not fit is refused, naming the edit.
 The game prints its readings as `village {json}` lines beside its own log:
@@ -10,6 +10,8 @@ The game prints its readings as `village {json}` lines beside its own log:
                  rest state, sites solving their own, ms over the first, ms over the second, sites whose
                  ground lies within 1 mm of level, within 2 cm, the farthest from level, m]
   world_again    the next Battle's world: ms to clear the old one, ms in all
+With `--awake` also `awake.rs`: what keeps the rubble awake. `VILLAGE_STILL_AIM_S` then holds every
+scripted gun where it points from that second on.
 """
 import sys
 from pathlib import Path
@@ -17,6 +19,7 @@ from pathlib import Path
 CONSTRUCTION, BREAKAGE, SCATTER = "src/construction.rs", "src/construction/breakage.rs", "src/scatter.rs"
 WORLD, HARNESS, MODE = "src/world.rs", "src/net/harness.rs", "src/battle_mode.rs"
 CLIENT = "src/net/construction.rs"
+NET, STATS, BELTS = "src/net/mod.rs", "src/net/server_stats.rs", "src/track/contact.rs"
 SPEC, BAKE = "tools/src/construction/spec.rs", "tools/src/construction.rs"
 
 GAME = [
@@ -190,6 +193,30 @@ fn village_held(
 """),
 ]
 
+AWAKE = [
+    (NET, "mod contact_census;\n", "mod contact_census;\npub(crate) mod village_awake;\n"),
+    (STATS, "    super::contact_census::install(app);\n",
+     "    super::contact_census::install(app);\n    super::village_awake::install(app);\n"),
+    (BELTS, """    tank.pass.0 = Phase::Settled { step, rest };
+""", """    tank.pass.0 = Phase::Settled { step, rest };
+    crate::net::village_awake::verdict(
+        tank.entity,
+        grip_slides,
+        contacts()
+            .filter(|contact| contact.collider.is_some_and(|c| !solids.fixed(c)))
+            .count(),
+    );
+"""),
+    (HARNESS, """                let theta = rate_rad_s * t as f32 * crate::sim_tick::SIM_STEP.dt();
+""", """                static STILL: OnceLock<u32> = OnceLock::new();
+                let still = *STILL.get_or_init(|| {
+                    std::env::var("VILLAGE_STILL_AIM_S")
+                        .map_or(u32::MAX, |s| 32 * s.parse::<u32>().expect("whole seconds"))
+                });
+                let theta = rate_rad_s * t.min(still) as f32 * crate::sim_tick::SIM_STEP.dt();
+"""),
+]
+
 # The bake's two pitches and its file rule, from the runner.
 TOOLS = [
     (SPEC, """                    BUILDING_PITCH_M,
@@ -211,7 +238,8 @@ impl From<&BuildingCut> for PartCut {
 
 def main() -> None:
     root = Path(sys.argv[1])
-    edits = GAME + (TOOLS if "--bake" in sys.argv[2:] else [])
+    awake = "--awake" in sys.argv[2:]
+    edits = GAME + (TOOLS if "--bake" in sys.argv[2:] else []) + (AWAKE if awake else [])
     texts: dict[str, str] = {}
     for number, (name, old, new) in enumerate(edits):
         text = texts.get(name) or (root / name).read_text()
@@ -220,6 +248,8 @@ def main() -> None:
         texts[name] = text.replace(old, new)
     for name, text in texts.items():
         (root / name).write_text(text)
+    if awake:
+        (root / "src/net/village_awake.rs").write_text(Path(__file__).with_name("awake.rs").read_text())
     print(f"probe.py: {len(edits)} edits in {len(texts)} files of {root}")
 
 

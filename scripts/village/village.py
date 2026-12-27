@@ -4,6 +4,7 @@
     village.py all --lane-bin DIR --main-bin DIR --main-tree DIR --out DIR   # cut, run, read
     village.py cut --lane-bin DIR --out DIR                                  # the stand-ins alone
     village.py read --out DIR                                                # kept runs again
+    village.py awake --lane-bin DIR --out DIR                                # what keeps rubble awake
     village.py relay LISTEN_PORT SERVER_PORT ROWS                            # the thin line, by itself
 
 Three arms on one machine, in mirrored order, each round on its own trajectory (`NUDGES_M`):
@@ -17,6 +18,10 @@ among them, five about 8 s later; then they brake and the rubble settles. A seco
 over a line of `counts.json`'s speed (`relay`). The first tank is a player's, so its link is the one read
 for the bytes a second while houses fall. A NEXT BATTLE run has one player, joining the untouched world
 over the same line, and Battles of `NEXT_COMBAT_S`, so the server builds every construction again.
+
+AWAKE. The matches of arm B alone, on the same three trajectories, with no second player, to `AWAKE_END_S`;
+every gun sweeps, then stands still from `STILL_AIM_S`. A build with `probe.py --awake` writes what each
+awake body did and what touched it into the server's log (`awake.rs`).
 
 ANOTHER CUT needs no Rust: change `counts.json`, commit and push. `kinds` names each kind's spec to cut
 from, its pieces and how many stand; `rammed` the kinds of the rammed buildings in `rams.json`'s order.
@@ -60,6 +65,8 @@ LEAD_S = 4  # the script's own, before any tank moves
 STILL_S = 36  # rubble at rest from here, or as near as this run waits for
 JOIN_S = 44  # the second player's process starts
 END_S = 100
+STILL_AIM_S = 74
+AWAKE_END_S = 112
 NEXT_COMBAT_S = 25
 NEXT_END_S = 75
 PORT, FAR_PORT = 5888, 5999
@@ -420,6 +427,35 @@ def match(arm: str, binaries: Path, root: Path, nudge: tuple[float, float], out:
         run.remember("joined")
         run.until(began + END_S)
         run.remember("end")
+
+
+def awake(binaries: Path, nudge: tuple[float, float], out: Path) -> None:
+    rams = RAMS[MAP]
+    with Session("B", binaries, ROOT, out) as run:
+        script = out / "server.harness.ron"
+        script.write_text(harness("B", nudge) + "\n")
+        recipe = {"tanks": len(rams), "events": [{"at_s": 1000000.0, "instances": [ram["target"] for ram in rams]}]}
+        log = run.server({"OVERMATCH_LOADTEST": json.dumps(recipe, separators=(",", ":")),
+                          "OVERMATCH_BOT": str(len(rams) - 1), "OVERMATCH_HARNESS": str(script),
+                          "VILLAGE_STILL_AIM_S": str(STILL_AIM_S)})
+        run.client("player", 0, PORT, {})
+        run.until(wait_for(log, "loadtest {", run.children["server"], 120) + AWAKE_END_S)
+
+
+def run_awake(args: argparse.Namespace) -> int:
+    failed = 0
+    for k, nudge in enumerate(NUDGES_M):
+        folder = args.out / f"awake-{k}"
+        print(f"{datetime.now():%H:%M:%S} {folder.name}", flush=True)
+        try:
+            awake(args.lane_bin, nudge, folder)
+            seen = [row for row in village((folder / "server.log").read_text(errors="replace")) if row["part"] == "awake"]
+            last = max((row["s"] for row in seen), default=None)
+            print(f"  read to {last} s, bodies awake then: {sum(row['s'] == last for row in seen)}", flush=True)
+        except (Failed, OSError) as error:
+            failed = 1
+            print(f"FAILED {folder.name}: {error}", flush=True)
+    return failed
 
 
 def next_battle(arm: str, binaries: Path, root: Path, out: Path) -> None:
@@ -788,9 +824,10 @@ def main() -> int:
     everything.add_argument("--main-bin", type=Path, required=True)
     everything.add_argument("--main-tree", type=Path, required=True)
     alone = sub.add_parser("cut")
-    for command in (everything, alone):
+    still = sub.add_parser("awake")
+    for command in (everything, alone, still):
         command.add_argument("--lane-bin", type=Path, required=True)
-    for command in (everything, alone, sub.add_parser("read")):
+    for command in (everything, alone, still, sub.add_parser("read")):
         command.add_argument("--out", type=Path, required=True)
     thin = sub.add_parser("relay")
     thin.add_argument("listen", type=int)
@@ -804,6 +841,9 @@ def main() -> int:
         print(cut(args.lane_bin.resolve(), args.out.resolve()))
     elif args.cmd == "read":
         print(report(args.out))
+    elif args.cmd == "awake":
+        args.out, args.lane_bin = args.out.resolve(), args.lane_bin.resolve()
+        return run_awake(args)
     else:
         args.out, args.lane_bin = args.out.resolve(), args.lane_bin.resolve()
         return run_all(args)
