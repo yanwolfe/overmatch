@@ -831,8 +831,9 @@ mod tests {
         }
     }
 
-    /// The game's environment destruction view shares a mesh per admitted kind, its crown included,
-    /// and one surface material per look. Each view and physical root keeps the authored geometry.
+    /// The game's environment destruction view shares a mesh per admitted kind, its crown included, and
+    /// one surface material among the kinds that bring none and among those that bring the same bark and
+    /// twigs. Each view and physical root keeps the authored geometry.
     #[test]
     fn drawing_shares_each_constructions_authored_mesh() {
         let manifest = doubled_manifest();
@@ -878,9 +879,13 @@ mod tests {
             assert_eq!(views[0].1, views[1].1);
             assert_eq!(views[0].2, views[1].2);
         }
+        let brought: BTreeSet<_> = (manifest.constructions.kinds())
+            .filter_map(|kind| kind.dressing.brings())
+            .collect();
         assert_eq!(
             world.resource::<Assets<ConstructionMaterial>>().len(),
-            LOOKS
+            1 + brought.len(),
+            "the shared surface, and one for each bark and twigs brought"
         );
     }
 }
