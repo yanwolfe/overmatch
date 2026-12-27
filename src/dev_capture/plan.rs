@@ -424,8 +424,10 @@ pub(crate) enum ShotTarget {
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Wall {
+    /// The construction the shots go at, by the id the map's `level.json` places it under.
+    pub(crate) house: String,
     pub(crate) shots: Vec<WallShot>,
-    /// Constructions placed beside the cue's house on the offline root alone, dev only: the shipped
+    /// Constructions placed beside that house on the offline root alone, dev only: the shipped
     /// map never places them ([`Preview`]). Default none.
     #[serde(default)]
     pub(crate) preview: Option<Preview>,
@@ -495,24 +497,13 @@ impl TryFrom<AimInput> for Aim {
 }
 
 impl Wall {
-    /// Each aimed instance names exactly one construction placed by `map` or the preview. The wall
-    /// cue checks it at boot ([`super::wall`]) against its app's map, never while the plan parses:
-    /// a root reads its plan before its plugins build the compute pool the map's load gate needs.
+    /// The house names exactly one construction placed by `map`, and each aimed instance exactly one
+    /// placed by `map` or the preview. The wall cue checks it at boot ([`super::wall`]) against its
+    /// app's map, never while the plan parses: a root reads its plan before its plugins build the
+    /// compute pool the map's load gate needs.
     pub(super) fn validate_targets(&self, map: &crate::map::MapManifest) -> Result<(), String> {
-        for name in self
-            .shots
-            .iter()
-            .filter_map(|shot| shot.aim.as_ref()?.instance.as_deref())
-        {
-            let preview_count = self
-                .preview
-                .iter()
-                .flat_map(|preview| &preview.place)
-                .filter(|placed| placed.id == name)
-                .count();
-            let map_count = map
-                .instances
-                .iter()
+        let placed = |name: &str| {
+            (map.instances.iter())
                 .filter(|instance| {
                     instance.id == name
                         && matches!(
@@ -520,11 +511,27 @@ impl Wall {
                             crate::map::Prototype::Construction { .. }
                         )
                 })
-                .count();
-            if preview_count + map_count != 1 {
+                .count()
+        };
+        let previewed = |name: &str| {
+            (self.preview.iter())
+                .flat_map(|preview| &preview.place)
+                .filter(|placed| placed.id == name)
+                .count()
+        };
+        let house = &self.house;
+        if (placed(house), previewed(house)) != (1, 0) {
+            return Err(format!(
+                "wall.house: {house:?} names {} constructions of the map and {} of wall.preview; name exactly one of the map's, by its id in level.json",
+                placed(house),
+                previewed(house)
+            ));
+        }
+        for name in (self.shots.iter()).filter_map(|shot| shot.aim.as_ref()?.instance.as_deref()) {
+            let count = placed(name) + previewed(name);
+            if count != 1 {
                 return Err(format!(
-                    "wall.shots.aim.instance: {name:?} names {} constructions; name exactly one construction placed by the map or wall.preview, with a unique id",
-                    preview_count + map_count
+                    "wall.shots.aim.instance: {name:?} names {count} constructions; name exactly one construction placed by the map or wall.preview, with a unique id"
                 ));
             }
         }
@@ -920,32 +927,48 @@ mod tests {
 
     // The game's damage model: Fixture charge inputs must be refused before a cue exists.
     fn charge_refusal(kg: &str, core: &str, field: &str, fix: &str) {
-        let text = format!(r#"(wall: (shots: [Charge(kg: {kg}, core: "{core}", at: 1.0)]))"#);
+        let text =
+            format!(r#"(wall: (house: "h", shots: [Charge(kg: {kg}, core: "{core}", at: 1.0)]))"#);
         let error = CapturePlan::parse(&text).unwrap_err().to_string();
         assert!(error.contains(field) && error.contains(fix), "{error}");
     }
 
-    /// The game's damage-model capture: the wall cue's target check refuses an aim that names no
+    /// The game's damage-model capture: the wall cue's target check refuses a house that is no
+    /// construction of the map's (a preview's name, a block's, nobody's) and an aim that names no
     /// construction the map or the preview places, naming the field, the name and the repair. That
-    /// it runs before any cue fires is the boot system's (`check_wall_target`).
+    /// it runs before any cue fires is the boot system's (`check_names`).
     #[test]
-    fn an_aim_at_no_placed_construction_is_refused_naming_its_field() {
+    fn a_house_or_an_aim_that_names_no_construction_is_refused_naming_its_field() {
         let registry = crate::guns::GunRegistry::shipped();
         let (_, key, _) = registry.fired_rounds().next().unwrap();
-        // Fixture: a target absent from both the fixture map and the preview.
-        let text = format!(
-            r#"(wall: (shots: [Round(round: {key:?}, at: 0.0, aim: (instance: "missing capture construction", at: (0.0, 0.0, 0.0), toward: (1.0, 0.0, 0.0)))]))"#
-        );
-        let wall = CapturePlan::parse(&text).unwrap().wall.unwrap();
-        let error = wall
-            .validate_targets(&crate::map::tests::construction_fixture_manifest())
-            .unwrap_err();
-        for required in [
-            "wall.shots.aim.instance",
-            "missing capture construction",
-            "name exactly one construction",
+        let map = crate::map::tests::construction_fixture_manifest();
+        // Fixture: the map places the constructions brick_0001 and fir_0001 and the block
+        // house_0001, and the preview one named beside.
+        let named = |house: &str, aimed: &str| {
+            let text = format!(
+                r#"(wall: (house: {house:?}, shots: [Round(round: {key:?}, at: 0.0, aim: (instance: {aimed:?}, at: (0.0, 0.0, 0.0), toward: (1.0, 0.0, 0.0)))], preview: (place: [(asset: "fir_1", id: "beside", offset: (9.0, 0.0), yaw_deg: 0.0)], eye: (9.0, 9.0, 9.0), look: (0.0, 0.0, 0.0))))"#
+            );
+            let wall = CapturePlan::parse(&text).unwrap().wall.unwrap();
+            wall.validate_targets(&map)
+        };
+        for aimed in ["brick_0001", "fir_0001", "beside"] {
+            assert_eq!(named("brick_0001", aimed), Ok(()));
+        }
+        for (house, aimed, field, wrong) in [
+            ("missing", "beside", "wall.house", "missing"),
+            ("house_0001", "beside", "wall.house", "house_0001"),
+            ("beside", "beside", "wall.house", "beside"),
+            (
+                "brick_0001",
+                "missing",
+                "wall.shots.aim.instance",
+                "missing",
+            ),
         ] {
-            assert!(error.contains(required), "{error}");
+            let error = named(house, aimed).unwrap_err();
+            for required in [field, wrong, "name exactly one"] {
+                assert!(error.contains(required), "{error}");
+            }
         }
     }
 
@@ -965,7 +988,7 @@ mod tests {
             "(1e-22, 0.0, 0.0)",
         ] {
             let text = format!(
-                r#"(wall: (shots: [Round(round: {key:?}, at: 0.0, aim: (at: (0.0, 0.0, 0.0), toward: {toward}))]))"#
+                r#"(wall: (house: "h", shots: [Round(round: {key:?}, at: 0.0, aim: (at: (0.0, 0.0, 0.0), toward: {toward}))]))"#
             );
             let error = CapturePlan::parse(&text).unwrap_err().to_string();
             for required in ["wall.shots.aim.toward", "rescale"] {
@@ -973,7 +996,7 @@ mod tests {
             }
         }
         let text = format!(
-            r#"(wall: (shots: [Round(round: {key:?}, at: 0.0, aim: (at: (0.0, 0.0, 0.0), toward: (8.0, 0.0, 0.0)))]))"#
+            r#"(wall: (house: "h", shots: [Round(round: {key:?}, at: 0.0, aim: (at: (0.0, 0.0, 0.0), toward: (8.0, 0.0, 0.0)))]))"#
         );
         let plan = CapturePlan::parse(&text).unwrap();
         assert_eq!(
@@ -1046,7 +1069,8 @@ mod tests {
     /// must be refused at admission before setup can panic.
     #[test]
     fn an_unknown_wall_round_is_refused() {
-        let text = r#"(wall: (shots: [Round(round: "missing capture round", at: 1.0)]))"#;
+        let text =
+            r#"(wall: (house: "h", shots: [Round(round: "missing capture round", at: 1.0)]))"#;
         assert!(
             CapturePlan::parse(text)
                 .unwrap_err()
@@ -1121,6 +1145,7 @@ mod tests {
                 impacts: [(x: 1.0, z: -2.0, round: "88mm_HE", surface: Substance("Wood"), at: 5.0)],
                 shot: (round: "88mm_HE", mode: 1, target: Ground, at: 6.0),
                 wall: (
+                    house: "house_0001",
                     shots: [
                         Round(round: "88mm_AP", at: 7.0),
                         Charge(kg: 2.0, core: "88mm_burst_core", at: 8.0),
@@ -1191,6 +1216,7 @@ mod tests {
         assert_eq!(
             plan.wall,
             Some(Wall {
+                house: "house_0001".to_owned(),
                 shots: vec![
                     WallShot {
                         what: super::super::wall::What::round("88mm_AP", 0).unwrap(),
@@ -1392,15 +1418,22 @@ mod tests {
                 r#"(shot: (round: "88mm_AP", target: Construction, at: -2.0))"#.to_owned(),
                 "shot.at",
             ),
-            ("(wall: (shots: []))".to_owned(), "wall.shots"),
             (
-                r#"(wall: (shots: [Charge(kg: 0.0, core: "88mm_burst_core", at: 1.0)]))"#
+                r#"(wall: (house: "h", shots: []))"#.to_owned(),
+                "wall.shots",
+            ),
+            (
+                r#"(wall: (house: "h", shots: [Charge(kg: 0.0, core: "88mm_burst_core", at: 1.0)]))"#
                     .to_owned(),
                 "wall.shots",
             ),
             (
-                "(wall: (shots: [Charge(kg: 1.0, at: 1.0)]))".to_owned(),
+                r#"(wall: (house: "h", shots: [Charge(kg: 1.0, at: 1.0)]))"#.to_owned(),
                 "core",
+            ),
+            (
+                r#"(wall: (shots: [Round(round: "88mm_AP", at: 1.0)]))"#.to_owned(),
+                "house",
             ),
             (
                 "(scene: (sun_elevation_deg: 90.0))".to_owned(),
@@ -1440,13 +1473,18 @@ mod tests {
         }
     }
 
-    /// THE WORKED EXAMPLE THE MODULE DOC NAMES IS A VALID PLAN: it is the grammar's one example
-    /// file, the one copied to write the next plan.
+    /// THE WORKED EXAMPLE THE MODULE DOC NAMES IS A VALID PLAN, at a house the shipped map places:
+    /// it is the grammar's one example file, the one copied to write the next plan.
     #[test]
-    fn the_example_plan_parses() {
+    fn the_example_plan_is_admitted() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/capture/example.ron");
         let plan = CapturePlan::load(&path).unwrap_or_else(|error| panic!("{error}"));
-        assert!(plan.frames.is_some() && plan.wall.is_some());
+        assert!(plan.frames.is_some());
+        let wall = plan.wall.expect("the example shoots at a wall");
+        assert_eq!(
+            wall.validate_targets(&crate::map::tests::shipped_manifest()),
+            Ok(())
+        );
     }
 
     /// The wood preview the owner judges is an admitted plan: every shot aimed by data; each aim

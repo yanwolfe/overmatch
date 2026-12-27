@@ -1,8 +1,7 @@
 // A capture plan (`dev_capture::plan::CapturePlan`), the game's damage-model view (game state
-// only): `example.ron`'s shot at the house wall nearest the map's centre, framed in the second
-// after the strike, while the impact's sprites (`vfx_billboard.wgsl`) and the round's flight smoke
-// (`vfx_trail.wgsl`) are still on screen. From the checkout root, hidden and silent under the
-// machine's build lock:
+// only): `example.ron`'s shot at the same house, framed in the second after the strike, while the
+// impact's sprites (`vfx_billboard.wgsl`) and the round's flight smoke (`vfx_trail.wgsl`) are still
+// on screen. From the checkout root, hidden and silent under the machine's build lock:
 //
 //   /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_UNATTENDED=1 \
 //     OVERMATCH_WINDOW=hidden OVERMATCH_CAPTURE=scripts/capture/impact-vfx.ron \
@@ -22,6 +21,7 @@
         step_s: 0.015625,
     ),
     wall: (
+        house: "house_0057",
         shots: [Round(round: "88mm_AP", at: 10.0)],
     ),
 )

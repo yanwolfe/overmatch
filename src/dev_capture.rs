@@ -866,7 +866,7 @@ mod tests {
     /// This reads production registrations, so removing membership from any consumer fails.
     #[test]
     fn all_offline_cue_consumers_belong_to_the_clock_gate() {
-        let fixture = plan::CapturePlan::parse(r#"(impacts: [(x: 0.0, z: 0.0, round: "88mm_AP", surface: Terrain, at: 0.0)], shot: (round: "88mm_HE", mode: 0, target: Ground, at: 0.0), wall: (shots: [Round(round: "88mm_AP", at: 0.0)]))"#).unwrap();
+        let fixture = plan::CapturePlan::parse(r#"(impacts: [(x: 0.0, z: 0.0, round: "88mm_AP", surface: Terrain, at: 0.0)], shot: (round: "88mm_HE", mode: 0, target: Ground, at: 0.0), wall: (house: "h", shots: [Round(round: "88mm_AP", at: 0.0)]))"#).unwrap();
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         build_plan(&mut app, Anchor::Scenario, &fixture).unwrap();
