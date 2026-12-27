@@ -2,6 +2,7 @@ use bevy::prelude::*;
 
 use super::model::Tank;
 use super::servo::StreamedServoPose;
+use super::shell_load::ShellLoad;
 use super::template::Body;
 use crate::kind::Kind;
 use crate::track::contact::bump_stop::{spawn_replica_track_colliders, spawn_track_colliders};
@@ -11,10 +12,11 @@ use crate::track::contact::bump_stop::{spawn_replica_track_colliders, spawn_trac
 pub(crate) fn spawn_authority<B: Bundle>(
     commands: &mut Commands,
     body: &Body,
+    load: &ShellLoad,
     root_bundle: B,
 ) -> Entity {
     let root = commands
-        .spawn((Tank, body.authority_state(), root_bundle))
+        .spawn((Tank, body.authority_state(load), root_bundle))
         .id();
     body.assemble(commands, root);
     spawn_track_colliders(commands, root, body.track_colliders());

@@ -46,6 +46,13 @@ pub(crate) struct Lobby {
     pub title_px: Sourced<f32>,
     pub tank_px: Sourced<f32>,
     pub tank_width_px: Sourced<f32>,
+    pub shells_gap_px: Sourced<f32>,
+    pub shells_step_px: Sourced<f32>,
+    pub shells_count_width_px: Sourced<f32>,
+    pub shells_total_width_px: Sourced<f32>,
+    pub shells_none: Sourced<f32>,
+    pub shells_hold_secs: Sourced<f32>,
+    pub shells_repeat_secs: Sourced<f32>,
     pub row_px: Sourced<f32>,
     pub small_px: Sourced<f32>,
     pub row_gap_px: Sourced<f32>,
@@ -92,6 +99,21 @@ pub(crate) fn get() -> &'static Look {
             ("lobby.title_px", lobby.title_px.0, true),
             ("lobby.tank_px", lobby.tank_px.0, true),
             ("lobby.tank_width_px", lobby.tank_width_px.0, true),
+            ("lobby.shells_gap_px", lobby.shells_gap_px.0, false),
+            ("lobby.shells_step_px", lobby.shells_step_px.0, true),
+            (
+                "lobby.shells_count_width_px",
+                lobby.shells_count_width_px.0,
+                true,
+            ),
+            (
+                "lobby.shells_total_width_px",
+                lobby.shells_total_width_px.0,
+                true,
+            ),
+            ("lobby.shells_none", lobby.shells_none.0, true),
+            ("lobby.shells_hold_secs", lobby.shells_hold_secs.0, true),
+            ("lobby.shells_repeat_secs", lobby.shells_repeat_secs.0, true),
             ("lobby.row_px", lobby.row_px.0, true),
             ("lobby.small_px", lobby.small_px.0, true),
             ("lobby.row_gap_px", lobby.row_gap_px.0, false),
@@ -113,6 +135,10 @@ pub(crate) fn get() -> &'static Look {
         assert!(
             leave.bottom_percent.0 <= 100.0,
             "{FILE}: leave_match.bottom_percent must be at most 100; author a viewport percentage"
+        );
+        assert!(
+            lobby.shells_none.0 <= 1.0,
+            "{FILE}: lobby.shells_none must be at most 1; author an opacity"
         );
         for (field, channels) in [
             ("connect_scrim_srgba", look.connect_scrim_srgba.0),

@@ -366,10 +366,7 @@ mod tests {
     fn the_lens_is_measured_from_the_bore() {
         let spec = sheet();
         let mut geometry = fixture_geometry(&fixture_sheet());
-        let muzzle = (spec.weapons.values())
-            .find(|weapon| weapon.trigger == Trigger::Primary)
-            .map(|weapon| geometry.by_name[&weapon.muzzle])
-            .expect("a playable sheet");
+        let muzzle = geometry.by_name[&spec.main_gun().muzzle];
         let lens = |geometry: &TankGeometry| match view(&spec, geometry) {
             Ok(view) => view.sight.lens(),
             Err(fault) => panic!("{}: {}", fault.field, fault.evidence),

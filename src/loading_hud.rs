@@ -26,6 +26,7 @@ use crate::tank::{Controlled, TankRoot, Weapon, WeaponGate, WeaponGateState, Wea
 use crate::ui_font::UiFonts;
 
 pub(crate) use card::top_px;
+pub(crate) use pictures::icon;
 
 /// Mount the display. The mounting root owes it a [`crate::WeaponClock`], which every load is read at.
 pub(crate) fn plugin(app: &mut App) {
