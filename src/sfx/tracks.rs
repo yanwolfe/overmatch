@@ -79,7 +79,7 @@ fn gather(clips: Res<Clips>, samples: Res<Assets<AudioSample>>, mut commands: Co
         recorded: ArcGc::new(recorded),
         grounds: crate::terrain_surface::surface().grounds().map(|name| {
             let print = &softness.get(name).print;
-            Ground::named(name, print.softness_mm_per_kpa, &mix().tracks)
+            Ground::named(name, print.softness_mm_per_kpa.value, &mix().tracks)
         }),
     });
 }

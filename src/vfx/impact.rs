@@ -1119,7 +1119,7 @@ mod tests {
         for ground in table.types.values_mut() {
             ground.strike.lifted.value = 0.0;
             ground.strike.sparks.value = false;
-            ground.dust.erodibility = 1.0;
+            ground.dust.erodibility.value = 1.0;
         }
         app.insert_resource(table)
             .insert_resource(crate::track_prints::PrintDepths::unpainted());
@@ -1139,7 +1139,7 @@ mod tests {
             for ground in table.types.values_mut() {
                 ground.strike.lifted.value = amount;
                 ground.strike.sparks.value = false;
-                ground.dust.erodibility = 1.0 - amount;
+                ground.dust.erodibility.value = 1.0 - amount;
             }
             app.insert_resource(table)
                 .insert_resource(crate::track_prints::PrintDepths::painted_everywhere(mask));

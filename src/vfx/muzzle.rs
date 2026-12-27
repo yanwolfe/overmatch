@@ -918,7 +918,7 @@ mod tests {
         ));
         let mut table = crate::ground_types::GroundTypes::load_shipped();
         for ground in table.types.values_mut() {
-            ground.dust.erodibility = erodibility;
+            ground.dust.erodibility.value = erodibility;
         }
         app.insert_resource(table)
             .insert_resource(crate::track_prints::PrintDepths::unpainted());
@@ -1539,7 +1539,7 @@ mod tests {
         for (gun, round, muzzle) in blasts {
             let blast = muzzle.ground_blast.expect("filtered on a blast");
             for (name, ground) in &shipped.types {
-                let erodibility = ground.dust.erodibility;
+                let erodibility = ground.dust.erodibility.value;
                 let range = (
                     (blast.puffs.0 as f32 * erodibility).round() as usize,
                     (blast.puffs.1 as f32 * erodibility).round() as usize,

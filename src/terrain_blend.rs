@@ -88,7 +88,7 @@ pub(crate) fn dust_sources(
 ) -> [(f32, Vec3); 4] {
     let (packs, grounds) = (surface().packs(), slot_grounds(table));
     std::array::from_fn(|slot| {
-        let dry = ground.weights[slot] * grounds[slot].dust.erodibility;
+        let dry = ground.weights[slot] * grounds[slot].dust.erodibility.value;
         (dry * ground.loose(), packs[slot].albedo)
     })
 }
@@ -99,10 +99,10 @@ pub(crate) fn print_lanes(table: &GroundTypes) -> [Vec4; 4] {
     let grounds = slot_grounds(table);
     let lane = |of: fn(&PrintResponse) -> f32| Vec4::from_array(grounds.map(|g| of(&g.print)));
     [
-        lane(|p| p.softness_mm_per_kpa / 1000.0),
+        lane(|p| p.softness_mm_per_kpa.value / 1000.0),
         lane(|p| p.depth_cap_mm.value / 1000.0),
         lane(PrintResponse::albedo_gain),
-        lane(|p| p.roughness_gain),
+        lane(|p| p.roughness_gain.value),
     ]
 }
 
@@ -692,10 +692,14 @@ mod tests {
         let [softness, cap, albedo, roughness] = print_lanes(&table);
         for (slot, name) in surface().grounds().into_iter().enumerate() {
             let print = &table.get(name).print;
-            assert_eq!(softness[slot], print.softness_mm_per_kpa / 1000.0, "{name}");
+            assert_eq!(
+                softness[slot],
+                print.softness_mm_per_kpa.value / 1000.0,
+                "{name}"
+            );
             assert_eq!(cap[slot], print.depth_cap_mm.value / 1000.0, "{name}");
             assert_eq!(albedo[slot], print.albedo_gain(), "{name}");
-            assert_eq!(roughness[slot], print.roughness_gain, "{name}");
+            assert_eq!(roughness[slot], print.roughness_gain.value, "{name}");
         }
     }
 
