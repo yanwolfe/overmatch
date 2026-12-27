@@ -608,10 +608,6 @@ impl Body {
             body.hull,
             body.capabilities.clone(),
             body.views.clone(),
-            // Root visibility owns the gunner-view hide: set to `Hidden`, `InheritedVisibility`
-            // propagates `HIDDEN` to every descendant mesh, so the gunner optic (camera parked at
-            // the gun pivot, inside the mantlet) sees no own-tank geometry — no near-plane
-            // clipping.
             Visibility::Inherited,
             // Readiness and belt supply live in `WeaponGate`; servo state lives in the root's
             // `TankServos` on the authority or `StreamedServoPose` on a replica.

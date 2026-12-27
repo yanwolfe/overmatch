@@ -5,10 +5,9 @@
 //!
 //! `RenderLayers` is a single bitmask that engines habitually load with four unrelated jobs at
 //! once: which camera draws a thing, whether a thing is hidden from ONE view, whether a thing
-//! participates in shadows, and — by omission — what a thing looks like. This repo had all four on
-//! it. The worst of them was a "hide" bit dressed as a routing component: layer 1 was not a layer
-//! anything drew, it was per-entity state, rewritten every frame across every mesh of every tank
-//! purely to keep the local hull out of the gunner optic.
+//! participates in shadows, and — by omission — what a thing looks like. The worst of them is a
+//! "hide" bit dressed as a routing component: per-entity state, rewritten every frame across every
+//! mesh of every tank to keep the local hull out of one view.
 //!
 //! The industry answer is the split this module implements. Unity's `Camera.cullingMask` /
 //! `Light.cullingMask`, Godot's `cull_mask` and Unreal's `bOwnerNoSee` / `bCastHiddenShadow` all
@@ -43,8 +42,8 @@
 //!
 //! # The invariant worth stating out loud
 //!
-//! **Every battlefield camera always draws `BattlefieldWorld`.** The gunner optic does not stop drawing the
-//! world; it merely stops drawing `ViewSubjectBody`. That is what makes the rest of the codebase
+//! **Every battlefield camera always draws `BattlefieldWorld`.** The kill cam's lesson does not stop
+//! drawing the world; it merely stops drawing `ViewSubjectBody`. That is what makes the rest of the codebase
 //! able to ignore this module completely: an effect, a gizmo or an impact marker that carries no
 //! [`VisualScope`] at all is on `BattlefieldWorld` by construction and is therefore visible in every
 //! view, in every mode, forever. Nothing outside a tank body needs a scope to be seen. An effect
@@ -72,8 +71,8 @@
 //! # Cost
 //!
 //! Resolution is on CHANGE, never per frame: a new `Mesh3d`, a changed [`VisualScope`], or a
-//! changed/removed `ChildOf`. Steady state is three empty queries. Entering the gunner optic is one
-//! camera's mask changing — O(1), against the O(tanks × descendants) per-frame walk this replaces.
+//! changed/removed `ChildOf`. Steady state is three empty queries. A view that leaves its body out is
+//! one camera's mask changing — O(1), against an O(tanks × descendants) walk per frame.
 
 use std::collections::HashSet;
 
@@ -215,8 +214,9 @@ impl VisualScope {
         shadow: ShadowRole::CastAndReceive,
     };
 
-    /// The body the local camera is riding. The third-person view draws it; the gunner optic does
-    /// not. Everything under it inherits, which is the whole point.
+    /// The body the local camera is riding. The player's own views draw it, the sight's too, where its
+    /// barrel stands beside the glass; the kill cam's lesson does not. Everything under it inherits,
+    /// which is the whole point.
     pub(crate) const VIEW_SUBJECT_BODY: Self = Self {
         channel: Some(Channel::ViewSubjectBody),
         shadow: ShadowRole::CastAndReceive,
@@ -239,7 +239,7 @@ impl VisualScope {
 
     /// Drawn geometry whose shadow has been handed to a [`VisualScope::SHADOW_PROXY`]: it stops
     /// casting but still receives, and it KEEPS INHERITING its channel — a track shoe must follow
-    /// its tank into and out of the optic exactly like the hull does.
+    /// its tank out of and back into a view exactly like the hull does.
     pub(crate) const PROXIED_CASTER: Self = Self {
         channel: None,
         shadow: ShadowRole::ReceiveOnly,
@@ -336,11 +336,8 @@ impl CasterSwap {
 /// geometry the world holds.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum CameraProfile {
-    /// The free commander view: the world AND the body it is riding.
-    BattlefieldThirdPerson,
-    /// The gunner optic: the world, and NOT the body it is riding. Note what this does not say —
-    /// the optic never stops drawing `BattlefieldWorld`; it drops exactly one channel.
-    BattlefieldOptic,
+    /// The player's view, from outside and through the sight: the world AND the body it is riding.
+    Battlefield,
     /// The pen cam inset: its own stage and nothing of the battlefield.
     PenCamInset,
     /// The victim kill cam's lesson: the world, the pen cam stage in place of the body it rides.
@@ -357,10 +354,7 @@ impl CameraProfile {
     /// Whether the camera draws the battlefield: the player's view in each of its modes. The
     /// world's environment light is the battlefield's; every other camera brings its own.
     pub(crate) const fn draws_battlefield(self) -> bool {
-        matches!(
-            self,
-            Self::BattlefieldThirdPerson | Self::BattlefieldOptic | Self::KillCamLesson
-        )
+        matches!(self, Self::Battlefield | Self::KillCamLesson)
     }
 
     /// Whether the player's render settings (samples, bloom) are the camera's: every view that
@@ -371,10 +365,9 @@ impl CameraProfile {
 
     pub(crate) fn mask(self) -> RenderLayers {
         match self {
-            Self::BattlefieldThirdPerson => {
+            Self::Battlefield => {
                 Channel::mask(&[Channel::BattlefieldWorld, Channel::ViewSubjectBody])
             }
-            Self::BattlefieldOptic => Channel::mask(&[Channel::BattlefieldWorld]),
             Self::PenCamInset => Channel::mask(&[Channel::PenCamStage]),
             Self::KillCamLesson => {
                 Channel::mask(&[Channel::BattlefieldWorld, Channel::PenCamStage])
@@ -624,7 +617,7 @@ fn resolve_visual_scopes(
 /// is the ONLY question anything outside this module should ever ask about a layer.
 ///
 /// Test-only by design: production code states intent (a profile, a scope) and never inspects the
-/// consequence. Callers' tests get to assert the LAW ("the optic does not draw your own hull")
+/// consequence. Callers' tests get to assert the LAW ("the lesson does not draw your own hull")
 /// instead of a bit value, which is what keeps those tests alive across a renumbering.
 #[cfg(test)]
 pub(crate) fn reaches(world: &World, viewer: Entity, target: Entity) -> bool {
@@ -652,8 +645,8 @@ mod tests {
     /// below is stated against.
     struct Fixture {
         app: App,
-        third_person: Entity,
-        optic: Entity,
+        player: Entity,
+        lesson: Entity,
         sun: Entity,
         world_solid: Entity,
         view_subject: Entity,
@@ -667,8 +660,8 @@ mod tests {
             let mut app = App::new();
             app.add_plugins(plugin);
             let world = app.world_mut();
-            let third_person = world.spawn(CameraProfile::BattlefieldThirdPerson).id();
-            let optic = world.spawn(CameraProfile::BattlefieldOptic).id();
+            let player = world.spawn(CameraProfile::Battlefield).id();
+            let lesson = world.spawn(CameraProfile::KillCamLesson).id();
             let sun = world.spawn(LightProfile::BattlefieldSun).id();
             let mesh = |world: &mut World, scope: VisualScope| {
                 world.spawn((Mesh3d(Handle::default()), scope)).id()
@@ -681,8 +674,8 @@ mod tests {
             app.update();
             Self {
                 app,
-                third_person,
-                optic,
+                player,
+                lesson,
                 sun,
                 world_solid,
                 view_subject,
@@ -697,25 +690,29 @@ mod tests {
         }
     }
 
-    /// The optic drops exactly ONE channel. It never stops drawing the world — every effect, gizmo
-    /// and impact marker in the game depends on it.
+    /// The kill cam's lesson drops exactly ONE battlefield channel, and the player's view none. Neither
+    /// ever stops drawing the world — every effect, gizmo and impact marker in the game depends on it.
     #[test]
-    fn the_optic_drops_the_view_subject_and_nothing_else() {
+    fn the_lesson_drops_the_view_subject_and_nothing_else() {
         let f = Fixture::new();
         assert!(
-            !f.reaches(f.optic, f.view_subject),
-            "the optic must not draw the body it is riding — that is what it is for"
+            !f.reaches(f.lesson, f.view_subject),
+            "the lesson must not draw the body it is riding, whose glass stands in its place"
         );
         assert!(
-            f.reaches(f.optic, f.world_solid),
-            "the optic draws the world"
+            f.reaches(f.player, f.view_subject),
+            "the player sees the tank they ride, their own barrel in the sight too"
         );
         assert!(
-            f.reaches(f.optic, f.unscoped),
-            "an unscoped mesh is world geometry and stays visible in the optic"
+            f.reaches(f.lesson, f.world_solid),
+            "the lesson draws the world"
         );
         assert!(
-            f.reaches(f.optic, f.effect),
+            f.reaches(f.lesson, f.unscoped),
+            "an unscoped mesh is world geometry and stays visible in the lesson"
+        );
+        assert!(
+            f.reaches(f.lesson, f.effect),
             "effects must survive every view"
         );
     }
@@ -738,7 +735,7 @@ mod tests {
             f.reaches(f.sun, f.shadow_proxy),
             "the tracks lose their shadow entirely if this fails"
         );
-        for camera in [f.third_person, f.optic] {
+        for camera in [f.player, f.lesson] {
             assert!(!f.reaches(camera, f.shadow_proxy));
         }
     }
@@ -753,7 +750,6 @@ mod tests {
         let world = f.app.world_mut();
         let inset = world.spawn(CameraProfile::PenCamInset).id();
         let key = world.spawn(LightProfile::PenCamKey).id();
-        let lesson = world.spawn(CameraProfile::KillCamLesson).id();
         let stage = world
             .spawn((Mesh3d(Handle::default()), VisualScope::PEN_CAM_STAGE))
             .id();
@@ -763,7 +759,7 @@ mod tests {
         for target in [stage, under_stage] {
             assert!(f.reaches(inset, target));
             assert!(f.reaches(key, target));
-            for viewer in [f.third_person, f.optic, f.sun] {
+            for viewer in [f.player, f.sun] {
                 assert!(!f.reaches(viewer, target), "the battlefield sees the stage");
             }
         }
@@ -776,10 +772,10 @@ mod tests {
         }
         assert!(!casts_shadow(f.app.world(), stage));
         for target in [stage, f.world_solid, f.effect, f.unscoped] {
-            assert!(f.reaches(lesson, target));
+            assert!(f.reaches(f.lesson, target));
         }
-        assert!(!f.reaches(lesson, f.view_subject));
-        assert!(!f.reaches(lesson, f.shadow_proxy));
+        assert!(!f.reaches(f.lesson, f.view_subject));
+        assert!(!f.reaches(f.lesson, f.shadow_proxy));
     }
 
     /// The Garage and the battlefield never see each other: its camera draws it alone, its lamps
@@ -800,7 +796,7 @@ mod tests {
         for target in [hull, floor] {
             assert!(f.reaches(camera, target));
             assert!(f.reaches(lamp, target));
-            for viewer in [f.third_person, f.optic, f.sun] {
+            for viewer in [f.player, f.lesson, f.sun] {
                 assert!(
                     !f.reaches(viewer, target),
                     "the battlefield sees the Garage"
@@ -844,14 +840,14 @@ mod tests {
     #[test]
     fn switching_a_camera_profile_switches_what_it_draws() {
         let mut f = Fixture::new();
-        assert!(f.reaches(f.third_person, f.view_subject));
+        assert!(f.reaches(f.player, f.view_subject));
         *f.app
             .world_mut()
-            .entity_mut(f.third_person)
+            .entity_mut(f.player)
             .get_mut::<CameraProfile>()
-            .expect("the camera keeps its profile") = CameraProfile::BattlefieldOptic;
+            .expect("the camera keeps its profile") = CameraProfile::KillCamLesson;
         f.app.update();
-        assert!(!f.reaches(f.third_person, f.view_subject));
+        assert!(!f.reaches(f.player, f.view_subject));
     }
 
     /// Inheritance: a mesh takes the nearest ancestor's scope, and a scope on the mesh itself wins.
@@ -870,7 +866,7 @@ mod tests {
                 ChildOf(root),
             ))
             .id();
-        let camera = world.spawn(CameraProfile::BattlefieldOptic).id();
+        let camera = world.spawn(CameraProfile::KillCamLesson).id();
         app.update();
 
         assert!(
@@ -906,15 +902,15 @@ mod tests {
                 ChildOf(belt),
             ))
             .id();
-        let optic = world.spawn(CameraProfile::BattlefieldOptic).id();
-        let third_person = world.spawn(CameraProfile::BattlefieldThirdPerson).id();
+        let lesson = world.spawn(CameraProfile::KillCamLesson).id();
+        let player = world.spawn(CameraProfile::Battlefield).id();
         app.update();
 
         assert!(
-            !reaches(app.world(), optic, shoe),
+            !reaches(app.world(), lesson, shoe),
             "the belt is not a scope — the shoe still inherits its tank's channel through it",
         );
-        assert!(reaches(app.world(), third_person, shoe));
+        assert!(reaches(app.world(), player, shoe));
         assert!(
             !casts_shadow(app.world(), shoe),
             "and the belt did not swallow the shoe's own shadow role",
@@ -946,8 +942,8 @@ mod tests {
         let stand_in = world
             .spawn((Mesh3d(Handle::default()), ChildOf(proxy)))
             .id();
-        let third_person = world.spawn(CameraProfile::BattlefieldThirdPerson).id();
-        let optic = world.spawn(CameraProfile::BattlefieldOptic).id();
+        let player = world.spawn(CameraProfile::Battlefield).id();
+        let lesson = world.spawn(CameraProfile::KillCamLesson).id();
         let sun = world.spawn(LightProfile::BattlefieldSun).id();
         app.update();
 
@@ -976,12 +972,12 @@ mod tests {
                 !world.entity(drawn).contains::<NotShadowReceiver>(),
                 "{swap:?}: the drawn half is always lit"
             );
-            assert!(reaches(world, third_person, drawn));
+            assert!(reaches(world, player, drawn));
             assert!(
-                !reaches(world, optic, drawn),
+                !reaches(world, lesson, drawn),
                 "{swap:?}: the drawn half keeps inheriting its tank's channel"
             );
-            for camera in [third_person, optic] {
+            for camera in [player, lesson] {
                 assert!(
                     !reaches(world, camera, stand_in),
                     "{swap:?}: no camera draws a proxy"
@@ -1002,7 +998,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(plugin);
         let root = app.world_mut().spawn(VisualScope::VIEW_SUBJECT_BODY).id();
-        let optic = app.world_mut().spawn(CameraProfile::BattlefieldOptic).id();
+        let lesson = app.world_mut().spawn(CameraProfile::KillCamLesson).id();
         app.update();
 
         let late = app
@@ -1010,12 +1006,12 @@ mod tests {
             .spawn((Mesh3d(Handle::default()), ChildOf(root)))
             .id();
         app.update();
-        assert!(!reaches(app.world(), optic, late));
+        assert!(!reaches(app.world(), lesson, late));
     }
 
     /// Re-parenting out from under a scoped ancestor re-resolves the whole subtree — the launched
     /// turret. Without this the escaped meshes freeze at whatever they last held and a turret blown
-    /// off while the player is in the optic stays invisible forever.
+    /// off while the kill cam teaches stays invisible forever.
     #[test]
     fn reparenting_out_of_a_scope_re_resolves_the_subtree() {
         let mut app = App::new();
@@ -1027,16 +1023,16 @@ mod tests {
             .spawn((Mesh3d(Handle::default()), ChildOf(subtree)))
             .id();
         let free_body = world.spawn_empty().id();
-        let optic = world.spawn(CameraProfile::BattlefieldOptic).id();
+        let lesson = world.spawn(CameraProfile::KillCamLesson).id();
         app.update();
-        assert!(!reaches(app.world(), optic, mesh));
+        assert!(!reaches(app.world(), lesson, mesh));
 
         app.world_mut()
             .entity_mut(subtree)
             .insert(ChildOf(free_body));
         app.update();
         assert!(
-            reaches(app.world(), optic, mesh),
+            reaches(app.world(), lesson, mesh),
             "an escaped subtree is world geometry again"
         );
     }

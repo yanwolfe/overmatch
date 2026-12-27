@@ -22,7 +22,7 @@ use crate::command::{AimIntent, TankCommand, TankDeviceSet, gather_commands};
 use crate::damage::ControlledTank;
 use crate::firecontrol::Ranging;
 use crate::flow::MatchResourceExt;
-use crate::render_policy::{CameraProfile, VisualScope};
+use crate::render_policy::VisualScope;
 use crate::state::{GameplaySet, PlayerInputSet};
 use crate::tank::{Controlled, Tank, TankViews, ViewKind};
 
@@ -94,15 +94,7 @@ pub fn plugin(app: &mut App) {
                 .in_set(TankDeviceSet)
                 .in_set(GameplaySet),
         )
-        // Declare the two view facts `render_policy` resolves: whose body the camera is riding, and
-        // which channels the camera draws. Continuous derived render state, no `run_if`/ordering
-        // edge (see each system's doc comment — event-driven was the original defect). Both are
-        // `set_if_neq` writes on ONE component per tank root and one per camera, so an
-        // unconditional schedule costs a handful of reads in steady state.
-        .add_systems(
-            Update,
-            (mark_view_subject_body, apply_sight_camera_profile).in_set(GameplaySet),
-        );
+        .add_systems(Update, mark_view_subject_body.in_set(GameplaySet));
 }
 
 /// Toggle only to a view with a live crewman.
@@ -139,16 +131,17 @@ fn toggle_sight(
     };
 }
 
-/// Declare WHOSE BODY the local camera is riding, so the optic can drop it.
+/// Declare WHOSE BODY the local camera is riding, so that a view can leave it out: the kill cam's
+/// lesson, which stands that body's glass in its place.
 ///
 /// One [`VisualScope`] write per tank ROOT — never per mesh: `render_policy` supplies
 /// application-level inheritance, so the whole body (hull, turret, ~194 track shoes, every glb leaf
 /// that has not even loaded yet) follows this one component.
 ///
-/// Runs every frame with no `run_if` and no ordering edge, for the reason the per-mesh sweep it
-/// replaces did: control can move between tanks with NO sight-mode event (a multiplayer respawn),
-/// and a tank can appear at any time. `set_if_neq` makes the steady state a read of one component
-/// per tank and nothing downstream — `render_policy` only re-resolves the subtree on a CHANGE.
+/// Runs every frame with no `run_if` and no ordering edge: control can move between tanks with no
+/// event of the view's (a multiplayer respawn), and a tank can appear at any time. `set_if_neq` makes
+/// the steady state a read of one component per tank and nothing downstream: `render_policy` only
+/// re-resolves the subtree on a CHANGE.
 fn mark_view_subject_body(
     controlled: Query<Entity, With<Controlled>>,
     mut tanks: Query<(Entity, &mut VisualScope), With<Tank>>,
@@ -160,31 +153,6 @@ fn mark_view_subject_body(
         } else {
             VisualScope::WORLD_SOLID
         });
-    }
-}
-
-/// Point every camera of the player's view at the channel set the current view wants. A camera
-/// with another profile (the pen cam's inset and masks) keeps its own.
-///
-/// This is the entire "hide the player's own tank in the gunner optic" mechanism now: ONE
-/// component per camera, O(1) in the size of the world. The optic profile drops
-/// `ViewSubjectBody` and keeps drawing everything else — it is not a "hide" flag and it is not a
-/// second camera.
-fn apply_sight_camera_profile(
-    mode: Res<SightMode>,
-    mut cameras: Query<&mut CameraProfile, With<Camera3d>>,
-) {
-    let want = match *mode {
-        SightMode::Gunner => CameraProfile::BattlefieldOptic,
-        SightMode::ThirdPerson => CameraProfile::BattlefieldThirdPerson,
-    };
-    for mut profile in &mut cameras {
-        if matches!(
-            *profile,
-            CameraProfile::BattlefieldOptic | CameraProfile::BattlefieldThirdPerson
-        ) {
-            profile.set_if_neq(want);
-        }
     }
 }
 
@@ -256,31 +224,27 @@ pub(crate) fn drive_gunner_aim(
 mod tests {
     use super::*;
 
-    use crate::render_policy;
+    use crate::render_policy::{self, CameraProfile};
 
-    /// The game's shape in miniature: one camera, the sun, two tanks with meshes at two depths, and
-    /// both sight systems plus the `render_policy` resolver wired exactly as the client mounts them.
+    /// The game's shape in miniature: the one view that leaves the player's own tank out, the sun,
+    /// and tanks, with the subject's marking and the `render_policy` resolver as the client mounts them.
     struct Views {
         app: App,
-        camera: Entity,
+        lesson: Entity,
         sun: Entity,
     }
 
     impl Views {
         fn new() -> Self {
             let mut app = App::new();
-            app.init_resource::<SightMode>();
             app.add_plugins(render_policy::plugin);
-            app.add_systems(Update, (mark_view_subject_body, apply_sight_camera_profile));
-            let camera = app
-                .world_mut()
-                .spawn((Camera3d::default(), CameraProfile::BattlefieldThirdPerson))
-                .id();
-            let sun = app
-                .world_mut()
+            app.add_systems(Update, mark_view_subject_body);
+            let world = app.world_mut();
+            let lesson = world.spawn(CameraProfile::KillCamLesson).id();
+            let sun = world
                 .spawn(render_policy::LightProfile::BattlefieldSun)
                 .id();
-            Self { app, camera, sun }
+            Self { app, lesson, sun }
         }
 
         fn tank(&mut self, controlled: bool) -> Entity {
@@ -298,129 +262,63 @@ mod tests {
                 .id()
         }
 
-        fn set_mode(&mut self, mode: SightMode) {
-            *self.app.world_mut().resource_mut::<SightMode>() = mode;
-        }
-
-        /// Does the player SEE this mesh right now? The law, not the bit.
+        /// Does the lesson draw this mesh right now? The law, not the bit.
         fn drawn(&self, mesh: Entity) -> bool {
-            render_policy::reaches(self.app.world(), self.camera, mesh)
-        }
-
-        fn lit_by_sun(&self, mesh: Entity) -> bool {
-            render_policy::reaches(self.app.world(), self.sun, mesh)
+            render_policy::reaches(self.app.world(), self.lesson, mesh)
         }
     }
 
-    /// Regression, carried over from the per-frame layer sweep this replaces: the five transitions
-    /// that each cost a bug once. Phase 3 (a mesh attaching asynchronously while the optic is up)
-    /// and phase 4 (control moving between tanks with NO `SightMode` write — the multiplayer
-    /// respawn) are the two that a one-shot, event-driven stamp gets wrong.
-    ///
-    /// Stated as "is it drawn", never as a layer number: the guarantees are about what the player
-    /// sees, and they must survive a renumbering of the channels.
+    /// The body left out of the lesson is the one the player controls, whole: with what lies deeper in
+    /// it, with a mesh that arrives late as a glb does, and, the moment control moves to another tank
+    /// (a multiplayer respawn, with no event of the view's), the new tank instead of the old. Mutants:
+    /// a stamp made once, at a change of view or at spawn.
     #[test]
     fn the_view_subject_follows_control_and_late_meshes() {
         let mut views = Views::new();
-        let tank_a = views.tank(true);
-        let a_direct = views.mesh(tank_a);
-        let a_subnode = views.app.world_mut().spawn(ChildOf(tank_a)).id();
-        let a_nested = views.mesh(a_subnode);
-        let tank_b = views.tank(false);
-        let b_mesh = views.mesh(tank_b);
-
-        // 1. Third person: everything is drawn, both tanks.
+        let own = views.tank(true);
+        let direct = views.mesh(own);
+        let node = views.app.world_mut().spawn(ChildOf(own)).id();
+        let nested = views.mesh(node);
+        let other = views.tank(false);
+        let opponent = views.mesh(other);
         views.app.update();
-        for mesh in [a_direct, a_nested, b_mesh] {
-            assert!(views.drawn(mesh), "third person: mesh {mesh:?} is drawn");
+        assert!(!views.drawn(direct) && !views.drawn(nested));
+        assert!(views.drawn(opponent));
+
+        let late = views.mesh(own);
+        views.app.update();
+        assert!(!views.drawn(late), "a late mesh is its tank's");
+
+        let world = views.app.world_mut();
+        world.entity_mut(own).remove::<Controlled>();
+        world.entity_mut(other).insert(Controlled);
+        views.app.update();
+        for mesh in [direct, nested, late] {
+            assert!(views.drawn(mesh), "the tank left behind is world geometry");
         }
-
-        // 2. Gunner: the controlled tank's body drops out; the opponent's does not.
-        views.set_mode(SightMode::Gunner);
-        views.app.update();
-        assert!(!views.drawn(a_direct), "gunner: own direct mesh hidden");
-        assert!(!views.drawn(a_nested), "gunner: own nested mesh hidden");
-        assert!(views.drawn(b_mesh), "gunner: opponent stays visible");
-
-        // 3. A NEW mesh attaches under the controlled tank WHILE in the optic — the async glb
-        // arrival the one-shot stamp missed.
-        let a_late = views.mesh(tank_a);
-        views.app.update();
-        assert!(
-            !views.drawn(a_late),
-            "a mesh attached while the optic is up inherits its tank's scope"
-        );
-
-        // 4. Move `Controlled` to the opponent with NO `SightMode` write — the multiplayer respawn.
-        views
-            .app
-            .world_mut()
-            .entity_mut(tank_a)
-            .remove::<Controlled>();
-        views.app.world_mut().entity_mut(tank_b).insert(Controlled);
-        views.app.update();
-        for mesh in [a_direct, a_nested, a_late] {
-            assert!(
-                views.drawn(mesh),
-                "respawn: the stepped-out tank's mesh {mesh:?} is world geometry again"
-            );
-        }
-        assert!(
-            !views.drawn(b_mesh),
-            "respawn: the newly controlled tank drops out with no SightMode change (the bug)"
-        );
-
-        // 5. Back to third person: everything drawn again.
-        views.set_mode(SightMode::ThirdPerson);
-        views.app.update();
-        for mesh in [a_direct, a_nested, a_late, b_mesh] {
-            assert!(views.drawn(mesh), "back to third person: {mesh:?} is drawn");
-        }
+        assert!(!views.drawn(opponent), "the tank taken over is the subject");
     }
 
-    /// The controlled tank must keep CASTING while the player is inside its optic. Hiding a body
-    /// from one camera and removing it from the sun are two different decisions, and the mechanism
-    /// this replaces could not tell them apart — anything it hid stopped casting, which is why the
-    /// track ribbon needed an exemption and an alpha trick to survive.
-    ///
-    /// Asserted in the SHAPE the game builds: an ordinary hull mesh and a shadow-proxy ribbon under
-    /// the same controlled tank, across the mode transition, because the proxy's whole failure mode
-    /// is being invisible while it fails.
+    /// The controlled tank casts though a view leaves it out: hiding a body from one camera and taking
+    /// it from the sun are two decisions. So does the shadow proxy under it, which no camera draws and
+    /// which would fail unseen.
     #[test]
-    fn the_view_subject_and_its_shadow_proxy_keep_casting_in_the_gunner_optic() {
+    fn the_view_subject_and_its_shadow_proxy_keep_casting() {
         let mut views = Views::new();
         let tank = views.tank(true);
         let hull = views.mesh(tank);
-        let ribbon = views
-            .app
-            .world_mut()
-            .spawn((
-                Mesh3d(Handle::default()),
-                VisualScope::SHADOW_PROXY,
-                ChildOf(tank),
-            ))
-            .id();
-
-        for mode in [SightMode::ThirdPerson, SightMode::Gunner] {
-            views.set_mode(mode);
-            views.app.update();
-            assert!(
-                views.lit_by_sun(hull) && render_policy::casts_shadow(views.app.world(), hull),
-                "the player's own hull casts in every view"
-            );
-            assert!(
-                views.lit_by_sun(ribbon) && render_policy::casts_shadow(views.app.world(), ribbon),
-                "the track ribbon casts in every view — off the sun's mask the controlled tank's \
-                 tracks lose their shadow for as long as the sight is up"
-            );
-            assert!(
-                !views.drawn(ribbon),
-                "and no camera ever draws it, in either view"
-            );
-        }
-        assert!(
-            !views.drawn(hull),
-            "the hull is still dropped by the optic — the shadow guarantee is not a blanket"
+        let proxy = (
+            Mesh3d(Handle::default()),
+            VisualScope::SHADOW_PROXY,
+            ChildOf(tank),
         );
+        let ribbon = views.app.world_mut().spawn(proxy).id();
+        views.app.update();
+        for caster in [hull, ribbon] {
+            let world = views.app.world();
+            assert!(!views.drawn(caster));
+            assert!(render_policy::reaches(world, views.sun, caster));
+            assert!(render_policy::casts_shadow(world, caster));
+        }
     }
 }

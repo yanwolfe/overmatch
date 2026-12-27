@@ -6,6 +6,7 @@ use bevy::prelude::{Alpha, Color};
 use serde::Deserialize;
 
 use crate::provenance::{Sourced, from_shipped_str};
+use crate::settings::ReticleSizePercent;
 
 const FILE: &str = "assets/ui/sight.ron";
 const DATA: &str = include_str!("../../assets/ui/sight.ron");
@@ -38,6 +39,10 @@ pub(crate) struct SightLook {
     /// How far in from its rim the glass blurs into the surround / its radius.
     pub(crate) optic_feather_fraction: Sourced<f32>,
     pub(crate) optic_surround_linear_rgba: Sourced<[f32; 4]>,
+    /// Nothing nearer to the sight's lens is drawn (m).
+    pub(crate) optic_near_m: Sourced<f32>,
+    /// The pupil of the eye at the eyepiece, across.
+    eye_pupil_mm: Sourced<f32>,
     marks_srgba: Sourced<[f32; 4]>,
     view_surround_srgba: Sourced<[f32; 4]>,
     pub(crate) toast_seconds: Sourced<f32>,
@@ -47,14 +52,16 @@ pub(crate) struct SightLook {
     pub(crate) toast: LabelLook,
 }
 
-/// The aiming signs (`sight::signs`).
+/// The aiming signs (`sight::signs`), whose colours and circle the loading display shares.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SignsLook {
-    ink_srgba: Sourced<[f32; 4]>,
+    ink_srgb: Sourced<[f32; 3]>,
     /// The signs beside the main ones are the ink at this opacity.
     pub(crate) pale_opacity: Sourced<f32>,
-    refused_srgba: Sourced<[f32; 4]>,
+    amber_srgb: Sourced<[f32; 3]>,
+    /// Its radius at a reticle size of 100 %.
+    circle_ui_px: Sourced<f32>,
     /// Round every sign, so that it reads on any ground.
     rim_srgba: Sourced<[f32; 4]>,
     pub(crate) rim_ui_px: Sourced<f32>,
@@ -72,8 +79,8 @@ pub(crate) struct SignsLook {
     pub(crate) dashes_ui_px: Sourced<(f32, f32)>,
     /// Between one sign and the next.
     pub(crate) gap_ui_px: Sourced<f32>,
-    /// How far from the view's middle a gun off the screen is shown, at the reticle's full size.
-    pub(crate) edge_ui_px: Sourced<f32>,
+    /// How far from the view's middle a gun off the screen is shown, as a share of the circle.
+    pub(crate) edge_share: Sourced<f32>,
     /// How far from the glass's own mark the wanted place's sign is gone, and is whole.
     pub(crate) fade_ui_px: Sourced<(f32, f32)>,
     /// How near its rest the gun is there, and how far from it no longer is.
@@ -84,19 +91,24 @@ pub(crate) struct SignsLook {
 
 impl SignsLook {
     pub(crate) fn ink(&self) -> Color {
-        colour(self.ink_srgba.0)
+        Color::srgb_from_array(self.ink_srgb.0)
     }
 
     pub(crate) fn pale(&self) -> Color {
         self.ink().with_alpha(self.pale_opacity.0)
     }
 
-    pub(crate) fn refused(&self) -> Color {
-        colour(self.refused_srgba.0)
+    pub(crate) fn amber(&self) -> Color {
+        Color::srgb_from_array(self.amber_srgb.0)
     }
 
     pub(crate) fn rim(&self) -> Color {
         colour(self.rim_srgba.0)
+    }
+
+    /// The radius of the circle round the aim (UI px).
+    pub(crate) fn circle(&self, size: ReticleSizePercent) -> f32 {
+        self.circle_ui_px.0 * size.factor()
     }
 
     /// The open aim, across: a line round where the aim's dot would be.
@@ -132,26 +144,22 @@ impl SignsLook {
             ("signs.middle_ui_px", self.middle_ui_px.0),
             ("signs.mark_ui_px", self.mark_ui_px.0),
             ("signs.gap_ui_px", self.gap_ui_px.0),
-            ("signs.edge_ui_px", self.edge_ui_px.0),
+            ("signs.circle_ui_px", self.circle_ui_px.0),
         ] {
             positive(field, value)?;
         }
         for (field, value) in [
             ("signs.pale_opacity", self.pale_opacity.0),
+            ("signs.edge_share", self.edge_share.0),
             ("signs.blocked_share", self.blocked_share.0),
         ] {
             if !(value > 0.0 && value < 1.0) {
                 return Err(refuse(field, "author a share in (0, 1)"));
             }
         }
-        for (field, channels) in [
-            ("signs.ink_srgba", self.ink_srgba.0),
-            ("signs.refused_srgba", self.refused_srgba.0),
-            ("signs.rim_srgba", self.rim_srgba.0),
-        ] {
-            rgba(field, channels)?;
-        }
-        Ok(())
+        channels_hold("signs.ink_srgb", &self.ink_srgb.0)?;
+        channels_hold("signs.amber_srgb", &self.amber_srgb.0)?;
+        channels_hold("signs.rim_srgba", &self.rim_srgba.0)
     }
 }
 
@@ -180,6 +188,11 @@ impl SightLook {
 
     pub(crate) fn view_surround(&self) -> Color {
         colour(self.view_surround_srgba.0)
+    }
+
+    /// The pupil of the eye at the eyepiece, across (m).
+    pub(crate) fn eye_pupil_m(&self) -> f32 {
+        self.eye_pupil_mm.0 / 1000.0
     }
 
     fn parse(text: &str) -> Result<Self, String> {
@@ -215,6 +228,8 @@ impl SightLook {
         for (field, value) in [
             ("toast_seconds", self.toast_seconds.0),
             ("lined_up_at_m", self.lined_up_at_m.0),
+            ("optic_near_m", self.optic_near_m.0),
+            ("eye_pupil_mm", self.eye_pupil_mm.0),
             ("range_at_start_m", self.range_at_start_m.0),
             ("range_step_m", self.range_step_m.0),
             (
@@ -244,7 +259,7 @@ impl SightLook {
             ("view_prompt.colour_srgba", self.view_prompt.colour_srgba.0),
             ("toast.colour_srgba", self.toast.colour_srgba.0),
         ] {
-            rgba(field, channels)?;
+            channels_hold(field, &channels)?;
         }
         Ok(())
     }
@@ -257,11 +272,11 @@ fn positive(field: &str, value: f32) -> Result<(), String> {
     Err(refuse(field, "author a finite positive value"))
 }
 
-fn rgba(field: &str, channels: [f32; 4]) -> Result<(), String> {
+fn channels_hold(field: &str, channels: &[f32]) -> Result<(), String> {
     if channels.iter().all(|value| (0.0..=1.0).contains(value)) {
         return Ok(());
     }
-    Err(refuse(field, "author finite RGBA channels in [0, 1]"))
+    Err(refuse(field, "author finite colour channels in [0, 1]"))
 }
 
 fn refuse(field: &str, fix: &str) -> String {
@@ -286,13 +301,16 @@ mod tests {
             "optic_span_fraction",
             "optic_feather_fraction",
             "optic_surround_linear_rgba",
+            "optic_near_m",
+            "eye_pupil_mm",
             "marks_srgba",
             "view_surround_srgba",
             "toast_seconds",
             "toast_top_percent",
-            "ink_srgba",
+            "ink_srgb",
             "pale_opacity",
-            "refused_srgba",
+            "amber_srgb",
+            "circle_ui_px",
             "rim_srgba",
             "rim_ui_px",
             "line_ui_px",
@@ -302,7 +320,7 @@ mod tests {
             "bar_ui_px",
             "dashes_ui_px",
             "gap_ui_px",
-            "edge_ui_px",
+            "edge_share",
             "fade_ui_px",
             "there_deg",
             "blocked_share",
@@ -326,8 +344,12 @@ mod tests {
             ("lined_up_at_m", "0.0"),
             ("optic_span_fraction", "0.0"),
             ("optic_feather_fraction", "0.0"),
+            ("optic_near_m", "0.0"),
+            ("eye_pupil_mm", "0.0"),
             ("pale_opacity", "0.0"),
+            ("circle_ui_px", "0.0"),
             ("line_ui_px", "0.0"),
+            ("edge_share", "1.0"),
             ("bar_ui_px", "(2.0, 7.0)"),
             ("dashes_ui_px", "(3.0, 3.0)"),
             ("fade_ui_px", "(7.0, 2.0)"),
@@ -351,8 +373,8 @@ mod tests {
             assert!(error.contains(FILE) && error.contains(field), "{error}");
         }
         for field in [
-            "ink_srgba",
-            "refused_srgba",
+            "ink_srgb",
+            "amber_srgb",
             "rim_srgba",
             "view_prompt",
             "toast",
@@ -362,8 +384,8 @@ mod tests {
         ] {
             let mut data = SightLook::parse(DATA).unwrap();
             match field {
-                "ink_srgba" => data.signs.ink_srgba.0[0] = 2.0,
-                "refused_srgba" => data.signs.refused_srgba.0[0] = f32::NAN,
+                "ink_srgb" => data.signs.ink_srgb.0[0] = 2.0,
+                "amber_srgb" => data.signs.amber_srgb.0[0] = f32::NAN,
                 "rim_srgba" => data.signs.rim_srgba.0[3] = -1.0,
                 "view_prompt" => data.view_prompt.font_ui_px.0 = 0.0,
                 "toast" => data.toast.colour_srgba.0[0] = -1.0,

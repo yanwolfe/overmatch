@@ -25,9 +25,13 @@ use bevy::ecs::error::BevyError;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
+use crate::near_blur::Pupil;
+
 /// The player's camera: game orbit or sandbox free-fly, never an overlay/UI/spotter camera.
 /// Separate from [`crate::render_policy::CameraProfile`]: channel policy must not be imposed on
 /// every composition merely to identify its view; sandbox overlays use raw layers.
+///
+/// It is a sharp view until one of its writers gives it a [`Pupil`].
 ///
 /// Inserting the marker supplies `Camera3d`, whose required `Projection` and `Camera` →
 /// `Transform`/`GlobalTransform` serve both this reader and `track::link_view`. The composition
@@ -35,7 +39,7 @@ use bevy::window::PrimaryWindow;
 /// Cardinality is a world invariant: zero defers reading; multiple declarations are a
 /// contradiction reported by [`ViewError`].
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug, Default)]
-#[require(Camera3d)]
+#[require(Camera3d, Pupil = Pupil::PINHOLE)]
 pub(crate) struct PlayerView;
 
 /// Declaration cardinality or unsupported projection. [`PlayerView`]'s required camera components
