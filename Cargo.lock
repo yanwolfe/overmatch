@@ -6807,7 +6807,7 @@ dependencies = [
 
 [[package]]
 name = "overmatch"
-version = "0.7.0-alpha.31"
+version = "0.7.0-alpha.32"
 dependencies = [
  "audioadapter-buffers",
  "avian3d",
