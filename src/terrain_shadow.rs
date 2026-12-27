@@ -121,7 +121,7 @@ struct Ray {
 /// Pure, and deterministic for one grid and direction.
 pub(crate) fn bake(grid: &HeightGrid, toward_sun: Vec3, pool: &TaskPool) -> OcclusionField {
     let n = grid.size() as usize;
-    let texel_m = grid.world_size() / (n - 1) as f32;
+    let texel_m = grid.cell_m();
     let horizontal = Vec2::new(toward_sun.x, toward_sun.z);
     let run = horizontal.length();
     assert!(

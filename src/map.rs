@@ -51,6 +51,7 @@ mod play_area;
 
 pub(crate) use play_area::PlayArea;
 
+use crate::assets::require_text;
 use crate::construction::ConstructionLibrary;
 use crate::terrain_grid::{RowOrder, TerrainExtent};
 
@@ -96,6 +97,9 @@ fn prototypes_path(root: &Path) -> PathBuf {
 pub(crate) fn map_asset(name: &str) -> String {
     format!("{MAPS_DIR}/{MAP_ID}/{name}")
 }
+
+/// The repair of a file that the map's drawing decides.
+pub(crate) const DRAW_AGAIN: &str = "build the map's folder again with scripts/map/build_map.py";
 
 /// An asset-server path (`/`-separated, relative to the asset root) into the selected map's
 /// `derived/` folder — the view-only products generated for it.
@@ -557,12 +561,7 @@ pub(crate) fn load(root: &Path) -> MapManifest {
     let text = read_manifest(&path);
     let library = read_prototypes(root);
     let boundary_path = path.with_file_name(BOUNDARY_FILE);
-    let boundary = std::fs::read_to_string(&boundary_path).unwrap_or_else(|err| {
-        panic!(
-            "map: {} field boundary: {err} — restore the required boundary.ron",
-            boundary_path.display()
-        )
-    });
+    let boundary = require_text(&boundary_path, "restore the map's boundary");
     let parsed = parse(&text, &library, &path);
     let read = |field: &str, name: &str| {
         let file = parsed.dir.join(name);

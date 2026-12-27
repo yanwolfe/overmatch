@@ -108,7 +108,7 @@ impl Bank {
         });
         Self {
             origin: at(low),
-            step_m: PLACE_CELLS as f32 * cell_m(grid),
+            step_m: PLACE_CELLS as f32 * grid.cell_m(),
             places,
             land,
         }
@@ -118,10 +118,6 @@ impl Bank {
 /// The nodes at the corners of the cell whose lowest is `low`.
 fn corners(low: UVec2) -> [UVec2; 4] {
     [UVec2::ZERO, UVec2::X, UVec2::Y, UVec2::ONE].map(|corner| low + corner)
-}
-
-fn cell_m(grid: &HeightGrid) -> f32 {
-    grid.world_size() / (grid.size() - 1) as f32
 }
 
 /// The land `toward` a level direction from the water at `from`, no point of it more than `highest_m` over
@@ -136,13 +132,13 @@ fn land_ahead(
 ) -> Land {
     // The ground runs straight between the sides and the diagonals of its cells, so a crest is on one of
     // them: from one side to the next along X, along Z, and from one diagonal to the next, m.
-    let edges_m = [toward.x, toward.y, toward.x + toward.y].map(|rate| cell_m(grid) / rate.abs());
+    let edges_m = [toward.x, toward.y, toward.x + toward.y].map(|rate| grid.cell_m() / rate.abs());
     let mut land = Land::default();
     let mut rise = 0.0_f32;
     let mut way_m = 0.0_f32;
     loop {
         // Resolution: a thousandth of a cell, or the edge just taken is found again.
-        let past_m = way_m + (STRIDE * way_m).max(1e-3 * cell_m(grid));
+        let past_m = way_m + (STRIDE * way_m).max(1e-3 * grid.cell_m());
         way_m = edges_m
             .map(|every| ((past_m / every).floor() + 1.0) * every)
             .into_iter()
@@ -171,6 +167,11 @@ fn land_ahead(
 
 #[cfg(test)]
 mod tests {
+    use bevy::color::ColorToComponents;
+    use bevy::math::Vec4Swizzles;
+
+    use super::super::Look;
+    use super::super::water::Water;
     use super::*;
     use crate::terrain_grid::TerrainExtent;
 
@@ -180,10 +181,10 @@ mod tests {
     const OVER: f32 = 1.5;
     const HILL_X: f32 = 56.0;
 
-    /// FIXTURE: the land round a square pool half a metre deep, on a 128 m square of 1 m cells: straight
-    /// banks 50 m from its middle, level behind their crests, but for a hill `hill_m` over the water beyond
-    /// the bank along +X.
-    fn pool(hill_m: f32, light: impl Fn(Vec2, f32) -> Vec3 + Send + Sync) -> Bank {
+    /// FIXTURE: what the water of a square pool is drawn with, half a metre deep, on a 128 m square of 1 m
+    /// cells: straight banks 50 m from its middle, level behind their crests, but for a hill `hill_m` over
+    /// the water beyond the bank along +X.
+    fn pool(hill_m: f32, light: impl Fn(Vec2, f32) -> Vec3 + Send + Sync) -> Water {
         let mut samples = Vec::new();
         for j in 0..129u8 {
             for i in 0..129u8 {
@@ -205,12 +206,16 @@ mod tests {
         let grid = HeightGrid::new(samples.into(), 129, extent);
         let cells = crate::ponds::fill(&grid, Vec2::ZERO, 0.0, 1.0).expect("the pool holds water");
         let pool = bevy::tasks::ComputeTaskPool::get_or_init(TaskPool::default);
-        Bank::round(&grid, &cells, 0.0, light, pool)
+        let bank = Bank::round(&grid, &cells, 0.0, light, pool);
+        Water::new(&Look::shipped(), &bank, Vec3::Y)
     }
 
-    /// The land at world XZ `at` toward `turn` directions from +X, as `pond.wesl`'s `land_round` blends it.
-    fn read(bank: &Bank, at: Vec2, turn: f32) -> Land {
-        let place = (at - bank.origin) / bank.step_m;
+    /// The land at world XZ `at` toward `turn` directions from +X, as `pond.wesl`'s `land_round` blends it
+    /// out of `water`'s pictures.
+    fn read(water: &Water, at: Vec2, turn: f32) -> Land {
+        let (to_bank, size) = (water.params.to_bank, water.bank.size().as_vec2());
+        // A picture's coordinate runs from edge to edge, so the middle of its first texel is half a one in.
+        let place = (at * to_bank.xy() + to_bank.zw()) * size - 0.5;
         let (low, part) = (place.floor(), place.fract());
         let across = turn.fract();
         let mut read = Land::default();
@@ -218,16 +223,20 @@ mod tests {
             (turn.floor(), 1.0 - across * across * (3.0 - 2.0 * across)),
             (turn.floor() + 1.0, across * across * (3.0 - 2.0 * across)),
         ] {
-            let round = bank.places.element_product() as usize;
-            let first = (direction as usize % DIRECTIONS as usize) * round;
             for corner in corners(UVec2::ZERO) {
                 let place = low.as_uvec2() + corner;
                 let near = Vec2::ONE - (corner.as_vec2() - part).abs();
                 let share = share * near.element_product();
-                let land = &bank.land[first + (place.y * bank.places.x + place.x) as usize];
-                read.over_m += share * land.over_m;
-                read.off_m += share * land.off_m;
-                read.light += share * land.light;
+                let [crest, light] = [&water.bank, &water.bank_light].map(|picture| {
+                    picture
+                        .get_color_at_3d(place.x, place.y, direction as u32 % DIRECTIONS)
+                        .expect("a texel of the picture")
+                        .to_linear()
+                        .to_vec3()
+                });
+                read.over_m += share * crest.x;
+                read.off_m += share * crest.y;
+                read.light += share * light;
             }
         }
         read
@@ -236,14 +245,16 @@ mod tests {
     /// The mirrored bank meets the real one: 1, 5 and 40 m from a straight waterline the land rises as
     /// steeply as it does, whichever way one looks at it, and not between two places' angles. The eye goes
     /// to that join first. Mutants: the angle kept in place of height and distance; a place on land that
-    /// keeps its eye's distance.
+    /// keeps its eye's distance; a picture read half a texel off.
     #[test]
     fn a_straight_bank_rises_as_steeply_as_it_does_up_to_its_waterline() {
-        let bank = pool(OVER, |_, _| Vec3::ONE);
+        let water = pool(OVER, |_, _| Vec3::ONE);
         // The land comes through the water a quarter of the way from the bed's last node to the crest's.
         let waterline = CREST_X - 0.75;
         // Beside the shore and aslant, a place on land knows how far its eye is, and not which way the bank
-        // runs.
+        // runs: 1 m out the crest reads a seventh too low (DERIVED). An eye sees that only where it looks 28 to
+        // 31 degrees down, and then as sky in place of land; flatter, the bank fills the mirror either way, and
+        // steeper, the sky does.
         for (off_m, turn, within) in [
             (1.0, 0.0, STRIDE),
             (5.0, 0.0, STRIDE),
@@ -254,7 +265,7 @@ mod tests {
             (5.0, 3.5, STRIDE),
         ] {
             let at = Vec2::new(waterline - off_m, 0.3);
-            let land = read(&bank, at, turn);
+            let land = read(&water, at, turn);
             let slant = (TAU * turn / DIRECTIONS as f32).cos();
             let exact = OVER * slant / (CREST_X - at.x);
             let rise = land.over_m / land.off_m;
@@ -271,10 +282,10 @@ mod tests {
     #[test]
     fn the_land_looks_as_bright_as_all_of_it_that_shows() {
         let hill_m = 6.0;
-        let bank = pool(hill_m, |at, _| {
+        let water = pool(hill_m, |at, _| {
             Vec3::splat(if at.x < HILL_X - 0.5 { 0.0 } else { 1.0 })
         });
-        let land = read(&bank, Vec2::ZERO, 0.0);
+        let land = read(&water, Vec2::ZERO, 0.0);
         let [near, far] =
             [(OVER, CREST_X), (hill_m, HILL_X)].map(|(over, off)| f32::atan(over / off));
         let hills = (far - near) / far;

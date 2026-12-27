@@ -20,6 +20,7 @@ use std::sync::LazyLock;
 use bevy::math::Vec3;
 use serde::Deserialize;
 
+use crate::assets::require_text;
 use crate::checked::{Albedo, Amount, Positive, Share};
 use crate::provenance::{Sourced, from_shipped_str};
 
@@ -40,12 +41,7 @@ pub(crate) fn surface_path(root: &Path) -> PathBuf {
 /// digest for a surface that play refuses.
 pub(crate) fn read(root: &Path) -> (String, TerrainSurface) {
     let path = surface_path(root);
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
-        panic!(
-            "map: {}: {error} — restore the required surface.ron",
-            path.display()
-        )
-    });
+    let text = require_text(&path, "restore the map's surface");
     let surface = TerrainSurface::parse(&path.display().to_string(), &text)
         .unwrap_or_else(|error| panic!("map: {error}"));
     (text, surface)

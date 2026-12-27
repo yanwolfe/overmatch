@@ -289,6 +289,11 @@ impl HeightGrid {
         self.extent.world_size_m
     }
 
+    /// Metres from a node to the next along X or Z.
+    pub(crate) fn cell_m(&self) -> f32 {
+        self.world_size() / (self.size - 1) as f32
+    }
+
     /// World half-extent (m) this grid spans, so consumers holding a grid need not reach through
     /// [`Self::extent`].
     pub fn half_extent(&self) -> f32 {
@@ -763,8 +768,7 @@ pub(crate) fn heightfield_collider(grid: &HeightGrid, floor_m: f32) -> Collider 
             });
         }
     }
-    // `HeightGrid::new` holds `n ≥ 2`.
-    let span = grid.world_size() / (n - 1) as f32 * (side - 1) as f32;
+    let span = grid.cell_m() * (side - 1) as f32;
     let triangles = 2 * (side - 1) * (side - 1);
     assert!(
         triangles <= crate::avian_ext::solid_ground::SUPPLEMENT as usize,
@@ -882,14 +886,14 @@ pub(crate) fn terrain_mesh_tiles(grid: &HeightGrid) -> Vec<Mesh> {
 /// [`HeightGrid::height_at`] inverts, exposed so the render mesh and the LOD ladder place their
 /// vertices at exactly the same points instead of each rebuilding the arithmetic.
 pub(crate) fn node_world_coord(grid: &HeightGrid, k: usize) -> f32 {
-    -grid.half_extent() + k as f32 * (grid.world_size() / (grid.size() - 1) as f32)
+    -grid.half_extent() + k as f32 * grid.cell_m()
 }
 
 /// Full-grid central-difference normal at `(i, j)`, one-sided at map edges. Read from the grid, not
 /// from a level's triangles, which would pop shading with geometry.
 fn surface_normal_at(grid: &HeightGrid, i: usize, j: usize) -> [f32; 3] {
     let n = grid.size() as usize;
-    let step = grid.world_size() / (n - 1) as f32;
+    let step = grid.cell_m();
     let (il, ih) = (i.saturating_sub(1), (i + 1).min(n - 1));
     let (jl, jh) = (j.saturating_sub(1), (j + 1).min(n - 1));
     let dhdx = (grid.sample(ih, j) - grid.sample(il, j)) / ((ih - il) as f32 * step);
@@ -1184,7 +1188,7 @@ pub(crate) mod tests {
         let field =
             (collider.shape_scaled().as_heightfield()).expect("the terrain is a heightfield");
         assert_eq!(field.root_aabb().mins.y, FIXTURE_FLOOR_M);
-        let spacing = grid.world_size() / (grid.size() - 1) as f32;
+        let spacing = grid.cell_m();
         let (inside, skirt) = (FIXTURE_HALF - 0.5 * spacing, FIXTURE_HALF + 0.5 * spacing);
         for (x, z) in [
             (1.0, 0.0),

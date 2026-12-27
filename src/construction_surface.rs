@@ -25,7 +25,7 @@ use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::{ShaderDefVal, ShaderRef};
 
-use crate::assets::PresentationLoads;
+use crate::assets::{PresentationLoads, require_text};
 use crate::checked::{Fraction, Positives};
 use crate::provenance::Sourced;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
@@ -161,11 +161,9 @@ struct TwigPicture {
 /// a dressing names is required, in-repo data (ADR-0011).
 fn stated<T: serde::de::DeserializeOwned>(assets: &Path, path: &str) -> T {
     let file = assets.join(format!("{path}.ron"));
-    let name = file.display().to_string();
-    let text = std::fs::read_to_string(&file).unwrap_or_else(|err| {
-        panic!("{name}: {err}; restore it, or name another picture in the dressing")
-    });
-    crate::provenance::from_shipped_str(&name, &text).unwrap_or_else(|err| panic!("{err}"))
+    let text = require_text(&file, "restore it, or name another picture in the dressing");
+    crate::provenance::from_shipped_str(&file.display().to_string(), &text)
+        .unwrap_or_else(|err| panic!("{err}"))
 }
 
 /// Laid out as `assets/shaders/construction_bindings.wesl` declares it.

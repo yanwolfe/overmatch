@@ -43,7 +43,7 @@ impl Hollows {
     /// `whole` it lies wholly in a hollow.
     fn measured(grid: &HeightGrid, reaches_m: [f32; 2], whole: f32) -> Self {
         let side = grid.size() as usize;
-        let node_m = grid.world_size() / (side - 1) as f32;
+        let node_m = grid.cell_m();
 
         // The heights summed over all nodes before `(i, j)` both ways, so that the sum over any square is
         // four reads whatever its size.

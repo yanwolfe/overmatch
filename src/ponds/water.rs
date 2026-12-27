@@ -73,7 +73,7 @@ impl Ripple {
 #[derive(ShaderType, Reflect, Clone, Copy, Debug, Default)]
 pub(crate) struct PondUniform {
     /// World XZ to the bank's two level coordinates: `xz * xy + zw`.
-    to_bank: Vec4,
+    pub(super) to_bank: Vec4,
     /// `x` how many directions the bank holds; `y` a wave's steepest slope; `z` `Ripple::patchy`.
     mirror: Vec4,
     /// `x` one over `Ripple::patch_m`, `y` one over `Ripple::crest_m`.
@@ -111,9 +111,9 @@ impl MaterialExtension for PondWater {
 /// A pond's water before it is bound to a terrain shadow, its pictures filled.
 pub(super) struct Water {
     base: StandardMaterial,
-    params: PondUniform,
-    bank: Image,
-    bank_light: Image,
+    pub(super) params: PondUniform,
+    pub(super) bank: Image,
+    pub(super) bank_light: Image,
 }
 
 impl Water {

@@ -15,7 +15,9 @@ use serde::Deserialize;
 
 use super::stamp::{self, ClearanceStamp};
 use super::store::{KPA_PER_UNIT, NEAR_TEXEL_M, Placement, PrintLaw, PrintStores, StampEntry};
+use crate::assets::require_text;
 use crate::checked::{Amount, Positive};
+use crate::map::DRAW_AGAIN;
 use crate::provenance::{Sourced, from_shipped_str};
 
 /// From one pressing of the tread to the next along the way, m. Resolution: twenty near texels, so few
@@ -89,12 +91,7 @@ impl Ways {
     /// The played map's, on its square of side `world_size_m`.
     pub(super) fn load(root: &Path, world_size_m: f32) -> Self {
         let path = root.join(crate::map::derived_asset("ways.ron"));
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
-            panic!(
-                "{}: ways: {error}; build the map's folder again with scripts/map/build_map.py",
-                path.display()
-            )
-        });
+        let text = require_text(&path, DRAW_AGAIN);
         Self::parse(&path.display().to_string(), &text, world_size_m)
             .unwrap_or_else(|error| panic!("{error}"))
     }
