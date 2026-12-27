@@ -1,4 +1,4 @@
-"""Which shapes of a tank pass through themselves, before the game refuses them.
+"""Which shapes of a tank pass through themselves, before the build refuses them.
 
     /Applications/Blender.app/Contents/Resources/5.1/python/bin/python3.13 shells.py <exported .glb>
 

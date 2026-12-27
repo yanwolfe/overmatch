@@ -4,7 +4,8 @@ Subject: the game's driving model, game state only.
 
 The running-gear load gate derives the extra per-side inertia at belt speed:
 
-`I_belt = link_count * link_mass + I_sprocket / r_pitch^2 + I_idler / r_pin^2 + sum(I_station / r_tread^2)`.
+`I_belt = link_count * link_mass + I_sprocket / r_pitch^2 + I_idler / r_pin^2 + sum(I_station / r_tread^2)`,
+where `link_mass` is the mean of the shoes the belt repeats.
 
 Each moment divides by the square of the radius the belt turns its wheel at. Each station moment
 covers every rotating disc at its declared axle; a road wheel rolls on the straight belly run's

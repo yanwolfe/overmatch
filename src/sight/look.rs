@@ -85,7 +85,7 @@ pub(crate) struct SignsLook {
     pub(crate) fade_ui_px: Sourced<(f32, f32)>,
     /// How near its rest the gun is there, and how far from it no longer is.
     pub(crate) there_deg: Sourced<(f32, f32)>,
-    /// The bore is blocked where it ends within this share of the player's own distance to the aim.
+    /// What a round meets within this share of its way to the aim blocks the gun.
     pub(crate) blocked_share: Sourced<f32>,
 }
 

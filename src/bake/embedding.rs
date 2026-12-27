@@ -5,7 +5,7 @@
 //! self-intersecting plate and a free crossing, and alternation is a one-dimensional witness: a
 //! ray whose crossings happen to alternate resolves, and a fan whose claims disagree about
 //! direction is a tangent that carries no evidence at all. So embedding is certified over the
-//! SURFACE, at the bake, once — never inferred per ray.
+//! SURFACE, at the asset door, once — never inferred per ray.
 //!
 //! # The law
 //!

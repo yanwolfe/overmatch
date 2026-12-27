@@ -1381,18 +1381,20 @@ pub struct WitnessVolume {
     pub substance: String,
 }
 
-/// The bake's manifold certificate, carried with an armour part's shape in its set (or on a test
-/// fixture's collider) so the corridor collector can name the surface and the welded feature a
-/// crossing came from (`walk::ShellKey`, `walk::Contact`).
+/// The names of an armour part's surfaces (`bake::MeshGeometry::surfaces`), carried with its shape
+/// in its set (or on a test fixture's collider) so the corridor collector can name the surface and
+/// the welded feature a crossing came from (`walk::ShellKey`, `walk::Contact`).
 ///
 /// Both tables are index-aligned with the trimesh's own triangle order, which is the order the
 /// buffers were handed to `Collider::trimesh_with_config`: `MERGE_DUPLICATE_VERTICES` re-indexes
 /// vertices and never reorders or drops a face. `Arc` because every spawned tank shares one bake.
 #[derive(Component, Clone, Debug)]
 pub struct BallisticSurfaces {
-    /// Closed shell per triangle.
+    /// The edge-connected shell of each triangle: dense, in first-triangle order.
     pub shells: Arc<[u32]>,
-    /// Welded vertex ids per triangle corner.
+    /// Welded vertex ids per triangle corner: two triangles that meet at a welded edge or vertex
+    /// name it with the same numbers however their index buffer spells it, so a whole fan is one
+    /// contact.
     pub corners: Arc<[[u32; 3]]>,
 }
 

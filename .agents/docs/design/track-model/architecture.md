@@ -1673,7 +1673,7 @@ track: (
 - **De-specialization** (codex C): `TRACK_WIDTH/THICKNESS`, gravity and drive identity → data.
   The whole solver-knob half of this item died with the chain: slack trim, rebase window, tube
   bounds, substep/sweep rates, guardrails and per-preset pin friction have no consumer, and the
-  wrap has no knobs at all (its two filters are derived laws — §1a). `link_mass`, `hinge_torque`
+  wrap has no knobs at all (its two filters are derived laws — §1a). `shoes[].mass`, `hinge_torque`
   and `link_angle` stay AUTHORED and validated: they are measurements of the shoe, and they are
   the honest inputs a future per-vehicle return-run flavor would derive from.
 - Presets (`DryPin` / `LiveBushed`) are unbuilt and now unmotivated: the surviving per-vehicle

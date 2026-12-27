@@ -28,8 +28,8 @@ fn range(text: &str) -> Result<f32, String> {
 }
 
 /// Where a ray that reaches no surface ends, standing in for a direction at infinity. Every aim
-/// ray reads it (the third-person pick, `sight::drive_gunner_aim`, the bore in `sight::signs`), so the sky is one
-/// far point in all of them.
+/// ray reads it (the third-person pick, `sight::drive_gunner_aim`, the player's look in `sight::signs`),
+/// so the sky is one far point in all of them.
 pub(crate) static MAX_RANGE: LazyLock<f32> =
     LazyLock::new(|| range(INPUT_RON).unwrap_or_else(|error| panic!("{error}")));
 

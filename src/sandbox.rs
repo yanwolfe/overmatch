@@ -263,8 +263,8 @@ pub fn plugin(app: &mut App) {
         // terrain layer as well as the tank's chains.
         crate::view::plugin,
         crate::geometry_lod::plugin,
-        // The kinds, the target's among them, and the shadow that holds its drawn mesh to the
-        // walked one.
+        // The kinds, the target's among them, and the shadow that holds its drawn nodes to the
+        // walked ones.
         (bake::plugin, kind::plugin, lineup),
         // What the target is drawn with, as the game's client holds it.
         kind::look::plugin,

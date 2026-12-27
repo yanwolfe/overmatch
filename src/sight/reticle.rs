@@ -286,10 +286,15 @@ fn update_toast(
 
 #[cfg(test)]
 mod tests {
-    use avian3d::collider_tree::ColliderTrees;
+    use avian3d::collider_tree::{ColliderTreeProxy, ColliderTrees};
+    use avian3d::prelude::{
+        Collider, ColliderAabb, CollisionLayers, LayerMask, Position, Rotation,
+    };
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::window::WindowResolution;
 
     use super::*;
+    use crate::Layer;
     use crate::aim::CommittedAim;
     use crate::damage::KnockoutReason;
     use crate::firecontrol::{RangeTable, Ranging, lay::SightLine};
@@ -398,6 +403,45 @@ mod tests {
         (tank, gun)
     }
 
+    /// The glass and the signs, laid out by Bevy in a window of this size.
+    fn placed_app(viewport: UVec2) -> App {
+        let mut app = App::new();
+        app.add_plugins(crate::gpu_less_default_plugins(Some(Window {
+            resolution: WindowResolution::new(viewport.x, viewport.y)
+                .with_scale_factor_override(1.0),
+            ..default()
+        })))
+        .insert_resource(SightMode::Gunner)
+        .init_resource::<Ranging>()
+        .init_resource::<CommittedAim>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<Settings>()
+        // Empty, so every ray ends at the sky.
+        .init_resource::<ColliderTrees>()
+        .add_systems(Startup, (spawn_glass, spawn_signs))
+        .add_plugins((glass::plugin, mount_placement));
+        // `App::run` normally drives plugin finish/cleanup; a bare `update()` loop must do it.
+        while app.plugins_state() == bevy::app::PluginsState::Adding {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        app.finish();
+        app.cleanup();
+        app
+    }
+
+    /// The camera of the player at `at`, looking along -Z, whose view a glass of the field `field` fits.
+    fn spawn_camera(world: &mut World, viewport: UVec2, at: Vec3, field: f32) {
+        world.spawn((
+            Camera3d::default(),
+            Projection::Perspective(PerspectiveProjection {
+                fov: glass::lens_fov(field, viewport.x as f32 / viewport.y as f32),
+                ..default()
+            }),
+            Transform::from_translation(at),
+            PlayerView,
+        ));
+    }
+
     /// One coordinate system for the player: laid out by Bevy's own layout, at any window and UI
     /// scale, each plate's origin stands on the projection of the line it rides, a ring has the range
     /// set at its index, and the surround's hole stands on the glass's axis. The aiming signs stand on
@@ -417,7 +461,7 @@ mod tests {
     #[test]
     fn the_glass_is_laid_out_on_the_drawn_sight() {
         use crate::settings::UiScalePercent;
-        use bevy::window::{WindowResolution, WindowScaleFactorChanged};
+        use bevy::window::WindowScaleFactorChanged;
 
         const VIEWPORT: UVec2 = UVec2::new(1280, 720);
         // Fixture: an ordinary display, two fractional desktop scalings and a retina 2x.
@@ -429,28 +473,7 @@ mod tests {
         /// Physical pixels of slack for round-off through projection and layout.
         const ROUND_OFF: f32 = 0.02;
 
-        let mut app = App::new();
-        app.add_plugins(crate::gpu_less_default_plugins(Some(Window {
-            resolution: WindowResolution::new(VIEWPORT.x, VIEWPORT.y)
-                .with_scale_factor_override(1.0),
-            ..default()
-        })))
-        .insert_resource(SightMode::Gunner)
-        .init_resource::<Ranging>()
-        .init_resource::<CommittedAim>()
-        .init_resource::<ButtonInput<MouseButton>>()
-        .init_resource::<Settings>()
-        // No collider, so every ray ends at the sky.
-        .init_resource::<ColliderTrees>()
-        .add_systems(Startup, (spawn_glass, spawn_signs))
-        .add_plugins((glass::plugin, mount_placement));
-        // `App::run` normally drives plugin finish/cleanup; a bare `update()` loop must do it.
-        while app.plugins_state() == bevy::app::PluginsState::Adding {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        app.finish();
-        app.cleanup();
-
+        let mut app = placed_app(VIEWPORT);
         let sight = SightLine::new(
             Vec3::ZERO,
             Vec3::new(-0.4, 0.1, -0.2),
@@ -460,18 +483,7 @@ mod tests {
         );
         let round = RangeTable::test_rows(&[(0.0, 0.0), (1000.0, 0.01), (4000.0, 0.06)]);
         let world = app.world_mut();
-        world.spawn((
-            Camera3d::default(),
-            Projection::Perspective(PerspectiveProjection {
-                fov: glass::lens_fov(
-                    FIELD_DEG.to_radians(),
-                    VIEWPORT.x as f32 / VIEWPORT.y as f32,
-                ),
-                ..default()
-            }),
-            Transform::from_translation(GUN + sight.lens()),
-            PlayerView,
-        ));
+        spawn_camera(world, VIEWPORT, GUN + sight.lens(), FIELD_DEG.to_radians());
         // One tank for each way of reading the range, with how much of its mark's longer side stands
         // above the mark's point: none of a triangle, half the width of a line with a round end.
         let tanks = [
@@ -630,5 +642,66 @@ mod tests {
         app.update();
         let left = shown(app.world_mut());
         assert!(left.is_empty(), "a knocked-out tank: {left:?}");
+    }
+
+    /// The camera sees past what hides a place from the gun, and the player is told so while they pick
+    /// it; a held aim lies on the mark's own line. The view's middle passes over a wall here, and
+    /// neither the gun nor the mark's line does. Mutants: either aim looked for on the other's line.
+    #[test]
+    fn a_picked_aim_is_the_place_in_the_views_middle() {
+        const VIEWPORT: UVec2 = UVec2::new(1280, 720);
+        /// Fixture: a gun far from the origin.
+        const GUN: Vec3 = Vec3::new(137.0, 4.6, -512.0);
+
+        let mut app = placed_app(VIEWPORT);
+        let sight = SightLine::new(
+            Vec3::ZERO,
+            Vec3::new(-0.4, 0.1, -0.2),
+            Vec2::ZERO,
+            1000.0,
+            0.0,
+        );
+        let round = RangeTable::test_rows(&[(0.0, 0.0), (1000.0, 0.01), (4000.0, 0.06)]);
+        let world = app.world_mut();
+        *world.resource_mut::<SightMode>() = SightMode::ThirdPerson;
+        spawn_camera(world, VIEWPORT, GUN + sight.lens(), 16_f32.to_radians());
+        let mark = sight.line(round.superelevation(world.resource::<Ranging>().range));
+        let gunner = GunnerView::test(sight, Instrument::test(16.0, 0.0, 4000.0), round);
+        let (tank, _) = spawn_tank(world, gunner, GUN);
+        world.entity_mut(tank).insert(Controlled);
+        (world.resource_mut::<CommittedAim>()).set(tank, GUN + sight.lens() + mark * 300.0);
+
+        let centre = GUN + Vec3::new(0.0, 0.05 - 5.0, -50.0);
+        let size = Vec3::new(100.0, 10.0, 1.0);
+        let layers = CollisionLayers::new([Layer::Terrain], LayerMask::ALL);
+        let wall = Collider::cuboid(size.x, size.y, size.z);
+        let collider = (world.spawn((Position(centre), Rotation::default(), wall, layers))).id();
+        let mut trees = world.resource_mut::<ColliderTrees>();
+        trees.standalone_tree.add_proxy(
+            ColliderAabb::new(centre, size / 2.0).into(),
+            ColliderTreeProxy {
+                collider,
+                body: None,
+                layers,
+                flags: default(),
+            },
+        );
+        // The plates are made for a size read in the frame before.
+        app.update();
+
+        for (held, sign) in [(true, Sign::Solid), (false, Sign::Refused)] {
+            let mut mouse = (app.world_mut()).resource_mut::<ButtonInput<MouseButton>>();
+            if held {
+                mouse.press(MouseButton::Right);
+            } else {
+                mouse.release(MouseButton::Right);
+            }
+            app.update();
+            let shown = shown(app.world_mut());
+            assert!(
+                shown.iter().any(|&(shown, _)| shown == sign),
+                "held {held}: no {sign:?} among {shown:?}"
+            );
+        }
     }
 }

@@ -10,6 +10,26 @@ Amended 2026-12-27 (#507): a rung is a far shape the `.blend` declares, and the 
 itself (ADR-0033's amendment). `verify` exports and measures them again. The dedup by geometry digest
 went with the cutter: each near mesh declares its own far shape, and two equal meshes both or neither.
 
+Amended 2026-12-27 (#566): the certificate also vouches for the armour's meshes, for all that
+`bake::manifold_gate` proves of them: whole triangles over the mesh's own vertices, none without area;
+coordinates inside the certified range, at unit scale; shells that are closed, wound outward and never
+pass through themselves. These are facts of the model alone, so the door proves them
+(`bake::verify_asset`) before a certificate is written, CI proves them again of every committed tank,
+and a start takes the certificate's word: it reads a tank only from a `CertifiedModel`, which the check
+of the hash alone makes. Proving them at every start cost MEASURED 1.6 of 1.7 s a tank on a hosted
+two-core machine. The certificate names the model, not the sheet nor the laws: a sheet that newly
+declares a drawn part a volume, or a law tightened since, is caught by CI and not by the start that
+first reads it. Such a start stops, naming the part, where the part's node is scaled or its triangles are
+not whole ones over its own vertices; with any other of these faults it plays. The door proves the view
+artifact; the sim artifact a start reads holds the same triangles, which `verify` and a test hold it to.
+
+Amended 2026-12-27 (#222): the sim artifact is no longer a byte-strip. It carried the view's vertices,
+split for normals and texture coordinates nobody reads there, so a change of a tank's look changed the
+server's file and with it the handshake. It now holds the view's triangles, each position once in the
+order the triangles first name it, and the materials they wear by name. A client no longer compares the
+two files' meshes when a tank's scene lands: the build, a test and the certificate's hashes settle that.
+MEASURED: the Tiger's file 3.80 to 1.48 MB, the T-34-85's 3.26 to 1.30 MB.
+
 ## Decision
 
 One command per tank — the **build** (`scripts/tank/build.py`; the asset door becomes its
@@ -18,10 +38,10 @@ certification step). A `.blend` goes in; three shipped artifacts come out:
 1. **`<id>.glb`** — the view artifact: scene, textures, and EVERY LOD level embedded.
    Rung 0 is not stored twice: it IS the meshes the scene nodes already reference; higher
    rungs are additional mesh records in the same file.
-2. **`<id>.sim.glb`** — the sim artifact, a byte-strip of the certified view glb: LOD0
-   geometry and material names (material = membership), no textures, no UVs, no rungs.
-   The server loads only this; the client loads it for the ballistic walk — both sides
-   walk identical accessor bytes by construction, not by convention.
+2. **`<id>.sim.glb`** — the sim artifact, derived from the certified view glb: its LOD0
+   triangles, welded by position, and material names (material = membership), no normals, no
+   textures, no UVs, no rungs. The server loads only this; the client loads it for the
+   ballistic walk — both sides walk one file by construction, not by convention.
 3. **`<id>.lod.json`** — the certificate, four fields, nothing derivable:
    `view_glb_sha` + `sim_glb_sha` (trio coherence), `mesh_count` (coverage tripwire),
    and `chains`: per unique source

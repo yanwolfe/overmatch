@@ -65,8 +65,7 @@ enum Gun {
     /// Its stops or its own deck let it no nearer, and the aim lies on toward this side of the
     /// screen: a unit step right, left, down or up.
     Stopped(Vec2),
-    /// It is laid on the aim, and something ends the bore's way at this place of the world, short of
-    /// what the player sees there.
+    /// It is laid on the aim, and what stands at this place of the world is in the round's way there.
     Blocked(Vec3),
 }
 
@@ -82,42 +81,32 @@ pub(super) struct GunWay<'w, 's> {
 
 impl GunWay<'_, '_> {
     /// How the gun of `sight` stands to `aim`, a point of the hull's frame, with the range set at
-    /// `range_m`. `picked` says that the player sees the aim at its own distance this frame; a point
-    /// held on the hull sweeps over other ground than it was picked on, so for one the mark's own
-    /// line tells how far the player sees.
+    /// `range_m`. `look` is the line on which this frame shows the player the aim. The place comes
+    /// from it and not from `aim`, which was put on the simulated hull: a drawn hull that rocks stands
+    /// up to a tick's turn from that, and swings a far point into the ground.
     ///
     /// `None` in the game's damage model for a tank whose turret is gone.
-    fn gun(&mut self, sight: &SightPose, aim: Vec3, range_m: f32, picked: bool) -> Option<Gun> {
+    fn gun(&mut self, sight: &SightPose, aim: Vec3, range_m: f32, look: Ray3d) -> Option<Gun> {
         let drawn = sight.hull.rotation.inverse() * sight.gun.rotation;
         let way = self.post.laying()?.way(drawn, aim, range_m);
         let (spatial, armour) = (&self.spatial, &self.armour);
-        let meets = |ray: Ray3d| {
-            let distance = aim_distance(spatial, armour, ray, *MAX_RANGE, sight.tank);
-            ray.get_point(distance)
-        };
-        let seen = || {
-            if picked {
-                sight.hull * aim
-            } else {
-                meets(sight.mark(range_m))
-            }
-        };
-        Some(standing(sight, way, &mut self.rested, seen, meets))
+        let meets = |ray, max_m| aim_distance(spatial, armour, ray, max_m, sight.tank);
+        Some(standing(sight, way, &mut self.rested, look, meets))
     }
 }
 
 /// How the gun of `sight` stands with `way` to go. `rested` is whether it had come as near as it can
-/// when it was last looked at. `seen` is the place the player sees at the aim, and `meets` the one a
-/// ray first meets; both cast, so a gun on its way asks for neither.
+/// when it was last looked at. `look` is the line the player sees the aim on, and `meets` tells how
+/// far a ray goes before it meets anything, at most as far as it is asked; it casts, so a gun on its
+/// way does not ask.
 fn standing(
     sight: &SightPose,
     way: Way,
     rested: &mut bool,
-    seen: impl FnOnce() -> Vec3,
-    meets: impl Fn(Ray3d) -> Vec3,
+    look: Ray3d,
+    meets: impl Fn(Ray3d, f32) -> f32,
 ) -> Gun {
-    let look = &look::get().signs;
-    let (arrives, leaves) = look.there_deg.0;
+    let (arrives, leaves) = look::get().signs.there_deg.0;
     let near = if *rested { leaves } else { arrives };
     *rested = way.left.length() < near.to_radians();
     if !*rested {
@@ -132,13 +121,36 @@ fn standing(
             Vec2::new(0.0, toward.y.signum())
         });
     }
-    let ends = meets(Ray3d::new(sight.muzzle, sight.gun.rotation * Dir3::NEG_Z));
-    let lens = sight.lens();
-    if lens.distance(ends) < look.blocked_share.0 * lens.distance(seen()) {
-        Gun::Blocked(ends)
-    } else {
-        Gun::There
-    }
+    let place = look.get_point(meets(look, *MAX_RANGE));
+    in_the_way(sight, place, meets).map_or(Gun::There, Gun::Blocked)
+}
+
+/// What first stands in the way of a round laid for `place`, well short of it, along the round's own
+/// arc: `gunner-sight.md` says what the drawn bore and the straight line get wrong. The way starts at
+/// the gun's pivot, since a round is born where its bore leaves the tank (`shooting::birth`) and the
+/// muzzle may stand in or past the very wall that is aimed at.
+fn in_the_way(sight: &SightPose, place: Vec3, meets: impl Fn(Ray3d, f32) -> f32) -> Option<Vec3> {
+    /// Resolution: the straight pieces that stand for the arc. DERIVED: at 700 m/s they lie at most
+    /// 10 cm under it on the way to 1,000 m.
+    const PIECES: u8 = 4;
+
+    let pivot = Vec3::from(sight.gun.translation);
+    let far = pivot.distance(place);
+    let on_the_way = |piece: u8| {
+        let share = look::get().signs.blocked_share.0 * f32::from(piece) / f32::from(PIECES);
+        let rise = sight.gunner.main.rise(far, share * far);
+        pivot.lerp(place, share) + Vec3::Y * rise
+    };
+    (0..PIECES).find_map(|piece| {
+        let from = on_the_way(piece);
+        let Ok((toward, length)) = Dir3::new_and_length(on_the_way(piece + 1) - from) else {
+            // The place is the pivot itself.
+            return None;
+        };
+        let ray = Ray3d::new(from, toward);
+        let met = meets(ray, length);
+        (met < length).then(|| ray.get_point(met))
+    })
 }
 
 /// Where a place of the world is for the player.
@@ -273,7 +285,7 @@ fn outside(
 
 /// The signs over the glass, whose own mark, at `mark`, already says where the gun is laid: a pale copy
 /// of it where it is `wanted`, which is gone when the mark arrives so that nothing covers the target.
-/// `ends` is where the player sees a blocked bore's way end.
+/// `ends` is where the player sees what blocks the gun.
 fn in_the_glass(
     gun: Gun,
     ends: Option<Vec2>,
@@ -504,7 +516,14 @@ fn signs_outside(
     };
     let range_m = on_screen.range_m();
     let gun = point.and_then(|point| {
-        let gun = way.gun(&sight, point, range_m, !away)?;
+        // A point held on the hull sweeps over other ground than it was picked on, so for one the
+        // mark's own line tells what the player aims at.
+        let look = if away {
+            sight.mark(range_m)
+        } else {
+            on_screen.middle()
+        };
+        let gun = way.gun(&sight, point, range_m, look)?;
         let place = match gun {
             Gun::Blocked(ends) => ends,
             // Where the mark looks, as far off as the aim: there the two meet, whatever range is set.
@@ -531,7 +550,8 @@ fn signs_in_the_glass(
 ) -> Option<Vec<Stand>> {
     let picture = on_screen.picture()?;
     let point = committed.get(picture.sight.tank)?;
-    let gun = way.gun(&picture.sight, point, on_screen.range_m(), false)?;
+    let range_m = on_screen.range_m();
+    let gun = way.gun(&picture.sight, point, range_m, picture.sight.mark(range_m))?;
     let ends = match gun {
         Gun::Blocked(ends) => on_screen.project(ends),
         _ => None,
@@ -577,20 +597,10 @@ pub(super) mod tests {
         }
     }
 
-    /// The gun turns solid once it has settled and stays so through a rocking hull; at a stop the bar
-    /// names the side the aim lies on; and it is blocked where the round would end well short of what
-    /// the player sees, by the bore from the muzzle and as far as each stands from the lens. Mutants:
-    /// one threshold for coming and going; a gun at its stop taken for one that is there; the servo's
-    /// left for the screen's; a wall looked for along the mark's line, or from the lens; a gun still
-    /// on its way that blinks as it sweeps past a wall.
-    #[test]
-    fn the_gun_is_there_stopped_or_blocked_only_at_rest() {
-        let look = &look::get().signs;
-        let (arrives, leaves) = look.there_deg.0;
-        let deg = |yaw: f32, pitch: f32| Vec2::new(yaw.to_radians(), pitch.to_radians());
-        // Fixture: a muzzle 4 m ahead of a lens that stands half a metre left of the bore, and a wall
-        // across the bore alone.
-        let gunner = GunnerView::test(
+    /// Fixture: a lens half a metre left of the bore, and a round that drops about 7 m on its way to
+    /// 1,000 m.
+    fn gunner() -> GunnerView {
+        GunnerView::test(
             SightLine::new(
                 Vec3::ZERO,
                 Vec3::new(-0.5, 0.0, 0.0),
@@ -599,23 +609,52 @@ pub(super) mod tests {
                 0.0,
             ),
             Instrument::test(16.0, 0.0, 4000.0),
-            RangeTable::test_fixed(0.0),
-        );
-        let sight = SightPose {
+            RangeTable::test_rows(&[
+                (0.0, 0.0),
+                (500.0, 0.0033),
+                (1000.0, 0.0072),
+                (4000.0, 0.06),
+            ]),
+        )
+    }
+
+    /// The gun of `gunner`, 2.2 m over the ground and pitched up by `pitch` radians, its muzzle 4 m
+    /// ahead of the lens.
+    fn pitched(gunner: &GunnerView, pitch: f32) -> SightPose<'_> {
+        let gun = Isometry3d::new(Vec3::Y * 2.2, Quat::from_rotation_x(pitch));
+        SightPose {
             tank: Entity::PLACEHOLDER,
-            gunner: &gunner,
+            gunner,
             hull: Isometry3d::IDENTITY,
-            gun: Isometry3d::IDENTITY,
-            muzzle: Vec3::new(0.0, 0.0, -4.0),
-        };
-        let stands = |rested: &mut bool, left: Vec2, denied: Vec2, wall_m: f32, seen_m: f32| {
-            let way = Way { left, denied };
-            let seen = || sight.lens() + Vec3::NEG_Z * seen_m;
-            standing(&sight, way, rested, seen, |ray| {
-                let along_bore = ray.origin.x.abs() < 1e-6 && *ray.direction == Vec3::NEG_Z;
-                assert!(along_bore, "a ray along {ray:?}");
-                ray.origin.with_z(-wall_m)
-            })
+            gun,
+            muzzle: gun * Vec3::new(0.0, 0.0, -4.0),
+        }
+    }
+
+    /// The gun turns solid once it has settled and stays so through a rocking hull, and at a stop the
+    /// bar names the side the aim lies on. Mutants: one threshold for coming and going; a gun at its
+    /// stop taken for one that is there; the servo's left for the screen's; a gun on its way, or held
+    /// at a stop, that casts and may blink as it sweeps past a wall.
+    #[test]
+    fn the_gun_is_there_or_stopped_only_at_rest() {
+        let (arrives, leaves) = look::get().signs.there_deg.0;
+        let deg = |yaw: f32, pitch: f32| Vec2::new(yaw.to_radians(), pitch.to_radians());
+        let gunner = gunner();
+        let sight = pitched(&gunner, 0.0);
+        let stands = |rested: &mut bool, left: Vec2, denied: Vec2| {
+            let cast = std::cell::Cell::new(false);
+            let gun = standing(
+                &sight,
+                Way { left, denied },
+                rested,
+                sight.mark(0.0),
+                |_, max_m| {
+                    cast.set(true);
+                    max_m
+                },
+            );
+            assert_eq!(cast.get(), gun == Gun::There, "{gun:?} cast");
+            gun
         };
 
         let (inside, between, outside) = (0.5 * arrives, 0.5 * (arrives + leaves), 1.1 * leaves);
@@ -628,7 +667,7 @@ pub(super) mod tests {
             (outside, false),
             (between, false),
         ] {
-            let gun = stands(&mut rested, deg(left, 0.0), Vec2::ZERO, 900.0, 900.0);
+            let gun = stands(&mut rested, deg(left, 0.0), Vec2::ZERO);
             let want = if there { Gun::There } else { Gun::Coming };
             assert_eq!(gun, want, "{left} degrees to go");
         }
@@ -640,21 +679,111 @@ pub(super) mod tests {
             (deg(1.0, -3.0), Vec2::Y),
             (deg(-1.0, 3.0), Vec2::NEG_Y),
         ] {
-            let gun = stands(&mut true, Vec2::ZERO, denied, 10.0, 900.0);
+            let gun = stands(&mut true, Vec2::ZERO, denied);
             assert_eq!(gun, Gun::Stopped(side), "{denied} denied");
         }
+    }
 
-        let share = look.blocked_share.0;
-        for (wall_m, blocked) in [(0.99 * share * 100.0, true), (1.01 * share * 100.0, false)] {
-            let gun = stands(&mut true, Vec2::ZERO, Vec2::ZERO, wall_m, 100.0);
-            let want = if blocked {
-                Gun::Blocked(Vec3::new(0.0, 0.0, -wall_m))
-            } else {
-                Gun::There
+    /// The gun's mark is struck out by what stands between the gun's pivot and the place the player
+    /// sees, and by nothing else, however the hull rocks the gun while it counts as laid: not by a
+    /// plain, nor by a rise the round flies over, nor by what stands just before the place. Mutants: a
+    /// ray along the drawn bore; the straight line; the sky's place given a round's arc; a way from
+    /// the lens, or from a muzzle that is past the wall; the whole way looked along.
+    #[test]
+    fn only_what_stands_in_the_rounds_way_blocks_a_rocking_gun() {
+        /// A wall across the way, `at` metres off and `top` high, from `left` metres on to the right.
+        #[derive(Clone, Copy, Debug)]
+        struct Wall {
+            at: f32,
+            top: f32,
+            left: f32,
+        }
+        const WIDE: f32 = f32::NEG_INFINITY;
+
+        let signs = &look::get().signs;
+        let (_, leaves) = signs.there_deg.0;
+        let gunner = gunner();
+        // Behind the tank and over it, as the third-person camera.
+        let eye = Vec3::new(0.0, 6.0, 12.0);
+        let picked = |place: Vec3| Some(Ray3d::new(eye, Dir3::new(place - eye).unwrap()));
+        // An aim that is not picked is seen on the mark's own line.
+        let stands = |pitch: f32, rock: f32, picked: Option<Ray3d>, wall: Option<Wall>| {
+            let sight = pitched(&gunner, pitch + rock);
+            let way = Way {
+                left: Vec2::new(0.0, -rock),
+                denied: Vec2::ZERO,
             };
-            assert_eq!(gun, want, "a wall at {wall_m} m");
-            let gun = stands(&mut false, deg(outside, 0.0), Vec2::ZERO, wall_m, 100.0);
-            assert_eq!(gun, Gun::Coming, "a wall at {wall_m} m");
+            let look = picked.unwrap_or_else(|| sight.mark(800.0));
+            standing(&sight, way, &mut true, look, |ray, max_m| {
+                let ground = -ray.origin.y / ray.direction.y;
+                let wall = wall.and_then(|wall| {
+                    let met = (-wall.at - ray.origin.z) / ray.direction.z;
+                    let place = ray.get_point(met);
+                    (place.y < wall.top && place.x > wall.left).then_some(met)
+                });
+                (wall.into_iter().chain([ground]))
+                    .filter(|&met| met >= 0.0)
+                    .fold(max_m, f32::min)
+            })
+        };
+        let blocked_by = |wall: Wall, gun: Gun, case: &str| match gun {
+            Gun::Blocked(ends) => assert!((ends.z + wall.at).abs() < 1e-3, "{case}: {ends}"),
+            _ => panic!("{case}: {gun:?} behind {wall:?}"),
+        };
+        let near = Wall {
+            at: 15.0,
+            top: 4.0,
+            left: WIDE,
+        };
+        // The lens sees past it.
+        let beside = Wall { left: -0.3, ..near };
+        // The barrel is through it.
+        let through = Wall { at: 2.0, ..near };
+
+        for rock in [-0.99, -0.3, 0.0, 0.3, 0.99].map(|share: f32| share * leaves.to_radians()) {
+            for far in [100.0_f32, 1000.0] {
+                let laid = -(2.2 / far).atan();
+                let aim = picked(Vec3::NEG_Z * far);
+                let case = format!("{far} m, rocked by {rock}");
+
+                assert_eq!(stands(laid, rock, aim, None), Gun::There, "{case}");
+                assert_eq!(stands(laid, rock, None, None), Gun::There, "{case}, held");
+                blocked_by(near, stands(laid, rock, aim, Some(near)), &case);
+                blocked_by(beside, stands(laid, rock, None, Some(beside)), &case);
+                blocked_by(through, stands(laid, rock, aim, Some(through)), &case);
+            }
+
+            let laid = -(2.2_f32 / 100.0).atan();
+            let share = signs.blocked_share.0;
+            for (share, blocks) in [(0.99 * share, true), (1.01 * share, false)] {
+                // Over the gun's line there and under the eye's.
+                let wall = Wall {
+                    at: share * 100.0,
+                    top: 5.0 * (1.0 - share),
+                    left: WIDE,
+                };
+                let gun = stands(laid, rock, picked(Vec3::NEG_Z * 100.0), Some(wall));
+                if blocks {
+                    blocked_by(wall, gun, "well short of the place");
+                } else {
+                    assert_eq!(gun, Gun::There, "{wall:?}");
+                }
+            }
+
+            // The straight line passes under its top, and the round over it.
+            let rise = Wall {
+                at: 500.0,
+                top: 2.5,
+                left: WIDE,
+            };
+            let laid = -(2.2_f32 / 1000.0).atan();
+            let over = stands(laid, rock, picked(Vec3::NEG_Z * 1000.0), Some(rise));
+            assert_eq!(over, Gun::There, "rocked by {rock}");
+
+            let sky = Some(Ray3d::new(eye, Dir3::NEG_Z));
+            assert_eq!(stands(0.0, rock, sky, None), Gun::There, "rocked by {rock}");
+            let low = Wall { top: 2.5, ..near };
+            blocked_by(low, stands(0.0, rock, sky, Some(low)), "the sky");
         }
     }
 

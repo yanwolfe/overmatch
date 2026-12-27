@@ -71,6 +71,14 @@ pub(super) struct Recordings<T: Send + Sync + 'static> {
     pub belt_laid: T,
     pub gun_cover: T,
     pub gun_cocked: T,
+    pub link: T,
+    pub clunk: T,
+    pub squeak: T,
+    pub bump: T,
+    pub clod: T,
+    pub ground_dirt: T,
+    pub ground_mud: T,
+    pub rumble: T,
 }
 
 impl<T: Send + Sync + 'static> Recordings<T> {
@@ -115,6 +123,14 @@ impl<T: Send + Sync + 'static> Recordings<T> {
             belt_laid: to(&self.belt_laid),
             gun_cover: to(&self.gun_cover),
             gun_cocked: to(&self.gun_cocked),
+            link: to(&self.link),
+            clunk: to(&self.clunk),
+            squeak: to(&self.squeak),
+            bump: to(&self.bump),
+            clod: to(&self.clod),
+            ground_dirt: to(&self.ground_dirt),
+            ground_mud: to(&self.ground_mud),
+            rumble: to(&self.rumble),
         }
     }
 }
@@ -174,7 +190,7 @@ impl Takes {
         &self.clips[0]
     }
 
-    /// Every take in order, where each is of something else: an engine at rising revs.
+    /// Every take in order, for what is made of them all.
     pub(super) fn all(&self) -> &[Handle<AudioSample>] {
         &self.clips
     }

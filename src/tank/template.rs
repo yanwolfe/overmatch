@@ -905,30 +905,14 @@ fn classify_volume(
     let mut shapes = Vec::new();
     for primitives in groups.values() {
         for primitive in primitives {
-            let triangles = primitive.indices.as_chunks::<3>().0.len();
-            // Name the broken volume before Avian rejects an empty triangle list.
-            assert!(
-                triangles > 0,
-                "{file}: ballistic volume `{name}` has an unindexed or triangle-less mesh primitive"
-            );
-            // The bake's manifold certificate, index-aligned with those triangles. Armour without
-            // it is armour the walk cannot pair, so it is refused here rather than collected
-            // ambiguously later.
-            let certificate = primitive
-                .certificate
-                .as_ref()
-                .unwrap_or_else(|| panic!("{file}: ballistic volume `{name}` was never certified"));
-            assert_eq!(
-                certificate.shells.len(),
-                triangles,
-                "{file}: ballistic volume `{name}` has {triangles} triangles and {} certified \
-                 faces",
-                certificate.shells.len(),
-            );
-            let surfaces = BallisticSurfaces {
-                shells: certificate.shells.clone(),
-                corners: certificate.corners.clone(),
-            };
+            // The certificate names the model, not the sheet: a part the sheet has declared a volume
+            // since comes here unproven (ADR-0035), and the collider's own panic would not name it.
+            if let Some(fault) = primitive.malformed_indices() {
+                panic!(
+                    "{file}: the mesh of ballistic volume `{name}` holds {fault}, which the asset \
+                     door refuses: mend it in the .blend and build the tank again"
+                );
+            }
             // The volume a part belongs to: the witness node, the node, or (split) the primitive
             // itself.
             let role = match &single {
@@ -950,7 +934,7 @@ fn classify_volume(
                     Role::Armour(first + shapes.len())
                 }
             };
-            shapes.push((primitive.trimesh_collider(), surfaces, role));
+            shapes.push((primitive.trimesh_collider(), primitive.surfaces(), role));
         }
     }
     let matter = match single {
@@ -1174,7 +1158,7 @@ mod tests {
         let geometry = fixture_geometry(&fixture_sheet());
         let blueprint = TankBlueprint::new(
             "fixture.tank.ron".into(),
-            crate::bake::CertifiedAsset::fixture(spec, geometry),
+            crate::bake::TankAsset::fixture(spec, geometry),
         );
         Body::new(&blueprint, colliders)
     }
@@ -1337,7 +1321,6 @@ mod tests {
             ],
             indices: vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
             substance: None,
-            certificate: None,
             colliders: Default::default(),
         }
     }

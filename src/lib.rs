@@ -26,8 +26,7 @@ mod assets;
 /// `extract(glb) → TankGeometry` constructs the sim skeleton; the shadow harness checks
 /// equivalence at every view bind (design `sim-view-split-and-tank-bake.md` §8).
 mod bake;
-/// Shared consumer contract/report for [`verify_asset`] and runtime bake admission:
-/// `bin/asset_verify` and startup must enforce the same laws.
+/// The whole consumer contract and its report, for the asset door (`bin/asset_verify`).
 pub use bake::{Check, Finding, canon_lists, has_error, render, verify_asset};
 mod ballistics;
 /// The §13.6 ray fuzzer's bake-scale entry point (`cargo run --bin ballistic_fuzzer`). The gate

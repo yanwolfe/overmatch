@@ -77,7 +77,17 @@ while it comes, solid when it is there, so every tank brings its own sign and a 
 drawing. It stands where the gun's mark meets the aim's distance, whatever range is set. A gun off the
 screen is shown on a circle about the middle, pointing the way to it. Where a stop or the tank's own
 deck holds the gun, the mark stays hollow with a bar on the side it cannot go on to; where something
-ends the bore's way short of the aim, the mark is struck out there and dashes lead on to an open aim.
+stands in the round's way to the aim, the mark is struck out there and dashes lead on to an open aim.
+
+In the way is what a round laid for the place the player sees would meet well short of it, whatever
+range is set. Two simpler lines strike the mark out falsely. The drawn bore rocks with the hull after a
+shot: over level ground a quarter of a degree ends it well short of an aim 300 m off, with 300 m set
+(DERIVED, a muzzle 2.2 m up). The straight line to the place holds still, but runs low: for 8 % of the
+places 500 to 900 m off that the camera sees it meets a rise the round flies over, the signs' arc for
+under 1 % (MEASURED on the shipped map's ground, 2,164 places).
+
+A held aim is seen on the mark's own line, so a crest that hides it from the lens too does not strike
+the mark out while the player looks round.
 
 The owner chose the sight's own mark over a ring that closes round the aim and over four strokes that
 draw together (27 December 2026, on a page to play with; #550).

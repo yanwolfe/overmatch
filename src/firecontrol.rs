@@ -116,6 +116,16 @@ impl RangeTable {
         self.points.last().map_or(0.0, |&(_, a)| a)
     }
 
+    /// How far (m) a round laid for a place `range` m off flies over the straight line to that place,
+    /// `along` m down it: launched at that place's angle, by then it has dropped by its angle for
+    /// `along`. Nothing past [`Self::reach`], where the sky lies: it has a direction and no range.
+    pub(crate) fn rise(&self, range: f32, along: f32) -> f32 {
+        if range > self.reach() {
+            return 0.0;
+        }
+        along * (self.superelevation(range) - self.superelevation(along))
+    }
+
     /// A table that lobs by `theta` at every range — one row, so the clamp at either end of the scan
     /// returns it. Lets a test hold the superelevation as a known constant instead of reading one
     /// off a swept ballistic table.
@@ -250,6 +260,24 @@ mod tests {
                 "dialed {range} m, shell landed {landed} m"
             );
         }
+    }
+
+    /// The aiming signs look for what stands in a round's way along this arc, so it is the shell's
+    /// own. Mutants: the straight line; the launch line, without the drop; an arc to the sky.
+    #[test]
+    fn the_rise_over_the_line_is_the_shells() {
+        let (table, k) = (main_gun(), fixture_drag_k(0.088, 10.2));
+        let (range, dt) = (1000.0, 0.005);
+        let (sin, cos) = table.superelevation(range).sin_cos();
+        let mut vel = 773.0 * Vec3::new(cos, sin, 0.0);
+        let mut pos = Vec3::ZERO;
+        while pos.x < range {
+            let rise = table.rise(range, pos.x);
+            assert!((rise - pos.y).abs() < 0.05, "{rise} m for a shell at {pos}");
+            vel = freeflight_step(vel, k, dt);
+            pos += vel * dt;
+        }
+        assert_eq!(table.rise(2.0 * table.reach(), 500.0), 0.0);
     }
 
     /// The game's damage model: the dial uses the same flight-nose drag as the fired shell,
