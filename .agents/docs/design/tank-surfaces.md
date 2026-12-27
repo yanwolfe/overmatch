@@ -164,9 +164,10 @@ ASSUMED, not a reconstruction of a documented scheme.
 `src/tank_surface.rs` and `assets/shaders/tank_surface.wesl`: one generic
 `ExtendedMaterial<StandardMaterial, TankSurface>` (the terrain blend's pattern).
 
-- **Where it goes.** When a tank's view glb lands, every primitive wearing a material whose
-  `materials.ron` row names a visual swaps its glb material for a surface material: one per
-  (vehicle, material, with or without the pattern), shared by every instance of the vehicle. A
+- **Where it goes.** Before the first frame the client reads each kind's view file for the parts whose
+  material's `materials.ron` row names a visual. When the glb has landed, their surface materials are
+  made and join the kind's look (`kind::look`): one per (kind, material, with or without the pattern).
+  Every tank of the kind swaps to them as its scene lands, and the warm-up draws them. A
   primitive whose material names no visual (the collision and shadow proxies, the crew boxes; the
   exporter refuses any other, `L1.SUBSTANCE_IDENTITY`) keeps the glb's own, as the bare track shoes
   do, which nothing draws: the belt draws the shoe. The baked terrain shadow (`terrain_shadow`) falls
@@ -182,8 +183,8 @@ ASSUMED, not a reconstruction of a documented scheme.
   part**: each primitive's mesh-local position through its node chain, stopping below the first node
   the tank file articulates (servo, recoiling barrel, road wheel, swing arm). Plates of one rigid part
   share one frame, so a stripe runs on across a weld; a part that moves carries its pattern with it,
-  so nothing swims. The per-primitive transforms ride a storage table indexed by `MeshTag`, built once
-  per vehicle at its first bind. A wooden piece has a row of its own, its longest side along Z.
+  so nothing swims. The per-primitive transforms ride a storage table indexed by `MeshTag`, made once
+  per kind from its view file. A wooden piece has a row of its own, its longest side along Z.
 - **One face.** Every part is a closed solid, so its back faces are never drawn; the exporter refuses
   a part whose material draws them (`L1.BACK_FACES`).
 - **Layers.** A visual that takes paint: the livery's colour, matte by its sheen, metallic 0, the

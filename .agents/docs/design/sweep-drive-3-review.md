@@ -210,8 +210,8 @@ The new enum and consumer test close those gaps.
   and the wire manifest deliberately record the changed gate encoding. Network clock publication
   continues to read `LocalTimeline`; its transport-clock implementation is outside this change.
 - Worn rest frames must have finite, nonzero, equal-length orthogonal axes within the shader's
-  tolerance. The startup JSON document checks the same articulated boundary the dress uses;
-  the dress also guards programmatically constructed views. Uniform rigid frames remain legal.
+  tolerance. They are read once, from the view file's JSON at startup, up to the articulated
+  boundary. Uniform rigid frames remain legal.
 - Every tank pass reads one tick-start support snapshot. All body force state comes through one
   body query; the driving query holds no second `Forces` borrow. A hull's shapes enter only when
   another source's footprint query reaches them, and each pass excludes its own body by identity.
