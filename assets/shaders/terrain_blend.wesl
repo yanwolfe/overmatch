@@ -28,7 +28,9 @@ import constants::MATERIAL_BIND_GROUP;
 // THE GROUND'S LOOK is laid over the blended packs in this order: the patches and tufts, the furrows,
 // the prints, the water (`wet_ground`), the last snow (`snowy_ground`). Each reads the ground by the
 // painted weights, as the prints do. All of it is looks: no grip reads it. A pattern finer than the
-// pixels fades to its own mean (`shown`), so a field keeps its colour from near to far.
+// pixels fades to its own mean (`shown`), so a field keeps its colour from near to far. The relief a pack's
+// picture has of its own, its crevices, breaks the edges of the tufts and the snow; it counts from the
+// pack's mean, which is what the mips leave of it from afar.
 
 import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
@@ -55,6 +57,8 @@ struct TerrainBlendParams {
     wide_tint: vec4<f32>,
     // xyz: each slot's albedo multiplier, linear. w: unused.
     pack_tint: array<vec4<f32>, SLOTS>,
+    // Per slot, the mean of the pack's occlusion.
+    pack_occlusion: vec4<f32>,
     // Per slot (x the base, yzw the layers), the ground type each pack names: the sole's sinkage per
     // kPa of ground pressure (m, zero on hard ground), sinkage cap (m), albedo gain, roughness gain.
     print_softness: vec4<f32>,
@@ -82,8 +86,8 @@ struct TerrainBlendParams {
     snow_left: vec4<f32>,
     // xy: the share of a ploughed or tufted ground at which its pattern starts and is whole. zw: unused.
     pattern: vec4<f32>,
-    // The albedo gain x: between tufts, y: on them. z: half the width of a tuft's edge, in the noise's
-    // units. w: unused.
+    // The albedo gain x: between tufts, y: on them. z: half the width of a tuft's edge, and w: how far a
+    // crevice raises the noise, in the noise's units.
     tuft: vec4<f32>,
     // x: furrows per metre, y: the share of albedo a trough takes, z: the slope of a furrow's side,
     // w: how far the narrow patches bend the line, in furrows.
@@ -104,8 +108,8 @@ struct TerrainBlendParams {
     // How well each keeps snow: x: a slope to the north, y: the narrow patches, z: the gaps of the tuft
     // patches, w: a furrow's trough.
     snow_keeps: vec4<f32>,
-    // x: half the width of a snow patch's edge, y: how far snow evens out the ground under it.
-    // zw: unused.
+    // x: half the width of a snow patch's edge, y: how far snow evens out the ground under it, z: how well
+    // a crevice keeps snow. w: unused.
     snow_edge: vec4<f32>,
 }
 
@@ -217,10 +221,11 @@ fn pattern_share(share: f32) -> f32 {
     return smoothstep(blend.pattern.x, blend.pattern.y, share);
 }
 
-// The albedo gain of `tufted` ground (0..1) at the tuft patches' `value`. Both the noise and the
-// smoothstep are even about their middle, so its mean is the middle gain, which it also fades to.
-fn tuft_gain(tufted: f32, value: f32) -> f32 {
-    let on = smoothstep(-blend.tuft.z, blend.tuft.z, value);
+// The albedo gain of `tufted` ground (0..1) at the tuft patches' `value`, in a `crevice` of the soil. The
+// noise and the smoothstep are even about their middle, and a crevice is 0 on the mean, so its mean is the
+// middle gain, which it also fades to (DERIVED: within 0.004 on the shipped grass).
+fn tuft_gain(tufted: f32, value: f32, crevice: f32) -> f32 {
+    let on = smoothstep(-blend.tuft.z, blend.tuft.z, value + blend.tuft.w * crevice);
     return mix(1.0, mix(blend.tuft.x, blend.tuft.y, on), tufted);
 }
 
@@ -273,6 +278,9 @@ struct Place {
     trodden: f32,
     patches: Patches,
     furrows: Furrows,
+    // How much less light the relief of its packs' pictures leaves it than it does on the mean: above 0 in
+    // a dip, 0 from afar.
+    crevice: f32,
 }
 
 // How wet ground of print weights `ground` is today, 0..1, before any slope or track.
@@ -304,7 +312,9 @@ fn wet_ground(look: Look, place: Place) -> Look {
     // The sine of the ground's slope.
     let steep = length(place.plane.xz);
     let damp = saturate(held) * (1.0 - smoothstep(blend.runoff.x, blend.runoff.y, steep));
-    // Water stands where it stands deepest: in the patches' low spots and the soil's crevices first.
+    // Water stands where it stands deepest: in the patches' low spots and the soil's crevices first. Here a
+    // crevice counts from full light, not from the pack's mean as `place.crevice` does, and `pools_from` is
+    // set to that.
     let low = max(1.0 + blend.wet.z * place.patches.value.y
         + blend.wet.w * (1.0 - look.occlusion), 0.0);
     let swing = held * blend.wet.z;
@@ -326,16 +336,20 @@ fn wet_ground(look: Look, place: Place) -> Look {
 }
 
 // THE LAST SNOW lies where the sun and the wind reach it least: on slopes that face north (-Z), in
-// troughs and between tufts, broken by the narrow patches. A ground's `snow_left` lowers the bar it
-// has to pass, and none is left where a sole has been. With none left the ground is unchanged.
+// troughs, between tufts and in the soil's crevices, broken by the narrow patches. A ground's `snow_left`
+// lowers the bar it has to pass, and none is left where a sole has been. With none left the ground is
+// unchanged.
 fn snowy_ground(look: Look, place: Place) -> Look {
     let left = dot(place.ground, blend.snow_left) * (1.0 - place.trodden);
     let trough = 0.5 * blend.snow_keeps.w * place.furrows.ploughed;
     let lies = -blend.snow_keeps.x * place.plane.z
         + blend.snow_keeps.y * place.patches.value.y
         - blend.snow_keeps.z * place.patches.value.z
-        + trough * (1.0 + place.furrows.wave);
+        + trough * (1.0 + place.furrows.wave)
+        + blend.snow_edge.z * place.crevice;
 
+    // `lost` leaves out the crevices, whose spread the mips take from each pack at its own distance. DERIVED
+    // on the shipped packs: snow covers up to 0.04 of a field less from afar than beside the eye.
     let faded = 1.0 - place.patches.shown * place.patches.shown;
     let lost = PATCH_VARIANCE * (blend.snow_keeps.y * blend.snow_keeps.y * faded.y
             + blend.snow_keeps.z * blend.snow_keeps.z * faded.z)
@@ -638,12 +652,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var blended_normal = vec3(0.0);
     var blended_occlusion = 0.0;
     var blended_roughness = 0.0;
+    var crevice = 0.0;
     for (var i = 0u; i < SLOTS; i++) {
         let weight = weights[i] / total;
         blended_albedo += albedo[i] * weight;
         // Normals blend as VECTORS, in world space, and are renormalized below.
         blended_normal += normal[i] * weight;
         blended_occlusion += occlusion[i] * weight;
+        crevice += (blend.pack_occlusion[i] - occlusion[i]) * weight;
         blended_roughness += roughness[i] * weight;
     }
 
@@ -659,7 +675,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     patches = patches_at(world_xz, pixel_m);
     blended_albedo *= 1.0 + blend.wide_tint.rgb * patches.value.x + blend.patches.w * patches.value.y;
     let tufted = pattern_share(dot(ground, blend.tufted));
-    blended_albedo *= tuft_gain(tufted, patches.value.z);
+    blended_albedo *= tuft_gain(tufted, patches.value.z, crevice);
 }
 
     // The furrows. A track flattens their shape and leaves the soil as dark as they are on the mean, so
@@ -693,7 +709,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         blended_occlusion,
         blend.pool_fill.z,
     );
-    let place = Place(ground, geometric_normal, footprint, patches, furrows);
+    let place = Place(ground, geometric_normal, footprint, patches, furrows, crevice);
 @if(!TERRAIN_NO_WET) {
     look = wet_ground(look, place);
 }

@@ -173,7 +173,7 @@ fn water_darkens_and_stands_only_where_the_ground_holds_it() {
                 soil.roughness = 0.1;
             }
             let place = Place(
-                ground, plane, trodden, Patches(vec3(0.0), vec3(1.0)), Furrows());
+                ground, plane, trodden, Patches(vec3(0.0), vec3(1.0)), Furrows(), 0.0);
             let wet = wet_ground(soil, place);
             result[slot * 7u + i] = vec4(
                 wet.albedo.r, wet.roughness, wet.occlusion, distance(wet.normal, soil.normal));
@@ -226,7 +226,7 @@ fn a_pools_share_of_the_ground_is_what_it_fades_to() {
                 let p = (vec2(f32(i % 64u), f32(i / 64u)) + 0.5) * 0.375 / blend.patches.y;
                 let patches = patches_at(p, widths[drawn] / blend.patches.y);
                 let ground = vec4(0.0, 0.0, 0.0, water);
-                let place = Place(ground, level, 0.0, patches, Furrows());
+                let place = Place(ground, level, 0.0, patches, Furrows(), 0.0);
                 share += wet_ground(soil, place).occlusion / 4096.0;
             }
             result[tenth][drawn] = share;
@@ -267,7 +267,8 @@ fn the_cpu_reads_the_wetness_the_shader_draws() {
     // White and wholly rough when dry, so what it is wet tells the damp and what is left of its albedo.
     let dry = Look(vec3(1.0), 1.0, level, 1.0, 0.2);
     for (var i = 0u; i < 5u; i++) {{
-        let place = Place(grounds[i], level, 0.0, Patches(vec3(0.0), vec3(1.0)), Furrows());
+        let place = Place(
+            grounds[i], level, 0.0, Patches(vec3(0.0), vec3(1.0)), Furrows(), 0.0);
         let wet = wet_ground(dry, place);
         result[i] = vec4((1.0 - wet.roughness) / (1.0 - blend.wet.y), wet.albedo.r, 0.0, 0.0);
     }}"
@@ -287,7 +288,7 @@ fn the_cpu_reads_the_wetness_the_shader_draws() {
 #[test]
 #[ignore = "needs a GPU, never a window: run by hand before the shader's change lands, as the module says"]
 fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
-    // Per slot: untouched and trodden, on a steep slope to the north in a trough.
+    // Per slot: untouched and trodden, on a steep slope to the north, in a crevice of a trough.
     let body = "for (var slot = 0u; slot < SLOTS; slot++) {
         for (var trodden = 0u; trodden < 2u; trodden++) {
             var ground = vec4(0.0);
@@ -295,7 +296,7 @@ fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
             let plane = normalize(vec3(0.0, 1.0, -0.5));
             let soil = Look(vec3(0.0), 0.5, plane, 0.5, 0.2);
             let place = Place(
-                ground, plane, f32(trodden), Patches(), Furrows(1.0, 1.0, 1.0, vec3(0.0)));
+                ground, plane, f32(trodden), Patches(), Furrows(1.0, 1.0, 1.0, vec3(0.0)), 0.5);
             let white = snowy_ground(soil, place);
             result[slot * 2u + trodden] = vec4(
                 white.albedo.r / blend.snow.r, white.roughness - 0.5, white.occlusion - 0.5, 0.0);
@@ -330,7 +331,7 @@ fn a_furrows_mean_is_what_it_fades_to() {
             let furrows = furrows_at(p, 0.0, 1.0, pixel, vec2(0.0), 0.0);
             let soil = Look(vec3(0.0), 0.5, vec3(0.0, 1.0, 0.0), 1.0, 0.2);
             let place = Place(
-                blend.ploughed, soil.normal, 0.0, Patches(vec3(0.0), vec3(1.0)), furrows);
+                blend.ploughed, soil.normal, 0.0, Patches(vec3(0.0), vec3(1.0)), furrows, 0.0);
             mean += vec4(furrow_gain(furrows), furrows.slope.x,
                 snowy_ground(soil, place).albedo.r / blend.snow.r, abs(furrows.slope.x)) / 256.0;
         }

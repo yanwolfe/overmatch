@@ -88,6 +88,8 @@ pub(super) struct Tufts {
     pub(super) on_top: Sourced<f32>,
     /// Half the width of a tuft's edge, in the noise's units of -1 to 1.
     pub(super) edge: Sourced<f32>,
+    /// How far the pack's crevices raise the noise, so an edge follows the soil.
+    pub(super) crevices: Sourced<f32>,
 }
 
 /// How the ground's water shows. A place holds `wetness × holds_water`, 1 being soaked.
@@ -124,11 +126,12 @@ pub(super) struct Snow {
     /// How far it evens out the ground's relief, 0..=1.
     pub(super) buries: Sourced<f32>,
     /// What keeps it: the sine of a slope to the north, the narrow patches, the gaps of the tuft
-    /// patches, and a furrow's trough, each times its factor.
+    /// patches, a furrow's trough, and the packs' crevices, each times its factor.
     pub(super) north: Sourced<f32>,
     pub(super) narrow: Sourced<f32>,
     pub(super) gaps: Sourced<f32>,
     pub(super) troughs: Sourced<f32>,
+    pub(super) crevices: Sourced<f32>,
 }
 
 /// Refuse the first of `fields` with a value outside `range`, which `domain` says in words. A
@@ -208,6 +211,7 @@ impl Patterns {
                 ("patterns.furrows.bend", &[furrows.bend.0]),
                 ("patterns.tufts.between", &[tufts.between.0]),
                 ("patterns.tufts.on_top", &[tufts.on_top.0]),
+                ("patterns.tufts.crevices", &[tufts.crevices.0]),
             ],
         )?;
         within(
@@ -296,6 +300,7 @@ impl Snow {
                 ("snow.narrow", &[self.narrow.0]),
                 ("snow.gaps", &[self.gaps.0]),
                 ("snow.troughs", &[self.troughs.0]),
+                ("snow.crevices", &[self.crevices.0]),
             ],
         )
     }
@@ -326,6 +331,7 @@ pub(super) mod tests {
             between: (0.5, Taste("fixture")),
             on_top: (1.2, Taste("fixture")),
             edge: (0.5, Taste("fixture")),
+            crevices: (2.0, Taste("fixture")),
         ),
     ),
     soil_reflectance: (0.3, Taste("fixture")),
@@ -350,6 +356,7 @@ pub(super) mod tests {
         narrow: (0.4, Taste("fixture")),
         gaps: (0.1, Taste("fixture")),
         troughs: (0.4, Taste("fixture")),
+        crevices: (1.0, Taste("fixture")),
     ),
 )"#;
 

@@ -1,10 +1,10 @@
 // This map's ground (`src/terrain_surface.rs`): which Poly Haven pack the base and each blended
 // layer is (a folder under `assets/terrain/`, whose `cc.txt` carries the attribution and the
-// authored size), the metres it was authored at, the ground type it is (a key into
-// `assets/terrain/ground_types.ron`), the colour its picture is multiplied by, how it takes water and
-// snow, and how the four blend. How wet the match is and how much snow is left are the light's
-// (`view/sky.ron`); how water, snow, furrows and tufts look is one for every map
-// (`assets/terrain/ground_look.ron`).
+// authored size), the metres it was authored at, the mean of its occlusion, which its crevices are
+// counted from, the ground type it is (a key into `assets/terrain/ground_types.ron`), the colour its
+// picture is multiplied by, how it takes water and snow, and how the four blend. How wet the match is and
+// how much snow is left are the light's (`view/sky.ron`); how water, snow, furrows and tufts look is one
+// for every map (`assets/terrain/ground_look.ron`).
 //
 // A ground type's dust is a pack's mean colour times its tint too (`dust.colour_srgb` in
 // `ground_types.ron`): change a pack or a tint here, and that colour there.
@@ -16,6 +16,7 @@
     base: (
         pack: "withered_grass",
         authored_m: (2.0, Measured("Poly Haven withered_grass `dimensions: [1999.9996, 1999.9996]` mm, api.polyhaven.com/info/withered_grass")),
+        occlusion: (0.802, Measured("the mean of the red of the scan's `arm` picture, its ambient occlusion")),
         ground: "turf",
         tint: ((0.547, 0.599, 0.511), Taste("ground colour: dead grass at a linear albedo of (0.235, 0.185, 0.105), over the scan's MEASURED mean (0.4300, 0.3086, 0.2054)")),
         holds_water: (0.22, Taste("wet ground: the share of the match's wetness this ground takes up")),
@@ -31,6 +32,7 @@
         (
             pack: "farm_soil",
             authored_m: (2.0, Measured("Poly Haven farm_soil `dimensions: [2000, 2000]` mm, api.polyhaven.com/info/farm_soil")),
+            occlusion: (0.766, Measured("the mean of the red of the scan's `arm` picture, its ambient occlusion")),
             ground: "black earth",
             tint: ((0.405, 0.620, 1.196), Taste("ground colour: black earth at a linear albedo of (0.040, 0.032, 0.026), over the scan's MEASURED mean (0.0988, 0.0516, 0.0217)")),
             holds_water: (0.46, Taste("wet ground: the share of the match's wetness this ground takes up")),
@@ -42,6 +44,7 @@
         (
             pack: "dirt_floor",
             authored_m: (2.07, Measured("Poly Haven dirt_floor `dimensions: [2069.9997, 2069.9997]` mm, api.polyhaven.com/info/dirt_floor")),
+            occlusion: (0.902, Measured("the mean of the red of the scan's `arm` picture, its ambient occlusion")),
             ground: "loess",
             tint: ((0.347, 0.483, 0.659), Taste("ground colour: pale loess at a linear albedo of (0.165, 0.128, 0.086), over the scan's MEASURED mean (0.4754, 0.2652, 0.1304)")),
             holds_water: (0.62, Taste("wet ground: the share of the match's wetness this ground takes up")),
@@ -53,6 +56,7 @@
         (
             pack: "brown_mud_03",
             authored_m: (1.3, Measured("Poly Haven brown_mud_03 `dimensions: [1299.996, 1299.996]` mm; its `scale: \"1,2\"` disagrees and is not read")),
+            occlusion: (0.788, Measured("the mean of the red of the scan's `arm` picture, its ambient occlusion")),
             ground: "mud",
             tint: ((0.402, 0.405, 0.492), Taste("ground colour: mud at a linear albedo of (0.038, 0.030, 0.024), over the scan's MEASURED mean (0.0945, 0.0742, 0.0488)")),
             holds_water: (1.0, Taste("wet ground: the share of the match's wetness this ground takes up")),

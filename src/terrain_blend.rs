@@ -242,6 +242,8 @@ pub(crate) struct TerrainBlendParams {
     pub wide_tint: Vec4,
     /// Per slot, `xyz`: [`crate::terrain_surface::Pack::tint`]; `w`: unused.
     pub pack_tint: [Vec4; 4],
+    /// Per slot: [`Pack::occlusion`].
+    pub pack_occlusion: Vec4,
     /// Per slot (`x` the base pack, `yzw` the layers), from the ground type the pack names: the
     /// sole's sinkage per kPa of ground pressure, m ([`PrintResponse::softness_mm_per_kpa`]); zero
     /// is hard ground.
@@ -280,7 +282,7 @@ pub(crate) struct TerrainBlendParams {
     pub snow_left: Vec4,
     /// `xy`: [`look::Patterns::share`], `zw`: unused.
     pub pattern: Vec4,
-    /// [`look::Tufts`]: `x` `between`, `y` `on_top`, `z` `edge`, `w`: unused.
+    /// [`look::Tufts`]: `x` `between`, `y` `on_top`, `z` `edge`, `w` `crevices`.
     pub tuft: Vec4,
     /// [`look::Furrows`]: `x` furrows per metre, `y` `dark`, `z` `slope`, `w` `bend`.
     pub furrow: Vec4,
@@ -297,7 +299,7 @@ pub(crate) struct TerrainBlendParams {
     pub snow: Vec4,
     /// `x` `north`, `y` `narrow`, `z` `gaps`, `w` `troughs`.
     pub snow_keeps: Vec4,
-    /// `x` `edge`, `y` `buries`, `zw` unused.
+    /// `x` `edge`, `y` `buries`, `z` `crevices`, `w`: unused.
     pub snow_edge: Vec4,
 }
 
@@ -447,7 +449,12 @@ fn set_look(
     );
     params.wide_tint = rgb(patches.wide_gain.0, 0.0);
     params.pattern = pair(patterns.share.0, [0.0; 2]);
-    params.tuft = Vec4::new(tufts.between.0, tufts.on_top.0, tufts.edge.0, 0.0);
+    params.tuft = Vec4::new(
+        tufts.between.0,
+        tufts.on_top.0,
+        tufts.edge.0,
+        tufts.crevices.0,
+    );
     params.ploughed = wearing(Pattern::Furrows);
     params.tufted = wearing(Pattern::Tufts);
     params.furrow = Vec4::new(
@@ -477,7 +484,7 @@ fn set_look(
     params.snow_left = lane(&|pack| weather.snow_left * pack.keeps_snow);
     params.snow = rgb(snow.albedo.0, snow.roughness.0);
     params.snow_keeps = Vec4::new(snow.north.0, snow.narrow.0, snow.gaps.0, snow.troughs.0);
-    params.snow_edge = Vec4::new(snow.edge.0, snow.buries.0, 0.0, 0.0);
+    params.snow_edge = Vec4::new(snow.edge.0, snow.buries.0, snow.crevices.0, 0.0);
 }
 
 /// How strongly standing water mirrors, as a `StandardMaterial` takes it ([`look::Water::reflectance`]).
@@ -506,6 +513,7 @@ pub(crate) fn params(
             1.0 / surface.base.authored_m,
         ),
         pack_tint: surface.packs().map(|pack| pack.tint.extend(0.0)),
+        pack_occlusion: Vec4::from_array(surface.packs().map(|pack| pack.occlusion)),
         print_near: crate::track_prints::near_params(Vec2::ZERO),
         print_world: crate::track_prints::world_params(manifest.extent.world_size_m),
         print_law: crate::track_prints::law_params(),

@@ -67,6 +67,9 @@ pub(crate) struct Pack {
     /// taste: mapping a scan onto any other repeat resizes every feature in it. View only: texturing
     /// never changes the grid, the oracle or the collider.
     pub(crate) authored_m: f32,
+    /// The mean of its picture of ambient occlusion, 0..=1. View only: the soil's crevices are what is
+    /// darker than this, so on the mean, and from afar, there is none.
+    pub(crate) occlusion: f32,
     /// The ground type the pack is: a key into `assets/terrain/ground_types.ron`, whose
     /// `GroundTypes::parse` refuses a table lacking it.
     pub(crate) ground: String,
@@ -191,6 +194,27 @@ fn taste<T: std::fmt::Debug>(
     labelled_taste(file, field, value)
 }
 
+/// `value` if `admits` holds of it and it is labelled a fact of the scan, or why `file` is refused.
+fn fact(
+    file: &str,
+    field: &str,
+    value: Labelled<f32>,
+    admits: impl FnOnce(f32) -> bool,
+    domain: &str,
+) -> Result<f32, String> {
+    if !admits(value.value) {
+        return Err(outside(file, field, &value.value, domain));
+    }
+    match value.label {
+        Provenance::Measured(_) | Provenance::Derived(_) | Provenance::Fixture(_) => {
+            Ok(value.value)
+        }
+        _ => Err(format!(
+            "{file}: {field}: label it Measured or Derived, naming what of the scan says so"
+        )),
+    }
+}
+
 fn labelled_taste<T>(file: &str, field: &str, value: Labelled<T>) -> Result<T, String> {
     match value.label {
         Provenance::Taste(_) | Provenance::Fixture(_) => Ok(value.value),
@@ -223,6 +247,7 @@ struct RawSurface {
 struct RawPack {
     pack: String,
     authored_m: Labelled<f32>,
+    occlusion: Labelled<f32>,
     ground: String,
     tint: Labelled<[f32; 3]>,
     holds_water: Labelled<f32>,
@@ -252,20 +277,20 @@ impl RawPack {
                 self.pack
             ));
         }
-        let authored_m = self.authored_m.value;
-        if !authored_m.is_finite() || authored_m <= 0.0 {
-            return Err(format!(
-                "{file}: {at}.authored_m: {authored_m} is not a size; author the scan's metres per repeat"
-            ));
-        }
-        if !matches!(
-            self.authored_m.label,
-            Provenance::Measured(_) | Provenance::Derived(_) | Provenance::Fixture(_)
-        ) {
-            return Err(format!(
-                "{file}: {at}.authored_m: label it Measured or Derived, naming the scan's declared dimensions"
-            ));
-        }
+        let authored_m = fact(
+            file,
+            &format!("{at}.authored_m"),
+            self.authored_m,
+            |metres| metres.is_finite() && metres > 0.0,
+            "the finite metres above 0",
+        )?;
+        let occlusion = fact(
+            file,
+            &format!("{at}.occlusion"),
+            self.occlusion,
+            |mean| (0.0..=1.0).contains(&mean),
+            "0..1",
+        )?;
         if self.ground.is_empty() {
             return Err(format!(
                 "{file}: {at}.ground: name the pack's ground type from assets/terrain/ground_types.ron"
@@ -290,6 +315,7 @@ impl RawPack {
         Ok(Pack {
             pack: self.pack,
             authored_m,
+            occlusion,
             ground: self.ground,
             tint: Vec3::from_array(tint),
             holds_water: share("holds_water", self.holds_water)?,
@@ -307,7 +333,7 @@ pub(crate) mod tests {
     /// One pack of [`fixture_text`], its folder and its ground both named `name`.
     fn fixture_pack(name: &str) -> String {
         format!(
-            r#"(pack: "{name}", authored_m: (10.0, Measured("fixture")), ground: "{name}", tint: ((1.0, 1.0, 1.0), Taste("fixture")), holds_water: (0.5, Taste("fixture")), damp_albedo: (0.6, Taste("fixture")), pattern: (Plain, Taste("fixture")), keeps_snow: (0.7, Taste("fixture")))"#
+            r#"(pack: "{name}", authored_m: (10.0, Measured("fixture")), occlusion: (0.8, Measured("fixture")), ground: "{name}", tint: ((1.0, 1.0, 1.0), Taste("fixture")), holds_water: (0.5, Taste("fixture")), damp_albedo: (0.6, Taste("fixture")), pattern: (Plain, Taste("fixture")), keeps_snow: (0.7, Taste("fixture")))"#
         )
     }
 
@@ -368,6 +394,12 @@ pub(crate) mod tests {
         for (field, from, to) in [
             ("base.pack: ", r#"pack: "base""#, r#"pack: "../x""#),
             ("base.authored_m: ", "(10.0,", "(0.0,"),
+            ("base.occlusion: ", "occlusion: (0.8", "occlusion: (1.1"),
+            (
+                "base.occlusion: label it Measured",
+                r#"(0.8, Measured("fixture"))"#,
+                r#"(0.8, Taste("fixture"))"#,
+            ),
             ("base.tint: ", white, "(0.0, 1.0, 1.0)"),
             ("base.tint: ", white, "(1.0, NaN, 1.0)"),
             ("base.tint: ", white, "(1.0, inf, 1.0)"),

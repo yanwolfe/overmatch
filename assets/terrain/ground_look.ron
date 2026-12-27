@@ -21,10 +21,11 @@
             bend: (0.1, Taste("furrows: how far the narrow patches bend the line, in furrows, so it is not a ruler's")),
         ),
         tufts: (
-            every_m: (0.55, Taste("tufts: metres a tuft")),
-            between: (0.5, Taste("tufts: the albedo gain between them, where the ground is in their shade")),
-            on_top: (1.22, Taste("tufts: the albedo gain on them")),
+            every_m: (0.4, Taste("tufts: metres a tuft")),
+            between: (0.62, Taste("tufts: the albedo gain between them, where the ground is in their shade")),
+            on_top: (1.16, Taste("tufts: the albedo gain on them")),
             edge: (0.5, Taste("tufts: half the width of a tuft's edge, in the noise's units, which run from -1 to 1: less makes a crisper edge")),
+            crevices: (2.5, Taste("tufts: how far a pack's own crevices raise the noise, so a tuft's edge follows the soil and is ragged, not round")),
         ),
     ),
     // The shader mirrors 0.16 r^2 of what stands straight before a face, and at a glancing angle as much as
@@ -46,9 +47,10 @@
     // Snow lies where what keeps it adds up to more than a bar. The bar stands at 1 where no snow is left,
     // and the match's `snow_left` times the pack's `keeps_snow` lowers it, to 0. What adds up: `north` times
     // the sine of a slope to the north (a slope to the south takes as much away), `narrow` times the
-    // narrow patches, -1 to 1, `gaps` times the tuft patches, 1 between tufts and -1 on them, and `troughs`
-    // times the depth in a furrow, 0 on its crest and 1 in its trough. So with half of it left, a `north` of
-    // 3.1 alone whitens a slope of 9 degrees, and on level ground that none of the others helps no snow lies.
+    // narrow patches, -1 to 1, `gaps` times the tuft patches, 1 between tufts and -1 on them, `troughs` times
+    // the depth in a furrow, 0 on its crest and 1 in its trough, and `crevices` times how much darker a dip in
+    // the soil is than the mean of its pack (`occlusion` in `surface.ron`). So with half of it left, a `north`
+    // of 3.1 alone whitens a slope of 9 degrees, and on level ground that none of the others helps no snow lies.
     snow: (
         albedo: ((0.6, 0.635, 0.68), Taste("last snow: old and wet, a little blue")),
         roughness: (0.85, Taste("last snow: wet, but no mirror")),
@@ -56,7 +58,8 @@
         buries: (0.6, Taste("last snow: how far it evens out the soil's relief")),
         north: (3.1, Taste("last snow: how well a slope to the north keeps it, over the sine of the slope")),
         narrow: (0.45, Taste("last snow: how well the narrow patches keep it")),
-        gaps: (0.1, Taste("last snow: how well the gaps of the tuft patches keep it")),
+        gaps: (0.25, Taste("last snow: how well the gaps of the tuft patches keep it")),
         troughs: (0.4, Taste("last snow: how well a furrow's trough keeps it")),
+        crevices: (1.0, Taste("last snow: how well the soil's own crevices keep it, so a patch's edge follows them")),
     ),
 )
