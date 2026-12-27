@@ -548,9 +548,9 @@ fn a_corner_over_a_face_of_many_corners_is_held_at_its_depth_under_the_face() {
 #[test]
 fn a_ball_swept_over_the_ground_meets_its_first_triangle_whichever_way_it_goes() {
     // Fixture: a hollow of 0.5 m cells, its floor 8 m wide and its banks 1 in 2 all round.
-    const SIDE: u32 = 49;
+    const SIDE: u32 = 47;
     let extent = TerrainExtent {
-        world_size_m: 24.0,
+        world_size_m: 23.0,
         ..FIXTURE_EXTENT
     };
     let place = |node: u32| node as f32 * 0.5 - extent.half_extent();
@@ -579,8 +579,9 @@ fn a_ball_swept_over_the_ground_meets_its_first_triangle_whichever_way_it_goes()
         .map(|hit| hit.time_of_impact)
     };
 
-    // From off the grid's lines and diagonals, and from a node whose two lines both round to beyond
-    // it. Along the axes, the diagonals and between; level, onto the banks, and down onto the floor.
+    // From off the grid's lines and diagonals, and from a node whose two lines both compute to just
+    // above it, so that a sweep down either axis finds its first crossing behind its start. Along the
+    // axes, the diagonals and between; level, onto the banks, and down onto the floor.
     let mut sweeps = Vec::new();
     for from in [Vec3::new(0.2, 1.5, 0.1), Vec3::new(1.0, 1.5, -2.5)] {
         for heading in 0..16_u8 {
