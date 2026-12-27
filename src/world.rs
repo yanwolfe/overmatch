@@ -766,28 +766,33 @@ mod tests {
         let constructions =
             world.resource::<Assets<crate::construction_surface::ConstructionMaterial>>();
         let (_, ground) = grounds.iter().next().expect("the ground's material");
-        let (_, wall) = constructions.iter().next().expect("the walls' material");
-        let primary = [
-            &wall.base.base_color_texture,
-            &wall.base.normal_map_texture,
-            &wall.base.occlusion_texture,
-            &wall.base.metallic_roughness_texture,
-        ]
-        .map(|map| map.clone().expect("a pack fills every slot"));
-        let (packs, secondary) = (&ground.extension, &wall.extension);
-        let extensions = [
+        let packs = &ground.extension;
+        let ground = [
             &packs.pack_albedo,
             &packs.pack_normal,
             &packs.pack_arm,
             &packs.ploughing,
-            &secondary.secondary_albedo,
-            &secondary.secondary_normal,
-            &secondary.secondary_arm,
         ];
+        assert!(!constructions.is_empty(), "the walls have a material");
+        let walls = constructions.iter().flat_map(|(_, wall)| {
+            let (primary, own) = (&wall.base, &wall.extension);
+            [
+                &primary.base_color_texture,
+                &primary.normal_map_texture,
+                &primary.occlusion_texture,
+                &primary.metallic_roughness_texture,
+            ]
+            .map(|map| map.as_ref().expect("a pack fills every slot"))
+            .into_iter()
+            .chain([
+                &own.secondary_albedo,
+                &own.secondary_normal,
+                &own.secondary_arm,
+            ])
+            .chain(&own.twigs)
+        });
         let curve = &world.resource::<TonemappingLuts>().agx;
-        let worn = (primary.into_iter())
-            .chain(extensions.map(Handle::clone))
-            .chain([curve.clone()]);
+        let worn = ground.into_iter().chain(walls).chain([curve]);
         let loads = &world.resource::<PresentationLoads>().0;
         for map in worn {
             assert!(

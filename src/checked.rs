@@ -29,6 +29,8 @@ checked! {
     Positive: |number| number.is_finite() && number > 0.0, "must be finite and above zero";
     Amount: |number| number.is_finite() && number >= 0.0, "must be finite and 0 or more";
     Share: |number| (0.0..=1.0).contains(&number), "a share is from 0 to 1";
+    /// A share that is never nothing.
+    Fraction: |number| number > 0.0 && number <= 1.0, "a fraction is above 0, and 1 at most";
     /// A part of a whole, and never all of it.
     Part: |number| (0.0..1.0).contains(&number), "a part is 0 or more, and under 1";
 }
@@ -118,6 +120,7 @@ mod tests {
         assert_eq!(loads::<Positive>(&numbers), [no, no, yes, yes, yes, no, no]);
         assert_eq!(loads::<Amount>(&numbers), [no, yes, yes, yes, yes, no, no]);
         assert_eq!(loads::<Share>(&numbers), [no, yes, yes, yes, no, no, no]);
+        assert_eq!(loads::<Fraction>(&numbers), [no, no, yes, yes, no, no, no]);
         assert_eq!(loads::<Part>(&numbers), [no, yes, yes, no, no, no, no]);
         let spans = ["(-1.0, 1.0)", "(1.0, 1.0)", "(0.0, inf)", "(NaN, 1.0)"];
         assert_eq!(loads::<Span>(&spans), [yes, no, no, no]);

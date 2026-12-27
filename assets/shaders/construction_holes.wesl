@@ -11,7 +11,9 @@ import constants::MATERIAL_BIND_GROUP;
 // holes, two records each (`(from, radius)`, `(to, 0)`: the capsule of radius `radius` about the
 // segment), then its hull's planes (`(n, o)`: a point `x` is inside when `n · x ≤ o`), of a tree each
 // moved to where the wood drawn on the hull ends (`construction::view::table`). A face
-// carries `c + 1` in its second UV's `y`, 0 on a whole element, which holds no hole.
+// carries `c + 1` in its second UV's `y`, 0 on a whole element, which holds no hole. A construction
+// without a hole may bind a table shorter than its chunks (`construction_surface::no_holes`): a chunk past
+// its end has none.
 //
 // The depth written stays the face's own: an inner wall is shaded where it is but sorted where
 // the face is, so a body inside the hole's volume hides behind the face it went through.
@@ -100,7 +102,7 @@ fn hole_at(world_position: vec3<f32>, tag: f32, instance_index: u32) -> HoleHit 
     var hit: HoleHit;
     hit.kind = NO_HOLE;
     let chunk = u32(round(tag));
-    if chunk == 0u {
+    if chunk == 0u || chunk > arrayLength(&hole_table) {
         return hit;
     }
     let header = hole_table[chunk - 1u];
