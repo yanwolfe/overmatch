@@ -43,15 +43,25 @@ pub(super) fn spawn(commands: &mut Commands, manifest: &MapManifest) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    use crate::terrain_grid::HeightGrid;
     use bevy::ecs::system::RunSystemOnce;
 
-    /// Production world wiring, with a coarse flat grid and no scenery to isolate edge contacts.
+    /// A coarse flat grid, which isolates edge contacts.
+    fn flat_world(manifest: MapManifest, windowed: bool) -> App {
+        let grid = HeightGrid::new(vec![0.0; 81].into(), 9, manifest.extent);
+        world_on(manifest, grid, windowed)
+    }
+
+    /// Production world wiring on `grid`, with no scenery.
     /// The component-only Window exercises client construction without GPU or winit.
-    fn world_on(manifest: MapManifest, windowed: bool) -> App {
+    pub(in crate::world) fn world_on(
+        manifest: MapManifest,
+        grid: HeightGrid,
+        windowed: bool,
+    ) -> App {
         let mut app = crate::headless_test::headless_shell();
-        let grid = crate::terrain_grid::HeightGrid::new(vec![0.0; 81].into(), 9, manifest.extent);
         app.insert_resource(manifest)
             .insert_resource(grid)
             .insert_resource(Gravity(Vec3::ZERO))
@@ -89,7 +99,7 @@ mod tests {
             let manifest = crate::map::tests::fixture_manifest(32.0, -1.0, 2.0);
             let expected = crate::substances::contact_friction(manifest.play_area.friction());
             let edges = manifest.play_area.polygon().len();
-            let mut app = world_on(manifest, windowed);
+            let mut app = flat_world(manifest, windowed);
             let world = app.world_mut();
             let mut walls = world.query_filtered::<(
                 &RigidBody,
@@ -126,10 +136,12 @@ mod tests {
     /// The camera's terrain-only query must see the wall, with no boundary query special case.
     #[test]
     fn ground_distance_toward_every_edge_returns_its_inner_face() {
+        /// Fixture (m).
+        const RADIUS: f32 = 0.25;
         // Fixture: axis-aligned square, ray at mid-height, above the flat ground.
         let manifest = crate::map::tests::fixture_manifest(32.0, -1.0, 2.0);
         let distance = manifest.extent.half_extent();
-        let mut app = world_on(manifest, false);
+        let mut app = flat_world(manifest, false);
         let allowance = tolerance(&app);
         for direction in [Dir3::X, Dir3::NEG_X, Dir3::Z, Dir3::NEG_Z] {
             let measured = app
@@ -137,14 +149,15 @@ mod tests {
                 .run_system_once(move |spatial: SpatialQuery| {
                     crate::world::ground_distance(
                         &spatial,
+                        RADIUS,
                         Ray3d::new(Vec3::Y, direction),
                         distance * 2.0,
                     )
                 })
                 .unwrap();
             assert!(
-                (measured - distance).abs() <= allowance,
-                "wall distance {measured}, expected {distance}"
+                (measured + RADIUS - distance).abs() <= allowance,
+                "a ball of {RADIUS} m goes {measured} m to a wall {distance} m away"
             );
             println!("MEASURED edge {direction:?}: camera distance {measured} m");
         }
@@ -158,7 +171,7 @@ mod tests {
             for direction in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
                 let manifest = crate::map::tests::fixture_manifest(32.0, -1.0, 2.0);
                 let half = manifest.extent.half_extent();
-                let mut app = world_on(manifest, false);
+                let mut app = flat_world(manifest, false);
                 let allowance = tolerance(&app);
                 let piece = app
                     .world_mut()
@@ -208,7 +221,7 @@ mod tests {
     fn the_shipped_wall_has_no_grip_on_any_friction_path() {
         let mut manifest = crate::map::tests::shipped_manifest();
         manifest.instances.clear();
-        let mut app = world_on(manifest, false);
+        let mut app = flat_world(manifest, false);
         let wall = *app
             .world_mut()
             .query_filtered::<&Friction, With<BoundaryWall>>()
@@ -273,7 +286,7 @@ mod tests {
     fn hulls_on_a_shipped_edge_solid_get_its_face() {
         let mut manifest = crate::map::tests::shipped_manifest();
         manifest.instances.clear();
-        let mut app = world_on(manifest, false);
+        let mut app = flat_world(manifest, false);
         let world = app.world_mut();
         let walls: Vec<_> = world
             .query_filtered::<(

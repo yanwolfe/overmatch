@@ -31,7 +31,7 @@
 
 use avian3d::prelude::{PhysicsSystems, SpatialQuery};
 use bevy::camera::visibility::VisibilitySystems;
-use bevy::camera::{CameraUpdateSystems, Hdr};
+use bevy::camera::{CameraProjection, CameraUpdateSystems, Hdr};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
@@ -306,9 +306,25 @@ pub(crate) fn orbit_rotation(rotation: Quat, mouse_delta: Vec2) -> Quat {
     Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0)
 }
 
+/// The lens of the player's camera, which is spawned with a perspective one.
+pub(crate) fn lens_of(projection: &mut Projection) -> &mut PerspectiveProjection {
+    let Projection::Perspective(lens) = projection else {
+        panic!("every writer of the player camera's projection keeps it a perspective one");
+    };
+    lens
+}
+
+/// How large the eye is: the radius (m) of the ball about it that holds the whole near plane. The
+/// picture begins there, so the player sees through whatever comes nearer.
+pub(crate) fn eye_ball(lens: &PerspectiveProjection) -> f32 {
+    // The near plane's corners come first, all as far from the eye.
+    let [corner, ..] = lens.get_frustum_corners(-lens.near, -lens.far);
+    corner.length()
+}
+
 /// The orbit's placement law: the camera body on the line through `pivot` along the view axis
-/// `forward`, `distance` behind it, pulled in by `ground` — the distance along a ray, capped at the
-/// second argument, at which the ray meets the ground.
+/// `forward`, `distance` behind it, pulled in by `ground` — how far along a ray, capped at the second
+/// argument, the [`eye_ball`] goes before it touches the ground.
 pub(crate) fn orbit_body(
     pivot: Vec3,
     forward: Dir3,
@@ -338,9 +354,8 @@ fn orbit_camera(
 
     // Restore the wide commander-view FOV when returning from the gunner optic (which narrows it).
     let view = commander_view(&views);
-    if let Projection::Perspective(p) = projection.as_mut() {
-        p.fov = view.map_or(COMMANDER_FOV_BEFORE_BIND, |view| view.fov);
-    }
+    let lens = lens_of(&mut projection);
+    lens.fov = view.map_or(COMMANDER_FOV_BEFORE_BIND, |view| view.fov);
     let (Some(view), Some(tank_transform)) = (view, crate::tank::controlled_one(tank.single()))
     else {
         return;
@@ -360,7 +375,7 @@ fn orbit_camera(
     let pivot_point = orbit_pivot(tank_transform, view.pivot);
     let distance = orbit.radius();
     transform.translation = orbit_body(pivot_point, transform.forward(), distance, |ray, max| {
-        ground_distance(&spatial, ray, max)
+        ground_distance(&spatial, eye_ball(lens), ray, max)
     });
 }
 
@@ -481,9 +496,8 @@ fn place_optic_camera(
         eye.is_finite() && look.is_finite() && up.is_finite(),
         "the gun's optic pose is finite"
     );
-    if let Projection::Perspective(lens) = projection.as_mut() {
-        lens.fov = lens_fov(field, lens.aspect_ratio);
-    }
+    let lens = lens_of(&mut projection);
+    lens.fov = lens_fov(field, lens.aspect_ratio);
     let pose = Transform::from_translation(eye).looking_to(look, up);
     *transform = pose;
     *global_transform = GlobalTransform::from(pose);
