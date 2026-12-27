@@ -60,12 +60,10 @@ struct RestFrame {
 @group(MATERIAL_BIND_GROUP) @binding(100) var<uniform> surface: TankSurfaceParams;
 @group(MATERIAL_BIND_GROUP) @binding(101) var visual_albedo: texture_2d<f32>;
 // The one sampler of the extension (repeat, trilinear, anisotropic): every map, the pattern and the
-// noise read through it. Bevy takes it from the image at 101, which a finished surface always binds: the
+// noise read through it. Bevy takes it from the image at 101, which a surface always binds: the
 // visual's albedo, or a stand-in carrying the same sampler where the surface draws none
-// (`src/tank_surface.rs`). A surface waiting for its maps binds nothing there, so this is bevy's
-// clamping fallback, but its flags are 0 and nothing below samples through it. Every sampler a
-// material declares counts against the 16 a stage gets (MEASURED: wgpu's default
-// `max_samplers_per_shader_stage`, wgpu-types 30 `limits.rs`).
+// (`src/tank_surface.rs`). Every sampler a material declares counts against the 16 a stage gets
+// (MEASURED: wgpu's default `max_samplers_per_shader_stage`, wgpu-types 30 `limits.rs`).
 @group(MATERIAL_BIND_GROUP) @binding(102) var surface_sampler: sampler;
 @group(MATERIAL_BIND_GROUP) @binding(103) var visual_normal: texture_2d<f32>;
 @group(MATERIAL_BIND_GROUP) @binding(104) var visual_arm: texture_2d<f32>;
@@ -81,15 +79,9 @@ const FLAG_MAPS: u32 = 1u;
 const FLAG_PAINT: u32 = 2u;
 // The livery carries a camouflage pattern.
 const FLAG_CAMO: u32 = 4u;
-// The glb material's own look (a primitive whose material names no visual): bevy's normal, its
-// normal map included, stands.
-const FLAG_OWN: u32 = 8u;
 // The visual carries a grain (`Grain` in `visuals.ron`).
-const FLAG_GRAIN: u32 = 16u;
+const FLAG_GRAIN: u32 = 8u;
 
-// How sharply the projections hand over around an edge: the weight of an axis is the eighth power
-// of the normal's component along it. ASSUMED: a fillet of a few degrees blends, a flat plate reads
-// one projection.
 // A projection weighing less than this is skipped and the rest renormalised. ASSUMED.
 const SKIP: f32 = 0.02;
 
@@ -238,6 +230,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let local_m3 = mat3x3(local_from_world[0].xyz, local_from_world[1].xyz, local_from_world[2].xyz);
     let n = normalize(rest_from_local * (transpose(world_m3) * pbr_input.world_normal));
 
+    // How sharply the projections hand over around an edge: the weight of an axis is the eighth power
+    // of the normal's component along it. ASSUMED: a fillet of a few degrees blends, a flat plate reads
+    // one projection.
     let square = n * n;
     let fourth = square * square;
     var weights = fourth * fourth;
@@ -334,9 +329,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.perceptual_roughness = roughness;
     pbr_input.material.metallic = metallic;
     pbr_input.diffuse_occlusion *= occlusion;
-    if (flags & FLAG_OWN) == 0u {
-        pbr_input.N = normalize(transpose(local_m3) * (transpose(rest_from_local) * normal));
-    }
+    pbr_input.N = normalize(transpose(local_m3) * (transpose(rest_from_local) * normal));
 
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
     pbr_input.directional_shadow_factor *= visibility(pbr_input.world_position.xyz);

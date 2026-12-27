@@ -1136,7 +1136,7 @@ mod tests {
             ]
             .map(|(name, mesh, hidden)| (name.to_owned(), mesh, hidden))
         };
-        let look = Look::fixture(Handle::default(), shoes);
+        let look = Look::fixture(shoes);
         assert_eq!(landed(Some(look)), expected(true));
         assert_eq!(landed(None), expected(false));
     }
@@ -1263,13 +1263,13 @@ mod tests {
     /// The look of a tank of one shoe, reduced more than once.
     fn fixture_look(assets: &mut Assets<Mesh>) -> Look {
         let chain = chain(0.3, &[3.0, 9.0, 27.0]);
-        Look::fixture(Handle::default(), fixture_shoes(assets, vec![Some(chain)]))
+        Look::fixture(fixture_shoes(assets, vec![Some(chain)]))
     }
 
     /// The look of a tank of one shoe, reduced once, to `deviation_mm`.
     fn one_switch_look(assets: &mut Assets<Mesh>, deviation_mm: f32) -> Look {
         let chain = chain(0.3, &[deviation_mm]);
-        Look::fixture(Handle::default(), fixture_shoes(assets, vec![Some(chain)]))
+        Look::fixture(fixture_shoes(assets, vec![Some(chain)]))
     }
 
     /// Where each of the rungs of `look`'s belts takes over in the corpus view, nearest first.
@@ -2632,11 +2632,14 @@ mod tests {
     #[test]
     fn every_shipped_view_file_passes_its_gate() {
         use crate::geometry_lod::certificate::TrioMember;
+        use crate::tank_surface::{Livery, Parts, VisualLibrary};
+        let library = VisualLibrary::shipped();
         for kind in crate::kind::shipped_kinds() {
             let file = crate::kind::folder_file(kind.id(), TrioMember::View.suffix());
             let document = view_document(&file);
             verify_shoes(&document, &file, &kind.sheet().track.shoes);
-            crate::tank_surface::verify_rest_document(&document, &file, kind.sheet());
+            let livery = Livery::load(kind.id());
+            Parts::read(&document, &file, kind.sheet(), &livery, &library);
         }
     }
 }
