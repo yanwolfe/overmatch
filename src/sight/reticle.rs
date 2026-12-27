@@ -24,7 +24,7 @@ use super::glass::{self, OnScreen, fit_glass, place_glass, spawn_glass};
 use super::{SightMode, view_available};
 
 /// The on-screen intent cursor, the marker the gun chases: it moves with the mouse at once, and the
-/// mark follows.
+/// mark follows as far as the gun can.
 #[derive(Component)]
 struct IntentReticle;
 
@@ -195,8 +195,8 @@ fn spawn_toast(mut commands: Commands, fonts: Res<UiFonts>) {
         });
 }
 
-/// Where the mark will stand: the committed point, seen through the glass. The dot fades as the mark
-/// arrives, so at rest nothing covers the target.
+/// Where the mark is wanted: the committed point, seen through the glass. The dot fades as the mark
+/// arrives, so then nothing covers the target; at a stop the mark never does, and the dot stays.
 ///
 /// Reads the memory `super::drive_gunner_aim` wrote before this frame's fixed loop, on the hull and
 /// through the camera this frame draws.

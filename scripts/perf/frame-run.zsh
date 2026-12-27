@@ -51,6 +51,10 @@ CLIENT="$BIN/overmatch"
 CLIENT_PID=""
 FRAME_RUN_ORIGIN_S=0
 (( ${+FRAME_RUN_CLIENT_ARGS} )) || FRAME_RUN_CLIENT_ARGS=(--offline)
+# macOS naps an app that shows no window and plays no sound: MEASURED, 27 s after the start of an
+# offscreen crowd its frame went from 14 to 32 ms. AppKit reads its switch against that from the
+# command line too, for this process alone; the client ignores the two words.
+[[ -n "$OFFSCREEN" ]] && FRAME_RUN_CLIENT_ARGS+=(-NSAppSleepDisabled YES)
 
 frame_run_invalid() {
   echo "$1 INVALID: $2" >&2
@@ -207,6 +211,11 @@ frame_run_condition() {
   done
   [[ -n "$span_ok" ]] || frame_run_invalid "$cond" "stream never spanned $((FRAME_RUN_ORIGIN_S + WARMUP_S + DURATION_S))s within the $((FRAME_RUN_ORIGIN_S + WARMUP_S + DURATION_S + STARTUP_GRACE_S))s deadline — stalled or never armed (see $log)"
   printf '%s\t%s\n' "$cond" "$FRAME_RUN_ORIGIN_S" >>"$OUT/origins.tsv"
+  # A napped client runs in macOS's throttle band, priority 4 and under.
+  local priority
+  priority="$(ps -o pri= -p "$CLIENT_PID" | tr -d ' ')"
+  [[ -n "$SMOKE" ]] || (( priority > 4 )) \
+    || frame_run_invalid "$cond" "macOS napped the client: priority $priority at the window's end"
   kill "$CLIENT_PID" 2>/dev/null || true
   wait "$CLIENT_PID" 2>/dev/null || true
   CLIENT_PID=""
@@ -280,6 +289,7 @@ frame_run_condition() {
   scale_line="$(grep -o 'render scale: .*' "$log" | tail -1)"
   {
     echo "$cond: $(grep -m1 -o 'frame_cost: effective present mode.*' "$log" || echo 'effective present mode NOT REPORTED')"
+    echo "$cond: process priority at the window's end: $priority"
     echo "$cond: occlusion transitions in stream: $(grep -c '"occluded"' "$stream" || true)"
     echo "$cond: ${monitor_line:-presenting monitor NOT REPORTED} <- in force at the end"
     echo "$cond: monitor rows in stream: $(grep -c '"monitor"' "$stream" || true) (1 = never moved; 2 is normally the startup park off the external panel, inside warmup — the analyzer gates on the state in force once warmup ends)"

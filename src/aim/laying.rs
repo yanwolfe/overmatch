@@ -199,11 +199,16 @@ impl Laying<'_> {
         drawn.rotation().inverse() * drawn.turned(share * turn).rotation()
     }
 
-    /// `lay` turned by the mouse, `turn` radians right and down, kept to where the servos can stand
-    /// and inside the glass.
+    /// `lay` turned by the mouse, `turn` radians right and down, and kept inside the glass. The
+    /// servos' stops do not hold it: it is where the player wants the mark, and the gun goes as far
+    /// toward it as it can.
     pub(crate) fn steered(&self, lay: Lay, turn: Vec2, range_m: f32) -> Lay {
         let mark = (self.gunner.sight).mark_above_axis(self.gunner.superelevation(range_m));
-        let turn = self.turn(self.present, lay.turned(-turn));
+        let wanted = lay.turned(-turn);
+        let turn = Vec2::new(
+            self.yaw.way_to(wanted.yaw, self.present.yaw),
+            self.pitch.way_to(wanted.pitch, self.present.pitch),
+        );
         self.present
             .turned(within_reach(turn, mark, self.gunner.reach()))
     }
@@ -490,22 +495,25 @@ mod tests {
         }
     }
 
-    /// The mouse stops the gun's lay, not the line of sight, at the servos' travel. Mutants: a window
-    /// lowered by the superelevation, which holds a gun off a target it can reach; a lay past the stop,
-    /// which the mouse must first wind back.
+    /// With the gun at its stops the mouse takes the wanted lay on past them, as far as the glass
+    /// reaches, and the view stays centred on the gun; wound back inside the travel, the gun turns
+    /// again. Mutants: a lay held to the travel, which sticks the mouse where the gun stops; a bound
+    /// on the bore instead of the mark; a view that leads toward the lay the gun cannot reach.
     #[test]
-    fn the_mouse_stops_at_the_servos_travel() {
+    fn the_mouse_goes_on_past_the_guns_stops() {
+        /// Fixture (rad): the superelevation of the range set.
+        const SET_DOWN: f32 = 0.02;
         let rig = placeholder_rig();
         let deg = f32::to_radians;
-        // Fixture sight, superelevation, travels and lays.
+        // Fixture sight, travels and lays.
         let gunner = GunnerView::test(
             SightLine::new(Vec3::ZERO, Vec3::ZERO, Vec2::ZERO, 1000.0, 0.0),
             Instrument::test(60.0, 0.0, 4000.0),
-            RangeTable::test_fixed(0.02),
+            RangeTable::test_fixed(SET_DOWN),
         );
         let present = Lay {
-            yaw: deg(10.0),
-            pitch: deg(14.0),
+            yaw: deg(15.0),
+            pitch: deg(-8.0),
         };
         let laying = Laying {
             tank: Entity::PLACEHOLDER,
@@ -516,13 +524,26 @@ mod tests {
             yaw: &ServoSpec::test_limited(ServoRole::Yaw, 1.0, -15.0, 15.0),
             pitch: &ServoSpec::test_limited(ServoRole::Pitch, 1.0, -8.0, 15.0),
         };
-        for (mouse, turn) in [(-3.0, Vec2::new(3.0, 1.0)), (-20.0, Vec2::new(5.0, 1.0))] {
-            let lay = laying.steered(present, Vec2::splat(deg(mouse)), 800.0);
-            let turned = Vec2::new(lay.yaw - present.yaw, lay.pitch - present.pitch);
-            assert!(
-                turned.distance(turn.map(deg)) < 1e-5,
-                "the mouse's {mouse} degrees turned the gun {turned}"
-            );
+        let off = |lay: Lay| Vec2::new(lay.yaw - present.yaw, lay.pitch - present.pitch);
+        let view = |lay: Lay| {
+            let point = laying.mark(lay, 800.0).get_point(900.0);
+            let led = present.rotation() * laying.lead(present.rotation(), point, 800.0, 1.0);
+            off(Lay::along(led * Vec3::NEG_Z))
+        };
+        // Left and down, past both stops.
+        let nudge = Vec2::new(-1.0, 1.0) * deg(3.0);
+
+        let mut lay = present;
+        for nudges in [1.0, 2.0] {
+            lay = laying.steered(lay, nudge, 800.0);
+            assert!(off(lay).distance(-nudge * nudges) < 1e-5, "{lay:?}");
+            assert!(view(lay).length() < 1e-5, "{lay:?}: {}", view(lay));
         }
+        let far = laying.steered(lay, nudge * 100.0, 800.0);
+        let mark = off(far) - Vec2::new(0.0, SET_DOWN);
+        assert!((mark.length() - gunner.reach()).abs() < 1e-5, "{far:?}");
+
+        let back = laying.steered(lay, -nudge * 3.0, 800.0);
+        assert!(view(back).distance(nudge) < 1e-5, "{back:?}");
     }
 }
