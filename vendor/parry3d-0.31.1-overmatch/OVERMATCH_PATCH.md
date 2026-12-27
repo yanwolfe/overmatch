@@ -99,8 +99,8 @@ Guards, in `src/tests/parry_manifold_witness.rs`:
 
 ## A shape swept over a height field (`src/query/shape_cast/shape_cast_heightfield_shape.rs`): no cell stepped over
 
-Upstream's walk over the cells leaves some of them out, and gives up on a level sweep and on one that
-starts on a grid line, so a shape goes through the ground:
+Upstream's walk over the cells leaves some of them out, and gives up on a level sweep and on some that
+start on a grid line, so a shape goes through the ground:
 [local upstream draft](../../upstream/parry-heightfield-sweep-skips-cells.md). The game sweeps one
 shape over the terrain, the eye of the outside cameras (`world::ground_distance`). Avian's swept CCD
 takes the same walk only for a body with a linear `SweptCcd`, and no shipped body has one.
