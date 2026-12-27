@@ -6,8 +6,8 @@
 #
 # Two views, held for a whole run by a capture plan that takes no frame in it, both under one sky:
 # `typical`, along the lane between fields, and `bank`, the eye 2.2 m over the foot of the lane's steep
-# bank, in the thickest straw of the map (DERIVED: 87,000 triangles of it in the picture, where the median
-# of 160 random views 5 m up has 21,000).
+# bank, in the thickest straw of the map (DERIVED: 86,000 triangles of it in the picture, where the median
+# of 160 random views 5 m up has about 20,000).
 # Two questions of each: `off` is the straw taken away, tufts and paint (SPIKE_ABLATE=terrain_grass), and
 # `fourfold` four tufts for each (grass_fourfold). Each is a mirrored A/B/B/A of equal lengths, with the
 # straw as it ships as A: so its cost is less the delta printed for `off`, and three times the cost of the

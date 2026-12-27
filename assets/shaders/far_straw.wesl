@@ -40,8 +40,14 @@ const WAY_M: f32 = 10.0;
 // squares: as far as hides that they are rows, and no farther than the next square.
 const STREWN: f32 = 0.85;
 const MOVED: f32 = 0.3;
-// Resolution: how far a row's strips lean together, at 1 m of height, m.
-const SWAYS: f32 = 1.3;
+// Resolution: the share of the numbers of chance over which a strip grows up, so that none springs up.
+const GROWS_IN: f32 = 0.3;
+// Resolution: a strip's outline in its column, which it may not leave: how far its tip may stand beside its
+// foot, in columns, half its width at the foot and at the tip, and from which share of its height and of
+// that half width on its edge is soft.
+const TILTS: f32 = 0.6;
+const HALF_WIDTHS: vec2<f32> = vec2(0.5, 0.3);
+const SOFT_FROM: vec2<f32> = vec2(0.86, 0.62);
 // Resolution: the share of the view hidden at which what stands behind is not looked for.
 const ENOUGH: f32 = 0.95;
 // Resolution: the level of the picture whose spots, 8 to a side in one, tell whether anything grows near.
@@ -93,7 +99,8 @@ fn painted_straw(
         let middle = (vec2<f32>(square) + 0.5 + moved) * ROW_M;
         let ahead = dot(middle - p, toward);
         let rises = max(ahead, 0.0) / along;
-        let sway = SWAYS * (chance(seed + 2u) - 0.5) * rises * rises;
+        // A row leans as far as a tuft as a whole does, at 1 m of height.
+        let sway = (straw.lean.z + straw.lean.w) * (2.0 * chance(seed + 2u) - 1.0) * rises * rises;
         // Which strip of the row, and where on it.
         let beside = (dot(p - middle, across) - sway) / width + ROW_M * chance(seed + 3u) / width;
         let strip = floor(beside);
@@ -108,14 +115,14 @@ fn painted_straw(
             let place_m = straw.full.y * spot.g;
             // Where few tufts grow the row has gaps, and as the tufts give way its strips grow up.
             let row_share = saturate(thick * straw.strip.z * ROW_M) * gone;
-            let stands = saturate((row_share * 1.3 - chance(own + 1u)) / 0.3);
+            let stands = saturate((row_share * (1.0 + GROWS_IN) - chance(own + 1u)) / GROWS_IN);
             let height = place_m * mix(straw.foot.z, straw.foot.w, chance(own + 2u)) * stands;
             if height_at < height && !pressed(straw, trodden, chance(own + 3u)) {
                 let up = height_at / height;
-                let lean = 0.6 * (chance(own + 4u) - 0.5) * up;
-                // Half a strip's width, as it narrows toward the tip.
-                let off_middle = abs(beside - strip - 0.5 - lean) / mix(0.5, 0.3, up);
-                let cover = (1.0 - smoothstep(0.86, 1.0, up)) * (1.0 - smoothstep(0.62, 1.0, off_middle));
+                let lean = TILTS * (chance(own + 4u) - 0.5) * up;
+                let off_middle = abs(beside - strip - 0.5 - lean) / mix(HALF_WIDTHS.x, HALF_WIDTHS.y, up);
+                let cover = (1.0 - smoothstep(SOFT_FROM.x, 1.0, up))
+                    * (1.0 - smoothstep(SOFT_FROM.y, 1.0, off_middle));
                 let light = light_at(straw, up, hidden(straw, thick, place_m, along));
                 let albedo = strip_albedo(straw, spot.b * 255.0 / 128.0, chance(own + 5u)) * light;
                 painted += (1.0 - painted.a) * cover * vec4(albedo, 1.0);

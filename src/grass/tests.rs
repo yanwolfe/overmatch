@@ -155,9 +155,9 @@ fn field() -> (App, Entity) {
 /// THE TABLE IS WHAT THE PICTURE SAYS: as many tufts as it asks for, tall ones and short ones where it has
 /// them, at the ground's height, and none on bare earth, whichever way the picture's rows run. The first of a
 /// pile, which stand when it is far off, come from all over its tile. The player relies on it: else straw
-/// stands on a road or on the wrong side of the map, or a tile empties from one side. Mutants: the rows' order left out;
-/// the ground under a tuft not asked; ranks in the order the tufts are made in; a record unpacked by another
-/// scale than it is packed by.
+/// stands on a road or on the wrong side of the map, or a tile empties from one side. Mutants: the rows'
+/// order left out; the ground under a tuft not asked; ranks in the order the tufts are made in; a record
+/// unpacked by another scale than it is packed by.
 #[test]
 fn the_table_is_what_the_picture_says() {
     let look = Look::shipped();

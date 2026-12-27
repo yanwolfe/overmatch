@@ -50,7 +50,7 @@ struct TuftLanes {
 @group(MATERIAL_BIND_GROUP) @binding(104) var print_world_sampler: sampler;
 
 const TURN: f32 = 6.2831853;
-// How far (m) the foot of a strip stands in the ground, so that no gap shows under it.
+// Resolution: how far (m) the foot of a strip stands in the ground, so that no gap shows under it.
 const SUNK_M: f32 = 0.02;
 // The numbers of chance that are a tuft's own, and those of each of its strips.
 const TUFT_CHANCES: u32 = 8u;
@@ -133,6 +133,7 @@ fn stood(id: u32, short: bool, corner: vec3<f32>, tile: vec2<f32>) -> Corner {
     let middle = foot + height * (run * falls + rise * up);
 
     let picture_m = 2.0 * off / view.clip_from_view[1][1];
+    // The tip of either is one point; a bent strip keeps most of its width up to its joint.
     let width = max(straw.strip.x, straw.strip.y * picture_m) * mix(1.0 - t, 1.0 - 0.25 * t, bent);
     let sideways = cross(falls + (1.0 - lost) * up, view.world_position - middle);
     let at = middle + 0.5 * width * corner.x * sideways / max(length(sideways), 1e-4);

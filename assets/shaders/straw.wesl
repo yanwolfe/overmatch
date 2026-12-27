@@ -76,7 +76,8 @@ fn strip_albedo(straw: StrawLanes, tone: f32, lot: f32) -> vec3<f32> {
 }
 
 // The light that reaches a strip at `up` of its height, 0 its foot, over that at its tip, where straw this
-// thick hides `closed` of the ground: what stands before a tuft hides its dark foot.
+// thick hides `closed` of the ground: what stands before a tuft hides its dark foot. Resolution: the dark ends
+// at 0.8 of the height, over which a strip stands clear of the others.
 fn light_at(straw: StrawLanes, up: f32, closed: f32) -> f32 {
     return mix(mix(straw.grey.w, 1.0, closed), 1.0, smoothstep(0.0, 0.8, up));
 }
