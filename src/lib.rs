@@ -98,6 +98,9 @@ mod garage;
 /// one `VisibilityRange` sibling per certified primitive rung. Belts swap one mesh handle instead
 /// (`track::link_view`). Render selection consumes build measurements without Rust transcription.
 mod geometry_lod;
+/// Last year's straw on the map's grass, view only: the tufts near by, and what the ground paints for them
+/// farther off and in the sight.
+mod grass;
 /// Which ground type is under each point of the map, sim side: the map's painted blend weights,
 /// decoded once at startup, and each pack's ground. See the module doc.
 pub(crate) mod ground_field;
@@ -800,6 +803,7 @@ impl Plugin for ClientPlugin {
             // The small rubble they shed (view-only, ADR-0014).
             construction::view::crumbs::plugin,
             ponds::plugin,
+            grass::plugin,
         ));
         app.add_plugins((drive_hud::plugin, warm_up::plugin));
         // The pen cam's shooter corner over the player's own hits (view-only; the store it reads
@@ -883,6 +887,7 @@ impl Plugin for NetClientPlugin {
             // The small rubble they shed (view-only, ADR-0014).
             construction::view::crumbs::plugin,
             ponds::plugin,
+            grass::plugin,
             drive_hud::plugin,
             // Required by every scope/profile declarer; see `render_policy`.
             render_policy::plugin,

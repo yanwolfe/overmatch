@@ -56,6 +56,7 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
+use crate::grass::StrawLanes;
 use crate::ground_types::{GroundTypes, PrintResponse};
 use crate::map::MapManifest;
 use crate::render_policy::VisualScope;
@@ -166,6 +167,20 @@ impl GroundFromAfar {
             .sum();
         dry * damp_gain(&self.params, weights, wetness_of(&self.params, weights))
     }
+
+    /// The linear albedo of the ground that grows straw. Asked where some stands, so a pack grows it.
+    pub(crate) fn under_straw(&self) -> Vec3 {
+        let growing = self.params.tufted;
+        self.albedo(growing / growing.element_sum())
+    }
+}
+
+/// How much of ground of print weights `weights` grows straw, 0..=1, from the material's own lanes.
+/// `terrain_blend.wesl`'s `pattern_share` is this law.
+pub(crate) fn grown(params: &TerrainBlendParams, weights: Vec4) -> f32 {
+    let [start, whole] = params.pattern.xy().to_array();
+    let along = ((weights.dot(params.tufted) - start) / (whole - start)).clamp(0.0, 1.0);
+    along * along * (3.0 - 2.0 * along)
 }
 
 /// The depth (m) a shoe's sole, its lowest face, sinks to under a ground pressure of `kpa` (kPa),
@@ -380,11 +395,37 @@ pub(crate) struct TerrainBlend {
     /// Last year's straw, laid like the mask ([`straw`]) and read through its sampler.
     #[texture(112)]
     pub straw: Handle<Image>,
+    /// How the straw looks that no tuft stands for. The straw's own module writes it ([`crate::grass`]);
+    /// until then, and where that finds none, the ground paints none.
+    #[uniform(113)]
+    pub straw_lanes: StrawLanes,
     /// The terrain shadow ([`crate::terrain_shadow::TerrainShadow`]).
     #[texture(150, sample_type = "float", filterable = false)]
     pub terrain_shadow_field: Option<Handle<Image>>,
     #[uniform(151)]
     pub terrain_shadow: crate::terrain_shadow::TerrainShadowUniform,
+}
+
+#[cfg(test)]
+impl TerrainBlend {
+    /// FIXTURE: a ground of no pictures and no numbers.
+    pub(crate) fn blank() -> Self {
+        Self {
+            ablate: default(),
+            params: default(),
+            pack_albedo: default(),
+            pack_normal: default(),
+            pack_arm: default(),
+            masks: default(),
+            prints_near: default(),
+            prints_world: default(),
+            ploughing: default(),
+            straw: default(),
+            straw_lanes: default(),
+            terrain_shadow_field: None,
+            terrain_shadow: default(),
+        }
+    }
 }
 
 /// Shader features removed from the terrain fragment to price them by difference. It is the
@@ -526,6 +567,12 @@ fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &Gr
     );
     params.snow_patches = Vec4::new(snow.wide.0, snow.narrow.0, -snow.small.0, snow.fray.0);
     params.snow_edge = pair([snow.edge.0, snow.buries.0], [0.0; 2]);
+}
+
+/// What loose soil and what grows on it mirror, as a `StandardMaterial` takes it
+/// ([`look::GroundLook::soil_reflectance`]).
+pub(crate) fn soil_reflectance() -> f32 {
+    GroundLook::shipped().soil_reflectance.0
 }
 
 /// How strongly standing water mirrors, as a `StandardMaterial` takes it ([`look::Water::reflectance`]).

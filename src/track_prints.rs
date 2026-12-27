@@ -206,6 +206,7 @@ pub(crate) fn reconstruct(world: &mut World) {
         terrain.extension.prints_world = fresh.world.clone();
         terrain.extension.params.print_near = near_params(Vec2::ZERO);
     }
+    crate::grass::take_prints(world, &fresh.world);
     world.insert_resource(TrackPrints::new(fresh, old.material));
     world.resource_mut::<PrintWrites>().0.clear();
 }
@@ -860,20 +861,7 @@ mod tests {
             .resource_mut::<Assets<TerrainMaterial>>()
             .add(TerrainMaterial {
                 base: StandardMaterial::default(),
-                extension: crate::terrain_blend::TerrainBlend {
-                    ablate: default(),
-                    params: default(),
-                    pack_albedo: default(),
-                    pack_normal: default(),
-                    pack_arm: default(),
-                    masks: default(),
-                    prints_near: default(),
-                    prints_world: default(),
-                    ploughing: default(),
-                    straw: default(),
-                    terrain_shadow_field: None,
-                    terrain_shadow: default(),
-                },
+                extension: crate::terrain_blend::TerrainBlend::blank(),
             });
         let mut prints = TrackPrints::new(laid, material.clone());
         let ruts = prints.stores.log.len();

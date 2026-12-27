@@ -308,10 +308,11 @@ fn the_first_battle_takes_the_world_startup_built() {
 }
 
 /// A BATTLE UNDER ANOTHER SKY KEEPS NOTHING OF THE LAST ONE'S, in a world that is drawn: no material holds the
-/// old shadow field, and the ground, what lifts soil and the effects have the new weather and light. The
-/// player relies on it: a kind of receiver left out stands in the shadows of a sun that is gone, and dust in
-/// the light of one. Mutants: any line of `relight::lay` taken out; a new material that binds the field and
-/// is not in it; a client that joins during the results and waits for the next Battle's sky, behind its
+/// old shadow field, the ground, its straw, what lifts soil and the effects have the new weather and light, and
+/// the straw that the last one's tracks pressed stands again. The player relies on it: a kind of receiver left
+/// out stands in the shadows of a sun that is gone, dust in the light of one, and grass lies flat where no
+/// track is. Mutants: any line of `relight::lay` taken out; the straw left out of the prints' new world; a new
+/// material that binds the field and is not in it; a client that joins during the results and waits for the next Battle's sky, behind its
 /// loading screen.
 #[test]
 fn a_battle_under_another_sky_keeps_nothing_of_the_last_ones() {
@@ -328,6 +329,7 @@ fn a_battle_under_another_sky_keeps_nothing_of_the_last_ones() {
     let battle = app.world_mut().spawn(first).id();
     load(&mut app);
     crate::ponds::tests::stand_one(app.world_mut());
+    crate::grass::tests::stand_one(app.world_mut());
     let field = |world: &World| {
         let shadow = world.resource::<TerrainShadow>();
         shadow.field.as_ref().expect("the ground is shaded").id()
@@ -372,6 +374,7 @@ fn a_battle_under_another_sky_keeps_nothing_of_the_last_ones() {
         assert_eq!(lanes.wetness, weathered.wetness);
         assert_eq!(lanes.snow_left, weathered.snow_left);
     }
+    crate::grass::tests::assert_follows(world, sky.ground_weather());
     assert_eq!(crate::vfx::lit_at(world), [sky.level_ground_light().lux; 3]);
 }
 

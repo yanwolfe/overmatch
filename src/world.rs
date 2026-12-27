@@ -363,6 +363,7 @@ pub(crate) fn spawn_environment(
                     prints_world: prints.world.clone(),
                     ploughing,
                     straw,
+                    straw_lanes: default(),
                     terrain_shadow_field: shadow.field.clone(),
                     terrain_shadow: shadow.uniform,
                 },
