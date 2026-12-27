@@ -367,10 +367,15 @@ def clean_scene():
 #: pinned there; what the source pass does with them is this file's.
 CANON_KEYS = ("RHA", "MildSteel", "Rubber")
 
+#: The fixtures' parts, which keep a material of their own unless a case is about the materials.
+OWN_MATERIAL = ("Hull", "Turret")
 
-def canon(*node_references, substance_keys=CANON_KEYS):
+
+def canon(*node_references, material_names=CANON_KEYS, own_material_nodes=OWN_MATERIAL):
     """A canon file's contents, as `Canon.read` would return them."""
-    return export_tank.Canon(tuple(node_references), frozenset(substance_keys))
+    return export_tank.Canon(
+        tuple(node_references), frozenset(material_names), frozenset(own_material_nodes)
+    )
 
 
 #: The canon a case that is not about the canon gets: no reference to resolve, the vocabulary above.
@@ -995,7 +1000,8 @@ def default_names_object():
     scene = clean_scene()
     assert_silent(export_tank.lint(source_of(scene)), "L1.DEFAULT_NAMES")
     bpy.data.objects["Hull"].name = "Cube"
-    findings = export_tank.lint(source_of(scene))
+    canonical = canon(own_material_nodes=("Cube", "Turret"))
+    findings = export_tank.lint(source_of(scene, canonical=canonical))
     assert_fires(findings, "L1.DEFAULT_NAMES", Severity.WARNING)
     assert_exit(findings, 0)
 
@@ -1420,9 +1426,37 @@ def substance_identity_the_canonical_library_s_own_material_is_clean():
 
 
 @case
-def substance_identity_leaves_a_material_that_is_no_substance_alone():
-    """The hull's local `Steel`: not a key, not a near-miss, not linked. Ordinary art."""
+def substance_identity_a_name_the_registry_does_not_declare():
+    """The hull's local `Steel` has no look in the game, which would stop on it: refused on a part,
+    left alone on a proxy or a track shoe, which keep the model's own material."""
+    findings = export_tank.lint(source_of(clean_scene(), canonical=canon(own_material_nodes=())))
+    assert_fires(findings, "L1.SUBSTANCE_IDENTITY", Severity.ERROR)
     assert_silent(export_tank.lint(source_of(clean_scene())), "L1.SUBSTANCE_IDENTITY")
+
+
+@case
+def substance_identity_a_face_that_wears_no_material():
+    """It would ship as a primitive without one, which the sheet's laws read as ordinary art. The box
+    of the track shoes is no part and wears none."""
+    scene = plated("RHA")
+    bpy.data.meshes["Hull"].materials[0] = None
+    findings = export_tank.lint(source_of(scene, canonical=canon(own_material_nodes=())))
+    assert_fires(findings, "L1.SUBSTANCE_IDENTITY", Severity.ERROR)
+    assert "Hull" in [found.subject.name for found in of(findings, "L1.SUBSTANCE_IDENTITY")]
+    assert_silent(export_tank.lint(source_of(scene)), "L1.SUBSTANCE_IDENTITY")
+
+
+@case
+def back_faces_a_part_s_material_that_draws_them():
+    """Blender draws both faces of a new material, and the exporter writes that into the glb, where
+    it nearly doubles what a tank costs to shade."""
+    parts = canon(own_material_nodes=())
+    scene = clean_scene()
+    assert_fires(
+        export_tank.lint(source_of(scene, canonical=parts)), "L1.BACK_FACES", Severity.ERROR
+    )
+    bpy.data.materials["Steel"].use_backface_culling = True
+    assert_silent(export_tank.lint(source_of(scene, canonical=parts)), "L1.BACK_FACES")
 
 
 @case
@@ -1537,7 +1571,7 @@ def the_source_inventory_is_closed():
         "L1.UNAPPLIED_SCALE", "L1.UNIQUE_NAMES", "L1.DEFAULT_NAMES", "L1.SPEC_REFERENCES",
         "L1.NONEMPTY_MESH", "L1.FINITE_MESH_DATA", "L1.ZERO_AREA_TRIANGLE",
         "L1.DUPLICATE_TRIANGLE", "L1.LOOSE_GEOMETRY", "L1.TEXTURE_UV_SOURCE", "L1.UV_FINITE",
-        "L1.ZERO_AREA_UV", "L1.SUBSTANCE_IDENTITY", "L1.TEXTURE_SOURCE", "L1.SOURCE_CENSUS",
+        "L1.ZERO_AREA_UV", "L1.SUBSTANCE_IDENTITY", "L1.BACK_FACES", "L1.TEXTURE_SOURCE", "L1.SOURCE_CENSUS",
     }
     emitted = set()
     for check in export_tank.L1_CHECKS:
@@ -1556,19 +1590,22 @@ def the_source_inventory_is_closed():
 def canon_read_takes_the_generator_s_document_and_nothing_else():
     path = write_canon("good", {
         "node_references": [{"field": FIELD, "node": "Hull"}],
-        "substance_keys": ["RHA", "Rubber"],
+        "material_names": ["RHA", "Rubber"],
+        "own_material_nodes": ["Link"],
     })
     read, note = export_tank.Canon.read(path)
     assert note is None, note
     assert read.node_references == ((FIELD, "Hull"),), read.node_references
-    assert read.substance_keys == frozenset({"RHA", "Rubber"}), read.substance_keys
+    assert read.material_names == frozenset({"RHA", "Rubber"}), read.material_names
+    assert read.own_material_nodes == frozenset({"Link"}), read.own_material_nodes
 
     for absent, expected in (
         (None, "no --canon file"),
         (os.path.join(_WORK, "canon-never-written.json"), "not readable"),
         (write_canon("truncated", '{"node_references": ['), "not readable"),
         (write_canon("half", {"node_references": []}), "shape"),
-        (write_canon("wrong", {"node_references": [{"node": "Hull"}], "substance_keys": []}),
+        (write_canon("wrong", {"node_references": [{"node": "Hull"}], "material_names": [],
+                               "own_material_nodes": []}),
          "shape"),
     ):
         read, note = export_tank.Canon.read(absent)
@@ -1889,7 +1926,8 @@ def an_exporter_that_writes_no_candidate_is_one_refusal_of_the_door_s_own():
     which no exporter can open for writing."""
     canon_file = write_canon("raw-export", {
         "node_references": [],
-        "substance_keys": list(CANON_KEYS),
+        "material_names": list(CANON_KEYS),
+        "own_material_nodes": list(OWN_MATERIAL),
     })
     clean_scene()
     path = os.path.join(_WORK, "raw-is-a-directory.glb")
@@ -1961,7 +1999,8 @@ def lint_mode_reads_the_canon_file_it_is_given():
     rather than refused for want of it."""
     path = write_canon("wired", {
         "node_references": [{"field": FIELD, "node": "Sponson"}],
-        "substance_keys": list(CANON_KEYS),
+        "material_names": list(CANON_KEYS),
+        "own_material_nodes": list(OWN_MATERIAL),
     })
     clean_scene()
     findings = export_tank.run("lint", path)
@@ -1976,7 +2015,8 @@ def the_command_line_carries_the_canon_path_to_the_pass():
     parser, into the law that is stated in it."""
     path = write_canon("cli", {
         "node_references": [{"field": FIELD, "node": "Sponson"}],
-        "substance_keys": list(CANON_KEYS),
+        "material_names": list(CANON_KEYS),
+        "own_material_nodes": list(OWN_MATERIAL),
     })
     clean_scene()
     argv, sys.argv = sys.argv, ["blender", "--", "--mode", "lint", "--canon", path]

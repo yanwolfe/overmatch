@@ -14,7 +14,7 @@
 # ~/Downloads/overmatch-visuals-src) and reused when already there. Every pack is CC0; each visual's
 # folder carries a `cc.txt` naming its source.
 #
-#   usage: scripts/encode-visuals-ktx2.sh [visual | stripes ...]   (default: everything below)
+#   usage: scripts/encode-visuals-ktx2.sh [visual | stripes | noise ...]   (default: everything below)
 #   needs: basisu (brew install basis_universal), magick, unzip, python3 with numpy and Pillow
 #
 #   visual           source     pack        maps the pack ships
@@ -22,14 +22,14 @@
 #   cast_steel       ambientCG  Metal052C   Color, NormalGL, Roughness, Metalness
 #   machined_steel   ambientCG  Metal009    Color, NormalGL, Roughness, Metalness
 #   track_steel      ambientCG  Metal046B   Color, NormalGL, Roughness, Metalness
-#   rubber           ambientCG  Rubber004   Color, NormalGL, Roughness
 #
-# An ambientCG pack ships separate maps, so the ARM is packed here: R is the pack's
-# AmbientOcclusion where it ships one and white (unoccluded) where it does not, G its Roughness,
-# B its Metalness where it ships one and black (dielectric) where it does not.
+# An ambientCG pack ships separate maps, so the ARM is packed here: R white (unoccluded: none of
+# these packs ships an AmbientOcclusion), G the pack's Roughness, B its Metalness.
 #
 # `stripes` is generated, not fetched: `scripts/visuals/camo_stripes.py` writes the pattern as a
 # linear RGB mask, one palette colour's coverage per channel, and it is cut like an ARM map.
+# `noise` is generated too: `scripts/visuals/surface_noise.py` writes `surface_noise.ktx2` itself,
+# uncompressed, since block codecs have no third dimension.
 set -e
 cd "$(git rev-parse --show-toplevel)"
 
@@ -38,7 +38,7 @@ OUT="assets/materials/visuals"
 CAMO="assets/materials/camouflage"
 RES=1024
 
-ALL="rolled_steel cast_steel machined_steel track_steel rubber stripes"
+ALL="rolled_steel cast_steel machined_steel track_steel stripes noise"
 TARGETS="${*:-$ALL}"
 
 for tool in basisu magick unzip python3; do
@@ -53,7 +53,6 @@ acg_pack() {
         cast_steel)     echo Metal052C ;;
         machined_steel) echo Metal009 ;;
         track_steel)    echo Metal046B ;;
-        rubber)         echo Rubber004 ;;
         *)              echo "" ;;
     esac
 }
@@ -92,21 +91,10 @@ cut_acg() {
     to_8bit "${base}_Color.png" "$work/albedo.png"
     to_8bit "${base}_NormalGL.png" "$work/nor_gl.png"
     size="$(magick identify -format '%wx%h' "${base}_Roughness.png")"
-    if [ -f "${base}_AmbientOcclusion.png" ]; then
-        ao="${base}_AmbientOcclusion.png"
-    else
-        ao="$work/white.png"
-        magick -size "$size" xc:white "$ao"
-    fi
-    if [ -f "${base}_Metalness.png" ]; then
-        metal="${base}_Metalness.png"
-    else
-        metal="$work/black.png"
-        magick -size "$size" xc:black "$metal"
-    fi
     # Each source's first channel, raw: no colour-space conversion touches a data map.
-    magick \( "$ao" -channel R -separate \) \( "${base}_Roughness.png" -channel R -separate \) \
-        \( "$metal" -channel R -separate \) +channel -combine -depth 8 -strip "PNG24:$work/arm.png"
+    magick \( -size "$size" xc:white -channel R -separate \) \
+        \( "${base}_Roughness.png" -channel R -separate \) \
+        \( "${base}_Metalness.png" -channel R -separate \) +channel -combine -depth 8 -strip "PNG24:$work/arm.png"
     mkdir -p "$OUT/$visual"
     encode albedo "$work/albedo.png" "$OUT/$visual/${visual}_diff.ktx2"
     encode nor_gl "$work/nor_gl.png" "$OUT/$visual/${visual}_nor_gl.ktx2"
@@ -119,6 +107,10 @@ for target in $TARGETS; do
         python3 scripts/visuals/camo_stripes.py "$SRC/stripes.png"
         encode arm "$SRC/stripes.png" "$CAMO/stripes.ktx2"
         echo "ktx2  ▸ camouflage stripes — $(du -h "$CAMO/stripes.ktx2" | cut -f1)"
+        continue
+    fi
+    if [ "$target" = noise ]; then
+        python3 scripts/visuals/surface_noise.py assets/materials/surface_noise.ktx2
         continue
     fi
     acg="$(acg_pack "$target")"

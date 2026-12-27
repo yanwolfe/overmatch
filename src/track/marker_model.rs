@@ -15,7 +15,7 @@ use crate::spec::ShoeSpec;
 
 /// The space a shoe fills on the belt, the source of its lateral and inner faces: a child of the
 /// listed shoe it stands about. One name in every model, for it serves every shoe of the track.
-const LINK_BOX: &str = "Link_Box";
+pub(crate) const LINK_BOX: &str = "Link_Box";
 
 /// Resolution: how far (m) a shoe's pin may stand from the first shoe's before they make two pin
 /// lines. DERIVED: `f32` holds a place 3 m out to 2.4e-7 m, and an export composes a marker's place
