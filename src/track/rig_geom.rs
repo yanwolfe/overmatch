@@ -835,8 +835,12 @@ fn axle_position(blueprint: &TankBlueprint, index: usize, field: &str) -> Result
                 scale,
             });
         }
-        // Each is posed from the hull, by its own law.
-        if (blueprint.spec.articulated_nodes()).any(|moving| moving == ancestor.name) {
+        // Each is posed from the hull, by its own law; the belt turns the end wheels.
+        let track = &blueprint.spec.track;
+        let ends = [&track.sprocket.nodes, &track.idler.nodes];
+        if (blueprint.spec.articulated_nodes()).any(|moving| moving == ancestor.name)
+            || (ends.iter()).any(|nodes| nodes.side_of(&ancestor.name).is_some())
+        {
             return Err(RigFault::MovingParent {
                 field: field.to_owned(),
                 node: node.name.clone(),
@@ -1442,17 +1446,21 @@ mod tests {
         ));
     }
 
-    /// The view poses each wheel and each arm from the hull, so one that hangs under the other would
-    /// move twice: admission refuses the model, naming the field, what stands over it and the fix. A
-    /// mutant that walks the wheels' ancestors alone fails. FIXTURE DATA: the shipped geometry with a
-    /// wheel hung under its own arm, as a modeller would, or the arm under the wheel.
+    /// The view poses each wheel and each arm from the hull, so one that hangs under another, or under
+    /// a sprocket or an idler, which the belt turns, would move twice: admission refuses the model,
+    /// naming the field, what stands over it and the fix. Mutants: a check of the wheels' ancestors
+    /// alone, and one that knows no end wheels. FIXTURE DATA: the shipped geometry with a wheel hung
+    /// under its own arm, as a modeller would, the arm under the wheel, or either under an end wheel.
     #[test]
     fn a_wheel_or_an_arm_under_another_moving_part_is_refused() {
         let spec = fixture_sheet();
-        let wheel = &spec.roadwheels[0];
+        let (wheel, track) = (&spec.roadwheels[0], &spec.track);
+        let (sprocket, idler) = (&track.sprocket.nodes.left, &track.idler.nodes.right);
         for (field, node, ancestor) in [
             ("roadwheels[0].node", &wheel.node, &wheel.arm),
             ("roadwheels[0].arm", &wheel.arm, &wheel.node),
+            ("roadwheels[0].node", &wheel.node, sprocket),
+            ("roadwheels[0].arm", &wheel.arm, idler),
         ] {
             let mut geometry = fixture_geometry(&spec);
             let [hung, over] = [node, ancestor].map(|name| geometry.by_name[name]);

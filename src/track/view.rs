@@ -1248,11 +1248,12 @@ mod tests {
         );
     }
 
-    /// Invariant: every drawn arm ends at its own wheel, however the hull leans over its ground: turned
-    /// about its pivot, it carries the model's own line from pivot to axle to where that wheel is
-    /// drawn. Mutants: an arm turned the other way, one posed by the other side's arm, and one posed
-    /// by its wheel's row in the sheet. FIXTURE: the shipped model's own nodes, and a hull pitched and
-    /// rolled on flat ground until its wheels settle, each at a height of its own.
+    /// Invariant: every drawn arm ends at its own wheel, however the hull leans over its ground: the
+    /// arm's whole pose carries the model's own line from pivot to axle to where that wheel is drawn.
+    /// Mutants: an arm turned the other way, one that leaves its pivot, one posed by the other side's
+    /// arm, and one posed by its wheel's row in the sheet. FIXTURE: the shipped model's own nodes, each
+    /// arm at rest on its pivot, and a hull pitched and rolled on flat ground until its wheels settle,
+    /// each at a height of its own.
     #[test]
     fn a_drawn_arm_ends_at_its_own_wheel_on_a_leaning_hull() {
         let (kind, geom) = fixture_gear();
@@ -1260,7 +1261,14 @@ mod tests {
         let model = super::super::rig_geom::fixture_geometry(sheet);
         let node = |name: &String| model.nodes[model.by_name[name]].root_position;
         let world = &mut World::new();
-        let rig = fixture_rig(world, geom);
+        let mut rig = fixture_rig(world, geom);
+        for (side, drawn) in Side::ALL.into_iter().zip(&mut rig.sides) {
+            for (station, wheel) in geom.stations.get(side).iter().zip(&mut drawn.wheels) {
+                let pivot = node(&sheet.roadwheels[station.row].arm);
+                let rest = Transform::from_translation(pivot);
+                wheel.arm_frame = GearFrame::new(rest, Affine3A::IDENTITY).unwrap();
+            }
+        }
         let tank = stand(world, rig);
         world.get_mut::<Transform>(tank).unwrap().rotation =
             Quat::from_rotation_z(0.03) * Quat::from_rotation_x(0.02);
@@ -1281,7 +1289,7 @@ mod tests {
                 let declared = &sheet.roadwheels[station.row];
                 let (axle, pivot) = (node(&declared.node), node(&declared.arm));
                 let pose = |view| *world.get::<Transform>(view).expect("a view keeps its pose");
-                let end = pivot + pose(wheel.arm_view).rotation * (axle - pivot);
+                let end = pose(wheel.arm_view).transform_point(axle - pivot);
                 let apart = end - pose(wheel.view).translation;
                 // Resolution: the f32 rounding of a pose a few metres from the hull's origin.
                 assert!(
