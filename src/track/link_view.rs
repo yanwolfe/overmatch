@@ -261,19 +261,27 @@ impl TrackShoes {
         // A primitive names its glTF material alone; the scene holds the material Bevy made of it.
         let first = source(&listed[0]);
         let mut worn = (scene.world)
-            .try_query::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>()
+            .try_query::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>, &Transform)>()
             .expect("a view glb's scene draws meshes in its materials");
-        let material = (worn.iter(&scene.world))
-            .find(|(mesh, _)| mesh.0 == *first)
-            .map(|(_, material)| material.0.clone())
+        let (_, material, turn) = (worn.iter(&scene.world))
+            .find(|(mesh, ..)| mesh.0 == *first)
             .expect("the scene draws its shoe nodes' primitives");
+        // A loader that turns a file's vertices turns each mesh's entity back; a belt places the
+        // vertices alone.
+        assert_eq!(
+            *turn,
+            Transform::IDENTITY,
+            "{}: the loader turned its meshes, which a belt would draw turned: load it with \
+             `GltfConvertCoordinates::rotate_meshes` off, and without a `.meta` file beside it",
+            crate::kind::folder_file(kind.id(), certificate::TrioMember::View.suffix())
+        );
         // Pins cannot locate the shoe laterally. `RigGeom` measures its lateral bias from the box
         // and the pin plane; at unit scale that difference is already in mesh units.
         let gear = kind.running_gear().geometry();
         let pins = gear.model.pins;
         let shoes = Self {
             shoes,
-            material,
+            material: material.0.clone(),
             frame: frames(pins.start, pins.end, gear.shoe_center_offset()),
         };
         super::belt_draw::certify(&shoes, gear.link_count, meshes);

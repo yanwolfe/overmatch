@@ -55,7 +55,7 @@ Missing structure is fatal here — every spec-declared node must resolve agains
 
 **Determinism device.** Index assignment (`ServoIndex`/`WeaponIndex` — values both wire ends derive) is **sorted-by-name at spawn**, so a HashMap's iteration order can never decide them; both ends construct identical shapes and indices from identical data.
 
-**Equivalence guard retained.** The step-0 shadow harness stays on: the extractor runs at startup and a shadow observer compares its output against every instantiated scene (names, hierarchy, bit-exact local transforms and composed poses, collider/ballistic mesh bytes). Post-split its meaning reverses — it now proves the *view the player sees* matches the *data the sim runs on* (and still catches a bevy_gltf coordinate-conversion flip). Mismatches panic in debug, log in release.
+**Equivalence guard retained.** The step-0 shadow harness stays on: the extractor runs at startup and a shadow observer compares its output against every instantiated scene (names, hierarchy, bit-exact local transforms and composed poses). Post-split its meaning reverses — it now proves the *view the player sees* matches the *data the sim runs on* (and still catches a bevy_gltf flip of the scene's coordinates; a flip of the meshes is refused while the model loads, where the track's shoes are read). A mismatch panics in every build. That the view's file and the sim's hold the same triangles is a fact of the files, settled by the build and the certificate (ADR-0035).
 
 ## Consequences
 

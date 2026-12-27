@@ -18,7 +18,7 @@ const STEP_M: f32 = 0.03;
 
 /// The lowest pitch (radians) the gun reaches at each [`TURN`]: its servo's own stop, or higher where
 /// the barrel rests on the hull.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct DeckStop(Arc<[f32]>);
 
 /// A part of the hull in the gun's way at the turn `yaw` (radians), too tall to raise the gun over.
@@ -291,8 +291,7 @@ mod tests {
         let foot = Vec3::new(2.0, 0.2, 0.0);
         let tall = ridge("tall", [foot, foot + 2.0 * Vec3::Y]);
         let refused = DeckStop::new(&barrel(), TRAVEL, [low, tall].into_iter())
-            .err()
-            .expect("two metres stand above the gun's highest");
+            .expect_err("two metres stand above the gun's highest");
         assert_eq!(refused.part, "tall");
         // On the turret's right, a quarter turn clockwise.
         let off = refused.yaw - 0.75 * TAU;

@@ -2,7 +2,7 @@
 verification takes apart.
 
     <id>.glb       the view artifact — scene, textures, and every rung as an additional mesh record
-    <id>.sim.glb   the sim artifact — rung-0 geometry and material names, nothing else
+    <id>.sim.glb   the sim artifact — rung-0 triangles and material names, nothing else
     <id>.lod.json  the certificate — four fields, nothing derivable
 
 RUNG RECORDS ARE APPENDED, NEVER INTERLEAVED. Every rung mesh, accessor and bufferView lands after
@@ -10,9 +10,9 @@ the last one the door wrote, so the door-owned prefix of the view glb keeps its 
 bufferView byteOffsets and its bytes. `strip_rungs` is the inverse, and the door's own
 section-by-section comparison runs against what it returns.
 
-THE SIM ARTIFACT COPIES ACCESSOR PAYLOADS VERBATIM. Its POSITION, NORMAL and index bytes are the
-view glb's bytes moved to new offsets, so both sides walk one surface by construction rather than by
-convention.
+THE SIM ARTIFACT CARRIES THE VIEW GLB'S TRIANGLES, NOT ITS VERTICES. The same positions bit for bit,
+in the same order, each stored once. How the view stores its vertices and what its materials look
+like change no byte of it; the name a primitive wears does.
 
 Stdlib and numpy only — no `bpy`, so every law here is testable without Blender.
 """
@@ -32,10 +32,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 import glb_ktx2  # noqa: E402  — the paths above are what make these importable
 import measure  # noqa: E402
-
-#: The view glb's attributes that survive into the sim artifact. TEXCOORD_*, TANGENT and COLOR_*
-#: are texture vocabulary; the ballistic walk reads position, winding and material.
-SIM_ATTRIBUTES = ("POSITION", "NORMAL")
 
 #: The certificate's whole schema (ADR 0035). A field outside this set is a second answer to a
 #: question one of these already answers.
@@ -161,20 +157,24 @@ def _accessor_payload(js, binary, index):
     return binary[start:start + size], view.get("target")
 
 
-def _append_accessor(js, binary, source_js, source_bin, index):
-    """Copy one accessor's bytes to the end of `binary` and return the new accessor index."""
-    payload, target = _accessor_payload(source_js, source_bin, index)
+def _append_payload(js, binary, payload, target, accessor):
+    """Append `payload` to `binary` under `accessor`'s description; the new accessor's index."""
     binary += b"\0" * (-len(binary) % 4)
     view = {"buffer": 0, "byteOffset": len(binary), "byteLength": len(payload)}
     if target is not None:
         view["target"] = target
     binary += payload
     js["bufferViews"].append(view)
+    js["accessors"].append({**accessor, "bufferView": len(js["bufferViews"]) - 1})
+    return len(js["accessors"]) - 1, binary
+
+
+def _append_accessor(js, binary, source_js, source_bin, index):
+    """Copy one accessor's bytes to the end of `binary` and return the new accessor index."""
+    payload, target = _accessor_payload(source_js, source_bin, index)
     accessor = copy.deepcopy(source_js["accessors"][index])
     accessor.pop("byteOffset", None)
-    accessor["bufferView"] = len(js["bufferViews"]) - 1
-    js["accessors"].append(accessor)
-    return len(js["accessors"]) - 1, binary
+    return _append_payload(js, binary, payload, target, accessor)
 
 
 def embed_rung(js, binary, rung_bytes, mesh_name):
@@ -267,34 +267,67 @@ def strip_rungs(view_bytes, mesh_count):
 
 # ── the sim artifact ─────────────────────────────────────────────────────────────────────────────
 
-def sim_bytes(view_bytes, mesh_count):
-    """The sim artifact: rung-0 geometry and material names, and nothing a renderer needs.
+def _corners(js, binary, primitive, name):
+    """A primitive's triangles as positions, one row a corner, in index order."""
+    if "POSITION" not in primitive["attributes"]:
+        raise TrioError(f"{name!r} has no POSITION")
+    read = measure._accessor  # noqa: SLF001 — the one decode every gate measures through
+    return read(js, binary, primitive["attributes"]["POSITION"])[
+        read(js, binary, primitive["indices"]).reshape(-1)
+    ]
 
-    Textures, samplers, extensions, UVs, tangents and every rung record are gone; what survives is
-    the scene graph, the meshes the scene nodes reference, and the material NAME each primitive
-    wears. The tank sheet's declaration decides which nodes are armour; the name is the whole of
-    what the walk reads from a declared node, its substance.
+
+def _weld(corners):
+    """`(points, indices)`: each position of `corners` once, in the order the corners first name it.
+
+    Equal means equal bits, so `points[indices]` is `corners` to the sign of a zero.
     """
+    import numpy as np
+
+    bits = np.ascontiguousarray(corners).view(np.uint32)
+    _, first, group = np.unique(bits, axis=0, return_index=True, return_inverse=True)
+    order = np.argsort(first)
+    place = np.empty(len(order), dtype=np.uint32)
+    place[order] = np.arange(len(order), dtype=np.uint32)
+    return corners[first[order]], place[group.reshape(-1)]
+
+
+def sim_bytes(view_bytes, mesh_count):
+    """The sim artifact: rung-0 triangles and material names, and nothing a renderer needs.
+
+    What survives is the scene graph, the meshes the scene nodes reference as welded positions and
+    indices, and the material NAME each primitive wears, in first-worn order. The tank sheet's
+    declaration decides which nodes are armour; the name is the whole of what the walk reads from a
+    declared node, its substance.
+    """
+    import numpy as np
+
     js, binary = glb_ktx2.parse_glb(view_bytes, "<view>")
-    out = {"asset": copy.deepcopy(js["asset"]), "accessors": [], "bufferViews": [], "meshes": []}
+    out = {"asset": {"version": "2.0"}, "accessors": [], "bufferViews": [], "meshes": []}
     payload = bytearray()
+    worn = []
     for mesh in js["meshes"][:mesh_count]:
         primitives = []
         for primitive in mesh["primitives"]:
-            attributes = {}
-            for key in SIM_ATTRIBUTES:
-                if key not in primitive["attributes"]:
-                    raise TrioError(f"{mesh.get('name')!r} has no {key}")
-                attributes[key], payload = _append_accessor(
-                    out, payload, js, binary, primitive["attributes"][key]
-                )
-            indices, payload = _append_accessor(out, payload, js, binary, primitive["indices"])
-            kept = {"attributes": attributes, "indices": indices, "mode": 4}
+            points, order = _weld(_corners(js, binary, primitive, mesh.get("name")))
+            position, payload = _append_payload(out, payload, points.tobytes(), 34962, {
+                "componentType": 5126, "count": len(points), "type": "VEC3",
+                "min": points.min(axis=0).tolist(), "max": points.max(axis=0).tolist(),
+            })
+            # An index of 65535 is glTF's primitive restart, so 16 bits hold 65535 points.
+            component, width = (5123, np.uint16) if len(points) <= 0xFFFF else (5125, np.uint32)
+            indices, payload = _append_payload(
+                out, payload, order.astype(width).tobytes(), 34963,
+                {"componentType": component, "count": len(order), "type": "SCALAR"},
+            )
+            kept = {"attributes": {"POSITION": position}, "indices": indices, "mode": 4}
             if "material" in primitive:
-                kept["material"] = primitive["material"]
+                if primitive["material"] not in worn:
+                    worn.append(primitive["material"])
+                kept["material"] = worn.index(primitive["material"])
             primitives.append(kept)
         out["meshes"].append({"name": mesh.get("name"), "primitives": primitives})
-    out["materials"] = [{"name": material.get("name")} for material in js.get("materials", [])]
+    out["materials"] = [{"name": js["materials"][index].get("name")} for index in worn]
     out["nodes"] = copy.deepcopy(js.get("nodes", []))
     out["scenes"] = copy.deepcopy(js.get("scenes", []))
     out["scene"] = js.get("scene", 0)
@@ -302,25 +335,20 @@ def sim_bytes(view_bytes, mesh_count):
     return glb_ktx2.glb_bytes(out, bytes(payload))
 
 
-def geometry_payloads(blob, mesh_count):
-    """Every rung-0 geometry accessor's bytes, keyed by (mesh name, primitive, attribute).
+def triangles(blob, mesh_count):
+    """Every rung-0 primitive's triangles as the bytes of their corners' positions, keyed by
+    (mesh name, primitive).
 
-    The equality the sim artifact is built to satisfy: these bytes, taken from the view glb and from
-    the sim glb, are the same bytes at different offsets.
+    The equality the sim artifact is built to satisfy: a lost, moved, reordered or turned triangle
+    breaks it, and how a document shares its vertices does not enter it.
     """
     js, binary = glb_ktx2.parse_glb(blob, "<glb>")
-    out = {}
-    for mesh_index, mesh in enumerate(js["meshes"][:mesh_count]):
-        for index, primitive in enumerate(mesh["primitives"]):
-            for key in list(SIM_ATTRIBUTES) + ["indices"]:
-                accessor = (primitive["attributes"].get(key) if key != "indices"
-                            else primitive["indices"])
-                if accessor is None:
-                    continue
-                out[(mesh.get("name") or mesh_index, index, key)] = _accessor_payload(
-                    js, binary, accessor
-                )[0]
-    return out
+    return {
+        (mesh.get("name") or mesh_index, index):
+            _corners(js, binary, primitive, mesh.get("name")).tobytes()
+        for mesh_index, mesh in enumerate(js["meshes"][:mesh_count])
+        for index, primitive in enumerate(mesh["primitives"])
+    }
 
 
 # ── the certificate ──────────────────────────────────────────────────────────────────────────────
@@ -482,11 +510,9 @@ def coherence(cert, view_blob, sim_blob, source_mesh_count=None):
         failures.append("chains is not an object")
         return failures
 
-    # THE CERTIFICATE'S OWN BODY. Its two hashes cover the BINARIES; nothing covered the file they
-    # sit in, so an edited deviation, a descending ladder or a chain key naming no primitive read
-    # as a certified trio. Shape, ordering and coverage are asked here.
-    for name in sorted(cert["chains"]):
-        failures.extend(chain_failures(name, cert["chains"][name]))
+    misshapen = [text for name in sorted(cert["chains"])
+                 for text in chain_failures(name, cert["chains"][name])]
+    failures += misshapen
 
     source = {mesh.get("name"): mesh for mesh in view_js.get("meshes", [])[:cert["mesh_count"]]}
     for name in sorted(cert["chains"]):
@@ -507,11 +533,12 @@ def coherence(cert, view_blob, sim_blob, source_mesh_count=None):
                 f"{len(source[mesh_name]['primitives'])}"
             )
 
+    if misshapen:
+        return failures
     # COVERAGE, BOTH WAYS. A rung record no chain names is geometry that ships and is never
     # selected; a chain naming a record the file does not hold is a ladder with a hole in it.
     held = {mesh.get("name") for mesh in view_js.get("meshes", [])[cert["mesh_count"]:]}
-    named = {rung["mesh"] for chain in cert["chains"].values()
-             for rung in chain.get("rungs", []) if isinstance(rung, dict) and "mesh" in rung}
+    named = {rung["mesh"] for chain in cert["chains"].values() for rung in chain["rungs"]}
     for missing_name in sorted(named - held):
         failures.append(
             f"a chain names rung mesh {missing_name!r}, which the view artifact does not hold"

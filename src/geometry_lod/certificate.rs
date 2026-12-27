@@ -81,8 +81,8 @@ pub(crate) struct Rung {
 pub(crate) enum TrioMember {
     /// `<id>.glb` — scene, textures, every rung. The render path's file.
     View,
-    /// `<id>.sim.glb` — LOD0 geometry and material names, no textures, no UVs, no rungs. The
-    /// ballistic walk's file, on the server and on the client alike.
+    /// `<id>.sim.glb` — the near triangles, welded by position, and material names. The ballistic
+    /// walk's file, on the server and on the client alike.
     Sim,
 }
 

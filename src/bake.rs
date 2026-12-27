@@ -1,14 +1,13 @@
 //! Tank-geometry extraction and view-shadow verification.
 //!
 //! Invariant (ADR-0014): simulation construction uses synchronously extracted data, never a loaded
-//! scene. The shadow verifier compares that data with instantiated view geometry.
+//! scene. The shadow verifier compares that data's node tree with each instantiated view's.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use avian3d::prelude::Collider;
-use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
@@ -154,9 +153,9 @@ pub(crate) struct NodeGeometry {
     /// anything else.
     pub root_scale: Vec3,
     /// Node-local GLB buffers for collision proxies (convex hulls) and ballistic volumes, including
-    /// road wheels (trimeshes); see [`classify`]. Exact bytes let the shadow compare loaded `Mesh`
-    /// assets. Colliders attach under the node; avian's `ColliderTransform` composes
-    /// [`transform`](Self::transform)'s scale, so proxies permit any scale; ballistic nodes do not.
+    /// road wheels (trimeshes); see [`classify`]. Colliders attach under the node; avian's
+    /// `ColliderTransform` composes [`transform`](Self::transform)'s scale, so proxies permit any
+    /// scale; ballistic nodes do not.
     pub primitives: Vec<MeshGeometry>,
 }
 
@@ -451,8 +450,7 @@ impl TankBlueprint {
 /// of its own — the wheel nodes are keyed in `volumes` and wear `MildSteel`/`Rubber`.
 ///
 /// A declared node that mixes substance and non-substance primitives is REFUSED (see
-/// [`capture_tank_geometry`]): half-armour has no honest meaning here, and the shadow compare's
-/// whole-node mesh diff would quietly stop covering the uncaptured half.
+/// [`capture_tank_geometry`]): half-armour has no honest meaning here.
 ///
 /// This lookup does not decide armour membership; the sheet does. `Some(Err(material))` names an
 /// unworn substance ([`crate::substances::Substance::matter`] is `None`): the walk can read nothing
@@ -1520,7 +1518,7 @@ impl MeshCapture<'_> {
                 }
             }
         }
-        // Refuse partial capture: see [`classify`]'s whole-node shadow-coverage invariant.
+        // Refuse partial capture: see [`classify`].
         if ballistic > 0 && plain > 0 {
             findings.push(Finding::new(
                 &L2_ROLE_COHERENCE,
@@ -1782,24 +1780,23 @@ fn station_has_solid(geometry: &TankGeometry, station: usize) -> bool {
     })
 }
 
-/// Compare every instantiated tank view with its kind's extracted sim data: the entities of the
-/// scene that landed and no other, since the sim skeleton shares its names and the game hangs
-/// things of its own under the root before a view lands (the x-ray's round). Read-only and global,
-/// hence order-independent of `tank::view::bind_tank_view`, the other observer of the same event.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "an observer comparing a kind's geometry with an instantiated scene: hierarchy, names, transforms and meshes are separate reads"
-)]
+/// Compare every instantiated tank view's named nodes, parents and poses with its kind's extracted
+/// sim data: what the engine's loader made of the view's file. That the two files hold the same
+/// triangles is settled before a start: the build derives one from the other, and the certificate
+/// names both by hash (ADR-0035).
+///
+/// Compared are the entities of the scene that landed and no other, since the sim skeleton shares its
+/// names and the game hangs things of its own under the root before a view lands (the x-ray's round).
+/// Read-only and global, hence order-independent of `tank::view::bind_tank_view`, the other observer
+/// of the same event.
 fn shadow_compare_on_instance_ready(
     ready: On<WorldInstanceReady>,
     tanks: Query<&Kind, With<Tank>>,
     scenes: Res<WorldInstanceSpawner>,
-    children: Query<&Children>,
     parents: Query<&ChildOf>,
     names: Query<&Name>,
     transforms: Query<&Transform>,
-    primitives: Query<&Mesh3d>,
-    meshes: Res<Assets<Mesh>>,
+    primitives: Query<(), With<Mesh3d>>,
 ) {
     let Ok(kind) = tanks.get(ready.entity) else {
         return; // A scene that shows no tank.
@@ -1867,65 +1864,6 @@ fn shadow_compare_on_instance_ready(
             }
         } else {
             mismatches.push(format!("`{name}`: broken parent chain to the tank root"));
-        }
-
-        // Mesh bytes, where the sim consumes them: the node's primitive children vs the captured
-        // buffers, compared as order-insensitive multisets of exact bits. Extraction refuses a node
-        // that mixes substance and non-substance primitives, so "captured anything" means "captured
-        // the whole node" and the multiset compare stays total.
-        if !node.primitives.is_empty() {
-            let mut scene_prims: Vec<(Vec<u32>, Vec<u32>)> = Vec::new();
-            if let Ok(node_children) = children.get(entity) {
-                for &child in node_children {
-                    let Ok(mesh3d) = primitives.get(child) else {
-                        continue;
-                    };
-                    let Some(mesh) = meshes.get(&mesh3d.0) else {
-                        mismatches.push(format!("`{name}`: primitive mesh asset missing"));
-                        continue;
-                    };
-                    let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
-                        Some(VertexAttributeValues::Float32x3(p)) => {
-                            p.iter().flatten().copied().map(f32::to_bits).collect()
-                        }
-                        _ => {
-                            mismatches.push(format!("`{name}`: primitive has no f32x3 POSITION"));
-                            continue;
-                        }
-                    };
-                    let indices: Vec<u32> = match mesh.indices() {
-                        Some(idx) => idx.iter().map(|i| i as u32).collect(),
-                        None => Vec::new(),
-                    };
-                    scene_prims.push((positions, indices));
-                }
-            }
-            let mut extracted_prims: Vec<(Vec<u32>, Vec<u32>)> = node
-                .primitives
-                .iter()
-                .map(|p| {
-                    (
-                        p.positions
-                            .iter()
-                            .flatten()
-                            .copied()
-                            .map(f32::to_bits)
-                            .collect(),
-                        p.indices.clone(),
-                    )
-                })
-                .collect();
-            scene_prims.sort();
-            extracted_prims.sort();
-            if scene_prims != extracted_prims {
-                mismatches.push(format!(
-                    "`{name}` mesh data: scene {} primitives ({} verts) vs extracted {} ({} verts)",
-                    scene_prims.len(),
-                    scene_prims.iter().map(|p| p.0.len() / 3).sum::<usize>(),
-                    extracted_prims.len(),
-                    extracted_prims.iter().map(|p| p.0.len() / 3).sum::<usize>(),
-                ));
-            }
         }
     }
 
@@ -2424,16 +2362,19 @@ mod tests {
         );
     }
 
-    /// Server and client walk each tank's `<id>.sim.glb`; rendering reads its `<id>.glb`. On every
-    /// shipped folder's bytes, repeated sim extraction must give bit-identical positions, indices,
-    /// substances and composed poses; extracting the view must agree too, since the sim artifact is
-    /// its byte-strip (ADR-0035). A moved vertex would expose a geometry change hidden in packaging.
+    /// Server and client walk each tank's `<id>.sim.glb`; rendering reads its `<id>.glb`, and the
+    /// asset door proves the armour's shells on that one alone. On every shipped folder's bytes,
+    /// both must give each declared part the same triangles bit for bit and in the same order, its
+    /// substances and composed pose, and the gun the same stop over the deck: a lost, moved or
+    /// turned triangle would reach a start unproven. How each file shares its vertices is its own
+    /// affair (ADR-0035).
     #[test]
-    fn the_sim_artifact_walks_the_bytes_the_view_glb_carried() {
+    fn the_sim_artifact_walks_the_triangles_the_view_glb_carries() {
         let root = crate::assets::asset_root();
         let registry = SubstanceRegistry::shipped();
         // Bitwise, on everything the walk consumes: the node's identity and composed pose, and
-        // every captured primitive's positions, indices and substance verdict.
+        // every captured primitive's triangles, corner by corner, and substance verdict. The stop is
+        // measured on parts that are drawn only, which no node here holds.
         let fingerprint = |geometry: &TankGeometry| -> Vec<String> {
             geometry
                 .nodes
@@ -2456,15 +2397,13 @@ mod tests {
                         use std::fmt::Write as _;
                         let _ = write!(
                             row,
-                            "|{:?}|{:?}|{:?}",
+                            "|{:?}|{:?}",
                             primitive
-                                .positions
+                                .indices
                                 .iter()
-                                .flatten()
-                                .copied()
-                                .map(f32::to_bits)
+                                .map(|&corner| primitive.positions[corner as usize])
+                                .map(|position| position.map(f32::to_bits))
                                 .collect::<Vec<_>>(),
-                            primitive.indices,
                             primitive
                                 .substance
                                 .as_ref()
@@ -2473,6 +2412,7 @@ mod tests {
                     }
                     row
                 })
+                .chain([format!("{:?}", geometry.deck_stop)])
                 .collect()
         };
 
@@ -2497,8 +2437,8 @@ mod tests {
                 walked(TrioMember::Sim),
                 walked(TrioMember::View),
                 "{id}: the sim artifact and the view glb do not carry the same walked geometry — \
-                 the sim artifact is a byte-strip of the certified view glb (ADR-0035), so a \
-                 difference here is a ballistics change wearing a packaging change's clothes",
+                 the build derives the one from the other (ADR-0035), so a difference here is a \
+                 ballistics change wearing a packaging change's clothes",
             );
         }
     }
@@ -2945,8 +2885,7 @@ mod tests {
         let findings = verify("armoured-proxy", &nodes, &declaring(&spec, "Proxy"));
         assert_eq!(refusals(&findings), ["L2.ROLE_COHERENCE"]);
 
-        // Half armour and half art in one mesh: the shadow compare diffs a node's bytes whole, so
-        // a partly-captured node quietly stops being covered.
+        // Half armour and half art in one mesh.
         let (mut nodes, spec) = sound_vehicle();
         nodes[1] = Node::new("Plate")
             .child_of("Hull")

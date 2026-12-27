@@ -246,8 +246,8 @@ pub fn plugin(app: &mut App) {
         crate::geometry_lod::plugin,
         // The target's surface: its materials' visuals under its livery, as the game draws it.
         crate::tank_surface::plugin,
-        // The kinds, the target's among them, and the shadow that holds its drawn mesh to the
-        // walked one.
+        // The kinds, the target's among them, and the shadow that holds its drawn nodes to the
+        // walked ones.
         (bake::plugin, kind::plugin, wall::lineup),
         // What the target is drawn with, as the game's client holds it.
         kind::look::plugin,

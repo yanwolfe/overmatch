@@ -92,16 +92,18 @@ def _box(scale=1.0, shift=0.0):
     ], dtype=np.float32) * scale + shift
     faces = np.array([
         (0, 1, 3), (0, 3, 2), (4, 7, 5), (4, 6, 7), (0, 4, 5), (0, 5, 1),
-        (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3),
+        (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (3, 1, 7),
     ], dtype=np.uint32)
     return corners, faces
 
 
 class Writer:
     """Accessors appended to one buffer, the way the exporter writes them: one tightly packed
-    bufferView each, no stride, no shared views."""
+    bufferView each, no stride, no shared views. `backwards` stores each primitive's vertices in the
+    other order, under the same triangles."""
 
-    def __init__(self):
+    def __init__(self, backwards=False):
+        self.backwards = backwards
         self.js = {"asset": {"version": "2.0", "generator": "test"}, "accessors": [],
                    "bufferViews": [], "meshes": [], "nodes": [], "materials": []}
         self.bin = bytearray()
@@ -126,6 +128,8 @@ class Writer:
     def primitive(self, positions, faces, material=None, extras=True):
         corners = positions[faces.reshape(-1)]
         indices = np.arange(len(corners), dtype=np.uint32)
+        if self.backwards:
+            corners, indices = corners[::-1], indices[::-1]
         attributes = {
             "POSITION": self.accessor(corners, "VEC3", 5126, 34962),
             "NORMAL": self.accessor(
@@ -161,10 +165,10 @@ class Writer:
         return glb_ktx2.glb_bytes(self.js, bytes(self.bin))
 
 
-def document():
+def document(backwards=False):
     """A tank-shaped candidate: a two-primitive hull, a wheel eight nodes share, and two ammo boxes
     of one geometry."""
-    writer = Writer()
+    writer = Writer(backwards)
     writer.js["materials"] = [{"name": "RHA"}, {"name": "Rubber"}, {"name": "Ammunition"}]
     hull, hull_faces = _box(2.0)
     decor, decor_faces = _box(0.5, 3.0)
@@ -321,40 +325,79 @@ class EmbedLaw(unittest.TestCase):
 # ── the sim artifact ─────────────────────────────────────────────────────────────────────────────
 
 class SimLaw(unittest.TestCase):
-    """A byte-strip of the certified view artifact, and nothing re-encoded."""
+    """The certified view artifact's near triangles, whatever else that one stores."""
 
     def setUp(self):
         self.view, self.mesh_count = TRIO.embed_rungs(document(), [("Hull#0_LOD1", rung(0.9))])
         self.sim = TRIO.sim_bytes(self.view, self.mesh_count)
 
-    def test_the_geometry_accessor_bytes_are_the_view_artifacts_own(self):
-        view = TRIO.geometry_payloads(self.view, self.mesh_count)
-        sim = TRIO.geometry_payloads(self.sim, self.mesh_count)
-        self.assertEqual(sorted(view), sorted(sim))
-        self.assertTrue(view)
-        self.assertEqual(view, sim)
+    def test_the_triangles_are_the_ones_the_document_was_built_from(self):
+        """Held to the fixture's own corners: both files are read by one function, so comparing them
+        with each other would pass whatever that function did to both."""
+        found = TRIO.triangles(self.sim, self.mesh_count)
+        for key, box in {("Hull", 0): _box(2.0), ("Hull", 1): _box(0.5, 3.0),
+                         ("Wheel_L", 0): _box(0.4, -2.0), ("Ammo_0", 0): _box(0.25, 7.0),
+                         ("Ammo_1", 0): _box(0.25, 7.0)}.items():
+            corners, faces = box
+            self.assertEqual(found.pop(key), corners[faces.reshape(-1)].tobytes(), key)
+        self.assertEqual(found, {})
+        self.assertEqual(TRIO.triangles(self.view, self.mesh_count),
+                         TRIO.triangles(self.sim, self.mesh_count))
 
-    def test_one_moved_byte_of_view_geometry_separates_the_two_sides(self):
-        js, binary = parsed(self.view)
-        view = js["bufferViews"][js["accessors"][
-            js["meshes"][0]["primitives"][0]["attributes"]["POSITION"]
-        ]["bufferView"]]
-        binary = bytearray(binary)
-        at = view["byteOffset"]
-        binary[at] = (binary[at] + 1) % 256
-        moved = glb_ktx2.glb_bytes(js, bytes(binary))
-        self.assertNotEqual(
-            TRIO.geometry_payloads(moved, self.mesh_count),
-            TRIO.geometry_payloads(self.sim, self.mesh_count),
-        )
+    def test_a_lost_moved_turned_or_reordered_triangle_separates_the_two_sides(self):
+        """The armour's shells are proven on the view artifact alone; this comparison is what carries
+        the proof to the file a start reads."""
+        def lost(js, _binary, primitive):
+            js["accessors"][primitive["indices"]]["count"] -= 3
 
-    def test_nothing_a_renderer_needs_survives(self):
-        js, _ = parsed(self.sim)
+        def moved(js, binary, primitive):
+            at = js["bufferViews"][js["accessors"][
+                primitive["attributes"]["POSITION"]]["bufferView"]]["byteOffset"]
+            binary[at] = (binary[at] + 1) % 256
+
+        def turned(js, binary, primitive):
+            at = js["bufferViews"][js["accessors"][primitive["indices"]]["bufferView"]]["byteOffset"]
+            binary[at:at + 8] = binary[at + 4:at + 8] + binary[at:at + 4]
+
+        def reordered(js, binary, primitive):
+            at = js["bufferViews"][js["accessors"][primitive["indices"]]["bufferView"]]["byteOffset"]
+            binary[at:at + 24] = binary[at + 12:at + 24] + binary[at:at + 12]
+
+        for change in (lost, moved, turned, reordered):
+            with self.subTest(change.__name__):
+                js, binary = parsed(self.view)
+                binary = bytearray(binary)
+                change(js, binary, js["meshes"][0]["primitives"][0])
+                self.assertNotEqual(
+                    TRIO.triangles(glb_ktx2.glb_bytes(js, bytes(binary)), self.mesh_count),
+                    TRIO.triangles(self.sim, self.mesh_count),
+                )
+
+    def test_how_the_view_stores_and_paints_its_triangles_moves_no_byte(self):
+        """The handshake digests the sim artifact, so a byte moved here parts every client from every
+        server."""
+        js, binary = parsed(document(backwards=True))
+        js["asset"]["generator"] = "a later exporter"
+        last = len(js["materials"])
+        js["materials"] = [{"name": "Unworn"}] + [
+            {**material, "pbrMetallicRoughness": {"roughnessFactor": 0.4}}
+            for material in reversed(js["materials"])]
+        for mesh in js["meshes"]:
+            for primitive in mesh["primitives"]:
+                primitive["material"] = last - primitive["material"]
+        other, count = TRIO.embed_rungs(
+            glb_ktx2.glb_bytes(js, bytes(binary)), [("Hull#0_LOD1", rung(0.9))])
+        self.assertEqual(TRIO.sim_bytes(other, count), self.sim)
+
+    def test_only_positions_survive_each_stored_once(self):
+        js, binary = parsed(self.sim)
         for absent in ("images", "textures", "samplers", "extensionsUsed", "extensionsRequired"):
             self.assertNotIn(absent, js)
         for mesh in js["meshes"]:
             for primitive in mesh["primitives"]:
-                self.assertEqual(sorted(primitive["attributes"]), ["NORMAL", "POSITION"])
+                self.assertEqual(list(primitive["attributes"]), ["POSITION"])
+                points = measure._accessor(js, binary, primitive["attributes"]["POSITION"])
+                self.assertEqual(len(np.unique(points, axis=0)), len(points))
 
     def test_a_material_is_a_name_and_membership_is_kept(self):
         js, _ = parsed(self.sim)
@@ -517,6 +560,13 @@ class CertificateBodyLaw(unittest.TestCase):
         )
         self.assertTrue(any("twice" in text for text in found), found)
 
+    def test_a_misshapen_chain_is_named_and_never_read_on(self):
+        for row in ([], {"radius_m": 2.0, "rungs": None}, {"radius_m": 2.0, "rungs": [[]]},
+                    {"radius_m": 2.0, "rungs": [{"mesh": [], "deviation_mm": 1.0}]}):
+            with self.subTest(row=row):
+                found = self.failures(lambda cert, r=row: cert["chains"].__setitem__("Hull#0", r))
+                self.assertTrue(any("'Hull#0'" in text for text in found), found)
+
     def test_a_chain_row_with_a_field_it_has_no_place_for_is_seen(self):
         found = self.failures(
             lambda cert: cert["chains"]["Hull#0"].__setitem__("switch_m", 60.4)
@@ -653,7 +703,7 @@ class VerifyRefusals(unittest.TestCase):
         self.assertEqual(refused.stage, "certificate")
         self.assertEqual({row.check.id for row in refused.findings}, {"build.trio-incoherent"})
 
-    def test_a_sim_artifact_that_hashes_right_and_is_not_the_strip_refuses(self):
+    def test_a_sim_artifact_that_hashes_right_and_is_not_the_derived_one_refuses(self):
         forged = TRIO.sim_bytes(self.view, self.cert["mesh_count"] - 1)
         with open(TRIO.paths(self.glb)[1], "wb") as handle:
             handle.write(forged)
@@ -776,9 +826,9 @@ class ShippedTrio(unittest.TestCase):
     def test_the_sim_artifact_re_derives_from_the_view_artifact(self):
         self.assertEqual(TRIO.sim_bytes(self.view, self.cert["mesh_count"]), self.sim)
 
-    def test_the_geometry_bytes_are_one_surface(self):
-        self.assertEqual(TRIO.geometry_payloads(self.view, self.cert["mesh_count"]),
-                         TRIO.geometry_payloads(self.sim, self.cert["mesh_count"]))
+    def test_the_two_files_hold_the_same_triangles(self):
+        self.assertEqual(TRIO.triangles(self.view, self.cert["mesh_count"]),
+                         TRIO.triangles(self.sim, self.cert["mesh_count"]))
 
     def test_every_rung_record_is_referenced_by_no_scene_node(self):
         js, _ = measure.glb_chunks_from_bytes(self.view, self.view_path)
