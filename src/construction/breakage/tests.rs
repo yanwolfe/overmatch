@@ -2411,7 +2411,7 @@ fn landing_slab() -> (Arc<ConstructionKind>, ChunkGroup) {
         }
     }
     assert_eq!(internal, 2, "the fixture is a chain, not a loop");
-    (_, kind.structure, kind.equilibrium) =
+    (_, kind.structure, kind.parts, kind.equilibrium) =
         ConstructionKind::law_state(&kind.layout, &kind.asset).unwrap();
     (Arc::new(kind), ChunkGroup::new(group))
 }
@@ -3554,7 +3554,7 @@ fn geometry_fixture(kind: &Arc<ConstructionKind>) -> Arc<ConstructionKind> {
     for material in &mut kind.layout.materials {
         material.seam = seam;
     }
-    (_, kind.structure, kind.equilibrium) =
+    (_, kind.structure, kind.parts, kind.equilibrium) =
         ConstructionKind::law_state(&kind.layout, &kind.asset).unwrap();
     Arc::new(kind)
 }
