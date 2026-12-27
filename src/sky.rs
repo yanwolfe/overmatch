@@ -3,9 +3,9 @@
 //! `spawn_sun` is called only behind the world's window guard. The environment is filtered once
 //! and shared by battlefield views, and those that paint their own background draw the sky
 //! ([`draw_sky`]) at the fill's one luminance. All of them are drawn at the sky file's exposure and
-//! curve ([`expose_battlefield_views`]). Each [`Bake`] holds the sky in world orientation
-//! ([`world_direction`]), so its glow lies on the side the key light comes from. See
-//! `.agents/docs/design/map-surroundings.md` for the design.
+//! curve ([`expose_battlefield_views`]), through its haze ([`haze_battlefield_views`]). Each
+//! [`Bake`] holds the sky in world orientation ([`world_direction`]), so its glow lies on the side
+//! the key light comes from. See `.agents/docs/design/map-surroundings.md` for the design.
 
 use std::{
     path::{Path, PathBuf},
@@ -69,6 +69,8 @@ struct Lighting {
     exposure_ev100: Sourced<f32>,
     /// How the last pass lays that light on the screen.
     curve: Sourced<Curve>,
+    /// How far off haze leaves land a twentieth of its contrast, the least an eye tells apart.
+    visibility_m: Sourced<f32>,
 }
 
 /// The curves a map can choose from. Each is a pipeline of the last pass.
@@ -118,6 +120,7 @@ impl Lighting {
             ("sun_illuminance_lux", data.sun_illuminance_lux.0),
             ("sky_intensity_cd_m2", data.sky_intensity_cd_m2.0),
             ("sun_debug_distance_m", data.sun_debug_distance_m.0),
+            ("visibility_m", data.visibility_m.0),
         ] {
             if !value.is_finite() || value <= 0.0 {
                 return Err(refuse(field, "author a finite positive magnitude"));
@@ -166,6 +169,20 @@ impl Lighting {
     fn exposes(&self, exposure: Option<&Exposure>, curve: Option<&Tonemapping>) -> bool {
         exposure.is_some_and(|own| own.ev100 == self.exposure().ev100)
             && curve == Some(&self.curve())
+    }
+
+    /// The air between a view and what it draws. Its colour is the drawn sky's at the horizon away from
+    /// the sun, exposure included: Bevy exposes a skybox, and takes a fog's colour as it is. It has no
+    /// glow toward the sun, for which Bevy would read the sun's shadow again in every pixel.
+    fn haze(&self) -> DistanceFog {
+        let drawn = self.sky_intensity_cd_m2.0 * self.exposure().exposure();
+        let [red, green, blue] = self.haze_linear.0.map(|channel| channel * drawn);
+        DistanceFog {
+            color: Color::linear_rgb(red, green, blue),
+            directional_light_color: Color::NONE,
+            falloff: FogFalloff::from_visibility(self.visibility_m.0),
+            ..default()
+        }
     }
 }
 /// Resolution: shadow lookup offset suppresses numerical self-shadowing at grazing incidence.
@@ -444,6 +461,7 @@ pub(crate) fn plugin(app: &mut App) {
                 .chain(),
             draw_sky,
             expose_battlefield_views,
+            haze_battlefield_views,
         ),
     );
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
@@ -536,29 +554,50 @@ fn expose_battlefield_views(
     }
 }
 
-/// Whether every battlefield view has the sky's light, or goes without it by ablation, and the map's
-/// exposure and curve; not before there is a view. The light is in the key of every pipeline the view
-/// draws with, and the curve chooses its last pass's, so the warm-up waits for them.
+/// Put the map's haze between every battlefield view and what it draws. No setting thins it: haze is
+/// contrast, and contrast is how a tank is seen.
+///
+/// A frame-cost ablation (`SPIKE_ABLATE=fog`, `render_cost`) leaves every view without it.
+fn haze_battlefield_views(
+    mut commands: Commands,
+    ablate: Option<Res<crate::render_cost::Ablate>>,
+    views: Query<(Entity, Option<&CameraProfile>), (With<Camera3d>, Without<DistanceFog>)>,
+) {
+    if ablate.is_some_and(|ablate| ablate.fog) {
+        return;
+    }
+    for (view, profile) in &views {
+        if draws_battlefield(profile) {
+            commands.entity(view).insert(LIGHTING.haze());
+        }
+    }
+}
+
+/// Whether every battlefield view has the sky's light and haze, or goes without one by ablation, and
+/// the map's exposure and curve; not before there is a view. Light and haze are in the key of every
+/// pipeline the view draws with, and the curve chooses its last pass's, so the warm-up waits for them.
 pub(crate) fn settled(
     ablate: Option<Res<crate::render_cost::Ablate>>,
     views: Query<
         (
             Option<&CameraProfile>,
             Has<EnvironmentMapLight>,
+            Has<DistanceFog>,
             Option<&Exposure>,
             Option<&Tonemapping>,
         ),
         With<Camera3d>,
     >,
 ) -> bool {
-    let unlit = ablate.is_some_and(|ablate| ablate.env_light);
+    let (unlit, clear) = ablate.map_or((false, false), |ablate| (ablate.env_light, ablate.fog));
     let mut views = views
         .iter()
         .filter(|(profile, ..)| draws_battlefield(*profile))
         .peekable();
     views.peek().is_some()
-        && views
-            .all(|(_, lit, exposure, curve)| (lit || unlit) && LIGHTING.exposes(exposure, curve))
+        && views.all(|(_, lit, hazed, exposure, curve)| {
+            (lit || unlit) && (hazed || clear) && LIGHTING.exposes(exposure, curve)
+        })
 }
 
 /// Whether a 3-D view draws the battlefield: a battlefield profile, or none (the armour
@@ -713,6 +752,7 @@ mod tests {
     glow_strength: (0.6, Fixture("a glow that shows")),
     exposure_ev100: (12.0, Fixture("not Bevy's default")),
     curve: (AgX, Fixture("not Bevy's default")),
+    visibility_m: (2000.0, Fixture("a hazy day")),
 )"#;
 
     /// Client startup requires readable, admitted sky data; every refusal names its file,
@@ -766,6 +806,7 @@ mod tests {
             ("sun_srgb", "(2.0, 0.0, 0.0)"),
             ("exposure_ev100", "NaN"),
             ("curve", "Reinhard"),
+            ("visibility_m", "0.0"),
         ] {
             let text = admissible
                 .lines()
@@ -857,6 +898,30 @@ mod tests {
         }
     }
 
+    /// Land far off fades into the sky behind it, or a band of another brightness lies round the whole
+    /// map: haze has the colour the sky is drawn in at the horizon away from the sun, as the screen's
+    /// curve gets both. At the visibility it leaves a twentieth of the contrast. Mutants: the exposure
+    /// forgotten, or laid on twice.
+    #[test]
+    fn haze_ends_in_the_drawn_horizon() {
+        let look: Lighting = ron::from_str(SKY).unwrap();
+        let toward = sun_direction(look.sun_elevation_deg.0, look.sun_azimuth_deg.0);
+        let away = Vec3::new(-toward.x, 0.0, -toward.z).normalize();
+        // As Bevy draws a skybox: its brightness times the view's exposure.
+        let horizon = sky_radiance(&look, toward, away, Bake::Drawn)
+            * look.sky_intensity_cd_m2.0
+            * look.exposure().exposure();
+        let haze = look.haze();
+        let colour = haze.color.to_linear();
+        let colour = Vec3::new(colour.red, colour.green, colour.blue);
+        assert!(colour.abs_diff_eq(horizon, 1e-6), "{colour} on {horizon}");
+        let FogFalloff::Exponential { density } = haze.falloff else {
+            panic!("haze thins what lies behind it by the same share every metre");
+        };
+        let kept = (-density * look.visibility_m.0).exp();
+        assert!((kept - 0.05).abs() < 1e-4, "{kept} of the contrast is left");
+    }
+
     /// The drawn sky's views, which every battlefield picture relies on: each battlefield view that
     /// paints its own background carries one shared `Skybox` at the fill's luminance; a pen cam
     /// view keeps its own clear colour, and a view that composites over another (no clear) draws
@@ -905,11 +970,12 @@ mod tests {
         }
     }
 
-    /// Every battlefield view is drawn at the map's exposure and through its curve, which every colour
-    /// on the map is chosen through, whatever the view was spawned with; one that draws a stage of its
-    /// own keeps its own. Mutants: values laid on every 3-D view, or only where one has none.
+    /// Every battlefield view is drawn at the map's exposure and through its curve and haze, which
+    /// every colour on the map is chosen through, whatever the view was spawned with; one that draws a
+    /// stage of its own keeps its own. Mutants: values laid on every 3-D view, or only where one has
+    /// none.
     #[test]
-    fn a_battlefield_view_takes_the_maps_exposure_and_curve_and_the_garages_keeps_its_own() {
+    fn a_battlefield_view_is_exposed_as_its_map_says_and_the_garages_keeps_its_own() {
         let look: Lighting = ron::from_str(SKY).unwrap();
         assert_eq!(look.exposure().ev100, look.exposure_ev100.0);
         assert_eq!(look.curve(), Tonemapping::AgX);
@@ -933,17 +999,18 @@ mod tests {
 
         let drawn = |view: Entity| {
             let view = app.world().entity(view);
-            let exposure = view.get::<Exposure>().map(|exposure| exposure.ev100);
-            (exposure, view.get::<Tonemapping>().copied())
+            (
+                view.get::<Exposure>().map(|exposure| exposure.ev100),
+                view.get::<Tonemapping>().copied(),
+                view.contains::<DistanceFog>(),
+            )
         };
+        let (exposure, curve) = (LIGHTING.exposure(), LIGHTING.curve());
         for view in [sandbox, commander] {
-            assert_eq!(
-                drawn(view),
-                (Some(LIGHTING.exposure().ev100), Some(LIGHTING.curve()))
-            );
+            assert_eq!(drawn(view), (Some(exposure.ev100), Some(curve), true));
         }
         let (exposure, curve) = own();
-        assert_eq!(drawn(garage), (Some(exposure.ev100), Some(curve)));
+        assert_eq!(drawn(garage), (Some(exposure.ev100), Some(curve), false));
     }
 
     /// Where the light bake's glow lies, which every lit surface relies on: on the side the
@@ -1058,11 +1125,12 @@ mod tests {
         }
     }
 
-    /// The warm-up's rig waits for the light and the curve: one drawn before them builds pipelines no
-    /// match draws with, and leaves the match's own to it. A view that lights its own stage is not
-    /// waited for, and an ablated light never comes.
+    /// The warm-up's rig waits for the light, the haze and the curve: one drawn before them builds
+    /// pipelines no match draws with, and leaves the match's own to it. A view that lights its own stage
+    /// is not waited for, and what is ablated never comes.
     #[test]
-    fn the_sky_is_settled_once_every_battlefield_view_is_lit_and_exposed() {
+    fn the_sky_is_settled_once_every_battlefield_view_has_what_the_map_gives_it() {
+        use crate::render_cost::Ablate;
         use bevy::ecs::system::RunSystemOnce;
 
         let mut world = World::new();
@@ -1070,17 +1138,21 @@ mod tests {
         world.spawn((Camera3d::default(), CameraProfile::PenCamInset));
         assert!(!settled(&mut world), "no battlefield view yet");
         let view = world
-            .spawn((Camera3d::default(), CameraProfile::BattlefieldThirdPerson))
+            .spawn((
+                Camera3d::default(),
+                CameraProfile::BattlefieldThirdPerson,
+                LIGHTING.exposure(),
+                LIGHTING.curve(),
+            ))
             .id();
-        assert!(!settled(&mut world), "an unlit view");
-        world
-            .entity_mut(view)
-            .insert((LIGHTING.exposure(), LIGHTING.curve()));
-        assert!(!settled(&mut world), "an exposed view, still unlit");
-        world.init_resource::<crate::render_cost::Ablate>();
-        world.resource_mut::<crate::render_cost::Ablate>().env_light = true;
-        assert!(settled(&mut world), "no light is coming");
-        world.remove_resource::<crate::render_cost::Ablate>();
+        world.init_resource::<Ablate>();
+        world.resource_mut::<Ablate>().env_light = true;
+        assert!(!settled(&mut world), "no haze yet");
+        world.resource_mut::<Ablate>().fog = true;
+        assert!(settled(&mut world), "neither light nor haze is coming");
+        world.remove_resource::<Ablate>();
+        world.entity_mut(view).insert(LIGHTING.haze());
+        assert!(!settled(&mut world), "no light yet");
         world
             .entity_mut(view)
             .insert(EnvironmentMapLight::default());

@@ -288,28 +288,22 @@ on the shipped composition.
 
 **Visibility V.**
 - One per-map row in `view/sky.ron`:
-  `visibility_m: (12000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility"))`.
+  `visibility_m: (5000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility"))`.
 - It is the same for every preset, because fog may not vary by preset (#159).
 - V also sets the outland's reach (§3.3), the clump band (§3.5) and the cloud fade (§3.4).
 
-| V | contrast kept at 1 km | at the map diagonal, 2.12 km | outland width 1.25·V |
-|---|---|---|---|
-| 8 km | 69 % | 45 % | 10 km |
-| **12 km (default)** | **78 %** | **59 %** | **15 km** |
-| 20 km | 86 % | 73 % | 25 km |
+| V | contrast kept at 600 m | at 1 km | at the map diagonal, 2.12 km | outland width 1.25·V |
+|---|---|---|---|---|
+| 3.5 km | 60 % | 42 % | 16 % | 4.4 km |
+| **5 km (default)** | **70 %** | **55 %** | **28 %** | **6.3 km** |
+| 8 km | 80 % | 69 % | 45 % | 10 km |
+| 12 km | 86 % | 78 % | 59 % | 15 km |
 
 DERIVED: e^(−2.996·d/V). Every sightline in the map keeps contrast above the 5 % threshold at any V
 above 2.12 km. The haze softens distance and never hides a tank: no abstract spotting (PRODUCT.md).
 
-**The playtest fork.** L2a writes `.agents/scratch/playtest-forks/haze-visibility.md`:
-- **Status**: open; settles by play.
-- **Default**: 12 km.
-- **Alternatives**: 8 km, a heavier golden-hour haze with a strong depth cue; 20 km, crisp, with a
-  wider outland.
-- **Why it's a playtest call**: does a tank at 1.5–2 km read in the optic, and does distance read
-  as depth or as murk?
-- **Revert cost**: low. One row; the outland width follows by derivation; no sim or record change.
-- **Lives in**: §3.2, `view/sky.ron`, `src/sky.rs`.
+**The playtest fork.** `.agents/scratch/playtest-forks/haze-visibility.md` holds the default, the
+alternatives and what settles them.
 
 **VFX (L2c).** The billboard and trail fragments apply no fog
 (`assets/shaders/vfx_billboard.wgsl:51-52`, `vfx_trail.wgsl:38-39`). L2c applies the same factor
@@ -722,7 +716,7 @@ does not refuse it.
 | Sky module (V1 delivered) | `src/sky.rs` owns admission, the sun, analytic bake and filter-once light; existing sky witnesses retain their assertions | none | none |
 | Sky light bake (L1a delivered) | `Bake`; the light bake evaluated in world orientation (`world_direction`), `Rgba16Float`; `sky_intensity_cd_m2 = 0` refused | none | none |
 | Drawn sky (L1b delivered) | `Bake::Drawn`, 512² cube view in world orientation, the horizon value below the horizon; `Skybox` on battlefield views that clear, at `sky_intensity_cd_m2`; ablate key `sky` | none | none |
-| Haze | Koschmieder fog; one unshadowed lobe for sky and fog | the 12 km default (playtest fork) | the fork's verdict |
+| Haze | Koschmieder fog; one unshadowed lobe for sky and fog | the 5 km default (playtest fork) | the fork's verdict |
 | Outland | stitched, attribute-continuous view mesh to 1.25·V | odd-reflection height; mirrored mask | authored outland, or terrain past the boundary (#221) |
 | Clouds, sun disk | baked, static; one shared solar radius | none | none |
 | Distant life | instanced clumps bound to constructions in data | seeded placement | authored placement in the instance format (#221) |
@@ -778,7 +772,7 @@ south-east, square to the sun's bearing, so the faces in view take their fill fr
 | **V1** Sky module | Codex | V0 | Moves the sky code into `src/sky.rs`, mechanically. | Existing sky tests pass unmoved in meaning; frames compared once in the report. | 1 | none |
 | **L1a** World-oriented light bake | Claude | V1 | Adds `Bake`, `Rgba16Float`, and the (x, y, −z) evaluation; refuses `sky_intensity_cd_m2 = 0`. | Asymmetric-bearing test (§3.1). The fill glow moves to the sun's side; hull shading compared in the report. | hull close-up, 6 | none |
 | **L1b** Draw the sky | Claude | L1a | Adds the `Drawn` bake (512², Cube view, horizon value below the horizon), the `Skybox` on battlefield views, and ablate key `sky`. | Cube-view test; face-size test covers both bakes; grey gone in frames 1–7; pen cam corner unchanged; sky-to-ground luminance reported. | 1, 2, 4, 6; kill cam lesson | none |
-| **L2a** Plain haze | Claude | L1b | Adds `visibility_m`, `DistanceFog` with exposure-scaled colour, the V refusal, the fork file, and ablate key `fog`. | Cost MEASURED. | 1, 3, 4, 7 | 12 km default |
+| **L2a** Plain haze | Claude | L1b | Adds `visibility_m`, `DistanceFog` with exposure-scaled colour, the V refusal, the fork file, and ablate key `fog`. | Cost MEASURED. | 1, 3, 4, 7 | 5 km default |
 | **L2b** One lobe | Claude | L2a | Moves the glow onto the 3-D lobe and derives `directional_light_color`. Adds the vendored unshadowed-scatter patch and its `OVERMATCH_PATCH.md` entry, the glow, sun-channel and finite refusals, and ablate key `fog_scatter`. | Shared-coefficient test (§3.2). Cost MEASURED. | 6, in the optic | none |
 | **L2c** VFX under haze | Claude | L2a | Billboards and trails apply the fog factor. | A tracer and smoke at 1–2 km fade as the ground behind them; cost MEASURED. | optic tracer | none |
 | **L3a** Outland topology | Claude | none (pure) | `src/outland.rs`'s mesh function: loops, transitions, sectors, odd-reflection height, seam normals and UVs, tangents. | §3.3's tests. Vertex count MEASURED. | none | odd-reflection height |
@@ -804,8 +798,7 @@ The plan's L6 (an `Atmosphere` spike) is out: settled.
 
 1. **Wall driving verdict.** W1c supplies the edge solids after the convex and terrain adapters;
    W1d supplies the compliant containment witnesses (§3.6); the owner's visual verdict remains open.
-2. **Haze default.** 12 km under the playtest fork (alternatives 8 km and 20 km). Settled in play;
-   nothing is needed before L2a.
+2. **Haze default.** 5 km under the playtest fork (alternatives 3.5, 8 and 12 km). Settled in play.
 3. **When the outland gets authored land.** Odd-reflection height now; an authored outland, or
    terrain past the boundary, comes with #221's map plan. **Recommended:** keep the odd reflection
    for the playtest.

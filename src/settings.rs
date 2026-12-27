@@ -2458,6 +2458,31 @@ mod tests {
         }
     }
 
+    /// Haze decides how well a tank stands out from the land behind it, so it is the map's alone: no
+    /// player buys a clearer view with a setting. Mutant: a preset that thins it, or takes it away.
+    #[test]
+    fn no_preset_touches_the_haze() {
+        let mut app = window_app(Settings::default(), 1);
+        app.init_resource::<Assets<Image>>()
+            .add_plugins(crate::sky::plugin);
+        let view = (
+            Camera3d::default(),
+            Msaa::default(),
+            CameraProfile::BattlefieldThirdPerson,
+        );
+        let view = app.world_mut().spawn(view).id();
+        let haze = |app: &mut App| {
+            app.update();
+            let haze = app.world().get::<DistanceFog>(view);
+            format!("{:?}", haze.expect("a battlefield view has the map's haze"))
+        };
+        let of_the_map = haze(&mut app);
+        for tier in preset::Preset::ORDER {
+            tier.apply(&mut app.world_mut().resource_mut::<Settings>());
+            assert_eq!(haze(&mut app), of_the_map, "{tier:?}");
+        }
+    }
+
     /// Both ladders ascend in cost, and the map sizes are powers of two — otherwise
     /// `bevy_light::validate_shadow_map_size` silently rounds them up and warns every launch.
     #[test]

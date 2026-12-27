@@ -164,6 +164,12 @@ fn open(eye: Res<Eye>, settings: Res<Settings>, bounced: Res<Bounced>, mut comma
         CURVE,
         Projection::Perspective(PerspectiveProjection::default()), // `fit` sets its field.
         bounced.0.clone(),
+        // The player's view has the map's haze, and a fog is in the key of every pipeline a view draws
+        // with. The room's air is clear.
+        DistanceFog {
+            falloff: FogFalloff::Exponential { density: 0.0 },
+            ..default()
+        },
         // The bounce is all the indirect light there is: Bevy's global 80 cd/m2 would drown a night's
         // lamps.
         AmbientLight {
