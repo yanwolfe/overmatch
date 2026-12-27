@@ -205,7 +205,7 @@ fn worst_drop(prev: &[SlotMemory], now: &[SlotMemory]) -> Option<(usize, u32)> {
 
 /// Spawn the two cue overlays on entering a match. The damage frame is a hollow full-screen red
 /// border; the hit-marker is a centred "X" tick. Both start transparent and are driven by their
-/// intensity resources. Mirrors the node idiom in `aim::spawn_hud` / `hud::spawn_labels`.
+/// intensity resources. Mirrors the node idiom in `hud::spawn_labels`.
 fn spawn_cue_ui(mut commands: Commands, fonts: Res<UiFonts>) {
     commands.spawn((
         FlowScoped(Flow::InMatch),

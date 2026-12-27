@@ -1,8 +1,9 @@
-//! A plate of the Gunner's glass: marks that move as one, drawn sharp at any size by one UI
-//! material (`shaders/sight_plate.wesl`).
+//! A plate of the Gunner's glass, or a sign over the view: marks that move as one, drawn sharp at any
+//! size by one UI material (`shaders/sight_plate.wesl`).
 //!
 //! [`Marks`] collects the shapes; [`Marks::cut`] makes the plate, once for one tank on one size of
-//! glass. Whoever shows it only places and turns its node.
+//! view. Whoever shows it only places its node ([`PlateNode::stand`]) and shows more or less of it
+//! ([`PlateMaterial::show`]).
 
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
@@ -10,6 +11,7 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
 use super::glyphs::Glyphs;
+use super::instrument::{Place, Shape};
 
 /// Resolution: how many rows of pixels share one list of shapes. A pixel reads every shape of its
 /// list, so more rows read more; fewer hold a shape in more lists.
@@ -29,8 +31,42 @@ type Lanes = [Vec4; 2];
 struct PlateParams {
     /// Linear RGBA.
     ink: Vec4,
-    /// `x`: no shape stands nearer the node's middle than this.
-    hollow: Vec4,
+    /// Linear RGBA.
+    rim: Vec4,
+    /// `x`: no shape stands nearer the node's middle than this. `y`: how far in from their edges the
+    /// shapes are inked. `z`: how wide the rim is. `w`: how far down the node the plate's origin is.
+    cut: Vec4,
+    /// `x`: the share of the whole plate's opacity. `y`: how far down from its origin it is shown.
+    shown: Vec4,
+}
+
+/// Resolution: farther than any view is wide, in pixels.
+const EVERYWHERE_PX: f32 = 1e9;
+
+/// How a plate's marks are inked.
+#[derive(Clone, Copy)]
+pub(super) struct Ink {
+    pub(super) colour: Color,
+    /// Only a line this wide (physical pixels) inside the marks' edges; `None` fills them.
+    pub(super) outline: Option<f32>,
+    /// A line round the ink, and its width (physical pixels), that keeps it legible on any ground.
+    pub(super) rim: Option<(Color, f32)>,
+}
+
+/// How much of a plate is shown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Shown {
+    /// The share of its opacity.
+    pub(super) share: f32,
+    /// How far down from its origin (physical pixels).
+    pub(super) to: f32,
+}
+
+impl Shown {
+    pub(super) const WHOLE: Self = Self {
+        share: 1.0,
+        to: EVERYWHERE_PX,
+    };
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
@@ -43,6 +79,19 @@ pub(super) struct PlateMaterial {
     bands: Handle<ShaderBuffer>,
 }
 
+impl PlateMaterial {
+    /// Shows `shown` of the plate of `handle`, touching the material only on a change.
+    pub(super) fn show(materials: &mut Assets<Self>, handle: &Handle<Self>, shown: Shown) {
+        let lanes = Vec4::new(shown.share, shown.to, 0.0, 0.0);
+        let mut material = materials
+            .get_mut(handle)
+            .expect("a plate's node keeps its material");
+        if material.params.shown != lanes {
+            material.params.shown = lanes;
+        }
+    }
+}
+
 impl UiMaterial for PlateMaterial {
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
@@ -50,7 +99,7 @@ impl UiMaterial for PlateMaterial {
 }
 
 /// The shapes of one plate, in physical pixels right and down of its origin.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Marks {
     shapes: Vec<Lanes>,
     ring: Option<(f32, f32)>,
@@ -58,11 +107,62 @@ pub(super) struct Marks {
 
 /// A plate as its node takes it.
 pub(super) struct Plate {
-    pub(super) material: PlateMaterial,
+    material: PlateMaterial,
+    place: PlateNode,
+}
+
+/// A plate's node.
+#[derive(Component, Clone, Copy)]
+pub(super) struct PlateNode {
+    /// The plate's origin from the node's corner (physical pixels).
+    origin: Vec2,
     /// The node's size (physical pixels, whole).
-    pub(super) size: Vec2,
-    /// The plate's origin from the node's corner.
-    pub(super) origin: Vec2,
+    size: Vec2,
+}
+
+impl Plate {
+    /// The node of this plate, for a view of `ui_scale` physical pixels to a UI pixel.
+    pub(super) fn node(
+        self,
+        ui_scale: f32,
+        materials: &mut Assets<PlateMaterial>,
+    ) -> impl Bundle + use<> {
+        let size = self.place.size / ui_scale;
+        (
+            self.place,
+            MaterialNode(materials.add(self.material)),
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::ZERO,
+                top: Val::ZERO,
+                width: Val::Px(size.x),
+                height: Val::Px(size.y),
+                ..default()
+            },
+        )
+    }
+}
+
+impl PlateNode {
+    /// The transform that puts the plate's origin at `at` (physical pixels), the plate turned
+    /// clockwise by `turn` radians about it.
+    pub(super) fn stand(&self, at: Vec2, turn: f32, ui_scale: f32) -> UiTransform {
+        // A node turns about its middle.
+        let rotation = Rot2::radians(turn);
+        let middle = self.size / 2.0;
+        let corner = (at - middle - rotation * (self.origin - middle)) / ui_scale;
+        UiTransform {
+            translation: Val2::px(corner.x, corner.y),
+            rotation,
+            ..default()
+        }
+    }
+
+    /// Where `place`, from the plate's origin, was laid out.
+    #[cfg(test)]
+    pub(super) fn laid_out(&self, at: &UiGlobalTransform, place: Vec2) -> Vec2 {
+        at.transform_point2(self.origin + place - self.size / 2.0)
+    }
 }
 
 impl Marks {
@@ -92,6 +192,19 @@ impl Marks {
             .push([Vec4::new(a.x, a.y, b.x, b.y), c.extend(0.0).extend(0.0)]);
     }
 
+    /// `shape` of an instrument with its own origin at `at`, `mil` pixels to a mil, its strokes no
+    /// thinner than `thinnest` pixels.
+    pub(super) fn shape(&mut self, shape: &Shape, at: Vec2, mil: f32, thinnest: f32) {
+        let on_plate = |(right, up): Place| at + Vec2::new(right, -up) * mil;
+        match shape {
+            Shape::Stroke(width, points) => {
+                let points: Vec<_> = points.iter().copied().map(on_plate).collect();
+                self.stroke((width * mil).max(thinnest), &points);
+            }
+            &Shape::Triangle(a, b, c) => self.triangle([a, b, c].map(on_plate)),
+        }
+    }
+
     /// `text` about `middle`, its digits `height` tall, turned clockwise by `turn` radians.
     pub(super) fn text(&mut self, text: &str, middle: Vec2, height: f32, width: f32, turn: f32) {
         let turn = Rot2::radians(turn);
@@ -111,43 +224,59 @@ impl Marks {
         strokes.map(|[ends, _]| (ends.xy(), ends.zw()))
     }
 
-    /// The plate of these marks, cut to them.
-    pub(super) fn cut(&self, buffers: &mut Assets<ShaderBuffer>) -> Plate {
-        let (corner, size) = self.bounds();
-        let (shapes, bands) = self.banded(corner, size.y);
+    /// The plate of these marks, cut to them and all of it shown.
+    pub(super) fn cut(&self, ink: Ink, buffers: &mut Assets<ShaderBuffer>) -> Plate {
+        let (rim, wide) = ink.rim.unwrap_or((Color::NONE, 0.0));
+        let spill = SPILL_PX + wide;
+        let (corner, size) = self.node(spill);
+        let (shapes, bands) = self.banded(corner, size.y, spill);
         let (inner, _) = self.ring.unwrap_or_default();
         Plate {
             material: PlateMaterial {
                 params: PlateParams {
-                    ink: super::look::get().marks().to_linear().to_vec4(),
-                    hollow: Vec4::new(inner - SPILL_PX, 0.0, 0.0, 0.0),
+                    ink: ink.colour.to_linear().to_vec4(),
+                    rim: rim.to_linear().to_vec4(),
+                    cut: Vec4::new(
+                        inner - spill,
+                        ink.outline.unwrap_or(EVERYWHERE_PX),
+                        wide,
+                        -corner.y,
+                    ),
+                    shown: Vec4::new(Shown::WHOLE.share, Shown::WHOLE.to, 0.0, 0.0),
                 },
                 shapes: buffers.add(ShaderBuffer::from(shapes)),
                 bands: buffers.add(ShaderBuffer::from(bands)),
             },
-            size,
-            origin: -corner,
+            place: PlateNode {
+                origin: -corner,
+                size,
+            },
         }
     }
 
-    /// The node's corner from the origin, and its size in whole pixels.
-    fn bounds(&self) -> (Vec2, Vec2) {
-        if let Some((_, outer)) = self.ring {
-            let half = Vec2::splat((outer + SPILL_PX).ceil());
-            return (-half, 2.0 * half);
-        }
-        let (min, max) = self
-            .shapes
+    /// The box the shapes fill.
+    pub(super) fn bounds(&self) -> Rect {
+        self.shapes
             .iter()
             .map(extent)
-            .reduce(|(min, max), (low, high)| (min.min(low), max.max(high)))
-            .expect("a plate is cut from at least one mark");
-        (min, (max - min).ceil())
+            .reduce(|all, one| all.union(one))
+            .expect("a plate is cut from at least one mark")
+    }
+
+    /// The node's corner from the origin, and its size in whole pixels, with every shape shading
+    /// pixels `spill` past its edge.
+    fn node(&self, spill: f32) -> (Vec2, Vec2) {
+        if let Some((_, outer)) = self.ring {
+            let half = Vec2::splat((outer + spill).ceil());
+            return (-half, 2.0 * half);
+        }
+        let shaded = self.bounds().inflate(spill);
+        (shaded.min, shaded.size().ceil())
     }
 
     /// Every shape from the node's corner, once in each band it reaches, and where each band's run
     /// begins and ends.
-    fn banded(&self, corner: Vec2, height: f32) -> (Vec<Vec4>, Vec<UVec2>) {
+    fn banded(&self, corner: Vec2, height: f32, spill: f32) -> (Vec<Vec4>, Vec<UVec2>) {
         let count = (height / BAND_PX).ceil();
         let band_height = height / count;
         let (mut shapes, mut bands) = (Vec::new(), Vec::new());
@@ -155,8 +284,8 @@ impl Marks {
             let top = corner.y + band as f32 * band_height;
             let first = shapes.len() as u32 / 2;
             for lanes in &self.shapes {
-                let (min, max) = extent(lanes);
-                if min.y < top + band_height && max.y > top {
+                let shaded = extent(lanes).inflate(spill);
+                if shaded.min.y < top + band_height && shaded.max.y > top {
                     shapes.extend(from_corner(*lanes, corner));
                 }
             }
@@ -166,14 +295,13 @@ impl Marks {
     }
 }
 
-/// The corners of the box a shape shades pixels in.
-fn extent([ends, rest]: &Lanes) -> (Vec2, Vec2) {
+/// The box a shape fills.
+fn extent([ends, rest]: &Lanes) -> Rect {
     let (a, b) = (ends.xy(), ends.zw());
     let half = rest.z;
     // A stroke has no third corner.
     let c = if half > 0.0 { b } else { rest.xy() };
-    let spill = Vec2::splat(half + SPILL_PX);
-    (a.min(b).min(c) - spill, a.max(b).max(c) + spill)
+    Rect::from_corners(a, b).union_point(c).inflate(half)
 }
 
 fn from_corner([ends, rest]: Lanes, corner: Vec2) -> Lanes {
@@ -184,7 +312,12 @@ fn from_corner([ends, rest]: Lanes, corner: Vec2) -> Lanes {
 pub(super) fn specimen(buffers: &mut Assets<ShaderBuffer>) -> PlateMaterial {
     let mut marks = Marks::default();
     marks.stroke(1.0, &[Vec2::ZERO]);
-    marks.cut(buffers).material
+    let ink = Ink {
+        colour: Color::BLACK,
+        outline: None,
+        rim: None,
+    };
+    marks.cut(ink, buffers).material
 }
 
 #[cfg(test)]
@@ -205,15 +338,17 @@ mod tests {
             Vec2::new(9.0, 40.0),
             Vec2::new(-9.0, 40.0),
         ]);
-        let (corner, size) = marks.bounds();
-        let (shapes, bands) = marks.banded(corner, size.y);
+        // Fixture: as wide as a rim makes it.
+        const SPILL: f32 = 2.5;
+        let (corner, size) = marks.node(SPILL);
+        let (shapes, bands) = marks.banded(corner, size.y, SPILL);
         for row in 0..size.y as u32 {
             let at = row as f32 + 0.5;
             let band = bands[(at / size.y * bands.len() as f32) as usize];
             let held = &shapes[2 * band.x as usize..2 * band.y as usize];
             for lanes in &marks.shapes {
                 let moved = from_corner(*lanes, corner);
-                let (min, max) = extent(&moved);
+                let Rect { min, max } = extent(&moved).inflate(SPILL);
                 assert!(
                     min.min_element() >= 0.0 && max.cmple(size + 1e-3).all(),
                     "{moved:?} leaves the node of {size}"
