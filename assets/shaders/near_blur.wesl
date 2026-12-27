@@ -151,7 +151,16 @@ fn gather(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         through = behind / open;
     }
     let whole = vec4<f32>(soft.rgb + through * (1.0 - covered), 1.0);
-    return mix(soft, whole, nearness(reach(here)));
+    // `lay_over` draws all of these pixels in part from here, and where a near thing stands in one of
+    // them its own hard edge must not stay in the view.
+    var most = 0.0;
+    for (var y = -2; y <= 1; y++) {
+        for (var x = -2; x <= 1; x++) {
+            let texel = clamp(here + vec2<i32>(x, y), vec2<i32>(0), drawn() - 1);
+            most = max(most, reach(texel));
+        }
+    }
+    return mix(soft, whole, nearness(most));
 }
 
 @fragment
