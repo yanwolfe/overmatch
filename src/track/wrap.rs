@@ -1239,15 +1239,21 @@ mod tests {
             .fold(None, |lo: Option<f32>, y| Some(lo.map_or(y, |m| m.min(y))))
     }
 
-    /// The fixture's view wheel params for a crest run — the same shape [`super::super::view`] builds.
-    fn crest_wheel_params(rig: &crate::track::rig_geom::RigGeom) -> WheelParams<'static> {
-        WheelParams {
-            reach: rig.wheel_pin_radius() + rig.model.pin_to_outer,
-            ease_omega: wheel_lift_rise_omega(),
-            travel: fixture_ride().travel(Side::Right),
-            lateral_spans: &[(-0.08, 0.08)],
-            probe_reach: crate::track::contact::forces::PROBE_REACH,
-        }
+    /// The fixture's view wheel params for a crest run, by station — the same shape
+    /// [`super::super::view`] builds.
+    fn crest_wheel_params(rig: &crate::track::rig_geom::RigGeom) -> Vec<WheelParams<'static>> {
+        let rest = rig.rest.get(Side::Right);
+        let travel = fixture_ride().travel(Side::Right);
+        (0..rest.road_wheels().len())
+            .map(|station| WheelParams {
+                reach: rig.wheel_pin_radius() + rig.model.pin_to_outer,
+                arm: rest.arm(station),
+                ease_omega: wheel_lift_rise_omega(),
+                travel,
+                lateral_spans: &[(-0.08, 0.08)],
+                probe_reach: crate::track::contact::forces::PROBE_REACH,
+            })
+            .collect()
     }
 
     /// Terrain conform must not lift the belt above its wheels beyond [`pin_polygon_budget`];
@@ -1290,11 +1296,13 @@ mod tests {
                     for f in 0..frames {
                         let z = -4.0 + speed * f as f32 * dt;
                         let affine = Affine3A::from_translation(Vec3::new(0.0, rig.hull_rest_y, z));
-                        for (&(c, _), (lift, dvel)) in wheels.iter().zip(&mut lift) {
+                        for ((&(c, _), wparams), (lift, dvel)) in
+                            wheels.iter().zip(&wparams).zip(&mut lift)
+                        {
                             let axle = Vec3::new(rig.plane_x, c.y, c.x);
                             let target =
-                                wheel_lift_target(&field, &affine, Vec3::NEG_Y, axle, &wparams);
-                            wheel_lift_step(lift, dvel, target, dt, &wparams);
+                                wheel_lift_target(&field, &affine, Vec3::NEG_Y, axle, wparams);
+                            wheel_lift_step(lift, dvel, target, dt, wparams);
                         }
                         let circles = rest.lifted(|i| lift[i].0);
                         let input = wrap_input(&rig, &circles, 0.0, dt, affine, false);
@@ -1369,7 +1377,8 @@ mod tests {
                 let circles = rest.lifted(|station| {
                     let c = rest.road_wheels()[station].0;
                     let axle = Vec3::new(rig.plane_x, c.y, c.x);
-                    let target = wheel_lift_target(&field, &affine, Vec3::NEG_Y, axle, &wparams);
+                    let wparams = &wparams[station];
+                    let target = wheel_lift_target(&field, &affine, Vec3::NEG_Y, axle, wparams);
                     wparams.travel.at(target)
                 });
                 let (front, rear) = (circles.front().0.x, circles.rear().0.x);

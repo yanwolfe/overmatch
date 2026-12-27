@@ -758,8 +758,8 @@ fn drive_track_views(
             phase
         });
 
-        // View wheel lift: probe the field at each wheel's REAL position across its DISC (not
-        // the shoe), ease the lift (implicit rise / ballistic fall), then the wrap fits the belt
+        // View wheel lift: probe the field across each wheel's DISC (not the shoe) wherever its arm
+        // carries it, ease the lift (implicit rise / ballistic fall), then the wrap fits the belt
         // around the lifted circles. On a snap the lift re-bases to the fresh target instantly.
         let down = affine
             .transform_vector3(Vec3::NEG_Y)
@@ -767,9 +767,12 @@ fn drive_track_views(
             .expect("a presented hull has a finite nonsingular transform");
         for (si, side) in rig.sides.iter_mut().enumerate() {
             let circles = side.rest.road_wheels();
-            for (wheel, (_, pin_radius)) in side.wheels.iter_mut().zip(circles) {
+            for (station, (wheel, (_, pin_radius))) in
+                side.wheels.iter_mut().zip(circles).enumerate()
+            {
                 let wparams = WheelParams {
                     reach: pin_radius + gear.face_offset(),
+                    arm: side.rest.arm(station),
                     ease_omega: wheel_lift_rise_omega(),
                     travel: ride.travel(Side::ALL[si]),
                     lateral_spans: &wheel.tread.spans,
@@ -867,7 +870,7 @@ fn drive_track_views(
                     .get_mut(wheel.view)
                     .expect("a bound wheel view keeps its transform until the rig is invalidated");
                 let angle = spin_angle(phases[si], wheel.tread.radius);
-                let moved = side.rest.moved(station, wheel.lift);
+                let moved = side.rest.arm(station).moved(wheel.lift);
                 transform.set_if_neq(wheel.frame.pose(moved, angle));
             }
             // The sprocket and idler both carry their own axle-origin translation, so they are
@@ -1502,6 +1505,7 @@ mod tests {
         let travel = (one_wheel_gear().travel(0.15, 0.2)).expect("the fixture's arm reaches it");
         let params = WheelParams {
             reach: 0.5,
+            arm: one_wheel_gear().arm(0),
             ease_omega: wheel_lift_rise_omega(),
             travel,
             lateral_spans: &[(-0.08, 0.08)],

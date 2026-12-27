@@ -281,8 +281,10 @@ pub(super) fn articulate_wheels_field(
             "the sandbox hull pose has a finite nonsingular transform, so its down axis is nonzero",
         );
     for (wheel, tread, mut susp, mut transform) in &mut wheels {
+        let arm = (gear.geometry().rest.get(wheel.side)).arm(susp.station);
         let params = WheelParams {
             reach: tread.0.radius + gear.geometry().thickness,
+            arm,
             ease_omega: wheel_lift_rise_omega(),
             travel: gear.ride().travel(wheel.side),
             lateral_spans: &tread.0.spans,
@@ -294,7 +296,7 @@ pub(super) fn articulate_wheels_field(
         wheel_lift_step(&mut lift, &mut dvel, target, time.delta_secs(), params);
         susp.lift = lift;
         susp.dvel = dvel;
-        let moved = (gear.geometry().rest.get(wheel.side)).moved(susp.station, lift);
+        let moved = arm.moved(lift);
         transform.translation = susp.axle_rest + Vec3::new(0.0, moved.y, moved.x);
     }
 }

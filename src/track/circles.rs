@@ -10,7 +10,7 @@
 //! ([`WrapCircles::phase_origin`]).
 //!
 //! A road wheel hangs on a swing arm. Its state is one number, its axle's height over rest, and
-//! [`WrapCircles::moved`] alone says where the arm carries the axle at that height. A height is a
+//! [`SwingArm::moved`] alone says where the arm carries the axle at that height. A height is a
 //! [`Lift`], which only an admitted [`Travel`] gives out, so no reader can ask an arm for a place it
 //! does not reach.
 
@@ -134,10 +134,69 @@ pub(crate) enum TravelFault {
     Crossing { front: WrapRole, rear: WrapRole },
 }
 
-/// The square of an arm's fore-aft length (m²) with its axle `dy` over the end of `arm`, which runs
-/// from pivot to axle: positive while the arm reaches that height.
-fn fore_aft_squared(arm: Vec2, dy: f32) -> f32 {
-    arm.x * arm.x - dy * (2.0 * arm.y + dy)
+/// A road wheel's swing arm in the side plane `(z, y)`: from what it turns about to its axle at rest.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct SwingArm(Vec2);
+
+impl SwingArm {
+    /// A test's own arm, with no gear about it.
+    #[cfg(test)]
+    pub(crate) fn fixture(arm: Vec2) -> Self {
+        Self(arm)
+    }
+
+    /// The square of its fore-aft length (m²) with the axle `dy` over rest: positive while the arm
+    /// reaches that height.
+    fn fore_aft_squared(self, dy: f32) -> f32 {
+        self.0.x * self.0.x - dy * (2.0 * self.0.y + dy)
+    }
+
+    /// How far `(z, y)` it has carried its axle from rest at `lift`: the one law of where a road
+    /// wheel stands, exactly zero at rest. The axle keeps its distance from the pivot, on the side
+    /// it hangs.
+    pub(crate) fn moved(self, lift: Lift) -> Vec2 {
+        let squared = self.fore_aft_squared(lift.0);
+        assert!(
+            squared > 0.0,
+            "a lift comes from the travel admitted for these very arms"
+        );
+        let aft = self.0.x;
+        Vec2::new(aft.signum() * (squared.sqrt() - aft.abs()), lift.0)
+    }
+
+    /// How far forward and how far aft of its rest place the axle comes over `travel`, as `z` (m).
+    pub(crate) fn swept(self, travel: Travel) -> (f32, f32) {
+        // An arm reaches farthest from its pivot where it stands level.
+        [-travel.droop, -self.0.y, travel.rise]
+            .map(|dy| self.moved(travel.at(dy)).x)
+            .into_iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), z| {
+                (low.min(z), high.max(z))
+            })
+    }
+
+    /// The heights over rest (m) at which the whole circle about the pivot stands `aft` of the
+    /// rest axle, if it comes there.
+    pub(crate) fn heights_at(self, aft: f32) -> Option<[f32; 2]> {
+        let squared = self.0.y * self.0.y - aft * (2.0 * self.0.x + aft);
+        (squared >= 0.0).then(|| [-1.0, 1.0].map(|end| end * squared.sqrt() - self.0.y))
+    }
+
+    /// The heights over rest (m) at which the whole circle about the pivot passes `radius` from
+    /// `point`, `(z, y)` from the rest axle, if it does.
+    pub(crate) fn heights_from(self, point: Vec2, radius: f32) -> Option<[f32; 2]> {
+        // The two circles' equations differ by a line, square to the one from pivot to point, which
+        // meets the axle's circle at both heights.
+        let line = self.0 + point;
+        let along = (point.length_squared() - radius * radius) / 2.0;
+        let across = self.0.perp_dot(point);
+        let squared = across * across - along * (along + 2.0 * self.0.dot(line));
+        (squared >= 0.0).then(|| {
+            [-1.0, 1.0].map(|end| {
+                (along * line.y + (across + end * squared.sqrt()) * line.x) / line.length_squared()
+            })
+        })
+    }
 }
 
 /// One side's wheels, each a centre `(z, y)` and the pin-line radius the belt wraps it at (m).
@@ -259,9 +318,9 @@ impl WrapCircles {
             .zip(self.circles.iter().copied())
     }
 
-    /// From `station`'s pivot to its axle.
-    fn arm(&self, station: usize) -> Vec2 {
-        self.road_wheels()[station].0 - self.pivots[station]
+    /// The arm the wheel of `station` hangs on, read from a gear at rest.
+    pub(crate) fn arm(&self, station: usize) -> SwingArm {
+        SwingArm(self.road_wheels()[station].0 - self.pivots[station])
     }
 
     /// Admit the road wheels' travel from `droop` below rest to `rise` above it (m), or name the arm
@@ -276,12 +335,12 @@ impl WrapCircles {
             // Concave in the height, so whatever holds at both ends holds between them.
             if ![-droop, rise]
                 .into_iter()
-                .all(|dy| fore_aft_squared(arm, dy) > 0.0)
+                .all(|dy| arm.fore_aft_squared(dy) > 0.0)
             {
                 return Err(TravelFault::Reach {
                     station,
-                    down: arm.length() + arm.y,
-                    up: arm.length() - arm.y,
+                    down: arm.0.length() + arm.0.y,
+                    up: arm.0.length() - arm.0.y,
                 });
             }
         }
@@ -290,7 +349,10 @@ impl WrapCircles {
         for (role, (centre, _)) in self.roles() {
             let (foremost, rearmost) = match role {
                 WrapRole::End(_) => (centre.x, centre.x),
-                WrapRole::RoadWheel(station) => self.swept(station, travel),
+                WrapRole::RoadWheel(station) => {
+                    let (forward, aft) = self.arm(station).swept(travel);
+                    (centre.x + forward, centre.x + aft)
+                }
             };
             if let Some((front, reached)) = ahead
                 && reached >= foremost
@@ -302,37 +364,12 @@ impl WrapCircles {
         Ok(travel)
     }
 
-    /// The foremost and the rearmost `z` of `station`'s axle over `travel`.
-    fn swept(&self, station: usize, travel: Travel) -> (f32, f32) {
-        // An arm reaches farthest from its pivot where it stands level.
-        let level = -self.arm(station).y;
-        [-travel.droop, level, travel.rise]
-            .map(|dy| self.road_wheels()[station].0.x + self.moved(station, travel.at(dy)).x)
-            .into_iter()
-            .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), z| {
-                (low.min(z), high.max(z))
-            })
-    }
-
-    /// How far `(z, y)` the arm of `station` has carried its axle from rest at `lift`: the one law of
-    /// where a road wheel stands, exactly zero at rest. The axle keeps its distance from the pivot,
-    /// on the side it hangs.
-    pub(crate) fn moved(&self, station: usize, lift: Lift) -> Vec2 {
-        let arm = self.arm(station);
-        let squared = fore_aft_squared(arm, lift.0);
-        assert!(
-            squared > 0.0,
-            "a lift comes from the travel admitted for these very arms"
-        );
-        Vec2::new(arm.x.signum() * (squared.sqrt() - arm.x.abs()), lift.0)
-    }
-
     /// The farthest any axle stands from its rest place over `travel` (m): at one of its ends, since
     /// a chord grows with its angle.
     pub(crate) fn farthest_move(&self, travel: Travel) -> f32 {
         (0..self.road_wheels().len())
             .flat_map(|station| [-travel.droop, travel.rise].map(|dy| (station, dy)))
-            .map(|(station, dy)| self.moved(station, travel.at(dy)).length())
+            .map(|(station, dy)| self.arm(station).moved(travel.at(dy)).length())
             .fold(0.0, f32::max)
     }
 
@@ -342,7 +379,7 @@ impl WrapCircles {
         let mut posed = self.clone();
         let rear = posed.circles.len() - 1;
         for (station, (centre, _)) in posed.circles[1..rear].iter_mut().enumerate() {
-            *centre += self.moved(station, lift(station));
+            *centre += self.arm(station).moved(lift(station));
         }
         posed
     }
@@ -375,9 +412,9 @@ impl WrapCircles {
                         // Nearest where the arm points at the end wheel's axle, or at an end.
                         let arm = self.arm(station);
                         let towards = (axle - self.pivots[station]).normalize_or_zero();
-                        let facing = towards.y * arm.length() - arm.y;
+                        let facing = towards.y * arm.0.length() - arm.0.y;
                         [-travel.droop, facing, travel.rise]
-                            .map(|dy| axle.distance(centre + self.moved(station, travel.at(dy))))
+                            .map(|dy| axle.distance(centre + arm.moved(travel.at(dy))))
                             .into_iter()
                             .fold(f32::INFINITY, f32::min)
                     }

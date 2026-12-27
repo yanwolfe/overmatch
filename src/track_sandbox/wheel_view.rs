@@ -247,7 +247,7 @@ fn drive_running_gear(
                     .expect("the sandbox's bound suspension carrier lives with its hull");
                 let rest = geom.rest.get(node.side);
                 (
-                    rest.moved(suspension.station, suspension.lift),
+                    rest.arm(suspension.station).moved(suspension.lift),
                     spin_angle(travel, rolling_radius),
                 )
             }
