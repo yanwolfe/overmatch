@@ -84,7 +84,16 @@ impl Thinning {
 pub(super) struct Bunches {
     pub(super) reach_m: Sourced<Amount>,
     /// A tuft's height over its place's: at the rim, what the middle adds and what chance adds.
-    pub(super) height: Sourced<[Amount; 3]>,
+    height: Sourced<[Amount; 3]>,
+}
+
+impl Bunches {
+    /// The height, over its place's, of a tuft that stands at `out` of its bunch's reach, 0 the middle, and
+    /// that chance gives `lot`, 0 the least. Both lie evenly from 0 to 1, so at a half of each it is the mean.
+    pub(super) fn gain(&self, out: f32, lot: f32) -> f32 {
+        let [rim, middle, chance] = self.height.0.map(|gain| gain.0);
+        rim + middle * (1.0 - out) + chance * lot
+    }
 }
 
 /// The way whole places of straw lie.
@@ -184,7 +193,7 @@ impl Look {
             detail: Vec4::new(straightens, straight, fewer, few),
             full: Vec4::new(
                 says.tall_per_m2.0.0,
-                says.tall_m.0.0,
+                says.tall_m.0.0 * self.bunches.gain(0.5, 0.5),
                 says.short_per_m2.0.0,
                 0.5 * (short_m.low + short_m.high),
             ),
@@ -241,9 +250,8 @@ impl Says {
 
     fn parse(file: &str, text: &str, look: &Look) -> Result<Self, String> {
         let says: Self = from_shipped_str(file, text)?;
-        let gains: f32 = look.bunches.height.0.iter().map(|gain| gain.0).sum();
         for (field, tallest_m) in [
-            ("tall_m", says.tall_m.0.0 * gains),
+            ("tall_m", says.tall_m.0.0 * look.bunches.gain(0.0, 1.0)),
             ("short_m", says.short_m.0.high),
         ] {
             if tallest_m > f32::from(TALLEST_M) {
@@ -279,7 +287,8 @@ pub(crate) struct StrawLanes {
     pub(super) strip: Vec4,
     /// [`BENT_M`] and [`FULL_M`].
     pub(super) detail: Vec4,
-    /// [`Says`]: `tall_per_m2`, `tall_m`, `short_per_m2` and the mean of `short_m`.
+    /// [`Says`]: `tall_per_m2`, the mean height that `tall_m` makes ([`Bunches::gain`]), `short_per_m2` and the
+    /// mean of `short_m`.
     pub(super) full: Vec4,
 }
 

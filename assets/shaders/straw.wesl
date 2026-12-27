@@ -32,7 +32,7 @@ struct StrawLanes {
     // The distances (m) over which xy: bent strips straighten, zw: all strips of a tuft but a few shrink away.
     detail: vec4<f32>,
     // What the map's picture of its straw stands for where a channel is full: x: tall tufts a square metre,
-    // y: their height (m), z: short tufts a square metre. w: the mean height of a short one (m).
+    // y: their mean height (m), z: short tufts a square metre. w: the mean height of a short one (m).
     full: vec4<f32>,
 }
 

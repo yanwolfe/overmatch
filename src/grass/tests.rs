@@ -165,20 +165,24 @@ fn field() -> (App, Entity) {
 }
 
 /// THE TABLE IS WHAT THE PICTURE SAYS: as many tufts as it asks for, tall ones and short ones where it has
-/// them, at the ground's height, and none on bare earth, whichever way the picture's rows run. The first of a
-/// pile, which stand when it is far off, come from all over its tile. The player relies on it: else straw
-/// stands on a road or on the wrong side of the map, or a tile empties from one side. Mutants: the rows'
-/// order left out; the ground under a tuft not asked; ranks in the order the tufts are made in; a record
-/// unpacked by another scale than it is packed by.
+/// them, on the ground, and none on bare earth, whichever way the picture's rows run; and as many and as high
+/// on the mean as the ground's paint takes them for. The first of a pile, which stand when it is far off,
+/// come from all over its tile. The player relies on it: else straw stands on a road or on the wrong side of
+/// the map, a tile empties from one side, or straw grows as it turns into paint. Mutants: the rows' order left
+/// out; the ground under a tuft not asked; ranks in the order the tufts are made in; the bunches' gain left
+/// out of the paint's height.
 #[test]
 fn the_table_is_what_the_picture_says() {
     let look = Look::shipped();
     let says = says();
+    let paint = look.lanes(&says, Vec3::ONE).full;
     for rows in [RowOrder::TowardPositiveZ, RowOrder::TowardNegativeZ] {
         let Table { tufts, piles } = Field::new(rows).table(&look);
         let mut counts = [0.0_f32; 2];
+        let mut heights_m = [0.0_f32; 2];
         let mut next = 0;
         for pile in &piles.all {
+            let sort = usize::from(pile.sort == Sort::Short);
             assert_eq!(pile.first, next, "piles follow each other");
             next += pile.count;
             let mut first = [false; 4];
@@ -208,6 +212,7 @@ fn the_table_is_what_the_picture_says() {
                     Sort::Short => says.short_m.0.high,
                 };
                 assert!(height > 0.0 && height < tallest_m + 0.001, "{height} m");
+                heights_m[sort] += height;
                 assert!(
                     rank_before < rank && rank < 1.0,
                     "{rank} after {rank_before}"
@@ -223,19 +228,24 @@ fn the_table_is_what_the_picture_says() {
             if pile.count > 150 && pile.tile.x < -f32::from(TILE_M) {
                 assert_eq!(first, [true; 4], "{pile:?}");
             }
-            counts[usize::from(pile.sort == Sort::Short)] += pile.count as f32;
+            counts[sort] += pile.count as f32;
         }
         assert_eq!(next as usize, tufts.len());
         // A quarter of the land each, but what strays off it or onto the bare half.
         let quarter = 0.25 * SIDE_M * SIDE_M;
-        for (count, per_m2) in counts
+        for (sort, [per_m2, height_m]) in [[paint.x, paint.y], [paint.z, paint.w]]
             .into_iter()
-            .zip([says.tall_per_m2, says.short_per_m2])
+            .enumerate()
         {
-            let asked = per_m2.0.0 * quarter;
+            let (count, asked) = (counts[sort], per_m2 * quarter);
             assert!(
                 count > 0.85 * asked && count < 1.05 * asked,
                 "{count} of {asked}, rows {rows:?}"
+            );
+            let mean_m = heights_m[sort] / count;
+            assert!(
+                (mean_m - height_m).abs() < 0.02 * height_m,
+                "{mean_m} m, painted {height_m} m"
             );
         }
     }

@@ -269,7 +269,6 @@ impl Land<'_> {
         };
 
         let bunches = &self.look.bunches;
-        let [rim, middle_gain, chance_gain] = bunches.height.0.map(|gain| gain.0);
         let bunch = middle + astray(&mut rng);
         for _ in 0..whole(
             says.tall_per_m2.0.0 * share(tall_share) * spot_m * spot_m,
@@ -277,7 +276,7 @@ impl Land<'_> {
         ) {
             let out = rng.next_f32();
             let at = bunch + bunches.reach_m.0.0 * out * Vec2::from_angle(TAU * rng.next_f32());
-            let gain = rim + middle_gain * (1.0 - out) + chance_gain * rng.next_f32();
+            let gain = bunches.gain(out, rng.next_f32());
             tall.extend(place(&mut rng, at, says.tall_m.0.0 * share(height) * gain));
         }
         for _ in 0..whole(
