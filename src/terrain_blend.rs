@@ -291,7 +291,7 @@ pub(crate) struct TerrainBlendParams {
     pub runoff: Vec4,
     /// `xyz`: `pool_albedo`, `w`: `pool_roughness`.
     pub pool: Vec4,
-    /// `xy`: `pools_from`, `zw`: unused.
+    /// `xy`: `pools_from`, `z`: [`look::GroundLook::soil_reflectance`], `w`: `reflectance`.
     pub pool_fill: Vec4,
     /// [`look::Snow`]: `xyz` `albedo`, `w` `roughness`.
     pub snow: Vec4,
@@ -468,13 +468,21 @@ fn set_look(
     );
     params.runoff = pair(sines(water.runs_off_deg.0), sines(water.pools_level_deg.0));
     params.pool = rgb(water.pool_albedo.0, water.pool_roughness.0);
-    params.pool_fill = pair(water.pools_from.0, [0.0; 2]);
+    params.pool_fill = pair(
+        water.pools_from.0,
+        [look.soil_reflectance.0, water.reflectance.0],
+    );
 
     let snow = &look.snow;
     params.snow_left = lane(&|pack| weather.snow_left * pack.keeps_snow);
     params.snow = rgb(snow.albedo.0, snow.roughness.0);
     params.snow_keeps = Vec4::new(snow.north.0, snow.narrow.0, snow.gaps.0, snow.troughs.0);
     params.snow_edge = Vec4::new(snow.edge.0, snow.buries.0, 0.0, 0.0);
+}
+
+/// How strongly standing water mirrors, as a `StandardMaterial` takes it ([`look::Water::reflectance`]).
+pub(crate) fn water_reflectance() -> f32 {
+    GroundLook::shipped().water.reflectance.0
 }
 
 /// The material's parameters for the map being drawn: each pack's UV scale and tint and the blend law from

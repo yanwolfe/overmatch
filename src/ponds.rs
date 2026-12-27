@@ -4,7 +4,8 @@
 //!
 //! View only (ADR-0014): the client's roots mount [`plugin`]. Where the water stands is the map's
 //! `derived/ponds.ron`, which `scripts/map/build_map.py` writes from the drawing the land was made from.
-//! How it looks and how deep it may be is one for every map (`assets/terrain/ponds.ron`).
+//! How it looks and how deep it may be is one for every map (`assets/terrain/ponds.ron`), and it mirrors as
+//! the ground's pools do ([`crate::terrain_blend::water_reflectance`]).
 //!
 //! A pond is one flat, opaque mesh: every cell of the height grid it wets ([`fill`]), whole, at its level.
 //! So its shore is where the ground cuts the plane, and no outline can disagree with the land.
@@ -41,7 +42,6 @@ pub(crate) fn plugin(app: &mut App) {
 struct Look {
     srgb: Sourced<[f32; 3]>,
     roughness: Sourced<f32>,
-    reflectance: Sourced<f32>,
     /// The deepest a pond may be, m.
     wade_m: Sourced<f32>,
 }
@@ -60,7 +60,6 @@ impl Look {
             ("srgb", green),
             ("srgb", blue),
             ("roughness", look.roughness.0),
-            ("reflectance", look.reflectance.0),
         ];
         for (field, share) in shares {
             if !(0.0..=1.0).contains(&share) {
@@ -264,7 +263,7 @@ fn stand(
         base: StandardMaterial {
             base_color: Color::srgb(red, green, blue),
             perceptual_roughness: look.roughness.0,
-            reflectance: look.reflectance.0,
+            reflectance: crate::terrain_blend::water_reflectance(),
             ..default()
         },
         extension: TerrainShadowed::from(&*terrain_shadow),

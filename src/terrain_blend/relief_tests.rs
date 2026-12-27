@@ -168,7 +168,7 @@ fn water_darkens_and_stands_only_where_the_ground_holds_it() {
                 plane = normalize(vec3(1.0, 1.0, 0.0));
                 trodden = 1.0;
             }
-            var soil = Look(vec3(0.5), 0.9, normalize(vec3(0.3, 1.0, 0.2)), 0.5);
+            var soil = Look(vec3(0.5), 0.9, normalize(vec3(0.3, 1.0, 0.2)), 0.5, 0.2);
             if i == 6u {
                 soil.roughness = 0.1;
             }
@@ -217,7 +217,7 @@ fn a_pools_share_of_the_ground_is_what_it_fades_to() {
     let results = evaluate_look(
         "var widths = array(0.0, 0.375, 1.0); // Of a pixel, in patches.
     let level = vec3(0.0, 1.0, 0.0);
-    let soil = Look(vec3(0.5), 0.9, level, 0.0);
+    let soil = Look(vec3(0.5), 0.9, level, 0.0, 0.2);
     for (var tenth = 0u; tenth < 20u; tenth++) {
         let water = 0.1 * f32(tenth + 1u);
         for (var drawn = 0u; drawn < 3u; drawn++) {
@@ -265,7 +265,7 @@ fn the_cpu_reads_the_wetness_the_shader_draws() {
         "var grounds = array({listed});
     let level = vec3(0.0, 1.0, 0.0);
     // White and wholly rough when dry, so what it is wet tells the damp and what is left of its albedo.
-    let dry = Look(vec3(1.0), 1.0, level, 1.0);
+    let dry = Look(vec3(1.0), 1.0, level, 1.0, 0.2);
     for (var i = 0u; i < 5u; i++) {{
         let place = Place(grounds[i], level, 0.0, Patches(vec3(0.0), vec3(1.0)), Furrows());
         let wet = wet_ground(dry, place);
@@ -293,7 +293,7 @@ fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
             var ground = vec4(0.0);
             ground[slot] = 1.0;
             let plane = normalize(vec3(0.0, 1.0, -0.5));
-            let soil = Look(vec3(0.0), 0.5, plane, 0.5);
+            let soil = Look(vec3(0.0), 0.5, plane, 0.5, 0.2);
             let place = Place(
                 ground, plane, f32(trodden), Patches(), Furrows(1.0, 1.0, 1.0, vec3(0.0)));
             let white = snowy_ground(soil, place);
@@ -328,7 +328,7 @@ fn a_furrows_mean_is_what_it_fades_to() {
         for (var i = 0u; i < 256u; i++) {
             let p = vec2((f32(i) + 0.5) / 256.0 / blend.furrow.x, 7.0);
             let furrows = furrows_at(p, 0.0, 1.0, pixel, vec2(0.0), 0.0);
-            let soil = Look(vec3(0.0), 0.5, vec3(0.0, 1.0, 0.0), 1.0);
+            let soil = Look(vec3(0.0), 0.5, vec3(0.0, 1.0, 0.0), 1.0, 0.2);
             let place = Place(
                 blend.ploughed, soil.normal, 0.0, Patches(vec3(0.0), vec3(1.0)), furrows);
             mean += vec4(furrow_gain(furrows), furrows.slope.x,

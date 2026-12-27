@@ -1,8 +1,8 @@
 // How a pond looks and how deep it may be, one for every map (`src/ponds.rs`). Where a map's ponds stand
-// is the map's own (`derived/ponds.ron`).
+// is the map's own (`derived/ponds.ron`), and how water mirrors is `ground_look.ron`'s, for a pool and a pond
+// alike.
 (
     srgb: ((0.30, 0.25, 0.18), Taste("pond: muddy water")),
     roughness: (0.12, Taste("pond: a breath of wind")),
-    reflectance: (0.354, Derived("water, n = 1.33: it mirrors F0 = 0.02 of what stands straight above it, and the shader takes F0 = 0.16 r^2")),
     wade_m: (1.0, Taste("pond: the deepest water a tank may stand in")),
 )

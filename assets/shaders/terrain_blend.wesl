@@ -96,7 +96,8 @@ struct TerrainBlendParams {
     runoff: vec4<f32>,
     // rgb: what a pool multiplies the albedo by, w: its roughness.
     pool: vec4<f32>,
-    // xy: the water at which a pool starts and is whole. zw: unused.
+    // xy: the water at which a pool starts and is whole. The reflectance z: of loose soil and of snow, w: of
+    // standing water.
     pool_fill: vec4<f32>,
     // rgb: snow's albedo, w: its roughness.
     snow: vec4<f32>,
@@ -258,6 +259,8 @@ struct Look {
     roughness: f32,
     normal: vec3<f32>,
     occlusion: f32,
+    // What of the light it mirrors, on the engine's scale.
+    reflectance: f32,
 }
 
 // Where that ground lies.
@@ -318,6 +321,7 @@ fn wet_ground(look: Look, place: Place) -> Look {
     wet.roughness = mix(dull, blend.pool.w, pool);
     wet.normal = normalize(mix(look.normal, place.plane, pool));
     wet.occlusion = mix(look.occlusion, 1.0, pool);
+    wet.reflectance = mix(look.reflectance, blend.pool_fill.w, pool);
     return wet;
 }
 
@@ -347,6 +351,7 @@ fn snowy_ground(look: Look, place: Place) -> Look {
     white.roughness = mix(look.roughness, blend.snow.w, snow);
     white.normal = normalize(mix(look.normal, place.plane, buried));
     white.occlusion = mix(look.occlusion, 1.0, buried);
+    white.reflectance = mix(look.reflectance, blend.pool_fill.z, snow);
     return white;
 }
 
@@ -686,6 +691,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         blended_roughness,
         normalize(leaned),
         blended_occlusion,
+        blend.pool_fill.z,
     );
     let place = Place(ground, geometric_normal, footprint, patches, furrows);
 @if(!TERRAIN_NO_WET) {
@@ -700,6 +706,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.diffuse_occlusion = vec3(look.occlusion);
     // The arrays' B, a pack's metallic, is read nowhere: the ground's is the material's own, 0.
     pbr_input.material.perceptual_roughness = look.roughness;
+    pbr_input.material.reflectance = vec3(look.reflectance);
 
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
 

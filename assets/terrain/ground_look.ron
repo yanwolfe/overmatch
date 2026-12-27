@@ -27,6 +27,9 @@
             edge: (0.5, Taste("tufts: half the width of a tuft's edge, in the noise's units, which run from -1 to 1: less makes a crisper edge")),
         ),
     ),
+    // The shader mirrors 0.16 r^2 of what stands straight before a face, and at a glancing angle as much as
+    // 50 times that, up to all of it.
+    soil_reflectance: (0.2, StandIn("clods that shade each other: at a glancing angle loose soil and snow show their dark sides, not a sheen, and the engine's surface law has no such shade. One number for every soil, as nobody can tell two apart by it")),
     // A place holds the match's wetness times its pack's `holds_water`, 1 being soaked, and more in a track.
     water: (
         track_gain: (1.0, Taste("wet ground: how much more water a place holds where a sole has pressed it lower")),
@@ -38,6 +41,7 @@
         pools_level_deg: ((4.0, 8.0), Taste("wet ground: the slopes from which a pool runs off and on which none stands")),
         pool_albedo: ((0.5, 0.46, 0.4), Taste("wet ground: what a pool leaves of the damp soil's albedo, a channel each")),
         pool_roughness: (0.06, Taste("wet ground: standing water, nearly a mirror")),
+        reflectance: (0.354, Derived("water, n = 1.33: it mirrors 0.0201 of what stands straight above it, ((n - 1) / (n + 1))^2, and the shader 0.16 r^2")),
     ),
     // Snow lies where what keeps it adds up to more than a bar. The bar stands at 1 where no snow is left,
     // and the match's `snow_left` times the pack's `keeps_snow` lowers it, to 0. What adds up: `north` times

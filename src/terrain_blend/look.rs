@@ -9,11 +9,14 @@ use serde::Deserialize;
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::terrain_surface::outside;
 
-/// The tastes `terrain_blend.wesl` reads through [`super::TerrainBlendParams`].
+/// What `terrain_blend.wesl` reads of it through [`super::TerrainBlendParams`].
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct GroundLook {
     pub(super) patterns: Patterns,
+    /// How strongly loose soil and snow mirror, on the engine's scale of 0..=1: straight on, 0.16 of its
+    /// square.
+    pub(super) soil_reflectance: Sourced<f32>,
     pub(super) water: Water,
     pub(super) snow: Snow,
 }
@@ -30,6 +33,12 @@ impl GroundLook {
     pub(super) fn parse(file: &str, text: &str) -> Result<Self, String> {
         let look: Self = from_shipped_str(file, text)?;
         look.patterns.admit(file)?;
+        within(
+            file,
+            SHARE,
+            "0..1",
+            &[("soil_reflectance", &[look.soil_reflectance.0])],
+        )?;
         look.water.admit(file)?;
         look.snow.admit(file)?;
         Ok(look)
@@ -100,6 +109,8 @@ pub(super) struct Water {
     /// What a pool leaves of the damp soil's albedo, a channel each.
     pub(super) pool_albedo: Sourced<[f32; 3]>,
     pub(super) pool_roughness: Sourced<f32>,
+    /// Of all standing water, a pond's too, on `soil_reflectance`'s scale.
+    pub(super) reflectance: Sourced<f32>,
 }
 
 /// The last snow. It lies where what keeps it adds up to more than a bar, which the file explains.
@@ -219,6 +230,7 @@ impl Water {
                 ("water.damp_roughness", &[self.damp_roughness.0]),
                 ("water.pool_albedo", &self.pool_albedo.0),
                 ("water.pool_roughness", &[self.pool_roughness.0]),
+                ("water.reflectance", &[self.reflectance.0]),
             ],
         )?;
         within(
@@ -316,6 +328,7 @@ pub(super) mod tests {
             edge: (0.5, Taste("fixture")),
         ),
     ),
+    soil_reflectance: (0.3, Taste("fixture")),
     water: (
         track_gain: (1.0, Taste("fixture")),
         damp_roughness: (0.7, Taste("fixture")),
@@ -326,6 +339,7 @@ pub(super) mod tests {
         pools_level_deg: ((4.0, 8.0), Taste("fixture")),
         pool_albedo: ((0.5, 0.4, 0.3), Taste("fixture")),
         pool_roughness: (0.1, Taste("fixture")),
+        reflectance: (0.4, Taste("fixture")),
     ),
     snow: (
         albedo: ((0.6, 0.7, 0.8), Taste("fixture")),
@@ -360,6 +374,7 @@ pub(super) mod tests {
             ("patterns.furrows.slope: ", "slope: (0.5", "slope: (inf"),
             ("patterns.tufts.edge: ", "edge: (0.5", "edge: (0.0"),
             ("patterns.share: ", "(0.3, 0.8)", "(0.8, 0.8)"),
+            ("soil_reflectance: ", "(0.3, Taste", "(1.3, Taste"),
             (
                 "water.pool_roughness: ",
                 "pool_roughness: (0.1",
