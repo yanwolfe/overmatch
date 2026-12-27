@@ -574,6 +574,7 @@ class Mat:
 
 @dataclass(frozen=True)
 class ShortTufts:
+    height_m: Gaps
     everywhere: From0
     clustered: From0
     clusters: list[Waves]

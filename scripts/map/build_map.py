@@ -15,8 +15,8 @@ and tree comes from numpy's random numbers, the smoothing is scipy's and the pic
 another version may give another map.
 
 It writes `terrain_height.png`, `terrain_masks.png`, `level.json`, `prototypes.ron`,
-`derived/map_ui.png`, `derived/ploughing.png`, `derived/terrain_straw.png`, `derived/ways.ron` and
-`derived/ponds.ron`, and prints what it placed.
+`derived/map_ui.png`, `derived/ploughing.png`, `derived/terrain_straw.png`, `derived/straw.ron`,
+`derived/ways.ron` and `derived/ponds.ron`, and prints what it placed.
 `boundary.ron`, `surface.ron`, `skies.ron` and the files in `view/sky/` are authored by hand: it leaves
 them alone, and a folder without them is a fault. A drawing that cannot be built stops it before anything is written, with
 the entry at fault and the repair. It ends by running `check_map.py` on the folder, since nothing before
