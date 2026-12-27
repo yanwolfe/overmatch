@@ -11,12 +11,11 @@ const WORLD_M: f32 = 1000.0;
 /// at each query, a place and a normal.
 fn law_module() -> String {
     let shader = include_str!("../../assets/shaders/contact.wesl");
-    let law = &shader[shader
-        .find("// THE GROUND'S SHARE.")
-        .expect("the law's heading")..];
+    let shipped = "@group(MATERIAL_BIND_GROUP) @binding(152)";
+    let start = shader.find(shipped).expect("the table's binding");
+    let law = shader[start..].replace(shipped, "@group(0) @binding(0)");
     format!(
-        "@group(0) @binding(0) var<storage, read> contact_table: array<vec4<u32>>;
-@group(0) @binding(1) var<storage, read> queries: array<array<vec4<f32>, 2>>;
+        "@group(0) @binding(1) var<storage, read> queries: array<array<vec4<f32>, 2>>;
 @group(0) @binding(2) var<storage, read_write> shares: array<f32>;
 {law}
 @compute @workgroup_size(64)
@@ -112,10 +111,8 @@ fn a_cell_names_the_tanks_that_darken_it() {
 fn a_hulls_box_hangs_between_its_ground_and_its_turret() {
     for kind in crate::kind::shipped_kinds() {
         let hull = HullBox::of(kind);
-        let ground = (kind.body().collision_points(Quat::IDENTITY))
-            .map(|point| point.y)
-            .fold(f32::INFINITY, f32::min);
-        let clearance = hull.centre.y - hull.half_size.y - ground;
+        let rest = kind.running_gear().geometry().hull_rest_y;
+        let clearance = hull.centre.y - hull.half_size.y + rest;
         // Absurd ends for a tank: a belly that scrapes a pebble, one a crouching person walks under.
         assert!(
             (0.1..1.0).contains(&clearance),

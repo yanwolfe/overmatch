@@ -30,9 +30,9 @@
 //!
 //! A page never changes size. A same-size `ShaderBuffer` write lands in the same GPU buffer
 //! (`GpuShaderBuffer::prepare_asset`), so a material's bind group stays valid for the session;
-//! a resized buffer would leave every material bound to the old one, because nothing re-prepares
-//! a material when a buffer it binds changes. A belt that fits no page opens a new page, with its
-//! own material per look. A block is released when its [`BeltDraw`] leaves the belt (despawn, or a
+//! a resized one is made anew, and bevy then rebuilds the bind group of every material that binds
+//! it (`prepare_material_bind_groups`). A belt that fits no page opens a new page, with its own
+//! material per look. A block is released when its [`BeltDraw`] leaves the belt (despawn, or a
 //! new draw replacing it) and handed to the next belt that fits; pages and their materials live
 //! for the session.
 //!

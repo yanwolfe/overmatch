@@ -33,8 +33,11 @@ const TANK_RECORDS: usize = 4;
 /// 1500 m map), wider ones send more open ground to a tank's box.
 const CELL_M: f32 = 25.0;
 /// Resolution: the share of the sky's light under which a tank's shade is not worked out. Less than
-/// the finest step of an 8-bit screen, DERIVED 0.9 % of the light at white, so the shade ends
-/// without an edge.
+/// the finest step of an 8-bit screen, DERIVED 0.9 % of the light at white, so on level ground at
+/// the tank's own height the shade ends without an edge. Ground that leans toward the tank or lies
+/// lower sees more of it, and the shade ends there in a step: DERIVED on the Tiger's box, 0.85 % of
+/// the sky's light where the ground leans 20°, 1.4 % where it also lies 2 m lower, and 2.4 % where
+/// it leans 30° and lies 4 m lower.
 const UNSEEN_SHARE: f32 = 1.0 / 256.0;
 
 /// The box a kind of tank hides the sky with, in its hull's frame (m).
@@ -42,7 +45,8 @@ const UNSEEN_SHARE: f32 = 1.0 / 256.0;
 pub(crate) struct HullBox {
     centre: Vec3,
     half_size: Vec3,
-    /// How far from its centre the box still hides [`UNSEEN_SHARE`] of the sky.
+    /// How far from its centre the box still hides [`UNSEEN_SHARE`] of the sky from the level
+    /// ground its tank stands on.
     reach: f32,
 }
 
@@ -69,18 +73,16 @@ impl HullBox {
              turret, so the ground cannot tell how much sky the hull hides",
             kind.file()
         );
+        let gear = kind.running_gear().geometry();
         for side in Side::ALL {
-            let [_, _, (outer, _)] = kind.running_gear().geometry().grip_columns(side);
+            let [_, _, (outer, _)] = gear.grip_columns(side);
             low.x = low.x.min(outer);
             high.x = high.x.max(outer);
         }
-        let ground = (kind.body().collision_points(Quat::IDENTITY))
-            .map(|point| point.y)
-            .fold(f32::INFINITY, f32::min);
         let half_size = (high - low) / 2.0;
         // A box of half-width r and top h over level ground hides at most r·h²/(π·d³) at d from its
         // near side: its widest angle, times its height's, times the cosine to the zenith.
-        let (radius, top) = (half_size.length(), high.y - ground);
+        let (radius, top) = (half_size.length(), high.y + gear.hull_rest_y);
         let hides = radius * top * top / std::f32::consts::PI;
         Self {
             centre: (low + high) / 2.0,
@@ -122,7 +124,10 @@ impl Grid {
     }
 
     /// The table of `tanks`, each a hull's pose and box. As many blocks as hold them, and never
-    /// none, so a match of up to [`BLOCK_TANKS`] writes one buffer of one size.
+    /// none, so a match of up to [`BLOCK_TANKS`] writes one buffer of one size. A block more or
+    /// fewer makes the buffer anew, and the ground reads the new one that same frame: bevy_render
+    /// 0.20.1 notes the change as it prepares its assets (`RenderChangedShaderBuffers`), then
+    /// rebuilds the bind group of every material that binds it (`prepare_material_bind_groups`).
     fn table(&self, tanks: &[(GlobalTransform, HullBox)]) -> Vec<Record> {
         let words = (self.across * self.across).div_ceil(4) as usize;
         let block = words + BLOCK_TANKS * TANK_RECORDS;

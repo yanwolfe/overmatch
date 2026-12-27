@@ -149,9 +149,7 @@ impl Reach {
             let node = &geometry.nodes[index];
             let on_gun = std::iter::successors(Some(index), |&node| geometry.nodes[node].parent)
                 .any(|node| node == gun);
-            for &point in node.primitives.iter().flat_map(|part| &part.positions) {
-                let point = node.root_rotation * (node.root_scale * Vec3::from(point));
-                let point = node.root_position + point;
+            for point in node.root_points() {
                 half_width = half_width.max(point.x.abs());
                 height = height.max(point.y + gear.hull_rest_y);
                 stern = stern.max(point.z);
