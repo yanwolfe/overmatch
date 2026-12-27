@@ -368,6 +368,36 @@ mod tests {
         assert_eq!(toast.remaining, look.toast_seconds.0);
     }
 
+    /// A tank at the origin whose turret and gun turn at `gun_at`, and its gun.
+    fn spawn_tank(world: &mut World, gunner: GunnerView, gun_at: Vec3) -> (Entity, Entity) {
+        let mut views = crate::tests::tank_views(1.0);
+        views.gunner = gunner;
+        let tank = world
+            .spawn((views, Transform::IDENTITY, TankServos::for_count(2)))
+            .id();
+        let hull = world.spawn((Hull, Transform::IDENTITY, ChildOf(tank))).id();
+        let mut servo = |role, slot, at, parent| {
+            let pose = Transform::from_translation(at);
+            let (spec, rest) = (
+                ServoSpec::test_continuous(role, 1.0),
+                ServoRest(Quat::IDENTITY),
+            );
+            world
+                .spawn((pose, spec, rest, ServoIndex(slot), ChildOf(parent)))
+                .id()
+        };
+        let turret = servo(ServoRole::Yaw, 0, gun_at, hull);
+        let gun = servo(ServoRole::Pitch, 1, Vec3::ZERO, turret);
+        world.entity_mut(tank).insert(Rig {
+            hull,
+            turret,
+            gunner_yaw: turret,
+            gun,
+            muzzle: gun,
+        });
+        (tank, gun)
+    }
+
     /// One coordinate system for the player: laid out by Bevy's own layout, at any window and UI
     /// scale, each plate's origin stands on the projection of the line it rides, a ring has the range
     /// set at its index, and the surround's hole stands on the glass's axis. The aiming signs stand on
@@ -452,32 +482,9 @@ mod tests {
             ),
         ]
         .map(|(instrument, over)| {
-            let mut views = crate::tests::tank_views(1.0);
-            views.gunner = GunnerView::test(sight, instrument, round.clone());
-            views.gunner.coaxial = Some(round.clone());
-            let tank = world
-                .spawn((views, Transform::IDENTITY, TankServos::for_count(2)))
-                .id();
-            let hull = world.spawn((Hull, Transform::IDENTITY, ChildOf(tank))).id();
-            let mut servo = |role, slot, at, parent| {
-                let pose = Transform::from_translation(at);
-                let (spec, rest) = (
-                    ServoSpec::test_continuous(role, 1.0),
-                    ServoRest(Quat::IDENTITY),
-                );
-                world
-                    .spawn((pose, spec, rest, ServoIndex(slot), ChildOf(parent)))
-                    .id()
-            };
-            let turret = servo(ServoRole::Yaw, 0, GUN, hull);
-            let gun = servo(ServoRole::Pitch, 1, Vec3::ZERO, turret);
-            world.entity_mut(tank).insert(Rig {
-                hull,
-                turret,
-                gunner_yaw: turret,
-                gun,
-                muzzle: gun,
-            });
+            let mut gunner = GunnerView::test(sight, instrument, round.clone());
+            gunner.coaxial = Some(round.clone());
+            let (tank, gun) = spawn_tank(world, gunner, GUN);
             (tank, gun, over)
         });
         world
