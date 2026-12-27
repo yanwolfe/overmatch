@@ -65,7 +65,6 @@ fn garage_app() -> App {
             crate::render_policy::plugin,
             crate::view::plugin,
             crate::geometry_lod::plugin,
-            crate::tank_surface::plugin,
             crate::track::view_plugin,
             crate::vfx::plugin,
             crate::kind::look::plugin,

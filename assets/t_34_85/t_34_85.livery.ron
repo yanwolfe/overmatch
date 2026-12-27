@@ -6,4 +6,5 @@
         sheen: (0.1, Taste("livery surface appearance: ASSUMED: a matte military finish")),
     ),
     camouflage: None,
+    unpatterned: [],
 )

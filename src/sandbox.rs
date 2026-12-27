@@ -244,8 +244,6 @@ pub fn plugin(app: &mut App) {
         // terrain layer as well as the tank's chains.
         crate::view::plugin,
         crate::geometry_lod::plugin,
-        // The target's surface: its materials' visuals under its livery, as the game draws it.
-        crate::tank_surface::plugin,
         // The kinds, the target's among them, and the shadow that holds its drawn mesh to the
         // walked one.
         (bake::plugin, kind::plugin, wall::lineup),

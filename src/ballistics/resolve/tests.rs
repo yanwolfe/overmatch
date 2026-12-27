@@ -1236,6 +1236,101 @@ fn a_start_inside_nested_volumes_is_inside_each() {
     }
 }
 
+/// The game's damage model: a corridor's membership is the parity of crossings behind its start on
+/// its own line, however nearly its ray runs along a long face, so a ring sample still inside the
+/// plate decides its next crossing ([`next_starts`]). The crossings are decided in one frozen scene,
+/// as the march decides a contact's chain. Mutant: the next starts' membership looked up on the rays
+/// the crossing walked, which reads the sample as out of the plate its own line is still in: no
+/// restart is then found inside, and the last assertion fails. The march relies on it: a later scene
+/// would meet that plate's far face with nothing open, a panic that ends the server's match, which a
+/// frozen scene does not reach.
+/// Fixture: a long plate at four turns, and a disc over it with one ring sample under its long face,
+/// 4.2 m along it and rising out of it at 1e-5 to 8e-5 rad. Rounding across such a line, about
+/// 1e-7 m, moves its exit by more than the 1 mm a restart stands past one.
+#[test]
+fn a_ring_sample_along_a_long_face_restarts_on_its_own_line() {
+    const LONG_PLATE: Vec3 = Vec3::new(6.0, 0.5, 3.0);
+    // Fixture: where along the plate, from its middle, the ring sample starts (m).
+    const ALONG: f32 = 1.2;
+    // Fixture: metres of flight driven, past the plate's end from there.
+    const REACH_M: f32 = 6.0;
+    let radius = disc_radius(FIXTURE_88.caliber);
+    let mut disagreed = 0;
+    for (yaw, pitch, roll) in [
+        (0.4_f32, 0.3_f32, 0.2_f32),
+        (1.9, -0.6, 0.5),
+        (-2.3, 0.9, -1.1),
+        (2.9, 0.1, 2.0),
+    ] {
+        let turn = Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll);
+        let (mut app, _) = settled(|app| {
+            vec![mesh_volume(
+                app,
+                box_trimesh(LONG_PLATE),
+                Transform::from_rotation(turn),
+            )]
+        });
+        for (rise, ahead) in [1.0e-5_f32, 2.0e-5, 4.0e-5, 8.0e-5]
+            .into_iter()
+            .flat_map(|rise| [0.01_f32, 0.02, 0.03, 0.05].map(|ahead| (rise, ahead)))
+        {
+            let direction =
+                Dir3::new(turn * Vec3::new(1.0, rise, 0.0)).expect("the line has a heading");
+            // The first ring sample stands along `u`, so it is the disc's lowest over the face.
+            let frame = DiscFrame::from_axis_and_reference(*direction, turn * Vec3::NEG_Y)
+                .expect("the face's normal is square to the line");
+            let sample = turn * Vec3::new(ALONG, 0.5 * LONG_PLATE.y - rise * ahead, 0.0);
+            let decisions = app
+                .world_mut()
+                .run_system_once(move |world: ProjectileMarchWorld| {
+                    world.moment.set(Some(0.0));
+                    let context = ResolveContext {
+                        world: &world,
+                        laws: WalkLaws::default(),
+                    };
+                    let flight = Flight {
+                        position: sample - frame.u * radius,
+                        direction,
+                        speed: 740.0,
+                        frame,
+                        continuation: None,
+                        membership: Membership::Required,
+                    };
+                    let preset = crate::rounds::ContactPreset::fixture();
+                    fuzz::drive_from(&context, FIXTURE_88, preset, flight, REACH_M)
+                        .unwrap_or_else(|failure| failure.error.panic())
+                        .decisions
+                })
+                .expect("the frozen scene is read");
+            // Each crossing resumes past the plate's exit on the rays it walked, so a start still
+            // inside is one its own line reads otherwise. A skid's starts await their read.
+            let restarts = decisions
+                .iter()
+                .filter(|decision| match decision {
+                    Decision::Clear { continuation, .. } => continuation.holds_material(),
+                    Decision::Bite(bite) => matches!(
+                        &bite.end,
+                        BiteEnd::Perforated { continuation, .. } if continuation.holds_material()
+                    ),
+                    Decision::Bounce(_) => false,
+                })
+                .count();
+            let crossings = decisions.len();
+            assert!(
+                crossings > restarts || restarts == 0,
+                "{rise} rad, {ahead} m to its exit: the sample's own line keeps it in the plate at \
+                 {restarts} restarts, and {crossings} crossings were decided"
+            );
+            disagreed += restarts;
+        }
+    }
+    assert!(
+        disagreed > 0,
+        "no restart was still inside the plate: the next starts are read on the rays the crossing \
+         walked, or the fixture no longer reaches a line along the face"
+    );
+}
+
 // ---------------------------------------------------------------------------------------------
 // A containment probe reads only what could contain a start, within its work ceilings
 // ---------------------------------------------------------------------------------------------

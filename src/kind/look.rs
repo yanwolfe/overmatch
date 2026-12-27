@@ -9,7 +9,6 @@
 //! [`ViewGlb`] from its spawn and takes the look with the scene ([`show_scenes`]), so whatever
 //! reacts to a landed scene finds its look on the root.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bevy::app::SceneSpawnerSystems;
@@ -24,7 +23,8 @@ use crate::geometry_lod::Chains;
 use crate::geometry_lod::certificate::{self, Certificate, TrioMember};
 use crate::render_policy::VisualScope;
 use crate::tank::Tank;
-use crate::tank_surface::{self, Livery};
+use crate::tank_surface::{self, Livery, SurfacePlan, Surfaces, TankSurfaceMaterial};
+use crate::terrain_shadow::TerrainShadow;
 use crate::track::link_view::{self, TrackShoes};
 
 /// One kind's look, shared by every root that shows it, from the frame its scene is spawned.
@@ -36,6 +36,7 @@ struct KindLook {
     scene: Handle<WorldAsset>,
     shoes: TrackShoes,
     chains: Chains,
+    surfaces: Surfaces,
 }
 
 impl Look {
@@ -53,18 +54,24 @@ impl Look {
         &self.0.chains
     }
 
+    /// What its worn parts are drawn in.
+    pub(crate) fn surfaces(&self) -> &Surfaces {
+        &self.0.surfaces
+    }
+
     /// The same look for another holder: a root that shows it, a belt that hangs from one.
     pub(crate) fn share(&self) -> Self {
         Self(Arc::clone(&self.0))
     }
 
-    /// `scene` with `shoes` and no reduced level of another part, read from no view glb.
+    /// `shoes` alone, read from no view glb.
     #[cfg(test)]
-    pub(crate) fn fixture(scene: Handle<WorldAsset>, shoes: TrackShoes) -> Self {
+    pub(crate) fn fixture(shoes: TrackShoes) -> Self {
         Self(Arc::new(KindLook {
-            scene,
+            scene: Handle::default(),
             shoes,
             chains: Chains::default(),
+            surfaces: Surfaces::default(),
         }))
     }
 }
@@ -86,9 +93,7 @@ struct Asked {
     file: String,
     glb: Handle<Gltf>,
     certificate: Certificate,
-    livery: Livery,
-    /// The library visuals the glb's materials name, each with such a material.
-    visuals: BTreeMap<&'static str, String>,
+    surfaces: SurfacePlan,
     /// Absent while the glb is loading.
     look: Option<Look>,
 }
@@ -100,17 +105,9 @@ impl Looks {
         if self.0.iter().any(|asked| asked.kind.id() == kind.id()) {
             return;
         }
-        let asked = Asked::new(kind, server);
+        let asked = Asked::new(kind, server, loads);
         (loads.0).push((asked.file.clone(), asked.glb.clone().untyped()));
         self.0.push(asked);
-    }
-
-    /// Every kind asked for, with its livery and the library visuals its glb's materials name, each
-    /// with such a material: what `tank_surface` asks for the maps of.
-    pub(crate) fn surfaces(
-        &self,
-    ) -> impl Iterator<Item = (&Kind, &Livery, &BTreeMap<&'static str, String>)> {
-        (self.0.iter()).map(|asked| (&asked.kind, &asked.livery, &asked.visuals))
     }
 
     /// What a root that shows a tank of `kind` carries.
@@ -152,8 +149,7 @@ impl Looks {
             file: "fixture.glb".to_owned(),
             glb: Handle::default(),
             certificate: certificate::load(&root, kind.id()),
-            livery: Livery::load(kind.id()),
-            visuals: BTreeMap::new(),
+            surfaces: SurfacePlan::fixture(),
             look: None,
         };
         Self(super::shipped_kinds().map(asked).collect())
@@ -166,24 +162,22 @@ impl Looks {
 }
 
 impl Asked {
-    /// Check `kind`'s certificate, view glb and livery, then ask for the glb.
-    fn new(kind: &Kind, server: &AssetServer) -> Self {
+    /// Check `kind`'s certificate, view glb and livery, then ask for the glb and its surfaces' maps.
+    fn new(kind: &Kind, server: &AssetServer, loads: &mut PresentationLoads) -> Self {
         let (root, id) = (crate::assets::asset_root(), kind.id());
         let certificate = certificate::load(&root, id);
         certificate::verify_member(&certificate, &root, id, TrioMember::View);
         let file = super::folder_file(id, TrioMember::View.suffix());
         let document = link_view::view_document(&file);
         link_view::verify_shoes(&document, &file, &kind.sheet().track.shoes);
-        tank_surface::verify_rest_document(&document, &file, kind.sheet());
         let livery = Livery::load(id);
-        livery.verify_parts(&document, &file);
+        let surfaces = SurfacePlan::of(&document, &file, kind.sheet(), &livery, server, loads);
         Self {
             kind: kind.share(),
             glb: server.load(&file),
             file,
             certificate,
-            livery,
-            visuals: tank_surface::worn_visuals(&document),
+            surfaces,
             look: None,
         }
     }
@@ -191,7 +185,8 @@ impl Asked {
 
 /// Mounted by every composition that shows tanks, offline and online. The server mounts none of it.
 pub(crate) fn plugin(app: &mut App) {
-    app.init_resource::<Looks>()
+    app.add_plugins(tank_surface::plugin)
+        .init_resource::<Looks>()
         .init_resource::<PresentationLoads>()
         .add_observer(show_tank)
         .add_systems(PreStartup, ask_for_the_lineup)
@@ -229,6 +224,10 @@ fn show_tank(add: On<Add<Tank>>, kinds: Query<&Kind>, looks: Res<Looks>, mut com
 }
 
 /// Read each glb that has landed into its kind's look.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a store for each kind of asset a look is read from or made of"
+)]
 fn make_looks(
     mut looks: ResMut<Looks>,
     server: Res<AssetServer>,
@@ -236,7 +235,10 @@ fn make_looks(
     nodes: Res<Assets<GltfNode>>,
     gltf_meshes: Res<Assets<GltfMesh>>,
     scenes: Res<Assets<WorldAsset>>,
+    standard: Res<Assets<StandardMaterial>>,
+    terrain_shadow: Res<TerrainShadow>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut surfaces: ResMut<Assets<TankSurfaceMaterial>>,
 ) {
     for asked in &mut looks.0 {
         if asked.look.is_some() || !required_loaded(&server, &asked.file, &asked.glb) {
@@ -246,16 +248,19 @@ fn make_looks(
         let glb = gltfs.get(&asked.glb).expect(LOADED);
         let scene =
             (glb.scenes.first()).expect("`verify_shoes` refuses a view glb without a scene");
+        let landed = scenes.get(scene).expect(LOADED);
         let chains = Chains::resolve(&asked.certificate, glb, &gltf_meshes, &asked.file);
         let shoes = TrackShoes::of(
             &asked.kind,
             glb,
-            scenes.get(scene).expect(LOADED),
+            landed,
             &nodes,
             &gltf_meshes,
             &chains,
             &mut meshes,
         );
+        let surfaces =
+            (asked.surfaces).make(&landed.world, &standard, &mut surfaces, &terrain_shadow);
         info!(
             "{}: {} of its {} meshes have certified levels of detail",
             asked.file,
@@ -266,6 +271,7 @@ fn make_looks(
             scene: scene.clone(),
             shoes,
             chains,
+            surfaces,
         })));
     }
 }

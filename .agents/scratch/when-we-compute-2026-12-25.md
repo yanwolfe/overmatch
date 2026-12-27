@@ -67,7 +67,8 @@ Server total, first log line to ready: DERIVED 0.54 s (older log). Nothing there
 |---|---|---|---|---|---|
 | **The whole construction set, built again** | `src/net/world_reset.rs:61`, `src/world.rs:43` | our files, until something breaks | the first Battle after connecting, and every later one | keep the untouched startup world on the first | DERIVED at most 236 ms (logged twice: 02.811 and 20.939) |
 | Shoe stamp for prints | `src/track_prints.rs:402-433` | the tank | first tank shown | stay | MEASURED 0.4 ms |
-| Tank surface materials, belts, shadow ribbons | `src/tank_surface.rs:803`, `src/track/belt_draw.rs:681`, `src/track/view.rs:662` | the tanks present | first tank of a kind | match load | pipelines only, section 3 |
+| Tank surface materials | `src/kind/look.rs`, `make_looks` | our files | when the model loads | stay | not measured |
+| Belts, shadow ribbons | `src/track/belt_draw.rs:681`, `src/track/view.rs:662` | the tanks present | first tank of a kind | match load | pipelines only, section 3 |
 | Break meshes, hole tables, trails, print stamps | `src/construction/view.rs`, `src/vfx/trail.rs`, `src/track_prints.rs` | what players do | live | live | not measured here |
 | Pipelines | section 3 | our shaders, this GPU, MSAA | 5 s rig, then first use | loading, and on the setting | MEASURED 202 ms and 1.08 s |
 

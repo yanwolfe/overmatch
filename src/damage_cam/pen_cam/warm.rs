@@ -148,7 +148,7 @@ fn draw(commands: &mut Commands, rig: Entity, sources: &Sources, stores: &mut St
         bench.show(&[View::Player, View::Corner], mesh, &outline);
         bench.show(&[View::Mask], mesh, &mask);
     }
-    for Authored { mesh, material, .. } in &sources.authored {
+    for Authored { mesh, material } in &sources.authored {
         bench.show(&[View::Corner], mesh, material);
         let original = stores.standard.get(material);
         let original = original.expect("a loaded glb's materials load with it");
@@ -158,7 +158,7 @@ fn draw(commands: &mut Commands, rig: Entity, sources: &Sources, stores: &mut St
 
     // The round, and the pieces of its burst in its material.
     let piece = stores.meshes.add(Tetrahedron::default());
-    for Authored { mesh, material, .. } in &sources.rounds {
+    for Authored { mesh, material } in &sources.rounds {
         for mesh in [mesh, &piece] {
             bench.show(&View::PICTURES, mesh, material);
             bench.show(&[View::Mask], mesh, &mask);
@@ -290,7 +290,6 @@ pub(super) mod tests {
         let authored = |mesh| Authored {
             mesh,
             material: material.clone(),
-            name: None,
         };
         let sources = Sources {
             tank: vec![tank.clone()],
