@@ -219,7 +219,8 @@ enum Crown {
         /// Their vertex colour.
         tint: [f32; 4],
         kites: Vec<Kite>,
-        wood: Wood,
+        /// Boxed: a bare kind's crown would else hold the room of two shapes.
+        wood: Box<Wood>,
     },
 }
 
@@ -297,11 +298,11 @@ impl Dressing {
                         kites: (kites.iter().enumerate())
                             .map(|(k, kite)| Kite::resolve(k, kite, layout))
                             .collect::<Result<_, String>>()?,
-                        wood: Wood {
+                        wood: Box::new(Wood {
                             near: Faces::wood("near", near, barked)?,
                             far: Faces::wood("far", far, barked)?,
                             gap_m: gap_m.0,
-                        },
+                        }),
                     }
                 }
             },
@@ -4121,11 +4122,11 @@ pub(crate) mod tests {
             tint: UNTINTED,
             kites: Vec::new(),
             // Of no reader here: the fixture is broken throughout.
-            wood: Wood {
+            wood: Box::new(Wood {
                 near: Faces::default(),
                 far: Faces::default(),
                 gap_m: 0.0,
-            },
+            }),
         };
         let wood = 1.0; // The timber's lane.
         for (kind, bark) in [(&**shipped, wood), (&barked, BARK_LANE)] {
