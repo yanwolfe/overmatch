@@ -98,17 +98,7 @@ impl ImpactAssets {
 
     /// Alpha-blended powder through its resolved palette; atlas frame lanes are set at spawn.
     pub(super) fn dust_material(&self, palette: Handle<Image>) -> BillboardLook {
-        BillboardLook {
-            params: VfxParams {
-                frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
-                // Moderate sharpness for soft dissolve edges; look().dust_alpha overall.
-                fade: Vec4::new(0.0, look().dust_sharpness, 0.0, look().dust_alpha),
-                glow: Vec4::new(0.0, 0.0, soft_particle_depth(), mass_luminance(self.light)),
-            },
-            atlas: self.dust_atlas.clone(),
-            lut: palette,
-            alpha_mode: AlphaMode::Blend,
-        }
+        self.dirt_material(look().dust_alpha, look().dust_sharpness, palette)
     }
 
     /// The ping material template: additive glow (glow.y = 1 — premultiplied additive), single-frame
@@ -201,16 +191,7 @@ impl ImpactAssets {
 
     /// Alpha-blended surface powder in its resolved substance colour.
     fn spall_material(&self, alpha: f32, feedback: SurfaceFeedback) -> BillboardLook {
-        BillboardLook {
-            params: VfxParams {
-                frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
-                fade: Vec4::new(0.0, look().spall_sharpness, 0.0, alpha),
-                glow: Vec4::new(0.0, 0.0, soft_particle_depth(), mass_luminance(self.light)),
-            },
-            atlas: self.dust_atlas.clone(),
-            lut: self.powder_lut(feedback),
-            alpha_mode: AlphaMode::Blend,
-        }
+        self.dirt_material(alpha, look().spall_sharpness, self.powder_lut(feedback))
     }
 
     /// The armor contact flash: a white-hot additive bloom, hotter/whiter than the compact spark's
@@ -1167,23 +1148,29 @@ mod tests {
         }
     }
 
+    /// FIXTURE: a strike on ground of wetness `wetness`. Every ground throws the share `lifted` of the read
+    /// and no sparks, and keeps 0.4 of its albedo when soaked, so 0.7 of it half-soaked.
+    fn strike_on(lifted: f32, wetness: f32, style: ImpactStyle) -> App {
+        let mut app = harness();
+        let mut table = crate::ground_types::GroundTypes::load_shipped();
+        for ground in table.types.values_mut() {
+            ground.strike.lifted.value = lifted;
+            ground.strike.sparks.value = false;
+        }
+        app.insert_resource(table)
+            .insert_resource(crate::track_prints::PrintDepths::damp(wetness, 0.4));
+        trigger_impact(&mut app, Vec3::Y, style);
+        app
+    }
+
     /// WET GROUND THROWS LESS POWDER, AND DARKER, as the ground under the strike is drawn
     /// ([`crate::track_prints::PrintDepths::wetness_at`]): half-soaked ground throws half its powder, as
     /// bright as the albedo that damp leaves, and soaked ground none. Pale powder over dark wet soil would
-    /// read as another ground's. FIXTURE DATA: every ground throws the whole read and no sparks, and keeps
-    /// 0.4 of its albedo when soaked, so 0.7 of it half-soaked.
+    /// read as another ground's.
     #[test]
     fn wet_ground_throws_less_powder_and_darker() {
         let strike = |wetness: f32| {
-            let mut app = harness();
-            let mut table = crate::ground_types::GroundTypes::load_shipped();
-            for ground in table.types.values_mut() {
-                ground.strike.lifted.value = 1.0;
-                ground.strike.sparks.value = false;
-            }
-            app.insert_resource(table)
-                .insert_resource(crate::track_prints::PrintDepths::damp(wetness, 0.4));
-            trigger_impact(&mut app, Vec3::Y, COMPACT);
+            let mut app = strike_on(1.0, wetness, COMPACT);
             let world = app.world_mut();
             (world.query::<&Billboard>().iter(world))
                 .map(|puff| (puff.lanes.fade.w, puff.lanes.glow.w))
@@ -1203,21 +1190,13 @@ mod tests {
     }
 
     /// WATER BINDS A STRIKE'S POWDER, NOT ITS CLODS OR ITS SCAR: on wet ground a player still sees where a
-    /// round landed. Mutant: the ground's whole lift taken down by its wetness. FIXTURE DATA: ground that
-    /// throws 0.8 of the read and no sparks, dry and half-soaked, from one view seed.
+    /// round landed. Mutant: the ground's whole lift taken down by its wetness. FIXTURE DATA: dry and
+    /// half-soaked, from one view seed.
     #[test]
     fn a_strike_on_wet_ground_keeps_its_clods_and_its_scar() {
         // Of each part, whether it is a clod or the scar, and its opacity.
         let strike = |wetness: f32| {
-            let mut app = harness();
-            let mut table = crate::ground_types::GroundTypes::load_shipped();
-            for ground in table.types.values_mut() {
-                ground.strike.lifted.value = 0.8;
-                ground.strike.sparks.value = false;
-            }
-            app.insert_resource(table)
-                .insert_resource(crate::track_prints::PrintDepths::damp(wetness, 0.4));
-            trigger_impact(&mut app, Vec3::Y, LAYERED);
+            let mut app = strike_on(0.8, wetness, LAYERED);
             let scars = app.world().resource::<GroundMarkRing>().0.live.clone();
             let world = app.world_mut();
             (world.query::<(Entity, &Billboard)>().iter(world))

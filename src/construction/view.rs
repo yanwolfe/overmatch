@@ -2095,13 +2095,26 @@ pub(crate) mod tests {
     use crate::construction::tests::{material_renamed, shipped_house, shipped_house_with};
     use crate::warm_up::Pipeline;
 
-    /// Every triangle of `mesh`, as its three corners.
-    pub(super) fn triangles(mesh: &Mesh) -> Vec<[Vec3; 3]> {
+    fn positions(mesh: &Mesh) -> &[[f32; 3]] {
         let Some(VertexAttributeValues::Float32x3(positions)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
             panic!("positions");
         };
+        positions
+    }
+
+    fn colours(mesh: &Mesh) -> &[[f32; 4]] {
+        let Some(VertexAttributeValues::Float32x4(colours)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("colours");
+        };
+        colours
+    }
+
+    /// Every triangle of `mesh`, as its three corners.
+    pub(super) fn triangles(mesh: &Mesh) -> Vec<[Vec3; 3]> {
+        let positions = positions(mesh);
         let Some(Indices::U32(indices)) = mesh.indices() else {
             panic!("u32 indices");
         };
@@ -2139,10 +2152,6 @@ pub(crate) mod tests {
         let before = mesh(&kind);
         kind.asset.elements[0].surface_frame = SurfaceFrame::Grain([0.0, 0.0, 1.0]);
         let after = mesh(&kind);
-        let positions = |mesh: &Mesh| match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
-            Some(VertexAttributeValues::Float32x3(values)) => values.clone(),
-            _ => panic!("positions"),
-        };
         let tangents = |mesh: &Mesh| match mesh.attribute(Mesh::ATTRIBUTE_TANGENT) {
             Some(VertexAttributeValues::Float32x4(values)) => values.clone(),
             _ => panic!("tangents"),
@@ -2243,11 +2252,7 @@ pub(crate) mod tests {
                 color_srgb: owner.color_srgb,
             };
             let mesh = crack_mesh(&kind, &shape, &look).expect("the fixture opens surface cracks");
-            let Some(VertexAttributeValues::Float32x3(positions)) =
-                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-            else {
-                panic!("crack positions");
-            };
+            let positions = positions(&mesh);
             let Some(VertexAttributeValues::Float32x3(normals)) =
                 mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
             else {
@@ -2644,11 +2649,7 @@ pub(crate) mod tests {
     /// Every triangle must lie on its tagged hull, and every hull plane must remain represented.
     fn assert_tagged_hulls(mesh: &Mesh, hulls: &[(f32, &Block)], origin: Vec3) {
         use crate::construction::schema::PLANE_TOLERANCE_M;
-        let Some(VertexAttributeValues::Float32x3(positions)) =
-            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-        else {
-            panic!("positions");
-        };
+        let positions = positions(mesh);
         let Some(Indices::U32(indices)) = mesh.indices() else {
             panic!("u32 indices");
         };
@@ -3148,14 +3149,7 @@ pub(crate) mod tests {
                 < 1e-6
         );
         let planes = &table[3..];
-        let Some(VertexAttributeValues::Float32x3(positions)) = world
-            .resource::<Assets<Mesh>>()
-            .get(&mesh)
-            .unwrap()
-            .attribute(Mesh::ATTRIBUTE_POSITION)
-        else {
-            panic!("positions");
-        };
+        let positions = positions(world.resource::<Assets<Mesh>>().get(&mesh).unwrap());
         for p in positions.iter().map(|p| Vec3::from_array(*p)) {
             let out = planes
                 .iter()
@@ -3650,15 +3644,8 @@ pub(crate) mod tests {
     /// frame: crown-tinted vertices at its first corner.
     fn leaf_faces(mesh: &Mesh, firsts: &[Vec3], origin: Vec3) -> Vec<usize> {
         let crown = tint("the fixture's", CROWN_SRGB).expect("an sRGB colour");
-        let Some(VertexAttributeValues::Float32x3(positions)) =
-            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-        else {
-            panic!("positions");
-        };
-        let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
-        else {
-            panic!("colours");
-        };
+        let positions = positions(mesh);
+        let colors = colours(mesh);
         firsts
             .iter()
             .map(|first| {
@@ -4068,16 +4055,7 @@ pub(crate) mod tests {
             ),
             ("fallen", piece_mesh(&kind, &chunks, origin), origin),
         ] {
-            let Some(VertexAttributeValues::Float32x3(positions)) =
-                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-            else {
-                panic!("positions");
-            };
-            let Some(VertexAttributeValues::Float32x4(colors)) =
-                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
-            else {
-                panic!("colours");
-            };
+            let (positions, colors) = (positions(&mesh), colours(&mesh));
             let lanes = packs(&mesh, 0);
             let mut heights = Vec::new();
             for k in (0..lanes.len()).filter(|&k| lanes[k] == BARK_LANE) {
@@ -4285,10 +4263,7 @@ pub(crate) mod tests {
         let mut shape = Shape::intact(&kind.layout);
         shape.swapped.fill(true);
         let mesh = broken_mesh(kind, &shape, &mut Sections::default());
-        let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
-        else {
-            panic!("colours");
-        };
+        let colors = colours(&mesh);
         let Some(Indices::U32(indices)) = mesh.indices() else {
             panic!("u32 indices");
         };
