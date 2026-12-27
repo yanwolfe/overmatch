@@ -91,6 +91,12 @@ impl Recorded {
                 if !(cut.pulse.iter()).all(|swell| swell.is_finite()) {
                     return Some(format!("{side} {n}: its pulse is not all numbers"));
                 }
+                if one.lead < READ {
+                    return Some(format!(
+                        "{side} {n}: a `lead` of {} samples, where one reading takes {READ}",
+                        one.lead
+                    ));
+                }
                 let (held, needed) = (one.sound.len_frames(), one.samples() + 2 * one.lead);
                 if held != needed as u64 || one.sound.num_channels().get() != 2 {
                     return Some(format!(
@@ -129,8 +135,7 @@ pub(in crate::sfx) struct Make {
 }
 
 impl Make {
-    /// The revs the recordings are read at, and the bangs come at: past `true_to` of the highest
-    /// recording's the pitch climbs less than the crank does.
+    /// The revs the recordings are read at, and the bangs come at.
     fn sounding(&self, rpm: f32, pitch: &Pitch) -> f32 {
         let Recorded { outside, inside } = &*self.recorded;
         let [highest, highest_inside] = [outside, inside].map(|side| side[side.len() - 1].rpm());
@@ -297,7 +302,7 @@ impl Note {
     }
 }
 
-/// One exhaust, of the two every engine is heard by: a V's banks fire in turn, a pipe each.
+/// One exhaust of the two ([`crate::spec::ExhaustSpec`]).
 struct Pipe {
     /// A bang is the difference of two falls, a fast one that gives it its edge and a slow one.
     falling: [f32; 2],
@@ -539,10 +544,14 @@ pub(super) mod fixture {
     pub(in super::super) const RPM: [f32; 3] = [600.0, 1000.0, 2000.0];
     const LEAD: usize = 200;
 
-    /// Loops of ten cycles, whose notes are one tone of six periods a cycle, `tone` loud, and
-    /// whose breath is a level of `breath`.
     pub(in super::super) fn loops(tone: f32, breath: f32) -> Vec<Loop> {
-        RPM.map(|rpm| {
+        loops_of([tone; 3], breath)
+    }
+
+    /// Loops of ten cycles, whose notes are one tone of six periods a cycle, `tones` loud, and
+    /// whose breath is a level of `breath`.
+    pub(super) fn loops_of(tones: [f32; 3], breath: f32) -> Vec<Loop> {
+        let one = |(rpm, tone)| {
             let (cycles, samples_per_cycle) = (10, (rate() * 120.0 / rpm) as u32);
             let samples = (cycles * samples_per_cycle) as usize + 2 * LEAD;
             let turned = |n: usize| (n as f32 - LEAD as f32) / samples_per_cycle as f32;
@@ -557,28 +566,32 @@ pub(super) mod fixture {
                 lead: LEAD,
                 sound: sound.get(),
             }
-        })
-        .into()
+        };
+        RPM.into_iter().zip(tones).map(one).collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fixture::{RPM, loops};
+    use super::fixture::{RPM, loops, loops_of};
     use super::*;
     use crate::sfx::mix::Mix;
 
     /// An engine of `cylinders` that burns all it can, by the shipped mix but for what `spoil`
     /// changes in it.
     fn engine(tone: f32, cylinders: usize, rpm: f32, spoil: fn(&mut EngineMix)) -> Engine {
+        engine_of([tone; 3], cylinders, rpm, spoil)
+    }
+
+    fn engine_of(tones: [f32; 3], cylinders: usize, rpm: f32, spoil: fn(&mut EngineMix)) -> Engine {
         let mix = Box::leak(Box::new(Mix::shipped()));
         // True as far as there are recordings, whatever the taste.
         (mix.engine.pitch.0.true_to, mix.engine.pitch.0.reaches) = (1.0, 1.2);
         spoil(&mut mix.engine);
         let make = Make {
             recorded: ArcGc::new(Recorded {
-                outside: loops(tone, 0.0),
-                inside: loops(tone, 0.0),
+                outside: loops_of(tones, 0.0),
+                inside: loops_of(tones, 0.0),
             }),
             idle_rpm: RPM[0],
             governed_rpm: 1.5 * RPM[2],
@@ -650,7 +663,7 @@ mod tests {
     /// An engine that revs up and down through its recordings is one engine: a jump in its sound is
     /// a click in the player's ear, once for every gear. Where it stops, it sounds as one that was
     /// always there. Mutants: a loop that starts over when it comes in, which then works against its
-    /// neighbour, one read short of a step at its fastest, one without its lead, the wrong pair.
+    /// neighbour, one read short of a step at its fastest, one without its lead.
     #[test]
     fn revving_through_the_recordings_never_clicks() {
         let mut engine = engine(0.2, 12, 0.5 * RPM[0], without_bangs);
@@ -676,6 +689,24 @@ mod tests {
             settled(self::engine(0.2, 12, between, without_bangs)),
         );
         assert!((came / always - 1.0).abs() < 0.02, "{came} and {always}");
+    }
+
+    /// A tank that idles sounds of the idling recording, never of a faster one turned slowly.
+    /// Mutant: the same two loops at all revs.
+    #[test]
+    fn each_recording_is_heard_at_its_own_revs() {
+        let tones = [0.1, 0.2, 0.4];
+        for (rpm, tone) in RPM.into_iter().zip(tones) {
+            let [own, alike] = [tones, [tone; 3]].map(|tones| {
+                let mut engine = engine_of(tones, 12, rpm, without_bangs);
+                heard(&mut engine, 1.0);
+                loudest(&heard(&mut engine, 1.0))
+            });
+            assert!(
+                (own / alike - 1.0).abs() < 0.02,
+                "{rpm} rpm: {own}, {alike}"
+            );
+        }
     }
 
     /// Under load an engine is louder and brighter at the same revs, which is how a tank that climbs
@@ -719,7 +750,8 @@ mod tests {
             .refused()
         };
         assert_eq!(refused(|_| ()), None);
-        let spoiled: [(&str, Spoil); 7] = [
+        let spoiled: [(&str, Spoil); 8] = [
+            ("`lead`", |loops| loops[0].lead = 10),
             ("between two loops", |loops| loops.truncate(1)),
             ("inside 2: ", |loops| loops[1].cut.samples_per_cycle += 1),
             ("no cycle", |loops| loops[0].cut.cycles = 0),

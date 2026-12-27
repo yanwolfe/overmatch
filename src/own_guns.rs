@@ -12,7 +12,6 @@ use crate::spec::FireCycle;
 use crate::tank::loading::{BeltGate, CrewWork, LoadView, OF_ITS_CYCLE, Racks, ShellSupply};
 use crate::tank::{Controlled, TankRoot, Weapon, WeaponGate, WeaponGateState, WeaponIndex};
 
-/// The controlled tank's guns, as its own player may see them.
 #[derive(SystemParam)]
 pub(crate) struct Guns<'w, 's> {
     clock: Res<'w, crate::WeaponClock>,

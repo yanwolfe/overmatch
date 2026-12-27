@@ -15,16 +15,35 @@ use super::clips::{Clips, Takes};
 use super::graph::{Layer, around};
 use super::gun::Hands;
 use super::mix::{Piece, mix};
+use crate::battle_mode::Lineup;
 use crate::kind::Kind;
 use crate::own_guns::{Armed, Guns};
 use crate::provenance::{Sourced, from_shipped_str};
-use crate::spec::HeldIn;
-use crate::tank::loading::GunView;
+use crate::sim_tick::{SimTick, TickSpan};
+use crate::spec::{FireCycle, HeldIn};
+use crate::tank::loading::{Breech, GunView, Shell, Way};
 use crate::vfx::ViewRng;
 
 pub(super) fn plugin(app: &mut App) {
     law();
-    app.add_systems(Update, work);
+    app.add_systems(Startup, check_loads)
+        .add_systems(Update, work);
+}
+
+/// Refuse to start with a gun that is loaded before its loader could be heard to do it.
+fn check_loads(lineup: Res<Lineup>) {
+    for kind in lineup.kinds() {
+        for weapon in kind.body().weapons() {
+            if let FireCycle::Single(racks) = &weapon.fire_cycle
+                && let Some(refused) = law().refused(racks.groups()[0].load.secs())
+            {
+                panic!(
+                    "{}: its ready shells load too fast for assets/sfx/loader.ron: {refused}",
+                    kind.file()
+                );
+            }
+        }
+    }
 }
 
 /// What a pair of hands does that is heard.
@@ -86,7 +105,6 @@ impl Does {
 #[derive(Deserialize, Clone, Copy)]
 #[serde(from = "(f32, Does, f32, f32, f32)")]
 struct Beat {
-    /// Each list says from where.
     when: f32,
     does: Does,
     level: f32,
@@ -115,19 +133,15 @@ struct Law {
     strays_s: Sourced<f32>,
     strays: Sourced<f32>,
     not_again_within: Sourced<usize>,
-    /// By shares of the reaching.
     fetch: Sourced<Vec<Beat>>,
-    /// By the seconds left until the shell is in the gun.
     from_ready: Sourced<Vec<Beat>>,
     from_far: Sourced<Vec<Beat>>,
     into_the_gun: Sourced<Vec<Vec<Beat>>>,
     put_back: Sourced<Vec<Beat>>,
-    /// By shares of the job.
     refills: Sourced<Vec<Vec<Beat>>>,
     refill_level: Sourced<(f32, f32)>,
     drum: Sourced<Vec<Beat>>,
     bag: Sourced<Vec<Beat>>,
-    /// How loud each of these is.
     slams: Sourced<f32>,
     opens: Sourced<f32>,
     rack_full: Sourced<f32>,
@@ -142,18 +156,26 @@ impl Law {
         .unwrap_or_else(|error| panic!("{error}; fix the loader's data"))
     }
 
-    /// The first list the law cannot play, and why.
-    fn refused(&self) -> Option<String> {
+    /// What the law cannot play beside a gun whose ready shells take `load_s`, and why.
+    fn refused(&self, load_s: f32) -> Option<String> {
         let (least, most) = self.refill_level.0;
-        let levels = [least, most, self.slams.0, self.opens.0, self.rack_full.0];
-        if !levels
-            .iter()
-            .all(|level| level.is_finite() && *level >= 0.0)
+        let (stray, stray_s) = (self.strays.0, self.strays_s.0);
+        let numbers = [
+            ("refill_level", least),
+            ("refill_level", most),
+            ("slams", self.slams.0),
+            ("opens", self.opens.0),
+            ("rack_full", self.rack_full.0),
+            ("strays", stray),
+            ("strays_s", stray_s),
+        ];
+        if let Some((field, _)) =
+            (numbers.iter()).find(|(_, number)| !(number.is_finite() && *number >= 0.0))
         {
-            return Some("a level must be 0 or more".into());
+            return Some(format!("{field} must be 0 or more"));
         }
-        if !self.hands.0.sounds() {
-            return Some("hands: a piece needs finite numbers and `wanders` under 1".into());
+        if let Some(wrong) = self.hands.0.refused() {
+            return Some(format!("hands: {wrong}"));
         }
         let shares = ([("fetch", &self.fetch.0), ("drum", &self.drum.0)].into_iter())
             .chain([("bag", &self.bag.0)])
@@ -162,25 +184,23 @@ impl Law {
             .chain([("from_far", &self.from_far.0)])
             .chain([("put_back", &self.put_back.0)])
             .chain((self.into_the_gun.0.iter()).map(|way| ("into_the_gun", way)));
-        let (stray, stray_s) = (self.strays.0, self.strays_s.0);
         let wrong = |(name, beats, stray, end): (&str, &Vec<Beat>, f32, f32)| {
             let plays = |beat: &Beat| {
-                stray >= 0.0
-                    && (beat.when - stray > 0.0 && beat.when + stray < end)
+                (beat.when - stray > 0.0 && beat.when + stray < end)
                     && (beat.level.is_finite() && beat.level >= 0.0)
                     && (beat.speed.is_finite() && beat.speed > 0.0)
                     && (0.0..=1.0).contains(&beat.chance)
             };
             (beats.iter().position(|beat| !plays(beat))).map(|at| {
                 format!(
-                    "{name}, beat {}: it must fall inside its job however far it strays, with a \
-                     level of 0 or more, a speed above 0 and a chance from 0 to 1",
+                    "{name}, beat {}: it must fall inside its job, which ends at {end}, however \
+                     far it strays, with a level of 0 or more, a speed above 0 and a chance from 0 to 1",
                     at + 1
                 )
             })
         };
         if let Some(wrong) = (shares.map(|(name, beats)| (name, beats, stray, 1.0)))
-            .chain(seconds.map(|(name, beats)| (name, beats, stray_s, f32::INFINITY)))
+            .chain(seconds.map(|(name, beats)| (name, beats, stray_s, load_s)))
             .find_map(wrong)
         {
             return Some(wrong);
@@ -194,7 +214,8 @@ impl Law {
 fn law() -> &'static Law {
     static LAW: LazyLock<Law> = LazyLock::new(|| {
         let law = Law::shipped();
-        if let Some(refused) = law.refused() {
+        // The guns it plays beside are checked with the lineup.
+        if let Some(refused) = law.refused(f32::INFINITY) {
             panic!("assets/sfx/loader.ron: {refused}; fix the loader's data");
         }
         law
@@ -204,7 +225,7 @@ fn law() -> &'static Law {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Job {
-    Shell,
+    Shell(Shell),
     Refill,
     /// Of the gun in this place among the belt-fed ones.
     Belt(usize),
@@ -220,6 +241,10 @@ struct Stands {
     whole: f32,
     /// The first part of the way, which a ready shell does not have.
     fetching: f32,
+    /// On its way back, as only a shell goes.
+    back: bool,
+    /// Taken out of the gun.
+    was_in: bool,
 }
 
 fn stand(armed: &Armed) -> Vec<Stands> {
@@ -229,18 +254,27 @@ fn stand(armed: &Armed) -> Vec<Stands> {
         at,
         whole: 1.0,
         fetching: 0.0,
+        back: false,
+        was_in: false,
     };
     if let Some(gun) = armed.main_gun() {
-        if let GunView::Loading {
-            progress, fetching, ..
-        } = gun.view.gun
+        if let (
+            GunView::Loading {
+                progress, fetching, ..
+            },
+            Breech::Loading {
+                shell, way, was_in, ..
+            },
+        ) = (gun.view.gun, gun.supply.breech())
         {
             let whole = gun.racks.groups()[0].load.secs() / (1.0 - fetching);
             all.push(Stands {
-                job: Job::Shell,
+                job: Job::Shell(shell),
                 at: progress * whole,
                 whole,
                 fetching: fetching * whole,
+                back: way == Way::Out,
+                was_in,
             });
         }
         all.extend((gun.view.refill).map(|refilling| share(Job::Refill, refilling.progress)));
@@ -252,98 +286,121 @@ fn stand(armed: &Armed) -> Vec<Stands> {
 
 /// A job somebody is at.
 struct Work {
-    job: Job,
-    at: f32,
-    back: bool,
-    /// What there is to hear of it, by the measure of `at`.
+    stood: Stands,
+    /// What there is to hear of it, by the measure of `stood.at`.
     beats: Vec<Beat>,
 }
 
 /// What stood a frame ago.
 #[derive(Default)]
 struct Before {
+    /// Whose it was; `None` before anybody looked.
+    tank: Option<Entity>,
+    now: SimTick,
     works: Vec<Work>,
-    loaded: bool,
+    /// Shells left to the main gun.
+    left: u32,
     loads: Lately,
     refills: Lately,
 }
 
 impl Before {
-    /// What is heard as the guns come to stand as `armed` has them.
+    /// What is heard as the guns of `tank` come to stand as `armed` has them: a beat's `when` is in
+    /// seconds from now.
     fn heard(
         &mut self,
+        tank: Entity,
         armed: &Armed,
         held_in: Option<HeldIn>,
         rng: &mut ViewRng,
     ) -> Vec<(Job, Beat)> {
+        // A player may come to a job halfway.
+        let comes = self.tank != Some(tank);
+        if comes {
+            *self = Self {
+                tank: Some(tank),
+                now: armed.now,
+                ..default()
+            };
+        }
         let main = armed.main_gun();
-        let loaded =
-            (main.as_ref()).is_some_and(|gun| matches!(gun.view.gun, GunView::Loaded { .. }));
+        let left: u32 = (main.iter().flat_map(|gun| gun.supply.left()))
+            .map(|&kind| u32::from(kind))
+            .sum();
+        // A shell can be fired in the tick it is in, before anybody sees it there.
+        let fired = !comes && left < self.left;
+        let got_in = fired
+            || (main.as_ref()).is_some_and(|gun| matches!(gun.view.gun, GunView::Loaded { .. }));
+        let since = TickSpan::of(self.now.remaining_until(armed.now)).secs();
+        (self.now, self.left) = (armed.now, left);
+
+        let once = |does, when, level: &Sourced<f32>| Beat::from((when, does, level.0, 1.0, 1.0));
         let mut were = std::mem::take(&mut self.works);
         let mut heard = Vec::new();
-        let once = |does, level: &Sourced<f32>| Beat::from((0.0, does, level.0, 1.0, 1.0));
         for now in stand(armed) {
-            let job = now.job;
-            let was = (were.iter().position(|work| work.job == job)).map(|at| were.swap_remove(at));
-            let work = match was {
-                Some(was) if now.at == was.at || (now.at < was.at) == was.back => was,
-                Some(was) if job == Job::Shell => Work {
-                    back: !was.back,
-                    beats: self.beats(&now, !was.back, held_in, rng),
-                    ..was
-                },
-                // Only a shell goes back: this is the next one.
-                Some(_) => Work {
-                    job,
-                    at: 0.0,
-                    back: false,
-                    beats: self.beats(&now, false, held_in, rng),
-                },
-                // Heard from where it stands: a player may come to it halfway.
-                None => {
-                    if job == Job::Shell && self.loaded && now.at > 0.5 * now.whole {
-                        heard.push((job, once(Does::Open, &law().opens)));
+            let goes_on = |was: &Work| {
+                was.stood.job == now.job
+                    && match now.job {
+                        Job::Shell(_) => !fired,
+                        // One that stands further back is the next.
+                        Job::Refill | Job::Belt(_) => was.stood.at <= now.at,
                     }
-                    Work {
-                        job,
-                        at: now.at,
-                        back: false,
-                        beats: self.beats(&now, false, held_in, rng),
-                    }
+            };
+            let was = (were.iter().position(goes_on)).map(|at| were.swap_remove(at));
+            let from = match &was {
+                Some(was) => was.stood.at,
+                None if comes => now.at,
+                None if now.was_in => {
+                    heard.push((now.job, once(Does::Open, 0.0, &law().opens)));
+                    now.whole
                 }
+                None => 0.0,
+            };
+            let beats = match was {
+                Some(was) if was.stood.back == now.back => was.beats,
+                _ => self.beats(&now, held_in, rng),
             };
             let passed = |beat: &&Beat| {
-                (work.at < beat.when && beat.when <= now.at)
-                    || (now.at <= beat.when && beat.when < work.at)
+                if now.back {
+                    now.at <= beat.when && beat.when < from
+                } else {
+                    from < beat.when && beat.when <= now.at
+                }
             };
-            heard.extend(work.beats.iter().filter(passed).map(|beat| (job, *beat)));
-            self.works.push(Work { at: now.at, ..work });
+            let at_once = |beat: &Beat| (now.job, Beat { when: 0.0, ..*beat });
+            heard.extend(beats.iter().filter(passed).map(at_once));
+            self.works.push(Work { stood: now, beats });
         }
-        let ended = |job| were.iter().find(|work| work.job == job);
-        if let Some(work) = ended(Job::Shell)
-            && loaded
-        {
-            let rest = work.beats.iter().filter(|beat| beat.when > work.at);
-            heard.extend(rest.map(|beat| (Job::Shell, *beat)));
-            heard.push((Job::Shell, once(Does::Slam, &law().slams)));
+        for Work { stood, beats } in were {
+            if stood.job == Job::Refill
+                && (main.as_ref())
+                    .is_some_and(|gun| gun.supply.ready() == gun.racks.groups()[0].places)
+            {
+                heard.push((stood.job, once(Does::Full, 0.0, &law().rack_full)));
+            }
+            if !matches!(stood.job, Job::Shell(_)) {
+                continue;
+            }
+            // The gun's state reaches a client ahead of the clock its progress is read at: the end
+            // of the way is still to come, and keeps its measure.
+            let ahead = |when: f32| (when - stood.at) * if stood.back { -1.0 } else { 1.0 };
+            if stood.back != got_in {
+                let rest = beats.iter().filter(|beat| ahead(beat.when) > 0.0);
+                heard.extend(rest.map(|beat| {
+                    let when = (ahead(beat.when) - since).max(0.0);
+                    (stood.job, Beat { when, ..*beat })
+                }));
+            }
+            if got_in {
+                let when = (ahead(stood.whole) - since).max(0.0);
+                heard.push((stood.job, once(Does::Slam, when, &law().slams)));
+            }
         }
-        if ended(Job::Refill).is_some()
-            && main.is_some_and(|gun| gun.supply.ready() == gun.racks.groups()[0].places)
-        {
-            heard.push((Job::Refill, once(Does::Full, &law().rack_full)));
-        }
-        self.loaded = loaded;
         heard
     }
 
     /// One way to do a job, each time a little another.
-    fn beats(
-        &mut self,
-        now: &Stands,
-        back: bool,
-        held_in: Option<HeldIn>,
-        rng: &mut ViewRng,
-    ) -> Vec<Beat> {
+    fn beats(&mut self, now: &Stands, held_in: Option<HeldIn>, rng: &mut ViewRng) -> Vec<Beat> {
         let law = law();
         let mut beats = Vec::new();
         let mut add = |rng: &mut ViewRng, list: &[Beat], stray: f32, at: &dyn Fn(f32) -> f32| {
@@ -356,15 +413,17 @@ impl Before {
         };
         let share: &dyn Fn(f32) -> f32 = &|share| share;
         match now.job {
-            Job::Shell => {
+            Job::Shell(_) => {
                 let before_the_end: &dyn Fn(f32) -> f32 = &|left| now.whole - left;
-                add(rng, &law.fetch.0, law.strays.0, &|share| {
-                    share * now.fetching
-                });
-                if back {
+                let far = now.fetching > 0.0;
+                if far {
+                    add(rng, &law.fetch.0, law.strays.0, &|share| {
+                        share * now.fetching
+                    });
+                }
+                if now.back {
                     add(rng, &law.put_back.0, law.strays_s.0, before_the_end);
                 } else {
-                    let far = now.fetching > 0.0;
                     let comes = if far { &law.from_far } else { &law.from_ready };
                     add(rng, &comes.0, law.strays_s.0, before_the_end);
                     let way = self.loads.another(&law.into_the_gun.0, rng);
@@ -416,18 +475,18 @@ fn work(guns: Guns, kinds: Query<&Kind>, mut before: Local<Before>, mut hands: H
     };
     let sheet = (kinds.get(tank).expect("every tank is of a kind")).sheet();
     let held_in = sheet.belts.as_ref().map(|belts| belts.held_in.0);
-    let bore = armed.main_gun().map_or(1.0, |gun| {
-        gun.weapon.rounds[0].round.body.caliber / mix().gun.bore_m.0
-    });
-    for (job, beat) in before.heard(&armed, held_in, &mut hands.rng) {
+    let bore =
+        (armed.main_gun()).map(|gun| gun.weapon.rounds[0].round.body.caliber / mix().gun.bore_m.0);
+    for (job, beat) in before.heard(tank, &armed, held_in, &mut hands.rng) {
         let size = match job {
-            Job::Shell | Job::Refill => bore,
+            Job::Shell(_) | Job::Refill => bore.expect("only a gun loaded by shells has these"),
             Job::Belt(_) => 1.0,
         };
         let (layer, takes) = beat.does.recorded();
         let mut voice = hands.voice(layer, takes, law().hands.0, size);
         voice.level *= beat.level;
         voice.speed *= beat.speed;
+        voice.after_s = beat.when;
         hands.play(voice, sample_effects![around()]);
     }
 }
@@ -439,10 +498,9 @@ mod tests {
     use super::super::studio::Studio;
     use super::*;
     use crate::WeaponClock;
-    use crate::battle_mode::Lineup;
     use crate::own_guns::GunFixture;
-    use crate::sim_tick::{TickSpan, seconds};
-    use crate::spec::FireCycle;
+    use crate::sim_tick::seconds;
+    use crate::tank::loading::ShellSupply;
     use crate::tank::{Controlled, TankRoot, Weapon, WeaponGate, WeaponGateState, WeaponIndex};
 
     /// A gun, and somebody who has been listening to its loader.
@@ -470,97 +528,162 @@ mod tests {
                 spare: 0,
                 quality: HashMap::default(),
             };
-            let heard = self.before.heard(&armed, None, &mut self.rng);
+            let heard = (self.before).heard(Entity::PLACEHOLDER, &armed, None, &mut self.rng);
             heard.into_iter().map(|(_, beat)| beat.does).collect()
         }
 
-        /// What is heard while the crew works for `ticks`, a frame coming every `frame` of them.
-        fn listen(&mut self, ticks: u32, frame: u32) -> Vec<Does> {
+        /// What is heard until `last` is, a frame coming every `frame` ticks of the crew's work;
+        /// with `at_once`, the gun is fired in the tick it is ready.
+        fn until(&mut self, last: Does, frame: u32, at_once: bool) -> Vec<Does> {
             let mut heard = self.look();
-            for _ in 0..ticks / frame {
-                self.gun.work(frame, 1.0);
+            // Fixture: longer than any shipped gun takes to load.
+            for _ in 0..seconds(60) / frame {
+                for _ in 0..frame {
+                    self.gun.work(1, 1.0);
+                    if at_once && self.gun.gate.weapons[0].chambered(self.gun.now).is_some() {
+                        self.gun.fire();
+                    }
+                }
                 heard.extend(self.look());
+                if let Some(at) = heard.iter().position(|does| *does == last) {
+                    heard.truncate(at + 1);
+                    return heard;
+                }
             }
-            heard
+            panic!("never heard {last:?}: {heard:?}");
         }
 
-        /// How far the shell in hand has come.
-        fn progress(&self) -> Option<f32> {
-            match self.gun.seen(1.0, true).view.gun {
-                GunView::Loading { progress, .. } => Some(progress),
-                GunView::Loaded { .. } | GunView::Empty => None,
-            }
+        fn supply(&self) -> &ShellSupply {
+            self.gun.seen(1.0, true).supply
         }
     }
-
-    /// Fixture: longer than any shipped gun takes to load.
-    const A_LOAD: u32 = seconds(30);
 
     fn count(heard: &[Does], does: Does) -> usize {
         heard.iter().filter(|heard| **heard == does).count()
     }
 
-    /// A load is a whole at any frame rate, and the breech closes on it last. Mutants: a beat heard
-    /// again on the next frame, one lost between two, those of the last frame lost as the load ends.
+    /// Whether `heard` is `list`, but for what is not heard every time.
+    fn is(heard: &[Does], list: &[Beat]) -> bool {
+        let all = |does| list.iter().filter(move |beat| beat.does == does);
+        let sure = |does| all(does).filter(|beat| beat.chance == 1.0).count();
+        (heard.iter()).all(|does| count(heard, *does) <= all(*does).count())
+            && (list.iter()).all(|beat| count(heard, beat.does) >= sure(beat.does))
+    }
+
+    /// Whether `heard` is a ready shell going into the gun, whole and nothing else.
+    fn is_a_load(heard: &[Does]) -> bool {
+        let Some((Does::Slam, heard)) = heard.split_last() else {
+            return false;
+        };
+        (law().into_the_gun.0.iter()).any(|way| is(heard, &[&law().from_ready.0[..], way].concat()))
+    }
+
+    /// A load is a whole at any frame rate, also for a player who fires in the tick the gun is
+    /// ready, whom nobody ever shows the shell in it. Mutants: a beat heard again on the next frame,
+    /// one lost between two, those of the last frame lost, the next load taken for this one going
+    /// back.
     #[test]
-    fn a_load_sounds_the_same_at_any_frame_rate() {
-        let heard = |frame| {
+    fn a_load_is_heard_whole() {
+        for (frame, at_once) in [(1, false), (1, true), (16, false), (16, true)] {
             let mut turret = Turret::new(GunFixture::new());
             turret.gun.fire();
-            turret.listen(A_LOAD, frame)
-        };
-        let every = heard(1);
-        assert_eq!(every, heard(5));
-        assert_eq!(every.last(), Some(&Does::Slam));
-        assert_eq!(count(&every, Does::Slam), 1);
-        assert!(every.contains(&Does::Shove) && every.contains(&Does::Rim));
+            let heard = turret.until(Does::Slam, frame, at_once);
+            assert!(is_a_load(&heard), "{frame} {at_once}: {heard:?}");
+        }
     }
 
-    /// A player who changes the shell hears the one in hand go back before the other comes. Mutants:
-    /// a load that goes on sounding forward, a breech that closes on nothing.
+    /// A client's clock stands before the tick a shell got in at, when it hears of it. The end of
+    /// the push keeps its measure: rim and breech at one moment were one bang. Mutant: the rest
+    /// played as it is heard of.
     #[test]
-    fn a_load_undone_is_heard_to_go_back() {
+    fn the_end_of_a_load_keeps_its_measure() {
         let mut turret = Turret::new(GunFixture::new());
         turret.gun.fire();
-        while turret.progress().expect("the load goes on") < 0.95 {
-            turret.listen(1, 1);
-        }
-        turret.gun.pick(1);
-        let (mut back, mut stood) = (Vec::new(), 1.0);
-        while let Some(stands) = turret.progress()
-            && stands <= stood
-        {
-            stood = stands;
-            back.extend(turret.listen(1, 1));
-        }
-        let forward = [Does::Shove, Does::Rim, Does::Slam];
-        assert!(!forward.iter().any(|does| back.contains(does)), "{back:?}");
-        assert!(back.contains(&Does::Set), "{back:?}");
-        assert_eq!(count(&turret.listen(A_LOAD, 1), Does::Slam), 1);
+        let load = turret.gun.racks().groups()[0].load;
+        turret.gun.work(load.raw() - 4, 1.0); // Fixture: four ticks ahead.
+        turret.look();
+        let seen_at = turret.gun.now;
+        turret.gun.work(4, 1.0);
+        turret.gun.now = seen_at;
+        let armed = Armed {
+            now: seen_at,
+            weapons: vec![(&turret.gun.weapon, &turret.gun.gate.weapons[0])],
+            spare: 0,
+            quality: HashMap::default(),
+        };
+        let heard = (turret.before).heard(Entity::PLACEHOLDER, &armed, None, &mut turret.rng);
+        let (_, slam) = heard.last().expect("it got in");
+        assert_eq!(slam.does, Does::Slam);
+        assert!(
+            (slam.when - TickSpan::of(4).secs()).abs() < 1e-3,
+            "{}",
+            slam.when
+        );
     }
 
-    /// The last shell moved up says by its sound that the ready places are full, once: a player
-    /// need not look. Mutants: said for every shell, or for a refill that a shot broke off.
+    /// A player who changes the shell hears the one in the gun come out and be put away before the
+    /// other comes. Mutants: a load that goes on sounding forward, a breech that closes on nothing,
+    /// the reaching for a shell that lay ready.
+    #[test]
+    fn a_shell_taken_out_is_heard_to_go_back() {
+        let mut turret = Turret::new(GunFixture::new());
+        for _ in 0..2 {
+            turret.gun.pick(1);
+        }
+        let mut back = turret.look();
+        let shell = |turret: &Turret| match turret.supply().breech() {
+            Breech::Loading { shell, .. } => shell,
+            Breech::Loaded { .. } | Breech::Empty => panic!("a shell is in hand"),
+        };
+        let first = shell(&turret);
+        loop {
+            turret.gun.work(1, 1.0);
+            let next = shell(&turret) != first;
+            back.extend(turret.look());
+            if next {
+                break;
+            }
+        }
+        assert_eq!(back.remove(0), Does::Open);
+        assert!(is(&back, &law().put_back.0), "{back:?}");
+        let heard = turret.until(Does::Slam, 1, false);
+        assert!(is_a_load(&heard), "{heard:?}");
+    }
+
+    /// The last shell moved up says by its sound that the ready places are full: a player need not
+    /// look. Mutants: said for every shell, or for a refill that a shot broke off.
     #[test]
     fn a_full_rack_is_heard_once() {
         let mut gun = GunFixture::new();
-        let racks = gun.racks();
-        assert!(
-            racks.refill().is_some(),
-            "the fixture's gun has a further rack"
-        );
         let mut load = vec![0; gun.weapon.rounds.len()];
-        load[0] = racks.groups().iter().map(|group| group.places).sum();
+        load[0] = (gun.racks().groups().iter())
+            .map(|group| group.places)
+            .sum();
         gun.gate.weapons = vec![WeaponGateState::stowed(&gun.weapon.fire_cycle, &load)];
         let mut turret = Turret::new(gun);
-        for _ in 0..2 {
+        let mut heard = Vec::new();
+        for _ in 0..3 {
             turret.gun.fire();
-            let heard = turret.listen(A_LOAD, 1);
-            assert_eq!(count(&heard, Does::Slam), 1);
+            heard.extend(turret.until(Does::Slam, 1, false));
         }
+        while !turret.supply().refilling() {
+            turret.gun.work(1, 1.0);
+            heard.extend(turret.look());
+        }
+        turret.gun.work(1, 1.0);
+        heard.extend(turret.look());
         turret.gun.fire();
-        // Fixture: long enough to move every shell up.
-        assert_eq!(count(&turret.listen(seconds(600), 1), Does::Full), 1);
+        // Fixture: long enough to move every shell up, and to hear that no more is said.
+        for _ in 0..seconds(120) {
+            turret.gun.work(1, 1.0);
+            heard.extend(turret.look());
+        }
+        assert_eq!(
+            turret.supply().ready(),
+            turret.gun.racks().groups()[0].places
+        );
+        assert_eq!(count(&heard, Does::Slam), 4);
+        assert_eq!(count(&heard, Does::Full), 1);
     }
 
     /// The owner heard the same refill come round too often. A mutant that forgets the last ways.
@@ -581,22 +704,27 @@ mod tests {
     /// the game says so before it starts.
     #[test]
     fn beats_that_cannot_be_played_are_refused() {
-        assert_eq!(law().refused(), None);
-        let broken: [(&str, fn(&mut Law)); 7] = [
-            ("from_ready", |law| law.strays_s = Sourced(-1.0)),
+        assert_eq!(law().refused(f32::INFINITY), None);
+        let broken: [(&str, fn(&mut Law)); 8] = [
+            ("hands", |law| law.hands.0.wanders = 1.0),
+            ("strays_s", |law| law.strays_s = Sourced(-1.0)),
             ("fetch", |law| law.fetch.0[0].when = 0.0),
             ("bag", |law| law.bag.0[0].when = 1.0),
             ("refills", |law| law.refills.0[3][0].speed = 0.0),
             ("into_the_gun", |law| law.into_the_gun.0[1][2].chance = 1.5),
-            ("level", |law| law.slams = Sourced(f32::NAN)),
-            ("not_again_within", |law| law.refills.0.truncate(3)),
+            ("slams", |law| law.slams = Sourced(f32::NAN)),
+            ("not_again_within", |law| {
+                law.refills.0.truncate(law.not_again_within.0)
+            }),
         ];
         for (names, spoil) in broken {
             let mut law = Law::shipped();
             spoil(&mut law);
-            let why = law.refused().unwrap_or_else(|| panic!("{names}: accepted"));
+            let why = (law.refused(f32::INFINITY)).unwrap_or_else(|| panic!("{names}: accepted"));
             assert!(why.contains(names), "{names}: {why}");
         }
+        // A gun loaded in no time leaves the loader none to be heard in.
+        assert!(law().refused(0.0).is_some());
     }
 
     /// The shipped layer plays the work of the player's own loader, and of nobody else's.
@@ -624,7 +752,8 @@ mod tests {
                 }
             }
             world.entity_mut(tank).insert(gate);
-            (0..A_LOAD).any(|_| {
+            // Fixture: longer than any shipped gun takes to load.
+            (0..seconds(30)).any(|_| {
                 let mut clock = studio.app.world_mut().resource_mut::<WeaponClock>();
                 clock.0 = clock.0.after(TickSpan::ONE);
                 studio.app.update();

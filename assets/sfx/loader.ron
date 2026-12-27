@@ -1,5 +1,4 @@
 // What the player's own loader is heard to do. A beat is (when, what, how loud, how fast it plays, how often it is heard at all).
-// Each time a beat falls a little earlier or later, and its pitch strays: no job sounds the same twice.
 (
     // Level, pitch and strays as a gun's piece has them (`sfx.ron`); the size is the bore against `bore_m` there, and 1 for a belt.
     hands: ((level: 1.0, grows: 0.0, deepens: 0.25, wanders: 0.05), Taste("every piece of the work: a bigger shell sounds lower")),
@@ -15,7 +14,7 @@
         (0.45, Knock, 0.7, 1.0, 1.0), (0.52, Scrape, 0.4, 1.0, 1.0), (0.57, Breath, 0.25, 1.0, 0.6), (0.62, Boot, 0.35, 1.0, 0.3),
         (0.70, Knock, 0.4, 1.1, 0.6), (0.78, Cloth, 0.4, 1.0, 1.0), (0.90, Knock, 0.6, 0.92, 1.0),
     ], Taste("the loader stands where they are and reaches: sleeve, latch, the shell knocking its way out")),
-    // Into the gun: seconds before the breech closes. First what comes before the push, then the push itself, one way of five.
+    // Into the gun: seconds before the breech closes. First what comes before the push, then the push itself, one of several ways.
     from_ready: ([
         (1.75, Cloth, 0.45, 1.0, 1.0), (1.62, Fiddle, 0.5, 1.0, 0.5), (1.40, Grab, 0.8, 1.0, 1.0), (1.00, Knock, 0.45, 1.05, 0.6),
     ], Taste("a shell that lay ready: turned to, gripped, swung round")),
@@ -27,7 +26,7 @@
         [(0.93, Cloth, 0.5, 1.0, 1.0), (0.78, Nose, 0.55, 1.0, 1.0), (0.71, Scrape, 0.7, 1.0, 1.0), (0.62, Scrape, 0.5, 1.0, 1.0), (0.47, Cloth, 0.45, 1.0, 1.0), (0.38, Breath, 0.29, 1.0, 0.55), (0.37, Palm, 1.05, 1.0, 1.0), (0.35, Shove, 0.44, 1.0, 1.0), (0.075, Rim, 1.5, 1.0, 1.0)],
         [(0.76, Cloth, 0.45, 1.0, 1.0), (0.62, Nose, 0.55, 1.0, 1.0), (0.54, Shove, 0.34, 1.0, 1.0), (0.145, Breath, 0.3, 1.0, 1.0), (0.125, Palm, 1.6, 1.0, 1.0), (0.075, Rim, 1.5, 1.0, 1.0)],
     ], Taste("five ways to push a shell home: at a stroke, in two moves, missing the edge once, feeling for it, and finished with a punch")),
-    // A load undone runs back past these, the smallest first, and past the reaching.
+    // The same seconds: a load undone runs back past these, the smallest first, and past the reaching.
     put_back: ([
         (0.12, Scrape, 0.5, 1.0, 1.0), (0.30, Scrape, 0.7, 1.0, 1.0), (0.45, Nose, 0.4, 1.0, 1.0), (0.70, Cloth, 0.4, 1.0, 1.0),
         (1.40, Set, 0.6, 1.0, 1.0), (1.50, Clip, 0.6, 1.0, 1.0),

@@ -9,7 +9,7 @@
         pitch: ((true_to: 0.8, reaches: 1.2), StandIn("recordings made near a governor, which there are none of: up to `true_to` of the highest one's revs the pitch is the crank's own, and past it climbs more gently, to `reaches` at the governor. The bangs follow it by choice, to stay one sound with the recordings")),
         dies_between: ((0.15, 0.7), Taste("an engine running down, by shares of its idling revs: it starts to fade at the second and is silent at the first")),
         load_follows_s: (0.07, Taste("how fast the sound follows what the engine burns")),
-        torque_nm: (2000.0, Unit("the peak torque of an engine of size 1")),
+        torque_nm: (2000.0, Unit("the peak torque of an engine of size 1: a round figure between the two tanks' 1,850 and 2,157, the engines the mix was judged by")),
         size_grows: (0.5, Taste("a stronger engine is louder: its level grows as its size to this power")),
         revs_level: ((0.3, 1.0), Taste("how loud the recordings are at the idling revs and at the governed")),
         notes: ((growls: (3.1, 7.0), level: (0.5, 0.88), bright_from_hz: 900.0, bright: (0.53, 1.6)), Taste("the engine's notes: under load they are driven into a growl, and what lies above `bright_from_hz` comes up")),

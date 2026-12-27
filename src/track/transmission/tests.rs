@@ -903,9 +903,9 @@ fn an_engine_burns_by_its_rack() {
         at_rest = step(&fp, &tp, &mut st, &parked).burn;
     }
     let spawned = idling_burn(&tp);
-    // One step of what is published of it.
+    let step = f32::from(crate::track::sim::EngineRun::BURN_STEP) / 255.0;
     assert!(
-        spawned > 0.0 && (at_rest - spawned).abs() < 8.0 / 255.0,
+        spawned > 0.0 && (at_rest - spawned).abs() < step,
         "{at_rest} at rest, {spawned} at its spawn"
     );
 }

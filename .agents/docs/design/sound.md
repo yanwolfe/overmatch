@@ -91,7 +91,7 @@ Built for a person who loads (`src/sfx/loader.rs`, `assets/sfx/loader.ron`), as 
 
 - **Sound hangs on progress, not on a clock.** A load is a share from 0 to 1 that can run backwards at twice the speed and turn round at any moment. *Beats* are short pieces at a given share (the nose on the ring, the rim, the breech), played when progress crosses them; a shell that turns round gets the beats of being put back.
 - **The loader stands still and reaches.** Steps all through the work sounded like somebody walking round a room.
-- **Few sounds and long quiet when nothing is urgent.** A shell moved up is done in one of eight ways, none again within three.
+- **Few sounds and long quiet when nothing is urgent.** A shell is moved up in several ways, none again too soon (`refills`, `not_again_within`).
 - **For a later pass, in the owner's words:** "it doesn't sound like a *round* is being moved around, deadened brass case and metal head against the tanks body". A first try was turned down.
 - **Who does it picks the set.** A person: cloth, breath, hands on steel, never the same twice. A machine: a motor, a step, a lift, a rammer, the same every time. That difference alone should tell a player which kind of tank they are in.
 - **Only your own crew.** Nobody outside hears a tank being loaded.
@@ -100,15 +100,13 @@ Built for a person who loads (`src/sfx/loader.rs`, `assets/sfx/loader.ron`), as 
 | State | What you hear | Built |
 |---|---|---|
 | Fetching from further back | a sleeve, fingers on a latch, the clip, the shell knocking its way out, now and then a foot | yes |
-| Loading by hand | unclamp, nose on the ring, one or two shoves, rim, breech slam | yes, five ways |
+| Loading by hand | unclamp, nose on the ring, one or two shoves, rim, breech slam | yes, several ways |
 | Loading by machine | motor, the drum or wheel stepping round, lift, rammer, breech | no tank has one |
 | Undoing, taking a shell out | the breech opened by hand, the scrape back, the clip closing | yes |
 | Refilling the rack | the fetching, then a shell set into its clip: softer than a load, so the ear can tell them apart. One latch when the rack is full | yes |
 | Refilling a drum or wheel | two people; one heavy click as each shell goes in | no tank has one |
 | A machine gun's drum, bag or box | off, on, the belt laid in, the cover shut, the cocking handle | yes: a drum has no cover. The sheet says which (`held_in`) |
 | Nothing to do | nothing: the quiet is what makes the rest count | |
-
-Next step for this part: the missing pieces go on the sound page first, for the owner's ear, once the list is agreed.
 
 ## How to build it
 
@@ -126,7 +124,7 @@ Order of work, each ending in a build the owner can play:
 3. **Engines, then tracks.** The engines came with one public byte for how hard each works (a change on the wire).
 4. **The turret.**
 5. **The place:** rays and echoes.
-6. **Loading and turret life.** The loader came right after the engines, because the page was approved.
+6. **Loading and turret life.**
 
 New data still to come: per gun, gas or spring, what it leaves behind, a plain muzzle; per tank, drive kind of the turret, hull notes, cylinders and link pitch where missing.
 

@@ -28,7 +28,7 @@ use crate::sight::SightMode;
 #[derive(PoolLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Hand;
 
-/// One sound that plays once: a piece of a gun's, or the gearbox's.
+/// One sound that plays once: a piece of a gun's, of the loader's work, or the gearbox's.
 #[derive(PoolLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Layer {
     /// The first milliseconds.
@@ -42,7 +42,6 @@ pub(super) enum Layer {
     Breech,
     Case,
     GearChange,
-    /// The loader's hands.
     Loader,
 }
 

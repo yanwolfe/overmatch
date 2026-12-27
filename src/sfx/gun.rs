@@ -55,7 +55,7 @@ pub(super) struct Voice {
     /// Amplitude, and playback speed.
     pub(super) level: f32,
     pub(super) speed: f32,
-    after_s: f32,
+    pub(super) after_s: f32,
 }
 
 /// Where the player hears from, and what they sit in.
