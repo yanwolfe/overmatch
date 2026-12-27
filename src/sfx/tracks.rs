@@ -24,9 +24,9 @@ pub(super) mod synth;
 
 use synth::{Ground, Make, Recorded, TracksNode};
 
-/// Resolution: running gears at once, the loudest around the player, a bound on what they cost: at top
-/// speed some 5 % of the sound thread's time (DERIVED from what one takes), and for as long as one
-/// that has lost its place fades, a little more.
+/// Resolution: running gears at once, the loudest around the player, a bound on what they cost: at
+/// top speed 5 to 6 % of the sound thread's time (MEASURED on hosted machines), and for as long as
+/// one that has lost its place fades, a little more.
 const LOUDEST: usize = 8;
 
 pub(super) fn plugin(app: &mut App) {
