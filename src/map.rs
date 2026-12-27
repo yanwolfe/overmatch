@@ -157,8 +157,9 @@ impl FromWorld for MapManifest {
     }
 }
 
-/// Authored XZ spawn points certified once at the map load edge. The private slice cannot be
-/// emptied or changed after validation; the server can always draw an index from it.
+/// Authored XZ spawn points. A load refuses one outside the play area, a starting server one without room
+/// for the widest tank ([`MapManifest::admit_starts`]). The private slice cannot be emptied or changed
+/// after the load; the server can always draw an index from it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SpawnPoints(Box<[Vec2]>);
 
@@ -611,9 +612,7 @@ pub(crate) fn load(root: &Path) -> MapManifest {
 /// The selected map's prototype library text. Only read beside a manifest that exists, so there is
 /// no absence to tolerate: any failure is present-but-broken and panics naming the path.
 fn read_prototypes(root: &Path) -> String {
-    let path = prototypes_path(root);
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|err| panic!("map: {} cannot be read: {err}", path.display()))
+    require_text(&prototypes_path(root), DRAW_AGAIN)
 }
 
 /// The manifest's text. Both failures panic naming the path (ADR-0011): an ABSENT manifest says
@@ -1472,8 +1471,8 @@ pub(crate) mod tests {
         ]);
     }
 
-    /// A MAP WHOSE START LEAVES NO ROOM FOR A TANK IS REFUSED BY THE POINT'S NAME, before anyone joins: the
-    /// tank would stand in the wall. Fixture: a square 20 m wide with its one start in the middle.
+    /// A MAP WHOSE START LEAVES NO ROOM FOR A TANK IS REFUSED BY THE POINT'S NAME: the tank would
+    /// stand in the wall. Fixture: a square 20 m wide with its one start in the middle.
     #[test]
     fn a_start_too_near_the_edge_for_a_tank_is_refused() {
         let map = fixture_manifest(10.0, -2.0, 5.0);

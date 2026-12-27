@@ -1067,10 +1067,10 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
     /// lights the whole column at once and fails here. The shadow's edge on the ground lands where
     /// the line meets the plain, between texels and wherever the fragment sits in its cell: half
     /// a metre either side of it is fully lit or fully shaded. A law that drops the carry along
-    /// the ray, or blends unrecorded texels in as lit, fails; so does a bake that leaves a lit
-    /// texel next to the edge without its near miss, once the crest runs oblique to the sun. The
-    /// ridge's shaded face is dark under the brink though the brink's own nodes are lit. Beyond the
-    /// field's span the law is silent.
+    /// the ray, or blends unrecorded texels in as lit past their open ground, fails; so does a bake
+    /// that leaves a lit texel next to the edge without its near miss, once the crest runs oblique to
+    /// the sun. The ridge's shaded face is dark under the brink though the brink's own nodes are lit.
+    /// Beyond the field's span the law is silent.
     #[test]
     #[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
     fn a_receiver_is_lit_above_its_occluders_line_and_shaded_below() {

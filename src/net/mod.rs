@@ -30,6 +30,8 @@ mod he_stress;
 mod input_arrival;
 mod input_feedback;
 pub(crate) use harness::{env_flag, env_parse, env_text, env_value, refuse_start};
+/// The construction ledger: every construction change on one globally visible entity, replicated by diff.
+mod construction;
 mod contact_census;
 mod hit_feel;
 /// The dedicated server's hosted mode: settings from the Worker, heartbeats, capacity, empty exit.
@@ -54,8 +56,6 @@ mod rig;
 /// a real round at it.
 pub(crate) mod score;
 // `pub(crate)` for its spawn POINTS — see the note on `tank::scenario`.
-/// The construction ledger: every construction change on one globally visible entity, replicated by diff.
-mod construction;
 pub(crate) mod server;
 /// The dedicated server's host: its task-pool sizing, its startup line and its levers.
 pub(crate) mod server_host;

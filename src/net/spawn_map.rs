@@ -21,6 +21,7 @@ use serde::Deserialize;
 use super::protocol::{SetSpawnPoint, SpawnChannel};
 use crate::damage_cam::pen_cam::game::KillCamGate;
 use crate::flow::{InMatchSystems, MatchResourceExt};
+use crate::map::DRAW_AGAIN;
 use crate::overlay::{self, Overlay, OverlayNode, Overlays};
 use crate::tank::Controlled;
 use crate::ui_font::UiFonts;
@@ -60,13 +61,12 @@ const UI_MAP_FILE: &str = "map_ui.png";
 /// square would stretch. Reads the PNG's header alone.
 fn check_ui_map(bytes: &[u8]) -> Result<(), String> {
     use image::ImageDecoder;
-    const FIX: &str = "it must be a square 8-bit RGB PNG; build the map's folder again with \
-                       scripts/map/build_map.py";
+    let fix = format!("it must be a square 8-bit RGB PNG; {DRAW_AGAIN}");
     let image = image::codecs::png::PngDecoder::new(std::io::Cursor::new(bytes))
-        .map_err(|error| format!("not a readable PNG ({error}); {FIX}"))?;
+        .map_err(|error| format!("not a readable PNG ({error}); {fix}"))?;
     let (colour, (width, height)) = (image.color_type(), image.dimensions());
     if colour != image::ColorType::Rgb8 || width != height {
-        return Err(format!("{colour:?} of {width}x{height}; {FIX}"));
+        return Err(format!("{colour:?} of {width}x{height}; {fix}"));
     }
     Ok(())
 }

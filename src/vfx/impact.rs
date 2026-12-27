@@ -1411,29 +1411,34 @@ mod tests {
     }
 
     /// The game's damage-model view: one contact is one soil read. Its shares sum into one lift.
-    /// FIXTURE approximately half base pack and half first layer in the 8-bit mask, with distinct soils and lifts. Across contacts
-    /// both soils appear, while every contact leaves one scar at the blended opacity, and the
-    /// layers of a contact share one palette. A mutant looping the sources stacks two reads, each
+    /// FIXTURE approximately half base pack and half a layer of another soil in the 8-bit mask, with distinct
+    /// lifts. Across contacts both soils appear, while every contact leaves one scar at the blended opacity,
+    /// and the layers of a contact share one palette. A mutant looping the sources stacks two reads, each
     /// fainter, and fails here. ADR-0023's surface evidence relies on it.
     #[test]
     fn a_blended_ground_reads_as_one_rolled_soil_per_contact() {
         let mut app = harness();
         let mut table = crate::ground_types::GroundTypes::load_shipped();
         let lifts = [0.4, 0.8];
-        let [base, layer, ..] = crate::terrain_surface::surface().packs();
+        let [base, layers @ ..] = crate::terrain_surface::surface().packs();
+        let (channel, layer) = (layers.into_iter().enumerate())
+            .find(|(_, layer)| layer.ground != base.ground && layer.albedo != base.albedo)
+            .expect("the map has a layer whose ground and colour are not the base's");
+        let mut half_layer = Vec3::ZERO;
+        half_layer[channel] = 0.5;
         for (pack, lifted) in [(base, lifts[0]), (layer, lifts[1])] {
             let ground = table.types.get_mut(&pack.ground).expect("a pack's ground");
             ground.strike.lifted.value = lifted;
             ground.strike.sparks.value = false;
         }
         app.insert_resource(table).insert_resource(
-            crate::track_prints::PrintDepths::painted_everywhere(Vec3::new(0.5, 0.0, 0.0)),
+            crate::track_prints::PrintDepths::painted_everywhere(half_layer),
         );
         let weights = app
             .world()
             .resource::<crate::track_prints::PrintDepths>()
             .ground_weights(Vec2::ZERO);
-        let lifted = weights.x * lifts[0] + weights.y * lifts[1];
+        let lifted = weights.x * lifts[0] + weights[channel + 1] * lifts[1];
         let palettes = [base, layer].map(|pack| {
             app.world_mut()
                 .resource_scope(|world, mut palettes: Mut<DustPalettes>| {
@@ -1477,7 +1482,7 @@ mod tests {
             ground.strike.sparks.value = false;
         }
         app.insert_resource(table).insert_resource(
-            crate::track_prints::PrintDepths::painted_everywhere(Vec3::new(0.5, 0.0, 0.0)),
+            crate::track_prints::PrintDepths::painted_everywhere(half_layer),
         );
         trigger_impact(&mut app, Vec3::Y, LAYERED);
         let world = app.world_mut();

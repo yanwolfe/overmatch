@@ -83,7 +83,7 @@ pub(crate) const FIXTURE_EXTENT: TerrainExtent = TerrainExtent {
 #[cfg(test)]
 pub(crate) const FIXTURE_FLOOR_M: f32 = -100.0;
 
-/// Grid extent, or the flat slab's when absent, for spawn-map UVs and authority spawn bounds.
+/// Grid extent, or the flat slab's when absent.
 pub(crate) fn world_extent(grid: Option<&HeightGrid>) -> TerrainExtent {
     grid.map_or(FIXTURE_EXTENT, HeightGrid::extent)
 }

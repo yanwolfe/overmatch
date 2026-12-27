@@ -17,6 +17,17 @@ fn helpers() -> String {
     source[start..end].replace("@group(MATERIAL_BIND_GROUP)", "@group(0)")
 }
 
+/// Ground of print weights `ground` in the plane of the normal `plane`, with nothing on it: every other
+/// field of its `Place` is 0, for a test to set by name.
+const BARE: &str = "
+fn bare(ground: vec4<f32>, plane: vec3<f32>) -> Place {
+    var place = Place();
+    place.ground = ground;
+    place.plane = plane;
+    return place;
+}
+";
+
 /// The terrain's divergent marches must remain valid WGSL without implicit derivatives, and the laws of
 /// the ground's look valid WGSL at all. Parsing and validating the actual helpers catches an implicit
 /// textureSample in either march, before a player selects parallax or sun shadow and pipeline creation
@@ -174,8 +185,8 @@ fn water_darkens_and_stands_only_where_the_ground_holds_it() {
             if i == 6u {
                 soil.roughness = 0.1;
             }
-            let place = Place(
-                ground, plane, 0.0, trodden, 0.0, Patches(), Straw(), Furrows(), 0.0, vec2(0.0), 0.0);
+            var place = bare(ground, plane);
+            place.trodden = trodden;
             let wet = wet_ground(soil, place);
             result[slot * 7u + i] = vec4(
                 wet.albedo.r, wet.roughness, wet.occlusion, distance(wet.normal, soil.normal));
@@ -231,10 +242,8 @@ fn a_pools_share_of_the_ground_is_what_it_fades_to() {
             var share = 0.0;
             for (var i = 0u; i < 4096u; i++) {
                 let p = (vec2(f32(i % 64u), f32(i / 64u)) + 0.5) * 0.375 / blend.patches.y;
-                let patches = patches_at(p, widths[drawn], 0.0);
-                let ground = vec4(0.0, 0.0, 0.0, water);
-                let place = Place(
-                    ground, level, 0.0, 0.0, 0.0, patches, Straw(), Furrows(), 0.0, vec2(0.0), 0.0);
+                var place = bare(vec4(0.0, 0.0, 0.0, water), level);
+                place.patches = patches_at(p, widths[drawn], 0.0);
                 share += wet_ground(soil, place).occlusion / 4096.0;
             }
             result[tenth][drawn] = share;
@@ -275,9 +284,7 @@ fn the_cpu_reads_the_wetness_the_shader_draws() {
     // White and wholly rough when dry, so what it is wet tells the damp and what is left of its albedo.
     let dry = Look(vec3(1.0), 1.0, level, 1.0, 0.2);
     for (var i = 0u; i < 5u; i++) {{
-        let place = Place(
-            grounds[i], level, 0.0, 0.0, 0.0, Patches(), Straw(), Furrows(), 0.0, vec2(0.0), 0.0);
-        let wet = wet_ground(dry, place);
+        let wet = wet_ground(dry, bare(grounds[i], level));
         result[i] = vec4((1.0 - wet.roughness) / (1.0 - blend.wet.y), wet.albedo.r, 0.0, 0.0);
     }}"
     );
@@ -303,8 +310,11 @@ fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
             ground[slot] = 1.0;
             let plane = normalize(vec3(0.0, 1.0, -0.5));
             let soil = Look(vec3(0.0), 0.5, plane, 0.5, 0.2);
-            let place = Place(ground, plane, 1.0, 0.0, f32(trodden), Patches(), Straw(),
-                Furrows(1.0, 1.0, 1.0, vec3(0.0)), 0.5, vec2(0.0), 0.0);
+            var place = bare(ground, plane);
+            place.hollow = 1.0;
+            place.footprint = f32(trodden);
+            place.furrows = Furrows(1.0, 1.0, 1.0, vec3(0.0));
+            place.crevice = 0.5;
             let white = snowy_ground(soil, place);
             result[slot * 2u + trodden] = vec4(
                 white.albedo.r / blend.snow.r, white.roughness - 0.5, white.occlusion - 0.5, 0.0);
@@ -358,8 +368,11 @@ fn the_last_snows_share_of_the_ground_is_what_it_fades_to() {
             var share = 0.0;
             for (var i = 0u; i < 4096u; i++) {{
                 let p = (vec2(f32(i % 64u), f32(i / 64u)) + 0.5) * 0.618 / blend.patches.x;
-                let place = Place(ground, level, hollow, 0.0, 0.0,
-                    patches_at(p, widths[seen], 0.0), Straw(), Furrows(), 0.0, p, widths[seen]);
+                var place = bare(ground, level);
+                place.hollow = hollow;
+                place.patches = patches_at(p, widths[seen], 0.0);
+                place.at = p;
+                place.pixel = widths[seen];
                 share += snowy_ground(soil, place).albedo.r / blend.snow.r / 4096.0;
             }}
             result[tenth][seen] = share;
@@ -407,10 +420,11 @@ fn a_ploughed_fields_share_of_snow_is_what_it_fades_to() {
             for (var i = 0u; i < 4096u; i++) {
                 let along = i / 64u;
                 let p = vec2((f32(i % 64u) + 0.5) * (5.0 + 1.0 / 64.0), f32(along) * 1.7) / blend.furrow.x;
-                let crevice = deepest * ((f32((i * 37u + along * 11u) % 64u) + 0.5) / 32.0 - 1.0);
-                let furrows = furrows_at(p, 0.0, 1.0, vec2(pixel, 0.0), vec2(0.0), 0.0);
-                let place = Place(ground, level, 0.0, 0.0, 0.0, Patches(), Straw(), furrows, crevice,
-                    p, pixel);
+                var place = bare(ground, level);
+                place.furrows = furrows_at(p, 0.0, 1.0, vec2(pixel, 0.0), vec2(0.0), 0.0);
+                place.crevice = deepest * ((f32((i * 37u + along * 11u) % 64u) + 0.5) / 32.0 - 1.0);
+                place.at = p;
+                place.pixel = pixel;
                 share += snowy_ground(soil, place).albedo.r / blend.snow.r / 4096.0;
             }
             result[tenth][seen] = share;
@@ -447,8 +461,8 @@ fn water_and_snow_lie_between_the_tufts_near_and_far() {
     for (var tenth = 0u; tenth < 20u; tenth++) {
         let ground = vec4(0.1 * f32(tenth + 1u), 0.0, 0.0, 0.0);
         for (var i = 0u; i < 4u; i++) {
-            let place = Place(ground, level, 0.0, 0.0, 0.0, Patches(), straws[i], Furrows(), 0.0,
-                vec2(0.0), 0.0);
+            var place = bare(ground, level);
+            place.straw = straws[i];
             result[tenth][i] = wet_ground(soil, place).occlusion;
             result[20u + tenth][i] = snowy_ground(soil, place).albedo.r / blend.snow.r;
         }
@@ -561,7 +575,7 @@ pub(crate) fn evaluate(
     let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
         .expect("a headless compute device");
     let source = format!(
-        r#"{}
+        r#"{}{BARE}
 @group(0) @binding(200) var<storage, read_write> result: array<vec4<f32>, {results}>;
 @compute @workgroup_size(1)
 fn check() {{

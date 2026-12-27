@@ -27,8 +27,9 @@ struct Made {
     files: BTreeMap<String, String>,
 }
 
-/// What of the record of the map in `folder` no longer holds, a line each.
-fn changed(repo: &Path, folder: &Path) -> Vec<String> {
+/// What of the record of the map in `folder` does not hold, a line each: that it was made of `drawing`, a path
+/// in the repository, among the rest.
+fn changed(repo: &Path, folder: &Path, drawing: &str) -> Vec<String> {
     let record = folder.join("derived/made.json");
     let text = std::fs::read_to_string(&record)
         .unwrap_or_else(|err| panic!("{}: {err}", record.display()));
@@ -44,6 +45,9 @@ fn changed(repo: &Path, folder: &Path) -> Vec<String> {
         .filter(|(file, was)| !sha256_file(file).is_ok_and(|now| now == **was))
         .map(|(file, _)| file.display().to_string())
         .collect();
+    if !made.from.contains_key(drawing) {
+        changed.push(format!("{drawing}: the folder is made of another drawing"));
+    }
     for (id, was) in &made.footprints_m {
         let file = construction_file(&repo.join("assets"), id);
         let text = std::fs::read_to_string(&file)
@@ -66,7 +70,8 @@ fn changed(repo: &Path, folder: &Path) -> Vec<String> {
 }
 
 /// Every drawing has its map, made of this drawing by these scripts, in one piece. Mutants: a road moved
-/// in the drawing alone; one picture of an older build; a building baked wider.
+/// in the drawing alone; one picture of an older build; a building baked wider; a copy of the drawing built
+/// in its place.
 #[test]
 fn a_maps_folder_is_what_its_drawing_gives() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -81,7 +86,11 @@ fn a_maps_folder_is_what_its_drawing_gives() {
         }
         drawings += 1;
         let map = drawing.file_stem().expect("a named entry").display();
-        let changed = changed(repo, &repo.join(format!("assets/maps/{map}")));
+        let changed = changed(
+            repo,
+            &repo.join(format!("assets/maps/{map}")),
+            &format!("scripts/map/{map}.toml"),
+        );
         assert!(
             changed.is_empty(),
             "changed since assets/maps/{map} was made:\n{}\nmake it again: uv run \

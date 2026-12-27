@@ -29,8 +29,9 @@ pub(crate) fn load(root: &Path) -> Image {
         .and_then(|png| picture(&png))
         .unwrap_or_else(|error| {
             panic!(
-                "map: {}: {error}; write it with `scripts/map/build_map.py`",
-                path.display()
+                "map: {}: {error}; {}",
+                path.display(),
+                crate::map::DRAW_AGAIN
             )
         });
     info!(

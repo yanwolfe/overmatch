@@ -24,10 +24,10 @@ struct TerrainShadowUniform {
 //
 // The field's visibility (0..1) at `position`. Each of the four texels around the fragment holds the
 // occluder its own ray toward the sun meets; that occluder's line toward the sun is carried to the
-// fragment, which is lit above it. A texel that records none says "lit" as far behind it as that
-// holds. A texel whose occluder lies at or behind the fragment, or whose open ground ends before it
-// (under a crest), has nothing to say about it and is left out. The rest speak by their bilinear
-// weights: the occluders' lines blend into one, whose shade counts for their share, so the shadow of
+// fragment, which is lit above it. A texel that records none says "lit" as far behind it as its open
+// ground reaches (why: `src/terrain_shadow.rs`). A texel whose occluder lies at or behind the fragment, or
+// whose open ground ends before it, is left out. The rest speak by their bilinear weights: the
+// occluders' lines blend into one, whose shade counts for their share, so the shadow of
 // an occluder that only some of the four meet fades out toward the others instead of ending on the
 // border of its cells. The penumbra is the sun's disc seen past the occluder's edge: an edge `depth`
 // above the fragment's ray to the sun's centre, `reach` metres away horizontally, stands

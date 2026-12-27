@@ -754,10 +754,11 @@ mod tests {
         (app, rows, expected)
     }
 
-    /// The loading screen waits for every map the ground and the constructions wear, and for the table of
-    /// the screen's curve ([`PresentationLoads`]). The player relies on it: a map left out is a match with no
-    /// ground, or with walls that cannot be seen, until it has loaded, and a table that nobody lays is a
-    /// match in Bevy's colours.
+    /// The loading screen waits for every map the ground and the constructions' shared material wear, and for
+    /// the table of the screen's curve ([`PresentationLoads`]). The player relies on it: a map left out is a
+    /// match with no ground, or with walls that cannot be seen, until it has loaded, and a table that nobody
+    /// lays is a match in Bevy's colours. What a kind brings itself is held by
+    /// `construction_surface`'s `a_kind_wears_its_own_bark_and_twigs`.
     #[test]
     fn the_loading_screen_waits_for_every_map_the_world_wears() {
         let (app, ..) = installed();
@@ -789,7 +790,6 @@ mod tests {
                 &own.secondary_normal,
                 &own.secondary_arm,
             ])
-            .chain(&own.twigs)
         });
         let curve = &world.resource::<TonemappingLuts>().agx;
         let worn = ground.into_iter().chain(walls).chain([curve]);
