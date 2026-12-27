@@ -1110,7 +1110,7 @@ pub struct FireShell {
     pub(crate) effects: crate::rounds::FlightEffects,
     /// The shot's muzzle emission ([`crate::rounds::Round::muzzle`]), view only.
     pub(crate) muzzle: crate::guns::MuzzleEmission,
-    /// The shot's muzzle blast ([`crate::rounds::Round::blast`]), view only.
+    /// Sound only.
     pub(crate) blast: crate::guns::MuzzleBlast,
     /// Fire mechanism at the source.
     pub mechanism: crate::spec::FireMechanism,
@@ -5078,7 +5078,7 @@ pub(crate) mod march_tests {
     const STEEL: f32 = 1000.0;
 
     /// Fixture rounds: the 88 and the 7.92 mm as the fixture tank's spec authors them.
-    pub(super) const FIXTURE_88: RoundBody = RoundBody {
+    pub(crate) const FIXTURE_88: RoundBody = RoundBody {
         mass: 10.2,
         caliber: 0.088,
         nose_factor: 7.0 / 24.0,
@@ -5094,7 +5094,7 @@ pub(crate) mod march_tests {
 
     /// The game's damage model: full-calibre fixture flight state, bound as the real spawn binds
     /// it. [`fixture_round_with`] also supports a distinct penetrator.
-    pub(super) fn fixture_round(body: RoundBody, velocity: Vec3) -> Projectile {
+    pub(crate) fn fixture_round(body: RoundBody, velocity: Vec3) -> Projectile {
         fixture_round_with(body, body, velocity)
     }
 

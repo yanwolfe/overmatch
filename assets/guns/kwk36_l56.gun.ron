@@ -27,8 +27,7 @@
     // One round per trigger edge; the reload is the mount's.
     mechanism: Single,
     // The muzzle's construction, the one per-gun fact of its view-only muzzle emission
-    // (`src/guns/muzzle.rs`) and of its sound: each round's muzzle energy sizes the rest
-    // (`assets/vfx/muzzle.ron`).
+    // (`src/guns/muzzle.rs`): each round's muzzle energy sizes the rest (`assets/vfx/muzzle.ron`).
     muzzle_shape: (MuzzleBrake, Unknown("CLAIMED: the KwK 36 ends in a double-baffle muzzle brake;
         no armament table in the repo records it, and the tank model names no brake node")),
 )

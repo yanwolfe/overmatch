@@ -150,6 +150,7 @@ fn on_click(
     click: On<Click>,
     mut clips: ResMut<Clips>,
     mut rng: ResMut<ViewRng>,
+    time: Res<Time>,
     mut commands: Commands,
 ) {
     commands.spawn((
@@ -157,6 +158,7 @@ fn on_click(
         SamplePlayer::new(clips.click.next(&mut rng))
             .with_volume(Volume::Decibels(mix().click_level_db.0)),
         PlaybackSettings::default().with_speed(click.pitch.into()),
+        graph::starting_at(time.elapsed_secs()),
     ));
 }
 

@@ -44,3 +44,27 @@ impl MuzzleBlast {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A blast is what the shell, and the barrel with it, left of the powder: a faster shell from the
+    /// same charge sounds quieter. A mutant that takes the powder for the blast fails.
+    #[test]
+    fn a_blast_is_what_the_shell_left_of_the_powder() {
+        let laws = PhysicalLaws::shipped();
+        // Fixture: 2 kg of powder behind 10 kg at 600 m/s, which is 1.8 MJ.
+        let shell = MuzzleEnergy::of(10.0, 600.0).unwrap();
+        let took_j = 1.8e6 * (1.0 + laws.propellant_lost_share);
+        let left_j = 2.0 * laws.propellant_energy_j_per_kg - took_j;
+        for (shape, brake) in [
+            (MuzzleShape::MuzzleBrake, true),
+            (MuzzleShape::FlashHider, false),
+        ] {
+            let blast = MuzzleBlast::of(2.0, shell, shape).unwrap();
+            assert!((blast.energy_j / left_j - 1.0).abs() < 1e-5, "{blast:?}");
+            assert_eq!(blast.brake, brake);
+        }
+    }
+}

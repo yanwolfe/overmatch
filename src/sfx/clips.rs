@@ -1,7 +1,6 @@
 //! The game's recordings, by what they are of.
 //!
-//! Most may be played by the game and passed on by nobody, so this repository holds their register
-//! alone (`assets/sfx/clips.ron`). A person's run reads them out of `assets/sound.pack`, which
+//! This repository holds their register alone (`assets/sfx/clips.ron`). A person's run reads them out of `assets/sound.pack`, which
 //! `scripts/sound-pack` fetches, and stops while loading when that is missing or another. A run
 //! nobody sits at ([`Unattended`]) opens no sound device and needs no pack: its every clip is
 //! silence.
@@ -25,29 +24,22 @@ use crate::vfx::ViewRng;
 const PACK: &str = "sound.pack";
 const FETCHED: &str = "the game's recordings, which scripts/sound-pack fetches";
 
-/// One `T` for each kind of recording.
+/// One `T` for each kind of recording; the register says what each is of.
 #[derive(Resource, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Recordings<T: Send + Sync + 'static> {
-    /// The switch under the player's finger.
     pub click: T,
-    /// The first milliseconds of a shot.
     pub crack: T,
     pub shot_small: T,
     pub shot_middle: T,
     pub shot_big: T,
-    /// What a muzzle brake throws sideways.
     pub slap: T,
-    /// The hull's own low notes under its gun.
     pub hull: T,
-    /// The land answering a shot.
     pub land: T,
     pub run_out: T,
     pub breech_open: T,
     pub case: T,
-    /// What the inside of a hull answers to a knock.
     pub room: T,
-    /// A round going past, faster than sound.
     pub passing: T,
 }
 
@@ -196,7 +188,7 @@ fn unpacked(root: &Path, sha256: &str) -> Vec<(String, Vec<u8>)> {
     let end = (pack.windows(2).position(|pair| pair == b"\n\n")).expect(made);
     let index = str::from_utf8(&pack[..end]).expect(made);
     let mut rest = &pack[end + 2..];
-    (index.lines().skip(1))
+    (index.lines())
         .map(|line| {
             let (name, bytes) = line.split_once(' ').expect(made);
             let (clip, after) = rest.split_at(bytes.parse().expect(made));
@@ -226,7 +218,7 @@ mod tests {
     #[test]
     fn a_pack_gives_back_its_clips() {
         let root = ScratchDir::new("sound-pack");
-        let sha256 = packed(&root, b"OVERMATCH SOUND 1\ncase1 3\nroom1 4\n\nabc\n\nde");
+        let sha256 = packed(&root, b"case1 3\nroom1 4\n\nabc\n\nde");
         assert_eq!(
             unpacked(&root.dir, &sha256),
             [
@@ -242,7 +234,7 @@ mod tests {
     #[should_panic(expected = "run scripts/sound-pack")]
     fn another_versions_pack_is_refused() {
         let root = ScratchDir::new("sound-pack-old");
-        packed(&root, b"OVERMATCH SOUND 1\n\n");
+        packed(&root, b"case1 3\n\nabc");
         unpacked(&root.dir, &register().sha256);
     }
 
@@ -275,9 +267,8 @@ mod tests {
     /// would leave a gun silent at the first shot.
     #[test]
     fn the_loading_screen_waits_for_every_recording() {
-        // Fixture: a recording this repository may hold.
-        let recording = require_file(&asset_root(), "sfx/engine/engine_loop_44hz.ogg", "fixture");
-        let heard = heard_after_loading(&recording);
+        // Fixture: a tenth of a second of a tone.
+        let heard = heard_after_loading(include_bytes!("fixture.ogg"));
         assert!(!heard.is_empty() && heard.iter().all(|heard| *heard));
     }
 

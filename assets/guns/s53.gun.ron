@@ -11,8 +11,9 @@
     ammunition: {
         "85mm_AP": (muzzle_speed: (792.0, Measured("T-34 manual, 1944, S-53 appendix: the
             armour-piercing tracer round's initial speed, 792 m/s")),
-            powder_kg: (2.48, Unknown("CLAIMED: navweaps.com/Weapons/WNRussian_85mm-52_90k.php, the
-            naval gun of the same calibre and speed; a cited charge for this gun would settle it"))),
+            powder_kg: (2.48, Unknown("CLAIMED: ww2data.blogspot.com, Soviet Explosive Ordnance -
+            85mm and 100mm Projectiles, for a 9.21 kg projectile, read in a search excerpt; a cited
+            charge would settle it"))),
         "85mm_HE": (muzzle_speed: (785.0, Measured("T-34 manual, 1944, S-53 appendix: the
             high-explosive round's initial speed, 785 m/s")),
             powder_kg: (2.48, Unknown("no source found; the armour-piercing round's charge. A cited

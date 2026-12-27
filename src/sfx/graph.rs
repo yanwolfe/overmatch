@@ -17,6 +17,7 @@ use firewheel::nodes::svf::{DEFAULT_Q, SvfStereoNode as Filter};
 use super::clips::Clips;
 use super::ear::{Ear, Ringing};
 use super::mix::{Seat, mix};
+use super::output::RATE;
 use super::rounding::RoundingNode;
 use crate::settings::Settings;
 use crate::sight::SightMode;
@@ -57,8 +58,9 @@ impl Layer {
     ];
 
     /// Resolution: how many of it sound at once, a bound on what a frame of sound costs. Past it
-    /// the one that has played longest gives way, by then a tail under all the others. The first
-    /// five hold every gun of a battle, the last three the player's own.
+    /// the one that has played longest gives way ([`starting_at`]), by then a tail under all the
+    /// others. `Hull`, `RunOut`, `Breech` and `Case` are the player's own gun's; the rest hold every
+    /// gun of a battle.
     const fn voices(self) -> usize {
         match self {
             Self::Edge | Self::Passing => 16,
@@ -68,7 +70,6 @@ impl Layer {
         }
     }
 
-    /// dB, and the highest note let through in Hz.
     fn through(self, seat: &Seat) -> (f32, f32) {
         match self {
             Self::Edge | Self::Passing => seat.edge,
@@ -82,7 +83,7 @@ impl Layer {
     }
 }
 
-/// Resolution: clicks at once. A finger does not get ahead of eight; a ninth ends the oldest.
+/// Resolution: clicks at once. A finger does not get ahead of eight.
 const HAND: usize = 8;
 /// Resolution: engine places that stand ready, a full battle's; the pool grows past it by itself,
 /// for an engine that found none would stay silent all match.
@@ -99,7 +100,7 @@ const ROOM_S: f64 = 1.0;
 /// middle of the sound, which can be heard. Every voice of every [`Layer`] starting at once needs
 /// between 512 and 1,024 (MEASURED).
 const CHANGES: usize = 2_048;
-/// As high as the filters go: past hearing, so everything is let through.
+/// Past hearing: everything is let through.
 const OPEN_HZ: f32 = 20_000.0;
 
 /// The nodes that move while the game runs.
@@ -218,7 +219,8 @@ fn build(mut commands: Commands) {
         .spawn((
             SamplerPool(Engines),
             PoolSize(ENGINES..=usize::MAX),
-            sample_effects![in_the_world()],
+            // The law of distance in the open: pressure falls as 1/distance.
+            sample_effects![placed(mix.authored_level_within_m.0, 1.0)],
         ))
         .connect(world);
 
@@ -246,7 +248,7 @@ fn build(mut commands: Commands) {
                 // The library gives a pool its volume only once it has filled it.
                 VolumeNode::default(),
                 PoolSize(voices..=voices),
-                sample_effects![SpatialBasicNode::default(), lowpass(OPEN_HZ)],
+                sample_effects![SpatialBasicNode::default(), dulled(OPEN_HZ)],
             ))
             .id();
         commands.entity(pool).connect(filter);
@@ -279,11 +281,6 @@ pub(super) fn placed(within_m: f32, falls: f32) -> SpatialBasicNode {
     }
 }
 
-/// The law of distance in the open: pressure falls as 1/distance.
-fn in_the_world() -> SpatialBasicNode {
-    placed(mix().authored_level_within_m.0, 1.0)
-}
-
 /// Around the player, wherever the camera is: the recording as it was made, in both its channels.
 pub(super) fn around() -> SpatialBasicNode {
     SpatialBasicNode {
@@ -292,9 +289,20 @@ pub(super) fn around() -> SpatialBasicNode {
     }
 }
 
-/// What a sound far off keeps of its high notes.
+/// What a sound far off keeps of its high notes. The placing node has a filter of its own, half as
+/// steep: a far gun through it hisses.
 pub(super) fn dulled(hz: f32) -> Filter {
-    lowpass(hz.min(OPEN_HZ))
+    Filter {
+        // At once: a voice that glides from its last sound's filter lets the next one's edge through.
+        smooth_seconds: 0.0,
+        ..lowpass(hz.min(OPEN_HZ))
+    }
+}
+
+/// A full pool takes its next voice from the least of its sounds, a free voice counting as 0, and
+/// of equals from the one that has played the *shortest*: so a later start counts for more.
+pub(super) fn starting_at(seconds: f32) -> SamplePriority {
+    SamplePriority(1 + (seconds * 1e3) as i32)
 }
 
 /// The library's linear volume is itself a slider's scale: it squares it into amplitude, so half
@@ -336,6 +344,11 @@ fn furnish_room(
     };
     let recording = recording.get();
     let frames = recording.len_frames() as usize;
+    assert!(
+        frames as f64 <= ROOM_S * f64::from(RATE.get()),
+        "assets/sfx/clips.ron: room: {frames} samples are more than the {ROOM_S} s the echo holds — \
+         cut the recording, or raise ROOM_S"
+    );
     let mut channels = vec![vec![0.0; frames]; recording.num_channels().get()];
     let mut slices: Vec<&mut [f32]> = channels.iter_mut().map(Vec::as_mut_slice).collect();
     recording.fill_buffers(&mut slices, 0..frames, 0);
@@ -362,6 +375,8 @@ fn hurt(
 
 #[cfg(test)]
 mod tests {
+    use firewheel::dsp::volume::amp_to_db;
+
     use super::super::ear::Struck;
     use super::super::studio::{Studio, peak};
     use super::*;
@@ -375,7 +390,7 @@ mod tests {
         let clip = studio.tone(seconds);
         studio.app.world_mut().spawn((
             layer,
-            SamplePlayer::new(clip).with_volume(Volume::Decibels(20.0 * level.log10())),
+            SamplePlayer::new(clip).with_volume(Volume::Decibels(amp_to_db(level))),
             sample_effects![around()],
         ));
     }
@@ -429,19 +444,89 @@ mod tests {
         assert!(loudest <= 1.0, "the volley peaks at {loudest}");
     }
 
-    /// A shot ten times as loud is not cut off flat, and not ten times as loud: the boom under a
-    /// sharp edge stays. A mutant that wires a shot past its rounding fails.
+    /// Loud shots are rounded off: at its ceiling a shot is already bent, not cut, and ten times as
+    /// loud it is hardly louder, so the boom under a sharp edge stays. Mutants: a shot wired past
+    /// its rounding, one that is cut off flat.
     #[test]
     fn a_shot_is_rounded_off_at_its_ceiling() {
+        let heard = |level| {
+            let mut studio = Studio::new(100);
+            sound(&mut studio, Layer::Shot, 4.0, level);
+            studio.roll(SETTLE);
+            peak(&studio.roll(0.1))
+        };
+        let (ceiling, quiet) = (mix().body_rounds_at.0, 0.01);
+        for level in [ceiling, 10.0] {
+            let straight = level * heard(quiet) / quiet;
+            let rounded = ceiling * (straight / ceiling).tanh();
+            // The driven copy of the lows comes on top.
+            let against = heard(level) / rounded;
+            assert!(
+                (0.9..1.2).contains(&against),
+                "{level} is heard {against} times as loud as the ceiling leaves it"
+            );
+        }
+    }
+
+    /// A battle has more guns than voices: the sound that has played longest gives way, by then a
+    /// tail. A mutant that counts them all alike ends the shot just fired and keeps the old tail.
+    #[test]
+    fn the_oldest_sound_gives_way_to_the_newest() {
         let mut studio = Studio::new(100);
-        sound(&mut studio, Layer::Shot, 4.0, 10.0);
-        studio.roll(SETTLE);
-        let ceiling = mix().body_rounds_at.0;
-        let heard = peak(&studio.roll(0.1));
-        // The driven copy of the lows comes on top.
+        let tone = studio.tone(10.0);
+        let mut samples = (studio.app.world_mut()).resource_mut::<Assets<AudioSample>>();
+        let silence = vec![0.0_f32; 10 * RATE.get() as usize];
+        let silence = samples.add(AudioSample::new(vec![silence], RATE));
+        let start = |studio: &mut Studio, clip: &Handle<AudioSample>| {
+            let world = studio.app.world_mut();
+            let now = world.resource::<Time>().elapsed_secs();
+            world.spawn((
+                Layer::Breech,
+                SamplePlayer::new(clip.clone()),
+                starting_at(now),
+                sample_effects![around()],
+            ));
+            studio.roll(0.05);
+        };
+        start(&mut studio, &tone);
+        for _ in 1..Layer::Breech.voices() {
+            start(&mut studio, &silence);
+        }
+        assert!(peak(&studio.roll(0.1)) > 0.01);
+        start(&mut studio, &silence);
+        studio.roll(0.1);
+        assert!(peak(&studio.roll(0.1)) < 1e-4);
+        start(&mut studio, &tone);
+        assert!(peak(&studio.roll(0.1)) > 0.01);
+    }
+
+    /// The edge of a near shot is whole, whichever far gun had the voice before. A mutant whose
+    /// filter glides from one sound to the next dulls it.
+    #[test]
+    fn a_voice_keeps_nothing_of_its_last_sound() {
+        let edge = |after_a_far_one: bool| {
+            let mut studio = Studio::new(100);
+            let play = |studio: &mut Studio, dull_hz| {
+                let clip = studio.note(4_000.0, 0.1);
+                (studio.app.world_mut()).spawn((
+                    Layer::Breech,
+                    SamplePlayer::new(clip),
+                    sample_effects![around(), dulled(dull_hz)],
+                ));
+            };
+            if after_a_far_one {
+                for _ in 0..Layer::Breech.voices() {
+                    play(&mut studio, 100.0);
+                }
+            }
+            studio.roll(0.5);
+            play(&mut studio, OPEN_HZ);
+            peak(&studio.roll(0.03))
+        };
+        let (fresh, reused) = (edge(false), edge(true));
         assert!(
-            (0.9 * ceiling..1.3 * ceiling).contains(&heard),
-            "a shot peaks at {heard}, and {ceiling} is its ceiling"
+            fresh > 0.01 && (reused / fresh - 1.0).abs() < 0.05,
+            "{reused} against {fresh}"
         );
     }
 
@@ -458,8 +543,8 @@ mod tests {
         assert_eq!(peak(&studio.roll(0.1)), 0.0);
     }
 
-    /// Hatch shut, the run-out comes close; head out it is a murmur. A mutant that leaves the seat
-    /// where it was at the start fails.
+    /// Hatch shut, the run-out comes close; head out it is a murmur, as the mix has it. A mutant that
+    /// leaves the seat where it was at the start fails.
     #[test]
     fn the_seat_follows_the_view() {
         let mut studio = Studio::new(100);
@@ -469,7 +554,14 @@ mod tests {
         studio.app.insert_resource(SightMode::Gunner);
         studio.roll(SETTLE);
         let inside = peak(&studio.roll(0.1));
-        assert!(out > 0.0 && inside > 4.0 * out, "{inside} against {out}");
+        let seats = &mix().seats;
+        let nearer_db =
+            seats.of(SightMode::Gunner).run_out.0 - seats.of(SightMode::ThirdPerson).run_out.0;
+        let heard_db = amp_to_db(inside / out);
+        assert!(
+            (heard_db - nearer_db).abs() < 0.5,
+            "{heard_db}, not {nearer_db}"
+        );
     }
 
     /// Inside a hull a knock is answered after it has ended. A mutant whose room never gets its
@@ -496,42 +588,66 @@ mod tests {
         );
     }
 
-    /// A loud shot takes the world from the player's ears, and leaves them their own switches and a
-    /// ringing, which their setting silences.
+    /// A loud shot takes the high notes from the player's ears and leaves them the deep ones, far
+    /// off, the guns' less far; their own switches stay as they were. Mutants: a bus the ear is not
+    /// wired to, the two buses swapped, a filter that never closes.
     #[test]
-    fn a_strike_dulls_the_world_and_spares_the_click() {
-        let after_a_strike = |pool: fn(&mut Studio), ringing| {
+    fn a_strike_takes_the_level_and_the_high_notes() {
+        let lost_db = |hz, play: fn(&mut World, SamplePlayer)| {
             let mut studio = Studio::new(100);
-            studio.app.world_mut().resource_mut::<Settings>().ringing = VolumePercent(ringing);
-            pool(&mut studio);
+            studio.app.world_mut().resource_mut::<Settings>().ringing = VolumePercent(0);
+            let note = studio.note(hz, 8.0);
+            // Quiet, so that nothing on the way rounds it off.
+            let player = SamplePlayer::new(note).with_volume(Volume::Decibels(-20.0));
+            play(studio.app.world_mut(), player);
             studio.roll(SETTLE);
             let before = peak(&studio.roll(0.1));
             let hardest = mix().ear.shuts_at_db.0;
             studio.app.world_mut().trigger(Struck { db: hardest });
             studio.roll(0.5);
-            (before, peak(&studio.roll(0.1)))
+            amp_to_db(before / peak(&studio.roll(0.1)))
         };
-        let engine = |studio: &mut Studio| {
-            let clip = studio.tone(8.0);
-            (studio.app.world_mut()).spawn((Engines, SamplePlayer::new(clip), Transform::IDENTITY));
+        let world = |world: &mut World, player: SamplePlayer| {
+            world.spawn((Engines, player, Transform::IDENTITY));
         };
-        let click = |studio: &mut Studio| {
-            let clip = studio.tone(8.0);
-            (studio.app.world_mut()).spawn((Hand, SamplePlayer::new(clip)));
+        let gun = |world: &mut World, player: SamplePlayer| {
+            world.spawn((Layer::Land, player, sample_effects![around()]));
         };
-        let (before, struck) = after_a_strike(engine, 0);
-        assert!(
-            before > 0.1 && struck < 0.1 * before,
-            "{before}, then {struck}"
-        );
-        let (before, struck) = after_a_strike(click, 0);
-        assert!(
-            (struck / before - 1.0).abs() < 0.05,
-            "{before}, then {struck}"
-        );
-        let (before, rings) = after_a_strike(|_| {}, 100);
-        assert_eq!(before, 0.0);
-        assert!(rings > 0.0 && rings < 0.05, "the ringing peaks at {rings}");
-        assert_eq!(after_a_strike(|_| {}, 0), (0.0, 0.0));
+        let hand = |world: &mut World, player: SamplePlayer| {
+            world.spawn((Hand, player));
+        };
+        let ear = &mix().ear;
+        let (deep, high) = (30.0, 4_000.0);
+        let buses: [(fn(&mut World, SamplePlayer), f32); 2] =
+            [(world, ear.world_drops_db.0), (gun, ear.gun_drops_db.0)];
+        for (bus, drops_db) in buses {
+            let (of_deep, of_high) = (lost_db(deep, bus), lost_db(high, bus));
+            assert!(
+                (of_deep - drops_db).abs() < 1.0,
+                "{of_deep}, not {drops_db}"
+            );
+            assert!(of_high > of_deep + 30.0, "{of_high} against {of_deep}");
+        }
+        for hz in [deep, high] {
+            assert!(lost_db(hz, hand).abs() < 0.2, "a click at {hz} Hz");
+        }
+    }
+
+    /// The ringing comes with the strike, quiet, and its setting silences it.
+    #[test]
+    fn the_ringing_follows_its_setting() {
+        let rings = |percent| {
+            let mut studio = Studio::new(100);
+            studio.app.world_mut().resource_mut::<Settings>().ringing = VolumePercent(percent);
+            studio.roll(SETTLE);
+            assert_eq!(peak(&studio.roll(0.1)), 0.0);
+            let hardest = mix().ear.shuts_at_db.0;
+            studio.app.world_mut().trigger(Struck { db: hardest });
+            studio.roll(0.5);
+            peak(&studio.roll(0.1))
+        };
+        let heard = rings(100);
+        assert!(heard > 0.0 && heard < 0.05, "the ringing peaks at {heard}");
+        assert_eq!(rings(0), 0.0);
     }
 }

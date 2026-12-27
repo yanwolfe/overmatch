@@ -1,9 +1,0 @@
-The one recording this repository holds. All the others are in `clips.ron`, with what each was made from.
-
-  engine/engine_loop_44hz.ogg    -- 48 kHz mono Ogg Vorbis, seamless 3.000 s engine loop, measured
-                                    cylinder-pop rate 44.3 Hz (the filename records it). No tank
-                                    sheet names it: every engine is silent for now.
-                                    TODO(yan): source / author / license
-
-Not shipped: engine/diesel_unedited.ogg, the raw recording the engine loop was cut from, is kept
-out of the repository on purpose -- it is source material, not a game asset.

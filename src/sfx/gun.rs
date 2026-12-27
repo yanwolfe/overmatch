@@ -7,15 +7,18 @@
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use bevy::time::DelayedCommandQueue;
 use bevy_seedling::prelude::{
     AudioSample, PlaybackSettings, SamplePlayer, SpatialListener3D, Volume, sample_effects,
 };
+use firewheel::dsp::volume::{amp_to_db, db_to_amp};
 
 use super::clips::{Clips, Takes};
 use super::ear::{Struck, peak_db};
-use super::graph::{Layer, around, dulled, placed};
+use super::graph::{Layer, around, dulled, placed, starting_at};
 use super::mix::{GunMix, Piece, mix};
 use crate::ballistics::{FireShell, Projectile, STALE_FIRE_TICKS, ShotSource};
+use crate::flow::Flow;
 use crate::kind::Kind;
 use crate::sight::SightMode;
 use crate::sim_tick::SIM_STEP;
@@ -24,7 +27,25 @@ use crate::tank::{Controlled, Muzzle, TankRoot, Weapon, WeaponIndex, controlled_
 use crate::vfx::ViewRng;
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_observer(on_shot).add_systems(Update, pass_by);
+    app.add_observer(on_shot)
+        .add_systems(Update, pass_by)
+        .add_systems(OnExit(Flow::InMatch), fall_silent);
+}
+
+/// A match's guns end with it, those whose sound is still on its way included. Nothing else in the
+/// game delays a command.
+fn fall_silent(
+    mut on_their_way: Query<(Entity, &mut DelayedCommandQueue)>,
+    sounding: Query<Entity, (With<Layer>, With<SamplePlayer>)>,
+    mut commands: Commands,
+) {
+    for (entity, mut delayed) in &mut on_their_way {
+        delayed.queue.silence_drop_warning();
+        commands.entity(entity).despawn();
+    }
+    for entity in &sounding {
+        commands.entity(entity).despawn();
+    }
 }
 
 /// One recording to play, `after_s` from now.
@@ -35,27 +56,6 @@ struct Voice {
     level: f32,
     speed: f32,
     after_s: f32,
-}
-
-impl Voice {
-    fn player(&self) -> impl Bundle {
-        (
-            self.layer,
-            SamplePlayer::new(self.clip.clone())
-                .with_volume(Volume::Decibels(20.0 * self.level.log10())),
-            PlaybackSettings::default().with_speed(self.speed.into()),
-        )
-    }
-
-    /// Around the player, wherever the camera is.
-    fn play(&self, commands: &mut Commands) {
-        let sound = (self.player(), sample_effects![around()]);
-        if self.after_s > 0.0 {
-            commands.delayed().secs(self.after_s).spawn(sound);
-        } else {
-            commands.spawn(sound);
-        }
-    }
 }
 
 /// Where the player hears from, and what they sit in.
@@ -73,27 +73,31 @@ impl Player<'_, '_> {
             .translation()
     }
 
-    fn fired(&self, source: Option<&ShotSource>) -> bool {
-        source.is_some_and(|source| self.tank.contains(source.tank))
+    fn fired(&self, source: &ShotSource) -> bool {
+        self.tank.contains(source.tank)
     }
 
     /// What a peak that arrives at their ears has lost to the steel around them.
     fn hull_db(&self) -> f32 {
-        match (*self.view, controlled_one(self.tank.single())) {
-            (SightMode::Gunner, Some((_, kind, _))) => kind.sheet().hull_keeps_out_db.0,
-            _ => 0.0,
+        match *self.view {
+            SightMode::ThirdPerson => 0.0,
+            // Between two tanks there is no steel around anyone.
+            SightMode::Gunner => controlled_one(self.tank.single())
+                .map_or(0.0, |(_, kind, _)| kind.sheet().hull_keeps_out_db.0),
         }
     }
 }
 
-/// The takes, and the chance in each.
+/// What plays the takes, and the chance in each.
 #[derive(SystemParam)]
-struct Hands<'w> {
+struct Hands<'w, 's> {
     clips: ResMut<'w, Clips>,
     rng: ResMut<'w, ViewRng>,
+    time: Res<'w, Time>,
+    commands: Commands<'w, 's>,
 }
 
-impl Hands<'_> {
+impl Hands<'_, '_> {
     fn voice(
         &mut self,
         layer: Layer,
@@ -107,6 +111,21 @@ impl Hands<'_> {
             level: piece.level(size),
             speed: piece.speed(size, self.rng.range(-1.0, 1.0)),
             after_s: 0.0,
+        }
+    }
+
+    fn play(&mut self, voice: Voice, place: impl Bundle) {
+        let sound = (
+            voice.layer,
+            SamplePlayer::new(voice.clip).with_volume(Volume::Decibels(amp_to_db(voice.level))),
+            PlaybackSettings::default().with_speed(voice.speed.into()),
+            starting_at(self.time.elapsed_secs() + voice.after_s),
+            place,
+        );
+        if voice.after_s > 0.0 {
+            self.commands.delayed().secs(voice.after_s).spawn(sound);
+        } else {
+            self.commands.spawn(sound);
         }
     }
 }
@@ -140,8 +159,8 @@ impl Gun {
             let slap = law.slap.0;
             voices.push(hands.voice(Layer::Edge, |clips| &mut clips.slap, slap, self.size));
         }
-        let (small, middle, big) = law.shot_sizes.0;
-        let [of_small, of_middle, of_big] = shares(self.size, [small, middle, big]);
+        let sizes @ [small, middle, big] = law.shot_sizes.0;
+        let [of_small, of_middle, of_big] = shares(self.size, sizes);
         let bodies: [(f32, f32, fn(&mut Clips) -> &mut Takes); 3] = [
             (of_small, small, |clips| &mut clips.shot_small),
             (of_middle, middle, |clips| &mut clips.shot_middle),
@@ -163,8 +182,9 @@ impl Gun {
         voices
     }
 
-    /// What only its own crew hear, of a gun that is back in battery after `back_s`: its
-    /// semi-automatic breech is thrown open there, and the case out of it.
+    /// What only its own crew hear, of a gun that is back in battery after `back_s`: its breech is
+    /// thrown open there, and the case out of it. Every single-shot gun of the game has the
+    /// semi-automatic breech that does it, and a whole brass case.
     fn at_the_breech(&self, back_s: f32, law: &GunMix, hands: &mut Hands) -> [Voice; 3] {
         let mut runs = hands.voice(
             Layer::RunOut,
@@ -203,66 +223,70 @@ fn on_shot(
     player: Player,
     weapons: Query<(&Weapon, &WeaponIndex, &TankRoot), With<Muzzle>>,
     mut hands: Hands,
-    mut commands: Commands,
 ) {
-    if fire.mechanism == FireMechanism::Automatic {
+    // News this old brings no flash either: its sound would be a second gun.
+    if fire.mechanism == FireMechanism::Automatic || fire.catch_up_ticks > STALE_FIRE_TICKS {
         return;
     }
     let law = &mix().gun;
     let gun = Gun::of(&fire, law);
-    if let Some(source) = fire.shooter.filter(|source| player.fired(Some(source))) {
-        for voice in gun.report(law, &mut hands) {
-            voice.play(&mut commands);
+    let report = gun.report(law, &mut hands);
+    let struck = |ears: Vec3| Struck {
+        db: peak_db(
+            fire.blast,
+            fire.direction,
+            ears - fire.origin,
+            player.hull_db(),
+        ),
+    };
+    let Some(source) = fire.shooter.filter(|source| player.fired(source)) else {
+        let distance_m = fire.origin.distance(player.ears());
+        let told_after_s = fire.catch_up_ticks as f32 * SIM_STEP.dt();
+        let arrives_s = (distance_m / law.sound_speed_mps.0 - told_after_s).max(0.0);
+        for mut voice in report {
+            voice.after_s += arrives_s;
+            let place = (
+                Transform::from_translation(fire.origin),
+                sample_effects![
+                    placed(mix().authored_level_within_m.0, law.far_falls.0),
+                    dulled(law.far_dulls_hz_m.0 / distance_m)
+                ],
+            );
+            hands.play(voice, place);
         }
-        (hands.voice(Layer::Hull, |clips| &mut clips.hull, law.hull.0, gun.size))
-            .play(&mut commands);
-        let (weapon, ..) = (weapons.iter())
-            .find(|(_, slot, tank)| slot.0 == source.weapon && tank.0 == source.tank)
-            .expect("the player's own tank holds the weapon it fired");
-        if let Some(back_s) = (weapon.recoil.as_ref()).and_then(RecoilSpec::back_after_s) {
-            for voice in gun.at_the_breech(back_s, law, &mut hands) {
-                voice.play(&mut commands);
-            }
-        }
-        let (_, _, hull) = (player.tank.get(source.tank)).expect("it fired this shot");
-        // The crew sit about the middle of their tank.
-        let distance_m = fire.origin.distance(hull.translation());
-        commands.trigger(Struck {
-            db: peak_db(gun.size, fire.blast, distance_m, player.hull_db()),
-        });
+        let mut later = hands.commands.delayed();
+        later.secs(arrives_s).trigger(struck(player.ears()));
         return;
-    }
+    };
 
-    // Its sound went past long ago: played now, it would be a second gun.
-    if fire.catch_up_ticks > STALE_FIRE_TICKS {
-        return;
-    }
-    let distance_m = fire.origin.distance(player.ears());
-    let told_after_s = fire.catch_up_ticks as f32 * SIM_STEP.dt();
-    let arrives_s = (distance_m / law.sound_speed_mps.0 - told_after_s).max(0.0);
-    let mut later = commands.delayed();
-    let mut arriving = later.secs(arrives_s);
-    for voice in gun.report(law, &mut hands) {
-        arriving.spawn((
-            voice.player(),
-            Transform::from_translation(fire.origin),
-            sample_effects![
-                placed(mix().authored_level_within_m.0, law.far_falls.0),
-                dulled(law.far_dulls_hz_m.0 / distance_m)
-            ],
-        ));
-    }
-    arriving.trigger(Struck {
-        db: peak_db(gun.size, fire.blast, distance_m, player.hull_db()),
+    let hull = hands.voice(Layer::Hull, |clips| &mut clips.hull, law.hull.0, gun.size);
+    let (weapon, ..) = (weapons.iter())
+        .find(|(_, slot, tank)| slot.0 == source.weapon && tank.0 == source.tank)
+        .expect("the player's own tank holds the weapon it fired");
+    // A fixed barrel has no run-out to hear, nor the breech that a run-out opens.
+    let back_s = (weapon.recoil.as_ref()).map(|recoil: &RecoilSpec| {
+        (recoil.back_after_s())
+            .expect("a sheet whose spring never brings the barrel home is refused")
     });
+    let breech = back_s.map(|back_s| gun.at_the_breech(back_s, law, &mut hands));
+    for voice in (report.into_iter().chain([hull])).chain(breech.into_iter().flatten()) {
+        hands.play(voice, sample_effects![around()]);
+    }
+    let (.., tank) = (player.tank.get(source.tank)).expect("it fired this shot");
+    // The crew sit about the middle of their tank.
+    hands.commands.trigger(struck(tank.translation()));
 }
 
-/// A round on its way to pass the player's ears.
+/// A round on its way to pass the player's ears, and where it was heading a frame ago.
 #[derive(Component)]
-struct Nearing;
+struct Nearing(Dir3);
 
-/// Resolution: past this a crack is 20 dB under a near one, lost in any battle, and costs a voice.
-const PASSING_HEARD_WITHIN_M: f32 = 130.0;
+/// Resolution: radians. No round falls or slows into this much of a turn within a frame, and a
+/// glance off a plate turns it farther.
+const GLANCED: f32 = 0.01;
+
+/// Resolution: this far under a near one a crack is lost in any battle, and costs a voice.
+const CRACK_LOST_DB: f32 = -20.0;
 
 /// A round faster than sound drags a cone of pressure behind it, heard as it sweeps over the ear: a
 /// crack, ahead of the gun's own boom. What an ear beside the path hears left the round before it
@@ -274,50 +298,46 @@ fn pass_by(
         &Projectile,
         &Transform,
         Option<&ShotSource>,
-        Has<Nearing>,
+        Option<&Nearing>,
     )>,
     player: Player,
     mut hands: Hands,
-    mut commands: Commands,
 ) {
     let law = &mix().gun;
     for (entity, round, place, source, nearing) in &rounds {
-        if player.fired(source) {
+        if source.is_some_and(|source| player.fired(source)) {
             continue;
         }
-        let Some(heard) = Crack::of(
-            place.translation,
-            place.forward(),
-            round.speed(),
-            player.ears(),
-            law.sound_speed_mps.0,
-        ) else {
+        let (heading, sound) = (place.forward(), law.sound_speed_mps.0);
+        let ears = player.ears();
+        let Some(heard) = Crack::of(place.translation, heading, round.speed(), ears, sound) else {
             continue;
         };
-        match (nearing, heard.left_s_ago < 0.0) {
-            (false, true) => {
-                commands.entity(entity).insert(Nearing);
-            }
-            (true, false) => {
-                commands.entity(entity).remove::<Nearing>();
-                if heard.distance_m > PASSING_HEARD_WITHIN_M {
-                    continue;
-                }
-                let crack = hands.voice(
-                    Layer::Passing,
-                    |clips| &mut clips.passing,
-                    law.passing.0,
-                    round.caliber() / law.bore_m.0,
-                );
-                let after_s = heard.distance_m / law.sound_speed_mps.0 - heard.left_s_ago;
-                (commands.delayed().secs(after_s.max(0.0))).spawn((
-                    crack.player(),
-                    Transform::from_translation(heard.from),
-                    sample_effects![placed(law.passing_within_m.0, law.passing_falls.0)],
-                ));
-            }
-            _ => {}
+        if heard.left_s_ago < 0.0 {
+            hands.commands.entity(entity).insert(Nearing(heading));
+            continue;
         }
+        let Some(Nearing(was)) = nearing else {
+            continue;
+        };
+        hands.commands.entity(entity).remove::<Nearing>();
+        let falls = (heard.distance_m / law.passing_within_m.0).powf(-law.passing_falls.0);
+        // One that has just glanced off never flew the path that its new heading draws behind it.
+        if was.distance(*heading) > GLANCED || falls < db_to_amp(CRACK_LOST_DB) {
+            continue;
+        }
+        let mut crack = hands.voice(
+            Layer::Passing,
+            |clips| &mut clips.passing,
+            law.passing.0,
+            round.caliber() / law.bore_m.0,
+        );
+        crack.after_s = (heard.distance_m / sound - heard.left_s_ago).max(0.0);
+        let place = (
+            Transform::from_translation(heard.from),
+            sample_effects![placed(law.passing_within_m.0, law.passing_falls.0)],
+        );
+        hands.play(crack, place);
     }
 }
 
@@ -351,13 +371,19 @@ impl Crack {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{HashMap, HashSet};
+
+    use super::super::ear::Ear;
     use super::super::studio::{Studio, peak, peaks};
     use super::*;
+    use crate::ballistics::march_tests::{FIXTURE_88, fixture_round};
     use crate::battle_mode::Lineup;
+    use crate::guns::MuzzleBlast;
+    use crate::rounds::Round;
 
-    /// A tank of the first shipped kind stands at the origin, the player's own if `own`, and fires
-    /// its first single-shot weapon from `muzzle`, `late` ticks ago.
-    fn fire(studio: &mut Studio, own: bool, muzzle: Vec3, late: u32) {
+    /// A tank of the first shipped kind at the origin, the player's own if `own`; and of its first
+    /// gun that runs back, a round and the spring.
+    fn tank(studio: &mut Studio, own: bool) -> (Entity, Round, RecoilSpec) {
         let world = studio.app.world_mut();
         let kind = (world.resource::<Lineup>().kinds())
             .next()
@@ -368,46 +394,59 @@ mod tests {
             .map(|(name, spec)| Weapon::of_sheet(sheet, name, spec).unwrap())
             .find(|weapon| weapon.recoil.is_some())
             .expect("a shipped tank has a gun that runs back");
-        let round = weapon.rounds[0].round;
+        let (round, spring) = (weapon.rounds[0].round, weapon.recoil.unwrap());
         let tank = world.spawn((kind, GlobalTransform::IDENTITY)).id();
         if own {
             world.entity_mut(tank).insert(Controlled);
         }
         world.spawn((Muzzle, WeaponIndex(0), TankRoot(tank), weapon));
-        world.trigger(FireShell {
-            catch_up_ticks: late,
-            ..FireShell::of_round(
-                &round,
-                muzzle,
-                muzzle,
-                Dir3::NEG_Z,
-                FireMechanism::Single,
-                false,
-                Some(ShotSource {
-                    tank,
-                    weapon: 0,
-                    round: 0,
-                }),
-                None,
-            )
-        });
+        (tank, round, spring)
+    }
+
+    /// That tank fires from `muzzle` along -Z, with `change` made to the shot. The gun's spring.
+    fn fire(
+        studio: &mut Studio,
+        own: bool,
+        muzzle: Vec3,
+        change: impl FnOnce(&mut FireShell),
+    ) -> RecoilSpec {
+        let (tank, round, spring) = tank(studio, own);
+        let mut shot = FireShell::of_round(
+            &round,
+            muzzle,
+            muzzle,
+            Dir3::NEG_Z,
+            FireMechanism::Single,
+            false,
+            Some(ShotSource {
+                tank,
+                weapon: 0,
+                round: 0,
+            }),
+            None,
+        );
+        change(&mut shot);
+        studio.app.world_mut().trigger(shot);
+        spring
     }
 
     /// A player turns toward the gun they hear: it stands where its muzzle is. A shot told of too
-    /// late is not played at all, for it would be a second gun. Mutants: a report placed at the
-    /// listener, ears swapped, a stale one played.
+    /// late is not played at all, the own one's neither, for it would be a second gun. Mutants: a
+    /// report placed at the listener, ears swapped, a stale one played.
     #[test]
     fn a_shot_is_heard_from_its_muzzle_or_not_at_all() {
-        let heard = |origin, late| {
+        let heard = |own, origin, late| {
             let mut studio = Studio::sounding(100);
-            fire(&mut studio, false, origin, late);
+            fire(&mut studio, own, origin, |shot| shot.catch_up_ticks = late);
             peaks(&studio.roll(0.5))
         };
-        let [near, far] = heard(Vec3::NEG_X * 30.0, 0);
+        let [near, far] = heard(false, Vec3::NEG_X * 30.0, 0);
         assert!(near > far && far > 0.0, "at the left: {near}, {far}");
-        let [far, near] = heard(Vec3::X * 30.0, 0);
+        let [far, near] = heard(false, Vec3::X * 30.0, 0);
         assert!(near > far && far > 0.0, "at the right: {far}, {near}");
-        assert_eq!(heard(Vec3::X * 30.0, STALE_FIRE_TICKS + 1), [0.0; 2]);
+        for own in [false, true] {
+            assert_eq!(heard(own, Vec3::X * 30.0, STALE_FIRE_TICKS + 1), [0.0; 2]);
+        }
     }
 
     /// Players tell a far gun's distance by its boom, which comes after its flash; the time the
@@ -420,28 +459,189 @@ mod tests {
         let late = 4;
         let left_s = 1.0 - f32::from(late as u16) * SIM_STEP.dt();
         let mut studio = Studio::sounding(100);
-        fire(&mut studio, false, Vec3::NEG_Z * sound, late);
+        fire(&mut studio, false, Vec3::NEG_Z * sound, |shot| {
+            shot.catch_up_ticks = late;
+        });
         assert_eq!(peak(&studio.roll(left_s - 0.05)), 0.0);
         assert!(peak(&studio.roll(0.15)) > 0.0);
     }
 
-    /// The player's own gun: heard at once, alike in both ears wherever the muzzle is, and its
-    /// breech and its case after the barrel is back; another's breech is not heard at all.
+    /// The own shot strikes the player's ears at once, through their hull with the hatch shut;
+    /// another's when its sound arrives. Mutants: ears struck with a far gun's flash, a hull that
+    /// keeps nothing out, one that is there for a head out of the hatch too.
+    #[test]
+    fn a_shot_strikes_the_ear_as_it_is_heard() {
+        let lost = |studio: &Studio| -studio.app.world().resource::<Ear>().left().world_db;
+        let own = |view| {
+            let mut studio = Studio::sounding(0);
+            studio.app.insert_resource(view);
+            fire(&mut studio, true, Vec3::NEG_Z * 10.0, |_| {});
+            studio.roll(0.01);
+            let mut kinds = (studio.app.world_mut()).query_filtered::<&Kind, With<Controlled>>();
+            let kind = kinds.single(studio.app.world()).unwrap();
+            (lost(&studio), kind.sheet().hull_keeps_out_db.0)
+        };
+        let ((out, _), (inside, hull_db)) = (own(SightMode::ThirdPerson), own(SightMode::Gunner));
+        // Loudness as heard halves with every 10 dB.
+        let through = (-hull_db / 10.0).exp2();
+        assert!(
+            out > 0.0 && (inside / out - through).abs() < 0.01,
+            "{inside} against {out}, through {hull_db} dB"
+        );
+
+        let sound = mix().gun.sound_speed_mps.0;
+        let mut studio = Studio::sounding(0);
+        fire(&mut studio, false, Vec3::NEG_Z * 0.5 * sound, |_| {});
+        studio.roll(0.4);
+        assert_eq!(lost(&studio), 0.0);
+        studio.roll(0.15);
+        assert!(lost(&studio) > 0.0);
+    }
+
+    /// The player's own gun: heard at once, alike in both ears wherever the muzzle is; its breech
+    /// opens when the barrel they see is home, and its case lands after. Another's is not heard at
+    /// all.
     #[test]
     fn the_breech_and_the_case_are_the_own_guns_alone() {
-        let voices = |own| {
+        let first_heard = |own| {
             let mut studio = Studio::sounding(100);
-            fire(&mut studio, own, Vec3::NEG_X * 5.0, 0);
-            let mut layers = Vec::new();
-            for _ in 0..80 {
+            let spring = fire(&mut studio, own, Vec3::NEG_X * 5.0, |_| {});
+            let elapsed = |studio: &Studio| studio.app.world().resource::<Time>().elapsed_secs();
+            let fired = elapsed(&studio);
+            let ears = peaks(&studio.roll(0.2));
+            let mut first = HashMap::new();
+            for _ in 0..40 {
+                studio.roll(0.01);
+                let after_s = elapsed(&studio) - fired;
+                let world = studio.app.world_mut();
+                for layer in world.query::<&Layer>().iter(world) {
+                    first.entry(*layer).or_insert(after_s);
+                }
+            }
+            (ears, first, spring.back_after_s().unwrap())
+        };
+        let ([left, right], first, home_s) = first_heard(true);
+        assert!(
+            left > 0.0 && (left / right - 1.0).abs() < 1e-3,
+            "{left}, {right}"
+        );
+        assert!(first.contains_key(&Layer::Hull) && first.contains_key(&Layer::RunOut));
+        for (layer, due_s) in [
+            (Layer::Breech, home_s),
+            (Layer::Case, home_s + mix().gun.case_lands_after_s.0),
+        ] {
+            // Within a frame of the studio's, 21 ms.
+            let late_s = first[&layer] - due_s;
+            assert!((-1e-3..0.023).contains(&late_s), "{layer:?}: {late_s}");
+        }
+        let (_, others, _) = first_heard(false);
+        for layer in [Layer::Hull, Layer::RunOut, Layer::Breech, Layer::Case] {
+            assert!(!others.contains_key(&layer), "{layer:?}");
+        }
+    }
+
+    /// Players tell guns apart by ear: each size of gun has its own recording for a body, a brake
+    /// its slap, and a machine gun is silent. Mutants: two recordings swapped, a slap for every gun.
+    #[test]
+    fn a_gun_sounds_by_its_size_and_its_brake() {
+        let pieces = |change: &dyn Fn(&mut FireShell)| {
+            let mut studio = Studio::new(0);
+            let mut files = HashMap::new();
+            let clips = Clips::of(|name| {
+                let clip = studio.tone(0.5);
+                let file = name.trim_end_matches(char::is_numeric).to_owned();
+                files.insert(clip.id(), file);
+                clip
+            });
+            let pieces: HashMap<_, _> = [
+                ("edge", &clips.crack),
+                ("slap", &clips.slap),
+                ("small", &clips.shot_small),
+                ("middle", &clips.shot_middle),
+                ("big", &clips.shot_big),
+                ("land", &clips.land),
+            ]
+            .map(|(piece, takes)| (files[&takes.first().id()].clone(), piece))
+            .into();
+            studio.app.insert_resource(clips);
+            fire(&mut studio, false, Vec3::NEG_Z * 10.0, change);
+            studio.roll(0.1);
+            let world = studio.app.world_mut();
+            let mut sounding = world.query_filtered::<&SamplePlayer, With<Layer>>();
+            (sounding.iter(world))
+                .map(|player| pieces[&files[&player.sample.id()]])
+                .collect::<HashSet<_>>()
+        };
+        let law = &mix().gun;
+        for (size, body) in (law.shot_sizes.0.into_iter()).zip(["small", "middle", "big"]) {
+            let energy_j = law.blast_j.0 * size.powi(3);
+            let of = |brake| pieces(&move |shot| shot.blast = MuzzleBlast { energy_j, brake });
+            assert_eq!(of(false), HashSet::from(["edge", body, "land"]));
+            assert_eq!(of(true), HashSet::from(["edge", "slap", body, "land"]));
+        }
+        assert!(pieces(&|shot| shot.mechanism = FireMechanism::Automatic).is_empty());
+    }
+
+    /// Another's round cracks once as it passes the player; their own does not, and neither does one
+    /// that a plate turned back before it came by. Mutants: the own round heard, a crack drawn along
+    /// the path a round took only after its glance.
+    #[test]
+    fn a_round_cracks_once_as_it_passes() {
+        let cracks = |own, glances: bool| {
+            let mut studio = Studio::sounding(0);
+            let (tank, ..) = tank(&mut studio, own);
+            // Fixture: from 60 m behind the player along -Z, 6 m beside them.
+            let velocity = Vec3::NEG_Z * 800.0;
+            let round = (studio.app.world_mut())
+                .spawn((
+                    fixture_round(FIXTURE_88, velocity),
+                    Transform::from_xyz(6.0, 0.0, 60.0),
+                    ShotSource {
+                        tank,
+                        weapon: 0,
+                        round: 0,
+                    },
+                ))
+                .id();
+            let mut heard = HashSet::new();
+            for _ in 0..20 {
                 studio.roll(0.01);
                 let world = studio.app.world_mut();
-                layers.extend(world.query::<&Layer>().iter(world).copied());
+                for (voice, layer) in world.query::<(Entity, &Layer)>().iter(world) {
+                    assert_eq!(*layer, Layer::Passing);
+                    heard.insert(voice);
+                }
+                let dt = world.resource::<Time>().delta_secs();
+                let mut place = world.get_mut::<Transform>(round).unwrap();
+                if glances && place.translation.z < 30.0 {
+                    place.look_to(Vec3::Z, Vec3::Y);
+                }
+                let step = place.forward() * velocity.length() * dt;
+                place.translation += step;
             }
-            [Layer::Hull, Layer::Breech, Layer::Case].map(|layer| layers.contains(&layer))
+            heard.len()
         };
-        assert_eq!(voices(true), [true; 3]);
-        assert_eq!(voices(false), [false; 3]);
+        assert_eq!(cracks(false, false), 1);
+        assert_eq!(cracks(true, false), 0);
+        assert_eq!(cracks(false, true), 0);
+    }
+
+    /// Back in the garage the battle is over: what sounds of it ends, and a gun whose sound is still
+    /// on its way is never heard.
+    #[test]
+    fn a_matchs_guns_end_with_it() {
+        let mut studio = Studio::sounding(100);
+        let sound = mix().gun.sound_speed_mps.0;
+        for away_s in [0.0, 0.5] {
+            fire(&mut studio, false, Vec3::NEG_Z * away_s * sound, |_| {});
+        }
+        assert!(peak(&studio.roll(0.2)) > 0.0);
+        studio.app.world_mut().run_schedule(OnExit(Flow::InMatch));
+        studio.roll(0.2);
+        // The filters' own tails are far below hearing by then.
+        assert!(peak(&studio.roll(1.0)) < 1e-4);
+        let ear = studio.app.world().resource::<Ear>();
+        assert_eq!(*ear, Ear::default());
     }
 
     /// Each recording is heard alone in a gun of its own size, two share a gun between them, and no

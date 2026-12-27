@@ -657,7 +657,7 @@ jobs:
       # Before the build, for the reason the action gives. A tag cut before the recordings left this
       # repository carries its own.
       - uses: ./.github/actions/sound-pack
-        if: hashFiles('.github/actions/sound-pack/action.yml') != ''
+        if: hashFiles('assets/sfx/clips.ron') != ''
         with:
           key: ${{ secrets.OVERMATCH_ART_READ_KEY }}
 

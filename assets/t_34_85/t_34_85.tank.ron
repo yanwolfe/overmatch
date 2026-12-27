@@ -34,8 +34,7 @@ TankSpec(
         requires: [Gunner],
     ),
     commander: (field_deg: (45.0, Taste("commander view: a naked-eye frame that holds the own tank with ground on both sides of it")), requires: [Commander]),
-    // Decibels a shut hull takes off a shot's peak at the crew's ears.
-    hull_keeps_out_db: (18.0, Unknown("a guess between the 18 and 25 dB armoured vehicles are said to give; a level measured inside and outside a preserved tank would settle it")),
+    hull_keeps_out_db: (18.0, Unknown("a guess: armoured vehicles are said to keep out 18 to 25 dB, and this hull's 45 mm plates are thin; a level measured inside and outside a preserved tank would settle it")),
     track: (
         // MEASURED: 1949 manual p. 15, 2,450 mm between the tracks' centres.
         pin_plane_x: (left: -1.225, right: 1.225),

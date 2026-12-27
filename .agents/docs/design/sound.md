@@ -37,14 +37,13 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 
 - Blast = 3.8 MJ per kg of powder, less 1.2 times the shell's energy. Size = cube root, 1 at the T-34-85's gun.
 - Gives 0.41 at 37 mm, about 1 at 75, 85 and 88 mm, 1.4 at 120 and 122 mm, 1.5 at 152 mm. DERIVED.
-- The game's own rounds, as the gun files have them: 85 mm 2.48 kg, 88 mm 2.5 kg and 2.85 kg for the tungsten-cored round. No source names the high-explosive rounds' charges: they carry the armour-piercing ones'.
-- Powder weights found: [75 mm, 2.41 kg](https://en.wikipedia.org/wiki/KwK_40), [88 mm, 2.5 kg](https://en.wikipedia.org/wiki/8.8_cm_KwK_36), [85 mm, 2.48 kg](https://ww2data.blogspot.com/2015/09/soviet-explosive-ordnance-85mm-and.html). All second hand, read in search excerpts. The 37, 120, 122 and 152 mm are guesses.
+- The gun files hold each round's powder and where it was read. For guns the game does not have: [75 mm, 2.41 kg](https://en.wikipedia.org/wiki/KwK_40), read in a search excerpt; the 37, 120, 122 and 152 mm are guesses.
 - The spread between guns is widened by a power of 1.4: a taste, named as such.
 - Inside, the hull has its own low notes whichever gun fires, and does not ring: struck steel in that layer sounded like a bell and was taken out.
 - Hiss belongs to the first moment of the blast and dies with it. Any hiss that arrives later reads as a separate sound.
-- Recoil: the T-34-85's gun slides [280 to 320 mm](https://firearmcentral.fandom.com/wiki/ZiS-S-53), the Merkava 3's [300 mm](https://en.wikipedia.org/wiki/IMI_120_mm_gun); both are pushed back by gas. The Tiger's is assumed to be. The game hears the run-out its own barrel makes: 0.49 s for both main guns (DERIVED from the recoil springs in the tank sheets), where the page guessed 0.60 and 0.65 s.
+- Recoil: the T-34-85's gun slides [280 to 320 mm](https://firearmcentral.fandom.com/wiki/ZiS-S-53), the Merkava 3's [300 mm](https://en.wikipedia.org/wiki/IMI_120_mm_gun); both are pushed back by gas. The Tiger's is assumed to be. The game hears the run-out its own barrel makes: 0.53 s for both main guns (DERIVED from the recoil springs in the tank sheets), where the page guessed 0.60 and 0.65 s.
 - Passing round: peak by Whitham's formula, about 160 dB for an 88 mm at 6 m (DERIVED). From 800 m the 85 mm's boom follows its crack by 1.3 s (DERIVED), so the gap tells a player how far off the gun is.
-- At the ear the level starts from 165.5 dB for a [105 mm gun with hatches open](https://apps.dtic.mil/sti/tr/pdf/AD0627820.pdf) (search excerpt). Hulls keep out 18 to 25 dB: guesses, 18 for the T-34-85 and 20 for the Tiger.
+- At the ear the level starts from 165.5 dB for a [105 mm gun with hatches open](https://apps.dtic.mil/sti/tr/pdf/AD0627820.pdf) (search excerpt). Hulls are said to keep out 18 to 25 dB; the tank sheets hold a guess for each. A muzzle brake is louder beside its gun and behind it, not in front.
 
 ## After a shot
 
@@ -100,7 +99,6 @@ Next step for this part: the missing pieces go on the sound page first, for the 
 
 - **Use [bevy_seedling 0.9.0](https://docs.rs/bevy_seedling/0.9.0/bevy_seedling/) in place of Bevy's own audio.** It is made for [Bevy 0.20 on Firewheel 0.15](https://github.com/CorvusPrudens/bevy_seedling/releases/tag/v0.9.0). It has groups, sends, effects per sound, places in 3D and custom nodes, and Firewheel has an [echo node, filters and a sampler](https://docs.rs/firewheel-nodes/0.15.0/firewheel_nodes/). Firewheel is [planned to become Bevy's own default](https://github.com/BillyDM/Firewheel), so this goes the engine's way. Its device part is replaced by `src/sfx/output.rs`.
 - **Two nodes of our own**, straight from the page: the engine and tracks (`dsp.js`: bangs, links, the hull's two notes) and the soft rounding of loud shots. The ear, the seats, the room's answer and the final limiter are the library's volumes, filters, echo and limiter.
-- The rounding does not oversample. MEASURED on the shots' own clips: what it folds back lies 20 dB or more under the shot in every band, against one that runs 16 times as fine.
 - The [echo node](https://docs.rs/firewheel-nodes/0.15.0/src/firewheel_nodes/convolution.rs.html) takes echoes up to 4 s by default (ours run 2.6 s), gives the echo alone, and fades out and in when the echo is swapped. Three places mixed by share therefore means three nodes with a level each. It works in blocks of 1,024 samples, 21 ms at 48 kHz (DERIVED).
 - MEASURED in a throwaway hosted build on Windows, Linux and macOS: an echo is not late (0 samples), but a pool made by its own first sound loses that sound's send, so every pool stands before play; swapping an echo dips it 13 dB for 25 ms. Forty plain sounds cost 0.1 ms of a 10.7 ms block on macOS. Twenty-four placed by the shape of the head and three echoes besides cost 2.2 to 6.1 ms on average and up to 9.5 ms on Windows, 25 ms on a hosted Mac: so that placing is for the nearest few only.
 - Rejected: one mixer of our own behind Bevy's `Decodable`. It would work, but we would write and keep the groups, sends, echo and resampling ourselves.
@@ -108,8 +106,8 @@ Next step for this part: the missing pieces go on the sound page first, for the 
 
 Order of work, each ending in a build the owner can play:
 
-1. **The new sound engine**, playing what the game played before (the click and the guns' reports), with a volume setting. Built.
-2. **The gun and the ear:** shot layers, run-out, breech, case, the mute, and a setting for the ringing; other tanks' guns by the same law, late, duller and quieter by their distance; rounds passing you. Replaces the click and the five 88 mm shots, which had no known source. Built. (The far guns and the passing round stood in step 4 at first. One law for every gun is simpler than two, and without it others' guns would have kept the old shots.)
+1. **The new sound engine**, playing what the game played before (the click and the guns' reports), with a volume setting.
+2. **The gun and the ear:** shot layers, run-out, breech, case, the mute, and a setting for the ringing; other tanks' guns by the same law, late, duller and quieter by their distance; rounds passing you. Replaces the click and the five 88 mm shots, which had no known source. The far guns and the passing round belong here, not with the turret: one law for every gun is simpler than two.
 3. **Engine and tracks**, with one public byte for how hard the engine pulls (a change on the wire).
 4. **The turret.**
 5. **The place:** rays and echoes.

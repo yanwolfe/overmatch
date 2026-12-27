@@ -6,7 +6,7 @@
 // as sounds, never used to train AI). CC0: public domain, freesound.org by number. Own: computed by us.
 (
     commit: "c621e04775a36316a6e1cbe2740c9010e1668002",
-    sha256: "8c791624bf779c0d2eba12ffb914bcdd2a37bab9e81c73e1007edf09e377dd11",
+    sha256: "4709dadced665cd1fc582f3341a3467934e27465131d911924bbf080cdf1e6a2",
     clips: (
         // The switch under the player's finger.
         click: (file: "click", takes: 1, from: [

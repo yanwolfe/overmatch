@@ -102,9 +102,14 @@ impl Studio {
 
     /// A clip `seconds` long: a 400 Hz tone at full scale.
     pub(super) fn tone(&mut self, seconds: f32) -> Handle<AudioSample> {
+        self.note(400.0, seconds)
+    }
+
+    /// The same at `hz`.
+    pub(super) fn note(&mut self, hz: f32, seconds: f32) -> Handle<AudioSample> {
         let rate = RATE.get() as f32;
         let wave: Vec<f32> = (0..(seconds * rate) as usize)
-            .map(|sample| (sample as f32 / rate * 400.0 * std::f32::consts::TAU).sin())
+            .map(|sample| (sample as f32 / rate * hz * std::f32::consts::TAU).sin())
             .collect();
         self.app
             .world_mut()

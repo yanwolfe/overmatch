@@ -20,7 +20,7 @@ use crate::damage::{
     requirement_rate,
 };
 use crate::sim_tick::TickSpan;
-use crate::spec::{FireCycle, Trigger};
+use crate::spec::{FireCycle, RecoilSpec, Trigger};
 use crate::state::{AppState, GameplaySet, SimPhase};
 use crate::tank::{
     Muzzle, Tank, TankRoot, TankSim, Weapon, WeaponFuzes, WeaponGate, WeaponIndex, WeaponSlots,
@@ -68,10 +68,7 @@ pub(crate) fn recoil_impulse(bore: Dir3, mass: f32, speed: f32) -> Vec3 {
 #[derive(Component, Clone, Copy)]
 pub(crate) struct RecoilParams {
     pub(crate) rest: Vec3,
-    pub(crate) stiffness: f32,
-    pub(crate) damping: f32,
-    /// The farthest the barrel travels back from `rest`, m (`RecoilSpec::max_length`).
-    pub(crate) max_length: f32,
+    pub(crate) spring: RecoilSpec,
 }
 
 /// THE single expression of how a fired weapon kicks its barrel: add `weapon`'s `recoil.kick` to
@@ -431,24 +428,8 @@ fn apply_recoil(
     for (mut transform, params, slot, root) in &mut barrels {
         let mut sim = sims.get_mut(root.0).expect(ROOT_HAS_SIM);
         let state = sim.weapons.get_mut(slot.0).expect(SLOT_IN_SIM);
-        // Damped spring back to battery: offset'' = -k·offset - c·offset'.
-        // Resolution: semi-implicit Euler once per tick. The stepping takes energy as a damper
-        // would, more as √k·dt grows, so a kick's peak travel falls short of the continuous
-        // spring's and follows the tick (backlog sim-step-36).
-        let accel =
-            -params.stiffness * state.recoil_offset - params.damping * state.recoil_velocity;
-        state.recoil_velocity += accel * dt;
-        state.recoil_offset += state.recoil_velocity * dt;
-        // The two stops: battery ahead (the barrel can't return past its rest position) and the
-        // recoil stop behind (the buffer's limit). Each holds the barrel and zeroes its velocity,
-        // so no run of kicks carries it past either mechanical stop.
-        if state.recoil_offset < 0.0 {
-            state.recoil_offset = 0.0;
-            state.recoil_velocity = 0.0;
-        } else if state.recoil_offset > params.max_length {
-            state.recoil_offset = params.max_length;
-            state.recoil_velocity = 0.0;
-        }
+        (state.recoil_offset, state.recoil_velocity) =
+            (params.spring).stepped(state.recoil_offset, state.recoil_velocity, dt);
         // Recoil rides back along the bore (+local Z), measured from the rest position.
         let translation = params.rest + Vec3::Z * state.recoil_offset;
         if transform.translation != translation {
@@ -491,8 +472,9 @@ mod tests {
     };
     use crate::command::{RoundSelect, TankCommand};
     use crate::damage::{CrewStation, Crewman, Dead, Group, Part, Requirement, VolumeOf};
+    use crate::provenance::Sourced;
     use crate::sim_tick::TickSpan;
-    use crate::spec::{FireCycle, Trigger};
+    use crate::spec::{FireCycle, RecoilSpec, Trigger};
     use crate::tank::loading::{BeltGate, Racks, ShellSupply};
     use crate::tank::{
         FuzePicks, Muzzle, Tank, TankRoot, TankSim, Weapon, WeaponFuzes, WeaponGate,
@@ -1162,7 +1144,8 @@ mod tests {
     }
 
     /// Invariant: a recoiling barrel never travels past its recoil stop, however fast it is kicked,
-    /// and stops dead there: `apply_recoil` holds the offset at `max_length` and zeroes the velocity.
+    /// and stops dead there: `RecoilSpec::stepped` holds the offset at `max_length` and zeroes the
+    /// velocity.
     /// A kick every tick, the fastest any weapon fires (`arm` spaces shots at least
     /// a tick apart), drives the spring past the stop; a mutant that drops the clamp carries the
     /// barrel through it, and one that keeps the velocity at the stop leaves it moving there.
@@ -1186,9 +1169,12 @@ mod tests {
                 Transform::from_translation(rest),
                 RecoilParams {
                     rest,
-                    stiffness: 90.0,
-                    damping: 14.0,
-                    max_length: STOP,
+                    spring: RecoilSpec {
+                        kick: KICK,
+                        stiffness: 90.0,
+                        damping: 14.0,
+                        max_length: Sourced(STOP),
+                    },
                 },
                 WeaponIndex(0),
                 TankRoot(root),

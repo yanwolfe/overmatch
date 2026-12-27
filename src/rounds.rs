@@ -147,7 +147,7 @@ pub(crate) struct Round {
     /// This round's muzzle emission from the firing gun ([`crate::guns::MuzzleEmission`]), view
     /// only: the muzzle law at its muzzle energy and the gun's muzzle shape.
     pub(crate) muzzle: crate::guns::MuzzleEmission,
-    /// This round's muzzle blast from the firing gun, view only.
+    /// Sound only.
     pub(crate) blast: crate::guns::MuzzleBlast,
 }
 

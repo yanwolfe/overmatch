@@ -329,7 +329,7 @@ impl Weapon {
             bore_length: spec.bore_length.0,
             rounds,
             fire_cycle: sheet.fire_cycle(spec),
-            recoil: spec.recoil.clone(),
+            recoil: spec.recoil,
             barrel: None,
             fire: spec.fire.clone(),
             load: spec.load.clone(),
