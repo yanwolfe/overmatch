@@ -8,13 +8,13 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 
-use crate::kind::{Kind, Kinds};
+use crate::kind::{Kind, KindId, Kinds};
 
 /// The file as written. Every field is required: no code default stands in for mode data.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Written {
-    lineup: Vec<String>,
+    lineup: Vec<Fielded>,
     target_distance_m: f32,
     minimum_distance_m: f32,
     respawn_wait_s: f32,
@@ -23,11 +23,19 @@ struct Written {
     results_s: f32,
 }
 
+/// A tank a Battle may field, by folder, and the years it may be fielded in: as written.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fielded {
+    tank: String,
+    years: Vec<u16>,
+}
+
 /// The checked mode.
 #[derive(Debug)]
 pub(crate) struct BattleMode {
-    /// The folder of each kind a Battle may field, in order.
-    lineup: Vec<String>,
+    /// In order; [`BattleMode::lineup`] checks it against the kinds there are.
+    lineup: Vec<Fielded>,
     pub(crate) spawn: SpawnRule,
     /// From a tank's knockout until its player's respawn opens.
     pub(crate) respawn_wait: Duration,
@@ -44,59 +52,55 @@ pub(crate) struct SpawnRule {
     pub(crate) minimum_distance_m: f32,
 }
 
-/// The kinds this app may field, in its data's order; at least one. A client takes no tank of another
-/// kind: it asks for the views and sounds of these alone, before the first frame.
+/// The tanks this app may field, in its data's order: the kind of each year it may be fielded in, in
+/// that order too. It holds at least one tank, each with at least one year, and none twice. A client
+/// takes no tank of another kind: it asks for the views and sounds of these alone, before the first
+/// frame.
 #[derive(Resource)]
-pub(crate) struct Lineup(Vec<Kind>);
+pub(crate) struct Lineup(Vec<Vec<Kind>>);
 
 impl Lineup {
-    /// The kinds `ids` name, in their order. No name, or one no tank folder answers to, stops startup
-    /// with `field`, the file and the field that hold them.
-    pub(crate) fn named<'a>(
-        field: &str,
-        ids: impl IntoIterator<Item = &'a str>,
-        kinds: &Kinds,
-    ) -> Self {
-        let named = |id| {
-            (kinds.named(id))
-                .unwrap_or_else(|unknown| panic!("{field}: {unknown}"))
-                .share()
-        };
-        let kinds: Vec<Kind> = ids.into_iter().map(named).collect();
-        assert!(!kinds.is_empty(), "{field}: name at least one tank folder");
-        Self(kinds)
+    /// The one kind data calls `name`. A name of no kind stops startup with `field`, the file and the
+    /// field that hold it.
+    pub(crate) fn named(field: &str, name: &str, kinds: &Kinds) -> Self {
+        let named = kinds.named(name);
+        let kind = named.unwrap_or_else(|unknown| panic!("{field}: {unknown}"));
+        Self(vec![vec![kind.share()]])
     }
 
     /// The same lineup for the wire's reader, which reaches no resource.
     pub(crate) fn share(&self) -> Self {
-        Self(self.0.iter().map(Kind::share).collect())
+        let share = |years: &Vec<Kind>| years.iter().map(Kind::share).collect();
+        Self(self.0.iter().map(share).collect())
     }
 
-    /// The `nth` kind in order, counted from 0; past the last the order starts over. It is a tank
-    /// nobody picked: a bot's, an offline scene's, a new player's first.
+    /// The `nth` tank nobody picked, counted from 0: a bot's, an offline scene's, a new player's first.
+    /// The tanks take turns, and each comes round in its next year.
     pub(crate) fn deal(&self, nth: usize) -> &Kind {
-        &self.0[nth % self.0.len()]
+        let years = &self.0[nth % self.0.len()];
+        &years[nth / self.0.len() % years.len()]
     }
 
     /// The kind it fields at `place` among the shipped ones ([`Kind::place`]), which is what a peer
     /// sends of one.
     pub(crate) fn at_place(&self, place: u8) -> Option<&Kind> {
-        self.0.iter().find(|kind| kind.place() == place)
+        self.kinds().find(|kind| kind.place() == place)
     }
 
     /// Each kind it fields, once.
     pub(crate) fn kinds(&self) -> impl Iterator<Item = &Kind> {
-        let earlier =
-            move |nth: usize, kind: &Kind| self.0[..nth].iter().any(|k| k.id() == kind.id());
-        (self.0.iter().enumerate())
-            .filter(move |&(nth, kind)| !earlier(nth, kind))
-            .map(|(_, kind)| kind)
+        self.0.iter().flatten()
+    }
+
+    /// Each tank it fields, in the years it may be fielded in.
+    pub(crate) fn tanks(&self) -> impl ExactSizeIterator<Item = &[Kind]> {
+        self.0.iter().map(Vec::as_slice)
     }
 
     /// The contact radius (m) of the widest kind it fields: tanks set twice this apart clear each
     /// other whichever kinds they are.
     pub(crate) fn contact_radius(&self) -> f32 {
-        (self.0.iter())
+        self.kinds()
             .map(|kind| kind.body().contact_radius())
             .fold(0.0, f32::max)
     }
@@ -106,7 +110,14 @@ impl Lineup {
 impl Lineup {
     /// `kinds` in their order, for a test that makes one.
     pub(crate) fn of_each(kinds: impl IntoIterator<Item = Kind>) -> Self {
-        Self(kinds.into_iter().collect())
+        let mut tanks: Vec<Vec<Kind>> = Vec::new();
+        for kind in kinds {
+            match (tanks.iter_mut()).find(|years| years[0].id().tank == kind.id().tank) {
+                Some(years) => years.push(kind),
+                None => tanks.push(vec![kind]),
+            }
+        }
+        Self(tanks)
     }
 
     /// `kind` alone, for a test whose tanks must be of it.
@@ -135,10 +146,36 @@ impl BattleMode {
         Self::parse(BATTLE_RON)
     }
 
-    /// The kinds the mode names.
+    /// The tanks the mode names. A name of no kind, a tank without a year, a tank listed twice or a
+    /// year of it, or no tank at all stops startup.
     pub(crate) fn lineup(&self, kinds: &Kinds) -> Lineup {
-        let ids = self.lineup.iter().map(String::as_str);
-        Lineup::named("assets/modes/battle.ron: lineup", ids, kinds)
+        const FIELD: &str = "assets/modes/battle.ron: lineup";
+        let mut tanks: Vec<Vec<Kind>> = Vec::new();
+        for Fielded { tank, years } in &self.lineup {
+            assert!(
+                tanks.iter().all(|other| other[0].id().tank != *tank),
+                "{FIELD}: {tank} is listed twice"
+            );
+            let mut fielded: Vec<Kind> = Vec::new();
+            for &year in years {
+                let tank = tank.clone();
+                let id = KindId { tank, year };
+                assert!(
+                    fielded.iter().all(|kind| *kind.id() != id),
+                    "{FIELD}: {id} is listed twice"
+                );
+                let named = kinds.named(&id.to_string());
+                let kind = named.unwrap_or_else(|unknown| panic!("{FIELD}: {unknown}"));
+                fielded.push(kind.share());
+            }
+            assert!(
+                !fielded.is_empty(),
+                "{FIELD}: {tank}: name at least one year"
+            );
+            tanks.push(fielded);
+        }
+        assert!(!tanks.is_empty(), "{FIELD}: name at least one tank");
+        Lineup(tanks)
     }
 
     pub(crate) fn parse(text: &str) -> Self {
@@ -188,39 +225,75 @@ impl BattleMode {
 mod tests {
     use super::*;
 
-    /// A lineup deals the kinds its mode names, each in its turn and from the first again after the
-    /// last. One it cannot field is refused saying the file, the field and the folders there are:
-    /// one that dropped or replaced a name would field other tanks than its data says. Fixture
-    /// lineup: every shipped folder.
+    /// A lineup deals its mode's tanks each in its turn, and a tank that comes round again in its next
+    /// year. So a tank of many years stands no oftener among the bots than one of a single year, and
+    /// every year is met. One that dropped, replaced or repeated a kind would field other tanks than
+    /// its data says: it is refused with the file and the field. Fixture lineup: every shipped tank,
+    /// its years the other way round.
     #[test]
-    fn a_lineup_deals_the_named_kinds_in_order_and_refuses_one_it_cannot_field() {
+    fn a_lineup_deals_tanks_in_turn_and_refuses_one_it_cannot_field() {
         let kinds = crate::kind::shipped();
-        let ids: Vec<&str> = crate::kind::shipped_ids().collect();
-        assert!(ids.len() > 1, "the fixture needs two kinds");
-        let naming = |ids: &[&str]| {
+        let mut listed: Vec<Fielded> = Vec::new();
+        for kind in crate::kind::shipped_kinds() {
+            let KindId { tank, year } = kind.id().clone();
+            match listed.iter_mut().find(|fielded| fielded.tank == tank) {
+                Some(fielded) => fielded.years.insert(0, year),
+                None => listed.push(Fielded {
+                    tank,
+                    years: vec![year],
+                }),
+            }
+        }
+        let most = (listed.iter()).map(|fielded| fielded.years.len()).max();
+        let most = most.expect("the game ships a tank");
+        assert!(
+            listed.len() > 1 && most > 1,
+            "the fixture needs two tanks, one of them in two years"
+        );
+        let naming = |entries: &[(&str, &[u16])]| {
             let mut mode = BattleMode::parse(include_str!("net/fixtures/battle-short.ron"));
-            mode.lineup = ids.iter().map(|&id| id.to_owned()).collect();
+            mode.lineup = (entries.iter())
+                .map(|&(tank, years)| Fielded {
+                    tank: tank.to_owned(),
+                    years: years.to_owned(),
+                })
+                .collect();
             mode
         };
-        let lineup = naming(&ids).lineup(kinds);
-        for (nth, id) in ids.iter().cycle().take(2 * ids.len()).enumerate() {
-            assert_eq!(lineup.deal(nth).id(), *id, "tank {nth}");
+        let entries: Vec<(&str, &[u16])> = (listed.iter())
+            .map(|Fielded { tank, years }| (&**tank, &**years))
+            .collect();
+        let lineup = naming(&entries).lineup(kinds);
+        for nth in 0..2 * most * entries.len() {
+            let (tank, years) = entries[nth % entries.len()];
+            let id = KindId {
+                tank: tank.to_owned(),
+                year: years[nth / entries.len() % years.len()],
+            };
+            assert_eq!(*lineup.deal(nth).id(), id, "tank {nth}");
         }
-        let refusal = |ids: &[&str]| {
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| naming(ids).lineup(kinds)))
-                .err()
-                .expect("a lineup that cannot be fielded stops startup")
-                .downcast_ref::<String>()
-                .expect("a formatted refusal")
-                .clone()
-        };
-        let field = "assets/modes/battle.ron: lineup";
-        let unknown = refusal(&["no such tank"]);
-        for word in [field, "no such tank"].iter().chain(&ids) {
-            assert!(unknown.contains(word), "{word}: {unknown}");
+        let (tank, years) = (entries.iter())
+            .find(|(_, years)| years.len() > 1)
+            .expect("one of the fixture's tanks has two years");
+        let cases: [(&[(&str, &[u16])], &str); 6] = [
+            (&[("no such tank", &[1])], "no such tank"),
+            (&[(tank, &[1])], "/1\""),
+            (&[(tank, &[])], "at least one year"),
+            (&[(tank, &[years[0], years[0]])], "twice"),
+            (&[(tank, &years[..1]), (tank, &years[1..2])], "twice"),
+            (&[], "at least one tank"),
+        ];
+        for (entries, told) in cases {
+            let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                naming(entries).lineup(kinds)
+            }));
+            let refused = refused.err().expect("such a lineup stops startup");
+            let refused = refused.downcast_ref::<String>();
+            let refused = refused.expect("a formatted refusal");
+            for word in ["assets/modes/battle.ron: lineup", told] {
+                assert!(refused.contains(word), "{word}: {refused}");
+            }
         }
-        let empty = refusal(&[]);
-        assert!(empty.contains(field), "{empty}");
     }
 
     /// Invalid mode data must stop the server before players join, rather than invent tuning: a

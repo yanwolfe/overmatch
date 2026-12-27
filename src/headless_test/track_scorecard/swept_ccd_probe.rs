@@ -34,7 +34,7 @@ fn hull_wall_distance(bed: &mut Bed, wall_shape: &Collider, wall_pos: Vec3) -> f
 }
 
 #[test]
-#[ignore = "observation: thin-wall CCD probe, run before and after engine changes"]
+#[ignore = "the thin-wall contact probe, for #371"]
 fn hull_first_thin_wall() {
     // Fixture: a central 2 cm wall misses the belts and is taller than the hull. Pose it at
     // 0.1 m signed separation using shape queries, so hull tilt cannot change the start gap.

@@ -137,7 +137,7 @@ const VARIABLE: &str = "OVERMATCH_HARNESS";
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Script {
-    /// The tank a client brings, by its folder ([`crate::garage::Garage::stated`]). A client's
+    /// The tank a client brings, by its kind's name ([`crate::garage::Garage::stated`]). A client's
     /// script without one is refused; the server's clients bring their own.
     pub(crate) tank: Option<String>,
     /// Run length in released combat ticks; tick zero is the input slot's first released tick.
@@ -438,7 +438,7 @@ impl Script {
         }
         Err(ScriptError::PastTable {
             range_m: self.range_m,
-            tank: kind.id().to_owned(),
+            tank: kind.id().to_string(),
             reach_m,
         })
     }
@@ -2487,7 +2487,11 @@ mod tests {
             let error = (ranged(reach + 1.0).admit_range(kind))
                 .expect_err("a range past the table")
                 .to_string();
-            for named in ["range_m", kind.id(), &reach.floor().to_string()] {
+            for named in [
+                "range_m",
+                &kind.id().to_string(),
+                &reach.floor().to_string(),
+            ] {
                 assert!(error.contains(named), "{error:?} names no {named}");
             }
         }

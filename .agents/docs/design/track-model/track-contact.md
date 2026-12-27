@@ -109,15 +109,14 @@ brake sliding the hull slides 40.6 mm at 15° and 76.6 mm at 30°, each substep'
 free slide, `g sin θ h²` (DERIVED 39.7 and 76.6 mm), twice the bound; with cached friction a
 brake slides.
 
-**Contact cost.** Run the ignored
-`headless_test::track_scorecard::constrained_belt_relax_cost_with_two_workers` test alone with
-`scripts/serial-cargo test --profile perf --lib --features dev_ui,bitprobe`, then
-`-- --ignored --nocapture --test-threads=1`. The probe installs two compute workers, which
-`TaskPool::scope` joins with its calling thread, and pulls one or eight independent tanks at full
-throttle for two seconds after settling, on broad slabs or separated loose pieces. Pass costs
-include normal and ordinary contact rows, normalized by belt-face point visits in that pass.
-Tick time includes the whole headless app update and its fixture bookkeeping. This is local
-`perf` pricing: it compares only with other `perf` timings, not with the hosted machine.
+**Contact cost.** The probe
+`headless_test::track_scorecard::constrained_belt_relax_cost_with_two_workers` (retired; in the
+tree at `13a636cf4`) installed two compute workers, which `TaskPool::scope` joins with its calling
+thread, and pulled one or eight independent tanks at full throttle for two seconds after settling,
+on broad slabs or separated loose pieces. Pass costs include normal and ordinary contact rows,
+normalized by belt-face point visits in that pass. Tick time includes the whole headless app update
+and its fixture bookkeeping. This is local `perf` pricing: it compares only with other `perf`
+timings, not with the hosted machine.
 
 MEASURED 2026-11-20 on the local Apple M4, Low Power Mode off, no compile running. Both builds
 use the release profile and `dev_ui,bitprobe`; `main` is `491eccdb`. The probe ran on both

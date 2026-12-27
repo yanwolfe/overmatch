@@ -58,6 +58,7 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 BIN="${BIN:-target/perf}"
 CLIENT="$REPO/$BIN/overmatch"
 SERVER="$REPO/$BIN/overmatch-server"
+source "$REPO/scripts/perf/frame-stream.zsh"
 BUILD_HINT="build it first (scripts/serial-cargo build --locked --profile perf --bin overmatch --bin overmatch-server)"
 STARTUP_GRACE_S="${STARTUP_GRACE_S:-60}"
 WARMUP_S=5
@@ -118,10 +119,9 @@ invalid() {
 wait_span() {
   local stream="$1" run_s="$2" pid="$3"
   local deadline=$((SECONDS + run_s + STARTUP_GRACE_S))
-  local t_pat='s/.*"t"[[:space:]]*:[[:space:]]*\([0-9.eE+-]*\).*/\1/p'
   # Declared once: zsh prints an existing local's value on a bare re-declaration, and this
   # function's stdout is the outcome.
-  local state t_first t_last
+  local state span
   while (( SECONDS < deadline )); do
     sleep 1
     state="$(ps -o state= -p "$pid" 2>/dev/null || true)"
@@ -129,10 +129,8 @@ wait_span() {
       echo exited
       return
     fi
-    [[ -f "$stream" ]] || continue
-    t_first="$(head -n1 "$stream" 2>/dev/null | sed -n "$t_pat")"
-    t_last="$(tail -n1 "$stream" 2>/dev/null | sed -n "$t_pat")"
-    if [[ -n "$t_first" && -n "$t_last" ]] && (( t_last - t_first >= run_s )); then
+    span="$(frame_stream_span "$stream")"
+    if [[ -n "$span" ]] && (( span >= run_s )); then
       echo spanned
       return
     fi
@@ -206,8 +204,8 @@ for cond in "${CONDITIONS[@]}"; do
     done
     grep -q "listening" "$OUT/$cond.server.log" || invalid "$cond" "the server never listened"
     # The measured client: lane 0, visible, its guns on the opponent's engine bay.
-    printf '(tank: "tiger_1", drive: Fire(primary: true, secondary: true), fire_at_s: 5, fire_interval: Every(4), aim: Point((8, 1.2, 2.2)), range_m: 12, duration_s: %s)\n' \
-      "$((seconds + 2))" >"$OUT/$cond.harness.ron"
+    printf '(tank: "tiger_1/1942", drive: Fire(primary: true, secondary: true), fire_at_s: 5, fire_interval: Every(4), aim: Point((8, 1.2, 2.2)), range_m: 12, duration_s: %s)\n' \
+      "$((run_s + 2))" >"$OUT/$cond.harness.ron"
     env SPIKE_WORKLOAD_READY="$ready" OVERMATCH_UNATTENDED=1 OVERMATCH_CONFIG_DIR="$cfg" \
       OVERMATCH_HARNESS="$OUT/$cond.harness.ron" OVERMATCH_WINDOW=visible OVERMATCH_SERVER=127.0.0.1:5888 \
       SPIKE_FRAME_COST="$OUT/$cond.jsonl" RUST_LOG="$LOG_FILTER" \
@@ -219,7 +217,7 @@ for cond in "${CONDITIONS[@]}"; do
     done
     grep -q "client connected" "$OUT/$cond.server.log" || invalid "$cond" "the measured client never connected (see $log)"
     # The opponent: lane 1, hidden (so unattended), its guns on the measured tank's front hull.
-    printf '(tank: "t_34_85", drive: Fire(primary: true, secondary: true), fire_at_s: 7, fire_interval: Every(4), aim: Point((-8, 0.8, -2.2)), range_m: 12, duration_s: %s)\n' \
+    printf '(tank: "t_34_85/1945", drive: Fire(primary: true, secondary: true), fire_at_s: 7, fire_interval: Every(4), aim: Point((-8, 0.8, -2.2)), range_m: 12, duration_s: %s)\n' \
       "$run_s" >"$OUT/$cond.opponent.harness.ron"
     env SPIKE_WORKLOAD_READY="$ready" OVERMATCH_WINDOW=hidden \
       OVERMATCH_HARNESS="$OUT/$cond.opponent.harness.ron" OVERMATCH_SERVER=127.0.0.1:5888 \
@@ -244,7 +242,7 @@ for cond in "${CONDITIONS[@]}"; do
       sleep 0.2
     done
     grep -q "$RELEASED" "$OUT/$cond.opponent.log" || invalid "$cond" "the opponent never reached synchronized combat"
-    t_first="$(head -n1 "$stream" 2>/dev/null | sed -n 's/.*"t"[[:space:]]*:[[:space:]]*\([0-9.eE+-]*\).*/\1/p')"
+    t_first="$(frame_stream_start "$stream")"
     [[ -n "$t_first" ]] || invalid "$cond" "no frame row by the release (see $log)"
     origin=$(( release_s - t_first ))
     echo "   $cond: combat release at ${release_s}s of frame-clock time, origin ${origin}s into the stream"

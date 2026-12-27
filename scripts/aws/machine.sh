@@ -27,7 +27,7 @@
 #   uptime-echo           one CLOCK_BOOTTIME reading per stdin line: the operator's clock offset.
 #   start-client <k> <server ip:port> <duration_s> <tank>
 #                         client k as transient unit `om-client-<k>`, playing CLIENT_SCRIPT in the
-#                         lineup's tank of that folder.
+#                         lineup's tank and year of that name.
 #   client-state <k>      its unit state and the kernel time of its first `input slot` line.
 #   sample <unit>...      start the 1 Hz sampler (unit `om-sampler`) of those units and the host.
 #   samples               the sampler's lines.

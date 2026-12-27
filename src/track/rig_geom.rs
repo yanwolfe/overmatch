@@ -1128,7 +1128,7 @@ pub(crate) fn rig_of(spec: crate::spec::TankSpec) -> RigGeom {
 fn fixture_model() -> CertifiedModel {
     crate::geometry_lod::certificate::certified(
         &crate::assets::asset_root(),
-        crate::kind::fixture().id(),
+        &crate::kind::fixture().id().tank,
         crate::geometry_lod::certificate::TrioMember::Sim,
     )
 }
@@ -1136,9 +1136,11 @@ fn fixture_model() -> CertifiedModel {
 /// The fixture kind's model as `spec` declares it.
 #[cfg(test)]
 pub(crate) fn fixture_geometry(spec: &crate::spec::TankSpec) -> crate::bake::TankGeometry {
-    crate::bake::read_model(
+    let mut version = crate::kind::fixture().version();
+    version.spec = spec.clone();
+    crate::bake::read_asset(
         &fixture_model(),
-        spec.clone(),
+        version,
         &crate::substances::SubstanceRegistry::shipped(),
     )
     .unwrap_or_else(|findings| panic!("{}", crate::bake::render(&findings)))

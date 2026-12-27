@@ -48,12 +48,12 @@ for a headless bed: the machine lock held, 0 `rustc` running at start, the bed f
   only. The test binary was copied out of `target/` and run directly, one test thread.
 - **Beds.** Each server-side price is an ignored pricing bed that asserts nothing about time:
   - `buildings::breakage::tests::the_weight_check_priced_per_change_and_after_a_long_wall_shot`
-  - `headless_test::loose_pieces_priced_per_tick`
+  - `headless_test::loose_pieces_priced_per_tick` (retired; in the tree at `98a55bd51`)
   - `ballistics::analytic_field::the_field_models_priced_per_field`, on the measuring branch
     `lane/night-pricing-202-fields` only (the two #204 prototypes are test-only code on a tree
     from 2026-10-31; see item 1).
-  - `ballistics::field_casts::the_shipped_cone_sampler_priced_per_cone`, on main and on the
-    measuring branch alike.
+  - `ballistics::field_casts::the_shipped_cone_sampler_priced_per_cone` (retired; in the tree at
+    `98a55bd51`), on main and on the measuring branch alike.
 - **Window mode.** The beds are headless (`OVERMATCH_WINDOW=headless`): no window, no GPU. The
   one client frame price (item 2) ran a visible, frontmost window on the built-in 120 Hz panel,
   because a hidden window's frame loop free-runs (`scripts/perf/run-frame-sweep.sh`'s runbook);

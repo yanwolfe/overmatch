@@ -22,13 +22,14 @@ fn records() -> Vec<(String, PenetrationReport)> {
 
 /// The vocabulary of every vehicle the recorded scenarios name.
 fn vocabulary(records: &[(String, PenetrationReport)]) -> ShotVocabulary {
-    let mut files: Vec<&str> = records
+    let mut names: Vec<&str> = records
         .iter()
         .filter_map(|(_, report)| report.vehicle.as_deref())
         .collect();
-    files.sort();
-    files.dedup();
-    crate::kind::shot_vocabulary(files.into_iter().map(crate::kind::of_sheet))
+    names.sort();
+    names.dedup();
+    let kinds = crate::kind::shipped();
+    crate::kind::shot_vocabulary(names.into_iter().map(|name| kinds.named(name).unwrap()))
 }
 
 /// Fixture identities: the shooter combatant 7, the struck combatant 9 in its second life.
@@ -737,59 +738,6 @@ fn only_a_matched_real_record_is_explained() {
     let mut shot = recorded(report);
     shot.report.synthetic = true;
     assert!(BuiltExplanation::build(&vocabulary, &shot).is_err());
-}
-
-/// MEASURED: the postcard size of each recorded scenario's projections, and of its cones.
-/// `cargo test --lib damage_cam::wire::tests::encoded_sizes -- --ignored --nocapture` prints the
-/// table the module documentation quotes.
-#[test]
-#[ignore = "a measurement, run on demand"]
-fn encoded_sizes() {
-    let records = records();
-    let vocabulary = vocabulary(&records);
-    println!(
-        "| scenario | total B | shooter B | fields B | cones | rays | hits | B per cone | burst B |"
-    );
-    println!("|---|---|---|---|---|---|---|---|---|");
-    for (name, report) in &records {
-        let built = BuiltExplanation::build(&vocabulary, &recorded(report)).unwrap();
-        let projections = built.projections();
-        let size = |audience: Audience| {
-            projections
-                .iter()
-                .find(|(_, explanation)| explanation.audience == audience)
-                .map_or(0, |(_, explanation)| {
-                    postcard::to_allocvec(explanation).unwrap().len()
-                })
-        };
-        let victim = size(Audience::Victim).max(size(Audience::KilledVictim));
-        let shooter = size(Audience::Shooter);
-        let cones = &built.full.record.cones;
-        let fields: usize = cones
-            .iter()
-            .map(|cone| postcard::to_allocvec(cone).unwrap().len())
-            .sum();
-        let rays: usize = cones.iter().map(|cone| cone.reaches.len()).sum();
-        let hits: usize = cones.iter().map(|cone| cone.hits.len()).sum();
-        let per_cone = if cones.is_empty() {
-            "–".to_owned()
-        } else {
-            (fields / cones.len()).to_string()
-        };
-        let burst = built
-            .full
-            .record
-            .burst
-            .as_ref()
-            .map_or("–".to_owned(), |burst| {
-                postcard::to_allocvec(burst).unwrap().len().to_string()
-            });
-        println!(
-            "| {name} | {victim} | {shooter} | {fields} | {} | {rays} | {hits} | {per_cone} | {burst} |",
-            cones.len()
-        );
-        assert!(shooter <= victim, "{name}");
-    }
 }
 
 /// A hull rotation the encoder could not have written — the zero quaternion, one of length two,

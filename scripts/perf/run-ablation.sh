@@ -84,7 +84,7 @@ frame_run_begin
 battle_gates() {
   local cond="$1" log="$2" stream="$3" t0 counts seen short
   grep -q 'battle: armed' "$log" || frame_run_invalid "$cond" "the battle scene never armed (see $log)"
-  t0="$(frame_run_t_first "$stream")"
+  t0="$(frame_stream_start "$stream")"
   counts="$(awk -v from="$((t0 + WARMUP_S))" -v to="$((t0 + WARMUP_S + DURATION_S))" '
     /battle: window / {
       line = $0; sub(/.*battle: window /, "", line)

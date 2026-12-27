@@ -3370,8 +3370,63 @@ fn the_belts_account_for_hull_momentum_on_a_loose_slab() {
     );
 }
 
+/// The forces the belts report are the ones that move the hull: from the tick a pull wakes the tank,
+/// through a turn, its momentum changes by gravity and [`Bed::world_forces`] alone, to f32 rounding.
+/// The belt pass pushes the hull from one list and fills `TrackContacts` from another, and whatever
+/// a belt stands on takes its reaction from the second, so a support, grip or rolling term lost,
+/// doubled or negated in either fails here. Fixture: the ground, the commands and their lengths; the
+/// turn keeps its throttle because a neutral pivot's side forces cancel.
 #[test]
-#[ignore = "the track scorecard, run on demand"]
+fn the_reported_belt_forces_move_the_hull() {
+    use crate::track::sim::TrackGripEffect;
+    let mut bed = Bed::on_ground(base_ground(), flat());
+    bed.place(Vec3::ZERO, Quat::IDENTITY);
+    bed.start();
+    assert_coast_and_sleep(&mut bed);
+    let mass = bed.mass();
+    let gravity = bed.app.world().resource::<Gravity>().0 * mass * DT;
+    let substeps = crate::sim_tick::SIM_STEP.substeps.get() as usize;
+    let (mut worst, mut loosest, mut rolling, mut side) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+    for tick in 0..3 * TICKS {
+        let before = bed.hull();
+        bed.tick(1.0, if tick < TICKS { 0.0 } else { 1.0 });
+        assert!(!is_asleep(&bed), "drive demand wakes the tank by its step");
+        let moved = (bed.hull().velocity - before.velocity) * mass;
+        let forces = bed.world_forces();
+        let reported = forces.iter().map(|f| f.force).sum::<Vec3>() * DT + gravity;
+        // DERIVED: an f32 addition errs by at most half an epsilon of its partial sum; a whole one
+        // covers the products too. The hull adds a contact twice (support, tangent), this reading
+        // once. A substep adds the step's increment and, per solver point, at most six impulses:
+        // the warm start, two solves of normal and friction, and restitution.
+        let size = forces.iter().map(|f| f.force.length()).sum::<f32>() * DT + gravity.length();
+        let solves = substeps * (1 + 6 * bed.tank_solver_forces().len());
+        let allowance = f32::EPSILON
+            * ((3 * forces.len()) as f32 * size
+                + solves as f32 * (mass * before.velocity.length() + size));
+        let error = (moved - reported).length();
+        assert!(
+            error < allowance,
+            "tick {tick}: the hull took {moved} N s, its forces give {reported} N s; error {error}, \
+             allowance {allowance} N s"
+        );
+        let effect = (bed.app.world().get::<TrackGripEffect>(bed.tank)).expect("a driving tank");
+        let across = before.rotation * Vec3::X;
+        rolling = rolling.max(effect.rolling_force.length() * DT);
+        side = side.max(effect.tangential_force.dot(across).abs() * DT);
+        (worst, loosest) = (worst.max(error), loosest.max(allowance));
+    }
+    println!(
+        "MEASURED error {worst} N s, allowance {loosest} N s, rolling {rolling} N s, side {side} N s"
+    );
+    assert!(
+        rolling.min(side) > loosest,
+        "the smallest terms, rolling {rolling} N s and side {side} N s, must exceed the allowance \
+         {loosest} N s"
+    );
+}
+
+#[test]
+#[ignore = "run by scripts/track-scorecard"]
 fn track_scorecard() {
     let mut card = Card::default();
     let mut work_rows = Vec::new();
@@ -3409,127 +3464,4 @@ fn track_scorecard() {
         .map(|line| line.id)
         .collect();
     assert!(failed.is_empty(), "law checks failed: {failed:?}");
-}
-
-/// Fixture: independent shipped tanks on broad slabs or separated loose pieces. Two compute
-/// workers expose population dispatch; the cost probe prices the whole contact passes.
-fn belt_cost_bed(population: usize, debris: bool) -> Bed {
-    let mut bed = Bed::on_ground(base_ground(), flat());
-    let level = 0.402; // Fixture support top plus initial contact allowance, m.
-    let kind = bed.kind().share();
-    for owner in 0..population {
-        let offset = Vec3::X * (owner as f32 * 12.0); // Fixture: disjoint owners and supports.
-        if debris {
-            for side in [-1.0, 1.0] {
-                for along in [-2.0, 0.0, 2.0] {
-                    bed.spawn_piece(
-                        offset + Vec3::new(side * 1.5, 0.2, along),
-                        Vec3::new(1.5, 0.4, 1.5),
-                    );
-                }
-            }
-        } else {
-            bed.spawn_piece(offset + Vec3::Y * 0.201, Vec3::new(8.0, 0.4, 16.0));
-        }
-        if owner > 0 {
-            let at = offset + Vec3::Y * (level + bed.rest_y);
-            let world = bed.app.world_mut();
-            let mut commands = world.commands();
-            kind.spawn(
-                &mut commands,
-                (
-                    Transform::from_translation(at),
-                    crate::eased_dynamic_body(),
-                    SleepingDisabled,
-                    crate::command::TankCommand::default(),
-                ),
-            );
-            world.flush();
-        }
-    }
-    bed.place(Vec3::Y * level, Quat::IDENTITY);
-    bed.app
-        .world_mut()
-        .entity_mut(bed.tank)
-        .insert(SleepingDisabled);
-    bed.start();
-    for _ in 0..TICKS {
-        bed.tick(0.0, 0.0);
-    }
-    bed
-}
-
-#[derive(Resource, Default)]
-struct BeltCostPoints(usize);
-
-fn count_belt_cost_points(
-    mut count: ResMut<BeltCostPoints>,
-    graph: Res<avian3d::dynamics::solver::constraint_graph::ConstraintGraph>,
-    contacts: Res<avian3d::prelude::ContactGraph>,
-    faces: Query<(), With<crate::track::contact::stop_contacts::BeltFace>>,
-) {
-    for row in graph.colors.iter().flat_map(|c| &c.contact_constraints) {
-        let (_, pair) = contacts
-            .get_by_id(row.contact_id)
-            .expect("a live constraint retains its contact pair");
-        if faces.contains(pair.collider1) || faces.contains(pair.collider2) {
-            count.0 += row
-                .points
-                .iter()
-                .filter(|p| p.tangent_part.is_some())
-                .count();
-        }
-    }
-}
-
-/// Whole contact passes, including normal rows, normalized by belt-face visits. Run alone, so the
-/// global compute pool has two workers; tick time includes the whole app update. Its timings compare
-/// only with other `perf` timings.
-#[test]
-#[ignore = "population cost; run alone with --profile perf, then --ignored --nocapture --test-threads=1"]
-fn constrained_belt_relax_cost_with_two_workers() {
-    use bevy::tasks::{ComputeTaskPool, TaskPoolBuilder};
-    let pool = ComputeTaskPool::get_or_init(|| TaskPoolBuilder::new().num_threads(2).build());
-    assert_eq!(pool.thread_num(), 2, "run this observation alone");
-    for (population, debris) in [(1, false), (8, false), (1, true), (8, true)] {
-        let mut bed = belt_cost_bed(population, debris);
-        bed.app.init_resource::<BeltCostPoints>().add_systems(
-            SubstepSchedule,
-            count_belt_cost_points
-                .after(avian3d::dynamics::solver::schedule::SubstepSolverSystems::Relax),
-        );
-        let (mut biased, mut relax, mut update) = (0.0, 0.0, 0.0);
-        let ticks = 2 * TICKS; // Fixture: two seconds at full throttle after settling.
-        for _ in 0..ticks {
-            {
-                let world = bed.app.world_mut();
-                let mut commands =
-                    world.query_filtered::<&mut crate::command::TankCommand, With<Tank>>();
-                for mut command in commands.iter_mut(world) {
-                    command.throttle = 1.0;
-                    command.steer = 0.0;
-                }
-            }
-            let start = std::time::Instant::now();
-            bed.tick(1.0, 0.0);
-            update += start.elapsed().as_secs_f64() * 1e6;
-            let diagnostics = bed
-                .app
-                .world()
-                .resource::<avian3d::dynamics::solver::SolverDiagnostics>();
-            biased += diagnostics.solve_constraints.as_secs_f64() * 1e6;
-            relax += diagnostics.relax_velocities.as_secs_f64() * 1e6;
-        }
-        let points = bed.app.world().resource::<BeltCostPoints>().0;
-        assert!(points > 0, "pricing requires belt-face contacts");
-        println!(
-            "MEASURED belt-cost population={population} debris={debris}: biased_us_tick={} relax_us_tick={} biased_us_point={} relax_us_point={} update_us_tick={} visits={points}; optimized={}, two compute workers, full throttle",
-            biased / ticks as f64,
-            relax / ticks as f64,
-            biased / points as f64,
-            relax / points as f64,
-            update / ticks as f64,
-            !cfg!(debug_assertions)
-        );
-    }
 }

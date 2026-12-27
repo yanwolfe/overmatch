@@ -59,7 +59,7 @@ SPEC = """\
 #![enable(implicit_some)]
 // Nominal construction for the asset door. The sourced assembly fields state their design inputs
 // and derivations; this generated sheet crosses the ordinary, non-test admission boundary.
-TankSpec(
+TankSheet(versions: [1], varies: {}, shared: (
     display_name: "Testbed",
     mass: 1000.0,
     inertia_extents: (2.0, 1.0, 3.0),
@@ -151,7 +151,7 @@ TankSpec(
     weapons: {},
     capabilities: {Drive: [Engine, Transmission]},
     drive_controls: NotRequired,
-)
+))
 """
 
 

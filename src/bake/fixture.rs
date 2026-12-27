@@ -5,7 +5,7 @@
 //! shipped model can only ever witness the PASSING side of a law — its value is entirely in what it
 //! refuses — and a test that pins a real vehicle's counts makes the second vehicle a gate edit.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::geometry_lod::certificate::{TrioMember, member_path};
 
@@ -138,6 +138,13 @@ pub(crate) struct Asset {
     pub glb: PathBuf,
 }
 
+impl Asset {
+    /// The asset root its folder stands in.
+    pub(super) fn root(&self) -> &Path {
+        &self.directory
+    }
+}
+
 impl Drop for Asset {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.directory);
@@ -156,9 +163,10 @@ pub(crate) fn write(id: &str, nodes: &[Node], spec: &str) -> Asset {
         std::process::id(),
         WRITTEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    std::fs::create_dir_all(&directory).expect("the fixture directory is writable");
-    let glb = directory.join(format!("{id}.glb"));
-    std::fs::write(directory.join(format!("{id}.tank.ron")), spec).expect("the sheet is writable");
+    let glb = member_path(&directory, id, TrioMember::View);
+    let folder = glb.parent().expect("a file has a folder");
+    std::fs::create_dir_all(folder).expect("the fixture directory is writable");
+    std::fs::write(folder.join(format!("{id}.tank.ron")), spec).expect("the sheet is writable");
     let shared = [
         Node::new("Arm_0"),
         Node::new("Arm_1"),
@@ -230,7 +238,7 @@ pub(super) fn spec_with(
         .join(", ");
     format!(
         "#![enable(implicit_some)]
-TankSpec(
+TankSheet(versions: [1], varies: {{}}, shared: (
     display_name: \"Fixture\",
     // Fixture: a 1 kg hull remains after the 1 kg assembly detaches.
     mass: 2.0,
@@ -299,7 +307,7 @@ TankSpec(
     roadwheels: [{roadwheels}],
     capabilities: {{ Drive: [Engine, Transmission] }},
     drive_controls: NotRequired,
-)
+))
 "
     )
 }
@@ -447,10 +455,10 @@ fn container(json: &[u8], binary: &[u8]) -> Vec<u8> {
     glb
 }
 
-/// Every shipped kind's view model.
+/// Every shipped tank's view model.
 pub(super) fn shipped_assets() -> Vec<PathBuf> {
     let root = crate::assets::asset_root();
-    crate::kind::shipped_ids()
-        .map(|id| member_path(&root, id, TrioMember::View))
+    crate::kind::shipped_tanks()
+        .map(|tank| member_path(&root, tank, TrioMember::View))
         .collect()
 }

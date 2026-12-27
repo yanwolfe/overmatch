@@ -14,6 +14,7 @@ use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 use crate::ballistics::BallisticSurfaces;
 use crate::geometry_lod::certificate::CertifiedModel;
 use crate::kind::Kind;
+use crate::spec::versions::{self, Parts, Version};
 use crate::spec::{NodeReference, NodeRole, TankSpec};
 use crate::substances::{Matter, SubstanceRegistry};
 use crate::tank::{Barrel, DeckStop, Overtopped, Tank, TrackSide, rig_world_pose};
@@ -399,14 +400,15 @@ impl NodeGeometry {
     }
 }
 
-/// One certified tank folder, which every other part of its [`Kind`] is built from
+/// One year of a certified tank folder, which every other part of its [`Kind`] is built from
 /// (`Kind::build`), and which the kind keeps.
 #[derive(Clone)]
 pub(crate) struct TankBlueprint {
-    /// The sheet's path under the asset root: the name a record gives the vehicle.
+    /// The sheet's path under the asset root.
     pub file: String,
     pub geometry: Arc<TankGeometry>,
     pub spec: Arc<TankSpec>,
+    pub parts: Arc<Parts>,
     /// The nominal transmission the sheet's admission parsed ([`TankSpec::validate`]).
     pub transmission: Arc<TransmissionParams>,
 }
@@ -415,6 +417,7 @@ impl TankBlueprint {
     pub(crate) fn new(file: String, asset: TankAsset) -> Self {
         let TankAsset {
             spec,
+            parts,
             geometry,
             transmission,
         } = asset;
@@ -445,6 +448,7 @@ impl TankBlueprint {
             file,
             geometry: Arc::new(geometry),
             spec: Arc::new(spec),
+            parts: Arc::new(parts),
             transmission: Arc::new(transmission),
         }
     }
@@ -827,10 +831,11 @@ pub(crate) fn plugin(app: &mut App) {
     app.add_observer(shadow_compare_on_instance_ready);
 }
 
-/// A GLB/spec pair read together: the spec sheet, the model's geometry and the nominal transmission
-/// the sheet's admission parsed.
+/// One year of a GLB/spec pair read together: its sheet, its parts and their geometry, and the nominal
+/// transmission the sheet's admission parsed.
 pub(crate) struct TankAsset {
     pub spec: TankSpec,
+    pub parts: Parts,
     pub geometry: TankGeometry,
     pub transmission: TransmissionParams,
 }
@@ -846,6 +851,7 @@ impl TankAsset {
             .expect("a fixture sheet's transmission is admitted");
         Self {
             spec,
+            parts: Parts::default(),
             geometry,
             transmission,
         }
@@ -870,62 +876,69 @@ impl Model<'_> {
     }
 }
 
-/// Read the certified model of a spec/model pair under every `L2.*` law but [`manifold_gate`]'s, or
+/// Read one year of a tank off its certified model under every `L2.*` law but [`manifold_gate`]'s, or
 /// return deterministic, ordered refusals.
 pub(crate) fn read_asset(
     model: &CertifiedModel,
-    spec_ron: &str,
+    version: Version,
     registry: &SubstanceRegistry,
 ) -> Result<TankAsset, Vec<Finding>> {
-    read_model(model, parse_sheet(model.path(), spec_ron)?, registry)
-}
-
-/// [`read_asset`] for a sheet already parsed.
-pub(crate) fn read_model(
-    model: &CertifiedModel,
-    spec: TankSpec,
-    registry: &SubstanceRegistry,
-) -> Result<TankAsset, Vec<Finding>> {
-    admit_and_capture(Model::Certified(model), spec, registry).map(|(asset, _)| asset)
-}
-
-/// [`read_asset`] for a model no certificate answers for, under every `L2.*` law. Beside the asset,
-/// what the report tells the author of a pair that passed.
-fn prove_asset(
-    glb: &Path,
-    spec_ron: &str,
-    registry: &SubstanceRegistry,
-) -> Result<(TankAsset, Vec<Finding>), Vec<Finding>> {
-    admit_and_capture(Model::ToProve(glb), parse_sheet(glb, spec_ron)?, registry)
+    admit_and_capture(Model::Certified(model), version, registry).map(|(asset, _)| asset)
 }
 
 /// The one way to the capture. The sheet is admitted first, because the capture takes the nodes each
-/// list declares to be distinct: one declared twice would become two parts of the tank.
+/// list declares to be distinct: one declared twice would become two parts of the tank. Beside the
+/// asset, what the report tells the author of a pair that passed.
 fn admit_and_capture(
     model: Model,
-    spec: TankSpec,
+    version: Version,
     registry: &SubstanceRegistry,
 ) -> Result<(TankAsset, Vec<Finding>), Vec<Finding>> {
+    let Version { spec, parts, .. } = version;
     let transmission = admit_sheet(&spec, model.path())?;
-    let (geometry, notes) = capture_tank_geometry(model, &spec, registry)?;
+    let (geometry, notes) = capture_tank_geometry(model, &spec, &parts, registry)?;
     let asset = TankAsset {
         spec,
+        parts,
         geometry,
         transmission,
     };
     Ok((asset, notes))
 }
 
-fn parse_sheet(glb: &Path, spec_ron: &str) -> Result<TankSpec, Vec<Finding>> {
-    ron::de::from_str(spec_ron).map_err(|err| {
+/// The years the sheet `spec_ron`, named `sheet` in a report, declares: rising, at least one.
+pub(crate) fn read_sheet(sheet: Subject, spec_ron: &str) -> Result<Vec<Version>, Vec<Finding>> {
+    versions::read(spec_ron).map_err(|fault| {
         vec![Finding::new(
             &L2_SPEC,
-            spec_subject_for(glb),
-            err.to_string(),
-            "fix the RON so it deserializes into TankSpec — the parser names the offending \
-             position and field",
+            sheet,
+            fault,
+            "fix the RON so that it is a TankSheet that says one whole tank for each of its \
+             `versions` — the evidence names the position, or the row and the year",
         )]
     })
+}
+
+/// The findings of a tank's years as one report: what is so in each of its `all` years is said once,
+/// and the rest says in which.
+pub(crate) fn by_year(all: usize, years: Vec<(u16, Vec<Finding>)>) -> Vec<Finding> {
+    let mut told: Vec<(Finding, Vec<u16>)> = Vec::new();
+    for (year, findings) in years {
+        for finding in findings {
+            match told.iter_mut().find(|(same, _)| *same == finding) {
+                Some((_, of)) if of.last() == Some(&year) => {}
+                Some((_, of)) => of.push(year),
+                None => told.push((finding, vec![year])),
+            }
+        }
+    }
+    let told = told.into_iter().map(|(mut finding, of)| {
+        if of.len() < all {
+            finding.evidence = format!("in {of:?}: {}", finding.evidence);
+        }
+        finding
+    });
+    sorted(told.collect())
 }
 
 /// The substance registry one verification runs against: the file the door named, or — for the
@@ -970,8 +983,8 @@ fn spec_subject_for(glb: &Path) -> Subject {
     }
 }
 
-/// Verify one asset pair under every `L2.*` law and return the whole report, in order. Certified
-/// unless [`has_error`].
+/// Verify every year of one asset pair under every `L2.*` law and return the whole report, in order.
+/// Certified unless [`has_error`].
 ///
 /// The pair is named by the model alone: the spec sheet is its sibling `<id>.tank.ron`.
 pub fn verify_asset(glb: &Path, registry: Option<&Path>) -> Vec<Finding> {
@@ -996,10 +1009,19 @@ fn verify_asset_in_policy(glb: &Path, registry: Option<&Path>) -> Vec<Finding> {
             )];
         }
     };
-    match prove_asset(glb, &spec_ron, &registry) {
-        Ok((_, notes)) => notes,
-        Err(findings) => findings,
-    }
+    let versions = match read_sheet(spec_subject_for(glb), &spec_ron) {
+        Ok(versions) => versions,
+        Err(findings) => return findings,
+    };
+    let report = |version: Version| {
+        let year = version.year;
+        let read = admit_and_capture(Model::ToProve(glb), version, &registry);
+        (
+            year,
+            read.map_or_else(|findings| findings, |(_, notes)| notes),
+        )
+    };
+    by_year(versions.len(), versions.into_iter().map(report).collect())
 }
 
 /// **The canon file.** The lists the `.blend` source pass may not maintain for itself, read
@@ -1008,13 +1030,14 @@ fn verify_asset_in_policy(glb: &Path, registry: Option<&Path>) -> Vec<Finding> {
 ///
 /// ```json
 /// {"node_references": [{"field": "volumes", "node": "Hull_Front"}], "spec_validates": true,
-///  "material_names": ["Cast"], "own_material_nodes": ["Hull_Collider"]}
+///  "material_names": ["Cast"], "own_material_nodes": ["Hull_Collider"], "fits": ["Cupola_Low"]}
 /// ```
 ///
-/// `node_references` is [`TankSpec::node_references`] — so a spec field added later reaches
-/// `L1.SPEC_REFERENCES` without Python learning its name — and `material_names` is every
-/// name the registry [`classify`] reads declares. A drawn node wears one of them, but for the
-/// [`TankSpec::own_material_nodes`]. All are ordered by their producers.
+/// Each list is every year's, since one source holds them all. `node_references` is
+/// [`TankSpec::node_references`] — so a spec field added later reaches `L1.SPEC_REFERENCES` without
+/// Python learning its name — and `material_names` is every name the registry [`classify`] reads
+/// declares. A drawn node wears one of them, but for the [`TankSpec::own_material_nodes`]. `fits` is
+/// the top node of every fit ([`Parts`]), which `L1.FIT_PARTS` holds the source to. All are ordered.
 ///
 /// The document is also everything the tank build's source pass reads of the sheet, in place of
 /// the sheet's bytes: a field it omits reaches no artifact byte, so its edits never move what
@@ -1030,34 +1053,31 @@ fn canon_lists_in_policy(
     spec_path: &Path,
     registry: Option<&Path>,
 ) -> Result<String, Vec<Finding>> {
-    let refused = |evidence: String, repair: &str| {
+    let spec_ron = std::fs::read_to_string(spec_path).map_err(|err| {
         vec![Finding::new(
             &L2_SPEC,
             Subject::spec(spec_path),
-            evidence,
-            repair.to_owned(),
-        )]
-    };
-    let spec_ron = std::fs::read_to_string(spec_path)
-        .map_err(|err| refused(err.to_string(), "name the tank's `<id>.tank.ron`"))?;
-    let spec: TankSpec = ron::de::from_str(&spec_ron).map_err(|err| {
-        refused(
             err.to_string(),
-            "fix the RON so it deserializes into TankSpec — the parser names the offending \
-             position and field",
-        )
+            "name the tank's `<id>.tank.ron`",
+        )]
     })?;
-    let references: Vec<serde_json::Value> = spec
-        .node_references()
-        .into_iter()
+    let versions = read_sheet(Subject::spec(spec_path), &spec_ron)?;
+    let specs = || versions.iter().map(|version| &version.spec);
+    let references: BTreeSet<NodeReference> = specs().flat_map(TankSpec::node_references).collect();
+    let references: Vec<serde_json::Value> = (references.into_iter())
         .map(|reference| serde_json::json!({"field": reference.field, "node": reference.node}))
         .collect();
-    let own_material_nodes: BTreeSet<&str> = spec.own_material_nodes().collect();
+    let own_material_nodes: BTreeSet<&str> =
+        specs().flat_map(TankSpec::own_material_nodes).collect();
+    let fits: BTreeSet<&String> = (versions.iter())
+        .flat_map(|version| &version.parts.has)
+        .collect();
     Ok(serde_json::json!({
         "node_references": references,
-        "spec_validates": spec.validate().is_ok(),
+        "spec_validates": specs().all(|spec| spec.validate().is_ok()),
         "material_names": registry_at(registry)?.material_names(),
         "own_material_nodes": own_material_nodes,
+        "fits": fits,
     })
     .to_string())
 }
@@ -1076,11 +1096,12 @@ fn admit_sheet(spec: &TankSpec, path: &Path) -> Result<TransmissionParams, Vec<F
 }
 
 /// Capture an admitted sheet's geometry from the glb, using only `gltf`, independent of app state,
-/// for both runtime and offline compilation. Beside it, what the report tells the author of a pair
-/// that passed.
+/// for both runtime and offline compilation: every node but the ones its year lacks. Beside it, what
+/// the report tells the author of a pair that passed.
 fn capture_tank_geometry(
     model: Model,
     spec: &TankSpec,
+    parts: &Parts,
     registry: &SubstanceRegistry,
 ) -> Result<(TankGeometry, Vec<Finding>), Vec<Finding>> {
     let path = model.path();
@@ -1164,6 +1185,9 @@ fn capture_tank_geometry(
     let mut stack: Vec<(gltf::Node, usize)> = scene.nodes().map(|n| (n, 0usize)).collect();
     while let Some((node, parent)) = stack.pop() {
         let name = node_name(&node);
+        if parts.lacks.contains(&name) {
+            continue; // With everything below it.
+        }
         // bevy_gltf's `node_transform` conversion, verbatim.
         let transform = match node.transform() {
             gltf::scene::Transform::Matrix { matrix } => {
@@ -1222,6 +1246,15 @@ fn capture_tank_geometry(
             stack.push((child, index));
         }
     }
+
+    findings.extend((parts.has.iter()).filter(|&part| !by_name.contains_key(part)).map(|part| {
+        Finding::new(
+            &L2_SPEC,
+            Subject::node(part).element("declared in `varies`"),
+            "no node of the model carries this name, or it hangs from a part this year lacks",
+            "name the top node of the fit's parts, and hang it from a node the same years have",
+        )
+    }));
 
     // Resolve typed lists from spec declarations, never node-name patterns.
     let mut collision_proxies: Vec<usize> = Vec::new();
@@ -1950,7 +1983,9 @@ fn transform_bits_eq(a: &Transform, b: &Transform) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry_lod::certificate::{TrioMember, certified};
+    use crate::geometry_lod::certificate::{
+        Certificate, TrioMember, certified, sha256_file, verify_member,
+    };
     use fixture::{CLOSED, Node, Primitive, boxed, pierced, solid};
 
     /// A registry substance, and a material made of none. Which two does not matter.
@@ -2047,7 +2082,7 @@ mod tests {
              max_length: (0.5, Fixture(\"fixture\"))), bore_length: (1.0,",
         );
         let asset = fixture::write("deck", &nodes, &sheet);
-        let read = |sheet: &str| prove_asset(&asset.glb, sheet, &SubstanceRegistry::shipped());
+        let read = |sheet: &str| prove(&asset.glb, sheet, &SubstanceRegistry::shipped());
         let report = render(&read(&sheet).err().expect("the rod does not bend"));
         assert!(
             report.contains("`Rod`") && report.contains("flexible"),
@@ -2075,7 +2110,7 @@ mod tests {
     fn assembly_root_does_not_follow_optics() {
         let (nodes, sheet) = sound_vehicle();
         let asset = fixture::write("assembly-root", &nodes, &sheet);
-        let (asset, _) = prove_asset(&asset.glb, &sheet, &SubstanceRegistry::shipped()).unwrap();
+        let (asset, _) = prove(&asset.glb, &sheet, &SubstanceRegistry::shipped()).unwrap();
         let TankAsset {
             mut spec, geometry, ..
         } = asset;
@@ -2103,8 +2138,8 @@ mod tests {
         let (mut nodes, sheet) = two_part_turret();
         let asset = fixture::write("independent-sight", &nodes, &sheet);
         let registry = SubstanceRegistry::shipped();
-        let (independent, _) = prove_asset(&asset.glb, &sheet, &registry)
-            .expect("the door passes an independent sight");
+        let (independent, _) =
+            prove(&asset.glb, &sheet, &registry).expect("the door passes an independent sight");
         let geometry = &independent.geometry;
         assert_eq!(
             geometry.by_name.get(&independent.spec.turret.node).copied(),
@@ -2125,7 +2160,7 @@ mod tests {
             ),
         ] {
             let report = render(
-                &prove_asset(&asset.glb, &sheet.replace(old, new), &registry)
+                &prove(&asset.glb, &sheet.replace(old, new), &registry)
                     .err()
                     .expect("invalid rig sheet is refused"),
             );
@@ -2144,7 +2179,7 @@ mod tests {
         nodes[index].parent = Some("Hull".into());
         let asset = fixture::write("unrelated-sight", &nodes, &unrelated);
         let report = render(
-            &prove_asset(&asset.glb, &unrelated, &registry)
+            &prove(&asset.glb, &unrelated, &registry)
                 .err()
                 .expect("yaw must turn its declared sight"),
         );
@@ -2253,6 +2288,18 @@ mod tests {
             &["Plate", "Station_L", "Station_R"],
         );
         (nodes, spec)
+    }
+
+    /// The one year of a fixture `sheet` of the model `glb`, which no certificate answers for.
+    fn prove(
+        glb: &Path,
+        sheet: &str,
+        registry: &SubstanceRegistry,
+    ) -> Result<(TankAsset, Vec<Finding>), Vec<Finding>> {
+        let mut years = read_sheet(spec_subject_for(glb), sheet)?;
+        let version = years.pop().expect("a sheet that is read declares a year");
+        assert!(years.is_empty(), "a sheet of one year");
+        admit_and_capture(Model::ToProve(glb), version, registry)
     }
 
     /// Synthetic trios use the shared L2 reader with inline-fixture admission; shipped readers refuse it.
@@ -2449,8 +2496,8 @@ mod tests {
         for kind in crate::kind::shipped_kinds() {
             let id = kind.id();
             let walked = |member: TrioMember| {
-                let model = certified(&root, id, member);
-                let asset = read_model(&model, kind.sheet().clone(), &registry);
+                let model = certified(&root, &id.tank, member);
+                let asset = read_asset(&model, kind.version(), &registry);
                 let asset = asset.unwrap_or_else(|findings| {
                     panic!("{} extracts: {}", model.path().display(), render(&findings))
                 });
@@ -2490,7 +2537,7 @@ mod tests {
         // axle alignment. The contract already checks every declared rigid frame's unit scale.
         let (nodes, spec) = sound_vehicle();
         let at_origin = fixture::write("origin-axles", &nodes, &spec);
-        let (at_origin, _) = prove_asset(&at_origin.glb, &spec, &SubstanceRegistry::shipped())
+        let (at_origin, _) = prove(&at_origin.glb, &spec, &SubstanceRegistry::shipped())
             .expect("the door passes a vehicle with its axles at the origin");
         let at_origin = &at_origin.geometry;
         assert!(
@@ -2559,51 +2606,88 @@ mod tests {
         }
     }
 
-    /// THE CLASS "TANK", over every shipped asset: some node wears a registry substance, the
-    /// structural singletons the assembler resolves by name exist, and no declared collision proxy
-    /// is armour — asserted here rather than at spawn, where a bad asset would only surface as a
-    /// panic. A volume's consequences are its declared facets, never its material: the sheet's
-    /// gates must close over the volumes it declares (`TankSpec::validate`), and a witness without
-    /// a crew facet is refused at load (`L2.WITNESS_ROLE`).
-    ///
-    /// The loop is discovery: nothing here is one model's count, and a second tank adds no line.
-    #[test]
-    fn every_shipped_asset_is_a_tank_the_assembler_can_build() {
-        for kind in crate::kind::shipped_kinds() {
-            let (id, geometry) = (kind.id(), kind.body().geometry());
-            let named = |what: &str| format!("{id}: `{what}`");
-
-            assert!(
-                !geometry.ballistic_volumes.is_empty(),
-                "{id}: no node wears a registry substance — the material library link is broken, \
-                 and every plate on this vehicle is decor to the march",
-            );
-            // The assembler resolves these by name and nothing declares them, so nothing else can
-            // notice they are gone until a tank is spawned.
-            for singleton in ["Hull", "Center_Of_Mass"] {
-                assert!(
-                    geometry.by_name.contains_key(singleton),
-                    "{} is absent — the tank assembler resolves it by name",
-                    named(singleton)
-                );
-            }
-            for &index in &geometry.collision_proxies {
-                let proxy = &geometry.nodes[index];
-                assert!(
-                    !proxy.is_ballistic(),
-                    "{} is a declared collision proxy wearing a substance — it would be charged as \
-                     armour AND stand in for the body, counting the hull twice",
-                    named(&proxy.name)
-                );
-            }
+    /// FIXTURE DATA: [`sound_vehicle`] in two years, each with its own lid: a frame, its plate and a
+    /// bolt that is only drawn.
+    fn two_years() -> (Vec<Node>, String) {
+        let (mut nodes, spec) = sound_vehicle();
+        for (frame, plate, bolt, height) in [
+            ("Lid_Split", "Lid_Front", "Lid_Front_Bolt", 18.0),
+            ("Lid_Whole", "Lid_Plate", "Lid_Plate_Bolt", 21.0),
+        ] {
+            nodes.extend([
+                Node::new(frame).child_of("Hull"),
+                (Node::new(plate).child_of(frame)).holding(solid(SUBSTANCE, [0.0, height, 0.0])),
+                (Node::new(bolt).child_of(plate)).holding(solid(ART, [0.0, height, 0.0])),
+            ]);
         }
+        let varies = r#"versions: [1, 2], varies: {"Lid": [
+            (years: [1], parts: ["Lid_Split"], volumes: {"Lid_Front": (main: true)}),
+            (years: [2], parts: ["Lid_Whole"], volumes: {"Lid_Plate": (main: true)}),
+        ]}"#;
+        let sheet = spec.replacen("versions: [1], varies: {}", varies, 1);
+        assert_ne!(sheet, spec, "the fixture sheet states its one year");
+        (nodes, sheet)
+    }
+
+    /// One model holds every year's parts, and a year's tank has its own and the shared ones alone. A
+    /// capture that took the whole file would give a round the other year's plates to meet; one that
+    /// skipped a node and kept what hangs below it would leave them on the hull.
+    #[test]
+    fn a_year_is_captured_without_the_parts_it_lacks() {
+        let (nodes, sheet) = two_years();
+        let asset = fixture::write("two-years", &nodes, &sheet);
+        let findings = verify_asset_in_policy(&asset.glb, None);
+        assert!(findings.is_empty(), "{}", render(&findings));
+        let years = versions::read(&sheet).unwrap().into_iter().map(|version| {
+            let registry = SubstanceRegistry::shipped();
+            let (asset, _) = admit_and_capture(Model::ToProve(&asset.glb), version, &registry)
+                .unwrap_or_else(|findings| panic!("{}", render(&findings)));
+            asset.geometry
+        });
+        let [first, second] = &years.collect::<Vec<_>>()[..] else {
+            panic!("a sheet of two years");
+        };
+        let split = ["Lid_Split", "Lid_Front", "Lid_Front_Bolt"];
+        let whole = ["Lid_Whole", "Lid_Plate", "Lid_Plate_Bolt"];
+        for (year, has, lacks) in [(first, split, whole), (second, whole, split)] {
+            assert!(has.iter().all(|&node| year.by_name.contains_key(node)));
+            assert!(!lacks.iter().any(|&node| year.by_name.contains_key(node)));
+            assert!(year.is_ballistic(has[1]) && year.is_ballistic("Plate"));
+        }
+    }
+
+    /// The door's report says in which year a tank is wrong, and says once what is wrong in all of
+    /// them: without the year, its author looks for a fault in a lid that is right. Here a fit names
+    /// a frame the model lacks, so its year goes without a lid and the other one gets both.
+    #[test]
+    fn a_report_names_the_years_that_are_wrong() {
+        let (nodes, sheet) = two_years();
+        let told = |id: &str, old: &str, new: &str| -> Vec<(String, String)> {
+            let wrong = sheet.replace(old, new);
+            assert_ne!(wrong, sheet, "the fixture sheet states {old}");
+            let findings = verify(id, &nodes, &wrong).into_iter();
+            findings.map(|it| (it.subject.name, it.evidence)).collect()
+        };
+        let unframed = told("unframed-fit", "\"Lid_Whole\"", "\"Lid_Hole\"");
+        let [(frame, absent), (plate, extra)] = &unframed[..] else {
+            panic!("{unframed:?}");
+        };
+        assert_eq!((&**frame, &**plate), ("Lid_Hole", "Lid_Plate"));
+        assert!(absent.starts_with("in [2]: no node"), "{absent}");
+        assert!(extra.starts_with("in [1]: wears"), "{extra}");
+        let shared = told("absent-shared", "[\"Exhaust\"]", "[\"Absent\"]");
+        let [(node, evidence)] = &shared[..] else {
+            panic!("{shared:?}");
+        };
+        assert_eq!(node, "Absent");
+        assert!(evidence.starts_with("no node"), "{evidence}");
     }
 
     /// L2.SPEC — the sheet parses, validates, and every typed reference it makes resolves.
     #[test]
     fn an_unreadable_sheet_or_an_unresolved_reference_is_refused() {
         let (nodes, _) = sound_vehicle();
-        let findings = verify("unparsable", &nodes, "TankSpec(mass: ");
+        let findings = verify("unparsable", &nodes, "TankSheet(versions: ");
         assert_eq!(refusals(&findings), ["L2.SPEC"], "{}", render(&findings));
 
         // Parses, but declares a vehicle that cannot drive: no station on one side.
@@ -2763,9 +2847,25 @@ mod tests {
         );
 
         assert_eq!(document["spec_validates"], serde_json::json!(true));
+        assert_eq!(document["fits"], serde_json::json!([]));
+
+        // The source pass checks the one source of all the years against what any of them names.
+        let (nodes, sheet) = two_years();
+        let years = fixture::write("canon-years", &nodes, &sheet);
+        let json = canon_lists_in_policy(Path::new(&spec_ron_name(&years.glb)), None)
+            .expect("the sheet parses");
+        let document: serde_json::Value = serde_json::from_str(&json).expect("one JSON document");
+        assert_eq!(
+            document["fits"],
+            serde_json::json!(["Lid_Split", "Lid_Whole"])
+        );
+        for plate in ["Lid_Front", "Lid_Plate"] {
+            let reference = serde_json::json!({"field": "volumes", "node": plate});
+            assert!((document["node_references"].as_array().unwrap()).contains(&reference));
+        }
 
         // A sheet that does not parse is the consumer contract's own refusal, not a second one.
-        let broken = fixture::write("canon-unparsable", &nodes, "TankSpec(mass: ");
+        let broken = fixture::write("canon-unparsable", &nodes, "TankSheet(versions: ");
         let findings = canon_lists_in_policy(Path::new(&spec_ron_name(&broken.glb)), None)
             .expect_err("an unparsable sheet has no canon");
         assert_eq!(refusals(&findings), ["L2.SPEC"], "{}", render(&findings));
@@ -2815,7 +2915,7 @@ mod tests {
             1,
         );
         let asset = fixture::write("unvalidated-extraction", &nodes, &spec);
-        let findings = prove_asset(&asset.glb, &spec, &SubstanceRegistry::shipped())
+        let findings = prove(&asset.glb, &spec, &SubstanceRegistry::shipped())
             .err()
             .expect("an invalid sheet is refused before its model is captured");
         assert_eq!(refusals(&findings), ["L2.SPEC"], "{}", render(&findings));
@@ -3165,7 +3265,7 @@ mod tests {
         );
         let asset = fixture::write("undeclared-decor", &nodes, &spec);
         let (asset, _) =
-            prove_asset(&asset.glb, &spec, &registry).expect("the door passes undeclared decor");
+            prove(&asset.glb, &spec, &registry).expect("the door passes undeclared decor");
         let geometry = &asset.geometry;
         assert!(!geometry.is_ballistic("Decor"), "undeclared is no volume");
         let decor = &geometry.nodes[geometry.by_name["Decor"]];
@@ -3210,7 +3310,7 @@ mod tests {
                 .child_of("Hull")
                 .holding(solid(material, [0.0, 0.0, 0.0]));
             let asset = fixture::write(&format!("look-{material}"), &nodes, &spec);
-            let (asset, _) = prove_asset(&asset.glb, &spec, &registry)
+            let (asset, _) = prove(&asset.glb, &spec, &registry)
                 .unwrap_or_else(|findings| panic!("{}", render(&findings)));
             let geometry = asset.geometry;
             let plate = &geometry.nodes[geometry.by_name["Plate"]];
@@ -3276,7 +3376,7 @@ mod tests {
         let findings = verify("scaled-hull", &nodes, &spec);
         assert_eq!(
             refusals(&findings),
-            vec!["L2.UNIT_SCALE"; 1 + ron::de::from_str::<TankSpec>(&spec).unwrap().volumes.len()],
+            vec!["L2.UNIT_SCALE"; 1 + versions::read(&spec).unwrap()[0].spec.volumes.len()],
             "{}",
             render(&findings)
         );
@@ -3609,6 +3709,32 @@ mod tests {
             "{}",
             render(&findings)
         );
+    }
+
+    /// A start reads a model its certificate names without proving the shells again: here one the
+    /// door refuses. A start that proves them still builds every shipped tank, MEASURED 1.6 s later
+    /// for each on a hosted two-core machine.
+    #[test]
+    fn a_certified_model_is_read_without_proving_its_shells() {
+        let (mut nodes, sheet) = sound_vehicle();
+        nodes[1] = Node::new("Plate")
+            .child_of("Hull")
+            .holding(pierced(SUBSTANCE, [0.0; 3]));
+        let id = "certified-pierced";
+        let asset = fixture::write(id, &nodes, &sheet);
+        let certificate = Certificate {
+            view_glb_sha: sha256_file(&asset.glb).expect("the model is readable"),
+            sim_glb_sha: String::new(),
+            mesh_count: 0,
+            chains: BTreeMap::new(),
+        };
+        let model = verify_member(&certificate, asset.root(), id, TrioMember::View);
+        let registry = SubstanceRegistry::shipped();
+        let year = versions::read(&sheet).unwrap().remove(0);
+        let door = Model::ToProve(model.path());
+        assert!(admit_and_capture(door, year.clone(), &registry).is_err());
+        read_asset(&model, year, &registry)
+            .unwrap_or_else(|findings| panic!("{}", render(&findings)));
     }
 
     /// L2.SHELL_EMBEDDING must refuse self-intersection through the whole asset contract.

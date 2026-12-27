@@ -76,7 +76,7 @@ def write_layout(root, stem):
     a few placeholder bytes."""
     for parts, payload in (
         ((stem, stem + ".blend"), b"BLENDER-FI"),
-        ((stem, stem + ".tank.ron"), b"TankSpec()"),
+        ((stem, stem + ".tank.ron"), b"TankSheet()"),
         (("materials", "materials.blend"), b"BLENDER-MATERIALS"),
         (("materials", "materials.ron"), REGISTRY),
     ):

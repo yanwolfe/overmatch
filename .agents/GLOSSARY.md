@@ -82,11 +82,19 @@ _Avoid_: using "target" for the aim point
 ## Tank rig
 
 **Kind**:
-One kind of tank: everything its folder says, read and checked before play. Every tank carries its kind, and a fact about a tank is asked of that tank.
-_Avoid_: "the tank's sheet" for a build-wide one (no such tank exists; a sheet is one file of a kind)
+One **version** of one tank, `t_34_85/1945`: everything its folder says of that year, read and checked before play. Every tank carries its kind, and a fact about a tank is asked of that tank.
+_Avoid_: "the tank's sheet" for a build-wide one (no such tank exists; a sheet is one file of a tank, shared by its kinds)
+
+**Version**:
+A tank as it was built in one year. The years of a tank share its folder, its model file and its sheet, and a player who owns the tank picks the year.
+_Avoid_: "variant"; a second tank (another lower hull or turret ring makes one)
+
+**Fit**:
+One make of something that differs between the **versions** of a tank, such as a hatch or a pair of fenders: the parts of the model it brings, the facts that go with them, and the years that have it. In each row of a sheet's `varies` a version has exactly one.
+_Avoid_: an override (a sheet states every value once)
 
 **Lineup**:
-The kinds a Battle may field, in order. The game mode names them; players pick from them, bots are dealt them in turn, and a client takes no tank of another.
+The tanks a Battle may field, in order, each with the years it fields. The game mode names them; players pick from them, bots are dealt a tank in turn and then one of its years, and a client takes no tank of another **kind**.
 
 **Loadout**:
 What a player brings to a match: today, the kind of their tank. The server admits it against the lineup once for each connection, and every tank it gives that player is of it.

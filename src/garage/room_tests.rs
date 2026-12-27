@@ -6,6 +6,8 @@ use std::f32::consts::TAU;
 use std::sync::MutexGuard;
 use std::time::Instant;
 
+use avian3d::collision::collider::contact_query::intersection_test;
+use avian3d::prelude::Collider;
 use bevy::camera::{Hdr, NormalizedRenderTarget, RenderTarget};
 use bevy::core_pipeline::prepass::{
     DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass,
@@ -23,13 +25,13 @@ use bevy::time::TimeUpdateStrategy;
 use bevy::ui::DefaultUiCamera;
 use bevy::window::{ExitSystems, PrimaryWindow, WindowCloseRequested, exit_on_all_closed};
 
-use super::building::Building;
+use super::building::{Building, Standing};
 use super::eye::{Eye, EyeCamera};
 use super::room::{self, Room};
 use super::shade::Shade;
 use super::stand::OnStand;
 use super::yard::{RainMaterial, YardMaterial};
-use super::{Garage, REST, ShellStep, Step};
+use super::{Garage, REST, ShellStep};
 use crate::battle_mode::Lineup;
 use crate::checked::Span;
 use crate::flow::Flow;
@@ -103,20 +105,18 @@ fn open_garage(app: &mut App) {
     (app.world_mut().resource_mut::<NextState<Flow>>()).set(Flow::Lobby);
 }
 
-/// `app`, once for each tank of the lineup, in the frame its swap lands.
+/// `app`, once for each kind of the lineup, in the frame its swap lands.
 fn for_each_tank(app: &mut App, mut check: impl FnMut(&mut World, Entity, &Kind)) {
     let lineup = app.world().resource::<Lineup>();
     let kinds: Vec<Kind> = lineup.kinds().map(Kind::share).collect();
     for kind in &kinds {
+        app.world_mut().resource_mut::<Garage>().pick(kind);
         app.update();
         let world = app.world_mut();
         let mut standing = world.query_filtered::<(Entity, &Kind), With<OnStand>>();
         let (tank, stood) = (standing.single(world)).expect("one tank stands in the Garage");
         assert_eq!(stood.id(), kind.id(), "the picked tank stands");
         check(world, tank, kind);
-        world.resource_scope(|world, mut garage: Mut<Garage>| {
-            garage.step(Step::Next, world.resource::<Lineup>());
-        });
     }
 }
 
@@ -353,8 +353,9 @@ fn skipped(world: &World, view: Entity) -> bool {
 /// Every tank a player can pick stands on the Garage's floor by the middle of its length, belts and
 /// all, its nose the way the room's file says, and what is drawn of it stays in the room there is: the
 /// walk's eye and the furniture keep clear of that and no more. A swap puts the next one there within
-/// its frame, so no frame shows the stand empty. Mutants: a tank set down by its hull's origin, turned
-/// from the doorway, or hung with no belts.
+/// its frame, so no frame shows the stand empty. An aerial's rod alone may pass the height, through
+/// nothing of the room. Mutants: a tank set down by its hull's origin, turned from the doorway, or hung
+/// with no belts, an aerial that ends in a beam or the lamp.
 #[test]
 fn every_tank_stands_on_its_belts_in_the_room_the_stand_has() {
     /// A believable error: a shoe this far off the floor, metres, still reads as standing on it.
@@ -362,10 +363,15 @@ fn every_tank_stands_on_its_belts_in_the_room_the_stand_has() {
     /// A believable error: fittings drawn past the plates the middle is taken from move it by less,
     /// metres; a hull's origin lies farther off under any long gun.
     const OFF_THE_MIDDLE: f32 = 0.5;
+    /// Fixture: a part no wider than this across the floor, metres, is an aerial's rod; one is
+    /// 1 to 3 cm thick, and a hatch or a sight is far wider.
+    const A_ROD: f32 = 0.05;
 
     let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
+    app.update();
+    let standing = solids(app.world_mut());
     for_each_tank(&mut app, |world, tank, kind| {
         let id = kind.id();
         let room = room::get();
@@ -380,8 +386,27 @@ fn every_tank_stands_on_its_belts_in_the_room_the_stand_has() {
         let (mut front, mut stern) = (f32::NEG_INFINITY, f32::INFINITY);
         for node in drawn(world, tank) {
             let on_gun = named(world, node).any(|name| Some(name) == gun(kind));
-            for point in points(world, node) {
-                if let Some(past) = past(room, point, on_gun) {
+            let part: Vec<Vec3> = points(world, node).collect();
+            let (low, high) = (part.iter())
+                .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), &at| {
+                    (low.min(at), high.max(at))
+                });
+            let size = high - low;
+            let a_rod = size.xz().max_element() <= A_ROD;
+            if a_rod {
+                let rod = Collider::cuboid(size.x, size.y, size.z);
+                for (name, solid) in &standing {
+                    let (at, still) = (low.midpoint(high), Quat::IDENTITY);
+                    let through = intersection_test(solid, Vec3::ZERO, still, &rod, at, still)
+                        .expect("a box is tested against triangles");
+                    assert!(
+                        !through,
+                        "{id}: a rod at {at}, {size} m, goes through {name}"
+                    );
+                }
+            }
+            for point in part {
+                if let Some(past) = past(room, point, on_gun, a_rod) {
                     panic!("{id}: {point} lies past {past}");
                 }
                 let ahead = (point - room.over(0.0)).dot(nose);
@@ -429,7 +454,7 @@ fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
                 named(world, node).find(|name| crate::tank::proxy_of(kind, name).is_some());
             assert_eq!(stands_in, None, "{id}: a stand-in is drawn");
         }
-        let (paint, worn) = (Livery::load(id).drawn_paint(), paints(world, &nodes));
+        let (paint, worn) = (Livery::load(&id.tank).drawn_paint(), paints(world, &nodes));
         assert!(
             !worn.is_empty() && worn.iter().all(|&worn| worn == paint),
             "{id}: its painted surfaces wear its own livery"
@@ -610,6 +635,23 @@ fn drawn(world: &World, tank: Entity) -> Vec<Entity> {
     nodes
 }
 
+/// Every piece of the room that stands, by name, as its triangles lie in the world: a piece hangs at
+/// the world's origin.
+fn solids(world: &mut World) -> Vec<(String, Collider)> {
+    let mut pieces = world.query_filtered::<(&Name, &Mesh3d), With<Standing>>();
+    let world = &*world;
+    let meshes = world.resource::<Assets<Mesh>>();
+    let solids: Vec<_> = (pieces.iter(world))
+        .map(|(name, mesh)| {
+            let mesh = meshes.get(mesh).expect("a landed mesh");
+            let solid = Collider::trimesh_from_mesh(mesh).expect("a drawn mesh has triangles");
+            (name.to_string(), solid)
+        })
+        .collect();
+    assert!(!solids.is_empty(), "nothing of the room stands");
+    solids
+}
+
 fn vertices<'a>(world: &'a World, mesh: &Handle<Mesh>) -> impl Iterator<Item = Vec3> + use<'a> {
     let mesh = (world.resource::<Assets<Mesh>>().get(mesh)).expect("a landed mesh");
     let places = (mesh.attribute(Mesh::ATTRIBUTE_POSITION))
@@ -629,7 +671,7 @@ fn points(world: &World, node: Entity) -> impl Iterator<Item = Vec3> {
 }
 
 /// What of `room` a point of the tank lies past.
-fn past(room: &Room, point: Vec3, on_gun: bool) -> Option<&'static str> {
+fn past(room: &Room, point: Vec3, on_gun: bool, a_rod: bool) -> Option<&'static str> {
     if room.crowds_the_walk(Vec2::new(point.x, -point.z)) {
         return Some("baked.walk.clear");
     }
@@ -648,7 +690,11 @@ fn past(room: &Room, point: Vec3, on_gun: bool) -> Option<&'static str> {
             stand.half_width.0.0,
         ),
         ("stand.ahead", ahead, stand.ahead.0.0),
-        ("stand.height", point.y, stand.height.0.0),
+        (
+            "stand.height",
+            if a_rod { 0.0 } else { point.y },
+            stand.height.0.0,
+        ),
     ]
     .into_iter()
     .find_map(|(field, reached, room)| (reached > room).then_some(field))

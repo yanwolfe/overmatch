@@ -1,19 +1,21 @@
 # A crushed heap still carries the tank: the pour (2026-12-27)
 
 Subject: the game's rubble, game state only. READ: in source. MEASURED: from game runs or assets. DERIVED: arithmetic.
-"Desk": a small model of flat square slabs, not the game. "Page": the owner's page, `tmp/art/heap/index.html`, run without drawing at 8 km/h from three nudged starts unless a line says otherwise; its pieces are real bodies, but its tank and its breaking rule are its own, not the game's. GUESS: neither. Nothing here has been built in the game or timed.
+"Desk": a small model of flat square slabs, not the game. "Page": the owner's page, `tmp/art/heap/index.html`, run without drawing at 8 km/h from three nudged starts unless a line says otherwise; its pieces and its running gear are real bodies in one contact solver, but its tank and its breaking rule are its own, not the game's. GUESS: neither. Nothing here has been built in the game or timed.
 
 ## For the owner
 
 1. Crushing stops being a disappearance: the piece turns into its own broken brick, which takes about 1.4 times the room, lies where it broke, and carries the tracks.
 2. It is your sim and view split: the server keeps one plain surface, and each player's machine lays real bricks on it.
-3. On the first pass a wall piece lying on the ground lets the track down from 25 cm to 17 cm, not to the floor. On the page a 1.5 m heap leaves the track about 100 cm up on the first pass; today's rule leaves about 70, and on the second pass almost nothing.
-4. The second pass takes about 30 cm more. After that it stays a firm mound of 55 to 85 cm that you still climb, ten passes on.
+3. On the first pass a wall piece lying on the ground lets the track down from 25 cm to 17 cm, not to the floor. On the page a 1.5 m heap leaves the track about 70 cm up on the first pass; today's rule leaves about 40, and from the second pass on nothing.
+4. From the second pass on it is a firm mound of about 60 cm that you still climb, the same ten passes on.
 5. It should usually cost the server under a tenth of its free time, and a player's machine a little more than today's loose bricks.
-6. The biggest doubt: high in a heap the bricks fall into the gaps below, so each breaking piece still drops the track by about its own thickness (page: 28 cm, against 44 today), though not to the floor.
-7. At first only the tracks feel the brick, so the hull may dip up to about 10 cm into a mound it straddles. On the page, straight over the middle at 8 and 20 km/h, it did so by at most 3 cm, for under 0.3 s in ten passes.
+6. The biggest doubt: high in a heap the bricks fall into the gaps below, so a breaking piece still lets a wheel down by about 16 cm (page; 20 today), though not to the floor.
+7. At first only the tracks feel the brick, so the hull may dip up to about 10 cm into a mound it straddles. On the page, straight over the middle, it did so by at most 6 cm, for 0.6 s in ten passes.
 8. Between the whole pieces and the brick lie half-size pieces, each player's own: the tank knocks them about, and they never hold it. About 90 lie on the page's heap.
-9. We can measure both doubts from one run before building anything.
+9. A wheel weighs what it weighs and pushes a piece as hard as the piece pushes it, so a piece shoved into the track is pressed down or aside instead of throwing the wheel up. The game's drawn wheels have a milder form of that leap; its driving does not.
+10. A wall piece comes apart along its mortar: it cracks under the load, clumps of bricks fall and collide, and bricks, halves, shards and chips run out under them, with fine brick in the gaps.
+11. We can measure both doubts from one run before building anything.
 
 ## The choice
 
@@ -48,7 +50,7 @@ Crushing changes the form of matter, never its amount. When a chunk of solid vol
 - **Pour.** The brick takes the shape `y(n) = min(T, a − s·d(n))`: a flat top over the chunk, sides at slope `s`. Find the one height `a` at which the free room between `h` and `y` holds `k·V`. Free room is what neither a piece, standing matter nor brick takes, below `h` as well as above it: each node also keeps the brick it holds, so a hollow is filled before the surface rises, the crushed chunk's own first.
 - **Keep.** `h(n) ← max(h(n), y(n))`.
 
-Without the brick kept at each node, a piece that worked its way out of the brick left a hollow nobody owed: the page's heap grew by 8 to 17 %. With it, the sum is right within 3 % (page).
+Without the brick kept at each node, a piece that worked its way out of the brick left a hollow nobody owed: the page's heap grew by 8 to 17 %. With it, the sum is right within 2 % (page).
 
 What follows: no brick rises above the piece it came from, so no crush throws a tank. No side is steeper than `s`, so nothing slumps or flows afterwards. A heap fills from the bottom up among its surviving pieces. Order and repetition cannot make two machines differ.
 
@@ -67,12 +69,12 @@ What follows: no brick rises above the piece it came from, so no crush throws a 
 |---|---|---|---|---|---|
 | Wall piece 0.25 m thick, on the ground (DERIVED) | 25 | 17 | 17 | 17 | 0 |
 | Wall piece 0.5 m thick, on the ground (DERIVED) | 50 | 26 | 26 | 26 | 0 |
-| Heap 1.5 m high, its middle (page) | 150 | 98–103 | 64–78 | 56–75 | 66–75, then 0–21, then 0 |
+| Heap 1.5 m high, its middle (page) | 150 | 66–75 | 60–64 | 61–64 | 40–45, then 0 |
 
-- From the second pass to the tenth the page's heap stays between 56 and 83 cm: a whole piece working up or breaking still moves it by about 10 cm.
-- The desk said 55 to 85 cm after one pass. It has the press take nearly every chunk at once; on the page about 20 of the 50 that break do so before the track first reaches the middle.
+- From the second pass to the tenth the page's heap stands at 61 to 64 cm in each start, the same to the centimetre; at 20 km/h at 58 to 63 (five passes).
+- The desk said 55 to 85 cm after one pass. It has the press take nearly every chunk at once; on the page 22 to 24 of the 50 to 55 that break do so before the track first reaches the middle.
 - The answer is not sensitive: `k` from 1.33 to 1.67 moves the 0.5 m row from 25 to 29 cm, `s` from 0.4 to 0.6 from 24 to 28 cm (DERIVED).
-- **The weak spot:** inside the heap the typical drop at one crush is 28 cm, against 44 today; one in ten is over 56 cm, against 75 (page). On the ground it is 21 cm, against 25, but only 6 pieces broke there. The desk gave 26 against 27, so the pour helps here more than it said, but large drops stay.
+- **The weak spot:** when a piece breaks inside the heap, a wheel over it goes down 16 cm within 0.3 s, against 20 today; one in ten over 32 cm, against 33 (page). On the ground 13 cm, against 18. So the pour takes little off a single drop; what it changes is where the drops end.
 - All brick chunks today are 0.25 m thick (MEASURED, `house_1` and `hall_1`). Lying flat within 2 m of its walls (GUESS), a house's brick makes 0.6 of one layer, a hall's 0.9 (DERIVED), so most crushes should happen on or near the ground, where the pour is strong.
 
 ## Server
@@ -88,10 +90,83 @@ What follows: no brick rises above the piece it came from, so no crush throws a 
 
 ## Client
 
-- `present_record` applies the entry at the shared cursor: the chunk's mesh goes, its bricks fall and the surface rises in one frame.
+- `present_record` applies the entry at the shared cursor: the chunk's mesh gives way to its clumps and half-size pieces, its small brick falls and the surface rises in one frame.
 - Drawn belts and wheels, loose bricks, the free camera's ground stop and the aim ray read ground plus fill through the same functions.
-- Bricks lie with their tops at the carrying surface; under them one skin a tile, a brick lower. Nothing but pieces and bricks is drawn above what carries.
-- **Cost:** today's bricks (at most 8,192) and one mesh a tile, rebuilt only on a crush: 0.1 to 0.2 ms on a GTX 1650 (GUESS).
+- The small brick is cut out of a block settled before play ("How a piece comes apart", 6): a bit stands out of the carrying surface by at most 1.5 cm and 0.42 of its own radius. The fine stuff is one skin a tile, 8 to 16 cm lower, 4.5 cm where a track has rolled (GUESS, by eye).
+- **Cost:** the bits as instances of 93 shapes, 6,600 on the page's heap after one pass and 9,900 after three, a quarter of them crumbs (MEASURED; today's bricks: at most 8,192), and one mesh a tile, rebuilt only on a crush: 0.1 to 0.2 ms on a GTX 1650 (GUESS).
+
+## How the running gear meets pieces and brick
+
+The law of the page. A wheel has a weight, a spring and a face, and goes where the pushes on it send it. Nothing places it.
+
+1. **Pieces.** Eight road wheels a side, the belt over the drive wheel and the idler, and the belt's two straight runs between them are round bodies as wide as the belt, each hung on the hull by its own spring. They meet the wall pieces in the same contact solver as the pieces meet each other: equal and opposite pushes, friction, and the piece's own mass and support decide who moves.
+2. **Ground and brick** hold a wheel up from below, read off the one height surface over the wheel's whole arc. Brick poured round a wheel does not lift it; it climbs out as it rolls, no steeper than brick stands.
+3. **What the hull feels** is the springs. What presses on a piece, and through it on the pour, is at most the wheel's spring and weight: a blow is over when it has struck.
+4. **The belt** is drawn round where the wheels are. It is never a surface that places them.
+
+**What lost:** a wheel put, every step, on the highest thing under it. The piece never felt the wheel, so one that slid, tipped or was pushed under the track lifted the wheel at any speed. Easing or limiting that rise would only have drawn the same fault more slowly.
+
+| MEASURED on the page, three starts, five passes | 8 km/h, placed | 8 km/h, this law | 20 km/h, placed | 20 km/h, this law |
+|---|---|---|---|---|
+| Quick rises of a wheel not explained by the hull or the slope, over 1 cm | 529 | 94 | 589 | 113 |
+| Over 10 cm | 156 | 4 | 138 | 14 |
+| Over 20 cm | 52 | 0 | 43 | 3 |
+| Fastest | 26 m/s | 3.4 m/s | 27 m/s | 3.0 m/s |
+| Hull's worst upward jolt | 14–25 m/s² | 14–15 m/s² | 20–25 m/s² | 15–18 m/s² |
+
+- Most of what is left is a hanging wheel that goes up with the hull. The largest rise that shows is a middle wheel climbing the upright edge of a 284 kg piece, about 20 cm in 0.15 s, in every first pass at 8 km/h: a real step.
+- Tank stopped on the heap: no wheel comes up more than 5 cm, and none without a piece breaking under the tank just then; placed, up to 39 cm, and without a cause (nine stops each).
+- A whole piece still lies over 3 cm inside the drawn belt for 2.5 to 4.6 piece-seconds a run, at most 12 cm deep; placed, 8 to 10 piece-seconds.
+
+GUESS: the springs and dampers of the two end wheels and the two runs, and the most each bears. The road wheels' spring and load are the game's (MEASURED).
+
+### Does the game have the leap?
+
+READ, not seen in play. **The driving: no.** A loose piece meets one belt face a side as a contact; the rows that carry a body share the support's load, and a row gives a body its overlap speed and no more (`src/track/contact/run_face.rs:9-17`). No wheel is a body, so none can be thrown.
+
+**The drawn wheel: a milder form, yes.** `wheel_lift_target` (`src/track/wheels.rs:181`) puts it at the highest height that anything under its arc forbids, loose pieces as drawn included (`OnPieces`, `src/track/view.rs:165-178`), and nothing pushes the piece back there. `wheel_lift_step` (`wheels.rs:232`) then eases the rise at 45/s, settling in about 0.1 s. A piece that comes 20 cm under a wheel draws it up at 3.3 m/s, 30 cm at 5 m/s (DERIVED: rate × height / e). The game would need the drawn wheel to follow what the belt bears on there, which the support already knows link by link, instead of the highest thing drawn. Not designed further.
+
+## How a piece comes apart
+
+Drawn on each player's machine from `Event::Crushed` and the surface. Nothing here is on the server or felt by the tank.
+
+**What a wall piece is:** bricks in a bond, held by mortar that is weaker than they are. So it parts along the joints, most clumps keep one to seven bricks, and about a third of the bricks at a crack break across (GUESS).
+
+1. **Before it breaks** a piece under load is drawn as its clumps, their joints opening from where the track presses, up to 7 mm (GUESS). It breaks along the cracks one has seen.
+2. **It breaks.** Two to four parts stay whole as half-size pieces (below). The rest falls as clumps, moving as the piece moved. Dust comes out of the joints.
+3. **Clumps** are small rigid bodies with real contact with each other, the pieces, the drawn belts and the hull. They push nothing but each other. One that gets nowhere for a quarter second is at rest and costs nothing until something moves it.
+4. **Loose brick holds a clump up to what it bears, and does not spring back:** what is pressed in stays in.
+5. **Caught, it is crushed.** A clump the running gear closes on by 5 cm for 0.08 s, or a wall piece or half-size piece by 4 cm for 1.6 s, is brick from then on: the half-size pieces' law and numbers.
+6. **The small brick** is cut out of one block, 2.25 m square and 86 cm deep, of broken brick of every size at once, settled with real contact before play and repeated over the heap. The carrying surface cuts through the block, and what reaches it is drawn where it lay. So bits lie on each other and not through each other, on a slope and at the foot too, and one that stays in sight as the brick rises has not moved. In play a bit only falls from the broken piece to its place, in the time a fall and a run-out over brick take.
+7. **The fine stuff** fills the gaps, gathers in patches, runs out thin at the foot, and comes to a place only after the brick has. A track presses bits level by up to 2 cm; what stands out further is broken and gone.
+
+**Known before play:** the cuts of each piece into clumps and half-size parts, and the settled block. **Live:** the clumps, for a second or two after each break, and only near the tank.
+
+| Seen between the wall pieces, clumps and half-size pieces | Thin patch (what lost) | Every size (chosen) | More fine brick (offered) |
+|---|---|---|---|
+| Bare fine stuff, by the track / from the side / 18 m | 52 / 42 / 49 % | 29 / 22 / 33 % | 49 / 43 / 47 % |
+| By the track: whole bricks and clumps, halves, shards, chips, crumbs | 8, 9, 19, 9, 4 % | 10, 17, 15, 25, 4 % | 5, 12, 10, 19, 4 % |
+| Bits over 2 cm inside something else, after one pass / three | 5.8 / 3.0 % | 2.3 / 1.7 % | 2.4 / 1.7 % |
+| Different shapes in sight | 37 | 89 | 89 |
+| Longest side, smallest tenth / middle / largest tenth | 3.5, 6, 14 cm | 2.7, 6, 11 cm | 2.5, 6, 11 cm |
+| Triangles a frame, mean over three passes by the track | 0.85 million | 1.51 million | not timed |
+| A frame: middle, one in ten over | 10.3, 12 ms | 11.1, 13 ms | not timed |
+
+All MEASURED on the page, one heap, first pass unless said. Shares are counted pixel by pixel. As shares of everything in sight, wall pieces included, the fine stuff is 11 / 7 / 12 % in the thin patch and 8 / 5 / 10 % now. The aim came from photographs of pulled-down brick houses (counted under a grid of about 50 points): over 12 cm 20 to 27 %, 6 to 12 cm about 20 %, 2 to 6 cm 30 to 40 %, finer 10 to 28 %.
+
+- 85 pieces make 1,560 clumps, 18 a piece, 0.3 to 34 kg, mean 14. At most 166 lie on the heap and 154 move at once, 34 on average.
+- Eight seconds after the tank has stopped beyond the heap, 3 or 4 of about 145 clumps still shake by over a centimetre a second. After 12 s 2 to 3 are still awake.
+- A clump passes through the belt or a wheel for moments: about 3 clump-seconds a pass over 5 cm deep in a wheel, none over 0.3 s, on the hidden inner side.
+- Nothing at rest hangs in the air, and nothing is drawn that the page does not own (counted after one, three and five passes, three starts). Up to three clumps rest with their middle 4 to 14 cm outside the corners they stand on.
+
+**What lost.** The page offers the chosen mix, one with more fine brick, and the thin patch.
+
+- *A thin patch of settled bits laid over the mound* (the owner: "it turned to soup"): one layer, bent to the slope. Large bits do not bend, so they were left out on the sides and at the foot, and the smooth skin under them was most of what one saw.
+- *Single bricks at once:* perfect boxes that lie through each other (4,462 of 4,722 by more than 2 cm), since a brick placed on a height surface knows no neighbour.
+- *All of it played back:* the clumps' fall worked out before play for a piece lying flat. Cheapest, and true on flat ground, but in a heap a piece lies at any angle on others: 421 of its 1,573 bits end more than 2 cm inside something.
+- *Clumps over painted brick:* the clumps fall well, but between them the brick is a picture on a slope, and shows it close by.
+
+**The game would need:** the clump cuts beside the half-size cuts, and one settled block a material (12,156 bits, 0.35 MB on the page), both from the asset build; the clumps in the same small solver as the half-size pieces rather than a second one (the page uses a full physics world for them); a cap on how many move, and coarser clumps further off. In the game: 0.2 to 1 ms a frame while a tank works a heap (GUESS).
 
 ## The middle layer: half-size pieces
 
@@ -100,15 +175,15 @@ Two to four from one whole piece, made on each player's machine when it breaks. 
 **Laws**
 
 1. **One way.** They read what is drawn: the brick's surface, the whole pieces, the belts, the hull. Nothing reads them, so they cannot carry, lift, stop or slow a tank or change the surface.
-2. **Born** from `Event::Crushed`, where the whole piece was and moving as it moved. The cuts are made before play. No brick is drawn where one lies.
+2. **Born** from `Event::Crushed`, where the whole piece was and moving as it moved. The cuts are made before play. No small brick is drawn where one lies.
 3. **Knocked.** Each is a small rigid body. What it is found inside puts it out, and drags it along by friction. The soles and side edges of the shoes are tried against its faces as well as its corners against the tank: a flat face has no corner to be caught by, and without this the track cut through them. It leaves no faster than what struck it, but for the bounce; a whole piece shoves it no harder than the tank goes.
-4. **Under a track** it goes down into the brick or is squeezed out sideways, as loose bricks are today (READ: `crumbs/motion.rs`). With no way out for 0.08 s it breaks into bricks; pinned under a whole piece, after 1.6 s.
+4. **Under a track** it goes down into the brick or is squeezed out sideways, as loose bricks are today (READ: `crumbs/motion.rs`). With no way out for 0.08 s it breaks into brick; pinned under a whole piece, after 1.6 s.
 5. **On brick.** Brick running out of a breaking piece takes along what lies on it. Brick rising round one leaves it where it is, and brick rising over one hides it.
 6. **No wall.** They find no hold on each other, so one on top slides off. One that still stands higher over what carries than its own size sinks slowly in between the others.
 7. **Still at rest.** It is held exactly as it lies until the tank reaches it, a neighbour is pushed into it, or what it lies on moves. On one whole piece alone it rides with it (as `Place::On`, READ).
-8. **Drawn smoothly.** A whole piece is drawn a little behind the simulation, mostly under 2 cm and at worst 12 for a moment (MEASURED), a half-size one by up to 0.7 cm. What only shakes is so drawn still. The half-size pieces meet the whole ones where they are drawn; the tank feels the simulation, never the drawing.
+8. **Drawn smoothly.** A whole piece is drawn a little behind the simulation, mostly under 1 cm and at worst 7 for a moment (MEASURED), a half-size one by up to 0.7 cm. What only shakes is so drawn still. The half-size pieces meet the whole ones where they are drawn; the tank feels the simulation, never the drawing.
 
-**How many: a reason, not a budget.** Rubble takes `k` = 1.4 times its wall's room here and at most 1.67 lying loose. So what stands on top of the surface may add at most 0.27 times the wall that was crushed. A part beyond that is never made, and stays brick. On the page that is 79 to 94 after two to five passes, about 12 for each cubic metre crushed (DERIVED).
+**How many: a reason, not a budget.** Rubble takes `k` = 1.4 times its wall's room here and at most 1.67 lying loose. So what stands on top of the surface may add at most 0.27 times the wall that was crushed. A part beyond that is never made, and stays brick. On the page that is 79 to 98 after five passes, about 12 for each cubic metre crushed (DERIVED).
 
 | Number | Value | Source |
 |---|---|---|
@@ -121,19 +196,17 @@ Two to four from one whole piece, made on each player's machine when it breaks. 
 | Speed one is put out at, above the speed it came in | 1 m/s by the tank and whole pieces, 0.35 by the rest | GUESS |
 | Friction of a shoe's edge on it | 0.3 | GUESS; at 0.65 the rising track carried one 1.4 m up |
 
-**What it does** (all MEASURED on the page: five passes, three starts, against the drawn track, wheels and hull)
+**What it does** (all MEASURED on the page: five passes, three starts, 8 and 20 km/h, against the drawn track and hull)
 
 - The tank and the whole pieces move the same with it and without it, to the last digit, at 8 and 20 km/h.
-- 142 to 158 are made and 53 to 66 break.
-- All lie still within 2.2 s of the tank's last touch; once in 15 times not before the next pass, while a whole piece among them still crept. At rest none moves at all.
-- Trembling (five turns of over 3 mm in half a second): 5 % of the time they are awake, nine tenths of it within half a second of the tank's touch.
-- Nothing flies: up to 7.6 m/s, for moments, where a whole piece falls on one; none rises over 55 cm.
-- One lies over 3 cm inside the drawn track for 3 piece-seconds in all fifteen passes, never longer than 0.17 s. The worst, 12 cm, is where a wall piece breaks with the track already in it. Wheels: up to 12 cm, never over 3 cm for longer than 0.1 s. Hull: up to 9 cm, for at most 0.4 s.
-- At rest one can lie up to 10 cm inside another, half-size or whole: cheap contact, and it shows close by.
-- At most 1.5 % of the time one stands higher than its own size, by up to 23 %; with the ground under it read more strictly, 3 to 9 % of the time.
-- All that is drawn takes 1.62 to 1.64 times the room of the wall that broke.
+- 150 to 178 are made and 64 to 81 break.
+- All lie still within 2.6 s of the tank's last touch at 8 km/h; at 20 km/h three times in 13 not before its next one. At rest none moves at all.
+- Awake, one shakes (five turns of over 3 mm in half a second) 12 % of the time at 8 km/h; what shakes by less than 7 mm is drawn still.
+- Nothing flies: up to 7.9 m/s, for moments; none rises over 66 cm at 8 km/h, 86 at 20.
+- One lies over 3 cm inside the drawn track for 2.8 piece-seconds in all thirty passes, never longer than 0.28 s; the worst, 16 cm, where a wall piece breaks with the track already in it. Under the belly, out of sight, over 3 cm inside the hull for 2 to 3 piece-seconds in five passes, at worst 37 cm.
+- At rest one can lie up to 10 cm inside another, half-size or whole, nine in ten under 4: cheap contact, and it shows close by.
 
-**Cost** (MEASURED on the page, one heap, headless, on a Mac busy with other work): 0.27 to 0.80 ms a step at 120 steps a second, one step in ten over 0.6 to 2.0 ms, with 5 to 17 moving on average and 71 at most. The page held 56 to 60 frames a second. What costs is what moves; a heap at rest costs only its drawing, about 1,050 triangles a piece. In the game: 0.15 to 0.5 ms a frame while a tank works a heap (GUESS: compiled code at a third to a tenth of the page's time).
+**Cost** (MEASURED on the page, one heap, headless, on a Mac busy with other work): 0.27 to 0.80 ms a step at 120 steps a second, one step in ten over 0.6 to 2.0 ms, with 9 to 15 moving on average and 67 at most. What costs is what moves; a heap at rest costs only its drawing, about 1,050 triangles a piece. In the game: 0.15 to 0.5 ms a frame while a tank works a heap (GUESS: compiled code at a third to a tenth of the page's time).
 
 **The game would need:** the cuts, made by the asset build from each brick chunk; this small solver beside `crumbs/motion.rs`; the drawn belt's outline and the hull's underside as planes, from the tank's data; and coarser meshes further off.
 
@@ -153,16 +226,19 @@ Two to four from one whole piece, made on each player's machine when it breaks. 
    - Under 5 cm of mean height in the lanes after the first crossing: not worth building.
    - Hull or end wheels over 11 cm inside the fill (what November's best arm left) for over half a second: the hull's force comes before step 2. It is November's bounded pressure, `F = A · min(k_f·e + c·v, p_y)`, never a rigid contact. The recorded tank did not ride the brick, so a fail here is confirmed in step 1.
 1. **Server arm:** the pour and the belts, no wire or drawing. Five passes, three nudged starts, against today. Refuted by: a drop over 15 cm at a flat 0.25 m chunk; upward peaks above today's; a tank standing at throttle over 4 s; a mean tick 0.3 ms worse.
-2. **Wire, drawn belts and wheels, loose bricks.** The owner drives it here, on a plain skin.
+2. **Wire, drawn belts and wheels, the small brick.** The drawn wheel follows what the belt bears on, not the highest piece under it. The owner drives it here.
 3. **Pieces, rounds, camera and aim;** then the look.
-4. **The half-size pieces,** once the surface, the belts and the bricks are drawn from it. Refuted by over 0.5 ms a frame at one heap on a GTX 1650's machine (GUESS), or by the owner's eye.
+4. **The half-size pieces and the clumps,** one solver for both, once the surface, the belts and the bricks are drawn from it. Refuted by over 0.5 ms a frame at one heap on a GTX 1650's machine (GUESS), or by the owner's eye.
 
 Tests, each naming what a mutant breaks: a pour adds exactly `k·V` of free room; no node rises above the chunk's top; no side exceeds `s`; two orders of the same entries give one surface; a late joiner's surface equals the server's; a resting tank wakes when its ground rises.
 
 ## Where it may be wrong
 
 - **High in a heap** (the weak spot above). Real bricks would partly stay on the slab below; a height map cannot hold them there.
-- **It may be no calmer than today where the tank comes down off the far side.** Peaks of 14 to 25 m/s², against 24 to 30 today (page): three starts are too few to call it better. Step 1 measures it in the game.
+- **It is less calm than today**, since the heap is still there to climb: the hull's worst upward jolt is 14 to 15 m/s² against 6 to 13 with today's rule and the same wheels (page, 8 km/h, three starts). Step 1 measures it in the game.
+- **The small brick seen close.** The block repeats every 2.25 m; half-size and wall pieces hide that on the page, a bare mound might show it. The fine stuff is a painted surface with some real grit on it.
+- **Clumps through the track.** Belts and wheels push the clumps, but one caught between them and a wall piece passes through for up to 0.3 s before it is crushed.
+- **The page's running gear is not the game's.** The game carries a tank on its belts' sampled surface and has no wheel bodies, so the page's wheel numbers say how the law behaves, not what the game will measure.
 - **It never gives.** No rut, no berm, nothing scraped by a pivot.
 - **The hull passes through it:** straddling a 57 cm lane at 47 cm of clearance overlaps 10 cm (DERIVED; the clearance is draft 3's).
 - **Matter pushed out of the fill** leaves a hollow until the next pour near it. Brick poured beside a standing wall can reach about 10 cm past it.

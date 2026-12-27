@@ -957,16 +957,16 @@ mod tests {
 
     /// ADR-0034, TANKS ARE DATA: the prints' laws take every vehicle's geometry from its shoes and
     /// its mass and footprint from its data, and nothing else, so no line of their
-    /// code may name a vehicle. The names are every shipped kind's id and its alphabetic stem, so a
+    /// code may name a vehicle. The names are every shipped tank's folder and its alphabetic stem, so a
     /// tank joins the check by existing. Comments are prose and are skipped; a string or an
     /// identifier carrying a name — a branch on one, a per-tank constant — fails.
     #[test]
     fn no_law_of_the_prints_names_a_tank() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut names: Vec<String> = Vec::new();
-        for id in crate::kind::shipped_ids() {
-            let stem: String = id.chars().take_while(char::is_ascii_alphabetic).collect();
-            names.push(id.to_lowercase());
+        for tank in crate::kind::shipped_tanks() {
+            let stem: String = tank.chars().take_while(char::is_ascii_alphabetic).collect();
+            names.push(tank.to_lowercase());
             if stem.len() >= 3 {
                 names.push(stem.to_lowercase());
             }
@@ -1176,7 +1176,7 @@ mod tests {
     /// that less [`FIXTURE_RECESS_M`]. A shader that drops the clearance, or reads the reach or
     /// the pressure on another scale, draws a floor the belt does not sink to.
     #[test]
-    #[ignore = "manual headless GPU correctness check; requires a compute adapter, never a window"]
+    #[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
     fn a_stored_mark_prints_through_the_shipped_shader() {
         // Fixture: a whole store step, so the stored pressure is the tank's.
         let kpa = 111.0;
@@ -1223,7 +1223,7 @@ mod tests {
     /// while their mixed channels at the midpoint decode to 126.5 mm. A shader that filters the
     /// channels before decoding prints that ridge between two flat marks.
     #[test]
-    #[ignore = "manual headless GPU correctness check; requires a compute adapter, never a window"]
+    #[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
     fn between_two_texels_the_shader_prints_no_deeper_than_either() {
         let (near, far) = ([240u8, 83u8], [223u8, 111u8]);
         const SIDE: u32 = 16;

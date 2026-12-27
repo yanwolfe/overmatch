@@ -1,5 +1,5 @@
 // A capture plan (`dev_capture::plan::CapturePlan`): a hand works the start screen. It drags the room, picks
-// the next tank and the one before, ticks a region, joins, cancels, and joins again on a ticket that fails.
+// the next tank, another year of it and the tank before, ticks a region, joins, cancels, and joins again on a ticket that fails.
 // Hidden and silent, beside a matchmaker that answers so:
 //
 //   scripts/capture/garage-worker.py 8787 &
@@ -15,7 +15,7 @@
         scale_factor: 1.0,
         gizmos: false,
     ),
-    garage: [(at: 0.0, tank: "tiger_1")],
+    garage: [(at: 0.0, tank: "tiger_1/1942")],
     hand: [
         // Take the room and draw it right, then down.
         (at: 2.5, does: Move(700.0, 300.0)),
@@ -29,11 +29,14 @@
         (at: 4.7, does: Press),
         (at: 4.9, does: Move(1100.0, 300.0)),
         (at: 5.1, does: Release),
-        // The next tank, and the one before.
-        (at: 6.5, does: Move(405.0, 1045.0)),
-        (at: 6.7, does: Press),
-        (at: 6.8, does: Release),
-        (at: 8.5, does: Move(55.0, 1045.0)),
+        // The next tank, its next year, and the tank before.
+        (at: 6.2, does: Move(405.0, 993.0)),
+        (at: 6.4, does: Press),
+        (at: 6.5, does: Release),
+        (at: 7.0, does: Move(405.0, 1045.0)),
+        (at: 7.2, does: Press),
+        (at: 7.3, does: Release),
+        (at: 8.5, does: Move(55.0, 993.0)),
         (at: 8.7, does: Press),
         (at: 8.8, does: Release),
         // The first region's box.
@@ -41,7 +44,7 @@
         (at: 10.5, does: Press),
         (at: 10.6, does: Release),
         // JOIN, and CANCEL, which stands in its place.
-        (at: 12.3, does: Move(1851.0, 1045.0)),
+        (at: 12.3, does: Move(1851.0, 1020.0)),
         (at: 12.5, does: Press),
         (at: 12.6, does: Release),
         (at: 14.5, does: Press),

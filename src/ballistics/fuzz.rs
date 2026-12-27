@@ -1602,7 +1602,9 @@ pub fn run_ballistic_fuzzer() -> Result<(), Box<dyn std::error::Error>> {
             other => return Err(format!("unknown flag {other}").into()),
         }
     }
-    let tank = tank.ok_or("--tank FOLDER is required: the tank folder under assets/ to fire at")?;
+    let tank = tank.ok_or(
+        "--tank TANK/YEAR is required: a tank folder under assets/ and a year of its sheet",
+    )?;
     let kinds = Kinds::load(&crate::assets::asset_root())
         .map_err(|findings| crate::bake::render(&findings))?;
     let kind = kinds

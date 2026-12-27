@@ -3,7 +3,7 @@
 // Re-record with `OVERMATCH_BLESS=1 cargo test --lib pen_cam::bless -- --ignored`.
 (
     synthetic: false,
-    vehicle: Some("tiger_1/tiger_1.tank.ron"),
+    vehicle: Some("tiger_1/1942"),
     servo_deg: {
         "Hull_MG_Pitch": 0.0,
         "Hull_MG_Yaw": 0.0,
@@ -13,7 +13,7 @@
     round: "88mm_AP",
     shooter: Some((
         name: "Fixture Gunner",
-        vehicle: "tiger_1/tiger_1.tank.ron",
+        vehicle: "tiger_1/1942",
     )),
     origin: (3.6999998, 2.35, -7.3120003),
     muzzle: None,
