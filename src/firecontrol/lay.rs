@@ -275,17 +275,17 @@ mod tests {
     }
 
     /// The mouse turns the lay it reads back off the last point it set, which lies on whatever the
-    /// mark met, rubble beside the hull included, and may ask for more than the gun's travel. So a
-    /// point ahead on the mark's line gives back the lay it was met at. Mutant: one round fewer, which
-    /// walks the wanted point off a near thing.
+    /// mark met, rubble beside the hull included. So a point on the mark's line, far enough ahead for
+    /// the mounting to have a lay for it, gives back the lay it was met at. Mutant: one round fewer,
+    /// which walks the wanted point off a near thing.
     #[test]
     fn a_point_the_mark_met_gives_back_its_lay() {
         for (sight, ..) in mountings() {
-            for pitch in [-0.6, -0.1, 0.0, 0.9] {
+            for pitch in [-0.6, -0.1, 0.0, 0.6] {
                 for ahead in [1.0, 900.0] {
                     let lay = Lay { yaw: 1.2, pitch };
                     let point = sight.mark(lay, 0.01).get_point(ahead);
-                    let (back, _) = sight.lay_for(point, 0.01).expect("a point ahead has a lay");
+                    let (back, _) = sight.lay_for(point, 0.01).expect("a lay a metre ahead");
                     let off = Vec2::new(back.yaw - lay.yaw, back.pitch - lay.pitch);
                     assert!(off.length() < ROUND_OFF, "{sight:?} at {ahead} m: {off}");
                 }

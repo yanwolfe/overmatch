@@ -2,6 +2,7 @@
 //! model and the instrument's file. Building it is the gate: what [`GunnerView::shipped`] refuses,
 //! no tank loads with.
 
+use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
 use bevy::prelude::*;
@@ -83,24 +84,6 @@ impl GunnerView {
             .map(|end| range_table(spec, coaxial(spec, pitch, geometry)?, end))
             .transpose()?;
 
-        // The mouse takes the wanted lay past the gun's stops by the cursor's reach, and a lay at the
-        // vertical or past it reads back as one that looks the other way.
-        let highest = (spec.servos[&gunner.pitch].travel_limits())
-            .map_or(f32::INFINITY, |(min, max)| max.max(-min));
-        if highest + cursor_reach(&instrument) >= std::f32::consts::FRAC_PI_2 {
-            return Err(GunnerFault {
-                field: format!("servos[{:?}].travel", gunner.pitch),
-                evidence: format!(
-                    "it ends {:.1} degrees off the level, and the cursor of {:?} reaches the \
-                     vertical from there",
-                    highest.to_degrees(),
-                    gunner.sight.instrument
-                ),
-                repair: "end the travel farther from the vertical, or give the tank an instrument \
-                         with a narrower glass",
-            });
-        }
-
         let lens = &gunner.sight.lens;
         let look = crate::sight::look::get();
         let sight = SightLine::new(
@@ -116,9 +99,12 @@ impl GunnerView {
         );
         // The superelevation grows with the range, so the mark stands farthest from the glass's
         // centre at one end of the wheel or the other. The cursor's bound relies on this.
+        let reach = cursor_reach(&instrument);
+        let mut mark_off_axis = 0.0_f32;
         for range in [0.0, instrument.scale_end_m()] {
             let stands = sight.mark_above_axis(main.superelevation(range)).abs();
-            if stands > cursor_reach(&instrument) {
+            mark_off_axis = mark_off_axis.max(stands);
+            if stands > reach {
                 return Err(GunnerFault {
                     field: "gunner.sight.instrument".into(),
                     evidence: format!(
@@ -129,6 +115,36 @@ impl GunnerView {
                     ),
                     repair: "end the instrument's main scale nearer, or give the tank an \
                              instrument whose glass holds its gun's whole scale",
+                });
+            }
+        }
+        // The mouse asks for lays past the gun's stops: by the reach in yaw, and in pitch by the
+        // mark's own place in the glass more. One past the vertical, or past the seam behind a yaw
+        // servo with stops, reads back as a lay on the other side, and the turret swings round to it.
+        let ends = |servo: &String, endless| {
+            (spec.servos[servo].travel_limits()).map_or(endless, |(min, max)| max.max(-min))
+        };
+        for (servo, ends, turns_round_at, past) in [
+            (
+                &gunner.pitch,
+                ends(&gunner.pitch, FRAC_PI_2),
+                FRAC_PI_2,
+                reach + mark_off_axis,
+            ),
+            (&gunner.yaw, ends(&gunner.yaw, 0.0), PI, reach),
+        ] {
+            if ends + past >= turns_round_at {
+                return Err(GunnerFault {
+                    field: format!("servos[{servo:?}].travel"),
+                    evidence: format!(
+                        "the gun turns to {:.1} degrees and the cursor of {:?} asks for {:.1} more, \
+                         which reads as a lay on the other side",
+                        ends.to_degrees(),
+                        gunner.sight.instrument,
+                        past.to_degrees(),
+                    ),
+                    repair: "give the tank an instrument with a narrower glass; no sight here aims \
+                             a gun that points straight up, or one whose stops nearly meet behind it",
                 });
             }
         }
@@ -367,7 +383,8 @@ mod tests {
     }
 
     /// What the lay and the picture rely on is refused at the gate, by field: a mutant that drops
-    /// one check loads its case, and the gun is laid beside the mark or the mark leaves the glass.
+    /// one check loads its case, and the gun is laid beside the mark, the mark leaves the glass, or the
+    /// turret swings round.
     #[test]
     fn a_sight_that_cannot_aim_its_gun_is_refused() {
         type Break = fn(&mut TankSpec, &mut TankGeometry);
@@ -377,7 +394,7 @@ mod tests {
         fn instrument(spec: &mut TankSpec, key: &str) {
             spec.gunner.as_mut().unwrap().sight.instrument = key.into();
         }
-        let breaks: [(&str, &str, Break); 8] = [
+        let breaks: [(&str, &str, Break); 9] = [
             ("gunner.sight.instrument", "unknown", |spec, _| {
                 instrument(spec, "none such");
             }),
@@ -387,10 +404,15 @@ mod tests {
             ("gunner.sight.instrument", "cursor's reach", |spec, _| {
                 instrument(spec, "narrow");
             }),
-            ("travel", "vertical", |spec, _| {
+            ("travel", "to 85.0 degrees", |spec, _| {
                 let pitch = spec.gunner.as_ref().unwrap().pitch.clone();
                 let steep = ServoSpec::test_limited(ServoRole::Pitch, 1.0, -5.0, 85.0);
                 spec.servos.insert(pitch, steep);
+            }),
+            ("travel", "to 179.0 degrees", |spec, _| {
+                let yaw = spec.gunner.as_ref().unwrap().yaw.clone();
+                let round = ServoSpec::test_limited(ServoRole::Yaw, 1.0, -179.0, 179.0);
+                spec.servos.insert(yaw, round);
             }),
             ("gunner.yaw", "ancestor", |spec, geometry| {
                 let pitch = pitch(spec, geometry);
