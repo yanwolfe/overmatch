@@ -5,8 +5,8 @@
 // Sonniss: a file of the GDC bundles, https://sonniss.com/gdc-bundle-license/ (free in a finished game, never passed on
 // as sounds, never used to train AI). CC0: public domain, freesound.org by number. Own: computed by us.
 (
-    commit: "5bdae2f9f0f54cf6da260505e60740f2ae304fb2",
-    sha256: "e1c23ab66dd8c67a9d98befcb7aab9f4a0d0ee17960ceb7a55b60de99838ffda",
+    commit: "15fdd672ec7e3e1d53bbcaadda5a696f7846a9c1",
+    sha256: "6572682e3b32a8ae56c1e3dd441899219e613295a0d60a4c269f450ed7b860b7",
     clips: (
         // The switch under the player's finger.
         click: (file: "click", takes: 1, from: [
@@ -63,10 +63,8 @@
         // The land answering a shot.
         land: (file: "roll", takes: 1, from: [
             Sonniss("Distant_Blast_05"),
-            Sonniss("Distant_Blast_26"),
             Sonniss("Distant_Blast_38"),
             Sonniss("warfare_t1b_cannon_firing_forest_distant_MKH8060_2"),
-            Sonniss("thunder_mountainous_distant_03"),
         ]),
         // The gun running back out, and what pushes it.
         run_out: (file: "rgas", takes: 3, from: [
