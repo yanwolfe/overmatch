@@ -485,7 +485,7 @@ fn spawn_map_overlay(
                     position_type: PositionType::Absolute,
                     width: Val::Percent(100.0),
                     top: Val::Percent(
-                        (1.0 - style().panel_fraction.0) * 50.0 - style().title_gap_percent.0,
+                        (1.0 - style().panel_fraction.0.0) * 50.0 - style().title_gap_percent.0,
                     ),
                     justify_content: JustifyContent::Center,
                     ..default()
