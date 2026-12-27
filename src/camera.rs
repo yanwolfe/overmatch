@@ -332,7 +332,12 @@ impl EyeItem<'_, '_> {
         let pupil = Pupil {
             width_m: look.eye_pupil_m() * instrument.magnification(),
         };
-        self.see(fov, look.optic_near_m.0, pupil);
+        let off = std::env::var("OVERMATCH_PROBE_BARREL").is_ok_and(|arm| arm == "off");
+        self.see(
+            fov,
+            look.optic_near_m.0,
+            if off { Pupil::PINHOLE } else { pupil },
+        );
     }
 
     fn see(&mut self, fov: f32, near: f32, pupil: Pupil) -> &PerspectiveProjection {

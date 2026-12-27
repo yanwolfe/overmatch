@@ -94,7 +94,38 @@ pub fn plugin(app: &mut App) {
                 .in_set(TankDeviceSet)
                 .in_set(GameplaySet),
         )
-        .add_systems(Update, mark_view_subject_body.in_set(GameplaySet));
+        .add_systems(Update, mark_view_subject_body.in_set(GameplaySet))
+        .add_systems(PreUpdate, probe.after(bevy::input::InputSystems));
+}
+
+/// THROWAWAY, never merged: `OVERMATCH_PROBE_BARREL=on|off` opens the sight, with the own tank drawn
+/// or left out as before; `OVERMATCH_PROBE_FIRE=<s>` holds the trigger for a tenth of a second.
+fn probe(
+    time: Res<Time>,
+    mut mode: ResMut<SightMode>,
+    tank: Query<(), With<Controlled>>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
+    mut camera: Query<&mut crate::render_policy::CameraProfile, With<crate::view::PlayerView>>,
+) {
+    let Ok(arm) = std::env::var("OVERMATCH_PROBE_BARREL") else {
+        return;
+    };
+    if tank.is_empty() {
+        return;
+    }
+    mode.set_if_neq(SightMode::Gunner);
+    if arm == "off" {
+        for mut profile in &mut camera {
+            profile.set_if_neq(crate::render_policy::CameraProfile::KillCamLesson);
+        }
+    }
+    let at = std::env::var("OVERMATCH_PROBE_FIRE").map_or(f32::MAX, |at| at.parse().unwrap());
+    let now = time.elapsed_secs();
+    if (at..at + 0.1).contains(&now) {
+        mouse.press(MouseButton::Left);
+    } else if now > at {
+        mouse.release(MouseButton::Left);
+    }
 }
 
 /// Toggle only to a view with a live crewman.
