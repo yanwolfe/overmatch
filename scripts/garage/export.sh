@@ -5,6 +5,8 @@
 # Reads the `baked` block of assets/garage/room.ron (the numbers), parts.py (what goes out), the colours of the packs it wears and
 # the art folder: ROOM_ART, by default garage/ in the private art repository beside the main checkout. It copies them all first and
 # works from the copies, so a source that changes while it runs is in none of its files; baked.ron says which sources they were.
+# Run again on the same sources it writes the same files, but for light.ktx2 and yard.ktx2, a few of whose texels come out one step
+# apart before compression, and their digests in baked.ron: the light bake adds up its samples in another order each time.
 # Needs python3, and Blender and basisu as scripts/toolchain.py pins them.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
