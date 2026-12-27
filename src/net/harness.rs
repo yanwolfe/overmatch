@@ -241,8 +241,8 @@ pub(crate) enum Drive {
         throttle_ticks: Option<u32>,
         hold_m_s: DriveSpeed,
     },
-    /// The same run, then the service brake until the hull is stopped, then no demand: the tank
-    /// parks where the run ended (`scripts/perf/pile_park.py`). Zero demand alone parks only a
+    /// The same run, then the service brake until the hull runs forward no more, then no demand: the
+    /// tank parks where the run ended (`scripts/perf/pile_park.py`). Zero demand alone parks only a
     /// tank released under first gear's idle speed (`track::transmission`); a faster one keeps
     /// rolling in gear. `hold_m_s` holds the run's speed as [`Drive::Ram`]'s does. Never fires.
     Park {
@@ -902,7 +902,10 @@ pub(crate) fn buffer_input(
         Query<
             (
                 Entity,
-                Option<&avian3d::prelude::LinearVelocity>,
+                Option<(
+                    &avian3d::prelude::LinearVelocity,
+                    &avian3d::prelude::Rotation,
+                )>,
                 Option<&crate::CombatantId>,
                 Option<(&crate::tank::Rig, &crate::tank::WeaponGate)>,
             ),
@@ -914,7 +917,7 @@ pub(crate) fn buffer_input(
     mut trace: Option<ResMut<crate::shot_trace::ShotTrace>>,
 ) {
     use bevy::ecs::query::QuerySingleError;
-    let (tank, velocity, combatant, primary) = match slots.single() {
+    let (tank, motion, combatant, primary) = match slots.single() {
         Ok(slot) => slot,
         // Before tank replication (or between lives), there is no local input slot.
         Err(QuerySingleError::NoEntities(_)) => return,
@@ -965,9 +968,9 @@ pub(crate) fn buffer_input(
     state.command.aim = (state.command.aim)
         .filter(|_| primary.is_some())
         .map(|aim| lay.raised(tank, aim, sim.range));
-    let speed = velocity.map(|v| v.length());
-    sim.hold(speed, &mut state.command);
-    sim.stop(t, speed, &mut state.command);
+    let motion = motion.map(|(velocity, rotation)| (velocity.0, rotation.0));
+    sim.hold(motion, &mut state.command);
+    sim.stop(t, motion, &mut state.command);
     if (state.command.fire_primary || state.command.fire_secondary)
         && let ScriptClock::Released {
             first_fire_logged, ..
@@ -1043,7 +1046,7 @@ impl SimulateInput {
         &mut self,
         tick: u32,
         (at, rotation): (Vec3, Quat),
-        speed: Option<f32>,
+        velocity: Option<Vec3>,
     ) -> Option<TankCommand> {
         self.turn(tick, at, rotation);
         if self.lost() {
@@ -1051,8 +1054,9 @@ impl SimulateInput {
         }
         let mut command = TankCommand::default();
         self.write(tick, false, &mut command);
-        self.hold(speed, &mut command);
-        self.stop(tick, speed, &mut command);
+        let motion = velocity.map(|velocity| (velocity, rotation));
+        self.hold(motion, &mut command);
+        self.stop(tick, motion, &mut command);
         Some(command)
     }
 
@@ -1118,11 +1122,12 @@ impl SimulateInput {
         };
     }
 
-    /// A drive holding a speed scales its demand by how far `speed` lies under it
-    /// ([`Drive::Ram`], [`Drive::Park`], [`Drive::Shuttle`]). No replicated velocity yet is no reading, and the
-    /// demand stays whole. `speed` has no direction, so a leg that opens against the hull's motion
-    /// brakes on what the band leaves of its demand until the hull has slowed.
-    fn hold(&self, speed: Option<f32>, command: &mut TankCommand) {
+    /// A drive holding a speed scales its demand by how far the hull's speed lies under it
+    /// ([`Drive::Ram`], [`Drive::Park`], [`Drive::Shuttle`]); `motion` is the hull's velocity and
+    /// turn. No replicated velocity yet is no reading, and the demand stays whole. The speed has no
+    /// direction, so a leg that opens against the hull's motion brakes on what the band leaves of
+    /// its demand until the hull has slowed.
+    fn hold(&self, motion: Option<(Vec3, Quat)>, command: &mut TankCommand) {
         if let Drive::Ram {
             hold_m_s: DriveSpeed::Hold(hold),
             ..
@@ -1132,18 +1137,18 @@ impl SimulateInput {
             ..
         }
         | Drive::Shuttle { hold_m_s: hold, .. } = self.drive
-            && let Some(speed) = speed
+            && let Some((velocity, _)) = motion
         {
-            command.throttle *= ((hold - speed) / HOLD_BAND_M_S).clamp(0.0, 1.0);
+            command.throttle *= ((hold - velocity.length()) / HOLD_BAND_M_S).clamp(0.0, 1.0);
         }
     }
 
-    /// After the run, hold reverse demand on a forward hull until replicated speed reads a
-    /// stop below `assets/driving/actuation.ron::park_engage_speed`, then release permanently.
-    /// If the hull is still above that speed after its belts have been held for
-    /// `assets/driving/actuation.ron::reversal_hold_s`, the gearbox selects reverse and the
-    /// same demand drives backward, exactly as a player holding reverse would see.
-    fn stop(&mut self, t: u32, speed: Option<f32>, command: &mut TankCommand) {
+    /// After the run, hold reverse demand until the hull runs forward slower than
+    /// `assets/driving/actuation.ron::park_engage_speed`, then release permanently. Its speed along
+    /// its own heading, never the speed alone: a hull rocking on rubble is never slow enough every
+    /// way, and once its belts have been held for `assets/driving/actuation.ron::reversal_hold_s`
+    /// the gearbox selects reverse and the same demand would drive it backward to the script's end.
+    fn stop(&mut self, t: u32, motion: Option<(Vec3, Quat)>, command: &mut TankCommand) {
         let Drive::Park { throttle_ticks, .. } = self.drive else {
             return;
         };
@@ -1151,7 +1156,9 @@ impl SimulateInput {
             return;
         }
         // No replicated velocity yet is no reading of a stop.
-        if speed.is_none_or(|speed| speed >= crate::track::transmission::park_engage_speed()) {
+        if motion.is_none_or(|(velocity, rotation)| {
+            velocity.dot(rotation * Vec3::NEG_Z) >= crate::track::transmission::park_engage_speed()
+        }) {
             command.throttle = -1.0;
         } else {
             self.parked = true;
@@ -1198,7 +1205,7 @@ fn drive_from_server(
     };
     for (tank, velocity, position, rotation, mut raw, mut parsed) in &mut tanks {
         let sim = drive.driver(tank).unwrap_or_else(refuse_start);
-        let command = sim.drive_tick(*t, (position.0, rotation.0), Some(velocity.length()));
+        let command = sim.drive_tick(*t, (position.0, rotation.0), Some(velocity.0));
         *parsed = command.map_or_else(ParsedTankCommand::hold, |command| {
             let aim = command.aim.map(|aim| lay.raised(tank, aim, sim.range));
             ParsedTankCommand::try_from(TankCommand { aim, ..command })
@@ -1807,10 +1814,11 @@ mod tests {
         ))
         .unwrap();
         let mut sim = super::SimulateInput::new(&script);
-        let mut at = |tick, speed| {
+        let mut at = |tick, speed: Option<f32>| {
             let mut command = crate::command::TankCommand::default();
             sim.write(tick, true, &mut command);
-            sim.hold(speed, &mut command);
+            let motion = speed.map(|speed| (Vec3::X * speed, Quat::IDENTITY));
+            sim.hold(motion, &mut command);
             command.throttle
         };
         let run = super::RUN_LEAD;
@@ -1828,22 +1836,26 @@ mod tests {
     }
 
     /// The park recipe's tank must rest where its run ended (`scripts/perf/pile_park.py` reads
-    /// a parked tank): full throttle over the run, then the brake while the hull moves or its
-    /// speed is unknown, then no demand for good, whatever the hull does next. It never fires.
+    /// a parked tank): full throttle over the run, then the brake while the hull runs forward or its
+    /// motion is unknown, then no demand for good, whatever the hull does next. A hull that only
+    /// rocks and slides sideways on rubble is stopped: braked on, it would be driven backward to the
+    /// script's end. The heading is off every world axis. It never fires.
     #[test]
     fn park_runs_then_brakes_to_a_stop_and_then_demands_nothing() {
         use crate::track::transmission::park_engage_speed;
         let script =
             super::Script::parse("(drive: Park(throttle_s: 1.5, hold_m_s: Full))").unwrap();
         let mut sim = super::SimulateInput::new(&script);
-        let (moving, stopped) = (
-            Some(2.0 * park_engage_speed()),
-            Some(0.5 * park_engage_speed()),
-        );
-        let mut at = |tick, speed| {
+        let turn = Quat::from_rotation_y(0.7);
+        let along = |forward: f32, aside: f32| {
+            let speeds = Vec3::new(aside, aside, -forward) * park_engage_speed();
+            Some((turn * speeds, turn))
+        };
+        let (moving, stopped) = (along(2.0, 0.0), along(0.5, 4.0));
+        let mut at = |tick, motion| {
             let mut command = crate::command::TankCommand::default();
             sim.write(tick, true, &mut command);
-            sim.stop(tick, speed, &mut command);
+            sim.stop(tick, motion, &mut command);
             assert!(!command.fire_primary && !command.fire_secondary);
             command.throttle
         };
@@ -1867,11 +1879,11 @@ mod tests {
         let script =
             super::Script::parse("(server_drives: true, drive: Shuttle(reach_m: 20.0, hold_m_s: 4.0), spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))])").unwrap();
         let mut sim = super::SimulateInput::new(&script);
-        let mut at = |tick, along: f32, wide: f32, speed| {
+        let mut at = |tick, along: f32, wide: f32, speed: f32| {
             let mut command = crate::command::TankCommand::default();
             sim.turn(tick, Vec3::new(wide, 0.0, -along), Quat::IDENTITY);
             sim.write(tick, true, &mut command);
-            sim.hold(Some(speed), &mut command);
+            sim.hold(Some((Vec3::X * speed, Quat::IDENTITY)), &mut command);
             assert!(!command.fire_primary && !command.fire_secondary);
             (command.throttle, command.steer)
         };
