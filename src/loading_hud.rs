@@ -79,8 +79,8 @@ fn word(fonts: &UiFonts, px: f32, place: Vec2, beside: Beside) -> impl Bundle {
         },
         TextLayout::no_wrap(),
         TextShadow {
-            offset: Vec2::splat(look.word_shade_px.0),
-            color: Color::BLACK.with_alpha(look.word_shade.0),
+            offset: Vec2::splat(look.word_shade_px.0.0),
+            color: Color::BLACK.with_alpha(look.word_shade.0.0),
         },
         Node {
             position_type: PositionType::Absolute,

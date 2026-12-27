@@ -2340,13 +2340,15 @@ mod tests {
     #[test]
     fn a_player_brings_their_last_pick_and_a_script_never_borrows_it() {
         let scratch = crate::settings::ScratchDir::new("client-garage");
-        let file = Some(scratch.dir.join(crate::garage::FILE));
+        std::fs::create_dir_all(&scratch.dir).unwrap();
+        let file = scratch.dir.join(crate::garage::FILE);
         let lineup = crate::battle_mode::Lineup::of_every_shipped_kind();
-        let mut last = Garage::kept(file.clone(), &lineup);
-        last.step(crate::garage::Step::Next, &lineup);
-        let player = garage(None, file.clone(), &lineup).expect("a player always brings a tank");
-        assert_eq!(player.tank().id(), last.tank().id());
-        assert!(garage(Some(&harness::Script::default()), file, &lineup).is_err());
+        let last = lineup.deal(1).id();
+        std::fs::write(&file, format!("(tank: {last:?})")).unwrap();
+        let player = garage(None, Some(file.clone()), &lineup);
+        let player = player.expect("a player always brings a tank");
+        assert_eq!(player.tank().id(), last);
+        assert!(garage(Some(&harness::Script::default()), Some(file), &lineup).is_err());
     }
 
     /// Lightyear ownership can precede the body; the player's camera must survive that join gap.
@@ -2695,12 +2697,7 @@ mod tests {
 
     /// A `RecoilSpec` with the given kick (stiffness/damping/stop are irrelevant to the derive).
     fn recoil(kick: f32) -> RecoilSpec {
-        RecoilSpec {
-            kick,
-            stiffness: 100.0,
-            damping: 5.0,
-            max_length: crate::provenance::Sourced(0.5),
-        }
+        RecoilSpec::of(kick, 100.0, 5.0, 0.5)
     }
 
     /// Spawn a tank root with an `n`-slot `TankSim` plus a muzzle at `slot` whose `Weapon` carries

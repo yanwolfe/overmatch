@@ -725,11 +725,10 @@
             )),
         ),
         // Fired clay brick: every construction's masonry (`assets/constructions/<id>/<id>.construction.ron`
-        // names it) and the armour sandbox's wall prototype (`src/sandbox/wall.rs`). No
-        // penetration data: the factor is the brick unit's compressive strength over the reference
-        // steel's flow strength, scaled to the reference's 1000 — the strength ratio Wood's row
-        // reads, not a measured equivalence. The unit, not the masonry assemblage (12 MPa with
-        // Type N mortar): a round's line crosses brick far more than mortar.
+        // names it). No penetration data: the factor is the brick unit's compressive strength over
+        // the reference steel's flow strength, scaled to the reference's 1000 — the strength ratio
+        // Wood's row reads, not a measured equivalence. The unit, not the masonry assemblage
+        // (12 MPa with Type N mortar): a round's line crosses brick far more than mortar.
         "Brick": Hard(
             resistance: Effective((36.5, StandIn("Stand-in for brick penetration: no penetration data; molded solid clay brick mean
                 unit compressive strength 36.5 MPa (s.d. 12.6; extruded 77.9), Brick Industry
@@ -752,12 +751,12 @@
             bulk: Some((
                 density: (1845.0, Measured("London stock brick, Engineering ToolBox 'Bricks -
                     Densities' (read, secondary; the wall prototype's value,
-                    .agents/scratch/destruction-2026-10-30-constructions/wall-prototype/README.md).
+                    .agents/scratch/destruction-2026-10-30-buildings/wall-prototype/README.md).
                     Range 1765–2165 kg/m³, red facings to engineering")),
                 tensile: Some((0.69e6, Measured("CLAIMED: the modulus of rupture normal to bed joints of
                     solid units in portland cement-lime Type N mortar, 690 kPa, Brick Industry
                     Association Technical Note 3A (2024) Table 7, read 2026-10-30 (the wall
-                    prototype's value, .agents/scratch/destruction-2026-10-30-constructions/
+                    prototype's value, .agents/scratch/destruction-2026-10-30-buildings/
                     wall-prototype/README.md); 349-919 kPa across mortar types. A seam is the
                     wall material's: mortar is no separate material"))),
                 fracture_energy: Some((10.0, Measured("CLAIMED, not read: the brick-mortar interface's

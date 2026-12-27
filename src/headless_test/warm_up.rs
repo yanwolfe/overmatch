@@ -191,7 +191,6 @@ fn drawn_battle() -> App {
             render_policy::plugin,
             crate::view::plugin,
             crate::geometry_lod::plugin,
-            crate::tank_surface::plugin,
             crate::ballistics::view_plugin,
             crate::construction::view::plugin,
             crate::construction::view::crumbs::plugin,
@@ -338,7 +337,7 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
         .flat_map(|(_, surface)| surface.extension.images())
         .filter(|map| map.path().is_some()) // The stand-in is no file's.
         .collect();
-    assert!(!maps.is_empty(), "the tanks stand undressed");
+    assert!(!maps.is_empty(), "no look has a surface");
     for map in maps {
         assert!(
             waited_for.contains(&map.clone().untyped()),
@@ -480,8 +479,9 @@ fn each_wheel_is_drawn_on_its_own_arm(world: &World, tank: Entity, kind: &Kind) 
 
 /// EACH TANK IS DRAWN FROM ITS OWN KIND'S FILES, with two kinds in one client's world: its scene,
 /// the shoes its belts repeat, its levels of detail and its paint, and its wheels on the arms its own
-/// sheet gives them. The player tells one tank from another by them. Mutant: a view resource that
-/// holds one tank's, or a cache keyed by what two kinds share. What two kinds of one link count would
+/// sheet gives them. The player tells one tank from another by them. Each surface has its row of the
+/// rest table with it, or the paint would break at every node. Mutant: a view resource that holds one
+/// tank's, a cache keyed by what two kinds share, or a dress that drops the row. What two kinds of one link count would
 /// share is held by
 /// `track::belt_draw::tests::two_shoes_of_one_count_share_no_mesh_material_or_eviction`: the
 /// shipped counts differ.
@@ -530,6 +530,13 @@ fn two_kinds_in_one_world_are_each_drawn_from_their_own_file() {
                 && let Some(file) = file_of(mesh.0.id().untyped())
             {
                 assert_eq!(Some(file), own, "{id}: a mesh it is drawn with");
+            }
+            if world
+                .get::<MeshMaterial3d<TankSurfaceMaterial>>(node)
+                .is_some()
+            {
+                let row = world.get::<bevy::mesh::MeshTag>(node);
+                assert!(row.is_some(), "{id}: a surface with no row");
             }
             if let Some(level) = world.get::<GeometryLodLevel>(node) {
                 let chain = level.chain();

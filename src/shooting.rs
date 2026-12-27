@@ -472,7 +472,6 @@ mod tests {
     };
     use crate::command::{RoundSelect, TankCommand};
     use crate::damage::{CrewStation, Crewman, Dead, Group, Part, Requirement, VolumeOf};
-    use crate::provenance::Sourced;
     use crate::sim_tick::TickSpan;
     use crate::spec::{FireCycle, RecoilSpec, Trigger};
     use crate::tank::loading::{BeltGate, Racks, ShellSupply};
@@ -1169,12 +1168,7 @@ mod tests {
                 Transform::from_translation(rest),
                 RecoilParams {
                     rest,
-                    spring: RecoilSpec {
-                        kick: KICK,
-                        stiffness: 90.0,
-                        damping: 14.0,
-                        max_length: Sourced(STOP),
-                    },
+                    spring: RecoilSpec::of(KICK, 90.0, 14.0, STOP),
                 },
                 WeaponIndex(0),
                 TankRoot(root),

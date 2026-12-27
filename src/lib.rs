@@ -41,6 +41,7 @@ mod bitprobe;
 pub use bitprobe::run_bitprobe;
 mod branding;
 mod camera;
+mod checked;
 /// A collider moved onto another rigid body (a launched turret's) drops its contact pairs, so
 /// Avian makes them again naming its new body. Mounted by `damage::plugin`, the only launcher.
 mod collider_rehome;
@@ -790,8 +791,6 @@ impl Plugin for ClientPlugin {
         app.add_plugins((
             view::plugin,
             geometry_lod::plugin,
-            // Each tank's surface: its materials' visuals under the livery (view-only, ADR-0014).
-            tank_surface::plugin,
             ballistics::view_plugin,
             // The broken constructions and their fallen pieces (view-only, ADR-0014).
             construction::view::plugin,
@@ -866,12 +865,7 @@ impl Plugin for NetClientPlugin {
             track::view_plugin,
         ));
         // Both LOD ladders require `view`; see `ClientPlugin`.
-        app.add_plugins((
-            view::plugin,
-            geometry_lod::plugin,
-            tank_surface::plugin,
-            warm_up::plugin,
-        ));
+        app.add_plugins((view::plugin, geometry_lod::plugin, warm_up::plugin));
         app.add_plugins((
             // The render half of ballistics (see `ClientPlugin`): the shell glb, the tracer streak
             // and hold visibility. `SimPlugin` mounts only the sim half.

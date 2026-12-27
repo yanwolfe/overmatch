@@ -76,7 +76,7 @@ pub(super) fn cut(radius: f32, stretches: &[Stretch], scale: f32) -> (Rect, Para
     let look = look::get();
     let widest = stretches.iter().map(|s| s.width).fold(0.0, f32::max);
     // The rim, and a pixel for the edge's smoothing.
-    let spill = widest / 2.0 + look.rim_px.0 + 1.0;
+    let spill = widest / 2.0 + look.rim_px.0.0 + 1.0;
     let place = stretches
         .iter()
         .flat_map(reach)
@@ -101,8 +101,8 @@ pub(super) fn cut(radius: f32, stretches: &[Stretch], scale: f32) -> (Rect, Para
     }
     let centre = -place.min * scale;
     let params = Params {
-        circle: Vec4::new(centre.x, centre.y, radius * scale, look.rim_px.0 * scale),
-        rim: Vec4::new(0.0, 0.0, 0.0, look.rim.0),
+        circle: Vec4::new(centre.x, centre.y, radius * scale, look.rim_px.0.0 * scale),
+        rim: Vec4::new(0.0, 0.0, 0.0, look.rim.0.0),
         stretches: lanes,
     };
     (place, params)
@@ -139,7 +139,7 @@ mod tests {
                     colour: Color::WHITE,
                 };
                 let (node, params) = cut(RADIUS, &[stretch], 2.0);
-                let reach = 3.0 + look::get().rim_px.0;
+                let reach = 3.0 + look::get().rim_px.0.0;
                 for step in 0..=100 {
                     let angle = from.lerp(stretch.to, step as f32 / 100.0);
                     for off in [-reach, reach] {

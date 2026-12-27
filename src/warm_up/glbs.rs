@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::hash::Hash;
 
 use bevy::ecs::system::SystemParam;
-use bevy::gltf::{Gltf, GltfMaterialName, GltfMesh};
+use bevy::gltf::{Gltf, GltfMesh};
 use bevy::mesh::{MeshVertexAttributeId, PrimitiveTopology, VertexFormat};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAsset;
@@ -14,6 +14,7 @@ use bevy::world_serialization::WorldAsset;
 use crate::assets::PresentationLoads;
 use crate::kind::{Look, Looks};
 use crate::rounds::BodyModel;
+use crate::tank_surface::{NAMED, TankSurfaceMaterial};
 use crate::track::side::Side;
 
 /// A mesh's share of the choice of its pipeline: its topology and vertex attributes.
@@ -42,9 +43,10 @@ fn one_of_each<T, K: Eq + Hash>(
 pub(crate) struct Authored {
     pub(crate) mesh: Handle<Mesh>,
     pub(crate) material: Handle<StandardMaterial>,
-    /// The material's name; a glb may leave one unnamed.
-    pub(crate) name: Option<String>,
 }
+
+/// A mesh of a standing tank, and the surface it wears for the glb's material.
+type Dressed = (Authored, Option<Handle<TankSurfaceMaterial>>);
 
 /// The rounds' scenes, each asked for as what draws it live asks, so both share one load. They are
 /// in [`PresentationLoads`], which [`super::raise`] waits for, so what reads them ([`Glbs`]) finds
@@ -109,30 +111,41 @@ impl Glbs<'_> {
     }
 
     /// The tanks' scenes without their shoes, which the belts draw, at every level of detail: a
-    /// level wears its source's material (`geometry_lod`). One mesh of each layout and material.
-    pub(crate) fn tank_body(&self, meshes: &Assets<Mesh>) -> Vec<Authored> {
+    /// level wears its source's material (`geometry_lod`). One mesh of each layout and material, with
+    /// the surface it is drawn in instead of the glb's material, where it wears one.
+    pub(crate) fn tank_body(&self, meshes: &Assets<Mesh>) -> Vec<Dressed> {
         let tanks = self.looks.made();
         let levels = tanks.flat_map(|(_, look)| self.body_levels(look));
-        one_of_each(levels, |authored| key(meshes, authored))
+        one_of_each(levels, |(authored, surface)| {
+            (key(meshes, authored), surface.as_ref().map(Handle::id))
+        })
     }
 
-    fn body_levels(&self, look: &Look) -> Vec<Authored> {
+    fn body_levels(&self, look: &Look) -> Vec<Dressed> {
         let mut levels = Vec::new();
+        let scene = &self.scenes.get(look.scene()).expect(LOADED).world;
         // A bare shoe and all that hangs under it is hidden as the scene lands.
-        let bare = |scene: &World, mesh: Entity| {
+        let bare = |mesh: Entity| {
             let above = |&node: &Entity| scene.get::<ChildOf>(node).map(ChildOf::parent);
             let mut nodes = std::iter::successors(above(&mesh), above);
             nodes.any(|node| (scene.get::<Name>(node)).is_some_and(|name| look.shoes().lists(name)))
         };
-        for authored in self.drawn(look.scene(), |scene, mesh| !bare(scene, mesh)) {
+        for (mesh, node, authored) in drawn(scene) {
+            if bare(mesh) {
+                continue;
+            }
+            let node = scene.get::<Name>(node).expect(NAMED);
+            let surface = look.surfaces().of(node, authored.material.id());
+            let surface = surface.map(|(surface, _)| surface.0.clone());
             let chain = look.chains().of_mesh(authored.mesh.id());
             for rung in chain.into_iter().flat_map(|chain| chain.rungs()) {
-                levels.push(Authored {
+                let level = Authored {
                     mesh: rung.clone(),
                     ..authored.clone()
-                });
+                };
+                levels.push((level, surface.clone()));
             }
-            levels.push(authored);
+            levels.push((authored, surface));
         }
         levels
     }
@@ -165,31 +178,21 @@ impl Glbs<'_> {
 
     /// Every mesh of `scene`.
     fn scene(&self, scene: &Handle<WorldAsset>) -> Vec<Authored> {
-        self.drawn(scene, |_, _| true)
+        let drawn = drawn(&self.scenes.get(scene).expect(LOADED).world);
+        drawn.into_iter().map(|(.., authored)| authored).collect()
     }
+}
 
-    /// The meshes of `scene` whose entities in it `keep` takes.
-    fn drawn(
-        &self,
-        scene: &Handle<WorldAsset>,
-        keep: impl Fn(&World, Entity) -> bool,
-    ) -> Vec<Authored> {
-        let world = &self.scenes.get(scene).expect(LOADED).world;
-        let mut drawn = world
-            .try_query::<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>()
-            .expect("a view glb's scene draws meshes in its materials");
-        let authored = |(entity, mesh, material): (_, &Mesh3d, &MeshMaterial3d<_>)| Authored {
-            mesh: mesh.0.clone(),
-            material: material.0.clone(),
-            name: world
-                .get::<GltfMaterialName>(entity)
-                .map(|name| name.0.clone()),
-        };
-        (drawn.iter(world))
-            .filter(|(entity, ..)| keep(world, *entity))
-            .map(authored)
-            .collect()
-    }
+/// Every mesh of a glb's `scene`, with its entity there and its node's.
+fn drawn(scene: &World) -> Vec<(Entity, Entity, Authored)> {
+    let mut drawn = scene
+        .try_query::<(Entity, &ChildOf, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>()
+        .expect("a glb's scene draws meshes in its materials");
+    let authored = |(entity, node, mesh, material): (_, &ChildOf, &Mesh3d, &MeshMaterial3d<_>)| {
+        let (mesh, material) = (mesh.0.clone(), material.0.clone());
+        (entity, node.parent(), Authored { mesh, material })
+    };
+    drawn.iter(scene).map(authored).collect()
 }
 
 fn layout_of(meshes: &Assets<Mesh>, mesh: &Handle<Mesh>) -> Layout {

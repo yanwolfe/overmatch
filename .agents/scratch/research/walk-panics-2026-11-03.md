@@ -63,7 +63,7 @@ The seed came from the transit's line, read one nudge past the perforation: outs
 
 ## Reach on a real map
 
-`panic_reach_on_shipped_ground` flies every fired round from a muzzle 2.2 m over the shipped ground, 60 to 600 m out with a clear line, lofted and led, at the shipped hull standing on that ground at a drawn spot, yaw and slope, still or moving at up to 12 m/s and 0.5 rad/s. Flights in a volley share a tick. Seeded by `REACH_SLICE`. The hull is a posed kinematic body, not driven through its tracks, with no damage consequence. A "touched" flight left an armour mark.
+`panic_reach_on_shipped_ground` (retired; in the tree at `11b9b3e00`) flies every fired round from a muzzle 2.2 m over the shipped ground, 60 to 600 m out with a clear line, lofted and led, at the shipped hull standing on that ground at a drawn spot, yaw and slope, still or moving at up to 12 m/s and 0.5 rad/s. Flights in a volley share a tick. Seeded by `REACH_SLICE`. The hull is a posed kinematic body, not driven through its tracks, with no damage consequence. A "touched" flight left an armour mark.
 
 **Unfixed code, MEASURED, 7 slices, 117 826 flights:**
 

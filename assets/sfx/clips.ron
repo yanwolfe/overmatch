@@ -5,8 +5,8 @@
 // Sonniss: a file of the GDC bundles, https://sonniss.com/gdc-bundle-license/ (free in a finished game, never passed on
 // as sounds, never used to train AI). CC0: public domain, freesound.org by number. Own: computed by us.
 (
-    commit: "15fdd672ec7e3e1d53bbcaadda5a696f7846a9c1",
-    sha256: "6572682e3b32a8ae56c1e3dd441899219e613295a0d60a4c269f450ed7b860b7",
+    commit: "5eae99a5061380ebd1b3d1edb39db5d6cb6f4681",
+    sha256: "281dc5417bc8d171290d6c20c4dd1707bf1411fcab110bd647c1fe0e14175fc5",
     clips: (
         // The switch under the player's finger.
         click: (file: "click", takes: 1, from: [
@@ -96,7 +96,7 @@
             Own,
         ]),
         // Loops of a running engine, from the slowest to the fastest, heard outside and inside. Its notes are on the left, its breath
-        // on the right; `engines.ron` says what each turned at.
+        // on the right; the pack's `engines.ron` says what each turned at.
         petrol_outside: (file: "petrolOut", takes: 5, from: [
             Sonniss("panzer_iv_t10_ext_start_idle_steady_blips_main"),
             Sonniss("tiger_ii_t12_onbrd_start_drive_gearshifts_stop_off_engine_RE20"),

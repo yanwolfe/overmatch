@@ -29,12 +29,12 @@ pub(super) fn peak_db(blast: MuzzleBlast, along: Dir3, way: Vec3, hull_db: f32) 
     let distance_m = way.length().max(1.0);
     let brake_db = if blast.brake {
         // It throws its gas aside and back, none of it ahead.
-        law.brake_db.0 * (1.0 - along.dot(way.normalize_or_zero()).max(0.0))
+        law.brake_db.0.0 * (1.0 - along.dot(way.normalize_or_zero()).max(0.0))
     } else {
         0.0
     };
-    let size = (blast.energy_j / law.peak_blast_j.0).cbrt();
-    law.peak_db.0 + brake_db - hull_db + amp_to_db(size * law.peak_at_m.0 / distance_m)
+    let size = (blast.energy_j / law.peak_blast_j.0.0).cbrt();
+    law.peak_db.0.0 + brake_db - hull_db + amp_to_db(size * law.peak_at_m.0.0 / distance_m)
 }
 
 /// How far an ear is shut, from 0 to 1, and how long before it starts to open.
@@ -52,7 +52,7 @@ impl Shut {
             let (stays, longer) = mix().ear.stays_shut_s.0;
             *self = Self {
                 by: strike,
-                stays_s: stays + longer * strike,
+                stays_s: stays.0 + longer.0 * strike,
             };
         }
     }
@@ -91,13 +91,13 @@ impl Ear {
     fn struck(&mut self, db: f32) {
         let law = &mix().ear;
         // Loudness as heard halves with every 10 dB.
-        let strike = ((db - law.shuts_at_db.0) / 10.0).exp2().min(1.0);
+        let strike = ((db - law.shuts_at_db.0.0) / 10.0).exp2().min(1.0);
         self.level.struck(strike);
         self.highs.struck(strike);
-        let ring = strike.powf(law.ring_follows.0);
+        let ring = strike.powf(law.ring_follows.0.0);
         if ring > self.ring.max(self.ring_to) {
             self.ring_to = ring;
-            self.rings_s = law.ring_stays_s.0;
+            self.rings_s = law.ring_stays_s.0.0;
         }
     }
 
@@ -106,13 +106,13 @@ impl Ear {
         let near = |over_s: f32| 1.0 - (-seconds / over_s).exp();
         let rises = self.rings_s > 0.0;
         let ring = if rises {
-            self.ring + (self.ring_to - self.ring) * near(law.ring_rises_s.0)
+            self.ring + (self.ring_to - self.ring) * near(law.ring_rises_s.0.0)
         } else {
-            self.ring * (1.0 - near(law.ring_fades_s.0))
+            self.ring * (1.0 - near(law.ring_fades_s.0.0))
         };
         Self {
-            level: self.level.after(seconds, law.opens_in_s.0),
-            highs: self.highs.after(seconds, law.clears_in_s.0),
+            level: self.level.after(seconds, law.opens_in_s.0.0),
+            highs: self.highs.after(seconds, law.clears_in_s.0.0),
             // Resolution: under a thousandth of its loudest it is far below hearing, and the ear is
             // whole again.
             ring: if rises || ring > 1e-3 { ring } else { 0.0 },
@@ -124,10 +124,10 @@ impl Ear {
     pub(super) fn left(&self) -> Left {
         let law = &mix().ear;
         Left {
-            world_db: -law.world_drops_db.0 * self.level.by,
-            gun_db: -law.gun_drops_db.0 * self.level.by,
+            world_db: -law.world_drops_db.0.0 * self.level.by,
+            gun_db: -law.gun_drops_db.0.0 * self.level.by,
             dulled: self.highs.by,
-            ringing: law.rings.0 * self.ring,
+            ringing: law.rings.0.0 * self.ring,
         }
     }
 }
@@ -155,7 +155,7 @@ fn ring(mut samples: ResMut<Assets<AudioSample>>, mut commands: Commands) {
                 .map(|&(hz, share)| {
                     // Whole turns first: a single float cannot tell the late samples apart.
                     let turns = (u64::from(sample) * u64::from(hz) % u64::from(rate)) as f32;
-                    share * (turns / rate as f32 * std::f32::consts::TAU).sin()
+                    share.0 * (turns / rate as f32 * std::f32::consts::TAU).sin()
                 })
                 .sum()
         })
@@ -181,10 +181,10 @@ mod tests {
     #[test]
     fn an_ear_opens_again() {
         let law = &mix().ear;
-        let hardest = law.shuts_at_db.0;
+        let hardest = law.shuts_at_db.0.0;
         let shut = struck(Ear::default(), hardest, 0.0);
         assert_eq!((shut.level.by, shut.highs.by), (1.0, 1.0));
-        let opened = shut.level.stays_s + law.opens_in_s.0 + 0.1;
+        let opened = shut.level.stays_s + law.opens_in_s.0.0 + 0.1;
         let level_back = struck(Ear::default(), hardest, opened);
         assert!(
             level_back.level.by == 0.0 && level_back.highs.by > 0.0,
@@ -201,7 +201,7 @@ mod tests {
     /// keeps the player's hearing dull for as long as the battle lasts.
     #[test]
     fn far_guns_do_not_keep_an_ear_shut() {
-        let hardest = mix().ear.shuts_at_db.0;
+        let hardest = mix().ear.shuts_at_db.0.0;
         for pace_s in [0.1, 0.3, 0.36, 0.7, 2.0] {
             let mut ear = struck(Ear::default(), hardest, 0.0);
             for _ in 0..(20.0 / pace_s) as usize {
@@ -217,9 +217,9 @@ mod tests {
     #[test]
     fn a_weaker_strike_leaves_the_high_notes_shut() {
         let law = &mix().ear;
-        let hardest = law.shuts_at_db.0;
+        let hardest = law.shuts_at_db.0.0;
         let (stays, longer) = law.stays_shut_s.0;
-        let level_open = stays + longer + law.opens_in_s.0 + 0.1;
+        let level_open = stays.0 + longer.0 + law.opens_in_s.0.0 + 0.1;
         let before = struck(Ear::default(), hardest, level_open);
         let after = struck(before, hardest - 40.0, 0.0);
         assert!(before.level.by == 0.0 && after.level.by > 0.0);
@@ -231,7 +231,7 @@ mod tests {
     /// other. A mutant that measures a strike against the ringing of the moment fails.
     #[test]
     fn a_weaker_strike_leaves_a_ringing_ear_alone() {
-        let hardest = mix().ear.shuts_at_db.0;
+        let hardest = mix().ear.shuts_at_db.0.0;
         let (loud, both) = (
             struck(Ear::default(), hardest, 1.0),
             struck(struck(Ear::default(), hardest, 0.02), hardest - 5.0, 0.98),
@@ -253,7 +253,10 @@ mod tests {
         assert!((near - far - 6.02).abs() < 0.01, "{near}, {far}");
         for (way, share) in [(Vec3::NEG_Z, 0.0), (Vec3::X, 1.0), (Vec3::Z, 1.0)] {
             let adds = at(braked, way * 9.0) - at(bare, way * 9.0);
-            assert!((adds - share * mix().ear.brake_db.0).abs() < 0.01, "{way}");
+            assert!(
+                (adds - share * mix().ear.brake_db.0.0).abs() < 0.01,
+                "{way}"
+            );
         }
     }
 }

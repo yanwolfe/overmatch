@@ -21,6 +21,7 @@ use super::engine::synth::EngineNode;
 use super::mix::{Seat, mix};
 use super::output::RATE;
 use super::rounding::RoundingNode;
+use crate::checked::{Finite, Positive};
 use crate::settings::Settings;
 use crate::sight::SightMode;
 
@@ -28,68 +29,55 @@ use crate::sight::SightMode;
 #[derive(PoolLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Hand;
 
-/// One sound that plays once: a piece of a gun's, of the loader's work, or the gearbox's.
-#[derive(PoolLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Layer {
-    /// The first milliseconds.
-    Edge,
-    /// A round going past.
-    Passing,
-    Shot,
-    Hull,
-    Land,
-    RunOut,
-    Breech,
-    Case,
-    GearChange,
-    Loader,
+/// The layers, each in one line: its name, how many of it sound at once, and its place in a [`Seat`].
+macro_rules! layers {
+    ($($(#[$doc:meta])* $layer:ident: $voices:literal, $seat:ident;)+) => {
+        /// One sound that plays once: a piece of a gun's, of the loader's work, or the gearbox's.
+        #[derive(PoolLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub(super) enum Layer {
+            $($(#[$doc])* $layer,)+
+        }
+
+        impl Layer {
+            const ALL: &[Self] = &[$(Self::$layer),+];
+
+            /// Resolution: how many of it sound at once, a bound on what a frame of sound costs. Past
+            /// it the one that has played longest gives way ([`starting_at`]), by then a tail under
+            /// all the others.
+            const fn voices(self) -> usize {
+                match self {
+                    $(Self::$layer => $voices,)+
+                }
+            }
+
+            fn through(self) -> Through {
+                match self {
+                    $(Self::$layer => |seat| seat.$seat,)+
+                }
+            }
+        }
+    };
 }
 
-impl Layer {
-    const ALL: [Self; 10] = [
-        Self::Edge,
-        Self::Passing,
-        Self::Shot,
-        Self::Hull,
-        Self::Land,
-        Self::RunOut,
-        Self::Breech,
-        Self::Case,
-        Self::GearChange,
-        Self::Loader,
-    ];
-
-    /// Resolution: how many of it sound at once, a bound on what a frame of sound costs. Past it
-    /// the one that has played longest gives way ([`starting_at`]), by then a tail under all the
-    /// others. Those of a shot, a passing round and the land hold every gun of a battle; the rest
-    /// are the player's own tank's.
-    const fn voices(self) -> usize {
-        match self {
-            Self::Edge | Self::Passing => 16,
-            Self::Shot => 32,
-            Self::Land => 24,
-            Self::Loader => 8,
-            Self::Hull | Self::RunOut | Self::Breech | Self::Case | Self::GearChange => 4,
-        }
-    }
-
-    fn through(self) -> Through {
-        match self {
-            Self::Edge | Self::Passing => |seat| seat.edge,
-            Self::Shot => |seat| seat.shot,
-            Self::Hull => |seat| seat.hull,
-            Self::Land => |seat| seat.land,
-            Self::RunOut => |seat| seat.run_out,
-            Self::Breech => |seat| seat.breech,
-            Self::Case => |seat| seat.case,
-            Self::GearChange => |seat| seat.gear_change,
-            Self::Loader => |seat| seat.loader,
-        }
-    }
+layers! {
+    // Every gun of a battle.
+    /// The first milliseconds.
+    Edge: 16, edge;
+    /// A round going past.
+    Passing: 16, edge;
+    Shot: 32, shot;
+    Land: 24, land;
+    // The player's own tank.
+    Hull: 4, hull;
+    RunOut: 4, run_out;
+    Breech: 4, breech;
+    Case: 4, case;
+    GearChange: 4, gear_change;
+    Loader: 8, loader;
 }
 
 /// What a seat lets through of one sound: dB, and the highest note in Hz.
-type Through = fn(&Seat) -> (f32, f32);
+type Through = fn(&Seat) -> (Finite, Positive);
 
 /// Resolution: clicks at once. A finger does not get ahead of eight.
 const HAND: usize = 8;
@@ -177,7 +165,7 @@ pub(super) fn plugin(app: &mut App) {
 }
 
 fn lowpass(hz: f32) -> Filter {
-    Filter::from_lowpass(hz, mix().filters_ring.0)
+    Filter::from_lowpass(hz, mix().filters_ring.0.0)
 }
 
 fn build(mut commands: Commands) {
@@ -198,7 +186,7 @@ fn build(mut commands: Commands) {
     let limiter = commands
         .spawn((
             MainBus,
-            LimiterNode::new(LIMITER_ATTACK_S, mix.limiter_release_s.0),
+            LimiterNode::new(LIMITER_ATTACK_S, mix.limiter_release_s.0.0),
             LimiterConfig {
                 headroom: LIMITER_HEADROOM,
                 ..default()
@@ -210,30 +198,36 @@ fn build(mut commands: Commands) {
         .spawn((SamplerPool(Hand), PoolSize(HAND..=HAND)))
         .connect(limiter);
     let last = commands
-        .spawn(Filter::from_highpass(mix.deepest_hz.0, mix.filters_ring.0))
+        .spawn(Filter::from_highpass(
+            mix.deepest_hz.0.0,
+            mix.filters_ring.0.0,
+        ))
         .id();
     commands.entity(last).connect(limiter);
 
     let dull = commands
         .spawn(Filter {
-            smooth_seconds: ear.gun_falls_s.0,
+            smooth_seconds: ear.gun_falls_s.0.0,
             ..Filter::from_lowpass_x2(OPEN_HZ, DEFAULT_Q)
         })
         .id();
     commands.entity(dull).connect(last);
-    let world = commands.spawn(falling(ear.world_falls_s.0)).id();
-    let gun = commands.spawn(falling(ear.gun_falls_s.0)).id();
+    let world = commands.spawn(falling(ear.world_falls_s.0.0)).id();
+    let gun = commands.spawn(falling(ear.gun_falls_s.0.0)).id();
     let speakers = &mix.small_speakers.0;
-    let lows = commands.spawn(lowpass(speakers.below_hz)).id();
+    let lows = commands.spawn(lowpass(speakers.below_hz.0)).id();
     commands
         .entity(lows)
         .chain_node(RoundingNode {
-            drive: speakers.drive,
-            bias: speakers.bias,
-            out: speakers.level,
+            drive: speakers.drive.0,
+            bias: speakers.bias.0,
+            out: speakers.level.0,
         })
-        .chain_node(Filter::from_highpass(speakers.from_hz, mix.filters_ring.0))
-        .chain_node(lowpass(speakers.to_hz))
+        .chain_node(Filter::from_highpass(
+            speakers.from_hz.0,
+            mix.filters_ring.0.0,
+        ))
+        .chain_node(lowpass(speakers.to_hz.0))
         .connect(last);
     for bus in [world, gun] {
         commands.entity(bus).connect(dull).connect(lows);
@@ -266,9 +260,9 @@ fn build(mut commands: Commands) {
         commands.entity(node).connect(gun);
         node
     };
-    let edges = rounded(mix.edge_rounds_at.0);
-    let bodies = rounded(mix.body_rounds_at.0);
-    for layer in Layer::ALL {
+    let edges = rounded(mix.edge_rounds_at.0.0);
+    let bodies = rounded(mix.body_rounds_at.0.0);
+    for &layer in Layer::ALL {
         let filter = commands.spawn(lowpass(OPEN_HZ)).id();
         match layer {
             Layer::Edge | Layer::Passing => commands.entity(filter).connect(edges),
@@ -308,7 +302,7 @@ fn build(mut commands: Commands) {
 /// Where a sound in the world stands, falling as distance to the power `falls` from `within_m` on.
 pub(super) fn placed(within_m: f32, falls: f32) -> SpatialBasicNode {
     SpatialBasicNode {
-        panning_threshold: mix().panning.0,
+        panning_threshold: mix().panning.0.0,
         distance_attenuation: DistanceAttenuation {
             distance_model: DistanceModel::Exponential,
             distance_gain_factor: falls,
@@ -338,7 +332,7 @@ pub(super) fn own(placed: SpatialBasicNode) -> impl Bundle {
 /// How far to one side a sound of the player's own tank may lean.
 pub(super) fn own_leans(view: SightMode) -> f32 {
     match view {
-        SightMode::ThirdPerson => mix().panning.0,
+        SightMode::ThirdPerson => mix().panning.0.0,
         SightMode::Gunner => 0.0,
     }
 }
@@ -394,10 +388,10 @@ fn take_seat(
     let seat = mix().seats.of(*view);
     for &(through, volume, filter) in &desk.seated {
         let (level_db, highest_hz) = through(seat);
-        volumes.get_mut(volume).expect(STANDS).volume = Volume::Decibels(level_db);
-        filters.get_mut(filter).expect(STANDS).cutoff_hz = highest_hz;
+        volumes.get_mut(volume).expect(STANDS).volume = Volume::Decibels(level_db.0);
+        filters.get_mut(filter).expect(STANDS).cutoff_hz = highest_hz.0;
     }
-    rooms.get_mut(desk.room).expect(STANDS).wet_gain = Volume::Decibels(seat.room_db);
+    rooms.get_mut(desk.room).expect(STANDS).wet_gain = Volume::Decibels(seat.room_db.0);
 }
 
 /// The room has no answer yet: its recording is still loading.
@@ -440,7 +434,7 @@ fn hurt(
     volumes.get_mut(desk.world).expect(STANDS).volume = Volume::Decibels(left.world_db);
     volumes.get_mut(desk.gun).expect(STANDS).volume = Volume::Decibels(left.gun_db);
     filters.get_mut(desk.dull).expect(STANDS).cutoff_hz =
-        OPEN_HZ.powf(1.0 - left.dulled) * mix().ear.dulls_to_hz.0.powf(left.dulled);
+        OPEN_HZ.powf(1.0 - left.dulled) * mix().ear.dulls_to_hz.0.0.powf(left.dulled);
     // The linear volume is squared into amplitude, and the ringing is one already.
     volumes.get_mut(desk.ringing).expect(STANDS).volume =
         Volume::Linear(settings.ringing.factor() * left.ringing.sqrt());
@@ -477,7 +471,7 @@ mod tests {
     #[test]
     fn a_volley_stays_under_full_scale() {
         let mut studio = Studio::new(100);
-        for layer in Layer::ALL {
+        for &layer in Layer::ALL {
             for _ in 0..layer.voices() {
                 sound(&mut studio, layer, 4.0, 1.0);
             }
@@ -498,7 +492,7 @@ mod tests {
             studio.roll(SETTLE);
             peak(&studio.roll(0.1))
         };
-        let ceiling = mix().body_rounds_at.0;
+        let ceiling = mix().body_rounds_at.0.0;
         // What the way there makes of a shot too quiet to be rounded.
         let gain = heard(0.01) / 0.01;
         for (straight, rounded) in [(ceiling, 1.0_f32.tanh()), (10.0 * ceiling, 1.0)] {
@@ -599,7 +593,7 @@ mod tests {
         let inside = peak(&studio.roll(0.1));
         let seats = &mix().seats;
         let nearer_db =
-            seats.of(SightMode::Gunner).run_out.0 - seats.of(SightMode::ThirdPerson).run_out.0;
+            seats.of(SightMode::Gunner).run_out.0.0 - seats.of(SightMode::ThirdPerson).run_out.0.0;
         let heard_db = amp_to_db(inside / out);
         assert!(
             (heard_db - nearer_db).abs() < 0.5,
@@ -645,7 +639,7 @@ mod tests {
             play(studio.app.world_mut(), player);
             studio.roll(SETTLE);
             let before = peak(&studio.roll(0.1));
-            let hardest = mix().ear.shuts_at_db.0;
+            let hardest = mix().ear.shuts_at_db.0.0;
             studio.app.world_mut().trigger(Struck { db: hardest });
             studio.roll(0.5);
             amp_to_db(before / peak(&studio.roll(0.1)))
@@ -666,7 +660,7 @@ mod tests {
         let ear = &mix().ear;
         let (deep, high) = (30.0, 4_000.0);
         let buses: [(fn(&mut World, SamplePlayer), f32); 2] =
-            [(world, ear.world_drops_db.0), (gun, ear.gun_drops_db.0)];
+            [(world, ear.world_drops_db.0.0), (gun, ear.gun_drops_db.0.0)];
         for (bus, drops_db) in buses {
             let (of_deep, of_high) = (lost_db(deep, bus), lost_db(high, bus));
             assert!(
@@ -688,7 +682,7 @@ mod tests {
             studio.app.world_mut().resource_mut::<Settings>().ringing = VolumePercent(percent);
             studio.roll(SETTLE);
             assert_eq!(peak(&studio.roll(0.1)), 0.0);
-            let hardest = mix().ear.shuts_at_db.0;
+            let hardest = mix().ear.shuts_at_db.0.0;
             studio.app.world_mut().trigger(Struck { db: hardest });
             studio.roll(0.5);
             peak(&studio.roll(0.1))
