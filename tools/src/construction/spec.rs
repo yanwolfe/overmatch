@@ -1,4 +1,4 @@
-//! The bake's construction data, read by the bake only; the game never sees it. Three authored
+//! The bake's construction data, read by the bake only; the game never sees it. Four authored
 //! forms resolve to one [`Construction`], the common cutter's input:
 //!
 //! - `tools/constructions/<id>.house.ron`, a [`House`]: the house generator's parameters
@@ -7,6 +7,8 @@
 //!   ([`super::wall`]).
 //! - `tools/constructions/<id>.pieces.ron`, a [`ConstructionSpec`]: convex pieces stated
 //!   outright, so a new object needs data, not a generator.
+//! - `tools/constructions/<id>.tree.ron`, a [`super::tree::Tree`]: a grown tree's limbs
+//!   ([`super::tree`]), the one form whose dressing the bake writes too.
 //!
 //! Either way each piece names its material (a key of `assets/materials/materials.ron`), its
 //! surface frame, its run, its component and its cut [`Pattern`], and the joins name the
@@ -16,7 +18,7 @@
 use glam::{DVec2, DVec3};
 use overmatch::construction::attachments::Attachments;
 use overmatch::construction::schema::{self, SurfaceFrame};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::fracture::{Lengths, Pattern, Planar, PlanarRule};
 use super::geom::Polyhedron;
@@ -24,11 +26,11 @@ use super::geom::Polyhedron;
 /// A cut parameter and its job, authored `(value, Taste("…"))` or `(value, Resolution("…"))`: how
 /// a break looks or how finely the laws resolve it. A strength claim does not parse here; that
 /// belongs to a material's row.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Choice<T>(pub T, pub Job);
 
 /// What a [`Choice`] does, with its non-blank reason.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub enum Job {
     /// A look; names the effect.
     Taste(String),

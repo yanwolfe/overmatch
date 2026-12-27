@@ -56,6 +56,12 @@ pub fn construction_file(root: &Path, id: &str) -> PathBuf {
         .join(format!("{id}.construction.ron"))
 }
 
+/// The file asset `id`'s dressing is read from ([`view::Dressing`]), beside its
+/// [`construction_file`]; the bake writes a grown tree's.
+pub fn dressing_file(root: &Path, id: &str) -> PathBuf {
+    construction_file(root, id).with_file_name(format!("{id}.dressing.ron"))
+}
+
 /// Resolution: upright-vector tolerance for pure-yaw rounding, never a lean; anchored
 /// constructions stand on their foundation plane.
 const UPRIGHT_EPSILON: f32 = 1e-6;
@@ -232,17 +238,22 @@ impl ConstructionKind {
     }
 }
 
-/// The map's load gate ([`ConstructionLibrary::load`]) on asset `id`'s file text, against the shipped
-/// substances and attachment kinds, at its authored size: what the bake runs on each asset before it
-/// writes it, so a refusal stops there in the game's own words.
-pub fn admit(id: &str, text: &str) -> Result<(), String> {
-    ConstructionKind::resolve(
+/// The map's load gate ([`ConstructionLibrary::load`]) on asset `id`'s file text, and on its
+/// `dressing`'s where the bake writes one, against the shipped substances and attachment kinds, at its
+/// authored size: what the bake runs on each asset before it writes it, so a refusal stops there in
+/// the game's own words.
+pub fn admit(id: &str, text: &str, dressing: Option<&str>) -> Result<(), String> {
+    let kind = ConstructionKind::resolve(
         id,
         text,
         SubstanceRegistry::shipped_static(),
         Attachments::shipped_static(),
-    )
-    .map(drop)
+    )?;
+    if let Some(dressing) = dressing {
+        view::Dressing::resolve(dressing, &kind.asset, &kind.layout)
+            .map_err(|err| format!("its dressing: {err}"))?;
+    }
+    Ok(())
 }
 
 /// Every construction asset the selected map places, keyed by asset id.
@@ -273,7 +284,7 @@ impl ConstructionLibrary {
                         path.display()
                     )
                 });
-            let dressed = path.with_file_name(format!("{id}.dressing.ron"));
+            let dressed = dressing_file(root, id);
             let dressing = std::fs::read_to_string(&dressed).unwrap_or_else(|err| {
                 panic!("construction: {} cannot be read: {err}", dressed.display())
             });
@@ -937,6 +948,7 @@ pub(crate) mod tests {
         admit(
             &asset.id,
             &ron::to_string(&asset).expect("the schema serializes"),
+            None,
         )
         .expect("the shipped house is admitted");
         let c = kind.layout.chunks[0] as usize;
@@ -950,7 +962,7 @@ pub(crate) mod tests {
             })
             .collect();
         let text = ron::to_string(&asset).expect("the schema serializes");
-        let error = admit(&asset.id, &text).unwrap_err();
+        let error = admit(&asset.id, &text, None).unwrap_err();
         assert!(
             error.contains(&format!("chunks[{c}].hull")) && error.contains("law block"),
             "{error}"

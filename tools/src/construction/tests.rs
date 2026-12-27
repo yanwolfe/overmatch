@@ -56,6 +56,16 @@ fn two_bakes_write_the_same_bytes_and_the_shipped_file_is_one() {
             "{} is stale against its spec or the bake — run bake-constructions",
             path.display()
         );
+        if let Some(dressing) = &spec.dressing {
+            let path = dressing_path(&root, id);
+            let shipped = std::fs::read_to_string(&path)
+                .unwrap_or_else(|err| panic!("{}: {err} — run bake-constructions", path.display()));
+            assert!(
+                shipped == write_dressing(dressing, &spec.path),
+                "{} is stale against its spec or the bake — run bake-constructions",
+                path.display()
+            );
+        }
     }
 }
 
@@ -719,7 +729,7 @@ fn a_planar_cut_leaves_no_crease_the_collision_library_flattens() {
         "the fixture's own sites cut a crease"
     );
     let asset = bake(&lone, schema::substance_density).expect("the lone pier bakes");
-    admitted(&asset, id).expect("the game's gate admits every chunk's joints");
+    admitted(&asset, None, id).expect("the game's gate admits every chunk's joints");
 }
 
 /// A STRETCHED CUT LEAVES NO CREASE, AND LOSES NO MATTER TO IT: a chunk holding one
@@ -1093,6 +1103,7 @@ fn a_shipped_spec_refuses_a_fixture_label() {
             ),
             "size_m",
         ),
+        (TREE_SUFFIX, tree::tests::TREE.to_owned(), "solid_from_m"),
     ] {
         std::fs::create_dir_all(&dir).unwrap();
         let name = format!("fixture{suffix}");
@@ -1230,7 +1241,7 @@ fn anchors_name_the_authored_foundation_attachment() {
 /// ([`Pattern::Lengths`]), a seam between any other two chunks of one component, and the
 /// construction's declared join between components. Each section lies square to its grain, to the
 /// writer's millionth. The runtime's fracture law relies on this distinction.
-fn assert_bond_kinds(construction: &Construction, asset: &ConstructionAsset) {
+pub(super) fn assert_bond_kinds(construction: &Construction, asset: &ConstructionAsset) {
     use overmatch::construction::schema::SurfaceFrame;
     let id = &construction.id;
     let element = |c: u32| usize::from(asset.chunks[c as usize].element);
@@ -1354,7 +1365,7 @@ fn a_hull_that_collapses_in_f32_is_refused_before_it_is_written() {
         .expect("the far cube is a closed convex solid");
     let asset = bake(&built, schema::substance_density).expect("the f64 certificate admits it");
     let spec = "tools/constructions/fixture.pieces.ron";
-    let err = admitted(&asset, spec).unwrap_err();
+    let err = admitted(&asset, None, spec).unwrap_err();
     assert!(
         err.contains(spec) && err.contains("chunks[0].hull") && err.contains("its hull must be"),
         "{err}"
@@ -1378,6 +1389,7 @@ fn the_bake_entry_refuses_before_creating_output() {
     let spec = Spec {
         path: "tools/constructions/fixture.pieces.ron".into(),
         construction: ConstructionSpec::from_ron(&construction(&[cube], "")).unwrap(),
+        dressing: None,
     };
     let root = std::env::temp_dir().join(format!("overmatch-bake-refusal-{}", std::process::id()));
     assert!(!root.exists(), "the fixture output root must start absent");
@@ -1419,6 +1431,7 @@ fn the_bake_entry_distinguishes_absent_unchanged_and_unreadable_output() {
     let spec = Spec {
         path: "tools/constructions/fixture.pieces.ron".into(),
         construction: ConstructionSpec::from_ron(&construction(&[cube], "")).unwrap(),
+        dressing: None,
     };
     let root = std::env::temp_dir().join(format!("overmatch-bake-output-{}", std::process::id()));
     assert!(!root.exists(), "the fixture output root must start absent");
@@ -1448,6 +1461,26 @@ fn the_bake_entry_distinguishes_absent_unchanged_and_unreadable_output() {
         "{err}"
     );
     assert_eq!(preserved, unreadable, "a refused bake preserves the output");
+}
+
+/// THE BAKE TAKES SPECS BY ID: it reads the ones named and no other, and an id nothing bakes is
+/// refused naming it. Mutant: an unknown id skipped, a bake that reports success and writes nothing.
+#[test]
+fn a_spec_is_read_by_its_id_and_an_unknown_one_is_refused() {
+    let root = crate::repo_root();
+    let mut ids: Vec<String> = (specs(&root).unwrap().into_iter())
+        .map(|spec| spec.construction.id)
+        .take(1)
+        .collect();
+    let read: Vec<String> = (specs_of(&root, &ids).unwrap().into_iter())
+        .map(|spec| spec.construction.id)
+        .collect();
+    assert_eq!(read, ids);
+    ids.push("no_such_construction".into());
+    let err = specs_of(&root, &ids)
+        .err()
+        .expect("an unknown id is refused");
+    assert!(err.to_string().contains("no_such_construction"), "{err}");
 }
 
 /// Command startup preserves the filesystem cause when the input directory is absent.

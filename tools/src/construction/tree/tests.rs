@@ -1,0 +1,311 @@
+use super::*;
+use crate::construction::tests::assert_bond_kinds;
+use crate::construction::{
+    Spec, admitted, asset_path, bake, bake_to, compute_pool, dressing_path, write_dressing,
+};
+use overmatch::construction::schema::substance_density;
+
+/// FIXTURE DATA: a trunk with a bend, a fork of two arms, a bent limb on the trunk's side, and a
+/// twig too thin to be solid on one arm. The colours carry `Taste`: the game's own reader parses
+/// them, and it takes no `Fixture`.
+pub(in crate::construction) const TREE: &str = r#"(
+    id: "fixture",
+    grown_by: {"grow.py": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+    foundation_y_m: 0.0,
+    foundation_attachment: "broadleaf_root_plate",
+    material: "GreenSoftBroadleaf",
+    union: "soft_broadleaf_union",
+    solid_from_m: (0.15, Fixture("fixture")),
+    cut: (size_m: (0.2, Fixture("fixture")), stretch: (6.0, Fixture("fixture"))),
+    bark_srgb: ((0.4, 0.35, 0.3), Taste("a test's bark")),
+    twig_srgb: ((0.3, 0.25, 0.2), Taste("a test's twigs")),
+    limbs: [
+        (name: "trunk", on: Ground, rings: [
+            ((0.0, 0.0, 0.0), 0.3), ((0.1, 2.2, 0.0), 0.25), ((0.1, 3.2, 0.2), 0.22),
+        ]),
+        (name: "left", on: End("trunk"), rings: [
+            ((0.0, 3.2, 0.2), 0.15), ((-0.7, 4.8, 0.2), 0.12), ((-1.0, 6.2, 0.3), 0.06),
+        ]),
+        (name: "right", on: End("trunk"), rings: [
+            ((0.2, 3.2, 0.2), 0.16), ((0.9, 4.6, 0.4), 0.11),
+        ]),
+        (name: "side", on: Side("trunk"), rings: [
+            ((0.05, 1.1, 0.0), 0.1), ((1.0, 1.8, 0.3), 0.08), ((1.6, 2.5, 0.4), 0.05),
+        ]),
+        (name: "twig", on: Side("left"), rings: [
+            ((-0.5, 4.34, 0.2), 0.03), ((-1.2, 4.6, 0.5), 0.01),
+        ]),
+    ],
+    kites: [
+        (
+            limb: "twig", foot: (-1.0, 4.53, 0.41),
+            corners: ((-1.0, 4.5, 0.4), (-1.3, 4.4, 0.4), (-1.5, 4.8, 0.4), (-1.1, 4.9, 0.4)),
+            uv: ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)),
+        ),
+        (
+            limb: "side", foot: (1.3, 2.15, 0.35),
+            corners: ((1.3, 2.1, 0.4), (1.7, 2.2, 0.4), (1.8, 2.6, 0.4), (1.4, 2.5, 0.4)),
+            uv: ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)),
+        ),
+    ],
+)"#;
+
+fn grown() -> Tree {
+    Tree::from_ron(TREE).expect("the fixture states a tree")
+}
+
+fn limb<'a>(tree: &'a mut Tree, name: &str) -> &'a mut Limb {
+    (tree.limbs.iter_mut())
+        .find(|limb| limb.name == name)
+        .expect("the fixture has the limb")
+}
+
+/// A TREE'S LIMBS REST ON EACH OTHER AND HOLD BY WHAT THE SPEC NAMES: every solid limb is one
+/// component of a length between each two sections, joined to its bearer, and one arm of a fork to
+/// the other, by the union; the bake finds each of those joints and no other, and the game admits
+/// the construction and its dressing. The destruction model breaks a tree along these bonds alone.
+/// Mutants: a side limb cut on another plane than the face it leaves through rests on nothing; the
+/// arms' own join left out.
+#[test]
+fn every_limb_rests_on_its_bearer_and_holds_by_the_union() {
+    compute_pool();
+    let (construction, dressing) = grown().resolve().unwrap();
+    let names: Vec<&str> = (construction.pieces.iter())
+        .map(|piece| piece.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "trunk.0", "trunk.1", "left.0", "left.1", "right.0", "side.0", "side.1"
+        ]
+    );
+    let joins: Vec<(&str, &str, &str)> = (construction.joins.iter())
+        .map(|join| (&*join.parts.0, &*join.parts.1, &*join.by))
+        .collect();
+    let union = "soft_broadleaf_union";
+    assert_eq!(
+        joins,
+        [
+            ("trunk", "left", union),
+            ("trunk", "right", union),
+            ("left", "right", union),
+            ("trunk", "side", union),
+        ]
+    );
+    let asset = bake(&construction, substance_density).expect("each join holds a joint");
+    assert_bond_kinds(&construction, &asset);
+    let path = "tools/constructions/fixture.tree.ron";
+    admitted(&asset, Some(&write_dressing(&dressing, path)), path)
+        .expect("the game's gate admits a tree and its dressing");
+}
+
+/// A LIMB HOLDS THE MATTER OF ITS ROUND SECTIONS, ITS BENDS INCLUDED: a limb of one radius is
+/// `πr²` over the length of its axis, however it bends, because each bend's plane runs through the
+/// axis. The tree's weight and its bearing strength both read this. Mutants: an octagon drawn inside
+/// the circle (10 % light); a length that stops short of a bend's plane.
+#[test]
+fn a_bent_limb_weighs_what_its_round_one_does() {
+    let mut tree = grown();
+    tree.limbs.truncate(1);
+    tree.kites.clear();
+    let (radius, bend, tip) = (0.3, DVec3::new(0.0, 2.0, 0.0), DVec3::new(0.5, 3.5, 0.4));
+    tree.limbs[0].rings = [DVec3::ZERO, bend, tip].map(|at| Ring(at, radius)).into();
+    let (construction, _) = tree.resolve().unwrap();
+    let volume: f64 = (construction.pieces.iter())
+        .map(|piece| piece.solid.volume())
+        .sum();
+    let round = PI * radius * radius * (bend.length() + bend.distance(tip));
+    assert!((volume - round).abs() < 1e-9, "{volume} m³ of {round}");
+}
+
+/// TWIGS HANG FROM MATTER: a kite's base lies inside the limb it grows from, or, where that limb is
+/// too thin to be solid, inside the one that bears it, so it falls with the wood that carries it.
+/// Mutant: a kite left at its foot on the axis of a thin limb, in no chunk.
+#[test]
+fn a_kite_hangs_from_the_solid_limb_that_carries_it() {
+    let (construction, dressing) = grown().resolve().unwrap();
+    let Crown::Twigs { kites, .. } = &dressing.crown;
+    assert_eq!(kites.len(), 2);
+    for (kite, bearer) in kites.iter().zip(["left", "side"]) {
+        let base = DVec3::from(kite.base.map(f64::from));
+        let held = (construction.pieces.iter())
+            .filter(|piece| piece.part == bearer)
+            .any(|piece| (piece.solid.faces.iter()).all(|f| f.normal.dot(base) < f.offset));
+        assert!(held, "{base} lies outside {bearer}");
+    }
+}
+
+/// A TREE THE BAKE CANNOT LAY IS REFUSED BY THE NAMES OF ITS LIMBS, never trimmed or dropped: a
+/// grower reads the limb and what is wrong with it, and no tree ships missing one. Each case is the
+/// fixture with one fault.
+#[test]
+fn limbs_that_cannot_be_laid_are_refused_by_name() {
+    let cases: [(fn(&mut Tree), &[&str]); 12] = [
+        // Two arms of one fork cross.
+        (
+            |tree| limb(tree, "right").rings[1].0.x = -0.9,
+            &["(right) crosses", "(left)"],
+        ),
+        // Two limbs of different bearers cross.
+        (
+            |tree| limb(tree, "side").rings[2].0 = DVec3::new(0.6, 4.8, 0.3),
+            &["(side.1) overlaps", "(right.0)"],
+        ),
+        // Its foot stands beside its bearer.
+        (
+            |tree| limb(tree, "side").rings[0].0.x = 0.6,
+            &["(side)", "stands off trunk"],
+        ),
+        // It grows back into its bearer.
+        (
+            |tree| limb(tree, "side").rings[2].0 = DVec3::new(0.1, 2.5, 0.1),
+            &["(side)", "rings[1] does not leave trunk"],
+        ),
+        // Its bearer bends where it leaves.
+        (
+            |tree| limb(tree, "trunk").rings[1] = Ring(DVec3::new(0.1, 1.4, 0.0), 0.26),
+            &["(side)", "union with trunk"],
+        ),
+        // Its bearer comes after it.
+        (
+            |tree| limb(tree, "side").on = On::Side("twig".into()),
+            &["(side)", "no limb before it", "twig"],
+        ),
+        // It is solid on a thin one.
+        (
+            |tree| {
+                limb(tree, "left").rings[0].1 = 0.05;
+                limb(tree, "twig").rings[0].1 = 0.09;
+            },
+            &["(twig)", "bearer left", "solid_from_m"],
+        ),
+        // It stands on the ground and is thin.
+        (
+            |tree| limb(tree, "trunk").rings[0].1 = 0.05,
+            &["(trunk)", "ground", "solid_from_m"],
+        ),
+        // It hangs over the ground.
+        (
+            |tree| limb(tree, "trunk").rings[0].0.y = 0.5,
+            &["(trunk)", "does not stand"],
+        ),
+        // It turns back on itself.
+        (
+            |tree| limb(tree, "left").rings[2].0 = DVec3::new(0.0, 3.4, 0.2),
+            &["(left)", "rings[1]", "right angle"],
+        ),
+        // It leaves its bearer's end along that end.
+        (
+            |tree| limb(tree, "right").rings[1].0 = DVec3::new(1.2, 3.2, 0.2),
+            &["(right)", "does not stand"],
+        ),
+        // Its twigs name no limb.
+        (
+            |tree| tree.kites[0].limb = "bough".into(),
+            &["kites[0]", "bough"],
+        ),
+    ];
+    for (k, (fault, words)) in cases.into_iter().enumerate() {
+        let mut tree = grown();
+        fault(&mut tree);
+        let err = tree.resolve().map(|_| ()).unwrap_err();
+        assert!(
+            words.iter().all(|word| err.contains(word)),
+            "case {k}, {words:?}: {err}"
+        );
+    }
+}
+
+/// A LIMB IS A NAMED CHAIN OF ROUND SECTIONS, OR ITS TEXT IS REFUSED: the solids read every radius,
+/// direction and name as sound. Each case is the fixture's text with one fault.
+#[test]
+fn a_limb_that_is_no_chain_of_sections_is_refused_naming_it() {
+    for (sound, fault, words) in [
+        (", ((-1.2, 4.6, 0.5), 0.01)", "", ["(twig)", "two sections"]),
+        ("0.5), 0.01)", "0.5), 0.0)", ["(twig)", "rings[1]"]),
+        (
+            "((-1.2, 4.6, 0.5)",
+            "((-0.5, 4.34, 0.2)",
+            ["(twig)", "one centre"],
+        ),
+        (r#"name: "side""#, r#"name: "left""#, ["(left)", "taken"]),
+    ] {
+        assert!(TREE.contains(sound), "the fixture states {sound}");
+        let err = Tree::from_ron(&TREE.replace(sound, fault)).unwrap_err();
+        assert!(words.iter().all(|word| err.contains(word)), "{err}");
+    }
+}
+
+/// A TREE ANSWERS TO THE SCRIPT THAT GREW IT: one whose script has changed since, or is gone, or
+/// that names none, is refused, so a shape in the game can always be grown again from the
+/// repository. Fixture: a script whose bytes are the FIPS 180-2 example `abc`, whose published
+/// digest [`TREE`] states.
+#[test]
+fn a_tree_its_script_no_longer_grows_is_refused() {
+    let root = std::env::temp_dir().join(format!("overmatch-tree-grown-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let script = root.join("grow.py");
+    let mut tree = grown();
+    std::fs::write(&script, "abc").unwrap();
+    let same = tree.check_grown(&root);
+    std::fs::write(&script, "abd").unwrap();
+    let changed = tree.check_grown(&root);
+    std::fs::remove_file(&script).unwrap();
+    let gone = tree.check_grown(&root);
+    std::fs::remove_dir_all(&root).unwrap();
+    tree.grown_by.clear();
+    assert_eq!(same, Ok(()));
+    for (refused, word) in [
+        (changed, "has changed"),
+        (gone, "cannot be read"),
+        (tree.check_grown(&root), "name each script"),
+    ] {
+        let err = refused.unwrap_err();
+        assert!(err.contains("grown_by") && err.contains(word), "{err}");
+    }
+}
+
+/// A TREE'S TWO FILES LAND TOGETHER OR NOT AT ALL: a dressing the game refuses stops the
+/// construction too, and a change of either is written. The game loads both or fails to start.
+/// Mutants: the construction written before its dressing is admitted; the comparison read from the
+/// construction alone, which leaves a repainted tree's old dressing.
+#[test]
+fn the_bake_writes_a_tree_and_its_dressing_or_neither() {
+    compute_pool();
+    let spec = |tree: Tree| {
+        let (construction, dressing) = tree.resolve().unwrap();
+        Spec {
+            path: "tools/constructions/fixture.tree.ron".into(),
+            construction,
+            dressing: Some(dressing),
+        }
+    };
+    let root = std::env::temp_dir().join(format!("overmatch-tree-bake-{}", std::process::id()));
+    assert!(!root.exists(), "the fixture output root must start absent");
+    let mut torn = grown();
+    torn.kites[0].uv[0][0] = 2.0;
+    let refusal = bake_to(&root, &spec(torn)).err();
+    let created = root.exists();
+    let mut repainted = grown();
+    repainted.twig_srgb.0 = [0.1; 3];
+    let unchanged = [grown(), grown(), repainted]
+        .map(|tree| bake_to(&root, &spec(tree)).map(|written| written.unchanged));
+    let files = [
+        asset_path(&root, "fixture"),
+        dressing_path(&root, "fixture"),
+    ]
+    .map(|path| path.is_file());
+    if root.exists() {
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    let err = refusal
+        .expect("the game's gate refuses a kite off the twig picture")
+        .to_string();
+    assert!(
+        err.contains("fixture.tree.ron") && err.contains("dressing") && err.contains("uv"),
+        "{err}"
+    );
+    assert!(!created, "a refused bake created its output root");
+    assert_eq!(unchanged.map(Result::unwrap), [false, true, false]);
+    assert_eq!(files, [true, true]);
+}
