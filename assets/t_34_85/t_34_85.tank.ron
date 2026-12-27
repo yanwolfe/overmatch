@@ -325,6 +325,7 @@ TankSpec(
     belts: (
         round: "7.9mm_AP",
         unit: (63, Derived("1,890 cartridges in 30 magazines, 1949 manual p. 17")),
+        held_in: (Drum, Derived("what the same page calls magazines")),
         spare: (28, Derived("the 30 magazines less the one on each gun")),
         tracer_every: (5, Unknown("ASSUMED: one round in five; settled by a cited loading order")),
     ),

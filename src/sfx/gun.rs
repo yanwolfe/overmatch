@@ -53,8 +53,8 @@ pub(super) struct Voice {
     layer: Layer,
     clip: Handle<AudioSample>,
     /// Amplitude, and playback speed.
-    level: f32,
-    speed: f32,
+    pub(super) level: f32,
+    pub(super) speed: f32,
     after_s: f32,
 }
 
@@ -92,7 +92,7 @@ impl Player<'_, '_> {
 #[derive(SystemParam)]
 pub(super) struct Hands<'w, 's> {
     clips: ResMut<'w, Clips>,
-    rng: ResMut<'w, ViewRng>,
+    pub(super) rng: ResMut<'w, ViewRng>,
     time: Res<'w, Time>,
     commands: Commands<'w, 's>,
 }

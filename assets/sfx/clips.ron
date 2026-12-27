@@ -5,8 +5,8 @@
 // Sonniss: a file of the GDC bundles, https://sonniss.com/gdc-bundle-license/ (free in a finished game, never passed on
 // as sounds, never used to train AI). CC0: public domain, freesound.org by number. Own: computed by us.
 (
-    commit: "85cad437d94a0a13d6d3fcc84ced7ac143a24f1e",
-    sha256: "dddee251fbde9262e87a1ff8018d46aae6defd7bfe116c2daff2919c32aa15a3",
+    commit: "5bdae2f9f0f54cf6da260505e60740f2ae304fb2",
+    sha256: "e1c23ab66dd8c67a9d98befcb7aab9f4a0d0ee17960ceb7a55b60de99838ffda",
     clips: (
         // The switch under the player's finger.
         click: (file: "click", takes: 1, from: [
@@ -121,6 +121,123 @@
             Sonniss("SKOT_t23_Var_SFX_Tail_Door_Close_MKH8060"),
             Sonniss("tiger_ii_t29_var_sfx_hatch_close_slam_and_open_tracking_MKH60"),
             CC0(407325),
+        ]),
+        // The breech closing on a shell.
+        breech_shut: (file: "slam", takes: 5, from: [
+            Sonniss("Cromwell_t9_Var_SFX_Loaders_Hatch_XY_RSM191"),
+            Sonniss("SKOT_t23_Var_SFX_Tail_Door_Close_MKH8060"),
+            Sonniss("tiger_ii_t29_var_sfx_hatch_close_slam_and_open_tracking_MKH60"),
+            Sonniss("Bluezone_BC0251_heavy_metal_impact_large_tank_01_03"),
+            CC0(570004),
+            CC0(640204),
+        ]),
+        // The loader's jacket, and their breath.
+        cloth: (file: "cloth", takes: 5, from: [
+            CC0(555307),
+        ]),
+        breath: (file: "breath", takes: 5, from: [
+            CC0(803168),
+        ]),
+        // A shell pushed home: its tip on the breech ring, the palm on its base, the push, a hand's width of it, the rim that stops it.
+        nose: (file: "nose", takes: 5, from: [
+            CC0(329906),
+            CC0(870792),
+            CC0(880901),
+        ]),
+        palm: (file: "palm", takes: 4, from: [
+            CC0(329906),
+            CC0(873429),
+        ]),
+        shove: (file: "shove", takes: 5, from: [
+            Sonniss("M18_t9_foley_cannon_elevating_manually_slow_from_inside_CMC6"),
+            CC0(104372),
+            CC0(854481),
+        ]),
+        scrape: (file: "scr", takes: 8, from: [
+            Sonniss("M18_t9_foley_cannon_elevating_manually_slow_from_inside_CMC6"),
+            CC0(854481),
+        ]),
+        rim: (file: "rim", takes: 4, from: [
+            Sonniss("SKOT_t23_Var_SFX_Tail_Door_Close_MKH8060"),
+            Sonniss("tiger_ii_t29_var_sfx_hatch_close_slam_and_open_tracking_MKH60"),
+            CC0(329906),
+            CC0(854481),
+            CC0(880901),
+        ]),
+        // A shell gripped and swung round.
+        grab: (file: "grab", takes: 2, from: [
+            CC0(329906),
+            CC0(407325),
+            CC0(870792),
+            CC0(880901),
+        ]),
+        // A sole on the turret floor.
+        boot: (file: "boot", takes: 7, from: [
+            CC0(749711),
+        ]),
+        // A rack's clip opened and shut, a shell set down, the one latch that says the ready places are full.
+        unclip: (file: "unclip", takes: 4, from: [
+            CC0(186362),
+            CC0(329906),
+            CC0(432429),
+            CC0(675628),
+        ]),
+        clip: (file: "clip", takes: 4, from: [
+            CC0(186362),
+            CC0(329906),
+            CC0(432429),
+            CC0(675628),
+        ]),
+        set_down: (file: "set", takes: 4, from: [
+            CC0(320353),
+            CC0(329906),
+        ]),
+        rack_full: (file: "full", takes: 1, from: [
+            CC0(186362),
+            CC0(320353),
+            CC0(329906),
+            CC0(432429),
+            Own,
+        ]),
+        // Fingers working a latch.
+        fiddle: (file: "fid", takes: 6, from: [
+            CC0(186362),
+            CC0(407325),
+            CC0(432429),
+            Own,
+        ]),
+        // A full case knocking on steel.
+        knock: (file: "knock", takes: 6, from: [
+            CC0(320353),
+            CC0(329906),
+            CC0(407325),
+            CC0(432429),
+            Own,
+        ]),
+        // A machine gun's drum or bag taken off, the next put on, its belt laid in, the cover, the bolt drawn.
+        belt_off: (file: "mg_off", takes: 2, from: [
+            CC0(329906),
+            CC0(881369),
+            Own,
+        ]),
+        belt_on: (file: "mg_on", takes: 2, from: [
+            CC0(320353),
+            CC0(881369),
+            Own,
+        ]),
+        belt_laid: (file: "mg_belt", takes: 2, from: [
+            CC0(881369),
+            Own,
+        ]),
+        gun_cover: (file: "mg_cover", takes: 2, from: [
+            CC0(320353),
+            CC0(881369),
+            Own,
+        ]),
+        gun_cocked: (file: "mg_cock", takes: 2, from: [
+            CC0(329906),
+            CC0(675628),
+            Own,
         ]),
     ),
 )

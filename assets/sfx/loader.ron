@@ -1,0 +1,56 @@
+// What the player's own loader is heard to do. A beat is (when, what, how loud, how fast it plays, how often it is heard at all).
+// Each time a beat falls a little earlier or later, and its pitch strays: no job sounds the same twice.
+(
+    // Level, pitch and strays as a gun's piece has them (`sfx.ron`); the size is the bore against `bore_m` there, and 1 for a belt.
+    hands: ((level: 1.0, grows: 0.0, deepens: 0.25, wanders: 0.05), Taste("every piece of the work: a bigger shell sounds lower")),
+    strays_s: (0.015, Taste("how far a beat strays from its moment, in the lists that count seconds")),
+    strays: (0.02, Taste("the same in the lists that count shares")),
+    slams: (1.35, Taste("the level of the breech closing on a shell")),
+    opens: (0.5, Taste("the level of the breech opened by hand, to take a shell out")),
+    rack_full: (0.9, Taste("the level of the one latch that says the ready places are full")),
+    not_again_within: (3, Taste("this many times over, a job is done another way")),
+    // Reaching for a shell further back: shares of the time the reaching takes.
+    fetch: ([
+        (0.05, Cloth, 0.5, 1.0, 1.0), (0.15, Fiddle, 0.6, 1.0, 1.0), (0.27, Unclip, 0.8, 1.0, 1.0), (0.36, Fiddle, 0.5, 1.0, 0.5),
+        (0.45, Knock, 0.7, 1.0, 1.0), (0.52, Scrape, 0.4, 1.0, 1.0), (0.57, Breath, 0.25, 1.0, 0.6), (0.62, Boot, 0.35, 1.0, 0.3),
+        (0.70, Knock, 0.4, 1.1, 0.6), (0.78, Cloth, 0.4, 1.0, 1.0), (0.90, Knock, 0.6, 0.92, 1.0),
+    ], Taste("the loader stands where they are and reaches: sleeve, latch, the shell knocking its way out")),
+    // Into the gun: seconds before the breech closes. First what comes before the push, then the push itself, one way of five.
+    from_ready: ([
+        (1.75, Cloth, 0.45, 1.0, 1.0), (1.62, Fiddle, 0.5, 1.0, 0.5), (1.40, Grab, 0.8, 1.0, 1.0), (1.00, Knock, 0.45, 1.05, 0.6),
+    ], Taste("a shell that lay ready: turned to, gripped, swung round")),
+    from_far: ([(1.55, Palm, 0.4, 1.0, 1.0), (1.15, Knock, 0.5, 1.0, 1.0)], Taste("a shell from further back, already in the hands")),
+    into_the_gun: ([
+        [(0.47, Cloth, 0.35, 1.0, 1.0), (0.40, Nose, 0.45, 1.0, 1.0), (0.38, Breath, 0.26, 1.0, 0.55), (0.37, Palm, 1.0, 1.0, 1.0), (0.35, Shove, 0.42, 1.0, 1.0), (0.075, Rim, 1.5, 1.0, 1.0)],
+        [(0.69, Cloth, 0.5, 1.0, 1.0), (0.52, Nose, 0.6, 1.0, 1.0), (0.38, Breath, 0.26, 1.0, 0.55), (0.37, Palm, 0.95, 1.0, 1.0), (0.35, Shove, 0.4, 1.0, 1.0), (0.075, Rim, 1.5, 1.0, 1.0)],
+        [(0.79, Cloth, 0.5, 1.0, 1.0), (0.66, Nose, 0.7, 1.0, 1.0), (0.51, Nose, 0.45, 1.0, 1.0), (0.48, Cloth, 0.35, 1.0, 1.0), (0.38, Breath, 0.26, 1.0, 0.55), (0.37, Palm, 1.0, 1.0, 1.0), (0.35, Shove, 0.42, 1.0, 1.0), (0.075, Rim, 1.5, 1.0, 1.0)],
+        [(0.93, Cloth, 0.5, 1.0, 1.0), (0.78, Nose, 0.55, 1.0, 1.0), (0.71, Scrape, 0.7, 1.0, 1.0), (0.62, Scrape, 0.5, 1.0, 1.0), (0.47, Cloth, 0.45, 1.0, 1.0), (0.38, Breath, 0.29, 1.0, 0.55), (0.37, Palm, 1.05, 1.0, 1.0), (0.35, Shove, 0.44, 1.0, 1.0), (0.075, Rim, 1.5, 1.0, 1.0)],
+        [(0.76, Cloth, 0.45, 1.0, 1.0), (0.62, Nose, 0.55, 1.0, 1.0), (0.54, Shove, 0.34, 1.0, 1.0), (0.145, Breath, 0.3, 1.0, 1.0), (0.125, Palm, 1.6, 1.0, 1.0), (0.075, Rim, 1.5, 1.0, 1.0)],
+    ], Taste("five ways to push a shell home: at a stroke, in two moves, missing the edge once, feeling for it, and finished with a punch")),
+    // A load undone runs back past these, the smallest first, and past the reaching.
+    put_back: ([
+        (0.12, Scrape, 0.5, 1.0, 1.0), (0.30, Scrape, 0.7, 1.0, 1.0), (0.45, Nose, 0.4, 1.0, 1.0), (0.70, Cloth, 0.4, 1.0, 1.0),
+        (1.40, Set, 0.6, 1.0, 1.0), (1.50, Clip, 0.6, 1.0, 1.0),
+    ], Taste("a shell drawn back out and set down")),
+    // Shells moved up while nothing is urgent: shares of the time one takes.
+    refills: ([
+        [(0.16, Unclip, 0.8, 1.0, 1.0), (0.44, Knock, 0.75, 1.0, 1.0), (0.83, Set, 1.0, 1.0, 1.0)],
+        [(0.30, Knock, 0.55, 1.0, 1.0), (0.86, Set, 0.8, 1.0, 1.0), (0.94, Clip, 0.9, 1.0, 1.0)],
+        [(0.10, Fiddle, 0.8, 1.0, 1.0), (0.27, Fiddle, 0.6, 1.0, 1.0), (0.36, Unclip, 1.0, 1.0, 1.0), (0.88, Set, 0.7, 1.0, 1.0)],
+        [(0.24, Cloth, 0.7, 1.0, 1.0), (0.52, Knock, 0.9, 0.9, 1.0), (0.57, Breath, 0.4, 1.0, 1.0), (0.84, Palm, 0.6, 1.0, 1.0)],
+        [(0.40, Scrape, 0.6, 1.0, 1.0), (0.87, Set, 0.6, 1.08, 1.0)],
+        [(0.20, Cloth, 0.6, 1.0, 1.0), (0.74, Shove, 0.35, 0.85, 1.0), (0.80, Set, 0.7, 0.92, 1.0)],
+        [(0.33, Unclip, 0.6, 1.0, 1.0), (0.70, Knock, 0.6, 1.1, 1.0), (0.75, Knock, 0.35, 1.15, 1.0), (0.92, Clip, 0.7, 1.0, 1.0)],
+        [(0.55, Cloth, 0.5, 1.0, 1.0), (0.90, Clip, 1.0, 1.0, 1.0)],
+    ], Taste("eight ways to move one shell up, few sounds and long quiet between them")),
+    refill_level: ((0.39, 0.63), Taste("how much softer the loader works when nothing is urgent, one shell so and the next so")),
+    // Belts: shares of the time a change takes.
+    drum: ([
+        (0.07, GunOff, 0.8, 1.0, 1.0), (0.27, Set, 0.5, 1.0, 1.0), (0.50, Grab, 0.4, 1.0, 1.0), (0.61, GunOn, 0.95, 1.0, 1.0),
+        (0.84, GunCock, 1.0, 1.0, 1.0),
+    ], Taste("a drum lifted off, put away, the next one pushed on, the bolt drawn")),
+    bag: ([
+        (0.06, GunCover, 0.55, 0.9, 1.0), (0.16, GunOff, 0.7, 1.0, 1.0), (0.33, GunOn, 0.8, 1.0, 1.0), (0.44, GunBelt, 0.6, 1.0, 1.0),
+        (0.71, GunCover, 0.95, 1.0, 1.0), (0.84, GunCock, 1.0, 1.0, 1.0),
+    ], Taste("the cover opened, the empty bag off, a full one on, the belt laid in, the cover shut, the bolt drawn")),
+)

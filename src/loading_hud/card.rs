@@ -685,7 +685,8 @@ fn shown_pile<'a>(part: PilePart, gun: &MainGun, pictures: &'a Pictures) -> Opti
         }
         PilePart::Ready => (hidden > 0).then(|| Shown::Words(ready.to_string(), ink(1.0))),
         PilePart::Refill => {
-            (gun.view.refill).map(|secs| Shown::Words(format!("{secs:.1}"), amber(1.0)))
+            let secs = gun.view.refill.map(|refilling| refilling.secs);
+            secs.map(|secs| Shown::Words(format!("{secs:.1}"), amber(1.0)))
         }
     }
 }
@@ -811,7 +812,7 @@ mod tests {
     /// card, so of every state the gun can be in each kind shows its own part.
     #[test]
     fn each_kind_stands_where_the_gun_has_it() {
-        use super::super::GunFixture;
+        use crate::own_guns::GunFixture;
         let stands = |gun: &GunFixture| [0, 1].map(|kind| Stands::of(&gun.seen(1.0, true), kind));
 
         let mut gun = GunFixture::new();
@@ -861,7 +862,7 @@ mod tests {
     fn a_rest_of_a_belt_counts_as_one_to_spare() {
         let (weapon, gate) = (machine_gun(), crate::tank::WeaponGateState::belt_of(10));
         for (rounds, units) in [(0, 0), (1, 1), (20, 2), (21, 3)] {
-            let armed = super::super::Armed {
+            let armed = crate::own_guns::Armed {
                 now: crate::sim_tick::SimTick::new(0),
                 weapons: vec![(&weapon, &gate)],
                 spare: rounds,

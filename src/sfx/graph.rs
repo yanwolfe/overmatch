@@ -42,10 +42,12 @@ pub(super) enum Layer {
     Breech,
     Case,
     GearChange,
+    /// The loader's hands.
+    Loader,
 }
 
 impl Layer {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Edge,
         Self::Passing,
         Self::Shot,
@@ -55,17 +57,19 @@ impl Layer {
         Self::Breech,
         Self::Case,
         Self::GearChange,
+        Self::Loader,
     ];
 
     /// Resolution: how many of it sound at once, a bound on what a frame of sound costs. Past it
     /// the one that has played longest gives way ([`starting_at`]), by then a tail under all the
-    /// others. `Hull`, `RunOut`, `Breech`, `Case` and `GearChange` are the player's own tank's; the
-    /// rest hold every gun of a battle.
+    /// others. Those of a shot, a passing round and the land hold every gun of a battle; the rest
+    /// are the player's own tank's.
     const fn voices(self) -> usize {
         match self {
             Self::Edge | Self::Passing => 16,
             Self::Shot => 32,
             Self::Land => 24,
+            Self::Loader => 8,
             Self::Hull | Self::RunOut | Self::Breech | Self::Case | Self::GearChange => 4,
         }
     }
@@ -80,6 +84,7 @@ impl Layer {
             Self::Breech => |seat| seat.breech,
             Self::Case => |seat| seat.case,
             Self::GearChange => |seat| seat.gear_change,
+            Self::Loader => |seat| seat.loader,
         }
     }
 }
@@ -264,6 +269,7 @@ fn build(mut commands: Commands) {
             Layer::Shot | Layer::Hull => commands.entity(filter).connect(bodies),
             Layer::Land => commands.entity(filter).connect(gun),
             Layer::GearChange => commands.entity(filter).connect(world),
+            Layer::Loader => commands.entity(filter).connect(world).connect(room),
             Layer::RunOut | Layer::Breech | Layer::Case => {
                 commands.entity(filter).connect(gun).connect(room)
             }

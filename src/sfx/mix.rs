@@ -231,7 +231,7 @@ pub(super) struct Piece {
 }
 
 impl Piece {
-    fn sounds(&self) -> bool {
+    pub(super) fn sounds(&self) -> bool {
         (self.level.is_finite() && self.level >= 0.0)
             && (self.grows.is_finite() && self.deepens.is_finite())
             && (0.0..1.0).contains(&self.wanders)
@@ -287,6 +287,7 @@ pub(super) struct Seat {
     pub breech: (f32, f32),
     pub case: (f32, f32),
     pub gear_change: (f32, f32),
+    pub loader: (f32, f32),
     pub exhaust: (f32, f32),
     pub engine: (f32, f32),
     pub weight: (f32, f32),
@@ -306,6 +307,7 @@ impl Seat {
                 self.breech,
                 self.case,
                 self.gear_change,
+                self.loader,
                 self.exhaust,
                 self.engine,
                 self.weight,
