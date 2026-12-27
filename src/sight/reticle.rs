@@ -417,7 +417,7 @@ mod tests {
     #[test]
     fn the_glass_is_laid_out_on_the_drawn_sight() {
         use crate::settings::UiScalePercent;
-        use bevy::window::WindowResolution;
+        use bevy::window::{WindowResolution, WindowScaleFactorChanged};
 
         const VIEWPORT: UVec2 = UVec2::new(1280, 720);
         // Fixture: an ordinary display, two fractional desktop scalings and a retina 2x.
@@ -493,17 +493,21 @@ mod tests {
 
         app.update();
         let ui_scales = [UiScalePercent::min(), 100, 115, UiScalePercent::max()];
-        for (window, window_scale) in WINDOW_SCALES.into_iter().enumerate() {
+        for (display, window_scale) in WINDOW_SCALES.into_iter().enumerate() {
             let world = app.world_mut();
-            world
-                .query::<&mut Window>()
+            let (window, mut drawn) = world
+                .query::<(Entity, &mut Window)>()
                 .single_mut(world)
-                .unwrap()
-                .resolution
-                .set_scale_factor_override(Some(window_scale));
+                .unwrap();
+            (drawn.resolution).set_scale_factor_override(Some(window_scale));
+            // The windowing backend's word, by which alone a camera learns of the new scale.
+            world.write_message(WindowScaleFactorChanged {
+                window,
+                scale_factor: f64::from(window_scale),
+            });
             for (turn, percent) in ui_scales.into_iter().enumerate() {
                 app.insert_resource(UiScale(UiScalePercent(percent).factor()));
-                let ((tank, gun, over), (other, ..)) = match (window + turn) % 2 {
+                let ((tank, gun, over), (other, ..)) = match (display + turn) % 2 {
                     0 => (tanks[0], tanks[1]),
                     _ => (tanks[1], tanks[0]),
                 };
