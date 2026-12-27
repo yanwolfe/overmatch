@@ -848,6 +848,7 @@ mod tests {
                     prints_near: default(),
                     prints_world: default(),
                     ploughing: default(),
+                    straw: default(),
                     terrain_shadow_field: None,
                     terrain_shadow: default(),
                 },

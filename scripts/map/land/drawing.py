@@ -46,6 +46,7 @@ Several = Annotated[int, lambda n: n > 1, "a whole number above 1"]
 Range = Annotated[tuple[float, float], lambda r: r[0] <= r[1], "[least, most], the least first"]
 Fade = Annotated[tuple[float, float], lambda f: f[0] != f[1], "[none, full], not the same"]
 Gaps = Annotated[tuple[Above0, float], lambda r: r[0] <= r[1], "[least, most], the least first"]
+Grows = Annotated[tuple[Above0, float], lambda r: r[0] < r[1], "[none, full], the lesser first"]
 Counts = Annotated[tuple[Whole, int], lambda r: r[0] <= r[1], "[fewest, most], the fewest first"]
 Widths = Annotated[list[Above0], len, "a list of at least one number above 0"]
 Shares = Annotated[
@@ -423,6 +424,179 @@ class Masks:
 
 
 @dataclass(frozen=True)
+class White:
+    tall: Above0
+    height_m: Above0
+    short: Above0
+
+
+@dataclass(frozen=True)
+class TuftShade:
+    tall: Share
+    tall_from: Above0
+    short: Share
+    short_from: Above0
+
+
+@dataclass(frozen=True)
+class Trodden:
+    from_road_m: Fade
+    from_yard_m: Fade
+    ragged: Waves
+
+
+@dataclass(frozen=True)
+class Edge:
+    width_m: Gaps
+    wander: Waves
+    stands: float
+    gaps: list[Waves]
+    rises: Fade
+    thins: Fade
+    lone_height: Share
+
+
+@dataclass(frozen=True)
+class Tufts:
+    tufts: From0
+    height_m: From0
+
+
+@dataclass(frozen=True)
+class Stands:
+    road: Tufts
+    field: Tufts
+    water: Tufts
+    border: Tufts
+    bank: Tufts
+    foot: Tufts
+    patch: Tufts
+
+
+@dataclass(frozen=True)
+class Border:
+    kept: Share
+    seed: Whole
+
+
+@dataclass(frozen=True)
+class DrawnWaves(Waves):
+    over_m: Above0
+    drawn_m: From0
+
+
+@dataclass(frozen=True)
+class Bank:
+    slope_deg: Fade
+    cover: float
+    ragged: list[DrawnWaves]
+
+
+@dataclass(frozen=True)
+class Foot:
+    trunk_m: From0
+    per_crown: From0
+    wall_m: From0
+    edge_m: Above0
+
+
+@dataclass(frozen=True)
+class Patch:
+    at: Point
+    long_m: Above0
+    wide_m: Above0
+    heading_deg: float
+
+
+@dataclass(frozen=True)
+class DryStraw:
+    over: float
+    by: From0
+
+
+@dataclass(frozen=True)
+class WetEarth:
+    over: float
+    by: Share
+    least: Share
+    bare_after: Above0
+
+
+@dataclass(frozen=True)
+class StripLots:
+    by: From0
+    seed: Whole
+
+
+@dataclass(frozen=True)
+class FadingLines:
+    over_m: Above0
+    by: From0
+    seed: Whole
+    fades: Waves
+
+
+@dataclass(frozen=True)
+class Runnels:
+    rough: Waves
+    seed: Whole
+    drained_m2: Grows
+    soaks_m: Above0
+    slope_deg: Fade
+    by: From0
+
+
+@dataclass(frozen=True)
+class Mat:
+    hollow_reach_m: list[Above0]
+    hollow_whole: Above0
+    hollow: From0
+    sunny: From0
+    from_wet_m: Fade
+    wet: From0
+    trodden: From0
+    broad: DrawnWaves
+    patches: list[DrawnWaves]
+    broken: Waves
+    whole: Share
+    runnels: Runnels
+    drawn_slope_deg: Fade
+    arable_within_deg: Above0
+    damp_darkens: From0
+    edge: tuple[Above0, Above0]
+    earth: WetEarth
+    dry: DryStraw
+    strips: StripLots
+    furrows: FadingLines
+    treads: FadingLines
+    treads_deg: Fade
+
+
+@dataclass(frozen=True)
+class ShortTufts:
+    everywhere: From0
+    clustered: From0
+    clusters: list[Waves]
+
+
+@dataclass(frozen=True)
+class Straw:
+    white: White
+    mean_tone: Above0
+    least_tall: From0
+    shade: TuftShade
+    trodden: Trodden
+    edge: Edge
+    stands: Stands
+    border: Border
+    bank: Bank
+    foot: Foot
+    patch: list[Patch]
+    mat: Mat
+    short: ShortTufts
+
+
+@dataclass(frozen=True)
 class Drawing:
     map: Map
     land: Land
@@ -440,6 +614,7 @@ class Drawing:
     starts: Starts
     paint: Paint
     masks: Masks
+    straw: Straw
 
     def walk(self, name):
         """Along the middle of the road or stream of this name, as it is built."""
@@ -462,6 +637,7 @@ def load(path):
     check_stretches(drawing)
     check_junctions(drawing)
     check_ruts(drawing)
+    check_straw(drawing)
     return drawing
 
 
@@ -515,13 +691,15 @@ def numbered(entry, index, value):
 
 def wanted(kind):
     shape, inner = get_origin(kind), get_args(kind)
+    if is_dataclass(kind) or shape is dict:
+        return "a table"
     if shape is Annotated:
         return inner[-1]
     if shape is tuple:
         return f"[{', '.join(wanted(one) for one in inner)}]"
     if shape is list:
         return f"a list, each {wanted(inner[0])}"
-    return {float: "a number", int: "a whole number", str: "a name", dict: "a table"}[shape or kind]
+    return {float: "a number", int: "a whole number", str: "a name"}[kind]
 
 
 # ---- Refusing ----
@@ -555,6 +733,7 @@ def check_lines(drawing):
             need(a[:2] != b[:2], entry, f"has the point {spot(*a[:2])} twice in a row", "drop one")
     places = [(entry, point) for entry, line in on_map for point in line]
     places += [(f'pond "{one.name}"', one.at) for one in drawing.ponds.pond]
+    places += [(f"straw.patch[{i}]", one.at) for i, one in enumerate(drawing.straw.patch)]
     for settlement in drawing.settlement:
         places += [(f'a yard of "{settlement.name}"', yard.at) for yard in settlement.yards]
     for entry, (x, z) in places:
@@ -710,6 +889,25 @@ def check_ruts(drawing):
         if road.passes and road.half_width_m < reach_m
     ]
     refuse_all("ruts", beside, f"they reach {reach_m:g} m to a side: widen the bed, or lessen wander_m")
+
+
+def check_straw(drawing):
+    """No more tufts stand, and none taller, than the picture's channels can say."""
+    straw = drawing.straw
+    white, short = straw.white, straw.short.everywhere + straw.short.clustered
+    beyond = [
+        f"{name}: {kind.tufts:g} tufts of {kind.height_m:g} m"
+        for name, kind in vars(straw.stands).items()
+        if kind.tufts > white.tall or kind.height_m > white.height_m
+    ]
+    most = f"straw.white holds {white.tall:g} tufts of {white.height_m:g} m"
+    refuse_all("straw.stands", beyond, f"{most}: raise it, or lessen these")
+    need(
+        short <= white.short,
+        "straw.short",
+        f"has up to {short:g} tufts, more than straw.white.short, {white.short:g}",
+        "raise that, or lessen these",
+    )
 
 
 def refuse_all(entry, faults, repair):

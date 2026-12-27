@@ -14,6 +14,7 @@ from .paint import TEXELS
 
 HEIGHTS = "terrain_height.png"
 MASKS = "terrain_masks.png"
+STRAW = "derived/terrain_straw.png"
 PLOUGHING = "derived/ploughing.png"
 WAYS = "derived/ways.ron"
 PONDS = "derived/ponds.ron"
@@ -21,15 +22,17 @@ PONDS = "derived/ponds.ron"
 FULL = 65535
 
 
-def write(folder, drawing, source, standing, painted, across, sheets):
-    """Writes the heights, the masks (`painted`), the way of the furrows (`across`), the objects, the kinds,
-    the ruts of the roads, the ponds (`sheets`) and the player's map. `source` is the drawing's file name."""
+def write(folder, drawing, source, standing, painted, across, straw, sheets):
+    """Writes the heights, the masks (`painted`), the way of the furrows (`across`), the straw, the objects,
+    the kinds, the ruts of the roads, the ponds (`sheets`) and the player's map. `source` is the drawing's
+    file name."""
     heights = encode(standing.heights, drawing.map.height_span_m)
     (folder / "derived").mkdir(parents=True, exist_ok=True)
     Image.fromarray(heights).save(folder / HEIGHTS)
     Image.fromarray(map_picture(heights)).save(folder / "derived/map_ui.png")
     Image.fromarray(painted).save(folder / MASKS)
     Image.fromarray(ploughing(across)).save(folder / PLOUGHING)
+    Image.fromarray(straw_picture(drawing.straw.white, straw)).save(folder / STRAW)
     (folder / "level.json").write_text(json.dumps(level(drawing, standing), indent=1))
     (folder / "prototypes.ron").write_text(prototypes(drawing, source))
     (folder / WAYS).write_text(ways(drawing, source))
@@ -68,6 +71,16 @@ def masks(channels, grounds):
 def ploughing(across):
     """The line across the furrows, radians, as 8-bit grey: 0 to 180 degrees as 0 to 1."""
     return np.round(across % np.pi / np.pi * 255).astype(np.uint8)
+
+
+def straw_picture(white, straw):
+    """Tall tufts, their height, the mat's tone and short tufts, as red, green, blue and alpha: each a
+    share of its `white`, but the tone, whose 1 is 128. The tufts are rounded down: both are shares of
+    the same ground, and never add up to more than all of it. Where none stands tall the height is 0."""
+    tall, short = np.floor(straw.tall / white.tall * 255), np.floor(straw.short / white.short * 255)
+    height = np.round(straw.height_m / white.height_m * 255) * (tall > 0)
+    tone = np.round(straw.tone * 128)
+    return np.clip(np.stack([tall, height, tone, short], axis=-1), 0, 255).astype(np.uint8)
 
 
 def level(drawing, standing):

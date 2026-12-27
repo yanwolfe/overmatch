@@ -131,6 +131,8 @@ mod lod_showcase;
 /// Select/parse `assets/maps/<id>/level.json` once: terrain, placements and export coordinates.
 /// `terrain_grid` reads at Startup; `scatter` uses the same struct.
 mod map;
+/// The coarser levels of a picture that no file brings them for.
+mod mips;
 /// What stands near a gunner's lens, as soft as an eye that looks far off sees it. `camera` mounts it;
 /// `camera::Eye` says how wide the pupil is and how far the eye looks past.
 mod near_blur;

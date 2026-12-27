@@ -30,7 +30,7 @@
 //!
 //! Every pack repeats at its authored size, a few metres, and that grid is visible across a map. Over
 //! the BLENDED packs the shader therefore lays patches of noise and, by what a pack is
-//! ([`crate::terrain_surface::Pattern`]), tufts or furrows; and then what the weather left there
+//! ([`crate::terrain_surface::Pattern`]), straw ([`straw`]) or furrows; and then what the weather left there
 //! ([`GroundWeather`]): damp, pools and the last snow. All of it is looks, one for every map ([`look`]);
 //! its laws are the shader's.
 //!
@@ -66,6 +66,7 @@ use crate::warm_up;
 
 pub(crate) mod hollows;
 mod look;
+pub(crate) mod straw;
 use look::GroundLook;
 
 /// The ground material: bevy's `StandardMaterial`, for its lighting parameters and no maps, extended
@@ -265,9 +266,8 @@ pub(crate) struct TerrainBlendParams {
     /// [`SKIP_WEIGHT`], `w`: the mesh's UV per world metre (1 / the base pack's authored metres),
     /// which moves the UV with a parallax offset.
     pub blend_law: Vec4,
-    /// Patches of noise per metre: `x` and `y` the wide and the narrow ones ([`look::Patches`]), `z`
-    /// [`look::Tufts::every_m`]'s, `w` [`look::Snow::fray_m`]'s. World-space, so they ride no UV set and no
-    /// pack's authored size.
+    /// Patches of noise per metre: `xyz` the wide, the narrow and the small ones ([`look::Patches`]), `w`
+    /// [`look::Snow::fray_m`]'s. World-space, so they ride no UV set and no pack's authored size.
     pub patches: Vec4,
     /// [`look::Patches`]: `xyz` `wide_gain`, `w` `narrow_gain`.
     pub wide_tint: Vec4,
@@ -309,17 +309,17 @@ pub(crate) struct TerrainBlendParams {
     pub ploughed: Vec4,
     /// Per slot: 1 where the pack is [`Pattern::Tufts`], else 0.
     pub tufted: Vec4,
+    /// Per slot: 1 where the pack is [`Pattern::Tufts`] or [`Pattern::Toned`], else 0.
+    pub toned: Vec4,
     /// Per slot: [`GroundWeather::snow_left`] times [`Pack::keeps_snow`].
     pub snow_left: Vec4,
-    /// `xy`: [`look::Patterns::share`], `zw`: unused.
+    /// `xy`: [`look::Patterns::share`], `z`: its `tone_crevices`, `w`: unused.
     pub pattern: Vec4,
-    /// [`look::Tufts`]: `x` `between`, `y` `on_top`, `z` `edge`, `w` `crevices`.
-    pub tuft: Vec4,
     /// [`look::Furrows`]: `x` furrows per metre, `y` `dark`, `z` `slope`, `w` `bend`.
     pub furrow: Vec4,
     /// [`look::Water`]: `x` `track_gain`, `y` `damp_roughness`, `zw`: unused.
     pub wet: Vec4,
-    /// `x` `narrow_gain`, `y` `tuft_gain`, `z` `crevice_gain`, `w`: unused.
+    /// `x` `narrow_gain`, `y` `small_gain`, `z` `crevice_gain`, `w`: unused.
     pub wet_low: Vec4,
     /// The sines of `runs_off_deg` (`xy`) and of `pools_level_deg` (`zw`).
     pub runoff: Vec4,
@@ -331,14 +331,14 @@ pub(crate) struct TerrainBlendParams {
     pub snow: Vec4,
     /// `x` `north`, `y` `hollows`, `z` `troughs`, `w` `crevices`.
     pub snow_keeps: Vec4,
-    /// What each of [`Self::patches`] keeps: `x` `wide`, `y` `narrow`, `z` less `gaps`, `w` `fray`.
+    /// What each of [`Self::patches`] keeps: `x` `wide`, `y` `narrow`, `z` less `small`, `w` `fray`.
     pub snow_patches: Vec4,
     /// `x` `edge`, `y` `buries`, `zw`: unused.
     pub snow_edge: Vec4,
 }
 
 /// The terrain blend's half of [`TerrainMaterial`]: the packs' three arrays ([`PackMap`]), the map's
-/// weight mask, the track prints' two stores, and [`TerrainBlendParams`].
+/// weight mask and straw, the track prints' two stores, and [`TerrainBlendParams`].
 ///
 /// Bindings start at 100 — bevy's convention for a material extension, keeping them clear of the
 /// `StandardMaterial` slots in the same bind group.
@@ -377,6 +377,9 @@ pub(crate) struct TerrainBlend {
     /// texel, since an angle between two fields' would be neither's.
     #[texture(111)]
     pub ploughing: Handle<Image>,
+    /// Last year's straw, laid like the mask ([`straw`]) and read through its sampler.
+    #[texture(112)]
+    pub straw: Handle<Image>,
     /// The terrain shadow ([`crate::terrain_shadow::TerrainShadow`]).
     #[texture(150, sample_type = "float", filterable = false)]
     pub terrain_shadow_field: Option<Handle<Image>>,
@@ -389,8 +392,7 @@ pub(crate) struct TerrainBlend {
 /// the shipped shader with no def set.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) struct TerrainAblate {
-    /// Defines `TERRAIN_NO_PATCHES`: no patches and no tufts, whose noise the other laws then read at
-    /// its mean.
+    /// Defines `TERRAIN_NO_PATCHES`: no patches and no straw, which the other laws then read as none.
     pub patches: bool,
     /// Defines `TERRAIN_NO_FURROWS`.
     pub furrows: bool,
@@ -474,23 +476,18 @@ fn set_look(
     let sines = |degrees: [f32; 2]| degrees.map(|slope| slope.to_radians().sin());
 
     let patterns = &look.patterns;
-    let (patches, furrows, tufts) = (&patterns.patches, &patterns.furrows, &patterns.tufts);
+    let (patches, furrows) = (&patterns.patches, &patterns.furrows);
     params.patches = Vec4::new(
         1.0 / patches.wide_m.0,
         1.0 / patches.narrow_m.0,
-        1.0 / tufts.every_m.0,
+        1.0 / patches.small_m.0,
         1.0 / look.snow.fray_m.0,
     );
     params.wide_tint = rgb(patches.wide_gain.0, patches.narrow_gain.0);
-    params.pattern = pair(patterns.share.0, [0.0; 2]);
-    params.tuft = Vec4::new(
-        tufts.between.0,
-        tufts.on_top.0,
-        tufts.edge.0,
-        tufts.crevices.0,
-    );
+    params.pattern = pair(patterns.share.0, [patterns.tone_crevices.0, 0.0]);
     params.ploughed = wearing(Pattern::Furrows);
     params.tufted = wearing(Pattern::Tufts);
+    params.toned = params.tufted + wearing(Pattern::Toned);
     params.furrow = Vec4::new(
         1.0 / furrows.every_m.0,
         furrows.dark.0,
@@ -504,7 +501,7 @@ fn set_look(
     params.wet = Vec4::new(water.track_gain.0, water.damp_roughness.0, 0.0, 0.0);
     params.wet_low = Vec4::new(
         water.narrow_gain.0,
-        water.tuft_gain.0,
+        water.small_gain.0,
         water.crevice_gain.0,
         0.0,
     );
@@ -524,7 +521,7 @@ fn set_look(
         snow.troughs.0,
         snow.crevices.0,
     );
-    params.snow_patches = Vec4::new(snow.wide.0, snow.narrow.0, -snow.gaps.0, snow.fray.0);
+    params.snow_patches = Vec4::new(snow.wide.0, snow.narrow.0, -snow.small.0, snow.fray.0);
     params.snow_edge = pair([snow.edge.0, snow.buries.0], [0.0; 2]);
 }
 

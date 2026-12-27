@@ -329,6 +329,9 @@ pub(crate) fn spawn_environment(
                 .as_ref()
                 .expect("heightmap rendering requires the ground field decoded with its map");
             let masks = images.add(ground_mask_image(field, &grid, map.rows));
+            let straw = images.add(crate::terrain_blend::straw::load(
+                &crate::assets::asset_root(),
+            ));
             // The ground-type table every pack's print response is read from; the prints keep it
             // as a resource, the one the owner tunes live (`track_prints::tuning`).
             let ground = crate::ground_types::GroundTypes::load_shipped();
@@ -359,6 +362,7 @@ pub(crate) fn spawn_environment(
                     prints_near: prints.near.clone(),
                     prints_world: prints.world.clone(),
                     ploughing,
+                    straw,
                     terrain_shadow_field: shadow.field.clone(),
                     terrain_shadow: shadow.uniform,
                 },

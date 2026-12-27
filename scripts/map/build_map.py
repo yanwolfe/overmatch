@@ -15,8 +15,8 @@ and tree comes from numpy's random numbers, the smoothing is scipy's and the pic
 another version may give another map.
 
 It writes `terrain_height.png`, `terrain_masks.png`, `level.json`, `prototypes.ron`,
-`derived/map_ui.png`, `derived/ploughing.png`, `derived/ways.ron` and `derived/ponds.ron`, and prints
-what it placed.
+`derived/map_ui.png`, `derived/ploughing.png`, `derived/terrain_straw.png`, `derived/ways.ron` and
+`derived/ponds.ron`, and prints what it placed.
 `boundary.ron`, `surface.ron` and `view/sky.ron` are authored by hand: it leaves them alone, and a
 folder without them is a fault. A drawing that cannot be built stops it before anything is written, with
 the entry at fault and the repair. It ends by running `check_map.py` on the folder, since nothing before
@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 
 import check_map
-from land import earthworks, folder, heights, paint, placing
+from land import earthworks, folder, heights, paint, placing, straw
 from land.drawing import REPO, WrongDrawing, footprints, load
 from land.plane import Grid
 
@@ -43,9 +43,12 @@ def build(source, target):
     ground = earthworks.dress(drawing, grid, heights.bare_land(drawing.land, grid))
     standing = placing.place(drawing, grid, ground, sizes)
     ground = ground._replace(heights=standing.heights)
-    grounds, across = paint.paint(drawing, grid, ground, standing.buildings)
+    grounds, strips = paint.paint(drawing, grid, ground, standing.buildings)
     painted = folder.masks(drawing.masks, grounds)
-    folder.write(target, drawing, source.name, standing, painted, across, ground.ponds)
+    grown = straw.grow(drawing, grid, ground, standing, sizes, grounds, strips)
+    folder.write(
+        target, drawing, source.name, standing, painted, strips.across, grown, ground.ponds
+    )
     print(
         f"{target}: heights {ground.heights.min():.2f} to {ground.heights.max():.2f} m,"
         f" {len(standing.buildings)} buildings, {len(standing.trees)} trees"

@@ -174,7 +174,7 @@ fn water_darkens_and_stands_only_where_the_ground_holds_it() {
                 soil.roughness = 0.1;
             }
             let place = Place(
-                ground, plane, 0.0, trodden, 0.0, Patches(vec4(0.0), vec4(1.0)), Furrows(), 0.0);
+                ground, plane, 0.0, trodden, 0.0, Patches(), Straw(), Furrows(), 0.0);
             let wet = wet_ground(soil, place);
             result[slot * 7u + i] = vec4(
                 wet.albedo.r, wet.roughness, wet.occlusion, distance(wet.normal, soil.normal));
@@ -203,7 +203,7 @@ fn water_darkens_and_stands_only_where_the_ground_holds_it() {
     assert!((pooled - params.pool.w).abs() < 1e-6, "soaked and trodden");
 }
 
-/// A PLACE IS AS WET FROM AFAR AS IT IS NEAR BY. The narrow and the tuft patches put pools in some places
+/// A PLACE IS AS WET FROM AFAR AS IT IS NEAR BY. The narrow and the small patches put pools in some places
 /// and not in others, and each is too fine to draw from some distance on, so the share of the ground under
 /// water must not change where they fade, or a ring of wetter or drier ground walks ahead of the player. For
 /// ground from nearly dry to soaked and trodden, to within a twentieth: the widened edge stands in for the
@@ -217,7 +217,7 @@ fn a_pools_share_of_the_ground_is_what_it_fades_to() {
     params.wetness = Vec4::ONE;
     params.wet_low.z = 0.0; // No crevices, so the patches alone make the difference.
     // Per tenth of water from 0.1 to 2: the share of 24 narrow patches a side under it, with both patches
-    // drawn whole, the tuft ones half, the narrow ones half and neither. A pool lifts the occlusion to 1, so
+    // drawn whole, the small ones half, the narrow ones half and neither. A pool lifts the occlusion to 1, so
     // on ground wholly occluded that is it.
     let results = evaluate_look(
         "var widths = array( // Of a pixel, m.
@@ -230,9 +230,10 @@ fn a_pools_share_of_the_ground_is_what_it_fades_to() {
             var share = 0.0;
             for (var i = 0u; i < 4096u; i++) {
                 let p = (vec2(f32(i % 64u), f32(i / 64u)) + 0.5) * 0.375 / blend.patches.y;
-                let patches = patches_at(p, widths[drawn]);
+                let patches = patches_at(p, widths[drawn], 0.0);
                 let ground = vec4(0.0, 0.0, 0.0, water);
-                let place = Place(ground, level, 0.0, 0.0, 0.0, patches, Furrows(), 0.0);
+                let place = Place(
+                    ground, level, 0.0, 0.0, 0.0, patches, Straw(), Furrows(), 0.0);
                 share += wet_ground(soil, place).occlusion / 4096.0;
             }
             result[tenth][drawn] = share;
@@ -274,7 +275,7 @@ fn the_cpu_reads_the_wetness_the_shader_draws() {
     let dry = Look(vec3(1.0), 1.0, level, 1.0, 0.2);
     for (var i = 0u; i < 5u; i++) {{
         let place = Place(
-            grounds[i], level, 0.0, 0.0, 0.0, Patches(vec4(0.0), vec4(1.0)), Furrows(), 0.0);
+            grounds[i], level, 0.0, 0.0, 0.0, Patches(), Straw(), Furrows(), 0.0);
         let wet = wet_ground(dry, place);
         result[i] = vec4((1.0 - wet.roughness) / (1.0 - blend.wet.y), wet.albedo.r, 0.0, 0.0);
     }}"
@@ -301,7 +302,7 @@ fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
             ground[slot] = 1.0;
             let plane = normalize(vec3(0.0, 1.0, -0.5));
             let soil = Look(vec3(0.0), 0.5, plane, 0.5, 0.2);
-            let place = Place(ground, plane, 1.0, 0.0, f32(trodden), Patches(),
+            let place = Place(ground, plane, 1.0, 0.0, f32(trodden), Patches(), Straw(),
                 Furrows(1.0, 1.0, 1.0, vec3(0.0)), 0.5);
             let white = snowy_ground(soil, place);
             result[slot * 2u + trodden] = vec4(
@@ -347,8 +348,8 @@ fn the_last_snows_share_of_the_ground_is_what_it_fades_to() {
             var share = 0.0;
             for (var i = 0u; i < 4096u; i++) {
                 let p = (vec2(f32(i % 64u), f32(i / 64u)) + 0.5) * 0.618 / blend.patches.x;
-                let place = Place(
-                    ground, level, hollow, 0.0, 0.0, patches_at(p, widths[seen]), Furrows(), 0.0);
+                let place = Place(ground, level, hollow, 0.0, 0.0,
+                    patches_at(p, widths[seen], 0.0), Straw(), Furrows(), 0.0);
                 share += snowy_ground(soil, place).albedo.r / blend.snow.r / 4096.0;
             }
             result[tenth][seen] = share;
@@ -370,6 +371,93 @@ fn the_last_snows_share_of_the_ground_is_what_it_fades_to() {
     }
 }
 
+/// WATER AND SNOW LIE BETWEEN THE TUFTS THE PICTURE HAS, and cover as much of a meadow from afar as near
+/// by: spots wholly under tufts and spots without any, side by side, hold together what one place with
+/// their mean holds, for the picture's levels leave that mean alone. Over grounds from nearly dry and bare to
+/// soaked and covered. Where nothing grows, tufts change nothing. Mutants: the tufts' mean raises the bar
+/// itself, and a ring of more or less snow walks ahead of the player; the gaps and the tufts change places.
+#[test]
+#[ignore = "needs a GPU, never a window: run by hand before the shader's change lands, as the module says"]
+fn water_and_snow_lie_between_the_tufts_near_and_far() {
+    let mut params = look(1.0, 1.0);
+    params.wetness = Vec4::ONE;
+    params.snow_left = Vec4::ONE;
+    // Per tenth of water, and of snow left: the share under it between tufts, on them and at their mean, and
+    // on tufts where nothing grows. A pool lifts the occlusion to 1, so on ground wholly occluded that is it.
+    let results = evaluate_look(
+        "let level = vec3(0.0, 1.0, 0.0);
+    let soil = Look(vec3(0.0), 0.5, level, 0.0, 0.2);
+    var straws = array(Straw(1.0, 0.0), Straw(1.0, 1.0), Straw(1.0, 0.3), Straw(0.0, 1.0));
+    for (var tenth = 0u; tenth < 20u; tenth++) {
+        let ground = vec4(0.1 * f32(tenth + 1u), 0.0, 0.0, 0.0);
+        for (var i = 0u; i < 4u; i++) {
+            let place = Place(ground, level, 0.0, 0.0, 0.0, Patches(), straws[i], Furrows(), 0.0);
+            result[tenth][i] = wet_ground(soil, place).occlusion;
+            result[20u + tenth][i] = snowy_ground(soil, place).albedo.r / blend.snow.r;
+        }
+    }",
+        &params,
+        40,
+    );
+    for lies in results.as_chunks::<20>().0 {
+        let mut apart = false;
+        for [gap, tuft, mean, bare] in lies {
+            assert!((mean - (0.7 * gap + 0.3 * tuft)).abs() < 1e-5, "{lies:?}");
+            assert!(tuft <= bare && bare <= gap, "{lies:?}");
+            apart |= gap - tuft > 0.5;
+        }
+        assert!(apart, "some amount lies between the tufts alone: {lies:?}");
+    }
+}
+
+/// ON GRASS THE MAP'S PICTURE ALONE SAYS HOW LIGHT THE GROUND IS: the patches of noise, which know nothing
+/// of the straw, turn its hue there and no more, and a tone of 1 leaves the ground as its pack is, in every
+/// crevice. A tone's mean over the crevices is the tone, so a meadow is as light near by as from afar, and
+/// a spot, dark or pale, is darkest in its crevices, so its edge is no soft stain. Where nothing grows the
+/// patches keep their light, or a road would be one smooth band. Mutant: that light left on the grass, and
+/// a slope reads as dunes.
+#[test]
+#[ignore = "needs a GPU, never a window: run by hand before the shader's change lands, as the module says"]
+fn the_picture_alone_lights_the_grass() {
+    let params = look(0.0, 0.0);
+    // FIXTURE: tones of 0.67 and 1.5, and a crevice of half the depth past which none is darker.
+    let results = evaluate_look(
+        "let crevice = 0.5 / blend.pattern.z;
+    var tones = array(0.67, 1.5, 1.0);
+    for (var i = 0u; i < 3u; i++) {
+        result[i] = vec4(tone_gain(tones[i], -crevice), tone_gain(tones[i], 0.0),
+            tone_gain(tones[i], crevice), tones[i]);
+    }
+    for (var i = 0u; i < 4u; i++) {
+        let value = vec2(select(-1.0, 1.0, i < 2u), select(-1.0, 1.0, i % 2u == 0u));
+        let gain = patch_gain(value, 1.0);
+        result[3u + i] = vec4(dot(gain, LUMINANCE), gain.b / gain.r,
+            dot(patch_gain(value, 0.0), LUMINANCE), 0.0);
+    }",
+        &params,
+        7,
+    );
+    for [clear, mean, deep, tone] in &results[..2] {
+        assert!((mean - tone).abs() < 1e-5, "{results:?}");
+        assert!((clear + deep - 2.0 * tone).abs() < 1e-5, "{results:?}");
+        assert!(deep < mean, "{results:?}");
+    }
+    let plain = results[2].iter().all(|gain| (gain - 1.0).abs() < 1e-5);
+    assert!(plain, "{results:?}");
+    let patches = &results[3..];
+    for [light, ..] in patches {
+        assert!((light - 1.0).abs() < 1e-5, "{patches:?}");
+    }
+    assert!(
+        (patches[0][1] - patches[2][1]).abs() > 0.01,
+        "the hue turns: {patches:?}"
+    );
+    assert!(
+        (patches[0][2] - patches[3][2]).abs() > 0.1,
+        "off the grass the light does: {patches:?}"
+    );
+}
+
 /// A FIELD KEEPS ITS COLOUR FROM NEAR TO FAR. Furrows too fine for the pixels are drawn as their mean,
 /// so that mean, over one furrow, must be what a near field averages to: its albedo and its slope
 /// exactly, and the share of it under snow to within a tenth of the field, less than an eye can tell
@@ -386,8 +474,8 @@ fn a_furrows_mean_is_what_it_fades_to() {
             let p = vec2((f32(i) + 0.5) / 256.0 / blend.furrow.x, 7.0);
             let furrows = furrows_at(p, 0.0, 1.0, pixel, vec2(0.0), 0.0);
             let soil = Look(vec3(0.0), 0.5, vec3(0.0, 1.0, 0.0), 1.0, 0.2);
-            let place = Place(
-                blend.ploughed, soil.normal, 0.0, 0.0, 0.0, Patches(vec4(0.0), vec4(1.0)), furrows, 0.0);
+            let place = Place(blend.ploughed, soil.normal, 0.0, 0.0, 0.0, Patches(), Straw(),
+                furrows, 0.0);
             mean += vec4(furrow_gain(furrows), furrows.slope.x,
                 snowy_ground(soil, place).albedo.r / blend.snow.r, abs(furrows.slope.x)) / 256.0;
         }
@@ -430,7 +518,7 @@ pub(crate) fn evaluate(
         .expect("a headless compute device");
     let source = format!(
         r#"{}
-@group(0) @binding(112) var<storage, read_write> result: array<vec4<f32>, {results}>;
+@group(0) @binding(200) var<storage, read_write> result: array<vec4<f32>, {results}>;
 @compute @workgroup_size(1)
 fn check() {{
     {body}
@@ -472,7 +560,7 @@ fn check() {{
                 },
             ),
             entry(
-                112,
+                200,
                 buffer(wgpu::BufferBindingType::Storage { read_only: false }),
             ),
         ],
@@ -561,7 +649,7 @@ fn check() {{
                 resource: wgpu::BindingResource::TextureView(&view),
             },
             wgpu::BindGroupEntry {
-                binding: 112,
+                binding: 200,
                 resource: result.as_entire_binding(),
             },
         ],

@@ -4,6 +4,7 @@ way the fields are ploughed."""
 from __future__ import annotations
 
 import math
+from typing import NamedTuple
 
 import numpy as np
 from scipy import ndimage
@@ -22,10 +23,24 @@ SLOPE_BLUR, HOLLOW_BLUR, PLOUGH_BLUR = 0.8, 4, 16
 EDGE_BLUR = 0.55
 
 
+class Strips(NamedTuple):
+    """The land as it was parted for the plough, at every place."""
+
+    #: Which block, and in it which strip.
+    block: np.ndarray
+    number: np.ndarray
+    #: The line across the furrows, radians from +X toward +Z, and metres along it.
+    across: np.ndarray
+    metres: np.ndarray
+    #: The strip's width, metres.
+    width: np.ndarray
+    #: Whether the strip was left in old grass.
+    fallow: np.ndarray
+
+
 def paint(drawing, grid, ground, buildings):
-    """Each ground's share, by its name, and the line across the furrows, radians from +X toward +Z:
-    TEXELS x TEXELS, row 0 in the north; at every spot the shares add up to 1. `ground` holds the final
-    heights."""
+    """Each ground's share, by its name, and the strips: TEXELS x TEXELS, row 0 in the north; at every
+    spot the shares add up to 1. `ground` holds the final heights."""
     rules = drawing.paint
     slope = grid.slope_deg(ground.heights, SLOPE_BLUR)
     hollow = over_hollow(rules, grid, ground.heights)
@@ -35,9 +50,8 @@ def paint(drawing, grid, ground, buildings):
     yard = trodden(drawing, grid, buildings)
     pale = np.maximum(np.maximum(bed, yard) * ~wet, bare_slope(rules.pale, grid, ground.road, slope))
     pale = np.minimum(pale, 1 - mud)
-    block, across, width = blocks(rules.strips, grid, ground.heights)
-    unploughed = fallow(rules.strips, grid, block, across, width)
-    grass = grassy(rules, grid, ground, slope, hollow, unploughed)
+    strips = parted(rules.strips, grid, *blocks(rules.strips, grid, ground.heights))
+    grass = grassy(rules, grid, ground, slope, hollow, strips.fallow)
     grass = np.minimum(grass, 1 - mud - pale)
     steep = to_picture(slope) > rules.mud.never_over_deg
     near_road = to_picture((ground.road < rules.pale.bed_reach).astype(float)) > 0.5
@@ -46,7 +60,7 @@ def paint(drawing, grid, ground, buildings):
     road, yard = pale * near_road, pale * (in_yard & ~near_road)
     painted = dict(zip(GROUNDS, (field, grass, road, yard, pale - road - yard, mud)))
     print("ground:", ", ".join(f"{name} {100 * one.mean():.0f} %" for name, one in painted.items()))
-    return painted, ndimage.zoom(across[block], TEXELS / len(block), order=0)
+    return painted, Strips(*(ndimage.zoom(one, TEXELS / len(one), order=0) for one in strips))
 
 
 def to_picture(field):
@@ -116,8 +130,8 @@ def blocks(rules, grid, heights):
     return block, np.arctan2(east, -south) + np.pi / 2, rng.choice(rules.widths_m, rules.blocks)
 
 
-def fallow(rules, grid, block, across, width):
-    """The strips left in old grass. `across` and `width` are by block."""
+def parted(rules, grid, block, across, width):
+    """The blocks cut into strips, some of them left in old grass. `across` and `width` are by block."""
     half = grid.side / 2
     metres = grid.x * np.cos(across[block]) + grid.z * np.sin(across[block])
     # Room for the strips to either side of the map's middle whichever way a block is ploughed, so
@@ -125,7 +139,8 @@ def fallow(rules, grid, block, across, width):
     most = math.ceil(math.hypot(half, half) / min(rules.widths_m))
     strip = np.floor(metres / width[block]).astype(int) + most
     lots = np.random.default_rng(rules.fallow_seed).random((rules.blocks, 2 * most + 1))
-    return lots[block, strip] < rules.fallow_share
+    fallow = lots[block, strip] < rules.fallow_share
+    return Strips(block, strip, across[block], metres, width[block], fallow)
 
 
 def bare_slope(rules, grid, road, slope):

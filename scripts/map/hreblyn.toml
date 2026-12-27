@@ -772,3 +772,195 @@ road_share = 0.6
 red = ["field"]
 green = ["road", "yard", "slope"]
 blue = ["mud"]
+
+# ---- Last year's grass ----
+
+# What the winter left of the grass, wherever the ground's picture has grass: where it still stands tall,
+# where a hand high, and how pale or dark the mat is that lies everywhere.
+[straw]
+# The game multiplies the colour of the grass, and of the bare slopes in it, by the mat's tone. This is its
+# mean over all grass: the colour was judged right through tufts that darkened it to this.
+mean_tone = 0.89
+# Fewer tall tufts a square metre than this are left out: a tile that holds any costs time.
+least_tall = 0.25
+
+# What a full channel of terrain_straw.png stands for: tufts a square metre, and metres.
+[straw.white]
+tall = 6
+height_m = 0.6
+short = 3.5
+
+# What tufts take from the mat under them, all of it from so many a square metre on.
+[straw.shade]
+tall = 0.33
+tall_from = 3.5
+short = 0.2
+short_from = 3.5
+
+# Where feet and wheels have pressed the grass down: beside the roads, and wider round the yards.
+[straw.trodden]
+from_road_m = [3, 0]
+from_yard_m = [16, 4]
+ragged = { over_m = 2.5, by = 0.3, seed = 80 }
+
+# The strip of old grass along bare earth. Never a row: its width wanders, never under the spot and a half
+# below which the picture would lose it, and stretches are missing. `stands` is how much of it is there before
+# `gaps` adds its waves: by the slow ones a side stands bare or almost whole for 100 m, by the quick ones it
+# breaks up in between. Over its width it `rises` to its thickest a little way in and `thins` out into the
+# flat grass, its tufts shorter where they are few.
+[straw.edge]
+width_m = [2, 4.6]
+wander = { over_m = 3.5, by = 0.5, seed = 81 }
+stands = 0.4
+gaps = [{ over_m = 32, by = 0.9, seed = 103 }, { over_m = 4, by = 0.5, seed = 82 }]
+rises = [-0.15, 0.25]
+thins = [1.25, 0.4]
+# A lone tuft's height, as a share of those in the thick of the strip.
+lone_height = 0.62
+
+# What stands where, at its thickest: tufts a square metre and their height.
+[straw.stands]
+# The ditch and verge of a road, the strip the plough leaves, and round wet ground, where it is tallest.
+road = { tufts = 4.5, height_m = 0.38 }
+field = { tufts = 5.5, height_m = 0.44 }
+water = { tufts = 4.5, height_m = 0.50 }
+# Old borders between plots, where grass lies on both sides.
+border = { tufts = 4.5, height_m = 0.42 }
+# Banks too steep to plough: thinner, since much of the map is bank and tufts close by are dear to draw.
+bank = { tufts = 4, height_m = 0.31 }
+# At the foot of trunks and walls, and the old patches.
+foot = { tufts = 6, height_m = 0.42 }
+patch = { tufts = 5, height_m = 0.36 }
+
+# This share of the old borders is left.
+[straw.border]
+kept = 0.4
+seed = 83
+
+# A bank is covered in patches about `cover`, drawn out down the slope over `drawn_m`.
+[straw.bank]
+slope_deg = [11, 16]
+cover = 0.3
+ragged = [
+    { over_m = 9, by = 0.45, seed = 84, drawn_m = 25 },
+    { over_m = 1.8, by = 0.45, seed = 85, drawn_m = 9 },
+]
+
+# How far round a trunk no scythe comes, and by how much of its crown more; and along a wall. The edge of
+# it is so soft.
+[straw.foot]
+trunk_m = 0.8
+per_crown = 0.2
+wall_m = 1.2
+edge_m = 0.8
+
+# How damp the mat is decides its tone. Everything here adds to the damp or takes from it, by so much: 0 is
+# the middle, and the patches alone spread it by about 1.
+[straw.mat]
+# Water gathers in hollows and at the foot of slopes: how far a place lies under the mean of the land
+# within these metres of it, a ditch by the lesser and a dell by the greater, wholly in a hollow at this
+# share of them.
+hollow_reach_m = [6, 25]
+hollow_whole = 0.06
+hollow = 0.7
+# For every metre in one that a slope falls to the south, it is this much drier.
+sunny = 0.9
+# Round wet ground and open water, and where the grass is trodden into the earth.
+from_wet_m = [18, 2]
+wet = 0.6
+trodden = 0.9
+# Patches of three sizes, the `broad` ones about 60 m wide, the others 16 and 5, each drawn out over
+# `drawn_m` down the slope or along old furrows, so that they follow the land. Longer ones look like wind on
+# sand.
+broad = { over_m = 14, by = 0.6, seed = 90, drawn_m = 28 }
+patches = [
+    { over_m = 3.6, by = 0.7, seed = 91, drawn_m = 10 },
+    { over_m = 1.2, by = 0.65, seed = 92, drawn_m = 4.5 },
+]
+# From where on a slope draws patches out.
+drawn_slope_deg = [0.5, 6]
+# In some places the mat is broken: there `patches` and the water's lines are strong and their edges crisp.
+# Where it is whole they are `whole` times as strong, and soft.
+broken = { over_m = 10, by = 0.5, seed = 94 }
+whole = 0.6
+# Where the plough may once have come: up to `paint.grass.over_deg`, ending within so many degrees of it.
+# There every strip is as damp as its lot says, and old ploughland has lines along its furrows: a spot is
+# 1.5 m, so a line is a few of them. They `fades` out and return.
+arable_within_deg = 2.5
+strips = { by = 0.5, seed = 95 }
+furrows = { over_m = 1.1, by = 0.8, seed = 96, fades = { over_m = 9, by = 0.6, seed = 97 } }
+# On banks cattle have trodden level paths, one above the other: `over_m` is metres of height.
+treads_deg = [8, 13]
+treads = { over_m = 0.2, by = 0.55, seed = 100, fades = { over_m = 11, by = 0.7, seed = 101 } }
+# For one unit of damp the mat is darker by about this share. Over `earth.over` wet earth shows through and
+# takes up to `earth.by` more: `least` of that at first, where straw still lies on it, and all where it is
+# `bare_after` damper still. One tone over a whole patch would look like a cloud's shadow. As far under 0 as
+# `dry.over` dry straw lies flat and gives `dry.by`. Both edges are from so crisp to so soft, in units of
+# damp.
+# The aim is how light varies in seven photographs of meadows between December and April, over the mean:
+# MEASURED in their middle 0.25 between blocks of 1 m, 0.23 of 3 m and 0.15 of 8 m, without their change with
+# distance. The picture is held against it without the mean of the 60 m round each block.
+damp_darkens = 0.1
+earth = { over = 1.0, by = 0.52, least = 0.65, bare_after = 2.5 }
+dry = { over = 1.0, by = 0.2 }
+edge = [0.15, 1]
+
+# Water runs down over ground a little `rough`. Where as much slope as `drained_m2` drains through a spot
+# there is a line of wet earth, soaked so far to each side and `by` damp in its middle.
+[straw.mat.runnels]
+rough = { over_m = 3, by = 0.12, seed = 93 }
+seed = 102
+drained_m2 = [180, 1100]
+soaks_m = 1.4
+slope_deg = [4, 9]
+by = 2
+
+# Short tufts, a square metre: so many everywhere, and so many more where they gather, in small clusters
+# that are thick in some places and missing in others.
+[straw.short]
+everywhere = 0.35
+clustered = 2.8
+clusters = [{ over_m = 1.1, by = 0.4, seed = 98 }, { over_m = 8, by = 0.45, seed = 99 }]
+
+# A few old patches that nobody mowed or grazed, ovals on open meadow.
+[[straw.patch]]
+at = [-40, 160]
+long_m = 14
+wide_m = 6
+heading_deg = 40
+
+[[straw.patch]]
+at = [-412, 232]
+long_m = 24
+wide_m = 9
+heading_deg = 16
+
+[[straw.patch]]
+at = [-467, -67]
+long_m = 17
+wide_m = 8
+heading_deg = -30
+
+[[straw.patch]]
+at = [-472, -377]
+long_m = 28
+wide_m = 7
+heading_deg = -10
+
+[[straw.patch]]
+at = [272, 191]
+long_m = 20
+wide_m = 11
+heading_deg = -19
+
+[[straw.patch]]
+at = [436, 525]
+long_m = 13
+wide_m = 7
+heading_deg = 110
+
+[[straw.patch]]
+at = [-103, 370]
+long_m = 22
+wide_m = 8
+heading_deg = 75

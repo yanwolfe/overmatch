@@ -93,8 +93,11 @@ pub(crate) enum Pattern {
     Plain,
     /// Ploughed, the way the map's ploughing picture says.
     Furrows,
-    /// Grown over.
+    /// Grown over: last year's grass stands in tufts and lies light or dark, where the map's picture of its
+    /// straw says.
     Tufts,
+    /// Bare, but dry or damp as the grass beside it is: light or dark where the same picture says.
+    Toned,
 }
 
 /// The blend's tastes, which `terrain_blend.wesl` reads through `TerrainBlendParams`.

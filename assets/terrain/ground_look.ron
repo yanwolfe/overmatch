@@ -7,12 +7,13 @@
 // (`view/sky.ron`).
 (
     patterns: (
-        share: ((0.35, 0.8), Taste("ground pattern: the share of a ploughed or tufted ground at which its pattern starts and is whole, so it ends inside a pack's edge")),
+        share: ((0.35, 0.8), Taste("ground pattern: the share of a ground at which its pattern starts and is whole, so it ends inside a pack's edge")),
         patches: (
             wide_m: (60.0, Taste("terrain repeat breakup: metres a patch of the wide albedo gain, across a pack's repeat")),
             wide_gain: ((0.18, 0.22, 0.27), Taste("terrain repeat breakup: how far the wide patches move each channel, as a fraction of it; more in blue, so a dark patch is also a warmer one")),
             narrow_m: (7.0, Taste("terrain repeat breakup: metres a patch of the narrow albedo gain, a few repeats of a pack")),
             narrow_gain: (0.16, Taste("terrain repeat breakup: how far the narrow patches move the albedo, as a fraction of it")),
+            small_m: (0.4, Taste("wet ground and last snow: metres a patch of the small noise that makes a pool's edge ragged and breaks up a patch of snow, where no straw stands")),
         ),
         furrows: (
             every_m: (0.95, Taste("furrows: metres from one to the next, wide enough to read from a tank")),
@@ -20,13 +21,9 @@
             slope: (0.5, Taste("furrows: the slope of a furrow's side, as rise over run")),
             bend: (0.1, Taste("furrows: how far the narrow patches bend the line, in furrows, so it is not a ruler's")),
         ),
-        tufts: (
-            every_m: (0.4, Taste("tufts: metres a tuft")),
-            between: (0.62, Taste("tufts: the albedo gain between them, where the ground is in their shade")),
-            on_top: (1.16, Taste("tufts: the albedo gain on them")),
-            edge: (0.5, Taste("tufts: half the width of a tuft's edge, in the noise's units, which run from -1 to 1: less makes a crisper edge")),
-            crevices: (2.5, Taste("tufts: how far a pack's own crevices raise the noise, so a tuft's edge follows the soil and is ragged, not round")),
-        ),
+        // Where straw stands, and how light and dark the grass and bare slopes are, is the map's
+        // (`derived/terrain_straw.png`), at a spot a metre and a half wide.
+        tone_crevices: (10.0, Taste("the straw picture's tone: how much a crevice of the ground darkens a dark or a pale spot, per unit of occlusion lost there, and as much lightens what stands clear, so a spot is coarser ground and no soft stain")),
     ),
     // The shader mirrors 0.16 r^2 of what stands straight before a face, and at a glancing angle as much as
     // 50 times that, up to all of it.
@@ -36,7 +33,7 @@
         track_gain: (1.0, Taste("wet ground: how much more water a place holds where a sole has pressed it lower")),
         damp_roughness: (0.69, Taste("wet ground: the roughness of soaked soil, dull: smoother than this, a damp road against a low sun reads as ice")),
         narrow_gain: (0.6, Taste("wet ground: how far the narrow patches raise and lower the water, so pools lie in some and not in others")),
-        tuft_gain: (0.35, Taste("wet ground: how far the small patches raise and lower the water, so a pool's edge is ragged")),
+        small_gain: (0.35, Taste("wet ground: how far the small patches, and in the straw the gaps between its tufts and the tufts, raise and lower the water, so a pool's edge is ragged")),
         crevice_gain: (0.8, Taste("wet ground: how far a pack's own crevices raise the water, so a pool's edge follows the soil")),
         runs_off_deg: ((8.0, 22.0), Taste("wet ground: the slopes from which damp runs off and on which none stays; half of it is left at 15")),
         pools_from: ((0.85, 1.05), Taste("wet ground: the water at which a pool starts and is whole")),
@@ -49,11 +46,11 @@
     // and the match's `snow_left` times the pack's `keeps_snow` lowers it, to 0. What adds up: `north` times
     // the sine of a slope to the north (a slope to the south takes as much away), `hollows` times how far the
     // place lies in a hollow of the land, 1 in a ditch or at the foot of a bank and -1 on a ridge, `wide`,
-    // `narrow` and `fray` times a patch each, -1 to 1, `gaps` times the tuft patches, 1 between tufts and -1 on
-    // them, `troughs` times the depth in a furrow, 0 on its crest and 1 in its trough, and `crevices` times how
-    // much darker a dip in the soil is than the mean of its pack (`occlusion` in `surface.ron`). So with half
-    // of it left, a `north` of 2.6 alone whitens a slope of 11 degrees, and on level ground that none of the
-    // others helps no snow lies.
+    // `narrow` and `fray` times a patch each, -1 to 1, `small` times 1 between the straw's tufts and -1 on
+    // them, or a small patch where no straw stands, `troughs` times the depth in a furrow, 0 on its crest and 1
+    // in its trough, and `crevices` times how much darker a dip in the soil is than the mean of its pack
+    // (`occlusion` in `surface.ron`). So with half of it left, a `north` of 2.6 alone whitens a slope of 11
+    // degrees, and on level ground that none of the others helps no snow lies.
     //
     // A hollow is measured from the land's heights while the map loads: how far a place lies under the mean of
     // the ground in a square round it, over a share, `hollow_whole`, of how far that square reaches to each
@@ -71,7 +68,7 @@
         narrow: (0.30, Taste("last snow: how well the narrow patches keep it")),
         fray: (0.25, Taste("last snow: how well a finer noise keeps it, which breaks a patch's rim into tongues")),
         fray_m: (2.2, Taste("last snow: metres a patch of that finer noise")),
-        gaps: (0.25, Taste("last snow: how well the gaps of the tuft patches keep it")),
+        small: (0.12, Taste("last snow: how well the gaps between the straw's tufts keep it, and how badly the tufts; elsewhere the small patches")),
         troughs: (0.4, Taste("last snow: how well a furrow's trough keeps it")),
         crevices: (1.0, Taste("last snow: how well the soil's own crevices keep it, so a patch's edge follows them")),
     ),

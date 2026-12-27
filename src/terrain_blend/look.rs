@@ -49,14 +49,17 @@ impl GroundLook {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Patterns {
-    /// The share of a ploughed or tufted ground at which its pattern starts and is whole.
+    /// The share of a ground at which its pattern starts and is whole.
     pub(super) share: Sourced<[f32; 2]>,
     pub(super) patches: Patches,
     pub(super) furrows: Furrows,
-    pub(super) tufts: Tufts,
+    /// How much a crevice of the ground darkens a place whose tone is far from 1, per unit of occlusion lost
+    /// there, and how much it lightens what stands clear.
+    pub(super) tone_crevices: Sourced<f32>,
 }
 
-/// Two fields of smooth noise over all four grounds. The albedo gain is `1 ± wide ± narrow`.
+/// Fields of smooth noise over all four grounds. The albedo gain is `1 ± wide ± narrow`, of which straw
+/// ([`super::straw`]) leaves the hue; the small ones place water and snow alone, where no straw does.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Patches {
@@ -65,6 +68,7 @@ pub(super) struct Patches {
     pub(super) wide_gain: Sourced<[f32; 3]>,
     pub(super) narrow_m: Sourced<f32>,
     pub(super) narrow_gain: Sourced<f32>,
+    pub(super) small_m: Sourced<f32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,19 +83,6 @@ pub(super) struct Furrows {
     pub(super) bend: Sourced<f32>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Tufts {
-    pub(super) every_m: Sourced<f32>,
-    /// The albedo gain between tufts, and on them.
-    pub(super) between: Sourced<f32>,
-    pub(super) on_top: Sourced<f32>,
-    /// Half the width of a tuft's edge, in the noise's units of -1 to 1.
-    pub(super) edge: Sourced<f32>,
-    /// How far the pack's crevices raise the noise, so an edge follows the soil.
-    pub(super) crevices: Sourced<f32>,
-}
-
 /// How the ground's water shows. A place holds `wetness × holds_water`, 1 being soaked.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -99,9 +90,10 @@ pub(super) struct Water {
     /// How much more a place holds where a sole pressed it lower, as a fraction of what it held.
     pub(super) track_gain: Sourced<f32>,
     pub(super) damp_roughness: Sourced<f32>,
-    /// How far the narrow patches, the tuft patches and the packs' crevices raise the water that may stand.
+    /// How far the narrow patches, the small ones and the packs' crevices raise the water that may stand. In
+    /// the straw the gaps between its tufts are the small ones.
     pub(super) narrow_gain: Sourced<f32>,
-    pub(super) tuft_gain: Sourced<f32>,
+    pub(super) small_gain: Sourced<f32>,
     pub(super) crevice_gain: Sourced<f32>,
     /// The slopes from which damp runs off, and on which none stays.
     pub(super) runs_off_deg: Sourced<[f32; 2]>,
@@ -127,8 +119,8 @@ pub(super) struct Snow {
     /// How far it evens out the ground's relief, 0..=1.
     pub(super) buries: Sourced<f32>,
     /// What keeps it: the sine of a slope to the north, the land's hollows, the wide and the narrow
-    /// patches, a finer one that frays its edge, the gaps of the tuft patches, a furrow's trough, and the
-    /// packs' crevices, each times its factor.
+    /// patches, a finer one that frays its edge, the gaps between the straw's tufts and elsewhere the small
+    /// patches, a furrow's trough, and the packs' crevices, each times its factor.
     pub(super) north: Sourced<f32>,
     pub(super) hollows: Sourced<f32>,
     /// Half the sides of the two squares a hollow is measured against, and the share of that at which it is
@@ -139,7 +131,7 @@ pub(super) struct Snow {
     pub(super) narrow: Sourced<f32>,
     pub(super) fray: Sourced<f32>,
     pub(super) fray_m: Sourced<f32>,
-    pub(super) gaps: Sourced<f32>,
+    pub(super) small: Sourced<f32>,
     pub(super) troughs: Sourced<f32>,
     pub(super) crevices: Sourced<f32>,
 }
@@ -181,7 +173,7 @@ impl Patterns {
             share,
             patches,
             furrows,
-            tufts,
+            tone_crevices,
         } = self;
         within(
             file,
@@ -190,8 +182,8 @@ impl Patterns {
             &[
                 ("patterns.patches.wide_m", &[patches.wide_m.0]),
                 ("patterns.patches.narrow_m", &[patches.narrow_m.0]),
+                ("patterns.patches.small_m", &[patches.small_m.0]),
                 ("patterns.furrows.every_m", &[furrows.every_m.0]),
-                ("patterns.tufts.every_m", &[tufts.every_m.0]),
             ],
         )?;
         within(
@@ -219,16 +211,8 @@ impl Patterns {
             &[
                 ("patterns.furrows.slope", &[furrows.slope.0]),
                 ("patterns.furrows.bend", &[furrows.bend.0]),
-                ("patterns.tufts.between", &[tufts.between.0]),
-                ("patterns.tufts.on_top", &[tufts.on_top.0]),
-                ("patterns.tufts.crevices", &[tufts.crevices.0]),
+                ("patterns.tone_crevices", &[tone_crevices.0]),
             ],
-        )?;
-        within(
-            file,
-            POSITIVE,
-            "the finite numbers above 0",
-            &[("patterns.tufts.edge", &[tufts.edge.0])],
         )?;
         rising(file, &[("patterns.share", share.0)])
     }
@@ -254,7 +238,7 @@ impl Water {
             &[
                 ("water.track_gain", &[self.track_gain.0]),
                 ("water.narrow_gain", &[self.narrow_gain.0]),
-                ("water.tuft_gain", &[self.tuft_gain.0]),
+                ("water.small_gain", &[self.small_gain.0]),
                 ("water.crevice_gain", &[self.crevice_gain.0]),
             ],
         )?;
@@ -312,7 +296,7 @@ impl Snow {
                 ("snow.wide", &[self.wide.0]),
                 ("snow.narrow", &[self.narrow.0]),
                 ("snow.fray", &[self.fray.0]),
-                ("snow.gaps", &[self.gaps.0]),
+                ("snow.small", &[self.small.0]),
                 ("snow.troughs", &[self.troughs.0]),
                 ("snow.crevices", &[self.crevices.0]),
             ],
@@ -344,6 +328,7 @@ pub(super) mod tests {
             wide_gain: ((0.1, 0.2, 0.3), Taste("fixture")),
             narrow_m: (7.0, Taste("fixture")),
             narrow_gain: (0.1, Taste("fixture")),
+            small_m: (0.9, Taste("fixture")),
         ),
         furrows: (
             every_m: (1.0, Taste("fixture")),
@@ -351,20 +336,14 @@ pub(super) mod tests {
             slope: (0.5, Taste("fixture")),
             bend: (0.1, Taste("fixture")),
         ),
-        tufts: (
-            every_m: (0.9, Taste("fixture")),
-            between: (0.5, Taste("fixture")),
-            on_top: (1.2, Taste("fixture")),
-            edge: (0.5, Taste("fixture")),
-            crevices: (2.0, Taste("fixture")),
-        ),
+        tone_crevices: (8.0, Taste("fixture")),
     ),
     soil_reflectance: (0.3, Taste("fixture")),
     water: (
         track_gain: (1.0, Taste("fixture")),
         damp_roughness: (0.7, Taste("fixture")),
         narrow_gain: (0.6, Taste("fixture")),
-        tuft_gain: (0.7, Taste("fixture")),
+        small_gain: (0.7, Taste("fixture")),
         crevice_gain: (0.8, Taste("fixture")),
         runs_off_deg: ((8.0, 22.0), Taste("fixture")),
         pools_from: ((0.8, 1.0), Taste("fixture")),
@@ -386,7 +365,7 @@ pub(super) mod tests {
         narrow: (0.4, Taste("fixture")),
         fray: (0.2, Taste("fixture")),
         fray_m: (2.0, Taste("fixture")),
-        gaps: (0.1, Taste("fixture")),
+        small: (0.1, Taste("fixture")),
         troughs: (0.4, Taste("fixture")),
         crevices: (1.0, Taste("fixture")),
     ),
@@ -411,7 +390,11 @@ pub(super) mod tests {
             ),
             ("patterns.furrows.dark: ", "dark: (0.4", "dark: (1.4"),
             ("patterns.furrows.slope: ", "slope: (0.5", "slope: (inf"),
-            ("patterns.tufts.edge: ", "edge: (0.5", "edge: (0.0"),
+            (
+                "patterns.tone_crevices: ",
+                "crevices: (8.0",
+                "crevices: (-8.0",
+            ),
             ("patterns.share: ", "(0.3, 0.8)", "(0.8, 0.8)"),
             ("soil_reflectance: ", "(0.3, Taste", "(1.3, Taste"),
             (

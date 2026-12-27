@@ -423,33 +423,9 @@ fn srgb_byte(linear: f32) -> u8 {
     unit_byte(encoded)
 }
 
-/// A square map with its full mip chain, each level the 2×2 box average of the one above.
+/// A square map with its full mip chain.
 fn image(level0: Vec<u8>, channels: usize, format: TextureFormat) -> Image {
-    let mut data = level0.clone();
-    let mut level = level0;
-    let mut side = SIZE;
-    let mut levels = 1;
-    while side > 1 {
-        let half = side / 2;
-        let mut next = Vec::with_capacity(half * half * channels);
-        for row in 0..half {
-            for column in 0..half {
-                for channel in 0..channels {
-                    let at =
-                        |c: usize, r: usize| u32::from(level[(r * side + c) * channels + channel]);
-                    let sum = at(2 * column, 2 * row)
-                        + at(2 * column + 1, 2 * row)
-                        + at(2 * column, 2 * row + 1)
-                        + at(2 * column + 1, 2 * row + 1);
-                    next.push(((sum + 2) / 4) as u8);
-                }
-            }
-        }
-        data.extend_from_slice(&next);
-        level = next;
-        side = half;
-        levels += 1;
-    }
+    let (data, levels) = crate::mips::chain(level0, SIZE, channels);
     let mut image = Image::new_uninit(
         Extent3d {
             width: SIZE as u32,
