@@ -516,11 +516,12 @@ mod tests {
         let mut app = view_app();
         app.add_plugins(crate::hull_marks::plugin);
         let fixture = fixture_in(app.world_mut());
+        let struck = fixture.struck();
         let Fixture {
             root,
             turret,
             plate,
-            collider,
+            ..
         } = fixture;
         let at = plate_in_world(app.world(), &fixture).transform_point(Vec3::new(0.1, 0.0, -0.05));
         let world = app.world_mut();
@@ -568,7 +569,7 @@ mod tests {
         };
         let before = (ticks(world), children(world));
         for verdict in [Verdict::Ricochet, Verdict::Stopped, Verdict::Through] {
-            world.trigger(strike(collider, at, verdict));
+            world.trigger(strike(Some(struck), at, verdict));
         }
         app.update();
         app.update();

@@ -780,32 +780,25 @@ fn count_round(
 }
 
 /// In the game's damage model, terrain impacts have no volume identity and are counted here.
-/// Armour ownership comes from `ShellStrike`, the resolved face's identity-bearing event.
 fn count_strike(impact: On<Impact>, mut tally: ResMut<Tally>) {
     if impact.surface == ImpactSurface::Terrain {
         tally.terrain += 1;
     }
 }
 
-/// In the game's damage model, classify each resolved armour face by its declared volume owner.
+/// In the game's damage model, classify each resolved armour face by the tank its strike names.
 /// A nearby environment face is not a tank face; distance from the hull origin is irrelevant.
 fn count_armour_strike(
     strike: On<ShellStrike>,
-    owners: Query<Option<&crate::damage::VolumeOf>>,
-    tanks: Query<Option<&BattleSlot>>,
+    tanks: Query<&BattleSlot>,
     mut tally: ResMut<Tally>,
     mut logged: Local<u32>,
 ) {
-    // Environment volumes and tanks outside this scripted scene have no battle slot.
-    let owner = owners
-        .get(strike.struck)
-        .expect("a resolved face's volume lives through its synchronous ShellStrike observers");
-    let tank = owner.and_then(|owner| {
-        tanks
-            .get(owner.tank())
-            .expect("VolumeOf names a live relationship owner")
-    });
-    let Some(slot) = tank else {
+    // The environment, a tank outside this scripted scene and one that has left it have no slot.
+    let Some((struck, slot)) = strike
+        .struck
+        .and_then(|struck| Some((struck, tanks.get(struck.tank).ok()?)))
+    else {
         tally.elsewhere += 1;
         return;
     };
@@ -816,7 +809,7 @@ fn count_armour_strike(
             "battle: a {:.1} mm round struck battle tank {} volume {:?} at {:.1}",
             strike.caliber * 1000.0,
             slot.0,
-            strike.struck,
+            struck.volume,
             strike.at
         );
     }
@@ -1243,8 +1236,9 @@ mod ownership_tests {
         }
     }
 
-    /// In the game's damage model, evidence follows the struck volume's owner even when the
-    /// face is far from that owner's origin; a nearby environment face stays environment.
+    /// In the game's damage model, evidence follows the tank a strike names even when the face is
+    /// far from that tank's origin; a nearby environment face stays environment, and so does a
+    /// tank that left the world between the round's decision and its strike.
     #[test]
     fn resolved_ownership_not_proximity_classifies_armour_strikes() {
         let mut app = App::new();
@@ -1254,19 +1248,20 @@ mod ownership_tests {
             .world_mut()
             .spawn((BattleSlot(0), Position(Vec3::ZERO)))
             .id();
-        let owned = app.world_mut().spawn(crate::damage::VolumeOf(tank)).id();
-        let environment = app.world_mut().spawn_empty().id();
-        app.world_mut().trigger(crate::hull_marks::tests::strike(
-            owned,
-            Vec3::X * 100.0,
-            crate::ballistics::Verdict::Stopped,
-        ));
-        app.world_mut().trigger(crate::hull_marks::tests::strike(
-            environment,
-            Vec3::ZERO,
-            crate::ballistics::Verdict::Stopped,
-        ));
+        let left = app.world_mut().spawn(BattleSlot(1)).id();
+        app.world_mut().despawn(left);
+        for (tank, at) in [
+            (Some(tank), Vec3::X * 100.0),
+            (None, Vec3::ZERO),
+            (Some(left), Vec3::ZERO),
+        ] {
+            app.world_mut().trigger(crate::hull_marks::tests::strike(
+                tank.map(|tank| crate::ballistics::StruckVolume { tank, volume: tank }),
+                at,
+                crate::ballistics::Verdict::Stopped,
+            ));
+        }
         let tally = app.world().resource::<Tally>();
-        assert_eq!((tally.on_tanks, tally.elsewhere), (1, 1));
+        assert_eq!((tally.on_tanks, tally.elsewhere), (1, 2));
     }
 }

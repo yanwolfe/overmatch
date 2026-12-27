@@ -296,22 +296,22 @@ fn record_walk_crossings(
 /// The MG capture uses the names as evidence of which fixture surfaces its aim reached.
 fn record_tank_strike(
     strike: On<crate::ballistics::ShellStrike>,
-    volumes: Query<
-        (
-            Has<crate::ballistics::ComponentHealth>,
-            Has<crate::ballistics::ExternalArmour>,
-        ),
-        With<crate::damage::VolumeOf>,
-    >,
+    volumes: Query<(
+        Has<crate::ballistics::ComponentHealth>,
+        Has<crate::ballistics::ExternalArmour>,
+    )>,
     names: Query<&Name>,
     parents: Query<&ChildOf>,
     clock: Res<crate::ShotClock>,
     mut trace: ResMut<ShotTrace>,
 ) {
-    let Ok((pool, external)) = volumes.get(strike.struck) else {
-        return; // Environment faces have no tank volume ownership.
+    let Some(struck) = strike.struck else {
+        return; // An environment face.
     };
-    let (_, name) = crate::damage::hit_ancestor(strike.struck, &names, &parents)
+    let Ok((pool, external)) = volumes.get(struck.volume) else {
+        return; // The tank left the world with its volumes.
+    };
+    let (_, name) = crate::damage::hit_ancestor(struck.volume, &names, &parents)
         .expect("a tank volume is a named sim node or its primitive child");
     trace.row(
         "tank_strike",

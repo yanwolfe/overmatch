@@ -28,12 +28,12 @@ pub(crate) mod demo;
 use std::collections::VecDeque;
 
 use avian3d::prelude::{Position, Rotation};
+use bevy::ecs::query::QueryEntityError;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::ballistics::{ShellStrike, Verdict};
-use crate::damage::VolumeOf;
 use crate::tank::{SimParts, rig_world_pose};
 
 /// Resolution: bound per-vehicle record storage and decal work to the owner's about-50 budget.
@@ -352,13 +352,11 @@ pub(crate) fn parts_in_index_order(parts: &SimParts) -> Vec<Entity> {
     named.into_iter().map(|(_, entity)| entity).collect()
 }
 
-/// Everything the authority reads to turn a [`ShellStrike`] into a [`HullMark`]: the struck
-/// volume's tank, the part the volume belongs to, and that part's tick-truth pose. Read-only on
-/// every simulation component.
+/// Everything the authority reads to turn a [`ShellStrike`] into a [`HullMark`]: the part the
+/// struck volume belongs to, and that part's tick-truth pose. Read-only on every simulation
+/// component.
 #[derive(SystemParam)]
 pub(crate) struct MarkBuilder<'w, 's> {
-    owners: Query<'w, 's, &'static VolumeOf>,
-    marked_roots: Query<'w, 's, (), With<HullMarks>>,
     parents: Query<'w, 's, &'static ChildOf>,
     locals: Query<'w, 's, &'static Transform>,
     names: Query<'w, 's, &'static Name>,
@@ -368,22 +366,21 @@ pub(crate) struct MarkBuilder<'w, 's> {
 
 impl MarkBuilder<'_, '_> {
     /// The vehicle root a strike marks, and its mark. `None` when the verdict leaves no mark or
-    /// the struck volume is not a part of a root that keeps marks (a tree, a turret thrown clear of its hull). Packing failure violates the
-    /// bake's coordinate bound or the resolved direction invariants and is a bug.
+    /// the face is no part of a tank: the environment's, a turret's thrown clear of its hull, or a
+    /// tank's that has left the world. Packing failure violates the bake's coordinate bound or the
+    /// resolved direction invariants and is a bug.
     pub(crate) fn mark(&self, strike: &ShellStrike) -> Option<(Entity, HullMark)> {
         let kind = MarkKind::of(strike.verdict)?;
-        let Ok(owner) = self.owners.get(strike.struck) else {
-            return None; // Standalone environment volumes have no vehicle ownership or hull record.
+        let struck = strike.struck?; // The environment keeps no hull record.
+        let root = struck.tank;
+        let (parts, position, rotation) = match self.roots.get(root) {
+            Ok(root) => root,
+            Err(QueryEntityError::NotSpawned(_)) => return None, // Its record went with it.
+            Err(error) => {
+                panic!("a tank root is spawned with its parts, its pose and its HullMarks: {error}")
+            }
         };
-        let root = owner.tank();
-        if !self.marked_roots.contains(root) {
-            return None; // Trees, structures and independently simulated detached parts keep no hull record.
-        }
-        let (parts, position, rotation) = self
-            .roots
-            .get(root)
-            .expect("a mark-keeping tank root has its complete physics pose");
-        let mut current = strike.struck;
+        let mut current = struck.volume;
         let mut marked_part = None;
         while current != root {
             if marked_part.is_none()
@@ -466,7 +463,7 @@ pub(crate) mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
-    use crate::{CombatantId, ShotId};
+    use crate::{CombatantId, ShotId, ballistics::StruckVolume};
 
     /// The game's damage-model view refuses a missing provenance, nonfinite or shrinking
     /// grazing clamp before play. The law and record both rely on a finite ratio at least one.
@@ -558,14 +555,10 @@ pub(crate) mod tests {
                 Name::new("Turret_Front"),
                 Transform::from_xyz(0.0, 0.3, -1.0),
                 ChildOf(turret),
-                VolumeOf(root),
             ))
             .id();
-        // A mixed-substance node hands the volume role to each substance's collider, which then
-        // names its tank itself.
-        let collider = world
-            .spawn((Transform::IDENTITY, ChildOf(plate), VolumeOf(root)))
-            .id();
+        // A mixed-substance node hands the volume role to each substance's collider.
+        let collider = world.spawn((Transform::IDENTITY, ChildOf(plate))).id();
         let hull = world
             .spawn((Name::new("Hull"), Transform::IDENTITY, ChildOf(root)))
             .id();
@@ -583,6 +576,16 @@ pub(crate) mod tests {
         }
     }
 
+    impl Fixture {
+        /// The volume a round meets on the plate, as its strike names it.
+        pub(crate) fn struck(&self) -> StruckVolume {
+            StruckVolume {
+                tank: self.root,
+                volume: self.collider,
+            }
+        }
+    }
+
     /// The plate's world pose, composed by hand from the fixture's transforms.
     pub(crate) fn plate_in_world(world: &World, fixture: &Fixture) -> Transform {
         let root =
@@ -592,7 +595,7 @@ pub(crate) mod tests {
         root.mul_transform(turret).mul_transform(plate)
     }
 
-    pub(crate) fn strike(struck: Entity, at: Vec3, verdict: Verdict) -> ShellStrike {
+    pub(crate) fn strike(struck: Option<StruckVolume>, at: Vec3, verdict: Verdict) -> ShellStrike {
         ShellStrike {
             feedback: crate::substances::SurfaceFeedback::fixture(),
             shot: ShotId {
@@ -716,7 +719,7 @@ pub(crate) mod tests {
         let plate_world = plate_in_world(&world, &fixture);
         let local = Vec3::new(0.12, -0.05, -0.08);
         let mut hit = strike(
-            fixture.collider,
+            Some(fixture.struck()),
             plate_world.transform_point(local),
             Verdict::Through,
         );
@@ -784,7 +787,7 @@ pub(crate) mod tests {
                 hit.caliber, FLYING,
                 "the event remembers the flying body at contact"
             );
-            hit.struck = fixture.collider;
+            hit.struck = Some(fixture.struck());
             hit.at = plate_world.transform_point(Vec3::ZERO);
             let (_, mark) = world
                 .run_system_once(move |builder: MarkBuilder| builder.mark(&hit))
@@ -805,7 +808,7 @@ pub(crate) mod tests {
         // Fixture data: three positive sizes, each preserved without a threshold.
         for caliber in [0.0079, 0.019, 0.020] {
             for verdict in [Verdict::Ricochet, Verdict::Stopped, Verdict::Through] {
-                let mut hit = strike(fixture.collider, at, verdict);
+                let mut hit = strike(Some(fixture.struck()), at, verdict);
                 hit.caliber = caliber;
                 hit.contact_caliber = caliber;
                 app.world_mut().trigger(hit);

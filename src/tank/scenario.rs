@@ -760,6 +760,7 @@ fn spawn_lod_showcase(
                 Name::new(tank.name),
                 crate::eased_dynamic_body(),
                 identity(index),
+                crate::hull_marks::HullMarks::default(),
             ),
         );
         if tank.controlled {
