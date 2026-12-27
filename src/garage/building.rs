@@ -68,7 +68,7 @@ enum Worn {
 
 /// A piece that stands.
 #[derive(Component)]
-struct Standing;
+pub(super) struct Standing;
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<PresentationLoads>()

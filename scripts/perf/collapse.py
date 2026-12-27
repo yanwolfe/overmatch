@@ -44,6 +44,9 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from trace_timing import tick_seconds
+# Last, so none of its modules hides another's.
+sys.path.append(str(Path(__file__).resolve().parents[1] / "prop"))
+import ron
 
 from online_cost import ANSI
 
@@ -558,15 +561,19 @@ def run_lead_seconds():
     return int(match[1].replace("_", ""))
 
 
+def lineup(mode):
+    """The tanks that `mode`, a `battle.ron`'s text, fields: each with its years, in the file's order."""
+    try:
+        return [(row["tank"], row["years"]) for row in ron.parse(mode)["lineup"]]
+    except (KeyError, TypeError) as error:
+        raise ValueError("its lineup is not a list of tanks with their years") from error
+
+
 def dealt_tank(mode, k):
-    """The tank and year scripted client `k` (from 0) brings by the lineup in `mode`, a `battle.ron`'s
-    text: dealt as `battle_mode::Lineup::deal` does, so a run of several clients fields every tank."""
-    lineup = re.search(r"^ *lineup: \[\n(.+?)^ *\],", mode, re.M | re.S)
-    tanks = re.findall(r'\(tank: "([^"]+)", years: \[([\d, ]+)\]\)', lineup[1]) if lineup else []
-    if not tanks:
-        raise ValueError("the Battle's lineup has another form than dealt_tank reads")
+    """The tank and year scripted client `k` (from 0) brings by the lineup in `mode`: dealt as
+    `battle_mode::Lineup::deal` does, so a run of several clients fields every tank."""
+    tanks = lineup(mode)
     tank, years = tanks[k % len(tanks)]
-    years = re.findall(r"\d+", years)
     return f"{tank}/{years[k // len(tanks) % len(years)]}"
 
 

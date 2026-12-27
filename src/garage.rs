@@ -9,6 +9,7 @@
 //! matchmaker's (`net::matchmaking`) and `shell_choice`'s.
 //! The design: `.agents/scratch/garage-room-2026-12-26.md`.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -42,11 +43,17 @@ pub(crate) use yard::{RainMaterial, YardMaterial};
 pub(crate) const FILE: &str = "garage.ron";
 
 const NOT_FIELDED: &str = "Your saved tank is not in this version.";
-const YEAR_NOT_FIELDED: &str = "The year you picked for this tank is not in this version.";
 const UNREADABLE: &str = "Your saved tank and shells could not be read.";
 const NOT_KEPT: &str = "Your tank and shells could not be saved. They hold until you quit.";
 const SHELLS_DO_NOT_FIT: &str =
     "Your saved shells no longer fit this tank. It takes its usual load.";
+
+/// The year the player picked for a tank is gone. `year` is the one they get, which the screen shows
+/// nowhere else when the tank has no other.
+fn year_not_fielded(year: u16) -> Cow<'static, str> {
+    format!("The year you picked for this tank is not in this version. You get the one of {year}.")
+        .into()
+}
 
 /// The room and the saving of the player's choice, for [`Flow::Lobby`]. Mounted beside
 /// `kind::look::plugin`, whose looks the stand shows, by the matchmaking client alone: a direct
@@ -118,7 +125,7 @@ pub(crate) struct Garage {
     unsaved: bool,
     /// Where the choice is kept; `None` for a scripted client and without a settings directory.
     file: Option<PathBuf>,
-    notice: Option<&'static str>,
+    notice: Option<Cow<'static, str>>,
 }
 
 /// One shell of a kind more, or one fewer.
@@ -155,7 +162,7 @@ impl Garage {
     /// until their next pick.
     pub(crate) fn kept(file: Option<PathBuf>, lineup: &Lineup) -> Self {
         let mut garage = Self::of(lineup.deal(0).share());
-        let mut unused = None;
+        let mut unused: Option<&str> = None;
         match file.as_deref().map(last_choice) {
             None | Some(Ok(None)) => {}
             Some(Ok(Some(written))) => {
@@ -176,7 +183,9 @@ impl Garage {
         }
         garage.file = file;
         garage.open(garage.years_of_tank(lineup));
-        garage.notice = unused.or(garage.notice);
+        if let Some(unused) = unused {
+            garage.notice = Some(unused.into());
+        }
         garage
     }
 
@@ -215,8 +224,8 @@ impl Garage {
 
     /// What went wrong with the player's file, until they choose again. The start screen shows it; a
     /// client on a direct link passes that screen by, and its player reads it in the log.
-    pub(crate) fn notice(&self) -> Option<&'static str> {
-        self.notice
+    pub(crate) fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
     }
 
     /// The tank in each year the player can bring it in.
@@ -265,7 +274,7 @@ impl Garage {
         // not fit, which the log has too.
         if let (Some(last), None) = (last, kept) {
             warn!("garage: {last} is not a year of {}", self.tank.id());
-            self.notice = Some(YEAR_NOT_FIELDED);
+            self.notice = Some(year_not_fielded(self.tank.id().year));
         }
     }
 
@@ -279,7 +288,7 @@ impl Garage {
             Some(Ok(shells)) => (shells, None),
             Some(Err(fault)) => {
                 warn!("garage: the shells kept for {}: {fault}", self.tank.id());
-                (ShellLoad::usual(sheet), Some(SHELLS_DO_NOT_FIT))
+                (ShellLoad::usual(sheet), Some(SHELLS_DO_NOT_FIT.into()))
             }
         };
     }
@@ -329,7 +338,7 @@ impl Garage {
                 written.tank
             );
             // The pick may have said already that it could not use the shells kept for the tank.
-            self.notice.get_or_insert(NOT_KEPT);
+            self.notice.get_or_insert(NOT_KEPT.into());
         }
     }
 }
@@ -482,8 +491,8 @@ mod tests {
     }
 
     /// A player whose tank is no longer fielded in the year they picked gets it in another and reads
-    /// so once; one whose file is older than the years reads nothing. Without a word they would take
-    /// the wrong tank out. Fixture: a year no tank has.
+    /// so once, with the year they got; one whose file is older than the years reads nothing. Without a
+    /// word they would take the wrong tank out. Fixture: a year no tank has.
     #[test]
     fn a_tank_whose_picked_year_is_gone_comes_in_another_and_it_is_said_once() {
         let lineup = Lineup::of_every_shipped_kind();
@@ -492,7 +501,7 @@ mod tests {
             (String::new(), None),
             (
                 format!(", years: {{{:?}: 1}}", first.tank),
-                Some(YEAR_NOT_FIELDED),
+                Some(year_not_fielded(first.year)),
             ),
         ] {
             let scratch = ScratchDir::new("garage-year");
@@ -500,7 +509,10 @@ mod tests {
             let file = scratch.dir.join(FILE);
             std::fs::write(&file, format!("(tank: {:?}{years})", first.tank)).unwrap();
             let mut garage = Garage::kept(Some(file.clone()), &lineup);
-            assert_eq!((garage.tank().id(), garage.notice()), (first, notice));
+            assert_eq!(
+                (garage.tank().id(), garage.notice()),
+                (first, notice.as_deref())
+            );
             garage.change_shells(0, ShellStep::Fewer).unwrap();
             garage.save();
             assert_eq!(Garage::kept(Some(file), &lineup).notice(), None);

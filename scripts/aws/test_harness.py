@@ -1465,6 +1465,29 @@ class Session(unittest.TestCase):
         self.assertEqual({drive.out.parent.name for drive in drives}, {"fixture", "fixture-t1"})
         self.assertEqual(len({drive.workload["server_script"] for drive in drives}), 2)
 
+    def test_an_arm_that_does_not_field_a_scripted_tank_is_refused_before_a_machine_is_asked_for(self):
+        """Every arm's clients run this checkout's scripts, and a client that does not know its tank
+        stops only once its machine is paid for. Fixtures: a build that lists its tanks without years,
+        and one that fields the scripted tank in another year."""
+        tank, year = harness.client_tank(0).split("/")
+        modes = {"ours": MODE.read_text(), "yearless": f'(lineup: ["{tank}"])',
+                 "other": f'(lineup: [(tank: "{tank}", years: [{int(year) + 1}])])'}
+        workload = {"clients": 1, "observe_s": 60}
+        settings = mock.Mock(session_s=60, server_type="c7a.large", client_type="c7a.large")
+        with mock.patch.object(harness, "git", side_effect=lambda _, file: modes[file.split(":")[0]]), \
+             mock.patch.object(harness, "machine_script"), mock.patch.object(harness, "aws") as aws, \
+             mock.patch.object(harness, "cloud"):
+            for commit, refusal in [("ours", None), ("yearless", "arm b: .*years"), ("other", f"arm b: .*{tank}/{year}")]:
+                drives = [harness.Drive(harness.Arm(name, built, {}, {}), workload, Path(name), 1)
+                          for name, built in [("a", "ours"), ("b", commit)]]
+                aws.reset_mock()
+                if refusal is None:
+                    harness.preflight_session(settings, drives)
+                    continue
+                with self.subTest(commit), self.assertRaisesRegex(harness.Refused, refusal):
+                    harness.preflight_session(settings, drives)
+                aws.assert_not_called()
+
     def test_a_session_drives_every_arm_on_every_workload_each_round_and_no_arm_always_first(self):
         """The hosted re-price compares arms within a round on one host: an arm that always ran
         first would carry the host's warm-up as its own cost, and a drive written over an earlier

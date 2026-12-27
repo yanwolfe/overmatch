@@ -195,7 +195,7 @@
     stand: (
         faces: (180.0, Taste("stand: the tank's nose to the doorway, br2; degrees about up, from facing into the building")),
         // The largest tank the furniture leaves room for, from `baked.place`, its height from the floor. The walk limits its
-        // length.
+        // length. An aerial's rod alone may go higher, wherever it meets nothing of the room.
         half_width: (2.2, Measured("a box grown 5 cm at a time in the room with br2's furniture in it: then the boots")),
         ahead: (3.4, Measured("the same box, before the nose, the gun aside: then the table crate")),
         height: (4.2, Measured("the same box: then the hall lamp")),

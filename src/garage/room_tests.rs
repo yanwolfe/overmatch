@@ -6,6 +6,8 @@ use std::f32::consts::TAU;
 use std::sync::MutexGuard;
 use std::time::Instant;
 
+use avian3d::collision::collider::contact_query::intersection_test;
+use avian3d::prelude::Collider;
 use bevy::camera::{Hdr, NormalizedRenderTarget, RenderTarget};
 use bevy::core_pipeline::prepass::{
     DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass,
@@ -22,7 +24,7 @@ use bevy::time::TimeUpdateStrategy;
 use bevy::ui::DefaultUiCamera;
 use bevy::window::{ExitSystems, PrimaryWindow, WindowCloseRequested, exit_on_all_closed};
 
-use super::building::Building;
+use super::building::{Building, Standing};
 use super::eye::{Eye, EyeCamera};
 use super::room::{self, Room};
 use super::shade::Shade;
@@ -350,8 +352,9 @@ fn skipped(world: &World, view: Entity) -> bool {
 /// Every tank a player can pick stands on the Garage's floor by the middle of its length, belts and
 /// all, its nose the way the room's file says, and what is drawn of it stays in the room there is: the
 /// walk's eye and the furniture keep clear of that and no more. A swap puts the next one there within
-/// its frame, so no frame shows the stand empty. Mutants: a tank set down by its hull's origin, turned
-/// from the doorway, or hung with no belts.
+/// its frame, so no frame shows the stand empty. An aerial's rod alone may pass the height, through
+/// nothing of the room. Mutants: a tank set down by its hull's origin, turned from the doorway, or hung
+/// with no belts, an aerial that ends in a beam or the lamp.
 #[test]
 fn every_tank_stands_on_its_belts_in_the_room_the_stand_has() {
     /// A believable error: a shoe this far off the floor, metres, still reads as standing on it.
@@ -359,14 +362,15 @@ fn every_tank_stands_on_its_belts_in_the_room_the_stand_has() {
     /// A believable error: fittings drawn past the plates the middle is taken from move it by less,
     /// metres; a hull's origin lies farther off under any long gun.
     const OFF_THE_MIDDLE: f32 = 0.5;
-    /// A part no wider than this across the floor, metres, is an aerial's rod. It goes up past the lamp
-    /// the stand's height stops at, between the trusses; whether it misses them is seen in the pictures
-    /// of `scripts/capture/garage.ron`.
+    /// Fixture: a part no wider than this across the floor, metres, is an aerial's rod; one is
+    /// 1 to 3 cm thick, and a hatch or a sight is far wider.
     const A_ROD: f32 = 0.05;
 
     let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
+    app.update();
+    let standing = solids(app.world_mut());
     for_each_tank(&mut app, |world, tank, kind| {
         let id = kind.id();
         let room = room::get();
@@ -386,7 +390,20 @@ fn every_tank_stands_on_its_belts_in_the_room_the_stand_has() {
                 .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), &at| {
                     (low.min(at), high.max(at))
                 });
-            let a_rod = (high - low).xz().max_element() <= A_ROD;
+            let size = high - low;
+            let a_rod = size.xz().max_element() <= A_ROD;
+            if a_rod {
+                let rod = Collider::cuboid(size.x, size.y, size.z);
+                for (name, solid) in &standing {
+                    let (at, still) = (low.midpoint(high), Quat::IDENTITY);
+                    let through = intersection_test(solid, Vec3::ZERO, still, &rod, at, still)
+                        .expect("a box is tested against triangles");
+                    assert!(
+                        !through,
+                        "{id}: a rod at {at}, {size} m, goes through {name}"
+                    );
+                }
+            }
             for point in part {
                 if let Some(past) = past(room, point, on_gun, a_rod) {
                     panic!("{id}: {point} lies past {past}");
@@ -615,6 +632,23 @@ fn drawn(world: &World, tank: Entity) -> Vec<Entity> {
         .collect();
     assert!(!nodes.is_empty(), "nothing of the tank is drawn");
     nodes
+}
+
+/// Every piece of the room that stands, by name, as its triangles lie in the world: a piece hangs at
+/// the world's origin.
+fn solids(world: &mut World) -> Vec<(String, Collider)> {
+    let mut pieces = world.query_filtered::<(&Name, &Mesh3d), With<Standing>>();
+    let world = &*world;
+    let meshes = world.resource::<Assets<Mesh>>();
+    let solids: Vec<_> = (pieces.iter(world))
+        .map(|(name, mesh)| {
+            let mesh = meshes.get(mesh).expect("a landed mesh");
+            let solid = Collider::trimesh_from_mesh(mesh).expect("a drawn mesh has triangles");
+            (name.to_string(), solid)
+        })
+        .collect();
+    assert!(!solids.is_empty(), "nothing of the room stands");
+    solids
 }
 
 fn vertices<'a>(world: &'a World, mesh: &Handle<Mesh>) -> impl Iterator<Item = Vec3> + use<'a> {

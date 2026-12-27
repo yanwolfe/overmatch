@@ -777,11 +777,11 @@ class RamTests(unittest.TestCase):
     def test_clients_are_dealt_the_tanks_in_turn_and_a_tank_in_its_next_year(self):
         # A run's clients bring what the game's own lineup would deal, so its record names what stood
         # there; a lineup it cannot read stops the run before a machine is rented for it.
-        # Fixture: two tanks, one of them in two years.
-        mode = '    lineup: [\n        (tank: "a", years: [7]),\n        (tank: "b", years: [9, 8]),\n    ],\n'
+        # Fixture: two tanks, one of them in two years and laid out over lines, and one struck out.
+        mode = '(lineup: [\n(tank: "a", years: [7]),\n// (tank: "c", years: [6]),\n(\ntank: "b",\nyears: [\n9, 8],\n),\n])'
         self.assertEqual([collapse.dealt_tank(mode, k) for k in range(5)], ["a/7", "b/9", "a/7", "b/8", "a/7"])
         with self.assertRaises(ValueError):
-            collapse.dealt_tank('    lineup: ["a", "b"],\n', 0)
+            collapse.dealt_tank('(lineup: ["a", "b"])', 0)
 
     def test_every_shipped_ram_pass_parses(self):
         # A shipped pass a typo made unreadable is found here, not at the head of a long battery.

@@ -154,7 +154,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "perf"))
-from collapse import dealt_tank  # noqa: E402
+from collapse import client_tank, dealt_tank, lineup  # noqa: E402
 from online_cost import ANSI, MalformedRecord, fmt, jitter_object, stats_object  # noqa: E402
 
 sys.path.insert(0, str(HERE))
@@ -634,9 +634,26 @@ def session_drives(arms: list[Arm], workloads: list[tuple[str, dict]], rounds: i
     return drives
 
 
+def fields_the_clients(each: Arm, clients: int) -> None:
+    """Refuse an arm whose build does not field a tank the session's client scripts name. They are this
+    checkout's for every arm, and a client refuses such a script only on the machine rented for it."""
+    where = f"arm {each.name}: {BATTLE_MODE} at {each.commit[:10]}"
+    try:
+        fielded = {f"{tank}/{year}" for tank, years in lineup(git("show", f"{each.commit}:{BATTLE_MODE}"))
+                   for year in years}
+    except ValueError as error:
+        raise Refused(f"{where}: {error}; build the arm from a later commit") from error
+    missing = sorted({client_tank(k) for k in range(clients)} - fielded)
+    if missing:
+        raise Refused(f"{where} does not field {', '.join(missing)}, which this checkout's scripts bring; "
+                      "build the arm from a commit that does")
+
+
 def preflight_session(s: Settings, drives: list[Drive]) -> Plan:
     if s.session_s > CLIENT_SECONDS:
         raise Refused(f"session {s.session_s} s exceeds the client script cap {CLIENT_SECONDS} s")
+    for drive in drives:
+        fields_the_clients(drive.arm, drive.workload["clients"])
     script = machine_script()
     aws("sts", "get-caller-identity")
     combat = min(fits_combat(drive.workload) for drive in drives)
