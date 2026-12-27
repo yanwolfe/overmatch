@@ -87,22 +87,22 @@ TankSpec(
             // L600 fixed-radius box, whose steering gear turns the belts' difference while the main
             // clutch drives their mean.
             transmission: (
-                // HL230 P45.
+                // HL210 P45, the engine of a tank of December 1942.
                 engine: (
-                    idle_rpm: (600.0, Unknown("HL230 idle speed: about 600 rpm is inferred from the engine class; settled by a manual figure or a recording")),
-                    governed_rpm: (2500.0, Measured("fleet governor setting from November 1943; tiger-transmission-data.md, Anchors")),
-                    crank_limit_rpm: (3000.0, Measured("Tigerfibel p.38: tachometer instruction never over 3000 rpm; independent of the torque curve")),
+                    idle_rpm: (500.0, Measured("D 656/21+ (February 1943), engine part p. 22: a warm engine idles at about 500 rpm")),
+                    governed_rpm: (2900.0, Derived("crank_limit_rpm less assets/driving/engine.ron's governor_cut_rpm: D 656/21+ (February 1943), engine part p. 16, the centrifugal governor keeps the engine from passing its highest speed, so its cut is complete there")),
+                    crank_limit_rpm: (3000.0, Measured("D 656/21+ (February 1943), engine part p. 18: the engine may run at 3000 rpm, higher speeds are not allowed; independent of the torque curve")),
                     rated_rpm: (3000.0, Measured("the engine speed the per-gear speeds are quoted at; tiger-transmission-data.md, Anchors")),
                     cylinders: (12, Measured("alanhamby.com/technical.shtml, Engine type: water-cooled V-12")),
                     fuel: (Petrol, Measured("alanhamby.com/technical.shtml, Fuel: gasoline")),
                     exhaust: (
-                        notes_hz: ((41.0, 80.0, 165.0), Unknown("no pipe measured; its length and the heat of the gas in it, or a recording of an HL230, would settle them")),
-                        silenced: (true, Unknown("no manual page read: two tall silencers under shields on the stern plate, as in photographs; a parts list would settle it")),
+                        notes_hz: ((41.0, 80.0, 165.0), Unknown("no pipe measured; its length and the heat of the gas in it, or a recording of an HL210, would settle them")),
+                        silenced: (true, Measured("D 656/21+ (February 1943), chassis part p. 75: silencers outside the hull")),
                     ),
-                    torque_curve: ([(800.0, 1300.0), (2100.0, 1850.0), (2500.0, 1686.0), (3000.0, 1639.0)], Unknown("the 800 rpm point is inferred at 0.70 of the peak: no low-speed torque reached, settled by an HL230 torque curve read below 2100 rpm. The anchors: 1850 N m at 2100 rpm is the published peak; 600 PS at 2500 and 700 PS at 3000 rpm make the other two; tiger-transmission-data.md, HL230 torque curve")),
-                    drag_fraction: (0.25, Unknown("HL230 motoring torque: inferred from motoring at 20-30% of rated torque mid-band; settled by a motoring curve")),
-                    inertia_kgm2: (4.0, Unknown("HL230 crank, flywheel and main-clutch inertia: the middle of the 2.5-6 kg m^2 band of large multi-cylinder tank engines, of which a 0.5 m flywheel rim of 50-80 kg alone makes 2-4; settled by a flywheel datum")),
-                    clutch_capacity_nm: (2400.0, Unknown("main-clutch rating: sized at about 1.3 of the 1850 N m peak, the usual dry-clutch margin; settled by an Argus or OLVAR rating")),
+                    torque_curve: ([(800.0, 1207.0), (2100.0, 1718.0), (2500.0, 1566.0), (3000.0, 1522.0)], Unknown("no HL210 torque figure read; a full-load curve would settle it. 650 PS at 3000 rpm makes the last point; the others are the HL230's curve times 650/700, the two engines' power at that speed. The 800 rpm point is a guess at 0.70 of the peak, held flat below it; tiger-transmission-data.md, HL210 torque curve")),
+                    drag_fraction: (0.25, Unknown("HL210 motoring torque: inferred from motoring at 20-30% of rated torque mid-band; settled by a motoring curve")),
+                    inertia_kgm2: (4.0, Unknown("HL210 crank, flywheel and main-clutch inertia: the middle of the 2.5-6 kg m^2 band of large multi-cylinder tank engines, of which a 0.5 m flywheel rim of 50-80 kg alone makes 2-4; settled by a flywheel datum")),
+                    clutch_capacity_nm: (2400.0, Unknown("main-clutch rating: a wet plate clutch inside the OLVAR box, which served the HL210 and the HL230 alike, so sized at about 1.3 of the larger engine's 1850 N m peak; settled by an OLVAR rating")),
                 ),
                 gearbox: (
                     // OLVAR OG 40 12 16.

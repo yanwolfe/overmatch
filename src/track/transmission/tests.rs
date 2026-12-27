@@ -1226,7 +1226,7 @@ fn an_engaged_gear_holds_the_most_its_pedal_nets_at_or_below_where_it_runs() {
 /// inside it; crediting the most the pedal nets at a slower crank prices a landing past the torque
 /// peak at that peak; capping only the pedal's positive torque prices drag a reduced clutch cannot
 /// carry. Fixture: every forward gear of each class drivetrain at full pedal, landing a whole rpm
-/// inside the limit, where each pedal nets only drag, a whole rpm past it and at half its launch
+/// inside the limit, where each pedal nets drag, a whole rpm past it and at half its launch
 /// speed, with the transmission whole and with its HP pool emptied.
 #[test]
 fn a_gear_lands_where_its_clutch_closes_and_never_past_the_crank_limit() {
@@ -1240,12 +1240,13 @@ fn a_gear_lands_where_its_clutch_closes_and_never_past_the_crank_limit() {
         for supply in [DriveSupply::WHOLE, emptied] {
             let capacity = supply.transmission_condition * tp.clutch_capacity;
             for &ratio in &tp.gears_fwd {
-                let lands = |rpm: f32| {
-                    let at = rpm * RPM_TO_RAD * tp.sprocket_radius / ratio;
-                    landing_pull(&tp, supply, at, ratio, command)
-                };
+                let at = |rpm: f32| rpm * RPM_TO_RAD * tp.sprocket_radius / ratio;
+                let lands = |rpm: f32| landing_pull(&tp, supply, at(rpm), ratio, command);
                 let inside = limit - 1.0;
-                let [fuel, _, drag] = engine_torques(&tp, supply, inside * RPM_TO_RAD, command);
+                // The crank speed read back from the belt's: on the governor's ramp its rounding
+                // moves the torque by more than the bound below.
+                let crank = at(inside) * ratio / tp.sprocket_radius;
+                let [fuel, _, drag] = engine_torques(&tp, supply, crank, command);
                 let nets = (fuel - drag).clamp(-capacity, capacity) * ratio / tp.sprocket_radius;
                 let landed = lands(inside).expect("a gear landing inside the crank limit engages");
                 assert!(

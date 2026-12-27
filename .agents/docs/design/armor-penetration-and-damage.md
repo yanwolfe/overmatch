@@ -1491,8 +1491,8 @@ neither drives nor brakes a `Powered` mount, whose momentum runs down under bear
 alone, `I*domega/dt = -Tf*sign(omega)`, and static friction holds it at rest. The sheet declares
 no brake and no self-locking (non-back-drivable) gear, so friction is the only stopping torque
 its construction states; a sourced brake or self-locking traverse would be a construction fact
-on the row. **DERIVED** on the Tiger at governed steady rate: yaw coasts 10.7 degrees in 0.68 s,
-pitch 6.6 degrees in 0.65 s unless a travel stop absorbs it. `Hand` construction has no declared
+on the row. **DERIVED** on the Tiger at governed steady rate: yaw coasts 20.3 degrees in 1.22 s,
+pitch 7.1 degrees in 0.67 s unless a travel stop absorbs it. `Hand` construction has no declared
 inertia: it holds at once and otherwise keeps its kinematic, operator-scaled hand rate.
 
 The Gunner's gun also comes to rest on its own hull (#543). The sheet's lower stop is the mounting's,
@@ -1533,17 +1533,17 @@ moving loads, **DERIVED** from the model's own solids as steel: here 16,770 kg m
 construction and provisional 45 degree/s rates.
 
 **DERIVED consequences of those provisional facts**, at full engine and operator quality.
-The declared curve supplies 81.681 kW at idle
-600 rpm and 441.394 kW at governed 2,500 rpm. The rated 3,000 rpm anchor is not substituted
-for the live crank speed. At 2,600 and 3,000 rpm the saturated accessory budget gives the
-same **DERIVED** rates as at governed rpm: yaw 31.6125 degree/s and pitch 20.2320 degree/s.
+The declared curve supplies 63.198 kW at idle
+500 rpm and 464.885 kW at governed 2,900 rpm. The rated 3,000 rpm anchor is not substituted
+for the live crank speed. At 3,000 rpm the saturated accessory budget gives the
+same **DERIVED** rates as at governed rpm: yaw 33.2949 degree/s and pitch 21.3087 degree/s.
 With the engine knocked out, hand work alone remains: **DERIVED** yaw 1 degree/s and pitch
 0.5 degree/s.
 
 | Axis | Steady at idle (degree/s) | Steady at governed (degree/s) | Initial acceleration (degree/s²) | Governed time to 95% (s) | Previous authored speed / acceleration |
 |---|---:|---:|---:|---:|---|
-| Yaw | 5.850 | 31.6125 | 27.3325 | 2.7210 | 34 degree/s / 70 degree/s² |
-| Pitch | 3.744 | 20.2320 | 31.7604 | 1.4986 | 23 degree/s / 70 degree/s² |
+| Yaw | 4.526 | 33.2949 | 27.3325 | 2.8658 | 34 degree/s / 70 degree/s² |
+| Pitch | 2.897 | 21.3087 | 31.7604 | 1.5784 | 23 degree/s / 70 degree/s² |
 
 These times integrate the continuous law, not frame or tick cost. Exact full rate is an
 asymptote: its time is infinite. On the motor path, for `k = Pmotor/Ts` and a requested rate `v > k`,
