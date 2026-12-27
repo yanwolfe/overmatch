@@ -14,8 +14,8 @@ This file only shrinks, and a closed row is deleted, never struck through.
 
 | id | P | file::symbol | lens: class | finding, one line with the concrete case | fix, one line | owner |
 |---|---|---|---|---|---|---|
-| net-12 | P2 | `src/net/ram/structure.rs::Panel::met` | base-truths: Compensation | The approach meets a panel only where a ray from one of the hull's collision points enters an element, so a target thinner than the gaps between those points on the centre line is refused as unmet. `scripts/perf/ram-fir.json` states `lateral_m` -1.035, one hull point's offset, a fact of the shipped tank in a pass file; its `at_most_m_s` 1.0 was widened from a run's 0.54 m/s. | Find the met face and the gap from the hull's frontal outline (its points' convex outline across the heading), return the file to `lateral_m` 0 and `at_most_m_s` 0.5. | ratchet |
-| net-15 | P3 | `scripts/perf/proving.py`, `assets/maps/kalinovo/prototypes.ron` | brevity: Stale or repeated | `prototypes.ron` cites `scripts/perf/proving/`, which does not exist; `proving.py` holds a fourth copy of port 5888. | Fix each line; export the port from `collapse`. | ratchet |
+| net-12 | P2 | `src/net/ram/structure.rs::Panel::met` | base-truths: Compensation | The approach meets a panel only where a ray from one of the hull's collision points enters an element, so a target thinner than the gaps between those points on the centre line is refused as unmet. `scripts/perf/ram-tree.json` states `side_m` -1.035, one hull point's offset, a fact of the shipped tank in a pass file; its `at_most_m_s` 1.0 was widened from a run's 0.54 m/s. | Find the met face and the gap from the hull's frontal outline (its points' convex outline across the heading), return the file to `side_m` 0 and `at_most_m_s` 0.5. | ratchet |
+| net-15 | P3 | `assets/maps/kalinovo/prototypes.ron` | brevity: Stale or repeated | It cites `scripts/perf/proving/`, which does not exist. | It goes with the map. | ratchet |
 
 ## dev
 

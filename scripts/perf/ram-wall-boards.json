@@ -1,7 +1,7 @@
 {
-  "instance": "wall_boards_0001",
-  "heading_deg": 180.0,
-  "lateral_m": 0.0,
+  "kind": "wall_boards",
+  "heading_deg": 180,
+  "side_m": 0,
   "contacts": {
     "rest": {"Rest": {"gap_m": 0.1, "at_most_m_s": 1.0}},
     "10kmh": {"Held": {"speed_m_s": 2.8, "within_m_s": 0.5, "runup_margin": 6.0}},

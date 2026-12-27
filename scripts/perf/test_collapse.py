@@ -13,6 +13,8 @@ import unittest
 from unittest.mock import patch
 
 import collapse
+import ground
+from test_ground import land
 
 
 # Fixture: no piece records yet, a stats line's shape before any piece exists.
@@ -159,7 +161,7 @@ class CollapseTests(unittest.TestCase):
         class Server(Child):
             def __init__(self, log):
                 self.log, self.due = log, rows if complete else rows[:1]
-                log.write("server: host available_parallelism=2\n")
+                log.write("server: build: OVERMATCH rev=1 map=00000000000000aa\nserver: host available_parallelism=2\n")
                 log.flush()
             def poll(self):
                 while self.due and clock[0] >= self.due[0]["loadtest"]["elapsed_s"]:
@@ -193,12 +195,14 @@ class CollapseTests(unittest.TestCase):
              contextlib.redirect_stdout(io.StringIO()) as output, \
              contextlib.redirect_stderr(io.StringIO()) as errors:
             try:
-                collapse.run_match(args, Path(directory), recipe)
+                collapse.run_match(args, Path(directory), recipe, Path("/fixture/assets"))
                 self.assertEqual(json.loads((Path(directory) / "rows.json").read_text()), rows)
                 self.assertEqual(json.loads((Path(directory) / "tick-attribution.json").read_text())["ticks"],
                                  [t for r in rows for t in r["loadtest"]["ticks"]])
                 self.assertIn("COMPLETE:", output.getvalue())
-                verdict = json.loads((Path(directory) / "counts.json").read_text())["capacity"]
+                counts = json.loads((Path(directory) / "counts.json").read_text())
+                self.assertEqual(counts["map_digest"], "00000000000000aa", "a count is of one map alone")
+                verdict = counts["capacity"]
                 self.assertTrue(verdict["valid"])
                 self.assertEqual(verdict["server_over_budget"], slow_server)
                 self.assertEqual(verdict["capacity_supported"], not slow_server)
@@ -290,19 +294,17 @@ class CollapseTests(unittest.TestCase):
         self.assertIn("1.000/2.000/3.000", output.getvalue())
         self.assertIn("25.0/75.0", output.getvalue(), "ratios of percentiles are not a time share")
 
-    def test_schedule_refuses_reused_ids_and_reordered_or_nonfinite_times(self):
+    def test_a_schedule_brings_its_houses_and_names_them_to_the_recorder(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "schedule.json"
-            good = dict(events=[dict(at_s=1, instances=["a", "b"])])
-            path.write_text(json.dumps(good))
-            self.assertEqual(collapse.recipe_for(path, 30), dict(tanks=30, **good))
-            for events in [[dict(at_s=1, instances=["a", "a"])],
-                           [dict(at_s=float("nan"), instances=["a"])],
-                           [dict(at_s=1, instances=["a"]), dict(at_s=0, instances=["b"])],
-                           [dict(at_s=1, instances=["a"]), dict(at_s=2, instances=["a"])]]:
-                path.write_text(json.dumps(dict(events=events)))
+            path, stage = Path(directory) / "schedule.json", ground.Stage(land(Path(directory)))
+            path.write_text(json.dumps(dict(events=[dict(at_s=1, kind="hut", count=2)])))
+            recipe = collapse.recipe_for(path, 30, stage)
+            self.assertEqual(recipe, dict(tanks=30, events=[dict(at_s=1, instances=[house[0] for house in stage.houses])]))
+            self.assertEqual(len(stage.houses), 2)
+            for bad in [dict(events=[]), dict(events=[dict(at_s=1, instances=["a"])]), dict(events="x"), []]:
+                path.write_text(json.dumps(bad))
                 with self.assertRaises(ValueError):
-                    collapse.recipe_for(path, 30)
+                    collapse.recipe_for(path, 30, stage)
 
     def test_speed_uses_simulated_time_over_wall_time(self):
         # Fixture: unequal wall periods prevent a mean-of-Hz implementation passing.
@@ -399,7 +401,8 @@ class CollapseTests(unittest.TestCase):
 class RamTests(unittest.TestCase):
     def fixture(self):
         # Fixture: unequal sends expose percentile-of-percentile bugs.
-        recipe = collapse.ram_recipes(collapse.ROOT / "scripts/perf/ram.json", "governed")["governed"]
+        words = collapse.ram_pass(collapse.ROOT / "scripts/perf/ram.json")
+        recipe = dict(instance="a", heading_deg=0, contact=words["contacts"]["governed"], approach_s=45, deadline_s=10)
         ticks = [tick_fixture(i, 1) for i in range(1, 5)]
         # Fixture hull: at rest on the approach row, then slowed, stopped and driven on.
         for tick, forward, along in zip(ticks, [0, 6, -1, 2], [0, 5, 6, 12]):
@@ -460,8 +463,9 @@ class RamTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory, patch("socket.socket"), \
                  patch("collapse.subprocess.Popen", side_effect=spawn), \
                  contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(RuntimeError, "startup line"):
-                runner(args, Path(directory), recipe)
-        self.assertEqual([server["OVERMATCH_CAPTURE"] for server in servers], [str(collapse.ONE_SKY)] * 2)
+                runner(args, Path(directory), recipe, Path("/fixture/assets"))
+        self.assertEqual([(server["OVERMATCH_CAPTURE"], server["BEVY_ASSET_ROOT"]) for server in servers],
+                         [(str(collapse.ONE_SKY), "/fixture/assets")] * 2)
 
     def test_match_trace_uses_shared_validation_and_attributes_each_overrun(self):
         # Fixture: one wave straddles stats lines; the reader must retain exact tick identity.
@@ -706,32 +710,46 @@ class RamTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "admitted speeds"):
                         collapse.ram_summary(self.text(changed), recipe)
 
-    def test_a_pass_makes_one_server_recipe_per_named_contact(self):
-        # The server admits one contact a run (src/net/ram.rs, Recipe): each recipe is the pass's
-        # route fields with one of its contacts, and --contact selects by name.
-        path = collapse.ROOT / "scripts/perf/ram.json"
-        authored = json.loads(path.read_text())
-        recipes = collapse.ram_recipes(path)
-        self.assertEqual(list(recipes), list(authored["contacts"]))
-        for name, recipe in recipes.items():
-            self.assertEqual(recipe, dict({k: v for k, v in authored.items() if k != "contacts"}, contact=authored["contacts"][name]))
-            self.assertEqual(collapse.ram_recipes(path, name), {name: recipe})
-        with self.assertRaisesRegex(ValueError, "no contact named"):
-            collapse.ram_recipes(path, "absent")
+    def test_a_pass_makes_one_server_recipe_per_named_contact_all_of_one_house(self):
+        # The server admits one contact a run (src/net/ram.rs, Recipe), and refuses an unknown field.
+        # Every contact meets the same house from the same side, so their readings compare; --contact
+        # selects by name.
+        words = dict(collapse.ram_pass(collapse.ROOT / "scripts/perf/ram.json"), kind="hut", heading_deg=90, side_m=1)
+        with tempfile.TemporaryDirectory() as directory:
+            drawn = land(Path(directory))
+            stage = ground.Stage(drawn)
+            recipes = collapse.ram_recipes(words, stage)
+            self.assertEqual(list(recipes), list(words["contacts"]))
+            (house, kind, _, _, turned), = stage.houses
+            for name, recipe in recipes.items():
+                self.assertEqual(recipe, dict(
+                    instance=house, heading_deg=recipe["heading_deg"], lateral_m=1, contact=words["contacts"][name],
+                    **{key: words[key] for key in ("approach_s", "deadline_s", "settle_s", "in_place_m")}))
+                self.assertEqual((recipe["heading_deg"] - turned) % 360, 90, "the heading is the house's own")
+                self.assertEqual(collapse.ram_recipes(words, ground.Stage(drawn), name), {name: recipe})
+            with self.assertRaisesRegex(ValueError, "no contact named"):
+                collapse.ram_recipes(words, stage, "absent")
+
+    def test_a_run_up_longer_than_the_ground_kept_for_it_is_refused(self):
+        # Past the kept ground stand the map's own houses and slopes, and the reading would be theirs.
+        recipe, ram = self.fixture()
+        ram["plan"]["runup_m"] = collapse.RUN_UP_M
+        with self.assertRaisesRegex(RuntimeError, "level ground is kept"):
+            collapse.ram_summary(self.text(ram), recipe)
 
     def test_ram_pass_refuses_typos_and_invalid_operator_domains(self):
         authored = json.loads((collapse.ROOT / "scripts/perf/ram.json").read_text())
         held = dict(speed_m_s=2, within_m_s=0.5, runup_margin=2)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "ram.json"
-            for key, bad in [("typo", 1), ("instance", ""), ("settle_s", 0), ("deadline_s", -1), ("heading_deg", True),
-                             ("lateral_m", "1"), ("contacts", {}), ("contacts", {"Slow": {"Held": held}}),
+            for key, bad in [("typo", 1), ("kind", ""), ("settle_s", 0), ("deadline_s", -1), ("heading_deg", True),
+                             ("side_m", "1"), ("contacts", {}), ("contacts", {"Slow": {"Held": held}}),
                              ("contacts", {"slow": {"Coast": held}}), ("contacts", {"slow": {"Held": dict(held, typo=1)}}),
                              ("contacts", {"slow": {"Held": dict(held, speed_m_s=float("nan"))}}),
                              ("contacts", {"slow": {"Held": held, "Rest": dict(gap_m=1, at_most_m_s=1)}})]:
                 path.write_text(json.dumps(dict(authored, **{key: bad})))
                 with self.subTest(field=key, bad=bad), self.assertRaises(ValueError):
-                    collapse.ram_recipes(path)
+                    collapse.ram_pass(path)
 
     def test_the_shell_runners_read_one_tank_a_line_in_client_order(self):
         # A runner takes line k for client k: any other line would hand a client another's tank or
@@ -753,13 +771,17 @@ class RamTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             collapse.dealt_tank('(lineup: ["a", "b"])', 0)
 
-    def test_every_shipped_ram_pass_parses(self):
-        # A shipped pass a typo made unreadable is found here, not at the head of a long battery.
-        passes = sorted((collapse.ROOT / "scripts/perf").glob("ram*.json"))
+    def test_every_shipped_pass_and_schedule_finds_its_ground_on_the_played_map(self):
+        # A typo, or a map with no such ground, is found here, not at the head of a long battery.
+        perf = collapse.ROOT / "scripts/perf"
+        passes = sorted(perf.glob("ram*.json"))
         self.assertTrue(passes)
         for path in passes:
             with self.subTest(path=path.name):
-                self.assertTrue(collapse.ram_recipes(path))
+                self.assertTrue(collapse.ram_recipes(collapse.ram_pass(path), ground.Stage(ground.played())))
+        for name in ("rest-1.json", "match-collapse.json"):
+            with self.subTest(path=name):
+                self.assertTrue(collapse.recipe_for(perf / name, 30, ground.Stage(ground.played()))["events"])
 
 
 if __name__ == "__main__":

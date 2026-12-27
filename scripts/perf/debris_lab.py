@@ -75,7 +75,7 @@ def provenance(out, result):
         build=builds["server"],
         recipe=result["recipe"],
         plan_sha256=[sha256(plan) for plan in (PLAN, ONE_SKY)],
-        host="UNPRICED LOCAL REHEARSAL: " + one_line(server, HOST_MARKER, "server.log"),
+        host="UNPRICED LOCAL RUN: " + one_line(server, HOST_MARKER, "server.log"),
         timing=TIMING,
     )
 
@@ -101,7 +101,7 @@ def label(out, frames, recipe, name, revision):
     labelled = out / "labelled"
     labelled.mkdir()
     for frame, at in frames:
-        text = (f"{name}  {revision[:10]}  {recipe['instance']} heading {recipe['heading_deg']} deg  "
+        text = (f"{name}  {revision[:10]}  {recipe['instance']}  "
                 f"t {at - frames[0][1]:.3f} s  tick cost: {TIMING}")
         subprocess.run(["magick", str(frame), "-font", str(FONT), "-gravity", "north", "-fill", "white",
                         "-undercolor", "#000000a0", "-pointsize", "24", "-annotate", "+0+12", text,

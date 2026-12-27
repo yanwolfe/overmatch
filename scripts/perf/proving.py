@@ -14,7 +14,6 @@ one run were a distribution (scripts/perf/collapse.md)."""
 
 import argparse
 import json
-import socket
 import subprocess
 import sys
 import time
@@ -24,7 +23,7 @@ import collapse
 
 ROOT = collapse.ROOT
 COLUMNS = ("pass", "contact", "contact m/s", "least forward m/s", "worst tick change m/s", "crossing s",
-           "in place", "opening m2", "end")
+           "in place", "opening m2", "end", "map digest")
 
 
 def row(stem, name, folder, keep):
@@ -32,29 +31,22 @@ def row(stem, name, folder, keep):
     reads as not run. Unless `keep`, the file is rewritten without its per-tick lists."""
     path = folder / "result.json"
     if not path.is_file():
-        return (stem, name) + ("",) * (len(COLUMNS) - 3) + ("no result",)
+        return (stem, name) + ("",) * (len(COLUMNS) - 4) + ("no result", "")
     result = json.loads(path.read_text())
     if not keep and (result.pop("ticks", None), result.pop("rows", None)) != (None, None):
         path.write_text(json.dumps(result, indent=2) + "\n")
     crossing, structure = result["crossing_s"], result["structure"]
     return (stem, name, f"{result['impact']['speed_m_s']:.2f}", f"{result['min_forward_m_s']:.2f}",
             f"{result['largest_forward_change_m_s']:+.2f}", "never" if crossing is None else f"{crossing:.2f}",
-            f"{100 * structure['in_place_share']:.0f} %", f"{structure['opening_m2']:.1f}", result["end"])
+            f"{100 * structure['in_place_share']:.0f} %", f"{structure['opening_m2']:.1f}", result["end"],
+            result["map_digest"])
 
 
 def wait_for_port():
-    """Another lane's local run holds the instrument's port (collapse.py binds it): wait it out
-    rather than fail this contact."""
-    waited = False
-    while True:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            try:
-                sock.bind(("127.0.0.1", 5888))
-                return
-            except OSError:
-                if not waited:
-                    print("waiting for another local run to release 127.0.0.1:5888", flush=True)
-                waited = True
+    """Wait out another lane's local run rather than fail this contact."""
+    if not collapse.port_free():
+        print("waiting for another local run to release %s:%d" % collapse.ENDPOINT, flush=True)
+    while not collapse.port_free():
         time.sleep(5)
 
 
@@ -75,7 +67,7 @@ def main():
     if unknown:
         parser.error(f"no pass named {unknown}; the shipped passes are {sorted(passes)}")
     runs = [(stem, name, out / stem / name) for stem, path in passes.items() if not args.only or stem in args.only
-            for name in collapse.ram_recipes(path)]
+            for name in collapse.ram_pass(path)["contacts"]]
     failed = []
     for stem, name, folder in runs:
         if args.table or (folder / "result.json").is_file():

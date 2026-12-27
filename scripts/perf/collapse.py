@@ -7,8 +7,12 @@ allocation by scripts/aws/harness.py's drives (scripts/aws/drive_price.py).
 
 Real match: --schedule scripts/perf/match-collapse.json --tanks 30 --duration 60.
 
+A schedule and a ram pass name kinds of construction, never a place or one of the map's own: each run
+brings its houses in a copy of the played map, on ground found in the map's data (scripts/perf/ground.py),
+and refuses a map without such ground. counts.json and result.json carry that copy's name and digest.
+
 Schedule times are seconds on the recorder's tick clock (src/net/loadtest.rs) from the server's
-admission of the requested tank count into combat. IDs are map instance IDs; one event breaks its IDs together. Targets must remain
+admission of the requested tank count into combat; one event breaks its houses together. Targets must remain
 untouched until their event. The game's normal construction laws receive work derived
 from each support's volume pool, including buried supports, then launch and replicate
 the unsupported matter. This instruments collapse, rather than projectile effectiveness.
@@ -36,6 +40,7 @@ from pathlib import Path
 import sys
 import re
 import signal
+import socket
 import subprocess
 import time
 
@@ -45,11 +50,19 @@ from trace_timing import tick_seconds
 sys.path.append(str(Path(__file__).resolve().parents[1] / "prop"))
 import ron
 
+import ground
 from online_cost import ANSI
 
 ROOT = Path(__file__).resolve().parents[2]
 # The binaries this script builds and runs unless --bin names others.
 BIN = ROOT / "target/debug"
+# A local server's address: the game's fixed port (src/net/client.rs, SERVER_PORT).
+ENDPOINT = ("127.0.0.1", 5888)
+# DERIVED: the level ground kept for a ram's run-up, m, from the tank's middle to the construction's
+# bounds: the longest any shipped pass plans, 198 m to the met face, and half a hull.
+RUN_UP_M = 205
+# Resolution: a tank at governed speed, m/s, for the ground kept free past what it rams.
+GOVERNED_M_S = 11
 # Resolution: five wall seconds suppress single-frame stalls in the sustained-speed report.
 SUSTAINED_S = 5
 # Resolution: trigger sampling only for a sustained deficit of at least 10%, beyond pacing jitter.
@@ -72,23 +85,34 @@ RUNNER_KEYS = frozenset({
 })
 
 
-def recipe_for(path, tanks):
-    """The game's destruction schedule names data IDs; concurrency is one event's ID list."""
+def port_free():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.bind(ENDPOINT)
+        except OSError:
+            return False
+    return True
+
+
+def require_free_port():
+    """Refuse a busy port before a child can fail, without contacting another server."""
+    if not port_free():
+        raise RuntimeError(f"UDP {ENDPOINT[1]} is taken by another local run")
+
+
+def local_env(assets):
+    """A local run's environment, on the asset root `assets`: no inherited measurement lever, window or
+    sound enters it."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OVERMATCH_", "SPIKE_"))}
+    return dict(env, OVERMATCH_UNATTENDED="1", NO_COLOR="1", BEVY_ASSET_ROOT=str(assets))
+
+
+def recipe_for(path, tanks, stage):
+    """The recorder's recipe for a schedule file, its houses brought onto `stage`."""
     value = json.loads(path.read_text())
-    if not isinstance(value, dict) or set(value) != {"events"} or not isinstance(value["events"], list) or not value["events"]:
-        raise ValueError(f"{path}: expected {{events: [{{at_s, instances}}, ...]}}")
-    seen, previous = set(), -1
-    for event in value["events"]:
-        if not isinstance(event, dict) or set(event) != {"at_s", "instances"}:
-            raise ValueError(f"{path}: each event must name at_s and instances")
-        at, ids = event["at_s"], event["instances"]
-        if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at) or at < previous or at < 0:
-            raise ValueError(f"{path}: at_s must be finite, nonnegative and ascending")
-        if not isinstance(ids, list) or not ids or any(not isinstance(i, str) or not i or i in seen for i in ids) or len(set(ids)) != len(ids):
-            raise ValueError(f"{path}: instances must be nonempty unique IDs, used only once")
-        seen.update(ids)
-        previous = at
-    return dict(tanks=tanks, **value)
+    if not isinstance(value, dict) or set(value) != {"events"} or not value["events"]:
+        raise ValueError(f"{path}: expected {{events: [{{at_s, kind, count}}, ...]}}")
+    return dict(tanks=tanks, events=stage.fells(value["events"]))
 
 
 def match_rows(text, recipe):
@@ -379,15 +403,10 @@ def admit_server(read, children, deadline):
         time.sleep(min(POLL_S, max(0, deadline - time.monotonic())))
 
 
-def run_match(args, out, recipe):
+def run_match(args, out, recipe, assets):
     """A real match on this machine: the online runner's scripted GPU-less links and one server."""
-    import socket
     children, logs = [], []
-    address = "127.0.0.1:5888"
-    # Inherited stress/trace levers would silently add a second workload.
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OVERMATCH_", "SPIKE_"))}
-    env.update(OVERMATCH_UNATTENDED="1", OVERMATCH_WINDOW="headless", NO_COLOR="1")
-    env["OVERMATCH_LOADTEST"] = json.dumps(recipe, separators=(",", ":"))
+    env = dict(local_env(assets), OVERMATCH_WINDOW="headless", OVERMATCH_LOADTEST=json.dumps(recipe, separators=(",", ":")))
     if args.replication_trace:
         env["RUST_LOG"] = env.get("RUST_LOG", "info") + "," + REPLICATION_TRACE
     serverlog = out / "server.log"
@@ -407,11 +426,10 @@ def run_match(args, out, recipe):
     read = log_reader(serverlog)
     start = time.monotonic()
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.bind(("127.0.0.1", 5888))
-        spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND="127.0.0.1", OVERMATCH_CAPTURE=str(ONE_SKY), OVERMATCH_SERVER_STATS_S="1", OVERMATCH_BOT=str(args.tanks-client_count), **dict(args.server_env)))
+        require_free_port()
+        spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND=ENDPOINT[0], OVERMATCH_CAPTURE=str(ONE_SKY), OVERMATCH_SERVER_STATS_S="1", OVERMATCH_BOT=str(args.tanks-client_count), **dict(args.server_env)))
         admit_server(read, children, start + args.startup_grace)
-        clients = [spawn("overmatch", out / f"client{i}.log", dict(OVERMATCH_SERVER=address, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / f"client{i}-frames.jsonl"))) for i, script in enumerate(scripts)]
+        clients = [spawn("overmatch", out / f"client{i}.log", dict(OVERMATCH_SERVER="%s:%d" % ENDPOINT, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / f"client{i}-frames.jsonl"))) for i, script in enumerate(scripts)]
         deadline = start + 2 * args.startup_grace + args.duration
         while True:
             if any(c.poll() is not None for c in children):
@@ -424,7 +442,7 @@ def run_match(args, out, recipe):
                 windows = complete_windows(rows, recipe, args.duration, client_count)
                 if windows:
                     (out / "rows.json").write_text(json.dumps(rows, indent=2) + "\n")
-                    counts = match_counts(windows)
+                    counts = dict(map=ground.played().name, map_digest=ground.digest(text), **match_counts(windows))
                     trace = match_tick_summary(rows, recipe)
                     if args.replication_trace:
                         trace["replication_windows"] = replication_windows(text)
@@ -461,23 +479,23 @@ CONTACTS = dict(Governed={"minimum_fraction", "runup_margin"}, Held={"speed_m_s"
                 Rest={"gap_m", "at_most_m_s"})
 
 
-def ram_recipes(path, only=None):
-    """A pass file's server recipes by contact name, in the file's order: operator route choices and
-    one or more named contacts, each a way the hull meets the instance. The server derives speed
-    and run-up from its admitted tank data and admits each recipe's domains (src/net/ram.rs,
-    Recipe); `only` selects one contact by name."""
+def ram_pass(path):
+    """A pass file, read: the kind of construction, the line that meets it (words of
+    scripts/perf/ground.py) and one or more named contacts, each a way the hull meets it. The server
+    derives speed and run-up from its admitted tank data and admits each contact's domains
+    (src/net/ram.rs, Recipe)."""
     value = json.loads(path.read_text())
-    keys = {"instance", "heading_deg", "lateral_m", "contacts", "approach_s", "deadline_s", "settle_s", "in_place_m"}
-    if not isinstance(value, dict) or set(value) != keys or not isinstance(value["instance"], str) or not value["instance"]:
-        raise ValueError(f"{path}: expected ram pass fields {sorted(keys)} and a nonempty instance")
+    keys = {"kind", "heading_deg", "side_m", "contacts", "approach_s", "deadline_s", "settle_s", "in_place_m"}
+    if not isinstance(value, dict) or set(value) != keys or not isinstance(value["kind"], str) or not value["kind"]:
+        raise ValueError(f"{path}: expected ram pass fields {sorted(keys)} and a nonempty kind")
     def number(v, what):
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        if not ground.number(v):
             raise ValueError(f"{path}: {what} must be finite")
-    for key in keys - {"instance", "in_place_m", "contacts"}:
+    for key in keys - {"kind", "in_place_m", "contacts"}:
         number(value[key], key)
     if any(value[k] <= 0 for k in ("approach_s", "deadline_s", "settle_s")) or value["settle_s"] >= value["deadline_s"]:
         raise ValueError(f"{path}: invalid ram timing domain")
-    contacts = value.pop("contacts")
+    contacts = value["contacts"]
     if not isinstance(contacts, dict) or not contacts:
         raise ValueError(f"{path}: contacts must name at least one contact")
     for name, contact in contacts.items():
@@ -486,9 +504,20 @@ def ram_recipes(path, only=None):
             raise ValueError(f"{path}: contacts.{name}: expected a lowercase name and one of " + ", ".join(f"{{{k}: {sorted(v)}}}" for k, v in CONTACTS.items()))
         for field, v in contact[kind].items():
             number(v, f"contacts.{name}.{kind}.{field}")
+    return value
+
+
+def ram_recipes(words, stage, only=None):
+    """A pass's server recipes by contact name, in its order, all of one construction brought onto
+    `stage`; `only` selects one contact by name."""
+    contacts = words["contacts"]
     if only is not None and only not in contacts:
-        raise ValueError(f"{path}: no contact named {only}; it states {sorted(contacts)}")
-    return {name: dict(value, contact=contact) for name, contact in contacts.items() if only in (None, name)}
+        raise ValueError(f"no contact named {only}; the pass states {sorted(contacts)}")
+    start, = stage.tanks_into(words["kind"], 1, RUN_UP_M, words["heading_deg"], words["side_m"],
+                              RUN_UP_M + words["deadline_s"] * GOVERNED_M_S)
+    route = dict(instance=start.target, heading_deg=start.heading_deg, lateral_m=words["side_m"],
+                 **{key: words[key] for key in ("approach_s", "deadline_s", "settle_s", "in_place_m")})
+    return {name: dict(route, contact=contact) for name, contact in contacts.items() if only in (None, name)}
 
 
 def run_lead_seconds():
@@ -795,6 +824,8 @@ def ram_summary(text, recipe):
     if last is None:
         return None
     plan, impact = last["plan"], last["impact"]
+    if plan and plan["runup_m"] > RUN_UP_M - ground.ENDS_M:
+        raise RuntimeError(f"the server planned a run-up of {plan['runup_m']:.0f} m, and level ground is kept for {RUN_UP_M} m")
     if impact:
         if plan is None:
             raise RuntimeError("impact without a plan")
@@ -859,13 +890,9 @@ def report_ram(result):
     print("MEASURED ram (shared physics; send outside fixed ticks): " + json.dumps(compact), flush=True)
 
 
-def run_ram(args, out, recipe):
+def run_ram(args, out, recipe, assets):
     """The same locked runner, with one real driving UDP client."""
-    import socket
-    address = "127.0.0.1:5888"
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OVERMATCH_", "SPIKE_"))}
-    env.update(OVERMATCH_UNATTENDED="1", OVERMATCH_WINDOW="headless",
-               NO_COLOR="1", OVERMATCH_RAM=json.dumps(recipe, separators=(",", ":")),
+    env = dict(local_env(assets), OVERMATCH_WINDOW="headless", OVERMATCH_RAM=json.dumps(recipe, separators=(",", ":")),
                OVERMATCH_BOT="0", OVERMATCH_SERVER_STATS_S="1")
     # DERIVED: the client outlives approach, observation and both admission watchdog spans.
     drive_window_s = recipe["approach_s"] + recipe["deadline_s"]
@@ -888,11 +915,10 @@ def run_ram(args, out, recipe):
         return child
     start = time.monotonic()
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.bind(("127.0.0.1", 5888))
-        spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND="127.0.0.1", OVERMATCH_CAPTURE=str(ONE_SKY), **dict(args.server_env)))
+        require_free_port()
+        spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND=ENDPOINT[0], OVERMATCH_CAPTURE=str(ONE_SKY), **dict(args.server_env)))
         admit_server(read, children, start + args.startup_grace)
-        client = dict(OVERMATCH_SERVER=address, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / "client-frames.jsonl"))
+        client = dict(OVERMATCH_SERVER="%s:%d" % ENDPOINT, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / "client-frames.jsonl"))
         if args.clip:
             # A hidden window renders the plan's frames; its paths resolve in the run's folder,
             # and the owner's graphics settings stay out of the comparison.
@@ -922,6 +948,7 @@ def run_ram(args, out, recipe):
                     # The release precedes the first captured tick; omit the writer's buffered tail.
                     duration = sum(t["dt_s"] for t in result["ticks"])
                     result["client_frames"] = capacity_frames(log, out / "client-frames.client.jsonl", duration)
+                    result.update(map=ground.played().name, map_digest=ground.digest(text))
                     result["capacity"] = capacity_verdict(ram_capacity_rows(result["rows"]), {"client": result["client_frames"]})
                     (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
                     report_ram(result)
@@ -1037,13 +1064,10 @@ def run(args, out):
     window = collections.deque()
     env = os.environ.copy()
     env.update(OVERMATCH_UNATTENDED="1", OVERMATCH_WINDOW="headless",
-               OVERMATCH_SERVER_BIND="127.0.0.1", OVERMATCH_BOT="0", OVERMATCH_DEBRIS_STRESS="off",
+               OVERMATCH_SERVER_BIND=ENDPOINT[0], OVERMATCH_BOT="0", OVERMATCH_DEBRIS_STRESS="off",
                OVERMATCH_SERVER_STATS_S=str(STATS_PERIOD_S), OVERMATCH_HE_STRESS=f"{args.bursts}:{args.period}",
                RUST_BACKTRACE="1")
-    # Refuse a busy port before the child can fail, without contacting another server.
-    import socket
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.bind(("127.0.0.1", 5888))
+    require_free_port()
     logpath = out / "server.log"
     start = time.monotonic()
     server = None
@@ -1122,9 +1146,9 @@ def main():
     parser.add_argument("--period", type=positive, default=1, help="simulation seconds between shots (default 1)")
     parser.add_argument("--sample", action="store_true", help="macOS sample during sustained slowdown, or after bursts if still real time")
     parser.add_argument("--out", type=Path, help="artifact directory; default tmp/collapse-<timestamp>")
-    parser.add_argument("--ram", type=Path, help="ram pass JSON: one instance and heading met at each of its named contacts")
+    parser.add_argument("--ram", type=Path, help="ram pass JSON: one kind of construction and the line that meets it, at each of its named contacts")
     parser.add_argument("--contact", help="--ram only: run this one of the pass's contacts, into --out; without it every contact runs in turn, each into --out/NAME")
-    parser.add_argument("--schedule", type=Path, help="real-match mode: JSON {events: [{at_s, instances}]} for the game's construction workload")
+    parser.add_argument("--schedule", type=Path, help="real-match mode: JSON {events: [{at_s, kind, count}]} for the game's construction workload")
     parser.add_argument("--tanks", type=count, help="total tanks, including bots and real links (owner workload: 30)")
     parser.add_argument("--clients", type=count, help="real window-less clients; remaining tanks are bots (default: all tanks)")
     parser.add_argument("--startup-grace", type=positive, default=90, help="admission and trailing-window watchdog seconds")
@@ -1153,8 +1177,9 @@ def main():
         parser.error("--ram is one client; incompatible with --schedule, --sample and --clients")
     if args.contact and not args.ram:
         parser.error("--contact names one of a --ram pass's contacts")
-    rams = ram_recipes(args.ram, args.contact) if args.ram else None
-    recipe = recipe_for(args.schedule, args.tanks) if args.schedule else None
+    stage = ground.Stage(ground.played()) if args.ram or args.schedule else None
+    rams = ram_recipes(ram_pass(args.ram), stage, args.contact) if args.ram else None
+    recipe = recipe_for(args.schedule, args.tanks, stage) if args.schedule else None
     if recipe and args.sample:
         parser.error("--sample belongs to the tankless diagnostic; match mode observes server windows")
     if args.server_env:
@@ -1173,6 +1198,7 @@ def main():
         if args.server_env:
             (out / "server-env.json").write_text(json.dumps(dict(args.server_env), indent=2) + "\n")
             print("server env (server only): " + " ".join(f"{k}={v}" for k, v in args.server_env), flush=True)
+        assets = ground.staged(stage.land, stage.files(), out / "game") if stage else None
         if rams:
             # One run is one folder; a failed contact does not cost the pass its others.
             failed = []
@@ -1180,7 +1206,7 @@ def main():
                 folder = out if len(rams) == 1 else out / name
                 folder.mkdir(exist_ok=True)
                 try:
-                    run_ram(args, folder, one)
+                    run_ram(args, folder, one, assets)
                 except RuntimeError as error:
                     if len(rams) == 1:
                         raise
@@ -1189,7 +1215,7 @@ def main():
             if failed:
                 raise RuntimeError(f"contacts failed: {failed}; logs under {out}")
         elif recipe:
-            run_match(args, out, recipe)
+            run_match(args, out, recipe, assets)
         else:
             run(args, out)
         return 0

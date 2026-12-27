@@ -1,7 +1,7 @@
 {
-  "instance": "village_hall_0001",
-  "heading_deg": -20.0,
-  "lateral_m": 3.0,
+  "kind": "hall_1",
+  "heading_deg": -90,
+  "side_m": 3,
   "contacts": {
     "rest": {"Rest": {"gap_m": 0.02, "at_most_m_s": 0.5}},
     "10kmh": {"Held": {"speed_m_s": 2.8, "within_m_s": 0.5, "runup_margin": 6.0}},

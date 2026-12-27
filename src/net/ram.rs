@@ -971,8 +971,9 @@ impl Census<'_, '_> {
     }
 }
 
-/// The recipe `collapse.py` hands the server for the shipped pass `scripts/perf/ram.json` at its
-/// contact `name`: the pass's fields with that one of its `contacts` as `contact`.
+/// A recipe as `collapse.py` hands the server for the shipped pass `scripts/perf/ram.json` at its
+/// contact `name`: the pass's fields, that one of its `contacts` as `contact`, and in place of the kind
+/// it names an instance, which a test sets where it needs one that stands.
 #[cfg(test)]
 fn shipped_recipe(name: &str) -> Recipe {
     let mut pass: Value = serde_json::from_str(include_str!("../../scripts/perf/ram.json"))
@@ -980,6 +981,10 @@ fn shipped_recipe(name: &str) -> Recipe {
     let fields = pass.as_object_mut().expect("a pass is an object");
     let mut contacts = fields.remove("contacts").expect("a pass states contacts");
     fields.insert("contact".into(), contacts[name].take());
+    let kind = fields.remove("kind").expect("a pass names a kind");
+    fields.insert("instance".into(), kind);
+    let side = fields.remove("side_m").expect("a pass states its line");
+    fields.insert("lateral_m".into(), side);
     Recipe::parse(&pass.to_string()).expect("the shipped pass makes an admitted recipe")
 }
 

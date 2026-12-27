@@ -55,9 +55,18 @@ grade still in place (every corner within the recipe's `in_place_m`, a labelled 
 volume-weighted displacement of what still stands on a body, the opening in `plan.panel` (the
 component the approaching tank meets first, chosen before play), and the largest loose piece.
 
-A ram pass file (`ram*.json`) is one instance met on one line, at each of its named `contacts`.
-`heading_deg` turns the approach from `-Z` toward `-X`; `lateral_m` moves the line to the heading's
-right of the instance's origin. A contact is one of three (`src/net/ram.rs`, `Contact`):
+A run brings its own houses. A schedule or a pass names a kind of construction
+(`assets/constructions/`), how many, and for a pass the line that meets it; the runner finds the
+ground in the played map's data (`scripts/perf/ground.py`: free, firm, level, never uphill), stands
+them there in a copy of the map under `--out/game`, adding them and taking nothing away, and starts the
+server and its clients on that copy. A map without such ground is refused, naming the length, width
+and count it lacks. A price holds only for the map it was taken on: each result carries the copy's
+name and digest, and numbers of two digests are not compared.
+
+A ram pass file (`ram*.json`) is one `kind` met on one line, at each of its named `contacts`.
+`heading_deg` is in the construction's own frame: 0 drives along its `-Z`, and a positive one turns
+toward `-X`; `side_m` moves the line to the heading's right of the construction's origin.
+A contact is one of three (`src/net/ram.rs`, `Contact`):
 
 - `{"Governed": {"minimum_fraction", "runup_margin"}}`: full throttle to governed speed, admitted
   at that fraction of it or over.
@@ -76,41 +85,33 @@ the ideal distance to the contact's speed for terrain and rolling losses; below 
 overstates the distance, which only lengthens the approach. `--contact NAME` runs one contact
 into `--out`; without it every contact runs in turn, each into `--out/NAME`.
 
-The proving ground is a row of plain walls on kalinovo's level ground, each a construction of its
-own (`tools/constructions/wall_*.wall.ron`):
+The passes:
 
-| instance | at (x, z) | what | passes (the hull's travel) |
-|---|---|---|---|
-| `wall_brick_0001` | (25, -50) | one-brick leaf, 8 m × 2.7 m, the reference | `ram-wall-brick` (north) |
-| `wall_brick_fine_0001` | (75, -50) | the reference at a 0.15 m cell | `ram-wall-fine` (north) |
-| `wall_boards_0001` | (100, -50) | boards on posts over a brick plinth, 8 m | `ram-wall-boards` (north, meeting the posts' side) |
+| pass | what it meets |
+|---|---|
+| `ram` | a village house end-on, through its gable |
+| `ram-house-face` | the house through a long wall |
+| `ram-hall-wall` | the village hall's west long wall at its middle, between the cross walls |
+| `ram-hall-junction` | the same wall where a cross wall meets it, `side_m` 3 |
+| `ram-hall-gable` | the hall's gable at the doorway |
+| `ram-wall-brick` | a plain one-brick leaf, 8 m × 2.7 m, the reference |
+| `ram-wall-fine` | the reference at a 0.15 m cell |
+| `ram-wall-boards` | boards on posts over a brick plinth, 8 m, meeting the posts' side |
+| `ram-tree` | a tree's trunk |
 
-The walls stand 25 m apart or more, so a pass through one leaves its neighbours alone. Ground under each footprint lies within 0.16 m (MEASURED from `terrain_height.png`).
-The ground falls gently northward: a northbound approach descends 4 to 7 m over its 198 m (DERIVED
-from `terrain_height.png`) and meets its wall at governed speed. Southbound it climbs, and the hull
-falls short of admission (DERIVED: 91 % of governed speed), so the walls are met northbound.
+The plain walls are constructions of their own (`tools/constructions/wall_*.wall.ron`). Three passes
+state a fact of the run beside the route:
 
-Two passes state a fact of the run beside the route:
-
-- `ram-fir.json` lays its line 1.035 m off the target. The planner finds the met face by rays from
+- `ram-tree.json` lays its line 1.035 m off the trunk. The planner finds the met face by rays from
   the hull's collision points, none of which leads on the centre line, so a trunk is laid on the
-  line of the point that does (MEASURED: the reference wall's `plan.panel.at`; backlog dev-22). The
+  line of the point that does (MEASURED: the reference wall's `plan.panel.at`; backlog net-12). The
   scripted driver does not steer: over a 137 m run-up the hull drifted 1.2 m to its left (MEASURED,
   one run).
+- `ram-tree.json` admits its contact from rest up to 1.0 m/s: the trunk's round face stands
+  further from the hull's point than the ray's entry, and the hull met it at 0.54 m/s.
 - `ram-wall-boards.json` stands the hull 0.1 m short for its contact from rest and admits it up
   to 1.0 m/s: at the others' 0.02 m its lowest point met the plinth as it settled, before the
   capture's first row.
-- `ram-fir.json` admits its contact from rest up to 1.0 m/s: the trunk's round face stands
-  further from the hull's point than the ray's entry, and the hull met it at 0.54 m/s.
-
-Beside them: `ram.json` (the village house `house_0001` end-on through its gable),
-`ram-house-face.json` (another village house, `house_0046` at (152, -296), through a long wall:
-`house_0001`'s long walls are reached only up a 2.7 m climb, on which the hull met the wall at
-88 % of governed speed under a margin of 3, MEASURED, one local run, or from beyond a 12 m drop),
-`ram-hall-wall.json` (the village hall's west long wall at its middle, between the cross walls),
-`ram-hall-junction.json` (the same wall where the north cross wall meets it, `lateral_m` 3),
-`ram-hall-gable.json` (its north gable at the doorway) and `ram-fir.json` (`fir_a_0144`, standing
-clear at (340, -342)).
 
 `scripts/perf/proving.py OUT` runs every shipped pass at every contact, one run each
 into `OUT/PASS/CONTACT`, and writes `OUT/table.md`; it waits while another lane's local run holds

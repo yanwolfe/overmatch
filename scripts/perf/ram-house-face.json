@@ -1,7 +1,7 @@
 {
-  "instance": "house_0046",
-  "heading_deg": -112.822,
-  "lateral_m": 0.0,
+  "kind": "house_1",
+  "heading_deg": 90,
+  "side_m": 0,
   "contacts": {
     "rest": {"Rest": {"gap_m": 0.02, "at_most_m_s": 0.5}},
     "10kmh": {"Held": {"speed_m_s": 2.8, "within_m_s": 0.5, "runup_margin": 6.0}},
