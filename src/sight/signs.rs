@@ -684,11 +684,11 @@ pub(super) mod tests {
         }
     }
 
-    /// The gun's mark is struck out by what stands between the muzzle and the place the player sees,
-    /// and by nothing else, however the hull rocks the gun while it counts as laid: not by a plain,
-    /// nor by a rise the round flies over, nor by what stands just before the place. Mutants: a ray
-    /// along the drawn bore; the straight line; the sky's place given a round's arc; a way from the
-    /// lens, or from a muzzle that is past the wall; the whole way looked along.
+    /// The gun's mark is struck out by what stands between the gun's pivot and the place the player
+    /// sees, and by nothing else, however the hull rocks the gun while it counts as laid: not by a
+    /// plain, nor by a rise the round flies over, nor by what stands just before the place. Mutants: a
+    /// ray along the drawn bore; the straight line; the sky's place given a round's arc; a way from
+    /// the lens, or from a muzzle that is past the wall; the whole way looked along.
     #[test]
     fn only_what_stands_in_the_rounds_way_blocks_a_rocking_gun() {
         /// A wall across the way, `at` metres off and `top` high, from `left` metres on to the right.
@@ -722,7 +722,7 @@ pub(super) mod tests {
                     (place.y < wall.top && place.x > wall.left).then_some(met)
                 });
                 (wall.into_iter().chain([ground]))
-                    .filter(|&met| met > 0.0)
+                    .filter(|&met| met >= 0.0)
                     .fold(max_m, f32::min)
             })
         };

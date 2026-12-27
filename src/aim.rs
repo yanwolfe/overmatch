@@ -35,13 +35,14 @@ pub(crate) static AIM_LIMIT: LazyLock<f32> =
 
 /// Distance along an aim ray to the first surface a shell would meet: terrain and scenery on the
 /// `Terrain | Armor` mask the live shell marches against (`ballistics::integrate_projectiles`), and
-/// every tank's armour volumes from its armour set posed live ([`LiveArmour`]), so the signs predict
-/// the shell's truth, tanks included. `own` tank's set is excluded: every aim ray legitimately
-/// starts inside or behind its armour (the optic resolve at the lens inside the mantlet, the
-/// third-person pick behind own turret, the round's way from the gun's pivot inside the turret), and a self-hit would weld the aim to the tank itself. Falls back to
-/// `max` on a miss (sky / above the horizon); the CAST itself is clamped to
-/// [`crate::world::VIEW_CAST_MAX_M`] — nothing exists between the world diagonal and [`MAX_RANGE`]
-/// for a ray to hit, so behavior is identical at a fraction of the parry traversal.
+/// every tank's armour volumes from its armour set posed live ([`LiveArmour`]), so the signs
+/// predict the shell's truth, tanks included. `own` tank's set is excluded: every aim ray
+/// legitimately starts inside or behind its armour (the optic resolve at the lens inside the
+/// mantlet, the third-person pick behind own turret, the round's way from the gun's pivot inside
+/// the turret), and a self-hit would weld the aim to the tank itself. Falls back to `max` on a miss
+/// (sky / above the horizon); the CAST itself is clamped to [`crate::world::VIEW_CAST_MAX_M`] —
+/// nothing exists between the world diagonal and [`MAX_RANGE`] for a ray to hit, so behavior is
+/// identical at a fraction of the parry traversal.
 pub(crate) fn aim_distance(
     spatial: &SpatialQuery,
     armour: &LiveArmour,
