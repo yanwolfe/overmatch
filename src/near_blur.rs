@@ -42,7 +42,7 @@ use bevy::render::view::{Msaa, ViewTarget, ViewUniform, ViewUniformOffset, ViewU
 use bevy::render::{GpuResourceAppExt, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
 
-use crate::render_scale::{ready_pipeline, render_scale_upscale};
+use crate::render_scale::{Upscale, ready_pipeline};
 
 const SHADER_PATH: &str = "shaders/near_blur.wesl";
 
@@ -88,7 +88,7 @@ pub(crate) fn plugin(app: &mut App) {
             Core3d,
             soften
                 .in_set(Core3dSystems::EarlyPostProcess)
-                .before(render_scale_upscale),
+                .before(Upscale),
         );
 }
 
