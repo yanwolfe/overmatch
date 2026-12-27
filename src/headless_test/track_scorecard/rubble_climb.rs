@@ -1833,7 +1833,7 @@ impl Shortfall {
         for (k, touched) in Self::TOUCHED.into_iter().enumerate() {
             let column = |of: usize| ticks.iter().map(move |tick| tick[k][of]);
             line[touched] = json!({
-                "sum_ns": [0, 1, 2].map(|of| short(column(of).sum(), 1)),
+                "sum_ns": ([0, 1, 2].map(|of| short(column(of).sum(), 1))),
                 "missing_max_ns": short(column(1).fold(0.0, f32::max), 1),
                 "per_tick_ns": (ticks.iter())
                     .map(|tick| tick[k].map(|x| short(x, 1)))
