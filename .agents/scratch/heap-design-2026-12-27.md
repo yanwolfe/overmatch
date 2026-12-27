@@ -14,7 +14,7 @@ Subject: the game's rubble, game state only. READ: in source. MEASURED: from gam
 7. At first only the tracks feel the brick, so the hull may dip up to about 10 cm into a mound it straddles. On the page, straight over the middle, it did so by at most 6 cm, for 0.6 s in ten passes.
 8. Between the whole pieces and the brick lie half-size pieces, each player's own: the tank knocks them about, and they never hold it. About 90 lie on the page's heap.
 9. A wheel weighs what it weighs and pushes a piece as hard as the piece pushes it, so a piece shoved into the track is pressed down or aside instead of throwing the wheel up. The game's drawn wheels have a milder form of that leap; its driving does not.
-10. A wall piece comes apart along its mortar: it cracks under the load, clumps of bricks fall and collide, and small brick runs out under them onto a bed that was settled before play.
+10. A wall piece comes apart along its mortar: it cracks under the load, clumps of bricks fall and collide, and bricks, halves, shards and chips run out under them, with fine brick in the gaps.
 11. We can measure both doubts from one run before building anything.
 
 ## The choice
@@ -92,8 +92,8 @@ What follows: no brick rises above the piece it came from, so no crush throws a 
 
 - `present_record` applies the entry at the shared cursor: the chunk's mesh gives way to its clumps and half-size pieces, its small brick falls and the surface rises in one frame.
 - Drawn belts and wheels, loose bricks, the free camera's ground stop and the aim ray read ground plus fill through the same functions.
-- The bed's largest bits reach the carrying surface; under them one skin a tile, 9 cm lower (MEASURED from the bed), is the fine stuff. Nothing but pieces, clumps and bits is drawn above what carries.
-- **Cost:** the bed's bits as instances of 38 shapes, in place of today's bricks (at most 8,192), and one mesh a tile, rebuilt only on a crush: 0.1 to 0.2 ms on a GTX 1650 (GUESS).
+- The small brick is cut out of a block settled before play ("How a piece comes apart", 6): a bit stands out of the carrying surface by at most 1.5 cm and 0.42 of its own radius. The fine stuff is one skin a tile, 8 to 16 cm lower, 4.5 cm where a track has rolled (GUESS, by eye).
+- **Cost:** the bits as instances of 93 shapes, 6,600 on the page's heap after one pass and 9,900 after three, a quarter of them crumbs (MEASURED; today's bricks: at most 8,192), and one mesh a tile, rebuilt only on a crush: 0.1 to 0.2 ms on a GTX 1650 (GUESS).
 
 ## How the running gear meets pieces and brick
 
@@ -137,28 +137,36 @@ Drawn on each player's machine from `Event::Crushed` and the surface. Nothing he
 3. **Clumps** are small rigid bodies with real contact with each other, the pieces, the drawn belts and the hull. They push nothing but each other. One that gets nowhere for a quarter second is at rest and costs nothing until something moves it.
 4. **Loose brick holds a clump up to what it bears, and does not spring back:** what is pressed in stays in.
 5. **Caught, it is crushed.** A clump the running gear closes on by 5 cm for 0.08 s, or a wall piece or half-size piece by 4 cm for 1.6 s, is brick from then on: the half-size pieces' law and numbers.
-6. **The bed.** The small brick of the pour is one patch of 696 bits, settled with real contact before play and repeated over the surface. In play a bit only falls from the broken piece to its place, in the time a fall and a run-out over brick take.
+6. **The small brick** is cut out of one block, 2.25 m square and 86 cm deep, of broken brick of every size at once, settled with real contact before play and repeated over the heap. The carrying surface cuts through the block, and what reaches it is drawn where it lay. So bits lie on each other and not through each other, on a slope and at the foot too, and one that stays in sight as the brick rises has not moved. In play a bit only falls from the broken piece to its place, in the time a fall and a run-out over brick take.
+7. **The fine stuff** fills the gaps, gathers in patches, runs out thin at the foot, and comes to a place only after the brick has. A track presses bits level by up to 2 cm; what stands out further is broken and gone.
 
-**Known before play:** the cuts of each piece into clumps and half-size parts, and the settled bed. **Live:** the clumps, for a second or two after each break, and only near the tank.
+**Known before play:** the cuts of each piece into clumps and half-size parts, and the settled block. **Live:** the clumps, for a second or two after each break, and only near the tank.
 
-| MEASURED on the page, one heap | Single bricks (what lost) | Chosen |
-|---|---|---|
-| Drawn bits more than 2 cm inside something else after a pass | 4,462 of 4,722 | 82 to 104 of about 2,000; after three passes 59 to 76 of about 2,500 |
-| Triangles a frame, mean, by the track | 1.29 million | 0.80 million |
-| A frame, Mac busy with other work: middle, one in ten over | 13.6, 19.5 ms | 17.2, 22.8 ms |
+| Seen between the wall pieces, clumps and half-size pieces | Thin patch (what lost) | Every size (chosen) | More fine brick (offered) |
+|---|---|---|---|
+| Bare fine stuff, by the track / from the side / 18 m | 52 / 42 / 49 % | 29 / 22 / 33 % | 49 / 43 / 47 % |
+| By the track: whole bricks and clumps, halves, shards, chips, crumbs | 8, 9, 19, 9, 4 % | 10, 17, 15, 25, 4 % | 5, 12, 10, 19, 4 % |
+| Bits over 2 cm inside something else, after one pass / three | 5.8 / 3.0 % | 2.3 / 1.7 % | 2.4 / 1.7 % |
+| Different shapes in sight | 37 | 89 | 89 |
+| Longest side, smallest tenth / middle / largest tenth | 3.5, 6, 14 cm | 2.7, 6, 11 cm | 2.5, 6, 11 cm |
+| Triangles a frame, mean over three passes by the track | 0.85 million | 1.51 million | not timed |
+| A frame: middle, one in ten over | 10.3, 12 ms | 11.1, 13 ms | not timed |
+
+All MEASURED on the page, one heap, first pass unless said. Shares are counted pixel by pixel. As shares of everything in sight, wall pieces included, the fine stuff is 11 / 7 / 12 % in the thin patch and 8 / 5 / 10 % now. The aim came from photographs of pulled-down brick houses (counted under a grid of about 50 points): over 12 cm 20 to 27 %, 6 to 12 cm about 20 %, 2 to 6 cm 30 to 40 %, finer 10 to 28 %.
 
 - 85 pieces make 1,560 clumps, 18 a piece, 0.3 to 34 kg, mean 14. At most 166 lie on the heap and 154 move at once, 34 on average.
 - Eight seconds after the tank has stopped beyond the heap, 3 or 4 of about 145 clumps still shake by over a centimetre a second. After 12 s 2 to 3 are still awake.
 - A clump passes through the belt or a wheel for moments: about 3 clump-seconds a pass over 5 cm deep in a wheel, none over 0.3 s, on the hidden inner side.
 - Nothing at rest hangs in the air, and nothing is drawn that the page does not own (counted after one, three and five passes, three starts). Up to three clumps rest with their middle 4 to 14 cm outside the corners they stand on.
 
-**What lost**, to be confirmed by the owner's eye; the page still offers all four
+**What lost.** The page offers the chosen mix, one with more fine brick, and the thin patch.
 
-- *Single bricks at once:* perfect boxes that lie through each other, since a brick placed on a height surface knows no neighbour.
+- *A thin patch of settled bits laid over the mound* (the owner: "it turned to soup"): one layer, bent to the slope. Large bits do not bend, so they were left out on the sides and at the foot, and the smooth skin under them was most of what one saw.
+- *Single bricks at once:* perfect boxes that lie through each other (4,462 of 4,722 by more than 2 cm), since a brick placed on a height surface knows no neighbour.
 - *All of it played back:* the clumps' fall worked out before play for a piece lying flat. Cheapest, and true on flat ground, but in a heap a piece lies at any angle on others: 421 of its 1,573 bits end more than 2 cm inside something.
 - *Clumps over painted brick:* the clumps fall well, but between them the brick is a picture on a slope, and shows it close by.
 
-**The game would need:** the clump cuts beside the half-size cuts, and one bed patch a material, both from the asset build; the clumps in the same small solver as the half-size pieces rather than a second one (the page uses a full physics world for them); a cap on how many move, and coarser clumps further off. In the game: 0.2 to 1 ms a frame while a tank works a heap (GUESS).
+**The game would need:** the clump cuts beside the half-size cuts, and one settled block a material (12,156 bits, 0.35 MB on the page), both from the asset build; the clumps in the same small solver as the half-size pieces rather than a second one (the page uses a full physics world for them); a cap on how many move, and coarser clumps further off. In the game: 0.2 to 1 ms a frame while a tank works a heap (GUESS).
 
 ## The middle layer: half-size pieces
 
@@ -167,7 +175,7 @@ Two to four from one whole piece, made on each player's machine when it breaks. 
 **Laws**
 
 1. **One way.** They read what is drawn: the brick's surface, the whole pieces, the belts, the hull. Nothing reads them, so they cannot carry, lift, stop or slow a tank or change the surface.
-2. **Born** from `Event::Crushed`, where the whole piece was and moving as it moved. The cuts are made before play. No bed is drawn where one lies.
+2. **Born** from `Event::Crushed`, where the whole piece was and moving as it moved. The cuts are made before play. No small brick is drawn where one lies.
 3. **Knocked.** Each is a small rigid body. What it is found inside puts it out, and drags it along by friction. The soles and side edges of the shoes are tried against its faces as well as its corners against the tank: a flat face has no corner to be caught by, and without this the track cut through them. It leaves no faster than what struck it, but for the bounce; a whole piece shoves it no harder than the tank goes.
 4. **Under a track** it goes down into the brick or is squeezed out sideways, as loose bricks are today (READ: `crumbs/motion.rs`). With no way out for 0.08 s it breaks into brick; pinned under a whole piece, after 1.6 s.
 5. **On brick.** Brick running out of a breaking piece takes along what lies on it. Brick rising round one leaves it where it is, and brick rising over one hides it.
@@ -218,7 +226,7 @@ Two to four from one whole piece, made on each player's machine when it breaks. 
    - Under 5 cm of mean height in the lanes after the first crossing: not worth building.
    - Hull or end wheels over 11 cm inside the fill (what November's best arm left) for over half a second: the hull's force comes before step 2. It is November's bounded pressure, `F = A · min(k_f·e + c·v, p_y)`, never a rigid contact. The recorded tank did not ride the brick, so a fail here is confirmed in step 1.
 1. **Server arm:** the pour and the belts, no wire or drawing. Five passes, three nudged starts, against today. Refuted by: a drop over 15 cm at a flat 0.25 m chunk; upward peaks above today's; a tank standing at throttle over 4 s; a mean tick 0.3 ms worse.
-2. **Wire, drawn belts and wheels, the bed.** The drawn wheel follows what the belt bears on, not the highest piece under it. The owner drives it here.
+2. **Wire, drawn belts and wheels, the small brick.** The drawn wheel follows what the belt bears on, not the highest piece under it. The owner drives it here.
 3. **Pieces, rounds, camera and aim;** then the look.
 4. **The half-size pieces and the clumps,** one solver for both, once the surface, the belts and the bricks are drawn from it. Refuted by over 0.5 ms a frame at one heap on a GTX 1650's machine (GUESS), or by the owner's eye.
 
@@ -228,6 +236,7 @@ Tests, each naming what a mutant breaks: a pour adds exactly `k·V` of free room
 
 - **High in a heap** (the weak spot above). Real bricks would partly stay on the slab below; a height map cannot hold them there.
 - **It is less calm than today**, since the heap is still there to climb: the hull's worst upward jolt is 14 to 15 m/s² against 6 to 13 with today's rule and the same wheels (page, 8 km/h, three starts). Step 1 measures it in the game.
+- **The small brick seen close.** The block repeats every 2.25 m; half-size and wall pieces hide that on the page, a bare mound might show it. The fine stuff is a painted surface with some real grit on it.
 - **Clumps through the track.** Belts and wheels push the clumps, but one caught between them and a wall piece passes through for up to 0.3 s before it is crushed.
 - **The page's running gear is not the game's.** The game carries a tank on its belts' sampled surface and has no wheel bodies, so the page's wheel numbers say how the law behaves, not what the game will measure.
 - **It never gives.** No rut, no berm, nothing scraped by a pivot.
