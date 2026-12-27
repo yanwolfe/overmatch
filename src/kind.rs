@@ -23,7 +23,9 @@ use crate::damage_cam::wire::ShotVocabulary;
 use crate::geometry_lod::certificate::{CertifiedModel, TrioMember, certified, member_path};
 use crate::rounds::RoundRegistry;
 use crate::spec::TankSpec;
-use crate::spec::versions::{Parts, Version};
+use crate::spec::versions::Parts;
+#[cfg(any(feature = "dev_ui", test))]
+use crate::spec::versions::Version;
 use crate::substances::SubstanceRegistry;
 use crate::tank::Body;
 use crate::tank::shell_load::ShellLoad;
