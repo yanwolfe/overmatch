@@ -123,8 +123,8 @@ def tick_diff(now: int, then: int) -> int:
 
 
 def analyze(cmeta: dict, crows: list[dict], smeta: dict, srows: list[dict]) -> dict:
-    interval = tick_seconds(smeta, error=TraceInputError)
-    if tick_seconds(cmeta, error=TraceInputError) != interval:
+    interval = tick_seconds(smeta, "server trace", error=TraceInputError)
+    if tick_seconds(cmeta, "client trace", error=TraceInputError) != interval:
         raise TraceInputError("trace metadata must carry matching tick_hz")
     hz = 1 / interval
     # --- index every row by shot key -----------------------------------------------------

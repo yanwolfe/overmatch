@@ -129,8 +129,9 @@ def analyze_fire(out):
     fires = [r for r in jsonl(out / "server-shots.server.jsonl") if r["k"] == "fire"]
     if not fires:
         raise RuntimeError("the server recorded no fire")
-    server_rows = jsonl(out / "server-ticks.server.jsonl")
-    hz = 1 / trace_step(server_rows)
+    server_trace = out / "server-ticks.server.jsonl"
+    server_rows = jsonl(server_trace)
+    hz = 1 / trace_step(server_rows, server_trace)
     tanks = server_bores(server_rows)
     first = fires[0]
     # The shooter's server root: the one whose bore before the fire tick is the fired bore.
@@ -299,8 +300,9 @@ def oscillation(series, window_s):
 
 
 def analyze_pivot(out):
-    server_rows = jsonl(out / "server-ticks.server.jsonl")
-    hz = 1 / trace_step(server_rows)
+    server_trace = out / "server-ticks.server.jsonl"
+    server_rows = jsonl(server_trace)
+    hz = 1 / trace_step(server_rows, server_trace)
     tanks = server_bores(server_rows)
     # The pivoting root: the one whose hull turns furthest.
     def turned(rows):
