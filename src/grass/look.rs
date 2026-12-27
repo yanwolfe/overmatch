@@ -24,7 +24,7 @@ pub(super) const FEW_STRIPS: u32 = 3;
 /// Resolution: a strip is never narrower than this share of the picture's height, 2.7 pixels on LOW's 1,080
 /// lines: a narrower one breaks up and crawls.
 const LEAST_WIDTH: f32 = 0.0025;
-/// Resolution: metres that a full height stands for in a tuft's record, 0.03 mm a step.
+/// Resolution: metres that a full height stands for in a tuft's record, 8 mm a step.
 pub(super) const TALLEST_M: u8 = 2;
 
 /// The look of straw, one for every map.

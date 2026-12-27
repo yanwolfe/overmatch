@@ -36,6 +36,58 @@ struct StrawLanes {
     full: vec4<f32>,
 }
 
+const TURN: f32 = 6.2831853;
+
+fn toward(angle: f32) -> vec2<f32> {
+    return vec2(cos(angle), sin(angle));
+}
+
+// One tuft, as `table::Tuft` packs it.
+struct Tuft {
+    // Two 16-bit shares: its place on its tile and half a tile to each side, x and z.
+    place: u32,
+    // The height of the ground under it, m.
+    ground_m: f32,
+    // Four bytes: the ground's climb to the east and to the south, over the steepest, the tone of the ground
+    // over 255, and the way the straw lies, in turns from +X toward +Z.
+    lie: u32,
+    // Two bytes: its height, over the tallest, and how full the picture's channel of its sort is there. Then
+    // a 16-bit share: its rank.
+    grows: u32,
+}
+
+// What a tuft's record says.
+struct Growing {
+    // From its tile's lowest corner, m; y: the height of the ground, world.
+    at: vec3<f32>,
+    // Rise over run, to the east and to the south.
+    climb: vec2<f32>,
+    // The picture's, 1 its mean ground's.
+    tone: f32,
+    // The way the straw lies, a unit vector of world XZ.
+    lay: vec2<f32>,
+    // m.
+    height: f32,
+    share: f32,
+    rank: f32,
+}
+
+// `tuft` read by the scales it is packed by: the metres of a tile, the tallest tuft's and the steepest climb.
+fn unpacked(tuft: Tuft, tile_m: f32, tallest_m: f32, steepest: f32) -> Growing {
+    let place = (2.0 * unpack2x16unorm(tuft.place) - 0.5) * tile_m;
+    let lie = unpack4x8unorm(tuft.lie);
+    let grows = unpack4x8unorm(tuft.grows);
+    return Growing(
+        vec3(place.x, tuft.ground_m, place.y),
+        unpack4x8snorm(tuft.lie).xy * steepest,
+        lie.z * 255.0 / 128.0,
+        toward(TURN * lie.w),
+        grows.x * tallest_m,
+        grows.y,
+        unpack2x16unorm(tuft.grows).y,
+    );
+}
+
 // How far the tufts of `thinning` have given way for good at `d` metres, 0..1.
 fn ending(thinning: vec4<f32>, d: f32) -> f32 {
     return saturate((d - thinning.y) * thinning.z);

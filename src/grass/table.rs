@@ -113,7 +113,7 @@ impl Pile {
     }
 }
 
-/// One tuft, as `tuft_mesh.wesl`'s `Tuft` reads it.
+/// One tuft, as `straw.wesl`'s `Tuft` reads it.
 struct Tuft {
     place: u32,
     ground_m: f32,
@@ -138,6 +138,8 @@ struct Placed {
     at: Vec3,
     height_m: f32,
     lie: u32,
+    /// How full the picture's channel of its sort is where it grows.
+    share: u8,
 }
 
 /// What the table is made from.
@@ -251,15 +253,16 @@ impl Land<'_> {
             snorm8(climb.x / f32::from(STEEPEST)),
             snorm8(climb.y / f32::from(STEEPEST)),
             tone,
-            (self.look.lay.turns(middle) * 255.0).round() as u8,
+            unorm8(self.look.lay.turns(middle)),
         ]);
-        let place = |rng: &mut ViewRng, at: Vec2, height_m: f32| {
+        let place = |rng: &mut ViewRng, at: Vec2, height_m: f32, share: u8| {
             let grows = grown(self.lanes, self.ground.weights_at(at));
             let stands = self.grid.contains_xz(at.x, at.y) && rng.next_f32() < grows;
             stands.then(|| Placed {
                 at: Vec3::new(at.x, self.grid.height_at(at.x, at.y), at.y),
                 height_m,
                 lie,
+                share,
             })
         };
         // Over a spot to each side, thickest in the middle: neighbours meet in a ramp, not at an edge.
@@ -277,7 +280,8 @@ impl Land<'_> {
             let out = rng.next_f32();
             let at = bunch + bunches.reach_m.0.0 * out * Vec2::from_angle(TAU * rng.next_f32());
             let gain = bunches.gain(out, rng.next_f32());
-            tall.extend(place(&mut rng, at, says.tall_m.0.0 * share(height) * gain));
+            let height_m = says.tall_m.0.0 * share(height) * gain;
+            tall.extend(place(&mut rng, at, height_m, tall_share));
         }
         for _ in 0..whole(
             says.short_per_m2.0.0 * share(short_share) * spot_m * spot_m,
@@ -285,7 +289,7 @@ impl Land<'_> {
         ) {
             let at = middle + astray(&mut rng);
             let height_m = rng.range(says.short_m.0.low, says.short_m.0.high);
-            short.extend(place(&mut rng, at, height_m));
+            short.extend(place(&mut rng, at, height_m, short_share));
         }
     }
 
@@ -317,15 +321,15 @@ impl Land<'_> {
             tallest_m = tallest_m.max(tuft.height_m);
             // From half a tile before the tile to half a tile past it.
             let local = (tuft.at.xz() - tile) / f32::from(TILE_M);
-            let place = 0.5 * local + 0.25;
+            let [x0, x1] = unorm16(0.5 * local.x + 0.25);
+            let [z0, z1] = unorm16(0.5 * local.y + 0.25);
+            let height = unorm8(tuft.height_m / f32::from(TALLEST_M));
+            let [rank0, rank1] = unorm16((i as f32 + 0.5) / count);
             let record = Tuft {
-                place: unorm16([place.x, place.y]),
+                place: u32::from_le_bytes([x0, x1, z0, z1]),
                 ground_m: tuft.at.y,
                 lie: tuft.lie,
-                grows: unorm16([
-                    tuft.height_m / f32::from(TALLEST_M),
-                    (i as f32 + 0.5) / count,
-                ]),
+                grows: u32::from_le_bytes([height, tuft.share, rank0, rank1]),
             };
             row.tufts.push(record.record());
         }
@@ -350,8 +354,10 @@ fn snorm8(share: f32) -> u8 {
     ((share.clamp(-1.0, 1.0) * 127.0).round() as i8).to_le_bytes()[0]
 }
 
-/// Two shares of 16 bits each, as the shader's `unpack2x16unorm` reads them.
-fn unorm16(shares: [f32; 2]) -> u32 {
-    let [low, high] = shares.map(|share| (share.clamp(0.0, 1.0) * 65535.0).round() as u32);
-    low | (high << 16)
+fn unorm8(share: f32) -> u8 {
+    (share.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+fn unorm16(share: f32) -> [u8; 2] {
+    ((share.clamp(0.0, 1.0) * 65535.0).round() as u16).to_le_bytes()
 }

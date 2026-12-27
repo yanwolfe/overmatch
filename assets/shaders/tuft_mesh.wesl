@@ -13,21 +13,9 @@ import bevy_pbr::render::{
 };
 import super::placed_mesh::placed_vertex;
 import super::straw::{
-    StrawLanes, chance, hidden, light_at, metres_along, pressed, standing, strip_albedo,
+    StrawLanes, TURN, Tuft, chance, hidden, light_at, metres_along, pressed, standing, strip_albedo, toward,
+    unpacked,
 };
-
-// One tuft, as `table::Tuft` packs it.
-struct Tuft {
-    // Two 16-bit shares: its place on its tile and half a tile to each side, x and z.
-    place: u32,
-    // The height of the ground under it, m.
-    ground_m: f32,
-    // Four bytes: the ground's climb to the east and to the south, over the steepest, the tone of the ground
-    // over 255, and the way the straw lies, in turns from +X toward +Z.
-    lie: u32,
-    // Two 16-bit shares: its height, over the tallest, and its rank.
-    grows: u32,
-}
 
 // The tufts of one sort on one tile, as `table::Pile` packs them: they follow each other in `tufts`.
 struct Pile {
@@ -49,7 +37,6 @@ struct TuftLanes {
 @group(MATERIAL_BIND_GROUP) @binding(103) var print_world_texture: texture_2d<f32>;
 @group(MATERIAL_BIND_GROUP) @binding(104) var print_world_sampler: sampler;
 
-const TURN: f32 = 6.2831853;
 // Resolution: how far (m) the foot of a strip stands in the ground, so that no gap shows under it.
 const SUNK_M: f32 = 0.02;
 // The numbers of chance that are a tuft's own, and those of each of its strips.
@@ -64,21 +51,12 @@ struct Corner {
     albedo: vec3<f32>,
 }
 
-fn toward(angle: f32) -> vec2<f32> {
-    return vec2(cos(angle), sin(angle));
-}
-
 // The corner `corner` (this file's head) of tuft `id`, on the tile whose lowest corner is `tile`.
 fn stood(id: u32, short: bool, corner: vec3<f32>, tile: vec2<f32>) -> Corner {
     let straw = lanes.straw;
-    let tuft = tufts[id];
-    let lie = unpack4x8snorm(tuft.lie);
-    let shares = unpack4x8unorm(tuft.lie);
-    let grows = unpack2x16unorm(tuft.grows);
-    let local = (2.0 * unpack2x16unorm(tuft.place) - 0.5) * f32(TUFT_TILE_M);
-    let ground = vec3(tile.x + local.x, tuft.ground_m, tile.y + local.y);
-    let climb = lie.xy * f32(TUFT_STEEPEST);
-    let up = normalize(vec3(-climb.x, 1.0, -climb.y));
+    let tuft = unpacked(tufts[id], f32(TUFT_TILE_M), f32(TUFT_TALLEST_M), f32(TUFT_STEEPEST));
+    let ground = tuft.at + vec3(tile.x, 0.0, tile.y);
+    let up = normalize(vec3(-tuft.climb.x, 1.0, -tuft.climb.y));
     let nothing = Corner(ground, up, vec3(0.0));
 
     let seed = id * SEEDS;
@@ -90,9 +68,8 @@ fn stood(id: u32, short: bool, corner: vec3<f32>, tile: vec2<f32>) -> Corner {
     // THE LAW OF THINNING, tuft by tuft: as the share that stands falls to its rank, it shrinks away.
     let off = distance(ground, view.world_position);
     let thinning = select(straw.tall, straw.short, short);
-    let rank = grows.y;
     let size = saturate(
-        (standing(thinning, off) - rank) / (straw.chance.y * rank + thinning.w));
+        (standing(thinning, off) - tuft.rank) / (straw.chance.y * tuft.rank + thinning.w));
     if size <= 0.0 {
         return nothing;
     }
@@ -102,20 +79,19 @@ fn stood(id: u32, short: bool, corner: vec3<f32>, tile: vec2<f32>) -> Corner {
     let lot = vec4(chance(own), chance(own + 1u), chance(own + 2u), chance(own + 3u));
     let bent = 1.0 - smoothstep(straw.detail.x, straw.detail.y, off);
     let few = smoothstep(straw.detail.z, straw.detail.w, off);
-    let tuft_m = grows.x * f32(TUFT_TALLEST_M);
-    var height = size * tuft_m * mix(straw.foot.z, straw.foot.w, lot.y);
+    var height = size * tuft.height * mix(straw.foot.z, straw.foot.w, lot.y);
     if strip >= u32(TUFT_FEW_STRIPS) {
         height *= 1.0 - few;
     }
 
     // A bunch, not a star: the feet stand side by side across the lay, and the strips fall with it, but one
     // in four against it. The tuft as a whole leans a way of its own.
-    let lay = toward(TURN * shares.w);
+    let lay = tuft.lay;
     let across = vec2(-lay.y, lay.x);
     let turn = straw.bend.w * (lot.x - 0.5) + select(0.0, 0.5 * TURN, strip % 4u == 3u);
     let whole = straw.lean.z * lay
         + straw.lean.w * chance(seed + 1u) * chance(seed + 2u) * toward(TURN * chance(seed + 3u));
-    let upright = straw.bend.x / max(tuft_m, straw.bend.x);
+    let upright = straw.bend.x / max(tuft.height, straw.bend.x);
     let lean = whole + upright * mix(straw.lean.x, straw.lean.y, lot.z * lot.z)
         * (cos(turn) * lay + sin(turn) * across);
     // Along the ground, so that a strip never leans into a slope.
@@ -123,7 +99,7 @@ fn stood(id: u32, short: bool, corner: vec3<f32>, tile: vec2<f32>) -> Corner {
     // The golden ratio spreads any number of feet evenly.
     let beside = mix(straw.foot.x, straw.foot.y, few)
         * (across * (fract(f32(strip) * 0.618034 + lot.y) - 0.5) + 0.5 * lay * (lot.w - 0.5));
-    let foot = ground + vec3(beside.x, dot(climb, beside), beside.y) - up * SUNK_M;
+    let foot = ground + vec3(beside.x, dot(tuft.climb, beside), beside.y) - up * SUNK_M;
 
     // A straight strip is the chord of the bent one, so only its middle moves as it straightens.
     let t = corner.y;
@@ -138,10 +114,10 @@ fn stood(id: u32, short: bool, corner: vec3<f32>, tile: vec2<f32>) -> Corner {
     let sideways = cross(falls + (1.0 - lost) * up, view.world_position - middle);
     let at = middle + 0.5 * width * corner.x * sideways / max(length(sideways), 1e-4);
 
-    let thick = select(straw.full.x, straw.full.z, short);
+    let thick = tuft.share * select(straw.full.x, straw.full.z, short);
     let eye = (view.world_position - ground) / max(off, 1e-4);
-    let closed = hidden(straw, thick, tuft_m, metres_along(eye, up));
-    let albedo = strip_albedo(straw, shares.z * 255.0 / 128.0, chance(own + 4u))
+    let closed = hidden(straw, thick, tuft.height, metres_along(eye, up));
+    let albedo = strip_albedo(straw, tuft.tone, chance(own + 4u))
         * light_at(straw, t, closed);
     return Corner(at, up, albedo);
 }

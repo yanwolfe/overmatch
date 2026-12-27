@@ -1,6 +1,6 @@
 use super::look::TALLEST_M;
 use super::look::tests::says;
-use super::table::TILE_M;
+use super::table::{STEEPEST, TILE_M};
 use super::*;
 use crate::headless_test::warm_up::{shown, warm};
 use crate::headless_test::{finish_plugins, headless_shell};
@@ -189,13 +189,14 @@ fn the_table_is_what_the_picture_says() {
             let mut rank_before = 0.0;
             let records = &tufts[pile.first as usize..][..pile.count as usize];
             for (i, &[place, ground_m, _, grows]) in records.iter().enumerate() {
-                // As `tuft_mesh.wesl` unpacks them.
-                let shares =
-                    |word: u32| Vec2::new((word & 0xffff) as f32, (word >> 16) as f32) / 65535.0;
+                // As `unpacked` reads them (`the_shader_reads_a_tuft_as_it_is_written`).
+                let share = |high: u32, low: u32| (high << 8 | low) as f32 / 65535.0;
+                let [x0, x1, z0, z1] = place.to_le_bytes().map(u32::from);
+                let [height, _, rank0, rank1] = grows.to_le_bytes().map(u32::from);
                 let tile = Vec2::splat(f32::from(TILE_M));
-                let at = pile.tile + (2.0 * shares(place) - 0.5) * tile;
-                let [height, rank] =
-                    (shares(grows) * Vec2::new(f32::from(TALLEST_M), 1.0)).to_array();
+                let at = pile.tile + (2.0 * Vec2::new(share(x1, x0), share(z1, z0)) - 0.5) * tile;
+                let height = height as f32 / 255.0 * f32::from(TALLEST_M);
+                let rank = share(rank1, rank0);
                 let stands = Vec3::new(at.x, f32::from_bits(ground_m), at.y);
 
                 assert!((stands.y - height_at(at)).abs() < 0.001, "{stands}");
@@ -211,7 +212,7 @@ fn the_table_is_what_the_picture_says() {
                     Sort::Tall => 1.5 * says.tall_m.0.0,
                     Sort::Short => says.short_m.0.high,
                 };
-                assert!(height > 0.0 && height < tallest_m + 0.001, "{height} m");
+                assert!(height > 0.0 && height < tallest_m + 0.004, "{height} m");
                 heights_m[sort] += height;
                 assert!(
                     rank_before < rank && rank < 1.0,
@@ -251,20 +252,119 @@ fn the_table_is_what_the_picture_says() {
     }
 }
 
-/// Neither the engine nor the compiler holds the shader to the records it is given. Mutant: two fields
+/// THE SHADER READS A TUFT AS IT IS WRITTEN: where it stands, how the ground climbs under it, the picture's tone
+/// and share, the way it lies, its height and its rank. The player relies on it: else straw floats, stands in
+/// rows or has another field's colour. Mutants: a scale, or the order of two parts, changed on one side.
+#[test]
+fn the_shader_reads_a_tuft_as_it_is_written() {
+    let look = Look::shipped();
+    let says = says();
+    let Table { tufts, piles } = Field::new(RowOrder::TowardPositiveZ).table(&look);
+    // A tile of tall straw and one of short, away from the edge, where the fixture's climb ends.
+    for (sort, tile, [least_m, tallest_m]) in [
+        (
+            Sort::Tall,
+            Vec2::new(-16.0, -16.0),
+            [look.bunches.gain(1.0, 0.0), look.bunches.gain(0.0, 1.0)]
+                .map(|gain| gain * says.tall_m.0.0),
+        ),
+        (
+            Sort::Short,
+            Vec2::new(-16.0, 8.0),
+            [says.short_m.0.low, says.short_m.0.high],
+        ),
+    ] {
+        let pile = (piles.all.iter())
+            .find(|pile| pile.sort == sort && pile.tile == tile)
+            .expect("the fixture grows straw there");
+        let records: Vec<String> = tufts[pile.first as usize..][..64]
+            .iter()
+            .map(|&[place, ground_m, lie, grows]| {
+                let ground_m = f32::from_bits(ground_m);
+                format!("Tuft({place}u, {ground_m:?}, {lie}u, {grows}u)")
+            })
+            .collect();
+        let body = format!(
+            "var tufts = array({});
+    for (var i = 0u; i < 64u; i++) {{
+        let tuft = unpacked(tufts[i], {TILE_M}.0, {TALLEST_M}.0, {STEEPEST}.0);
+        result[3u * i] = vec4(tuft.at, tuft.height);
+        result[3u * i + 1u] = vec4(tuft.climb, tuft.lay);
+        result[3u * i + 2u] = vec4(tuft.tone, tuft.share, tuft.rank, 0.0);
+    }}",
+            records.join(", ")
+        );
+        let read = crate::terrain_blend::relief_tests::evaluate(
+            &shader("straw.wesl"),
+            &body,
+            &default(),
+            1,
+            &[0, 0],
+            3 * 64,
+        );
+        // The way the straw lies at each spot whose middle is on the tile.
+        let spot_m = SIDE_M / SPOTS as f32;
+        let lays: Vec<Vec2> = (0..16u8)
+            .map(|i| Vec2::new(f32::from(i % 4), f32::from(i / 4)))
+            .map(|spot| look.lay.turns(tile + (spot + 0.5) * spot_m))
+            .map(|turns| Vec2::from_angle(std::f32::consts::TAU * turns))
+            .collect();
+        for (i, tuft) in read.as_chunks::<12>().0.iter().enumerate() {
+            let [
+                x,
+                y,
+                z,
+                height_m,
+                east,
+                south,
+                lies_x,
+                lies_z,
+                tone,
+                share,
+                rank,
+                _,
+            ] = *tuft;
+            let near = |read: f32, written: f32, by: f32| (read - written).abs() < by;
+            let at = tile + Vec2::new(x, z);
+            assert!(near(y, height_at(at), 0.001), "{at} at {y} m");
+            assert!(
+                near(east, CLIMB.x, 0.01) && near(south, CLIMB.y, 0.01),
+                "{east} {south}"
+            );
+            let lies = Vec2::new(lies_x, lies_z);
+            assert!(
+                lays.iter().any(|lay| lay.distance(lies) < 0.02),
+                "{lies} is none of {lays:?}"
+            );
+            assert!(
+                (least_m - 0.004..tallest_m + 0.004).contains(&height_m),
+                "{height_m} m"
+            );
+            assert!(near(tone, 100.0 / 128.0, 1e-4), "{tone}");
+            assert_eq!(share, 1.0);
+            let ranked = (i as f32 + 0.5) / pile.count as f32;
+            assert!(near(rank, ranked, 1e-4), "{rank}, not {ranked}");
+        }
+    }
+}
+
+/// Neither the engine nor the compiler holds the shader to the fields it is given. Mutant: two of them
 /// swapped on one side.
 #[test]
 fn the_shader_reads_the_records_the_table_writes() {
     let source = shader("tuft_mesh.wesl");
-    let fields = |name: &str| -> Vec<String> {
-        let lanes = wgsl_lanes(&source, name).into_iter();
+    let fields = |source: &str, name: &str| -> Vec<String> {
+        let lanes = wgsl_lanes(source, name).into_iter();
         lanes.map(|(field, ty)| format!("{field}: {ty}")).collect()
     };
     assert_eq!(
-        fields("Tuft"),
+        fields(&shader("straw.wesl"), "Tuft"),
         ["place: u32", "ground_m: f32", "lie: u32", "grows: u32"]
     );
-    assert_eq!(fields("Pile"), ["first: u32", "count_and_sort: u32"]);
+    assert_eq!(
+        fields(&source, "Pile"),
+        ["first: u32", "count_and_sort: u32"]
+    );
     let lanes: Vec<String> = (wgsl_lanes(&source, "TuftLanes").into_iter())
         .map(|(lane, _)| lane)
         .collect();
