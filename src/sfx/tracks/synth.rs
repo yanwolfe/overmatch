@@ -646,10 +646,10 @@ impl Tracks {
 }
 
 impl InSteps<PORTS> for Tracks {
-    /// Nothing moves, and what sounded last has died away; or it is not heard.
+    /// Nothing moves, and what sounded last has died away; or it is not heard, and has faded out.
     fn rests(&self) -> bool {
-        if !self.node.heard && self.fade == 0.0 {
-            return true;
+        if !self.node.heard {
+            return self.fade == 0.0;
         }
         let told = (self.node.belts.iter().map(|mps| mps.abs())).fold(self.node.rolls, f32::max);
         told < STILL
@@ -955,8 +955,8 @@ mod tests {
     }
 
     /// Tracks that louder ones drown cost nothing, and come back as they run by then. Mutants: made
-    /// all the same, links from before the silence heard after it, or a hull heard to settle long
-    /// after it stopped.
+    /// all the same, links from before the silence heard after it, a hull heard to settle long after
+    /// it stopped, or one that stood when it was drowned heard as it drives off.
     #[test]
     fn unheard_tracks_rest_and_come_back() {
         let mut tracks = tracks([3.0; 2], 3.0, true, |recorded| {
@@ -976,15 +976,17 @@ mod tests {
                 links = links.max(loudest(&ports[LINKS[0]]));
                 bumps = bumps.max(loudest(&ports[BUMPS]));
             }
-            (links > 0.0, bumps > 0.0, tracks.rests())
+            let rests_at = tracks.rests().then_some(tracks.fade);
+            (links > 0.0, bumps > 0.0, rests_at)
         };
-        assert_eq!(told(true, 3.0), (true, false, false));
-        assert_eq!(told(false, 3.0), (true, false, true));
-        assert_eq!(told(false, 3.0), (false, false, true));
-        assert_eq!(told(true, 3.0), (true, false, false));
-        assert_eq!(told(false, 3.0), (true, false, true));
-        assert_eq!(told(true, 0.0), (false, false, true));
-        assert_eq!(tracks.fade, 1.0, "it pulls away as loud as any");
+        assert_eq!(told(true, 3.0), (true, false, None));
+        assert_eq!(told(false, 3.0), (true, false, Some(0.0)));
+        assert_eq!(told(false, 3.0), (false, false, Some(0.0)));
+        assert_eq!(told(true, 3.0), (true, false, None));
+        assert_eq!(told(false, 3.0), (true, false, Some(0.0)));
+        // At its full level: it pulls away as loud as any.
+        assert_eq!(told(true, 0.0), (false, false, Some(1.0)));
+        assert_eq!(told(false, 0.0), (false, false, Some(0.0)));
     }
 
     /// The crew feel each link through the hull.
