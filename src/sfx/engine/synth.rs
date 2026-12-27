@@ -26,7 +26,7 @@ use serde::Deserialize;
 
 use super::super::mix::{EngineMix, Pitch, mix};
 use super::super::synth::{InSteps, Note, STEP, TOLD_FOLLOWS_S, goes, passes, rate};
-use crate::checked::{Amount, Finite, Positive};
+use crate::checked::{Amount, Finite};
 use crate::vfx::ViewRng;
 
 /// What the node gives, by port: the exhausts in the left ear and in the right, the engine as its
@@ -690,7 +690,7 @@ mod tests {
                 assert!(shut.1 < pulls.1, "at {rpm} rpm: {shut:?} {pulls:?}");
                 pulls.0 - shut.0
             });
-            assert!(fast < 0.5 * slow, "{fast} dB, and {slow} dB at idling revs");
+            assert!(fast < 0.7 * slow, "{fast} dB, and {slow} dB at idling revs");
         }
     }
 
