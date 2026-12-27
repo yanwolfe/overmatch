@@ -54,6 +54,8 @@ mod rig;
 /// a real round at it.
 pub(crate) mod score;
 // `pub(crate)` for its spawn POINTS — see the note on `tank::scenario`.
+/// The construction ledger: every construction change on one globally visible entity, replicated by diff.
+mod construction;
 pub(crate) mod server;
 /// The dedicated server's host: its task-pool sizing, its startup line and its levers.
 pub(crate) mod server_host;
@@ -66,9 +68,6 @@ mod shot_explanation;
 #[cfg(test)]
 mod shot_loss;
 mod shot_transport;
-// `pub(crate)` for `spawn_limit` — the clamp the spawn regression test resolves its corners at.
-/// The construction ledger: every construction change on one globally visible entity, replicated by diff.
-mod construction;
 pub(crate) mod spawn_map;
 mod spawn_placement;
 mod tank_wire;

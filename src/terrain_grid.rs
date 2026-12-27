@@ -200,12 +200,12 @@ impl SpawnRule {
 fn spawn_surface_height(grid: Option<&HeightGrid>, xz: Vec2, reach_m: f32) -> f32 {
     grid.map_or(0.0, |grid| {
         // Outside the collider there is no surface; an edge-clamped height would spawn a tank
-        // over void. Callers clamp via `net::spawn_map::spawn_limit` or use constant positions,
-        // so an out-of-span point here is a code bug (ADR-0011), not client input.
+        // over void. Callers ask `map::PlayArea::holds` first, whose polygon lies in the span, or use
+        // constant positions, so an out-of-span point here is a code bug (ADR-0011), not client input.
         assert!(
             grid.contains_xz(xz.x, xz.y),
-            "spawn at ({}, {}) is outside the ±{} m world span — spawn points must be clamped \
-             into the placeable square before they are resolved",
+            "spawn at ({}, {}) is outside the ±{} m world span — ask the play area whether it holds \
+             the tank before the point is resolved",
             xz.x,
             xz.y,
             grid.half_extent(),
@@ -376,8 +376,8 @@ impl HeightGrid {
     /// Triangles share [`Self::height_at`]'s anti-diagonal / parry surface. Crossings from either
     /// side report; rays remaining on one side miss.
     ///
-    /// No cells exist outside the collider span, unlike placement-only edge clamping. Spawns
-    /// stay inside `net::spawn_map::spawn_limit` (DERIVED 95 % of half-extent) as maps rescale.
+    /// No cells exist outside the collider span, unlike placement-only edge clamping. A tank spawns whole
+    /// inside it (`map::PlayArea::holds`).
     pub fn cast_ray(&self, origin: Vec3, dir: Vec3, t_max: f32) -> Option<TerrainRayHit> {
         let n = self.size as usize;
         let last = (n - 1) as f32;

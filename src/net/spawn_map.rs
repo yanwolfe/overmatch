@@ -12,6 +12,7 @@ use bevy::ecs::system::ScheduleSystem;
 use bevy::prelude::*;
 
 use crate::assets::PresentationLoads;
+use crate::checked::Fraction;
 use crate::provenance::Sourced;
 use bevy::window::PrimaryWindow;
 use lightyear::prelude::*;
@@ -34,15 +35,9 @@ const SPAWN_MAP_KEY: KeyCode = KeyCode::KeyM;
 
 /// Half-extent of the terrain square, metres — the LIVE world's, read off the decoded grid
 /// (`terrain_grid::world_extent`, which answers for the flat-slab fixture world too), never
-/// re-stated here. Both the server clamp ([`spawn_limit`]) and the map's UV↔world mapping take it,
-/// so a re-authored world moves the map and the clamp together.
-pub(super) fn world_half_extent(grid: Option<&crate::terrain_grid::HeightGrid>) -> f32 {
+/// re-stated here.
+fn world_half_extent(grid: Option<&crate::terrain_grid::HeightGrid>) -> f32 {
     crate::terrain_grid::world_extent(grid).half_extent()
-}
-
-/// Coordinate bound shared by client and authority; it does not admit standing geometry.
-pub(crate) fn spawn_limit(half_extent: f32) -> f32 {
-    half_extent * style().limit_fraction.0
 }
 
 /// The map image, in the selected map's `derived/` folder: an 8-BIT RGB copy of the terrain
@@ -86,8 +81,7 @@ const STYLE_FILE: &str = "assets/ui/spawn_map.ron";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SpawnMapStyle {
-    limit_fraction: Sourced<f32>,
-    panel_fraction: Sourced<f32>,
+    panel_fraction: Sourced<Fraction>,
     marker_px: Sourced<f32>,
     border_px: Sourced<f32>,
     title_gap_percent: Sourced<f32>,
@@ -99,10 +93,6 @@ struct SpawnMapStyle {
     own: Sourced<[f32; 4]>,
 }
 
-pub(super) fn validate_spawn_map_data() {
-    style();
-}
-
 fn style() -> &'static SpawnMapStyle {
     static STYLE: std::sync::OnceLock<SpawnMapStyle> = std::sync::OnceLock::new();
     STYLE.get_or_init(|| {
@@ -111,15 +101,6 @@ fn style() -> &'static SpawnMapStyle {
             include_str!("../../assets/ui/spawn_map.ron"),
         )
         .unwrap_or_else(|error| panic!("{error}"));
-        for (field, value) in [
-            ("limit_fraction", style.limit_fraction.0),
-            ("panel_fraction", style.panel_fraction.0),
-        ] {
-            assert!(
-                value.is_finite() && value > 0.0 && value <= 1.0,
-                "{STYLE_FILE}: {field} must be in (0, 1]; author a fraction of the map"
-            );
-        }
         for (field, value) in [
             ("marker_px", style.marker_px.0),
             ("border_px", style.border_px.0),
@@ -305,7 +286,7 @@ fn size_spawn_map(
         return;
     };
     let (width, height) = (window.width(), window.height());
-    let edge = width.min(height) * style().panel_fraction.0;
+    let edge = width.min(height) * style().panel_fraction.0.0;
     let (mut node, mut rect) = panel.single_mut().expect(PANEL_SPAWNED);
     node.width = Val::Px(edge);
     node.height = Val::Px(edge);
@@ -345,9 +326,8 @@ fn click_spawn_map(
     let Some(uv) = panel_uv(panel.single().expect(PANEL_SPAWNED), cursor) else {
         return;
     };
-    // Mirror the authority's coordinate clamp; geometry admission still belongs to the server.
-    let half = world_half_extent(grid.as_deref());
-    let world = clamp_to_spawn_limit(half, uv_to_world(half, uv));
+    // Where a tank fits is the authority's to say; its refusal colours the marker.
+    let world = uv_to_world(world_half_extent(grid.as_deref()), uv);
     let mut sender = match senders.single_mut() {
         Ok(sender) => sender,
         // Between links there is no authority to receive a map choice.
@@ -398,13 +378,6 @@ fn uv_to_world(half_extent: f32, uv: Vec2) -> Vec2 {
         (uv.x * 2.0 - 1.0) * half_extent,
         (uv.y * 2.0 - 1.0) * half_extent,
     )
-}
-
-/// Mirror the authority's coordinate bound. Geometry can refuse a bounded point, and occupancy
-/// can nudge an admitted one: the marker names a request, not a guaranteed destination.
-pub(super) fn clamp_to_spawn_limit(half_extent: f32, world: Vec2) -> Vec2 {
-    let limit = spawn_limit(half_extent);
-    world.clamp(Vec2::splat(-limit), Vec2::splat(limit))
 }
 
 /// World XZ → UV, the exact inverse of [`uv_to_world`] (same convention), clamped to the panel so a
@@ -721,30 +694,6 @@ mod tests {
             panel_uv(&panel(0.0, Vec2::ZERO), Vec2::ZERO),
             None,
             "an unsized panel (first frame) never accepts a click",
-        );
-    }
-
-    /// An edge click is clamped CLIENT-SIDE to the same square the authority accepts, so the request
-    /// the server receives is already a fixed point of its own clamp — nothing moves on arrival. A
-    /// click inside the limit is untouched, so the clamp only ever bites at the margin.
-    #[test]
-    fn edge_clicks_clamp_to_the_square_the_server_accepts() {
-        let corner = clamp_to_spawn_limit(HALF, uv_to_world(HALF, Vec2::ONE));
-        assert_eq!(corner, Vec2::splat(spawn_limit(HALF)));
-        assert_eq!(
-            clamp_to_spawn_limit(HALF, uv_to_world(HALF, Vec2::ZERO)),
-            Vec2::splat(-spawn_limit(HALF)),
-        );
-        assert_eq!(
-            clamp_to_spawn_limit(HALF, corner),
-            corner,
-            "the clamp is idempotent — the server re-clamping a sent point is a no-op",
-        );
-        let inside = Vec2::new(120.0, -400.0);
-        assert_eq!(
-            clamp_to_spawn_limit(HALF, inside),
-            inside,
-            "an ordinary click is passed through untouched",
         );
     }
 

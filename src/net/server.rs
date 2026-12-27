@@ -20,12 +20,13 @@ use super::protocol::{
 };
 use super::score::{Opening, RespawnGate, RespawnWait};
 use super::spawn_placement::SpawnPlacement;
-use super::{harness, open_gameplay_gate, physics, spawn_map};
+use super::{harness, open_gameplay_gate, physics};
 use crate::battle_mode::{BattleMode, Lineup};
 use crate::command::{ConsumeCommandEdges, TankCommand};
 use crate::damage::TankKnockedOut;
 use crate::hull_marks::HullMarks;
 use crate::kind::Kind;
+use crate::map::PlayArea;
 use crate::provenance::Sourced;
 use crate::sim_tick::TickSpan;
 use crate::sky::listed::SkyTurn;
@@ -133,9 +134,9 @@ pub fn run() {
             info!("server: starting, listening on {bind}:{PORT}");
         })
         .after(super::ram::prepare)
-        .after(admit_spawn_levers),
+        .after(admit_spawns),
     );
-    app.add_systems(PostStartup, admit_spawn_levers);
+    app.add_systems(PostStartup, admit_spawns);
     install_battle(&mut app, BattleMode::shipped());
     app.insert_resource(bot_count).init_resource::<BotSpawns>();
     install_spawn_picks(&mut app);
@@ -642,40 +643,26 @@ const SPAWN_SEARCH_RINGS: [(f32, &[Vec2]); 6] = [
 #[derive(Resource, Default)]
 struct SpawnOverrides(bevy::platform::collections::HashMap<Entity, Vec2>);
 
-/// Validate a requested spawn XZ: reject non-finite components outright (a NaN would NaN the solver
-/// the moment the body is inserted), otherwise clamp into the placeable square
-/// ([`spawn_map::spawn_limit`], inside the terrain edge). Pure, so the bound is unit-testable
-/// without a world.
-fn validate_spawn_request(half_extent: f32, request: SetSpawnPoint) -> Option<Vec2> {
-    if !request.x.is_finite() || !request.z.is_finite() {
-        return None;
-    }
-    Some(spawn_map::clamp_to_spawn_limit(
-        half_extent,
-        Vec2::new(request.x, request.z),
-    ))
-}
-
 /// A lane's spawn POINT — horizontal, like every spawn definition. Lane 0 is the base point, so
 /// the single-client case is unshifted.
 pub(crate) fn lane_spawn_xz(base_xz: Vec2, lane: u32, radius: f32) -> Vec2 {
     base_xz + lane_offset(lane, radius * 2.0)
 }
 
-/// A fixed spawn's lane whose point lies outside the placeable square: the lane is unavailable.
+/// A fixed spawn's lane where the play area does not hold a body of `radius`: the lane is unavailable.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct LaneUnavailable {
     lane: u32,
     xz: Vec2,
-    limit: f32,
+    radius: f32,
 }
 
 impl std::fmt::Display for LaneUnavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "lane {} at ({:.1}, {:.1}) lies outside the placeable square (±{:.1} m)",
-            self.lane, self.xz.x, self.xz.y, self.limit
+            "lane {} at ({:.1}, {:.1}) is not {:.1} m inside the play area, the room of the widest tank",
+            self.lane, self.xz.x, self.xz.y, self.radius
         )
     }
 }
@@ -690,31 +677,38 @@ fn lane_pose(poses: &[(Vec2, Quat)], lane: u32) -> (Vec2, u32, Quat) {
     (at, lane - own as u32, rot)
 }
 
-/// Lane `lane`'s point about the fixed spawn point `at`, for bodies of `radius`, or why it has
+/// Lane `lane`'s point in `area` about the fixed spawn point `at`, for bodies of `radius`, or why it has
 /// none. Fixed points come from operator levers, so every derived point is checked here, before
 /// the spawn rule, which treats a point outside the world span as a bug.
-fn fixed_lane_xz(at: Vec2, lane: u32, radius: f32, limit: f32) -> Result<Vec2, LaneUnavailable> {
+fn fixed_lane_xz(
+    area: &PlayArea,
+    at: Vec2,
+    lane: u32,
+    radius: f32,
+) -> Result<Vec2, LaneUnavailable> {
     let xz = lane_spawn_xz(at, lane, radius);
-    if xz.abs().max_element() > limit {
-        return Err(LaneUnavailable { lane, xz, limit });
+    if !area.holds(xz, radius) {
+        return Err(LaneUnavailable { lane, xz, radius });
     }
     Ok(xz)
 }
 
-/// The fixed spawns' operator levers, refused before play where a point they name lies outside the
-/// placeable square: the harness script's spawn points (the lanes about its last are checked as
-/// joins take them) and every circling bot's home; a scripted bot stands at a script point.
-fn admit_spawn_levers(
+/// Every point a tank may be put at before a player picks one, refused before play where the play area
+/// does not hold the widest tank there: the map's start points, the harness script's spawn points (the
+/// lanes about its last are checked as joins take them) and every circling bot's home; a scripted bot
+/// stands at a script point.
+fn admit_spawns(
     manifest: Res<crate::map::MapManifest>,
     lineup: Res<Lineup>,
     bots: Res<BotCount>,
     scripted: Option<Res<harness::ScriptedBotPoses>>,
 ) {
-    let limit = spawn_map::spawn_limit(manifest.extent.half_extent());
+    let area = &manifest.play_area;
     let radius = lineup.contact_radius();
+    manifest.admit_starts(radius);
     if let Some(unavailable) = harness::spawn_poses()
         .into_iter()
-        .find_map(|(at, _)| fixed_lane_xz(at, 0, radius, limit).err())
+        .find_map(|(at, _)| fixed_lane_xz(area, at, 0, radius).err())
     {
         harness::refuse_script::<()>(format!(
             "spawn_poses: {unavailable}; choose a point inside it"
@@ -723,7 +717,7 @@ fn admit_spawn_levers(
     let home = bot_policy().home;
     if scripted.is_none()
         && let Some(unavailable) =
-            (0..bots.0).find_map(|bot| fixed_lane_xz(home, bot, radius, limit).err())
+            (0..bots.0).find_map(|bot| fixed_lane_xz(area, home, bot, radius).err())
     {
         harness::refuse_start::<()>(format!(
             "{BOT_LEVER}={}: a bot's home {unavailable}; ask for fewer bots",
@@ -769,14 +763,16 @@ fn footprint_denies(footprint: Rect, candidate: Vec2) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SpawnBlockage {
     Occupied,
-    StandingGeometry,
+    NoClearGround,
 }
 
 /// Search the finite nearby candidate set for a tank of contact `radius` among the `occupied`
-/// bodies, each a point and its own contact radius. Bodies can move or be replaced; standing map
-/// footprints cannot clear through waiting for body occupancy, so they require a new pick.
+/// bodies, each a point and its own contact radius. Bodies can move or be replaced; the edge of the
+/// `area` and what stands on the map stay however long a player waits, so they require a new pick. A
+/// point the area does not hold is a candidate refused like any other: a pick by the edge still finds
+/// ground inside it.
 fn resolve_free_spawn_xz(
-    half_extent: f32,
+    area: &PlayArea,
     desired: Vec2,
     occupied: &[(Vec2, f32)],
     blocks: &[Transform],
@@ -787,18 +783,15 @@ fn resolve_free_spawn_xz(
         .iter()
         .filter_map(|block| block_footprint(block, height, radius))
         .collect();
-    let candidates = std::iter::once(desired).chain(SPAWN_SEARCH_RINGS.into_iter().flat_map(
-        |(distance, dirs)| {
-            dirs.iter().map(move |dir| {
-                spawn_map::clamp_to_spawn_limit(half_extent, desired + *dir * distance)
-            })
-        },
-    ));
+    let candidates = std::iter::once(desired).chain(
+        SPAWN_SEARCH_RINGS
+            .into_iter()
+            .flat_map(|(distance, dirs)| dirs.iter().map(move |dir| desired + *dir * distance)),
+    );
     let mut clear_ground = false;
     for (index, candidate) in candidates.enumerate() {
-        if standing
-            .iter()
-            .any(|footprint| footprint_denies(*footprint, candidate))
+        if !area.holds(candidate, radius)
+            || (standing.iter()).any(|footprint| footprint_denies(*footprint, candidate))
         {
             continue;
         }
@@ -813,23 +806,26 @@ fn resolve_free_spawn_xz(
     Err(if clear_ground {
         SpawnBlockage::Occupied
     } else {
-        SpawnBlockage::StandingGeometry
+        SpawnBlockage::NoClearGround
     })
 }
 
 /// Parse outside coordinates once at receipt, then admit only picks with a candidate on clear
 /// ground. Body occupancy is deliberately absent: it is a retryable placement state.
 fn check_spawn_pick(
-    half_extent: f32,
+    area: &PlayArea,
     request: SetSpawnPoint,
     blocks: &[Transform],
     height: Option<&crate::terrain_grid::HeightGrid>,
     radius: f32,
 ) -> Result<Vec2, SpawnPickRefusal> {
-    let xz = validate_spawn_request(half_extent, request).ok_or(SpawnPickRefusal::NonFinite)?;
-    match resolve_free_spawn_xz(half_extent, xz, &[], blocks, height, radius) {
+    let xz = Vec2::new(request.x, request.z);
+    if !xz.is_finite() {
+        return Err(SpawnPickRefusal::NonFinite);
+    }
+    match resolve_free_spawn_xz(area, xz, &[], blocks, height, radius) {
         Ok(_) => Ok(xz),
-        Err(SpawnBlockage::StandingGeometry) => Err(SpawnPickRefusal::NoClearGround),
+        Err(SpawnBlockage::NoClearGround) => Err(SpawnPickRefusal::NoClearGround),
         Err(SpawnBlockage::Occupied) => {
             unreachable!("an empty body occupancy list cannot block clear ground")
         }
@@ -845,12 +841,12 @@ thread_local! {
 /// Drain every frame before Lightyear clears unread messages in `Last`. A pick that arrives with its
 /// link's tank is checked for that tank.
 fn install_spawn_picks(app: &mut App) {
-    spawn_map::validate_spawn_map_data();
     app.add_systems(Update, receive_spawn_points.after(receive_loadouts));
 }
 
 #[derive(SystemParam)]
 struct SpawnPickGround<'w> {
+    manifest: Res<'w, crate::map::MapManifest>,
     height: Option<Res<'w, crate::terrain_grid::HeightGrid>>,
     map: Res<'w, TerrainMap>,
     obstacles: Res<'w, SpawnObstacles>,
@@ -867,8 +863,8 @@ enum PickFault {
 /// Evaluate each sending link's newest pick per frame, for the tank it brought. Superseded clicks do
 /// not run placement or change its accepted destination. Nothing in a request names another player.
 ///
-/// A pick reads the standing ground and its own tank alone, so the links' picks are evaluated on the
-/// compute pool; their outcomes commit after it, in link order.
+/// A pick reads the play area, the standing ground and its own tank alone, so the links' picks are
+/// evaluated on the compute pool; their outcomes commit after it, in link order.
 fn receive_spawn_points(
     mut receivers: Query<
         (
@@ -901,7 +897,7 @@ fn receive_spawn_points(
     #[cfg(test)]
     SPAWN_PICK_EVALUATIONS.set(SPAWN_PICK_EVALUATIONS.get() + picks.len());
     let height = ground.height.as_deref();
-    let half_extent = spawn_map::world_half_extent(height);
+    let area = &ground.manifest.play_area;
     let standing: Vec<Transform> = (ground.map.blocks.iter())
         .chain(&ground.obstacles.0)
         .copied()
@@ -911,7 +907,7 @@ fn receive_spawn_points(
             .iter()
             .map(|&(link, request, radius)| {
                 let checked = radius.ok_or(PickFault::NoLoadout).and_then(|radius| {
-                    check_spawn_pick(half_extent, request, &standing, height, radius)
+                    check_spawn_pick(area, request, &standing, height, radius)
                         .map_err(PickFault::Ground)
                 });
                 (link, checked)
@@ -1045,7 +1041,6 @@ fn spawn_pending_tanks(
         return;
     }
     let radius = lineup.contact_radius();
-    let limit = spawn_map::spawn_limit(manifest.extent.half_extent());
     // A ram recipe names one spawn point and turn and a harness script one per lane
     // (`lane_pose`). Ordinary joins use map points, unturned. Either way Y is resolved from the
     // authority's ground at the moment of spawn.
@@ -1086,7 +1081,7 @@ fn spawn_pending_tanks(
             (xz, Quat::IDENTITY)
         } else {
             let (at, lane, rot) = lane_pose(&fixed, lane.of(link));
-            match fixed_lane_xz(at, lane, radius, limit) {
+            match fixed_lane_xz(&manifest.play_area, at, lane, radius) {
                 Ok(xz) => (xz, rot),
                 Err(unavailable) => {
                     warn!("server: join of client {client_id} refused: its spawn {unavailable}");
@@ -1765,7 +1760,6 @@ fn respawn_player_tanks(
     // occupancy first, then the lower combatant id.
     requests.sort_by_key(|request| (!request.previous.waiting, request.combatant.0));
     let widest = lineup.contact_radius();
-    let limit = spawn_map::spawn_limit(manifest.extent.half_extent());
     // A harness script's spawn points and turns hold for every life, as on initial join.
     let fixed = harness::spawn_poses();
     // Only successfully replaced roots leave occupancy: a crowded automatic spawn may wait.
@@ -1809,7 +1803,7 @@ fn respawn_player_tanks(
                     .chain(placed_this_pass.iter().copied())
                     .collect();
                 match resolve_free_spawn_xz(
-                    spawn_map::world_half_extent(height.as_deref()),
+                    &manifest.play_area,
                     xz,
                     &occupied,
                     &standing,
@@ -1819,7 +1813,7 @@ fn respawn_player_tanks(
                     Ok((spot, nudged)) => {
                         if nudged {
                             info!(
-                                "server: spawn override ({:.1}, {:.1}) occupied — nudged to ({:.1}, {:.1})",
+                                "server: spawn override ({:.1}, {:.1}) is not free — nudged to ({:.1}, {:.1})",
                                 xz.x, xz.y, spot.x, spot.y
                             );
                         }
@@ -1828,7 +1822,7 @@ fn respawn_player_tanks(
                     Err(reason) => {
                         let state = RespawnState {
                             waiting: reason == SpawnBlockage::Occupied,
-                            pick_refusal: if reason == SpawnBlockage::StandingGeometry {
+                            pick_refusal: if reason == SpawnBlockage::NoClearGround {
                                 Some(SpawnPickRefusal::NoClearGround)
                             } else {
                                 previous.pick_refusal
@@ -1850,7 +1844,7 @@ fn respawn_player_tanks(
         let xz = if let Some(spot) = override_xz {
             spot
         } else if let Some((at, lane, _)) = pose {
-            match fixed_lane_xz(at, lane, widest, limit) {
+            match fixed_lane_xz(&manifest.play_area, at, lane, widest) {
                 Ok(xz) => xz,
                 Err(unavailable) => {
                     warn!("server: respawn of client {client_id} refused: its spawn {unavailable}");
@@ -1977,6 +1971,11 @@ mod tests {
 
     // ASSUMED fixture body radius for pure placement-policy tests, unrelated to any vehicle.
     const FIXTURE_BODY_RADIUS_M: f32 = 3.0;
+
+    /// FIXTURE: a square play area, 1500 m wide.
+    fn fixture_area() -> PlayArea {
+        crate::map::tests::fixture_manifest(750.0, 0.0, 50.0).play_area
+    }
 
     /// The game's server instrument must refuse invalid HE input through the production
     /// entry point. Operators rely on refusal before a benchmark starts; omitting its installer
@@ -3785,15 +3784,15 @@ mod tests {
     /// Receipt refuses nonfinite coordinates and a search wholly covered by standing footprints.
     #[test]
     fn spawn_pick_admission_refuses_nonfinite_and_fully_blocked_ground() {
-        let half = crate::terrain_grid::FIXTURE_EXTENT.half_extent();
+        let area = fixture_area();
         let blocked = [Transform::from_translation(Vec3::Y).with_scale(Vec3::splat(1000.0))]; // Fixture footprint.
         let pick = SetSpawnPoint { x: 0.0, z: 0.0 };
-        let refused = check_spawn_pick(half, pick, &blocked, None, FIXTURE_BODY_RADIUS_M);
+        let refused = check_spawn_pick(&area, pick, &blocked, None, FIXTURE_BODY_RADIUS_M);
         assert_eq!(refused, Err(SpawnPickRefusal::NoClearGround));
-        let valid = check_spawn_pick(half, pick, &[], None, FIXTURE_BODY_RADIUS_M);
+        let valid = check_spawn_pick(&area, pick, &[], None, FIXTURE_BODY_RADIUS_M);
         assert_eq!(valid, Ok(Vec2::ZERO));
         let malformed = check_spawn_pick(
-            half,
+            &area,
             SetSpawnPoint {
                 x: f32::NAN,
                 z: 0.0,
@@ -3908,53 +3907,9 @@ mod tests {
         }
     }
 
-    /// An in-bounds request passes through untouched; an out-of-bounds one is CLAMPED into the
-    /// playable square rather than refused, so a click near the map edge still places you. A
-    /// non-finite request is REFUSED outright: a NaN spawn would NaN the solver the moment the
-    /// body enters the world, and no clamp can repair it (NaN survives `clamp`).
-    #[test]
-    fn spawn_requests_are_clamped_into_the_world() {
-        let half = crate::terrain_grid::FIXTURE_EXTENT.half_extent();
-        let limit = spawn_map::spawn_limit(half);
-        assert_eq!(
-            validate_spawn_request(half, SetSpawnPoint { x: 40.0, z: -90.0 }),
-            Some(Vec2::new(40.0, -90.0)),
-        );
-        assert_eq!(
-            validate_spawn_request(
-                half,
-                SetSpawnPoint {
-                    x: 99_000.0,
-                    z: -99_000.0,
-                }
-            ),
-            Some(Vec2::new(limit, -limit)),
-        );
-        assert_eq!(
-            validate_spawn_request(
-                half,
-                SetSpawnPoint {
-                    x: f32::NAN,
-                    z: 0.0
-                }
-            ),
-            None,
-        );
-        assert_eq!(
-            validate_spawn_request(
-                half,
-                SetSpawnPoint {
-                    x: 0.0,
-                    z: f32::INFINITY,
-                }
-            ),
-            None,
-        );
-    }
-
     /// THE regression guard for "tanks spawn underground", netcode half: every spawn point this
     /// layer owns — the lanes a joining client fans out onto, the interpolation bot, and the
-    /// extreme corners a spawn-map click can be clamped to — resolved through the shared rule
+    /// extreme corners of the play area a pick can put a tank in — resolved through the shared rule
     /// against the REAL heightmap.
     ///
     /// The sim half lives in `terrain_grid` and covers the offline duel; it cannot cover these,
@@ -3991,15 +3946,19 @@ mod tests {
                 FIXTURE_STANCE,
             );
         }
-        // The extremes a spawn-map click can reach, which the authority clamps to before resolving.
-        let limit = spawn_map::spawn_limit(grid.half_extent());
-        for (name, xz) in [
-            ("spawn-map corner -,-", Vec2::new(-limit, -limit)),
-            ("spawn-map corner +,+", Vec2::new(limit, limit)),
-            ("spawn-map corner -,+", Vec2::new(-limit, limit)),
-            ("spawn-map corner +,-", Vec2::new(limit, -limit)),
-        ] {
-            assert_spawn_clears_terrain(&grid, name, xz, FIXTURE_STANCE);
+        // The play area's extremes: a click on a corner puts a tank as near to it as it holds one.
+        for &corner in manifest.play_area.polygon() {
+            let corner = Vec2::from_array(corner);
+            let (xz, _) = resolve_free_spawn_xz(
+                &manifest.play_area,
+                corner,
+                &[],
+                &[],
+                Some(&grid),
+                FIXTURE_BODY_RADIUS_M,
+            )
+            .expect("a ring reaches into the area");
+            assert_spawn_clears_terrain(&grid, &format!("a pick of {corner}"), xz, FIXTURE_STANCE);
         }
     }
 
@@ -4008,18 +3967,18 @@ mod tests {
     /// crowded neighbourhood returns `None` (the request waits).
     #[test]
     fn occupied_spawn_requests_are_nudged_deterministically() {
-        let half = crate::terrain_grid::FIXTURE_EXTENT.half_extent();
+        let area = fixture_area();
         let desired = Vec2::new(100.0, -50.0);
         // Free field: untouched, not nudged.
         assert_eq!(
-            resolve_free_spawn_xz(half, desired, &[], &[], None, FIXTURE_BODY_RADIUS_M),
+            resolve_free_spawn_xz(&area, desired, &[], &[], None, FIXTURE_BODY_RADIUS_M),
             Ok((desired, false))
         );
         // A tank exactly at the radius is NOT blocking (>= is free)…
         let at_radius = desired + Vec2::new(2.0 * FIXTURE_BODY_RADIUS_M, 0.0);
         assert_eq!(
             resolve_free_spawn_xz(
-                half,
+                &area,
                 desired,
                 &[(at_radius, FIXTURE_BODY_RADIUS_M)],
                 &[],
@@ -4032,7 +3991,7 @@ mod tests {
         // same point.
         assert_ne!(
             resolve_free_spawn_xz(
-                half,
+                &area,
                 desired,
                 &[(at_radius, 2.0 * FIXTURE_BODY_RADIUS_M)],
                 &[],
@@ -4046,7 +4005,7 @@ mod tests {
         // away), so the first FREE candidate is +Z@8 — deterministically.
         let blocking = desired + Vec2::new((2.0 * FIXTURE_BODY_RADIUS_M) - 0.1, 0.0);
         let (spot, nudged) = resolve_free_spawn_xz(
-            half,
+            &area,
             desired,
             &[(blocking, FIXTURE_BODY_RADIUS_M)],
             &[],
@@ -4062,7 +4021,7 @@ mod tests {
         );
         // A tank ON the point (opponent parked there): first candidate +X@8 is 8 m away — free.
         let (spot, nudged) = resolve_free_spawn_xz(
-            half,
+            &area,
             desired,
             &[(desired, FIXTURE_BODY_RADIUS_M)],
             &[],
@@ -4080,23 +4039,23 @@ mod tests {
             }
         }
         assert_eq!(
-            resolve_free_spawn_xz(half, desired, &crowd, &[], None, FIXTURE_BODY_RADIUS_M),
+            resolve_free_spawn_xz(&area, desired, &crowd, &[], None, FIXTURE_BODY_RADIUS_M),
             Err(SpawnBlockage::Occupied)
         );
-        // Candidates near the map edge clamp into the placeable square.
-        let limit = spawn_map::spawn_limit(half);
-        let corner = Vec2::new(limit, limit);
-        let (spot, nudged) = resolve_free_spawn_xz(
-            half,
-            corner,
-            &[(corner, FIXTURE_BODY_RADIUS_M)],
-            &[],
-            None,
-            FIXTURE_BODY_RADIUS_M,
-        )
-        .expect("a ring is free");
-        assert!(nudged);
-        assert!(spot.x.abs() <= limit && spot.y.abs() <= limit);
+    }
+
+    /// A PICK BY THE EDGE FINDS GROUND INSIDE IT, and one far out is refused as ground no tank can take, so
+    /// waiting does not change it. Mutants: a ring's candidate that is not asked for; a pick far out held
+    /// for an occupant that will never leave. Fixture: the corner of a square.
+    #[test]
+    fn a_pick_by_the_edge_moves_in_and_one_far_out_is_refused() {
+        let area = fixture_area();
+        let corner = Vec2::from_array(area.polygon()[0]);
+        let resolve =
+            |at: Vec2| resolve_free_spawn_xz(&area, at, &[], &[], None, FIXTURE_BODY_RADIUS_M);
+        let (spot, nudged) = resolve(corner).expect("a ring reaches into the area");
+        assert!(nudged && area.holds(spot, FIXTURE_BODY_RADIUS_M), "{spot}");
+        assert_eq!(resolve(corner * 2.0), Err(SpawnBlockage::NoClearGround));
     }
 
     /// A construction block in the [`TerrainMap`] encoding (`world::spawn_block` / `scatter`): a
@@ -4108,17 +4067,17 @@ mod tests {
 
     /// The construction rule: a spawn inside a house is refused and the ring search lands the tank
     /// outside its walls, while the flat-slab world's GROUND block — a block whose top IS the
-    /// surface it defines — denies nothing (it would otherwise swallow the whole placeable square).
+    /// surface it defines — denies nothing (it would otherwise swallow the whole play area).
     #[test]
     fn spawns_inside_a_construction_are_refused_and_the_ground_block_is_not() {
-        let half = crate::terrain_grid::FIXTURE_EXTENT.half_extent();
+        let area = fixture_area();
         let desired = Vec2::new(100.0, -50.0);
         // DERIVED fixture: a hall 16 m × 20 m plus a 3 m body radius has the same footprint
         // covers every ring-8 candidate (max |dx| = 8 < 11, |dz| = 8 < 13), so the first free
         // candidate is ring 16's +X — deterministically, in fixed ring order.
         let hall = construction(desired, Vec3::new(16.0, 6.0, 20.0), 0.5);
         let (spot, nudged) =
-            resolve_free_spawn_xz(half, desired, &[], &[hall], None, FIXTURE_BODY_RADIUS_M)
+            resolve_free_spawn_xz(&area, desired, &[], &[hall], None, FIXTURE_BODY_RADIUS_M)
                 .expect("a ring is free");
         assert!(nudged);
         assert_eq!(spot, desired + SPAWN_DIRS_13[0] * SPAWN_SEARCH_RINGS[1].0);
@@ -4137,13 +4096,13 @@ mod tests {
             "the ground is not a wall"
         );
         assert_eq!(
-            resolve_free_spawn_xz(half, desired, &[], &[ground], None, FIXTURE_BODY_RADIUS_M),
+            resolve_free_spawn_xz(&area, desired, &[], &[ground], None, FIXTURE_BODY_RADIUS_M),
             Ok((desired, false)),
         );
         // A house standing ON that ground is still occupancy — the ground term never masks it.
         let house = construction(desired, Vec3::new(4.0, 3.0, 6.0), 0.5);
         let (spot, nudged) = resolve_free_spawn_xz(
-            half,
+            &area,
             desired,
             &[],
             &[ground, house],
@@ -4165,7 +4124,7 @@ mod tests {
     /// world that dropped the houses from spawn avoidance with the blocks lands a tank inside one.
     #[test]
     fn a_spawn_inside_a_house_of_the_destruction_model_is_refused() {
-        let half = crate::terrain_grid::FIXTURE_EXTENT.half_extent();
+        let area = fixture_area();
         let desired = Vec2::new(-120.0, 64.0);
         let pose = Transform::from_xyz(desired.x, 0.0, desired.y)
             .with_rotation(Quat::from_rotation_y(0.4));
@@ -4180,7 +4139,7 @@ mod tests {
             "the house covers its own centre"
         );
         let (spot, nudged) =
-            resolve_free_spawn_xz(half, desired, &[], &[house], None, FIXTURE_BODY_RADIUS_M)
+            resolve_free_spawn_xz(&area, desired, &[], &[house], None, FIXTURE_BODY_RADIUS_M)
                 .expect("a ring is free");
         assert!(nudged);
         assert!(!footprint_denies(walls, spot));
@@ -4219,7 +4178,7 @@ mod tests {
     /// find clear ground between them; players rely on the nearby candidate search covering it.
     #[test]
     fn outer_ring_between_spokes_gap_is_searched() {
-        let half = crate::terrain_grid::FIXTURE_EXTENT.half_extent();
+        let area = fixture_area();
         let desired = Vec2::new(100.0, -50.0);
         let mut crowd = vec![(desired, FIXTURE_BODY_RADIUS_M)];
         // Every candidate of every ring below 48 m…
@@ -4233,7 +4192,7 @@ mod tests {
             crowd.push((desired + dir * 48.0, FIXTURE_BODY_RADIUS_M));
         }
         let (spot, nudged) =
-            resolve_free_spawn_xz(half, desired, &crowd, &[], None, FIXTURE_BODY_RADIUS_M)
+            resolve_free_spawn_xz(&area, desired, &crowd, &[], None, FIXTURE_BODY_RADIUS_M)
                 .expect("a between-spokes candidate is free");
         assert!(nudged);
         // The first free candidate in fixed order: ring 48's direction 1 (9.47° — 7.93 m of arc
@@ -4253,11 +4212,11 @@ mod tests {
 
     /// A FIXED SPAWN'S LANES ARE STABLE AND CHECKED. A link keeps its lane for every life of the
     /// Battle, so harness respawns never walk a tank sideways off the map, and each new link takes
-    /// the next lane. A lane whose point leaves the placeable square is refused by name before the
+    /// the next lane. A lane the play area does not hold a tank in is refused by name before the
     /// spawn rule, which treats a point outside the world span as a bug. Fixture data: the point,
-    /// the radius and the square.
+    /// the radius and the area, whose edge is a radius and 20 m from the point.
     #[test]
-    fn a_fixed_spawns_lanes_are_kept_per_link_and_refused_outside_the_square() {
+    fn a_fixed_spawns_lanes_are_kept_per_link_and_refused_outside_the_area() {
         let mut world = World::new();
         let [a, b] = [(); 2].map(|()| world.spawn_empty().id());
         let mut lanes = SpawnLane::default();
@@ -4285,13 +4244,14 @@ mod tests {
             ]
         );
         assert_eq!(lane_pose(&poses[..1], 2), (Vec2::ZERO, 2, Quat::IDENTITY));
-        const LIMIT_M: f32 = 20.0;
+        let half = 20.0 + FIXTURE_BODY_RADIUS_M;
+        let area = crate::map::tests::fixture_manifest(half, 0.0, 50.0).play_area;
         assert_eq!(
-            fixed_lane_xz(Vec2::ZERO, 1, FIXTURE_BODY_RADIUS_M, LIMIT_M),
+            fixed_lane_xz(&area, Vec2::ZERO, 1, FIXTURE_BODY_RADIUS_M),
             Ok(lane_spawn_xz(Vec2::ZERO, 1, FIXTURE_BODY_RADIUS_M))
         );
         // Lane 7 sits four lane spacings (24 m) out.
-        let refused = fixed_lane_xz(Vec2::ZERO, 7, FIXTURE_BODY_RADIUS_M, LIMIT_M).unwrap_err();
+        let refused = fixed_lane_xz(&area, Vec2::ZERO, 7, FIXTURE_BODY_RADIUS_M).unwrap_err();
         assert_eq!(refused.lane, 7);
         assert!(
             refused.to_string().starts_with("lane 7 at (24.0, 0.0)"),

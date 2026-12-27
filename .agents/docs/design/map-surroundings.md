@@ -72,7 +72,7 @@ sky it lists, and this one has none of them.
 | `src/scatter.rs` | places instances on every composition; both peers derive them, nothing is replicated (`:1-24`) | **B**. Graybox `Block`s are placeholders (`"placeholder": true`). | Statics are `[Terrain]` (`:318`). |
 | `src/world.rs`, `src/world/look.rs` | sun, analytic sky, environment light, environment spawn | sky law **B**; sky data home **P** (moved by V0) | Sky data is `include_str!` of `assets/world/lighting.ron` : global, not per map. `sky_radiance` (V1 moved it to `sky::sky_radiance`) is baked to 128² `Rgba8Unorm` and filtered once (`sky::light_battlefield_views`). **A bug**: the bake evaluates radiance at cubemap coordinates, but Bevy samples every cubemap at (x, y, −z) of the world direction (`bevy_core_pipeline-0.19.1/src/skybox/skybox.wgsl:78-79`; vendored `light_probe/environment_map.wgsl`, `compute_cubemap_sample_dir`). Today's fill glow therefore sits mirrored across the XY plane: the sun is at azimuth +45° and the glow at −45° (DERIVED). L1a fixes it (`sky::world_direction`). **U**: the sun's `DirectionalLight` spawns on every composition, the server included, and `world::plugin` parses the lighting file on the server. That is view data on the server; V0 moves it. |
 | `assets/world/lighting.ron` | 12 `Taste` rows | **P**: moves per map (V0) | Its parse admits `sky_intensity_cd_m2 = 0` (refused since L1a) and zero colour channels, which the new derivations divide by (§3.2, §3.4). |
-| `src/net/spawn_map.rs`, `assets/ui/spawn_map.ron:2` | the spawn clamp, 0.95 of the half-extent as a `Unit` (`spawn_limit`, fraction from `assets/ui/spawn_map.ron`) | **B** shared client/authority bound; **P** square region, replaced by a polygon inset (§3.6) | Backlog rows net-05, net-09, net-10. No lane here edits the file. |
+| `src/net/spawn_map.rs` | the map a player picks a spawn on; where a tank fits is the server's to say (`PlayArea::holds`, §3.6) | **B** | |
 | `assets/ballistics/physical_laws.ron:12` | `floor_m: -100`, `StandIn("Finite play boundary until maps author vertical play bounds…")` | **P**, replacement named; W2 retires it into the play area | Read at `src/ballistics.rs:2495`. |
 | `src/aim.rs` | aim distance | **U**: the doc at `:41-42` claims the "same `Terrain \| Armor` mask the live shell marches against", but the march meets only `Armor`-member colliders plus the height grid (`ballistics.rs:747-757`, `:784-789`). Code wins: the aim ray stops on `Terrain`-only colliders that rounds pass through. A1 fixes it. | |
 | `tools/` | offline Rust stages ("the map compiler", `tools/src/construction.rs:1`) | **B**: never shipped; nothing in the game depends on it (`tools/Cargo.toml:1-4`) | |
@@ -634,9 +634,9 @@ W1a:
 
 W1b:
 
-3. Every spawn point lies inside the polygon, and so does the spawn-limit square (`spawn_limit`,
-   fraction from `assets/ui/spawn_map.ron` field `limit_fraction`). That square is P; a polygon-inset
-   picker replaces it when spawning follows an irregular boundary.
+3. Every spawn point lies inside the polygon. The server, which knows the line-up, also refuses one that
+   leaves no room for its widest tank (`MapManifest::admit_starts`), and puts a player's pick only where
+   the polygon holds their tank (`PlayArea::holds`).
 4. No placement's footprint (`construction::footprint`, or the Block transform) crosses the polygon;
    the refusal names the instance id. W1b moves Kalinovo's refused instances (`fir_a_0201` first)
    inward in `level.json` by the least distance that clears them, and lists them in its commit.
@@ -651,8 +651,8 @@ plus `Armor` colliders. `ground_distance` stays the camera's physical query.
 **Sim/view.** Sim state built at spawn from root data on every composition (ADR-0014). Never
 replicated: both peers derive it (`scatter.rs:8-11`).
 
-**Class.** The wall, the polygon, the gate and the floor law are B. The square polygon, the square
-spawn limit, the invisibility and the routed landing response are P. The zero grip is an owner
+**Class.** The wall, the polygon, the gate and the floor law are B. The square polygon, the
+invisibility and the routed landing response are P. The zero grip is an owner
 `Taste`, labelled as one.
 
 **Witnesses (W1c, W1d).**
@@ -736,7 +736,7 @@ does not refuse it.
 | Clouds, sun disk | baked, static; one shared solar radius | none | none |
 | Distant life | instanced clumps bound to constructions in data | seeded placement | authored placement in the instance format (#221) |
 | Boundary data (W1a delivered) | `boundary.ron`, checked `PlayArea`, gate checks 1–2; no grip is an owner `Taste` | square polygon; floor and ceiling bounds | the natural border's polygon (#200); authored vertical bounds, informed by logged escapes |
-| Boundary admission (W1b delivered) | cross-file gate checks 3–5: spawns, resolved placement footprints and outward edge boxes; startup and compatibility share every refusal | square spawn limit | a polygon-inset spawn picker (#200) |
+| Boundary admission (W1b delivered) | cross-file gate checks 3–5: spawns, resolved placement footprints and outward edge boxes; startup and compatibility share every refusal; a pick follows the polygon | none | none |
 | Boundary wall (W1c delivered) | admitted finite wall dimensions; `PlayArea::wall_boxes` supplies outward edge solids at Startup on every map composition; `Terrain` layer, friction through `substances::contact_friction`; camera, debris and pair-path witnesses | invisible; routed landing response | map art; generic contact materials (#304) |
 | Placement Y | finite authored Y is admitted | scatter replaces Y with terrain height because the export is stale | #221: restore the off-repo Houdini source, export truthful world XYZ against the shipped height decode (including moved XZ), then retain authored Y; hand-resampling the product alone would be overwritten on export |
 | Boundary driving | production-composition hull witnesses; a force/energy-derived containment check, a reported revisitation and held-position trend, and geometry-derived support reach | none new | #299: the owner judges the wall capture |
@@ -798,7 +798,7 @@ south-east, square to the sun's bearing, so the faces in view take their fill fr
 | **L5a** Clump data | Codex | L3a | Kinds in `view/outland.ron` resolved through the construction library, with refusals and the seeded placement (pure). | Every refusal fires on its fixture; placement lies in the band and on the height function. | none | seeded placement |
 | **L5b** Clump draw | Claude | L5a, L3b | Instanced meshes per kind, scope and caster class. | Draw count and ms MEASURED. | 4 (the culling witness); optic traverse | none |
 | **W1a** Play area | Codex | none | `boundary.ron`, `PlayArea`, gate checks 1–2, the R6 sequence with `content_digest = load().digest`, masks in the digest, and the Play area and Boundary glossary entries. | Each refusal fires on its fixture. Editing `boundary.ron` or the masks changes the digest. | none | square polygon |
-| **W1b** Cross-file gate | Codex | W1a | Gate checks 3–5; the refused Kalinovo instances moved in `level.json`. | Each refusal fires on its fixture; the shipped map loads. | none | square spawn limit |
+| **W1b** Cross-file gate | Codex | W1a | Gate checks 3–5; the refused Kalinovo instances moved in `level.json`. | Each refusal fires on its fixture; the shipped map loads. | none | none |
 | **W1c** Wall | Codex | W1b; trackworld session 3 on main | Spawns the edge boxes with the `friction` row through `contact_friction`, plus its refusal. | W1c witnesses (§3.6), the no-grip pair witness included. | none | invisible; routed landing response |
 | **W1d** Hulls at the wall | Codex | W1c | Driving witnesses with bounds from live contact softness, fixture inertia, traction capacity and arrival energy. | All W1d containment and no-lift witnesses (§3.6). | east edge, third person | none |
 | **W2** Round floor | Codex | W1a | Subject: the game's damage model; the brief carries the vocabulary section. The march retires below `PlayArea.floor_m`; `physical_laws.ron`'s `floor_m` is deleted. | A round fired outward over the edge is retired once below the floor (invariant: every march ends; relied on by the server's per-round cost). | none | none |
