@@ -1657,7 +1657,7 @@ powered actuator frame and passes the same generic spec admission.
 An isolated tool to develop and *tune* the march deterministically, decoupled from driving/aiming.
 
 **Binary:** `src/bin/armor_sandbox.rs`, run with `cargo armor`. The range's one tank is the folder
-the `tank` line of `assets/dev/wall-tool.ron` names. App composition:
+the `tank` line of `assets/dev/armor_sandbox.ron` names. App composition:
 
 ```
 DefaultPlugins + PhysicsPlugins          // runtime + sim
