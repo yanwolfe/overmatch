@@ -30,9 +30,9 @@
 //!
 //! Every pack repeats at its authored size, a few metres, and that grid is visible across a map. Over
 //! the BLENDED packs the shader therefore lays patches of noise and, by what a pack is
-//! ([`crate::terrain_surface::Pattern`]), straw ([`straw`]) or furrows; and then what the weather left there
-//! ([`GroundWeather`]): damp, pools and the last snow. All of it is looks, one for every map ([`look`]);
-//! its laws are the shader's.
+//! ([`crate::terrain_surface::Pattern`]), straw ([`straw`]) or furrows; then what the weather left there
+//! ([`GroundWeather`]): damp, pools and the last snow; and over it the straw that no tuft stands for
+//! ([`crate::grass`]). All of it is looks, one for every map ([`look`]); its laws are the shader's.
 //!
 //! # Track prints
 //!

@@ -1,5 +1,6 @@
-//! Last year's straw, standing on the map's grass: tall tufts to 200 m, short ones to 42 m. The sight draws
-//! none. The ground is told how the straw looks and whether tufts stand, to paint it where none do.
+//! Last year's straw, standing on the map's grass: tall tufts to 200 m, short ones to 42 m. Farther off, and
+//! through the sight, whose narrow picture shows a field from far away, the ground paints it
+//! (`shaders/far_straw.wesl`).
 //!
 //! View only (ADR-0014): the client's roots mount [`plugin`], and nothing of the game reads a tuft. Where it
 //! stands is the map's picture of it ([`crate::terrain_blend::straw`]) and what that stands for

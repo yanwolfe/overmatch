@@ -26,7 +26,8 @@ import constants::MATERIAL_BIND_GROUP;
 // so the picture and its lighting shift together.
 //
 // THE GROUND'S LOOK is laid over the blended packs in this order: the patches and the straw, the furrows,
-// the prints, the water (`wet_ground`), the last snow (`snowy_ground`). Each reads the ground by the
+// the prints, the water (`wet_ground`), the last snow (`snowy_ground`), and over them the straw that no tuft
+// stands for (`far_straw.wesl`). Each reads the ground by the
 // painted weights, as the prints do. All of it is looks: no grip reads it. A pattern finer than the
 // pixels fades to its own mean (`shown`), so a field keeps its colour from near to far, and a pack's
 // picture fades to its mean before its repeat reads as a grid (`coarseness`). The relief a pack's
@@ -41,7 +42,11 @@ import bevy_pbr::render::{
     pbr_types,
     mesh_view_bindings as view_bindings,
 };
+import super::far_straw::{Sighting, closing, painted_straw};
+import super::straw::StrawLanes;
 import super::terrain_shadow::visibility;
+
+@group(MATERIAL_BIND_GROUP) @binding(113) var<uniform> straw_lanes: StrawLanes;
 
 struct TerrainBlendParams {
     // Per slot (x the base, yzw the layers), the pack's UV multiplier over the mesh's own UV.
@@ -137,7 +142,7 @@ struct TerrainBlendParams {
 // laid like the mask. Read with `textureLoad`, so no two fields' angles are ever mixed.
 @group(MATERIAL_BIND_GROUP) @binding(111) var ploughing_texture: texture_2d<f32>;
 // Last year's straw, laid like the mask and read through its sampler. The share of a place under R: tall
-// tufts, A: short ones. B: the tone of the ground, 1 at 128. G, the tufts' height, is read nowhere here.
+// tufts, A: short ones. G: the tall ones' height, over the map's tallest. B: the tone of the ground, 1 at 128.
 @group(MATERIAL_BIND_GROUP) @binding(112) var straw_texture: texture_2d<f32>;
 
 // The packs: the base, then a layer for each of the mask's three channels. A pack's slot is its slice
@@ -281,6 +286,17 @@ const LUMINANCE: vec3<f32> = vec3(0.2126, 0.7152, 0.0722);
 fn patch_gain(value: vec2<f32>, grown: f32) -> vec3<f32> {
     let gain = 1.0 + blend.wide_tint.rgb * value.x + blend.wide_tint.w * value.y;
     return gain / mix(1.0, dot(gain, LUMINANCE), grown);
+}
+
+// The ground `look`, `hidden` of it by straw of `albedo`, on a plane of normal `plane`.
+fn under_straw(look: Look, albedo: vec3<f32>, hidden: f32, plane: vec3<f32>) -> Look {
+    return Look(
+        mix(look.albedo, albedo, hidden),
+        mix(look.roughness, 1.0, hidden),
+        normalize(mix(look.normal, plane, hidden)),
+        mix(look.occlusion, 1.0, hidden),
+        mix(look.reflectance, blend.pool_fill.z, hidden),
+    );
 }
 
 // A ploughed field's furrows at one place. `Furrows()` is none.
@@ -745,15 +761,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let pixel_m = sqrt(max(dot(ddx_xz, ddx_xz), dot(ddy_xz, ddy_xz)));
     var patches = Patches();
     var straw = Straw();
+    // The map's picture of its straw here.
+    var straw_spot = vec4(0.0);
 @if(!TERRAIN_NO_PATCHES) {
     let grown = pattern_share(dot(ground, blend.tufted));
     // A pack that grows straw is toned too, so nothing grows where nothing is toned.
     let toned = pattern_share(dot(ground, blend.toned));
     if toned > 0.0 {
-        let stored = textureSampleGrad(straw_texture, masks_sampler, mask_uv,
+        straw_spot = textureSampleGrad(straw_texture, masks_sampler, mask_uv,
             ddx_xz * blend.mask_map.xy, ddy_xz * blend.mask_map.xy);
-        straw = Straw(grown, min(stored.r + stored.a, 1.0));
-        blended_albedo *= mix(1.0, tone_gain(stored.b * 255.0 / 128.0, crevice), toned);
+        straw = Straw(grown, min(straw_spot.r + straw_spot.a, 1.0));
+        blended_albedo *= mix(1.0, tone_gain(straw_spot.b * 255.0 / 128.0, crevice), toned);
     }
     patches = patches_at(world_xz, pixel_m, grown);
     blended_albedo *= patch_gain(patches.value.xy, grown);
@@ -797,6 +815,25 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 }
 @if(!TERRAIN_NO_SNOW) {
     look = snowy_ground(look, place);
+}
+
+{
+    // The straw that no tuft stands for. It is dry on any soil, and lit as the ground's plane is. The prints
+    // press it flat.
+    let to_eye = view_bindings::view.world_position - in.world_position.xyz;
+    let off = length(to_eye);
+    let seen = Sighting(in.world_position.xyz, to_eye / off, geometric_normal, off,
+        2.0 * off / view_bindings::view.clip_from_view[1][1]);
+    if straw.grown > 0.0 {
+        let closed = closing(straw_lanes, straw_spot, seen);
+        look = under_straw(look, closed.rgb, closed.a * straw.grown * (1.0 - footprint), geometric_normal);
+    }
+    // Straw stands before a road too, where none grows.
+    let strips = painted_straw(straw_lanes, straw_texture, blend.mask_map, print_world_texture,
+        blend.print_world, masks_sampler, seen);
+    if strips.a > 0.0 {
+        look = under_straw(look, strips.rgb / strips.a, strips.a, geometric_normal);
+    }
 }
 
     pbr_input.material.base_color = vec4(look.albedo, pbr_input.material.base_color.a);
