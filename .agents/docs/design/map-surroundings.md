@@ -714,8 +714,8 @@ A peak relation (the later peak within the earlier peak plus `d_s` and the allow
 rejected: it made the first transient an allowance for every later one. On the oblique drive the
 hull's rocking after it aligns with the wall brings a corner in for one tick at a time, one tick
 of motion before the refreshed manifold resists it (the `discovery` term above). MEASURED on the
-fixture tank, later against earlier peak: gravel 0.65 against 0.56 mm, sandy loam 1.37 against
-0.43 mm, dirt 1.46 against 0.31 mm, every trace returning to 0.008 mm between the spikes. A wall
+fixture tank, later against earlier peak: gravel 0.65 against 0.56 mm, on turf's
+and loess's numbers 1.37 against 0.43 mm, on black earth's 1.46 against 0.31 mm, every trace returning to 0.008 mm between the spikes. A wall
 that yields 1 mm/s from the start of the drive, MEASURED on the fixture tank, leaves later-half
 floors of 6.4 to 9.3 mm, every window past the static hold and climbing 0.6 to 1.3 mm on the one
 before, none revisiting the hold, while `d_a` still holds: the witness reports that yield and

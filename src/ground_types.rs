@@ -112,7 +112,7 @@ pub(crate) struct GroundType {
     /// grip. Zero is a ground that stores none of its own.
     pub(crate) elastic_length_m: Labelled<f32>,
     pub(crate) print: PrintResponse,
-    /// Total motion resistance quoted at the global reference pressure.
+    /// Total motion resistance at the `rolling_reference_kpa` of `assets/driving/grip.ron`.
     pub(crate) rolling_resistance: Labelled<f32>,
     pub(crate) dust: DustResponse,
     pub(crate) strike: StrikeResponse,
@@ -720,18 +720,26 @@ mod tests {
     fn strike_sources_weigh_each_pack_by_its_own_lift() {
         let mut table = GroundTypes::load(&GroundTypes::shipped_path()).expect("the shipped table");
         let packs = crate::terrain_surface::surface().packs();
-        for (slot, pack) in packs.iter().enumerate() {
-            let ground = table.types.get_mut(&pack.ground).expect("a pack's ground");
-            ground.strike.lifted.value = 0.1 * (slot + 1) as f32;
-            ground.strike.sparks.value = slot == 2;
-            ground.dust.erodibility.value = 1.0 - ground.strike.lifted.value;
+        // By the ground, which two packs may share: its lift, and whether it sparks.
+        let mut given = BTreeMap::new();
+        for pack in packs {
+            let nth = given.len();
+            given
+                .entry(pack.ground.as_str())
+                .or_insert((0.1 * (nth + 1) as f32, nth == 1));
+        }
+        for (name, (lifted, sparks)) in &given {
+            let ground = table.types.get_mut(*name).expect("a pack's ground");
+            ground.strike.lifted.value = *lifted;
+            ground.strike.sparks.value = *sparks;
+            ground.dust.erodibility.value = 1.0 - lifted;
         }
         let weights = Vec4::new(0.4, 0.3, 0.2, 0.1);
         for (slot, (share, soil)) in table.strike_sources(weights).into_iter().enumerate() {
-            let own = 0.1 * (slot + 1) as f32;
-            assert_eq!(share, weights[slot] * own, "slot {slot}");
+            let (lifted, sparks) = given[packs[slot].ground.as_str()];
+            assert_eq!(share, weights[slot] * lifted, "slot {slot}");
             assert_eq!(soil.albedo, packs[slot].albedo, "slot {slot}");
-            assert_eq!(soil.sparks, slot == 2, "slot {slot}");
+            assert_eq!(soil.sparks, sparks, "slot {slot}");
         }
     }
 

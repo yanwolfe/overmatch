@@ -54,7 +54,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 - **Two speeds.** The belts' drives what the belts do; the hull's drives what the ground does. Tracks that spin in mud slap without rolling, and a tank that turns on the spot grinds the ground though it goes nowhere.
 - At a crawl links knock and pins squeak; from about 7 m/s both are all but gone, and the links run together over the ground's own sound.
 - **The deep shake is not a recording at a speed.** Links and bumps strike two low notes of the hull, over a recorded rumble: pitching a rumble with the speed is the "whoosh" again.
-- How a link rings on a ground follows how far a track sinks into it, a number the ground types already have. What else a ground does (`grounds` in the mix) is by its name, and a terrain pack whose ground has no row stops the game while loading. Dirt and mud are as the owner heard them; sand and sandy loam nobody has judged.
+- How a link rings on a ground follows how far a track sinks into it, a number the ground types already have. What else a ground does (`grounds` in the mix) is by its name, and a terrain pack whose ground has no row stops the game while loading. Mud is as the owner heard it, and black earth as they heard dirt; turf and loess nobody has judged.
 - A shoe's mass makes it sound deeper, and of a belt's shoes the lighter knock softer: the T-34-85's plain ones between its horned ones.
 - Pins squeak as on a dry night, for no rain falls in the game; on the owner's page, in rain, less than a third as many did.
 - The game's grounds are natural, so the page's paved road, where links clunk most, has none here.
