@@ -39,9 +39,6 @@ use crate::track::contact::bump_stop::{BumpStop, SidePlate, spawn_track_collider
 use crate::track::contact::run_face::RunFace;
 use crate::track::sim::{TrackContacts, TrackGrip, TrackGripElements};
 
-/// The headless measurement beds over the harness (`-- --ignored`).
-#[cfg(test)]
-mod bed;
 mod harness;
 // Instances the asset's shoe mesh at resampled belt stations; other track overlays are lines.
 mod link_view;
@@ -288,28 +285,21 @@ pub fn plugin(app: &mut App) {
     // before forces so phase boundaries land on exact ticks. Otherwise pacing causes
     // MEASURED ~mm-level hull drift between identical runs and A/B gates become statistical.
     if let Some(spec) = crate::env_text("SANDBOX_HARNESS").unwrap_or_else(crate::refuse_start) {
-        mount_harness(
-            app,
-            harness::parse_spec(&spec).unwrap_or_else(crate::refuse_start),
-        );
+        let scenario = harness::parse_spec(&spec).unwrap_or_else(crate::refuse_start);
+        let log = harness::open_log(&scenario).unwrap_or_else(crate::refuse_start);
+        app.insert_resource(log)
+            .insert_resource(scenario)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                crate::sim_tick::SIM_STEP.timestep, // one fixed step
+            ))
+            // The rig is posed before the first fixed tick, the scenario's tick 0.
+            .add_systems(Startup, harness::harness_setup.after(build_rig))
+            .add_systems(FixedUpdate, harness::harness_drive)
+            .add_systems(
+                FixedPostUpdate,
+                harness::harness_record.after(avian3d::prelude::PhysicsSystems::Writeback),
+            );
     }
-}
-
-/// Mount the scripted harness for `scenario` (module doc of `harness`).
-fn mount_harness(app: &mut App, scenario: harness::Harness) {
-    let log = harness::open_log(&scenario).unwrap_or_else(crate::refuse_start);
-    app.insert_resource(log)
-        .insert_resource(scenario)
-        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-            crate::sim_tick::SIM_STEP.timestep, // one fixed step
-        ))
-        // The rig is posed before the first fixed tick, the scenario's tick 0.
-        .add_systems(Startup, harness::harness_setup.after(build_rig))
-        .add_systems(FixedUpdate, harness::harness_drive)
-        .add_systems(
-            FixedPostUpdate,
-            harness::harness_record.after(avian3d::prelude::PhysicsSystems::Writeback),
-        );
 }
 
 /// The hull's pose at its last contact pass: the frame the hull's [`TrackContacts`] were read

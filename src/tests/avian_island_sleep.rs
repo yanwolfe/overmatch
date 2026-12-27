@@ -191,10 +191,12 @@ fn removing_sleeping_restarts_the_woken_bodys_rest_interval() {
     );
 }
 
-/// Server physics relies on a woken body's first step taking that step's gravity alone: a resting
-/// tank's momentum account closes on the tick drive demand wakes it. A mutant that builds the
-/// velocity increments of a sleeping body without clearing them (Avian 0.7 as published) carries a
-/// stale increment into that step. Fixture: a free body held asleep for a second under gravity.
+/// Server physics relies on a woken body's first step taking that step's gravity alone: a tank's
+/// forces account for its momentum from the tick drive demand wakes it
+/// (`headless_test::track_scorecard::the_reported_belt_forces_move_the_hull`). A mutant that builds
+/// the velocity increments of a sleeping body without clearing them (Avian 0.7 as published)
+/// carries a stale increment into that step. Fixture: a free body held asleep for a second under
+/// gravity.
 #[test]
 fn a_woken_body_takes_only_its_first_steps_gravity() {
     let mut app = physics_app();

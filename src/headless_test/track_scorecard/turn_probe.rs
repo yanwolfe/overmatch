@@ -394,8 +394,8 @@ pub(super) fn alternation(x: &[f32]) -> Option<f32> {
     })
 }
 
-/// Drive a tank of `kind` through `case`, its steer held for `hold_s` seconds.
-fn run(kind: &Kind, case: &Case, hold_s: usize) {
+/// Drive a tank of `kind` through `case`, its steer held for [`HOLD_S`].
+fn run(kind: &Kind, case: &Case) {
     let ground = base_ground();
     let mut bed = settled(kind, &case.ground);
 
@@ -437,9 +437,9 @@ fn run(kind: &Kind, case: &Case, hold_s: usize) {
         col.drain(..col.len() - LEAD_S * TICKS);
     }
     let hold_origin = bed.hull().position;
-    for tick in 0..hold_s * TICKS {
+    for tick in 0..HOLD_S * TICKS {
         bed.tick(case.throttle, case.steer);
-        let windowed = tick >= (hold_s - WINDOW_S) * TICKS;
+        let windowed = tick >= (HOLD_S - WINDOW_S) * TICKS;
         record(&bed, z_c, &mut series, windowed.then_some(&mut bins));
     }
     let release_heading = bed.hull().forward().x.atan2(-bed.hull().forward().z);
@@ -454,7 +454,7 @@ fn run(kind: &Kind, case: &Case, hold_s: usize) {
         record(&bed, z_c, &mut series, None);
     }
 
-    let hold_end = (LEAD_S + hold_s) * TICKS;
+    let hold_end = (LEAD_S + HOLD_S) * TICKS;
     let belt_alternation = ["belt_l", "belt_r"].map(|key| {
         alternation(&series.cols[key][hold_end - WINDOW_S * TICKS..hold_end])
             .expect("the window spans many ticks")
@@ -481,7 +481,7 @@ fn run(kind: &Kind, case: &Case, hold_s: usize) {
         "run_up_ticks": run_up_ticks,
         "belt_alternation_mm_s": belt_alternation,
         "lead_ticks": LEAD_S * TICKS,
-        "hold_ticks": hold_s * TICKS,
+        "hold_ticks": HOLD_S * TICKS,
         "release_heading_rad": release_heading,
         "hold_travel_m": hold_travel,
         "release_ticks": RELEASE_S * TICKS,
@@ -972,11 +972,11 @@ fn turn_cases(kind: &Kind) -> Vec<Case> {
 }
 
 #[test]
-#[ignore = "the turn probe, run on demand"]
+#[ignore = "the turn probe, for #309 and #572"]
 fn turn_probe() {
     for kind in crate::kind::shipped_kinds() {
         for case in &turn_cases(kind) {
-            run(kind, case, HOLD_S);
+            run(kind, case);
         }
         straight_run_up(kind);
         pull_table(kind);
@@ -1002,40 +1002,5 @@ fn turn_probe() {
             shot(kind, arrival);
         }
         brake_stop(kind, rung(kind, 3));
-    }
-}
-
-/// Fixture: a full-steer neutral pivot's hold, long enough for one full turn (s).
-const PIVOT_TURN_S: usize = 64;
-
-/// Full-steer neutral pivots for one full turn, level and on slopes facing up, down and across.
-#[test]
-#[ignore = "the turn probe, run on demand"]
-fn pivot_probe() {
-    let mut cases = vec![Case {
-        label: "pivot flat".into(),
-        ..flat_case(None, 1.0, "neutral pivot")
-    }];
-    // Fixture: slopes in degrees; the steepest exceed the hull's longitudinal holds.
-    for degrees in [5.0_f32, 10.0, 15.0, 25.0, 35.0] {
-        for (angle, along, facing) in [
-            (degrees, true, "uphill"),
-            (-degrees, true, "downhill"),
-            (degrees, false, "across"),
-        ] {
-            cases.push(Case {
-                label: format!("pivot slope{degrees} {facing}"),
-                ground: Ground::Slope {
-                    angle: angle.to_radians(),
-                    along,
-                },
-                gear: None,
-                steer: 1.0,
-                throttle: 0.0,
-            });
-        }
-    }
-    for case in &cases {
-        run(crate::kind::fixture(), case, PIVOT_TURN_S);
     }
 }

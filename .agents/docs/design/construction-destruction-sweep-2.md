@@ -598,14 +598,14 @@ physical result. A new indexed-load regression uses interleaved fixture sources 
 source-order cancellation retains a final unit impulse that chunk-order summation loses.
 
 **Deposit bed.** `construction::breakage::tests::a_seeded_blast_deposit_priced_by_loaded_chunks`
-is an ignored pricing bed, as in `.agents/scratch/perf-2026-11-02/night-pricing.md`.
-It times the server law entry point `run_laws` on the shipped house's 1163 law chunks
-(MEASURED), with fixture patches of 10, 50 and 200 nearest unburied centroids on one side.
-Fixture loads are parallel +X blows of 10 N s with 100 kN peaks and no cavity energy,
-crushing or press. This isolates deposit-law cost; it excludes blast tracing, collider/view
-updates and networking. Every timed deposit starts from a fresh clone with an empty section
-cache; fixture preparation and cloning are outside the timer. Seven repeats per size, two
-runs before and two after, on the same Apple M4 / 16 GiB machine, `perf` profile with
+(retired; in the tree at `98a55bd51`) was a pricing bed, as in
+`.agents/scratch/perf-2026-11-02/night-pricing.md`. It timed the server law entry point
+`run_laws` on the shipped house's 1163 law chunks (MEASURED), with fixture patches of 10, 50 and 200
+nearest unburied centroids on one side. Fixture loads are parallel +X blows of 10 N s with 100 kN
+peaks and no cavity energy, crushing or press. This isolates deposit-law cost; it excludes blast
+tracing, collider/view updates and networking. Every timed deposit starts from a fresh clone with an
+empty section cache; fixture preparation and cloning are outside the timer. Seven repeats per size,
+two runs before and two after, on the same Apple M4 / 16 GiB machine, `perf` profile with
 `dev_ui,bitprobe`. Each pair of runs held `/tmp/overmatch-cargo.lock` and recorded zero
 running `rustc` at its start. All runs were unattended, muted and headless.
 
