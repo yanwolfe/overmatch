@@ -26,8 +26,8 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 
 use super::belt::ViewPerf;
-use super::derive;
-use super::rig_geom::DroopLimiter;
+use super::derive::SuspensionParams;
+use super::rig_geom::{DroopLimiter, Ride, RigFault, RigGeom};
 use super::suspension_viz::SuspensionViz;
 use super::{
     Hull, MeshState, ONE_HULL, PanelWantsInput, ResetRequested, Retune, Tuning, VizLayers,
@@ -128,7 +128,7 @@ fn panel(
                     .show(ui, |ui| {
                         tune_section(ui, kind, &mut tuning);
                         if ui.button("Reset to RON").clicked() {
-                            tuning = Tuning::of(lineup.deal(0).sheet());
+                            tuning = Tuning::of(lineup.deal(0));
                         }
                     });
 
@@ -152,7 +152,7 @@ fn panel(
 
     // Write-backs — resources are touched ONLY on a real change.
     let in_hand = ctx.egui_is_using_pointer() || ctx.text_edit_focused();
-    w.retune.set_if_neq(if tuning == Tuning::of(kind.sheet()) {
+    w.retune.set_if_neq(if tuning == Tuning::of(kind) {
         Retune::Settled
     } else if in_hand {
         Retune::Held(tuning)
@@ -170,20 +170,57 @@ fn panel(
     }
 }
 
-/// Ride-frequency / damping / bump-stop sliders, the link-count stepper (one repeat of the shoe list a
-/// step) with its feasible window and verdict, and the read-only derived values, over the panel's
-/// LOCAL `tuning` of the rig's `kind`.
+/// The suspension `asked` for, or, where the arms of `geom` cannot follow it, the last one they can on
+/// the way there from `held`, with the cause.
+fn follow(geom: &RigGeom, held: Ride, asked: SuspensionParams) -> (Ride, Option<RigFault>) {
+    let cause = match geom.ride(asked) {
+        Ok(ride) => return (ride, None),
+        Err(cause) => cause,
+    };
+    let from = *held.params();
+    let along = |share: f32| {
+        let part = |from: f32, to: f32| from + (to - from) * share;
+        SuspensionParams {
+            ride_frequency: part(from.ride_frequency, asked.ride_frequency),
+            damping_ratio: part(from.damping_ratio, asked.damping_ratio),
+            bump_stop: part(from.bump_stop, asked.bump_stop),
+        }
+    };
+    // Resolution: ten halvings stop within a thousandth of the way asked, and the next frame of a
+    // held slider starts from there.
+    let (mut ride, mut in_reach, mut past) = (held, 0.0, 1.0);
+    for _ in 0..10 {
+        let share = 0.5 * (in_reach + past);
+        match geom.ride(along(share)) {
+            Ok(nearer) => (ride, in_reach) = (nearer, share),
+            Err(_) => past = share,
+        }
+    }
+    (ride, Some(cause))
+}
+
+/// Ride-frequency / damping / bump-stop sliders, which stop where the arms do, the link-count stepper
+/// (one repeat of the shoe list a step) with its feasible window and verdict, and the read-only
+/// derived values, over the panel's LOCAL `tuning` of the rig's `kind`.
 fn tune_section(ui: &mut egui::Ui, kind: &Kind, tuning: &mut Tuning) {
-    let knobs = &mut tuning.suspension;
+    let gear = kind.running_gear();
+    let geom = gear.geometry();
+    let mut knobs = *tuning.ride.params();
     ui.add(egui::Slider::new(&mut knobs.ride_frequency, 0.6..=2.5).text("ride freq (Hz)"));
     ui.add(egui::Slider::new(&mut knobs.damping_ratio, 0.1..=1.0).text("damping ratio"));
     ui.add(egui::Slider::new(&mut knobs.bump_stop, 0.05..=0.35).text("bump stop (m)"));
+    if knobs != *tuning.ride.params() {
+        let (ride, stopped) = follow(geom, tuning.ride, knobs);
+        tuning.ride = ride;
+        if let Some(cause) = stopped {
+            ui.colored_label(WARN, cause.to_string());
+        }
+    }
+    let ride = tuning.ride;
 
     // Link count: a stepper (the `;`/`'` keys write the SAME intent), with the shown knobs' feasible
     // window beside it and a coloured verdict below. The kind's check refuses a step out of it.
-    let gear = kind.running_gear();
-    let geom = gear.geometry();
-    let window = geom.link_window(knobs);
+    let window = geom.link_window(&ride);
     let repeat = kind.sheet().track.shoes.len();
     ui.horizontal(|ui| {
         ui.label("link count");
@@ -214,8 +251,7 @@ fn tune_section(ui: &mut egui::Ui, kind: &Kind, tuning: &mut Tuning) {
 
     ui.separator();
     // Read-only derived values: the travel of the shown knobs, the support law of the rig's kind.
-    let knobs = &tuning.suspension;
-    let droop = geom.droop_travel(knobs);
+    let droop = ride.droop();
     let tag = if droop.chain_limited() {
         "CHAIN-limited"
     } else {
@@ -225,10 +261,7 @@ fn tune_section(ui: &mut egui::Ui, kind: &Kind, tuning: &mut Tuning) {
         "free travel  {:>5.0} mm  ({tag})",
         droop.effective * 1e3
     ));
-    ui.monospace(format!(
-        "static defl  {:>5.0} mm",
-        derive::static_deflection(knobs.ride_frequency) * 1e3
-    ));
+    ui.monospace(format!("static defl  {:>5.0} mm", droop.spring * 1e3));
     let law = gear.params();
     ui.monospace(format!(
         "stiffness    {:>5.0} kN/m per m",
@@ -356,4 +389,35 @@ fn telemetry_section(
         "view cost (1 tank)  {:>6.0} µs/frame",
         view_perf.wrap_us
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A slider dragged past what the arms follow stops at the last suspension they do and says why,
+    /// so the overlay and the rig are never asked to pose a wheel its arm cannot carry. Mutants: a
+    /// slider that snaps back to where it was held, and one that stops short of the arms. FIXTURE: a
+    /// ride so soft that its static deflection is metres.
+    #[test]
+    fn a_slider_stops_where_the_arms_do() {
+        let gear = crate::kind::fixture().running_gear();
+        let (geom, held) = (gear.geometry(), *gear.ride());
+        let at = |ride_frequency: f32| SuspensionParams {
+            ride_frequency,
+            ..*held.params()
+        };
+        let (start, asked) = (held.params().ride_frequency, 0.1);
+        let (stopped, cause) = follow(geom, held, at(asked));
+        assert!(cause.is_some());
+        let stop = stopped.params().ride_frequency;
+        assert!(stop < start, "{stop} Hz is where the slider was held");
+        let farther = at(stop - (start - asked) / 1000.0);
+        assert!(
+            geom.ride(farther).is_err(),
+            "the arms follow past {stop} Hz"
+        );
+        let (back, cause) = follow(geom, stopped, *held.params());
+        assert!(cause.is_none() && back == held);
+    }
 }

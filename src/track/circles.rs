@@ -8,8 +8,13 @@
 //! Every wheel stands inside the loop, so the belt turns them all the same way whichever end
 //! drives. The drive end decides one thing: where the drawn loop starts
 //! ([`WrapCircles::phase_origin`]).
+//!
+//! A road wheel hangs on a swing arm. Its state is one number, its axle's height over rest, and
+//! [`WrapCircles::moved`] alone says where the arm carries the axle at that height. A height is a
+//! [`Lift`], which only an admitted [`Travel`] gives out, so no reader can ask an arm for a place it
+//! does not reach.
 
-use std::ops::RangeInclusive;
+use std::sync::Arc;
 
 use bevy::math::Vec2;
 
@@ -59,25 +64,102 @@ pub(crate) struct Nested {
     pub(crate) inner: WrapRole,
 }
 
+/// A road wheel on its swing arm, in the side plane `(z, y)`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SprungWheel {
+    pub(crate) axle: Vec2,
+    /// The pin-line radius the belt wraps it at (m).
+    pub(crate) radius: f32,
+    /// What the arm turns about.
+    pub(crate) pivot: Vec2,
+}
+
+/// How far a side's road wheels travel down and up from rest (m), both ends within every arm's reach
+/// and the wheels in order throughout. [`WrapCircles::travel`] alone admits one.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Travel {
+    droop: f32,
+    rise: f32,
+}
+
+impl Travel {
+    /// A test's own travel, for a wheel with no gear about it.
+    #[cfg(test)]
+    pub(crate) fn fixture(droop: f32, rise: f32) -> Self {
+        Self { droop, rise }
+    }
+
+    pub(crate) fn droop(self) -> f32 {
+        self.droop
+    }
+
+    pub(crate) fn rise(self) -> f32 {
+        self.rise
+    }
+
+    /// The height `dy` over rest (m). A wheel stops at both ends: where its springs or its belt let
+    /// it down no farther, and at the bump stop.
+    pub(crate) fn at(self, dy: f32) -> Lift {
+        Lift(dy.clamp(-self.droop, self.rise))
+    }
+
+    /// This travel under a belt that goes taut `droop` below rest (m).
+    pub(crate) fn belted(self, droop: f32) -> Self {
+        Self {
+            droop: self.droop.min(droop),
+            ..self
+        }
+    }
+}
+
+/// A road wheel's height over rest (m), within the [`Travel`] that gave it out.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Lift(f32);
+
+impl Lift {
+    /// In every travel.
+    pub(crate) const REST: Self = Self(0.0);
+
+    pub(crate) fn height(self) -> f32 {
+        self.0
+    }
+}
+
+/// The refused travel.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum TravelFault {
+    /// This station's arm carries its axle less than `down` below rest and `up` above it (m).
+    Reach { station: usize, down: f32, up: f32 },
+    /// These neighbours come level fore and aft, and the belt loses their order.
+    Crossing { front: WrapRole, rear: WrapRole },
+}
+
+/// The square of an arm's fore-aft length (m²) with its axle `dy` over the end of `arm`, which runs
+/// from pivot to axle: positive while the arm reaches that height.
+fn fore_aft_squared(arm: Vec2, dy: f32) -> f32 {
+    arm.x * arm.x - dy * (2.0 * arm.y + dy)
+}
+
 /// One side's wheels, each a centre `(z, y)` and the pin-line radius the belt wraps it at (m).
 #[derive(Clone, PartialEq, Debug)]
 pub struct WrapCircles {
     /// Front to rear: an end wheel, the road wheels, the other end wheel.
     circles: Vec<(Vec2, f32)>,
+    /// What each road wheel's arm turns about, by station: hull-fixed, so every pose shares it.
+    pivots: Arc<[Vec2]>,
     /// The end wheel at the front; the other one is at the rear.
     front: EndWheel,
 }
 
 impl WrapCircles {
-    /// Order one side's wheels front to rear, coincident road wheels in the order given. What each
-    /// road wheel brings along (`T`) comes back in the same order, so nothing else sorts. Centres
-    /// are finite.
+    /// Order one side's wheels front to rear. What each road wheel brings along (`T`) comes back in
+    /// the same order, so nothing else sorts. Centres and pivots are finite.
     pub(crate) fn front_to_rear<T>(
         sprocket: (Vec2, f32),
         idler: (Vec2, f32),
-        mut road_wheels: Vec<((Vec2, f32), T)>,
+        mut road_wheels: Vec<(SprungWheel, T)>,
     ) -> Result<(Self, Vec<T>), NotAnEnd> {
-        road_wheels.sort_by(|((a, _), _), ((b, _), _)| a.x.total_cmp(&b.x));
+        road_wheels.sort_by(|(a, _), (b, _)| a.axle.x.total_cmp(&b.axle.x));
         let (wheels, brought): (Vec<_>, Vec<_>) = road_wheels.into_iter().unzip();
         let (front, [first, last]) = if sprocket.0.x < idler.0.x {
             (EndWheel::Sprocket, [sprocket, idler])
@@ -85,9 +167,13 @@ impl WrapCircles {
             (EndWheel::Idler, [idler, sprocket])
         };
         let mut circles = vec![first];
-        circles.extend(wheels);
+        circles.extend(wheels.iter().map(|wheel| (wheel.axle, wheel.radius)));
         circles.push(last);
-        let side = Self { circles, front };
+        let side = Self {
+            circles,
+            pivots: wheels.iter().map(|wheel| wheel.pivot).collect(),
+            front,
+        };
         let z = |i: usize| side.circles[i].0.x;
         let rearmost = side.circles.len() - 1;
         if z(0) >= z(1) {
@@ -99,15 +185,24 @@ impl WrapCircles {
         Ok((side, brought))
     }
 
-    /// A test's own inline gear, whose road wheels bring nothing along.
+    /// A test's own inline gear, whose road wheels bring nothing along. FIXTURE: each hangs level
+    /// behind its pivot on an arm of 1 m.
     #[cfg(test)]
     pub(crate) fn fixture(
         sprocket: (Vec2, f32),
         road_wheels: &[(Vec2, f32)],
         idler: (Vec2, f32),
     ) -> Self {
-        let wheels = road_wheels.iter().map(|&wheel| (wheel, ())).collect();
-        Self::front_to_rear(sprocket, idler, wheels)
+        let hung = |&(axle, radius): &(Vec2, f32)| {
+            let pivot = axle - Vec2::X;
+            let wheel = SprungWheel {
+                axle,
+                radius,
+                pivot,
+            };
+            (wheel, ())
+        };
+        Self::front_to_rear(sprocket, idler, road_wheels.iter().map(hung).collect())
             .expect("the fixture's sprocket and idler are its end wheels")
             .0
     }
@@ -164,32 +259,129 @@ impl WrapCircles {
             .zip(self.circles.iter().copied())
     }
 
-    /// The gear with each road wheel raised by its station's `lift` (m). The end wheels are
-    /// hull-fixed, and vertical travel keeps the order.
-    pub(crate) fn lifted(&self, lift: impl Fn(usize) -> f32) -> Self {
+    /// From `station`'s pivot to its axle.
+    fn arm(&self, station: usize) -> Vec2 {
+        self.road_wheels()[station].0 - self.pivots[station]
+    }
+
+    /// Admit the road wheels' travel from `droop` below rest to `rise` above it (m), or name the arm
+    /// that ends inside it or the neighbours that swing past each other.
+    pub(crate) fn travel(&self, droop: f32, rise: f32) -> Result<Travel, TravelFault> {
+        assert!(
+            droop >= 0.0 && rise >= 0.0,
+            "a static deflection and a bump stop, which the sheet's check admits positive alone"
+        );
+        for station in 0..self.road_wheels().len() {
+            let arm = self.arm(station);
+            // Concave in the height, so whatever holds at both ends holds between them.
+            if ![-droop, rise]
+                .into_iter()
+                .all(|dy| fore_aft_squared(arm, dy) > 0.0)
+            {
+                return Err(TravelFault::Reach {
+                    station,
+                    down: arm.length() + arm.y,
+                    up: arm.length() - arm.y,
+                });
+            }
+        }
+        let travel = Travel { droop, rise };
+        let mut ahead: Option<(WrapRole, f32)> = None;
+        for (role, (centre, _)) in self.roles() {
+            let (foremost, rearmost) = match role {
+                WrapRole::End(_) => (centre.x, centre.x),
+                WrapRole::RoadWheel(station) => self.swept(station, travel),
+            };
+            if let Some((front, reached)) = ahead
+                && reached >= foremost
+            {
+                return Err(TravelFault::Crossing { front, rear: role });
+            }
+            ahead = Some((role, rearmost));
+        }
+        Ok(travel)
+    }
+
+    /// The foremost and the rearmost `z` of `station`'s axle over `travel`.
+    fn swept(&self, station: usize, travel: Travel) -> (f32, f32) {
+        // An arm reaches farthest from its pivot where it stands level.
+        let level = -self.arm(station).y;
+        [-travel.droop, level, travel.rise]
+            .map(|dy| self.road_wheels()[station].0.x + self.moved(station, travel.at(dy)).x)
+            .into_iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), z| {
+                (low.min(z), high.max(z))
+            })
+    }
+
+    /// How far `(z, y)` the arm of `station` has carried its axle from rest at `lift`: the one law of
+    /// where a road wheel stands, exactly zero at rest. The axle keeps its distance from the pivot,
+    /// on the side it hangs.
+    pub(crate) fn moved(&self, station: usize, lift: Lift) -> Vec2 {
+        let arm = self.arm(station);
+        let squared = fore_aft_squared(arm, lift.0);
+        assert!(
+            squared > 0.0,
+            "a lift comes from the travel admitted for these very arms"
+        );
+        Vec2::new(arm.x.signum() * (squared.sqrt() - arm.x.abs()), lift.0)
+    }
+
+    /// The farthest any axle stands from its rest place over `travel` (m): at one of its ends, since
+    /// a chord grows with its angle.
+    pub(crate) fn farthest_move(&self, travel: Travel) -> f32 {
+        (0..self.road_wheels().len())
+            .flat_map(|station| [-travel.droop, travel.rise].map(|dy| (station, dy)))
+            .map(|(station, dy)| self.moved(station, travel.at(dy)).length())
+            .fold(0.0, f32::max)
+    }
+
+    /// The gear with each road wheel at its station's `lift`. The end wheels are hull-fixed, and an
+    /// admitted travel keeps the order.
+    pub(crate) fn lifted(&self, lift: impl Fn(usize) -> Lift) -> Self {
         let mut posed = self.clone();
         let rear = posed.circles.len() - 1;
         for (station, (centre, _)) in posed.circles[1..rear].iter_mut().enumerate() {
-            centre.y += lift(station);
+            *centre += self.moved(station, lift(station));
         }
         posed
     }
 
-    /// The first end wheel nested with another wheel of its side while the road wheels travel over
-    /// `lift` (m, up from here). No line is tangent to two nested circles, so no belt goes round
-    /// both. The nearest approach decides, and it can lie inside the travel. Two road wheels may
-    /// nest, as interleaved ones on one axle do: the belt goes round the outer of the pair.
-    pub(crate) fn nested_end(&self, lift: RangeInclusive<f32>) -> Option<Nested> {
+    /// [`Self::lifted`] to the heights over rest (m) a test states, on the least travel holding them.
+    #[cfg(test)]
+    pub(crate) fn raised(&self, height: impl Fn(usize) -> f32) -> Self {
+        let heights: Vec<f32> = (0..self.road_wheels().len()).map(height).collect();
+        let droop = heights.iter().fold(0.0_f32, |droop, dy| droop.max(-dy));
+        let rise = heights.iter().fold(0.0_f32, |rise, &dy| rise.max(dy));
+        let travel = self
+            .travel(droop, rise)
+            .expect("the fixture's arms reach the heights it asks for");
+        self.lifted(|station| travel.at(heights[station]))
+    }
+
+    /// The first end wheel nested with another wheel of its side somewhere in the road wheels'
+    /// `travel`. No line is tangent to two nested circles, so no belt goes round both. The nearest
+    /// approach decides, and it can lie inside the travel. Two road wheels may nest: the belt goes
+    /// round the outer of the pair.
+    pub(crate) fn nested_end(&self, travel: Travel) -> Option<Nested> {
         self.roles()
             .filter(|(role, _)| matches!(role, WrapRole::End(_)))
             .flat_map(|end| self.roles().map(move |other| (end, other)))
             .filter(|((end, _), (other, _))| end != other)
             .find_map(|((end, (axle, end_radius)), (other, (centre, radius)))| {
-                let travel = match other {
-                    WrapRole::End(_) => 0.0,
-                    WrapRole::RoadWheel(_) => (axle.y - centre.y).clamp(*lift.start(), *lift.end()),
+                let apart = match other {
+                    WrapRole::End(_) => axle.distance(centre),
+                    WrapRole::RoadWheel(station) => {
+                        // Nearest where the arm points at the end wheel's axle, or at an end.
+                        let arm = self.arm(station);
+                        let towards = (axle - self.pivots[station]).normalize_or_zero();
+                        let facing = towards.y * arm.length() - arm.y;
+                        [-travel.droop, facing, travel.rise]
+                            .map(|dy| axle.distance(centre + self.moved(station, travel.at(dy))))
+                            .into_iter()
+                            .fold(f32::INFINITY, f32::min)
+                    }
                 };
-                let apart = axle.distance(centre + Vec2::Y * travel);
                 (apart <= (end_radius - radius).abs()).then(|| {
                     let (outer, inner) = if end_radius > radius {
                         (end, other)
@@ -247,6 +439,26 @@ mod tests {
         (Vec2::new(z, 0.5), 0.3)
     }
 
+    /// FIXTURE: the road wheel [`at`] `z`, 0.3 m under a pivot 0.4 m ahead of it (`side` 1) or behind
+    /// it (−1). Its arm is 0.5 m long, so it reaches 0.2 m down and 0.8 m up, and swings 0.1 m farther
+    /// from the pivot as it comes level 0.3 m up.
+    fn hung(z: f32, side: f32) -> SprungWheel {
+        let (axle, radius) = at(z);
+        SprungWheel {
+            axle,
+            radius,
+            pivot: axle + Vec2::new(-0.4 * side, 0.3),
+        }
+    }
+
+    /// FIXTURE: a gear of `wheels` between a sprocket at −2 m and an idler at `idler`.
+    fn gear(wheels: &[SprungWheel], idler: f32) -> WrapCircles {
+        let wheels = wheels.iter().map(|&wheel| (wheel, ())).collect();
+        WrapCircles::front_to_rear(at(-2.0), at(idler), wheels)
+            .expect("the fixture's end wheels stand at its ends")
+            .0
+    }
+
     /// Every loop builder and the drive read a side through this order: front to rear by position
     /// whatever order the sheet declares, the sprocket and the idler found at either end, and what
     /// each road wheel brings kept with its own circle. A mutant that takes the sprocket for the
@@ -257,10 +469,14 @@ mod tests {
             (-2.0, 2.0, [EndWheel::Sprocket, EndWheel::Idler]),
             (2.0, -2.0, [EndWheel::Idler, EndWheel::Sprocket]),
         ] {
-            let declared = vec![(at(1.0), "b"), (at(-1.0), "a"), (at(1.0), "c")];
+            let declared = vec![
+                (hung(1.0, 1.0), "c"),
+                (hung(-1.0, 1.0), "a"),
+                (hung(0.0, 1.0), "b"),
+            ];
             let (side, brought) =
                 WrapCircles::front_to_rear(at(sprocket), at(idler), declared).unwrap();
-            assert_eq!(side.as_slice(), [-2.0, -1.0, 1.0, 1.0, 2.0].map(at));
+            assert_eq!(side.as_slice(), [-2.0, -1.0, 0.0, 1.0, 2.0].map(at));
             assert_eq!(brought, ["a", "b", "c"]);
             assert_eq!(
                 (side.sprocket(), side.idler()),
@@ -287,7 +503,7 @@ mod tests {
     #[test]
     fn an_end_wheel_that_is_not_at_an_end_is_refused() {
         let order = |sprocket: f32, idler: f32| {
-            let wheels = vec![(at(-1.0), ()), (at(1.0), ())];
+            let wheels = vec![(hung(-1.0, 1.0), ()), (hung(1.0, 1.0), ())];
             WrapCircles::front_to_rear(at(sprocket), at(idler), wheels).map(|(side, _)| side)
         };
         for z in [0.0, -1.0, 1.0] {
@@ -300,6 +516,99 @@ mod tests {
         assert_eq!(order(2.0, 3.0), Err(NotAnEnd(EndWheel::Sprocket)));
     }
 
+    /// The belt, the drawn wheel and the ground probe all stand a road wheel where its arm carries
+    /// it: as high as asked, as far from its own pivot as at rest, on the side it hangs. Mutants: an
+    /// axle that rises straight, one that swings to the pivot's other side, and a pivot left in the
+    /// sheet's order. FIXTURE: a trailing and a leading arm, declared rear first.
+    #[test]
+    fn an_axle_swings_about_its_own_pivot_on_the_side_it_hangs() {
+        let wheels = [hung(-1.0, 1.0), hung(1.0, -1.0)];
+        let gear = gear(&[wheels[1], wheels[0]], 2.0);
+        let travel = gear.travel(0.15, 0.7).expect("within both arms' reach");
+        for dy in [-0.15, -0.05, 0.1, 0.3, 0.7] {
+            let posed = gear.lifted(|_| travel.at(dy));
+            for (wheel, &(centre, radius)) in wheels.iter().zip(posed.road_wheels()) {
+                let (rest, swung) = (wheel.axle - wheel.pivot, centre - wheel.pivot);
+                assert_eq!(radius, wheel.radius);
+                assert!(
+                    (centre.y - wheel.axle.y - dy).abs() < 1e-6,
+                    "{dy}: {centre}"
+                );
+                assert!(
+                    (swung.length() - rest.length()).abs() < 1e-6,
+                    "{dy}: {centre}"
+                );
+                assert_eq!(swung.x.signum(), rest.x.signum(), "{dy}: {centre}");
+            }
+            assert_eq!(
+                (posed.front(), posed.rear()),
+                (gear.front(), gear.rear()),
+                "the end wheels are hull-fixed"
+            );
+        }
+        assert_eq!(gear.lifted(|_| Lift::REST), gear, "rest is exact");
+    }
+
+    /// A height past an arm's reach has no place to stand the wheel, so no travel holds one: the
+    /// refusal names the station and how far its arm goes. A mutant that checks one end of the
+    /// travel, or takes a wheel right under its pivot, fails.
+    #[test]
+    fn a_travel_past_an_arms_reach_is_refused() {
+        for side in [1.0, -1.0] {
+            let gear = gear(&[hung(-1.0, side), hung(1.0, side)], 2.0);
+            assert!(gear.travel(0.19, 0.79).is_ok());
+            for (droop, rise) in [(0.21, 0.1), (0.1, 0.81), (f32::INFINITY, 0.1)] {
+                let Err(TravelFault::Reach { station, down, up }) = gear.travel(droop, rise) else {
+                    panic!("{side}: {droop} m down and {rise} m up is past the arm");
+                };
+                assert_eq!(station, 0);
+                assert!((down - 0.2).abs() < 1e-6 && (up - 0.8).abs() < 1e-6);
+            }
+        }
+        let under = SprungWheel {
+            pivot: at(0.0).0 + Vec2::Y * 0.3,
+            ..hung(0.0, 1.0)
+        };
+        assert!(matches!(
+            gear(&[under], 2.0).travel(0.0, 0.0),
+            Err(TravelFault::Reach { station: 0, .. })
+        ));
+    }
+
+    /// The belt wraps the wheels in their rest order, so no two neighbours may come level fore and
+    /// aft anywhere in the travel, the end wheels included, and the refusal names the pair. FIXTURE:
+    /// arms that swing their wheels towards each other, or one towards the idler. At the longest
+    /// travel both ends of the arc stand clear and only its middle crosses.
+    #[test]
+    fn wheels_that_swing_past_each_other_are_refused() {
+        let facing = gear(&[hung(-0.075, 1.0), hung(0.075, -1.0)], 2.0);
+        assert!(facing.travel(0.1, 0.05).is_ok());
+        for rise in [0.3, 0.6] {
+            assert_eq!(
+                facing.travel(0.1, rise),
+                Err(TravelFault::Crossing {
+                    front: WrapRole::RoadWheel(0),
+                    rear: WrapRole::RoadWheel(1),
+                }),
+                "{rise}"
+            );
+        }
+        let last = gear(&[hung(1.0, 1.0)], 1.05);
+        assert!(last.travel(0.1, 0.05).is_ok());
+        assert_eq!(
+            last.travel(0.1, 0.6),
+            Err(TravelFault::Crossing {
+                front: WrapRole::RoadWheel(0),
+                rear: WrapRole::End(EndWheel::Idler),
+            })
+        );
+        let coaxial = gear(&[hung(0.0, 1.0), hung(0.0, -1.0)], 2.0);
+        assert!(matches!(
+            coaxial.travel(0.0, 0.0),
+            Err(TravelFault::Crossing { .. })
+        ));
+    }
+
     /// The loop builders draw a tangent from an end wheel to whatever wheel comes next, and two
     /// nested circles have none: the belt would run through the wheel, or fold the loop inside
     /// out. FIXTURE: a 0.3 m sprocket and idler round two 0.5 m road wheels, one circle changed at
@@ -310,37 +619,34 @@ mod tests {
         use WrapRole::{End, RoadWheel};
         let (sprocket, idler) = ((Vec2::new(-2.0, 0.6), 0.3), (Vec2::new(2.0, 0.6), 0.3));
         let wheels = [-1.0, 1.0].map(|z| (Vec2::new(z, 0.5), 0.5));
-        let nested = |sprocket, wheels: &[_], idler, lift| {
-            WrapCircles::fixture(sprocket, wheels, idler).nested_end(lift)
+        let nested = |sprocket, wheels: &[_], idler, droop, rise| {
+            let gear = WrapCircles::fixture(sprocket, wheels, idler);
+            let travel = (gear.travel(droop, rise)).expect("the fixture's arms reach its travel");
+            gear.nested_end(travel)
         };
-        let still = 0.0..=0.0;
-        assert_eq!(nested(sprocket, &wheels, idler, -0.2..=0.2), None);
+        assert_eq!(nested(sprocket, &wheels, idler, 0.2, 0.2), None);
         assert_eq!(
-            nested(
-                sprocket,
-                &wheels,
-                (Vec2::new(1.1, 0.55), 0.3),
-                still.clone()
-            ),
+            nested(sprocket, &wheels, (Vec2::new(1.1, 0.55), 0.3), 0.0, 0.0),
             Some(Nested {
                 outer: RoadWheel(1),
                 inner: End(EndWheel::Idler),
             })
         );
         assert_eq!(
-            nested((sprocket.0, 1.6), &wheels, idler, still.clone()),
+            nested((sprocket.0, 1.6), &wheels, idler, 0.0, 0.0),
             Some(Nested {
                 outer: End(EndWheel::Sprocket),
                 inner: RoadWheel(0),
             })
         );
-        let coaxial = [wheels[0], wheels[1], (wheels[1].0, 0.2)];
-        assert_eq!(nested(sprocket, &coaxial, idler, still.clone()), None);
+        let inside = [wheels[0], (Vec2::new(0.9, 0.5), 0.2), wheels[1]];
+        assert_eq!(nested(sprocket, &inside, idler, 0.0, 0.0), None);
         let high = (Vec2::new(1.1, 0.8), 0.3);
-        assert_eq!(nested(sprocket, &wheels, high, still), None);
-        assert_eq!(nested(sprocket, &wheels, high, 0.6..=0.6), None);
+        assert_eq!(nested(sprocket, &wheels, high, 0.0, 0.0), None);
+        let raised = wheels.map(|(axle, radius)| (axle + Vec2::Y * 0.6, radius));
+        assert_eq!(nested(sprocket, &raised, high, 0.0, 0.0), None);
         assert_eq!(
-            nested(sprocket, &wheels, high, 0.0..=0.6),
+            nested(sprocket, &wheels, high, 0.0, 0.6),
             Some(Nested {
                 outer: RoadWheel(1),
                 inner: End(EndWheel::Idler),

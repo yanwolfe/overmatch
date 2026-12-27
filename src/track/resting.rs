@@ -52,7 +52,9 @@ impl RestingBelts<'_, '_> {
             let origin = geom.belt_origin_angle(side);
             let first_shoe = track.sprocket.first_shoe_rad.get(side);
             let angle = sprocket_angle(0.0, pitch, geom.teeth, origin, first_shoe);
-            self.commands.entity(node).insert(frame.pose(0.0, angle));
+            self.commands
+                .entity(node)
+                .insert(frame.pose(Vec2::ZERO, angle));
             turned[side.index()] = true;
         }
         assert_eq!(

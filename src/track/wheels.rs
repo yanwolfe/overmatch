@@ -3,12 +3,12 @@
 //! route`, acyclic). Pure functions; the caller owns where the lift is stored and which
 //! transforms it writes (GLB view nodes in the game — never sim entities).
 //!
-//! The wheel's cosmetic travel spans the whole CONTACT ENVELOPE: from the DROOP ("green")
-//! envelope (`max_droop` below the rest line, where the chain-clamped springs put a wheel over a
-//! dip or in the air) up to the bump stop (`max_lift` above rest, where an obstacle bottoms it).
+//! The wheel's cosmetic travel spans the whole CONTACT ENVELOPE ([`WheelParams::travel`]): from the
+//! DROOP ("green") envelope, where the chain-clamped springs put a wheel over a dip or in the air,
+//! up to the bump stop, where an obstacle bottoms it.
 //! `wheel_lift_target` therefore reports the TRUE signed deepest reach of the lower arc — negative
 //! on open ground (the wheel wants to drop to green), positive under terrain — clamped to that
-//! `[-max_droop, max_lift]` band.
+//! band.
 //!
 //! Rise is a fast critically-damped ease integrated IMPLICITLY (unconditionally stable at any
 //! ω·Δt); fall is ballistic (the wheel drops at gravity, not at a tuned rate), toward the target —
@@ -17,6 +17,7 @@
 
 use bevy::math::{Affine3A, Vec3};
 
+use super::circles::{Lift, Travel};
 use super::oracle::DepthOracle;
 
 /// Resolution: probe stations along a road wheel's lower arc as (sin θ, cos θ) from straight down, every 5°
@@ -72,34 +73,28 @@ pub fn wheel_lift_rise_omega() -> f32 {
 
 /// View wheel-lift parameters. `reach` is the wheel's ground surface (wheel radius + the track
 /// plate riding between it and the ground); the lateral stations are the shoe's physics
-/// collocation columns. `max_lift`/`max_droop` are the two ends of the contact envelope, both
-/// POSITIVE magnitudes (project convention: never signed limits) — how far above rest an obstacle
-/// may raise the wheel, and how far below rest it may drop.
+/// collocation columns.
 pub struct WheelParams<'a> {
     pub reach: f32,
     /// Rise ease rate (rad/s) — [`wheel_lift_rise_omega`] for every production consumer.
     pub ease_omega: f32,
-    pub max_lift: f32,
-    /// How far BELOW the rest line the wheel may droop (m). REQUIRED to be the caller's real
-    /// chain-clamped droop (`RunningGear::max_droop` / `RigGeom::droop_travel(..).effective`) —
-    /// there is no lift-only compatibility mode.
-    pub max_droop: f32,
+    /// The contact envelope: the side's own travel with the belt on (`Ride::travel`).
+    pub travel: Travel,
     pub lateral_spans: &'a [(f32, f32)],
     pub probe_reach: f32,
 }
 
 /// The TRUE signed deepest reach of the wheel's lower arc — positive where terrain intrudes,
-/// negative on open ground (the wheel wants to drop) — clamped to the contact envelope
-/// `[-max_droop, max_lift]`. `pivot_local` is the wheel's REST pivot in hull-local space; `down`
-/// is the hull's world down.
+/// negative on open ground (the wheel wants to drop) — clamped to the contact envelope. `axle` is
+/// the wheel's REST axle in hull-local space; `down` is the hull's world down.
 ///
 /// `DepthOracle::depth_along` returns negative clearance, so on clear ground the arc max is
-/// negative and the target lands at `-max_droop` (full droop).
+/// negative and the target lands at full droop.
 pub fn wheel_lift_target<O: DepthOracle>(
     oracle: &O,
     affine: &Affine3A,
     down: Vec3,
-    pivot_local: Vec3,
+    axle: Vec3,
     params: &WheelParams,
 ) -> f32 {
     let mut target = f32::NEG_INFINITY;
@@ -109,7 +104,7 @@ pub fn wheel_lift_target<O: DepthOracle>(
             .iter()
             .flat_map(|&(lo, hi)| [lo, (lo + hi) * 0.5, hi])
         {
-            let local = pivot_local + Vec3::new(offset, -params.reach * c, params.reach * s);
+            let local = axle + Vec3::new(offset, -params.reach * c, params.reach * s);
             target = target.max(oracle.depth_along(
                 affine.transform_point3(local),
                 down,
@@ -117,12 +112,12 @@ pub fn wheel_lift_target<O: DepthOracle>(
             ));
         }
     }
-    target.clamp(-params.max_droop, params.max_lift)
+    target.clamp(-params.travel.droop(), params.travel.rise())
 }
 
 /// Advance one wheel's lift state toward `target`: implicit critically-damped rise
 /// (`v' = (v + ω²·e·Δt) / (1 + ωΔt)²` — stable for any ωΔt, settles ≈ 4.7/ω), ballistic fall
-/// (an upward launch decelerates first). `dy`/`dvel` are the caller's stored state.
+/// (an upward launch decelerates first). `lift`/`dvel` are the caller's stored state.
 ///
 /// The RISE rate ([`wheel_lift_rise_omega`]) is a playtest verdict, so it is NOT free to unify with
 /// the drawn belt's own instant-rise belly memory (`wrap::ConformEase`) on doctrinal grounds — even
@@ -131,21 +126,29 @@ pub fn wheel_lift_target<O: DepthOracle>(
 /// clamp, which caps the belly at the CURRENT circles whether or not they have arrived. MEASURED
 /// 2026-07-27 over the crest sweep, the lag is worth 0.23 mm of belt-vs-rim margin with that clamp
 /// in place, against the 112.78 mm the missing clamp was worth.
-pub fn wheel_lift_step(dy: &mut f32, dvel: &mut f32, target: f32, dt: f32, params: &WheelParams) {
-    let err = target - *dy;
-    if err >= 0.0 {
+pub fn wheel_lift_step(
+    lift: &mut Lift,
+    dvel: &mut f32,
+    target: f32,
+    dt: f32,
+    params: &WheelParams,
+) {
+    let dy = lift.height();
+    let err = target - dy;
+    let next = if err >= 0.0 {
         let wdt = params.ease_omega * dt;
         *dvel = (*dvel + params.ease_omega * params.ease_omega * err * dt)
             / (1.0 + 2.0 * wdt + wdt * wdt);
-        *dy = (*dy + *dvel * dt).min(target);
+        (dy + *dvel * dt).min(target)
     } else {
         *dvel -= super::derive::G * dt;
-        *dy = (*dy + *dvel * dt).clamp(target, params.max_lift);
-        if *dy <= target {
-            *dy = target;
+        let fallen = dy + *dvel * dt;
+        if fallen <= target {
             *dvel = 0.0;
         }
-    }
+        fallen.max(target)
+    };
+    *lift = params.travel.at(next);
 }
 
 #[cfg(test)]
@@ -200,66 +203,65 @@ mod tests {
         assert!(oracle.0.borrow().iter().all(|x| x.abs() >= 0.2));
     }
 
-    fn params(max_droop: f32, max_lift: f32) -> WheelParams<'static> {
+    fn params(droop: f32, rise: f32) -> WheelParams<'static> {
         WheelParams {
             reach: 0.4,
             ease_omega: wheel_lift_rise_omega(),
-            max_lift,
-            max_droop,
+            travel: Travel::fixture(droop, rise),
             lateral_spans: &[(-0.08, 0.08)],
             probe_reach: crate::track::contact::forces::PROBE_REACH,
         }
     }
 
     /// Over open ground every arc station reads clearance, so the true max is negative and the
-    /// target lands at exactly full droop (`-max_droop`), NOT the rest line — the whole point of
+    /// target lands at exactly full droop, NOT the rest line — the whole point of
     /// the envelope: a wheel over a dip drops to green rather than hanging at rest.
     #[test]
-    fn over_open_ground_the_wheel_droops_to_exactly_negative_max_droop() {
+    fn over_open_ground_the_wheel_droops_to_the_end_of_its_travel() {
         let p = params(0.17, 0.12);
-        // Rest pivot high above a distant floor: the lowest arc point is well clear.
-        let pivot = Vec3::new(0.0, 3.0, 0.0);
+        // Rest axle high above a distant floor: the lowest arc point is well clear.
+        let axle = Vec3::new(0.0, 3.0, 0.0);
         let target = wheel_lift_target(
             &FlatGround { y: 0.0 },
             &Affine3A::IDENTITY,
             Vec3::NEG_Y,
-            pivot,
+            axle,
             &p,
         );
-        assert_eq!(target, -p.max_droop);
+        assert_eq!(target, -p.travel.droop());
     }
 
-    /// With the tread + plate exactly kissing flat ground (pivot at `reach` above the surface) the
+    /// With the tread + plate exactly kissing flat ground (axle at `reach` above the surface) the
     /// deepest station sits on the plane — zero penetration, zero clearance — so the target is ~0
     /// (rest), inside the envelope and unclamped.
     #[test]
     fn on_flat_ground_kissing_the_tread_the_target_is_about_zero() {
         let p = params(0.17, 0.12);
-        let pivot = Vec3::new(0.0, p.reach, 0.0);
+        let axle = Vec3::new(0.0, p.reach, 0.0);
         let target = wheel_lift_target(
             &FlatGround { y: 0.0 },
             &Affine3A::IDENTITY,
             Vec3::NEG_Y,
-            pivot,
+            axle,
             &p,
         );
         assert!(target.abs() < 1e-6, "kissing target {target} should be ~0");
     }
 
     /// A tall step buries the lower arc: the deepest station saturates well past the bump stop, so
-    /// the target clamps to exactly `max_lift`.
+    /// the target clamps to exactly it.
     #[test]
-    fn a_tall_step_clamps_the_target_at_max_lift() {
+    fn a_tall_step_clamps_the_target_at_the_bump_stop() {
         let p = params(0.17, 0.12);
-        // Ground a whole reach above the pivot — the bottom stations are deep inside it.
-        let pivot = Vec3::new(0.0, 0.4, 0.0);
+        // Ground a whole reach above the axle — the bottom stations are deep inside it.
+        let axle = Vec3::new(0.0, 0.4, 0.0);
         let target = wheel_lift_target(
-            &FlatGround { y: pivot.y + 0.4 },
+            &FlatGround { y: axle.y + 0.4 },
             &Affine3A::IDENTITY,
             Vec3::NEG_Y,
-            pivot,
+            axle,
             &p,
         );
-        assert_eq!(target, p.max_lift);
+        assert_eq!(target, p.travel.rise());
     }
 }

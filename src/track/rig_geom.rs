@@ -17,7 +17,9 @@ use crate::tank::TrackSide;
 use crate::track::route::build_route;
 use crate::track::side::{PerSide, Side};
 
-use super::circles::{EndWheel, Nested, NotAnEnd, WrapCircles, WrapRole};
+use super::circles::{
+    EndWheel, Lift, Nested, NotAnEnd, SprungWheel, Travel, TravelFault, WrapCircles, WrapRole,
+};
 use super::derive::{self, SuspensionParams};
 use super::marker_model::DerivedModel;
 
@@ -63,6 +65,42 @@ impl DroopTravel {
     /// the belly is being held up by the track, not the springs.
     pub fn chain_limited(&self) -> bool {
         self.effective < self.spring
+    }
+}
+
+/// A suspension that one running gear can follow: its knobs, and the travel they give each side's
+/// road wheels. [`RigGeom::ride`] alone makes one, so whatever poses a wheel holds a travel its arm
+/// reaches.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Ride {
+    params: SuspensionParams,
+    /// The springs' own: their static deflection down, the bump stop up.
+    sprung: PerSide<Travel>,
+    /// With the belt on, which may go taut before the springs are out ([`chain_droop`]).
+    belted: PerSide<Travel>,
+}
+
+impl Ride {
+    pub(crate) fn params(&self) -> &SuspensionParams {
+        &self.params
+    }
+
+    /// How far `side`'s road wheels travel with the belt on.
+    pub(crate) fn travel(&self, side: Side) -> Travel {
+        *self.belted.get(side)
+    }
+
+    /// The droop of the side that hangs lower, the common calibration/readout scale. Each side's
+    /// actual motion is its own [`Self::travel`].
+    pub(crate) fn droop(&self) -> DroopTravel {
+        Side::ALL
+            .map(|side| DroopTravel {
+                spring: self.sprung.get(side).droop(),
+                effective: self.travel(side).droop(),
+            })
+            .into_iter()
+            .max_by(|a, b| a.effective.total_cmp(&b.effective))
+            .expect("a rig has two sides")
     }
 }
 
@@ -139,6 +177,20 @@ pub(crate) enum RigFault {
     NonfiniteGeometry {
         side: Side,
     },
+    /// An arm that ends inside the travel: `row` of the sheet's `roadwheels`, how far the arm
+    /// carries its axle down and up from rest, and how far the suspension asks for (m).
+    ArmReach {
+        side: Side,
+        row: usize,
+        reach: [f32; 2],
+        asked: [f32; 2],
+    },
+    /// Neighbours that swing past each other within the travel, each with the field that places it.
+    CrossingWheels {
+        side: Side,
+        front: (WrapRole, String),
+        rear: (WrapRole, String),
+    },
     NestedWheels {
         side: Side,
         wheels: Nested,
@@ -193,7 +245,7 @@ impl std::fmt::Display for RigFault {
             Self::AxleFrame { node, fault } => write!(f, "running-gear node {node}: {fault}"),
             Self::NonfiniteAxle { field, node } => write!(
                 f,
-                "{field} axle {node} must be finite; repair the node transform"
+                "{field}: the position of {node} must be finite; repair the node transform"
             ),
             Self::Drive(error) => write!(
                 f,
@@ -223,6 +275,23 @@ impl std::fmt::Display for RigFault {
             Self::NonfiniteGeometry { side } => write!(
                 f,
                 "track: the {side:?} route is not finite; correct the axle transforms, contact radii and pin markers"
+            ),
+            Self::ArmReach {
+                side,
+                row,
+                reach: [down, up],
+                asked: [droop, bump_stop],
+            } => write!(
+                f,
+                "roadwheels[{row}].arm: this {side:?} arm carries its axle less than {down} m below rest and {up} m above it, and the suspension asks for {droop} m and {bump_stop} m; move the arm's pivot farther ahead of or behind the axle, or correct track.suspension.ride_frequency or track.suspension.bump_stop"
+            ),
+            Self::CrossingWheels {
+                side,
+                front: (front, front_field),
+                rear: (rear, rear_field),
+            } => write!(
+                f,
+                "{front_field}, {rear_field}: within the suspension's travel the {side:?} {front} and {rear} come level fore and aft, and the belt loses their order; move their axles or their arms' pivots apart, or correct track.suspension.ride_frequency or track.suspension.bump_stop"
             ),
             Self::NestedWheels {
                 side,
@@ -329,6 +398,7 @@ impl RigGeom {
     ) -> Result<
         (
             Self,
+            Ride,
             super::transmission::TransmissionParams,
             crate::spec::ReflectedBeltInertia,
         ),
@@ -392,7 +462,7 @@ impl RigGeom {
             teeth,
             track.link_count,
         );
-        geom.validate(&track.suspension.params())?;
+        let ride = geom.admit(track.suspension.params())?;
         let (transmission, inertia) = track
             .transmission_params(
                 &blueprint.spec.roadwheels,
@@ -401,7 +471,7 @@ impl RigGeom {
                 blueprint.spec.mass,
             )
             .map_err(RigFault::Drive)?;
-        Ok((geom, transmission, inertia))
+        Ok((geom, ride, transmission, inertia))
     }
 
     /// The radii the belt turns its wrapped wheels at: each side's rest sprocket and idler
@@ -418,9 +488,9 @@ impl RigGeom {
         }
     }
 
-    /// What a kind's running gear must do before the kind exists, a tuned one's included: both
-    /// sides wrap and supply the contact law's minimum travel.
-    pub(crate) fn validate(&self, params: &SuspensionParams) -> Result<(), RigFault> {
+    /// What a kind's running gear must do before the kind exists, a tuned one's included: follow the
+    /// suspension `params`, wrap both sides and supply the contact law's minimum travel.
+    pub(crate) fn admit(&self, params: SuspensionParams) -> Result<Ride, RigFault> {
         if self.link_count > super::belt_draw::MAX_BELT_LINKS {
             return Err(RigFault::LinkAddress(self.link_count));
         }
@@ -455,16 +525,14 @@ impl RigGeom {
                     });
                 }
             }
-            // Down to the springs' own droop: how much of it the chain permits is measured on the
-            // loop this check admits.
-            let droop = derive::static_deflection(params.ride_frequency);
-            if let Some(wheels) = rest.nested_end(-droop..=params.bump_stop) {
-                return Err(RigFault::NestedWheels { side, wheels });
-            }
+        }
+        let ride = self.ride(params)?;
+        for side in Side::ALL {
+            let rest = self.rest.get(side);
             if !build_route(rest, self.belt_len()).total().is_finite() {
                 return Err(RigFault::NonfiniteGeometry { side });
             }
-            let window = window_of(rest, self.pitch, self.link_count, params);
+            let window = window_of(rest, self.pitch, self.link_count, *ride.sprung.get(side));
             if window.limiter == DroopLimiter::Impossible {
                 return Err(RigFault::ShortLoop {
                     side,
@@ -479,15 +547,71 @@ impl RigGeom {
                     maximum: window.n_max,
                 });
             }
-            let travel = droop_travel(rest, self.pitch, self.link_count, params);
-            if travel.effective < super::contact::envelope::MIN_ENVELOPE_TRAVEL {
-                return Err(RigFault::InsufficientTravel {
-                    side,
-                    metres: travel.effective,
-                });
+            let metres = ride.travel(side).droop();
+            if metres < super::contact::envelope::MIN_ENVELOPE_TRAVEL {
+                return Err(RigFault::InsufficientTravel { side, metres });
             }
         }
-        Ok(())
+        Ok(ride)
+    }
+
+    /// This gear on the suspension `params`: every arm reaches the springs' whole travel, the wheels
+    /// keep their order and none swallows another in it, and the belt holds back what it must. The
+    /// gear's sizes are admitted first ([`Self::admit`]); whether its belt fits is asked after, by
+    /// [`Self::link_window`] too.
+    pub(crate) fn ride(&self, params: SuspensionParams) -> Result<Ride, RigFault> {
+        // The springs' own droop: how much of it the chain permits is measured on the loop that
+        // this travel wraps.
+        let asked = [
+            derive::static_deflection(params.ride_frequency),
+            params.bump_stop,
+        ];
+        let sprung = |side: Side| -> Result<Travel, RigFault> {
+            let rest = self.rest.get(side);
+            let travel = (rest.travel(asked[0], asked[1])).map_err(|fault| match fault {
+                TravelFault::Reach { station, down, up } => RigFault::ArmReach {
+                    side,
+                    row: self.stations.get(side)[station].row,
+                    reach: [down, up],
+                    asked,
+                },
+                TravelFault::Crossing { front, rear } => RigFault::CrossingWheels {
+                    side,
+                    front: (front, self.place_field(side, front)),
+                    rear: (rear, self.place_field(side, rear)),
+                },
+            })?;
+            match rest.nested_end(travel) {
+                Some(wheels) => Err(RigFault::NestedWheels { side, wheels }),
+                None => Ok(travel),
+            }
+        };
+        let sprung = PerSide::new(sprung(Side::Left)?, sprung(Side::Right)?);
+        let belted = |side: Side| {
+            let travel = *sprung.get(side);
+            travel.belted(chain_droop(
+                self.rest.get(side),
+                self.pitch,
+                self.link_count,
+                travel,
+            ))
+        };
+        Ok(Ride {
+            params,
+            sprung,
+            belted: PerSide::new(belted(Side::Left), belted(Side::Right)),
+        })
+    }
+
+    /// The sheet field that says where a wheel of `side` stands and swings, for a refusal to name.
+    fn place_field(&self, side: Side, role: WrapRole) -> String {
+        match role {
+            WrapRole::End(EndWheel::Sprocket) => "track.sprocket.nodes".to_owned(),
+            WrapRole::End(EndWheel::Idler) => "track.idler.nodes".to_owned(),
+            WrapRole::RoadWheel(station) => {
+                format!("roadwheels[{}].arm", self.stations.get(side)[station].row)
+            }
+        }
     }
 
     /// DERIVED projection of the declared road-contact cylinders onto a hull-local direction.
@@ -540,32 +664,10 @@ impl RigGeom {
         }
     }
 
-    /// A side's circles in `pose`. Droop lowers the road wheels by chain-permitted travel;
-    /// compression raises them by the bump-stop.
-    pub(crate) fn circles(&self, side: Side, pose: Pose, params: &SuspensionParams) -> WrapCircles {
-        let rest = self.rest.get(side);
-        // Only droop is chain-limited; rest and compression use the hull-limited poses directly.
-        if pose == Pose::Droop {
-            let droop = self.side_droop_travel(side, params).effective;
-            return rest.lifted(|_| -droop);
-        }
-        pose_circles(rest, pose, params)
-    }
-
-    /// Spring-requested and chain-permitted droop, using this side's authored stations and radii.
-    /// [`droop_travel`] owns the threshold-free clamp derivation.
-    pub(crate) fn side_droop_travel(&self, side: Side, params: &SuspensionParams) -> DroopTravel {
-        droop_travel(self.rest.get(side), self.pitch, self.link_count, params)
-    }
-
-    /// Maximum reachable droop across both sides, the common calibration/readout scale.
-    /// Each side's actual motion uses `side_droop_travel`.
-    pub(crate) fn droop_travel(&self, params: &SuspensionParams) -> DroopTravel {
-        Side::ALL
-            .into_iter()
-            .map(|side| self.side_droop_travel(side, params))
-            .max_by(|a, b| a.effective.total_cmp(&b.effective))
-            .expect("a rig has two sides")
+    /// A side's circles in `pose`: the road wheels at rest, or at either end of their travel with
+    /// the belt on.
+    pub(crate) fn circles(&self, side: Side, pose: Pose, ride: &Ride) -> WrapCircles {
+        posed(self.rest.get(side), pose, ride.travel(side))
     }
 
     pub(crate) fn side_plane_x(&self, side: Side) -> f32 {
@@ -605,19 +707,19 @@ impl RigGeom {
     /// Taut pose perimeter (m), measuring the hull rather than belt slack; [`window_of`] owns
     /// the zero-length construction.
     #[cfg(any(feature = "dev_ui", test))]
-    pub(crate) fn taut_perimeter(&self, side: Side, pose: Pose, params: &SuspensionParams) -> f32 {
-        build_route(&self.circles(side, pose, params), 0.0).total()
+    pub(crate) fn taut_perimeter(&self, side: Side, pose: Pose, ride: &Ride) -> f32 {
+        build_route(&self.circles(side, pose, ride), 0.0).total()
     }
 
     /// Outer shoe face at full compression, in `(z, y)`, extruded by [`super::contact::bump_stop`].
-    /// Road wheels rise by `params.bump_stop`; hull-fixed end wheels have no travel and meet
+    /// Road wheels stand at the bump stop; hull-fixed end wheels have no travel and meet
     /// the world rigidly from first touch. Measured `pin_to_outer` carries the pin line to
     /// the only radial face the world can touch. The convex, closed CCW envelope bounds the
     /// compressed wheel circles within the route's arc-chord sagitta, but for a wheel the route itself
     /// cuts (`route::sag_span`).
-    pub(crate) fn hard_stop_polyline(&self, side: Side, params: &SuspensionParams) -> Vec<Vec2> {
+    pub(crate) fn hard_stop_polyline(&self, side: Side, ride: &Ride) -> Vec<Vec2> {
         let outer = self
-            .circles(side, Pose::Compression, params)
+            .circles(side, Pose::Compression, ride)
             .grown(self.model.pin_to_outer);
         convex_hull_ccw(build_route(&outer, 0.0).pts)
     }
@@ -665,15 +767,16 @@ impl RigGeom {
         self.side_plane_x(side) + side.sign() * self.shoe_center_offset()
     }
 
-    /// Where this rig's `link_count` sits in the feasible window at the given suspension knobs.
+    /// Where this rig's `link_count` sits in the feasible window on the suspension `ride`.
     /// Right-side diagnostic for the sandbox panel. Admission validates both sides independently.
     #[cfg(any(feature = "dev_ui", test))]
-    pub(crate) fn link_window(&self, params: &SuspensionParams) -> LinkWindow {
+    pub(crate) fn link_window(&self, ride: &Ride) -> LinkWindow {
+        let side = Side::Right;
         window_of(
-            self.rest.get(Side::Right),
+            self.rest.get(side),
             self.pitch,
             self.link_count,
-            params,
+            *ride.sprung.get(side),
         )
     }
 
@@ -713,14 +816,14 @@ pub(crate) struct WrapDemand {
     pub joint_angle: f32,
 }
 
-/// Cast-pose circles, moving only the road wheels.
-fn pose_circles(rest: &WrapCircles, pose: Pose, params: &SuspensionParams) -> WrapCircles {
-    let dy = match pose {
-        Pose::Rest => 0.0,
-        Pose::Droop => -derive::static_deflection(params.ride_frequency),
-        Pose::Compression => params.bump_stop,
+/// `rest` in `pose`, its road wheels at that end of `travel`.
+fn posed(rest: &WrapCircles, pose: Pose, travel: Travel) -> WrapCircles {
+    let lift = match pose {
+        Pose::Rest => Lift::REST,
+        Pose::Droop => travel.at(-travel.droop()),
+        Pose::Compression => travel.at(travel.rise()),
     };
-    rest.lifted(|_| dy)
+    rest.lifted(|_| lift)
 }
 
 /// Ride height: what touches flat ground is the OUTER FACE of the rest belt — the pin route's
@@ -736,8 +839,8 @@ fn hull_rest_y(rest: &PerSide<WrapCircles>, model: &DerivedModel) -> f32 {
     -belly_y + model.pin_to_outer
 }
 
-/// Resolve and certify an axle's full authored frame before publishing any running gear. `field`
-/// is the sheet field that names the node.
+/// Resolve and certify the full authored frame of an axle or an arm before publishing any running
+/// gear. `field` is the sheet field that names the node.
 fn axle_position(blueprint: &TankBlueprint, index: usize, field: &str) -> Result<Vec3, RigFault> {
     let nodes = &blueprint.geometry.nodes;
     let node = &nodes[index];
@@ -780,6 +883,8 @@ pub(crate) struct RoadStation {
     pub row: usize,
     /// Its hull-local axle, keeping the node's own lateral `x` rather than the track's median plane.
     pub centre: Vec3,
+    /// What its swing arm turns about, in the side plane `(z, y)`: the arm node's own origin.
+    pivot: Vec2,
     pub tread: crate::spec::WheelTread,
 }
 
@@ -793,14 +898,19 @@ fn road_stations(blueprint: &TankBlueprint, side: Side) -> Result<Vec<RoadStatio
         .enumerate()
         .filter(|(_, wheel)| wheel.side == track_side(side))
         .map(|(row, wheel)| {
-            let index = *blueprint
-                .geometry
-                .by_name
-                .get(&wheel.node)
-                .expect("the bake resolves every declared roadwheel node");
+            let origin = |node: &str, field: &str| {
+                let index = *blueprint
+                    .geometry
+                    .by_name
+                    .get(node)
+                    .expect("the bake resolves every node a road wheel declares");
+                axle_position(blueprint, index, &format!("roadwheels[{row}].{field}"))
+            };
+            let pivot = origin(&wheel.arm, "arm")?;
             Ok(RoadStation {
                 row,
-                centre: axle_position(blueprint, index, &format!("roadwheels[{row}].node"))?,
+                centre: origin(&wheel.node, "node")?,
+                pivot: Vec2::new(pivot.z, pivot.y),
                 tread: wheel.tread.clone(),
             })
         })
@@ -817,11 +927,12 @@ fn side_gear(
     let wheels = stations
         .into_iter()
         .map(|station| {
-            let circle = (
-                Vec2::new(station.centre.z, station.centre.y),
-                derive::pin_line_radius(station.tread.radius, model.pin_to_inner),
-            );
-            (circle, station)
+            let wheel = SprungWheel {
+                axle: Vec2::new(station.centre.z, station.centre.y),
+                radius: derive::pin_line_radius(station.tread.radius, model.pin_to_inner),
+                pivot: station.pivot,
+            };
+            (wheel, station)
         })
         .collect();
     WrapCircles::front_to_rear(sprocket, idler, wheels)
@@ -834,33 +945,21 @@ fn track_side(side: Side) -> TrackSide {
     }
 }
 
-/// Chain-permitted droop, bounded by spring static deflection and the inextensible `link_count ·
-/// pitch` loop. The taut wrap is the outline of the wheels' convex hull, whose length is convex in
-/// the road wheels' travel, so a loop that fits at rest and not at full spring droop is filled at
-/// exactly one droop between: return full spring droop if it fits, zero if even rest overruns the
-/// loop, else bisect `[0, spring]` until the wrap fills it, without a physical threshold.
+/// The droop (m) the inextensible `link_count · pitch` loop permits within `travel`, the springs'
+/// own. The taut wrap is the outline of the wheels' convex hull, so a loop that fits at rest and not
+/// at the end of the travel is filled at a droop between: return the whole droop if it fits, zero if
+/// even rest overruns the loop, else bisect until the wrap fills it, without a physical threshold.
 /// As in [`window_of`], `belt_len = 0` keeps the return chord straight, measuring hull, not slack.
-fn droop_travel(
-    rest: &WrapCircles,
-    pitch: f32,
-    link_count: usize,
-    params: &SuspensionParams,
-) -> DroopTravel {
-    let spring = derive::static_deflection(params.ride_frequency);
+fn chain_droop(rest: &WrapCircles, pitch: f32, link_count: usize, travel: Travel) -> f32 {
+    let spring = travel.droop();
     let belt_len = link_count as f32 * pitch;
-    let wrap = |d: f32| build_route(&rest.lifted(|_| -d), 0.0).total();
+    let wrap = |d: f32| build_route(&rest.lifted(|_| travel.at(-d)), 0.0).total();
 
     if wrap(spring) <= belt_len {
-        return DroopTravel {
-            spring,
-            effective: spring,
-        };
+        return spring;
     }
     if wrap(0.0) >= belt_len {
-        return DroopTravel {
-            spring,
-            effective: 0.0,
-        };
+        return 0.0;
     }
     // Resolution: `lo` fits, `hi` does not; DERIVED 48 halvings put a sub-metre bracket below f32
     // precision, with deterministic iteration count.
@@ -873,10 +972,7 @@ fn droop_travel(
             hi = mid;
         }
     }
-    DroopTravel {
-        spring,
-        effective: lo,
-    }
+    lo
 }
 
 /// The CCW convex hull of a point set (Andrew's monotone chain), returned CLOSED (last == first).
@@ -951,8 +1047,8 @@ pub(crate) struct LinkWindow {
     pub slack_rest: f32,
 }
 
-/// Classify a loop length against one side's poses, each measured taut (`belt_len = 0`): the hull,
-/// not the belt.
+/// Classify a loop length against one side's poses over the springs' own `travel`, each measured
+/// taut (`belt_len = 0`): the hull, not the belt.
 ///
 /// Inextensible `L = n · pitch` versus taut wheel-hull perimeter `P(pose)`: the belly lengthens it
 /// as the road wheels droop, and wheels standing above the end wheels' tangent lengthen it as they
@@ -964,12 +1060,12 @@ pub(crate) struct LinkWindow {
 ///     the chain goes taut and becomes the droop stop.
 ///   * `L ≥ P_droop` → [`DroopLimiter::Spring`]: full spring extension is reachable; any excess
 ///     loop length sags, up to [`LinkWindow::n_max`].
-fn window_of(rest: &WrapCircles, pitch: f32, n: usize, params: &SuspensionParams) -> LinkWindow {
+fn window_of(rest: &WrapCircles, pitch: f32, n: usize, travel: Travel) -> LinkWindow {
     assert!(
         pitch.is_finite() && pitch > 0.0,
         "the marker gate certifies a finite positive link pitch"
     );
-    let wrap = |pose| build_route(&pose_circles(rest, pose, params), 0.0).total();
+    let wrap = |pose| build_route(&posed(rest, pose, travel), 0.0).total();
     let (p_min, p_rest, p_droop) = (wrap(Pose::Compression), wrap(Pose::Rest), wrap(Pose::Droop));
     // Up from a count the rest wrap pulls taut. Sag deepens with the root of slack, so a long
     // enough belt always falls short.
@@ -1009,6 +1105,12 @@ pub(crate) fn fixture_sheet() -> crate::spec::TankSpec {
 #[cfg(test)]
 pub(crate) fn fixture_rig() -> RigGeom {
     crate::kind::fixture().running_gear().geometry().clone()
+}
+
+/// The suspension the fixture kind's sheet declares, on [`fixture_rig`].
+#[cfg(test)]
+pub(crate) fn fixture_ride() -> Ride {
+    *crate::kind::fixture().running_gear().ride()
 }
 
 /// FIXTURE DATA: the shipped sheet with its end wheels exchanged: the sprocket on the rear axles,
@@ -1156,9 +1258,9 @@ mod tests {
             (0.2, stroke(0.01, 3.0), stroke(0.01, 1.2)),
         ] {
             let rig = synthetic(69, 110, LEVEL, end_y, PLANES);
-            rig.validate(&clear)
+            rig.admit(clear)
                 .expect("the shorter stroke keeps the wheels apart");
-            let message = (rig.validate(&nested))
+            let message = (rig.admit(nested))
                 .expect_err("the longer stroke nests them")
                 .to_string();
             for part in [
@@ -1218,13 +1320,61 @@ mod tests {
         }
     }
 
+    /// The sheet's own arms must carry its wheels through its own suspension's travel, in order:
+    /// admission refuses the rest before any body poses a wheel, naming each arm by its row in the
+    /// sheet and what to correct. A mutant that names a wheel by its place from the front, or drops
+    /// either refusal, fails. FIXTURE DATA: the shipped geometry with one arm's pivot straight over
+    /// its axle, or with one wheel and its arm moved onto another's axle.
+    #[test]
+    fn running_gear_admission_refuses_arms_that_cannot_follow_the_suspension() {
+        let spec = fixture_sheet();
+        let mut left = (spec.roadwheels.iter().enumerate())
+            .filter(|(_, wheel)| wheel.side == TrackSide::Left)
+            .map(|(row, _)| row);
+        let mut row = || left.next().expect("the fixture has two left road wheels");
+        let (moved, other) = (row(), row());
+        for (onto_the_other, named) in [
+            (false, vec![format!("roadwheels[{moved}].arm")]),
+            (
+                true,
+                [moved, other]
+                    .map(|row| format!("roadwheels[{row}].arm"))
+                    .to_vec(),
+            ),
+        ] {
+            let mut geometry = fixture_geometry(&spec);
+            let place = |geometry: &crate::bake::TankGeometry, node: &String| {
+                geometry.nodes[geometry.by_name[node]].root_position.z
+            };
+            let wheel = &spec.roadwheels[moved];
+            let axle = place(&geometry, &wheel.node);
+            let shifts = if onto_the_other {
+                let shift = place(&geometry, &spec.roadwheels[other].node) - axle;
+                vec![(&wheel.node, shift), (&wheel.arm, shift)]
+            } else {
+                vec![(&wheel.arm, axle - place(&geometry, &wheel.arm))]
+            };
+            for (node, shift) in shifts {
+                let index = geometry.by_name[node];
+                geometry.nodes[index].root_position.z += shift;
+            }
+            let message = refusal(spec.clone(), geometry);
+            for part in named.iter().map(String::as_str).chain([
+                "track.suspension.ride_frequency",
+                "track.suspension.bump_stop",
+            ]) {
+                assert!(message.contains(part), "{part}: {message}");
+            }
+        }
+    }
+
     /// Live count tuning uses the same address bound as file admission, before replacing a rig.
     #[test]
     fn live_rig_counts_cannot_exceed_the_table_address() {
         let mut rig = synthetic_rig(20, 85); // FIXTURE DATA: feasible construction.
         rig.link_count = super::super::belt_draw::MAX_BELT_LINKS + 1;
         assert!(matches!(
-            rig.validate(&SuspensionParams::default()),
+            rig.admit(SuspensionParams::default()),
             Err(RigFault::LinkAddress(_))
         ));
     }
@@ -1262,6 +1412,7 @@ mod tests {
         let station = |centre, radius, spans| RoadStation {
             row: 0,
             centre,
+            pivot: Vec2::ZERO,
             tread: crate::spec::WheelTread { radius, spans },
         };
         rig.stations = PerSide::new(
@@ -1315,13 +1466,19 @@ mod tests {
             ride_frequency: 0.6,
             ..SuspensionParams::default()
         };
-        let base = synthetic_rig(20, 97);
-        let spring = derive::static_deflection(p.ride_frequency);
-        let w = base.link_window(&p);
+        let side = Side::Right; // The side the window reads.
+        let ridden = |n: usize| {
+            let rig = synthetic_rig(20, n);
+            let ride = rig.ride(p).expect("the fixture's arms reach the droop");
+            (rig, ride)
+        };
+        let window = |n: usize| {
+            let (rig, ride) = ridden(n);
+            rig.link_window(&ride)
+        };
+        let w = window(97);
 
-        let chain_limited =
-            |n: usize| synthetic_rig(base.teeth, n).link_window(&p).limiter == DroopLimiter::Chain;
-        let n = if chain_limited(w.n_droop) {
+        let n = if window(w.n_droop).limiter == DroopLimiter::Chain {
             w.n_droop
         } else {
             w.n_droop - 1
@@ -1332,22 +1489,19 @@ mod tests {
             w.n_min,
             w.n_droop,
         );
-        let rig = synthetic_rig(base.teeth, n);
-        assert_eq!(rig.link_window(&p).limiter, DroopLimiter::Chain);
+        assert_eq!(window(n).limiter, DroopLimiter::Chain);
 
-        let dt = rig.droop_travel(&p);
-        assert!((dt.spring - spring).abs() < 1e-6);
+        let (rig, ride) = ridden(n);
+        let (sprung, belted) = (*ride.sprung.get(side), ride.travel(side));
+        assert_eq!(sprung.droop(), derive::static_deflection(p.ride_frequency));
         // Strictly clamped, but the belly still reaches SOME droop at this count.
-        assert!(dt.chain_limited());
-        assert!(dt.effective < dt.spring);
         assert!(
-            dt.effective > 0.0,
-            "chain clamp should still leave reachable droop at n={n}, got {}",
-            dt.effective,
+            belted.droop() > 0.0 && belted.droop() < sprung.droop(),
+            "chain clamp should shorten the droop and leave some at n={n}: {belted:?}",
         );
 
         // The chain is taut at the clamped pose: its taut wrap equals the loop length exactly.
-        let wrap = rig.taut_perimeter(Side::Right, Pose::Droop, &p);
+        let wrap = rig.taut_perimeter(side, Pose::Droop, &ride);
         assert!(
             (wrap - rig.belt_len()).abs() < 1e-4,
             "clamped droop wrap {wrap} must equal belt_len {}",
@@ -1362,8 +1516,8 @@ mod tests {
                 .map(|q| q.y)
                 .fold(f32::INFINITY, f32::min)
         };
-        let clamped = rig.circles(Side::Right, Pose::Droop, &p);
-        let spring_pose = pose_circles(rig.rest.get(Side::Right), Pose::Droop, &p);
+        let clamped = rig.circles(side, Pose::Droop, &ride);
+        let spring_pose = posed(rig.rest.get(side), Pose::Droop, sprung);
         assert!(
             belly(&clamped) > belly(&spring_pose),
             "clamped droop belly {} must sit above the spring-droop belly {}",
@@ -1374,24 +1528,36 @@ mod tests {
 
     /// The sim, the view and the scene binding each read a different fact of a road wheel, and all
     /// find it by station, so everything a station carries comes from one row of the sheet in every
-    /// pose. FIXTURE DATA: unequal wheels, declared out of their order along the track, and
-    /// nonmirrored track planes; pairing sorted circles with declared treads, copying one side, or
-    /// mirroring a plane each breaks a different assertion.
+    /// pose. FIXTURE DATA: unequal wheels, declared out of their order along the track, each on its
+    /// own arm, and nonmirrored track planes; pairing sorted circles with declared treads or arms,
+    /// copying one side, or mirroring a plane each breaks a different assertion.
     #[test]
     fn station_contacts_and_placements_survive_all_poses() {
         let planes = [-1.8, 1.1];
         let rig = synthetic(20, 110, UNEQUAL, 0.6, planes);
-        let params = SuspensionParams::default();
+        let ride = (rig.ride(SuspensionParams::default())).expect("the fixture's arms reach it");
         for side in Side::ALL {
             let declared = UNEQUAL[side.index()];
             let stations = rig.stations.get(side);
             assert_eq!(stations.len(), declared.len());
             for pose in [Pose::Rest, Pose::Droop, Pose::Compression] {
-                let posed = rig.circles(side, pose, &params);
+                let posed = rig.circles(side, pose, &ride);
                 for (&(centre, radius), station) in posed.road_wheels().iter().zip(stations) {
                     let (z, tread) = declared[station.row];
-                    assert_eq!(centre.x, z, "{side:?} {pose:?} row {}", station.row);
-                    assert_eq!(station.centre, declared_axle(station.row, z));
+                    let (axle, pivot) = (
+                        declared_axle(station.row, z),
+                        declared_pivot(side, station.row, z),
+                    );
+                    let arm = Vec2::new(axle.z, axle.y).distance(pivot);
+                    assert!(
+                        (centre.distance(pivot) - arm).abs() < 1e-6,
+                        "{side:?} {pose:?} row {}: {centre} is off its arm",
+                        station.row
+                    );
+                    if pose == Pose::Rest {
+                        assert_eq!(centre, Vec2::new(axle.z, axle.y));
+                    }
+                    assert_eq!(station.centre, axle);
                     assert_eq!(station.tread.radius, tread);
                     assert_eq!(radius, tread + rig.model.pin_to_inner);
                 }
@@ -1417,36 +1583,34 @@ mod tests {
     /// Spring counts retain full static deflection without chain limitation.
     #[test]
     fn the_clamped_droop_is_never_negative() {
-        let p = SuspensionParams::default();
+        let ridden = |n: usize| {
+            let rig = synthetic_rig(20, n);
+            let ride = (rig.ride(SuspensionParams::default())).expect("the arms reach the droop");
+            (rig.link_window(&ride), ride)
+        };
         let base = synthetic_rig(20, 97);
-        let n_min = base.link_window(&p).n_min;
+        let (window, ride) = ridden(base.link_count);
+        let sprung = posed(
+            base.rest.get(Side::Right),
+            Pose::Droop,
+            *ride.sprung.get(Side::Right),
+        );
+        let spring_count = (build_route(&sprung, 0.0).total() / base.pitch).ceil() as usize;
 
         let mut spring_limited = 0;
-        let spring_count =
-            (base.taut_perimeter(Side::Right, Pose::Droop, &p) / base.pitch).ceil() as usize;
-        for n in n_min.saturating_sub(1)..=spring_count + 1 {
-            let rig = synthetic_rig(base.teeth, n);
-            let dt = rig.droop_travel(&p);
-            if rig.link_window(&p).limiter == DroopLimiter::Spring {
+        for n in window.n_min.saturating_sub(1)..=spring_count + 1 {
+            let (window, ride) = ridden(n);
+            let (droop, spring) = (
+                ride.travel(Side::Right).droop(),
+                ride.sprung.get(Side::Right).droop(),
+            );
+            if window.limiter == DroopLimiter::Spring {
                 spring_limited += 1;
-                assert!(
-                    (dt.effective - dt.spring).abs() < 1e-4,
-                    "spring-limited n={n}: effective {} should equal the spring droop {}",
-                    dt.effective,
-                    dt.spring,
-                );
-                assert!(!dt.chain_limited(), "spring-limited n={n} is chain-limited");
+                assert_eq!(droop, spring, "spring-limited n={n} hangs on its springs");
             }
             assert!(
-                dt.effective >= 0.0,
-                "n={n}: effective droop {} went negative",
-                dt.effective,
-            );
-            assert!(
-                dt.effective <= dt.spring + 1e-6,
-                "n={n}: effective {} must never exceed the spring droop {}",
-                dt.effective,
-                dt.spring,
+                (0.0..=spring).contains(&droop),
+                "n={n}: droop {droop} outside the springs' own {spring}"
             );
         }
 
@@ -1454,9 +1618,9 @@ mod tests {
 
         // Below the feasible window the loop cannot wrap even the rest pose, so the clamp bottoms at
         // exactly zero rather than going negative.
-        let short = synthetic_rig(base.teeth, n_min - 1);
-        assert_eq!(short.link_window(&p).limiter, DroopLimiter::Impossible);
-        assert_eq!(short.droop_travel(&p).effective, 0.0);
+        let (short, ride) = ridden(window.n_min - 1);
+        assert_eq!(short.limiter, DroopLimiter::Impossible);
+        assert_eq!(ride.travel(Side::Right).droop(), 0.0);
     }
 
     /// Synthetic circles with the road wheels clearly the lowest, so the belly and taut perimeter
@@ -1488,6 +1652,12 @@ mod tests {
         Vec3::new(1.30 + 0.01 * row as f32, 0.40, z)
     }
 
+    /// FIXTURE DATA: a declared wheel's arm turns about a point 1 m from its axle, behind it on the
+    /// left side and ahead of it on the right, its height telling the rows apart.
+    fn declared_pivot(side: Side, row: usize, z: f32) -> Vec2 {
+        Vec2::new(z - side.sign(), 0.60 + 0.01 * row as f32)
+    }
+
     /// Synthetic measurements and construction through production [`RigGeom::assemble`], without a
     /// glb read: the road wheels, the end axles' height (m) and the pin planes vary by fixture.
     fn synthetic(
@@ -1515,11 +1685,12 @@ mod tests {
             mass: 57_000.0,
         };
         let sprocket = derive::sprocket_pitch_radius(model.pitch, teeth);
-        let gear = declared.map(|wheels| {
-            let stations = (wheels.into_iter().enumerate())
+        let gear = Side::ALL.map(|side| {
+            let stations = (declared[side.index()].into_iter().enumerate())
                 .map(|(row, (z, radius))| RoadStation {
                     row,
                     centre: declared_axle(row, z),
+                    pivot: declared_pivot(side, row, z),
                     tread: crate::spec::WheelTread {
                         radius,
                         spans: vec![(-0.1, 0.1)],
@@ -1552,13 +1723,13 @@ mod tests {
     #[test]
     fn authored_loops_and_suspension_must_support_the_contact_law() {
         let valid = synthetic_rig(20, 85);
-        assert!(valid.validate(&SuspensionParams::default()).is_ok());
+        let ride = (valid.admit(SuspensionParams::default())).expect("the fixture is feasible");
         let short = synthetic_rig(20, 3);
         assert!(matches!(
-            short.validate(&SuspensionParams::default()),
+            short.admit(SuspensionParams::default()),
             Err(RigFault::ShortLoop { .. })
         ));
-        let most = valid.link_window(&SuspensionParams::default()).n_max;
+        let most = valid.link_window(&ride).n_max;
         for links in valid.link_count..=most {
             let rig = synthetic_rig(20, links);
             let built = build_route(rig.rest.get(Side::Right), rig.belt_len()).total();
@@ -1567,7 +1738,7 @@ mod tests {
                 "{links} links build a {built} m loop of a {} m belt",
                 rig.belt_len()
             );
-            rig.validate(&SuspensionParams::default())
+            rig.admit(SuspensionParams::default())
                 .expect("the return run takes up the slack of every count in the window");
         }
         let long = synthetic_rig(20, most + 1);
@@ -1578,7 +1749,7 @@ mod tests {
             long.link_count
         );
         let message = long
-            .validate(&SuspensionParams::default())
+            .admit(SuspensionParams::default())
             .expect_err("one link more is slack the return run cannot take up")
             .to_string();
         for part in ["track.link_count", &format!("at most {most} links")] {
@@ -1589,7 +1760,7 @@ mod tests {
             ..SuspensionParams::default()
         };
         assert!(matches!(
-            valid.validate(&stiff),
+            valid.admit(stiff),
             Err(RigFault::InsufficientTravel { .. })
         ));
     }
@@ -1641,11 +1812,11 @@ mod tests {
         let mut rig = synthetic_rig(20, 85);
         let demand = rig.worst_wrap_demand(Side::Right).joint_angle;
         rig.inward_articulation = demand * 1.01; // DERIVED fixture: just above the required travel.
-        rig.validate(&params)
+        rig.admit(params)
             .expect("the usable articulation clears every demanded wrap");
         rig.inward_articulation = demand * 0.99; // DERIVED fixture: just below the required travel.
         assert!(matches!(
-            rig.validate(&params),
+            rig.admit(params),
             Err(RigFault::Articulation { .. })
         ));
     }
@@ -1742,10 +1913,10 @@ mod tests {
     /// turns at nearly collinear seams. Positive signed area verifies CCW winding.
     #[test]
     fn the_hard_stop_wrap_is_convex_and_closed() {
-        let p = SuspensionParams::default();
         let rig = fixture_rig();
+        let ride = fixture_ride();
         for side in [Side::Left, Side::Right] {
-            let poly = rig.hard_stop_polyline(side, &p);
+            let poly = rig.hard_stop_polyline(side, &ride);
             assert!(poly.len() >= 4, "{side:?}: a wrap needs real extent");
             assert_eq!(
                 poly.first(),
@@ -1783,10 +1954,11 @@ mod tests {
                 let rest = rig.rest.get(side);
                 for bump in [0.01, 0.5] {
                     // Fixture compression strokes (m), across the handoff.
-                    let params = SuspensionParams {
+                    let ride = (rig.ride(SuspensionParams {
                         bump_stop: bump,
                         ..SuspensionParams::default()
-                    };
+                    }))
+                    .expect("the fixture's arms reach both strokes");
                     let expected = rest
                         .roles()
                         .map(|(role, (centre, radius))| {
@@ -1806,7 +1978,7 @@ mod tests {
                         std::f32::consts::PI / super::super::route::ARC_SEGMENTS as f32;
                     let sagitta = max_radius * (1.0 - half_segment.cos());
                     let actual = rig
-                        .hard_stop_polyline(side, &params)
+                        .hard_stop_polyline(side, &ride)
                         .iter()
                         .map(|point| point.y)
                         .fold(f32::INFINITY, f32::min);
@@ -1826,15 +1998,16 @@ mod tests {
     /// FIXTURE: the shipped gear, and one whose road wheels stand above its end wheels at rest.
     #[test]
     fn the_hard_stop_wrap_encloses_every_compression_circle() {
-        let p = SuspensionParams::default();
         let tall = LEVEL.map(|side| side.map(|(z, _)| (z, 0.7)));
-        for (rig, side) in [fixture_rig(), synthetic(20, 110, tall, 0.6, PLANES)]
+        let tall = synthetic(20, 110, tall, 0.6, PLANES);
+        let ride = (tall.ride(SuspensionParams::default())).expect("the fixture's arms reach it");
+        for (rig, ride, side) in [(fixture_rig(), fixture_ride()), (tall, ride)]
             .iter()
-            .flat_map(|rig| Side::ALL.map(|side| (rig, side)))
+            .flat_map(|(rig, ride)| Side::ALL.map(|side| (rig, ride, side)))
         {
             let outer_offset = rig.model.pin_to_outer;
-            let poly = rig.hard_stop_polyline(side, &p);
-            let circles = rig.circles(side, Pose::Compression, &p);
+            let poly = rig.hard_stop_polyline(side, ride);
+            let circles = rig.circles(side, Pose::Compression, ride);
             // Chord sagitta bound: a wrap arc sweeps at most ~1.25π (an end circle wrapping its
             // outer end) over `route::ARC_SEGMENTS` segments — the production constant, so the
             // bound cannot drift from the discretisation it is bounding.
@@ -1859,8 +2032,14 @@ mod tests {
         }
     }
 
-    fn perimeter(pose: Pose, params: &SuspensionParams) -> f32 {
-        let route = build_route(&pose_circles(&gear(), pose, params), 0.0);
+    /// The springs' own travel of [`gear`] on `params`.
+    fn sprung(params: &SuspensionParams) -> Travel {
+        let droop = derive::static_deflection(params.ride_frequency);
+        (gear().travel(droop, params.bump_stop)).expect("the fixture's arms reach its travel")
+    }
+
+    fn perimeter(pose: Pose, travel: Travel) -> f32 {
+        let route = build_route(&posed(&gear(), pose, travel), 0.0);
         assert!(
             route.pts.iter().all(|p| p.x.is_finite() && p.y.is_finite()),
             "route must be finite"
@@ -1872,7 +2051,7 @@ mod tests {
     fn droop_drops_and_compression_lifts_the_belly() {
         let p = SuspensionParams::default();
         let belly = |pose| {
-            build_route(&pose_circles(&gear(), pose, &p), 0.0)
+            build_route(&posed(&gear(), pose, sprung(&p)), 0.0)
                 .pts
                 .iter()
                 .map(|q| q.y)
@@ -1895,14 +2074,14 @@ mod tests {
 
     #[test]
     fn window_classifies_the_three_regimes() {
-        let p = SuspensionParams::default();
+        let travel = sprung(&SuspensionParams::default());
         let (p_min, p_rest, p_droop) = (
-            perimeter(Pose::Compression, &p),
-            perimeter(Pose::Rest, &p),
-            perimeter(Pose::Droop, &p),
+            perimeter(Pose::Compression, travel),
+            perimeter(Pose::Rest, travel),
+            perimeter(Pose::Droop, travel),
         );
         let pitch = 0.13;
-        let w = |n: usize| window_of(&gear(), pitch, n, &p);
+        let w = |n: usize| window_of(&gear(), pitch, n, travel);
 
         // Too few links to wrap even the tightest hull: no reachable pose.
         let short = w((p_min / pitch).floor() as usize - 1);

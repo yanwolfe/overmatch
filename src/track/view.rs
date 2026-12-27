@@ -29,7 +29,7 @@ use crate::tank::{Roadwheel, Tank, TrackSide, ViewNode};
 use crate::warm_up;
 
 use super::belt_draw::BeltAssets;
-use super::circles::WrapCircles;
+use super::circles::{Lift, WrapCircles};
 use super::contact::forces::PROBE_REACH;
 use super::gear_phase::{GearFrame, hull_from_parent, spin_angle, sprocket_angle};
 use super::link_view::{self, BeltFrames, Stragglers};
@@ -354,13 +354,13 @@ struct RigSide {
 }
 
 struct RigWheel {
-    /// Hull-local authored axle position, independent of the belt pin plane.
-    pivot: Vec3,
+    /// Hull-local authored axle position at rest, independent of the belt pin plane.
+    axle_rest: Vec3,
     frame: GearFrame,
     /// Declared axle-relative tread surfaces; the gap between discs is not a contact surface.
     tread: crate::spec::WheelTread,
-    /// Cosmetic lift state.
-    dy: f32,
+    /// Cosmetic lift state: where the wheel stands on its arm, and its speed (m/s, up).
+    lift: Lift,
     dvel: f32,
     target: ContactTarget,
     /// The GLB view node lift + spin write to (never the sim entity).
@@ -491,7 +491,7 @@ fn bind_track_rigs(
         let rig_wheels = |side: Side| -> Vec<RigWheel> {
             (geom.stations.get(side).iter())
                 .map(|station| {
-                    let &(pivot, frame, view, _) = side_wheels[side.index()]
+                    let &(axle_rest, frame, view, _) = side_wheels[side.index()]
                         .iter()
                         .find(|(_, _, _, row)| *row == station.row)
                         .unwrap_or_else(|| {
@@ -501,10 +501,10 @@ fn bind_track_rigs(
                             )
                         });
                     RigWheel {
-                        pivot,
+                        axle_rest,
                         frame,
                         tread: station.tread.clone(),
-                        dy: 0.0,
+                        lift: Lift::REST,
                         dvel: 0.0,
                         target: Default::default(),
                         view,
@@ -679,11 +679,7 @@ fn drive_track_views(
     for (kind, root, drive, mut rig) in &mut tanks {
         let rig = &mut *rig;
         let gear = kind.running_gear();
-        let bump_stop = kind.sheet().track.suspension.bump_stop;
-        let max_droop = Side::ALL
-            .map(|side| gear.max_droop(side))
-            .into_iter()
-            .fold(0.0, f32::max);
+        let ride = gear.ride();
         let pressure_kpa = crate::track_prints::tank_ground_pressure_kpa(gear.geometry());
         let affine =
             Affine3A::from_scale_rotation_translation(root.scale, root.rotation, root.translation);
@@ -724,12 +720,12 @@ fn drive_track_views(
             depth_m: |xz| {
                 (depths.as_ref()).map_or(0.0, |depths| depths.full_press_m(xz, pressure_kpa))
             },
-            max_sink_m: max_droop,
+            max_sink_m: ride.droop().effective,
         };
-        // A probe station lies on the running gear's shapes moved by at most its travel, and its ray
-        // runs PROBE_REACH past the station.
+        // A probe station lies on the running gear's shapes moved by at most what an arm carries its
+        // wheel, and its ray runs PROBE_REACH past the station.
         let gather_m =
-            kind.body().track_colliders().contact_radius() + bump_stop.max(max_droop) + PROBE_REACH;
+            kind.body().track_colliders().contact_radius() + gear.farthest_axle_m() + PROBE_REACH;
         hulls.clear();
         drawn.near(affine.translation.into(), gather_m, &mut hulls);
         let pieces_changed = refresh && rig.pieces != *hulls;
@@ -775,8 +771,7 @@ fn drive_track_views(
                 let wparams = WheelParams {
                     reach: pin_radius + gear.face_offset(),
                     ease_omega: wheel_lift_rise_omega(),
-                    max_lift: bump_stop,
-                    max_droop: gear.max_droop(Side::ALL[si]),
+                    travel: ride.travel(Side::ALL[si]),
                     lateral_spans: &wheel.tread.spans,
                     probe_reach: PROBE_REACH,
                 };
@@ -784,13 +779,13 @@ fn drive_track_views(
                     wheel
                         .target
                         .sample(refresh, wheel_changed || pieces_changed, alpha, || {
-                            wheel_lift_target(field, &affine, down, wheel.pivot, &wparams)
+                            wheel_lift_target(field, &affine, down, wheel.axle_rest, &wparams)
                         });
                 if snapped {
-                    wheel.dy = target;
+                    wheel.lift = wparams.travel.at(target);
                     wheel.dvel = 0.0;
                 } else {
-                    wheel_lift_step(&mut wheel.dy, &mut wheel.dvel, target, dt, &wparams);
+                    wheel_lift_step(&mut wheel.lift, &mut wheel.dvel, target, dt, &wparams);
                 }
             }
         }
@@ -799,7 +794,7 @@ fn drive_track_views(
         let circles = rig
             .sides
             .each_ref()
-            .map(|side| side.rest.lifted(|station| side.wheels[station].dy));
+            .map(|side| side.rest.lifted(|station| side.wheels[station].lift));
         // Material pitch = belt_len / count exactly — the pin registration the sprocket lock
         // assumes. The wrap wraps phase by the material loop itself, so a whole-loop advance
         // shifts link identity by `count` ≡ 0 — seamless by construction.
@@ -867,12 +862,13 @@ fn drive_track_views(
             // NEGATIVE (Bevy +X rotation moves a wheel's bottom toward −Z, and positive phase
             // scrolls the lower run toward +Z) — `spin_angle` is the single flip point if a future
             // model's conventions differ.
-            for wheel in &side.wheels {
+            for (station, wheel) in side.wheels.iter().enumerate() {
                 let mut transform = views
                     .get_mut(wheel.view)
                     .expect("a bound wheel view keeps its transform until the rig is invalidated");
                 let angle = spin_angle(phases[si], wheel.tread.radius);
-                transform.set_if_neq(wheel.frame.pose(wheel.dy, angle));
+                let moved = side.rest.moved(station, wheel.lift);
+                transform.set_if_neq(wheel.frame.pose(moved, angle));
             }
             // The sprocket and idler both carry their own axle-origin translation, so they are
             // posed by composing the spin onto their captured REST transform (never overwriting it):
@@ -896,14 +892,14 @@ fn drive_track_views(
                     side.sprocket_origin,
                     side.sprocket_first_shoe,
                 );
-                tr.set_if_neq(side.sprocket_rest.pose(0.0, angle));
+                tr.set_if_neq(side.sprocket_rest.pose(Vec2::ZERO, angle));
             }
             {
                 let mut tr = views
                     .get_mut(side.idler_view)
                     .expect("a bound idler view lives with its rig");
                 let angle = spin_angle(phases[si], side.rest.idler().1);
-                tr.set_if_neq(side.idler_rest.pose(0.0, angle));
+                tr.set_if_neq(side.idler_rest.pose(Vec2::ZERO, angle));
             }
         }
     }
@@ -1050,14 +1046,14 @@ mod tests {
                 rest: rest.clone(),
                 wheels: (geom.stations.get(side).iter())
                     .map(|station| RigWheel {
-                        pivot: station.centre.with_x(plane_x),
+                        axle_rest: station.centre.with_x(plane_x),
                         frame: GearFrame::new(
                             Transform::from_translation(station.centre.with_x(plane_x)),
                             Affine3A::IDENTITY,
                         )
                         .unwrap(),
                         tread: station.tread.clone(),
-                        dy: 0.0,
+                        lift: Lift::REST,
                         dvel: 0.0,
                         target: Default::default(),
                         view: spawn_pose(world),
@@ -1251,12 +1247,14 @@ mod tests {
             };
             tick(world, schedule);
             let mut rig = world.get_mut::<TrackRig>(tank).expect("the rig");
-            for wheel in rig.sides.iter_mut().flat_map(|side| side.wheels.iter_mut()) {
-                wheel.dy = wheel
-                    .target
-                    .current
-                    .expect("a sampled wheel holds its target");
-                wheel.dvel = 0.0;
+            let (kind, _) = fixture_gear();
+            for (side, drawn) in Side::ALL.into_iter().zip(&mut rig.sides) {
+                let travel = kind.running_gear().ride().travel(side);
+                for wheel in &mut drawn.wheels {
+                    let target = wheel.target.current;
+                    wheel.lift = travel.at(target.expect("a sampled wheel holds its target"));
+                    wheel.dvel = 0.0;
+                }
             }
             // The wheels stay on their unchanged targets; the belt wraps them where they stand.
             tick(world, schedule);
@@ -1300,14 +1298,14 @@ mod tests {
             .tread
             .spans
             .iter()
-            .flat_map(|&(lo, hi)| [wheel.pivot.x + lo, wheel.pivot.x + hi])
+            .flat_map(|&(lo, hi)| [wheel.axle_rest.x + lo, wheel.axle_rest.x + hi])
             .chain(side.lateral_stations.map(|station| side.plane_x + station))
             .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), x| {
                 (lo.min(x), hi.max(x))
             });
         // The box reaches down to the ground at its first top.
         let half = Vec3::new(right - left, first, 2.0 * reach) / 2.0;
-        let (middle_x, under_z) = ((left + right) / 2.0, wheel.pivot.z);
+        let (middle_x, under_z) = ((left + right) / 2.0, wheel.axle_rest.z);
         let at = |top: f32| Transform::from_xyz(middle_x, top - half.y, under_z);
         let tank = world
             .spawn((
@@ -1501,16 +1499,16 @@ mod tests {
             rays: Cell::new(0),
         };
         let affine = Affine3A::from_translation(Vec3::Y * 0.5);
+        let travel = (one_wheel_gear().travel(0.15, 0.2)).expect("the fixture's arm reaches it");
         let params = WheelParams {
             reach: 0.5,
             ease_omega: wheel_lift_rise_omega(),
-            max_lift: 0.2,
-            max_droop: 0.15,
+            travel,
             lateral_spans: &[(-0.08, 0.08)],
             probe_reach: PROBE_REACH,
         };
         let mut target = ContactTarget::default();
-        let (mut dy, mut dvel) = (0.0, 0.0);
+        let (mut lift, mut dvel) = (Lift::REST, 0.0);
         let mut states = Default::default();
         let mut reference_states = Default::default();
         let mut contacts = Default::default();
@@ -1518,11 +1516,11 @@ mod tests {
         for frame in 0..768 {
             let refresh = frame % 2 == 0;
             let alpha = if refresh { 0.0 } else { 0.5 };
-            let lift = target.sample(refresh, false, alpha, || {
+            let height = target.sample(refresh, false, alpha, || {
                 wheel_lift_target(&field, &affine, Vec3::NEG_Y, Vec3::ZERO, &params)
             });
-            wheel_lift_step(&mut dy, &mut dvel, lift, 1.0 / 128.0, &params);
-            let circles = one_wheel_gear().lifted(|_| dy);
+            wheel_lift_step(&mut lift, &mut dvel, height, 1.0 / 128.0, &params);
+            let circles = one_wheel_gear().lifted(|_| lift);
             let input = wrap::WrapInput {
                 dt: 1.0 / 128.0,
                 affine,
@@ -1640,7 +1638,7 @@ mod tests {
         );
         assert!(oracle.0.replace(0) > 0);
         // Articulation can change the route's station count between contact samples.
-        let circles = circles.lifted(|_| -0.1);
+        let circles = circles.raised(|_| -0.1);
         let moved = Affine3A::from_translation(Vec3::new(0.0, 0.45, 0.02));
         wrap::step_cached(
             &input(&circles, moved),

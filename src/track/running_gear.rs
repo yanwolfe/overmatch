@@ -11,8 +11,7 @@ use super::contact::forces::{
     TravelField,
 };
 use super::contact::rubble::footprint_radius;
-use super::derive::SuspensionParams;
-use super::rig_geom::{RigGeom, com_rest_height_m, tank_ground_pressure_kpa};
+use super::rig_geom::{Ride, RigGeom, com_rest_height_m, tank_ground_pressure_kpa};
 use super::route::build_route;
 use super::side::Side;
 use super::transmission::{DriveConstruction, TransmissionParams, coupled_mass};
@@ -24,6 +23,10 @@ use crate::spec::ReflectedBeltInertia;
 pub(crate) struct RunningGear {
     /// The measured geometry everything here is derived from.
     pub(super) geometry: RigGeom,
+    /// The suspension the gear rides on.
+    ride: Ride,
+    /// The farthest an arm carries a road wheel's axle from its rest place (m).
+    farthest_axle_m: f32,
     /// Each side's closed rest pin line, in `(z, y)`.
     pub(super) loop_pts: [Vec<Vec2>; 2],
     /// Force stations per side.
@@ -48,12 +51,12 @@ pub(crate) struct Drivetrain {
 
 impl RunningGear {
     /// The gear measured as `geometry`, with the drivetrain that turns it. The support law is
-    /// calibrated on the loop it rides for the suspension `sus`, so the authored rest pose is the
+    /// calibrated on the loop for its suspension `ride`, so the authored rest pose is the
     /// flat-ground equilibrium ([`envelope`]).
     pub(crate) fn with_drivetrain(
         blueprint: &TankBlueprint,
         geometry: RigGeom,
-        sus: &SuspensionParams,
+        ride: Ride,
         trans: TransmissionParams,
         inertia: ReflectedBeltInertia,
     ) -> (Self, Drivetrain) {
@@ -73,12 +76,13 @@ impl RunningGear {
         let columns =
             Side::ALL.map(|side| LateralColumns::from(geometry.grip_column_offsets(side)));
         let travel_knots = Side::ALL.map(|side| {
-            envelope::wheel_travel_knots(
-                geometry.rest.get(side),
-                geometry.side_droop_travel(side, sus).effective,
-            )
+            envelope::wheel_travel_knots(geometry.rest.get(side), ride.travel(side).droop())
         });
-        let droop = geometry.droop_travel(sus);
+        let farthest_axle_m = Side::ALL
+            .map(|side| geometry.rest.get(side).farthest_move(ride.travel(side)))
+            .into_iter()
+            .fold(0.0, f32::max);
+        let (droop, sus) = (ride.droop(), ride.params());
         let law = envelope::calibrate(
             &Side::ALL.map(|side| EnvelopeSide {
                 loop_pts: &loop_pts[side.index()],
@@ -141,6 +145,8 @@ impl RunningGear {
         let running = Self {
             rubble_radius: footprint_radius(pin_radius, column, face_offset, travel, PROBE_REACH),
             geometry,
+            ride,
+            farthest_axle_m,
             loop_pts,
             count: CONTACT_RESOLUTION.stations,
             travel_knots,
@@ -165,6 +171,17 @@ impl RunningGear {
     /// The measured geometry the gear is built on.
     pub(crate) fn geometry(&self) -> &RigGeom {
         &self.geometry
+    }
+
+    /// The suspension the gear rides on, with how far each side's road wheels travel. The drawn
+    /// wheels span that travel, so a wheel at full droop keeps a belt it can wear.
+    pub(crate) fn ride(&self) -> &Ride {
+        &self.ride
+    }
+
+    /// The farthest an arm carries a road wheel's axle from its rest place (m).
+    pub(crate) fn farthest_axle_m(&self) -> f32 {
+        self.farthest_axle_m
     }
 
     /// One side's force stations, as the contact pass reads them.
@@ -195,17 +212,6 @@ impl RunningGear {
     /// The radius (m) the pass gathers solids within.
     pub(crate) fn rubble_radius(&self) -> f32 {
         self.rubble_radius
-    }
-
-    /// The chain-clamped droop (m): the maximum wheel-travel knot — how far below its rest line a
-    /// road wheel may drop. The track view spans its cosmetic wheels this far below rest so a
-    /// fully-drooped wheel's drawn belt wrap stays feasible at the chain-limited link count (the
-    /// knots' peak IS `RigGeom::droop_travel(..).effective`, floored).
-    pub(crate) fn max_droop(&self, side: Side) -> f32 {
-        self.travel_knots[side.index()]
-            .iter()
-            .map(|&(_, travel)| travel)
-            .fold(0.0_f32, f32::max)
     }
 
     /// The measured ground face offset (m): pin line → the shoe's sole (`pin_to_outer`). The view's

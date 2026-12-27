@@ -46,8 +46,7 @@ use super::{LooseLoads, Step};
 use crate::Layer;
 use crate::avian_ext::reaction_bound::{At, Bounds, Member};
 use crate::cost::stages::{Stage, Stages};
-use crate::track::derive::SuspensionParams;
-use crate::track::rig_geom::{Pose, RigGeom};
+use crate::track::rig_geom::{Pose, Ride, RigGeom};
 use crate::track::route::build_route;
 use crate::track::side::Side;
 use crate::track::sim::TrackRise;
@@ -61,8 +60,8 @@ pub(crate) struct RunShape {
 }
 
 impl RunShape {
-    pub(crate) fn build(geom: &RigGeom, side: Side, params: &SuspensionParams) -> Self {
-        let outline = outline(geom, side, params);
+    pub(crate) fn build(geom: &RigGeom, side: Side, ride: &Ride) -> Self {
+        let outline = outline(geom, side, ride);
         Self {
             collider: super::bump_stop::across_shoe(geom, side, &outline),
             face: BeltFace::new(side, outline, Bearing::Whole),
@@ -110,9 +109,9 @@ const OUTLINE_TURN_MIN: f32 = 0.035;
 
 /// One side's run outline in the side plane `(z, y)`: the convex hull of the droop belt's outer
 /// face, every vertex turning less than [`OUTLINE_TURN_MIN`] dropped.
-fn outline(geom: &RigGeom, side: Side, params: &SuspensionParams) -> Vec<Vec2> {
+fn outline(geom: &RigGeom, side: Side, ride: &Ride) -> Vec<Vec2> {
     let outer = geom
-        .circles(side, Pose::Droop, params)
+        .circles(side, Pose::Droop, ride)
         .grown(geom.model.pin_to_outer);
     let mut points = build_route(&outer, 0.0).pts;
     points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));

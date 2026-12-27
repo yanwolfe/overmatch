@@ -1011,7 +1011,7 @@ mod tests {
             ("one raised", |station| if station == 2 { 0.2 } else { 0.0 }),
         ];
         for (pose, lift) in poses {
-            let circles = rest.lifted(lift);
+            let circles = rest.raised(lift);
             for excess in [0.0, 0.02, 0.2] {
                 let run = |clip| {
                     let mut pts = Vec::new();
@@ -1083,7 +1083,7 @@ mod tests {
     #[test]
     fn lifted_wheel_drops_out_of_the_envelope() {
         // One wheel articulated far above the taut line.
-        let circles = gear().lifted(|station| if station == 0 { 0.6 } else { 0.0 });
+        let circles = gear().raised(|station| if station == 0 { 0.6 } else { 0.0 });
         let route = build_route(&circles, taut_len(&circles) + 0.2);
         let ratio = lower_wrap_ratio(&route, circles.road_wheels()[0]);
         assert!(

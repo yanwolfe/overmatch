@@ -16,8 +16,7 @@ use bevy::prelude::*;
 use super::run_face::RunShape;
 use super::stop_contacts::{Bearing, BeltFace};
 use crate::Layer;
-use crate::track::derive::SuspensionParams;
-use crate::track::rig_geom::RigGeom;
+use crate::track::rig_geom::{Ride, RigGeom};
 use crate::track::route::build_route;
 use crate::track::side::{PerSide, Side};
 
@@ -43,15 +42,15 @@ pub(crate) struct TrackColliders {
 }
 
 impl TrackColliders {
-    /// Cut the compression prisms, shoe-edge slices and run faces from `geom`, carrying `friction`,
-    /// the track's own ([`crate::spec::TrackSpec::friction`]).
-    pub(crate) fn new(geom: &RigGeom, params: &SuspensionParams, friction: Friction) -> Self {
+    /// Cut the compression prisms, shoe-edge slices and run faces from `geom` on its suspension
+    /// `ride`, carrying `friction`, the track's own ([`crate::spec::TrackSpec::friction`]).
+    pub(crate) fn new(geom: &RigGeom, ride: &Ride, friction: Friction) -> Self {
         let colliders = PerSide(
-            Side::ALL.map(|side| across_shoe(geom, side, &geom.hard_stop_polyline(side, params))),
+            Side::ALL.map(|side| across_shoe(geom, side, &geom.hard_stop_polyline(side, ride))),
         );
         let side_plates = PerSide::new(
-            plates(geom, Side::Left, params),
-            plates(geom, Side::Right, params),
+            plates(geom, Side::Left, ride),
+            plates(geom, Side::Right, ride),
         );
         let faces = PerSide(Side::ALL.map(|side| {
             let rest = geom.rest.get(side).grown(geom.model.pin_to_outer);
@@ -64,7 +63,7 @@ impl TrackColliders {
                 )
             };
             (
-                BeltFace::new(side, geom.hard_stop_polyline(side, params), Bearing::Whole),
+                BeltFace::new(side, geom.hard_stop_polyline(side, ride), Bearing::Whole),
                 [plate(-1.0), plate(1.0)],
             )
         }));
@@ -73,7 +72,7 @@ impl TrackColliders {
             side_plates,
             friction,
             faces,
-            runs: PerSide(Side::ALL.map(|side| RunShape::build(geom, side, params))),
+            runs: PerSide(Side::ALL.map(|side| RunShape::build(geom, side, ride))),
         }
     }
 
@@ -127,14 +126,14 @@ pub(super) fn across_shoe(geom: &RigGeom, side: Side, profile: &[Vec2]) -> Colli
 /// overlap the stop on the same rigid body. Slice depth is DERIVED from the shoe's radial thickness, capped at
 /// half its width so the two slices cannot extend past one another. The exposed x face is exactly
 /// the measured edge, never `plane_x ± width/2`.
-fn plates(geom: &RigGeom, side: Side, params: &SuspensionParams) -> [Collider; 2] {
+fn plates(geom: &RigGeom, side: Side, ride: &Ride) -> [Collider; 2] {
     let depth = geom.thickness.min(geom.model.width / 2.0);
     assert!(
         depth.is_finite() && depth > 0.0,
         "Link_Box must have positive finite radial thickness and width; fix its shoe volume"
     );
     let outer = geom.rest.get(side).grown(geom.model.pin_to_outer);
-    let mut profile = geom.hard_stop_polyline(side, params);
+    let mut profile = geom.hard_stop_polyline(side, ride);
     profile.extend(build_route(&outer, 0.0).pts);
     let cols = geom.grip_columns(side);
     [(cols[0].0, side.sign()), (cols[2].0, -side.sign())]

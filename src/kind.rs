@@ -141,9 +141,8 @@ impl Kind {
         } = &*self.0;
         let (mut running_gear, mut drivetrain) = (running_gear.clone(), drivetrain.clone());
         edit(&mut running_gear, &mut drivetrain);
-        let track = &blueprint.spec.track;
-        let suspension = track.suspension.params();
-        let colliders = TrackColliders::new(running_gear.geometry(), &suspension, track.friction());
+        let friction = blueprint.spec.track.friction();
+        let colliders = TrackColliders::new(running_gear.geometry(), running_gear.ride(), friction);
         Self(Arc::new(KindData {
             id: id.clone(),
             blueprint: blueprint.clone(),
@@ -186,9 +185,7 @@ impl Kind {
                  declared servos alone",
             )
         })?;
-        let track = &blueprint.spec.track;
-        let suspension = track.suspension.params();
-        let (geometry, transmission, inertia) =
+        let (geometry, ride, transmission, inertia) =
             RigGeom::build(&blueprint, model).map_err(|fault| {
                 refused(
                     &RUNNING_GEAR,
@@ -196,9 +193,9 @@ impl Kind {
                     "correct the named field of the sheet, or the named node of the model",
                 )
             })?;
-        let colliders = TrackColliders::new(&geometry, &suspension, track.friction());
+        let colliders = TrackColliders::new(&geometry, &ride, blueprint.spec.track.friction());
         let (running_gear, drivetrain) =
-            RunningGear::with_drivetrain(&blueprint, geometry, &suspension, transmission, inertia);
+            RunningGear::with_drivetrain(&blueprint, geometry, ride, transmission, inertia);
         let body = Body::new(&blueprint, colliders);
         Ok(Self(Arc::new(KindData {
             id: id.to_owned(),

@@ -284,18 +284,18 @@ pub(super) fn articulate_wheels_field(
         let params = WheelParams {
             reach: tread.0.radius + gear.geometry().thickness,
             ease_omega: wheel_lift_rise_omega(),
-            max_lift: kind.sheet().track.suspension.bump_stop,
-            max_droop: gear.max_droop(wheel.side),
+            travel: gear.ride().travel(wheel.side),
             lateral_spans: &tread.0.spans,
             probe_reach: crate::track::contact::forces::PROBE_REACH,
         };
         let params = &params;
-        let target = wheel_lift_target(oracle, &affine, down, susp.pivot_local, params);
-        let (mut dy, mut dvel) = (susp.dy, susp.dvel);
-        wheel_lift_step(&mut dy, &mut dvel, target, time.delta_secs(), params);
-        susp.dy = dy;
+        let target = wheel_lift_target(oracle, &affine, down, susp.axle_rest, params);
+        let (mut lift, mut dvel) = (susp.lift, susp.dvel);
+        wheel_lift_step(&mut lift, &mut dvel, target, time.delta_secs(), params);
+        susp.lift = lift;
         susp.dvel = dvel;
-        transform.translation.y = susp.pivot_local.y + susp.dy;
+        let moved = (gear.geometry().rest.get(wheel.side)).moved(susp.station, lift);
+        transform.translation = susp.axle_rest + Vec3::new(0.0, moved.y, moved.x);
     }
 }
 
@@ -383,10 +383,10 @@ pub(super) fn conform_belts_field(
     let circles = Side::ALL.map(|side| {
         geom.rest.get(side).lifted(|station| {
             (wheels.iter())
-                .find(|(wheel, _)| wheel.side == side && wheel.role == WrapRole::RoadWheel(station))
+                .find(|(wheel, susp)| wheel.side == side && susp.station == station)
                 .expect("the rig spawns one suspension carrier per road-wheel station")
                 .1
-                .dy
+                .lift
         })
     });
     let input = wrap::WrapInput {

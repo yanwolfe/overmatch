@@ -104,7 +104,7 @@ pub(crate) struct EnvelopeSide<'a> {
 }
 
 /// Calibrate the envelope law. `free_travel` is the caller's chain-clamped droop
-/// (`RigGeom::droop_travel(..).effective`); each side's `columns` plus
+/// (`Ride::droop`); each side's `columns` plus
 /// `engage_depth`/`face_offset`/`probe_reach` must be EXACTLY what the live
 /// [`ForceParams`]/[`SideInput`] will carry, `count` the force-station count — the whole
 /// point is that the calibration pass and the live law are the same computation.

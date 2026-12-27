@@ -6,7 +6,7 @@
 //! frozen while the shoes scroll past them: the tank looks like it is skating.
 //! This module closes that loop. It binds the glb nodes by name, remembers each one's authored
 //! REST transform, and rewrites their local transforms every frame from the two belt facts the rest
-//! of the sandbox already computes — [`super::Suspension::dy`] (travel) and
+//! of the sandbox already computes — [`super::Suspension::lift`] (travel) and
 //! the belt phase in the hull's [`crate::track::sim::TrackDrive`] (rotation).
 //!
 //! # What is here, and what is not
@@ -45,8 +45,8 @@
 //! [`bind_gear_nodes`] composes every transform between the hull body and the
 //! node's parent, expresses the hull's own up/lateral axes in that parent space, and keeps the
 //! node's authored local `T·R·S` verbatim as the pose everything is written ON TOP of. A baked 180°
-//! Y flip or a non-unit scale therefore changes nothing: travel is still hull-up, spin is still
-//! about the hull's lateral axis, and the authored scale survives.
+//! Y flip or a non-unit scale therefore changes nothing: travel is still in the hull's side plane,
+//! spin is still about the hull's lateral axis, and the authored scale survives.
 
 use bevy::prelude::*;
 
@@ -179,7 +179,7 @@ fn bind_gear_nodes(
                 // ASSUMED numerical tolerance: a millimetre of slack for the scene/bake f32 transform
                 // round trip.
                 let residual = suspension
-                    .pivot_local
+                    .axle_rest
                     .distance(hull_from_parent.transform_point3(local.translation));
                 assert!(
                     residual <= 1e-3,
@@ -237,19 +237,22 @@ fn drive_running_gear(
             continue;
         }
         let travel = drive.sides[node.side.index()].phase;
-        let (dy, angle) = match node.role {
+        let (moved, angle) = match node.role {
             GearRole::Road {
                 station,
                 rolling_radius,
-            } => (
-                stations
+            } => {
+                let suspension = stations
                     .get(station)
-                    .expect("the sandbox's bound suspension carrier lives with its hull")
-                    .dy,
-                spin_angle(travel, rolling_radius),
-            ),
+                    .expect("the sandbox's bound suspension carrier lives with its hull");
+                let rest = geom.rest.get(node.side);
+                (
+                    rest.moved(suspension.station, suspension.lift),
+                    spin_angle(travel, rolling_radius),
+                )
+            }
             GearRole::Sprocket { first_shoe } => (
-                0.0,
+                Vec2::ZERO,
                 sprocket_angle(
                     travel,
                     geom.pitch,
@@ -262,9 +265,12 @@ fn drive_running_gear(
                 ),
             ),
             // WRAPPED, not rolled over, so it turns at the pin line (see the module doc).
-            GearRole::Idler => (0.0, spin_angle(travel, geom.rest.get(node.side).idler().1)),
+            GearRole::Idler => (
+                Vec2::ZERO,
+                spin_angle(travel, geom.rest.get(node.side).idler().1),
+            ),
         };
-        transform.set_if_neq(node.frame.pose(dy, angle));
+        transform.set_if_neq(node.frame.pose(moved, angle));
     }
 }
 

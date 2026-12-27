@@ -53,11 +53,8 @@ fn points(collider: &Collider) -> &[Vec3] {
 fn rig() -> (RigGeom, TrackColliders, f32) {
     let geom = crate::track::rig_geom::fixture_rig();
     let spec = crate::track::rig_geom::fixture_sheet();
-    let shapes = TrackColliders::new(
-        &geom,
-        &spec.track.suspension.params(),
-        spec.track.friction(),
-    );
+    let ride = crate::track::rig_geom::fixture_ride();
+    let shapes = TrackColliders::new(&geom, &ride, spec.track.friction());
     let clearance = points(shapes.colliders.get(Side::Right))
         .iter()
         .map(|p| p.y + geom.hull_rest_y)
@@ -105,10 +102,7 @@ fn body_at(app: &mut App, pose: Isometry3d, shapes: &TrackColliders, role: Rigid
 #[test]
 fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
     let mut geom = crate::track::rig_geom::fixture_rig();
-    let params = crate::track::rig_geom::fixture_sheet()
-        .track
-        .suspension
-        .params();
+    let ride = crate::track::rig_geom::fixture_ride();
     // FIXTURE variants: lateral bias and width change independently of the pin plane.
     for (bias, width_scale) in [(0.0, 1.0), (0.13, 1.4)] {
         geom.model.lateral_min += bias;
@@ -116,7 +110,7 @@ fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
         geom.model.width = geom.model.lateral_max - geom.model.lateral_min;
         let shapes = TrackColliders::new(
             &geom,
-            &params,
+            &ride,
             crate::track::rig_geom::fixture_sheet().track.friction(),
         );
         for side in Side::ALL {
