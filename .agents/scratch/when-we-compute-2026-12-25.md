@@ -52,7 +52,7 @@ Costs are the drive's unless named. "Older logs" are `.agents/scratch/battle-ver
 | Hull mark textures | `src/vfx/hull_marks.rs:165` | constants | Startup | stay | MEASURED 15.0 ms |
 | Track print stores | `src/track_prints.rs:285` | constants | Startup | stay | DERIVED 8 ms |
 | Tank file check: hashes the 67 MB view model | `src/geometry_lod.rs:190` | our files, on this disk | Startup, client | stay | UNKNOWN |
-| Tank geometry for armour and hulls | `src/bake.rs`, colliders cached on first use `:172` | our files | Startup, both | stay | DERIVED at most 113 ms on the server (older log) |
+| Tank geometry for armour and hulls | `src/bake.rs`, colliders cached on first use `:184` | our files | Startup, both; the proof that the armour's shells are closed at the asset door | stay | MEASURED 76 ms (T-34-85) and 100 ms (Tiger) on a hosted two-core machine, 46 ms of each the trimeshes |
 | LOD chains bound to the tank | `src/geometry_lod.rs:293` | our files | when the model loads | stay | DERIVED under 1 ms |
 | Second full read of the map for its digest | `src/net/compatibility.rs:71`, `src/map.rs:616` | our files | first use, at startup | stay | DERIVED at most 17 ms |
 | Range tables per round | `src/firecontrol.rs:57` | our files | first tank spawn | stay | UNKNOWN |
