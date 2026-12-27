@@ -1777,7 +1777,7 @@ impl TankSpec {
     /// Why the sheet's weapons cannot be mounted, if they cannot: a weapon its own rules refuse
     /// ([`WeaponSpec::checked`]) or whose gun does not fire its rounds, belts without a gun or a gun
     /// without belts, more than one `Primary`, or a `Secondary` loaded shell by shell.
-    /// Every consumer that resolves the main bore (`tank::spawn`'s rig, `command`, `crew_sweep`)
+    /// Every consumer that resolves the main bore (`tank::spawn`'s rig, `command`)
     /// takes the first `Primary` it finds, and the number keys and the loading display speak of one
     /// gun with shells, so a second of either would be dropped unseen. A playable sheet with no
     /// `Primary` is refused by `check_rig`.
@@ -3170,8 +3170,8 @@ TankSpec(
         );
     }
 
-    /// The main bore is resolved by finding THE `Primary` weapon (`tank::spawn`'s rig, `command`,
-    /// `crew_sweep`); a sheet with two would bind whichever the map yields first. A mutant that
+    /// The main bore is resolved by finding THE `Primary` weapon (`tank::spawn`'s rig, `command`);
+    /// a sheet with two would bind whichever the map yields first. A mutant that
     /// drops the count lets the second one load and be ignored.
     /// The game's damage model: every authored weapon must have a wire address. The authority
     /// and receivers rely on this gate instead of dropping fire from an unencodable slot.

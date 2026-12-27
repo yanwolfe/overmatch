@@ -355,7 +355,7 @@ impl Lab {
 /// Hidden by `Visibility`, by a hidden parent, or by the frustum, and shown again: the instance
 /// leaves and comes back with the pose it moved to while hidden.
 #[test]
-#[ignore = "#173: needs a GPU adapter (module doc); never opens a window"]
+#[ignore = "guards vendor/bevy_pbr-0.20.1-overmatch/OVERMATCH_PATCH.md; needs a GPU adapter (module doc)"]
 fn visibility_transitions_keep_instances_true() {
     let mut lab = Lab::new();
     let plain = lab.cube(IN_VIEW);
@@ -398,7 +398,7 @@ fn visibility_transitions_keep_instances_true() {
 /// A mesh whose material is not prepared has no instance until it is; hiding and moving it
 /// meanwhile must not leave it without one once it is visible and its material ready.
 #[test]
-#[ignore = "#173: needs a GPU adapter (module doc); never opens a window"]
+#[ignore = "guards vendor/bevy_pbr-0.20.1-overmatch/OVERMATCH_PATCH.md; needs a GPU adapter (module doc)"]
 fn material_readiness_keeps_instances_true() {
     let mut lab = Lab::new();
     let pending: Vec<Handle<StandardMaterial>> = (0..2)
@@ -448,7 +448,7 @@ fn material_readiness_keeps_instances_true() {
 
 /// `Mesh3d` removed and put back: visible, hidden, moving, and both in one frame.
 #[test]
-#[ignore = "#173: needs a GPU adapter (module doc); never opens a window"]
+#[ignore = "guards vendor/bevy_pbr-0.20.1-overmatch/OVERMATCH_PATCH.md; needs a GPU adapter (module doc)"]
 fn mesh_removal_and_reinsertion_keep_instances_true() {
     let mut lab = Lab::new();
     let cube = lab.cube(IN_VIEW);
@@ -498,7 +498,7 @@ fn mesh_removal_and_reinsertion_keep_instances_true() {
 /// `NoCpuCulling` toggled per mesh, and the frame's culling mode switched by the cameras
 /// ([`Lab::replace_camera`]), with the mesh visible, hidden and moving across each switch.
 #[test]
-#[ignore = "#173: needs a GPU adapter (module doc); never opens a window"]
+#[ignore = "guards vendor/bevy_pbr-0.20.1-overmatch/OVERMATCH_PATCH.md; needs a GPU adapter (module doc)"]
 fn culling_mode_switches_keep_instances_true() {
     let mut lab = Lab::new();
     let cube = lab.cube(IN_VIEW);
@@ -551,7 +551,7 @@ fn culling_mode_switches_keep_instances_true() {
 /// Despawned while visible, while hidden, while hidden and moving, while GPU-culled, and with its
 /// parent.
 #[test]
-#[ignore = "#173: needs a GPU adapter (module doc); never opens a window"]
+#[ignore = "guards vendor/bevy_pbr-0.20.1-overmatch/OVERMATCH_PATCH.md; needs a GPU adapter (module doc)"]
 fn despawns_leave_no_instance() {
     let mut lab = Lab::new();
     let cubes: Vec<Entity> = (0..5)
@@ -593,7 +593,7 @@ fn despawns_leave_no_instance() {
 /// material never became ready has no instance and queues none. Without the skip it fails on the
 /// frame they go invisible and on every frame they move (MEASURED).
 #[test]
-#[ignore = "#173: needs a GPU adapter (module doc); never opens a window"]
+#[ignore = "guards vendor/bevy_pbr-0.20.1-overmatch/OVERMATCH_PATCH.md; needs a GPU adapter (module doc)"]
 fn a_hidden_mesh_queues_one_removal_however_long_it_moves() {
     let mut lab = Lab::new();
     let plain = lab.cube(IN_VIEW);

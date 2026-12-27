@@ -3370,6 +3370,61 @@ fn the_belts_account_for_hull_momentum_on_a_loose_slab() {
     );
 }
 
+/// The forces the belts report are the ones that move the hull: from the tick a pull wakes the tank,
+/// through a turn, its momentum changes by gravity and [`Bed::world_forces`] alone, to f32 rounding.
+/// The belt pass pushes the hull from one list and fills `TrackContacts` from another, and whatever
+/// a belt stands on takes its reaction from the second, so a support, grip or rolling term lost,
+/// doubled or negated in either fails here. Fixture: the ground, the commands and their lengths; the
+/// turn keeps its throttle because a neutral pivot's side forces cancel.
+#[test]
+fn the_reported_belt_forces_move_the_hull() {
+    use crate::track::sim::TrackGripEffect;
+    let mut bed = Bed::on_ground(base_ground(), flat());
+    bed.place(Vec3::ZERO, Quat::IDENTITY);
+    bed.start();
+    assert_coast_and_sleep(&mut bed);
+    let mass = bed.mass();
+    let gravity = bed.app.world().resource::<Gravity>().0 * mass * DT;
+    let substeps = crate::sim_tick::SIM_STEP.substeps.get() as usize;
+    let (mut worst, mut loosest, mut rolling, mut side) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+    for tick in 0..3 * TICKS {
+        let before = bed.hull();
+        bed.tick(1.0, if tick < TICKS { 0.0 } else { 1.0 });
+        assert!(!is_asleep(&bed), "drive demand wakes the tank by its step");
+        let moved = (bed.hull().velocity - before.velocity) * mass;
+        let forces = bed.world_forces();
+        let reported = forces.iter().map(|f| f.force).sum::<Vec3>() * DT + gravity;
+        // DERIVED: an f32 addition errs by at most half an epsilon of its partial sum; a whole one
+        // covers the products too. The hull adds a contact twice (support, tangent), this reading
+        // once. A substep adds the step's increment and, per solver point, at most six impulses:
+        // the warm start, two solves of normal and friction, and restitution.
+        let size = forces.iter().map(|f| f.force.length()).sum::<f32>() * DT + gravity.length();
+        let solves = substeps * (1 + 6 * bed.tank_solver_forces().len());
+        let allowance = f32::EPSILON
+            * ((3 * forces.len()) as f32 * size
+                + solves as f32 * (mass * before.velocity.length() + size));
+        let error = (moved - reported).length();
+        assert!(
+            error < allowance,
+            "tick {tick}: the hull took {moved} N s, its forces give {reported} N s; error {error}, \
+             allowance {allowance} N s"
+        );
+        let effect = (bed.app.world().get::<TrackGripEffect>(bed.tank)).expect("a driving tank");
+        let across = before.rotation * Vec3::X;
+        rolling = rolling.max(effect.rolling_force.length() * DT);
+        side = side.max(effect.tangential_force.dot(across).abs() * DT);
+        (worst, loosest) = (worst.max(error), loosest.max(allowance));
+    }
+    println!(
+        "MEASURED error {worst} N s, allowance {loosest} N s, rolling {rolling} N s, side {side} N s"
+    );
+    assert!(
+        rolling.min(side) > loosest,
+        "the smallest terms, rolling {rolling} N s and side {side} N s, must exceed the allowance \
+         {loosest} N s"
+    );
+}
+
 #[test]
 #[ignore = "run by scripts/track-scorecard"]
 fn track_scorecard() {

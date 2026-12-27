@@ -444,7 +444,7 @@ pub(crate) enum KnockoutCause {
 /// volume of the tank has cooked off) names it as the cause. A tank whose every module is out of
 /// action stays in the Battle while two crew members are in action. Replicas receive the reason
 /// through public `NetTankStatus`; they do not re-decide it from private crew detail.
-pub(crate) fn knockout_from_counts(crew_in_action: u32, cooked: bool) -> Option<KnockoutReason> {
+fn knockout_from_counts(crew_in_action: u32, cooked: bool) -> Option<KnockoutReason> {
     (crew_in_action < 2).then_some(if cooked {
         KnockoutReason::Cookoff
     } else {

@@ -377,7 +377,7 @@ fn session(
 }
 
 #[test]
-#[ignore = "#337, live: needs OVERMATCH_API and may start a billed server"]
+#[ignore = "live, by .agents/scratch/aws-provider-slice-3.md: needs OVERMATCH_API, may start a billed server"]
 fn two_clients_join_the_same_hosted_match() {
     let api = std::env::var("OVERMATCH_API")
         .ok()

@@ -967,7 +967,7 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
     /// texel next to the edge without its near miss, once the crest runs oblique to the sun. Beyond
     /// the field's span it is silent.
     #[test]
-    #[ignore = "manual headless GPU correctness check; requires a compute adapter, never a window"]
+    #[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
     fn a_receiver_is_lit_above_its_occluders_line_and_shaded_below() {
         let terrain = ridge();
         // DERIVED slack for the f32 carry of a line over a few metres on a 72 m fixture.

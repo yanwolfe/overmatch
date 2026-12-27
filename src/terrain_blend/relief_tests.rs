@@ -39,7 +39,7 @@ fn terrain_blend_relief_helpers_validate_without_implicit_derivatives() {
 /// compute device; a Rust mirror or shader-text assertion would let a broken march pass. The fade
 /// is sampled where the selected reach and fade lanes put its ends and its middle.
 #[test]
-#[ignore = "manual headless GPU correctness check; requires a compute adapter, never a window"]
+#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn terrain_blend_relief_landings_ridges_fade_and_window_are_correct() {
     // Synthetic raster: 128-square, the production texel spacing; a ridge at column 33.
     const SIDE: u32 = 128;

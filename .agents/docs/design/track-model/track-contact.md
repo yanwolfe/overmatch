@@ -111,7 +111,7 @@ brake slides.
 
 **Contact cost.** The probe
 `headless_test::track_scorecard::constrained_belt_relax_cost_with_two_workers` (retired; in the
-tree at `98a55bd51`) installed two compute workers, which `TaskPool::scope` joins with its calling
+tree at `13a636cf4`) installed two compute workers, which `TaskPool::scope` joins with its calling
 thread, and pulled one or eight independent tanks at full throttle for two seconds after settling,
 on broad slabs or separated loose pieces. Pass costs include normal and ordinary contact rows,
 normalized by belt-face point visits in that pass. Tick time includes the whole headless app update
