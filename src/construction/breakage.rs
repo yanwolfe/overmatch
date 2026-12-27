@@ -2544,7 +2544,8 @@ fn holes_of(
         let volume = energy / material(c).crush;
         let ball = (0.75 * volume / PI).cbrt();
         let radius = (volume / (PI * from.distance(to))).sqrt().min(ball);
-        let (from, to) = open_ends(&layout.blocks[c], from, to);
+        let block = &layout.blocks[c];
+        let (from, to) = open_ends(&block.planes, &block.points, from, to);
         Hole::cut(centroid(c), from, to, radius).map(|hole| (c, hole))
     });
     let dishes = scabs.iter().filter_map(|scab| {
@@ -2558,31 +2559,36 @@ fn holes_of(
 /// opening. This bounds the f32 baked-plane tolerance, never a material or hole-size choice.
 const ON_FACE_M: f32 = 1e-3;
 
-/// A channel's ends `from`–`to` in its chunk's hull `block` (asset frame), each surface end moved
-/// out along the line to the hull's farthest corner. Inside the chunk the capsule a [`Hole`] draws is then the cylinder about the line:
-/// every chunk point projects between the ends, so its distance to the segment is its distance to
-/// the line, and each face the line crosses opens across the cylinder's whole ellipse, with no rim
-/// closed by the capsule's rounded end. An end inside the hull (a round at rest there) stays, so
-/// its channel stays closed there. The ends lie within the hull's width of the hull.
-fn open_ends(block: &Block, from: Vec3, to: Vec3) -> (Vec3, Vec3) {
+/// The first of a hull's `planes` that `p`, a hole's end, lies on or past ([`ON_FACE_M`]).
+pub(crate) fn on_face(planes: &[(Vec3, f32)], p: Vec3) -> Option<(Vec3, f32)> {
+    (planes.iter().copied()).find(|(n, o)| n.dot(p) >= o - ON_FACE_M)
+}
+
+/// A channel's ends `from`–`to` in a chunk whose hull has `planes` and whose matter reaches `corners`,
+/// each end on the hull moved out along the line to the farthest corner. Inside the chunk the capsule
+/// a [`Hole`] draws is then the cylinder about the line: every point of the matter projects between
+/// the ends, so its distance to the segment is its distance to the line, and each face the line
+/// crosses opens across the cylinder's whole ellipse, with no rim closed by the capsule's rounded
+/// end. An end inside the hull (a round at rest there) stays, so its channel stays closed there. The
+/// ends lie within the matter's width of it.
+pub(crate) fn open_ends(
+    planes: &[(Vec3, f32)],
+    corners: &[Vec3],
+    from: Vec3,
+    to: Vec3,
+) -> (Vec3, Vec3) {
     let Some(along) = (to - from).try_normalize() else {
         return (from, to);
     };
-    let on_face = |p: Vec3| block.planes.iter().any(|&(n, o)| n.dot(p) >= o - ON_FACE_M);
-    let (low, high) = block
-        .points
+    let (low, high) = corners
         .iter()
         .map(|p| (*p - from).dot(along))
         .fold((0.0_f32, from.distance(to)), |(low, high), s| {
             (low.min(s), high.max(s))
         });
     (
-        if on_face(from) {
-            from + along * low
-        } else {
-            from
-        },
-        if on_face(to) { from + along * high } else { to },
+        on_face(planes, from).map_or(from, |_| from + along * low),
+        on_face(planes, to).map_or(to, |_| from + along * high),
     )
 }
 

@@ -9,7 +9,8 @@ import constants::MATERIAL_BIND_GROUP;
 // THE TABLE (binding 105 of the material group, one `vec4` per record, mesh-local metres): record
 // `c` for law chunk `c` is its header `(first, holes, planes, 0)`, then from record `first` its
 // holes, two records each (`(from, radius)`, `(to, 0)`: the capsule of radius `radius` about the
-// segment), then its hull's planes (`(n, o)`: a point `x` is inside when `n · x ≤ o`). A face
+// segment), then its hull's planes (`(n, o)`: a point `x` is inside when `n · x ≤ o`), of a tree each
+// moved to where the wood drawn on the hull ends (`construction::view::table`). A face
 // carries `c + 1` in its second UV's `y`, 0 on a whole element, which holds no hole.
 //
 // The depth written stays the face's own: an inner wall is shaded where it is but sorted where

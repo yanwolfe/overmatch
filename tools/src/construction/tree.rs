@@ -18,10 +18,10 @@
 //! Limbs that meet anywhere else are refused by name. A thinner limb makes no solid: its twigs hang
 //! from the limb that bears it.
 //!
-//! What the eye sees of a whole tree is drawn wood, not these solids: a [`Patch`] of every solid limb
-//! and of any thinner one, in a near shape and a far one. The script grows both; how far apart they
-//! are is measured here ([`Tree::gap`]), and the game draws the far one from where that no longer
-//! shows.
+//! What the eye sees of a tree is drawn wood, not these solids: a [`Patch`] of every solid limb and of
+//! any thinner one, in a near shape and a far one. The script grows both; how far apart they are is
+//! measured here ([`Tree::gap`]), and the game draws the far one of a whole tree from where that no
+//! longer shows. A broken tree draws the near one, each limb's cut as its solid is ([`Held`]).
 //!
 //! The construction frame of [`overmatch::construction::schema`]: `+Y` up, the origin on the
 //! ground point. No trigonometry, as [`super::geom`].
@@ -35,7 +35,7 @@ use overmatch::construction::schema::SurfaceFrame;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::fracture::{Cells, Pattern};
+use super::fracture::{self, Cells, Pattern};
 use super::geom::{Polyhedron, WELD_M, plane_basis};
 use super::spec::{self, Choice, Construction, Join, Piece};
 use super::{PLANE_M, canon, canon3, contact};
@@ -157,10 +157,29 @@ enum Crown {
         picture: String,
         srgb: Choice<[f32; 3]>,
         gap_m: f32,
-        near: Vec<DrawnPatch>,
+        stretch: f32,
+        near: Vec<HeldPatch>,
         far: Vec<DrawnPatch>,
         kites: Vec<HungKite>,
     },
+}
+
+/// A [`Patch`] of the near wood and what holds it, which it falls and breaks with.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct HeldPatch {
+    held: Held,
+    wood: DrawnPatch,
+}
+
+/// What of the construction holds a limb's drawn wood.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+enum Held {
+    /// A solid limb's own chunks: per length, foot first, the site each is cut about, in their order
+    /// ([`fracture::sited_cells`]). The game deals the drawn wood out by the nearest site under
+    /// `stretch`, as the solid was cut.
+    Cut(Vec<Vec<[f32; 3]>>),
+    /// The chunk of the solid limb that bears a thinner one, by a point in it.
+    Hung([f32; 3]),
 }
 
 /// A [`Patch`], its corners as the bake writes them.
@@ -183,8 +202,8 @@ struct HungKite {
 /// end lies on that plane; the cut takes all of it off.
 const PAST_M: f64 = 1.0e-3;
 
-/// Resolution: how far inside a solid a kite's base lies, m: past the writer's rounding, far below
-/// a limb's thickness.
+/// Resolution: how far inside a solid the point lies that a kite or a thin limb hangs from, m: past
+/// the writer's rounding, far below a limb's thickness.
 const SEAT_M: f64 = 1.0e-3;
 
 /// Resolution: the least share of its own section a limb's union may keep. A limb no thicker than a
@@ -407,9 +426,11 @@ impl Dressing {
             ..
         } = &self.crown;
         let twigs = 2 * kites.len();
-        let wood = |patches: &[DrawnPatch]| -> usize {
+        let near: Vec<&DrawnPatch> = near.iter().map(|limb| &limb.wood).collect();
+        let wood = |patches: &[&DrawnPatch]| -> usize {
             patches.iter().map(|patch| patch.triangles.len()).sum()
         };
+        let far = wood(&far.iter().collect::<Vec<_>>());
         let most = (near.iter())
             .max_by_key(|patch| patch.triangles.len())
             .map_or_else(String::new, |patch| {
@@ -418,10 +439,10 @@ impl Dressing {
         format!(
             "drawn near in {} triangles ({twigs} of twigs, {} of wood{most}), far in {} ({} of \
              wood), a gap of {gap_m} m",
-            twigs + wood(near),
-            wood(near),
-            twigs + wood(far),
-            wood(far),
+            twigs + wood(&near),
+            wood(&near),
+            twigs + far,
+            far,
         )
     }
 }
@@ -489,7 +510,7 @@ fn shared(a: &[Polyhedron], b: &[Polyhedron]) -> f64 {
         .sum()
 }
 
-/// The point of `lengths` a kite growing at `foot` hangs from: of each, the first point
+/// The point of `lengths` what grows at `foot` hangs from: of each, the first point
 /// [`SEAT_M`] inside on the way from `foot` to its middle; of these the nearest to `foot`.
 fn seat(lengths: &[Polyhedron], foot: DVec3) -> DVec3 {
     lengths
@@ -568,8 +589,8 @@ impl Tree {
     /// The tree as a construction, its pieces in the limbs' order, and its dressing. Refuses a limb
     /// no limb before it bears, a solid one on a bearer too thin to be solid or whose foot stands
     /// off it, a bend of a right angle or more, limbs that cross, a union too small to stand for a
-    /// limb's own section, a kite or drawn wood of no limb, a solid limb the near wood leaves out, and
-    /// an attachment kind the shared list does not hold.
+    /// limb's own section, a kite or drawn wood of no limb, a solid limb the near wood leaves out or
+    /// draws twice, and an attachment kind the shared list does not hold.
     pub fn resolve(&self) -> Result<(Construction, Dressing), String> {
         let bearers = self.bearers()?;
         let mut solids = (self.limbs.iter().enumerate())
@@ -585,7 +606,7 @@ impl Tree {
         spec::check_disjoint(&pieces)?;
         let joins = self.joins(&bearers, &solids);
         spec::check_holds(&self.foundation_attachment, &joins)?;
-        let dressing = self.dressing(&bearers, &solids)?;
+        let dressing = self.dressing(&bearers, &solids, &pieces)?;
         let construction = Construction {
             id: self.id.clone(),
             foundation_y: self.foundation_y_m,
@@ -834,48 +855,74 @@ impl Tree {
         Ok(gap)
     }
 
-    /// The bark, the drawn wood, and the kites, each hung from the solid limb that carries it.
+    /// The bark, the drawn wood, and the kites; the near wood of each limb and each kite held by the
+    /// solid limb that carries it, `pieces` being the solids' lengths.
     fn dressing(
         &self,
         bearers: &[Option<usize>],
         solids: &[Vec<Polyhedron>],
+        pieces: &[Piece],
     ) -> Result<Dressing, String> {
+        // The point of a solid limb that what grows at `foot` on `limb` hangs from.
+        let hung = |mut limb: usize, mut foot: DVec3| {
+            while solids[limb].is_empty() {
+                foot = self.limbs[limb].rings[0].0;
+                limb = bearers[limb]
+                    .expect("`bearers` refuses a limb on the ground that is not solid");
+            }
+            canon3(seat(&solids[limb], foot))
+        };
         let kites = (self.kites.iter().enumerate())
             .map(|(k, kite)| {
-                let mut limb =
+                let limb =
                     (self.named(&kite.limb)).map_err(|err| format!("kites[{k}].limb: {err}"))?;
-                let mut foot = kite.foot;
-                while solids[limb].is_empty() {
-                    foot = self.limbs[limb].rings[0].0;
-                    limb = bearers[limb]
-                        .expect("`bearers` refuses a limb on the ground that is not solid");
-                }
                 Ok(HungKite {
-                    base: canon3(seat(&solids[limb], foot)),
+                    base: hung(limb, kite.foot),
                     corners: kite.corners.map(canon3),
                     uv: kite.uv.map(|at| at.map(canon)),
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
         for (k, limb) in self.limbs.iter().enumerate() {
-            if !solids[k].is_empty() && self.near.iter().all(|patch| patch.limb != limb.name) {
+            let patches = (self.near.iter())
+                .filter(|patch| patch.limb == limb.name)
+                .count();
+            if !solids[k].is_empty() && patches != 1 {
                 return Err(format!(
-                    "limbs[{k}] ({}): it is solid, and no patch of the near wood draws it",
+                    "limbs[{k}] ({}): it is solid, and {patches} patches of the near wood draw it: \
+                     draw it in one, which breaks where the limb does",
                     limb.name
                 ));
             }
         }
-        let drawn = |patches: &[Patch]| {
-            (patches.iter())
-                .map(|patch| DrawnPatch {
-                    limb: patch.limb.clone(),
-                    corners: (patch.corners.iter())
-                        .map(|&Corner(at, normal, uv)| (canon3(at), canon3(normal), uv.map(canon)))
-                        .collect(),
-                    triangles: patch.triangles.clone(),
-                })
+        let drawn = |patch: &Patch| DrawnPatch {
+            limb: patch.limb.clone(),
+            corners: (patch.corners.iter())
+                .map(|&Corner(at, normal, uv)| (canon3(at), canon3(normal), uv.map(canon)))
+                .collect(),
+            triangles: patch.triangles.clone(),
+        };
+        let sites = |piece: &Piece| -> Vec<[f32; 3]> {
+            (fracture::sited_cells(piece, &self.id, &self.cut).into_iter())
+                .map(|(site, _)| canon3(site))
                 .collect()
         };
+        let gap_m = canon(self.gap()?);
+        let near = (self.near.iter())
+            .map(|patch| {
+                let limb = self.named(&patch.limb)?;
+                let held = if solids[limb].is_empty() {
+                    Held::Hung(hung(limb, self.limbs[limb].rings[0].0))
+                } else {
+                    let lengths = pieces.iter().filter(|piece| piece.component == patch.limb);
+                    Held::Cut(lengths.map(sites).collect())
+                };
+                Ok(HeldPatch {
+                    held,
+                    wood: drawn(patch),
+                })
+            })
+            .collect::<Result<_, String>>()?;
         Ok(Dressing {
             skin: None,
             crown: Crown::Twigs {
@@ -884,9 +931,10 @@ impl Tree {
                 bark_top_srgb: self.bark_top_srgb.clone(),
                 picture: self.twigs.clone(),
                 srgb: self.twig_srgb.clone(),
-                gap_m: canon(self.gap()?),
-                near: drawn(&self.near),
-                far: drawn(&self.far),
+                gap_m,
+                stretch: canon(self.cut.stretch.0),
+                near,
+                far: self.far.iter().map(drawn).collect(),
                 kites,
             },
         })

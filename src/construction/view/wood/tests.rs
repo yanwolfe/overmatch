@@ -1,0 +1,401 @@
+//! How a tree's wood is dealt out as it breaks, on a stem whose every chunk draws a box.
+
+use bevy::mesh::VertexAttributeValues;
+
+use super::super::tests::{limbs, packs, triangles, twigs};
+use super::*;
+use crate::construction::fracture::Material;
+use crate::construction::schema;
+use crate::construction::tests::resolved;
+
+/// Fixture: the box each chunk of [`stem`] draws, from its low corner to its high one.
+pub(in crate::construction::view) const DRAWN: [[Vec3; 2]; 5] = [
+    [Vec3::new(-0.6, 0.0, -0.6), Vec3::new(0.0, 2.0, 0.6)],
+    [Vec3::new(0.0, 0.0, -0.6), Vec3::new(0.6, 2.0, 0.6)],
+    [Vec3::new(-0.6, 2.0, -0.6), Vec3::new(0.6, 4.2, 0.0)],
+    [Vec3::new(-0.6, 2.0, 0.0), Vec3::new(0.6, 4.2, 0.6)],
+    [Vec3::new(0.5, 2.75, -0.25), Vec3::new(1.6, 3.25, 0.25)],
+];
+
+/// Fixture: a trunk a metre square in two lengths of 2 m, the lower parted at x 0 and the upper at z 0,
+/// and a bough out of the upper one's side; and its dressing file, whose bark stands off the solid all
+/// round ([`DRAWN`]), open at each limb's foot and tip, with one kite on the bough.
+fn authored() -> (ConstructionKind, String) {
+    let substance = "GreenSoftBroadleaf";
+    let solids: [(u16, Vec3, Vec3); 5] = [
+        (0, Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.0, 2.0, 0.5)),
+        (0, Vec3::new(0.0, 0.0, -0.5), Vec3::new(0.5, 2.0, 0.5)),
+        (1, Vec3::new(-0.5, 2.0, -0.5), Vec3::new(0.5, 4.0, 0.0)),
+        (1, Vec3::new(-0.5, 2.0, 0.0), Vec3::new(0.5, 4.0, 0.5)),
+        (2, Vec3::new(0.5, 2.8, -0.2), Vec3::new(1.5, 3.2, 0.2)),
+    ];
+    let hull = |lo: Vec3, hi: Vec3| -> Vec<[f32; 3]> {
+        (0..8)
+            .map(|k| Vec3::select(BVec3::new(k & 1 > 0, k & 2 > 0, k & 4 > 0), hi, lo).to_array())
+            .collect()
+    };
+    let elements = [
+        ("trunk.0", 0, Vec3::Y, 0..2),
+        ("trunk.1", 0, Vec3::Y, 2..4),
+        ("bough.0", 1, Vec3::X, 4..5),
+    ]
+    .map(|(name, component, grain, chunks)| {
+        let own = &solids[chunks.clone()];
+        let lo = own.iter().fold(Vec3::INFINITY, |lo, solid| lo.min(solid.1));
+        let hi = (own.iter()).fold(Vec3::NEG_INFINITY, |hi, solid| hi.max(solid.2));
+        schema::Element {
+            name: name.into(),
+            part: "limb".into(),
+            component,
+            material: 0,
+            surface_frame: SurfaceFrame::Grain(grain.to_array()),
+            hull: hull(lo, hi),
+            run: [1.0, 0.0],
+            chunks: [chunks.start as u32, chunks.end as u32],
+        }
+    });
+    let chunks = solids.map(|(element, lo, hi)| {
+        let frame = elements[usize::from(element)].surface_frame;
+        let volume_m3 = (hi - lo).element_product();
+        schema::Chunk {
+            element,
+            material: 0,
+            hull: hull(lo, hi),
+            volume_m3,
+            mass_kg: Material::shipped(substance, frame).density * volume_m3,
+            centroid: lo.midpoint(hi).to_array(),
+        }
+    });
+    let (seam, union) = (schema::Bond::Seam, schema::Bond::Attached(1));
+    let joints = [
+        (0, 1, 2.0, Vec3::new(0.0, 1.0, 0.0), Vec3::X, seam),
+        (0, 2, 0.25, Vec3::new(-0.25, 2.0, -0.25), Vec3::Y, seam),
+        (0, 3, 0.25, Vec3::new(-0.25, 2.0, 0.25), Vec3::Y, seam),
+        (1, 2, 0.25, Vec3::new(0.25, 2.0, -0.25), Vec3::Y, seam),
+        (1, 3, 0.25, Vec3::new(0.25, 2.0, 0.25), Vec3::Y, seam),
+        (2, 3, 2.0, Vec3::new(0.0, 3.0, 0.0), Vec3::Z, seam),
+        (2, 4, 0.08, Vec3::new(0.5, 3.0, -0.1), Vec3::X, union),
+        (3, 4, 0.08, Vec3::new(0.5, 3.0, 0.1), Vec3::X, union),
+    ]
+    .map(|(a, b, area_m2, centroid, normal, bond)| schema::Joint {
+        a,
+        b,
+        area_m2,
+        centroid: centroid.to_array(),
+        normal: normal.to_array(),
+        bond,
+    });
+    let anchors = [(0, -0.25), (1, 0.25)].map(|(chunk, x)| schema::Anchor {
+        chunk,
+        attachment: 0,
+        area_m2: 0.5,
+        centroid: [x, 0.0, 0.0],
+    });
+    let asset = ConstructionAsset {
+        id: "stem_fixture".into(),
+        format: schema::Revision,
+        foundation_y_m: 0.0,
+        materials: vec![substance.into()],
+        attachments: vec!["broadleaf_root_plate".into(), "soft_broadleaf_union".into()],
+        components: vec!["trunk".into(), "bough".into()],
+        elements: elements.into(),
+        chunks: chunks.into(),
+        joints: joints.into(),
+        anchors: anchors.into(),
+    };
+    let asset = ron::ser::to_string(&asset).expect("a construction's text");
+    let kind = resolved("stem_fixture", &asset).expect("a sound construction");
+    let near = format!(
+        "(held: Cut([{LOWER_SITES}, {UPPER_SITES}]), wood: {}), \
+         (held: Cut([[(1.0, 3.0, 0.0)]]), wood: {})",
+        tube("trunk", Vec3::ZERO, Vec3::Y, 4.2, 0.6),
+        tube("bough", Vec3::new(0.5, 3.0, 0.0), Vec3::X, 1.1, 0.25),
+    );
+    let far = tube("trunk", Vec3::ZERO, Vec3::Y, 4.2, 0.5);
+    let kite = "(base: (1.0, 3.0, 0.0), \
+                 corners: ((1.0, 3.0, 0.0), (1.3, 3.0, 0.0), (1.3, 3.2, 0.0), (1.0, 3.2, 0.0)), \
+                 uv: ((0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)))";
+    let crown = twigs(&limbs(&near, &far), kite);
+    (kind, format!("(skin: None, crown: {crown})"))
+}
+
+/// Fixture: the sites the trunk's two lengths are cut about, as the dressing file writes them.
+const LOWER_SITES: &str = "[(-0.25, 1.0, 0.0), (0.25, 1.0, 0.0)]";
+const UPPER_SITES: &str = "[(0.0, 3.0, -0.25), (0.0, 3.0, 0.25)]";
+
+/// Fixture: a limb's drawn wood as a dressing file holds it: a square tube `half` wide to each side of
+/// the line `length` long from `from` along the axis `along`, open at both ends, each side with corners
+/// of its own and a metre of bark for a metre of limb.
+fn tube(limb: &str, from: Vec3, along: Vec3, length: f32, half: f32) -> String {
+    let (u, v) = along.any_orthonormal_pair();
+    let (mut corners, mut triangles) = (String::new(), String::new());
+    for (side, n) in [u, v, -u, -v].into_iter().enumerate() {
+        let right = along.cross(n);
+        for (across, up) in [(-half, 0.0), (half, 0.0), (half, length), (-half, length)] {
+            let at = from + n * half + right * across + along * up;
+            let [at, n] = [at, n].map(<(f32, f32, f32)>::from);
+            corners += &format!("({at:?}, {n:?}, {:?}), ", (across, -up));
+        }
+        let [a, b, c, d] = [0, 1, 2, 3].map(|k| 4 * side + k);
+        triangles += &format!("({a}, {b}, {c}), ({a}, {c}, {d}), ");
+    }
+    format!("(limb: {limb:?}, corners: [{corners}], triangles: [{triangles}])")
+}
+
+/// Fixture: the trunk and its bough, dressed ([`authored`]).
+pub(in crate::construction::view) fn stem() -> ConstructionKind {
+    let (mut kind, text) = authored();
+    kind.dressing = Dressing::resolve(&text, &kind.asset, &kind.layout).expect("a sound dressing");
+    kind
+}
+
+/// THE PIECES OF A TREE ARE THE TREE, CUT: chunks drawn together each show their own share of the bark,
+/// laid as it lay, and bare wood wherever a neighbour is not drawn with them, and they close, so a
+/// stump keeps its share, a limb broken off its heel, and no player looks into a tree or through it.
+/// Areas and volumes are those of the boxes [`DRAWN`], less the sides two of them share. Mutants: a
+/// triangle left whole to one chunk; a wall drawn by both its chunks, by neither, or lit from within; a
+/// limb's foot left open; cells that leave a gap or overlap where two lengths meet.
+#[test]
+fn the_pieces_of_a_tree_are_its_wood_cut_and_closed() {
+    let kind = stem();
+    let origin = Vec3::new(0.7, 1.1, -0.4);
+    // The chunks drawn together, and their bark and bare wood, m².
+    let cases: [(&[u16], f32, f32); 6] = [
+        (&[0], 4.8, 3.84),
+        (&[3], 5.28, 4.08),
+        (&[4], 2.2, 0.5),
+        (&[1, 0], 9.6, 2.88),
+        (&[2, 0], 10.08, 7.2),
+        (&[0, 1, 2, 3, 4], 22.36, 3.38),
+    ];
+    for (chunks, bark_m2, bare_m2) in cases {
+        let mesh = piece_mesh(&kind, chunks, origin);
+        let (lanes, tags) = (packs(&mesh, 0), packs(&mesh, 1));
+        let (
+            Some(VertexAttributeValues::Float32x3(normals)),
+            Some(VertexAttributeValues::Float32x2(uvs)),
+            Some(Indices::U32(indices)),
+        ) = (
+            mesh.attribute(Mesh::ATTRIBUTE_NORMAL),
+            mesh.attribute(Mesh::ATTRIBUTE_UV_0),
+            mesh.indices(),
+        )
+        else {
+            panic!("normals, places in the pictures and u32 indices");
+        };
+        let (mut bark, mut bare, mut open, mut volume) = (0.0, 0.0, Vec3::ZERO, 0.0);
+        for (corners, face) in triangles(&mesh).iter().zip(indices.as_chunks::<3>().0) {
+            let face = face.map(|v| v as usize);
+            if lanes[face[0]] == TWIG_LANE {
+                continue;
+            }
+            let corners = corners.map(|at| at + origin);
+            let [a, b, c] = corners;
+            let area = (b - a).cross(c - a) / 2.0;
+            open += area;
+            volume += a.dot(area) / 3.0;
+            let barked = lanes[face[0]] == BARK_LANE;
+            *(if barked { &mut bark } else { &mut bare }) += area.length();
+            let chunk = usize::from(chunks[tags[face[0]] as usize - 1]);
+            let [lo, hi] = DRAWN[chunk];
+            for (at, v) in corners.into_iter().zip(face) {
+                assert!(
+                    at.distance(at.clamp(lo, hi)) < 1e-5,
+                    "{chunks:?}: chunk {chunk} draws {at}"
+                );
+                assert!(area.dot(Vec3::from_array(normals[v])) > 0.0, "lit at {at}");
+                // The bark's picture runs up each limb from its foot.
+                let up = if chunk == 4 { at.x - 0.5 } else { at.y };
+                assert!(
+                    !barked || (uvs[v][1] + up).abs() < 1e-5,
+                    "{chunks:?}: the bark at {at} lies at {:?}",
+                    uvs[v]
+                );
+            }
+        }
+        let boxes = chunks.iter().map(|&c| DRAWN[usize::from(c)]);
+        let volume_m3: f32 = boxes.map(|[lo, hi]| (hi - lo).element_product()).sum();
+        for (what, drawn, expected) in [
+            ("bark", bark, bark_m2),
+            ("bare wood", bare, bare_m2),
+            ("open side", open.length(), 0.0),
+            ("volume", volume, volume_m3),
+        ] {
+            assert!(
+                (drawn - expected).abs() < 1e-4,
+                "{chunks:?}: {what} {drawn}, not {expected}"
+            );
+        }
+    }
+}
+
+/// BARK GOES WITH THE CHUNK UNDER IT WHERE THE CUT LEANS: a cell is as much longer along its grain than
+/// across it as the bake cut it. Mutant: the stretch left out, or taken the other way, which leaves one
+/// chunk's bark on the next. Fixture: sites half a metre apart across the grain and one along it, cut
+/// twice as long as wide, so they part on x + y / 2 = 1 / 2.
+#[test]
+fn a_cell_is_longer_along_its_grain_by_the_stretch() {
+    let kind = stem();
+    let sites = [
+        vec![[-0.25, 0.5, 0.0], [0.25, 1.5, 0.0]],
+        vec![[0.0, 3.0, -0.25], [0.0, 3.0, 0.25]],
+    ];
+    let cells = Cells::resolve("trunk", &sites, 2.0, &kind.asset, &kind.layout)
+        .expect("a site in each of its chunks");
+    let &[(_, lower), (_, upper)] = &cells.lengths[0][..] else {
+        panic!("two chunks");
+    };
+    for (at, own) in [([-0.4, 1.7, 0.0], true), ([0.1, 0.9, 0.0], false)] {
+        let at = Vec3::from_array(at);
+        assert_eq!(height(lower, at) > height(upper, at), own, "at {at}");
+    }
+}
+
+/// WOOD THAT WOULD HANG IN THE AIR, OR GO WITH THE WRONG CHUNK, ONCE THE TREE BREAKS IS REFUSED BEFORE
+/// PLAY by its limb's name: a limb the construction does not have, one baked for another cut of it, and
+/// a thin one that grows from nothing.
+#[test]
+fn wood_the_construction_does_not_hold_is_refused() {
+    let (mut kind, text) = authored();
+    let resolve = |kind: &ConstructionKind, text: &str| {
+        Dressing::resolve(text, &kind.asset, &kind.layout).expect_err("wood held by nothing")
+    };
+    let other_way = "[(0.25, 1.0, 0.0), (-0.25, 1.0, 0.0)]";
+    for (sound, fault, words) in [
+        ("\"trunk\"", "\"stake\"", ["\"stake\"", "no component"]),
+        (
+            &*format!(", {UPPER_SITES}"),
+            "",
+            ["\"trunk\"", "1 lengths, and the construction cuts it in 2"],
+        ),
+        (
+            "(0.0, 3.0, 0.25)",
+            "(0.0, 3.0, 0.75)",
+            ["\"trunk\"", "length 1 names 2 sites"],
+        ),
+        (
+            LOWER_SITES,
+            other_way,
+            ["\"trunk\"", "length 0 names 2 sites"],
+        ),
+        (
+            "Cut([[(1.0, 3.0, 0.0)]])",
+            "Hung((9.0, 3.0, 0.0))",
+            ["\"bough\"", "lies in no chunk"],
+        ),
+    ] {
+        assert!(text.contains(sound), "premise: the file states {sound}");
+        let error = resolve(&kind, &text.replace(sound, fault));
+        for word in words {
+            assert!(error.contains(word), "{fault}: {error}");
+        }
+    }
+    kind.layout.joints.clear();
+    let error = resolve(&kind, &text);
+    assert!(error.contains("no joint holds its length 0"), "{error}");
+}
+
+/// A HOLE IN A TREE OPENS IN ITS BARK, WHICH STANDS OFF THE HULL THE ROUND WAS CUT IN: a channel's end
+/// and a dish on the hull reach out to where the chunk's drawn wood ends, an end inside stays, and the
+/// planes the hole's wall is drawn within lie there too, on the standing tree and on a fallen piece.
+/// Mutant: the hull's own planes and ends, which leave whole bark over a hole in the wood under it.
+#[test]
+fn a_hole_in_a_tree_opens_in_its_bark() {
+    let kind = stem();
+    let hole = |from, to| Hole {
+        from,
+        to,
+        radius: 60,
+    };
+    // Millimetres from the chunk's centroid (−0.25, 1, 0) to its hull's sides at x −0.5 and z 0.5, to
+    // the cut at x 0, and to a round at rest inside.
+    let mut holes = vec![Vec::new(); kind.layout.chunks.len()];
+    holes[0] = vec![
+        hole([-250, 0, 100], [250, 0, 100]),
+        hole([-250, 0, 0], [50, 0, 0]),
+        hole([0, 0, 500], [0, 0, 500]),
+    ];
+    let ends = [
+        [Vec3::new(-0.6, 1.0, 0.1), Vec3::new(0.0, 1.0, 0.1)],
+        [Vec3::new(-0.6, 1.0, 0.0), Vec3::new(-0.2, 1.0, 0.0)],
+        [Vec3::new(-0.25, 1.0, 0.5), Vec3::new(-0.25, 1.0, 0.6)],
+    ];
+    let [lo, hi] = DRAWN[0];
+    let origin = Vec3::new(0.7, 1.1, -0.4);
+    let whole = Shape::intact(&kind.layout);
+    for (table, origin) in [
+        (hole_table(&kind, &whole, &holes), Vec3::ZERO),
+        (piece_hole_table(&kind, &[0], &holes, origin), origin),
+    ] {
+        let table = table.expect("a chunk with holes");
+        let (records, planes) = table[table[0].x as usize..].split_at(2 * ends.len());
+        for (record, end) in records.iter().zip(ends.iter().flatten()) {
+            let at = record.truncate() + origin;
+            assert!(at.abs_diff_eq(*end, 1e-5), "{at}, not {end}");
+        }
+        assert_eq!(planes.len(), 6, "a box's");
+        for plane in planes {
+            let n = plane.truncate();
+            let farthest = n.dot(Vec3::select(n.cmpgt(Vec3::ZERO), hi, lo) - origin);
+            assert!((plane.w - farthest).abs() < 1e-5, "{plane}, not {farthest}");
+        }
+    }
+}
+
+/// A CRACK SHOWS ON THE BARK: its strips run where the wall between its two chunks meets the drawn
+/// wood, up both sides of the trunk, and neither over a lid nor along the cut to the next length.
+/// Mutant: strips along the hull's edges, which the bark hides.
+#[test]
+fn a_crack_runs_along_the_bark() {
+    let kind = stem();
+    let cut = kind.dressing.wood().expect("a tree").cut(&kind);
+    let mut lengths = [0.0; 2];
+    for ((p, q), out) in cut.rims(1, 0) {
+        let side = Vec3::Z * p.z.signum();
+        assert!(out.abs_diff_eq(side, 1e-5), "{out}, not {side}");
+        for at in [p, q] {
+            assert!((at.dot(side) - 0.6).abs() < 1e-5 && at.x.abs() < 1e-5);
+        }
+        lengths[usize::from(p.z > 0.0)] += p.distance(q);
+    }
+    assert!(
+        lengths
+            .iter()
+            .all(|length: &f32| (length - 2.0).abs() < 1e-4),
+        "{lengths:?}, not the lower length's 2 m a side"
+    );
+}
+
+/// A WALL IS CUT WHERE ITS LIMB FORKS: of a section with two prongs, what lies past a plane across them is
+/// both, each closed by itself, and what lies before it the rest, with no wood twice or missing. Mutant:
+/// a run joined to the end of the prong beside it, which spans the gap between them with wood.
+#[test]
+fn a_forked_section_is_cut_prong_by_prong() {
+    let outline = [
+        [0.0, 0.0],
+        [3.0, 0.0],
+        [3.0, 2.0],
+        [2.0, 2.0],
+        [2.0, 1.0],
+        [1.0, 1.0],
+        [1.0, 2.0],
+        [0.0, 2.0],
+    ];
+    let section = Section {
+        normal: Vec3::Z,
+        loops: vec![(outline.iter().map(|&[x, y]| (Vec3::new(x, y, 0.0), None))).collect()],
+    };
+    let across = Vec4::new(0.0, 1.0, 0.0, -1.5);
+    for (plane, parts, m2) in [(across, 1, 4.0), (-across, 2, 1.0)] {
+        let walls: Vec<Wall> = section.clone().within(&[plane]).walls([0, 1]).collect();
+        let mut drawn = 0.0;
+        for wall in &walls {
+            for corners in &wall.triangles {
+                let [a, b, c] = corners.map(|v| wall.outline[v].0);
+                drawn += (b - a).cross(c - a).dot(wall.normal) / 2.0;
+            }
+        }
+        assert_eq!(walls.len(), parts, "under {plane}");
+        assert!((drawn - m2).abs() < 1e-5, "{drawn} m², not {m2}");
+    }
+}

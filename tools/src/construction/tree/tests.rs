@@ -189,12 +189,62 @@ fn a_kite_hangs_from_the_solid_limb_that_carries_it() {
     }
 }
 
+/// DRAWN WOOD BREAKS WHERE ITS SOLID DOES: a solid limb's holds one site for each chunk of each of its
+/// lengths, foot first and in the chunks' order, each inside its own chunk; a thin limb's hangs from a
+/// point inside its bearer. The game deals the bark out by these alone, so a stump keeps its own and a
+/// fallen limb takes its twigs. Mutants: the sites drawn before those of creased cells are dropped; a
+/// thin limb hung from its own axis.
+#[test]
+fn drawn_wood_is_held_by_the_chunks_it_breaks_with() {
+    let (construction, dressing) = grown().resolve().unwrap();
+    let Crown::Twigs { near, .. } = &dressing.crown;
+    let holds = |solid: &Polyhedron, at: [f32; 3]| {
+        let at = DVec3::from(at.map(f64::from));
+        (solid.faces.iter()).all(|face| face.normal.dot(at) < face.offset)
+    };
+    let lengths_of = |name: &str| -> Vec<&Piece> {
+        (construction.pieces.iter())
+            .filter(|piece| piece.component == name)
+            .collect()
+    };
+    let (mut chunks, mut hung) = (0, Vec::new());
+    for patch in near {
+        let name = patch.wood.limb.as_str();
+        match &patch.held {
+            Held::Cut(lengths) => {
+                let pieces = lengths_of(name);
+                assert_eq!(lengths.len(), pieces.len(), "{name}'s lengths");
+                for (sites, piece) in lengths.iter().zip(pieces) {
+                    let cut = fracture::chunks(piece, &construction.id).unwrap();
+                    assert_eq!(sites.len(), cut.len(), "{}", piece.name);
+                    let own = |(&at, chunk): (&[f32; 3], &Polyhedron)| holds(chunk, at);
+                    assert!(sites.iter().zip(&cut).all(own), "{}", piece.name);
+                    chunks += cut.len();
+                }
+            }
+            &Held::Hung(at) => {
+                assert!(
+                    lengths_of("left")
+                        .iter()
+                        .any(|piece| holds(&piece.solid, at))
+                );
+                hung.push(name);
+            }
+        }
+    }
+    assert_eq!(hung, ["twig"]);
+    assert!(
+        chunks > construction.pieces.len(),
+        "the fixture's cut parts a length"
+    );
+}
+
 /// A TREE THE BAKE CANNOT LAY IS REFUSED BY THE NAMES OF ITS LIMBS, never trimmed or dropped: a
 /// grower reads the limb and what is wrong with it, and no tree ships missing one. Each case is the
 /// fixture with one fault.
 #[test]
 fn limbs_that_cannot_be_laid_are_refused_by_name() {
-    let cases: [(fn(&mut Tree), &[&str]); 15] = [
+    let cases: [(fn(&mut Tree), &[&str]); 16] = [
         // Two arms of one fork cross.
         (
             |tree| limb(tree, "right").rings[1].0.x = -0.9,
@@ -265,7 +315,12 @@ fn limbs_that_cannot_be_laid_are_refused_by_name() {
         // It stops a round and is not drawn.
         (
             |tree| tree.near.retain(|patch| patch.limb != "side"),
-            &["(side)", "near wood"],
+            &["(side)", "0 patches of the near wood"],
+        ),
+        // It is drawn in two parts, neither of which closes on the other.
+        (
+            |tree| tree.near.push(tree.near[3].clone()),
+            &["(side)", "2 patches of the near wood"],
         ),
         // Drawn wood names no limb.
         (

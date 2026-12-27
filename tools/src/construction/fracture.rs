@@ -220,12 +220,25 @@ pub fn chunks(piece: &Piece, asset: &str) -> Result<Vec<Polyhedron>, String> {
         )),
         Pattern::Planar(planar) => Ok(whole_cells(solid, planar_sites(piece, asset, planar))),
         Pattern::Lengths(lengths) => Ok(whole_cells(solid, length_sites(piece, asset, lengths))),
-        Pattern::Cells(rule) => Ok(kept_cells(
-            cell_sites(piece, asset, rule),
-            |sites| stretched(piece, sites, rule),
-            |cell| creased(solid, cell),
-        )),
+        Pattern::Cells(rule) => {
+            let cells = sited_cells(piece, asset, rule);
+            Ok(cells.into_iter().map(|(_, cell)| cell).collect())
+        }
     }
+}
+
+/// The chunks of `piece`'s `rule` cut, in its grid order, each with the site it is cut about; a piece
+/// left whole for want of a site has its centroid.
+pub(super) fn sited_cells(piece: &Piece, asset: &str, rule: &Cells) -> Vec<(DVec3, Polyhedron)> {
+    let (mut sites, cells) = kept_cells(
+        cell_sites(piece, asset, rule),
+        |sites| stretched(piece, sites, rule),
+        |cell| creased(&piece.solid, cell),
+    );
+    if sites.is_empty() {
+        sites.push(piece.solid.centroid());
+    }
+    sites.into_iter().zip(cells).collect()
 }
 
 /// The sites of `piece`'s `rule` cut (module doc).
@@ -349,19 +362,21 @@ fn whole_cells(solid: &Polyhedron, sites: Vec<DVec3>) -> Vec<Polyhedron> {
         |sites| voronoi(solid, sites, |v| v),
         |cell| sliver(cell) || creased(solid, cell),
     )
+    .1
 }
 
 /// The cells `cut` makes of `sites`, a site whose cell is `flawed` dropped, the first in order
-/// first, until none is. The solid `cut` leaves whole at fewer than two sites is not flawed.
+/// first, until none is: the sites kept and their cells. The solid `cut` leaves whole at fewer than
+/// two sites is not flawed.
 fn kept_cells(
     mut sites: Vec<DVec3>,
     cut: impl Fn(&[DVec3]) -> Vec<Polyhedron>,
     flawed: impl Fn(&Polyhedron) -> bool,
-) -> Vec<Polyhedron> {
+) -> (Vec<DVec3>, Vec<Polyhedron>) {
     loop {
         let cells = cut(&sites);
         match cells.iter().position(&flawed) {
-            None => return cells,
+            None => return (sites, cells),
             Some(_) if sites.len() < 2 => {
                 unreachable!("fewer than two sites leave the solid whole: no sliver, and no cut")
             }

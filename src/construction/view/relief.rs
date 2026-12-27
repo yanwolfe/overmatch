@@ -268,7 +268,7 @@ const GRID_PER_M: f64 = 16_777_216.0;
 const SLOPE_STEP: f32 = 0.125;
 
 /// A corner's identity: the bits of its baked coordinates.
-fn key(p: Vec3) -> [u32; 3] {
+pub(super) fn key(p: Vec3) -> [u32; 3] {
     p.to_array().map(f32::to_bits)
 }
 

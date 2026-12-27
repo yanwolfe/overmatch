@@ -1,6 +1,7 @@
 // The scatter constructions' surface (`src/construction_surface.rs` — `ConstructionMaterial`): the primary pack
 // through bevy's standard PBR path on every face, the secondary pack swapped in on the timber. The
-// primary pack is the walls' brick, or its own bark for a kind that grows twigs.
+// primary pack is the walls' brick, or its own bark for a kind that grows twigs. Under that bark lies the
+// timber: a hole through it shows the secondary pack on its inner wall.
 //
 // THE VERTEX STAGE PUTS EVERY FACE IN METRES. The mesh (`construction_surface::unit_box`) is the unit
 // cube each construction's block transform scales, its UV in face units: `uv = (p·t, −p·b)` for a
@@ -14,8 +15,9 @@
 // Otherwise bevy's own mesh vertex stage (`bevy_pbr/src/render/mesh.wesl`) for an unskinned,
 // unmorphed mesh, which a construction always is.
 //
-// DERIVATIVES ARE TAKEN ONCE, UP FRONT. The secondary branch is not uniform across a quad at the eaves,
-// so its fetches are `textureSampleGrad` with the UV's gradients computed outside the branch.
+// DERIVATIVES ARE TAKEN ONCE, UP FRONT. The secondary branch is not uniform across a quad at the eaves or
+// at a hole's rim, so its fetches are `textureSampleGrad` with the UV's gradients computed outside the
+// branch. A hole is asked for after the primary pack's maps, whose derivatives a discard would break.
 //
 // A BREAK FACE IS CORE (`construction::view::relief`): lane `2 + lane` in UV1.x, its UV the
 // asset-frame position along the element's run and up, in metres, its vertex colour its substance's
@@ -148,21 +150,46 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
     // tangents, ARM, and every non-texture material parameter.
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
+    // Through a hole the eye sees past the chunk, or the hole's inner wall: the chunk's own matter,
+    // lit where the wall is and facing into the hole, without the face's normal map.
+    var walled = false;
+    var wall_at = vec3(0.0);
+    var wall_normal = vec3(0.0);
+@if(MAY_DISCARD) {
+    let hole = hole_at(in.world_position.xyz, in.uv_b.y, in.instance_index);
+    if hole.kind == SEE_THROUGH {
+        discard;
+        return out;
+    }
+    walled = hole.kind == INNER_WALL;
+    wall_at = hole.at;
+    wall_normal = hole.normal;
+}
+
     let core = in.uv_b.x > 1.5;
-    let secondary = in.uv_b.x - select(0.0, 2.0, core) > 0.5;
+    let timber = in.uv_b.x - select(0.0, 2.0, core) > 0.5;
+    // Only a kind that grows twigs has a cutoff, and its primary pack is its bark.
+    let under_bark = walled && !timber && surface.twig_cutoff > 0.0;
+    let secondary = timber || under_bark;
     if secondary {
         let double_sided = (pbr_input.material.flags
             & pbr_types::STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT) != 0u;
         let TBN = pbr_functions::calculate_tbn_mikktspace(pbr_input.world_normal, in.world_tangent);
-        let albedo = textureSampleGrad(secondary_albedo_texture, secondary_sampler, secondary_uv, ddx, ddy).rgb;
+        // A limb runs along the v of its bark, and timber's grain along u.
+        let uv = select(secondary_uv, secondary_uv.yx, under_bark);
+        let along_x = select(ddx, ddx.yx, under_bark);
+        let along_y = select(ddy, ddy.yx, under_bark);
+        let albedo =
+            textureSampleGrad(secondary_albedo_texture, secondary_sampler, uv, along_x, along_y).rgb;
         let tangent_normal =
-            textureSampleGrad(secondary_normal_texture, secondary_sampler, secondary_uv, ddx, ddy).rgb;
-        let arm = textureSampleGrad(secondary_arm_texture, secondary_sampler, secondary_uv, ddx, ddy).rgb;
+            textureSampleGrad(secondary_normal_texture, secondary_sampler, uv, along_x, along_y).rgb;
+        let arm = textureSampleGrad(secondary_arm_texture, secondary_sampler, uv, along_x, along_y).rgb;
         // The material's own factors multiply the secondary pack as they do the primary pack, so the two
         // answer to one material.
         var tint = vec3(1.0);
 @if(VERTEX_COLORS) {
-        tint = in.color.rgb;
+        // The bark's tint is not the timber's.
+        tint = select(in.color.rgb, vec3(1.0), under_bark);
 }
         pbr_input.material.base_color = vec4(
             pbr_bindings::material.base_color.rgb * albedo * tint, pbr_input.material.base_color.a);
@@ -200,24 +227,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
     }
 }
 
-@if(MAY_DISCARD) {
-@if(VERTEX_UVS_B) {
-    // Through a hole the eye sees past the chunk, or the hole's inner wall: the face's own pack,
-    // lit where the wall is and facing into the hole, without the face's normal map.
-    let hole = hole_at(in.world_position.xyz, in.uv_b.y, in.instance_index);
-    if hole.kind == SEE_THROUGH {
-        discard;
-        return out;
-    }
-    if hole.kind == INNER_WALL {
-        pbr_input.world_position = vec4(hole.at, 1.0);
-        pbr_input.world_normal = hole.normal;
-        pbr_input.N = hole.normal;
+    if walled {
+        pbr_input.world_position = vec4(wall_at, 1.0);
+        pbr_input.world_normal = wall_normal;
+        pbr_input.N = wall_normal;
         pbr_input.V = pbr_functions::calculate_view(
             pbr_input.world_position, pbr_input.is_orthographic);
     }
-}
-}
 
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
     out.color = lit(pbr_input);
