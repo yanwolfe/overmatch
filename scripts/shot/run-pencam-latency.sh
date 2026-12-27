@@ -92,11 +92,11 @@ client() {
 # command, returns.
 # Both scripts share the barrier, trigger end and capture end. Their primaries are two seconds
 # (half an interval, DERIVED) apart so the two main guns do not fire together.
-client a "8,1.2,2.2" 5 tiger_1 &
+client a "8,1.2,2.2" 5 tiger_1/1942 &
 FIRST_PID=$!
 await_first_connection "$OUT/server.log" "$FIRST_PID" "$OUT/a.log" || exit 1
 
-client b "-8,0.8,-2.2" 7 t_34_85 &
+client b "-8,0.8,-2.2" 7 t_34_85/1945 &
 SECOND_PID=$!
 await_harness_slots "$READY" "$FIRST_PID" "$OUT/a.log" "$SECOND_PID" "$OUT/b.log" || exit 1
 wait "$SECOND_PID"

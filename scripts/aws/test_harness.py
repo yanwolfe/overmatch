@@ -1086,6 +1086,9 @@ class Failures(unittest.TestCase):
         shorter = Path(temp.name) / "battle.ron"
         need_s = harness.WARMUP_S + (harness.WINDOWS + 1) * WINDOW_S
         shorter.write_text(re.sub(r"(\bcombat_s:\s*)[0-9.]+", rf"\g<1>{need_s - 1}.0", MODE.read_text()))
+        # Fixture: a release that lists its tanks without years, whose clients know no `tank/year`.
+        yearless = Path(temp.name) / "yearless.ron"
+        yearless.write_text(re.sub(r"lineup: \[\n.+?\],\n    target", 'lineup: ["a"],\n    target', MODE.read_text(), flags=re.S))
         cases = [
             ("expired sign-in", SETTINGS, {"SCENARIO": "expired"}, None, 1, "sign-in"),
             ("unpublished tag", setting("--tag", "v9.9.9"), {}, None, 1, "is the tag published"),
@@ -1096,6 +1099,7 @@ class Failures(unittest.TestCase):
             ("a tag without the battle mode", SETTINGS, {"NO_BATTLE_MODE": "1"}, None, 1,
              "does the tag carry the battle mode"),
             ("windows past the tag's combat", SETTINGS, {"BATTLE_MODE": str(shorter)}, None, 1, "do not fit"),
+            ("a tag before the tanks' years", SETTINGS, {"BATTLE_MODE": str(yearless)}, None, 1, "measure a later release"),
             ("over the quota", setting("--server-type", "c7a.xlarge"), {}, None, 1, "vCPUs"),
             ("burstable type", setting("--client-type", "t3.small"), {}, None, 1, "burstable"),
             ("an earlier run's leftovers", SETTINGS, {}, leftover, 1, "earlier run"),

@@ -57,8 +57,8 @@ pub(crate) struct CapturePlan {
     pub(crate) scene: Scene,
 }
 
-/// From second `at` after the Garage opens, the tank of folder `tank` stands in it, seen from `eye`:
-/// a place on the room's walk, `(x, y, z)` in the axes of `assets/garage/room.ron`. Absent, the place
+/// From second `at` after the Garage opens, the tank `tank` ([`crate::kind::KindId`]) stands in it,
+/// seen from `eye`: a place on the room's walk, `(x, y, z)` in the axes of `assets/garage/room.ron`. Absent, the place
 /// a player's Garage opens at.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]

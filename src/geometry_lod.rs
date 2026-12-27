@@ -610,7 +610,7 @@ mod tests {
     /// silhouette and the certified deviation is a claim about the silhouette alone.
     #[test]
     fn every_shipped_rung_record_carries_tangents() {
-        for id in crate::kind::shipped_ids() {
+        for id in crate::kind::shipped_tanks() {
             rung_records_carry_tangents(id);
         }
     }

@@ -56,8 +56,8 @@ RUN, in order (progress on stderr, the tables on stdout):
   1. Preflight, creating nothing: the settings; the AWS sign-in; the release's two `.sha256` files by
      explicit tag (a bad tag stops here; pre-releases have no `latest`); at that tag, its timing
      tastes (`assets/net_timing.ron`; a release before the tick stamp stops here) and its battle mode
-     (`assets/modes/battle.ron`), for a window no shorter than the view and uplink windows and
-     windows that fit the first combat; Canonical's Ubuntu 26.04
+     (`assets/modes/battle.ron`), for the tanks its clients bring, a window no shorter than the view
+     and uplink windows and windows that fit the first combat; Canonical's Ubuntu 26.04
      amd64 image from its public SSM parameter, checked to be the public AWS-listed image of that
      name (the release needs glibc 2.43, so Amazon Linux 2023 cannot run it); both machine types
      (x86_64, not burstable) and their vCPUs, beside every instance already running, against the
@@ -154,7 +154,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "perf"))
-from collapse import client_tank  # noqa: E402
+from collapse import dealt_tank  # noqa: E402
 from online_cost import ANSI, MalformedRecord, fmt, jitter_object, stats_object  # noqa: E402
 
 sys.path.insert(0, str(HERE))
@@ -463,6 +463,7 @@ class Plan:
     combat_s: float
     script: str
     uploads: dict[str, Path] | None = None  # role: the local archive a drive run delivers
+    tanks: list[str] | None = None  # what each client of a measured release brings
 
 
 @dataclass(frozen=True)
@@ -508,7 +509,12 @@ def preflight(s: Settings) -> Plan:
     archives = {role: archive(s.tag, role) for role in ("server", "client")}
     timing = net_timing(*tagged_source(s.tag, NET_TIMING, "does the release carry the tick stamp and "
                                        "input-gap records?"))
-    combat = combat_s(*tagged_source(s.tag, BATTLE_MODE, "does the tag carry the battle mode?"))
+    mode, where = tagged_source(s.tag, BATTLE_MODE, "does the tag carry the battle mode?")
+    combat = combat_s(mode, where)
+    try:
+        tanks = [dealt_tank(mode, nth) for nth in range(s.clients)]
+    except ValueError as error:
+        raise Refused(f"{where}: {error}; measure a later release") from error
     longest = max(timing.view_window_s, timing.uplink_window_s)
     if s.window_s < longest:
         raise Refused(f"a {s.window_s} s window is shorter than the release's {longest:g} s timing windows "
@@ -518,7 +524,7 @@ def preflight(s: Settings) -> Plan:
                       f"({BATTLE_MODE} at {s.tag})")
     place = cloud([s.server_type, s.client_type])
     return Plan(place, archives,
-                timing, combat, script)
+                timing, combat, script, tanks=tanks)
 
 
 def sha256(path: Path) -> str:
@@ -1040,10 +1046,10 @@ def measure_boot_clock(machine: Machine) -> None:
     machine.boot_error, machine.boot_at = best[0] / 2, best[1]
 
 
-def start_clients(client: Machine, server: Machine, clients: int) -> None:
-    for nth in range(clients):
+def start_clients(client: Machine, server: Machine, tanks: list[str]) -> None:
+    for nth, tank in enumerate(tanks):
         k = str(nth + 1)
-        client.ssh("start-client", k, f"{server.private_ip}:{PORT}", str(CLIENT_SECONDS), client_tank(nth))
+        client.ssh("start-client", k, f"{server.private_ip}:{PORT}", str(CLIENT_SECONDS), tank)
         deadline = time.time() + SLOT_TIMEOUT_S
         while True:
             state = dict(line.split(maxsplit=1) for line in client.ssh("client-state", k).splitlines())
@@ -1568,7 +1574,7 @@ def measure(s: Settings, plan: Plan, run_id: str, state: Path, out: Path) -> Non
     for machine in (server, client):
         say(cold_start(machine))
 
-    start_clients(client, server, s.clients)
+    start_clients(client, server, plan.tanks)
     # The last slot on the server's clock, late by at most one poll and a round trip.
     measure_from = time.time() - server.boot_at
     server.ssh("sample", "overmatch-server")

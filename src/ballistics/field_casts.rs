@@ -26,7 +26,7 @@ const CONE_RATIO: f32 = 2.27;
 
 /// The tank-local layout, read once at spawn pose.
 struct Layout {
-    /// Its kind's folder, which every ray's label opens with.
+    /// Its kind's name, which every ray's label opens with.
     tank: String,
     lo: Vec3,
     hi: Vec3,
@@ -176,7 +176,7 @@ fn rays(layout: &Layout, pose: Pose) -> Vec<WorldRay> {
 /// boxes, at spawn pose, as the march's broad query boxes them
 /// ([`ProjectileMarchWorld::everything`]).
 fn layout(app: &mut App, kind: &Kind) -> Layout {
-    let tank = kind.id().to_owned();
+    let tank = kind.id().to_string();
     let layout = app
         .world_mut()
         .run_system_once(

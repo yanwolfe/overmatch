@@ -5,7 +5,8 @@
 //! frame: every kind of the [`Lineup`], which holds every tank a match can show, and the one a
 //! capture plan names. So the loading screen and the warm-up wait for them, as for the maps their
 //! surfaces are drawn with ([`tank_surface`]), and neither is read in a match. When the glb has
-//! landed it is read into the kind's [`Look`]. Every root that shows a tank carries the file's
+//! landed it is read into the kind's [`Look`], whose scene holds the parts of that kind's year alone:
+//! no observer of a landing scene meets another year's. Every root that shows a tank carries a
 //! [`ViewGlb`] from its spawn and takes the look with the scene ([`show_scenes`]), so whatever
 //! reacts to a landed scene finds its look on the root.
 
@@ -22,6 +23,7 @@ use crate::battle_mode::Lineup;
 use crate::geometry_lod::Chains;
 use crate::geometry_lod::certificate::{self, Certificate, TrioMember};
 use crate::render_policy::VisualScope;
+use crate::spec::versions;
 use crate::tank::Tank;
 use crate::tank_surface::{self, Livery, SurfacePlan, Surfaces, TankSurfaceMaterial};
 use crate::terrain_shadow::TerrainShadow;
@@ -33,6 +35,7 @@ use crate::track::link_view::{self, TrackShoes};
 pub(crate) struct Look(Arc<KindLook>);
 
 struct KindLook {
+    /// The view glb's, without the parts the kind's year lacks.
     scene: Handle<WorldAsset>,
     shoes: TrackShoes,
     chains: Chains,
@@ -76,12 +79,12 @@ impl Look {
     }
 }
 
-/// The view glb a root shows the scene of, from the frame it has landed. [`Looks::view`] alone makes
+/// The kind a root shows, by its view glb, from the frame that has landed. [`Looks::view`] alone makes
 /// one, so nobody asks for a file, or for a label of it, on its own: Bevy loads the whole file again
 /// for a label asked for before the file has landed, and the load that lands second replaces every
 /// asset of the first, which tears down and respawns each scene that stands.
 #[derive(Component)]
-pub(crate) struct ViewGlb(Handle<Gltf>);
+pub(crate) struct ViewGlb(Kind);
 
 /// Every kind this client can show, each asked for once.
 #[derive(Resource, Default)]
@@ -89,7 +92,7 @@ pub(crate) struct Looks(Vec<Asked>);
 
 struct Asked {
     kind: Kind,
-    /// The view glb's path under the asset root.
+    /// The view glb's path under the asset root, one for all the years of a tank.
     file: String,
     glb: Handle<Gltf>,
     certificate: Certificate,
@@ -112,7 +115,7 @@ impl Looks {
 
     /// What a root that shows a tank of `kind` carries.
     pub(crate) fn view(&self, kind: &Kind) -> ViewGlb {
-        ViewGlb(self.asked(kind).glb.clone())
+        ViewGlb(self.asked(kind).kind.share())
     }
 
     /// The look of `kind`; `None` until its glb has landed and been read.
@@ -124,15 +127,6 @@ impl Looks {
         (self.0.iter())
             .find(|asked| asked.kind.id() == kind.id())
             .unwrap_or_else(|| panic!("{}: shown, and not asked for at startup", kind.id()))
-    }
-
-    /// The look whose scene a root carrying `glb` shows; `None` while the file is loading.
-    fn shown_by(&self, glb: &ViewGlb) -> Option<&Look> {
-        (self.0.iter())
-            .find(|asked| asked.glb == glb.0)
-            .expect("`view` alone makes a `ViewGlb`, and forgets no file it asked for")
-            .look
-            .as_ref()
     }
 
     /// Every look made so far, with the glb it was read from.
@@ -148,7 +142,7 @@ impl Looks {
             kind: kind.share(),
             file: "fixture.glb".to_owned(),
             glb: Handle::default(),
-            certificate: certificate::load(&root, kind.id()),
+            certificate: certificate::load(&root, &kind.id().tank),
             surfaces: SurfacePlan::fixture(),
             look: None,
         };
@@ -164,14 +158,14 @@ impl Looks {
 impl Asked {
     /// Check `kind`'s certificate, view glb and livery, then ask for the glb and its surfaces' maps.
     fn new(kind: &Kind, server: &AssetServer, loads: &mut PresentationLoads) -> Self {
-        let (root, id) = (crate::assets::asset_root(), kind.id());
-        let certificate = certificate::load(&root, id);
-        certificate::verify_member(&certificate, &root, id, TrioMember::View);
-        let file = super::folder_file(id, TrioMember::View.suffix());
+        let (root, tank) = (crate::assets::asset_root(), &kind.id().tank);
+        let certificate = certificate::load(&root, tank);
+        certificate::verify_member(&certificate, &root, tank, TrioMember::View);
+        let file = super::folder_file(tank, TrioMember::View.suffix());
         let document = link_view::view_document(&file);
         link_view::verify_shoes(&document, &file, &kind.sheet().track.shoes);
-        let livery = Livery::load(id);
-        let surfaces = SurfacePlan::of(&document, &file, kind.sheet(), &livery, server, loads);
+        let livery = Livery::load(tank);
+        let surfaces = SurfacePlan::of(&document, &file, kind, &livery, server, loads);
         Self {
             kind: kind.share(),
             glb: server.load(&file),
@@ -234,7 +228,8 @@ fn make_looks(
     gltfs: Res<Assets<Gltf>>,
     nodes: Res<Assets<GltfNode>>,
     gltf_meshes: Res<Assets<GltfMesh>>,
-    scenes: Res<Assets<WorldAsset>>,
+    types: Res<AppTypeRegistry>,
+    mut scenes: ResMut<Assets<WorldAsset>>,
     standard: Res<Assets<StandardMaterial>>,
     terrain_shadow: Res<TerrainShadow>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -249,11 +244,12 @@ fn make_looks(
         let scene =
             (glb.scenes.first()).expect("`verify_shoes` refuses a view glb without a scene");
         let landed = scenes.get(scene).expect(LOADED);
+        let landed = of_year(landed, asked.kind.parts(), &types);
         let chains = Chains::resolve(&asked.certificate, glb, &gltf_meshes, &asked.file);
         let shoes = TrackShoes::of(
             &asked.kind,
             glb,
-            landed,
+            &landed,
             &nodes,
             &gltf_meshes,
             &chains,
@@ -268,12 +264,33 @@ fn make_looks(
             asked.certificate.mesh_count,
         );
         asked.look = Some(Look(Arc::new(KindLook {
-            scene: scene.clone(),
+            scene: scenes.add(landed),
             shoes,
             chains,
             surfaces,
         })));
     }
+}
+
+/// `file`, a view glb's scene, without the nodes `parts` lacks and all that hangs under them.
+fn of_year(file: &WorldAsset, parts: &versions::Parts, types: &AppTypeRegistry) -> WorldAsset {
+    let mut scene = (file.clone_with(types))
+        .expect("the game registers every type its glTF loader puts in a scene");
+    // A primitive hangs under its node and is named after its mesh, which may bear a part's name.
+    let mut nodes = (scene.world).query_filtered::<(Entity, &Name), Without<Mesh3d>>();
+    let lacking: Vec<Entity> = (nodes.iter(&scene.world))
+        .filter(|(_, name)| parts.lacks.contains(name.as_str()))
+        .map(|(node, _)| node)
+        .collect();
+    assert_eq!(
+        lacking.len(),
+        parts.lacks.len(),
+        "`SurfacePlan::of` refuses a view glb in which a part is not one node"
+    );
+    for part in lacking {
+        scene.world.despawn(part);
+    }
+    scene
 }
 
 /// Spawn the scene of every [`ViewGlb`] whose look is made, and put the look on its root with it.
@@ -283,10 +300,61 @@ fn show_scenes(
     mut commands: Commands,
 ) {
     for (root, glb) in &waiting {
-        let Some(look) = looks.shown_by(glb) else {
+        let Some(look) = looks.of(&glb.0) else {
             continue; // Still loading.
         };
         let scene = WorldAssetRoot(look.scene().clone());
         commands.entity(root).insert((look.share(), scene));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The scene a year stands with has none of the nodes it lacks, nor what hangs from them, and all
+    /// the rest: the player would else see one year's turret walls through another's. A primitive is
+    /// named after its mesh, and one named as a lacking part belongs to a part that stays. Mutants: a
+    /// node taken out alone, a primitive taken for it, the file's own scene changed, which every year is
+    /// copied from.
+    #[test]
+    fn a_year_s_scene_has_no_node_of_a_part_it_lacks() {
+        let types = AppTypeRegistry::default();
+        {
+            let mut types = types.write();
+            types.register::<Name>();
+            types.register::<ChildOf>();
+            types.register::<Children>();
+            types.register::<Mesh3d>();
+            types.register::<Transform>();
+            types.register::<GlobalTransform>();
+            types.register::<bevy::transform::components::TransformTreeChanged>();
+        }
+        let mut file = World::new();
+        let mesh = || (Name::new("Lid_Split"), Mesh3d::default());
+        file.spawn((
+            Name::new("Turret"),
+            children![
+                mesh(),
+                (Name::new("Lid_Whole"), children![Name::new("Hinge")]),
+                (Name::new("Lid_Split"), children![mesh(), Name::new("Leaf")]),
+            ],
+        ));
+        let file = WorldAsset::new(file);
+        let year = versions::Parts {
+            has: ["Lid_Whole".to_owned()].into(),
+            lacks: ["Lid_Split".to_owned()].into(),
+        };
+        let named = |mut scene: WorldAsset| {
+            let world = &mut scene.world;
+            let mut names: Vec<String> = (world.query::<&Name>().iter(world))
+                .map(Name::to_string)
+                .collect();
+            names.sort();
+            names
+        };
+        let of = |parts: &versions::Parts| named(of_year(&file, parts, &types));
+        assert_eq!(of(&year), ["Hinge", "Lid_Split", "Lid_Whole", "Turret"]);
+        assert_eq!(of(&versions::Parts::default()).len(), 7);
     }
 }

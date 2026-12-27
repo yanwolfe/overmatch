@@ -13,7 +13,7 @@ use super::shade::Shades;
 use crate::battle_mode::Lineup;
 use crate::flow::{Flow, FlowScoped};
 use crate::geometry_lod::SourceDetail;
-use crate::kind::{Kind, Look, Looks};
+use crate::kind::{Kind, KindId, Look, Looks};
 use crate::render_policy::VisualScope;
 use crate::track::resting::RestingBelts;
 use crate::track::rig_geom::RigGeom;
@@ -85,7 +85,7 @@ fn settle(
 
 /// Where each tank of the lineup stands, by [`Kind::id`].
 #[derive(Resource)]
-struct Places(HashMap<String, Transform>);
+struct Places(HashMap<KindId, Transform>);
 
 /// Give each tank of the lineup its place, or refuse one the stand cannot take.
 fn admit(lineup: Res<Lineup>, mut commands: Commands) {
@@ -116,7 +116,7 @@ fn admit(lineup: Res<Lineup>, mut commands: Commands) {
         // The hull's origin stands off the place by as much as the middle of the tank does off it.
         let hull = room.over(rest) - turned * (Vec3::NEG_Z * reach.middle);
         let stands = Transform::from_translation(hull).with_rotation(turned);
-        (kind.id().to_owned(), stands)
+        (kind.id().clone(), stands)
     };
     commands.insert_resource(Places(lineup.kinds().map(place).collect()));
 }

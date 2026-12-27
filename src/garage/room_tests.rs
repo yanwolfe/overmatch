@@ -28,7 +28,7 @@ use super::room::{self, Room};
 use super::shade::Shade;
 use super::stand::OnStand;
 use super::yard::{RainMaterial, YardMaterial};
-use super::{Garage, REST, ShellStep, Step};
+use super::{Garage, REST, ShellStep};
 use crate::battle_mode::Lineup;
 use crate::checked::Span;
 use crate::flow::Flow;
@@ -102,20 +102,18 @@ fn open_garage(app: &mut App) {
     (app.world_mut().resource_mut::<NextState<Flow>>()).set(Flow::Lobby);
 }
 
-/// `app`, once for each tank of the lineup, in the frame its swap lands.
+/// `app`, once for each kind of the lineup, in the frame its swap lands.
 fn for_each_tank(app: &mut App, mut check: impl FnMut(&mut World, Entity, &Kind)) {
     let lineup = app.world().resource::<Lineup>();
     let kinds: Vec<Kind> = lineup.kinds().map(Kind::share).collect();
     for kind in &kinds {
+        app.world_mut().resource_mut::<Garage>().pick(kind);
         app.update();
         let world = app.world_mut();
         let mut standing = world.query_filtered::<(Entity, &Kind), With<OnStand>>();
         let (tank, stood) = (standing.single(world)).expect("one tank stands in the Garage");
         assert_eq!(stood.id(), kind.id(), "the picked tank stands");
         check(world, tank, kind);
-        world.resource_scope(|world, mut garage: Mut<Garage>| {
-            garage.step(Step::Next, world.resource::<Lineup>());
-        });
     }
 }
 
@@ -361,6 +359,10 @@ fn every_tank_stands_on_its_belts_in_the_room_the_stand_has() {
     /// A believable error: fittings drawn past the plates the middle is taken from move it by less,
     /// metres; a hull's origin lies farther off under any long gun.
     const OFF_THE_MIDDLE: f32 = 0.5;
+    /// A part no wider than this across the floor, metres, is an aerial's rod. It goes up past the lamp
+    /// the stand's height stops at, between the trusses; whether it misses them is seen in the pictures
+    /// of `scripts/capture/garage.ron`.
+    const A_ROD: f32 = 0.05;
 
     let _lease = lease();
     let mut app = garage_app();
@@ -379,8 +381,14 @@ fn every_tank_stands_on_its_belts_in_the_room_the_stand_has() {
         let (mut front, mut stern) = (f32::NEG_INFINITY, f32::INFINITY);
         for node in drawn(world, tank) {
             let on_gun = named(world, node).any(|name| Some(name) == gun(kind));
-            for point in points(world, node) {
-                if let Some(past) = past(room, point, on_gun) {
+            let part: Vec<Vec3> = points(world, node).collect();
+            let (low, high) = (part.iter())
+                .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), &at| {
+                    (low.min(at), high.max(at))
+                });
+            let a_rod = (high - low).xz().max_element() <= A_ROD;
+            for point in part {
+                if let Some(past) = past(room, point, on_gun, a_rod) {
                     panic!("{id}: {point} lies past {past}");
                 }
                 let ahead = (point - room.over(0.0)).dot(nose);
@@ -428,7 +436,7 @@ fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
                 named(world, node).find(|name| crate::tank::proxy_of(kind, name).is_some());
             assert_eq!(stands_in, None, "{id}: a stand-in is drawn");
         }
-        let (paint, worn) = (Livery::load(id).drawn_paint(), paints(world, &nodes));
+        let (paint, worn) = (Livery::load(&id.tank).drawn_paint(), paints(world, &nodes));
         assert!(
             !worn.is_empty() && worn.iter().all(|&worn| worn == paint),
             "{id}: its painted surfaces wear its own livery"
@@ -628,7 +636,7 @@ fn points(world: &World, node: Entity) -> impl Iterator<Item = Vec3> {
 }
 
 /// What of `room` a point of the tank lies past.
-fn past(room: &Room, point: Vec3, on_gun: bool) -> Option<&'static str> {
+fn past(room: &Room, point: Vec3, on_gun: bool, a_rod: bool) -> Option<&'static str> {
     if room.crowds_the_walk(Vec2::new(point.x, -point.z)) {
         return Some("baked.walk.clear");
     }
@@ -647,7 +655,11 @@ fn past(room: &Room, point: Vec3, on_gun: bool) -> Option<&'static str> {
             stand.half_width.0.0,
         ),
         ("stand.ahead", ahead, stand.ahead.0.0),
-        ("stand.height", point.y, stand.height.0.0),
+        (
+            "stand.height",
+            if a_rod { 0.0 } else { point.y },
+            stand.height.0.0,
+        ),
     ]
     .into_iter()
     .find_map(|(field, reached, room)| (reached > room).then_some(field))

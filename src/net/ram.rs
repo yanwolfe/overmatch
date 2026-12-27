@@ -173,7 +173,7 @@ impl Recipe {
 
 #[derive(Serialize)]
 struct Plan {
-    /// The kind it is made for, by its folder.
+    /// The name of the kind it is made for.
     tank: String,
     spawn: [f32; 3],
     rotation: [f32; 4],
@@ -197,7 +197,7 @@ enum End {
     Deadline,
     /// The target or the ram's one tank went, or another tank joined.
     WorldChanged,
-    /// The client brought a tank the plan is not made for, both by their folders.
+    /// The client brought a tank the plan is not made for, each by its kind's name.
     OtherTank {
         planned: String,
         brought: String,
@@ -391,7 +391,7 @@ fn top_gear(spec: &TankSpec) -> (f32, f32) {
 }
 
 impl Recipe {
-    /// The run's plan for the tank of the folder `tank`, of `spec`, whose collision construction,
+    /// The run's plan for a tank of the kind named `tank`, of `spec`, whose collision construction,
     /// posed at a spawn turn about its root, has the points `points` gives.
     fn plan(
         &self,
@@ -493,7 +493,7 @@ pub(super) fn prepare(
     ram.plan = Some(
         ram.recipe
             .plan(
-                kind.id(),
+                &kind.id().to_string(),
                 kind.sheet(),
                 |turn| kind.body().collision_points(turn).collect(),
                 &manifest,
@@ -543,15 +543,15 @@ impl Ram {
     pub(super) fn admit_tank(&mut self, brought: &Kind) {
         let plan = (self.plan.as_ref())
             .expect("PostStartup checks the ram plan before the server admits clients");
-        if plan.tank != brought.id() && self.done.is_none() {
+        let brought = brought.id().to_string();
+        if plan.tank != brought && self.done.is_none() {
             error!(
-                "ram: planned for {}, and the client brought {}",
-                plan.tank,
-                brought.id()
+                "ram: planned for {}, and the client brought {brought}",
+                plan.tank
             );
             self.done = Some(End::OtherTank {
                 planned: plan.tank.clone(),
-                brought: brought.id().to_owned(),
+                brought,
             });
         }
     }

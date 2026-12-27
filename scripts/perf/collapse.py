@@ -558,16 +558,22 @@ def run_lead_seconds():
     return int(match[1].replace("_", ""))
 
 
+def dealt_tank(mode, k):
+    """The tank and year scripted client `k` (from 0) brings by the lineup in `mode`, a `battle.ron`'s
+    text: dealt as `battle_mode::Lineup::deal` does, so a run of several clients fields every tank."""
+    lineup = re.search(r"^ *lineup: \[\n(.+?)^ *\],", mode, re.M | re.S)
+    tanks = re.findall(r'\(tank: "([^"]+)", years: \[([\d, ]+)\]\)', lineup[1]) if lineup else []
+    if not tanks:
+        raise ValueError("the Battle's lineup has another form than dealt_tank reads")
+    tank, years = tanks[k % len(tanks)]
+    years = re.findall(r"\d+", years)
+    return f"{tank}/{years[k // len(tanks) % len(years)]}"
+
+
 def client_tank(k):
-    """The tank scripted client `k` (from 0) brings: the Battle's lineup in turn, so a run of
-    several clients fields every kind. The server plans a ram for the lineup's first. The shell
-    runners read it through --print-client-tanks."""
-    source = (ROOT / "assets/modes/battle.ron").read_text()
-    match = re.search(r"^ *lineup: \[(.+)\]", source, re.M)
-    if not match:
-        raise RuntimeError("the Battle's lineup changed its form: update client_tank")
-    lineup = re.findall(r'"([^"]+)"', match[1])
-    return lineup[k % len(lineup)]
+    """What scripted client `k` brings by this checkout's lineup. The server plans a ram for the
+    lineup's first. The shell runners read it through --print-client-tanks."""
+    return dealt_tank((ROOT / "assets/modes/battle.ron").read_text(), k)
 
 
 # Inclusive or outside-tick measurements, not independent leaf stages.

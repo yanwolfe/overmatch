@@ -815,16 +815,16 @@ mod tests {
 
     /// ADR-0034, TANKS ARE DATA: the prints' laws take every vehicle's geometry from its shoes and
     /// its mass and footprint from its data, and nothing else, so no line of their
-    /// code may name a vehicle. The names are every shipped kind's id and its alphabetic stem, so a
+    /// code may name a vehicle. The names are every shipped tank's folder and its alphabetic stem, so a
     /// tank joins the check by existing. Comments are prose and are skipped; a string or an
     /// identifier carrying a name — a branch on one, a per-tank constant — fails.
     #[test]
     fn no_law_of_the_prints_names_a_tank() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut names: Vec<String> = Vec::new();
-        for id in crate::kind::shipped_ids() {
-            let stem: String = id.chars().take_while(char::is_ascii_alphabetic).collect();
-            names.push(id.to_lowercase());
+        for tank in crate::kind::shipped_tanks() {
+            let stem: String = tank.chars().take_while(char::is_ascii_alphabetic).collect();
+            names.push(tank.to_lowercase());
             if stem.len() >= 3 {
                 names.push(stem.to_lowercase());
             }

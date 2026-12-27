@@ -252,11 +252,9 @@ impl TrackShoes {
         let mut shoes: Vec<Shoe> = Vec::with_capacity(listed.len());
         for shoe in listed {
             let again = shoes.iter().find(|read| read.node == shoe.node).cloned();
-            shoes.push(
-                again.unwrap_or_else(|| {
-                    Shoe::of(kind.id(), &shoe.node, source(shoe), chains, meshes)
-                }),
-            );
+            shoes.push(again.unwrap_or_else(|| {
+                Shoe::of(&kind.id().tank, &shoe.node, source(shoe), chains, meshes)
+            }));
         }
         // A primitive names its glTF material alone; the scene holds the material Bevy made of it.
         let first = source(&listed[0]);
@@ -273,7 +271,7 @@ impl TrackShoes {
             Transform::IDENTITY,
             "{}: the loader turned its meshes, which a belt would draw turned: load it with \
              `GltfConvertCoordinates::rotate_meshes` off, and without a `.meta` file beside it",
-            crate::kind::folder_file(kind.id(), certificate::TrioMember::View.suffix())
+            crate::kind::folder_file(&kind.id().tank, certificate::TrioMember::View.suffix())
         );
         // Pins cannot locate the shoe laterally. `RigGeom` measures its lateral bias from the box
         // and the pin plane; at unit scale that difference is already in mesh units.
@@ -2157,9 +2155,10 @@ mod tests {
         use crate::geometry_lod::certificate::TrioMember;
         let mut reduced = Vec::new();
         for kind in crate::kind::shipped_kinds() {
-            let id = kind.id();
-            let certificate = certificate::load(&crate::assets::asset_root(), id);
-            let document = view_document(&crate::kind::folder_file(id, TrioMember::View.suffix()));
+            let tank = kind.id().tank.as_str();
+            let certificate = certificate::load(&crate::assets::asset_root(), tank);
+            let file = crate::kind::folder_file(tank, TrioMember::View.suffix());
+            let document = view_document(&file);
             let listed = kind.sheet().track.shoes.iter();
             let nodes: std::collections::BTreeSet<_> = listed.map(|shoe| &shoe.node).collect();
             for node in nodes {
@@ -2169,7 +2168,7 @@ mod tests {
                     .expect("a shipped shoe's node holds a named mesh");
                 let key = crate::geometry_lod::chain_key(mesh, 0);
                 if let Some(chain) = certificate.chains.get(&key) {
-                    reduced.push((id, chain.clone()));
+                    reduced.push((tank, chain.clone()));
                 }
             }
         }
@@ -2643,11 +2642,12 @@ mod tests {
         use crate::tank_surface::{Livery, Parts, VisualLibrary};
         let library = VisualLibrary::shipped();
         for kind in crate::kind::shipped_kinds() {
-            let file = crate::kind::folder_file(kind.id(), TrioMember::View.suffix());
+            let tank = &kind.id().tank;
+            let file = crate::kind::folder_file(tank, TrioMember::View.suffix());
             let document = view_document(&file);
             verify_shoes(&document, &file, &kind.sheet().track.shoes);
-            let livery = Livery::load(kind.id());
-            Parts::read(&document, &file, kind.sheet(), &livery, &library);
+            let (sheet, year, livery) = (kind.sheet(), kind.parts(), Livery::load(tank));
+            Parts::read(&document, &file, sheet, year, &livery, &library);
         }
     }
 }

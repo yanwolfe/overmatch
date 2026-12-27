@@ -74,6 +74,7 @@ COVERAGE = {
     "L1.UNIQUE_NAMES": (LINT, "unique_names_duplicate_across_a_library"),
     "L1.DEFAULT_NAMES": (LINT, "default_names_object"),
     "L1.SPEC_REFERENCES": (LINT, "spec_references_a_node_the_scene_does_not_hold"),
+    "L1.FIT_PARTS": (LINT, "fit_parts_in_the_collection_the_sheet_does_not_name"),
     "L1.NONEMPTY_MESH": (LINT, "nonempty_mesh_without_polygons"),
     "L1.FINITE_MESH_DATA": (LINT, "finite_mesh_data_nan_position"),
     "L1.ZERO_AREA_TRIANGLE": (LINT, "zero_area_triangle_coincident_vertices"),

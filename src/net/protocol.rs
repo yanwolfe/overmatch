@@ -39,7 +39,7 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// foot numbered by its chunk (`construction::breakage::RecordJoint`). The construction ledger
 /// reaches a client as the diffs past its acknowledged cursor (bevy_replicon 0.45.5), each naming
 /// the position it lands at, and a whole copy only to a client without one or behind the retained
-/// history; the hull marks replicate whole. A kind crosses the wire as its place among the folders
+/// history; the hull marks replicate whole. A kind crosses the wire as its place among the kinds
 /// the compatibility record covers: a tank's before the rest of its root, a player's own from the
 /// client as its link connects, with the shells it takes along.
 pub const PROTOCOL_REV: u32 = 121;

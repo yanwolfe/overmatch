@@ -1,7 +1,7 @@
 //! Isolated continuous-track locomotion sandbox (ADR-0025; origins in ADR-0005).
 //!
 //! The deterministic course and scripted harness isolate track work from netcode. The vehicle is a
-//! tank kind as the game builds it, the folder the `tank` line of `assets/dev/track_sandbox.ron`
+//! tank kind as the game builds it, the one the `tank` line of `assets/dev/track_sandbox.ron`
 //! names: a different lab vehicle would invalidate a game verdict. The field-belt contact model is
 //! shared with `track::contact::forces`.
 //!
@@ -171,7 +171,7 @@ struct FreeFlyCam;
 fn lineup(app: &mut App) {
     let lineup = Lineup::named(
         "assets/dev/track_sandbox.ron: tank",
-        [scene().tank.as_str()],
+        &scene().tank,
         app.world().resource::<Kinds>(),
     );
     app.insert_resource(lineup);
@@ -1166,7 +1166,7 @@ fn tune_counts(
     *asked = Retune::Asked(tuning);
 }
 
-/// Give the rig the kind it was asked to be, built and checked whole as a tank folder is
+/// Give the rig the kind it was asked to be, built and checked whole as a shipped one is
 /// ([`Kind::retuned`]). The tracks' colliders are cut from the kind, so they are hung anew; changed
 /// counts reseat what is indexed by the loop. A sheet the check refuses is logged with its cause, and
 /// the rig keeps its kind.

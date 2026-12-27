@@ -765,12 +765,23 @@ class RamTests(unittest.TestCase):
 
     def test_the_shell_runners_read_one_tank_a_line_in_client_order(self):
         # A runner takes line k for client k: any other line would hand a client another's tank or
-        # a name of no folder. Fixture: more clients than the lineup has tanks.
+        # a name of no tank. Fixture: more clients than the lineup has tanks.
         printed = subprocess.run([sys.executable, collapse.__file__, "--print-client-tanks", "5"],
                                  capture_output=True, text=True, check=True).stdout.splitlines()
         self.assertEqual(printed, [collapse.client_tank(k) for k in range(5)])
-        for tank in printed:
-            self.assertTrue((collapse.ROOT / f"assets/{tank}/{tank}.tank.ron").is_file(), tank)
+        for name in printed:
+            tank, year = name.split("/")
+            sheet = (collapse.ROOT / f"assets/{tank}/{tank}.tank.ron").read_text()
+            self.assertRegex(sheet, rf"versions: \[[^\]]*\b{year}\b", name)
+
+    def test_clients_are_dealt_the_tanks_in_turn_and_a_tank_in_its_next_year(self):
+        # A run's clients bring what the game's own lineup would deal, so its record names what stood
+        # there; a lineup it cannot read stops the run before a machine is rented for it.
+        # Fixture: two tanks, one of them in two years.
+        mode = '    lineup: [\n        (tank: "a", years: [7]),\n        (tank: "b", years: [9, 8]),\n    ],\n'
+        self.assertEqual([collapse.dealt_tank(mode, k) for k in range(5)], ["a/7", "b/9", "a/7", "b/8", "a/7"])
+        with self.assertRaises(ValueError):
+            collapse.dealt_tank('    lineup: ["a", "b"],\n', 0)
 
     def test_every_shipped_ram_pass_parses(self):
         # A shipped pass a typo made unreadable is found here, not at the head of a long battery.

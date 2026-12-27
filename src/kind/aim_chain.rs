@@ -85,11 +85,7 @@ mod tests {
     fn fixture(concealed: Option<&str>, servo: bool) -> (TankSpec, TankGeometry, String) {
         // Fixture sheet supplies declarations; the inline node table supplies only this gate's
         // hierarchy. No vehicle's geometry, identity or authored magnitudes are pass conditions.
-        let mut spec: TankSpec = crate::provenance::from_shipped_str(
-            "fixture.tank.ron",
-            crate::kind::index::TANK_SHEETS[0].1,
-        )
-        .unwrap();
+        let mut spec = crate::kind::fixture().sheet().clone();
         let moving = if servo {
             let name = "fixture hidden yaw";
             spec.servos.insert(

@@ -137,7 +137,7 @@ impl ShotVerdict {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct PenetrationReport {
     pub synthetic: bool,
-    /// The struck vehicle's tank file, relative to the asset root; `None` on a hand-authored clip.
+    /// The struck vehicle, as data calls it ([`crate::kind::KindId`]); `None` on a hand-authored clip.
     #[serde(default)]
     pub vehicle: Option<String>,
     /// Every servo of the struck tank at the shot, by its node name in the tank file: the sim's own
@@ -192,7 +192,7 @@ pub struct PenetrationReport {
 pub struct Shooter {
     /// The player's name.
     pub name: String,
-    /// The shooter's tank file, relative to the asset root.
+    /// The shooter's tank, as data calls it ([`crate::kind::KindId`]).
     pub vehicle: String,
 }
 
