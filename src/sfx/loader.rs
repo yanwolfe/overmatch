@@ -557,9 +557,34 @@ mod tests {
             panic!("never heard {last:?}: {heard:?}");
         }
 
+        /// What is heard until the turret is `done`, a frame coming every tick.
+        fn work_until(&mut self, done: impl Fn(&Self) -> bool) -> Vec<Does> {
+            let mut heard = Vec::new();
+            // Fixture: longer than any one job of a shipped tank.
+            for _ in 0..seconds(60) {
+                if done(self) {
+                    return heard;
+                }
+                self.gun.work(1, 1.0);
+                heard.extend(self.look());
+            }
+            panic!("never done: {heard:?}");
+        }
+
         fn supply(&self) -> &ShellSupply {
             self.gun.seen(1.0, true).supply
         }
+    }
+
+    /// A gun with a shell in every place, so that there are some to move up.
+    fn laden() -> GunFixture {
+        let mut gun = GunFixture::new();
+        let mut load = vec![0; gun.weapon.rounds.len()];
+        load[0] = (gun.racks().groups().iter())
+            .map(|group| group.places)
+            .sum();
+        gun.gate.weapons = vec![WeaponGateState::stowed(&gun.weapon.fire_cycle, &load)];
+        gun
     }
 
     fn count(heard: &[Does], does: Does) -> usize {
@@ -633,14 +658,7 @@ mod tests {
             Breech::Loaded { .. } | Breech::Empty => panic!("a shell is in hand"),
         };
         let first = shell(&turret);
-        loop {
-            turret.gun.work(1, 1.0);
-            let next = shell(&turret) != first;
-            back.extend(turret.look());
-            if next {
-                break;
-            }
-        }
+        back.extend(turret.work_until(|turret| shell(turret) != first));
         assert_eq!(back.remove(0), Does::Open);
         assert!(is(&back, &law().put_back.0), "{back:?}");
         let heard = turret.until(Does::Slam, 1, false);
@@ -651,22 +669,13 @@ mod tests {
     /// look. Mutants: said for every shell, or for a refill that a shot broke off.
     #[test]
     fn a_full_rack_is_heard_once() {
-        let mut gun = GunFixture::new();
-        let mut load = vec![0; gun.weapon.rounds.len()];
-        load[0] = (gun.racks().groups().iter())
-            .map(|group| group.places)
-            .sum();
-        gun.gate.weapons = vec![WeaponGateState::stowed(&gun.weapon.fire_cycle, &load)];
-        let mut turret = Turret::new(gun);
+        let mut turret = Turret::new(laden());
         let mut heard = Vec::new();
         for _ in 0..3 {
             turret.gun.fire();
             heard.extend(turret.until(Does::Slam, 1, false));
         }
-        while !turret.supply().refilling() {
-            turret.gun.work(1, 1.0);
-            heard.extend(turret.look());
-        }
+        heard.extend(turret.work_until(|turret| turret.supply().refilling()));
         turret.gun.work(1, 1.0);
         heard.extend(turret.look());
         turret.gun.fire();
@@ -687,22 +696,13 @@ mod tests {
     /// goes on after nobody could, or when a player comes to a tank whose crew is at it.
     #[test]
     fn what_is_done_already_is_not_heard_again() {
-        let mut turret = Turret::new(GunFixture::new());
+        let mut turret = Turret::new(laden());
         turret.gun.fire();
         turret.until(Does::Slam, 1, false);
-        let mut heard = Vec::new();
-        while !turret.supply().refilling() {
-            turret.gun.work(1, 1.0);
-            heard.extend(turret.look());
-        }
-        let progress = |turret: &Turret| {
+        let mut heard = turret.work_until(|turret| {
             let refill = turret.gun.seen(1.0, true).view.refill;
-            refill.map(|refilling| refilling.progress)
-        };
-        while progress(&turret).expect("a shell is being moved up") < 0.97 {
-            turret.gun.work(1, 1.0);
-            heard.extend(turret.look());
-        }
+            refill.is_some_and(|refilling| refilling.progress >= 0.97)
+        });
         turret.gun.work(1, 0.0);
         heard.extend(turret.look());
         turret.gun.work(1, 1.0);
