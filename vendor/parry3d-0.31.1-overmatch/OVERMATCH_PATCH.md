@@ -102,7 +102,8 @@ Guards, in `src/tests/parry_manifold_witness.rs`:
 Upstream's walk over the cells reads the wrong end of a half-open range going up x or z, and gives up
 on a level sweep, so a shape goes through the ground:
 [local upstream draft](../../upstream/parry-heightfield-sweep-skips-cells.md). The game sweeps one
-shape over the terrain, the orbit camera's eye (`world::ground_distance`).
+shape over the terrain, the eye of the outside cameras (`world::ground_distance`). Avian's swept CCD
+takes the same walk only for a body with a linear `SweptCcd`, and no shipped body has one.
 
 Guards: `a_ball_swept_over_the_ground_meets_its_first_triangle_whichever_way_it_goes` in
 `src/tests/parry_manifold_witness.rs`, and `the_eye_pulled_in_by_the_ground_looks_from_above_it` in
