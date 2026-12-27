@@ -32,6 +32,7 @@ mod bevy_shadow_view_render_layers;
 mod default_plugins_root;
 mod determinism_deps;
 mod doc_citations;
+mod drawn_maps;
 mod flow_boundary;
 mod gpu_layout;
 mod parry_manifold_witness;

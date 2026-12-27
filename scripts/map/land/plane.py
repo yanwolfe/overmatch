@@ -183,3 +183,9 @@ def fade(value, pair):
 
 def clamp(value):
     return np.clip(value, 0, 1)
+
+
+def smooth(share):
+    """Held to 0..1, without a crease at either end."""
+    share = clamp(share)
+    return share * share * (3 - 2 * share)

@@ -16,7 +16,7 @@ import numpy as np
 from scipy import ndimage
 
 from .drawing import WrongDrawing, spot
-from .plane import clamp
+from .plane import smooth
 
 # Resolution: a yard looks for room on circles this far apart, at angles this far apart (radians).
 YARD_RINGS_M, YARD_ANGLES = 3, 0.7
@@ -221,8 +221,7 @@ class Builder:
         if (plot & kept).any():
             return False
         height = land[(across < level_m / 2) & (along < level_m / 2)].mean()
-        flat = clamp(1 - past / rules.apron_m)
-        flat = np.where(kept, 0, flat * flat * (3 - 2 * flat))
+        flat = np.where(kept, 0, smooth(1 - past / rules.apron_m))
         levelled = land * (1 - flat) + height * flat
         worked = past < rules.apron_m + grid.spacing
         before, after = (grid.slope_deg(one)[worked].max() for one in (land, levelled))
