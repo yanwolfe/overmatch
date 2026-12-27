@@ -1,20 +1,24 @@
 //! The Garage: the start screen's room, and the tank a player brings to a match, which stands in it,
 //! with the shells they chose for it.
 //!
-//! The pick ([`Garage`]) is the client's alone until it connects, kept between runs in [`FILE`]. The
-//! room ([`plugin`]) is the view of it on a client with a window: [`building`] stands the walls and
-//! the yard before the doors, [`room`] lights the lamps, [`stand`] sets the picked tank down,
-//! [`shade`] darkens the floor under it, [`eye`] looks at it and walks, and [`curve`] makes the
-//! screen's colours of what it sees. The screen's controls are the matchmaker's (`net::matchmaking`).
+//! The choice ([`Garage`]) is the client's alone until it connects, kept between runs in [`FILE`]:
+//! whoever changes it leaves the saving to [`plugin`]. The room is the view of it on a client with a
+//! window: [`building`] stands the walls and the yard before the doors, [`room`] lights the lamps,
+//! [`stand`] sets the picked tank down, [`shade`] darkens the floor under it, [`eye`] looks at it and
+//! walks, and [`curve`] makes the screen's colours of what it sees. The screen's controls are the
+//! matchmaker's (`net::matchmaking`) and `shell_choice`'s.
 //! The design: `.agents/scratch/garage-room-2026-12-26.md`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use bevy::app::OnAppExitSystems;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::battle_mode::Lineup;
+use crate::flow::Flow;
 use crate::kind::Kind;
 use crate::spec::TankSpec;
 use crate::tank::shell_load::{LoadFault, ShellLoad};
@@ -43,9 +47,9 @@ const NOT_KEPT: &str = "Your tank and shells could not be saved. They hold until
 const SHELLS_DO_NOT_FIT: &str =
     "Your saved shells no longer fit this tank. It takes its usual load.";
 
-/// The room, for [`Flow::Lobby`](crate::flow::Flow). Mounted beside `kind::look::plugin`, whose looks
-/// the stand shows, by the matchmaking client alone: a direct client's own screen covers the window
-/// there (`net::client::install_direct_connect_screen`).
+/// The room and the saving of the player's choice, for [`Flow::Lobby`]. Mounted beside
+/// `kind::look::plugin`, whose looks the stand shows, by the matchmaking client alone: a direct
+/// client's own screen covers the window there (`net::client::install_direct_connect_screen`).
 pub(crate) fn plugin(app: &mut App) {
     crate::flow::require(app, "garage");
     app.add_plugins((
@@ -55,7 +59,32 @@ pub(crate) fn plugin(app: &mut App) {
         eye::plugin,
         stand::plugin,
         shade::plugin,
-    ));
+    ))
+    .add_systems(Update, keep.run_if(in_state(Flow::Lobby)))
+    .add_systems(OnExit(Flow::Lobby), leave)
+    .add_systems(
+        Last,
+        leave.in_set(OnAppExitSystems).run_if(on_message::<AppExit>),
+    );
+}
+
+/// Resolution: how long the choice rests before its file is written, once for a run of clicks, a held
+/// button or a turn of the wheel. A write waits for the disk and holds the frame up.
+const REST: Duration = Duration::from_millis(500);
+
+fn keep(time: Res<Time<Real>>, mut rested: Local<Duration>, mut garage: ResMut<Garage>) {
+    *rested = if garage.is_changed() {
+        Duration::ZERO
+    } else {
+        *rested + time.delta()
+    };
+    if *rested >= REST {
+        garage.bypass_change_detection().save();
+    }
+}
+
+fn leave(mut garage: ResMut<Garage>) {
+    garage.save();
 }
 
 /// A field this build does not know is skipped, so a newer build's file still names its tank.
@@ -79,9 +108,9 @@ pub(crate) struct Garage {
     shells: ShellLoad,
     /// What the player chose for each tank, as the file keeps it.
     chosen: BTreeMap<String, NamedLoad>,
-    /// Whether `chosen` has changed since the file was written.
+    /// Whether the player has chosen anything since the file was written.
     unsaved: bool,
-    /// Where a pick is kept; `None` for a scripted client and without a settings directory.
+    /// Where the choice is kept; `None` for a scripted client and without a settings directory.
     file: Option<PathBuf>,
     notice: Option<&'static str>,
 }
@@ -178,11 +207,11 @@ impl Garage {
         self.pick(kinds[(held + ahead) % kinds.len()]);
     }
 
-    /// Bring `tank`, one of the lineup's, and keep it.
+    /// Bring `tank`, one of the lineup's.
     pub(crate) fn pick(&mut self, tank: &Kind) {
         self.tank = tank.share();
         self.load();
-        self.save();
+        self.unsaved = true;
     }
 
     /// The shells the player chose for the tank, or its usual ones: when they chose none, and when
@@ -228,26 +257,22 @@ impl Garage {
         self.unsaved = true;
     }
 
-    /// Write the choice of shells to the player's file, if it has changed.
-    pub(crate) fn keep_shells(&mut self) {
-        if self.unsaved {
-            self.save();
-        }
-    }
-
+    /// Write the choice to the player's file, if it has changed. A failed write is said once, not
+    /// tried again until the next choice.
     fn save(&mut self) {
+        if !std::mem::take(&mut self.unsaved) {
+            return;
+        }
         let written = Written {
             tank: self.tank.id().to_owned(),
             shells: self.chosen.clone(),
         };
-        // A failed write is said once, not tried again each frame.
-        self.unsaved = false;
         if let Err(error) = crate::settings::save(self.file.as_deref(), &written) {
             warn!(
                 "garage: {} and its shells are picked for this run alone: {error}",
                 written.tank
             );
-            // A pick may have said already that it could not use the shells kept for the tank.
+            // The pick may have said already that it could not use the shells kept for the tank.
             self.notice.get_or_insert(NOT_KEPT);
         }
     }
@@ -343,6 +368,7 @@ mod tests {
         assert_eq!((garage.tank().id(), garage.notice()), (ids[0], None));
         for id in ids.iter().cycle().skip(1).take(ids.len()) {
             garage.step(Step::Next, &lineup);
+            garage.save();
             assert_eq!(garage.tank().id(), *id);
             let next_start = Garage::kept(file.clone(), &lineup);
             assert_eq!((next_start.tank().id(), next_start.notice()), (*id, None));
@@ -380,6 +406,7 @@ mod tests {
             assert_eq!(garage.notice(), Some(notice), "{written}");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
             garage.step(Step::Next, &lineup);
+            garage.save();
             assert_eq!(garage.notice(), None, "{written}");
             let next_start = Garage::kept(Some(file), &lineup);
             assert_eq!(next_start.tank().id(), garage.tank().id());
@@ -402,7 +429,6 @@ mod tests {
             let usual = garage.shells().clone();
             assert_eq!(usual, ShellLoad::usual(garage.tank().sheet()));
             garage.change_shells(0, ShellStep::Fewer).unwrap();
-            garage.keep_shells();
             assert_ne!(garage.shells(), &usual);
             chosen.push((
                 garage.tank().id().to_owned(),
@@ -411,12 +437,13 @@ mod tests {
             ));
             garage.step(Step::Next, &lineup);
         }
+        garage.save();
         let mut next_start = Garage::kept(file.clone(), &lineup);
         for (id, shells, usual) in &chosen {
             assert_eq!(next_start.tank().id(), id);
             assert_eq!((next_start.shells(), next_start.notice()), (shells, None));
             next_start.change_shells(0, ShellStep::More).unwrap();
-            next_start.keep_shells();
+            next_start.save();
             let kept = Garage::kept(file.clone(), &lineup);
             assert_eq!(kept.shells(), usual, "{id}");
             assert!(
@@ -434,7 +461,7 @@ mod tests {
         // It has no file, as without a settings directory.
         let mut garage = Garage::of(crate::kind::fixture().share());
         garage.change_shells(0, ShellStep::Fewer).unwrap();
-        garage.keep_shells();
+        garage.save();
         assert_eq!(garage.notice(), Some(NOT_KEPT));
     }
 
@@ -474,7 +501,7 @@ mod tests {
                 garage.pick(&first);
             }
             garage.change_shells(0, ShellStep::Fewer).unwrap();
-            garage.keep_shells();
+            garage.save();
             assert_eq!(garage.notice(), None);
             assert_eq!(Garage::kept(Some(file), &lineup).shells(), garage.shells());
         }

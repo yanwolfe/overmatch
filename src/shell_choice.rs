@@ -32,15 +32,10 @@ const ONE_CHOICE: &str =
 /// [`ShellChoice`].
 pub(crate) fn plugin(app: &mut App) {
     crate::flow::require(app, "shell_choice");
-    app.add_observer(turned)
-        .add_systems(
-            Update,
-            (fit, press, show, keep)
-                .chain()
-                .run_if(in_state(Flow::Lobby)),
-        )
-        .add_systems(OnExit(Flow::Lobby), leave)
-        .add_systems(Last, leave.run_if(on_message::<AppExit>));
+    app.add_observer(turned).add_systems(
+        Update,
+        (fit, press, show).chain().run_if(in_state(Flow::Lobby)),
+    );
 }
 
 /// What a button does; a kind of shell is its place in the [`ShellLoad`], here and below.
@@ -382,25 +377,6 @@ fn show(
             Visibility::Inherited
         });
     }
-}
-
-/// Resolution: how long the choice rests before its file is written, once for a held button or a turn
-/// of the wheel. A write waits for the disk and holds the frame up.
-const REST: Duration = Duration::from_millis(500);
-
-fn keep(time: Res<Time<Real>>, mut rested: Local<Duration>, mut garage: ResMut<Garage>) {
-    *rested = if garage.is_changed() {
-        Duration::ZERO
-    } else {
-        *rested + time.delta()
-    };
-    if *rested >= REST {
-        garage.bypass_change_detection().keep_shells();
-    }
-}
-
-fn leave(mut garage: ResMut<Garage>) {
-    garage.keep_shells();
 }
 
 #[cfg(test)]
