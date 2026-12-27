@@ -199,6 +199,8 @@ mod settings;
 /// (ADR-0014), which is built without it.
 #[cfg(feature = "audio")]
 mod sfx;
+/// The shells a player takes along, chosen on the start screen.
+mod shell_choice;
 mod shooting;
 /// The SHOT-LIFECYCLE recorder (`SPIKE_SHOT_TRACE=<path>`): an env-gated JSONL log of what happens to
 /// each [`ShotId`] on BOTH ends — the authority's fire/keyframe/terminal/damage emissions, and the

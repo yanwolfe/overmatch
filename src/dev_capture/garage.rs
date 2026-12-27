@@ -64,6 +64,7 @@ pub(crate) fn garage_plugin(app: &mut App) {
             (tour_garage, move_hand)
                 .chain()
                 .before(capture)
+                .before(crate::shell_choice::fit)
                 .in_set(clock::Cues),
         );
 }

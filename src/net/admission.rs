@@ -63,7 +63,10 @@ impl JoinRefusal {
             }
             Self::ServerFull => "This server is full. Join another server.".into(),
             Self::Incompatible(cause) => cause.message().into(),
-            Self::Loadout => "This server does not field the tank you picked. Pick another.".into(),
+            Self::Loadout => {
+                "This server does not field your tank with these shells. Pick another, or its usual load."
+                    .into()
+            }
             Self::Rejected => "The server refused this connection. Join another server.".into(),
         }
     }

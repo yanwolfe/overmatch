@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
 use crate::kind::Kind;
-use crate::spec::{NodeReference, NodeRole, TankSpec, Trigger};
+use crate::spec::{NodeReference, NodeRole, TankSpec};
 use crate::substances::{Matter, SubstanceRegistry};
 use crate::tank::{Barrel, DeckStop, Overtopped, Tank, TrackSide, rig_world_pose};
 use crate::track::transmission::TransmissionParams;
@@ -1288,9 +1288,7 @@ fn deck_stop(
     let Some(gunner) = &spec.gunner else {
         return Ok(None); // Unarmed tooling sheets have no gun.
     };
-    let main = (spec.weapons.values())
-        .find(|weapon| weapon.trigger == Trigger::Primary)
-        .expect("the sheet's validate() pairs a gunner with a Primary weapon");
+    let main = spec.main_gun();
     let Some(barrel) = &main.barrel else {
         return Ok(None);
     };

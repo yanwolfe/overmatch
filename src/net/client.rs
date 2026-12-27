@@ -620,6 +620,7 @@ pub fn run() -> AppExit {
                 app.add_plugins((
                     super::matchmaking::leave_ui_plugin,
                     crate::garage::plugin,
+                    crate::shell_choice::plugin,
                     crate::dev_capture::garage_plugin,
                 ));
             }

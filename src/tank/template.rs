@@ -25,6 +25,7 @@ use super::model::{
     WeaponIndex, WeaponSlots, WeaponState, explicit_mass,
 };
 use super::servo::{OverDeck, ServoCommand, ServoIndex, ServoMechanism, ServoRest, ServoSpec};
+use super::shell_load::ShellLoad;
 use super::view::SimParts;
 use crate::Layer;
 use crate::bake::{MeshGeometry, TankBlueprint, TankGeometry};
@@ -95,7 +96,8 @@ struct AuthorityState {
     /// The Driver's ledger, empty: nothing has been felt before the first tick. It averages one
     /// shift cut, a gearbox datum the nominal params carry.
     sense: DriverSense,
-    gate: WeaponGate,
+    /// The rounds on its spare belts.
+    spare: u32,
     /// Every round on its fuze's default mode.
     fuzes: WeaponFuzes,
     servos: TankServos,
@@ -322,14 +324,7 @@ impl Body {
             transmission,
             engine: EngineRun::idling(params),
             sense: DriverSense::for_cut(params.shift_ticks),
-            gate: WeaponGate {
-                weapons: (weapons.iter().zip(&rig.weapon_entries))
-                    .map(|(entry, (_, spec))| {
-                        WeaponGateState::stowed(&entry.weapon.fire_cycle, &spec.usual_load())
-                    })
-                    .collect(),
-                spare: spec.spare_rounds(),
-            },
+            spare: spec.spare_rounds(),
             fuzes: WeaponFuzes {
                 weapons: (weapons.iter())
                     .map(|entry| FuzePicks::of(&entry.weapon.rounds))
@@ -451,13 +446,23 @@ impl Body {
 
     /// What each weapon starts a life with, for a root a test puts on the wire by hand.
     #[cfg(test)]
-    pub(crate) fn weapon_state(&self) -> (WeaponGate, WeaponFuzes) {
-        (self.authority.gate.clone(), self.authority.fuzes.clone())
+    pub(crate) fn weapon_state(&self, load: &ShellLoad) -> (WeaponGate, WeaponFuzes) {
+        (self.gate(load), self.authority.fuzes.clone())
+    }
+
+    /// Its guns as a life begins, with `load` for shells.
+    fn gate(&self, load: &ShellLoad) -> WeaponGate {
+        let weapons =
+            (self.weapons()).map(|gun| WeaponGateState::stowed(&gun.fire_cycle, load.counts()));
+        WeaponGate {
+            weapons: weapons.collect(),
+            spare: self.authority.spare,
+        }
     }
 
     /// The authority root's simulation state, inserted with `Tank` before the root can replicate
     /// or simulate. The glb is a view and never initializes replicated state.
-    pub(crate) fn authority_state(&self) -> impl Bundle {
+    pub(crate) fn authority_state(&self, load: &ShellLoad) -> impl Bundle {
         let state = &self.authority;
         (
             state.grip.clone(),
@@ -467,7 +472,7 @@ impl Body {
             // The shaped drive signal starts at rest, as the command does.
             DriveSignal::default(),
             // Replicated client attachment must preserve the arriving authority value.
-            state.gate.clone(),
+            self.gate(load),
             state.fuzes.clone(),
             state.servos.clone(),
             ServoMechanism::new(&self.transmission),

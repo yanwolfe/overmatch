@@ -13,7 +13,7 @@ _Avoid_: match, game (when referring to the contest itself)
 The policy governing a Battle's teams, admission, spawn and respawn rules, eligible content, and victory condition.
 
 **Garage**:
-The persistent player context between Battles, where tanks and crews are configured and Progression is presented. Today it is the start screen: a room the player's tank stands in, which remembers which tank that is.
+The persistent player context between Battles, where tanks and crews are configured and Progression is presented. Today it is the start screen: a room the player's tank stands in, which remembers which tank that is and which shells it takes along.
 
 **Progression**:
 Durable player advancement across Battles: unlocked tanks, tank improvements, crew development, currency, and tech-tree advancement.
