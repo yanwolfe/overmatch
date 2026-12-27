@@ -306,6 +306,14 @@ pub(crate) fn orbit_rotation(rotation: Quat, mouse_delta: Vec2) -> Quat {
     Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0)
 }
 
+/// The lens of the player's camera, which is spawned with a perspective one.
+pub(crate) fn lens_of(projection: &mut Projection) -> &mut PerspectiveProjection {
+    let Projection::Perspective(lens) = projection else {
+        panic!("every writer of the player camera's projection keeps it a perspective one");
+    };
+    lens
+}
+
 /// How large the eye is: the radius (m) of the ball about it that holds the whole near plane. The
 /// picture begins there, so the player sees through whatever comes nearer.
 pub(crate) fn eye_ball(lens: &PerspectiveProjection) -> f32 {
@@ -346,11 +354,7 @@ fn orbit_camera(
 
     // Restore the wide commander-view FOV when returning from the gunner optic (which narrows it).
     let view = commander_view(&views);
-    let Projection::Perspective(lens) = projection.as_mut() else {
-        panic!(
-            "the player camera is spawned with a perspective lens, and every writer keeps it one"
-        );
-    };
+    let lens = lens_of(&mut projection);
     lens.fov = view.map_or(COMMANDER_FOV_BEFORE_BIND, |view| view.fov);
     let (Some(view), Some(tank_transform)) = (view, crate::tank::controlled_one(tank.single()))
     else {
@@ -492,9 +496,8 @@ fn place_optic_camera(
         eye.is_finite() && look.is_finite() && up.is_finite(),
         "the gun's optic pose is finite"
     );
-    if let Projection::Perspective(lens) = projection.as_mut() {
-        lens.fov = lens_fov(field, lens.aspect_ratio);
-    }
+    let lens = lens_of(&mut projection);
+    lens.fov = lens_fov(field, lens.aspect_ratio);
     let pose = Transform::from_translation(eye).looking_to(look, up);
     *transform = pose;
     *global_transform = GlobalTransform::from(pose);

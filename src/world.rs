@@ -424,8 +424,7 @@ pub(crate) fn spawn_environment(
         return;
     }
 
-    // The ground: a static slab whose top face sits at y=0 — the same plane the analytic
-    // `ground_distance` assumes, so aim/camera are unaffected.
+    // The ground: a static slab whose top face sits at y=0.
     spawn_block(
         &mut commands,
         &mut blocks,
@@ -562,7 +561,7 @@ pub(crate) const VIEW_CAST_MAX_M: f32 = 2_500.0;
 /// [`VIEW_CAST_MAX_M`] (nothing exists beyond the world diagonal); the miss fallback stays `max`.
 pub fn ground_distance(spatial: &SpatialQuery, radius: f32, ray: Ray3d, max: f32) -> f32 {
     let cast = ShapeCastConfig {
-        // A ball that starts against a bank may still leave it.
+        // A ball that starts against one face of the ground may still leave it.
         ignore_origin_penetration: true,
         ..ShapeCastConfig::from_max_distance(max.min(VIEW_CAST_MAX_M))
     };
@@ -587,14 +586,16 @@ mod tests {
     use crate::camera::{ORBIT_FAR, eye_ball, orbit_body};
 
     /// The picture begins at the near plane, so ground between it and the eye is not drawn, and the
-    /// player sees the sky under it. Pulled in over flat ground, up and down both slopes and across a
+    /// player sees the sky under it. Pulled in over flat ground, up, down and along banks and across a
     /// rut, the whole near plane stays above the ground, and the eye goes as near the ground as that
-    /// allows. A pivot against a bank leaves the camera free to go the other way. Mutants: the eye
-    /// cast as a point; a ball of the near distance alone, or blind to the window's shape; a cast that
-    /// stops where it starts.
+    /// allows. A pivot against the floor leaves the camera free to go up. Mutants: the eye cast as a
+    /// point; a ball of the near distance alone, or blind to the window's shape, which a wide window
+    /// along the steep bank shows; a cast that stops where it starts.
     #[test]
     fn the_eye_pulled_in_by_the_ground_looks_from_above_it() {
-        // Fixture: a flat floor 16 m wide between two banks, and across all of it a rut 2 m wide.
+        // Fixture: a flat floor 16 m wide between two banks that rise 1 in 2 and, 16 m on, 3 in 2;
+        // across all of it a rut 2 m wide, its sides 1 in 2.
+        const STEEP_FROM_M: f32 = 24.0;
         const NODES: u32 = 257;
         let manifest = crate::map::tests::fixture_manifest(64.0, -1.0, 2.0);
         let extent = manifest.extent;
@@ -604,7 +605,7 @@ mod tests {
         let samples: Vec<f32> = (0..NODES * NODES)
             .map(|index| (place(index % NODES), place(index / NODES)))
             .map(|(x, z)| {
-                let bank = 0.5 * (x.abs() - 8.0).max(0.0);
+                let bank = 0.5 * (x.abs() - 8.0).max(0.0) + (x.abs() - STEEP_FROM_M).max(0.0);
                 let rut = 0.5 * (1.0 - (z - 6.0).abs()).max(0.0);
                 bank - rut
             })
@@ -629,9 +630,15 @@ mod tests {
                     .unwrap()
             };
             let mut pulled_in = 0;
-            // Pivots over the floor, on each bank and before the rut.
-            for (x, z) in [(0.0, -8.0), (-14.0, -8.0), (14.0, -8.0), (0.5, 2.0)] {
-                let pivot = Vec3::new(x, grid.height_at(x, z) + 3.0, z);
+            // Pivots over the floor, on each bank, on the steep and before the rut.
+            for (x, z) in [
+                (0.0, -8.0),
+                (-14.0, -8.0),
+                (14.0, -8.0),
+                (32.0, -8.0),
+                (0.5, 2.0),
+            ] {
+                let pivot = Vec3::new(x, grid.height_at(x, z) + 1.5, z);
                 for turn in 0..24_u8 {
                     for up_deg in [5.0_f32, 20.0, 35.0, 60.0, 85.0] {
                         let yaw = f32::from(turn) * 15_f32.to_radians();
@@ -649,9 +656,15 @@ mod tests {
                         if eye.distance(pivot) < ORBIT_FAR {
                             pulled_in += 1;
                             let height = eye.y - grid.height_at(eye.x, eye.z);
-                            // Straight down from a ball that touches the rut's side on a bank, the
-                            // steepest ground there is.
-                            assert!(height < 1.25 * radius, "{case}: the eye stands at {height}");
+                            // Straight down from a ball that touches the rut's side on the bank, the
+                            // steepest ground there.
+                            let bank = if eye.x.abs() + radius > STEEP_FROM_M {
+                                1.5
+                            } else {
+                                0.5
+                            };
+                            let most = radius * Vec3::new(bank, 1.0, 0.5).length();
+                            assert!(height < 1.02 * most, "{case}: the eye stands at {height}");
                         }
                     }
                 }

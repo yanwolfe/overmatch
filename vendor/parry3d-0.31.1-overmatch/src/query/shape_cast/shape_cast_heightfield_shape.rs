@@ -167,7 +167,8 @@ pub fn cast_shapes_heightfield_shape<D: ?Sized + QueryDispatcher>(
         }
     }
 
-    if ray.dir.y == 0.0 {
+    // OVERMATCH PATCH: a level motion leaves the cells it starts over too; only a vertical one stays.
+    if ray.dir.x == 0.0 && ray.dir.z == 0.0 {
         return Ok(best_hit);
     }
 
@@ -221,14 +222,16 @@ pub fn cast_shapes_heightfield_shape<D: ?Sized + QueryDispatcher>(
         curr_range_j.start += cell_diff.1;
         curr_range_j.end += cell_diff.1;
 
+        // OVERMATCH PATCH: the ranges are half-open, so the line entered going up is the one before
+        // `end`.
         let new_line_i = if cell_diff.0 > 0 {
-            curr_range_i.end
+            curr_range_i.end - 1
         } else {
             curr_range_i.start
         };
 
         let new_line_j = if cell_diff.1 > 0 {
-            curr_range_j.end
+            curr_range_j.end - 1
         } else {
             curr_range_j.start
         };

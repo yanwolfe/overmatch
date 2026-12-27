@@ -64,7 +64,7 @@ use super::super::timeline;
 use super::super::{Corner, CornerRig, Exhibit, WorldViewer};
 use super::{CloseCorner, Rig as SlotRig, Slot};
 use crate::camera::{
-    CameraCaptive, CaptiveCameraPlaced, OrbitCamera, commander_view, eye_ball, orbit_body,
+    CameraCaptive, CaptiveCameraPlaced, OrbitCamera, commander_view, eye_ball, lens_of, orbit_body,
     orbit_pivot,
 };
 use crate::command::{Bindings, ButtonBinding, TankCommand};
@@ -833,11 +833,7 @@ fn place(
     let forward = Dir3::new(look * Vec3::NEG_Z).expect(
         "the game's damage-model captive camera rotation defines a finite, nonzero look direction",
     );
-    let Projection::Perspective(lens) = projection.as_mut() else {
-        panic!(
-            "the player camera is spawned with a perspective lens, and every writer keeps it one"
-        );
-    };
+    let lens = lens_of(&mut projection);
     lens.fov = view.fov;
     let body = orbit_body(centre, forward, run.radius, |ray, max| {
         ground_distance(&spatial, eye_ball(lens), ray, max)

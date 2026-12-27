@@ -1,5 +1,5 @@
 //! What the vendored parry3d's patches (`vendor/parry3d-0.31.1-overmatch/OVERMATCH_PATCH.md`)
-//! hold for a convex body; each test's doc names its invariant, who relies on it and the mutant
+//! hold for a body on the ground, on another or swept over the ground; each test's doc names its invariant, who relies on it and the mutant
 //! that turns it red.
 //! * The closest-point pair on the terrain, in the body-first order Avian's broad phase produces:
 //!   `an_overlap_a_triangle_reports_from_its_front_survives_the_normal_correction`,
@@ -8,9 +8,13 @@
 //! * A hull's support face: `two_hulls_face_on_face_report_every_corner_inside_the_other_face`,
 //!   `a_corner_over_a_face_of_many_corners_is_held_at_its_depth_under_the_face`,
 //!   `a_hulls_face_bends_by_no_more_than_the_merge_tolerance`.
+//! * A sweep over the terrain:
+//!   `a_ball_swept_over_the_ground_meets_its_first_triangle_whichever_way_it_goes`.
 
 use avian3d::collision::collider::contact_query::contact_manifolds;
-use avian3d::parry::shape::{HeightFieldFlags, SharedShape};
+use avian3d::parry::math::Pose;
+use avian3d::parry::query::{ShapeCastOptions, cast_shapes};
+use avian3d::parry::shape::{Ball, HeightFieldFlags, Shape, SharedShape};
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
@@ -533,5 +537,61 @@ fn a_corner_over_a_face_of_many_corners_is_held_at_its_depth_under_the_face() {
             held,
             "no point {depth} m deep at the box's corner {corner:?}: {manifolds:?}"
         );
+    }
+}
+
+/// The orbit camera sweeps its eye over the terrain and relies on this: the sweep meets the first
+/// triangle in its way, whichever way it goes. Two mutants, both upstream's: a walk that steps over
+/// the line of cells it enters going up an axis, and one that takes a level sweep to stay over the
+/// cells it starts on.
+#[test]
+fn a_ball_swept_over_the_ground_meets_its_first_triangle_whichever_way_it_goes() {
+    // Fixture: a hollow of 0.5 m cells, its floor 8 m wide and its banks 1 in 2 all round.
+    const SIDE: u32 = 49;
+    let extent = TerrainExtent {
+        world_size_m: 24.0,
+        ..FIXTURE_EXTENT
+    };
+    let place = |node: u32| node as f32 * 0.5 - extent.half_extent();
+    let samples: Vec<f32> = (0..SIDE * SIDE)
+        .map(|node| place(node % SIDE).abs().max(place(node / SIDE).abs()))
+        .map(|out| 0.5 * (out - 4.0).max(0.0))
+        .collect();
+    let grid = HeightGrid::new(samples.into(), SIDE, extent);
+    let ground = heightfield_collider(&grid, FIXTURE_FLOOR_M);
+    let field = (ground.shape_scaled().as_heightfield()).expect("the terrain is a heightfield");
+
+    // Fixture: a ball a quarter of a cell large, off the grid's lines and diagonals.
+    let ball = Ball::new(0.13);
+    let at = Pose::from_translation(Vec3::new(0.2, 1.5, 0.1));
+    let sweep = |way: Vec3, ground: &dyn Shape| {
+        let options = ShapeCastOptions::with_max_time_of_impact(20.0);
+        cast_shapes(
+            &at,
+            way,
+            &ball,
+            &Pose::IDENTITY,
+            Vec3::ZERO,
+            ground,
+            options,
+        )
+        .expect("parry sweeps a ball against either")
+        .map(|hit| hit.time_of_impact)
+    };
+    // Along the axes, the diagonals and between; level, onto the banks, and down onto the floor.
+    for heading in 0..16_u8 {
+        for down in [0.0_f32, 0.35] {
+            let turn = Quat::from_rotation_y(f32::from(heading) * std::f32::consts::TAU / 16.0);
+            let way = turn * Vec3::new(down.cos(), -down.sin(), 0.0);
+            let first = (field.triangles())
+                .filter_map(|triangle| sweep(way, &triangle))
+                .reduce(f32::min)
+                .expect("a bank stands all round");
+            let met = sweep(way, field).unwrap_or(f32::INFINITY);
+            assert!(
+                (met - first).abs() < AGREE_M,
+                "heading {heading}, {down} down: met at {met} m, not {first}"
+            );
+        }
     }
 }

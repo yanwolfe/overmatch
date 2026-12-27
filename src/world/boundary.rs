@@ -157,7 +157,7 @@ pub(super) mod tests {
                 .unwrap();
             assert!(
                 (measured + RADIUS - distance).abs() <= allowance,
-                "wall distance {measured}, expected {distance}"
+                "a ball of {RADIUS} m goes {measured} m to a wall {distance} m away"
             );
             println!("MEASURED edge {direction:?}: camera distance {measured} m");
         }
