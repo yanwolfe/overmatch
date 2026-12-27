@@ -382,8 +382,8 @@ impl Before {
                 continue;
             }
             // The gun's state reaches a client ahead of the clock its progress is read at: the end
-            // of the way is still to come, and keeps its measure at the full rate. A slower crew's
-            // comes early by a part of that lead.
+            // of the way is still to come, and keeps its measure at the full rate. By a part of that
+            // lead a slower crew's comes early, and that of a way back, which is a faster one, late.
             let ahead = |when: f32| (when - stood.at) * if stood.back { -1.0 } else { 1.0 };
             if stood.back != got_in {
                 let rest = beats.iter().filter(|beat| ahead(beat.when) > 0.0);
@@ -700,9 +700,12 @@ mod tests {
         let mut turret = Turret::new(laden());
         turret.gun.fire();
         turret.until(Does::Slam, 1, false);
+        let last =
+            (law().refills.0.iter().flatten()).fold(0.0, |last: f32, beat| last.max(beat.when));
+        let over = last + law().strays.0;
         let mut heard = turret.work_until(|turret| {
             let refill = turret.gun.seen(1.0, true).view.refill;
-            refill.is_some_and(|refilling| refilling.progress >= 0.97)
+            refill.is_some_and(|refilling| refilling.progress >= over)
         });
         turret.gun.work(1, 0.0);
         heard.extend(turret.look());
