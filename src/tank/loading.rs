@@ -590,10 +590,6 @@ impl ShellSupply {
         &self.lying
     }
 
-    pub fn breech(&self) -> Breech {
-        self.breech
-    }
-
     /// Whether a shell is being carried forward.
     pub fn refilling(&self) -> bool {
         matches!(
@@ -828,25 +824,34 @@ impl ShellSupply {
         let load_from = |group: usize| (load > 0.0).then(|| racks.groups[group].load.secs() / load);
         let gun = match self.breech {
             Breech::Empty => GunView::Empty,
-            Breech::Loaded { .. } => GunView::Loaded {
+            Breech::Loaded { shell, .. } => GunView::Loaded {
+                shell,
                 next: self.nearest().and_then(|group| {
                     let fetched = group > 0;
                     load_from(group).map(|secs| NextLoad { secs, fetched })
                 }),
             },
             Breech::Loading {
-                shell, way, work, ..
+                shell,
+                was_in,
+                way,
+                work,
             } => {
                 let span = racks.span(shell.from, way);
                 let whole = racks.load(shell.from).secs();
                 let left = work.left(now, span).fraction();
                 let to_go = work.secs(now, span);
                 GunView::Loading {
-                    progress: match way {
-                        Way::In => 1.0 - left,
-                        Way::Out => left,
-                    },
-                    fetching: 1.0 - racks.groups[0].load.secs() / whole,
+                    shell,
+                    was_in,
+                    way,
+                    whole,
+                    along: whole
+                        * match way {
+                            Way::In => 1.0 - left,
+                            Way::Out => left,
+                        },
+                    fetching: whole - racks.groups[0].load.secs(),
                     secs: match way {
                         Way::In => to_go,
                         // The next load can take a place this shell goes back to.
@@ -911,11 +916,21 @@ pub enum GunView {
     /// Nothing in the gun, and nothing left to load.
     Empty,
     /// A shell in the gun; `next` is the next load, if there is one and somebody to do it.
-    Loaded { next: Option<NextLoad> },
+    Loaded {
+        shell: Shell,
+        next: Option<NextLoad>,
+    },
+    /// A shell in hand. Its way from its place into the gun is measured in seconds of loading at the
+    /// full rate.
     Loading {
-        /// 0 at the shell's place, 1 in the gun, whichever way it goes.
-        progress: f32,
-        /// The part of the way, from its place, that a ready shell does not have.
+        shell: Shell,
+        /// Taken out of the gun.
+        was_in: bool,
+        way: Way,
+        whole: f32,
+        /// How far from its place it is, whichever way it goes.
+        along: f32,
+        /// The first part of the way, which a ready shell does not have.
         fetching: f32,
         /// Until a shell is in the gun (s), a load undone first counting both ways; `None` while
         /// nobody can do it.
@@ -1367,7 +1382,7 @@ mod tests {
                 state % sides
             };
             let mut quiet = 0;
-            while gun.supply.breech() != Breech::Empty {
+            while gun.supply.breech != Breech::Empty {
                 assert!(gun.now < 20_000, "seed {seed}: the gun is stuck");
                 let before = gun.supply.clone();
                 let mut shot = false;
@@ -1394,7 +1409,7 @@ mod tests {
                         _ => {}
                     }
                     let taken_out =
-                        matches!(gun.supply.breech(), Breech::Loading { was_in, .. } if was_in);
+                        matches!(gun.supply.breech, Breech::Loading { was_in, .. } if was_in);
                     broken_off += u32::from(before.refilling() && taken_out);
                 }
                 gun.tick();
@@ -1430,7 +1445,7 @@ mod tests {
             .collect();
         assert_eq!(loads, [20, 20, 20, 34, 34, 34, 34]);
         gun.fire();
-        assert_eq!(gun.supply.breech(), Breech::Empty);
+        assert_eq!(gun.supply.breech, Breech::Empty);
     }
 
     /// The first pick of another kind marks the next load and leaves the gun loaded; the second
@@ -1585,7 +1600,10 @@ mod tests {
                 for shot in 0..shots {
                     if shot > 0 {
                         let next = gun.supply.view(&gun.racks, at(gun.now), 1.0).gun;
-                        let GunView::Loaded { next: Some(next) } = next else {
+                        let GunView::Loaded {
+                            next: Some(next), ..
+                        } = next
+                        else {
                             panic!("a shell is left: {next:?}");
                         };
                         assert_eq!(next.fetched, shot == 3, "shot {shot}");
@@ -1719,7 +1737,7 @@ mod tests {
     /// The jobs the loader is at.
     fn at_work(guns: &mut Guns) -> u32 {
         let going = |work: CrewWork| u32::from(matches!(work, CrewWork::Running { .. }));
-        let gun = match guns.supply().breech() {
+        let gun = match guns.supply().breech {
             Breech::Loading { work, .. }
             | Breech::Loaded {
                 loader: Loader::Refilling { work },

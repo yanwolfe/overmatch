@@ -21,7 +21,7 @@ use crate::own_guns::{Armed, Guns};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::sim_tick::{SimTick, TickSpan};
 use crate::spec::{FireCycle, HeldIn};
-use crate::tank::loading::{Breech, GunView, Shell, Way};
+use crate::tank::loading::{GunView, Shell, Way};
 use crate::vfx::ViewRng;
 
 pub(super) fn plugin(app: &mut App) {
@@ -235,21 +235,21 @@ fn stand(armed: &Armed) -> Vec<Stands> {
         was_in: false,
     };
     if let Some(gun) = armed.main_gun() {
-        if let (
-            GunView::Loading {
-                progress, fetching, ..
-            },
-            Breech::Loading {
-                shell, way, was_in, ..
-            },
-        ) = (gun.view.gun, gun.supply.breech())
+        if let GunView::Loading {
+            shell,
+            was_in,
+            way,
+            whole,
+            along,
+            fetching,
+            ..
+        } = gun.view.gun
         {
-            let whole = gun.racks.groups()[0].load.secs() / (1.0 - fetching);
             all.push(Stands {
                 job: Job::Shell(shell),
-                at: progress * whole,
+                at: along,
                 whole,
-                fetching: fetching * whole,
+                fetching,
                 back: way == Way::Out,
                 was_in,
             });
@@ -637,9 +637,9 @@ mod tests {
             turret.gun.pick(1);
         }
         let mut back = turret.look();
-        let shell = |turret: &Turret| match turret.supply().breech() {
-            Breech::Loading { shell, .. } => shell,
-            Breech::Loaded { .. } | Breech::Empty => panic!("a shell is in hand"),
+        let shell = |turret: &Turret| match turret.gun.seen(1.0, true).view.gun {
+            GunView::Loading { shell, .. } => shell,
+            GunView::Loaded { .. } | GunView::Empty => panic!("a shell is in hand"),
         };
         let first = shell(&turret);
         back.extend(turret.work_until(|turret| shell(turret) != first));

@@ -12,7 +12,7 @@ use crate::battle_mode::Lineup;
 use crate::flow::{Flow, FlowScoped};
 use crate::hud::HudDock;
 use crate::sight::SightMode;
-use crate::tank::loading::{Breech, GunView, Shell};
+use crate::tank::loading::GunView;
 use crate::ui_font::{UiFonts, set_text};
 
 /// The block's root, rebuilt for each tank and each size of pixel.
@@ -476,16 +476,15 @@ enum Stands {
 impl Stands {
     fn of(gun: &MainGun, kind: usize) -> Self {
         let is = |other: u8| usize::from(other) == kind;
-        match (gun.supply.breech(), gun.view.gun) {
+        match gun.view.gun {
             _ if gun.supply.left()[kind] == 0 => Self::RanOut,
-            (Breech::Loaded { shell, .. }, _) if is(shell.kind) => Self::InGun,
-            (
-                Breech::Loading {
-                    shell: Shell { kind, .. },
-                    ..
-                },
-                GunView::Loading { progress, .. },
-            ) if is(kind) => Self::Moving(progress),
+            GunView::Loaded { shell, .. } if is(shell.kind) => Self::InGun,
+            GunView::Loading {
+                shell,
+                along,
+                whole,
+                ..
+            } if is(shell.kind) => Self::Moving(along / whole),
             _ if is(gun.supply.next()) => Self::Next,
             _ => Self::Idle,
         }
