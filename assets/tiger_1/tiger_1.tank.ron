@@ -203,7 +203,7 @@ TankSpec(
         ),
     },
     // DECLARED ARMOUR (design §12). A node is a ballistic volume iff it is a key here, whatever
-    // material it wears; a node wearing a registry substance and not keyed here is view geometry.
+    // material it wears; a drawn node not keyed here may wear a decor substance and no other.
     // The substance a declared node wears (assets/materials/materials.ron, linked in from
     // assets/materials/materials.blend) supplies its resistance, keyed by substance name. Each
     // entry says what the volume is beyond armour: main armour `(main: true)`, external armour
