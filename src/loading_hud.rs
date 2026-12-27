@@ -93,11 +93,11 @@ fn word(fonts: &UiFonts, px: f32, place: Vec2, beside: Beside) -> impl Bundle {
 }
 
 fn ink(tone: f32) -> Color {
-    look::get().ink.toned(tone)
+    crate::sight::look::get().signs.ink().with_alpha(tone)
 }
 
 fn amber(tone: f32) -> Color {
-    look::get().amber.toned(tone)
+    crate::sight::look::get().signs.amber().with_alpha(tone)
 }
 
 /// The display without a tank, for the tests that lay the HUD out: the card of the widest shipped

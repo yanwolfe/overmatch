@@ -287,12 +287,13 @@ fn mark(full: bool, scale: f32) -> Image {
 /// opaque.
 fn shape(size: Vec2, corners: &[Vec2], edge: Option<(f32, f32)>, scale: f32) -> Image {
     let look = look::get();
+    let white = super::ink(1.0).to_srgba().to_vec3();
     picture(size * scale, |at| {
         let off = distance(at / scale, [corners]) * scale;
         let along = |width: f32| cover(off.abs() - width * scale / 2.0);
         let rim = Ink::CLEAR.under(Vec3::ZERO, look.rim.0 * along(2.0 * look.rim_px.0));
         let ink = edge.map_or(cover(off), |(width, tone)| tone * along(width));
-        rim.under(look.ink.0, ink)
+        rim.under(white, ink)
     })
 }
 

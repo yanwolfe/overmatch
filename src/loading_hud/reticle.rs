@@ -133,7 +133,7 @@ impl Stand {
         let look = &look::get().outside;
         Self {
             centre: Vec2::ZERO,
-            radius: look.radius.0 * size.factor(),
+            radius: look.radius.0 * crate::sight::look::get().signs.circle(size),
             look,
         }
     }
