@@ -211,7 +211,7 @@ fn drawn_wood_is_held_by_the_chunks_it_breaks_with() {
     for patch in near {
         let name = patch.wood.limb.as_str();
         match &patch.held {
-            Held::Cut(lengths) => {
+            HeldBy::Cut(lengths) => {
                 let pieces = lengths_of(name);
                 assert_eq!(lengths.len(), pieces.len(), "{name}'s lengths");
                 for (sites, piece) in lengths.iter().zip(pieces) {
@@ -222,7 +222,7 @@ fn drawn_wood_is_held_by_the_chunks_it_breaks_with() {
                     chunks += cut.len();
                 }
             }
-            &Held::Hung(at) => {
+            &HeldBy::Hung(at) => {
                 assert!(
                     lengths_of("left")
                         .iter()
@@ -363,14 +363,19 @@ fn a_limb_that_is_no_chain_of_sections_is_refused_naming_it() {
     }
 }
 
-/// DRAWN WOOD WITH NO TRIANGLE, OR ONE BETWEEN CORNERS IT DOES NOT HAVE, IS REFUSED NAMING ITS LIMB:
+/// DRAWN WOOD WITH NO TRIANGLE, OR ONE BETWEEN CORNERS THAT ARE NOWHERE, IS REFUSED NAMING ITS LIMB:
 /// the gap is measured over it before the game's own gate reads it. Each case is the fixture's text
 /// with one fault.
 #[test]
 fn drawn_wood_that_is_no_triangles_is_refused_naming_its_limb() {
-    for fault in ["triangles: [(0, 1, 3)]", "triangles: []"] {
-        let err = Tree::from_ron(&TREE.replace("triangles: [(0, 1, 2)]", fault)).unwrap_err();
-        assert!(err.contains("near[0] (trunk): triangles"), "{err}");
+    for (sound, fault, words) in [
+        ("(0, 1, 2)", "(0, 1, 3)", "triangles[0]"),
+        ("[(0, 1, 2)]", "[]", "triangles: draw"),
+        ("(-0.3, 0.0, 0.3)", "(NaN, 0.0, 0.3)", "corners[0]"),
+    ] {
+        assert!(TREE.contains(sound), "the fixture states {sound}");
+        let err = Tree::from_ron(&TREE.replace(sound, fault)).unwrap_err();
+        assert!(err.contains(&format!("near[0] (trunk): {words}")), "{err}");
     }
 }
 

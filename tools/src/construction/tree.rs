@@ -19,9 +19,9 @@
 //! from the limb that bears it.
 //!
 //! What the eye sees of a tree is drawn wood, not these solids: a [`Patch`] of every solid limb and of
-//! any thinner one, in a near shape and a far one. The script grows both; how far apart they are is
-//! measured here ([`Tree::gap`]), and the game draws the far one of a whole tree from where that no
-//! longer shows. A broken tree draws the near one, each limb's cut as its solid is ([`Held`]).
+//! any thinner one, in a near shape and a far one. The script grows both, and how far apart they are is
+//! measured here ([`Tree::gap`]). How the game draws them is told where it does:
+//! `src/construction/view/wood.rs`.
 //!
 //! The construction frame of [`overmatch::construction::schema`]: `+Y` up, the origin on the
 //! ground point. No trigonometry, as [`super::geom`].
@@ -31,7 +31,7 @@ use std::f64::consts::{FRAC_1_SQRT_2, PI, SQRT_2};
 use std::path::Path;
 
 use glam::{DVec2, DVec3};
-use overmatch::construction::schema::SurfaceFrame;
+use overmatch::construction::schema::{DrawnKite, DrawnLimb, DrawnPatch, HeldBy, SurfaceFrame};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -158,44 +158,10 @@ enum Crown {
         srgb: Choice<[f32; 3]>,
         gap_m: f32,
         stretch: f32,
-        near: Vec<HeldPatch>,
+        near: Vec<DrawnLimb>,
         far: Vec<DrawnPatch>,
-        kites: Vec<HungKite>,
+        kites: Vec<DrawnKite>,
     },
-}
-
-/// A [`Patch`] of the near wood and what holds it, which it falls and breaks with.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-struct HeldPatch {
-    held: Held,
-    wood: DrawnPatch,
-}
-
-/// What of the construction holds a limb's drawn wood.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-enum Held {
-    /// A solid limb's own chunks: per length, foot first, the site each is cut about, in their order
-    /// ([`fracture::sited_cells`]). The game deals the drawn wood out by the nearest site under
-    /// `stretch`, as the solid was cut.
-    Cut(Vec<Vec<[f32; 3]>>),
-    /// The chunk of the solid limb that bears a thinner one, by a point in it.
-    Hung([f32; 3]),
-}
-
-/// A [`Patch`], its corners as the bake writes them.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-struct DrawnPatch {
-    limb: String,
-    corners: Vec<([f32; 3], [f32; 3], [f32; 2])>,
-    triangles: Vec<[usize; 3]>,
-}
-
-/// A [`Kite`] hung from a point of a solid limb.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-struct HungKite {
-    base: [f32; 3],
-    corners: [[f32; 3]; 4],
-    uv: [[f32; 2]; 4],
 }
 
 /// Resolution: how far a length runs past the plane it is then cut on, m, so that no corner of its
@@ -396,8 +362,12 @@ impl Limb {
 }
 
 impl Patch {
-    /// Refuses a patch with no triangle, and a triangle of corners it does not have.
+    /// Refuses a corner that is nowhere, a patch with no triangle, and a triangle of corners it does not
+    /// have.
     fn check(&self) -> Result<(), String> {
+        if let Some(k) = (self.corners.iter()).position(|corner| !corner.0.is_finite()) {
+            return Err(format!("corners[{k}]: give it a finite place"));
+        }
         if self.triangles.is_empty() {
             return Err("triangles: draw one or more".into());
         }
@@ -479,12 +449,12 @@ fn strayed(faces: impl Iterator<Item = [DVec3; 3]>, others: &[[DVec3; 3]]) -> f6
         .collect();
     parts.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut left = GAP_SHARE * parts.iter().map(|part| part.1).sum::<f64>();
-    (parts.iter())
-        .find(|part| {
-            left -= part.1;
-            left <= 0.0
-        })
-        .map_or(0.0, |part| part.0)
+    let last = parts.iter().find(|part| {
+        left -= part.1;
+        left <= 0.0
+    });
+    last.expect("a checked patch has a triangle, and GAP_SHARE leaves some of its area out")
+        .0
 }
 
 /// `length`, whose axis runs through the points `clear`, cut clear of the convex `body` by the plane
@@ -789,6 +759,7 @@ impl Tree {
             let grain = limb.grain();
             let surface_frame = SurfaceFrame::Grain(grain);
             spec::check_frame(&limb.name, surface_frame)?;
+            // A limb straight up is laid no level way, which `schema::Element::run` states as +X.
             let level = DVec2::new(grain[0].into(), grain[2].into());
             pieces.extend(lengths.iter().enumerate().map(|(i, solid)| Piece {
                 name: format!("{}.{i}", limb.name),
@@ -876,7 +847,7 @@ impl Tree {
             .map(|(k, kite)| {
                 let limb =
                     (self.named(&kite.limb)).map_err(|err| format!("kites[{k}].limb: {err}"))?;
-                Ok(HungKite {
+                Ok(DrawnKite {
                     base: hung(limb, kite.foot),
                     corners: kite.corners.map(canon3),
                     uv: kite.uv.map(|at| at.map(canon)),
@@ -900,7 +871,11 @@ impl Tree {
             corners: (patch.corners.iter())
                 .map(|&Corner(at, normal, uv)| (canon3(at), canon3(normal), uv.map(canon)))
                 .collect(),
-            triangles: patch.triangles.clone(),
+            triangles: (patch.triangles.iter())
+                .map(|triangle| {
+                    triangle.map(|v| u32::try_from(v).expect("a patch's corners fit u32"))
+                })
+                .collect(),
         };
         let sites = |piece: &Piece| -> Vec<[f32; 3]> {
             (fracture::sited_cells(piece, &self.id, &self.cut).into_iter())
@@ -912,12 +887,12 @@ impl Tree {
             .map(|patch| {
                 let limb = self.named(&patch.limb)?;
                 let held = if solids[limb].is_empty() {
-                    Held::Hung(hung(limb, self.limbs[limb].rings[0].0))
+                    HeldBy::Hung(hung(limb, self.limbs[limb].rings[0].0))
                 } else {
                     let lengths = pieces.iter().filter(|piece| piece.component == patch.limb);
-                    Held::Cut(lengths.map(sites).collect())
+                    HeldBy::Cut(lengths.map(sites).collect())
                 };
-                Ok(HeldPatch {
+                Ok(DrawnLimb {
                     held,
                     wood: drawn(patch),
                 })

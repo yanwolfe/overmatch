@@ -348,7 +348,7 @@ fn a_hole_in_a_tree_opens_in_its_bark() {
 #[test]
 fn a_crack_runs_along_the_bark() {
     let kind = stem();
-    let cut = kind.dressing.wood().expect("a tree").cut(&kind);
+    let cut = kind.dressing.twigs().expect("a tree").wood.cut(&kind);
     let mut lengths = [0.0; 2];
     for ((p, q), out) in cut.rims(1, 0) {
         let side = Vec3::Z * p.z.signum();

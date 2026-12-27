@@ -2,9 +2,8 @@
 //! `tools/constructions/` (a house generator's `<id>.house.ron`, a wall's `<id>.wall.ron`, a grown
 //! tree's `<id>.tree.ron` or an explicit `<id>.pieces.ron`) to its
 //! `assets/constructions/<id>/<id>.construction.ron`, and a tree's `<id>.dressing.ron` beside it
-//! (`overmatch_tools::construction`). Bakes the ids given as arguments, or every spec where none is.
-//! Writes only a file whose bytes change and the game's load gate admits
-//! (`overmatch::construction::admit`), and prints what each bake made.
+//! (`overmatch_tools::construction`). Writes only a file whose bytes change and the game's load gate
+//! admits (`overmatch::construction::admit`), and prints what each bake made.
 
 use overmatch_tools::construction;
 
@@ -21,13 +20,7 @@ fn main() -> std::process::ExitCode {
 
 fn run() -> Result<(), construction::BakeError> {
     let root = overmatch_tools::repo_root();
-    let ids: Vec<String> = std::env::args().skip(1).collect();
-    let specs = if ids.is_empty() {
-        construction::specs(&root)?
-    } else {
-        construction::specs_of(&root, &ids)?
-    };
-    for spec in specs {
+    for spec in construction::specs(&root)? {
         let id = &spec.construction.id;
         let construction::Written {
             asset,
