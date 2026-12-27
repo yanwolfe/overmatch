@@ -67,6 +67,11 @@ TankSpec(
                     crank_limit_rpm: (2050.0, Measured("1949 manual p. 20: highest speed running unloaded, 2,050 rpm")),
                     rated_rpm: (1800.0, Derived("the governed speed: the per-gear speeds below are restated at it")),
                     cylinders: (12, Measured("1944 manual, the engine's table")),
+                    fuel: (Diesel, Measured("1944 manual, the tank's table: a diesel engine, mark V-2-34")),
+                    exhaust: (
+                        notes_hz: ((46.0, 92.0, 215.0), Unknown("no pipe measured; its length and the heat of the gas in it, or a recording beside a V-2-34, would settle them")),
+                        barks: (0.8, Taste("the torn air at its exhausts, near an open pipe's")),
+                    ),
                     torque_curve: ([(1150.0, 2157.0), (1800.0, 1951.0)], Derived("1949 manual p. 20: 220 kg m at 1,100 to 1,200 rpm; 500 metric hp at 1,800 rpm. No point below the peak was read, so the peak holds to idle")),
                     drag_fraction: (0.25, Unknown("no motoring curve read; the other vehicle's share of peak torque. A motoring curve would settle it")),
                     inertia_kgm2: (4.0, Unknown("the US analysis weighs main clutch and flywheel at 486 lb and gives no radius; the flywheel's radius would settle it")),

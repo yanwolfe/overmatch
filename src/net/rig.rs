@@ -18,7 +18,7 @@ use super::protocol::{NetTank, ServoAngles};
 use crate::damage::LaunchedTurret;
 use crate::kind::Kind;
 use crate::tank::{Rig, ServoView, StreamedServoPose, attach_replicated_tank_body};
-use crate::track::sim::EngineRpm;
+use crate::track::sim::EngineRun;
 
 /// Attach simulation only after interpolation has established this frame's visible component
 /// set. An init snapshot may contain a pose whose first sample is still ahead of the cursor;
@@ -43,7 +43,7 @@ fn attach_visible_rigs(
             // the body brings is born at the authority's crank, never a reconstructed JIP value.
             // It is the one transmission fact every client receives: `TankTransmission` reaches
             // only the owner, in the same init snapshot.
-            With<EngineRpm>,
+            With<EngineRun>,
             Without<RigidBody>,
         ),
     >,

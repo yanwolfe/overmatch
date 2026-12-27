@@ -49,7 +49,7 @@ fn fall_silent(
 }
 
 /// One recording to play, `after_s` from now.
-struct Voice {
+pub(super) struct Voice {
     layer: Layer,
     clip: Handle<AudioSample>,
     /// Amplitude, and playback speed.
@@ -90,7 +90,7 @@ impl Player<'_, '_> {
 
 /// What plays the takes, and the chance in each.
 #[derive(SystemParam)]
-struct Hands<'w, 's> {
+pub(super) struct Hands<'w, 's> {
     clips: ResMut<'w, Clips>,
     rng: ResMut<'w, ViewRng>,
     time: Res<'w, Time>,
@@ -98,7 +98,7 @@ struct Hands<'w, 's> {
 }
 
 impl Hands<'_, '_> {
-    fn voice(
+    pub(super) fn voice(
         &mut self,
         layer: Layer,
         takes: fn(&mut Clips) -> &mut Takes,
@@ -114,7 +114,7 @@ impl Hands<'_, '_> {
         }
     }
 
-    fn play(&mut self, voice: Voice, place: impl Bundle) {
+    pub(super) fn play(&mut self, voice: Voice, place: impl Bundle) {
         let sound = (
             voice.layer,
             SamplePlayer::new(voice.clip).with_volume(Volume::Decibels(amp_to_db(voice.level))),

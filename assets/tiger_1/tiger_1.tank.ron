@@ -94,10 +94,11 @@ TankSpec(
                     crank_limit_rpm: (3000.0, Measured("Tigerfibel p.38: tachometer instruction never over 3000 rpm; independent of the torque curve")),
                     rated_rpm: (3000.0, Measured("the engine speed the per-gear speeds are quoted at; tiger-transmission-data.md, Anchors")),
                     cylinders: (12, Measured("alanhamby.com/technical.shtml, Engine type: water-cooled V-12")),
-                    // No `sound` block: the engine is silent until a loop worthy of the HL230
-                    // exists (a `sound` is `(clip, clip_pop_hz)` — the pop rate MEASURED off the
-                    // file at playback speed 1.0; `sfx` derives the rpm→playback-speed mapping
-                    // from those two numbers and the rpm band above).
+                    fuel: (Petrol, Measured("alanhamby.com/technical.shtml, Fuel: gasoline")),
+                    exhaust: (
+                        notes_hz: ((41.0, 80.0, 165.0), Unknown("no pipe measured; its length and the heat of the gas in it, or a recording of an HL230, would settle them")),
+                        barks: (0.4, Taste("the torn air at its exhausts, far duller than an open pipe's")),
+                    ),
                     torque_curve: ([(800.0, 1300.0), (2100.0, 1850.0), (2500.0, 1686.0), (3000.0, 1639.0)], Unknown("the 800 rpm point is inferred at 0.70 of the peak: no low-speed torque reached, settled by an HL230 torque curve read below 2100 rpm. The anchors: 1850 N m at 2100 rpm is the published peak; 600 PS at 2500 and 700 PS at 3000 rpm make the other two; tiger-transmission-data.md, HL230 torque curve")),
                     drag_fraction: (0.25, Unknown("HL230 motoring torque: inferred from motoring at 20-30% of rated torque mid-band; settled by a motoring curve")),
                     inertia_kgm2: (4.0, Unknown("HL230 crank, flywheel and main-clutch inertia: the middle of the 2.5-6 kg m^2 band of large multi-cylinder tank engines, of which a 0.5 m flywheel rim of 50-80 kg alone makes 2-4; settled by a flywheel datum")),

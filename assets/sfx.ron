@@ -3,11 +3,26 @@
     panning: (0.6, Taste("stereo width of a sound at the player's side")),
     limiter_release_s: (0.2, Taste("the whole mix: how fast it comes back up after a peak pushed it down")),
     click_level_db: (-6.0, Taste("trigger switch and refusal feedback mix level")),
-    engine_level_db: (-9.0, Taste("continuous engine mix level beneath the guns")),
-    engine_speed_tau: (0.12, Taste("engine playback speed exponential slew time in seconds")),
-    engine_pitch_span: (2.0, Taste("engine pitch at governed crank rate against idle: 2 is an octave")),
-    engine_lug_fraction: (0.8, Taste("engine playback floor as a fraction of authored idle crank rate")),
-    engine_overshoot_fraction: (1.05, Taste("engine playback ceiling as a fraction of authored governed crank rate")),
+    // Every engine, by one law: recordings read where the crank stands, and a bang for each cylinder under them. A pair is a
+    // number while the engine burns nothing and while it burns all it can, unless it says otherwise.
+    engine: (
+        pitch: ((true_to: 0.8, reaches: 1.2), Taste("no recording was made near a governor: up to `true_to` of the highest one's revs the pitch is the crank's own, and past it climbs more gently, to `reaches` at the governor")),
+        dies_between: ((0.15, 0.7), Taste("an engine running down, by shares of its idling revs: it starts to fade at the second and is silent at the first")),
+        load_follows_s: (0.07, Taste("how fast the sound follows what the engine burns")),
+        revs_level: ((0.3, 1.0), Taste("how loud the recordings are at the idling revs and at the governed")),
+        notes: ((growls: (3.1, 7.0), level: (0.5, 0.88), bright_from_hz: 900.0, bright: (0.53, 1.6)), Taste("the engine's notes: under load they are driven into a growl, and what lies above `bright_from_hz` comes up")),
+        breath: ((level: (0.31, 2.15), swells: (1.0, 3.4)), Taste("the engine's breath: its level, and how deep it swells with each cylinder")),
+        bangs: ((level: (0.13, 1.17), grows: 0.7, rise_s: (0.0019, 0.0003), fall_s: 0.0065, uneven: (0.4, 0.06), cylinders_differ: 0.2), Taste("one cylinder's bang in its exhaust: the load makes it louder, as its power `grows`, and sharper. At the idling revs the bangs are rough (the first of `uneven`), at the governed even")),
+        pipes_ring: (((1.7, 1.5), (2.3, 1.15), (3.0, 0.9)), Taste("an exhaust pipe's three notes: how long each rings on after a bang, in its own periods, and how loud it is")),
+        torn: ((level: (0.037, 0.635), from_hz: 350.0, to_hz: 2700.0), Taste("the torn air at the mouth of the exhaust")),
+        spits: ((under_burn: 0.04, chance: 0.1, level: 7.0, for_s: 1.6), Taste("an engine that spits: with its throttle shut, the share of its bangs that go off in the pipe instead, how much louder those are, and how long until what the pipe held is gone")),
+        weight_drives: (1.2, Taste("the deepest note of the bangs, driven, under the player's own engine")),
+        near_m: (12.0, Taste("others' engines: how near one grows no louder")),
+        far_falls: (0.8, Taste("others' engines: the level falls as distance to this power. The 1.0 of the open air would leave most of a battle unheard")),
+        far_dulls_hz_m: (9.0e5, StandIn("the air's own damping, which takes the high notes first: the highest note let through, times the distance")),
+        // Level and pitch as a gun's piece has them, and its size is the seconds the change takes.
+        gear_change: ((level: 0.9, grows: 0.5, deepens: 0.0, wanders: 0.1), Taste("the player's own gearbox taking up the load: the longer the engine was let go, the harder it lands")),
+    ),
     // Every gun, by one law. A piece's level is `level` × size^`grows`, its pitch size^-`deepens`, and `wanders` is how far
     // the pitch strays from shot to shot, as a share. A gun's size is the cube root of its blast against `blast_j`; the
     // edge, the case and the passing round go by the bore against `bore_m` instead.
@@ -45,11 +60,13 @@
         hatch: ((
             edge: (0.0, 20000.0), shot: (0.0, 20000.0), hull: (-12.0, 900.0), land: (-8.0, 9000.0),
             run_out: (-23.0, 5000.0), breech: (-19.0, 8000.0), case: (-21.0, 8000.0), room_db: -65.0,
-        ), Taste("head out of the hatch: the gun and the land are everything, the turret below a murmur")),
+            exhaust: (-16.5, 16000.0), engine: (-37.0, 2200.0), weight: (-13.0, 250.0), gear_change: (-24.0, 2500.0),
+        ), Taste("head out of the hatch: the gun and the land are everything, the turret below a murmur, and the engine is its exhausts")),
         inside: ((
             edge: (-5.0, 420.0), shot: (-8.0, 420.0), hull: (1.0, 9000.0), land: (-18.0, 320.0),
             run_out: (-5.0, 14000.0), breech: (-9.0, 16000.0), case: (-8.0, 15000.0), room_db: -46.0,
-        ), Taste("hatch shut: the hull, the breech and the case come close, and the world is a thud through steel")),
+            exhaust: (-22.0, 260.0), engine: (-18.0, 7500.0), weight: (-11.0, 200.0), gear_change: (-12.0, 3200.0),
+        ), Taste("hatch shut: the hull, the breech, the case and the engine come close, and the world is a thud through steel")),
     ),
     filters_ring: (1.06, Taste("every filter but the hurt ear's: how much of an edge its cutoff has, as its Q")),
     // What a loud peak does to the player's ears. A strike is a number from 0 to 1: how far they are shut.

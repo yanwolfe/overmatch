@@ -1450,7 +1450,7 @@ motor's own watts. No battery or generator stands behind the electric one, so it
 engine out of action; whether a turret should need its engine is open (#273).
 This section owns the servo narrative. The tank sheet owns the facts and their provenance.
 
-**Inputs and law.** `EngineRpm` is published from `TankTransmission`; an engine-powered drive reads
+**Inputs and law.** `EngineRun` is published from `TankTransmission`; an engine-powered drive reads
 that whole-rpm crank magnitude, an electric one neither it nor the engine. Accessory capacity uses
 `TransmissionParams::torque_at` at `r = min(rpm, governed_rpm)`, before the governor's fuel cut. Above the governor, capacity
 holds the governed power budget: the crank still turns, and a fuel cut is not a lost drive.

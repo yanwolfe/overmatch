@@ -17,12 +17,7 @@ pub(super) struct Mix {
     pub panning: Sourced<f32>,
     pub limiter_release_s: Sourced<f32>,
     pub click_level_db: Sourced<f32>,
-    pub engine_level_db: Sourced<f32>,
-    pub engine_speed_tau: Sourced<f32>,
-    /// How many times as high the governed crank sounds as the idling one.
-    pub engine_pitch_span: Sourced<f32>,
-    pub engine_lug_fraction: Sourced<f32>,
-    pub engine_overshoot_fraction: Sourced<f32>,
+    pub engine: EngineMix,
     pub gun: GunMix,
     pub edge_rounds_at: Sourced<f32>,
     pub body_rounds_at: Sourced<f32>,
@@ -31,6 +26,156 @@ pub(super) struct Mix {
     pub seats: Seats,
     pub filters_ring: Sourced<f32>,
     pub ear: EarMix,
+}
+
+/// The one law of every engine ([`super::engine`]). A pair is a number while the engine burns
+/// nothing and while it burns all it can, unless it says otherwise.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EngineMix {
+    pub pitch: Sourced<Pitch>,
+    /// Shares of the idling revs: silent at the first, whole at the second.
+    pub dies_between: Sourced<(f32, f32)>,
+    pub load_follows_s: Sourced<f32>,
+    /// Idling and governed.
+    pub revs_level: Sourced<(f32, f32)>,
+    pub notes: Sourced<Notes>,
+    pub breath: Sourced<Breath>,
+    pub bangs: Sourced<Bangs>,
+    /// Of each of an exhaust pipe's notes: how many of its periods it rings on for, times pi, and
+    /// how loud it is.
+    pub pipes_ring: Sourced<[(f32, f32); 3]>,
+    pub torn: Sourced<Torn>,
+    pub spits: Sourced<Spits>,
+    pub weight_drives: Sourced<f32>,
+    pub near_m: Sourced<f32>,
+    pub far_falls: Sourced<f32>,
+    pub far_dulls_hz_m: Sourced<f32>,
+    /// By how many seconds the change takes.
+    pub gear_change: Sourced<Piece>,
+}
+
+/// Shares of the highest recording's revs: played true up to the first, and the second at the
+/// governor.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Pitch {
+    pub true_to: f32,
+    pub reaches: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Notes {
+    pub growls: (f32, f32),
+    pub level: (f32, f32),
+    pub bright_from_hz: f32,
+    pub bright: (f32, f32),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Breath {
+    pub level: (f32, f32),
+    pub swells: (f32, f32),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Bangs {
+    pub level: (f32, f32),
+    pub grows: f32,
+    pub rise_s: (f32, f32),
+    pub fall_s: f32,
+    /// Idling and governed: how far one bang strays from the next, as a share. Pulling doubles it.
+    pub uneven: (f32, f32),
+    /// How far one cylinder's stray from another's, as a share.
+    pub cylinders_differ: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Torn {
+    pub level: (f32, f32),
+    pub from_hz: f32,
+    pub to_hz: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Spits {
+    pub under_burn: f32,
+    pub chance: f32,
+    pub level: f32,
+    pub for_s: f32,
+}
+
+impl EngineMix {
+    /// What is wrong with it. Its numbers are divided by, raised to powers and played, so each is
+    /// above 0.
+    fn refused(&self) -> Option<&'static str> {
+        let Self {
+            pitch: Sourced(pitch),
+            dies_between,
+            load_follows_s,
+            revs_level,
+            notes: Sourced(notes),
+            breath: Sourced(breath),
+            bangs: Sourced(bangs),
+            pipes_ring,
+            torn: Sourced(torn),
+            spits: Sourced(spits),
+            weight_drives,
+            near_m,
+            far_falls,
+            far_dulls_hz_m,
+            gear_change: _, // Checked with the guns' pieces.
+        } = self;
+        let pairs = [
+            (pitch.true_to, pitch.reaches),
+            dies_between.0,
+            revs_level.0,
+            notes.growls,
+            notes.level,
+            notes.bright,
+            breath.level,
+            breath.swells,
+            bangs.level,
+            bangs.rise_s,
+            bangs.uneven,
+            torn.level,
+        ];
+        let others = [
+            load_follows_s.0,
+            notes.bright_from_hz,
+            bangs.grows,
+            bangs.fall_s,
+            bangs.cylinders_differ,
+            torn.from_hz,
+            torn.to_hz,
+            spits.under_burn,
+            spits.chance,
+            spits.level,
+            spits.for_s,
+            weight_drives.0,
+            near_m.0,
+            far_falls.0,
+            far_dulls_hz_m.0,
+        ];
+        if !(pairs.iter().chain(&pipes_ring.0))
+            .flat_map(|(one, other)| [one, other])
+            .chain(&others)
+            .all(|number| number.is_finite() && *number > 0.0)
+        {
+            return Some("every number must be above 0");
+        }
+        if pitch.true_to >= pitch.reaches || dies_between.0.0 >= dies_between.0.1 {
+            return Some("`pitch` and `dies_between` must rise");
+        }
+        (bangs.uneven.0.max(bangs.uneven.1) > 0.5 || bangs.cylinders_differ >= 1.0).then_some(
+            "a bang may stray by half, doubled by the load, and a cylinder by less than all",
+        )
+    }
 }
 
 /// The one law of every gun ([`super::gun`]).
@@ -60,7 +205,7 @@ pub(super) struct GunMix {
     pub sound_speed_mps: Sourced<f32>,
 }
 
-/// One piece of a gun's sound, by the gun's size.
+/// A sound that plays once, by the size of what makes it.
 #[derive(Deserialize, Clone, Copy)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Piece {
@@ -77,12 +222,12 @@ impl Piece {
             && (0.0..1.0).contains(&self.wanders)
     }
 
-    /// Amplitude, for a gun of `size`.
+    /// Amplitude, at `size`.
     pub(super) fn level(&self, size: f32) -> f32 {
         self.level * size.powf(self.grows)
     }
 
-    /// Playback speed, for a gun of `size`; `stray`, from -1 to 1, is this shot's own.
+    /// Playback speed, at `size`; `stray`, from -1 to 1, is this one's own.
     pub(super) fn speed(&self, size: f32, stray: f32) -> f32 {
         size.powf(-self.deepens) * (1.0 + self.wanders * stray)
     }
@@ -126,6 +271,10 @@ pub(super) struct Seat {
     pub run_out: (f32, f32),
     pub breech: (f32, f32),
     pub case: (f32, f32),
+    pub gear_change: (f32, f32),
+    pub exhaust: (f32, f32),
+    pub engine: (f32, f32),
+    pub weight: (f32, f32),
     /// The room's answer, whose recording is far louder than what it answers.
     pub room_db: f32,
 }
@@ -141,6 +290,10 @@ impl Seat {
                 self.run_out,
                 self.breech,
                 self.case,
+                self.gear_change,
+                self.exhaust,
+                self.engine,
+                self.weight,
             ]
             .iter()
             .all(|(db, hz)| db.is_finite() && hz.is_finite() && *hz > 0.0)
@@ -183,13 +336,6 @@ impl Mix {
         let positive = [
             ("authored_level_within_m", self.authored_level_within_m.0),
             ("limiter_release_s", self.limiter_release_s.0),
-            ("engine_speed_tau", self.engine_speed_tau.0),
-            ("engine_pitch_span", self.engine_pitch_span.0),
-            ("engine_lug_fraction", self.engine_lug_fraction.0),
-            (
-                "engine_overshoot_fraction",
-                self.engine_overshoot_fraction.0,
-            ),
             ("gun.blast_j", gun.blast_j.0),
             ("gun.bore_m", gun.bore_m.0),
             ("gun.speed_mps", gun.speed_mps.0),
@@ -231,7 +377,6 @@ impl Mix {
         ];
         let finite = [
             ("click_level_db", self.click_level_db.0),
-            ("engine_level_db", self.engine_level_db.0),
             ("gun.edge_sharpens", gun.edge_sharpens.0),
             ("small_speakers.bias", speakers.bias),
             ("ear.peak_db", ear.peak_db.0),
@@ -249,19 +394,20 @@ impl Mix {
             }
         }
         let pieces = [
-            ("edge", gun.edge.0),
-            ("shot", gun.shot.0),
-            ("slap", gun.slap.0),
-            ("hull", gun.hull.0),
-            ("land", gun.land.0),
-            ("run_out", gun.run_out.0),
-            ("breech", gun.breech.0),
-            ("case", gun.case.0),
-            ("passing", gun.passing.0),
+            ("gun.edge", gun.edge.0),
+            ("gun.shot", gun.shot.0),
+            ("gun.slap", gun.slap.0),
+            ("gun.hull", gun.hull.0),
+            ("gun.land", gun.land.0),
+            ("gun.run_out", gun.run_out.0),
+            ("gun.breech", gun.breech.0),
+            ("gun.case", gun.case.0),
+            ("gun.passing", gun.passing.0),
+            ("engine.gear_change", self.engine.gear_change.0),
         ];
         if let Some((piece, _)) = pieces.iter().find(|(_, piece)| !piece.sounds()) {
             return Some(format!(
-                "gun.{piece}: `level` is an amplitude of at least 0, `grows` and `deepens` are \
+                "{piece}: `level` is an amplitude of at least 0, `grows` and `deepens` are \
                  powers, and `wanders` is a share under 1"
             ));
         }
@@ -278,12 +424,8 @@ impl Mix {
         if !(0.0..=1.0).contains(&self.panning.0) {
             return Some("panning must be from 0 to 1".into());
         }
-        if self.engine_lug_fraction.0 > 1.0 || self.engine_overshoot_fraction.0 < 1.0 {
-            return Some(
-                "the engine's playback floor must be at or below idle, its ceiling at or above \
-                 governed"
-                    .into(),
-            );
+        if let Some(wrong) = self.engine.refused() {
+            return Some(format!("engine: {wrong}"));
         }
         if !(small < middle && middle < big && big.is_finite()) {
             return Some("gun.shot_sizes must rise".into());
@@ -318,14 +460,16 @@ mod tests {
     #[test]
     fn a_mix_the_laws_cannot_take_is_refused() {
         type Spoil = fn(&mut Mix);
-        let spoiled: [(&str, Spoil); 10] = [
+        let spoiled: [(&str, Spoil); 12] = [
             ("gun.blast_j", |mix| mix.gun.blast_j.0 = 0.0),
             ("ear.shuts_at_db", |mix| mix.ear.shuts_at_db.0 = f32::NAN),
             ("panning", |mix| mix.panning.0 = 1.5),
-            ("playback floor", |mix| mix.engine_lug_fraction.0 = 1.5),
-            ("playback floor", |mix| {
-                mix.engine_overshoot_fraction.0 = 0.5
+            ("engine: every number", |mix| {
+                mix.engine.bangs.0.rise_s.1 = 0.0
             }),
+            ("engine: every number", |mix| mix.engine.near_m.0 = f32::NAN),
+            ("engine: `pitch`", |mix| mix.engine.pitch.0.true_to = 1.5),
+            ("engine: a bang", |mix| mix.engine.bangs.0.uneven.0 = 0.8),
             ("ear.ring_notes_hz", |mix| {
                 mix.ear.ring_notes_hz.0[2].0 = 30_000
             }),

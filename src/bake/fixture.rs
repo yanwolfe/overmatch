@@ -254,6 +254,8 @@ TankSpec(
                     crank_limit_rpm: (2400.0, Fixture(\"fixture crank limit\")),
                     rated_rpm: (2400.0, Fixture(\"fixture gear-speed anchor\")),
                     cylinders: (1, Fixture(\"fixture cylinders\")),
+                    fuel: (Petrol, Fixture(\"fixture fuel\")),
+                    exhaust: (notes_hz: ((40.0, 80.0, 160.0), Fixture(\"fixture pipes\")), barks: (1.0, Fixture(\"fixture pipes\"))),
                     torque_curve: ([(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)], Fixture(\"fixture curve\")),
                     drag_fraction: (0.25, Fixture(\"fixture motoring drag\")),
                     inertia_kgm2: (4.0, Fixture(\"fixture crank\")),

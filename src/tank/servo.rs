@@ -11,7 +11,7 @@ use crate::damage::{
     Part, Requirement, TankVolumes, VolumeFacets, evaluate, live_quality, part_facts,
 };
 use crate::provenance::Sourced;
-use crate::track::sim::EngineRpm;
+use crate::track::sim::EngineRun;
 use crate::track::transmission::{RPM_TO_RAD, TransmissionParams};
 
 #[derive(Clone, Copy, Deserialize)]
@@ -431,7 +431,7 @@ pub(crate) fn restore_servo_truth(
 }
 
 /// Each tank integrates its own slots from its own crew, modules and crank and this update's
-/// commands. An engine-powered mount reads the previous tick's EngineRpm: crank publication follows
+/// commands. An engine-powered mount reads the previous tick's EngineRun: its publication follows
 /// driving physics, after this fixed-update reader. Tanks write only their own integrators (Bevy
 /// 0.20.1's `QueryParIter`); a tank's slots step in slot order.
 pub(crate) fn drive_servos(
@@ -450,7 +450,7 @@ pub(crate) fn drive_servos(
         &mut TankServos,
         Option<&TankVolumes>,
         Option<&ServoMechanism>,
-        Option<&EngineRpm>,
+        Option<&EngineRun>,
     )>,
     streamed: Query<(), With<StreamedServoPose>>,
     facets: Query<VolumeFacets>,
@@ -467,7 +467,7 @@ pub(crate) fn drive_servos(
     owned.sort_unstable();
     tanks
         .par_iter_mut()
-        .for_each(|(root, mut authority, volumes, mechanism, rpm)| {
+        .for_each(|(root, mut authority, volumes, mechanism, run)| {
             let servos = &owned[owned.partition_point(|&(owner, ..)| owner < root)
                 ..owned.partition_point(|&(owner, ..)| owner <= root)];
             if servos.is_empty() {
@@ -497,14 +497,14 @@ pub(crate) fn drive_servos(
                         let mechanism = mechanism.expect(
                             "an engine-powered authority servo has its spawn-built ServoMechanism",
                         );
-                        let rpm = rpm.expect(
-                            "an engine-powered authority servo has its spawn-built EngineRpm crank speed",
+                        let run = run.expect(
+                            "an engine-powered authority servo has its spawn-built EngineRun crank speed",
                         );
                         let quality = live_quality(&facts.quality, Part::Engine);
                         // Accessory capacity saturates at the governed budget; fuel cut does not
                         // stop a turning crank. The missing pump map is stated in design
                         // section 7c.
-                        let crank = rpm.rpm().min(mechanism.engine.engine.governed_rpm);
+                        let crank = run.rpm().min(mechanism.engine.engine.governed_rpm);
                         mechanism.engine.torque_at(crank) * crank * RPM_TO_RAD * quality
                     }),
                 };
@@ -791,8 +791,8 @@ mod tests {
         // construction comes from the fixture kind and does not determine the expectations.
         mechanism.engine.engine.torque_nm = vec![(600.0, 1000.0), (2400.0, 1000.0)];
         mechanism.engine.engine.governed_rpm = 2400.0;
-        let rpm = EngineRpm(600);
-        let root = world.spawn((TankServos::for_count(1), mechanism, rpm)).id();
+        let run = EngineRun::at_rpm(600);
+        let root = world.spawn((TankServos::for_count(1), mechanism, run)).id();
         let mut health = ComponentHealth::full(10);
         health.set_held((health.capacity() as f32 * engine_share) as u32);
         let engine = world
@@ -854,7 +854,7 @@ mod tests {
     /// Each missing fact is required by the registered engine-powered servo, including its root state.
     #[test]
     fn authority_servos_refuse_broken_spawn_state() {
-        for missing in ["TankVolumes", "ServoMechanism", "EngineRpm", "TankServos"] {
+        for missing in ["TankVolumes", "ServoMechanism", "EngineRun", "TankServos"] {
             let (mut world, root, _, _) = powered_world(1.0);
             match missing {
                 "TankVolumes" => {
@@ -863,8 +863,8 @@ mod tests {
                 "ServoMechanism" => {
                     world.entity_mut(root).remove::<ServoMechanism>();
                 }
-                "EngineRpm" => {
-                    world.entity_mut(root).remove::<EngineRpm>();
+                "EngineRun" => {
+                    world.entity_mut(root).remove::<EngineRun>();
                 }
                 "TankServos" => {
                     world.entity_mut(root).remove::<TankServos>();
@@ -891,7 +891,7 @@ mod tests {
         let (mut world, root, servo, _) = powered_world(1.0);
         world
             .entity_mut(root)
-            .remove::<(ServoMechanism, EngineRpm)>();
+            .remove::<(ServoMechanism, EngineRun)>();
         world
             .entity_mut(servo)
             .insert(ServoSpec::test_continuous(ServoRole::Yaw, 90.0));
@@ -984,7 +984,7 @@ mod tests {
                     share: Sourced(power),
                 },
             );
-            world.get_mut::<EngineRpm>(root).unwrap().0 = rpm;
+            *world.get_mut::<EngineRun>(root).unwrap() = EngineRun::at_rpm(rpm);
             for _ in 0..4096 {
                 tick_servo(&mut world, root, servo);
             }
@@ -1017,7 +1017,7 @@ mod tests {
                     power_w: Sourced(power),
                 },
             );
-            world.get_mut::<EngineRpm>(root).unwrap().0 = rpm;
+            *world.get_mut::<EngineRun>(root).unwrap() = EngineRun::at_rpm(rpm);
             (0..crate::sim_tick::seconds(16))
                 .map(|_| tick_servo(&mut world, root, servo))
                 .collect::<Vec<_>>()

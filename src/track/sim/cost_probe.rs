@@ -71,7 +71,7 @@ pub(crate) fn install(app: &mut App) {
                     .in_set(SolverSystems::PreSubstep),
                 (
                     start.before(commit_drivetrains),
-                    end.after(publish_engine_rpm),
+                    end.after(commit_drivetrains),
                 )
                     .in_set(SolverSystems::PostSubstep),
                 (start.before(close), end.after(close)).in_set(BeltClose),

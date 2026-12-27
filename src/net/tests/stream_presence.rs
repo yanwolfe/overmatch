@@ -238,7 +238,8 @@ mod tests {
                         Interpolated,
                         crate::net::protocol::NetTank,
                         crate::kind::fixture().share(),
-                        crate::track::sim::EngineRpm(0),
+                        crate::track::sim::EngineRun::at_rpm(0),
+                        history(crate::track::sim::EngineRun::at_rpm(0)),
                         Position(at),
                         Rotation::default(),
                         history(Position(at)),
@@ -327,7 +328,7 @@ mod tests {
     #[test]
     fn a_replica_body_waits_for_its_crank() {
         use crate::tank::Rig;
-        use crate::track::sim::EngineRpm;
+        use crate::track::sim::EngineRun;
 
         let _lease = crate::headless_test::BOOT_LEASE
             .lock()
@@ -364,14 +365,16 @@ mod tests {
             "a visible replica without its crank speed stays unattached"
         );
         // Fixture crank.
-        let crank = EngineRpm(1234);
-        app.world_mut().entity_mut(root).insert(crank);
+        let crank = EngineRun::at_rpm(1234);
+        app.world_mut()
+            .entity_mut(root)
+            .insert((crank, history(crank)));
         app.update();
         assert!(
             app.world().get::<Rig>(root).is_some(),
             "the crank's arrival attaches the body"
         );
-        assert_eq!(app.world().get::<EngineRpm>(root), Some(&crank));
+        assert_eq!(app.world().get::<EngineRun>(root), Some(&crank));
     }
 
     /// The game's netcode: a replica's turret state is sampled on its hull's cursor. A remote
@@ -408,7 +411,8 @@ mod tests {
                 Interpolated,
                 crate::net::protocol::NetTank,
                 crate::kind::fixture().share(),
-                crate::track::sim::EngineRpm(0),
+                crate::track::sim::EngineRun::at_rpm(0),
+                history(crate::track::sim::EngineRun::at_rpm(0)),
                 at,
                 history(at),
                 Rotation::default(),
@@ -516,7 +520,8 @@ mod tests {
                     Interpolated,
                     crate::net::protocol::NetTank,
                     crate::kind::fixture().share(),
-                    crate::track::sim::EngineRpm(0),
+                    crate::track::sim::EngineRun::at_rpm(0),
+                    history(crate::track::sim::EngineRun::at_rpm(0)),
                     at,
                     history(at),
                     Rotation::default(),

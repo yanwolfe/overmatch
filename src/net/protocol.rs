@@ -25,7 +25,7 @@ use crate::sim_tick::{SIM_STEP, SimStep};
 use crate::state::GameplaySet;
 use crate::tank::{Rig, ServoCommand, ServoIndex, ServoSpec, TankServos, WeaponFuzes, WeaponGate};
 use crate::track::sim::{
-    DriveSignal, EngineRpm, TankTransmission, TrackDrive, TrackDriveSide, wrapped_phase_delta,
+    DriveSignal, EngineRun, TankTransmission, TrackDrive, TrackDriveSide, wrapped_phase_delta,
 };
 use crate::{CombatantId, CombatantLife, ShotId};
 
@@ -42,7 +42,7 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// history; the hull marks replicate whole. A kind crosses the wire as its place among the folders
 /// the compatibility record covers: a tank's before the rest of its root, a player's own from the
 /// client as its link connects.
-pub const PROTOCOL_REV: u32 = 119;
+pub const PROTOCOL_REV: u32 = 120;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
 /// simulation step and the crate version. The step is in it because every tick a peer sends or
@@ -845,13 +845,13 @@ const WIRE_SURFACE: &[&str] = &[
     "TrackDrive",
     "DriveSignal",
     "TankTransmission",
-    "EngineRpm",
+    "EngineRun",
     "WeaponGate",
     "WeaponFuzes",
 ];
 
 /// Pinned hash for the ordered wire surface and a direct handshake-fingerprint input.
-const WIRE_SURFACE_HASH: u64 = 0xfcd710365a7cba43;
+const WIRE_SURFACE_HASH: u64 = 0x24abada61b7c6157;
 
 // Wire coverage: `plugin_registrations_match_wire_surface` binds registration order and channel
 // semantics to `WIRE_SURFACE`; `wire_surface_is_pinned` binds that list to the handshake. Neither
@@ -866,7 +866,7 @@ const WIRE_SURFACE_HASH: u64 = 0xfcd710365a7cba43;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0xc9e645a81e5a74ae;
+const WIRE_TYPES_HASH: u64 = 0x58ef48aa81f26c50;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's
@@ -1031,11 +1031,13 @@ pub(crate) fn plugin(app: &mut App) {
         .replicate()
         .add_interpolation_with(drive_signal_lerp);
     // The declared transmission's correlated state: one atomic snapshot, owner-only
-    // (`disclosure::CombatDisclosure`). Every other client hears the crank through `EngineRpm`,
-    // applied on arrival like the transmission it is read off.
+    // (`disclosure::CombatDisclosure`). What every client may know of the engine is `EngineRun`.
     app.component::<TankTransmission>()
         .replicate_with(super::tank_wire::transmission());
-    app.component::<EngineRpm>().replicate();
+    // On the hull's cursor clock, so a tank is heard straining where it is seen climbing.
+    app.component::<EngineRun>()
+        .replicate()
+        .add_interpolation_with(EngineRun::toward);
     // Complete weapon eligibility state: one atomic server snapshot.
     app.component::<WeaponGate>()
         .replicate_with(super::tank_wire::weapon_gate());
@@ -1658,7 +1660,7 @@ mod tests {
         ("src/track/sim.rs", "TrackDriveSide"),
         ("src/track/sim.rs", "DriveSignal"),
         ("src/track/sim.rs", "TankTransmission"),
-        ("src/track/sim.rs", "EngineRpm"),
+        ("src/track/sim.rs", "EngineRun"),
         ("src/track/transmission.rs", "TransmissionState"),
         ("src/track/transmission/steering.rs", "SteerState"),
         ("src/track/transmission/steering.rs", "Detent"),

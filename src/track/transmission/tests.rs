@@ -869,6 +869,46 @@ fn drag_release_and_driver_read_the_command() {
     }
 }
 
+/// Players tell a tank that climbs from one that coasts by how hard its engine is heard to work: all
+/// it can under a full pedal, nothing while the tank drags it along or its governor holds it, and at
+/// rest what a tank spawns with. Mutants: a share of the governed curve, the idle catch left out, the
+/// drag counted as work.
+#[test]
+fn an_engine_burns_by_its_rack() {
+    let (fp, tp) = (lab_fp(), lab_tp());
+    let parked = input(0.0, 0.0, [0.0; 2], [0.0; 2]);
+    let burns = |rpm: f32, command| {
+        let omega = rpm * RPM_TO_RAD;
+        burn_share(
+            &tp,
+            omega,
+            engine_torques(&tp, parked.supply, omega, command),
+        )
+    };
+    let (idle, governed) = (tp.engine.idle_rpm, tp.engine.governed_rpm);
+    for rpm in [idle, 0.5 * (idle + governed), governed] {
+        assert!(
+            (burns(rpm, 1.0) - 1.0).abs() < 1e-3,
+            "{rpm} rpm: {}",
+            burns(rpm, 1.0)
+        );
+    }
+    assert_eq!(burns(governed, 0.0), 0.0);
+    let cut = governed + engine_control().governor_cut_rpm.value;
+    assert!(burns(cut, 1.0) < 1e-3, "{}", burns(cut, 1.0));
+
+    let mut st = fresh(&tp);
+    let mut at_rest = 0.0;
+    for _ in 0..crate::sim_tick::seconds(4) {
+        at_rest = step(&fp, &tp, &mut st, &parked).burn;
+    }
+    let spawned = idling_burn(&tp);
+    assert!(
+        spawned > 0.0 && (at_rest / spawned - 1.0).abs() < 0.1,
+        "{at_rest} at rest, {spawned} at its spawn"
+    );
+}
+
 /// The game's damage model: a zero-capacity fixture clutch isolates service brakes from
 /// engine braking, so each supply dimension gets an independent mutant check.
 fn assert_full_service_brakes(supply: DriveSupply) {
@@ -2579,7 +2619,7 @@ fn free_crank_drag_stops_without_crossing_zero() {
         ] {
             #[cfg(feature = "bitprobe")]
             let mut probe = TransmissionProbe::default();
-            let (impulse, _) = crank_free(
+            let (impulse, ..) = crank_free(
                 &tp,
                 supply,
                 None,
