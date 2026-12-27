@@ -108,8 +108,8 @@ jobs:
       # Every asset ships inside every client archive, and every build job DELETES the `.blend`
       # before packaging — after which nothing downstream can re-derive the model or say what it
       # was cut from. What this job must establish is IDENTITY, not semantics: the trio
-      # certificate beside each model (`<id>.lod.json`, ADR-0035) records the sha256 of both
-      # tracked artifacts as the door certified them, and the door itself — consumer contract,
+      # certificate beside each model (`<id>.lod.json`, ADR-0035) records the sha256 of each
+      # tracked artifact as the door certified it, and the door itself — consumer contract,
       # KTX2 derivation, full re-cut under the pinned Blender — runs post-hoc in CI whenever a
       # trio changes. Bytes that match the certificate are bytes the door passed; re-proving
       # semantics here linked the whole crate, ~20 min cold on EVERY tag, because a release bumps
@@ -139,19 +139,21 @@ jobs:
           fi
           printf 'asset: %s\n' "${stems[@]}"
           git lfs install --local
-          git lfs pull --include="$(IFS=,; echo "${stems[*]/%/.glb}"),$(IFS=,; echo "${stems[*]/%/.sim.glb}")"
+          git lfs pull --include="$(IFS=,; echo "${stems[*]/%/.glb}"),$(IFS=,; echo "${stems[*]/%/.sim.glb}"),$(IFS=,; echo "${stems[*]/%/.*.open.ktx2}")"
           python3 - "${stems[@]}" <<'PYEOF'
           import hashlib, json, sys
           failed = False
           for stem in sys.argv[1:]:
               cert = json.load(open(stem + ".lod.json"))
-              for suffix, key in ((".glb", "view_glb_sha"), (".sim.glb", "sim_glb_sha")):
+              recorded = {".glb": cert["view_glb_sha"], ".sim.glb": cert["sim_glb_sha"]}
+              recorded.update((f".{year}.open.ktx2", row["sha"]) for year, row in cert["open"].items())
+              for suffix, certified in recorded.items():
                   sha = hashlib.sha256(open(stem + suffix, "rb").read()).hexdigest()
-                  if sha != cert[key]:
-                      print(f"::error::{stem}{suffix} is {sha} but its certificate records {key} {cert[key]}")
+                  if sha != certified:
+                      print(f"::error::{stem}{suffix} is {sha} but its certificate records {certified}")
                       failed = True
                   else:
-                      print(f"identity: {stem}{suffix} == certificate {key}")
+                      print(f"identity: {stem}{suffix} is the certified one")
           sys.exit(1 if failed else 0)
           PYEOF
           for stem in "${stems[@]}"; do

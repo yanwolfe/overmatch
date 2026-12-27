@@ -256,10 +256,10 @@ jobs:
             --python .agents/blender/test_far_shapes.py
 
       # The derivation's laws, mutated one at a time on a real exported/baked pair; the door's own
-      # chain and its refusals; the trio the build assembles and takes apart; the finding shape; the
-      # coverage table; the prop build's laws over the tracked tree trio and its mutants, with
-      # generation under the pinned Blender; and the assets lane's own discovery
-      # and selection.
+      # chain and its refusals; the trio the build assembles and takes apart; the picture of the open
+      # sky against a box; the finding shape; the coverage table; the prop build's laws over the
+      # tracked tree trio and its mutants, with generation under the pinned Blender; and the assets
+      # lane's own discovery and selection.
       - name: The derivation, door and build suites
         if: steps.scope.outputs.affected == 'true'
         run: |
@@ -269,6 +269,7 @@ jobs:
           python3 scripts/tank/test_glb_ktx2.py
           sh scripts/tank/test_ktx2_cache.sh
           python3 scripts/tank/test_build.py
+          python3 scripts/tank/test_openness.py
           python3 scripts/tank/test_asset_door.py
           python3 scripts/prop/test_prop.py
           sh scripts/hooks/test_pushed_assets.sh

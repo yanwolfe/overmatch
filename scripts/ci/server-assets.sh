@@ -30,7 +30,8 @@
 #                                    it panics without it
 #
 # WHAT IS DELIBERATELY ABSENT, each proven client-only by the plugin that loads it: `<id>.glb`,
-# the 64 MB view artifact (kind::look::plugin, mounted only by the client roots);
+# the 64 MB view artifact, and `<id>.<year>.open.ktx2`, the shade a tank lies in (kind::look::plugin,
+# mounted only by the client roots);
 # `shell/shell.glb`, the main-gun round's model, loaded only by ballistics::view_plugin — the
 # server mounts ballistics::sim_plugin, which spawns a bare projectile and opens nothing; the
 # terrain KTX2 (behind `!windows.is_empty()`, and the server builds no primary window); the

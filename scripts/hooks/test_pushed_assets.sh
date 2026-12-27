@@ -70,13 +70,15 @@ git -C "$REPO" config user.email door@overmatch.test
 git -C "$REPO" config user.name  door
 git -C "$REPO" config commit.gpgsign false
 
-# BASE — one asset trio with the two artifacts the build publishes beside it, the shared material
-# library, and some code.
+# BASE — one asset trio with the artifacts the build publishes beside it, two years' pictures of the
+# open sky among them, the shared material library, and some code.
 write   assets/tiger_1/tiger_1.blend "tiger blend v1"
 write   assets/tiger_1/tiger_1.tank.ron "TankSheet(mass: 1.0)"
 write   assets/tiger_1/tiger_1.glb   "tiger model v1"
 write   assets/tiger_1/tiger_1.sim.glb "tiger sim v1"
 write   assets/tiger_1/tiger_1.lod.json "{}"
+write   assets/tiger_1/tiger_1.1942.open.ktx2 "tiger sky of 1942"
+write   assets/tiger_1/tiger_1.1944.open.ktx2 "tiger sky of 1944"
 write   assets/materials/materials.blend "material library v1"
 write   assets/materials/materials.ron "SubstanceRegistry()"
 write   src/bake.rs "// the consumer contract"
@@ -233,7 +235,7 @@ is "a revision predating any asset holds none" \
 is "the list is sorted, byte by byte" \
    "$(assets_trios "$TWO")" "$(assets_trios "$TWO" | LC_ALL=C sort)"
 
-is "a stem names the source trio and the two artifacts the build publishes, and nothing else" \
+is "a stem names the source trio and what the build publishes beside it, and nothing else" \
    "5" "$(git -C "$REPO" ls-tree -r --name-only "$TWO" | grep -c '^assets/panther/panther\.')"
 
 is "a tree is a trio whose sheet is a .tree.ron, one directory deeper" \
@@ -264,6 +266,12 @@ is "a trio whose spec sheet changed is selected" \
 
 is "a trio whose model changed is selected" \
    "assets/panther/panther" "$(changed_of assets/panther/panther.glb)"
+
+is "a trio one year's picture of which changed is selected" \
+   "assets/tiger_1/tiger_1" "$(changed_of assets/tiger_1/tiger_1.1944.open.ktx2)"
+
+is "a picture under another root is not the trio's" \
+   "" "$(changed_of vendor/assets/tiger_1/tiger_1.1944.open.ktx2)"
 
 is "a trio nothing of which changed is not selected" \
    "" "$(changed_of src/bake.rs)"
@@ -316,6 +324,8 @@ scripts/prop/build.py tree
 scripts/prop/gen_tree.py tree
 scripts/prop/test_prop.py tree
 assets/trees/species.ron tree
+src/kind/stance.rs tank
+src/track/contact/envelope.rs tank
 ROWS
 
 # EVERY SOURCE A BUILD DECLARES, READ OUT OF THE BUILD AND FED TO THE REAL PREDICATE. The one case
@@ -355,6 +365,7 @@ for path in \
     assets/maps/kalinovo/level.json \
     src/net.rs \
     src/lib.rs \
+    src/track/sim.rs \
     scripts/tank/test_asset_door.py \
     scripts/lod/test_refusals.py \
     assets/trees/fir_1/fir_1.tree.ron \

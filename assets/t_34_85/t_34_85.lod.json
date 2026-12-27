@@ -57,5 +57,99 @@
         }
       ]
     }
+  },
+  "open": {
+    "1944": {
+      "sha": "e60b45724faed850844fe48b040c720faf2961062f57827ff505e92f6c76a09e",
+      "sources": "bb04b404db3921ada67a7077d4db9da823ec1c27ba2bfbe008af869e53e62ba6",
+      "hull": {
+        "low_m": [
+          -1.65,
+          -0.15,
+          -3.191
+        ],
+        "cell_m": 0.05,
+        "cells": [
+          66,
+          42,
+          127
+        ],
+        "first_layer": 0
+      },
+      "turret": {
+        "low_m": [
+          -1.196,
+          -0.25,
+          -4.6905
+        ],
+        "cell_m": 0.05,
+        "cells": [
+          48,
+          31,
+          128
+        ],
+        "first_layer": 42
+      },
+      "ground": {
+        "low_m": [
+          -5.0,
+          -2.1,
+          -6.541
+        ],
+        "cell_m": 0.2,
+        "cells": [
+          50,
+          19,
+          66
+        ],
+        "first_layer": 73
+      }
+    },
+    "1945": {
+      "sha": "3ee7f741c94400ce3e4ba63edbba92fdaeca9ead79ef605abc87b3d74cbe5a3a",
+      "sources": "defdd57add4efbc6f80d93512cd1acc6cccb8dbd5bb334bd8920e2ef4287e15a",
+      "hull": {
+        "low_m": [
+          -1.65,
+          -0.15,
+          -3.247
+        ],
+        "cell_m": 0.05,
+        "cells": [
+          66,
+          42,
+          128
+        ],
+        "first_layer": 0
+      },
+      "turret": {
+        "low_m": [
+          -1.196,
+          -0.25,
+          -4.6905
+        ],
+        "cell_m": 0.05,
+        "cells": [
+          48,
+          31,
+          128
+        ],
+        "first_layer": 42
+      },
+      "ground": {
+        "low_m": [
+          -5.0,
+          -2.1,
+          -6.597
+        ],
+        "cell_m": 0.2,
+        "cells": [
+          50,
+          19,
+          66
+        ],
+        "first_layer": 73
+      }
+    }
   }
 }

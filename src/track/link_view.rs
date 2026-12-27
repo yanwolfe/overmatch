@@ -162,6 +162,7 @@ use crate::spec::ShoeSpec;
 use crate::view::{PlayerView, ViewError, ViewProfile};
 
 use super::contact::forces::{material_link, phase_decompose};
+use super::rig_geom::RigGeom;
 use super::side::{PerSide, Side};
 
 /// Mounted once per binary by the game's `view_plugin` or the sandbox's `link_view` adapter.
@@ -273,14 +274,11 @@ impl TrackShoes {
              `GltfConvertCoordinates::rotate_meshes` off, and without a `.meta` file beside it",
             crate::kind::folder_file(&kind.id().tank, certificate::TrioMember::View.suffix())
         );
-        // Pins cannot locate the shoe laterally. `RigGeom` measures its lateral bias from the box
-        // and the pin plane; at unit scale that difference is already in mesh units.
         let gear = kind.running_gear().geometry();
-        let pins = gear.model.pins;
         let shoes = Self {
             shoes,
             material: material.0.clone(),
-            frame: frames(pins.start, pins.end, gear.shoe_center_offset()),
+            frame: shoe_frames(gear),
         };
         super::belt_draw::certify(&shoes, gear.link_count, meshes);
         shoes
@@ -834,6 +832,15 @@ fn hide_bare_shoes(
 /// Reflection across the hull's lateral mid-plane — the ONE operation the left track differs by.
 fn mirror(v: Vec3) -> Vec3 {
     Vec3::new(-v.x, v.y, v.z)
+}
+
+/// Both sides' frames of the shoes `gear` was measured with.
+///
+/// Pins cannot locate the shoe laterally. [`RigGeom`] measures its lateral bias from the box and the
+/// pin plane; at unit scale that difference is already in mesh units.
+pub(super) fn shoe_frames(gear: &RigGeom) -> PerSide<LinkFrame> {
+    let pins = gear.model.pins;
+    frames(pins.start, pins.end, gear.shoe_center_offset())
 }
 
 /// Both sides' frames from the shoes' shared markers. `shoe_offset` is the shoe centre's outboard

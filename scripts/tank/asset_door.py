@@ -18,11 +18,11 @@ which the encoder cuts differently on different architectures (`compare`). It wr
 
 The third mode, `export`, is the same chain ending in a CERTIFIED CANDIDATE staged where the caller
 asks (`chain(..., stage_to=)`), and it has no command line. That is ADR 0035's one-entrance law
-made mechanical: a tank is three artifacts, and a program that replaced only `<id>.glb` left
-`<id>.sim.glb` and `<id>.lod.json` describing bytes that were no longer there. `scripts/tank/build.py`
-is the one writer — it drives this chain, appends the certified rung records and publishes all
-three as one staged set — so THIS FILE PUBLISHES NOTHING. The laws are unchanged and still stated
-here; only the side door is closed.
+made mechanical: a tank is several artifacts, and a program that replaced only `<id>.glb` left
+`<id>.sim.glb`, `<id>.lod.json` and the pictures of the open sky describing bytes that were no longer
+there. `scripts/tank/build.py` is the one writer — it drives this chain, appends the certified rung
+records and publishes them all as one staged set — so THIS FILE PUBLISHES NOTHING. The laws are
+unchanged and still stated here; only the side door is closed.
 
 THERE IS ONE ENTRANCE, and it is `build.py`. The GUI adapter
 (`.agents/blender/addons/overmatch_export.py`) saves the blend and runs `build.py build` as a
@@ -572,8 +572,8 @@ def derive(mode: str, raw: str, stem: str, spec: str, glb: str, root: str, work:
 
     `stage_to` IS WHERE THE CERTIFIED CANDIDATE GOES, and there is no other destination. Every check
     above has run; what has not happened is the replacement of the tracked model, which
-    `scripts/tank/build.py` owns — it appends the LOD rung records and publishes the three artifacts
-    as one staged set.
+    `scripts/tank/build.py` owns — it appends the LOD rung records and publishes every artifact as
+    one staged set.
     """
     run_stage("consumer (raw)", contract(registry, raw), root)
 
@@ -599,7 +599,7 @@ def derive(mode: str, raw: str, stem: str, spec: str, glb: str, root: str, work:
             Subject(SubjectKind.DOOR, "stage"),
             "the export chain was driven with no path to stage the certified candidate to",
             "call `chain(..., stage_to=<path>)` — publishing a tank is "
-            "`scripts/tank/build.py build`, which lands all three artifacts as one set",
+            "`scripts/tank/build.py build`, which lands every artifact as one set",
         )])
     shutil.move(baked, stage_to)
     print("door  ▸ stage: {} — {:.1f} MB, sha256 {}".format(

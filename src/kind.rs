@@ -36,6 +36,7 @@ use crate::track::running_gear::{Drivetrain, RunningGear};
 mod aim_chain;
 mod folders;
 pub(crate) mod look;
+pub(crate) mod stance;
 /// Every tank folder's sheet as `(id, text)`, in byte order of the id. Written by `build.rs`.
 mod index {
     include!(concat!(env!("OUT_DIR"), "/tank_sheets.rs"));
@@ -44,6 +45,7 @@ mod index {
 pub(crate) use folders::file as folder_file;
 use index::TANK_SHEETS;
 pub(crate) use look::{Look, Looks};
+pub use stance::stances;
 
 static FOLDER: Check = Check {
     id: "KIND.FOLDER",

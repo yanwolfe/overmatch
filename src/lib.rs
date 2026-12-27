@@ -122,6 +122,8 @@ mod keyed_map;
 /// A kind of tank: everything one tank folder says of one year, finished before play. Every tank carries its
 /// own (`.agents/docs/design/tank-kinds.md`).
 mod kind;
+/// How a tank stands at rest, for the build that works out how much sky it hides (`bin/asset_verify`).
+pub use kind::stances;
 /// How the player sees the guns being loaded: the reticle's arcs and seconds, the card of shells
 /// with the pile of ready ones, and the machine guns' belts.
 mod loading_hud;

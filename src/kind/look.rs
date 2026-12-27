@@ -17,7 +17,7 @@ use bevy::gltf::{Gltf, GltfMesh, GltfNode};
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
 
-use super::Kind;
+use super::{Kind, stance};
 use crate::assets::{PresentationLoads, required_loaded};
 use crate::battle_mode::Lineup;
 use crate::geometry_lod::Chains;
@@ -156,11 +156,14 @@ impl Looks {
 }
 
 impl Asked {
-    /// Check `kind`'s certificate, view glb and livery, then ask for the glb and its surfaces' maps.
+    /// Check `kind`'s certificate, view glb, picture of the open sky and livery, then ask for the glb
+    /// and its surfaces' maps.
     fn new(kind: &Kind, server: &AssetServer, loads: &mut PresentationLoads) -> Self {
         let (root, tank) = (crate::assets::asset_root(), &kind.id().tank);
         let certificate = certificate::load(&root, tank);
         certificate::verify_member(&certificate, &root, tank, TrioMember::View);
+        let sources = stance::sources(kind, &certificate);
+        certificate::verify_open(&certificate, &root, kind.id(), &sources);
         let file = super::folder_file(tank, TrioMember::View.suffix());
         let document = link_view::view_document(&file);
         link_view::verify_shoes(&document, &file, &kind.sheet().track.shoes);

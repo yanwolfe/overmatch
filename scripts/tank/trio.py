@@ -1,9 +1,11 @@
-"""The three artifacts of ADR 0035, as document surgery: what a build assembles and what a
-verification takes apart.
+"""The artifacts of ADR 0035, as document surgery: what a build assembles and what a verification
+takes apart.
 
-    <id>.glb       the view artifact — scene, textures, and every rung as an additional mesh record
-    <id>.sim.glb   the sim artifact — rung-0 triangles and material names, nothing else
-    <id>.lod.json  the certificate — four fields, nothing derivable
+    <id>.glb               the view artifact — scene, textures, and every rung as an additional mesh
+                           record
+    <id>.sim.glb           the sim artifact — rung-0 triangles and material names, nothing else
+    <id>.<year>.open.ktx2  one year's picture of the open sky (`openness.py`)
+    <id>.lod.json          the certificate, which names the others
 
 RUNG RECORDS ARE APPENDED, NEVER INTERLEAVED. Every rung mesh, accessor and bufferView lands after
 the last one the door wrote, so the door-owned prefix of the view glb keeps its indices, its
@@ -20,6 +22,7 @@ Stdlib and numpy only — no `bpy`, so every law here is testable without Blende
 from __future__ import annotations
 
 import copy
+import glob
 import hashlib
 import json
 import math
@@ -35,11 +38,12 @@ import measure  # noqa: E402
 
 #: The certificate's whole schema (ADR 0035). A field outside this set is a second answer to a
 #: question one of these already answers.
-CERTIFICATE_FIELDS = ("view_glb_sha", "sim_glb_sha", "mesh_count", "chains")
+CERTIFICATE_FIELDS = ("view_glb_sha", "sim_glb_sha", "mesh_count", "chains", "open")
 
 #: What a certificate is named, relative to the tracked model.
 CERTIFICATE_SUFFIX = ".lod.json"
 SIM_SUFFIX = ".sim.glb"
+PICTURE_SUFFIX = ".open.ktx2"
 
 #: What `scripts/tank/far_shapes.py` leaves beside its glbs for `build.py`: chain -> glb,
 #: deviation_mm, radius_m.
@@ -427,8 +431,9 @@ def chain_failures(name, chain):
     return failures
 
 
-def certificate(view_sha, sim_sha, mesh_count, chains):
-    """The four fields, in a fixed order, every chain row satisfying `chain_failures`."""
+def certificate(view_sha, sim_sha, mesh_count, chains, open_sky):
+    """The fields, in a fixed order, every chain row satisfying `chain_failures`. `open_sky` is each
+    year's row: its picture's `sha`, and what `openness.bake` and the game say of it."""
     ordered = {}
     for name in sorted(chains):
         rungs = chains[name]["rungs"]
@@ -448,6 +453,7 @@ def certificate(view_sha, sim_sha, mesh_count, chains):
         "sim_glb_sha": sim_sha,
         "mesh_count": mesh_count,
         "chains": ordered,
+        "open": {year: open_sky[year] for year in sorted(open_sky)},
     }
 
 
@@ -458,14 +464,14 @@ def certificate_bytes(cert):
     return (json.dumps(cert, indent=2, sort_keys=False, allow_nan=False) + "\n").encode()
 
 
-def coherence(cert, view_blob, sim_blob, source_mesh_count=None):
+def coherence(cert, view_blob, sim_blob, pictures, source_mesh_count=None):
     """Every claim the certificate makes about the bytes beside it, as a list of named failures.
 
     HASH-LOUD, and that is what makes the staged publish safe: binaries land first and the
     certificate last, so an interrupted publish leaves a certificate whose `view_glb_sha` names
     bytes that are no longer there, and this says so.
 
-    AND THE CERTIFICATE'S OWN BODY, which the hashes do not reach: they cover the two BINARIES, so
+    AND THE CERTIFICATE'S OWN BODY, which the hashes do not reach: they cover the BINARIES, so
     an edited `deviation_mm`, a ladder that descends, a radius that is not a number, or a chain key
     naming a primitive the scene does not hold all read as a certified trio. What is re-applied here
     is every CONSTRUCTIVE law — shape, ordering, key form, coverage — and none of the measurements:
@@ -477,7 +483,7 @@ def coherence(cert, view_blob, sim_blob, source_mesh_count=None):
     if missing:
         failures.append(f"the certificate has no {', '.join(missing)}")
     if extra:
-        failures.append(f"the certificate carries {', '.join(extra)}, which is not one of its four "
+        failures.append(f"the certificate carries {', '.join(extra)}, which is not one of its "
                         f"fields")
     if missing:
         return failures
@@ -488,6 +494,18 @@ def coherence(cert, view_blob, sim_blob, source_mesh_count=None):
             failures.append(
                 f"{field} is {cert[field]!r} and the {what} artifact hashes to {actual!r} — the "
                 f"trio is incoherent, which is what an interrupted publish looks like"
+            )
+    rows = cert["open"]
+    if not isinstance(rows, dict) or not all(isinstance(row, dict) for row in rows.values()):
+        failures.append("open is not an object of one object a year")
+        return failures
+    for year in sorted(set(rows) | set(pictures)):
+        recorded = rows[year].get("sha") if year in rows else None
+        actual = sha256_bytes(pictures[year]) if year in pictures else None
+        if recorded != actual:
+            failures.append(
+                f"the certificate records {recorded!r} for {year}'s picture of the open sky, and the "
+                f"one beside it hashes to {actual!r}"
             )
     if source_mesh_count is not None and cert["mesh_count"] != source_mesh_count:
         failures.append(
@@ -565,6 +583,18 @@ def paths(glb):
     return glb, stem + SIM_SUFFIX, stem + CERTIFICATE_SUFFIX
 
 
+def picture_path(glb, year):
+    """Where `year`'s picture of the open sky stands beside the tracked model."""
+    return f"{glb[:-len('.glb')]}.{year}{PICTURE_SUFFIX}"
+
+
+def picture_years(glb):
+    """The years a picture stands beside the tracked model for."""
+    before = len(picture_path(glb, "")) - len(PICTURE_SUFFIX)
+    held = glob.glob(picture_path(glob.escape(glb), "*"))
+    return sorted(path[before:-len(PICTURE_SUFFIX)] for path in held)
+
+
 def _land(path, blob):
     """One file at its tracked path, by a rename within its own directory."""
     directory = os.path.dirname(path) or "."
@@ -582,15 +612,21 @@ def _land(path, blob):
         raise
 
 
-def publish(glb, view_blob, sim_blob, cert, after_binaries=None):
-    """The trio, binaries first and the certificate last. Returns the three paths.
+def publish(glb, view_blob, sim_blob, pictures, cert, after_binaries=None):
+    """The trio and its `pictures` by year, binaries first and the certificate last; the picture of a
+    year the tank no longer has goes. Returns the trio's three paths.
 
-    `after_binaries` is called once both binaries have landed and before the certificate does — the
+    `after_binaries` is called once every binary has landed and before the certificate does — the
     seam an interruption test opens, and the only reason this parameter exists.
     """
     view_path, sim_path, cert_path = paths(glb)
     _land(view_path, view_blob)
     _land(sim_path, sim_blob)
+    for year in picture_years(glb):
+        if year not in pictures:
+            os.remove(picture_path(glb, year))
+    for year, picture in pictures.items():
+        _land(picture_path(glb, year), picture)
     if after_binaries is not None:
         after_binaries()
     _land(cert_path, certificate_bytes(cert))
