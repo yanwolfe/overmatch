@@ -286,10 +286,14 @@ fn update_toast(
 
 #[cfg(test)]
 mod tests {
-    use avian3d::collider_tree::ColliderTrees;
+    use avian3d::collider_tree::{ColliderTreeProxy, ColliderTrees};
+    use avian3d::prelude::{
+        Collider, ColliderAabb, CollisionLayers, LayerMask, Position, Rotation,
+    };
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
+    use crate::Layer;
     use crate::aim::CommittedAim;
     use crate::damage::KnockoutReason;
     use crate::firecontrol::{RangeTable, Ranging, lay::SightLine};
@@ -413,7 +417,8 @@ mod tests {
     /// a plate's corner for its origin; a ring on the mark, still, or turned the wrong way; a sign
     /// that stays over the mark that has reached it; a gun's mark at the bore's end, or from the
     /// muzzle; a gun behind the camera shown where its mirror image is, or left for right; a glass left
-    /// over the third-person view.
+    /// over the third-person view; a picked aim looked for on the mark's line, or a held one through the
+    /// view's middle.
     #[test]
     fn the_glass_is_laid_out_on_the_drawn_sight() {
         use crate::settings::UiScalePercent;
@@ -440,7 +445,7 @@ mod tests {
         .init_resource::<CommittedAim>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<Settings>()
-        // No collider, so every ray ends at the sky.
+        // No collider at first, so every ray ends at the sky.
         .init_resource::<ColliderTrees>()
         .add_systems(Startup, (spawn_glass, spawn_signs))
         .add_plugins((glass::plugin, mount_placement));
@@ -622,6 +627,43 @@ mod tests {
                 .unwrap_or_else(|| panic!("{case}: no gun among {shown:?}"));
             let out = (at - VIEWPORT.as_vec2() / 2.0).normalize();
             assert!(out.dot(side) > 0.95, "{case}: the gun is shown {out}");
+        }
+
+        // A wall that the view's middle passes over, and neither the gun nor its mark's line does. A
+        // picked aim is the sky past it, and the wall is in the way; a held one ends on the wall.
+        let world = app.world_mut();
+        let mark = sight.line(round.superelevation(world.resource::<Ranging>().range));
+        (world.resource_mut::<CommittedAim>()).set(tank, GUN + sight.lens() + mark * 300.0);
+        world.entity_mut(gun).insert(Transform::IDENTITY);
+        let place = Position(GUN + Vec3::new(0.0, 0.05 - 5.0, -50.0));
+        let size = Vec3::new(100.0, 10.0, 1.0);
+        let bounds = ColliderAabb::new(place.0, size / 2.0);
+        let wall = Collider::cuboid(size.x, size.y, size.z);
+        let layers = CollisionLayers::new([Layer::Terrain], LayerMask::ALL);
+        let wall = (world.spawn((place, Rotation::default(), wall, layers))).id();
+        world
+            .resource_mut::<ColliderTrees>()
+            .standalone_tree
+            .add_proxy(
+                bounds.into(),
+                ColliderTreeProxy {
+                    collider: wall,
+                    body: None,
+                    layers,
+                    flags: default(),
+                },
+            );
+        for (held, sign) in [(true, Sign::Solid), (false, Sign::Refused)] {
+            let mut mouse = (app.world_mut()).resource_mut::<ButtonInput<MouseButton>>();
+            if !held {
+                mouse.release(MouseButton::Right);
+            }
+            app.update();
+            let shown = shown(app.world_mut());
+            assert!(
+                shown.iter().any(|&(shown, _)| shown == sign),
+                "held {held}: no {sign:?} among {shown:?}"
+            );
         }
 
         app.world_mut().entity_mut(tank).insert(TankKnockedOut {

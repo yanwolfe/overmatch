@@ -125,26 +125,26 @@ fn standing(
     in_the_way(sight, place, meets).map_or(Gun::There, Gun::Blocked)
 }
 
-/// What first stands in the way of a round laid for `place`, well short of it.
-///
-/// The round's own arc is looked along. The bore dips into level ground far short of the aim when the
-/// hull rocks it by a tenth of a degree, and the straight line to a far place runs so low that it meets
-/// rises the round flies over (`gunner-sight.md` has the measure).
+/// What first stands in the way of a round laid for `place`, well short of it, along the round's own
+/// arc: `gunner-sight.md` says what the drawn bore and the straight line get wrong. The way starts at
+/// the gun's pivot, since a round is born where its bore leaves the tank (`shooting::birth`) and the
+/// muzzle may stand in or past the very wall that is aimed at.
 fn in_the_way(sight: &SightPose, place: Vec3, meets: impl Fn(Ray3d, f32) -> f32) -> Option<Vec3> {
     /// Resolution: the straight pieces that stand for the arc. DERIVED: at 700 m/s they lie at most
     /// 10 cm under it on the way to 1,000 m.
     const PIECES: u8 = 4;
 
-    let far = sight.muzzle.distance(place);
+    let pivot = Vec3::from(sight.gun.translation);
+    let far = pivot.distance(place);
     let on_the_way = |piece: u8| {
         let share = look::get().signs.blocked_share.0 * f32::from(piece) / f32::from(PIECES);
         let rise = sight.gunner.main.rise(far, share * far);
-        sight.muzzle.lerp(place, share) + Vec3::Y * rise
+        pivot.lerp(place, share) + Vec3::Y * rise
     };
     (0..PIECES).find_map(|piece| {
         let from = on_the_way(piece);
         let Ok((toward, length)) = Dir3::new_and_length(on_the_way(piece + 1) - from) else {
-            // The muzzle touches the place itself.
+            // The place is the pivot itself.
             return None;
         };
         let ray = Ray3d::new(from, toward);
@@ -687,8 +687,8 @@ pub(super) mod tests {
     /// The gun's mark is struck out by what stands between the muzzle and the place the player sees,
     /// and by nothing else, however the hull rocks the gun while it counts as laid: not by a plain,
     /// nor by a rise the round flies over, nor by what stands just before the place. Mutants: a ray
-    /// along the drawn bore; the straight line; the sky's place given a round's arc; a wall looked for
-    /// from the lens; the whole way looked along.
+    /// along the drawn bore; the straight line; the sky's place given a round's arc; a way from the
+    /// lens, or from a muzzle that is past the wall; the whole way looked along.
     #[test]
     fn only_what_stands_in_the_rounds_way_blocks_a_rocking_gun() {
         /// A wall across the way, `at` metres off and `top` high, from `left` metres on to the right.
@@ -731,12 +731,14 @@ pub(super) mod tests {
             _ => panic!("{case}: {gun:?} behind {wall:?}"),
         };
         let near = Wall {
-            at: 20.0,
+            at: 15.0,
             top: 4.0,
             left: WIDE,
         };
         // The lens sees past it.
         let beside = Wall { left: -0.3, ..near };
+        // The barrel is through it.
+        let through = Wall { at: 2.0, ..near };
 
         for rock in [-0.99, -0.3, 0.0, 0.3, 0.99].map(|share: f32| share * leaves.to_radians()) {
             for far in [100.0_f32, 1000.0] {
@@ -748,12 +750,13 @@ pub(super) mod tests {
                 assert_eq!(stands(laid, rock, None, None), Gun::There, "{case}, held");
                 blocked_by(near, stands(laid, rock, aim, Some(near)), &case);
                 blocked_by(beside, stands(laid, rock, None, Some(beside)), &case);
+                blocked_by(through, stands(laid, rock, aim, Some(through)), &case);
             }
 
             let laid = -(2.2_f32 / 100.0).atan();
             let share = signs.blocked_share.0;
             for (share, blocks) in [(0.99 * share, true), (1.01 * share, false)] {
-                // Over the muzzle's line there and under the eye's.
+                // Over the gun's line there and under the eye's.
                 let wall = Wall {
                     at: share * 100.0,
                     top: 5.0 * (1.0 - share),

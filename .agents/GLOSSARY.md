@@ -71,10 +71,6 @@ _Avoid_: aim point (the player's, before the sight is worked in)
 The line straight down the barrel (the muzzle's forward direction); shells depart along it.
 _Avoid_: gun line, muzzle direction
 
-**Bore point**:
-Where the **bore axis** first meets the ground, a wall or a tank. Short of the **aim point**, it blocks the gun, and the **aiming signs** strike the mark out there.
-_Avoid_: bore aim point
-
 **Target**:
 A designated thing to engage (a locked-on or selected enemy). Reserved for future designation; not yet implemented. Never use it for the commanded ground point — that is the aim point.
 _Avoid_: using "target" for the aim point

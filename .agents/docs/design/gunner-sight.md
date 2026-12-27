@@ -81,8 +81,8 @@ stands in the round's way to the aim, the mark is struck out there and dashes le
 
 In the way is what a round laid for the place the player sees would meet well short of it, whatever
 range is set. Two simpler lines strike the mark out falsely. The drawn bore rocks with the hull after a
-shot: over level ground a tenth of a degree ends it well short of an aim 300 m off (DERIVED, a muzzle
-2.2 m up). The straight line to the place holds still, but runs low: for 8 % of the places 500 to 900 m
+shot: over level ground a quarter of a degree ends it well short of an aim 300 m off, with 300 m set
+(DERIVED, a muzzle 2.2 m up). The straight line to the place holds still, but runs low: for 8 % of the places 500 to 900 m
 off that the camera sees it meets a rise the round flies over, the signs' arc for under 1 % (MEASURED
 on the shipped map's ground, 2,164 places).
 
