@@ -13,10 +13,10 @@ use bevy::prelude::*;
 use bevy_seedling::prelude::AudioSample;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
-use sha2::{Digest, Sha256};
 
 use super::output::RATE;
 use crate::assets::{PresentationLoads, asset_root, require_file};
+use crate::geometry_lod::certificate::sha256_file;
 use crate::provenance::from_shipped_str;
 use crate::unattended::Unattended;
 use crate::vfx::ViewRng;
@@ -177,12 +177,13 @@ fn required_of(
 /// past that nothing in it can be wrong.
 fn unpacked(root: &Path, sha256: &str) -> Vec<(String, Vec<u8>)> {
     let pack = require_file(root, PACK, FETCHED);
-    let found = format!("{:x}", Sha256::digest(&pack));
+    let path = root.join(PACK);
+    let found = sha256_file(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     assert!(
         found == sha256,
         "{}: {FETCHED}: these are another version's (sha256 {found}, and assets/sfx/clips.ron \
          registers {sha256}) — run scripts/sound-pack",
-        root.join(PACK).display()
+        path.display()
     );
     let made = "scripts/sound-pack writes an index, an empty line and the clips";
     let end = (pack.windows(2).position(|pair| pair == b"\n\n")).expect(made);
@@ -208,9 +209,10 @@ mod tests {
 
     /// A pack as the script writes it, and its sha256.
     fn packed(root: &ScratchDir, pack: &[u8]) -> String {
+        let path = root.dir.join(PACK);
         std::fs::create_dir_all(&root.dir).unwrap();
-        std::fs::write(root.dir.join(PACK), pack).unwrap();
-        format!("{:x}", Sha256::digest(pack))
+        std::fs::write(&path, pack).unwrap();
+        sha256_file(&path).unwrap()
     }
 
     /// Each clip comes out as it went in. A mutant that is off by a byte hands the decoder the end

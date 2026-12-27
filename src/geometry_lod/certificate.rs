@@ -223,7 +223,7 @@ pub(crate) fn verify_member(certificate: &Certificate, root: &Path, id: &str, me
 
 /// sha256 of a file, streamed — the artifacts run to tens of megabytes and never need to be
 /// resident to be fingerprinted.
-fn sha256_file(path: &Path) -> std::io::Result<String> {
+pub(crate) fn sha256_file(path: &Path) -> std::io::Result<String> {
     use std::io::Read;
 
     let mut file = std::fs::File::open(path)?;

@@ -694,10 +694,11 @@ fn shown_belt(part: BeltPart, belt: &Belt) -> Option<Shown<'static>> {
     let look = &look::get().bars;
     let left = belt.gate.rounds as f32 / belt.unit as f32;
     match part {
+        // The rim is a border: a node's background leaves its border out.
         BeltPart::Edge => Some(Shown::Edge(if belt.waits {
             amber(1.0)
         } else {
-            Color::NONE
+            Color::BLACK.with_alpha(look.rim.0)
         })),
         BeltPart::Rounds => Some(Shown::Bar {
             from: 0.0,
@@ -900,7 +901,7 @@ mod tests {
                 panic!("a bar always has its edge");
             };
             let case = format!("{rounds} rounds, {spare} to spare, ready at {cycled}, {rate:?}");
-            assert_eq!(edge != Color::NONE, waits, "{case}");
+            assert_eq!(edge == amber(1.0), waits, "{case}");
             let change = shown_belt(BeltPart::Change, &belt);
             assert_eq!(change.is_some(), changes, "{case}");
             let Some(Shown::Bar { from, to, .. }) = shown_belt(BeltPart::Rounds, &belt) else {

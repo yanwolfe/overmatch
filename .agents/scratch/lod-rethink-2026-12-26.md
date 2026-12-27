@@ -6,7 +6,7 @@
 
 **What will look different.** Hull, turret, gun and fittings are always drawn as built. Only road wheels and track shoes change, farther out (the distances are below), into plainer shapes built from the same measurements: fewer holes and grooves, never crumpled.
 
-**What it costs.** More work on distant tanks: an estimated half to two milliseconds a frame with thirty tanks in view. Measuring that comes first.
+**What it costs.** Measured on the M4 on the lowest setting: fourteen T-34s drawn as built add 0.7 milliseconds a frame when they stand near, and nothing that shows at 600 metres.
 
 **Decided by the owner, 2026-12-26,** after comparing both sides on `tmp/art/lod/index.html`: the tank's own model is never reduced; only wheels and track shoes get a plainer far form. The cost is measured before the build. (`detail.html` beside the page keeps every trial and control, for the builder.)
 
@@ -26,8 +26,17 @@
 **Measure first: the one open decision**
 
 0. Frame cost of full bodies. In a copy of the assets, delete every chain from `t_34_85.lod.json` except the road wheels' and `Link#0`: an absent chain draws the source (`src/geometry_lod/certificate.rs:19`), and nothing hashes the certificate. Run thirty T-34s (`OVERMATCH_PROBE_TANKS=30`) on an existing binary, LOW and HIGH, near and `OVERMATCH_PROBE_FAR`, A/B/B/A, and film a slow pan at 100-300 m: a night run.
-   - Expectation (DERIVED, weak): past 100 m a T-34 goes from 53k (LOW) or 69k (HIGH) triangles to 114-135k, so thirty add 1.3-2.5 M a pass: 0.5-2.0 ms at August's 0.4-0.8 ms per million on the M4 (READ). No GTX 1650 figure exists.
-   - Line: over 1 ms at p50 on LOW, or hulls sparkling more than today, means step 6; otherwise bodies never reduce. The expectation straddles it: the biggest risk.
+   - Result (MEASURED 2026-12-27, M4, visible window, 60 s a run, two runs an arm, p50; 28 tanks in view, of which 14 T-34s changed). Near is about 60 to 100 m from the eye. No GTX 1650 figure exists.
+
+     | | Reduced bodies | As built | Difference | Two runs of one arm differ by |
+     |---|---|---|---|---|
+     | LOW, near | 10.72 ms | 11.45 ms | +0.73 | 0.25 |
+     | LOW, 600 m | 8.10 ms | 8.07 ms | -0.03 | 0.12 |
+     | HIGH, near | 21.69 ms | 23.18 ms | +1.48 | 0.54 |
+     | HIGH, 600 m | 17.12 ms | 17.25 ms | +0.13 | 0.11 |
+
+     Were all thirty T-34s, LOW near would pay 1.0 to 2.1 ms (DERIVED, if the cost is linear).
+   - Line: over 1 ms at p50 on LOW, or hulls sparkling more than today, means step 6; otherwise bodies never reduce. Fourteen T-34s stay under it; thirty near ones would pass it. Step 6 starts at about 100 m, so it would not reach most of the near crowd, and at 600 m it has nothing to save.
 
 **Steps, each with its proof**
 
@@ -74,3 +83,21 @@ The gap between the two surfaces is MEASURED by the build; the distances are DER
 | Tiger I, track | 31.2 mm | 55 m | 41 m | 21 m | 16 m |
 
 At the 18 m orbit (READ, above) the player's own tank therefore wears far parts on LOW: the track of both tanks at 1080 lines, the T-34-85's at 1440, and the Tiger's wheels at either; the Tiger's wheels at 1080 lines on the other presets as well. Whether that shows is for the owner's eye.
+
+**What the far shapes save, and what a finer LOW would pay**
+
+MEASURED 2026-12-27: M4, LOW, hidden window, 60 s a run, mean of the runs' p50. The last two rows of the first table and all of the second are one build with both tanks' far shapes; the first two rows are an earlier build.
+
+| Crowd: 28 tanks, the nearest about 61 m from the eye | p50 |
+|---|---|
+| No far shape of either tank | 16.97 ms |
+| The T-34-85's far wheels and shoes | 15.44 ms |
+| Both tanks' (LOW as it is) | 14.01 ms |
+| Both, but the T-34-85's near track at every distance | 15.40 ms |
+
+| `lod_pixel_budget` on LOW | 2.0, as it is | 1.0 | Difference |
+|---|---|---|---|
+| The crowd | 14.01 ms | 14.08 ms | +0.07, inside the spread (0.17) |
+| Close: six tanks 30 to 36 m from the eye, two at 39 to 42 m | 10.99 ms | 11.80 ms | +0.81 (spreads 0.45 and 0.26) |
+
+At 1.0 LOW's switches move to twice the distance: at 1440 lines the T-34-85's track to 35 m and its wheel to 61 m, the Tiger's to 41 m and 18 m (DERIVED). The player's own tank then keeps its near track at the 18 m orbit. The price is about 0.1 ms for each tank within some 35 m (DERIVED, 0.81 over eight). A T-34-85 between 35 and 61 m pays for its wheels alone, about 0.07 ms (DERIVED from their triangles; neither scene has one there). Farther out nothing changes.

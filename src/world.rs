@@ -146,8 +146,9 @@ const SURFACE_ANISOTROPY: u16 = 8;
 
 /// How a surface image is addressed outside `0..1`. A surface pack TILES — bevy's default clamps,
 /// which would smear the first repeat of the pack across the whole map.
-/// A weight mask is STRETCHED over the world square exactly once, so it must clamp instead: with
-/// repeat addressing its opposite edges would bleed into each other at the map's border.
+/// An image STRETCHED over its place exactly once (a weight mask over the world square, the Garage's
+/// painted yard) must clamp instead: with repeat addressing its opposite edges would bleed into each
+/// other.
 #[derive(Clone, Copy)]
 pub(crate) enum MapTiling {
     Repeat,
@@ -196,18 +197,19 @@ fn ground_mask_image(
     image
 }
 
-/// Load a repeating map of the ground's, the constructions' or the tanks' surfaces, which the
-/// loading screen waits for ([`PresentationLoads`]): bevy draws nothing in a material that lacks an
-/// image, so without it the ground is not there, or a wall or a tank stands unseen.
+/// Load a map of a drawn surface, which the loading screen waits for ([`PresentationLoads`]): bevy
+/// draws nothing in a material that lacks an image, so without it the ground is not there, or a wall
+/// or a tank stands unseen.
 pub(crate) fn required_map(
     asset_server: &AssetServer,
     loads: &mut PresentationLoads,
     path: &str,
     encoding: MapEncoding,
+    tiling: MapTiling,
 ) -> Handle<Image> {
     use bevy::image::{ImageLoaderSettings, ImageSampler};
     let is_srgb = matches!(encoding, MapEncoding::Srgb);
-    let sampler = surface_sampler(MapTiling::Repeat);
+    let sampler = surface_sampler(tiling);
     let map = asset_server
         .load_builder()
         .with_settings(move |settings: &mut ImageLoaderSettings| {
@@ -288,8 +290,9 @@ pub(crate) fn spawn_environment(
             // The BASE ground surface pack (`terrain_surface`; Poly Haven, CC0, see the pack
             // folder's `cc.txt`), world-space tiled by the mesh's UVs at its authored metres.
             let base = &crate::terrain_surface::surface().base;
-            let mut load =
-                |path: &str, encoding| required_map(&asset_server, &mut loads, path, encoding);
+            let mut load = |path: &str, encoding| {
+                required_map(&asset_server, &mut loads, path, encoding, MapTiling::Repeat)
+            };
             use crate::terrain_surface::PackMap;
             let diffuse = load(&base.map_path(PackMap::Albedo), MapEncoding::Srgb);
             let normal = load(&base.map_path(PackMap::Normal), MapEncoding::Linear);
