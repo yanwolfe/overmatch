@@ -67,6 +67,24 @@ MEASURED = timed or counted today; DERIVED = worked out from such numbers; READ 
 - **Together 0.16 to 0.32 ms (GUESS) against a line of 0.20: missed more likely than met without a cut.** A GTX 1650 perhaps twice that (GUESS, nobody owns one).
 - **Cuts, in this order.** A: hull and turret plates skip the tank's record, because their rest frame already is the block's and the shader has the point in it (READ, `rest_row`, `tank_surface.wesl`). Nobody sees it. B: the ground takes the runner-up, fed from the same block. If still over: stop and ask the owner, line or look.
 
+### Timed, 28 December (step 0 below)
+
+One throwaway build on the M4 at LOW, all readers, arms switched every 2 s inside a run (MEASURED):
+
+| All contact over none | Runs | Added | Standard error |
+|---|---|---|---|
+| 8 tanks near, as planned | 3 | +0.19 ms | 0.07 |
+| the same, second round | 6 | +0.19 ms | 0.14 |
+| 28 tanks, as planned | 3 | −0.18 ms | 0.14 |
+| 8 tanks near, cut A | 3 | +0.48 ms | 0.15 |
+| 28 tanks, cut A | 3 | +0.07 ms | 0.10 |
+
+- **Near, both rounds together: 0.19 ms, between 0.07 and 0.31** (two standard errors, DERIVED). So neither under the line of 0.20 nor over it. Which reader pays is not known: the ground alone gave 0.03 in one round and 0.28 in the other.
+- **Cut A shows no gain** and is not taken on this evidence, though step 0 says to take it when undecided: it measured dearer, not cheaper.
+- **The Mac was not quiet.** Other programs ran beside both rounds, and memory was tight in most of the second. Pairs inside a run take out a slow drift, not a sudden one.
+- **What settles it:** the same build on a rented Linux machine with an NVIDIA T4, which times each pass on the card.
+- **Step 1, the bake, starts before that.** The way as planned, cut A and cut B all read the same block, so it is needed whatever the price says. Steps 2 and 3 wait for the price.
+
 ## For the builder
 
 **Table,** one `ShaderBuffer` of fixed size, about 140 KB (DERIVED), written after transforms and visibility settle. In a match something always moves, so it is made, compared, cloned and written whole every frame: 12 µs for the four passes (MEASURED, stand-in). The belts' page is as big. A write of the same size keeps the GPU buffer (READ, `bevy_render` 0.20.1 `storage.rs`). 64 x 64 cells would save 9 µs, but 12 % of open cells would name a far tank instead of 3 % (DERIVED), and the graphics card has less to spare.
