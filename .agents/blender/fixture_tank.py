@@ -10,7 +10,7 @@ Writes a whole asset under `<workdir>`, in the layout the door derives every pat
     assets/materials/materials.blend    the canonical substance library, linked from below
     assets/materials/materials.ron      its numeric half, which the consumer contract is handed
     assets/testbed/testbed.blend        the model: a hull, a collision proxy, two roadwheels on
-                                        their arms
+                                        their arms, and a textured track shoe
     assets/testbed/testbed.tank.ron     the spec sheet those nodes are declared in
     assets/testbed/testbed_*.png        one texture per colour role, so the chain has work to do
 
@@ -86,7 +86,7 @@ TankSpec(
                     rated_rpm: (2400.0, Derived("nominal engine design: the speed the gear speeds are quoted at")),
                     cylinders: (1, Derived("nominal engine design: one cylinder")),
                     fuel: (Petrol, Derived("nominal engine design: petrol")),
-                    exhaust: (notes_hz: ((40.0, 80.0, 160.0), Derived("nominal engine design: a pipe that rings at 40 Hz and its octaves")), silenced: (false, Derived("nominal engine design: an open pipe"))),
+                    exhaust: (notes_hz: ((40.0, 80.0, 160.0), Derived("nominal engine design: a pipe that rings at 40 Hz and its octaves")), silenced: (false, Derived("nominal engine design: an open pipe")), nodes: ["Engine"]),
                     torque_curve: ([(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)], Derived("nominal engine design: 1200 N m at the governor, less on either side")),
                     drag_fraction: (0.25, Derived("nominal engine design: motoring takes a quarter of peak torque mid-band")),
                     // Synthetic crank admission uses the delivered torque slope, including fuel cut.
@@ -198,7 +198,7 @@ def png(name, directory, colour):
 def painted(name, directory):
     """A material sampling one image per ROLE — colour, direction and scalar data — because the
     derivation derives its encoder flags from the slot and the roles must not collide. The normal
-    map is also what makes `D.TANGENTS` apply to this fixture's hull.
+    map is also what makes `D.TANGENTS` apply to this fixture's shoe.
     """
     material = bpy.data.materials.new(name)
     tree = material.node_tree
@@ -236,6 +236,7 @@ def write_library(path):
     donors = {bpy.data.materials.new(name) for name in SUBSTANCES}
     for material in donors:
         assert material.name in SUBSTANCES, "the donor was renamed to {}".format(material.name)
+        material.use_backface_culling = True
     os.makedirs(os.path.dirname(path), exist_ok=True)
     bpy.data.libraries.write(path, donors, fake_user=True)
     shutil.copyfile(
@@ -254,11 +255,11 @@ def link(path, name):
 
 
 def build(directory, library, defect):
-    """The tank blend: an art hull, a collision proxy, and a ballistic roadwheel per side on its arm."""
+    """The tank blend: an art hull, a collision proxy, a ballistic roadwheel per side on its arm, and
+    the shoe, the one drawn part that keeps a material and textures of its own."""
     purge()
     scene = bpy.context.window.scene
-    hull = place(scene, "Hull", cube("Hull", uv=True), (0.0, 0.0, 1.0),
-                 painted("Paint_Olive", directory))
+    hull = place(scene, "Hull", cube("Hull"), (0.0, 0.0, 1.0), link(library, "MildSteel"))
     place(scene, "Hull_Collider", cube("Hull_Collider"), (0.0, 0.0, 1.0),
           bpy.data.materials.new("Mat_Collider"))
     # An explicit actuator frame exercises the same Powered schema as shipped construction.
@@ -279,7 +280,8 @@ def build(directory, library, defect):
     for name, offset in (("Engine", -2.0), ("Transmission", -4.0)):
         place(scene, name, cube(name), (offset, 0.0, 0.0), link(library, "MildSteel"))
     # The shoe the sheet lists, on its two pin markers.
-    shoe = place(scene, "Link", cube("Link"), (6.0, 0.0, 0.0), bpy.data.materials.new("Mat_Link"))
+    shoe = place(scene, "Link", cube("Link", uv=True), (6.0, 0.0, 0.0),
+                 painted("Mat_Link", directory))
     for name, offset in (("Pin_Start", -0.5), ("Pin_End", 0.5)):
         marker = bpy.data.objects.new(name, None)
         marker.parent = shoe

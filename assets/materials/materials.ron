@@ -6,7 +6,8 @@
 // datablock NAME is the join key; this file owns every scalar (design doc §12: no numbers in
 // the model, §13.7: substance is authored per-plate, paint is a runtime livery).
 //
-// Every entry is one of three KINDS. `Hard(..)` is matter (ADR-0040): a layer of the §13 walk that
+// Every substance is one of three KINDS; a `Look(..)` (below) is none.
+// `Hard(..)` is matter (ADR-0040): a layer of the §13 walk that
 // resists the shell, is charged its spend and shadows the spall field. `Witness` is not matter: it
 // states no resistance (none, not zero), never enters the walk, and takes dose from what the hard
 // world sends through it — the shell's line at the ROUND's crew line rate (`wound`, a round file's
@@ -111,7 +112,7 @@
 //     its declared factor is `MildSteel`'s class, so moving a part here changes nothing ballistic
 //     until a law reads the facts. Still NOT `Cast`: that is armour-grade.
 //   - `TrackSteel`: cast track-link steel, the Hadfield manganese class (ASSUMED; no source states
-//     a given vehicle's track alloy). Worn by no mesh yet: the track links draw through their own
+//     a given vehicle's track alloy). Worn by spare shoes; the laid track draws through its own
 //     belt material. A tank sheet's `track.substance` names it: its friction is the track's side
 //     of every pair, the belt on the ground or a piece, and its bump stops and side plates.
 //   - `EngineBlock` = 150: homogenized box — grey cast iron ~0.4x RHA, ~30-40% metal fraction
@@ -120,9 +121,12 @@
 //     the substance for now (denser gear mass — split only if the sandbox ever cares).
 //
 // `visual` = the key of this material's look in the view's shared visual library (`visuals.ron`
-// beside this file), which also decides whether the livery's paint goes on it. Every hard row names
-// one, and many rows share one: cast armour and cast machinery steel both look like cast steel. The
-// server parses it as a key and nothing more. Design: `.agents/docs/design/tank-surfaces.md`.
+// beside this file), which also decides whether the livery's paint goes on it. Every hard row and
+// look names one, and many rows share one: cast armour and cast machinery steel both look like cast
+// steel. The server parses it as a key and nothing more. Design: `.agents/docs/design/tank-surfaces.md`.
+//
+// `Look(matter, visual)` = a material that differs from another only to the eye. Rounds, the bake
+// and the x-ray read it as the hard row `matter`, name and id; with `None` it is ordinary art to them.
 //
 // `decor: true` = a part the tank sheet declares no volume may wear it: what fenders, stowage, tools
 // and spare parts are made of. Rounds pass through such a part, so a row that only means armour, a
@@ -777,5 +781,15 @@
                     composition")),
             )),
         ),
+        "BluedSteel": Look(matter: Some("GunSteel"), visual: "blued_steel"),
+        "BurntSteel": Look(matter: Some("MildSteel"), visual: "burnt_steel"),
+        "CoatedSteel": Look(matter: Some("MildSteel"), visual: "coated_steel"),
+        "ToolSteel": Look(matter: Some("MildSteel"), visual: "tool_steel"),
+        "BareWood": Look(matter: Some("Wood"), visual: "bare_wood"),
+        "DarkenedSteel": Look(matter: None, visual: "darkened_steel"),
+        "WireRope": Look(matter: None, visual: "wire_rope"),
+        "RubberedCloth": Look(matter: None, visual: "rubbered_cloth"),
+        "Glass": Look(matter: None, visual: "glass"),
+        "DarkOpening": Look(matter: None, visual: "dark_opening"),
     },
 )

@@ -53,7 +53,7 @@ Prefer the written number to a sagged scan: our roof stands at its written heigh
 
 - One named value per size at the top, with its label.
 - Real plates: closed solids of true thickness that meet at their joints. The game reads thickness from the shape.
-- Armour wears a substance linked from `assets/materials/materials.blend`; the sheet's list is what makes it armour. A painted show part wears linked `MildSteel` too, because the livery paints by material name. Other show parts wear local materials.
+- Armour wears a substance linked from `assets/materials/materials.blend`; the sheet's list is what makes it armour. Every show part wears a linked material too: `MildSteel` where it is painted, else the look it has (`BareWood`, `WireRope`, `Glass`; the list is in `materials.ron`). Only collision and shadow proxies and the track shoes keep a local one. A part is closed, and its material culls back faces.
 - Split parts where the game needs it: by plate, by substance, and by what moves. An object is wholly armour or wholly show. Pivots are empties on the true axis.
 - Name each part for what it is. The tank's `.tank.ron` takes its names from the model, never the model from the sheet.
 - Scale 1, no rotation, no modifiers. Repeated parts share one mesh. Many small show objects rather than one ornate one: a single ornate mesh once took most of an hour-long build (READ).
@@ -85,9 +85,10 @@ A cast turret has no planes to compute. The owner's eye and hands shape it, in t
 
 **Add to the model:**
 
-- `Center_Of_Mass`, every shoe the track repeats, once each, and `Link_Box`, the space a shoe fills on the belt: a direct child of the listed shoe it stands about, wherever that shoe is kept, or the game refuses the model. The code fixes these two names and `Hull`; the sheet's `track.shoes` names each shoe and its two pin markers, in belt order. One belt is one mesh in one draw, so the shoes share one material and the same vertex attributes, each is one primitive, and their pins stand at one place in every shoe's own frame. The door refuses a file with no packed image; tyres in `Rubber` bring some.
+- `Center_Of_Mass`, every shoe the track repeats, once each, and `Link_Box`, the space a shoe fills on the belt: a direct child of the listed shoe it stands about, wherever that shoe is kept, or the game refuses the model. The code fixes these two names and `Hull`; the sheet's `track.shoes` names each shoe and its two pin markers, in belt order. One belt is one mesh in one draw, so the shoes share one material and the same vertex attributes, each is one primitive, and their pins stand at one place in every shoe's own frame. The door refuses a file with no packed image: the track shoe's own texture is the one it needs (the T-34-85's is one flat colour).
 - A box for each crew station, engine, transmission and ammunition rack, clear of the armour, of each other, and of the gun through its elevation and recoil. Boxes that turn with the turret pass over those in the hull.
 - Collision outlines for hull and turret, and the barrel's shadow: a few closed convex pieces each.
+- A piece of bare wood is a part of its own, or shares one only with pieces that lie the same way: the game draws the grain along the part's longest side.
 - One UV layer on every mesh, painted or not: the far shapes are measured only on parts that have one.
 - A far shape for each road wheel and each track shoe, the parts that repeat most; the rest is drawn as built at every distance. See below.
 - A `Dimensions` text saying where the added parts sit and why.
@@ -108,6 +109,7 @@ The T-34-85's wheel has 1,362 triangles for 6,060, its shoes 40 and 20 for 900 a
 - Measure again whatever the sheet or its comments take from the old body: both inertia boxes, the moment about the ring, the pin plane, sprocket and idler radii, `first_shoe_rad`, tread radius and spans, bore lengths, the angle the idler asks of a link. Pivots and wheel stations are read from the model itself.
 - `roadwheels` names each wheel's node and the arm it swings on. The arm's origin stands on its pivot in the hull; only its height and its place fore and aft count. The game refuses an arm that ends inside the travel its springs ask for, and neighbours that come level in it.
 - `first_shoe_rad` is the angle on the resting sprocket that lands on the middle of the first shoe the sheet lists; where unlike shoes alternate, a place one tooth away lands on another shoe. A tooth that enters a shoe's window seats there, so its tip is the angle. A roller that drives a horn does not seat: it touches the horn's flank, off the horn's middle. Where only every second shoe has a horn, take the angle at which the roller just clears it. Where the sheet lists one shoe for a track that alternates two, every drawn shoe has a horn and no angle may clear; take the one that cuts least and call it a StandIn.
+- `exhaust.nodes` names the part each exhaust's gas leaves by. The engine is heard from there, so each such part keeps its origin at itself; the game refuses one whose origin is the model's.
 - Where the model and a manual disagree, the sheet keeps the manual's number.
 
 **Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`; never edit those. It compiles the game's checks, so it needs a machine that may compile. Before that, run `tools/tank-modelling/shells.py` on an exported `.glb`: it needs no compiler and finds the shapes that pass through themselves, which the game refuses at load. The Tiger's upper side plate did, by 2 mm, and every test that loads the Tiger failed (MEASURED).
@@ -119,7 +121,7 @@ Done once, with the Tiger. The present model is one more source to measure, and 
 | Must stay | Changes, and must be redone |
 |---|---|
 | The fixed names of step 8, and every node name the sheet uses for something that turns | The three products. The certificate holds hashes of the old model, so it is written anew with them, never carried over |
-| Linked substances on armour; the textured materials of show parts that stay | The sheet's numbers that step 8 has measured again, and the comments that quote them |
+| Linked materials on every part; the track shoes' own | The sheet's numbers that step 8 has measured again, and the comments that quote them |
 | Credits in `cc.txt` for whatever is still used | Pivots and wheel stations, where a source says otherwise |
 
 - Crew, engine, gearbox and ammunition boxes may come over from the old model until the inside is made. Move them with the hull or the turret and cut them back where the measured hull is smaller.

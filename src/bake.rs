@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
 use crate::kind::Kind;
-use crate::spec::{NodeReference, NodeRole, TankSpec, Trigger};
+use crate::spec::{NodeReference, NodeRole, TankSpec};
 use crate::substances::{Matter, SubstanceRegistry};
 use crate::tank::{Barrel, DeckStop, Overtopped, Tank, TrackSide, rig_world_pose};
 use crate::track::transmission::TransmissionParams;
@@ -50,7 +50,7 @@ static L2_ROLE_COHERENCE: Check = Check {
     law: "a mesh is either wholly a substance solid or wholly art; a substance solid wears matter, \
           never an unworn substance; a declared collider is not armour and carries usable mesh data; \
           every declared component is a ballistic node, and a roadwheel station is one or holds \
-          a declared hard volume beneath it",
+          a declared hard volume beneath it; an exhaust has a place of its own",
 };
 static L2_WITNESS_ROLE: Check = Check {
     id: "L2.WITNESS_ROLE",
@@ -166,11 +166,11 @@ pub(crate) struct MeshGeometry {
     pub positions: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
     /// The substance this primitive wears, resolved here once: `Some` iff the primitive belongs to a
-    /// declared armour node and its glTF material name is a key in the global substance registry
+    /// declared armour node and its glTF material has matter in the global substance registry
     /// (`assets/materials/materials.ron`). `None` = not a ballistic primitive — a collision-proxy
-    /// hull, or a decor primitive that was never captured at all. Per PRIMITIVE, not per node, because glTF splits a mesh by material
-    /// and §13.7 authors a mixed-substance part as one object holding one closed shell per
-    /// substance region (the Tiger road wheel: `MildSteel` bodies + `Rubber` rims in one object).
+    /// hull, or a decor primitive that was never captured at all. Per PRIMITIVE, not per node,
+    /// because glTF splits a mesh by material and §13.7 authors a mixed-substance part as one object
+    /// holding one closed shell per substance region (the Tiger road wheel: `MildSteel` bodies + `Rubber` rims in one object).
     pub substance: Option<PrimitiveSubstance>,
     /// What [`manifold_gate`] proved about this primitive, and the identities it proved it with.
     /// `None` for a non-substance primitive, which is not armour and is never walked.
@@ -206,7 +206,8 @@ pub(crate) struct ShellCertificate {
 /// does a string lookup per query.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PrimitiveSubstance {
-    /// The material datablock name — the join key to `materials.ron` (§12: identity, never parsed).
+    /// Its name in `materials.ron`: of the material the primitive wears, or of that look's matter
+    /// (§12: identity, never parsed).
     pub name: String,
     /// The substance's identity in the registry it was resolved against.
     pub id: crate::substances::SubstanceId,
@@ -454,19 +455,15 @@ fn classify<'p>(
 ) -> Option<Result<PrimitiveSubstance, &'p str>> {
     // An unnamed material is no registry key, so it names no substance.
     let material = primitive.material().name()?;
-    // Not a substance ⇒ ordinary art. The registry's `Unknown` arm IS the classifier; the error case
-    // is a name that only LOOKS like a substance, which `L1.SUBSTANCE_IDENTITY` refuses at the
-    // source (a `.001` duplicate means the material-library link drifted from LINKED to appended,
-    // and only the .blend can tell a linked datablock from a copy of one).
-    let substance = registry.get(material).ok()?;
+    // A name that only looks like a substance (a `.001` duplicate) is `L1.SUBSTANCE_IDENTITY`'s to
+    // refuse: only the .blend can tell a linked datablock from a copy of one.
+    let (name, substance) = registry.matter_of(material)?;
     let Some(matter) = substance.matter() else {
         return Some(Err(material));
     };
     Some(Ok(PrimitiveSubstance {
-        name: material.to_owned(),
-        id: registry
-            .id(material)
-            .expect("a key the registry just resolved has an id in it"),
+        name: name.to_owned(),
+        id: registry.id(name).expect("a row has an id"),
         matter,
     }))
 }
@@ -998,18 +995,19 @@ fn verify_asset_in_policy(glb: &Path, registry: Option<&Path>) -> Vec<Finding> {
     }
 }
 
-/// **The canon file.** The two lists the `.blend` source pass may not maintain for itself, read
+/// **The canon file.** The lists the `.blend` source pass may not maintain for itself, read
 /// off the canonical Rust definitions and handed across the language boundary as one JSON document,
 /// with the sheet's [`TankSpec::validate`] verdict:
 ///
 /// ```json
 /// {"node_references": [{"field": "volumes", "node": "Hull_Front"}], "spec_validates": true,
-///  "substance_keys": ["Cast"]}
+///  "material_names": ["Cast"], "own_material_nodes": ["Hull_Collider"]}
 /// ```
 ///
 /// `node_references` is [`TankSpec::node_references`] — so a spec field added later reaches
-/// `L1.SPEC_REFERENCES` without Python learning its name — and `substance_keys` is the registry
-/// [`classify`] looks substances up in. Both are already ordered by their producers.
+/// `L1.SPEC_REFERENCES` without Python learning its name — and `material_names` is every
+/// name the registry [`classify`] reads declares. A drawn node wears one of them, but for the
+/// [`TankSpec::own_material_nodes`]. All are ordered by their producers.
 ///
 /// The document is also everything the tank build's source pass reads of the sheet, in place of
 /// the sheet's bytes: a field it omits reaches no artifact byte, so its edits never move what
@@ -1047,10 +1045,12 @@ fn canon_lists_in_policy(
         .into_iter()
         .map(|reference| serde_json::json!({"field": reference.field, "node": reference.node}))
         .collect();
+    let own_material_nodes: BTreeSet<&str> = spec.own_material_nodes().collect();
     Ok(serde_json::json!({
         "node_references": references,
         "spec_validates": spec.validate().is_ok(),
-        "substance_keys": registry_at(registry)?.keys(),
+        "material_names": registry_at(registry)?.material_names(),
+        "own_material_nodes": own_material_nodes,
     })
     .to_string())
 }
@@ -1288,9 +1288,7 @@ fn deck_stop(
     let Some(gunner) = &spec.gunner else {
         return Ok(None); // Unarmed tooling sheets have no gun.
     };
-    let main = (spec.weapons.values())
-        .find(|weapon| weapon.trigger == Trigger::Primary)
-        .expect("the sheet's validate() pairs a gunner with a Primary weapon");
+    let main = spec.main_gun();
     let Some(barrel) = &main.barrel else {
         return Ok(None);
     };
@@ -1480,20 +1478,20 @@ impl MeshCapture<'_> {
             .filter_map(|primitive| primitive.material().name())
             .collect();
         for material in materials {
-            match self.registry.get(material) {
-                Ok(substance) if substance.decor() => {
-                    decor.insert(name.to_owned());
-                }
-                Ok(_) => findings.push(Finding::new(
-                    &L2_UNDECLARED_SUBSTANCE,
-                    Subject::node(name),
-                    format!("wears `{material}` and is not in the sheet's `volumes`"),
-                    "give it a material that is no substance or a decor one (`decor: true` in \
-                     assets/materials/materials.ron), or declare the node in `volumes`",
-                )),
-                // Not a registry key: ordinary art.
-                Err(_) => {}
+            let Some((matter, substance)) = self.registry.matter_of(material) else {
+                continue; // ordinary art
+            };
+            if substance.decor() {
+                decor.insert(name.to_owned());
+                continue;
             }
+            findings.push(Finding::new(
+                &L2_UNDECLARED_SUBSTANCE,
+                Subject::node(name),
+                format!("wears `{material}`, of `{matter}`, and is not in the sheet's `volumes`"),
+                "give it a material made of nothing or of a decor substance (`decor: true` in \
+                 assets/materials/materials.ron), or declare the node in `volumes`",
+            ));
         }
     }
 
@@ -1736,6 +1734,10 @@ fn declared_roles_resolve(
             // Armour is drawn geometry that casts its own shadow; a node that is both would be
             // silenced and stood in for by itself.
             NodeRole::ShadowProxy if ballistic => Some("it is declared armour".to_string()),
+            // The engine is heard from its origin.
+            NodeRole::Exhaust if node.root_position == Vec3::ZERO => {
+                Some("its origin is the model's, not at the exhaust".to_string())
+            }
             _ => None,
         };
         if let Some(evidence) = refusal.filter(|_| !refused_at_capture.contains(name)) {
@@ -1743,8 +1745,8 @@ fn declared_roles_resolve(
                 &L2_ROLE_COHERENCE,
                 Subject::node(&node.name).element(format!("declared {role:?}")),
                 evidence,
-                "give the node the geometry its declared role needs, or declare the role on the \
-                 node that has it",
+                "give the node the geometry or the origin its declared role needs, or declare the \
+                 role on the node that has it",
             ));
         }
         // `rig_world_pose` composes rigidly — position and rotation only — so a scale anywhere on
@@ -1999,10 +2001,9 @@ mod tests {
     use crate::geometry_lod::certificate::{TrioMember, member_path};
     use fixture::{CLOSED, Node, Primitive, boxed, pierced, solid};
 
-    /// A registry substance, and a material name that is not one. Which two does not matter — what
-    /// matters is that the registry names a substance and nothing else.
+    /// A registry substance, and a material made of none. Which two does not matter.
     const SUBSTANCE: &str = "RHA";
-    const ART: &str = "Mat_Decor";
+    const ART: &str = "Glass";
 
     const REGISTRY_FIXTURE: &str = r#"SubstanceRegistry(substances: {"Cheese": Hard(resistance: Reference, visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))),
                 debris_half_angle_deg: (26.2, Fixture("fixture")),
@@ -2808,19 +2809,29 @@ mod tests {
                 ("weapons[\"Main\"].muzzle", "Muzzle"),
                 ("weapons[\"Main\"].barrel", "Recoil"),
                 ("turret.node", "Turret_Yaw"),
+                (
+                    "track.powertrain.transmission.engine.exhaust.nodes",
+                    "Exhaust"
+                ),
             ]
         );
 
-        let keys: Vec<&str> = document["substance_keys"]
+        let keys: Vec<&str> = document["material_names"]
             .as_array()
-            .expect("substance_keys is an array")
+            .expect("material_names is an array")
             .iter()
             .map(|key| key.as_str().expect("a key is a string"))
             .collect();
-        assert_eq!(keys, SubstanceRegistry::shipped().keys());
+        assert_eq!(keys, SubstanceRegistry::shipped().material_names());
         assert!(
             keys.contains(&SUBSTANCE),
             "the vocabulary is the registry's"
+        );
+        let own = document["own_material_nodes"].as_array();
+        let own = own.expect("own_material_nodes is an array");
+        assert!(
+            own.contains(&"Proxy".into()),
+            "a proxy keeps its own material"
         );
 
         assert_eq!(document["spec_validates"], serde_json::json!(true));
@@ -3168,12 +3179,33 @@ mod tests {
         assert_eq!(findings[0].subject.name, "Shield");
     }
 
+    /// L2.ROLE_COHERENCE — an exporter that applies transforms leaves every origin at the model's,
+    /// and the engine would sound from the tank's middle. The mutant takes any node for an exhaust.
+    #[test]
+    fn an_exhaust_without_a_place_of_its_own_is_refused() {
+        let (nodes, spec) = sound_vehicle();
+        let at_the_hull = spec.replace("nodes: [\"Exhaust\"]", "nodes: [\"Hull\"]");
+        assert_ne!(at_the_hull, spec);
+        let findings = verify("exhaust-at-the-hull", &nodes, &at_the_hull);
+        let report = render(&findings);
+        assert_eq!(refusals(&findings), ["L2.ROLE_COHERENCE"], "{report}");
+        assert_eq!(findings[0].subject.name, "Hull");
+    }
+
     /// L2.UNDECLARED_SUBSTANCE — a part drawn in armour or as a crew box and left out of the sheet
     /// is refused by name; a round would pass through it unseen. The mutant takes it for decor.
     #[test]
     fn a_part_in_armour_or_a_crew_box_the_sheet_leaves_out_is_refused() {
         let (_, spec) = sound_vehicle();
-        for material in [SUBSTANCE, "Flesh"] {
+        let registry = SubstanceRegistry::shipped();
+        // A look of armour or gun steel is that to a round, which no part outside the sheet may be.
+        let look = (registry.material_names().into_iter())
+            .find(|name| {
+                (registry.matter_of(name))
+                    .is_some_and(|(matter, substance)| matter != *name && !substance.decor())
+            })
+            .expect("the shipped registry has a look of matter that is no decor");
+        for material in [SUBSTANCE, "Flesh", look] {
             let left_out = Node::new("Left_Out")
                 .child_of("Hull")
                 .holding(solid(material, [0.0, 3.0, 0.0]));
@@ -3234,6 +3266,34 @@ mod tests {
             render(&findings)
         );
         assert_eq!(findings[0].subject.name, "Plate");
+    }
+
+    /// A volume drawn in a look is captured as the look's matter, name and id: the walk, the x-ray
+    /// and the hit feedback look the substance up by them, and a look is none. The mutant that keeps
+    /// the material's own name fails here, and in play stops the game at spawn.
+    #[test]
+    fn a_volume_in_a_look_is_captured_as_its_matter() {
+        let registry = SubstanceRegistry::shipped();
+        let names = registry.material_names();
+        let (look, matter) = (names.into_iter())
+            .find_map(|name| Some((name, registry.matter_of(name)?.0)).filter(|(a, b)| a != b))
+            .expect("the shipped registry has a look with matter");
+        let captured = |material: &str| {
+            let (mut nodes, spec) = sound_vehicle();
+            nodes[1] = Node::new("Plate")
+                .child_of("Hull")
+                .holding(solid(material, [0.0, 0.0, 0.0]));
+            let asset = fixture::write(&format!("look-{material}"), &nodes, &spec);
+            let geometry = certify_asset(&asset.glb, &spec, &registry)
+                .unwrap_or_else(|findings| panic!("{}", render(&findings)))
+                .geometry;
+            let plate = &geometry.nodes[geometry.by_name["Plate"]];
+            let substance = plate.primitives[0].substance.as_ref();
+            substance.expect("a volume wears a substance").clone()
+        };
+        let (drawn, made_of) = (captured(look), captured(matter));
+        assert_eq!((&*drawn.name, drawn.id), (matter, made_of.id));
+        assert_eq!(drawn.matter, made_of.matter);
     }
 
     /// L2.PRIMITIVE_FORM — what the sim reads has to be there, and has to be triangles.

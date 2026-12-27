@@ -2,8 +2,10 @@
 
 use std::sync::LazyLock;
 
+use bevy_seedling::prelude::SpatialBasicNode;
 use serde::Deserialize;
 
+use super::graph::placed;
 use super::output::RATE;
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::sight::SightMode;
@@ -104,6 +106,11 @@ pub(super) struct Spits {
 }
 
 impl EngineMix {
+    /// An engine, and the gearbox behind it, in the world.
+    pub(super) fn placed(&self) -> SpatialBasicNode {
+        placed(self.near_m.0, self.far_falls.0)
+    }
+
     /// The first number the law cannot take, and why. Its numbers are divided by, raised to powers
     /// and played, so each is above 0.
     fn refused(&self) -> Option<String> {
@@ -138,9 +145,6 @@ impl EngineMix {
             ("bangs.rise_s", bangs.rise_s),
             ("bangs.uneven", bangs.uneven),
             ("torn.level", torn.level),
-            ("pipes_ring", pipes_ring.0[0]),
-            ("pipes_ring", pipes_ring.0[1]),
-            ("pipes_ring", pipes_ring.0[2]),
         ];
         let others = [
             ("load_follows_s", load_follows_s.0),
@@ -163,8 +167,9 @@ impl EngineMix {
             ("near_m", near_m.0),
             ("far_falls", far_falls.0),
         ];
-        let numbers = (pairs.iter())
-            .flat_map(|&(field, (one, other))| [(field, one), (field, other)])
+        let numbers = (pairs.into_iter())
+            .chain(pipes_ring.0.map(|ring| ("pipes_ring", ring)))
+            .flat_map(|(field, (one, other))| [(field, one), (field, other)])
             .chain(others);
         for (field, number) in numbers {
             if !(number.is_finite() && number > 0.0) {
@@ -183,6 +188,7 @@ impl EngineMix {
             ("spits.under_burn", spits.under_burn),
             ("spits.chance", spits.chance),
             ("bangs.cylinders_differ", bangs.cylinders_differ),
+            ("torn.silenced", torn.silenced),
             (
                 "bangs.uneven, with what pulling_strays adds to it",
                 bangs.uneven.0.max(bangs.uneven.1) * (1.0 + bangs.pulling_strays),
@@ -227,14 +233,18 @@ pub(super) struct Piece {
     level: f32,
     grows: f32,
     deepens: f32,
-    wanders: f32,
+    pub(super) wanders: f32,
 }
 
 impl Piece {
-    fn sounds(&self) -> bool {
-        (self.level.is_finite() && self.level >= 0.0)
+    pub(super) fn refused(&self) -> Option<&'static str> {
+        let sounds = (self.level.is_finite() && self.level >= 0.0)
             && (self.grows.is_finite() && self.deepens.is_finite())
-            && (0.0..1.0).contains(&self.wanders)
+            && (0.0..1.0).contains(&self.wanders);
+        (!sounds).then_some(
+            "`level` is an amplitude of at least 0, `grows` and `deepens` are powers, and \
+             `wanders` is a share under 1",
+        )
     }
 
     /// Amplitude, at `size`.
@@ -262,14 +272,14 @@ pub(super) struct SmallSpeakers {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Seats {
-    hatch: Sourced<Seat>,
+    outside: Sourced<Seat>,
     inside: Sourced<Seat>,
 }
 
 impl Seats {
     pub(super) fn of(&self, view: SightMode) -> &Seat {
         match view {
-            SightMode::ThirdPerson => &self.hatch.0,
+            SightMode::ThirdPerson => &self.outside.0,
             SightMode::Gunner => &self.inside.0,
         }
     }
@@ -287,6 +297,7 @@ pub(super) struct Seat {
     pub breech: (f32, f32),
     pub case: (f32, f32),
     pub gear_change: (f32, f32),
+    pub loader: (f32, f32),
     pub exhaust: (f32, f32),
     pub engine: (f32, f32),
     pub weight: (f32, f32),
@@ -306,12 +317,20 @@ impl Seat {
                 self.breech,
                 self.case,
                 self.gear_change,
+                self.loader,
                 self.exhaust,
                 self.engine,
                 self.weight,
             ]
             .iter()
             .all(|(db, hz)| db.is_finite() && hz.is_finite() && *hz > 0.0)
+    }
+}
+
+impl GunMix {
+    /// A gun, and what is done at it, in the world.
+    pub(super) fn placed(&self) -> SpatialBasicNode {
+        placed(self.near_m.0, self.far_falls.0)
     }
 }
 
@@ -425,14 +444,13 @@ impl Mix {
             ("gun.passing", gun.passing.0),
             ("engine.gear_change", self.engine.gear_change.0),
         ];
-        if let Some((piece, _)) = pieces.iter().find(|(_, piece)| !piece.sounds()) {
-            return Some(format!(
-                "{piece}: `level` is an amplitude of at least 0, `grows` and `deepens` are \
-                 powers, and `wanders` is a share under 1"
-            ));
+        if let Some(wrong) =
+            (pieces.iter()).find_map(|(name, piece)| Some(format!("{name}: {}", piece.refused()?)))
+        {
+            return Some(wrong);
         }
         for (seat, through) in [
-            ("hatch", &self.seats.hatch.0),
+            ("outside", &self.seats.outside.0),
             ("inside", &self.seats.inside.0),
         ] {
             if !through.lets_sound_through() {
@@ -492,7 +510,8 @@ mod tests {
             }),
             ("engine.spits.chance", |mix| mix.engine.spits.0.chance = 1.5),
             ("engine.bangs.uneven", |mix| {
-                mix.engine.bangs.0.uneven.0 = 0.8
+                let bangs = &mut mix.engine.bangs.0;
+                bangs.uneven.0 = 1.1 / (1.0 + bangs.pulling_strays)
             }),
             ("ear.ring_notes_hz", |mix| {
                 mix.ear.ring_notes_hz.0[2].0 = 30_000

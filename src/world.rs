@@ -167,6 +167,8 @@ pub(crate) fn surface_sampler(tiling: MapTiling) -> bevy::image::ImageSamplerDes
     let mut sampler = ImageSamplerDescriptor {
         address_mode_u: address_mode,
         address_mode_v: address_mode,
+        // The third direction of the tank surface's noise; a flat map has none.
+        address_mode_w: address_mode,
         ..ImageSamplerDescriptor::default()
     };
     // Sets the three filters to Linear as well — wgpu REQUIRES that for anisotropy > 1.

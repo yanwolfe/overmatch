@@ -1,4 +1,5 @@
-//! The Garage: the start screen's room, and the tank a player brings to a match, which stands in it.
+//! The Garage: the start screen's room, and the tank a player brings to a match, which stands in it,
+//! with the shells they chose for it.
 //!
 //! The pick ([`Garage`]) is the client's alone until it connects, kept between runs in [`FILE`]. The
 //! room ([`plugin`]) is the view of it on a client with a window: [`building`] stands the walls and
@@ -7,6 +8,7 @@
 //! screen's colours of what it sees. The screen's controls are the matchmaker's (`net::matchmaking`).
 //! The design: `.agents/scratch/garage-room-2026-12-26.md`.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
@@ -14,6 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::battle_mode::Lineup;
 use crate::kind::Kind;
+use crate::spec::TankSpec;
+use crate::tank::shell_load::{LoadFault, ShellLoad};
 
 mod building;
 mod curve;
@@ -34,7 +38,10 @@ pub(crate) use yard::{RainMaterial, YardMaterial};
 pub(crate) const FILE: &str = "garage.ron";
 
 const NOT_FIELDED: &str = "Your saved tank is not in this version.";
-const UNREADABLE: &str = "Your saved tank could not be read.";
+const UNREADABLE: &str = "Your saved tank and shells could not be read.";
+const NOT_KEPT: &str = "Your tank and shells could not be saved. They hold until you quit.";
+const SHELLS_DO_NOT_FIT: &str =
+    "Your saved shells no longer fit this tank. It takes its usual load.";
 
 /// The room, for [`Flow::Lobby`](crate::flow::Flow). Mounted beside `kind::look::plugin`, whose looks
 /// the stand shows, by the matchmaking client alone: a direct client's own screen covers the window
@@ -55,15 +62,35 @@ pub(crate) fn plugin(app: &mut App) {
 #[derive(Serialize, Deserialize)]
 struct Written {
     tank: String,
+    /// By a tank's folder; one left out takes its usual load. A tank of another version keeps its
+    /// shells here until that version is played again.
+    #[serde(default)]
+    shells: BTreeMap<String, NamedLoad>,
 }
 
-/// Holds a tank of the app's [`Lineup`].
+/// A [`ShellLoad`] as a file keeps it, each count under its round's key, so it means the same when a
+/// sheet lists its rounds in another order.
+type NamedLoad = BTreeMap<String, u16>;
+
+/// Holds a tank of the app's [`Lineup`] and a load that fits it.
 #[derive(Resource)]
 pub(crate) struct Garage {
     tank: Kind,
+    shells: ShellLoad,
+    /// What the player chose for each tank, as the file keeps it.
+    chosen: BTreeMap<String, NamedLoad>,
+    /// Whether `chosen` has changed since the file was written.
+    unsaved: bool,
     /// Where a pick is kept; `None` for a scripted client and without a settings directory.
     file: Option<PathBuf>,
     notice: Option<&'static str>,
+}
+
+/// One shell of a kind more, or one fewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShellStep {
+    Fewer,
+    More,
 }
 
 /// To the tank before or after in the lineup.
@@ -78,20 +105,31 @@ impl Garage {
     /// used gets the first too: they read why ([`Garage::notice`]), and the file stays as it is
     /// until their next pick.
     pub(crate) fn kept(file: Option<PathBuf>, lineup: &Lineup) -> Self {
-        let last = file.as_deref().map(|file| (file, last_pick(file, lineup)));
-        let (last, notice) = match last {
-            None => (None, None),
-            Some((_, Ok(last))) => (last, None),
-            Some((file, Err(fault))) => {
-                warn!("garage: {} is not used: {fault}", file.display());
-                (None, Some(fault.notice()))
+        let mut garage = Self::of(lineup.deal(0).share());
+        let mut unused = None;
+        match file.as_deref().map(last_choice) {
+            None | Some(Ok(None)) => {}
+            Some(Ok(Some(Written { tank, shells }))) => {
+                garage.chosen = shells;
+                match fielded(Some(&tank), lineup) {
+                    Ok(tank) => garage.tank = tank,
+                    Err(fault) => {
+                        warn!("garage: the saved tank is not used: {fault}");
+                        unused = Some(NOT_FIELDED);
+                    }
+                }
             }
-        };
-        Self {
-            tank: last.unwrap_or_else(|| lineup.deal(0).share()),
-            file,
-            notice,
+            Some(Err(fault)) => {
+                warn!("garage: {FILE} is not used: {fault}");
+                unused = Some(UNREADABLE);
+            }
         }
+        garage.file = file;
+        garage.load();
+        // The screen has one line: a tank that is not theirs comes before shells that do not fit,
+        // which the log has too.
+        garage.notice = unused.or(garage.notice);
+        garage
     }
 
     /// The tank a scripted client brings: the one its script names by folder, so a run says what it
@@ -102,7 +140,10 @@ impl Garage {
 
     pub(crate) fn of(tank: Kind) -> Self {
         Self {
+            shells: ShellLoad::usual(tank.sheet()),
             tank,
+            chosen: BTreeMap::new(),
+            unsaved: false,
             file: None,
             notice: None,
         }
@@ -112,8 +153,13 @@ impl Garage {
         &self.tank
     }
 
-    /// Why the player's saved tank is not the one they bring, until they pick. The start screen shows
-    /// it; a client on a direct link passes that screen by, and its player reads it in the log.
+    /// What the tank takes along.
+    pub(crate) fn shells(&self) -> &ShellLoad {
+        &self.shells
+    }
+
+    /// What went wrong with the player's file, until they choose again. The start screen shows it; a
+    /// client on a direct link passes that screen by, and its player reads it in the log.
     pub(crate) fn notice(&self) -> Option<&'static str> {
         self.notice
     }
@@ -135,30 +181,103 @@ impl Garage {
     /// Bring `tank`, one of the lineup's, and keep it.
     pub(crate) fn pick(&mut self, tank: &Kind) {
         self.tank = tank.share();
-        self.notice = None;
+        self.load();
+        self.save();
+    }
+
+    /// The shells the player chose for the tank, or its usual ones: when they chose none, and when
+    /// their choice does not fit it, which they are told.
+    fn load(&mut self) {
+        let sheet = self.tank.sheet();
+        let chosen = self.chosen.get(self.tank.id());
+        (self.shells, self.notice) = match chosen.map(|named| of_names(named, sheet)) {
+            None => (ShellLoad::usual(sheet), None),
+            Some(Ok(shells)) => (shells, None),
+            Some(Err(fault)) => {
+                warn!("garage: the shells kept for {}: {fault}", self.tank.id());
+                (ShellLoad::usual(sheet), Some(SHELLS_DO_NOT_FIT))
+            }
+        };
+    }
+
+    /// Take one shell more or fewer of the kind `kind`, by its place in the load. One fewer than none
+    /// is none.
+    pub(crate) fn change_shells(&mut self, kind: usize, step: ShellStep) -> Result<(), LoadFault> {
+        let count = self.shells.counts()[kind];
+        let count = match step {
+            ShellStep::Fewer => count.saturating_sub(1),
+            ShellStep::More => count.saturating_add(1),
+        };
+        let sheet = self.tank.sheet();
+        let shells = self.shells.with(kind, count, sheet)?;
+        if shells == ShellLoad::usual(sheet) {
+            // No choice to outlive a change of the sheet.
+            self.usual_shells();
+            return Ok(());
+        }
+        let named = names(&shells, sheet);
+        self.chosen.insert(self.tank.id().to_owned(), named);
+        (self.shells, self.unsaved, self.notice) = (shells, true, None);
+        Ok(())
+    }
+
+    /// Forget the choice of shells for the tank.
+    pub(crate) fn usual_shells(&mut self) {
+        self.chosen.remove(self.tank.id());
+        self.load();
+        self.unsaved = true;
+    }
+
+    /// Write the choice of shells to the player's file, if it has changed.
+    pub(crate) fn keep_shells(&mut self) {
+        if self.unsaved {
+            self.save();
+        }
+    }
+
+    fn save(&mut self) {
         let written = Written {
             tank: self.tank.id().to_owned(),
+            shells: self.chosen.clone(),
         };
+        // A failed write is said once, not tried again each frame.
+        self.unsaved = false;
         if let Err(error) = crate::settings::save(self.file.as_deref(), &written) {
             warn!(
-                "garage: {} is picked for this run alone: {error}",
+                "garage: {} and its shells are picked for this run alone: {error}",
                 written.tank
             );
+            // A pick may have said already that it could not use the shells kept for the tank.
+            self.notice.get_or_insert(NOT_KEPT);
         }
     }
 }
 
-/// The tank `file` names; `None` for a new player, who has none.
-fn last_pick(file: &Path, lineup: &Lineup) -> Result<Option<Kind>, KeptFault> {
-    let text = match std::fs::read_to_string(file) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(KeptFault::Read(error)),
-    };
-    let Written { tank } = ron::de::from_str(&text).map_err(KeptFault::Parse)?;
-    fielded(Some(&tank), lineup)
-        .map(Some)
-        .map_err(KeptFault::NotFielded)
+fn names(load: &ShellLoad, sheet: &TankSpec) -> NamedLoad {
+    let kinds = sheet.main_gun().stowage().iter();
+    kinds
+        .map(|stowed| stowed.round.clone())
+        .zip(load.counts().iter().copied())
+        .collect()
+}
+
+/// The load `named` is, if the tank's rounds are the ones it names and its places take them.
+fn of_names(named: &NamedLoad, sheet: &TankSpec) -> Result<ShellLoad, LoadFault> {
+    let kinds = sheet.main_gun().stowage();
+    let counts: Option<Vec<u16>> = (kinds.iter())
+        .map(|stowed| named.get(&stowed.round).copied())
+        .collect();
+    let counts = counts.filter(|counts| counts.len() == named.len());
+    ShellLoad::admit(counts.ok_or(LoadFault::OtherKinds)?, sheet)
+}
+
+/// What `file` keeps; `None` for a new player, who has none.
+fn last_choice(file: &Path) -> Result<Option<Written>, KeptFault> {
+    match std::fs::read_to_string(file) {
+        Ok(text) => ron::de::from_str(&text).map(Some).map_err(KeptFault::Parse),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(KeptFault::Read(error)),
+    }
 }
 
 /// The lineup's tank in the folder `id`.
@@ -172,22 +291,11 @@ fn fielded(id: Option<&str>, lineup: &Lineup) -> Result<Kind, NotFielded> {
         })
 }
 
-/// Why the player's file gives no tank.
+/// Why the player's file says nothing.
 #[derive(Debug)]
 enum KeptFault {
     Read(std::io::Error),
     Parse(ron::error::SpannedError),
-    NotFielded(NotFielded),
-}
-
-impl KeptFault {
-    /// What the player reads.
-    fn notice(&self) -> &'static str {
-        match self {
-            Self::Read(_) | Self::Parse(_) => UNREADABLE,
-            Self::NotFielded(_) => NOT_FIELDED,
-        }
-    }
 }
 
 impl std::fmt::Display for KeptFault {
@@ -195,7 +303,6 @@ impl std::fmt::Display for KeptFault {
         match self {
             Self::Read(error) => error.fmt(f),
             Self::Parse(error) => error.fmt(f),
-            Self::NotFielded(error) => error.fmt(f),
         }
     }
 }
@@ -247,13 +354,17 @@ mod tests {
     }
 
     /// A player whose file cannot be used still starts, reads why, and loses nothing until they
-    /// pick. A start that stopped, said nothing or wrote over the file would break one of the three.
-    /// Fixtures: a tank of no folder, a file cut short, a file that names none.
+    /// pick, nor the shells of a tank from another version after it. A start that stopped, said
+    /// nothing or wrote over the file would break one of the three. Fixtures: a tank of no folder, a
+    /// file cut short, a file that names none.
     #[test]
     fn a_file_that_cannot_be_used_is_said_and_left_until_the_next_pick() {
         let lineup = Lineup::of_every_shipped_kind();
         for (nth, (written, notice)) in [
-            ("(tank: \"no_such_tank\")", NOT_FIELDED),
+            (
+                "(tank: \"no_such_tank\", shells: {\"no_such_tank\": {\"no_such_round\": 1}})",
+                NOT_FIELDED,
+            ),
             ("(tank: ", UNREADABLE),
             ("()", UNREADABLE),
         ]
@@ -272,6 +383,100 @@ mod tests {
             assert_eq!(garage.notice(), None, "{written}");
             let next_start = Garage::kept(Some(file), &lineup);
             assert_eq!(next_start.tank().id(), garage.tank().id());
+            let shells = |text| ron::de::from_str(text).map(|Written { shells, .. }| shells);
+            assert_eq!(next_start.chosen, shells(written).unwrap_or_default());
+        }
+    }
+
+    /// The shells a player chose for a tank are there again after another tank and after a restart,
+    /// and the way back to the usual load is as lasting. Lost with a swap, or written over by the
+    /// next tank's, the choice would have to be made before every Battle.
+    #[test]
+    fn each_tank_keeps_its_shells_through_a_swap_and_a_restart() {
+        let scratch = ScratchDir::new("garage-shells");
+        let file = Some(scratch.dir.join(FILE));
+        let lineup = Lineup::of_every_shipped_kind();
+        let mut garage = Garage::kept(file.clone(), &lineup);
+        let mut chosen = Vec::new();
+        for _ in lineup.kinds() {
+            let usual = garage.shells().clone();
+            assert_eq!(usual, ShellLoad::usual(garage.tank().sheet()));
+            garage.change_shells(0, ShellStep::Fewer).unwrap();
+            garage.keep_shells();
+            assert_ne!(garage.shells(), &usual);
+            chosen.push((
+                garage.tank().id().to_owned(),
+                garage.shells().clone(),
+                usual,
+            ));
+            garage.step(Step::Next, &lineup);
+        }
+        let mut next_start = Garage::kept(file.clone(), &lineup);
+        for (id, shells, usual) in &chosen {
+            assert_eq!(next_start.tank().id(), id);
+            assert_eq!((next_start.shells(), next_start.notice()), (shells, None));
+            next_start.change_shells(0, ShellStep::More).unwrap();
+            next_start.keep_shells();
+            let kept = Garage::kept(file.clone(), &lineup);
+            assert_eq!(kept.shells(), usual, "{id}");
+            assert!(
+                !kept.chosen.contains_key(id),
+                "{id}: the usual load is no choice"
+            );
+            next_start.step(Step::Next, &lineup);
+        }
+    }
+
+    /// A choice that will not outlive the run is said on the screen; from the log alone, the player
+    /// would learn it at the next start.
+    #[test]
+    fn a_choice_that_cannot_be_saved_is_said() {
+        // It has no file, as without a settings directory.
+        let mut garage = Garage::of(crate::kind::fixture().share());
+        garage.change_shells(0, ShellStep::Fewer).unwrap();
+        garage.keep_shells();
+        assert_eq!(garage.notice(), Some(NOT_KEPT));
+    }
+
+    /// Kept shells that no longer fit their tank give way to its usual load, and the player reads so
+    /// each time they pick that tank, until they choose again; what they chose for another tank
+    /// stays. A load trimmed or replaced without a word would send them out with shells they did not
+    /// choose. Fixtures: more shells than any tank has places, a round that is not the tank's.
+    #[test]
+    fn shells_that_no_longer_fit_give_way_to_the_usual_ones_and_it_is_said() {
+        let lineup = Lineup::of_every_shipped_kind();
+        let [first, other] = [0, 1].map(|nth| lineup.deal(nth).share());
+        let with = |tank: &Kind, round: &str, count| {
+            let mut named = names(&ShellLoad::usual(tank.sheet()), tank.sheet());
+            named.insert(round.to_owned(), count);
+            named
+        };
+        let round = |tank: &Kind| tank.sheet().main_gun().stowage()[0].round.clone();
+        let kept = with(&other, &round(&other), 1);
+        let misfits = [(round(&first), u16::MAX), ("no_such_round".into(), 1)];
+        for (nth, (round, count)) in misfits.into_iter().enumerate() {
+            let scratch = ScratchDir::new(&format!("garage-misfit-{nth}"));
+            let file = scratch.dir.join(FILE);
+            let written = Written {
+                tank: first.id().to_owned(),
+                shells: BTreeMap::from([
+                    (first.id().to_owned(), with(&first, &round, count)),
+                    (other.id().to_owned(), kept.clone()),
+                ]),
+            };
+            crate::settings::save(Some(&file), &written).unwrap();
+            let mut garage = Garage::kept(Some(file.clone()), &lineup);
+            for _ in 0..2 {
+                assert_eq!(garage.notice(), Some(SHELLS_DO_NOT_FIT));
+                assert_eq!(garage.shells(), &ShellLoad::usual(first.sheet()));
+                garage.pick(&other);
+                assert_eq!((garage.shells().counts()[0], garage.notice()), (1, None));
+                garage.pick(&first);
+            }
+            garage.change_shells(0, ShellStep::Fewer).unwrap();
+            garage.keep_shells();
+            assert_eq!(garage.notice(), None);
+            assert_eq!(Garage::kept(Some(file), &lineup).shells(), garage.shells());
         }
     }
 }

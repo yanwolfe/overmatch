@@ -147,8 +147,8 @@ impl Drop for Asset {
 /// Write one synthetic asset: the nodes as a glb, and `spec` as its sibling sheet.
 ///
 /// `id` names the directory and both files, so the door's mechanical `<id>.glb` →
-/// `<id>.tank.ron` sibling rule is what the tests exercise. The shoe [`spec_with`] lists and the arms
-/// of its two roadwheels are in every model, so a test states only the nodes its own law is about.
+/// `<id>.tank.ron` sibling rule is what the tests exercise. The shoe [`spec_with`] lists, the arms
+/// of its two roadwheels and its exhaust are in every model, so a test states only the nodes its own law is about.
 pub(crate) fn write(id: &str, nodes: &[Node], spec: &str) -> Asset {
     static WRITTEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let directory = std::env::temp_dir().join(format!(
@@ -162,6 +162,7 @@ pub(crate) fn write(id: &str, nodes: &[Node], spec: &str) -> Asset {
     let shared = [
         Node::new("Arm_0"),
         Node::new("Arm_1"),
+        Node::new("Exhaust").at([0.0, 1.0, 3.0]),
         Node::new("Shoe"),
         Node::new("Shoe_Start").child_of("Shoe"),
         Node::new("Shoe_End").child_of("Shoe"),
@@ -258,7 +259,7 @@ TankSpec(
                     rated_rpm: (2400.0, Fixture(\"fixture gear-speed anchor\")),
                     cylinders: (1, Fixture(\"fixture cylinders\")),
                     fuel: (Petrol, Fixture(\"fixture fuel\")),
-                    exhaust: (notes_hz: ((40.0, 80.0, 160.0), Fixture(\"fixture pipes\")), silenced: (false, Fixture(\"fixture pipes\"))),
+                    exhaust: (notes_hz: ((40.0, 80.0, 160.0), Fixture(\"fixture pipes\")), silenced: (false, Fixture(\"fixture pipes\")), nodes: [\"Exhaust\"]),
                     torque_curve: ([(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)], Fixture(\"fixture curve\")),
                     drag_fraction: (0.25, Fixture(\"fixture motoring drag\")),
                     inertia_kgm2: (4.0, Fixture(\"fixture crank\")),

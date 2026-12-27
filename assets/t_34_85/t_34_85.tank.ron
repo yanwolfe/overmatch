@@ -71,6 +71,7 @@ TankSpec(
                     exhaust: (
                         notes_hz: ((46.0, 92.0, 215.0), Unknown("no pipe measured; its length and the heat of the gas in it, or a recording beside a V-2-34, would settle them")),
                         silenced: (false, Unknown("no manual page read: two short bare pipes through the stern plate, as in photographs; a parts list would settle it")),
+                        nodes: ["Exhaust_Pipe_L", "Exhaust_Pipe_R"],
                     ),
                     torque_curve: ([(1150.0, 2157.0), (1800.0, 1951.0)], Derived("1949 manual p. 20: 220 kg m at 1,100 to 1,200 rpm; 500 metric hp at 1,800 rpm. No point below the peak was read, so the peak holds to idle")),
                     drag_fraction: (0.25, Unknown("no motoring curve read; the other vehicle's share of peak torque. A motoring curve would settle it")),
@@ -275,7 +276,8 @@ TankSpec(
                 stowage: [
                     (round: "85mm_AP", count: (14, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 14 armour-piercing of 55"))),
                     // The same load's 5 sub-calibre rounds are left out: no page read gives their numbers.
-                    (round: "85mm_HE", count: (36, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 36 high-explosive of 55"))),
+                    (round: "85mm_HE", count: (36, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 36 high-explosive of 55")),
+                        most: (50, Unknown("the 55 places less the five laid out for the shorter sub-calibre round: 857 mm whole against 947, from an excerpt of one ordnance handbook; a second source for the lengths and the room at those five places would settle it"))),
                 ],
                 places: [
                     // The turret's rear rack, 12, and its right wall, 4: both turn with it.
@@ -326,6 +328,7 @@ TankSpec(
     belts: (
         round: "7.9mm_AP",
         unit: (63, Derived("1,890 cartridges in 30 magazines, 1949 manual p. 17")),
+        held_in: (Drum, Derived("what the same page calls magazines")),
         spare: (28, Derived("the 30 magazines less the one on each gun")),
         tracer_every: (5, Unknown("ASSUMED: one round in five; settled by a cited loading order")),
     ),

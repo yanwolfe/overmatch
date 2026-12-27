@@ -175,12 +175,14 @@ impl Asked {
         let document = link_view::view_document(&file);
         link_view::verify_shoes(&document, &file, &kind.sheet().track.shoes);
         tank_surface::verify_rest_document(&document, &file, kind.sheet());
+        let livery = Livery::load(id);
+        livery.verify_parts(&document, &file);
         Self {
             kind: kind.share(),
             glb: server.load(&file),
             file,
             certificate,
-            livery: Livery::load(id),
+            livery,
             visuals: tank_surface::worn_visuals(&document),
             look: None,
         }

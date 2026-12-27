@@ -9,7 +9,7 @@
         pitch: ((true_to: 0.8, reaches: 1.2), StandIn("recordings made near a governor, which there are none of: up to `true_to` of the highest one's revs the pitch is the crank's own, and past it climbs more gently, to `reaches` at the governor. The bangs follow it by choice, to stay one sound with the recordings")),
         dies_between: ((0.15, 0.7), Taste("an engine running down, by shares of its idling revs: it starts to fade at the second and is silent at the first")),
         load_follows_s: (0.07, Taste("how fast the sound follows what the engine burns")),
-        torque_nm: (2000.0, Unit("the peak torque of an engine of size 1")),
+        torque_nm: (2000.0, Unit("the peak torque of an engine of size 1: a round figure between the two tanks' 1,850 and 2,157, the engines the mix was judged by")),
         size_grows: (0.5, Taste("a stronger engine is louder: its level grows as its size to this power")),
         revs_level: ((0.3, 1.0), Taste("how loud the recordings are at the idling revs and at the governed")),
         notes: ((growls: (3.1, 7.0), level: (0.5, 0.88), bright_from_hz: 900.0, bright: (0.53, 1.6)), Taste("the engine's notes: under load they are driven into a growl, and what lies above `bright_from_hz` comes up")),
@@ -19,8 +19,8 @@
         torn: ((level: (0.03, 0.51), grows: 2.0, silenced: 0.5, from_hz: 350.0, to_hz: 2700.0), Taste("the torn air at the mouth of the exhaust: the load makes it louder, as its power `grows`, and a silencer leaves `silenced` of it")),
         spits: ((under_burn: 0.04, chance: 0.1, level: 7.0, for_s: 1.6), Taste("an engine that spits: with its throttle shut, the share of its bangs that go off in the pipe instead, how much louder those are, and how long until what the pipe held is gone")),
         weight_drives: (1.2, Taste("the deepest note of the bangs, driven, under the player's own engine")),
-        near_m: (12.0, Taste("others' engines: how near one grows no louder")),
-        far_falls: (0.8, Taste("others' engines: the level falls as distance to this power. The 1.0 of the open air would leave most of a battle unheard")),
+        near_m: (12.0, Taste("an engine and its gearbox: how near they grow no louder")),
+        far_falls: (0.8, Taste("the same: the level falls as distance to this power. The 1.0 of the open air would leave most of a battle unheard")),
         // Level and pitch as a gun's piece has them, and its size is the seconds the change takes.
         gear_change: ((level: 0.9, grows: 0.5, deepens: 0.0, wanders: 0.1), StandIn("the load the clutch takes up at the end of a change, which would size its clunk")),
     ),
@@ -46,8 +46,8 @@
         passing: ((level: 1.4, grows: 0.5, deepens: 0.4, wanders: 0.05), Taste("a round going past faster than sound, at `passing_within_m`")),
         passing_within_m: (6.0, Taste("a passing round: how near its crack grows no louder")),
         passing_falls: (0.75, Derived("Whitham's law of a supersonic body's pressure wave: its peak falls as distance to the power -3/4")),
-        near_m: (50.0, Taste("others' guns: how near one grows no louder")),
-        far_falls: (0.45, Taste("others' guns: the level falls as distance to this power. The 1.0 of the open air would leave most of a battle unheard")),
+        near_m: (50.0, Taste("a gun and the work at it: how near they grow no louder")),
+        far_falls: (0.45, Taste("guns: the level falls as distance to this power. The 1.0 of the open air would leave most of a battle unheard")),
         sound_speed_mps: (340.0, Measured("dry air at 15 °C, ISO 2533")),
     ),
     // Loud shots are rounded off, the edge on its own and the body on its own, as an ear or a microphone does it, so that a
@@ -56,18 +56,20 @@
     body_rounds_at: (0.56, Taste("loud shots: the ceiling of their bodies")),
     small_speakers: ((below_hz: 105.0, drive: 3.2, bias: 0.35, from_hz: 115.0, to_hz: 420.0, level: 0.3), Taste("a driven copy of the low notes: a speaker too small for them plays its overtones, and the ear hears the note below")),
     deepest_hz: (22.0, Resolution("under any speaker, so what lies below only takes room from the rest")),
-    // Where the player sits: what each piece loses on its way, as (dB, highest note let through in Hz).
+    // Where the player hears from: what each piece loses on its way, as (dB, highest note let through in Hz).
     seats: (
-        hatch: ((
+        outside: ((
             edge: (0.0, 20000.0), shot: (0.0, 20000.0), hull: (-12.0, 900.0), land: (-8.0, 9000.0),
             run_out: (-23.0, 5000.0), breech: (-19.0, 8000.0), case: (-21.0, 8000.0), room_db: -65.0,
             exhaust: (-16.5, 16000.0), engine: (-37.0, 2200.0), weight: (-13.0, 250.0), gear_change: (-24.0, 2500.0),
-        ), Taste("head out of the hatch: the gun and the land are everything, the turret below a murmur, and the engine is its exhausts")),
+            loader: (-26.0, 7000.0),
+        ), Taste("at the camera, behind the tank: the gun and the land are everything, the work in the turret a murmur, and the engine is its exhausts")),
         inside: ((
             edge: (-5.0, 420.0), shot: (-8.0, 420.0), hull: (1.0, 9000.0), land: (-18.0, 320.0),
             run_out: (-5.0, 14000.0), breech: (-9.0, 16000.0), case: (-8.0, 15000.0), room_db: -46.0,
             exhaust: (-22.0, 260.0), engine: (-18.0, 7500.0), weight: (-11.0, 200.0), gear_change: (-12.0, 3200.0),
-        ), Taste("hatch shut: the hull, the breech, the case and the engine come close, and the world is a thud through steel")),
+            loader: (-9.0, 9000.0),
+        ), Taste("hatch shut: the hull, the breech, the case, the loader and the engine come close, and the world is a thud through steel")),
     ),
     filters_ring: (1.06, Taste("every filter but the hurt ear's: how much of an edge its cutoff has, as its Q")),
     // What a loud peak does to the player's ears. A strike is a number from 0 to 1: how far they are shut.

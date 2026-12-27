@@ -1,6 +1,6 @@
 # How the game should sound: design for #223
 
-2026-12-27. The owner played it and said: "this is in a good enough state to start integrating into the game", and "we iterate later". Built so far (`src/sfx`): steps 1 and 2 below and the engines of step 3. Of the guns in the game the owner said: "very, very good. feels so hefty and thumpy, especially on the inside." Whether the ringing gets old outside the hatch is still open. The numbers are in `assets/sfx.ron`.
+2026-12-27. The owner played it and said: "this is in a good enough state to start integrating into the game", and "we iterate later". Built so far (`src/sfx`): steps 1 and 2 below, the engines of step 3 and the loader of step 6. Of the guns in the game the owner said: "very, very good. feels so hefty and thumpy, especially on the inside." Whether the ringing gets old from outside is still open. The numbers are in `assets/sfx.ron`.
 What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`, local, not in git: it holds clips that may not be passed on; `dsp.js` and `app.js` there are the recipe). Its `SOURCES.md`, `NOTES.md` (guesses), `research-hearing.md` and `research-craft.md` lie beside it.
 
 ## The rules
@@ -8,7 +8,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 1. Sounds are layered from real recordings. What plays, how often and how hard comes from the game's state.
 2. Nothing slides in pitch except what turns. Pitching a whole recording with the revs made the "whoosh" the owner rejected.
 3. No two takes in a row are the same. Sequences (loading) are put together afresh each time.
-4. Three seats: out of the hatch, inside with the hatch shut, behind the tank. Each has its own loudness and dullness per layer; inside, breech and turret come forward, engine and rain go dull. Lean, to be judged in the first build: the gunner's sight hears from inside, third person hears as if out of the hatch.
+4. The ears are where the player looks from, and each view has its own loudness and dullness per layer. In the gunner's sight the tank is around them, hatch shut: breech and turret come forward, engine and rain go dull. From outside, what the own tank does is heard from where it does it: the shot from the muzzle, the engine from the exhausts its sheet names, the crew's work faintly from the tank. Only the engine's deepest notes, and its murmur as the crew hear it, stay all around. The owner's words: "i would imagine the ears being where the camera actually is, and the sound originating from it's respective locations".
 5. Loud things make quiet things quieter for a while. The quiet after the engine stops is part of the design.
 6. Tank and gun facts are data; laws are generic; tastes sit in `assets/sfx.ron`.
 
@@ -30,7 +30,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 | Gun running back out | the gun's recoil time and what pushes it (gas or spring) | built, off the barrel's own spring in the tank sheet | what pushes it |
 | The place's echo | what stands around the ear | trees and houses as they stand now | the rays, and three echoes |
 | A round passing you | the round's path, speed and bore: a crack where its pressure cone meets the ear, then the gun's boom at the speed of sound | built; your own round is never heard | nothing |
-| Loading and breech | the load's progress, its direction and who does it (below) | `WeaponGate`, to the owner only | the loading rule of #492; others should not hear it |
+| Loading and breech | the load's progress, its direction and who does it (below) | built, off the player's own `WeaponGate` | machines that load |
 | Empty case | gun fired, case material and size | built for a whole brass case, which both tanks' guns throw out | what a gun throws out, once one burns its case |
 | Ears: dulling, ringing | peak decibels at the ear | built (`src/sfx/ear.rs`) | measured numbers for what a hull keeps out |
 
@@ -61,7 +61,8 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 ## After a shot
 
 - **The case is tank data.** Each gun names what it throws out: a whole brass case (T-34-85, Tiger) or the short steel base of a case that burns up (Merkava 3; the owner's fact). [One blog](https://stormridersbrainstorm.wordpress.com/2009/01/11/massacre-for-dummies-2/) also gives a steel stub for the Merkava's M325 round; [tankers](https://www.ar15.com/forums/general/Question_for_the_tankers/5-484042/) put a 120 mm base at 5.5 to 7 in across and 3 to 4 in tall; the [M256's](https://www.inetres.com/gp/military/cv/weapon/M256.html) seals with rubber at the mouth. Where the Merkava's base goes after the breech was not found: the page lets it land on the floor.
-- **One ear for everything.** A peak at the ear (dB, from the blast, the distance and the hull) sets how far all sound drops, how long it stays away and how strongly the ears ring. You hear the shot's first punch, then the top goes from everything at once, the gun's own boom and echo included; the deep notes come back first, the highs last, over a small ring. The shape of the loss follows [ears measured after gunfire](https://doi.org/10.1017/S0022215100007799); the depth of the level drop, the seconds and the ring are taste. It scales with how loud the peak sounds (halved every 10 dB): only a gun like a 152, with your head out, deafens you; an 85 is a short dip, because you hear it all match. Facts, sources and numbers: `research-hearing.md`. The SOUND tab has a setting for the ring alone, as [Battlefield 6 has](https://gamingaccessibility.org/battlefield-6s-tinnitus-sound-effects-control-is-more-than-a-volume-setting/).
+- **The land's answer falls 20 dB in 1.6 s (MEASURED) and has no thunder in it.** The first one took 3.4 s and swelled again at 7 s (MEASURED): of a battle the owner said "the shots echo for a very long time, like a thunder". A real gun recorded in a real wood falls 20 dB in 0.35 to 0.75 s (MEASURED, four shots); the map is 1.5 km of fields, firs and houses. Chosen by ear among three lengths.
+- **One ear for everything.** A peak at the ear (dB, from the blast, the distance and the hull) sets how far all sound drops, how long it stays away and how strongly the ears ring. You hear the shot's first punch, then the top goes from everything at once, the gun's own boom and echo included; the deep notes come back first, the highs last, over a small ring. The shape of the loss follows [ears measured after gunfire](https://doi.org/10.1017/S0022215100007799); the depth of the level drop, the seconds and the ring are taste. It scales with how loud the peak sounds (halved every 10 dB): only a gun like a 152, heard from outside, deafens you; an 85 is a short dip, because you hear it all match. Facts, sources and numbers: `research-hearing.md`. The SOUND tab has a setting for the ring alone, as [Battlefield 6 has](https://gamingaccessibility.org/battlefield-6s-tinnitus-sound-effects-control-is-more-than-a-volume-setting/).
 - Other tanks' guns strike the same ear, when their sound arrives; a weaker strike is lost under a stronger one, so a battle never holds an ear shut.
 - Not done: a round's crack going past does not yet shut the ear, though the same law should cover it. Automatic guns are silent and strike nothing: their bursts are not recorded yet.
 
@@ -87,26 +88,26 @@ Cost: about 20 rays a few times a second and three fixed echoes, whatever the ma
 
 ## Inside the turret: loading
 
-The states are `src/tank/loading.rs`'s (`design/loading.md`): `ShellSupply::view` gives the progress, `ShellSupply::breech` which way a shell goes and whether the loader refills. The way sound follows them:
+Built for a person who loads (`src/sfx/loader.rs`, `assets/sfx/loader.ron`), as the owner approved it on a page of its own: "good enough for this stage". What the crew is at, and how far it has come, is read where the display reads it (`src/own_guns.rs`).
 
-- **Sound hangs on progress, not on a clock.** A load is a share from 0 to 1 that can run backwards at twice the speed and turn round at any moment. *Marks* are short pieces at a given share (the nose on the ring, the rim, the breech), played when progress crosses them, with a second piece for the way back. *Movers* are scrapes and motors whose loudness follows how fast the progress moves, so they stop and turn with it.
+- **Sound hangs on progress, not on a clock.** A load is a share from 0 to 1 that can run backwards at twice the speed and turn round at any moment. *Beats* are short pieces at a given share (the nose on the ring, the rim, the breech), played when progress crosses them; a shell that turns round gets the beats of being put back.
+- **The loader stands still and reaches.** Steps all through the work sounded like somebody walking round a room.
+- **Few sounds and long quiet when nothing is urgent.** A shell is moved up in several ways, none again too soon (`refills`, `not_again_within`).
+- **For a later pass, in the owner's words:** "it doesn't sound like a *round* is being moved around, deadened brass case and metal head against the tanks body". A first try was turned down.
 - **Who does it picks the set.** A person: cloth, breath, hands on steel, never the same twice. A machine: a motor, a step, a lift, a rammer, the same every time. That difference alone should tell a player which kind of tank they are in.
 - **Only your own crew.** Nobody outside hears a tank being loaded.
 - **No time of its own is needed after a shot.** The gun running back, the breech opening and the empty case (0.4 to 1.0 s) play over the start of the load, while the loader reaches for the next shell. The one condition: the shell meets the breech after the gun is back, which every load time on the list allows (the shortest is 2.5 s).
 
-| State | What you hear | Recorded today |
+| State | What you hear | Built |
 |---|---|---|
-| Fetching from further back | boots on the steel floor, a lid or clip, the lift, brass knocking; lower and farther off | hands and brass; not boots or lids |
-| Loading by hand | unclamp, nose on the ring, one or two shoves, rim, breech slam | yes: this is what the page plays |
-| Loading by machine | motor, the drum or wheel stepping round, lift, rammer, breech | a motor, teeth and clunks from the turret; no drum, wheel or rammer |
-| Undoing, taking a shell out | the breech opened by hand, the scrape back, the clip closing | in parts |
-| Refilling the rack | the fetching, then a shell set into its clip: softer than a load, so the ear can tell them apart. One latch when the rack is full | in parts; no latch |
-| Refilling a drum or wheel | two people; one heavy click as each shell goes in | no |
-| Called back to the gun | the same work backwards, in a hurry | in parts |
-| A machine gun's drum, bag or box | off, on, the belt laid in, the cover shut, the cocking handle | no |
-| Nothing to do | nothing: the quiet is what makes the rest count | yes |
-
-Next step for this part: the missing pieces go on the sound page first, for the owner's ear, once the list is agreed.
+| Fetching from further back | a sleeve, fingers on a latch, the clip, the shell knocking its way out, now and then a foot | yes |
+| Loading by hand | unclamp, nose on the ring, one or two shoves, rim, breech slam | yes, several ways |
+| Loading by machine | motor, the drum or wheel stepping round, lift, rammer, breech | no tank has one |
+| Undoing, taking a shell out | the breech opened by hand, the scrape back, the clip closing | yes |
+| Refilling the rack | the fetching, then a shell set into its clip: softer than a load, so the ear can tell them apart. One latch when the rack is full | yes |
+| Refilling a drum or wheel | two people; one heavy click as each shell goes in | no tank has one |
+| A machine gun's drum, bag or box | off, on, the belt laid in, the cover shut, the cocking handle | yes: a drum has no cover. The sheet says which (`held_in`) |
+| Nothing to do | nothing: the quiet is what makes the rest count | |
 
 ## How to build it
 
@@ -124,7 +125,7 @@ Order of work, each ending in a build the owner can play:
 3. **Engines, then tracks.** The engines came with one public byte for how hard each works (a change on the wire).
 4. **The turret.**
 5. **The place:** rays and echoes.
-6. **Loading and turret life**, after #492.
+6. **Loading and turret life.**
 
 New data still to come: per gun, gas or spring, what it leaves behind, a plain muzzle; per tank, drive kind of the turret, hull notes, cylinders and link pitch where missing.
 
@@ -132,7 +133,7 @@ New data still to come: per gun, gas or spring, what it leaves behind, a plain m
 
 - Public domain (CC0) clips may go in the public repository.
 - Most engine, track, turret and shot layers come from the Sonniss GDC bundles: free to use in the game, not to be passed on as sounds. They must stay out of the public repository, edited or not.
-- **They live in the private art repository.** This repository holds their register (`assets/sfx/clips.ron`): what each was made from, the art repository's commit and one `sha256` for all of them. `scripts/sound-pack` fetches them into `assets/sound.pack`, which git ignores: 3.3 MB (MEASURED), and as much fetched from there by each packed build. Whatever packs a client for a player runs it (`.github/actions/sound-pack`). Compiling, linting and testing need no clip, and neither does a run nobody sits at, which is silent. A person's run without the pack, or with another version's, stops while loading and names the script. The check of the `sha256` costs 0.4 ms at each start (MEASURED, a hosted Linux machine). For a person at a checkout: run it once, and again when it is asked for.
+- **They live in the private art repository.** This repository holds their register (`assets/sfx/clips.ron`): what each was made from, the art repository's commit and one `sha256` for all of them. `scripts/sound-pack` fetches them into `assets/sound.pack`, which git ignores: 4.0 MB (MEASURED), and as much fetched from there by each packed build. Whatever packs a client for a player runs it (`.github/actions/sound-pack`). Compiling, linting and testing need no clip, and neither does a run nobody sits at, which is silent. A person's run without the pack, or with another version's, stops while loading and names the script. The check of the `sha256` costs 0.4 ms at each start (MEASURED, a hosted Linux machine). For a person at a checkout: run it once, and again when it is asked for.
 - **Neither a cache nor an artifact of this public repository may hold a clip on its own:** anyone can open a pull request that reads the cache.
 - Offered, not bought: Panther pack, 299 USD.
 
