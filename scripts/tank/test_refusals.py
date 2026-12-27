@@ -83,6 +83,7 @@ COVERAGE = {
     "L1.UV_FINITE": (LINT, "uv_finite_nan_in_a_sampled_layer"),
     "L1.ZERO_AREA_UV": (LINT, "zero_area_uv_is_a_warning_that_does_not_fail"),
     "L1.SUBSTANCE_IDENTITY": (LINT, "substance_identity_a_local_counterfeit"),
+    "L1.BACK_FACES": (LINT, "back_faces_a_part_s_material_that_draws_them"),
     "L1.TEXTURE_SOURCE": (LINT, "texture_source_file_that_is_not_there"),
     "L1.SOURCE_CENSUS": (LINT, "source_census_without_a_baseline_is_neither_pass_nor_fail"),
 

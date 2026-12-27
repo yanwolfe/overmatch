@@ -9,8 +9,9 @@
 //! `.agents/scratch/damage-cam-2026-10-08/research/recommendation-solid-shot.md` Part 1.
 //!
 //! The tank sheet says which nodes are volumes; this registry says what a primitive is made of.
-//! [`crate::bake`] asks it about every glTF primitive's material name: `Ok` names a substance, `Err`
-//! means ordinary art. A node that wears a substance and is no volume is decor where its row says
+//! [`crate::bake`] asks it about every glTF primitive's material name
+//! ([`SubstanceRegistry::matter_of`]): it names a substance, or `None` for ordinary art. A node that
+//! wears a substance and is no volume is decor where its row says
 //! so ([`HardSubstance::decor`]), and refused elsewhere.
 //!
 //! # Three kinds of substance
@@ -468,7 +469,8 @@ pub enum Matter {
 /// reference's resistance is the unit's definition and carries none either.
 /// A hard row's `burst` is optional, absent read as `None`; an unworn row authors it, as it states
 /// nothing else. A hard row without `decor` is not decor, so the bake refuses the part a row forgot
-/// to allow.
+/// to allow. A `Look` is no substance: a material that draws as `visual` and is made of the hard row
+/// `matter`, or, with `None`, of nothing a round reads ([`SubstanceRegistry::matter_of`]).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 enum SubstanceFile {
@@ -489,6 +491,12 @@ enum SubstanceFile {
         decor: bool,
     },
     Witness,
+    Look {
+        /// Authored even where it is `None`: a row that forgot it would pass armour off as art.
+        #[serde(deserialize_with = "Option::deserialize")]
+        matter: Option<String>,
+        visual: String,
+    },
     Unworn {
         burst: Option<BurstFile>,
     },
@@ -896,63 +904,15 @@ fn debris_ratio(name: &str, degrees: f64) -> Result<f32, String> {
     Ok(ratio)
 }
 
-/// Substance `name` as authored, converted: the debris half-angle to its ratio
-/// ([`debris_ratio`]), refused there by name, and a hard row's visual key beside it, refused blank.
-fn converted(name: &str, file: SubstanceFile) -> Result<(Substance, Option<String>), String> {
-    Ok(match file {
-        SubstanceFile::Hard {
-            resistance,
-            visual,
-            feedback,
-            debris_half_angle_deg,
-            facts,
-            bulk,
-            friction,
-            burst,
-            decor,
-        } => {
-            if visual.trim().is_empty() {
-                return Err(format!(
-                    "substance {name:?} names a blank visual — every hard substance is worn, and a \
-                     worn surface draws as the visual it names"
-                ));
-            }
-            let hard = HardSubstance {
-                feedback: (*feedback).resolve(name)?,
-                resistance: match resistance {
-                    ResistanceFile::Reference => Resistance::Reference,
-                    ResistanceFile::Effective(Sourced(factor)) => Resistance::Effective(factor),
-                },
-                debris_ratio: debris_ratio(name, debris_half_angle_deg.0)?,
-                facts: facts.map(|facts| MaterialFacts {
-                    density: facts.density.0,
-                    flow_strength: facts.flow_strength.0,
-                    youngs_modulus: facts.youngs_modulus.0,
-                    poisson_ratio: facts.poisson_ratio.0,
-                }),
-                bulk: bulk.map(|bulk| (*bulk).facts(name)).transpose()?,
-                friction: friction.map(|friction| friction.0),
-                burst: burst.map(BurstFile::facts),
-                decor,
-            };
-            (Substance::Hard(hard), Some(visual))
-        }
-        SubstanceFile::Witness => (Substance::Witness, None),
-        SubstanceFile::Unworn { burst } => (
-            Substance::Unworn {
-                burst: burst.map(BurstFile::facts),
-            },
-            None,
-        ),
-    })
-}
-
-/// The parsed `materials.ron` — every substance in the game, keyed by material datablock name.
+/// The parsed `materials.ron` — every substance in the game and every look, keyed by material
+/// datablock name.
 #[derive(Clone, Debug)]
 pub struct SubstanceRegistry {
     substances: BTreeMap<String, Substance>,
-    /// Each hard substance's visual key (`assets/materials/visuals.ron`), by substance name. View
-    /// data the walk never reads, held apart from [`HardSubstance`] so the walk's entry stays `Copy`.
+    /// Each look's matter. Held apart from `substances`, so a look moves no [`SubstanceId`].
+    looks: BTreeMap<String, Option<String>>,
+    /// The visual key (`assets/materials/visuals.ron`) of each hard substance and look. View data
+    /// the walk never reads, held apart from [`HardSubstance`] so the walk's entry stays `Copy`.
     visuals: BTreeMap<String, String>,
     /// The one [`Resistance::Reference`] entry's name.
     reference: String,
@@ -979,7 +939,79 @@ struct RegistryFile {
 #[derive(Clone, Debug, Default)]
 struct SubstanceMap {
     substances: BTreeMap<String, Substance>,
+    looks: BTreeMap<String, Option<String>>,
     visuals: BTreeMap<String, String>,
+}
+
+impl SubstanceMap {
+    /// File entry `name` as authored, refused by name where it is no usable one: its substance
+    /// checked, the debris half-angle converted to its ratio ([`debris_ratio`]), or its look; and
+    /// the visual key either names.
+    fn file(&mut self, name: String, entry: SubstanceFile) -> Result<(), String> {
+        if self.substances.contains_key(&name) || self.looks.contains_key(&name) {
+            return Err(format!(
+                "material {name:?} is declared twice — the datablock name is the join key between \
+                 materials.blend and this file, so a duplicate means two different answers for one \
+                 key and the file cannot say which is meant"
+            ));
+        }
+        let (substance, visual) = match entry {
+            SubstanceFile::Hard {
+                resistance,
+                visual,
+                feedback,
+                debris_half_angle_deg,
+                facts,
+                bulk,
+                friction,
+                burst,
+                decor,
+            } => {
+                let hard = HardSubstance {
+                    feedback: (*feedback).resolve(&name)?,
+                    resistance: match resistance {
+                        ResistanceFile::Reference => Resistance::Reference,
+                        ResistanceFile::Effective(Sourced(factor)) => Resistance::Effective(factor),
+                    },
+                    debris_ratio: debris_ratio(&name, debris_half_angle_deg.0)?,
+                    facts: facts.map(|facts| MaterialFacts {
+                        density: facts.density.0,
+                        flow_strength: facts.flow_strength.0,
+                        youngs_modulus: facts.youngs_modulus.0,
+                        poisson_ratio: facts.poisson_ratio.0,
+                    }),
+                    bulk: bulk.map(|bulk| (*bulk).facts(&name)).transpose()?,
+                    friction: friction.map(|friction| friction.0),
+                    burst: burst.map(BurstFile::facts),
+                    decor,
+                };
+                (Some(Substance::Hard(hard)), Some(visual))
+            }
+            SubstanceFile::Witness => (Some(Substance::Witness), None),
+            SubstanceFile::Unworn { burst } => {
+                let burst = burst.map(BurstFile::facts);
+                (Some(Substance::Unworn { burst }), None)
+            }
+            SubstanceFile::Look { matter, visual } => {
+                self.looks.insert(name.clone(), matter);
+                (None, Some(visual))
+            }
+        };
+        if let Some(substance) = substance {
+            let substance = checked(&name, substance)?;
+            self.substances.insert(name.clone(), substance);
+        }
+        if let Some(visual) = visual {
+            if visual.trim().is_empty() {
+                return Err(format!(
+                    "material {name:?} names a blank visual — a worn surface draws as the visual \
+                     it names"
+                ));
+            }
+            self.visuals.insert(name, visual);
+        }
+        Ok(())
+    }
 }
 
 impl<'de> Deserialize<'de> for SubstanceMap {
@@ -990,27 +1022,15 @@ impl<'de> Deserialize<'de> for SubstanceMap {
             type Value = SubstanceMap;
 
             fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a map of material datablock name to substance")
+                f.write_str("a map of material datablock name to substance or look")
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
                 // BTreeMap, not HashMap: the diagnostic vocabulary and any future iteration are then
                 // ordered by construction rather than by hash seed.
                 let mut out = SubstanceMap::default();
-                while let Some((name, substance)) = access.next_entry::<String, SubstanceFile>()? {
-                    let (substance, visual) = converted(&name, substance)
-                        .and_then(|(substance, visual)| Ok((checked(&name, substance)?, visual)))
-                        .map_err(de::Error::custom)?;
-                    if let Some(visual) = visual {
-                        out.visuals.insert(name.clone(), visual);
-                    }
-                    if out.substances.insert(name.clone(), substance).is_some() {
-                        return Err(de::Error::custom(format!(
-                            "substance {name:?} is declared twice — the datablock name is the join \
-                             key between materials.blend and this file, so a duplicate means two \
-                             different answers for one key and the file cannot say which is meant"
-                        )));
-                    }
+                while let Some((name, entry)) = access.next_entry::<String, SubstanceFile>()? {
+                    out.file(name, entry).map_err(de::Error::custom)?;
                 }
                 Ok(out)
             }
@@ -1171,8 +1191,8 @@ impl std::fmt::Display for SubstanceError {
             Self::Unknown { name, known } => write!(
                 f,
                 "unknown substance {name:?} — assets/materials/materials.ron declares [{}]. \
-                 A ballistic mesh is assigned a material datablock that the registry does not \
-                 name; either the .blend link drifted or the entry was never authored.",
+                 Either the .blend link drifted, the entry was never authored, or the name is a \
+                 look's, which is no substance: give the one it is made of.",
                 known.join(", ")
             ),
             Self::Witness { name } => write!(
@@ -1205,8 +1225,21 @@ impl SubstanceRegistry {
             ron::de::from_str(text).map_err(|err| SubstanceError::Parse(err.to_string()))?;
         let SubstanceMap {
             substances,
+            looks,
             visuals,
         } = file.substances;
+        for (look, matter) in &looks {
+            if let Some(matter) = matter
+                && !substances
+                    .get(matter)
+                    .is_some_and(|row| row.hard().is_some())
+            {
+                return Err(SubstanceError::Parse(format!(
+                    "look {look:?} is made of {matter:?}, which is no hard substance of this file — \
+                     name one, or `None` for a part no round reads"
+                )));
+            }
+        }
         let references: Vec<&String> = substances
             .iter()
             .filter(|(_, substance)| {
@@ -1234,6 +1267,7 @@ impl SubstanceRegistry {
         };
         Ok(Self {
             substances,
+            looks,
             visuals,
             reference,
         })
@@ -1259,11 +1293,32 @@ impl SubstanceRegistry {
         .unwrap_or_else(|err| panic!("substances: embedded materials.ron is unusable: {err}"))
     }
 
-    /// Every material datablock name the registry declares, in name order. The join key list
-    /// itself: `materials.blend` carries exactly these datablocks, and the source lint holds the
-    /// tank's materials to them through the canon file.
+    /// Every substance's name, in name order.
     pub fn keys(&self) -> Vec<&str> {
         self.substances.keys().map(String::as_str).collect()
+    }
+
+    /// Every material datablock name the registry declares, substances and looks, in name order. The
+    /// source lint holds a tank's materials to them through the canon file.
+    pub fn material_names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = (self.substances.keys())
+            .chain(self.looks.keys())
+            .map(String::as_str)
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
+    /// The substance a mesh wearing the material `material` is made of, and its name: the one of that
+    /// name, or the look's matter. `None` for ordinary art: a look without matter, and a name the file
+    /// does not carry. Whoever holds a glb's material name asks here first; [`Self::get`] knows no
+    /// look.
+    pub fn matter_of<'a>(&'a self, material: &'a str) -> Option<(&'a str, Substance)> {
+        let name = match self.looks.get(material) {
+            Some(matter) => matter.as_deref()?,
+            None => material,
+        };
+        self.substances.get(name).map(|row| (name, *row))
     }
 
     /// Look a substance up by material datablock name. Hard error on an unknown name — never a
@@ -1297,9 +1352,9 @@ impl SubstanceRegistry {
         }
     }
 
-    /// The visual key (`assets/materials/visuals.ron`) of the substance named `name`: `Some` for
-    /// every hard substance, `None` for a witness, an unworn substance and a name the registry does
-    /// not carry. View data: the walk never reads it.
+    /// The visual key (`assets/materials/visuals.ron`) of the material named `name`: `Some` for
+    /// every hard substance and look, `None` for a witness, an unworn substance and a name the
+    /// registry does not carry. View data: the walk never reads it.
     pub fn visual(&self, name: &str) -> Option<&str> {
         self.visuals.get(name).map(String::as_str)
     }
@@ -1352,6 +1407,53 @@ mod tests {
     /// The fixture rows' head, up to their bulk facts: hard matter of no law's interest here.
     const FIXTURE: &str = r#""Fixture": Hard(resistance: Effective((20.0, Fixture("fixture"))),
                 visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")),"#;
+
+    /// A look differs from its matter only to the eye. The bake, the x-ray and the exporter hold a
+    /// glb's material name and ask [`SubstanceRegistry::matter_of`]: a look answers with its matter,
+    /// or with nothing where no round reads it, and it is no substance itself, so it moves no
+    /// [`SubstanceId`]. A mutant that filed looks among the substances fails here.
+    #[test]
+    fn a_look_is_its_matter_to_everything_but_the_eye() {
+        let bare = SubstanceRegistry::from_ron(&with("")).unwrap();
+        // Sorted before `Ref`, where a substance would push its id up by one each.
+        let looked = SubstanceRegistry::from_ron(&with(
+            r#""Dark": Look(matter: Some("Ref"), visual: "dark"),
+               "Hole": Look(matter: None, visual: "hole"),"#,
+        ))
+        .unwrap();
+        assert_eq!(looked.id("Ref"), bare.id("Ref"));
+        assert_eq!(looked.keys(), ["Ref"]);
+        assert_eq!(looked.material_names(), ["Dark", "Hole", "Ref"]);
+        assert!(looked.get("Dark").is_err());
+        for (material, matter, visual) in [
+            ("Dark", Some("Ref"), Some("dark")),
+            ("Hole", None, Some("hole")),
+            ("Ref", Some("Ref"), Some("fixture")),
+            ("Unheard of", None, None),
+        ] {
+            let made_of = looked.matter_of(material).map(|(name, _)| name);
+            assert_eq!(made_of, matter, "{material}");
+            assert_eq!(looked.visual(material), visual, "{material}");
+        }
+        for (refused, why) in [
+            (
+                r#""Dark": Look(matter: Some("Lead"), visual: "dark"),"#,
+                "Lead",
+            ),
+            (
+                r#""Crew": Witness, "Dark": Look(matter: Some("Crew"), visual: "dark"),"#,
+                "Crew",
+            ),
+            (r#""Dark": Look(matter: None, visual: " "),"#, "blank"),
+            (r#""Dark": Look(visual: "dark"),"#, "matter"),
+            (r#""Ref": Look(matter: None, visual: "dark"),"#, "twice"),
+        ] {
+            let err = SubstanceRegistry::from_ron(&with(refused))
+                .expect_err(refused)
+                .to_string();
+            assert!(err.contains(why), "{refused}: {err}");
+        }
+    }
 
     /// The game's damage model relies on each kind preserving its walk interface: hard matter
     /// carries finite nonnegative resistance, witnesses carry none, and unworn rows supply only

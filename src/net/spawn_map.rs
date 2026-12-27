@@ -11,6 +11,7 @@ use bevy::ecs::schedule::ScheduleConfigs;
 use bevy::ecs::system::ScheduleSystem;
 use bevy::prelude::*;
 
+use crate::assets::PresentationLoads;
 use crate::provenance::Sourced;
 use bevy::window::PrimaryWindow;
 use lightyear::prelude::*;
@@ -52,15 +53,30 @@ pub(crate) fn spawn_limit(half_extent: f32) -> f32 {
 /// The row order is not a detail of the recipe, it is the whole point: this image is what the
 /// player clicks on, and [`uv_to_world`] answers in the world the GRID describes. Generated from
 /// the file's raw rows instead, the panel would show a map mirrored north–south against the terrain
-/// it points at — `ui_map_shows_the_world_the_click_math_points_at` is the standing check.
+/// it points at — `the_ui_map_follows_the_ground` is the standing check.
 ///
 /// The UI must NOT load the 16-bit file directly: bevy decodes a Luma16 PNG into an `R16Uint`
 /// GPU texture, and `Uint` textures are not filterable — `bevy_ui`'s `ui_material_bind_group`
 /// requires `Float { filterable: true }`, so pressing `M` produced a wgpu validation error and
 /// `Quitting the application due to Validation RenderError`. The 16-bit source stays exclusively
 /// on the CPU-side decode path (`terrain_grid::grid_from_png`); this derived copy is pure view
-/// with no determinism constraints. The `ui_map_is_8_bit_and_square` test pins the format.
+/// with no determinism constraints. [`check_ui_map`] refuses any other format before play.
 const UI_MAP_FILE: &str = "map_ui.png";
+
+/// Refuse a map image the panel cannot draw ([`UI_MAP_FILE`]), or whose UV↔world mapping the panel's
+/// square would stretch. Reads the PNG's header alone.
+fn check_ui_map(bytes: &[u8]) -> Result<(), String> {
+    use image::ImageDecoder;
+    const FIX: &str = "make it again from the map's heightmap: its rows from north to south, its \
+                       samples >> 8, a square 8-bit RGB PNG";
+    let image = image::codecs::png::PngDecoder::new(std::io::Cursor::new(bytes))
+        .map_err(|error| format!("not a readable PNG ({error}); restore the file, or {FIX}"))?;
+    let (colour, (width, height)) = (image.color_type(), image.dimensions());
+    if colour != image::ColorType::Rgb8 || width != height {
+        return Err(format!("{colour:?} of {width}x{height}; {FIX}"));
+    }
+    Ok(())
+}
 
 /// Why the map's panel and its two markers each match exactly once: [`spawn_map_overlay`] spawns
 /// them at `Startup` and nothing despawns them.
@@ -184,7 +200,8 @@ struct SelfMarker;
 pub fn plugin(app: &mut App) {
     style();
     crate::flow::require(app, "net::spawn_map");
-    app.init_match_resource::<SpawnMap>()
+    app.init_resource::<PresentationLoads>()
+        .init_match_resource::<SpawnMap>()
         .add_systems(Startup, spawn_map_overlay)
         .add_systems(Update, systems().in_set(InMatchSystems));
 }
@@ -457,11 +474,24 @@ fn place_markers(
     }
 }
 
-/// Spawn the map once, hidden. The backdrop carries [`OverlayNode`], so the shared one-scrim
-/// reconciler owns its visibility and the `on_add` hook stamps its `GlobalZIndex` — this module
-/// never touches either.
-fn spawn_map_overlay(mut commands: Commands, fonts: Res<UiFonts>, assets: Res<AssetServer>) {
-    let heightmap = assets.load(crate::map::derived_asset(UI_MAP_FILE));
+/// Spawn the map once, hidden, its image among what the loading screen waits for. The backdrop
+/// carries [`OverlayNode`], so the shared one-scrim reconciler owns its visibility and the `on_add`
+/// hook stamps its `GlobalZIndex` — this module never touches either.
+///
+/// # Panics
+///
+/// When the map's image is missing or [`check_ui_map`] refuses it.
+fn spawn_map_overlay(
+    mut commands: Commands,
+    fonts: Res<UiFonts>,
+    assets: Res<AssetServer>,
+    mut loads: ResMut<PresentationLoads>,
+) {
+    let picture = crate::map::derived_asset(UI_MAP_FILE);
+    let bytes = crate::assets::require_file(&crate::assets::asset_root(), &picture, "UI_MAP_FILE");
+    check_ui_map(&bytes).unwrap_or_else(|error| panic!("the spawn map's image {picture}: {error}"));
+    let heightmap: Handle<Image> = assets.load(picture.clone());
+    loads.0.push((picture, heightmap.clone().untyped()));
     commands
         .spawn((
             OverlayNode(Overlay::SpawnMap),
@@ -797,78 +827,101 @@ mod tests {
         );
     }
 
-    /// The UI map asset must stay 8-bit: a 16-bit grayscale PNG decodes to an `R16Uint` GPU
-    /// texture, which `bevy_ui` cannot sample (`Float { filterable: true }` bind group) — the
-    /// exact class of crash the `M` overlay shipped with (see [`UI_MAP_FILE`]). Square, so
-    /// the panel's UV↔world mapping holds without letterboxing.
+    /// THE MAP'S PICTURE CAN BE DRAWN AND CLICKED, OR THE CLIENT DOES NOT START: a 16-bit one stops the
+    /// game at the first `M`, one that is not square answers clicks beside where they fell, and what
+    /// is no picture draws nothing. Each refusal says what to make instead. The pictures are fixture
+    /// data.
     #[test]
-    fn ui_map_is_8_bit_and_square() {
-        let path = crate::assets::asset_root().join(crate::map::derived_asset(UI_MAP_FILE));
-        let bytes = std::fs::read(&path)
-            .unwrap_or_else(|err| panic!("UI map missing at {}: {err}", path.display()));
-        let image = image::load_from_memory(&bytes).expect("UI map must decode");
-        assert!(
-            matches!(image, image::DynamicImage::ImageRgb8(_)),
-            "UI map must be 8-bit RGB (got {:?}) — a 16-bit grayscale PNG decodes to a \
-             non-filterable R16Uint texture and crashes bevy_ui",
-            image.color(),
+    fn a_ui_map_the_panel_cannot_draw_is_refused() {
+        let png = |picture: image::DynamicImage| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            picture
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .expect("a fixture encodes");
+            bytes.into_inner()
+        };
+        assert_eq!(
+            check_ui_map(&png(image::DynamicImage::new_rgb8(4, 4))),
+            Ok(())
         );
-        assert_eq!(image.width(), image.height(), "UI map must be square");
+        for (bytes, found) in [
+            (png(image::DynamicImage::new_luma16(4, 4)), "L16"),
+            (png(image::DynamicImage::new_rgb8(4, 2)), "4x2"),
+            (b"no picture".to_vec(), "PNG"),
+        ] {
+            let error = check_ui_map(&bytes).unwrap_err();
+            assert!(
+                error.contains(found) && error.contains("8-bit RGB"),
+                "{error}"
+            );
+        }
     }
 
-    /// THE FULL CHAIN, end to end: heightmap rows → derived UI rows → panel UV → world XZ. A click
-    /// on a hill in the panel must land on THAT hill in the world, which is only true if the derived
-    /// image carries the same row order the decode folded into the grid ([`UI_MAP_FILE`]).
-    ///
-    /// Pinned as a correlation between what the panel DRAWS and what [`uv_to_world`] ANSWERS, over
-    /// the whole square: brighter pixel, higher ground. The mirrored reading is measured alongside
-    /// it rather than assumed absent — on this map it scores 0.56 against 1.00, so the test would
-    /// fail loudly if the derived image were ever regenerated from the file's raw rows.
+    /// What `picture` shows at `uv` of the panel, 0 to 255.
+    fn drawn(picture: &image::GrayImage, uv: Vec2) -> f32 {
+        let px = |t: f32, n: u32| ((t * n as f32) as u32).min(n - 1);
+        let (x, y) = (px(uv.x, picture.width()), px(uv.y, picture.height()));
+        f32::from(picture.get_pixel(x, y).0[0])
+    }
+
+    /// A CLICK POINTS AT THE GROUND DRAWN UNDER IT: with the picture's rows in the grid's order
+    /// ([`UI_MAP_FILE`]), each corner of the panel answers the corner of the world whose height is
+    /// drawn there. Fixture: four corners of four heights, so that a mirrored or a turned reading
+    /// finds another corner's.
     #[test]
-    fn ui_map_shows_the_world_the_click_math_points_at() {
+    fn a_click_points_at_the_ground_drawn_under_it() {
+        let heights = [10.0_f32, 20.0, 30.0, 40.0];
+        let extent = crate::terrain_grid::FIXTURE_EXTENT;
+        let grid = crate::terrain_grid::HeightGrid::new(heights.into(), 2, extent);
+        let picture = image::GrayImage::from_raw(2, 2, heights.map(|m| m as u8).to_vec())
+            .expect("a pixel for each corner");
+        for uv in [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE] {
+            let world = uv_to_world(grid.half_extent(), uv);
+            let (ground, drawn) = (grid.height_at(world.x, world.y), drawn(&picture, uv));
+            assert!(
+                (ground - drawn).abs() < 1e-3,
+                "{ground} m stands at {uv} and {drawn} is drawn"
+            );
+        }
+    }
+
+    /// THE SHIPPED PICTURE IS OF THE SHIPPED GROUND, brighter where it is higher: a picture of another
+    /// map, or in the file's raw row order where that is not the grid's, sends a player's click to
+    /// ground they did not see. On a land that is the same both ways round, either order is right.
+    #[test]
+    fn the_ui_map_follows_the_ground() {
+        /// The correlation over which the picture follows the ground.
+        const FOLLOWS: f32 = 0.95;
+        /// The points a side at which the two are compared.
+        const SAMPLES: u32 = 64;
         let path = crate::assets::asset_root().join(crate::map::derived_asset(UI_MAP_FILE));
         let bytes = std::fs::read(&path)
             .unwrap_or_else(|err| panic!("UI map missing at {}: {err}", path.display()));
-        let image = image::load_from_memory(&bytes)
+        let picture = image::load_from_memory(&bytes)
             .expect("UI map must decode")
             .to_luma8();
         let grid = crate::terrain_grid::tests::shipped_grid();
-        let half = grid.half_extent();
-        let (mut drawn, mut mirrored, mut ground) = (Vec::new(), Vec::new(), Vec::new());
-        const SAMPLES: u32 = 64;
-        let pixel = |uv: Vec2| {
-            let px = |t: f32, n: u32| ((t * n as f32) as u32).min(n - 1);
-            f32::from(
-                image
-                    .get_pixel(px(uv.x, image.width()), px(uv.y, image.height()))
-                    .0[0],
-            )
-        };
-        for j in 0..SAMPLES {
-            for i in 0..SAMPLES {
-                let uv = (Vec2::new(i as f32, j as f32) + 0.5) / SAMPLES as f32;
-                drawn.push(pixel(uv));
-                mirrored.push(pixel(Vec2::new(uv.x, 1.0 - uv.y)));
-                let world = uv_to_world(half, uv);
-                ground.push(grid.height_at(world.x, world.y));
-            }
-        }
-        let honest = correlation(&drawn, &ground);
-        let flipped = correlation(&mirrored, &ground);
+        let (shown, ground): (Vec<f32>, Vec<f32>) = (0..SAMPLES * SAMPLES)
+            .map(|k| {
+                let uv = (UVec2::new(k % SAMPLES, k / SAMPLES).as_vec2() + 0.5) / SAMPLES as f32;
+                let world = uv_to_world(grid.half_extent(), uv);
+                (drawn(&picture, uv), grid.height_at(world.x, world.y))
+            })
+            .unzip();
+        let follows = correlation(&shown, &ground);
         assert!(
-            honest > 0.95,
-            "the panel's pixels and the click math's world disagree (correlation {honest:.3}) — \
-             the derived UI map is not in the grid's row order",
-        );
-        assert!(
-            flipped < honest - 0.2,
-            "north–south mirroring the panel reads just as well ({flipped:.3} vs {honest:.3}), so \
-             this claim proves nothing about orientation",
+            follows > FOLLOWS,
+            "the panel's pixels and the click math's world disagree (correlation {follows:.3}) — \
+             the derived UI map is not of this ground, or not in the grid's row order",
         );
     }
 
-    /// Pearson correlation of two equal-length series — the orientation check's one statistic.
+    /// Pearson correlation of two equal-length series; two level ones, which have none, agree.
     fn correlation(a: &[f32], b: &[f32]) -> f32 {
+        let level = |v: &[f32]| v.iter().all(|x| *x == v[0]);
+        if level(a) && level(b) {
+            return 1.0;
+        }
         let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
         let (ma, mb) = (mean(a), mean(b));
         let (mut cov, mut va, mut vb) = (0.0f32, 0.0f32, 0.0f32);

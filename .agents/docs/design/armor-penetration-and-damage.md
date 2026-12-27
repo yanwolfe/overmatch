@@ -1691,11 +1691,11 @@ it. Do not write engine code from memory.
 > **retired and stripped from the source .blend**; the drift lint dies with it. The three concerns
 > now separate cleanly:
 >
-> - **MEMBERSHIP = material, per primitive.** A primitive marches iff its material datablock name
->   is a key in the global substance registry (`assets/materials/materials.ron`, mirrored by
->   `assets/materials/materials.blend`, LINKED never appended). Wearing a registry material IS the
->   declaration — so **decor must never wear a substance material**, and a substance primitive is
->   subject to the per-primitive manifold gate. Factors live in the registry keyed by substance
+> - **MEMBERSHIP = the sheet, matter = material, per primitive.** The sheet's `volumes` decides what
+>   marches; the material says what it is made of, by its datablock name in the global substance
+>   registry (`assets/materials/materials.ron`, mirrored by `assets/materials/materials.blend`,
+>   LINKED never appended). **Decor wears a `decor: true` row or a look**, and a volume's primitive
+>   is subject to the per-primitive manifold gate. Factors live in the registry keyed by substance
 >   name; per-node `material_factor` in the tank RON dies at the slice-3 landing ("no numbers in
 >   the model" survives — the numbers just moved from per-node RON to the one registry).
 > - **BEHAVIOR = RON facets, by node name, components only.** `volumes` shrinks to nodes carrying

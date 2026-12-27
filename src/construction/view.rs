@@ -44,15 +44,15 @@
 //! # Dressing: skin and cards
 //!
 //! A construction's [`Dressing`] (`<id>.dressing.ron`, view only) adds what its law geometry does
-//! not hold. A skinned part's ORIGINAL EXTERIOR — a face on one of its element's planes that meets
-//! no other element and no ground — wears the skin tint over its substance's own surface (bark on a
-//! trunk); every exposed face, a cut inside an element or an element plane another solid covered,
-//! wears its substance's surface untinted (the wood). A card (a branch) belongs to the one law chunk
-//! holding its base ([`Dressing::resolve`]) and is drawn exactly where that chunk's faces are: on
-//! the construction while the chunk stands, on the fallen group holding it, nowhere once it is dust.
-//! Both follow the shown shape and piece visibility, so they move at the shared presentation cursor
-//! with the matter and never on a packet's arrival. Tints ride in the vertex colour
-//! ([`crate::vfx::construction_dressing`]); an undressed face's is white.
+//! not hold. A skinned part's ORIGINAL EXTERIOR — a face on one of its element's planes that other
+//! elements and the ground do not cover whole ([`covered`]) — wears the skin tint over its
+//! substance's own surface (bark on a trunk); every exposed face, a cut inside an element or an
+//! element plane other solids covered, wears its substance's surface untinted (the wood). A card (a
+//! branch) belongs to the one law chunk holding its base ([`Card::resolve`]) and is drawn exactly
+//! where that chunk's faces are: on the construction while the chunk stands, on the fallen group
+//! holding it, nowhere once it is dust. Both follow the shown shape and piece visibility, so they
+//! move at the shared presentation cursor with the matter and never on a packet's arrival. Both
+//! tints are the dressing's own and ride in the vertex colour; an undressed face's is white.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,6 +60,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use bevy::render::storage::ShaderBuffer;
+use serde::Deserialize;
 
 use super::ConstructionKind;
 use super::breakage::{
@@ -69,6 +70,7 @@ use super::fracture::{Block, Fate, Side, clip_polygon};
 use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
 use crate::construction_surface::{ConstructionMaterial, holed};
 use crate::debris::PresentationClock;
+use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
 use crate::scatter::MapInstance;
 use crate::track::oracle::HullField;
@@ -80,17 +82,35 @@ mod relief;
 pub(crate) use relief::{Reliefs, break_params, refuse_folds};
 
 /// `<id>.dressing.ron` as authored or generated (module doc).
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DressingFile {
-    /// The parts whose original exterior wears the skin.
-    skin: Vec<String>,
-    /// Each card: where it grows from, then its flat polygon's corners in order, construction
-    /// metres.
-    cards: Vec<CardFile>,
+    /// `None` for a construction that wears no skin; `deserialize_with` refuses its omission.
+    #[serde(deserialize_with = "Option::deserialize")]
+    skin: Option<SkinFile>,
+    crown: CrownFile,
 }
 
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkinFile {
+    /// The parts whose original exterior wears the skin.
+    parts: Vec<String>,
+    srgb: Sourced<Vec3>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum CrownFile {
+    Bare,
+    Cards {
+        srgb: Sourced<Vec3>,
+        cards: Vec<CardFile>,
+    },
+}
+
+/// Where a card grows from, then its flat polygon's corners in order, construction metres.
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CardFile {
     base: [f32; 3],
@@ -107,11 +127,29 @@ struct Card {
 /// A construction's dressing, resolved against its layout (module doc).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Dressing {
-    /// Per element: the planes of its hull that are original exterior of a skinned part.
-    skin: Vec<Vec<(Vec3, f32)>>,
-    cards: Vec<Card>,
+    skin: Option<Exterior>,
+    crown: Crown,
     /// Per law chunk, per face, its cut ([`relief::across`]).
     across: Vec<Vec<Option<relief::Cut>>>,
+}
+
+/// The original exterior of a construction's skinned parts.
+#[derive(Debug, Clone, PartialEq)]
+struct Exterior {
+    /// Its vertex colour.
+    tint: [f32; 4],
+    /// Per element: the planes of its hull that are original exterior of a skinned part.
+    planes: Vec<Vec<(Vec3, f32)>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Crown {
+    Bare,
+    Cards {
+        /// Their vertex colour.
+        tint: [f32; 4],
+        cards: Vec<Card>,
+    },
 }
 
 /// Resolution: a card's corners lie within this distance (m) of their mean plane; the generator
@@ -129,91 +167,108 @@ impl Dressing {
     /// which hold no dressing file. Refuses what [`relief::across`] refuses.
     pub(crate) fn bare(layout: &Layout) -> Result<Self, String> {
         Ok(Self {
-            skin: vec![Vec::new(); layout.element_blocks.len()],
-            cards: Vec::new(),
+            skin: None,
+            crown: Crown::Bare,
             across: relief::across(layout)?,
         })
     }
 
-    /// The skin and cards `text` declares for the construction `asset` laid out as `layout`.
-    /// Refuses what [`relief::across`] refuses, a skin naming no part of the asset, a card of fewer
-    /// than three corners, off its plane or not finite, and a card whose base lies in no law chunk:
-    /// the owner is the chunk holding the base deepest, the lowest on a tie, so a base on a shared
-    /// face has one owner.
+    /// The skin and crown `text` declares for the construction `asset` laid out as `layout`.
+    /// Refuses what [`relief::across`], [`Exterior::resolve`], [`Card::resolve`] and [`tint`]
+    /// refuse.
     pub(crate) fn resolve(
         text: &str,
         asset: &ConstructionAsset,
         layout: &Layout,
     ) -> Result<Self, String> {
         let file: DressingFile = ron::from_str(text).map_err(|error| error.to_string())?;
-        for part in &file.skin {
+        Ok(Self {
+            skin: (file.skin.as_ref())
+                .map(|skin| Exterior::resolve(skin, asset, layout))
+                .transpose()?,
+            crown: match &file.crown {
+                CrownFile::Bare => Crown::Bare,
+                CrownFile::Cards { srgb, cards } => Crown::Cards {
+                    tint: tint("crown.srgb", srgb.0)?,
+                    cards: (cards.iter().enumerate())
+                        .map(|(k, card)| Card::resolve(k, card, layout))
+                        .collect::<Result<_, String>>()?,
+                },
+            },
+            across: relief::across(layout)?,
+        })
+    }
+}
+
+impl Exterior {
+    /// Refuses a skin naming no part of the asset.
+    fn resolve(
+        file: &SkinFile,
+        asset: &ConstructionAsset,
+        layout: &Layout,
+    ) -> Result<Self, String> {
+        for part in &file.parts {
             if !asset.elements.iter().any(|element| &element.part == part) {
                 return Err(format!(
                     "skin names part {part:?}, which no element declares; name a part of the construction"
                 ));
             }
         }
-        let skin = (0..layout.element_blocks.len())
-            .map(|e| {
-                if !file.skin.contains(&asset.elements[e].part) {
+        let planes = (layout.element_blocks.iter().enumerate())
+            .map(|(e, block)| {
+                if !file.parts.contains(&asset.elements[e].part) {
                     return Vec::new();
                 }
-                layout.element_blocks[e]
-                    .planes
-                    .iter()
-                    .copied()
-                    .filter(|&plane| !covered(layout, e, plane))
+                (block.planes.iter().copied())
+                    .zip(block.face_areas())
+                    .filter(|&(plane, (_, side_m2))| !covered(layout, e, plane, side_m2))
+                    .map(|(plane, _)| plane)
                     .collect()
             })
             .collect();
-        let cards = file
-            .cards
-            .iter()
-            .enumerate()
-            .map(|(k, card)| {
-                let corners: Vec<Vec3> = card.corners.iter().map(|p| Vec3::from_array(*p)).collect();
-                let base = Vec3::from_array(card.base);
-                let flat = corners.len() >= 3
-                    && base.is_finite()
-                    && corners.iter().all(|p| p.is_finite())
-                    && card_normal(&corners).is_some_and(|(n, o)| {
-                        corners.iter().all(|p| (n.dot(*p) - o).abs() < CARD_PLANE_TOLERANCE_M)
-                    });
-                if !flat {
-                    return Err(format!(
-                        "card {k}: author three or more finite corners on one plane"
-                    ));
-                }
-                let depth = |c: usize| {
-                    layout.blocks[c]
-                        .planes
-                        .iter()
-                        .map(|(n, o)| n.dot(base) - o)
-                        .fold(f32::NEG_INFINITY, f32::max)
-                };
-                let owner = (0..layout.blocks.len())
-                    .map(|c| (c, depth(c)))
-                    .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
-                    .filter(|(_, depth)| *depth <= PLANE_TOLERANCE_M)
-                    .ok_or_else(|| {
-                        format!("card {k}: its base {base} lies in no chunk; grow it from the construction")
-                    })?
-                    .0;
-                Ok(Card { owner, corners })
-            })
-            .collect::<Result<_, String>>()?;
         Ok(Self {
-            skin,
-            cards,
-            across: relief::across(layout)?,
+            tint: tint("skin.srgb", file.srgb.0)?,
+            planes,
         })
     }
+}
 
-    /// Whether a face of element `e`, outward `n` through `corners`, is original exterior skin.
-    fn skins(&self, e: usize, n: Vec3, corners: &[Vec3]) -> bool {
-        self.skin[e]
-            .iter()
-            .any(|&plane| on_plane(plane, n, corners))
+impl Card {
+    /// The dressing's `k`-th card. Refuses one of fewer than three corners, off its plane or not
+    /// finite, and one whose base lies in no law chunk: the owner is the chunk holding the base
+    /// deepest, the lowest on a tie, so a base on a shared face has one owner.
+    fn resolve(k: usize, file: &CardFile, layout: &Layout) -> Result<Self, String> {
+        let corners: Vec<Vec3> = file.corners.iter().map(|p| Vec3::from_array(*p)).collect();
+        let base = Vec3::from_array(file.base);
+        let flat = corners.len() >= 3
+            && base.is_finite()
+            && corners.iter().all(|p| p.is_finite())
+            && card_normal(&corners).is_some_and(|(n, o)| {
+                corners
+                    .iter()
+                    .all(|p| (n.dot(*p) - o).abs() < CARD_PLANE_TOLERANCE_M)
+            });
+        if !flat {
+            return Err(format!(
+                "card {k}: author three or more finite corners on one plane"
+            ));
+        }
+        let depth = |c: usize| {
+            layout.blocks[c]
+                .planes
+                .iter()
+                .map(|(n, o)| n.dot(base) - o)
+                .fold(f32::NEG_INFINITY, f32::max)
+        };
+        let owner = (0..layout.blocks.len())
+            .map(|c| (c, depth(c)))
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+            .filter(|(_, depth)| *depth <= PLANE_TOLERANCE_M)
+            .ok_or_else(|| {
+                format!("card {k}: its base {base} lies in no chunk; grow it from the construction")
+            })?
+            .0;
+        Ok(Self { owner, corners })
     }
 }
 
@@ -223,20 +278,30 @@ fn on_plane((out, offset): (Vec3, f32), n: Vec3, corners: &[Vec3]) -> bool {
         && (corners.iter()).all(|p| (out.dot(*p) - offset).abs() < CRACK_FACE_TOLERANCE_M)
 }
 
-/// Whether element `e`'s hull plane meets another element or the ground: a joint from one of its
-/// chunks to a chunk of another element, or to an anchor, lies on it.
-fn covered(layout: &Layout, e: usize, (out, offset): (Vec3, f32)) -> bool {
-    layout.joints.iter().any(|joint| {
-        let a = usize::from(layout.element_of[joint.a]);
-        let b = match joint.b {
-            Side::Chunk(b) => Some(usize::from(layout.element_of[b])),
-            Side::Ground => None,
-        };
-        let between = (a == e && b != Some(e)) || (b == Some(e) && a != e);
-        between
-            && joint.normal.dot(out).abs() > ON_PLANE_MIN_COS
-            && (out.dot(joint.centroid) - offset).abs() < CRACK_FACE_TOLERANCE_M
-    })
+/// Resolution: the share of a side its joints may leave and still cover it. The bake writes each
+/// joint's area to 1e-6 m² and drops a contact no larger, so the joints of a side of 100 cm² that
+/// ten chunks cover fall under 0.2 % short of it (DERIVED).
+const COVERED_SHORTFALL: f32 = 0.01;
+
+/// Whether other elements and the ground cover the side of `side_m2` that element `e`'s hull has on
+/// the plane `(out, offset)`: the joints on it from the element's chunks to another element's, or to
+/// an anchor, fill its area. A neighbour on part of a side, as a limb is on its trunk's, leaves the
+/// side exterior.
+fn covered(layout: &Layout, e: usize, (out, offset): (Vec3, f32), side_m2: f32) -> bool {
+    let joined_m2: f32 = (layout.joints.iter())
+        .filter(|joint| {
+            let on_a = usize::from(layout.element_of[joint.a]) == e;
+            let on_b = match joint.b {
+                Side::Chunk(b) => usize::from(layout.element_of[b]) == e,
+                Side::Ground => false,
+            };
+            on_a != on_b
+                && joint.normal.dot(out).abs() > ON_PLANE_MIN_COS
+                && (out.dot(joint.centroid) - offset).abs() < CRACK_FACE_TOLERANCE_M
+        })
+        .map(|joint| joint.area)
+        .sum();
+    joined_m2 >= side_m2 * (1.0 - COVERED_SHORTFALL)
 }
 
 /// A polygon's unit normal by Newell's sum and its plane offset; `None` for a degenerate one.
@@ -360,11 +425,14 @@ enum Skin {
     Core,
 }
 
-/// A presentation tint as the vertex colour carries it: linear RGB, opaque.
-fn tint(srgb: Vec3) -> [f32; 4] {
-    Color::srgb_from_array(srgb.to_array())
+/// The dressing's tint `field` as the vertex colour carries it: linear RGB, opaque. Refuses a
+/// channel outside [0, 1].
+fn tint(field: &str, srgb: Vec3) -> Result<[f32; 4], String> {
+    crate::vfx::look::fraction_vec3(&srgb)
+        .map_err(|expected| format!("{field} must be {expected}; author an sRGB tint"))?;
+    Ok(Color::srgb_from_array(srgb.to_array())
         .to_linear()
-        .to_f32_array()
+        .to_f32_array())
 }
 
 impl Faces {
@@ -490,8 +558,8 @@ impl Faces {
             .extend(other.indices.iter().map(|&v| first + v));
     }
 
-    /// The cards whose owner `owns` accepts, each drawn on both sides under the card tint, tagged
-    /// to read no hole.
+    /// The cards whose owner `owns` accepts, each drawn on both sides under their tint, tagged to
+    /// read no hole.
     fn cards(
         &mut self,
         kind: &ConstructionKind,
@@ -499,12 +567,15 @@ impl Faces {
         owns: impl Fn(usize) -> bool,
         offset: Vec3,
     ) {
-        let card = tint(crate::vfx::construction_dressing().card_srgb);
-        for drawn in kind.dressing.cards.iter().filter(|card| owns(card.owner)) {
+        let (tint, cards) = match &kind.dressing.crown {
+            Crown::Bare => return,
+            Crown::Cards { tint, cards } => (*tint, cards),
+        };
+        for drawn in cards.iter().filter(|card| owns(card.owner)) {
             let (n, _) = card_normal(&drawn.corners).expect("an admitted card is flat");
-            self.face(n, &drawn.corners, look, offset, (0.0, card));
+            self.face(n, &drawn.corners, look, offset, (0.0, tint));
             let back: Vec<Vec3> = drawn.corners.iter().rev().copied().collect();
-            self.face(-n, &back, look, offset, (0.0, card));
+            self.face(-n, &back, look, offset, (0.0, tint));
         }
     }
 
@@ -520,12 +591,14 @@ impl Faces {
     }
 }
 
-/// A face's vertex colour: the skin tint on a skinned element's original exterior, else untinted.
+/// The vertex colour of a face of element `e`, outward `n` through `corners`: the skin's tint on
+/// original exterior, else untinted.
 fn skin_tint(kind: &ConstructionKind, e: usize, n: Vec3, corners: &[Vec3]) -> [f32; 4] {
-    if kind.dressing.skins(e, n, corners) {
-        tint(crate::vfx::construction_dressing().skin_srgb)
-    } else {
-        UNTINTED
+    match &kind.dressing.skin {
+        Some(skin) if (skin.planes[e].iter()).any(|&plane| on_plane(plane, n, corners)) => {
+            skin.tint
+        }
+        _ => UNTINTED,
     }
 }
 
@@ -1793,15 +1866,11 @@ mod tests {
         schedule.run(&mut world);
     }
 
-    /// An opening is absent construction: the camera sees through it and meets the surrounding
-    /// solids. Fixture geometry is in metres, independent of shipped window placement.
-    #[test]
-    fn a_window_is_a_hole_and_a_pier_is_solid() {
+    /// Fixture: a wall `size` m with an off-centre rectangular opening from `opening_low` to
+    /// `opening_high`, one chunk per solid: a pier either side of the opening, the sill, then the
+    /// lintel, which the piers hold by its ends.
+    fn opening_wall(size: Vec3, opening_low: Vec3, opening_high: Vec3) -> ConstructionKind {
         use crate::construction::schema;
-        // Fixture: a wall with an off-centre rectangular opening, one chunk per solid.
-        let size = Vec3::new(4.0, 3.0, 0.25);
-        let opening_low = Vec3::new(1.0, 0.8, 0.0);
-        let opening_high = Vec3::new(2.5, 2.2, size.z);
         let solids = [
             (Vec3::ZERO, Vec3::new(opening_low.x, size.y, size.z), "pier"),
             (Vec3::new(opening_high.x, 0.0, 0.0), size, "pier"),
@@ -1880,9 +1949,18 @@ mod tests {
                 bond: schema::Bond::Seam,
             });
         }
-        let kind =
-            crate::construction::tests::resolved(&asset.id, &ron::ser::to_string(&asset).unwrap())
-                .unwrap();
+        crate::construction::tests::resolved(&asset.id, &ron::ser::to_string(&asset).unwrap())
+            .unwrap()
+    }
+
+    /// An opening is absent construction: the camera sees through it and meets the surrounding
+    /// solids. Fixture geometry is in metres, independent of shipped window placement.
+    #[test]
+    fn a_window_is_a_hole_and_a_pier_is_solid() {
+        let size = Vec3::new(4.0, 3.0, 0.25);
+        let opening_low = Vec3::new(1.0, 0.8, 0.0);
+        let opening_high = Vec3::new(2.5, 2.2, size.z);
+        let kind = opening_wall(size, opening_low, opening_high);
         let triangles = triangles(&mesh(&kind));
         let centre = (opening_low + opening_high) / 2.0;
         let across = |x, y| {
@@ -2826,6 +2904,24 @@ mod tests {
         assert_eq!(world.get::<Visibility>(b), Some(&Visibility::Inherited));
     }
 
+    /// Fixture: the sRGB of a card, which no other face of a carded fixture wears.
+    const CARD_SRGB: Vec3 = Vec3::new(0.2, 0.4, 0.1);
+
+    /// Fixture: a dressing file of the `skin` given and the `cards` given, tinted [`CARD_SRGB`].
+    fn carded(skin: &str, cards: &str) -> String {
+        let [r, g, b] = CARD_SRGB.to_array();
+        format!(
+            "(skin: {skin}, crown: Cards(srgb: (({r}, {g}, {b}), Fixture(\"card\")), cards: [{cards}]))"
+        )
+    }
+
+    fn cards_of(dressing: &Dressing) -> &[Card] {
+        match &dressing.crown {
+            Crown::Cards { cards, .. } => cards,
+            Crown::Bare => panic!("the fixture's crown is cards"),
+        }
+    }
+
     /// The shipped house with a fixture dressing: one triangular card grown from each of chunks
     /// `owners`' centroids, its corners 0.3 m out along a distinct axis per card (fixture data).
     /// Returns the kind and each card's first corner, asset frame.
@@ -2845,9 +2941,9 @@ mod tests {
                 corners.map(point).join(", ")
             );
         }
-        let text = format!("(skin: [], cards: [{cards}])");
-        kind.dressing = Dressing::resolve(&text, &kind.asset, &kind.layout).expect("fixture cards");
-        for (card, &c) in kind.dressing.cards.iter().zip(owners) {
+        kind.dressing = Dressing::resolve(&carded("None", &cards), &kind.asset, &kind.layout)
+            .expect("fixture cards");
+        for (card, &c) in cards_of(&kind.dressing).iter().zip(owners) {
             assert_eq!(
                 card.owner, c,
                 "a card belongs to the chunk holding its base"
@@ -2859,7 +2955,7 @@ mod tests {
     /// How many times each card in `firsts` is drawn by `mesh`, drawn `origin` back from the
     /// asset frame: card-tinted vertices at its first corner, two per drawn card (both sides).
     fn cards_in(mesh: &Mesh, firsts: &[Vec3], origin: Vec3) -> Vec<usize> {
-        let card = tint(crate::vfx::construction_dressing().card_srgb);
+        let card = tint("the fixture's", CARD_SRGB).expect("an sRGB colour");
         let Some(VertexAttributeValues::Float32x3(positions)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -3011,28 +3107,92 @@ mod tests {
         let resolve = |base: Vec3, skin: &str| {
             let p = |p: Vec3| format!("({}, {}, {})", p.x, p.y, p.z);
             let corners = [base, base + Vec3::X * 0.1, base + Vec3::Y * 0.1].map(p);
-            let text = format!(
-                "(skin: [{skin}], cards: [(base: {}, corners: [{}])])",
-                p(base),
-                corners.join(", ")
-            );
-            Dressing::resolve(&text, &kind.asset, &kind.layout)
+            let card = format!("(base: {}, corners: [{}])", p(base), corners.join(", "));
+            Dressing::resolve(&carded(skin, &card), &kind.asset, &kind.layout)
         };
-        let shared = resolve(joint.centroid, "").expect("a base on a shared face");
-        assert_eq!(shared.cards[0].owner, joint.a.min(b));
+        let shared = resolve(joint.centroid, "None").expect("a base on a shared face");
+        assert_eq!(cards_of(&shared)[0].owner, joint.a.min(b));
         let (lo, hi) = kind.bounds();
-        let error = resolve(hi + (hi - lo), "").unwrap_err();
+        let error = resolve(hi + (hi - lo), "None").unwrap_err();
         assert!(error.contains("lies in no chunk"), "{error}");
-        let error = resolve(joint.centroid, "\"no_such_part\"").unwrap_err();
+        let stray = r#"Some((parts: ["no_such_part"], srgb: ((0.4, 0.3, 0.2), Fixture("skin"))))"#;
+        let error = resolve(joint.centroid, stray).unwrap_err();
         assert!(error.contains("no element declares"), "{error}");
-        let text = "(skin: [], cards: [(base: (0.0, 0.0, 0.0), corners: [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)])])";
-        let error = Dressing::resolve(text, &kind.asset, &kind.layout).unwrap_err();
+        let bent = "(base: (0.0, 0.0, 0.0), corners: [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)])";
+        let error =
+            Dressing::resolve(&carded("None", bent), &kind.asset, &kind.layout).unwrap_err();
         assert!(error.contains("one plane"), "{error}");
     }
 
+    /// EVERY COLOUR A KIND WEARS IS ITS OWN FILE'S, OR THE KIND IS REFUSED BEFORE PLAY: a skin or a
+    /// crown without its tint, a tint off the sRGB range, and a file that leaves out its skin or its
+    /// crown are refused naming the field. A default would draw a new kind bare, or in another's
+    /// colours, with nothing said. Colours are fixture data.
+    #[test]
+    fn a_dressing_without_its_colours_is_refused() {
+        let kind = shipped_house();
+        let parts = format!("parts: [{:?}]", kind.asset.elements[0].part);
+        let srgb = r#"srgb: ((0.4, 0.3, 0.2), Fixture("tint"))"#;
+        let bright = srgb.replace("0.4", "1.4");
+        let skin = format!("skin: Some(({parts}, {srgb}))");
+        let crown = format!("crown: Cards({srgb}, cards: [])");
+        let resolve = |text: &str| Dressing::resolve(text, &kind.asset, &kind.layout);
+        resolve(&format!("({skin}, {crown})")).expect("a whole dressing");
+        for (text, field) in [
+            (format!("({crown})"), "`skin`"),
+            (format!("({skin})"), "`crown`"),
+            (format!("(skin: Some(({parts})), {crown})"), "`srgb`"),
+            (format!("({skin}, crown: Cards(cards: []))"), "`srgb`"),
+            (
+                format!("(skin: Some(({parts}, {bright})), {crown})"),
+                "skin.srgb",
+            ),
+            (
+                format!("({skin}, crown: Cards({bright}, cards: []))"),
+                "crown.srgb",
+            ),
+        ] {
+            let error = resolve(&text).unwrap_err();
+            assert!(error.contains(field), "{text}: {error}");
+        }
+    }
+
+    /// BARK STAYS ON A SIDE A NEIGHBOUR COVERS IN PART: a limb on a trunk's side strips none of it,
+    /// and the limb's own base, which that side covers whole, is wood. Fixture: [`opening_wall`]
+    /// skinned throughout, its lintel's ends each on part of a pier's side and its first pier's foot
+    /// on the ground. A rule that bares every side a neighbour touches bares the pier's; one that
+    /// reads no neighbour skins the lintel's ends.
+    #[test]
+    fn a_side_covered_in_part_keeps_its_bark() {
+        let size = Vec3::new(4.0, 3.0, 0.25);
+        let mut kind = opening_wall(size, Vec3::new(1.0, 0.8, 0.0), Vec3::new(2.5, 2.2, size.z));
+        let text = r#"(
+            skin: Some((parts: ["pier", "lintel"], srgb: ((0.4, 0.3, 0.2), Fixture("bark")))),
+            crown: Bare,
+        )"#;
+        kind.dressing = Dressing::resolve(text, &kind.asset, &kind.layout).expect("a skinned wall");
+        let barked = |e: usize, side: Vec3| {
+            let faces = hull_faces(&kind.asset.elements[e].points());
+            let (n, corners) = (faces.iter())
+                .find(|(n, _)| n.dot(side) > ON_PLANE_MIN_COS)
+                .expect("a box has a side each way");
+            skin_tint(&kind, e, *n, corners) != UNTINTED
+        };
+        let (pier, lintel) = (0, 3);
+        assert!(barked(pier, Vec3::X), "the pier's side beside the lintel");
+        assert!(barked(lintel, Vec3::Y), "the lintel's open top");
+        for (e, side) in [
+            (lintel, Vec3::X),
+            (lintel, Vec3::NEG_X),
+            (pier, Vec3::NEG_Y),
+        ] {
+            assert!(!barked(e, side), "element {e}'s covered side {side}");
+        }
+    }
+
     /// BARK FOLLOWS THE ORIGINAL EXTERIOR; A CUT READS AS WOOD. Every face of a skinned element's
-    /// standing chunks is tinted exactly when it lies on a plane of its element that no other
-    /// element and no ground anchor covers; the oracle is independent geometry: the face lies on
+    /// standing chunks is tinted exactly when it lies on a plane of its element that other elements
+    /// and the ground leave open; the oracle is independent geometry: the face lies on
     /// its element's boundary, a point just outside it is inside no element, and it is not the
     /// foundation's underside.
     /// The shipped dressed trunk is the fixture (every chunk of every element shown swapped). A
@@ -3045,7 +3205,9 @@ mod tests {
             ["fir_1"],
         );
         let kind = library.get("fir_1").expect("the shipped trunk");
-        let skin = tint(crate::vfx::construction_dressing().skin_srgb);
+        let skin = (kind.dressing.skin.as_ref())
+            .expect("the shipped trunk wears bark")
+            .tint;
         let mut shape = Shape::intact(&kind.layout);
         shape.swapped.fill(true);
         let mesh = broken_mesh(kind, &shape, &mut Sections::default());

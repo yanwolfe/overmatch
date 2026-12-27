@@ -900,8 +900,8 @@ def derivation_findings(a, abin, b, bbin, path):
     aligned, views = _bufferviews(a, abin, b, bbin, path)
     findings += views
     if aligned:
-        findings += _accessor_bytes(a, abin, b, bbin, path)
-    return findings + _textures(a, b, path) + _images(a, abin, b, bbin, path)
+        findings += _accessor_bytes(a, abin, b, bbin, path) + _images(a, abin, b, bbin, path)
+    return findings + _textures(a, b, path)
 
 
 def raw_sizes(js, bin_):
