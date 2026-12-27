@@ -15,7 +15,8 @@ struct TerrainShadowUniform {
     law: vec4<f32>,
 };
 
-// Rg32Float: R the occluder's height (m), G its horizontal distance along the sun (m), G < 0 none.
+// Rg32Float: R the occluder's height (m), G its horizontal distance along the sun (m). G < 0: no
+// occluder, and R how far behind the texel, away from the sun, that holds (m).
 @group(MATERIAL_BIND_GROUP) @binding(150) var terrain_shadow_field: texture_2d<f32>;
 @group(MATERIAL_BIND_GROUP) @binding(151) var<uniform> terrain_shadow: TerrainShadowUniform;
 
@@ -23,10 +24,13 @@ struct TerrainShadowUniform {
 //
 // The field's visibility (0..1) at `position`. Each of the four texels around the fragment holds the
 // occluder its own ray toward the sun meets; that occluder's line toward the sun is carried to the
-// fragment, which is lit above it. A texel whose occluder lies at or behind the fragment (or that
-// records none) has nothing to say about it and is left out; the rest are blended by their bilinear
-// weights. The penumbra is the sun's disc seen past the occluder's edge: an edge `depth` above the
-// fragment's ray to the sun's centre, `reach` metres away horizontally, stands
+// fragment, which is lit above it. A texel that records none says "lit" as far behind it as that
+// holds. A texel whose occluder lies at or behind the fragment, or whose open ground ends before it
+// (under a crest), has nothing to say about it and is left out. The rest speak by their bilinear
+// weights: the occluders' lines blend into one, whose shade counts for their share, so the shadow of
+// an occluder that only some of the four meet fades out toward the others instead of ending on the
+// border of its cells. The penumbra is the sun's disc seen past the occluder's edge: an edge `depth`
+// above the fragment's ray to the sun's centre, `reach` metres away horizontally, stands
 // `depth · cos²(elevation) / reach` radians above it.
 //
 // Bevy multiplies the factor into a directional light's shadow inside its shadow-receiver block, at
@@ -48,13 +52,16 @@ fn visibility(position: vec3<f32>) -> f32 {
     var depth = 0.0;
     var reach = 0.0;
     var weight = 0.0;
+    var lit = 0.0;
     for (var k = 0u; k < 4u; k++) {
         let corner = vec2<u32>(k & 1u, k >> 1u);
         let occluder = textureLoad(terrain_shadow_field, cell + vec2<i32>(corner), 0).rg;
         // How far the fragment stands toward the sun from this texel, m.
         let ahead = dot(f - vec2<f32>(corner), terrain_shadow.ray.xy) * terrain_shadow.map.w;
-        if occluder.y >= 0.0 && occluder.y > ahead {
-            let w = select(1.0 - f.x, f.x, corner.x == 1u) * select(1.0 - f.y, f.y, corner.y == 1u);
+        let w = select(1.0 - f.x, f.x, corner.x == 1u) * select(1.0 - f.y, f.y, corner.y == 1u);
+        if occluder.y < 0.0 {
+            lit += select(0.0, w, -ahead <= occluder.x);
+        } else if occluder.y > ahead {
             depth += w * (occluder.x - (occluder.y - ahead) * terrain_shadow.ray.z - position.y);
             reach += w * (occluder.y - ahead);
             weight += w;
@@ -68,5 +75,6 @@ fn visibility(position: vec3<f32>) -> f32 {
         terrain_shadow.law.x * (reach / weight) * (1.0 + tan_elevation * tan_elevation),
         terrain_shadow.law.y,
     );
-    return 1.0 - smoothstep(-half_width, half_width, depth / weight);
+    let shade = smoothstep(-half_width, half_width, depth / weight);
+    return 1.0 - shade * weight / (weight + lit);
 }

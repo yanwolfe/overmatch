@@ -9,7 +9,8 @@
 //! # The record
 //!
 //! One texel per grid node, `Rg32Float`: R the height (m) and G the horizontal distance (m) along
-//! the sun of the OCCLUDER that node's ray toward the sun meets, or G < 0 for none. The ray is
+//! the sun of the OCCLUDER that node's ray toward the sun meets, or G < 0 for none, and then R how
+//! far behind the node, away from the sun, the ground is as open as at the node (m). The ray is
 //! walked over the canonical triangulated surface ([`HeightGrid::height_at`], the one surface the
 //! collider and every LOD level are certified against) at its exact breakpoints, the crossings of
 //! the cell edges and the cell diagonals: between two of them the surface along the ray is one
@@ -35,13 +36,22 @@
 //! left out). A near miss under the floor is recorded as none; the floor is also where the walk
 //! stops.
 //!
+//! A node that records none is lit, and the receiver law counts it as such beside neighbours that
+//! record an occluder: a bank one texel long is met by one ray of the four, and left to speak alone
+//! that ray would shade the whole of its cells, to their straight borders. But under a crest the
+//! nodes on its brink are lit too, and counted there they would lighten the foot of its shadow. So a
+//! node's open ground ends where the surface behind it first falls steeper than the sun's rays: at the
+//! brink.
+//!
 //! # What it costs the picture
 //!
 //! The field's texel is the grid's: `world_size / (size − 1)`, DERIVED 1.465 m on the shipped
 //! 1500 m map at 1025². A shadow edge ACROSS the sun (a straight crest's, at any angle to it) lands
 //! where the occluder's line meets the receiver, at sub-texel precision. An edge ALONG the sun (a
 //! hill's shadow's flank, or where two crests' shadows meet) is the
-//! interpolation of neighbouring rays, one texel wide. The edge's softness is the sun's disc: a
+//! interpolation of neighbouring rays, one texel wide. Where a ray crosses a steep brink at a slant,
+//! the brink beside it lies nearer or further than on it, and the first half texel under the brink
+//! is part lit. The edge's softness is the sun's disc: a
 //! receiver on the occluder's line is half lit, and the penumbra widens with the distance to the
 //! occluder, so a long, shallow shadow from a far crest at a grazing sun is a soft one. The field
 //! reaches every receiver on the map at any distance while the sun casts shadows, and none while
@@ -89,9 +99,13 @@ pub(crate) struct OcclusionField {
     pub(crate) texel_m: f32,
     /// The sun's rise per horizontal metre.
     pub(crate) tan_elevation: f32,
-    /// `[occluder height m, occluder distance m]`; a negative distance records no occluder.
+    /// `[occluder height m, occluder distance m]`, or `[open ground behind the node m, -1]` where
+    /// the node's ray meets none.
     pub(crate) records: Vec<[f32; 2]>,
 }
+
+/// What a node's ray that meets nothing records for its occluder's distance.
+const NO_OCCLUDER: f32 = -1.0;
 
 impl OcclusionField {
     /// Height (m) of texel `k`'s occluder's sun line over the texel itself, if it records one.
@@ -115,6 +129,21 @@ struct Ray {
     max_height: f32,
     /// [`near_miss_depth`] for this grid and sun.
     near_miss_depth: f32,
+}
+
+impl Ray {
+    /// Where a ray from a node, either way along [`Ray::dir`], crosses the cells' edges and
+    /// diagonals: metres from the node, ascending. The node itself lies on all three families' lines.
+    fn crossings(&self) -> impl Iterator<Item = f32> {
+        let mut counts = [1u32; 3];
+        std::iter::from_fn(move || {
+            let (family, t) = (0..3)
+                .map(|family| (family, counts[family] as f32 * self.steps[family]))
+                .fold((0, f32::INFINITY), |a, b| if b.1 < a.1 { b } else { a });
+            counts[family] += 1;
+            t.is_finite().then_some(t)
+        })
+    }
 }
 
 /// Bake `grid`'s occlusion toward `toward_sun` (a direction with a positive rise) on `pool`'s threads.
@@ -146,7 +175,7 @@ pub(crate) fn bake(grid: &HeightGrid, toward_sun: Vec3, pool: &TaskPool) -> Occl
             .fold(f32::NEG_INFINITY, f32::max),
         near_miss_depth: near_miss_depth(texel_m, toward_sun.y / run),
     };
-    let mut records = vec![[0.0, -1.0]; n * n];
+    let mut records = vec![[0.0, NO_OCCLUDER]; n * n];
     records.par_chunk_map_mut(pool, n, |j, row: &mut [[f32; 2]]| {
         for (i, record) in row.iter_mut().enumerate() {
             *record = record_at(grid, &ray, i, j);
@@ -166,17 +195,12 @@ fn record_at(grid: &HeightGrid, ray: &Ray, i: usize, j: usize) -> [f32; 2] {
     let (x0, z0) = (node_world_coord(grid, i), node_world_coord(grid, j));
     let h0 = grid.sample(i, j);
     let floor = h0 - local_relief(grid, i, j) - ray.near_miss_depth;
-    // Crossing counts per family; the node itself lies on all three families' lines.
-    let mut counts = [1u32; 3];
     let mut previous = h0;
     let mut rising = false;
     let mut best = f32::NEG_INFINITY;
-    let mut best_t = -1.0;
-    loop {
-        let (family, t) = (0..3)
-            .map(|family| (family, counts[family] as f32 * ray.steps[family]))
-            .fold((0, f32::INFINITY), |a, b| if b.1 < a.1 { b } else { a });
-        if !t.is_finite() || ray.max_height - t * ray.tan_elevation <= best.max(floor) {
+    let mut best_t = NO_OCCLUDER;
+    for t in ray.crossings() {
+        if ray.max_height - t * ray.tan_elevation <= best.max(floor) {
             break;
         }
         let (x, z) = (x0 + t * ray.dir.x, z0 + t * ray.dir.y);
@@ -190,13 +214,38 @@ fn record_at(grid: &HeightGrid, ray: &Ray, i: usize, j: usize) -> [f32; 2] {
             best_t = t;
         }
         previous = line;
-        counts[family] += 1;
     }
     if best > floor {
         [best + best_t * ray.tan_elevation, best_t]
     } else {
-        [0.0, -1.0]
+        [open_behind(grid, ray, i, j), NO_OCCLUDER]
     }
+}
+
+/// How far behind node `(i, j)`, away from the sun, the surface falls no steeper than the sun's rays
+/// (m): so far nothing in between shades it, and it is as open to the sun as the node. One cell's
+/// diagonal at most, the furthest a fragment that blends the node's texel lies behind it.
+fn open_behind(grid: &HeightGrid, ray: &Ray, i: usize, j: usize) -> f32 {
+    let (x0, z0) = (node_world_coord(grid, i), node_world_coord(grid, j));
+    let furthest = std::f32::consts::SQRT_2 * grid.cell_m();
+    let mut previous = grid.sample(i, j);
+    let mut open = 0.0;
+    for t in ray.crossings() {
+        let (x, z) = (x0 - t * ray.dir.x, z0 - t * ray.dir.y);
+        if !grid.contains_xz(x, z) {
+            break;
+        }
+        let line = grid.height_at(x, z) + t * ray.tan_elevation;
+        if line < previous {
+            return open;
+        }
+        if t >= furthest {
+            break;
+        }
+        previous = line;
+        open = t;
+    }
+    furthest
 }
 
 /// The largest height difference (m) between node `(i, j)` and its eight neighbours: how far below
@@ -579,6 +628,46 @@ mod tests {
         let climb = (dir.x + dir.y) / RIDGE_TEXEL_M;
         let tan_elevation = toward.y / horizontal.length();
         (climb, RIDGE_FROM - RIDGE_M / tan_elevation * climb)
+    }
+
+    /// A lit node speaks for the ground behind it as far as the ridge's brink and no further, and
+    /// across a cell where nothing falls away. A mutant that lets every lit node speak for its whole
+    /// cells fails at the brink's nodes; one that silences lit nodes fails on the plain.
+    #[test]
+    fn a_lit_node_answers_for_the_ground_behind_it_up_to_the_brink() {
+        let terrain = ridge();
+        let n = terrain.size() as usize;
+        for (elevation, azimuth) in RIDGE_SUNS {
+            let toward = sun(elevation, azimuth);
+            let field = bake(&terrain, toward);
+            let (climb, _) = ridge_edge(toward);
+            let furthest = std::f32::consts::SQRT_2 * field.texel_m;
+            let mut brink = 0;
+            for k in (0..n * n).filter(|&k| field.line_over(k).is_none()) {
+                // Clear of the map's edge, where the ground behind a node ends.
+                if [k % n, k / n].iter().any(|i| !(2..n - 2).contains(i)) {
+                    continue;
+                }
+                let w = (k % n + k / n) as f32;
+                let to_brink_m = (w - RIDGE_FROM) / climb;
+                let expected = if (RIDGE_FROM..=RIDGE_TO).contains(&w) {
+                    brink += 1;
+                    to_brink_m.min(furthest)
+                } else {
+                    furthest
+                };
+                let open = field.records[k][0];
+                assert!(
+                    (open - expected).abs() < 1e-3,
+                    "sun ({elevation}°, {azimuth}°): node {k} at index {w} answers for {open} m \
+                     behind it, the ground for {expected}"
+                );
+            }
+            assert!(
+                brink > 20,
+                "the fixture must exercise the brink, saw {brink}"
+            );
+        }
     }
 
     /// A shadow's edge on the ground lands where the occluder's line meets it, not on the texel
@@ -979,8 +1068,9 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
     /// the line meets the plain, between texels and wherever the fragment sits in its cell: half
     /// a metre either side of it is fully lit or fully shaded. A law that drops the carry along
     /// the ray, or blends unrecorded texels in as lit, fails; so does a bake that leaves a lit
-    /// texel next to the edge without its near miss, once the crest runs oblique to the sun. Beyond
-    /// the field's span it is silent.
+    /// texel next to the edge without its near miss, once the crest runs oblique to the sun. The
+    /// ridge's shaded face is dark under the brink though the brink's own nodes are lit. Beyond the
+    /// field's span the law is silent.
     #[test]
     #[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
     fn a_receiver_is_lit_above_its_occluders_line_and_shaded_below() {
@@ -1017,6 +1107,13 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
                     let p = at(0.5 * w + along, 0.5 * w - along);
                     queries.push(Vec4::new(p.x, 0.0, p.y, 0.0));
                 }
+            }
+            // The shaded face, on the surface, most of a texel under the brink.
+            let face = queries.len();
+            for along in ALONG_EDGE {
+                let w = RIDGE_FROM - 0.8;
+                let p = at(0.5 * w + along, 0.5 * w - along);
+                queries.push(Vec4::new(p.x, terrain.height_at(p.x, p.y), p.y, 0.0));
             }
             // Silence: open plain far in front of the edge, and below the ground beyond the span.
             let silent = queries.len();
@@ -1065,11 +1162,64 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
                     "{sun_name}, {along} along the edge: half lit on it: {on}"
                 );
             }
+            for (v, along) in seen[face..silent].iter().zip(ALONG_EDGE) {
+                assert!(
+                    *v < 1e-3,
+                    "{sun_name}, {along} along the brink: shaded under it: {v}"
+                );
+            }
             assert_eq!(
                 &seen[silent..],
                 &[1.0; 2],
                 "{sun_name}: the open plain, beyond the span"
             );
+        }
+    }
+
+    /// The shadow of a bump one node wide, which some rays of a cell meet and others miss, fades out
+    /// over the plain: a millimetre across any cell border round it changes nothing the eye could
+    /// see. A law that lets the rays that meet it speak for the whole cell goes from full shade to
+    /// full light there, along the straight border, and fails.
+    #[test]
+    #[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
+    fn a_lone_bumps_shadow_ends_on_no_cell_border() {
+        const TEXEL_M: f32 = 1.5;
+        let terrain = grid(33, 32.0 * TEXEL_M, |x, z| {
+            if x.abs().max(z.abs()) < 0.5 * TEXEL_M {
+                1.0
+            } else {
+                0.0
+            }
+        });
+        for (elevation, azimuth) in SUNS {
+            let toward = sun(elevation, azimuth);
+            let field = bake(&terrain, toward);
+            let mut queries = Vec::new();
+            // The borders within eight cells of the bump, a tenth of a metre apart along each.
+            for border in -8..=8 {
+                for step in -90..=90 {
+                    let (across, along) = (border as f32 * TEXEL_M, step as f32 * 0.1 + 0.013);
+                    for (x, z, dx, dz) in [(across, along, 5e-4, 0.0), (along, across, 0.0, 5e-4)] {
+                        // The open plain alone: the bump's own faces have slopes of their own.
+                        if terrain.height_at(x, z) == 0.0 {
+                            queries.push(Vec4::new(x - dx, 0.0, z - dz, 0.0));
+                            queries.push(Vec4::new(x + dx, 0.0, z + dz, 0.0));
+                        }
+                    }
+                }
+            }
+            let seen = run_receiver_law(&field, toward, &queries);
+            assert!(
+                seen.iter().any(|v| *v < 0.5),
+                "sun ({elevation}°, {azimuth}°): the bump must shade the plain"
+            );
+            let places = queries.as_chunks::<2>().0;
+            for ([before, after], [at, _]) in seen.as_chunks::<2>().0.iter().zip(places) {
+                assert!(
+                    (before - after).abs() < 0.05,
+                    "sun ({elevation}°, {azimuth}°): the light steps from {before} to {after} at {at}"
+                );
+            }
         }
     }
 }
