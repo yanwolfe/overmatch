@@ -363,16 +363,20 @@ fn load_arc(gun: &MainGun, place: &ArcLook, flare: f32) -> Vec<Stretch> {
             ..track(look.ready.0.lerp(1.0, flare))
         }],
         GunView::Loading {
-            progress, fetching, ..
+            whole,
+            along,
+            fetching,
+            ..
         } => {
+            let (along, fetching) = (along / whole, fetching / whole);
             let mut stretches = vec![track(look.track.0)];
             let mut done = |from: f32, to: f32, colour: Color| {
                 if to > from {
                     stretches.push(on_the_left(place, from, to, place.filled_px.0, colour));
                 }
             };
-            done(0.0, progress.min(fetching), amber(1.0));
-            done(fetching, progress, ink(1.0));
+            done(0.0, along.min(fetching), amber(1.0));
+            done(fetching, along, ink(1.0));
             stretches
         }
     }
@@ -383,14 +387,15 @@ fn load_arc(gun: &MainGun, place: &ArcLook, flare: f32) -> Vec<Stretch> {
 fn seconds(gun: &MainGun, place: &ArcLook) -> Word {
     let look = look::get();
     let (secs, slow, px, tone) = match gun.view.gun {
-        GunView::Loaded { next: Some(next) } if gun.can_fire => {
-            (Some(next.secs), next.fetched, place.next_px.0, look.next.0)
-        }
+        GunView::Loaded {
+            next: Some(next), ..
+        } if gun.can_fire => (Some(next.secs), next.fetched, place.next_px.0, look.next.0),
         GunView::Loading {
-            progress,
+            along,
             fetching,
             secs,
-        } => (secs, progress < fetching, look.seconds_px.0, 1.0),
+            ..
+        } => (secs, along < fetching, look.seconds_px.0, 1.0),
         GunView::Loaded { .. } | GunView::Empty => (None, false, look.seconds_px.0, 1.0),
     };
     Word {
