@@ -56,10 +56,10 @@ pub(crate) struct SightLook {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SignsLook {
-    ink_srgba: Sourced<[f32; 4]>,
+    ink_srgb: Sourced<[f32; 3]>,
     /// The signs beside the main ones are the ink at this opacity.
     pub(crate) pale_opacity: Sourced<f32>,
-    amber_srgba: Sourced<[f32; 4]>,
+    amber_srgb: Sourced<[f32; 3]>,
     /// Its radius at a reticle size of 100 %.
     circle_ui_px: Sourced<f32>,
     /// Round every sign, so that it reads on any ground.
@@ -91,7 +91,7 @@ pub(crate) struct SignsLook {
 
 impl SignsLook {
     pub(crate) fn ink(&self) -> Color {
-        colour(self.ink_srgba.0)
+        Color::srgb_from_array(self.ink_srgb.0)
     }
 
     pub(crate) fn pale(&self) -> Color {
@@ -99,7 +99,7 @@ impl SignsLook {
     }
 
     pub(crate) fn amber(&self) -> Color {
-        colour(self.amber_srgba.0)
+        Color::srgb_from_array(self.amber_srgb.0)
     }
 
     pub(crate) fn rim(&self) -> Color {
@@ -157,14 +157,9 @@ impl SignsLook {
                 return Err(refuse(field, "author a share in (0, 1)"));
             }
         }
-        for (field, channels) in [
-            ("signs.ink_srgba", self.ink_srgba.0),
-            ("signs.amber_srgba", self.amber_srgba.0),
-            ("signs.rim_srgba", self.rim_srgba.0),
-        ] {
-            rgba(field, channels)?;
-        }
-        Ok(())
+        channels_hold("signs.ink_srgb", &self.ink_srgb.0)?;
+        channels_hold("signs.amber_srgb", &self.amber_srgb.0)?;
+        channels_hold("signs.rim_srgba", &self.rim_srgba.0)
     }
 }
 
@@ -264,7 +259,7 @@ impl SightLook {
             ("view_prompt.colour_srgba", self.view_prompt.colour_srgba.0),
             ("toast.colour_srgba", self.toast.colour_srgba.0),
         ] {
-            rgba(field, channels)?;
+            channels_hold(field, &channels)?;
         }
         Ok(())
     }
@@ -277,11 +272,11 @@ fn positive(field: &str, value: f32) -> Result<(), String> {
     Err(refuse(field, "author a finite positive value"))
 }
 
-fn rgba(field: &str, channels: [f32; 4]) -> Result<(), String> {
+fn channels_hold(field: &str, channels: &[f32]) -> Result<(), String> {
     if channels.iter().all(|value| (0.0..=1.0).contains(value)) {
         return Ok(());
     }
-    Err(refuse(field, "author finite RGBA channels in [0, 1]"))
+    Err(refuse(field, "author finite colour channels in [0, 1]"))
 }
 
 fn refuse(field: &str, fix: &str) -> String {
@@ -312,9 +307,9 @@ mod tests {
             "view_surround_srgba",
             "toast_seconds",
             "toast_top_percent",
-            "ink_srgba",
+            "ink_srgb",
             "pale_opacity",
-            "amber_srgba",
+            "amber_srgb",
             "circle_ui_px",
             "rim_srgba",
             "rim_ui_px",
@@ -378,8 +373,8 @@ mod tests {
             assert!(error.contains(FILE) && error.contains(field), "{error}");
         }
         for field in [
-            "ink_srgba",
-            "amber_srgba",
+            "ink_srgb",
+            "amber_srgb",
             "rim_srgba",
             "view_prompt",
             "toast",
@@ -389,8 +384,8 @@ mod tests {
         ] {
             let mut data = SightLook::parse(DATA).unwrap();
             match field {
-                "ink_srgba" => data.signs.ink_srgba.0[0] = 2.0,
-                "amber_srgba" => data.signs.amber_srgba.0[0] = f32::NAN,
+                "ink_srgb" => data.signs.ink_srgb.0[0] = 2.0,
+                "amber_srgb" => data.signs.amber_srgb.0[0] = f32::NAN,
                 "rim_srgba" => data.signs.rim_srgba.0[3] = -1.0,
                 "view_prompt" => data.view_prompt.font_ui_px.0 = 0.0,
                 "toast" => data.toast.colour_srgba.0[0] = -1.0,

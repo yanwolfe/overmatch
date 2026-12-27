@@ -187,8 +187,7 @@ struct Measures<'a> {
     px: f32,
     /// The box the gun's mark fills about its point.
     mark: Rect,
-    /// How far from the view's middle a gun off the screen is shown: inside the load's arcs, whose
-    /// size is the player's.
+    /// How far from the view's middle a gun off the screen is shown.
     edge: f32,
 }
 
