@@ -2,12 +2,15 @@
 
 use std::sync::LazyLock;
 
+use bevy::prelude::FloatExt;
 use bevy_seedling::prelude::SpatialBasicNode;
 use serde::Deserialize;
 
 use super::graph::placed;
 use super::output::RATE;
+use super::tracks::synth::{FASTEST, STILL};
 use crate::checked::{Amount, Finite, Part, Positive, Share};
+use crate::keyed_map::KeyedMap;
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::sight::SightMode;
 
@@ -20,6 +23,7 @@ pub(super) struct Mix {
     pub limiter_release_s: Sourced<Positive>,
     pub click_level_db: Sourced<Finite>,
     pub engine: EngineMix,
+    pub tracks: TracksMix,
     pub gun: GunMix,
     pub edge_rounds_at: Sourced<Positive>,
     pub body_rounds_at: Sourced<Positive>,
@@ -107,9 +111,240 @@ pub(super) struct Spits {
 }
 
 impl EngineMix {
-    /// An engine, and the gearbox behind it, in the world.
+    /// An engine, the gearbox behind it and the tracks beside it, in the world.
     pub(super) fn placed(&self) -> SpatialBasicNode {
         placed(self.near_m.0.0, self.far_falls.0.0)
+    }
+}
+
+/// The one law of every running gear ([`super::tracks`]).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TracksMix {
+    pub pace: Sourced<Pace>,
+    pub hard: Sourced<Hard>,
+    pub strays: Sourced<Share>,
+    pub links: Sourced<Links>,
+    pub heavier: Sourced<Heavier>,
+    pub clunks: Sourced<Clunks>,
+    pub dry_pins: Sourced<Share>,
+    pub squeaks: Sourced<Squeaks>,
+    pub bumps: Sourced<Bumps>,
+    pub clods: Sourced<Clods>,
+    pub beds: Sourced<Beds>,
+    /// Each one's Hz and its Q.
+    pub hull_notes: Sourced<[(Positive, Positive); 2]>,
+    pub hull_note_levels: Sourced<[Amount; 2]>,
+    pub kicks: Sourced<Kicks>,
+    pub rumble: Sourced<Roar>,
+    pub stops: Sourced<Stops>,
+    /// By the name a terrain pack gives its ground.
+    pub grounds: KeyedMap<Ground>,
+}
+
+/// What a level grows by: 1 at `mps`, and with the speed to the power `grows`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Pace {
+    pub mps: Positive,
+    pub grows: Positive,
+}
+
+/// How a ground answers a link, from 0 to 1, by how soft it is: `at` where a track prints 1 mm for
+/// every kPa, and less as the softness to the power `falls`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Hard {
+    pub at: Positive,
+    pub falls: Positive,
+}
+
+/// A level that is `least` as the tank begins to roll, gains `gains` for every 1 of the pace, and
+/// stops at `most`.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Swell {
+    pub least: Amount,
+    pub gains: Amount,
+    pub most: Amount,
+}
+
+/// A level that grows as the speed to the power `grows`, from `level` at [`Pace::mps`], up to `most`.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Roar {
+    pub level: Amount,
+    pub grows: Positive,
+    pub most: Amount,
+}
+
+/// How much is left of a sound of slow going. It rises from `from` at rest to all of it at `whole`,
+/// m/s, and falls from `until` to `leaves` of it at `gone_by`. The two may overlap, and then it is
+/// never whole.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Slow {
+    pub from: Share,
+    pub whole: Positive,
+    pub until: Positive,
+    pub gone_by: Positive,
+    pub leaves: Share,
+}
+
+/// A link laid on the ground.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Links {
+    pub level: Swell,
+    pub on_soft: Share,
+    /// The weakest link's strength, against 1; the share that strike harder still, and by how much.
+    pub weakest: Share,
+    pub loud: Share,
+    pub louder: Amount,
+    pub wanders: Part,
+}
+
+/// What a shoe's mass does. One of `as_recorded_kg` sounds as deep as the recordings, a heavier one
+/// deeper, as its mass to the power `deepens`. Of a belt's shoes the lighter knock softer, as their
+/// share of the heaviest's mass to the power `softens`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Heavier {
+    pub as_recorded_kg: Positive,
+    pub deepens: Amount,
+    pub softens: Amount,
+}
+
+/// The knock of a link put down slowly: of each under the first of `heard`, m/s, and of none from
+/// the second on.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Clunks {
+    pub level: Amount,
+    pub slow: Slow,
+    pub heard: (Positive, Positive),
+    pub wanders: Part,
+}
+
+/// A dry pin that turns. The pairs are of the deepest pin and of the highest.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Squeaks {
+    pub level: (Amount, Amount),
+    pub slow: Slow,
+    pub speed: (Positive, Positive),
+    /// How much of that speed as the belt starts, and how much from `rises_by`, m/s, on.
+    pub rises: (Positive, Positive),
+    pub rises_by: Positive,
+    pub late_s: Amount,
+    pub wanders: Part,
+}
+
+/// A bump the road wheels run over one after another. The smallest is `least` of the biggest, and
+/// the greater `rarer`, the fewer are big.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Bumps {
+    pub level: Swell,
+    pub least: Share,
+    pub rarer: Positive,
+    pub later_wheels: Share,
+    pub wanders: Part,
+}
+
+/// A lump of earth that falls off, up to `late_s` after it was thrown. Its size is as a bump's.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Clods {
+    pub level: Swell,
+    pub least: Share,
+    pub rarer: Positive,
+    pub late_s: Amount,
+    pub wanders: Part,
+}
+
+/// The ground's own sound under the tracks.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Beds {
+    pub level: Roar,
+    pub swells: Share,
+    /// How fast it plays at rest, and how much faster for every m/s.
+    pub speed: (Positive, Amount),
+}
+
+/// What strikes the hull's notes, against a link of strength 1 on hard ground at the pace's speed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Kicks {
+    pub link_on_soft: Share,
+    pub first_wheel: Amount,
+    pub last_wheel: Amount,
+    pub settling: Amount,
+}
+
+/// A tank has stopped once it is slower than `under`, m/s, and has pulled away once it is faster
+/// than `over`. A squeak and the hull settling each have a level and a playing speed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Stops {
+    pub under: Positive,
+    pub over: Positive,
+    pub squeak: (Amount, Positive),
+    pub settling: (Amount, Positive),
+}
+
+/// What a ground does under the tracks, besides being hard or soft.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Ground {
+    /// How many a metre, and how big.
+    pub bumps: Sourced<(Amount, Amount)>,
+    pub sounds: Sourced<Sounds>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Sounds {
+    /// How loud each of the two recorded grounds is on it.
+    pub dirt: Amount,
+    pub mud: Amount,
+    /// Lumps a metre.
+    pub clods: Amount,
+    pub shakes: Amount,
+    /// How many of the dry pins still squeak on it.
+    pub squeaks: Share,
+}
+
+impl Pace {
+    pub(super) fn at(&self, mps: f32) -> f32 {
+        (mps / self.mps.0).powf(self.grows.0)
+    }
+}
+
+impl Hard {
+    pub(super) fn of(&self, softness_mm_per_kpa: f32) -> f32 {
+        (self.at.0 * softness_mm_per_kpa.powf(-self.falls.0)).min(1.0)
+    }
+}
+
+impl Swell {
+    pub(super) fn at(&self, pace: f32) -> f32 {
+        (self.least.0 + self.gains.0 * pace).min(self.most.0)
+    }
+}
+
+impl Roar {
+    pub(super) fn at(&self, mps: f32, pace: &Pace) -> f32 {
+        (self.level.0 * (mps / pace.mps.0).powf(self.grows.0)).min(self.most.0)
+    }
+}
+
+impl Slow {
+    pub(super) fn at(&self, mps: f32) -> f32 {
+        let comes = self.from.0.lerp(1.0, (mps / self.whole.0).min(1.0));
+        let goes = ((mps - self.until.0) / (self.gone_by.0 - self.until.0)).clamp(0.0, 1.0);
+        comes * 1.0_f32.lerp(self.leaves.0, goes)
     }
 }
 
@@ -205,6 +440,10 @@ pub(super) struct Seat {
     pub exhaust: (Finite, Positive),
     pub engine: (Finite, Positive),
     pub weight: (Finite, Positive),
+    pub links: (Finite, Positive),
+    pub ground: (Finite, Positive),
+    pub bumps: (Finite, Positive),
+    pub shake: (Finite, Positive),
     /// The room's answer, whose recording is far louder than what it answers.
     pub room_db: Finite,
 }
@@ -253,10 +492,22 @@ impl Mix {
     fn refused(&self) -> Option<String> {
         let (engine, [small, middle, big]) = (&self.engine, self.gun.shot_sizes.0);
         let (pitch, torn, bangs) = (&engine.pitch.0, &engine.torn.0, &engine.bangs.0);
+        let tracks = &self.tracks;
+        let (clunks, squeaks, stops) = (&tracks.clunks.0, &tracks.squeaks.0, &tracks.stops.0);
         let rising = [
             ("engine.pitch", (pitch.true_to, pitch.reaches)),
             ("engine.dies_between", engine.dies_between.0),
             ("engine.torn: from_hz to to_hz", (torn.from_hz, torn.to_hz)),
+            (
+                "tracks.clunks: until to gone_by",
+                (clunks.slow.until, clunks.slow.gone_by),
+            ),
+            ("tracks.clunks: heard", clunks.heard),
+            (
+                "tracks.squeaks: until to gone_by",
+                (squeaks.slow.until, squeaks.slow.gone_by),
+            ),
+            ("tracks.stops: under to over", (stops.under, stops.over)),
             ("gun.shot_sizes", (small, middle)),
             ("gun.shot_sizes", (middle, big)),
         ];
@@ -268,6 +519,32 @@ impl Mix {
                 "engine.bangs.uneven, with what pulling_strays adds to it, is a share, of 1 at most"
                     .into(),
             );
+        }
+        if stops.under.0 <= STILL {
+            return Some(format!(
+                "tracks.stops.under must be over the {STILL} m/s at which a running gear rests"
+            ));
+        }
+        let higher = |(one, other): (Positive, Positive)| one.0.max(other.0);
+        let quickest = higher(squeaks.speed) * higher(squeaks.rises) * (1.0 + squeaks.wanders.0);
+        for (field, speed) in [
+            ("squeaks: speed and what it rises and wanders by", quickest),
+            ("stops.squeak", stops.squeak.1.0),
+            ("stops.settling", stops.settling.1.0),
+            ("beds.speed", tracks.beds.0.speed.0.0),
+        ] {
+            if speed > FASTEST as f32 {
+                return Some(format!(
+                    "tracks.{field}: a recording plays at most {FASTEST} times as fast as it was made"
+                ));
+            }
+        }
+        for ground in crate::terrain_surface::surface().grounds() {
+            if !tracks.grounds.0.contains_key(ground) {
+                return Some(format!(
+                    "tracks.grounds lacks {ground:?}, which a terrain pack is made of"
+                ));
+            }
         }
         (self.ear.ring_notes_hz.0.iter())
             .any(|(hz, _)| u32::from(*hz) * 2 >= RATE.get())
@@ -296,7 +573,7 @@ mod tests {
     #[test]
     fn a_mix_whose_numbers_do_not_go_together_is_refused() {
         type Spoil = fn(&mut Mix);
-        let spoiled: [(&str, Spoil); 7] = [
+        let spoiled: [(&str, Spoil); 17] = [
             ("engine.pitch must rise", |mix| {
                 mix.engine.pitch.0.reaches = mix.engine.pitch.0.true_to
             }),
@@ -306,6 +583,38 @@ mod tests {
             ("engine.torn: from_hz to to_hz must rise", |mix| {
                 mix.engine.torn.0.to_hz = mix.engine.torn.0.from_hz
             }),
+            ("tracks.clunks: until to gone_by must rise", |mix| {
+                let slow = &mut mix.tracks.clunks.0.slow;
+                slow.gone_by = slow.until
+            }),
+            ("tracks.clunks: heard must rise", |mix| {
+                let heard = &mut mix.tracks.clunks.0.heard;
+                heard.1 = heard.0
+            }),
+            ("tracks.squeaks: until to gone_by must rise", |mix| {
+                let slow = &mut mix.tracks.squeaks.0.slow;
+                slow.gone_by = slow.until
+            }),
+            ("tracks.stops: under to over must rise", |mix| {
+                let stops = &mut mix.tracks.stops.0;
+                stops.over = stops.under
+            }),
+            ("tracks.stops.under", |mix| {
+                mix.tracks.stops.0.under = checked::of(STILL)
+            }),
+            ("tracks.squeaks: speed", |mix| {
+                mix.tracks.squeaks.0.speed.0 = checked::of(1.1 * FASTEST as f32)
+            }),
+            ("tracks.stops.squeak", |mix| {
+                mix.tracks.stops.0.squeak.1 = checked::of(1.1 * FASTEST as f32)
+            }),
+            ("tracks.stops.settling", |mix| {
+                mix.tracks.stops.0.settling.1 = checked::of(1.1 * FASTEST as f32)
+            }),
+            ("tracks.beds.speed", |mix| {
+                mix.tracks.beds.0.speed.0 = checked::of(1.1 * FASTEST as f32)
+            }),
+            ("tracks.grounds lacks", |mix| mix.tracks.grounds.0.clear()),
             ("gun.shot_sizes must rise", |mix| {
                 mix.gun.shot_sizes.0.swap(0, 1)
             }),

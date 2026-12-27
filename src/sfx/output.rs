@@ -549,10 +549,12 @@ mod tests {
             MinimalPlugins,
             AssetPlugin::default(),
             TransformPlugin,
+            bevy::state::app::StatesPlugin,
             graph::plugin,
             ear::plugin,
         ))
         .insert_resource(Clips::of(|_| Handle::default()))
+        .init_state::<crate::state::AppState>()
         .init_resource::<crate::settings::Settings>()
         .init_resource::<crate::sight::SightMode>();
         if unattended {
