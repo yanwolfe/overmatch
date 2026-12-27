@@ -14,8 +14,7 @@
 //! Rejected: bevy's `DepthOfField`, which spreads each pixel by its own distance alone, so a near
 //! thing keeps a hard outline against the sharp ground behind it; drawing the near things once for
 //! each of many places on the pupil, which is exact and costs that many tanks; and one law for the
-//! near thing and the world, whose own few pixels of softness behind a barrel made the barrel's edge
-//! hard again.
+//! near thing and the world, which softens what the player looks at and works over most of the view.
 
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::core_pipeline::{Core3d, Core3dSystems, FullscreenShader};

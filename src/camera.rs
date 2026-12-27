@@ -324,8 +324,8 @@ impl EyeItem<'_, '_> {
         self.see(fov, PerspectiveProjection::default().near, Pupil::PINHOLE)
     }
 
-    /// A gunner's eye behind `instrument`, looking past the muzzle, `muzzle_m` deep in the view: what
-    /// stands nearer is soft, and the sight's own tube, nearer still, is not drawn.
+    /// A gunner's eye behind `instrument`, looking past the muzzle, `muzzle_m` off: what stands nearer
+    /// is soft, and the sight's own tube, nearer still, is not drawn.
     fn through(&mut self, instrument: &Instrument, muzzle_m: f32) {
         let look = crate::sight::look::get();
         let fov = lens_fov(instrument.field(), self.lens().aspect_ratio);
@@ -467,7 +467,8 @@ struct OpticPose {
     look: Dir3,
     up: Vec3,
     instrument: Arc<Instrument>,
-    /// How deep in the view the gun's muzzle stands, the end of the own tank before the lens.
+    /// How far off the gun's muzzle stands. Relies on no part of the own tank in the glass standing
+    /// deeper: it would turn from soft to sharp there.
     muzzle_m: f32,
 }
 
@@ -499,13 +500,15 @@ fn gunner_look(
         )
     });
     let facing = sight.gun.rotation * lead;
-    let (eye, look) = (sight.lens(), facing * sight.gunner.sight.axis());
+    let eye = sight.lens();
     Some(OpticPose {
         eye,
-        look,
+        look: facing * sight.gunner.sight.axis(),
         up: facing * Vec3::Y,
         instrument: sight.gunner.instrument.clone(),
-        muzzle_m: (sight.muzzle - eye).dot(*look),
+        // Not its depth, a little less: the muzzle's rim stands deeper than its middle when the view
+        // leads the gun.
+        muzzle_m: sight.muzzle.distance(eye),
     })
 }
 
@@ -592,8 +595,8 @@ mod tests {
     /// In the sight the pupil stands at the lens as many times wider as the glass magnifies, softens
     /// nothing beyond the muzzle, and the sight's own tube is cut off; back outside all is as before,
     /// sharp and drawn from near on.
-    /// Mutants: the eye's bare pupil; a world made soft; a view that stays soft, or cut off, when the
-    /// player leaves the sight.
+    /// Mutants: the eye's bare pupil; the muzzle's distance not handed on; a view that stays soft, or
+    /// cut off, when the player leaves the sight.
     #[test]
     fn near_things_are_soft_in_the_sight_alone() {
         let mut world = optic_placement_world(1);
@@ -632,8 +635,8 @@ mod tests {
     /// game's damage model with the turret launched off a tank that had one, nothing leads it.
     ///
     /// Mutants: the true field written for the camera's own; a lead dropped, or worked from the gun's
-    /// place in the world; the lost turret's servos asked for a lay; what is soft ended at the bore's
-    /// length, or at the muzzle's straight distance.
+    /// place in the world; the lost turret's servos asked for a lay; what is soft ended by the bore's
+    /// length instead of the way from the lens.
     #[test]
     fn the_optic_looks_through_the_drawn_guns_own_glass() {
         // Fixture sight: lens and axis off the pivot and the bore.
@@ -746,10 +749,11 @@ mod tests {
             // The view is wider than high, so its height is the smaller side.
             let span = (FIELD_DEG.to_radians() / 2.0).tan() / (lens.fov / 2.0).tan();
             assert!((span - look.optic_span_fraction.0).abs() < 1e-5, "{case}");
-            // The muzzle, on the bore through the gun's own place, is the last thing drawn soft.
-            let seen =
-                (camera.affine().inverse()).transform_point3(gun_at * Vec3::new(0.0, 0.0, -4.0));
-            assert!((-seen.z - pupil.past_m).abs() < 1e-3, "{case}");
+            // The muzzle is the last thing drawn soft.
+            let off = camera
+                .translation()
+                .distance(gun_at * Vec3::new(0.0, 0.0, -4.0));
+            assert!((off - pupil.past_m).abs() < 1e-3, "{case}");
         }
     }
 
