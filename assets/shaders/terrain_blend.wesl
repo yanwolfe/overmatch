@@ -28,7 +28,8 @@ import constants::MATERIAL_BIND_GROUP;
 // THE GROUND'S LOOK is laid over the blended packs in this order: the patches and tufts, the furrows,
 // the prints, the water (`wet_ground`), the last snow (`snowy_ground`). Each reads the ground by the
 // painted weights, as the prints do. All of it is looks: no grip reads it. A pattern finer than the
-// pixels fades to its own mean (`shown`), so a field keeps its colour from near to far. The relief a pack's
+// pixels fades to its own mean (`shown`), so a field keeps its colour from near to far, and a pack's
+// picture fades to its mean before its repeat reads as a grid (`coarseness`). The relief a pack's
 // picture has of its own, its crevices, breaks the edges of the tufts and the snow; it counts from the
 // pack's mean, which is what the mips leave of it from afar.
 
@@ -92,9 +93,11 @@ struct TerrainBlendParams {
     // x: furrows per metre, y: the share of albedo a trough takes, z: the slope of a furrow's side,
     // w: how far the narrow patches bend the line, in furrows.
     furrow: vec4<f32>,
-    // x: how much more water a trodden place holds, y: the roughness of soaked ground, zw: how far
-    // the narrow patches and the crevices (1 less the occlusion) raise the water.
+    // x: how much more water a trodden place holds, y: the roughness of soaked ground. zw: unused.
     wet: vec4<f32>,
+    // How far each raises the water that may stand: x: the narrow patches, y: the tuft patches, z: the
+    // crevices (1 less the occlusion). w: unused.
+    wet_low: vec4<f32>,
     // Sines of the ground's slope: xy: where damp starts to run off and none stays, zw: where pools
     // start to run off and none stands.
     runoff: vec4<f32>,
@@ -139,6 +142,15 @@ const PI: f32 = 3.14159265;
 // The variance of `patch_noise` over its range of -1 to 1 (DERIVED: a corner's 1/3, times the 0.743
 // that the smoothstep between two corners leaves of it, once for each axis).
 const PATCH_VARIANCE: f32 = 0.184;
+
+// How finely a pack's picture is drawn far off. It stands for soil that does not repeat, so its repeat
+// is the sampling's and not the ground's, and a hill of repeats reads as a grid of dots. Resolution, by
+// eye on packs of 2 m: the pixels a repeat spans when it starts to fade to its mean and when it has
+// faded, and how many times as coarsely as the pixels it is read then: as if it spanned under 2. Never
+// dearer: the same samples, of a smaller mip.
+const REPEAT_WHOLE_PX: f32 = 50.0;
+const REPEAT_GONE_PX: f32 = 14.0;
+const REPEAT_GONE_COARSENESS: f32 = 8.0;
 
 // The near store's G (the pressure a link bore, over its full scale) that reads as wholly trodden.
 // Resolution: G is nonzero exactly on a footprint, and a link bears at least its first press step
@@ -190,6 +202,13 @@ fn patch_noise(p: vec2<f32>) -> f32 {
 // the pattern's mean.
 fn shown(periods: f32) -> f32 {
     return 1.0 - smoothstep(0.25, 0.5, periods);
+}
+
+// How many times as coarsely as its pixels a pack is read, where a pixel's short side spans `repeats` of
+// it: 1 near by, so nothing near changes.
+fn coarseness(repeats: f32) -> f32 {
+    return mix(1.0, REPEAT_GONE_COARSENESS,
+        smoothstep(1.0 / REPEAT_WHOLE_PX, 1.0 / REPEAT_GONE_PX, repeats));
 }
 
 // The noise the ground's look is broken by at one place.
@@ -274,8 +293,10 @@ struct Place {
     ground: vec4<f32>,
     // The normal of the ground's own plane, no relief in it.
     plane: vec3<f32>,
-    // The share of the place a sole has covered.
+    // The share of the place a sole has covered, as the prints' world layer has it: smooth over the links.
     trodden: f32,
+    // The same as the print is drawn: near by, as sharp as the links' own outline.
+    footprint: f32,
     patches: Patches,
     furrows: Furrows,
     // How much less light the relief of its packs' pictures leaves it than it does on the mean: above 0 in
@@ -305,8 +326,9 @@ fn widened(half: f32, lost: f32) -> f32 {
 
 // THE WATER. Damp darkens the soil and leaves it dull; only water that stands is smooth. A place holds
 // water by its ground, and a sole presses it lower, so a track holds more of the same: ground that
-// holds none stays dry under any track. Water runs off a slope. Ground of wetness 0 keeps its look, but
-// for the shine of a scan taken wet: no soil is smoother than soaked soil.
+// holds none stays dry under any track. It lies level across the links, so it reads the smooth coverage:
+// by the footprint a pool's shore would run link by link. Water runs off a slope. Ground of wetness 0
+// keeps its look, but for the shine of a scan taken wet: no soil is smoother than soaked soil.
 fn wet_ground(look: Look, place: Place) -> Look {
     let held = wetness_of(place.ground) * (1.0 + blend.wet.x * place.trodden);
     // The sine of the ground's slope.
@@ -315,12 +337,12 @@ fn wet_ground(look: Look, place: Place) -> Look {
     // Water stands where it stands deepest: in the patches' low spots and the soil's crevices first. Here a
     // crevice counts from full light, not from the pack's mean as `place.crevice` does, and `pools_from` is
     // set to that.
-    let low = max(1.0 + blend.wet.z * place.patches.value.y
-        + blend.wet.w * (1.0 - look.occlusion), 0.0);
-    let swing = held * blend.wet.z;
-    let drawn = place.patches.shown.y;
+    let low = max(1.0 + dot(blend.wet_low.xy, place.patches.value.yz)
+        + blend.wet_low.z * (1.0 - look.occlusion), 0.0);
+    let swing = held * blend.wet_low.xy;
+    let drawn = place.patches.shown.yz;
     let edge = widened(0.5 * (blend.pool_fill.y - blend.pool_fill.x),
-        PATCH_VARIANCE * swing * swing * (1.0 - drawn * drawn));
+        PATCH_VARIANCE * dot(swing * swing, 1.0 - drawn * drawn));
     let brim = 0.5 * (blend.pool_fill.x + blend.pool_fill.y);
     let pool = smoothstep(brim - edge, brim + edge, held * low)
         * (1.0 - smoothstep(blend.runoff.z, blend.runoff.w, steep));
@@ -340,7 +362,7 @@ fn wet_ground(look: Look, place: Place) -> Look {
 // lowers the bar it has to pass, and none is left where a sole has been. With none left the ground is
 // unchanged.
 fn snowy_ground(look: Look, place: Place) -> Look {
-    let left = dot(place.ground, blend.snow_left) * (1.0 - place.trodden);
+    let left = dot(place.ground, blend.snow_left) * (1.0 - place.footprint);
     let trough = 0.5 * blend.snow_keeps.w * place.furrows.ploughed;
     let lies = -blend.snow_keeps.x * place.plane.z
         + blend.snow_keeps.y * place.patches.value.y
@@ -532,8 +554,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     ).r;
 
     // TRACK PRINTS. Far from the eye the world layer's coverage is all there is; inside the near
-    // store its sharp footprint takes over, its depth's gradient tilts the normal, and within the
-    // relief distance the view lands on the sunk ground and the sun is marched across the rut.
+    // store its sharp footprint takes over for all but the water, its depth's gradient tilts the
+    // normal, and within the relief distance the view lands on the sunk ground and the sun is marched
+    // across the rut.
     let near = near_weight(world_xz, ddx_xz, ddy_xz);
     let geometric_normal = normalize(in.world_normal);
     var landed_xz = world_xz;
@@ -610,6 +633,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(TERRAIN_BASE_ONLY) {
     painted = vec4(1.0, 0.0, 0.0, 0.0);
 }
+    // The short side of the pixel on the ground, in the mesh's UV.
+    let pixel_uv = min(length(ddx_xz), length(ddy_xz)) * blend.blend_law.w;
     for (var slot = 0u; slot < SLOTS; slot++) {
         let weight = painted[slot];
         if weight <= blend.blend_law.z {
@@ -617,8 +642,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         let scale = blend.pack_uv_scale[slot];
         let uv = landed.uv * scale;
-        let ddx = ddx_uv * scale;
-        let ddy = ddy_uv * scale;
+        let read_as = scale * coarseness(pixel_uv * scale);
+        let ddx = ddx_uv * read_as;
+        let ddy = ddy_uv * read_as;
         let slice = i32(slot);
         albedo[slot] = base_color_factor * blend.pack_tint[slot].rgb * textureSampleGrad(
             pack_albedo_texture, pack_albedo_sampler, uv, slice, ddx, ddy).rgb;
@@ -709,7 +735,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         blended_occlusion,
         blend.pool_fill.z,
     );
-    let place = Place(ground, geometric_normal, footprint, patches, furrows, crevice);
+    let place = Place(ground, geometric_normal, trodden, footprint, patches, furrows, crevice);
 @if(!TERRAIN_NO_WET) {
     look = wet_ground(look, place);
 }

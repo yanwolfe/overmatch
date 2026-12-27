@@ -148,8 +148,9 @@ fn evaluate_look(body: &str, params: &TerrainBlendParams, results: u32) -> Vec<[
 /// WATER STANDS WHERE A GROUND HOLDS IT, and nowhere else: dry ground is unchanged under any track, so
 /// a dry match and a pack that holds nothing look as their pictures do; no water stays on a steep slope,
 /// so a pool never hangs on a bank; a track only ever adds water, so a rut is never drier than the ground
-/// beside it; and what is not under water is dull, even where the scan was taken wet, so a damp road
-/// against a low sun does not read as ice. Each slot holds a different amount, the first none.
+/// beside it, and adds it by the smooth coverage, never by the links' outline; and what is not under water
+/// is dull, even where the scan was taken wet, so a damp road against a low sun does not read as ice. Each
+/// slot holds a different amount, the first none.
 #[test]
 #[ignore = "needs a GPU, never a window: run by hand before the shader's change lands, as the module says"]
 fn water_darkens_and_stands_only_where_the_ground_holds_it() {
@@ -173,7 +174,7 @@ fn water_darkens_and_stands_only_where_the_ground_holds_it() {
                 soil.roughness = 0.1;
             }
             let place = Place(
-                ground, plane, trodden, Patches(vec3(0.0), vec3(1.0)), Furrows(), 0.0);
+                ground, plane, trodden, 0.0, Patches(vec3(0.0), vec3(1.0)), Furrows(), 0.0);
             let wet = wet_ground(soil, place);
             result[slot * 7u + i] = vec4(
                 wet.albedo.r, wet.roughness, wet.occlusion, distance(wet.normal, soil.normal));
@@ -196,37 +197,42 @@ fn water_darkens_and_stands_only_where_the_ground_holds_it() {
             assert!(darker, "slot {slot}: a track dries the ground: {pair:?}");
         }
     }
+    let damp = slots[1];
+    assert!(damp[4][0] < damp[0][0], "a track holds more water");
     let pooled = slots[3][4][1];
     assert!((pooled - params.pool.w).abs() < 1e-6, "soaked and trodden");
 }
 
-/// A PLACE IS AS WET FROM AFAR AS IT IS NEAR BY. The narrow patches put pools in some places and not in
-/// others, and are too fine to draw from about a hundred metres on, so the share of the ground under water
-/// must not change where they fade, or a ring of wetter or drier ground walks ahead of the player. For
+/// A PLACE IS AS WET FROM AFAR AS IT IS NEAR BY. The narrow and the tuft patches put pools in some places
+/// and not in others, and each is too fine to draw from some distance on, so the share of the ground under
+/// water must not change where they fade, or a ring of wetter or drier ground walks ahead of the player. For
 /// ground from nearly dry to soaked and trodden, to within a twentieth: the widened edge stands in for the
-/// noise's own spread, which is not quite its shape. Mutant: the edge keeps its width, and ground of 0.8
-/// water is a third under pools near by and bare of them from afar.
+/// noise's own spread, which is not quite its shape. Mutants: the edge keeps its width, and ground of 0.8
+/// water is over a third under pools near by and bare of them from afar; the edge widens for the narrow
+/// patches alone, and the share moves by a tenth.
 #[test]
 #[ignore = "needs a GPU, never a window: run by hand before the shader's change lands, as the module says"]
 fn a_pools_share_of_the_ground_is_what_it_fades_to() {
     let mut params = look(1.0, 0.0);
     params.wetness = Vec4::ONE;
-    params.wet.w = 0.0; // No crevices, so the patches alone make the difference.
-    // Per tenth of water from 0.1 to 2: the share of 24 patches a side under it, with the patches drawn
-    // whole, half and not at all. A pool lifts the occlusion to 1, so on ground wholly occluded that is it.
+    params.wet_low.z = 0.0; // No crevices, so the patches alone make the difference.
+    // Per tenth of water from 0.1 to 2: the share of 24 narrow patches a side under it, with both patches
+    // drawn whole, the tuft ones half, the narrow ones half and neither. A pool lifts the occlusion to 1, so
+    // on ground wholly occluded that is it.
     let results = evaluate_look(
-        "var widths = array(0.0, 0.375, 1.0); // Of a pixel, in patches.
+        "var widths = array( // Of a pixel, m.
+        0.0, 0.375 / blend.patches.z, 0.375 / blend.patches.y, 1.0 / blend.patches.y);
     let level = vec3(0.0, 1.0, 0.0);
     let soil = Look(vec3(0.5), 0.9, level, 0.0, 0.2);
     for (var tenth = 0u; tenth < 20u; tenth++) {
         let water = 0.1 * f32(tenth + 1u);
-        for (var drawn = 0u; drawn < 3u; drawn++) {
+        for (var drawn = 0u; drawn < 4u; drawn++) {
             var share = 0.0;
             for (var i = 0u; i < 4096u; i++) {
                 let p = (vec2(f32(i % 64u), f32(i / 64u)) + 0.5) * 0.375 / blend.patches.y;
-                let patches = patches_at(p, widths[drawn] / blend.patches.y);
+                let patches = patches_at(p, widths[drawn]);
                 let ground = vec4(0.0, 0.0, 0.0, water);
-                let place = Place(ground, level, 0.0, patches, Furrows(), 0.0);
+                let place = Place(ground, level, 0.0, 0.0, patches, Furrows(), 0.0);
                 share += wet_ground(soil, place).occlusion / 4096.0;
             }
             result[tenth][drawn] = share;
@@ -235,9 +241,9 @@ fn a_pools_share_of_the_ground_is_what_it_fades_to() {
         &params,
         20,
     );
-    for (tenth, [near, midway, far, _]) in results.iter().enumerate() {
-        let steady = (near - far).abs().max((near - midway).abs()) < 0.05;
-        assert!(steady, "{} tenths: {near}, {midway}, {far}", tenth + 1);
+    for (tenth, shares) in results.iter().enumerate() {
+        let steady = shares.iter().all(|share| (share - shares[0]).abs() < 0.05);
+        assert!(steady, "{} tenths: {shares:?}", tenth + 1);
     }
     let shares = results
         .iter()
@@ -268,7 +274,7 @@ fn the_cpu_reads_the_wetness_the_shader_draws() {
     let dry = Look(vec3(1.0), 1.0, level, 1.0, 0.2);
     for (var i = 0u; i < 5u; i++) {{
         let place = Place(
-            grounds[i], level, 0.0, Patches(vec3(0.0), vec3(1.0)), Furrows(), 0.0);
+            grounds[i], level, 0.0, 0.0, Patches(vec3(0.0), vec3(1.0)), Furrows(), 0.0);
         let wet = wet_ground(dry, place);
         result[i] = vec4((1.0 - wet.roughness) / (1.0 - blend.wet.y), wet.albedo.r, 0.0, 0.0);
     }}"
@@ -295,8 +301,8 @@ fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
             ground[slot] = 1.0;
             let plane = normalize(vec3(0.0, 1.0, -0.5));
             let soil = Look(vec3(0.0), 0.5, plane, 0.5, 0.2);
-            let place = Place(
-                ground, plane, f32(trodden), Patches(), Furrows(1.0, 1.0, 1.0, vec3(0.0)), 0.5);
+            let place = Place(ground, plane, 0.0, f32(trodden), Patches(),
+                Furrows(1.0, 1.0, 1.0, vec3(0.0)), 0.5);
             let white = snowy_ground(soil, place);
             result[slot * 2u + trodden] = vec4(
                 white.albedo.r / blend.snow.r, white.roughness - 0.5, white.occlusion - 0.5, 0.0);
@@ -331,7 +337,7 @@ fn a_furrows_mean_is_what_it_fades_to() {
             let furrows = furrows_at(p, 0.0, 1.0, pixel, vec2(0.0), 0.0);
             let soil = Look(vec3(0.0), 0.5, vec3(0.0, 1.0, 0.0), 1.0, 0.2);
             let place = Place(
-                blend.ploughed, soil.normal, 0.0, Patches(vec3(0.0), vec3(1.0)), furrows, 0.0);
+                blend.ploughed, soil.normal, 0.0, 0.0, Patches(vec3(0.0), vec3(1.0)), furrows, 0.0);
             mean += vec4(furrow_gain(furrows), furrows.slope.x,
                 snowy_ground(soil, place).albedo.r / blend.snow.r, abs(furrows.slope.x)) / 256.0;
         }

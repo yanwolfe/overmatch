@@ -36,6 +36,7 @@
         track_gain: (1.0, Taste("wet ground: how much more water a place holds where a sole has pressed it lower")),
         damp_roughness: (0.69, Taste("wet ground: the roughness of soaked soil, dull: smoother than this, a damp road against a low sun reads as ice")),
         narrow_gain: (0.6, Taste("wet ground: how far the narrow patches raise and lower the water, so pools lie in some and not in others")),
+        tuft_gain: (0.35, Taste("wet ground: how far the small patches raise and lower the water, so a pool's edge is ragged")),
         crevice_gain: (0.8, Taste("wet ground: how far a pack's own crevices raise the water, so a pool's edge follows the soil")),
         runs_off_deg: ((8.0, 22.0), Taste("wet ground: the slopes from which damp runs off and on which none stays; half of it is left at 15")),
         pools_from: ((0.85, 1.05), Taste("wet ground: the water at which a pool starts and is whole")),

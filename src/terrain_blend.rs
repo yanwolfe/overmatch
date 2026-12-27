@@ -316,9 +316,10 @@ pub(crate) struct TerrainBlendParams {
     pub tuft: Vec4,
     /// [`look::Furrows`]: `x` furrows per metre, `y` `dark`, `z` `slope`, `w` `bend`.
     pub furrow: Vec4,
-    /// [`look::Water`]: `x` `track_gain`, `y` `damp_roughness`, `z` `narrow_gain`,
-    /// `w` `crevice_gain`.
+    /// [`look::Water`]: `x` `track_gain`, `y` `damp_roughness`, `zw`: unused.
     pub wet: Vec4,
+    /// `x` `narrow_gain`, `y` `tuft_gain`, `z` `crevice_gain`, `w`: unused.
+    pub wet_low: Vec4,
     /// The sines of `runs_off_deg` (`xy`) and of `pools_level_deg` (`zw`).
     pub runoff: Vec4,
     /// `xyz`: `pool_albedo`, `w`: `pool_roughness`.
@@ -497,11 +498,12 @@ fn set_look(
     let water = &look.water;
     params.wetness = lane(&|pack| weather.wetness * pack.holds_water);
     params.damp_albedo = lane(&|pack| pack.damp_albedo);
-    params.wet = Vec4::new(
-        water.track_gain.0,
-        water.damp_roughness.0,
+    params.wet = Vec4::new(water.track_gain.0, water.damp_roughness.0, 0.0, 0.0);
+    params.wet_low = Vec4::new(
         water.narrow_gain.0,
+        water.tuft_gain.0,
         water.crevice_gain.0,
+        0.0,
     );
     params.runoff = pair(sines(water.runs_off_deg.0), sines(water.pools_level_deg.0));
     params.pool = rgb(water.pool_albedo.0, water.pool_roughness.0);

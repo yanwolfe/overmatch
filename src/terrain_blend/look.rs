@@ -99,8 +99,9 @@ pub(super) struct Water {
     /// How much more a place holds where a sole pressed it lower, as a fraction of what it held.
     pub(super) track_gain: Sourced<f32>,
     pub(super) damp_roughness: Sourced<f32>,
-    /// How far the narrow patches, and the packs' crevices, raise the water that may stand.
+    /// How far the narrow patches, the tuft patches and the packs' crevices raise the water that may stand.
     pub(super) narrow_gain: Sourced<f32>,
+    pub(super) tuft_gain: Sourced<f32>,
     pub(super) crevice_gain: Sourced<f32>,
     /// The slopes from which damp runs off, and on which none stays.
     pub(super) runs_off_deg: Sourced<[f32; 2]>,
@@ -244,6 +245,7 @@ impl Water {
             &[
                 ("water.track_gain", &[self.track_gain.0]),
                 ("water.narrow_gain", &[self.narrow_gain.0]),
+                ("water.tuft_gain", &[self.tuft_gain.0]),
                 ("water.crevice_gain", &[self.crevice_gain.0]),
             ],
         )?;
@@ -339,6 +341,7 @@ pub(super) mod tests {
         track_gain: (1.0, Taste("fixture")),
         damp_roughness: (0.7, Taste("fixture")),
         narrow_gain: (0.6, Taste("fixture")),
+        tuft_gain: (0.7, Taste("fixture")),
         crevice_gain: (0.8, Taste("fixture")),
         runs_off_deg: ((8.0, 22.0), Taste("fixture")),
         pools_from: ((0.8, 1.0), Taste("fixture")),
