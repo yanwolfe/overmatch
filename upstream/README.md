@@ -42,10 +42,10 @@ a public seam and has no crate patch to retire.
 | [avian-contact-manifold-split.md](avian-contact-manifold-split.md) | avian3d 0.8.0 | API gap | 61 | not sent |
 | [avian-friction-warm-start-turned-basis.md](avian-friction-warm-start-turned-basis.md) | avian3d 0.8.0 | bug fix | 47 | not sent; applies to the published crate, library compile check not run; the field's type changes |
 | [parry-normal-constraints-drop-deepest-contact.md](parry-normal-constraints-drop-deepest-contact.md) | parry3d 0.31.1 | bug fix | 8 | not sent; the fork applies its overlap clause alone |
-| [parry-heightfield-sweep-skips-cells.md](parry-heightfield-sweep-skips-cells.md) | parry3d 0.31.1 | bug fix | 9 | not sent |
+| [parry-heightfield-sweep-skips-cells.md](parry-heightfield-sweep-skips-cells.md) | parry3d 0.31.1 | bug fix | 35 | not sent |
 | [parry-support-face-first-four-corners.md](parry-support-face-first-four-corners.md) | parry3d 0.31.1 | bug fix | 231 | not sent; the field types change, a breaking change upstream |
 
-MEASURED index census: 28 current draft rows, 19 targeting Avian.
+MEASURED index census: 30 current draft rows, 19 targeting Avian.
 
 Historical mechanism pointers beside these drafts keep current source citations usable. Their
 investigations live under `.agents/scratch/fork-moves-history-2026-11-16/`; they are outside this

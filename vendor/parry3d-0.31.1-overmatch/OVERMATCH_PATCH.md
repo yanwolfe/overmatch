@@ -19,8 +19,8 @@ Avian is the only dependent (`cargo tree -i parry3d`). The lock's `parry2d`, `pa
 
 Each patched file tags its changes `OVERMATCH PATCH` where they begin; the `Corners::from_slice`
 sites that follow from the field types carry no tag of their own. Fork lines by
-`diff --minimal -ruN` of `src/` against the published crate: 248 (MEASURED), 8 of them the first
-change, 32 the face merge and 9 the sweep over a height field.
+`diff --minimal -ruN` of `src/` against the published crate: 274 (MEASURED), 8 of them the first
+change, 32 the face merge and 35 the sweep over a height field.
 
 ## The closest-point pair under normal constraints (`src/query/contact_manifolds/contact_manifolds_pfm_pfm.rs`): kept where it overlaps
 
@@ -99,8 +99,8 @@ Guards, in `src/tests/parry_manifold_witness.rs`:
 
 ## A shape swept over a height field (`src/query/shape_cast/shape_cast_heightfield_shape.rs`): no cell stepped over
 
-Upstream's walk over the cells reads the wrong end of a half-open range going up x or z, and gives up
-on a level sweep, so a shape goes through the ground:
+Upstream's walk over the cells leaves some of them out, and gives up on a level sweep and on one that
+starts on a grid line, so a shape goes through the ground:
 [local upstream draft](../../upstream/parry-heightfield-sweep-skips-cells.md). The game sweeps one
 shape over the terrain, the eye of the outside cameras (`world::ground_distance`). Avian's swept CCD
 takes the same walk only for a body with a linear `SweptCcd`, and no shipped body has one.
