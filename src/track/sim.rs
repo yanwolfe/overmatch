@@ -124,7 +124,8 @@ pub struct EngineRun {
 }
 
 impl EngineRun {
-    /// Resolution: what the published burn changes by at least, of 255, so that it is seldom sent.
+    /// Resolution: what the published burn changes by at least, of 255, so that it alone
+    /// seldom has the two sent.
     pub(crate) const BURN_STEP: u8 = 8;
 
     pub fn of(transmission: &TankTransmission, burn: f32) -> Self {
