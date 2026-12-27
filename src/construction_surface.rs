@@ -699,8 +699,8 @@ mod tests {
         uniform
             .write(&params)
             .expect("the material's uniform layout");
-        let written: Vec<f32> = (uniform.into_inner().chunks_exact(4))
-            .map(|word| f32::from_le_bytes(word.try_into().expect("four bytes")))
+        let written: Vec<f32> = (uniform.into_inner().as_chunks::<4>().0.iter())
+            .map(|word| f32::from_le_bytes(*word))
             .collect();
         let places: Vec<f32> = (0..28_u8).map(f32::from).collect();
         assert_eq!(written, places, "four numbers, then six vectors");
