@@ -1495,6 +1495,16 @@ on the row. **DERIVED** on the Tiger at governed steady rate: yaw coasts 10.7 de
 pitch 6.6 degrees in 0.65 s unless a travel stop absorbs it. `Hand` construction has no declared
 inertia: it holds at once and otherwise keeps its kinematic, operator-scaled hand rate.
 
+The Gunner's gun also comes to rest on its own hull (#543). The sheet's lower stop is the mounting's,
+the same all round; how much higher the barrel is held at each turn of the turret is read off the
+model at load (`tank::DeckStop`), from everything drawn on the hull but what the sheet says bends (the
+Tiger's whip aerial); any other part too tall to raise the gun over is refused. **DERIVED** on the
+Tiger: held 3.3 to 7.9 degrees down over its rear corners, where the sheet allows 8, by its air cleaners, their
+hoses and the exhausts; the T-34-85 clears its deck all round. The gun stands on the deck while the
+turret turns, so it is carried up and over: the turret is never stopped by it. Rejected: a table in
+the sheet, a second copy of the shape that goes stale with it; and a gun raised ahead of the deck by
+its own drive, which costs depression beside the deck for a turn nobody asked for.
+
 The game's damage model: a Driver out of action on a stopped tank no longer supplies the
 Driver-operated idle catch (`idle_catch_capacity` reads `DriveSupply::served_task_rate`).
 The crank runs down under construction drag (`free_crank_impulse`), reducing engine-powered traverse

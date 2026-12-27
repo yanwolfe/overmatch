@@ -381,6 +381,8 @@ TankSpec(
     // stand in for the hull and the turret; Main_Gun_Barrel_Shadow, a shadow-only tube under the
     // recoiling barrel node, stands in for the barrel (authored by .agents/blender/shadow_tube.py).
     shadow_proxies: ["Hull_Collider", "Turret_Collider", "Main_Gun_Barrel_Shadow"],
+    // A whip aerial.
+    flexible: ["Antenna_Rod"],
     // Front to rear; the order is the wheels' wire slots. A wheel is one object holding closed shells of
     // MildSteel and three Rubber rims, declared armour in `volumes` above. An arm's origin is its pivot
     // in the hull.

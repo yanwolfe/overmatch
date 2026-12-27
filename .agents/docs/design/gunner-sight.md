@@ -41,12 +41,12 @@ becomes the one the mark then lies on. The wheel runs from zero to the end of th
 scale; third person cannot turn it.
 
 Nudging the mouse turns the lay, not the line of sight. Mouse motion alone is bounded, to a share of
-the glass's radius about its centre; a far aim brought in from third person, or a
-range set while the gun turns, may stand outside until the gun arrives. The servos' stops do not bound
-the lay asked for: the gun goes to its stop and stays, the wanted point stands where the player put it,
-and the gap between the two shows that the gun cannot follow (decided by the owner on 2026-12-27, after
-play). With no lay to turn, on a fresh tank or for a held point that has none, mouse and wheel start
-from where the gun stands.
+the glass's radius about its centre; a far aim brought in from third person, or a range set while the
+gun turns, may stand outside until the gun arrives. The servos' stops do not bound the lay asked for:
+the gun goes to its stop, or to its own deck, and stays, the wanted point stands where the player put
+it, and the gap between the two shows that the gun cannot follow (decided by the owner on 2026-12-27,
+after play). With no lay to turn, on a fresh tank or for a held point that has none, mouse and wheel
+start from where the gun stands.
 
 ## The picture
 

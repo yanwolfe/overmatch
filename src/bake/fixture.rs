@@ -295,6 +295,7 @@ TankSpec(
     volumes: {{{volumes}}},
     colliders: [{colliders}],
     shadow_proxies: [],
+    flexible: [],
     roadwheels: [{roadwheels}],
     capabilities: {{ Drive: [Engine, Transmission] }},
     drive_controls: NotRequired,

@@ -140,6 +140,7 @@ mod tests {
             roadwheels: vec![],
             collision_proxies: vec![],
             ballistic_volumes: vec![],
+            deck_stop: None,
         };
         (spec, geometry, moving)
     }

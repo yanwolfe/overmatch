@@ -14,8 +14,9 @@ use crate::firecontrol::{
     lob,
 };
 use crate::tank::{
-    Controlled, GunnerView, Rig, ServoIndex, ServoRest, ServoSpec, StreamedServoPose, TankServos,
-    TankViews, controlled_one, registered_angle, rig_world_pose, servo_aim_frame, shortest_angle,
+    Controlled, DeckStop, GunnerView, OverDeck, Rig, ServoIndex, ServoRest, ServoSpec,
+    StreamedServoPose, TankServos, TankViews, controlled_one, registered_angle, rig_world_pose,
+    servo_aim_frame, shortest_angle,
 };
 
 /// Where each tank's hull stands.
@@ -86,7 +87,7 @@ pub(crate) struct GunnerPost<'w, 's> {
     controlled: Query<'w, 's, (Entity, &'static Rig, Option<&'static TankViews>), With<Controlled>>,
     servos: LiveServos<'w, 's>,
     rests: Query<'w, 's, &'static ServoRest>,
-    specs: Query<'w, 's, &'static ServoSpec>,
+    specs: Query<'w, 's, (&'static ServoSpec, Option<&'static OverDeck>)>,
     launched: Query<'w, 's, (), With<LaunchedTurret>>,
     pub(crate) hulls: HullPoses<'w, 's>,
 }
@@ -125,6 +126,8 @@ impl GunnerPost<'_, '_> {
             &self.hulls.parents,
             &self.hulls.locals,
         );
+        let (yaw, _) = servo(rig.gunner_yaw);
+        let (pitch, deck) = servo(rig.gun);
         Some(Laying {
             tank,
             rig,
@@ -134,8 +137,9 @@ impl GunnerPost<'_, '_> {
                 yaw: self.servos.angle(tank, rig.gunner_yaw),
                 pitch: self.servos.angle(tank, rig.gun),
             },
-            yaw: servo(rig.gunner_yaw),
-            pitch: servo(rig.gun),
+            yaw,
+            pitch,
+            deck: deck.map(|deck| &deck.stop),
         })
     }
 }
@@ -151,6 +155,8 @@ pub(crate) struct Laying<'a> {
     pub(crate) present: Lay,
     yaw: &'a ServoSpec,
     pitch: &'a ServoSpec,
+    /// `None` for a gun whose model has no barrel to meet its deck.
+    deck: Option<&'a DeckStop>,
 }
 
 impl Laying<'_> {
@@ -215,10 +221,10 @@ impl Laying<'_> {
 
     /// The turn, yaw and pitch, from `from` to where the servos come to rest when sent to `to`.
     fn turn(&self, from: Lay, to: Lay) -> Vec2 {
-        Vec2::new(
-            self.yaw.turn_to(to.yaw, from.yaw),
-            self.pitch.turn_to(to.pitch, from.pitch),
-        )
+        let yaw = self.yaw.turn_to(to.yaw, from.yaw);
+        let held_up =
+            (self.deck).map_or(to.pitch, |deck| to.pitch.max(deck.lowest(from.yaw + yaw)));
+        Vec2::new(yaw, self.pitch.turn_to(held_up, from.pitch))
     }
 }
 
@@ -276,7 +282,8 @@ mod tests {
     /// round, and no farther than the gun can follow. At no share it stands on the gun, at the whole
     /// share it stands at the lay. Mutants: a lead from the simulation's gun, which jerks the picture;
     /// a naive turn across the seam, which swings it through the hull; the point's own bearing for the
-    /// lay, or a lay past the travel, which leave the glass off centre at rest.
+    /// lay, or a lay past the travel or under the deck, which leave the glass off centre at rest; the
+    /// deck where the gun stands for the deck where it goes.
     #[test]
     fn the_view_leads_the_drawn_gun_by_one_share() {
         let rig = placeholder_rig();
@@ -300,9 +307,19 @@ mod tests {
             yaw: drawn.yaw + 0.06,
             pitch: 0.05,
         };
-        // Fixture travels: one that holds the lay asked for, one that ends short of it, and one that
-        // ends where the gun stands.
-        for (stop, climb) in [(0.1_f32, 0.04), (0.03, 0.02), (0.01, 0.0)] {
+        // Fixture deck: it holds the gun up at the lay asked for, and nowhere near where it stands.
+        let deck = DeckStop::test(|yaw| {
+            let near = shortest_angle(yaw - asked.yaw).abs() < 0.03;
+            if near { 0.07 } else { -0.1 }
+        });
+        // Fixture travels: one that holds the lay asked for, one that ends short of it, one that ends
+        // where the gun stands, and the first again over the deck.
+        for (stop, deck, climb) in [
+            (0.1_f32, None, 0.04),
+            (0.03, None, 0.02),
+            (0.01, None, 0.0),
+            (0.1, Some(&deck), 0.06),
+        ] {
             let pitch = ServoSpec::test_limited(ServoRole::Pitch, 1.0, -8.0, stop.to_degrees());
             // Fixture: an aim frame turned and set off on its hull, and a simulated gun elsewhere.
             let laying = Laying {
@@ -316,6 +333,7 @@ mod tests {
                 },
                 yaw: &yaw,
                 pitch: &pitch,
+                deck,
             };
             let point = laying.mark(asked, 800.0).get_point(900.0);
             let gun = laying.aim_frame.rotation * drawn.rotation();
@@ -370,6 +388,7 @@ mod tests {
             },
             yaw: &ServoSpec::test_continuous(ServoRole::Yaw, 1.0),
             pitch: &ServoSpec::test_limited(ServoRole::Pitch, 1.0, -40.0, 40.0),
+            deck: None,
         };
         let drawn = Lay {
             yaw: 0.4,
@@ -482,6 +501,7 @@ mod tests {
             present: drawn,
             yaw: &ServoSpec::test_limited(ServoRole::Yaw, 1.0, -15.0, 15.0),
             pitch: &ServoSpec::test_limited(ServoRole::Pitch, 1.0, -8.0, 15.0),
+            deck: None,
         };
         for (bearing, turn) in [(-175.0, -25.0), (175.0, 5.0)] {
             let point = Quat::from_rotation_y(deg(bearing)) * Vec3::new(0.0, 0.0, -900.0);
@@ -523,6 +543,7 @@ mod tests {
             present,
             yaw: &ServoSpec::test_limited(ServoRole::Yaw, 1.0, -15.0, 15.0),
             pitch: &ServoSpec::test_limited(ServoRole::Pitch, 1.0, -8.0, 15.0),
+            deck: None,
         };
         let off = |lay: Lay| Vec2::new(lay.yaw - present.yaw, lay.pitch - present.pitch);
         let view = |lay: Lay| {
