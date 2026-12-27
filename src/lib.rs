@@ -56,6 +56,9 @@ mod construction_surface;
 /// How hard two bodies stop each other on impact (the game's environment destruction): the
 /// elastic contact law a landing reads.
 mod contact_law;
+/// The darkness under a tank: the sky's light its body keeps from the ground, as a table the ground's
+/// shader reads. View-only. See the module doc.
+mod contact_shade;
 /// What the physics solver moved through each contact, per step (the game's environment
 /// destruction): the reading landings take. Mounted by `SimPlugin`.
 mod contact_transfer;

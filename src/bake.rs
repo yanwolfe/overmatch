@@ -340,6 +340,14 @@ impl NodeGeometry {
         self.primitives.iter().any(|p| p.substance.is_some())
     }
 
+    /// Its captured primitives' points, root-local, at the authored pose.
+    pub fn root_points(&self) -> impl Iterator<Item = Vec3> + '_ {
+        let points = self.primitives.iter().flat_map(|p| &p.positions);
+        points.map(|&point| {
+            self.root_position + self.root_rotation * (self.root_scale * Vec3::from(point))
+        })
+    }
+
     /// This node's ballistic primitives grouped by substance, in name order — one group per
     /// substance region (§13.7). One group is the ordinary case; more than one is the authored
     /// mixed-substance part (the road wheels).

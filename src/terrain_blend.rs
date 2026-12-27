@@ -47,6 +47,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{
     AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
 };
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
 use crate::ground_types::{GroundTypes, PrintResponse};
@@ -238,6 +239,9 @@ pub(crate) struct TerrainBlend {
     pub terrain_shadow_field: Option<Handle<Image>>,
     #[uniform(151)]
     pub terrain_shadow: crate::terrain_shadow::TerrainShadowUniform,
+    /// The tanks that darken the ground ([`crate::contact_shade`]).
+    #[storage(152, read_only)]
+    pub contact_table: Handle<ShaderBuffer>,
 }
 
 /// Shader features removed from the terrain fragment to price them by difference. It is the

@@ -1157,15 +1157,7 @@ fn stance_points(geometry: &TankGeometry, track_colliders: &TrackColliders) -> V
     geometry
         .collision_proxies
         .iter()
-        .flat_map(|&index| {
-            let node = &geometry.nodes[index];
-            node.primitives
-                .iter()
-                .flat_map(|primitive| &primitive.positions)
-                .map(|&point| {
-                    node.root_position + node.root_rotation * (node.root_scale * Vec3::from(point))
-                })
-        })
+        .flat_map(|&index| geometry.nodes[index].root_points())
         .chain(track_colliders.stance_corners())
         .collect()
 }

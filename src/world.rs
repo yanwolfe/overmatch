@@ -116,6 +116,8 @@ pub fn plugin(app: &mut App) {
     // composition because `spawn_environment` writes its asset collection on every composition:
     // the plugin's render half is behind the render app, which the dedicated server does not have.
     app.add_plugins(crate::terrain_blend::plugin);
+    // The table of tanks that material reads: inert until `spawn_environment` lays one.
+    app.add_plugins(crate::contact_shade::plugin);
     // The scatter constructions' material, which `spawn_environment` takes for the same reason.
     app.add_plugins(crate::construction_surface::plugin);
     // The terrain LOD ladder's adaptive half: the levels are generated in `spawn_environment`
@@ -233,8 +235,8 @@ pub(crate) fn spawn_environment(
     mut terrain_materials: ResMut<Assets<crate::terrain_blend::TerrainMaterial>>,
     // The scatter constructions' one shared material (`construction_surface`).
     mut construction_materials: ResMut<Assets<crate::construction_surface::ConstructionMaterial>>,
-    // Its hole tables' store, which the shared material binds an empty one from: the render
-    // plugin's, so absent where nothing draws.
+    // The store of its hole tables, which the shared material binds an empty one from, and of the
+    // ground's table of tanks: the render plugin's, so absent where nothing draws.
     mut buffers: Option<ResMut<Assets<bevy::render::storage::ShaderBuffer>>>,
     // The track prints' two stores, which the ground's material reads (`track_prints`).
     mut images: ResMut<Assets<Image>>,
@@ -320,6 +322,12 @@ pub(crate) fn spawn_environment(
             // as a resource, the one the owner tunes live (`track_prints::tuning`).
             let ground = crate::ground_types::GroundTypes::load_shipped();
             let prints = crate::track_prints::images(&mut images);
+            let contact_table = crate::contact_shade::install(
+                &mut commands,
+                (buffers.as_deref_mut())
+                    .expect("what draws a window mounts the render plugin, whose store this is"),
+                map.extent.world_size_m,
+            );
             let material = terrain_materials.add(crate::terrain_blend::TerrainMaterial {
                 base: StandardMaterial {
                     base_color_texture: Some(diffuse),
@@ -357,6 +365,7 @@ pub(crate) fn spawn_environment(
                     prints_world: prints.world.clone(),
                     terrain_shadow_field: shadow.field.clone(),
                     terrain_shadow: shadow.uniform,
+                    contact_table,
                 },
             });
             // The world layer spans the square the material's `print_world` lane maps it over.

@@ -20,6 +20,7 @@ use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
 use super::Kind;
 use crate::assets::{PresentationLoads, required_loaded};
 use crate::battle_mode::Lineup;
+use crate::contact_shade::HullBox;
 use crate::geometry_lod::Chains;
 use crate::geometry_lod::certificate::{self, Certificate, TrioMember};
 use crate::render_policy::VisualScope;
@@ -36,6 +37,7 @@ struct KindLook {
     scene: Handle<WorldAsset>,
     shoes: TrackShoes,
     chains: Chains,
+    hull: HullBox,
 }
 
 impl Look {
@@ -53,18 +55,25 @@ impl Look {
         &self.0.chains
     }
 
+    /// The box its hull keeps the sky from the ground with.
+    pub(crate) fn hull(&self) -> HullBox {
+        self.0.hull
+    }
+
     /// The same look for another holder: a root that shows it, a belt that hangs from one.
     pub(crate) fn share(&self) -> Self {
         Self(Arc::clone(&self.0))
     }
 
-    /// `scene` with `shoes` and no reduced level of another part, read from no view glb.
+    /// `scene` with `shoes` and no reduced level of another part, read from no view glb, over the
+    /// fixture kind's hull.
     #[cfg(test)]
     pub(crate) fn fixture(scene: Handle<WorldAsset>, shoes: TrackShoes) -> Self {
         Self(Arc::new(KindLook {
             scene,
             shoes,
             chains: Chains::default(),
+            hull: HullBox::of(super::fixture()),
         }))
     }
 }
@@ -264,6 +273,7 @@ fn make_looks(
             scene: scene.clone(),
             shoes,
             chains,
+            hull: HullBox::of(&asked.kind),
         })));
     }
 }
