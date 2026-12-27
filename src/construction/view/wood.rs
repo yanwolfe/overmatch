@@ -398,7 +398,7 @@ fn crossing(from: f32, to: f32) -> f32 {
     from / (from - to)
 }
 
-/// The part of a convex `polygon` under `plane`; `None` where it has none.
+/// The part of a convex `polygon` under `plane`, each of its corners once; `None` where it has none.
 fn kept(polygon: Vec<Corner>, plane: Vec4) -> Option<Vec<Corner>> {
     let heights: Vec<f32> = (polygon.iter())
         .map(|corner| height(plane, corner.at))
@@ -412,7 +412,8 @@ fn kept(polygon: Vec<Corner>, plane: Vec4) -> Option<Vec<Corner>> {
         if heights[k] <= 0.0 {
             part.push(polygon[k]);
         }
-        if (heights[k] > 0.0) != (heights[next] > 0.0) {
+        // An edge that ends on the plane does not cross it: that corner is the part's already.
+        if heights[k] * heights[next] < 0.0 {
             // One place whichever way the edge is walked: the face beyond it walks it back.
             let ends = if polygon[k].at.to_array() <= polygon[next].at.to_array() {
                 [k, next]
