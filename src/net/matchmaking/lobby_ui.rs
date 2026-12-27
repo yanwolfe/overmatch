@@ -23,7 +23,8 @@ use crate::battle_mode::Lineup;
 use crate::flow::{Flow, FlowScoped};
 use crate::garage::{self, Garage, Step};
 use crate::overlay::look;
-use crate::ui_font::{MODAL_BG, TEXT, TEXT_DIM, UiFonts};
+use crate::shell_choice::ShellChoice;
+use crate::ui_font::{MODAL_BG, TEXT, TEXT_DIM, UiFonts, font};
 
 // Resolution: full-parent extents let flex layout position the panels and their rows.
 const FILL_PARENT: Val = Val::Percent(100.0);
@@ -54,7 +55,7 @@ const LOBBY_SPAWNED: &str = "the lobby screen spawns one list and one status lin
 pub(super) enum TankText {
     /// The tank the player brings.
     Name,
-    /// Why that is not the one they saved.
+    /// [`Garage::notice`].
     Notice,
 }
 
@@ -102,14 +103,6 @@ fn printable(text: &str) -> String {
             _ => '?',
         })
         .collect()
-}
-
-fn font(handle: &Handle<Font>, px: f32) -> TextFont {
-    TextFont {
-        font: handle.clone().into(),
-        font_size: FontSize::Px(px),
-        ..default()
-    }
 }
 
 /// The root spans the window and lets the room show through: what of it no panel covers, a drag takes
@@ -224,6 +217,7 @@ fn spawn_strip(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     TextColor(TEXT),
                 ));
             button(strip, fonts, Target::Tank(Step::Next), ">");
+            strip.spawn(ShellChoice::default());
             strip
                 .spawn(Node {
                     // Resolution: takes the width the controls leave, and wraps within it.

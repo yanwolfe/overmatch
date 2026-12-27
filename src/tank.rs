@@ -19,6 +19,7 @@ mod model;
 pub(crate) mod scenario;
 mod servo;
 mod shadow_proxy;
+pub(crate) mod shell_load;
 mod spawn;
 mod template;
 mod view;

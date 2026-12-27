@@ -81,7 +81,7 @@ mod tick_stamp;
 mod timing;
 /// The net client's UI, screen by screen: every root owned, each screen drawing only its own.
 #[cfg(test)]
-mod ui_ownership;
+pub(crate) mod ui_ownership;
 pub(crate) mod view_clock;
 /// The quantised wire forms of the per-tick hull and belt state.
 mod wire_quant;

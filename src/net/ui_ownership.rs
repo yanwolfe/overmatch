@@ -192,7 +192,7 @@ const MATCH_ROOTS: &[&str] = &[
     "MatchUi",
 ];
 
-fn client_ui_app() -> App {
+pub(crate) fn client_ui_app() -> App {
     let mut app = App::new();
     app.add_plugins(crate::gpu_less_default_plugins(Some(Window {
         resolution: bevy::window::WindowResolution::new(1280, 720),
@@ -221,6 +221,7 @@ fn client_ui_app() -> App {
             crate::hud::plugin,
             crate::crew_ui::plugin,
             crate::loading_hud::plugin,
+            crate::shell_choice::plugin,
             crate::drive_hud::plugin,
         ))
         .add_plugins((
@@ -249,7 +250,7 @@ fn client_ui_app() -> App {
 }
 
 /// Enter `flow` and let the transition and its spawns settle.
-fn enter(app: &mut App, flow: Flow) {
+pub(crate) fn enter(app: &mut App, flow: Flow) {
     app.world_mut().resource_mut::<NextState<Flow>>().set(flow);
     for _ in 0..3 {
         app.update();

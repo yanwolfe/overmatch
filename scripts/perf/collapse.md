@@ -92,7 +92,7 @@ own (`tools/constructions/wall_*.wall.ron`):
 
 | instance | at (x, z) | what | passes (the hull's travel) |
 |---|---|---|---|
-| `wall_brick_double_0001` | (0, -50) | two one-brick leaves, 8 m | `ram-wall-double` (south) |
+| `wall_brick_double_0001` | (0, -50) | two one-brick leaves, 8 m | `ram-wall-double` (north) |
 | `wall_brick_0001` | (25, -50) | one-brick leaf, 8 m × 2.7 m, the reference | `ram-wall-brick` (north), `ram-wall-brick-45` (south-east) |
 | `wall_brick_coarse_0001` | (50, -50) | the reference at a 1.6 m cell | `ram-wall-coarse` (north) |
 | `wall_brick_fine_0001` | (75, -50) | the reference at a 0.15 m cell | `ram-wall-fine` (north) |
@@ -102,11 +102,10 @@ own (`tools/constructions/wall_*.wall.ron`):
 
 The walls stand 25 m apart, so a pass through one leaves its neighbours alone; the 45° pass
 comes from the north-west and passes 15 m from the double wall's end. Ground under each footprint lies within 0.16 m (MEASURED from `terrain_height.png`).
-The ground falls gently northward: a northbound approach descends 3.5 to 4 m over its 140 m and
-meets its wall at governed speed; southbound, the lanes to the coarse and the board wall climb 2
-to 3.4 m and the hull met them at 9.7 and 9.1 m/s, short of the 9.98 m/s admission under margins
-of 3 and 2 (MEASURED, one local run each), so the reference wall, its two cuts and the board wall
-are met northbound. The corner's governed contact, southbound, states a margin of 3.
+The ground falls gently northward: a northbound approach descends 4 to 7 m over its 198 m (DERIVED
+from `terrain_height.png`) and meets its wall at governed speed. Southbound it climbs, and the hull
+falls short of admission (DERIVED: 91 % of governed speed at the double wall), so the double wall, the
+reference wall, its two cuts and the board wall are met northbound. The corner's governed contact, southbound, states a margin of 3.
 
 Three passes state a fact of the run beside the route:
 
@@ -114,7 +113,7 @@ Three passes state a fact of the run beside the route:
   finds the met face by rays from the hull's collision points, none of which leads on the centre
   line, so a trunk or a wall's end is laid on the line of the point that does (MEASURED: the
   reference wall's `plan.panel.at`; backlog dev-22). The scripted driver does not steer, and over
-  the governed run-up to the long wall the hull drifted 1.2 m to its left (MEASURED, one run:
+  137 m of run-up to the long wall the hull drifted 1.2 m to its left (MEASURED, one run:
   with the line to the wall's left it passed the wall untouched), so that line lies to the wall's
   right and the slower contacts meet the wall's end nearer the hull's left side.
 - `ram-wall-boards.json` stands the hull 0.1 m short for its contact from rest and admits it up
@@ -126,7 +125,7 @@ Three passes state a fact of the run beside the route:
 Beside them: `ram.json` (the village house `house_0001` end-on through its gable),
 `ram-house-face.json` (another village house, `house_0046` at (152, -296), through a long wall:
 `house_0001`'s long walls are reached only up a 2.7 m climb, on which the hull met the wall at
-9.25 m/s under a margin of 3, MEASURED, one local run, or from beyond a 12 m drop),
+88 % of governed speed under a margin of 3, MEASURED, one local run, or from beyond a 12 m drop),
 `ram-hall-wall.json` (the village hall's west long wall at its middle, between the cross walls),
 `ram-hall-junction.json` (the same wall where the north cross wall meets it, `lateral_m` 3),
 `ram-hall-gable.json` (its north gable at the doorway) and `ram-fir.json` (`fir_a_0144`, standing

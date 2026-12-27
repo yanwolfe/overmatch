@@ -13,7 +13,7 @@ _Avoid_: match, game (when referring to the contest itself)
 The policy governing a Battle's teams, admission, spawn and respawn rules, eligible content, and victory condition.
 
 **Garage**:
-The persistent player context between Battles, where tanks and crews are configured and Progression is presented. Today it is the start screen: a room the player's tank stands in, which remembers which tank that is.
+The persistent player context between Battles, where tanks and crews are configured and Progression is presented. Today it is the start screen: a room the player's tank stands in, which remembers which tank that is and which shells it takes along.
 
 **Progression**:
 Durable player advancement across Battles: unlocked tanks, tank improvements, crew development, currency, and tech-tree advancement.
@@ -94,6 +94,10 @@ _Avoid_: garage (that is where the player chooses it)
 
 **Look**:
 What a client draws a kind with: its model, shoe, levels of detail and livery. The simulation reads none of it.
+_Avoid_: for one material of a model (that is a **Material look**)
+
+**Material look**:
+A material that differs from another only to the eye. It names the substance it is made of, or none, and rounds read that.
 
 **Rig contract**:
 The set of nodes the model must provide for code to bind behaviour to. Only `Hull` and `Center_Of_Mass` are fixed-name singletons; the variable parts (servos, weapons, ballistic volumes, view anchors) are **declared in the per-variant RON, keyed by node name**, and the binder iterates that spec to resolve them (ADR-0012). Plus at least one collision proxy and one roadwheel per side. Absence — a declared node with no matching model node, or a missing fixed node — is a fatal authoring error caught at bind, not a runtime condition.

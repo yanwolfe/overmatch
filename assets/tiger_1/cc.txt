@@ -17,10 +17,3 @@ kept for provenance.
 Used for the track-link material `Mat_Track_Link` embedded in tiger_1.glb. Source pack
 Metal046B_1K-PNG; the Color, Roughness, Metalness and NormalGL maps are downscaled to 512x512
 and packed into the material. Displacement is unused; the pack ships no ambient-occlusion map.
-
-"Black rubber" (BlenderKit, assetBaseId c63361f1-a404-4c34-baf3-da38b95232f6) by antoine f
-(https://www.antoine-fraysse.fr/) is licensed under the BlenderKit Royalty Free license
-(https://www.blenderkit.com/docs/licenses/), free tier. NOT CC0: commercial use in a shipped
-game build is permitted; redistribution of the asset as an asset is not. Accepted by the
-project owner 2026-07-27. Used for the road wheels' tyres, the material `Rubber`, embedded
-in tiger_1.glb (BaseColor/Roughness/Normal; Displacement unused).

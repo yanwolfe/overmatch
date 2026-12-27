@@ -402,7 +402,10 @@ struct SustainedStreamShots {
 
 /// The shooter's gate: what its kind spawns with.
 fn owner_gate() -> WeaponGate {
-    crate::kind::fixture().body().weapon_state().0
+    let kind = crate::kind::fixture();
+    kind.body()
+        .weapon_state(&crate::tank::shell_load::ShellLoad::usual(kind.sheet()))
+        .0
 }
 
 /// Spawn the shooter with the same ownership bundle as a player tank, after a real client link has a
