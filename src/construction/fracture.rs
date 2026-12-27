@@ -634,6 +634,7 @@ impl<T> Rows<T> {
     }
 
     /// The site's rows alone.
+    #[cfg(test)]
     pub(crate) fn own(&self) -> &[T] {
         &self.own
     }
@@ -799,15 +800,6 @@ impl Structure {
             joints: self.joints.with_own(feet),
             geometry: self.geometry.sited(patches),
         }
-    }
-
-    /// Whether `other`, a site of the same kind, stands on the same ground: footings, parts and seam
-    /// feet alike, so every law reads the two alike.
-    pub(crate) fn same_ground(&self, other: &Self) -> bool {
-        self.chunks.footing == other.chunks.footing
-            && self.chunks.parts == other.chunks.parts
-            && self.joints.own == other.joints.own
-            && self.geometry.feet() == other.geometry.feet()
     }
 
     pub(crate) fn component(&self, c: usize) -> usize {

@@ -360,15 +360,6 @@ impl Geometry {
         }
     }
 
-    /// The site's seam feet's faces.
-    pub(crate) fn feet(&self) -> &[Patch] {
-        match self {
-            Self::Faces(patches) => patches.own(),
-            #[cfg(test)]
-            Self::CircularFixture => &[],
-        }
-    }
-
     fn patch(&self, _joint: &super::Joint, index: usize) -> Patch {
         match self {
             Self::Faces(patches) => patches[index].clone(),

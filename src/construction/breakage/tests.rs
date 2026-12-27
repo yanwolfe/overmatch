@@ -5384,6 +5384,48 @@ fn the_soil_holds_only_what_is_in_it() {
     );
 }
 
+/// GROUND THE LAWS CANNOT TELL FROM LEVEL IS LEVEL (the game's environment destruction model). A
+/// construction whose ground lies within the ground line of its grade at every corner of a chunk that
+/// ground crosses shares its kind's structure, hulls and rest state; past the line at one such corner
+/// it holds its own. A Battle's start relies on it: a site of its own solves its rest state. Fixture:
+/// a column whose top cube, a metre wide, the ground crosses, on planes lowered, raised and tilted to
+/// either side of the line, turned and off the origin, where the grid's arithmetic rounds.
+/// Mutants: footings compared for equality; one corner asked, or the pose's origin; the line doubled.
+#[test]
+fn a_site_level_within_the_ground_line_shares_its_kinds_rest_state() {
+    let line = crate::avian_ext::narrow_phase::touching_distance();
+    let kind = crate::construction::tests::column_construction_from(-2.6);
+    assert!(
+        matches!(kind.structure.footing(2), Footing::Footed(_)),
+        "fixture: level ground crosses the top cube"
+    );
+    // The top cube's reach along the slope, turned 0.4 rad: half its diagonal's share.
+    let turn = Quat::from_rotation_y(0.4);
+    let reach = 0.5 * (0.4_f32.cos() + 0.4_f32.sin());
+    let at = Vec3::new(13.37, 0.0, -7.77);
+    for (rise, off, shares) in [
+        (0.0, 0.0, true),
+        (0.0, 0.9 * line, true),
+        (0.0, -0.9 * line, true),
+        (0.0, 1.1 * line, false),
+        (0.0, -1.1 * line, false),
+        (0.9 * line / reach, 0.0, true),
+        (1.1 * line / reach, 0.0, false),
+    ] {
+        let grid = crate::construction::tests::planar_ground(rise);
+        let pose = Isometry3d::new(at.with_y(rise * at.x + off), turn);
+        let live = Live::sited(&kind, Site::Terrain(&grid, pose)).expect(FIXTURE_FOOTS);
+        assert_eq!(
+            (
+                Arc::ptr_eq(&live.structure, &kind.structure),
+                Arc::ptr_eq(&live.parts, &kind.parts)
+            ),
+            (shares, shares),
+            "ground rising {rise} m a metre, {off} m under grade"
+        );
+    }
+}
+
 /// Whether `piece` is asleep or frozen ([`crate::debris::freeze::Frozen`]).
 fn asleep(world: &World, piece: Entity) -> bool {
     world.get::<Sleeping>(piece).is_some()

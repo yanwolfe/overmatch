@@ -126,8 +126,8 @@ pub(crate) const GRADE_M: f32 = 0.0;
 /// corners under it ([`footings`]).
 #[derive(Clone, Copy)]
 pub(crate) enum Site<'a> {
-    /// Level ground at the frame's grade: a fixture's, and the site whose ground a kind's shared
-    /// structure stands on ([`Live::sited`]).
+    /// Level ground at the frame's grade: a fixture's, and the ground a kind's shared rest state
+    /// stands on ([`Live::sited`]).
     Level,
     /// The map's ground under a construction placed at this pose.
     Terrain(&'a crate::terrain_grid::HeightGrid, Isometry3d),
@@ -153,17 +153,49 @@ impl Site<'_> {
             Site::Terrain(_, pose) => pose.rotation.inverse() * Vec3::Y,
         }
     }
+
+    /// The depths of `block`'s corners ([`Self::depth`]).
+    fn depths(self, block: &Block) -> Vec<f32> {
+        block.points.iter().map(|&p| self.depth(p)).collect()
+    }
+
+    /// Whether this ground is level ground at the frame's grade as far as [`footings`] can tell, for
+    /// a kind of whole shapes `blocks`: it holds the same chunks clear and whole, and lies within the
+    /// ground line of grade at every corner of the chunks it crosses. Only those corners are asked:
+    /// ground under a chunk clear of it enters no law.
+    fn is_level(self, blocks: &[Block]) -> bool {
+        let line = crate::avian_ext::narrow_phase::touching_distance();
+        blocks.iter().all(|block| {
+            let (here, level) = (self.depths(block), Site::Level.depths(block));
+            match (uncrossed(&here, line), uncrossed(&level, line)) {
+                (None, None) => (here.iter().zip(&level)).all(|(a, b)| (a - b).abs() <= line),
+                (here, level) => here == level,
+            }
+        })
+    }
+}
+
+/// How the ground holds a chunk it does not cross, by its corners' `depths` against the ground
+/// `line`; none where it has corners under and over.
+fn uncrossed(depths: &[f32], line: f32) -> Option<Footing> {
+    if depths.iter().all(|&d| d <= line) {
+        Some(Footing::Clear)
+    } else if depths.iter().all(|&d| d >= -line) {
+        Some(Footing::Buried)
+    } else {
+        None
+    }
 }
 
 /// `baked`, a kind's structure as baked, `blocks` its whole shapes, on level ground: the structure
-/// the kind shares with every site on the same ground ([`Live::sited`]). Refuses what [`footings`]
-/// refuses.
+/// and the footed parts' hulls the kind shares with every level site ([`Live::sited`]). Refuses what
+/// [`footings`] refuses.
 pub(crate) fn on_level(
     blocks: &[Block],
     baked: &fracture::bound::Built,
-) -> Result<fracture::bound::Built, Unsited> {
-    let (level, _) = footings(blocks, baked, Site::Level)?;
-    Ok(baked.sited(level))
+) -> Result<(fracture::bound::Built, Hulls), Unsited> {
+    let (level, parts) = footings(blocks, baked, Site::Level)?;
+    Ok((baked.sited(level), parts))
 }
 
 /// Why a loaded kind foots on level ground (`ConstructionKind::law_state`).
@@ -224,11 +256,9 @@ pub(crate) fn footings(
     let incident = fracture::incident(blocks.len(), structure.joints.baked().iter());
     let (mut ground, mut hulls) = (fracture::Ground::default(), Hulls::default());
     for (c, block) in blocks.iter().enumerate() {
-        let depths: Vec<f32> = block.points.iter().map(|&p| site.depth(p)).collect();
-        let footing = if depths.iter().all(|&d| d <= line) {
-            Footing::Clear
-        } else if depths.iter().all(|&d| d >= -line) {
-            Footing::Buried
+        let depths = site.depths(block);
+        let footing = if let Some(held) = uncrossed(&depths, line) {
+            held
         } else {
             let joints: Vec<&Joint> = (incident[c].iter())
                 .map(|&j| &structure.joints[j])
@@ -995,22 +1025,24 @@ impl Live {
         placed.group(group)
     }
 
-    /// `kind` standing on `site` ([`footings`]). A site on the ground the kind's structure stands
-    /// on shares that structure and its equilibrium; any other shares its rows and holds its own
-    /// ground and equilibrium. Every site holds its own parts' hulls. Refuses what [`footings`]
-    /// refuses.
+    /// `kind` standing on `site`. A level site ([`Site::is_level`]) shares the kind's structure,
+    /// parts' hulls and equilibrium; any other shares its rows and holds its own of the three on
+    /// its own ground. Refuses what [`footings`] refuses.
     fn sited(kind: &ConstructionKind, site: Site) -> Result<Self, Unsited> {
-        let (ground, parts) = footings(&kind.layout.blocks, &kind.structure, site)?;
-        let structure = kind.structure.sited(ground);
-        let (parts, elements) = (Arc::new(parts), kind.layout.elements.len());
-        if structure.same_ground(&kind.structure) {
-            let mut live = Self::from_shared(kind.structure.clone(), parts, elements);
-            live.assessment = Assessed::new(kind.equilibrium.clone());
-            return Ok(live);
-        }
-        let structure = Arc::new(structure);
-        let equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&structure));
-        let mut live = Self::from_shared(structure, parts, elements);
+        let blocks = &kind.layout.blocks;
+        let (structure, parts, equilibrium) = if site.is_level(blocks) {
+            (
+                kind.structure.clone(),
+                kind.parts.clone(),
+                kind.equilibrium.clone(),
+            )
+        } else {
+            let (ground, parts) = footings(blocks, &kind.structure, site)?;
+            let structure = Arc::new(kind.structure.sited(ground));
+            let equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&structure));
+            (structure, Arc::new(parts), equilibrium)
+        };
+        let mut live = Self::from_shared(structure, parts, kind.layout.elements.len());
         live.assessment = Assessed::new(equilibrium);
         Ok(live)
     }

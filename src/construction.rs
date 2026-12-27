@@ -94,6 +94,8 @@ pub(crate) struct ConstructionKind {
     /// The kind's checked geometry with its joints' facts, as level ground holds it
     /// ([`breakage::footings`]).
     pub(crate) structure: Arc<fracture::bound::Built>,
+    /// The hulls of `structure`'s footed parts, in slot order.
+    pub(crate) parts: Arc<hulls::Hulls>,
     /// `structure`'s gravity at rest.
     pub(crate) equilibrium: Arc<fracture::parts::Assessment>,
     pub(crate) hulls: hulls::Hulls,
@@ -169,7 +171,7 @@ impl ConstructionKind {
         let layout = breakage::Layout::of(&asset, &law_materials, attachments)?;
         let relief = view::Reliefs::of(&asset, &layout, registry)?;
         let element_hulls = hulls::Elements::new(&asset)?;
-        let (baked, structure, equilibrium) = Self::law_state(&layout, &asset)?;
+        let (baked, structure, parts, equilibrium) = Self::law_state(&layout, &asset)?;
         let hulls = hulls::Hulls::new(&layout.blocks, &baked)?;
         let kind = Self {
             hulls,
@@ -183,15 +185,17 @@ impl ConstructionKind {
             bounds,
             layout,
             structure,
+            parts,
             equilibrium,
         };
         view::refuse_folds(&kind)?;
         Ok(kind)
     }
 
-    /// The law state of `layout`, `asset`'s: its structure as baked, the structure every level
-    /// site shares ([`breakage::on_level`]) and the equilibrium its weight finds there. Refuses a
-    /// chunk no ground joint holds through its joints, and what level ground's footing refuses.
+    /// The law state of `layout`, `asset`'s: its structure as baked, the structure and its parts'
+    /// hulls every level site shares ([`breakage::on_level`]) and the equilibrium its weight finds
+    /// there. Refuses a chunk no ground joint holds through its joints, and what level ground's
+    /// footing refuses.
     pub(crate) fn law_state(
         layout: &breakage::Layout,
         asset: &ConstructionAsset,
@@ -199,6 +203,7 @@ impl ConstructionKind {
         (
             fracture::bound::Built,
             Arc<fracture::bound::Built>,
+            Arc<hulls::Hulls>,
             Arc<fracture::parts::Assessment>,
         ),
         String,
@@ -212,12 +217,12 @@ impl ConstructionKind {
                 group[0]
             ));
         }
-        let level = breakage::on_level(&layout.blocks, &baked).map_err(|unfaced| {
+        let (level, parts) = breakage::on_level(&layout.blocks, &baked).map_err(|unfaced| {
             format!("on level ground, {unfaced}: cut the chunk so its part there keeps that face")
         })?;
         let structure = Arc::new(level);
         let equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&structure));
-        Ok((baked, structure, equilibrium))
+        Ok((baked, structure, Arc::new(parts), equilibrium))
     }
 
     /// The friction element `k`'s colliders carry, standing or loose: its substance's.
