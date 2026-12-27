@@ -1,7 +1,7 @@
 {
-  "view_glb_sha": "517ba154b49d986e42e32fc5d49b1433d104fc9400a5f26b1500aee9044b2c7e",
-  "sim_glb_sha": "249697811b4a4cac43b8ce1bbc533bd70fdfbfc565a9c60582062978567fe38d",
-  "mesh_count": 184,
+  "view_glb_sha": "e32ec8d70fbacf247667a70405d281e737262df858abe4c1d548c8149bf1138e",
+  "sim_glb_sha": "c8f7e709beba65d56a8130c90d263a2a877d908052178c314b2a0f97e2f14c1b",
+  "mesh_count": 205,
   "chains": {
     "Link#0": {
       "radius_m": 0.275986,
