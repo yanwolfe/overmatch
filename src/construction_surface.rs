@@ -22,7 +22,7 @@ use bevy::shader::ShaderRef;
 
 use crate::assets::PresentationLoads;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
-use crate::world::{MapEncoding, required_map};
+use crate::world::{MapEncoding, MapTiling, required_map};
 
 /// The constructions' material: bevy's `StandardMaterial` carrying the primary palette lane pack and every lighting
 /// parameter, extended with [`Surface`] (the secondary palette lane pack).
@@ -215,7 +215,7 @@ pub(crate) fn material(
     terrain_shadow: &TerrainShadow,
 ) -> Handle<ConstructionMaterial> {
     let mut load = |pack: &SurfacePack, map: &str, encoding: MapEncoding| {
-        required_map(server, loads, &pack.path(map), encoding)
+        required_map(server, loads, &pack.path(map), encoding, MapTiling::Repeat)
     };
     let [primary, secondary] = palette();
     let primary_albedo = load(primary, "diff", MapEncoding::Srgb);

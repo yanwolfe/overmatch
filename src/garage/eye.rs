@@ -12,6 +12,7 @@ use bevy::prelude::*;
 use bevy::ui::IsDefaultUiCamera;
 use bevy::window::PrimaryWindow;
 
+use super::curve::CURVE;
 use super::room::{self, Walk, in_game};
 use crate::camera::window_view;
 use crate::flow::{Flow, FlowScoped};
@@ -37,13 +38,12 @@ pub(super) struct EyeCamera;
 impl Eye {
     /// The place the Garage first opens at.
     pub(crate) fn opening() -> Self {
-        Self::at(room::get().walk.opening.0)
-            .expect("the room's data refuses an opening off the walk")
+        Self::at(room::get().opening.0).expect("the room's data refuses an opening off the walk")
     }
 
     /// The eye at a place `(x, y, z)` of the room's file; `None` off its walk.
     pub(crate) fn at(place: (f32, f32, f32)) -> Option<Self> {
-        Self::on(&room::get().walk, place)
+        Self::on(room::get().walk(), place)
     }
 
     pub(super) fn on(walk: &Walk, (x, y, z): (f32, f32, f32)) -> Option<Self> {
@@ -55,9 +55,9 @@ impl Eye {
 
     pub(super) fn pose(self) -> Transform {
         let room = room::get();
-        let at = room.walk.place(self.along);
+        let at = room.walk().place(self.along);
         Transform::from_translation(in_game(at.x, at.y, self.height))
-            .looking_at(room.walk.looks_at.0.0, Vec3::Y)
+            .looking_at(room.walk().looks_at.0.0, Vec3::Y)
     }
 }
 
@@ -128,11 +128,17 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(Startup, bounce)
         .add_systems(OnEnter(Flow::Lobby), (hand_over, open))
         .add_systems(OnExit(Flow::Lobby), hand_over)
-        .add_systems(Update, look.run_if(resource_changed::<Eye>));
+        .add_systems(
+            Update,
+            (
+                look.run_if(resource_changed::<Eye>),
+                fit.run_if(in_state(Flow::Lobby)),
+            ),
+        );
 }
 
 fn bounce(mut images: ResMut<Assets<Image>>, mut commands: Commands) {
-    commands.insert_resource(Bounced(room::get().bounce.light(&mut images)));
+    commands.insert_resource(Bounced(room::files().bounce.light(&mut images)));
 }
 
 /// The camera lives as long as the start screen shows: one that waited dark would hold the textures
@@ -155,10 +161,8 @@ fn open(eye: Res<Eye>, settings: Res<Settings>, bounced: Res<Bounced>, mut comma
         Exposure {
             ev100: room.exposure_ev100.0,
         },
-        Projection::Perspective(PerspectiveProjection {
-            fov: room.walk.lens.0.to_radians(),
-            ..default()
-        }),
+        CURVE,
+        Projection::Perspective(PerspectiveProjection::default()), // `fit` sets its field.
         bounced.0.clone(),
         // The bounce is all the indirect light there is: Bevy's global 80 cd/m2 would drown a night's
         // lamps.
@@ -203,18 +207,66 @@ pub(crate) fn drag(
     let Some(window) = crate::state::primary_window(windows.single()) else {
         return; // The window is closing.
     };
-    let room::Room {
-        walk, drag: hand, ..
-    } = room::get();
-    let drawn = drag.delta / window.height();
-    let (along, up) = hand.0;
-    eye.along = (eye.along - drawn.x * along).rem_euclid(walk.length());
+    let (room, drawn) = (room::get(), drag.delta / window.height());
+    let (walk, (along, up)) = (room.walk(), room.drag.0);
+    eye.along = (eye.along - drawn.x * along.0).rem_euclid(walk.length());
     let heights = walk.height.0;
-    eye.height = (eye.height + drawn.y * up).clamp(heights.low, heights.high);
+    eye.height = (eye.height + drawn.y * up.0).clamp(heights.low, heights.high);
 }
 
 fn look(eye: Res<Eye>, mut cameras: Query<&mut Transform, With<EyeCamera>>) {
     for mut transform in &mut cameras {
         *transform = eye.pose();
+    }
+}
+
+/// Fit the eye's field to the window.
+fn fit(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut eyes: Query<&mut Projection, With<EyeCamera>>,
+) {
+    let Some(window) = crate::state::primary_window(windows.single()) else {
+        return; // The window is closing.
+    };
+    if window.physical_height() == 0 {
+        return; // Minimised, it shows nothing.
+    }
+    let field = field(room::get().walk(), window.width() / window.height());
+    for mut lens in &mut eyes {
+        if let Projection::Perspective(now) = lens.as_ref()
+            && now.fov != field
+        {
+            *lens = Projection::Perspective(PerspectiveProjection {
+                fov: field,
+                ..now.clone()
+            });
+        }
+    }
+}
+
+/// The vertical field, radians, of a picture `aspect` times as wide as high: the file's lens, and
+/// less of it in a picture wider than the yard is cut for, whose sides would show the yard's end.
+fn field(walk: &Walk, aspect: f32) -> f32 {
+    let half = (walk.lens.0.0 / 2.0).to_radians().tan();
+    2.0 * (half * (walk.widest.0.0 / aspect).min(1.0)).atan()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No window sees past the yard's sides, however wide, and every one the yard is cut for sees by
+    /// the file's lens. Mutant: a field that forgets the window's width.
+    #[test]
+    fn a_window_wider_than_the_yard_is_cut_for_sees_no_wider() {
+        let walk = room::get().walk();
+        let (lens, widest) = (walk.lens.0.0.to_radians(), walk.widest.0.0);
+        let across = |aspect: f32| (field(walk, aspect) / 2.0).tan() * aspect;
+        for aspect in [4.0 / 3.0, 16.0 / 9.0, widest] {
+            assert!((field(walk, aspect) - lens).abs() < 1e-5, "{aspect}");
+        }
+        for aspect in [widest * 1.01, 32.0 / 9.0, 48.0 / 9.0] {
+            assert!((across(aspect) - across(widest)).abs() < 1e-5, "{aspect}");
+        }
     }
 }

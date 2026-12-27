@@ -1,0 +1,180 @@
+// Written by scripts/garage/export.sh, never by hand. What the files beside this one were made of, each by its sha256; when one
+// is another now, that command makes them anew.
+// from: room.ron's `baked` block. shipped: the files themselves and the colours they were reckoned with, under assets/. The
+// game refuses to start when either differs.
+// sources: what the game does not carry. A test in src/garage/room.rs compares it. The exporter's own code is not in it: that
+// would ask for a new bake after every comment.
+// The scene is in the private art repository, so nothing here can compare it. The files were made from its garage/
+//   room-2.blend 376d5cc9ccc0a52d427c4dacecf4c1816430cb7b5d88e0f950ce453ed4089a8a
+//   credits.txt f9bbf167c6bd05f7257b3bdeda7a54fbe31707443bd673f2a38a97f671c7fe23
+//   models 4adaf80dbd20ff3025ecd712c728296c76b36416abb0a95059a785d8bbe759a0
+//   textures a29f65f8e0bc585c75200aa2fd1c8c6d618b00392dd6424635048a362d59d05e
+// packs: the surface maps a material of that name wears, under assets/, and what their colour is multiplied by: a
+// vertex colour in room.glb stops at 1.
+// white: cd/m2 of full white in yard.ktx2 and night.ktx2.
+// bounce: what a face of the tank that looks up, level or down gets from the lit room, cd/m2.
+(
+    from: (
+        lamps: [
+            (
+                name: "Work lamp left",
+                how: Live(full: (92.0, Derived("room.ron"))),
+                place: ((-3.75, 0.75, 2.02), Derived("room.ron")),
+                aim: ((-1.5, 5.4, 1.4), Derived("room.ron")),
+                lumens: (9500.0, Derived("room.ron")),
+                kelvin: (4100.0, Derived("room.ron")),
+                cone: (120.0, Derived("room.ron")),
+                radius: (0.09, Derived("room.ron")),
+            ),
+            (
+                name: "Work lamp right",
+                how: Live(full: (92.0, Derived("room.ron"))),
+                place: ((4.48, 8.64, 2.02), Derived("room.ron")),
+                aim: ((1.6, 6.9, 1.5), Derived("room.ron")),
+                lumens: (4600.0, Derived("room.ron")),
+                kelvin: (4100.0, Derived("room.ron")),
+                cone: (120.0, Derived("room.ron")),
+                radius: (0.09, Derived("room.ron")),
+            ),
+            (
+                name: "Hall lamp",
+                how: Baked,
+                place: ((1.35, 8.35, 4.23), Derived("room.ron")),
+                aim: ((1.35, 8.35, 3.25), Derived("room.ron")),
+                lumens: (6600.0, Derived("room.ron")),
+                kelvin: (4100.0, Derived("room.ron")),
+                cone: (168.0, Derived("room.ron")),
+                radius: (0.09, Derived("room.ron")),
+            ),
+            (
+                name: "Bench lamp",
+                how: Baked,
+                place: ((-3.65, 7.9, 2.64), Derived("room.ron")),
+                aim: ((-3.65, 7.9, 1.66), Derived("room.ron")),
+                lumens: (1500.0, Derived("room.ron")),
+                kelvin: (4100.0, Derived("room.ron")),
+                cone: (168.0, Derived("room.ron")),
+                radius: (0.09, Derived("room.ron")),
+            ),
+            (
+                name: "Seat lamp",
+                how: Baked,
+                place: ((2.95, 2.4, 2.51), Derived("room.ron")),
+                aim: ((2.65, 2.7, 0.0), Derived("room.ron")),
+                lumens: (1100.0, Derived("room.ron")),
+                kelvin: (3700.0, Derived("room.ron")),
+                cone: (158.0, Derived("room.ron")),
+                radius: (0.06, Derived("room.ron")),
+            ),
+            (
+                name: "Crew door lamp",
+                how: Baked,
+                place: ((-4.03, 4.0, 2.29), Derived("room.ron")),
+                aim: ((-3.2, 3.4, 0.0), Derived("room.ron")),
+                lumens: (900.0, Derived("room.ron")),
+                kelvin: (4100.0, Derived("room.ron")),
+                cone: (160.0, Derived("room.ron")),
+                radius: (0.05, Derived("room.ron")),
+            ),
+            (
+                name: "Yard work lamp",
+                how: Baked,
+                place: ((-4.55, -4.75, 2.09), Derived("room.ron")),
+                aim: ((0.2, 0.2, 1.9), Derived("room.ron")),
+                lumens: (6000.0, Derived("room.ron")),
+                kelvin: (4100.0, Derived("room.ron")),
+                cone: (160.0, Derived("room.ron")),
+                radius: (0.09, Derived("room.ron")),
+            ),
+            (
+                name: "Door lamp",
+                how: Baked,
+                place: ((0.55, -0.6, 4.45), Derived("room.ron")),
+                aim: ((0.5, -2.6, 0.0), Derived("room.ron")),
+                lumens: (2400.0, Derived("room.ron")),
+                kelvin: (4100.0, Derived("room.ron")),
+                cone: (165.0, Derived("room.ron")),
+                radius: (0.08, Derived("room.ron")),
+            ),
+        ],
+        night: (
+            low: ((0.27, 0.46, 0.83), Derived("room.ron")),
+            high: ((0.14, 0.25, 0.47), Derived("room.ron")),
+            nits: (4.05, Derived("room.ron")),
+            seen: (0.08, Derived("room.ron")),
+            indoors: (0.3, Derived("room.ron")),
+        ),
+        place: ((0.0, 6.1), Derived("room.ron")),
+        walk: (
+            x: ((-3.2, 4.0), Derived("room.ron")),
+            y: ((1.2, 12.6), Derived("room.ron")),
+            height: ((1.15, 2.4), Derived("room.ron")),
+            looks_at: ((0.0, 7.1, 1.4), Derived("room.ron")),
+            clear: (0.4, Derived("room.ron")),
+            lens: (39.4, Derived("room.ron")),
+            widest: (2.4, Derived("room.ron")),
+        ),
+        yard: (
+            doorway: ((-2.2, 2.2, 3.68), Derived("room.ron")),
+            near: (-0.9, Derived("room.ron")),
+            far: (50.0, Derived("room.ron")),
+            left: ((-2.35, -0.8), Derived("room.ron")),
+            right: ((2.35, 0.69), Derived("room.ron")),
+            card_x: ((-42.1, 36.6), Derived("room.ron")),
+            card_z: ((-0.75, 19.95), Derived("room.ron")),
+            seen_from: ((0.4, 11.9, 1.8), Derived("room.ron")),
+            glint: (1.25, Derived("room.ron")),
+            rim: (0.65, Derived("room.ron")),
+        ),
+        rain: (
+            tile: ((2.0, 4.0), Derived("room.ron")),
+            streaks: (
+                per_m2: (14.0, Derived("room.ron")),
+                long: ((0.13, 0.26), Derived("room.ron")),
+                wide: ((0.004, 0.0065), Derived("room.ron")),
+            ),
+            drips: (
+                per_m2: (5.0, Derived("room.ron")),
+                long: ((0.07, 0.12), Derived("room.ron")),
+                wide: ((0.004, 0.006), Derived("room.ron")),
+            ),
+        ),
+    ),
+    shipped: {
+        "garage/room.glb": "f9da834803581d9094973fca3c29de4f65d4a8231ac5be3616270cd60b561755",
+        "garage/light.ktx2": "2a4636026b689c1448522ed373aa6d0a6ac1633a17a33acbce25601a737f11d1",
+        "garage/curve.ktx2": "c8ecde64f04dfc90569043bd101f14c187ecdff5f4ad69fe48b02ad98c3f8c63",
+        "garage/yard.ktx2": "654dbf733fe6eee3f221b5c7a49bc583cded167854c85ce4d6bf6bbd03a68c0b",
+        "garage/night.ktx2": "5a4249aee8d18bf0f944b1411dc2617c32e363fb3eb8b298cc8a3b1adaa21615",
+        "garage/rain.ktx2": "b86d651072cc4303580ead4f099bb2f0ac171c90b5911496b5184986d44841d6",
+        "garage/whitewashed_brick/whitewashed_brick_diff.ktx2": "04c846c1590fe090b791b39bebcd4c9b2a52dc7dae46ccae33a65812c5100b54",
+        "garage/concrete_floor_damaged_01/concrete_floor_damaged_01_diff.ktx2": "efcacab1325f3acbae7a9f91b500a89492e9576f91897ca95451b52806e4b932",
+        "constructions/dark_planks/dark_planks_diff.ktx2": "51b385ba7d1fdf9704b6ba93782a6e8241af4ade49024ec5b1895522922aa58f",
+    },
+    sources: {
+        "scripts/garage/parts.py": "fbdaa67671ab8425ba577aba95c6ea45dde988290ae805d3917acc4452b703d1",
+    },
+    packs: {
+        "whitewashed_brick": (
+            maps: "garage/whitewashed_brick/whitewashed_brick",
+            gain: 0.720671,
+        ),
+        "concrete_floor_damaged_01": (
+            maps: "garage/concrete_floor_damaged_01/concrete_floor_damaged_01",
+            gain: 1.805563,
+        ),
+        "dark_planks": (
+            maps: "constructions/dark_planks/dark_planks",
+            gain: 1.20184,
+        ),
+    },
+    white: (
+        yard: 10.821552,
+        night: 0.263672,
+    ),
+    bounce: (
+        up: (0.213306, 0.107871, 0.066941),
+        level: (0.75308, 0.406638, 0.225426),
+        down: (1.308859, 0.681348, 0.299042),
+    ),
+)

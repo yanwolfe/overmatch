@@ -1006,7 +1006,8 @@ fn visual_look(visual: &Visual, server: &AssetServer, loads: &mut PresentationLo
             ..
         } => {
             let mut load = |map: &str, encoding| {
-                required_map(server, loads, &format!("{maps}_{map}.ktx2"), encoding)
+                let path = format!("{maps}_{map}.ktx2");
+                required_map(server, loads, &path, encoding, MapTiling::Repeat)
             };
             let relief = Relief {
                 normal: load("nor_gl", MapEncoding::Linear),
@@ -1049,7 +1050,13 @@ fn coat(livery: &Livery, server: &AssetServer, loads: &mut PresentationLoads) ->
         CamouflageCoat {
             colours,
             repeats_per_metre: 1.0 / camouflage.metres_per_repeat.0,
-            pattern: required_map(server, loads, &camouflage.path(), MapEncoding::Linear),
+            pattern: required_map(
+                server,
+                loads,
+                &camouflage.path(),
+                MapEncoding::Linear,
+                MapTiling::Repeat,
+            ),
         }
     });
     Coat {

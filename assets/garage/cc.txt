@@ -1,0 +1,17 @@
+Everything here comes from Poly Haven (https://polyhaven.com) under CC0 1.0
+(https://creativecommons.org/publicdomain/zero/1.0/), or was modelled for Overmatch, but curve.ktx2: a table of
+the AgX view that ships with Blender, by Troy Sobotka, Zijun Eary Zhou, Mark Faderbauer and Sakari Kapanen
+(https://github.com/EaryChow/AgX).
+
+Models in room.glb, simplified and painted onto one picture:
+  Hanging Industrial Lamp (hanging_industrial_lamp) by Kuutti Siitonen: https://polyhaven.com/a/hanging_industrial_lamp
+
+Texture packs it wears, shipped beside it:
+  Whitewashed Brick (whitewashed_brick) by Charlotte Baglioni: https://polyhaven.com/a/whitewashed_brick
+  Concrete Floor Damaged 01 (concrete_floor_damaged_01) by Rob Tuytel: https://polyhaven.com/a/concrete_floor_damaged_01
+  dark_planks: see assets/constructions/dark_planks/cc.txt
+
+Texture packs painted into yard.ktx2 and night.ktx2:
+  Brown Mud (brown_mud) by Rob Tuytel: https://polyhaven.com/a/brown_mud
+  Brown Mud 03 (brown_mud_03) by Rob Tuytel: https://polyhaven.com/a/brown_mud_03
+  Old Planks 02 (old_planks_02) by Rob Tuytel: https://polyhaven.com/a/old_planks_02
