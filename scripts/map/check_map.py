@@ -27,7 +27,7 @@ sys.path.insert(0, str(REPO / "scripts/prop"))
 import ron  # noqa: E402
 
 # What a map's folder needs and `build_map.py` does not write.
-BY_HAND = "boundary.ron", "view/sky.ron"
+BY_HAND = "boundary.ron", "surface.ron", "view/sky.ron"
 # Two objects' plans, m. Stricter than the load gate, which lets solids touch.
 APART_M = 0.01
 # How far ground under a building may leave its origin's height and still be called level, m.

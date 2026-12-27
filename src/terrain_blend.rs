@@ -20,6 +20,12 @@
 //! that by [`crate::terrain_surface::TerrainSurface::uv_scale`], so a pack swap is a data edit,
 //! never a mesh regeneration.
 //!
+//! # Each pack's tint
+//!
+//! A scan is chosen for its detail; the colour of the map's earth is the map's
+//! ([`crate::terrain_surface::Pack::tint`]). The shader multiplies each pack's albedo by its tint
+//! before the blend.
+//!
 //! # The macro tint
 //!
 //! Every pack repeats at its authored size, and at 8–25 m that grid is visible across a map. The
@@ -167,6 +173,8 @@ pub(crate) struct TerrainBlendParams {
     /// `macro_amplitude`, `zw`: unused.
     /// World-space, so it rides no UV set and no pack's authored size.
     pub macro_tint: Vec4,
+    /// Per slot, `xyz`: [`crate::terrain_surface::Pack::tint`]; `w`: unused.
+    pub pack_tint: [Vec4; 4],
     /// Per slot (`x` the base pack, `yzw` the layers), from the ground type the pack names: the
     /// sole's sinkage per kPa of ground pressure, m ([`PrintResponse::softness_mm_per_kpa`]); zero
     /// is hard ground.
@@ -295,8 +303,8 @@ pub(crate) fn mask_map(extent: TerrainExtent, rows: RowOrder) -> Vec4 {
     Vec4::new(per_metre, toward_z, 0.5, 0.5)
 }
 
-/// The material's parameters for the map being drawn: per-layer UV scales and the blend's look from
-/// the surface's data, the mask mapping from the manifest, and each pack's ground type's print
+/// The material's parameters for the map being drawn: per-layer UV scales, tints and the blend's look
+/// from the surface's data, the mask mapping from the manifest, and each pack's ground type's print
 /// response from `ground`, with the prints' stores as they start.
 pub(crate) fn params(manifest: &MapManifest, ground: &GroundTypes) -> TerrainBlendParams {
     let surface = surface();
@@ -314,6 +322,7 @@ pub(crate) fn params(manifest: &MapManifest, ground: &GroundTypes) -> TerrainBle
         mask_map: mask_map(manifest.extent, manifest.rows),
         blend_law: Vec4::new(look.ao_bias, look.window, SKIP_WEIGHT, 0.0),
         macro_tint: Vec4::new(1.0 / look.macro_period_m, look.macro_amplitude, 0.0, 0.0),
+        pack_tint: surface.packs().map(|pack| pack.tint.extend(0.0)),
         print_near: crate::track_prints::near_params(Vec2::ZERO),
         print_world: crate::track_prints::world_params(manifest.extent.world_size_m),
         print_law: crate::track_prints::law_params(),

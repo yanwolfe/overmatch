@@ -579,6 +579,7 @@ pub(crate) fn load(root: &Path) -> MapManifest {
     );
     let masks = read("terrain.masks.asset", &parsed.level.terrain.masks.asset);
     let constructions = ConstructionLibrary::load(root, construction_assets(&parsed.prototypes));
+    let (surface, _) = crate::terrain_surface::read(root);
     let play_area = PlayArea::checked(&boundary, parsed.extent, &boundary_path);
     parsed.check_play_area(&play_area, &constructions, &path);
     let mut files = vec![
@@ -587,6 +588,7 @@ pub(crate) fn load(root: &Path) -> MapManifest {
         boundary.as_bytes(),
         heightmap.as_slice(),
         masks.as_slice(),
+        surface.as_bytes(),
     ];
     files.extend(constructions.texts());
     let digest = digest_of(&files);
@@ -1268,12 +1270,14 @@ pub(crate) mod tests {
         let heightmap = std::fs::read(manifest.heightmap_path()).unwrap();
         let boundary = std::fs::read(path.with_file_name(BOUNDARY_FILE)).unwrap();
         let masks = std::fs::read(manifest.dir.join(&manifest.masks)).unwrap();
+        let (surface, _) = crate::terrain_surface::read(&root);
         let mut files = vec![
             text.as_bytes(),
             library.as_bytes(),
             boundary.as_slice(),
             heightmap.as_slice(),
             masks.as_slice(),
+            surface.as_bytes(),
         ];
         let assets: std::collections::BTreeSet<_> =
             construction_assets(&manifest.prototypes).collect();
@@ -1334,6 +1338,11 @@ pub(crate) mod tests {
             std::fs::write(
                 dir.join(BOUNDARY_FILE),
                 play_area::tests::boundary_text(extent),
+            )
+            .unwrap();
+            std::fs::write(
+                crate::terrain_surface::surface_path(&root),
+                crate::terrain_surface::tests::fixture_text(),
             )
             .unwrap();
             image::GrayImage::new(4, 4).save(dir.join("h.png")).unwrap();
@@ -1584,10 +1593,11 @@ pub(crate) mod tests {
         ]);
     }
 
-    /// Compatibility must change with boundary or mask bytes, including edits that still pass
-    /// admission. Both consumers use the same snapshot and neither may skip its checks.
+    /// Compatibility must change with boundary, surface or mask bytes, including edits that still
+    /// pass admission: a client whose painted mud is another ground would drive on a map the server
+    /// does not have. Both consumers use the same snapshot and neither may skip its checks.
     #[test]
-    fn boundary_and_mask_mutations_change_the_admitted_digest() {
+    fn boundary_surface_and_mask_mutations_change_the_admitted_digest() {
         let fixture = MapFixture::new();
         let root = &fixture.0;
         let base = load(root).digest;
@@ -1601,6 +1611,20 @@ pub(crate) mod tests {
             "boundary edit changes the compatibility term"
         );
         std::fs::write(&path, boundary).unwrap();
+        let path = crate::terrain_surface::surface_path(root);
+        let surface = std::fs::read_to_string(&path).unwrap();
+        let another_ground = surface.replace(r#"ground: "blue""#, r#"ground: "base""#);
+        assert_ne!(
+            another_ground, surface,
+            "the fixture's third layer is ground \"blue\""
+        );
+        std::fs::write(&path, another_ground).unwrap();
+        assert_ne!(
+            content_digest(root),
+            base,
+            "a layer's ground changes the compatibility term"
+        );
+        std::fs::write(&path, surface).unwrap();
         let masks = map_dir(root).join("m.png");
         let mut image = image::RgbImage::new(4, 4);
         image.put_pixel(0, 0, image::Rgb([1, 0, 0])); // Fixture: a different valid mask sample.

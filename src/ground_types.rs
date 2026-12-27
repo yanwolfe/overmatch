@@ -1,6 +1,6 @@
 //! The GROUND-TYPE TABLE: each kind of ground the map is made of, from squishy mud to hard concrete,
 //! as data (`assets/terrain/ground_types.ron`). Each terrain pack names the type it is
-//! (`terrain_surface::Pack::ground`, in `assets/terrain/surface.ron`).
+//! (`terrain_surface::Pack::ground`, in the map's `surface.ron`).
 //!
 //! Required, labelled `grip`, `elastic_length_m` and reference-pressure `rolling_resistance` become a
 //! [`crate::ground_field::ContactGround`]. `GroundTypes::parse` refuses malformed or incomplete

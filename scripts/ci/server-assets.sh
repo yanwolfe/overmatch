@@ -16,6 +16,8 @@
 #   maps/*/prototypes.ron            crate::map::read_prototypes, what each id a map places
 #                                    means (a block's bounds or a construction asset), and the
 #                                    content digest; `map::load` panics without it
+#   maps/*/surface.ron               crate::terrain_surface::read, the ground type each painted layer
+#                                    is, and the content digest; both panic without it
 #   constructions/**/*.construction.ron, *.dressing.ron
 #                                    ConstructionLibrary::load and the content digest read the
 #                                    admitted geometry and chunk-owned dressing on every peer.

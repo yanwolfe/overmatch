@@ -45,6 +45,8 @@ struct TerrainBlendParams {
     blend_law: vec4<f32>,
     // x: macro-tint periods per metre, y: macro-tint amplitude. zw: unused.
     macro_tint: vec4<f32>,
+    // xyz: each slot's albedo multiplier, linear. w: unused.
+    pack_tint: array<vec4<f32>, SLOTS>,
     // Per slot (x the base, yzw the layers), the ground type each pack names: the sole's sinkage per
     // kPa of ground pressure (m, zero on hard ground), sinkage cap (m), albedo gain, roughness gain.
     print_softness: vec4<f32>,
@@ -364,7 +366,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // The material's own FACTORS, before the base pack's maps were multiplied into them
     // (`pbr_input.material` already carries that product). Every layer is multiplied by the same
-    // pair, so the four packs answer to one material.
+    // pair, so the four packs answer to one material; the tint is each pack's own.
     let base_color_factor = pbr_bindings::material.base_color.rgb;
     let roughness_factor = pbr_bindings::material.perceptual_roughness;
 
@@ -380,7 +382,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var roughness = array<f32, SLOTS>();
     var raw = array<f32, SLOTS>();
 
-    albedo[0] = pbr_input.material.base_color.rgb;
+    albedo[0] = blend.pack_tint[0].rgb * pbr_input.material.base_color.rgb;
     normal[0] = pbr_input.N;
     occlusion[0] = pbr_input.diffuse_occlusion.r;
     roughness[0] = pbr_input.material.perceptual_roughness;
@@ -402,7 +404,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let ddy = ddy_uv * scale;
         let slot = i + 1u;
         let layer = i32(i);
-        albedo[slot] = base_color_factor * textureSampleGrad(
+        albedo[slot] = blend.pack_tint[slot].rgb * base_color_factor * textureSampleGrad(
             layer_albedo_texture, layer_albedo_sampler, uv, layer, ddx, ddy).rgb;
         let tangent_normal = textureSampleGrad(
             layer_normal_texture, layer_normal_sampler, uv, layer, ddx, ddy).rgb;

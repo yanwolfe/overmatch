@@ -1,7 +1,10 @@
-// The ground's surface (`src/terrain_surface.rs`, embedded in every build): which Poly Haven pack
-// the base and each blended layer is (a folder under `assets/terrain/`, whose `cc.txt` carries the
-// attribution and the authored size), the metres it was authored at, the ground type it is (a key
-// into `ground_types.ron`), and the blend's look.
+// This map's ground (`src/terrain_surface.rs`): which Poly Haven pack the base and each blended
+// layer is (a folder under `assets/terrain/`, whose `cc.txt` carries the attribution and the
+// authored size), the metres it was authored at, the ground type it is (a key into
+// `assets/terrain/ground_types.ron`), the colour its picture is multiplied by, and the blend's look.
+//
+// Both sides of a match read it, since the ground type is what a track stands on, and the map's
+// digest covers every byte: change anything here and only a server with the same file lets you in.
 (
     // Wherever the map's masks are silent. Its maps are `terrain/<pack>/<pack>_{diff,nor_gl,arm}.ktx2`.
     base: (
@@ -9,6 +12,7 @@
         authored_m: (15.0, Measured("Poly Haven coast_sand_rocks_02 `dimensions: [15000, 15000]` mm, api.polyhaven.com/info/coast_sand_rocks_02")),
         // Sand strewn with stones: a sandy loam, its stones left to the look.
         ground: "sandy loam",
+        tint: ((1.0, 1.0, 1.0), Taste("ground colour: the scan as it is")),
     ),
     // In the mask's channel order: layer i is mask channel i and slice i of the blend arrays, which
     // `scripts/encode-terrain-ktx2.sh blend` reads from here and cuts in this order.
@@ -18,18 +22,21 @@
             pack: "dirt_aerial_03",
             authored_m: (25.0, Measured("Poly Haven dirt_aerial_03 `dimensions: [25000, 25000]` mm, confirmed by its `scale: \"25M x 25M\"`")),
             ground: "dirt",
+            tint: ((1.0, 1.0, 1.0), Taste("ground colour: the scan as it is")),
         ),
         // G.
         (
             pack: "coast_sand_05",
             authored_m: (25.0, Measured("Poly Haven coast_sand_05 `dimensions: [24999.998, 25000.002]` mm, a scan fit read as 25 m")),
             ground: "sand",
+            tint: ((1.0, 1.0, 1.0), Taste("ground colour: the scan as it is")),
         ),
         // B.
         (
             pack: "aerial_mud_1",
             authored_m: (8.0, Measured("Poly Haven aerial_mud_1 `dimensions: [8000, 8000]` mm; its `scale: \"40x40\"` disagrees and is not read")),
             ground: "mud",
+            tint: ((1.0, 1.0, 1.0), Taste("ground colour: the scan as it is")),
         ),
     ],
     blend: (

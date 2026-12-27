@@ -16,7 +16,7 @@
 #
 #   usage: scripts/encode-terrain-ktx2.sh [pack | blend ...]   (default: everything below)
 #   needs: basisu (brew install basis_universal), magick (only for 16-bit source normalization),
-#          python3 (reads the ground's packs from `assets/terrain/surface.ron`)
+#          python3 (reads the ground's packs from the played map's `surface.ron`)
 #
 # TWO CUTS, ONE CODEC POLICY. A pack named alone is cut as three standalone maps into its own
 # folder. `blend` cuts the SAME three map types as 2D ARRAYS whose layers are the surface's layers
@@ -43,15 +43,17 @@ cd "$(git rev-parse --show-toplevel)"
 SRC="${TERRAIN_SRC:-$HOME/Downloads/overmatch-terrain-src}"
 CDN="https://dl.polyhaven.org/file/ph-assets/Textures"
 
-# The ground's packs, from their owner `assets/terrain/surface.ron`: its base, or its layers in the
-# mask's channel order, which is the order the blend's `-file` arguments are passed in below.
+# The ground's packs, from their owner, the `surface.ron` of the map the game plays (`src/map.rs`):
+# its base, or its layers in the mask's channel order, which is the order the blend's `-file`
+# arguments are passed in below.
+SURFACE="assets/maps/$(sed -n 's/^pub(crate) const MAP_ID: &str = "\(.*\)";$/\1/p' src/map.rs)/surface.ron"
 surface_packs() {
-    python3 -I - "$1" <<'PY'
+    python3 -I - "$SURFACE" "$1" <<'PY'
 import sys
 sys.path.insert(0, "scripts/prop")
 import ron
-surface = ron.load("assets/terrain/surface.ron")
-packs = [surface["base"]] if sys.argv[1] == "base" else surface["layers"]
+surface = ron.load(sys.argv[1])
+packs = [surface["base"]] if sys.argv[2] == "base" else surface["layers"]
 print(" ".join(pack["pack"] for pack in packs))
 PY
 }

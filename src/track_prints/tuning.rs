@@ -94,11 +94,9 @@ fn panel(
                     Some(kpa) => format!("This tank bears {kpa:.1} kPa on the ground."),
                     None => "No tank yet.".to_string(),
                 });
-                let surface = crate::terrain_surface::surface();
-                let packs: Vec<String> = std::iter::once(&surface.base)
-                    .chain(&surface.layers)
-                    .map(|pack| format!("{}: {}", pack.pack, pack.ground))
-                    .collect();
+                let packs = crate::terrain_surface::surface()
+                    .packs()
+                    .map(|pack| format!("{}: {}", pack.pack, pack.ground));
                 ui.label(packs.join("\n"));
                 ui.separator();
                 for (name, ground) in &mut table.types {
