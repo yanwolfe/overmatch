@@ -104,11 +104,14 @@ pub(crate) fn loose(kind: RigidBody, layers: CollisionLayers) -> bool {
 
 /// Resolution: the least turn a run outline's vertex keeps, as the sine of its angle (about 2°).
 /// The raw route's near-collinear arc points make sliver faces, and the convex contact against a
-/// piece answers them with loaded points 1.5–3 km deep (MEASURED with the raw route).
+/// piece answers them with loaded points 1.5–3 km deep (MEASURED with the raw route). It stays over
+/// the 1.5° within which parry takes two faces of a hull for one (DERIVED from its merge tolerance).
 const OUTLINE_TURN_MIN: f32 = 0.035;
 
 /// One side's run outline in the side plane `(z, y)`: the convex hull of the droop belt's outer
-/// face, every vertex turning less than [`OUTLINE_TURN_MIN`] dropped.
+/// face, every vertex turning less than [`OUTLINE_TURN_MIN`] dropped. An end of the belt's flat
+/// turns by half an arc's chord, so it may go too: the bottom then ends on the next arc point, inside
+/// the belt by that chord's rise, and is not level.
 fn outline(geom: &RigGeom, side: Side, ride: &Ride) -> Vec<Vec2> {
     let outer = geom
         .circles(side, Pose::Droop, ride)

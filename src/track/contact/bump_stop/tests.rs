@@ -365,8 +365,10 @@ struct OverBoxes {
     pose: Isometry3d,
     /// Across the hull: the shoe's inboard edge, middle and outboard edge, m.
     shoe: [f32; 3],
-    /// The run's lowest height in the hull's frame, m.
-    low: f32,
+    /// The run's bottom edge in the hull's frame, from under the hull's origin: +Z along it, −Y off
+    /// it. It is not level (`run_face::outline`), and ends of a box that start unevenly clear of it
+    /// meet it in different substeps.
+    bottom: Isometry3d,
     /// A box's height, well under the stop's clearance, m.
     height: f32,
 }
@@ -384,25 +386,35 @@ impl OverBoxes {
 
     fn new() -> Self {
         let (geom, shapes, clearance) = rig();
-        let low = (points(shapes.runs.get(Self::SIDE).collider()).iter())
-            .map(|p| p.y)
-            .fold(f32::INFINITY, f32::min);
+        let (ahead, behind): (Vec<Vec3>, Vec<Vec3>) =
+            (points(shapes.runs.get(Self::SIDE).collider()).iter()).partition(|p| p.z < 0.0);
+        // The lowest line under the origin between a corner ahead of it and one behind.
+        let (height, slope) = (ahead.iter())
+            .flat_map(|a| {
+                behind.iter().map(move |b| {
+                    let slope = (b.y - a.y) / (b.z - a.z);
+                    (a.y - slope * a.z, slope)
+                })
+            })
+            .min_by(|(a, _), (b, _)| a.total_cmp(b))
+            .expect("a run reaches ahead of the hull's origin and behind it");
         Self {
             pose: Isometry3d::new(
                 Vec3::new(40.0, geom.hull_rest_y, -25.0),
                 Quat::from_euler(EulerRot::YXZ, 2.1, 0.3, -0.2),
             ),
             shoe: geom.grip_columns(Self::SIDE).map(|(x, _)| x),
-            low,
+            bottom: Isometry3d::new(Vec3::Y * height, Quat::from_rotation_x(-slope.atan())),
             height: clearance / 4.0,
             shapes,
         }
     }
 
-    /// A level box of `size` in plan driven up at the run, its middle `x` across the hull.
+    /// A box of `size` in plan along the run's bottom, driven up at it, its middle `x` across the
+    /// hull.
     fn under(&self, x: f32, size: Vec2) -> LooseBox {
         LooseBox {
-            pose: Isometry3d::from_xyz(x, self.low - self.height / 2.0 - Self::GAP, 0.0),
+            pose: self.bottom * Isometry3d::from_xyz(x, -self.height / 2.0 - Self::GAP, 0.0),
             size: Vec3::new(size.x, self.height, size.y),
             velocity: Vec3::Y * Self::SPEED,
             spin: Vec3::ZERO,
@@ -415,10 +427,16 @@ impl OverBoxes {
         Self::DENSITY * size.element_product() * self.height * Self::SPEED / 16.0
     }
 
-    /// A sprung link along the run's flat bottom, spanning `[from, to]` along the hull.
+    /// The point `along` the run's bottom and `up` from it, in the side plane `(z, y)`, m.
+    fn at(&self, along: f32, up: f32) -> Vec2 {
+        let at = self.bottom * Vec3::new(0.0, up, along);
+        Vec2::new(at.z, at.y)
+    }
+
+    /// A sprung link along the run's bottom, spanning `[from, to]` of it.
     fn link(&self, [from, to]: [f32; 2]) -> LinkRise {
         LinkRise {
-            face: [Vec2::new(from, self.low), Vec2::new(to, self.low)],
+            face: [self.at(from, 0.0), self.at(to, 0.0)],
             rise: [0.0; 2],
             sprung: true,
             lift: 0.0,
@@ -536,7 +554,7 @@ fn loose_pieces_under_one_station_return_its_load_once() {
     for (edge, x) in [("inboard", inner), ("outboard", outer)] {
         let away = (x - middle).signum();
         let mut beside = rig.under(x + away * (size.x / 2.0 + OverBoxes::GAP), size);
-        beside.pose.translation.y = rig.low + rig.height;
+        beside.pose.translation.y = rig.bottom.translation.y + rig.height;
         beside.velocity = Vec3::X * -away * OverBoxes::SPEED;
         let took = most(&[beside], &[]);
         println!("MEASURED {edge} edge: the run returns {took} N s in a step");
@@ -616,7 +634,7 @@ fn a_tilted_body_with_one_end_clear_returns_the_whole_load_on_it() {
     let tilt = Quat::from_rotation_x(-(rise / size.y).asin());
     let mut tilted = rig.under(middle, size);
     tilted.pose.translation.y -= rise / 2.0;
-    tilted.pose.rotation = tilt;
+    tilted.pose.rotation *= tilt;
     tilted.velocity = Vec3::Y * OverBoxes::SPEED / 2.0;
     tilted.spin = Vec3::NEG_X * OverBoxes::SPEED / size.y;
     let steps = rig.steps(
@@ -693,10 +711,7 @@ fn a_loose_piece_is_carried_along_its_link_and_met_rigidly_where_no_spring_is() 
     let held = rig.held(size);
     let under = [rig.under(middle, size)];
     let sloped = LinkRise {
-        face: [
-            Vec2::new(-0.5, rig.low - 0.5),
-            Vec2::new(0.5, rig.low + 0.5),
-        ],
+        face: [rig.at(-0.5, -0.5), rig.at(0.5, 0.5)],
         ..rig.link([0.0, 0.0])
     };
     let loaded = [(0, Vec2::new(middle, 0.0), held)];
