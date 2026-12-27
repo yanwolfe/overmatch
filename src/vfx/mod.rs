@@ -12,7 +12,7 @@ mod ground;
 mod hull_marks;
 mod impact;
 pub(crate) mod look;
-pub(crate) use look::{ConstructionCracks, construction_cracks, diagram};
+pub(crate) use look::{ConstructionCracks, construction_cracks, construction_twigs, diagram};
 mod muzzle;
 mod rubble_dust;
 pub(crate) use rubble_dust::RubbleDust;

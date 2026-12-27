@@ -399,6 +399,14 @@ pub(crate) fn construction_cracks() -> &'static ConstructionCracks {
     &load().construction_cracks
 }
 
+look_table! { pub(crate) ConstructionTwigs {
+    sky_lean: f32 => nonnegative,
+    roughness: f32 => fraction,
+}}
+pub(crate) fn construction_twigs() -> &'static ConstructionTwigs {
+    &load().construction_twigs
+}
+
 look_table! { pub(super) RubbleDustLook {
     cloud_per_matter: f32 => positive,
     radius_m: (f32, f32) => sampled_pair,
@@ -420,6 +428,7 @@ pub(super) struct VfxLook {
     marks: MarksLook,
     diagram: DiagramLook,
     construction_cracks: ConstructionCracks,
+    construction_twigs: ConstructionTwigs,
     rubble_dust: RubbleDustLook,
 }
 
@@ -482,6 +491,8 @@ mod tests {
             "half_width_m",
             "standoff_m",
             "color_srgb",
+            "sky_lean",
+            "roughness",
             "dust_size",
         ] {
             let missing = DATA
@@ -498,6 +509,8 @@ mod tests {
             ("dust_alpha", "NaN"),
             ("half_width_m", "0.0"),
             ("standoff_m", "0.0"),
+            ("sky_lean", "-0.1"),
+            ("roughness", "1.1"),
         ] {
             let error = parse(&with_value(field, value)).unwrap_err();
             assert!(error.contains(FILE) && error.contains(field), "{error}");

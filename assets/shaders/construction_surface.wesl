@@ -1,5 +1,3 @@
-import constants::MATERIAL_BIND_GROUP;
-
 // The scatter constructions' surface (`src/construction_surface.rs` — `ConstructionMaterial`): the primary pack
 // through bevy's standard PBR path on every face, the secondary pack swapped in on the timber.
 //
@@ -9,7 +7,8 @@ import constants::MATERIAL_BIND_GROUP;
 // along `t` spans `|M t|` metres and one along `b` spans `|M b|`, so scaling the two UV lanes by
 // those lengths maps every face at one UV per metre, whatever the box's proportions and the
 // instance's scale. The packs' own repeats are applied after: the primary's by the standard half's
-// `uv_transform`, the secondary's by `surface.secondary.x`.
+// `uv_transform`, the secondary's by `surface.secondary_per_m`. A twig's UV is its place in the twig
+// picture and keeps it: its tangent and image-up are unit vectors, and every instance is posed rigidly.
 //
 // Otherwise bevy's own mesh vertex stage (`bevy_pbr/src/render/mesh.wesl`) for an unskinned,
 // unmorphed mesh, which a construction always is.
@@ -24,15 +23,21 @@ import constants::MATERIAL_BIND_GROUP;
 // shifting the visual's stagger of a unit each course), none for a visual without units, under its
 // drawn normal, unoccluded, at the lane pack's roughness and metallic.
 //
-// HOLES ONLY WHERE THE MATERIAL MAY DISCARD. A construction with a hole wears its own copy of the
-// material, alpha-masked (`construction::view`), and only that variant compiles the hole path
-// (`construction_holes.wesl`): a construction without one draws exactly as it would with no hole code.
+// HOLES AND TWIGS ONLY WHERE THE MATERIAL MAY DISCARD. A construction with a hole, and one of a kind
+// that grows twigs, wears an alpha-masked copy of the material (`construction::view::Look`), and only
+// that variant compiles their paths (`construction_holes.wesl`, `construction_twigs.wesl`): every other
+// construction draws exactly as it would without them.
+//
+// A TWIG IS DECIDED BEFORE ANY MAP IS READ, since most of a kite is gaps. Its lane is one value over
+// a triangle, so the branch splits no quad, and the maps' own derivatives after it hold.
+//
+// EVERY DISCARD RETURNS. On Metal `discard` alone does not end the function, and a gap would be lit.
 
 import bevy_pbr::render::{
-    forward_io::{Vertex, VertexOutput, FragmentOutput, decompress_vertex},
+    forward_io::{Vertex, VertexOutput, decompress_vertex},
     mesh_functions,
     view_transformations::position_world_to_clip,
-    pbr_fragment::pbr_input_from_standard_material,
+    pbr_fragment::{pbr_input_from_standard_material, pbr_input_from_vertex_output},
     pbr_bindings,
     pbr_functions,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
@@ -40,25 +45,27 @@ import bevy_pbr::render::{
 };
 @if(MAY_DISCARD)
 import super::construction_holes::{hole_at, SEE_THROUGH, INNER_WALL};
+@if(MAY_DISCARD)
+import super::construction_twigs::{kept_samples, is_twig};
 
+import super::construction_bindings::{
+    surface,
+    secondary_albedo_texture,
+    secondary_sampler,
+    secondary_normal_texture,
+    secondary_arm_texture,
+};
 import super::terrain_shadow::visibility;
 
-struct SurfaceParams {
-    // x: the secondary pack's repeats per metre. yzw: unused.
-    secondary: vec4<f32>,
-    // Per lane, primary first: (mortar linear rgb, joint width m, zero without units), (courses per
-    // m, a bed joint's height m, heads per m, leaves per m), (stagger per course in units, unused).
-    breaks: array<vec4<f32>, 6>,
+// Every construction mesh supplies UV1: x is the declared palette lane, 2 more on a break face, or a
+// twig's own; y its hole tag.
+
+struct SurfaceOutput {
+    @location(0) color: vec4<f32>,
+    // The samples the fragment is written to, of those its triangle covers.
+@if(MAY_DISCARD && MULTISAMPLED)
+    @builtin(sample_mask) samples: u32,
 }
-
-@group(MATERIAL_BIND_GROUP) @binding(100) var<uniform> surface: SurfaceParams;
-@group(MATERIAL_BIND_GROUP) @binding(101) var secondary_albedo_texture: texture_2d<f32>;
-@group(MATERIAL_BIND_GROUP) @binding(102) var secondary_sampler: sampler;
-@group(MATERIAL_BIND_GROUP) @binding(103) var secondary_normal_texture: texture_2d<f32>;
-@group(MATERIAL_BIND_GROUP) @binding(104) var secondary_arm_texture: texture_2d<f32>;
-
-// Every construction mesh supplies UV1: x is the declared palette lane, 2 more on a break face, y its
-// hole tag.
 
 @vertex
 fn vertex(vertex_in: Vertex) -> VertexOutput {
@@ -92,13 +99,49 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     return out;
 }
 
+// The light on `surface_input` under the terrain's shadow, and what the main pass does after it.
+fn lit(surface_input: pbr_types::PbrInput) -> vec4<f32> {
+    var pbr_input = surface_input;
+    pbr_input.directional_shadow_factor *= visibility(pbr_input.world_position.xyz);
+    return main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
+}
+
+// A twig of its vertex colour: round, so it is lit as the side that faces the eye, leaning to the
+// sky, and not as the flat kite it is drawn on. Its shadow is looked up along the same normal.
+@if(MAY_DISCARD)
+fn lit_twig(in: VertexOutput, is_front: bool) -> vec4<f32> {
+    var pbr_input = pbr_input_from_vertex_output(in, is_front, false);
+    // The material's own flags: among them the one that lets fog reach it.
+    pbr_input.material.flags = pbr_bindings::material.flags;
+    pbr_input.material.perceptual_roughness = surface.twig_roughness;
+    pbr_input.N = normalize(pbr_input.V + vec3(0.0, surface.twig_lean, 0.0));
+    pbr_input.world_normal = pbr_input.N;
+    return lit(pbr_input);
+}
+
 @fragment
-fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
-    let secondary_uv = in.uv * surface.secondary.x;
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceOutput {
+    var out: SurfaceOutput;
+    let secondary_uv = in.uv * surface.secondary_per_m;
     let ddx = dpdx(secondary_uv);
     let ddy = dpdy(secondary_uv);
     // Metres of UV one pixel spans.
     let footprint = max(fwidth(in.uv.x), fwidth(in.uv.y));
+
+@if(MAY_DISCARD) {
+    let kept = kept_samples(in.uv_b.x, in.uv);
+    if kept == 0u {
+        discard;
+        return out;
+    }
+@if(MULTISAMPLED) {
+    out.samples = kept;
+}
+    if is_twig(in.uv_b.x) {
+        out.color = lit_twig(in, is_front);
+        return out;
+    }
+}
 
     // The primary pack, through the whole standard path: albedo, normal map against the mesh
     // tangents, ARM, and every non-texture material parameter.
@@ -163,6 +206,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let hole = hole_at(in.world_position.xyz, in.uv_b.y, in.instance_index);
     if hole.kind == SEE_THROUGH {
         discard;
+        return out;
     }
     if hole.kind == INNER_WALL {
         pbr_input.world_position = vec4(hole.at, 1.0);
@@ -175,10 +219,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 }
 
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
-    pbr_input.directional_shadow_factor *= visibility(pbr_input.world_position.xyz);
-
-    var out: FragmentOutput;
-    out.color = apply_pbr_lighting(pbr_input);
-    out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    out.color = lit(pbr_input);
     return out;
 }

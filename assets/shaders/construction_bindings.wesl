@@ -1,0 +1,27 @@
+import constants::MATERIAL_BIND_GROUP;
+
+// What the constructions' material (`src/construction_surface.rs`, `Surface`) binds for every pass:
+// the main pass reads all of it, the prepass what a twig needs (`construction_twigs.wesl`), and a
+// shader may declare a binding once. The hole table and the terrain shadow are declared beside what
+// reads them (`construction_holes.wesl`, `terrain_shadow.wesl`).
+
+struct SurfaceParams {
+    // The secondary pack's repeats per metre.
+    secondary_per_m: f32,
+    // The coverage from which a fragment of a twig is kept.
+    twig_cutoff: f32,
+    // How far a twig's lit normal leans from the eye to the sky, to one unit towards the eye.
+    twig_lean: f32,
+    twig_roughness: f32,
+    // Per lane, primary first: (mortar linear rgb, joint width m, zero without units), (courses per
+    // m, a bed joint's height m, heads per m, leaves per m), (stagger per course in units, unused).
+    breaks: array<vec4<f32>, 6>,
+}
+
+@group(MATERIAL_BIND_GROUP) @binding(100) var<uniform> surface: SurfaceParams;
+@group(MATERIAL_BIND_GROUP) @binding(101) var secondary_albedo_texture: texture_2d<f32>;
+@group(MATERIAL_BIND_GROUP) @binding(102) var secondary_sampler: sampler;
+@group(MATERIAL_BIND_GROUP) @binding(103) var secondary_normal_texture: texture_2d<f32>;
+@group(MATERIAL_BIND_GROUP) @binding(104) var secondary_arm_texture: texture_2d<f32>;
+// One channel of coverage, read by `construction_twigs.wesl` alone.
+@group(MATERIAL_BIND_GROUP) @binding(106) var twig_picture: texture_2d<f32>;

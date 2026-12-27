@@ -115,8 +115,8 @@ struct Units {
 }
 
 /// The construction material's break records for the visual a palette lane draws
-/// ([`crate::construction_surface::SurfaceParams`], laid out as `construction_surface.wesl`'s
-/// header states); zero for a visual without units, whose break faces show no joint.
+/// ([`crate::construction_surface::SurfaceParams`], laid out as `construction_bindings.wesl`
+/// states); zero for a visual without units, whose break faces show no joint.
 pub(crate) fn break_params(visual: &str) -> [Vec4; 3] {
     match RELIEFS.get(visual) {
         Some(Relief::Rough {
@@ -1389,7 +1389,7 @@ mod tests {
                         let (mut relieved, mut bare) = (Faces::default(), Faces::default());
                         relieved.chunk(&kind, c, &look, (Vec3::ZERO, 1.0), &breaks);
                         bare.hull(&kind, c, &look, (Vec3::ZERO, 1.0));
-                        bare.cards(&kind, &look, |owner| owner == c, Vec3::ZERO);
+                        bare.crown(&kind, &look, |owner| owner == c, Vec3::ZERO);
                         assert!(relieved == bare, "chunk {c} beside {fallen:?}");
                     }
                 }

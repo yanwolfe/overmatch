@@ -3,18 +3,18 @@
 
     python3 scripts/visuals/twig_sprays.py <out folder>    (needs numpy and Pillow)
 
-Writes `twigs.ktx2`, one channel of coverage with every mip level, and `twigs.ron`, the kite that
-bounds each spray in picture coordinates. A bare crown is kites wearing these sprays, each fragment
-kept where the coverage read there is at least CUTOFF.
+Writes `twigs.ktx2`, one channel of coverage with its mip levels, and `twigs.ron`, the CUTOFF and
+the kite that bounds each spray in picture coordinates. A bare crown is kites wearing these sprays,
+each fragment kept where the coverage read there is at least CUTOFF.
 
-THE INVARIANT: at every level of SMALLEST texels a side or more, each spray's kite keeps the share
-it keeps at level 0, read between the texels as the sampler reads them. What a crown hides then does
-not depend on distance, on render scale or on which sprays it wears. Plain averaging loses the thin
-twigs: far crowns would turn to glass. One factor for the whole picture would hold the picture's
-share, and still thin the narrow sprays while it fills the broad ones.
+THE INVARIANT: at every level each spray's kite keeps the share it keeps at level 0, read as
+`assets/shaders/construction_twigs.wesl` reads it: on one whole level, blended between its texels.
+What a crown hides then does not depend on distance, on render scale or on which sprays it wears.
+Plain averaging loses the thin twigs: far crowns would turn to glass. One factor for the whole
+picture would hold the picture's share, and still thin the narrow sprays while it fills the broad
+ones.
 
-A kite stays inside the picture: the sampler repeats, so past the top edge its tip would find the
-stem's foot at the bottom edge.
+A kite stays inside the picture (`Kite::resolve` in `src/construction/view.rs` says why).
 """
 
 import struct
@@ -30,14 +30,14 @@ SIZE = 1024
 THINNEST = 1.6
 #: Strokes are drawn this much finer and averaged down. Resolution: 16 steps of coverage at an edge.
 FINER = 4
-#: The smallest level, in texels a side, that gives every spray a texel of its own. Resolution:
-#: below it the sprays share one factor.
+#: The last level, in texels a side. Resolution: on a smaller one some spray has no texel of its own
+#: to hold its share in, so the picture ends here and no reader can ask for one.
 SMALLEST = 8
 #: Points a side at which a level is read. Resolution: two to a texel of level 0.
 POINTS = 2 * SIZE
 #: Fixed, so that the shipped file can be made again.
 SEED = 77
-#: The coverage at which a fragment is kept. Resolution: half, where a drawn edge lies.
+#: The coverage from which a fragment is kept. Resolution: half, where a drawn edge lies.
 CUTOFF = 0.5
 #: Share of a side's covered texels its kite may cut off. Taste: ragged tips go first.
 LOSS = 0.04
@@ -151,7 +151,7 @@ def inside(kites):
 
 
 def shares(level, owner):
-    """The share of each kite at or above CUTOFF, read between the texels (bilinear, repeating)."""
+    """The share of each kite at or above CUTOFF on one level, bilinear and repeating."""
     n = len(level)
     at = (np.arange(POINTS) + 0.5) / POINTS * n - 0.5
     texel = np.floor(at).astype(int)
@@ -169,13 +169,10 @@ def levels(cover, columns, owner):
     out = [np.round(plain * 255).astype(np.uint8)]
     goal = shares(out[0] / 255, owner)
     starts = np.array([a for a, _ in columns]) / SIZE
-    while len(plain) > 1:
+    while len(plain) > SMALLEST:
         n = len(plain) // 2
         plain = plain.reshape(n, 2, n, 2).mean((1, 3))
         spray = np.searchsorted(starts, (np.arange(n) + 0.5) / n) - 1
-        if n < SMALLEST:
-            owner, spray = np.minimum(owner, 0), np.zeros(n, int)
-            goal = shares(out[0] / 255, owner)
 
         def scaled(factor):
             return np.round(np.minimum(plain * factor[spray], 1) * 255)
@@ -222,13 +219,17 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     (out / "twigs.ktx2").write_bytes(ktx2(mips))
     rows = "".join(
-        f'    "{name}": [{", ".join(f"({u:.4f}, {v:.4f})" for u, v in corners)}],\n'
+        f'        "{name}": [{", ".join(f"({u:.4f}, {v:.4f})" for u, v in corners)}],\n'
         for (name, _, _), corners in zip(SPRAYS, kites)
     )
     (out / "twigs.ron").write_text(
-        "// Written by scripts/visuals/twig_sprays.py: the kite round each spray of twigs.ktx2,\n"
-        "// as (u, v) of its foot, right corner, tip and left corner. v runs down the picture.\n"
-        "{\n" + rows + "}\n"
+        "// Written by scripts/visuals/twig_sprays.py beside twigs.ktx2. `cutoff`: the coverage\n"
+        "// from which a fragment is kept. `kites`: the outline of each spray, as (u, v) of its\n"
+        "// foot, right corner, tip and left corner; v runs down the picture.\n"
+        "(\n"
+        f'    cutoff: ({CUTOFF}, Resolution("half, where a drawn edge lies; every level keeps each '
+        'spray\'s share at it")),\n'
+        "    kites: {\n" + rows + "    },\n)\n"
     )
     print("share of each kite kept, %: " + ", ".join(name for name, _, _ in SPRAYS))
     for level in mips:

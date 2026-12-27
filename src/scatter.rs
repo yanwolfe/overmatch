@@ -134,7 +134,7 @@ pub(crate) struct ViewAssets<'a> {
 }
 
 /// The view-side handles, built ONCE per world: one mesh per prototype, cloned per instance, and
-/// one material per surface. Only built where there is a window to draw into.
+/// one material per look. Only built where there is a window to draw into.
 struct ScatterView {
     /// The unit cube per construction prototype, keyed by its id: the cube the block transform scales,
     /// its faces framed for the construction surface
@@ -144,8 +144,8 @@ struct ScatterView {
     /// elements' faces in the construction frame ([`crate::construction::view::mesh`]), shared by every
     /// instance.
     structure: BTreeMap<String, Handle<Mesh>>,
-    /// The ONE material every construction wears, graybox or not (no instance gets its own, so the
-    /// constructions batch), and what the breaks' view adds.
+    /// The one material a construction of each look wears, graybox or not (no instance gets its own,
+    /// so the constructions batch), and what the breaks' view adds.
     look: crate::construction::view::Look,
 }
 
@@ -161,6 +161,13 @@ pub(crate) struct ScatterScene {
 impl ScatterView {
     fn new(meshes: &mut Assets<Mesh>, assets: &mut ViewAssets<'_>, manifest: &MapManifest) -> Self {
         let library = &manifest.prototypes;
+        let surface = crate::construction_surface::material(
+            assets.server,
+            assets.loads,
+            assets.buffers,
+            assets.terrain_shadow,
+        );
+        let cut_out = crate::construction_surface::cut_out(&surface);
         Self {
             construction: library
                 .iter()
@@ -193,13 +200,8 @@ impl ScatterView {
                 })
                 .collect(),
             look: crate::construction::view::Look {
-                surface: crate::construction_surface::material(
-                    assets.server,
-                    assets.loads,
-                    assets.construction_materials,
-                    assets.buffers,
-                    assets.terrain_shadow,
-                ),
+                surface: assets.construction_materials.add(surface),
+                cut_out: assets.construction_materials.add(cut_out),
                 cracks: assets
                     .materials
                     .add(crate::construction::view::crack_material()),
@@ -250,7 +252,7 @@ impl ScatterScene {
         );
         let view = &self.view;
         if let Some(view) = view {
-            // The breaks' view draws a construction's new meshes in the same one material.
+            // The breaks' view draws a construction's new meshes in the same materials.
             commands.insert_resource(view.look.clone());
         }
         let statics = CollisionLayers::new([Layer::Terrain], LayerMask::ALL);
@@ -276,7 +278,7 @@ impl ScatterScene {
                             ChildOf(root),
                             Transform::IDENTITY,
                             Mesh3d(view.structure[asset].clone()),
-                            MeshMaterial3d(view.look.surface.clone()),
+                            MeshMaterial3d(view.look.worn_by(kind).clone()),
                             crate::render_cost::CasterClass::Construction,
                             crate::construction::view::View,
                         ));
@@ -326,6 +328,10 @@ mod tests {
     use super::*;
 
     use crate::map::tests::construction_fixture_manifest;
+
+    /// The construction materials of a [`crate::construction::view::Look`]: the opaque surface and
+    /// its cut-out.
+    const LOOKS: usize = 2;
 
     /// A tilted fixture surface: height rises with x and z, so a re-projection lands on a different
     /// Y at every XZ (a flat fixture would pass whatever the placement did with the file's Y).
@@ -479,10 +485,11 @@ mod tests {
         assert!(reason.contains("fir_0001 and fir_0002"), "{reason}");
     }
 
-    /// EVERY CONSTRUCTION WEARS THE ONE MATERIAL, the draw-count invariant the brick-and-timber surface
-    /// rides on: a second house — another id and position (fixture data) — draws with the first
-    /// one's mesh and material handles, and the world holds one construction material in all. A view
-    /// that minted either per instance would split the constructions into a draw each.
+    /// EVERY CONSTRUCTION WEARS ITS LOOK'S ONE MATERIAL, the draw-count invariant the brick-and-timber
+    /// surface rides on: a second house — another id and position (fixture data) — draws with the
+    /// first one's mesh and material handles, and the world holds one construction material per look
+    /// ([`crate::construction::view::Look`]). A view that minted either per instance would split the
+    /// constructions into a draw each.
     #[test]
     fn every_construction_draws_with_one_mesh_and_one_material() {
         let mut manifest = construction_fixture_manifest();
@@ -511,8 +518,39 @@ mod tests {
         assert_eq!(drawn[0], drawn[1], "one mesh and one material for both");
         assert_eq!(
             world.resource::<Assets<ConstructionMaterial>>().len(),
-            1,
-            "one construction material in the world",
+            LOOKS,
+            "one construction material per look in the world",
+        );
+    }
+
+    /// EACH CONSTRUCTION STANDS IN WHAT ITS KIND WEARS ([`crate::construction::view::Look::worn_by`]): one
+    /// that grows twigs in the cut-out, the others in the opaque surface. The player relies on it: in the
+    /// opaque surface every kite of a crown is a solid leaf. The crown is fixture data.
+    #[test]
+    fn a_construction_stands_in_what_its_kind_wears() {
+        use crate::construction::breakage::Breakage;
+        use crate::construction::view::{Look, View};
+        let mut manifest = construction_fixture_manifest();
+        crate::construction::view::tests::grow_twigs(&mut manifest.constructions, "house_1");
+        let (mut app, _) = spawned(&manifest, true, false);
+        let mut views = app
+            .world_mut()
+            .query_filtered::<(&ChildOf, &MeshMaterial3d<ConstructionMaterial>), With<View>>();
+        let world = app.world();
+        let look = world.resource::<Look>();
+        let mut cut_out = Vec::new();
+        for (root, material) in views.iter(world) {
+            let breakage = world
+                .get::<Breakage>(root.parent())
+                .expect("a view hangs under its construction");
+            assert_eq!(material.0, *look.worn_by(&breakage.kind));
+            cut_out.push(material.0 == look.cut_out);
+        }
+        cut_out.sort_unstable();
+        assert_eq!(
+            cut_out,
+            [false, true],
+            "a fir, and a house that grows twigs"
         );
     }
 
@@ -757,8 +795,8 @@ mod tests {
         }
     }
 
-    /// The game's environment destruction view shares a skin-and-card mesh per admitted kind and
-    /// one surface material. Each view and physical root keeps the authored geometry.
+    /// The game's environment destruction view shares a mesh per admitted kind, its crown included,
+    /// and one surface material per look. Each view and physical root keeps the authored geometry.
     #[test]
     fn drawing_shares_each_constructions_authored_mesh() {
         let manifest = doubled_manifest();
@@ -804,6 +842,9 @@ mod tests {
             assert_eq!(views[0].1, views[1].1);
             assert_eq!(views[0].2, views[1].2);
         }
-        assert_eq!(world.resource::<Assets<ConstructionMaterial>>().len(), 1);
+        assert_eq!(
+            world.resource::<Assets<ConstructionMaterial>>().len(),
+            LOOKS
+        );
     }
 }

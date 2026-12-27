@@ -404,8 +404,8 @@ fn aimed_at(
 }
 
 /// Stand the plan's preview constructions beside the cue's house (module doc), each on the ground at
-/// its own XZ as the map stands its own (the height grid there), drawn with the constructions' one
-/// material where the root draws, at unit scale, and frame them with the preview's camera.
+/// its own XZ as the map stands its own (the height grid there), drawn with the material the map's own
+/// of its kind wear where the root draws, at unit scale, and frame them with the preview's camera.
 ///
 /// # Panics
 ///
@@ -469,7 +469,7 @@ fn place_preview(
                 ChildOf(root),
                 Transform::IDENTITY,
                 Mesh3d(meshes.add(crate::construction::view::mesh(kind))),
-                MeshMaterial3d(look.surface.clone()),
+                MeshMaterial3d(look.worn_by(kind).clone()),
                 crate::render_cost::CasterClass::Construction,
                 crate::construction::view::View,
             ));

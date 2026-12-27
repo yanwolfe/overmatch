@@ -5,6 +5,10 @@
         standoff_m: (0.0015, Taste("construction seam cracks: ASSUMED lift in asset metres to separate the dark strip from the wall surface")),
         color_srgb: ((0.05, 0.04, 0.035), Taste("construction seam cracks: ASSUMED near-black unlit shadow colour in sRGB")),
     ),
+    construction_twigs: (
+        sky_lean: (0.35, Taste("bare twigs: how far their lit side leans from the eye to the sky, to 1 towards the eye. A twig is round, and the kite it is drawn on is flat")),
+        roughness: (1.0, Taste("bare twigs: dry bark, no highlight")),
+    ),
     rubble_dust: (
         cloud_per_matter: (600.0, Taste("dust over broken masonry: ASSUMED m3 of drawn cloud per m3 of matter lost to dust. The one scale between the two: a village wall's typical cracked joint (0.17 m2, 0.85 L of dust) makes a puff 0.5 m in radius (DERIVED)")),
         radius_m: ((0.25, 0.6), Taste("dust over broken masonry: ASSUMED radii of the least puff drawn and the largest, half the sprite's side: below a belt's top run, so it hides no vehicle")),

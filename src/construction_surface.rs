@@ -1,16 +1,18 @@
-//! Construction surfaces, view only: one shared two-lane material. `materials/visuals.ron`
+//! Construction surfaces, view only: one two-lane material, shared by every construction, and a
+//! [`cut_out`] of it, shared by those of a kind that grows twigs. `materials/visuals.ron`
 //! declares both palette lanes and their physical repeats; each substance names its visual.
 //! Meshes always carry their lane in UV1.x and their hole tag in UV1.y. Graybox face membership
 //! and top tangent are prototype data; destruction elements carry an authored surface frame.
 //! The material's vertex stage converts face units to metres under the instance transform.
-//! A holed construction wears its own alpha-masked copy with its hole table bound.
+//! A holed construction wears its own alpha-masked copy of the one it wore, with its hole table
+//! bound.
 //!
 //! Face UVs are `(p dot t, -p dot (n cross t))`, one face unit per cube edge on a graybox,
 //! asset metres on an element mesh. The vertex stage multiplies those lanes by the world
 //! lengths of the transformed tangent and bitangent, respectively. Each pack's sourced
 //! metres per repeat then sets texture scale; anisotropic repeated sampling and OpenGL
-//! normal maps use that same frame. The shared material is opaque; a holed copy enables
-//! the discard path in both the main pass and the prepass used for shadows.
+//! normal maps use that same frame. The shared material is opaque; a cut-out and a holed copy
+//! enable the discard path in both the main pass and the prepass used for shadows.
 
 use bevy::math::Affine2;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -18,9 +20,10 @@ use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::render::storage::ShaderBuffer;
-use bevy::shader::ShaderRef;
+use bevy::shader::{ShaderDefVal, ShaderRef};
 
 use crate::assets::PresentationLoads;
+use crate::provenance::Sourced;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::world::{MapEncoding, MapTiling, required_map};
 
@@ -28,10 +31,12 @@ use crate::world::{MapEncoding, MapTiling, required_map};
 /// parameter, extended with [`Surface`] (the secondary palette lane pack).
 pub(crate) type ConstructionMaterial = ExtendedMaterial<StandardMaterial, Surface>;
 
-/// The vertex stage (face units to metres) and the fragment (the secondary swap, a hole), one file.
+/// The vertex stage (face units to metres) and the fragment (the secondary swap, a hole, a twig), one
+/// file.
 const SHADER: &str = "shaders/construction_surface.wesl";
 
-/// The prepass fragment, which bevy runs only for a [`holed`] material: a hole's discard.
+/// The prepass fragment: what a [`holed`] and a [`cut_out`] material discard. Bevy runs it for those
+/// alone, or for every one where the GPU cannot turn depth clipping off for the shadow pass.
 const PREPASS_SHADER: &str = "shaders/construction_surface_prepass.wesl";
 
 /// The two lanes the construction shader binds; visuals.ron names their current maps.
@@ -123,17 +128,55 @@ pub(crate) fn lane_for_substance(name: &str) -> SurfaceLane {
     })
 }
 
+/// The picture every twig wears, `<path>.ktx2`, one channel of coverage, and what its generator
+/// states of it, `<path>.ron` ([`TwigPicture`]).
+const TWIGS: &str = "constructions/twigs/twigs";
+
+/// `twigs.ron`, written with the picture by `scripts/visuals/twig_sprays.py`.
+#[derive(Debug, serde::Deserialize)]
+struct TwigPicture {
+    /// The coverage from which a fragment is kept, at which each level keeps its sprays' shares.
+    cutoff: Sourced<f32>,
+    /// Each spray's outline in the picture: foot, right, tip, left; v down. The game draws the kites a
+    /// dressing holds and reads none here.
+    #[cfg(test)]
+    kites: std::collections::BTreeMap<String, Vec<Vec2>>,
+}
+
+impl TwigPicture {
+    fn load(assets: &std::path::Path) -> Self {
+        let file = assets.join(format!("{TWIGS}.ron"));
+        let name = file.display().to_string();
+        let fix = "restore it, or remake it with scripts/visuals/twig_sprays.py";
+        let text =
+            std::fs::read_to_string(&file).unwrap_or_else(|err| panic!("{name}: {err}; {fix}"));
+        let picture: Self = crate::provenance::from_shipped_str(&name, &text)
+            .unwrap_or_else(|err| panic!("{err}; {fix}"));
+        if let Err(expected) = crate::vfx::look::fraction(&picture.cutoff.0) {
+            panic!("{name}: cutoff must be {expected}; {fix}");
+        }
+        picture
+    }
+}
+
+/// Laid out as `assets/shaders/construction_bindings.wesl` declares it.
 #[derive(ShaderType, Reflect, Debug, Clone, Default)]
 pub(crate) struct SurfaceParams {
-    /// `x`: the secondary pack's repeats per metre. `yzw`: unused.
-    pub secondary: Vec4,
+    /// The secondary pack's repeats per metre.
+    pub secondary_per_m: f32,
+    /// [`TwigPicture::cutoff`].
+    pub twig_cutoff: f32,
+    /// How a twig is lit ([`crate::vfx::construction_twigs`]).
+    pub twig_lean: f32,
+    pub twig_roughness: f32,
     /// The primary lane's visual's break records, then the secondary's
     /// ([`crate::construction::view::break_params`]).
     pub breaks: [Vec4; 6],
 }
 
-/// The secondary half of [`ConstructionMaterial`]: the secondary palette lane pack's three maps and their scale. Bindings
-/// start at 100, bevy's convention for a material extension, clear of the `StandardMaterial` slots.
+/// The secondary half of [`ConstructionMaterial`]: the secondary palette lane pack's three maps and
+/// their scale, and the twig picture. Bindings start at 100, bevy's convention for a material
+/// extension, clear of the `StandardMaterial` slots.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub(crate) struct Surface {
     #[uniform(100)]
@@ -141,9 +184,10 @@ pub(crate) struct Surface {
     #[texture(101)]
     #[sampler(102)]
     pub secondary_albedo: Handle<Image>,
-    /// NO SAMPLER OF ITS OWN, and neither has the ARM: both read through the albedo's, which
-    /// addresses and filters as theirs would. Every sampler a material declares counts against the
-    /// 16 a stage gets on Metal and DX12 resource-binding tier 1.
+    /// NO SAMPLER OF ITS OWN, and neither has the ARM or the twig picture: all read through the
+    /// albedo's, which addresses and filters as theirs would (`construction_twigs.wesl` picks the
+    /// twigs' level itself). Every sampler a material declares counts against the 16 a stage gets on
+    /// Metal and DX12 resource-binding tier 1.
     #[texture(103)]
     pub secondary_normal: Handle<Image>,
     #[texture(104)]
@@ -152,6 +196,9 @@ pub(crate) struct Surface {
     /// shared material, whose opaque variant never reads it.
     #[storage(105, read_only)]
     pub holes: Handle<ShaderBuffer>,
+    /// The twig picture ([`TWIGS`]), read only at a twig.
+    #[texture(106)]
+    pub twigs: Handle<Image>,
     /// The terrain shadow ([`TerrainShadow`]).
     #[texture(150, sample_type = "float", filterable = false)]
     pub terrain_shadow_field: Option<Handle<Image>>,
@@ -174,7 +221,7 @@ impl MaterialExtension for Surface {
 
     fn specialize(
         _pipeline: &bevy::pbr::MaterialExtensionPipeline,
-        _descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
         layout: &bevy::mesh::MeshVertexBufferLayoutRef,
         _key: bevy::pbr::MaterialExtensionKey<Self>,
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
@@ -182,6 +229,19 @@ impl MaterialExtension for Surface {
             layout.0.contains(Mesh::ATTRIBUTE_UV_1),
             "every construction mesh carries its authored palette lane and hole tag in UV1"
         );
+        // The twigs are cut out sample by sample (`construction_twigs.wesl`). Told to every variant,
+        // as [`PREPASS_SHADER`] can run on an opaque one, and to both stages, as a module is composed
+        // whole for either.
+        let samples = descriptor.multisample.count;
+        assert!(
+            matches!(samples, 1 | 2 | 4),
+            "construction_twigs.wesl places the samples of the counts `MsaaLevel` offers, not {samples}"
+        );
+        let count = ShaderDefVal::UInt("MULTISAMPLE_COUNT".into(), samples);
+        descriptor.vertex.shader_defs.push(count.clone());
+        if let Some(fragment) = &mut descriptor.fragment {
+            fragment.shader_defs.push(count);
+        }
         Ok(())
     }
 }
@@ -191,29 +251,36 @@ pub(crate) fn no_holes() -> ShaderBuffer {
     ShaderBuffer::from(vec![Vec4::ZERO])
 }
 
-/// `shared` for one construction with holes, its `table` bound (module doc). Alpha-masked at a cutoff
+/// `worn` for one construction with holes, its `table` bound (module doc). Alpha-masked at a cutoff
 /// of 0, which no alpha falls below: the mask only makes bevy build the variant that may discard,
 /// in the main pass and in the shadow pass.
 pub(crate) fn holed(
-    shared: &ConstructionMaterial,
+    worn: &ConstructionMaterial,
     table: Handle<ShaderBuffer>,
 ) -> ConstructionMaterial {
-    let mut holed = shared.clone();
+    let mut holed = worn.clone();
     holed.base.alpha_mode = AlphaMode::Mask(0.0);
     holed.extension.holes = table;
     holed
 }
 
-/// The material every construction shares: both packs' maps through the surface sampler (repeat,
+/// `shared` for the constructions of a kind that grows twigs: the variant that may discard, over
+/// `shared`'s own empty table, culling nothing, since a kite is drawn once and seen from both sides.
+pub(crate) fn cut_out(shared: &ConstructionMaterial) -> ConstructionMaterial {
+    let mut cut_out = holed(shared, shared.extension.holes.clone());
+    cut_out.base.cull_mode = None;
+    cut_out
+}
+
+/// The material the constructions share: both packs' maps through the surface sampler (repeat,
 /// trilinear, anisotropic), the primary scale on the standard half's `uv_transform`, the secondary's on
 /// the extension's, under the world's terrain shadow.
 pub(crate) fn material(
     server: &AssetServer,
     loads: &mut PresentationLoads,
-    materials: &mut Assets<ConstructionMaterial>,
     buffers: &mut Assets<ShaderBuffer>,
     terrain_shadow: &TerrainShadow,
-) -> Handle<ConstructionMaterial> {
+) -> ConstructionMaterial {
     let mut load = |pack: &SurfacePack, map: &str, encoding: MapEncoding| {
         required_map(server, loads, &pack.path(map), encoding, MapTiling::Repeat)
     };
@@ -224,7 +291,15 @@ pub(crate) fn material(
     let secondary_albedo = load(secondary, "diff", MapEncoding::Srgb);
     let secondary_normal = load(secondary, "nor_gl", MapEncoding::Linear);
     let secondary_arm = load(secondary, "arm", MapEncoding::Linear);
-    materials.add(ConstructionMaterial {
+    let twigs = required_map(
+        server,
+        loads,
+        &format!("{TWIGS}.ktx2"),
+        MapEncoding::Linear,
+        MapTiling::Repeat,
+    );
+    let twig_look = crate::vfx::construction_twigs();
+    ConstructionMaterial {
         base: StandardMaterial {
             base_color_texture: Some(primary_albedo),
             // `nor_gl` is the OpenGL convention bevy reads (+Y green toward the image's top), so
@@ -242,7 +317,10 @@ pub(crate) fn material(
         },
         extension: Surface {
             params: SurfaceParams {
-                secondary: Vec4::new(secondary.uv_per_m(), 0.0, 0.0, 0.0),
+                secondary_per_m: secondary.uv_per_m(),
+                twig_cutoff: TwigPicture::load(&crate::assets::asset_root()).cutoff.0,
+                twig_lean: twig_look.sky_lean,
+                twig_roughness: twig_look.roughness,
                 breaks: [primary, secondary]
                     .map(|pack| crate::construction::view::break_params(&pack.visual))
                     .concat()
@@ -253,10 +331,11 @@ pub(crate) fn material(
             secondary_normal,
             secondary_arm,
             holes: buffers.add(no_holes()),
+            twigs,
             terrain_shadow_field: terrain_shadow.field.clone(),
             terrain_shadow: terrain_shadow.uniform,
         },
-    })
+    }
 }
 
 /// The horizontal cube edge a graybox top's tangent runs along (prototype data, `map::BoxSurface`).
@@ -550,9 +629,10 @@ mod tests {
         }
     }
 
-    /// The share of the kite `corners` (foot, right, tip, left; v down) at or above half coverage on
-    /// one level of `side` × `side` texels, read between them, repeating, as the sampler reads.
-    fn share_kept(coverage: &[u8], side: usize, corners: &[Vec2]) -> f32 {
+    /// The share of the kite `corners` (foot, right, tip, left; v down) at or above `cutoff` on one
+    /// level of `side` × `side` texels, read as `construction_twigs.wesl` reads it: that level alone,
+    /// blended between its texels, repeating.
+    fn share_kept(coverage: &[u8], side: usize, corners: &[Vec2], cutoff: f32) -> f32 {
         // Resolution: a prime, so that the points fall on every part of a texel alike.
         const POINTS: usize = 701;
         let texel = |x: usize, y: usize| f32::from(coverage[(y % side) * side + x % side]) / 255.0;
@@ -574,31 +654,74 @@ mod tests {
                 let column = |x| Vec2::new(texel(x, y), texel(x, y + 1));
                 let read = column(x).lerp(column(x + 1), part.x);
                 inside += 1;
-                kept += u32::from(read.x + (read.y - read.x) * part.y >= 0.5);
+                kept += u32::from(read.x + (read.y - read.x) * part.y >= cutoff);
             }
         }
         kept as f32 / inside as f32
     }
 
+    /// THE SHADER READS THE PARAMETERS THE CPU WRITES: same fields, same order. Encase lays the bytes out
+    /// by the Rust struct and nothing checks the WESL one against it, so two numbers swapped on one side
+    /// alone cut every twig at its roughness. Each value written is its place (fixture data).
+    #[test]
+    fn the_parameters_are_laid_out_as_the_shader_reads_them() {
+        use bevy::render::render_resource::encase::UniformBuffer;
+        let shader = include_str!("../assets/shaders/construction_bindings.wesl");
+        let fields: Vec<&str> = shader
+            .split_once("struct SurfaceParams {")
+            .and_then(|(_, rest)| rest.split_once('}'))
+            .expect("construction_bindings.wesl declares `struct SurfaceParams`")
+            .0
+            .lines()
+            .map(|line| line.trim().trim_end_matches(','))
+            .filter(|line| !line.is_empty() && !line.starts_with("//"))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                "secondary_per_m: f32",
+                "twig_cutoff: f32",
+                "twig_lean: f32",
+                "twig_roughness: f32",
+                "breaks: array<vec4<f32>, 6>",
+            ]
+        );
+        let params = SurfaceParams {
+            secondary_per_m: 0.0,
+            twig_cutoff: 1.0,
+            twig_lean: 2.0,
+            twig_roughness: 3.0,
+            breaks: std::array::from_fn(|k| {
+                Vec4::new(4.0, 5.0, 6.0, 7.0) + Vec4::splat(4.0 * k as f32)
+            }),
+        };
+        let mut uniform = UniformBuffer::new(Vec::<u8>::new());
+        uniform
+            .write(&params)
+            .expect("the material's uniform layout");
+        let written: Vec<f32> = (uniform.into_inner().chunks_exact(4))
+            .map(|word| f32::from_le_bytes(word.try_into().expect("four bytes")))
+            .collect();
+        let places: Vec<f32> = (0..28_u8).map(f32::from).collect();
+        assert_eq!(written, places, "four numbers, then six vectors");
+    }
+
     /// WHAT A BARE CROWN HIDES DOES NOT DEPEND ON DISTANCE. The shipped twig picture is one linear
-    /// channel with a full mip chain, and each spray's kite keeps, at every level of 8 texels a side
-    /// or more, the share it keeps at level 0. Plainly averaged levels keep a fifth of it at 64 texels
-    /// and nothing from 16 down, so a far crown would turn to glass; one factor for the whole picture
-    /// keeps a fifth of a rod's at 8 (MEASURED, both). The levels of 4, 2 and 1 texels are outside the
-    /// claim: there some spray has no texel of its own to hold its share in.
-    ///
-    /// A kite stays inside the picture because the sampler repeats: past the top edge its tip would
-    /// find the stem's foot at the bottom one.
+    /// channel whose levels run down to 8 texels a side, and each spray's kite keeps on every one the
+    /// share it keeps on level 0. Plainly averaged levels keep a fifth of it at 64 texels and nothing
+    /// from 16 down, so a far crown would turn to glass; one factor for the whole picture keeps a fifth
+    /// of a rod's at 8 (MEASURED, both). The chain ends there because on a smaller level some spray has
+    /// no texel of its own to hold its share in.
     #[test]
     fn each_spray_of_the_twig_picture_keeps_its_share_at_every_level() {
         use bevy::image::{CompressedImageFormats, ktx2_buffer_to_image};
         use bevy::render::render_resource::TextureFormat;
-        const SMALLEST: usize = 8;
+        const SMALLEST: u32 = 8;
         // Resolution: twice what `share_kept`'s points leave open (MEASURED, 0.9 % at most).
         const TOLERANCE: f32 = 0.02;
-        let folder =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/constructions/twigs");
-        let bytes = std::fs::read(folder.join("twigs.ktx2")).expect("the twig picture is shipped");
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let bytes = std::fs::read(assets.join(format!("{TWIGS}.ktx2")))
+            .expect("the twig picture is shipped");
         assert!(
             bytes.len() > 4096,
             "twigs.ktx2 is {} bytes — a Git LFS POINTER, not the picture",
@@ -610,15 +733,12 @@ mod tests {
         assert_eq!(descriptor.format, TextureFormat::R8Unorm);
         assert_eq!(descriptor.size.width, descriptor.size.height);
         assert_eq!(
-            descriptor.mip_level_count,
-            descriptor.size.width.ilog2() + 1,
-            "the twig picture carries a full mip chain",
+            descriptor.size.width >> (descriptor.mip_level_count - 1),
+            SMALLEST,
+            "the twig picture's last level",
         );
 
-        let kites =
-            std::fs::read_to_string(folder.join("twigs.ron")).expect("its kites are shipped");
-        let kites: std::collections::BTreeMap<String, Vec<Vec2>> =
-            ron::from_str(&kites).expect("readable kites");
+        let TwigPicture { cutoff, kites } = TwigPicture::load(&assets);
         assert!(!kites.is_empty(), "the twig picture holds a spray");
         for (spray, corners) in &kites {
             assert!(
@@ -631,17 +751,16 @@ mod tests {
                 .data
                 .as_deref()
                 .expect("a loaded picture holds its texels");
-            let mut side = descriptor.size.width as usize;
-            let whole = share_kept(levels, side, corners);
-            while side >= SMALLEST {
-                let share = share_kept(levels, side, corners);
+            let whole = share_kept(levels, descriptor.size.width as usize, corners, cutoff.0);
+            for level in 0..descriptor.mip_level_count {
+                let side = (descriptor.size.width >> level) as usize;
+                let share = share_kept(levels, side, corners, cutoff.0);
                 assert!(
                     (share / whole - 1.0).abs() <= TOLERANCE,
                     "{spray} keeps {share:.4} of its kite on the level of {side} texels and \
                      {whole:.4} on level 0; remake the picture with scripts/visuals/twig_sprays.py",
                 );
                 levels = &levels[side * side..];
-                side /= 2;
             }
         }
     }

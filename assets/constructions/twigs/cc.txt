@@ -4,4 +4,4 @@ The twig picture (shared by every crown of bare twigs)
 "twigs": generated in-project by `scripts/visuals/twig_sprays.py` (fixed seed); no external source.
 `twigs.ktx2` is one linear channel of coverage, 1024 texels a side, uncompressed, its mip levels made
 by the same script so that each spray covers the same share of its outline on each, down to 8 texels a
-side. `twigs.ron` holds those outlines.
+side, where the chain ends. `twigs.ron` holds those outlines and the coverage a drawn edge lies at.

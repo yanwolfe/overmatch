@@ -232,9 +232,9 @@ pub(crate) fn spawn_environment(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut terrain_materials: ResMut<Assets<crate::terrain_blend::TerrainMaterial>>,
-    // The scatter constructions' one shared material (`construction_surface`).
+    // The scatter constructions' shared materials (`construction_surface`).
     mut construction_materials: ResMut<Assets<crate::construction_surface::ConstructionMaterial>>,
-    // Its hole tables' store, which the shared material binds an empty one from: the render
+    // Their hole tables' store, which the shared materials bind an empty one from: the render
     // plugin's, so absent where nothing draws.
     mut buffers: Option<ResMut<Assets<bevy::render::storage::ShaderBuffer>>>,
     // The track prints' two stores, which the ground's material reads (`track_prints`).
@@ -771,6 +771,7 @@ mod tests {
             &secondary.secondary_albedo,
             &secondary.secondary_normal,
             &secondary.secondary_arm,
+            &secondary.twigs,
         ];
         let worn = standard(&ground.base)
             .into_iter()
