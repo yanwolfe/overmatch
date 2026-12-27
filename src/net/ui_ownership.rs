@@ -370,6 +370,29 @@ fn the_warm_ups_ui_specimens_fall_with_its_rig() {
     );
 }
 
+/// PLAY WAITS FOR EVERY PICTURE THE UI DRAWS FROM A FILE. The player relies on it: one whose pixels do
+/// not decode stops the game at the start and is named, where a picture nobody waits for leaves its
+/// panel blank. Mutant: the spawn map's image left out of the loads.
+#[test]
+fn play_waits_for_every_picture_the_ui_draws_from_a_file() {
+    let mut app = client_ui_app();
+    enter(&mut app, Flow::InMatch);
+    let world = app.world_mut();
+    let pictures: Vec<_> = (world.query::<&ImageNode>().iter(world))
+        .map(|node| node.image.clone().untyped())
+        .filter(|picture| picture.path().is_some()) // The others are made in code.
+        .collect();
+    assert!(!pictures.is_empty(), "the spawn map draws its image");
+    let loads = &world.resource::<crate::assets::PresentationLoads>().0;
+    for picture in pictures {
+        assert!(
+            loads.iter().any(|(_, load)| *load == picture),
+            "nothing waits for {:?}",
+            picture.path()
+        );
+    }
+}
+
 /// The match's HUD is real: entering it builds each of its roots, a dead controlled tank puts the
 /// death screen over them, and leaving takes every one of them away.
 #[test]

@@ -11,6 +11,7 @@ use bevy::ecs::schedule::ScheduleConfigs;
 use bevy::ecs::system::ScheduleSystem;
 use bevy::prelude::*;
 
+use crate::assets::PresentationLoads;
 use crate::provenance::Sourced;
 use bevy::window::PrimaryWindow;
 use lightyear::prelude::*;
@@ -199,7 +200,8 @@ struct SelfMarker;
 pub fn plugin(app: &mut App) {
     style();
     crate::flow::require(app, "net::spawn_map");
-    app.init_match_resource::<SpawnMap>()
+    app.init_resource::<PresentationLoads>()
+        .init_match_resource::<SpawnMap>()
         .add_systems(Startup, spawn_map_overlay)
         .add_systems(Update, systems().in_set(InMatchSystems));
 }
@@ -472,21 +474,24 @@ fn place_markers(
     }
 }
 
-/// Spawn the map once, hidden. The backdrop carries [`OverlayNode`], so the shared one-scrim
-/// reconciler owns its visibility and the `on_add` hook stamps its `GlobalZIndex` — this module
-/// never touches either.
+/// Spawn the map once, hidden, its image among what the loading screen waits for. The backdrop
+/// carries [`OverlayNode`], so the shared one-scrim reconciler owns its visibility and the `on_add`
+/// hook stamps its `GlobalZIndex` — this module never touches either.
 ///
 /// # Panics
 ///
 /// When the map's image is missing or [`check_ui_map`] refuses it.
-fn spawn_map_overlay(mut commands: Commands, fonts: Res<UiFonts>, assets: Res<AssetServer>) {
+fn spawn_map_overlay(
+    mut commands: Commands,
+    fonts: Res<UiFonts>,
+    assets: Res<AssetServer>,
+    mut loads: ResMut<PresentationLoads>,
+) {
     let picture = crate::map::derived_asset(UI_MAP_FILE);
-    let file = crate::assets::asset_root().join(&picture);
-    std::fs::read(&file)
-        .map_err(|error| format!("{error}; restore the file"))
-        .and_then(|bytes| check_ui_map(&bytes))
-        .unwrap_or_else(|error| panic!("the spawn map's image {}: {error}", file.display()));
-    let heightmap = assets.load(picture);
+    let bytes = crate::assets::require_file(&crate::assets::asset_root(), &picture, "UI_MAP_FILE");
+    check_ui_map(&bytes).unwrap_or_else(|error| panic!("the spawn map's image {picture}: {error}"));
+    let heightmap: Handle<Image> = assets.load(picture.clone());
+    loads.0.push((picture, heightmap.clone().untyped()));
     commands
         .spawn((
             OverlayNode(Overlay::SpawnMap),
@@ -823,9 +828,9 @@ mod tests {
     }
 
     /// THE MAP'S PICTURE CAN BE DRAWN AND CLICKED, OR THE CLIENT DOES NOT START: a 16-bit one stops the
-    /// game at the first `M`, one that is not square answers clicks beside where they fell, and a
-    /// Git LFS pointer in its place draws nothing. Each refusal says what to make instead. The
-    /// pictures are fixture data.
+    /// game at the first `M`, one that is not square answers clicks beside where they fell, and what
+    /// is no picture draws nothing. Each refusal says what to make instead. The pictures are fixture
+    /// data.
     #[test]
     fn a_ui_map_the_panel_cannot_draw_is_refused() {
         let png = |picture: image::DynamicImage| {
@@ -842,7 +847,7 @@ mod tests {
         for (bytes, found) in [
             (png(image::DynamicImage::new_luma16(4, 4)), "L16"),
             (png(image::DynamicImage::new_rgb8(4, 2)), "4x2"),
-            (b"version https://git-lfs".to_vec(), "PNG"),
+            (b"no picture".to_vec(), "PNG"),
         ] {
             let error = check_ui_map(&bytes).unwrap_err();
             assert!(
