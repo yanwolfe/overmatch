@@ -34,6 +34,8 @@ mod determinism_deps;
 mod doc_citations;
 mod drawn_maps;
 mod flow_boundary;
+/// The GPU a test computes or draws on, one test at a time.
+pub(crate) mod gpu;
 mod gpu_layout;
 mod parry_manifold_witness;
 mod solid_ground;

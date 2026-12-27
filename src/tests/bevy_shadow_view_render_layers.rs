@@ -8,11 +8,10 @@
 //! ## Why the render-world half is source-scanned rather than executed
 //!
 //! The construction sites live in `prepare_lights`, a render-world system. With
-//! `WgpuSettings { backends: None }` bevy 0.20.1 does not create the `RenderApp` at all, so no
-//! shadow view is ever built. Executing that half needs a real wgpu adapter, which CI
-//! (`ubuntu-latest`, no GPU) does not have — a GPU-gated test would silently no-op there. So the
-//! render-world half is pinned by scanning the linked source for the fix's anchors, and the
-//! main-world half — the light-mask filter the shadow views must agree with — is executed.
+//! `WgpuSettings { backends: None }`, as here, bevy 0.20.1 does not create the `RenderApp` at all, so
+//! no shadow view is ever built. So the render-world half is pinned by scanning the linked source for
+//! the fix's anchors, and the main-world half — the light-mask filter the shadow views must agree
+//! with — is executed.
 
 use std::any::TypeId;
 use std::path::PathBuf;
@@ -138,9 +137,8 @@ fn headless_app() -> App {
 /// layer-2 caster is the control: it proves the acceptance is genuinely mask-driven and not a
 /// vacuous "everything is visible".
 ///
-/// The shadow views must then agree with this mask (the source-scanned tests above); that second
-/// stage cannot be reached without a GPU (see the module header), which is why this test stops
-/// here.
+/// The shadow views must then agree with this mask (the source-scanned tests above); this app builds
+/// none (see the module header), which is why this test stops here.
 #[test]
 fn light_visibility_accepts_a_caster_the_camera_cannot_see() {
     let mut app = headless_app();

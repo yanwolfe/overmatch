@@ -1,10 +1,5 @@
 //! Headless checks of the shipped shader's helpers, the prints' relief and the ground's look, using their
 //! WGSL rather than a Rust copy.
-//!
-//! The ignored ones need a GPU, which CI has none of. Run them by hand before a change to
-//! `terrain_blend.wesl` or to [`set_look`] lands:
-//!
-//! `scripts/serial-cargo test --lib --features dev_ui,bitprobe terrain_blend::relief_tests -- --ignored`
 
 use super::*;
 use crate::checked::of;
@@ -59,7 +54,6 @@ fn terrain_blend_relief_helpers_validate_without_implicit_derivatives() {
 /// compute device; a Rust mirror or shader-text assertion would let a broken march pass. The fade
 /// is sampled where the selected reach and fade lanes put its ends and its middle.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn terrain_blend_relief_landings_ridges_fade_and_window_are_correct() {
     // Synthetic raster: 128-square, the production texel spacing; a ridge at column 33.
     const SIDE: u32 = 128;
@@ -164,7 +158,6 @@ fn evaluate_look(body: &str, params: &TerrainBlendParams, results: u32) -> Vec<[
 /// is dull, even where the scan was taken wet, so a damp road against a low sun does not read as ice. Each
 /// slot holds a different amount, the first none.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn water_darkens_and_stands_only_where_the_ground_holds_it() {
     let mut params = look(1.0, 0.0);
     params.wetness = Vec4::new(0.0, 0.3, 0.7, 1.0); // Fixture.
@@ -223,7 +216,6 @@ fn water_darkens_and_stands_only_where_the_ground_holds_it() {
 /// water is over a third under pools near by and bare of them from afar; the edge widens for the narrow
 /// patches alone, and the share moves by a tenth.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn a_pools_share_of_the_ground_is_what_it_fades_to() {
     let mut params = look(1.0, 0.0);
     params.wetness = Vec4::ONE;
@@ -266,7 +258,6 @@ fn a_pools_share_of_the_ground_is_what_it_fades_to() {
 /// the CPU works out for a spot is what the shader draws there where no water stands, on each pack and on
 /// a mix.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn the_cpu_reads_the_wetness_the_shader_draws() {
     let mut params = look(0.85, 0.0);
     params.pool_fill = Vec4::new(9.0, 10.0, 0.0, 0.0); // More water than any ground holds: no pools.
@@ -301,7 +292,6 @@ fn the_cpu_reads_the_wetness_the_shader_draws() {
 /// none and none where a sole has been, however much is left and however well the place keeps it. A rut
 /// under snow would hide that somebody passed.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
     // Per slot: untouched and trodden, on a steep slope to the north, in a crevice of a trough in a hollow.
     let body = "for (var slot = 0u; slot < SLOTS; slot++) {
@@ -338,7 +328,6 @@ fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
 /// land keeps more of it than a ridge. Mutants: a noise left out of what is lost, which moves the share by
 /// over a third; the hollow's sign turned.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn the_last_snows_share_of_the_ground_is_what_it_fades_to() {
     for patch in 0..4_usize {
         let mut params = look(0.0, 1.0);
@@ -398,7 +387,6 @@ fn the_last_snows_share_of_the_ground_is_what_it_fades_to() {
 /// own. To within 0.03 of the field, for ground from bare to all its snow left. Mutants: the clods left out
 /// of what is lost, which moves the share by 0.07; the furrows, by 0.06.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn a_ploughed_fields_share_of_snow_is_what_it_fades_to() {
     let params = look(0.0, 1.0);
     let spread = params.clods.y.sqrt();
@@ -447,7 +435,6 @@ fn a_ploughed_fields_share_of_snow_is_what_it_fades_to() {
 /// soaked and covered. Where nothing grows, tufts change nothing. Mutants: the tufts' mean raises the bar
 /// itself, and a ring of more or less snow walks ahead of the player; the gaps and the tufts change places.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn water_and_snow_lie_between_the_tufts_near_and_far() {
     let mut params = look(1.0, 1.0);
     params.wetness = Vec4::ONE;
@@ -488,7 +475,6 @@ fn water_and_snow_lie_between_the_tufts_near_and_far() {
 /// patches keep their light, or a road would be one smooth band. Mutant: that light left on the grass, and
 /// a slope reads as dunes.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn the_picture_alone_lights_the_grass() {
     let params = look(0.0, 0.0);
     // FIXTURE: tones of 0.67 and 1.5, and a crevice of half the depth past which none is darker.
@@ -533,7 +519,6 @@ fn the_picture_alone_lights_the_grass() {
 /// so that mean, over one furrow, must be what a near field averages to, its albedo and its slope: otherwise
 /// a ring of another colour walks ahead of the player.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn a_furrows_mean_is_what_it_fades_to() {
     // The mean over one furrow, drawn whole, half and not at all.
     let body = "var widths = array(0.0, 0.375, 1.0); // Of a pixel, in furrows.
@@ -566,14 +551,10 @@ pub(crate) fn evaluate(
     texels: &[u8],
     results: u32,
 ) -> Vec<f32> {
-    use bevy::tasks::block_on;
     use wgpu::util::DeviceExt;
 
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-        .expect("a headless compute adapter");
-    let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-        .expect("a headless compute device");
+    let gpu = crate::tests::gpu::Gpu::take();
+    let (device, queue) = gpu.device();
     let source = format!(
         r#"{}{BARE}
 @group(0) @binding(200) var<storage, read_write> result: array<vec4<f32>, {results}>;

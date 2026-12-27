@@ -890,14 +890,10 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
     /// handed over as [`Baked`] hands it), one visibility per query.
     fn run_receiver_law(field: &OcclusionField, sun: Vec3, queries: &[Vec4]) -> Vec<f32> {
         use bevy::render::render_resource::encase;
-        use bevy::tasks::block_on;
         use wgpu::util::DeviceExt;
 
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .expect("a headless compute adapter");
-        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("a headless compute device");
+        let gpu = crate::tests::gpu::Gpu::take();
+        let (device, queue) = gpu.device();
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("terrain shadow receiver law"),
             source: wgpu::ShaderSource::Wgsl(receiver_law_module().into()),
@@ -1072,7 +1068,6 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
     /// the sun. The ridge's shaded face is dark under the brink though the brink's own nodes are lit.
     /// Beyond the field's span the law is silent.
     #[test]
-    #[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
     fn a_receiver_is_lit_above_its_occluders_line_and_shaded_below() {
         let terrain = ridge();
         // DERIVED slack for the f32 carry of a line over a few metres on a 72 m fixture.
@@ -1181,7 +1176,6 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
     /// see. A law that lets the rays that meet it speak for the whole cell goes from full shade to
     /// full light there, along the straight border, and fails.
     #[test]
-    #[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
     fn a_lone_bumps_shadow_ends_on_no_cell_border() {
         const TEXEL_M: f32 = 1.5;
         let terrain = grid(33, 32.0 * TEXEL_M, |x, z| {
