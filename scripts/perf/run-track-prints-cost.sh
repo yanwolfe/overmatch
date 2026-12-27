@@ -105,7 +105,7 @@ condition_gates() {
   (( stamps > 0 )) || frame_run_invalid "$cond" "no prints were laid before the hold: $line"
   local hold_t="${${line#*real t=}%%s *}"
   local t_first
-  t_first="$(frame_run_t_first "$stream")"
+  t_first="$(frame_stream_start "$stream")"
   (( hold_t <= t_first + WARMUP_S )) \
     || frame_run_invalid "$cond" "the hold began at t=${hold_t}s, after the measurement window opened at t=$((t_first + WARMUP_S))s — raise WARMUP_S"
   echo "$cond: $line" >>"$OUT/manifest.txt"

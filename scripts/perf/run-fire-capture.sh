@@ -37,6 +37,7 @@ shift || true
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 BIN="${BIN:-target/perf}"
 CLIENT="$REPO/$BIN/overmatch"
+source "$REPO/scripts/perf/frame-stream.zsh"
 # The auto-fire schedule's end plus a tail, in app-elapsed seconds.
 RUN_S="${RUN_S:-82}"
 STARTUP_GRACE_S="${STARTUP_GRACE_S:-60}"
@@ -107,11 +108,8 @@ for cond in "${CONDITIONS[@]}"; do
       echo "$cond INVALID: client exited (status $exit_status) before the stream spanned ${RUN_S}s (see $OUT/$cond.log)" >&2
       exit 1
     fi
-    [[ -f "$stream" ]] || continue
-    t_pat='s/.*"t"[[:space:]]*:[[:space:]]*\([0-9.eE+-]*\).*/\1/p'
-    t_first="$(head -n1 "$stream" 2>/dev/null | sed -n "$t_pat")"
-    t_last="$(tail -n1 "$stream" 2>/dev/null | sed -n "$t_pat")"
-    if [[ -n "$t_first" && -n "$t_last" ]] && (( t_last - t_first >= RUN_S )); then
+    span="$(frame_stream_span "$stream")"
+    if [[ -n "$span" ]] && (( span >= RUN_S )); then
       span_ok=1
       break
     fi

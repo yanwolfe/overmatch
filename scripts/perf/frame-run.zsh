@@ -5,11 +5,12 @@
 # shader cache, quiet machine, hands off), every gate below and SMOKE mode — is told once, in
 # run-frame-sweep.sh's runbook.
 #
-# The runner sets, before `frame_run_begin`: OUT, REPO, BIN (the directory holding `overmatch`),
-# ASSET_ROOT (the directory holding `assets/`), SMOKE, WARMUP_S, DURATION_S, COOLDOWN_S, MIN_ROWS,
-# STARTUP_GRACE_S, and the CONDITIONS array (recorded in the manifest). It may set, before sourcing,
-# FRAME_RUN_CLIENT_ARGS: the client's arguments after the binary (default `(--offline)`; the online
-# runner's client takes none). It may define, all optional, each failing through `frame_run_invalid`:
+# The runner sets REPO before sourcing and, before `frame_run_begin`: OUT, BIN (the directory holding
+# `overmatch`), ASSET_ROOT (the directory holding `assets/`), SMOKE, WARMUP_S, DURATION_S, COOLDOWN_S,
+# MIN_ROWS, STARTUP_GRACE_S, and the CONDITIONS array (recorded in the manifest). It may set, before
+# sourcing, FRAME_RUN_CLIENT_ARGS: the client's arguments after the binary (default `(--offline)`; the
+# online runner's client takes none). It may define, all optional, each failing through
+# `frame_run_invalid`:
 #   condition_gates <cond> <log> <stream>          its own gates, after the shared ones and before
 #                                                  the condition's receipt;
 #   condition_launched <cond> <log> <stream>       right after the client starts (CLIENT_PID set);
@@ -61,13 +62,7 @@ frame_run_invalid() {
   exit 1
 }
 
-# The first `t` of a frame stream, straight off the JSONL (every row shape carries it). The optional
-# whitespace around the colon is not pedantry: without it a writer that pretty-separates its keys
-# yields an EMPTY match, the span never appears to advance, and the condition dies on the deadline
-# with a "never armed" message that blames the app for a bug in this line.
-FRAME_RUN_T_PAT='s/.*"t"[[:space:]]*:[[:space:]]*\([0-9.eE+-]*\).*/\1/p'
-frame_run_t_first() { head -n1 "$1" 2>/dev/null | sed -n "$FRAME_RUN_T_PAT"; }
-frame_run_t_last() { tail -n1 "$1" 2>/dev/null | sed -n "$FRAME_RUN_T_PAT"; }
+source "$REPO/scripts/perf/frame-stream.zsh"
 
 # Idempotent: it can run from a signal trap and then again from the EXIT trap.
 frame_run_cleanup() {
@@ -183,7 +178,7 @@ frame_run_condition() {
   # STARTUP_GRACE_S bounds how long startup may take before the condition is declared stalled; the
   # origin a runner sets during the run extends the target and the deadline alike.
   local started=$SECONDS
-  local span_ok="" state t_first t_last exit_status span
+  local span_ok="" state exit_status span
   while (( SECONDS < started + FRAME_RUN_ORIGIN_S + WARMUP_S + DURATION_S + STARTUP_GRACE_S )); do
     sleep 1
     # The child must still be ALIVE while the window fills (and not a zombie — kill -0 answers
@@ -196,11 +191,7 @@ frame_run_condition() {
       CLIENT_PID=""
       frame_run_invalid "$cond" "client exited (status $exit_status) before the stream spanned $((WARMUP_S + DURATION_S))s — early death, not evidence (see $log)"
     fi
-    # A torn last line simply fails the extraction and this poll waits another second.
-    span=""
-    t_first="$(frame_run_t_first "$stream")"
-    t_last="$(frame_run_t_last "$stream")"
-    [[ -n "$t_first" && -n "$t_last" ]] && span=$(( t_last - t_first ))
+    span="$(frame_stream_span "$stream")"
     if (( $+functions[condition_poll] )); then
       condition_poll "$cond" "$log" "$stream" "$span"
     fi
