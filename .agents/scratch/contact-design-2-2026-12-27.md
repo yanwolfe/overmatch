@@ -98,7 +98,7 @@ let near = contact.cells[...];   // 4 m cells, 128 x 128, by whole cell & 127: r
 
 - **A bit names a tank by its slot.** Its record says which blocks to test. Two places 512 m apart share a cell; the block's bounds refuse the wrong one.
 - **The lasting slot is built here,** in one module: given to every root that takes a `Look`, the Garage's included, and freed when it goes. 0 is what is no tank (the warm-up's specimens): open. 63 are free for a 30-tank Battle. A start lever that asks for more is refused at start. The surface design calls slot 0 "a staged tank"; that line changes.
-- **`MeshTag` on tank parts and marks** is slot, a turret bit, and the rest row. One Rust function packs it, one shader file takes it apart; LOD rungs copy it (READ).
+- **`MeshTag` on tank parts and marks** is slot, which block the part moves with (hull or turret), whether its rest frame is that block's, and the rest row. One Rust function packs it, one shader file takes it apart; LOD rungs copy it (READ). **A turret bit alone is not enough:** the mantlet moves with the turret but its rest frame is the gun's, where the same numbers are another place. Cut A may skip the record only where the frames are one, and the turret's number (#553) would else land on the mantlet too.
 - **Bindings.** 152 the table, 153 the texture with `dimension = "3d"` (READ, `as_bind_group.rs`), on all four materials. KTX2 files of depth over 1 load as 3D (READ, `ktx2.rs`). No new sampler: 16 a stage is the limit that binds, and textures follow the card's own limit (READ, `renderer/mod.rs`).
 
 ### Order
@@ -107,7 +107,7 @@ let near = contact.cells[...];   // 4 m cells, 128 x 128, by whole cell & 127: r
    - Bits in the table switch off, ground, ground and tanks, all, 2 s each in turn, by the clock the frame log writes (READ, `frame_cost.rs`). Each run then holds its own pairs, and the scatter from run to run (.01 to .26 ms, MEASURED) drops out. One more pair without the code at all shows what its mere presence costs.
    - **Decide on all of it, in both scenes.** Two standard errors under 0.20: go. Two over: cut A, then B, in the same build. Neither after 8 runs a scene: take cut A and go on.
 1. **The bake,** certificate and loading, for both tanks, with the real shoes posed. Repeat the ray comparison, the track's foot by itself.
-2. **Slot, tag, table and the ground.**
+2. **Slot, tag, table and the ground.** The tag tells three kinds of part apart: in the hull's frame, in the turret's, in one of its own on either.
 3. **Tank, belts, marks and the Garage's patch. All contact at most 0.20 ms in both scenes;** as a guide, ground 0.08, tanks 0.09, belts and marks 0.03. Now the owner looks at steps 1 to 3 together: today's light, a brighter sky, a grey noon (another `sky.ron` in a test asset folder), the Garage, and a tank on rubble.
 4. **The thrown turret's ground block.** Later, each with its own price: rubble, then walls, which need a fit of their own.
 
