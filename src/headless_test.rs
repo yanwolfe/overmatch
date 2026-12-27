@@ -1037,8 +1037,8 @@ fn full_throttle_reaches_and_holds_the_governed_top_speed() {
 
 /// Fixture: `tank` at the end of the flat plane with the most ground ahead of it, facing +Z, from
 /// rest in first or `rolling` in its top gear at that gear's governed speed. Returns the ticks its
-/// own governed speed takes to cross that ground, so a slow tank gets the time it needs and a fast
-/// one stays on the plane.
+/// own governed speed takes to cross that ground: no tank leaves the plane in them, and on lossless
+/// ground each reaches that speed.
 fn flat_run(app: &mut BootedSim, tank: Entity, rolling: bool) -> usize {
     // Fixture: the run's ends, and room past the far one for a crank above its governor (m).
     const START: f32 = 20.0;
