@@ -247,8 +247,16 @@ fn on_shot(
             );
             hands.play(voice, place);
         }
+        // On its way like the sounds: the end of the match takes it along too.
+        let strike = struck(player.ears());
+        let on_its_way = hands.commands.spawn(FlowScoped(Flow::InMatch)).id();
         let mut later = hands.commands.delayed();
-        later.secs(arrives_s).trigger(struck(player.ears()));
+        (later.secs(arrives_s).entity(on_its_way)).queue_silenced(
+            move |mut way: EntityWorldMut| {
+                way.world_scope(|world| world.trigger(strike));
+                way.despawn();
+            },
+        );
         return;
     };
 

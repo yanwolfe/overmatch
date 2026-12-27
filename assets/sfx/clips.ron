@@ -96,7 +96,7 @@
             Own,
         ]),
         // Loops of a running engine, from the slowest to the fastest, heard outside and inside. Its notes are on the left, its breath
-        // on the right; `engines.ron` says what each turned at.
+        // on the right; the pack's `engines.ron` says what each turned at.
         petrol_outside: (file: "petrolOut", takes: 5, from: [
             Sonniss("panzer_iv_t10_ext_start_idle_steady_blips_main"),
             Sonniss("tiger_ii_t12_onbrd_start_drive_gearshifts_stop_off_engine_RE20"),

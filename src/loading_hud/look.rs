@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use crate::checked::{Finite, Positive, Share, Sizes};
+use crate::checked::{Finite, Positive, Positives, Share};
 use crate::provenance::{Sourced, from_shipped_str};
 
 const FILE: &str = "assets/ui/loading.ron";
@@ -88,19 +88,19 @@ pub(super) struct CardLook {
     pub(super) cell_px: Sourced<Positive>,
     pub(super) backing: Sourced<Srgb>,
     pub(super) backing_tone: Sourced<Share>,
-    pub(super) icon_at_px: Sourced<Sizes>,
-    pub(super) icon_px: Sourced<Sizes>,
+    pub(super) icon_at_px: Sourced<Positives>,
+    pub(super) icon_px: Sourced<Positives>,
     pub(super) icon_unit_px: Sourced<Positive>,
     pub(super) icon_shade: Sourced<Share>,
     pub(super) icon_shade_px: Sourced<Positive>,
     pub(super) filled_px: Sourced<Positive>,
-    pub(super) level_px: Sourced<Sizes>,
-    pub(super) key_at_px: Sourced<Sizes>,
+    pub(super) level_px: Sourced<Positives>,
+    pub(super) key_at_px: Sourced<Positives>,
     pub(super) key_px: Sourced<Positive>,
-    pub(super) count_at_px: Sourced<Sizes>,
+    pub(super) count_at_px: Sourced<Positives>,
     pub(super) count_px: Sourced<Positive>,
-    pub(super) mark_at_px: Sourced<Sizes>,
-    pub(super) mark_px: Sourced<Sizes>,
+    pub(super) mark_at_px: Sourced<Positives>,
+    pub(super) mark_px: Sourced<Positives>,
     pub(super) mark_edge_px: Sourced<Positive>,
     pub(super) idle_icon: Sourced<Share>,
     pub(super) waiting_icon: Sourced<Share>,

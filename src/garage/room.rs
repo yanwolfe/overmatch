@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use crate::checked::{Part, Positive, Sizes, Span, Tint};
+use crate::checked::{Finite, Part, Positive, Positives, Span, Tint};
 use crate::flow::{Flow, FlowScoped};
 use crate::geometry_lod::certificate::sha256_file;
 use crate::provenance::{Sourced, from_shipped_str};
@@ -33,7 +33,7 @@ const LAMP_RANGE: f32 = 45.0;
 #[serde(deny_unknown_fields)]
 pub(super) struct Room {
     baked: Baked,
-    pub(super) exposure_ev100: Sourced<f32>,
+    pub(super) exposure_ev100: Sourced<Finite>,
     pub(super) glow: BTreeMap<String, Glow>,
     pub(super) rain: Rain,
     pub(super) puddles: Puddles,
@@ -122,7 +122,7 @@ pub(super) struct Yard {
 #[serde(deny_unknown_fields)]
 struct RainPicture {
     /// Metres.
-    tile: Sourced<Sizes>,
+    tile: Sourced<Positives>,
     streaks: Streaks,
     drips: Streaks,
 }
@@ -150,7 +150,7 @@ pub(super) struct Rain {
     pub(super) widened: Sourced<[Positive; 4]>,
     pub(super) thinned: Sourced<[Part; 4]>,
     pub(super) speed: Sourced<Positive>,
-    pub(super) lean: Sourced<f32>,
+    pub(super) lean: Sourced<Finite>,
     pub(super) hides: Sourced<Part>,
     pub(super) drip_shows: Sourced<Span>,
     lit_by: String,
@@ -164,19 +164,19 @@ pub(super) struct Rain {
 pub(super) struct Puddles {
     pub(super) sky: Sourced<Positive>,
     pub(super) houses: Sourced<Positive>,
-    pub(super) smear: Sourced<Sizes>,
+    pub(super) smear: Sourced<Positives>,
     pub(super) wind: Sourced<Positive>,
     pub(super) ring: Sourced<Positive>,
     pub(super) ring_wide: Sourced<Positive>,
-    pub(super) ring_cells: Sourced<Sizes>,
-    pub(super) ring_rates: Sourced<Sizes>,
+    pub(super) ring_cells: Sourced<Positives>,
+    pub(super) ring_rates: Sourced<Positives>,
 }
 
 /// In metres and degrees.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Stand {
-    faces: Sourced<f32>,
+    faces: Sourced<Finite>,
     pub(super) half_width: Sourced<Positive>,
     pub(super) ahead: Sourced<Positive>,
     pub(super) height: Sourced<Positive>,
@@ -365,7 +365,7 @@ fn unchanged(written: &BTreeMap<String, String>, root: &Path) -> Result<(), Stri
 impl Stand {
     /// How a tank on the stand is turned, in the game's axes.
     pub(super) fn turned(&self) -> Quat {
-        Quat::from_rotation_y(self.faces.0.to_radians())
+        Quat::from_rotation_y(self.faces.0.0.to_radians())
     }
 }
 
@@ -447,10 +447,6 @@ impl Room {
             (
                 (self.baked.lamps.iter()).any(|lamp| lamp.name == *lit_by),
                 "rain.lit_by must name one of baked.lamps",
-            ),
-            (
-                self.exposure_ev100.0.is_finite() && self.stand.faces.0.is_finite(),
-                "exposure_ev100 and stand.faces must be finite",
             ),
             (
                 walk.lens.0.0 < 180.0,

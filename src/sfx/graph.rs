@@ -387,9 +387,9 @@ fn take_seat(
 ) {
     let seat = mix().seats.of(*view);
     for &(through, volume, filter) in &desk.seated {
-        let (Finite(level_db), Positive(highest_hz)) = through(seat);
-        volumes.get_mut(volume).expect(STANDS).volume = Volume::Decibels(level_db);
-        filters.get_mut(filter).expect(STANDS).cutoff_hz = highest_hz;
+        let (level_db, highest_hz) = through(seat);
+        volumes.get_mut(volume).expect(STANDS).volume = Volume::Decibels(level_db.0);
+        filters.get_mut(filter).expect(STANDS).cutoff_hz = highest_hz.0;
     }
     rooms.get_mut(desk.room).expect(STANDS).wet_gain = Volume::Decibels(seat.room_db.0);
 }

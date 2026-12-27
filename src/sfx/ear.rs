@@ -8,8 +8,7 @@ use firewheel::dsp::volume::amp_to_db;
 
 use super::mix::mix;
 use super::output::RATE;
-use crate::checked::{Amount, Finite};
-use crate::flow::{Flow, MatchResourceExt};
+use crate::flow::MatchResourceExt;
 use crate::guns::MuzzleBlast;
 
 /// The one loop of the ringing, which [`super::graph`] lets through as the ear rings.
@@ -50,10 +49,10 @@ impl Shut {
     /// never keep an ear from opening.
     fn struck(&mut self, strike: f32) {
         if strike > self.by {
-            let (Amount(stays), Amount(longer)) = mix().ear.stays_shut_s.0;
+            let (stays, longer) = mix().ear.stays_shut_s.0;
             *self = Self {
                 by: strike,
-                stays_s: stays + longer * strike,
+                stays_s: stays.0 + longer.0 * strike,
             };
         }
     }
@@ -135,11 +134,7 @@ impl Ear {
 
 pub(super) fn plugin(app: &mut App) {
     app.init_match_resource::<Ear>()
-        // A far gun's strike may arrive once the match is over.
-        .add_observer(
-            (|strike: On<Struck>, mut ear: ResMut<Ear>| ear.struck(strike.db))
-                .run_if(in_state(Flow::InMatch)),
-        )
+        .add_observer(|strike: On<Struck>, mut ear: ResMut<Ear>| ear.struck(strike.db))
         .add_systems(PostStartup, ring)
         // Before the own gun's shot, so that it is heard at its full strike.
         .add_systems(PreUpdate, mend);
@@ -157,10 +152,10 @@ fn ring(mut samples: ResMut<Assets<AudioSample>>, mut commands: Commands) {
     let wave = (0..rate)
         .map(|sample| {
             (mix().ear.ring_notes_hz.0.iter())
-                .map(|&(hz, Finite(share))| {
+                .map(|&(hz, share)| {
                     // Whole turns first: a single float cannot tell the late samples apart.
                     let turns = (u64::from(sample) * u64::from(hz) % u64::from(rate)) as f32;
-                    share * (turns / rate as f32 * std::f32::consts::TAU).sin()
+                    share.0 * (turns / rate as f32 * std::f32::consts::TAU).sin()
                 })
                 .sum()
         })
@@ -223,8 +218,8 @@ mod tests {
     fn a_weaker_strike_leaves_the_high_notes_shut() {
         let law = &mix().ear;
         let hardest = law.shuts_at_db.0.0;
-        let (Amount(stays), Amount(longer)) = law.stays_shut_s.0;
-        let level_open = stays + longer + law.opens_in_s.0.0 + 0.1;
+        let (stays, longer) = law.stays_shut_s.0;
+        let level_open = stays.0 + longer.0 + law.opens_in_s.0.0 + 0.1;
         let before = struck(Ear::default(), hardest, level_open);
         let after = struck(before, hardest - 40.0, 0.0);
         assert!(before.level.by == 0.0 && after.level.by > 0.0);

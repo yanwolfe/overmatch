@@ -39,7 +39,7 @@ pub(super) struct EngineMix {
     pub load_follows_s: Sourced<Positive>,
     pub torque_nm: Sourced<Positive>,
     pub size_grows: Sourced<Positive>,
-    pub revs_level: Sourced<(Positive, Positive)>,
+    pub revs_level: Sourced<(Amount, Amount)>,
     pub notes: Sourced<Notes>,
     pub breath: Sourced<Breath>,
     pub bangs: Sourced<Bangs>,
@@ -62,35 +62,35 @@ pub(super) struct Pitch {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Notes {
-    pub growls: (Positive, Positive),
-    pub level: (Positive, Positive),
+    pub growls: (Amount, Amount),
+    pub level: (Amount, Amount),
     pub bright_from_hz: Positive,
-    pub bright: (Positive, Positive),
+    pub bright: (Amount, Amount),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Breath {
-    pub level: (Positive, Positive),
-    pub swells: (Positive, Positive),
+    pub level: (Amount, Amount),
+    pub swells: (Amount, Amount),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Bangs {
-    pub level: (Positive, Positive),
+    pub level: (Amount, Amount),
     pub grows: Positive,
     pub rise_s: (Positive, Positive),
     pub fall_s: Positive,
-    pub uneven: (Positive, Positive),
-    pub pulling_strays: Positive,
+    pub uneven: (Amount, Amount),
+    pub pulling_strays: Amount,
     pub cylinders_differ: Share,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Torn {
-    pub level: (Positive, Positive),
+    pub level: (Amount, Amount),
     pub grows: Positive,
     pub silenced: Share,
     pub from_hz: Positive,
@@ -102,7 +102,7 @@ pub(super) struct Torn {
 pub(super) struct Spits {
     pub under_burn: Share,
     pub chance: Share,
-    pub level: Positive,
+    pub level: Amount,
     pub for_s: Positive,
 }
 
@@ -295,13 +295,25 @@ mod tests {
     #[test]
     fn a_mix_whose_numbers_do_not_go_together_is_refused() {
         type Spoil = fn(&mut Mix);
-        let spoiled: [(&str, Spoil); 3] = [
+        let spoiled: [(&str, Spoil); 7] = [
+            ("engine.pitch must rise", |mix| {
+                mix.engine.pitch.0.reaches = mix.engine.pitch.0.true_to
+            }),
+            ("engine.dies_between must rise", |mix| {
+                mix.engine.dies_between.0.1 = mix.engine.dies_between.0.0
+            }),
+            ("engine.torn: from_hz to to_hz must rise", |mix| {
+                mix.engine.torn.0.to_hz = mix.engine.torn.0.from_hz
+            }),
+            ("gun.shot_sizes must rise", |mix| {
+                mix.gun.shot_sizes.0.swap(0, 1)
+            }),
             ("gun.shot_sizes must rise", |mix| {
                 mix.gun.shot_sizes.0.swap(1, 2)
             }),
             ("engine.bangs.uneven", |mix| {
                 let bangs = &mut mix.engine.bangs.0;
-                bangs.uneven.0 = Positive(1.1 / (1.0 + bangs.pulling_strays.0))
+                bangs.uneven.0 = checked(1.1 / (1.0 + bangs.pulling_strays.0))
             }),
             ("ear.ring_notes_hz", |mix| {
                 mix.ear.ring_notes_hz.0[2].0 = 30_000

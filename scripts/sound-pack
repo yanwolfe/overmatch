@@ -42,8 +42,8 @@ def fetched(commit, folder):
 
 def packed(folder):
     clips = {path.stem: path.read_bytes() for path in folder.glob("*.ogg")}
-    entries = re.findall(r'(\w+): \(file: "(\w+)", takes: (\d+),', REGISTER.read_text())
-    named = {f"{file}{take}" for _, file, takes in entries for take in range(1, int(takes) + 1)}
+    entries = re.findall(r'\(file: "(\w+)", takes: (\d+),', REGISTER.read_text())
+    named = {f"{file}{take}" for file, takes in entries for take in range(1, int(takes) + 1)}
     for wrong, names in [
         ("the register names, and the folder does not hold", named - clips.keys()),
         ("the folder holds, and the register does not name", clips.keys() - named),
@@ -52,12 +52,7 @@ def packed(folder):
         if names:
             sys.exit(f"{REGISTER}: clips that {wrong}: {', '.join(sorted(names))}")
     # As text, so that how a checkout ends its lines changes no pack.
-    cuts = (folder / CUTS).read_text()
-    takes = {kind: int(takes) for kind, _, takes in entries}
-    for kind, rows in re.findall(r"^    (\w+): \[\n(.*?)^    \],$", cuts, re.M | re.S):
-        if (cut := rows.count("cycles: ")) != takes.get(kind):
-            sys.exit(f"{folder / CUTS}: {cut} cuts of {kind}, of which {REGISTER} names {takes.get(kind)} takes")
-    held = sorted({**clips, CUTS: cuts.encode()}.items())
+    held = sorted({**clips, CUTS: (folder / CUTS).read_text().encode()}.items())
     index = "".join(f"{name} {len(file)}\n" for name, file in held)
     return f"{index}\n".encode() + b"".join(file for _, file in held)
 

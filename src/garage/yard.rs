@@ -162,7 +162,7 @@ impl RainParams {
             lamp_glow,
             speed: rain.speed.0.0,
             sky_glow: room.rain_by_night(),
-            lean: rain.lean.0,
+            lean: rain.lean.0.0,
             tile: room.rain_tile(),
             drip_shows: Vec2::new(shows.low, shows.high),
             top: room.yard().doorway.0.2.0,

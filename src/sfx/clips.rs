@@ -25,7 +25,7 @@ use crate::vfx::ViewRng;
 
 const PACK: &str = "sound.pack";
 /// The one file of the pack that is no clip: the [`Cuts`] of the engines' recordings.
-const CUTS: &str = "engines.ron";
+pub(super) const CUTS: &str = "engines.ron";
 const FETCHED: &str = "the game's recordings, which scripts/sound-pack fetches";
 
 /// One `T` for each kind of recording; the register says what each is of.
@@ -218,7 +218,9 @@ pub(super) fn load(
     }
     let mut pack = unpacked(&asset_root(), &register().sha256);
     let cuts = pack.remove(CUTS).expect(MADE);
-    commands.insert_resource(ron::de::from_bytes::<Cuts>(&cuts).expect(MADE));
+    let cuts: Cuts = ron::de::from_bytes(&cuts)
+        .unwrap_or_else(|error| panic!("{CUTS} of the sound pack: {error}"));
+    commands.insert_resource(cuts);
     commands.insert_resource(required_of(pack, &memory, &server, &mut required));
 }
 

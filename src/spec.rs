@@ -835,6 +835,10 @@ pub struct RecoilSpec {
     /// mechanical limit. No run of kicks carries the barrel past it ([`Self::stepped`]).
     pub max_length: f32,
     /// Seconds from a shot until the barrel is home again.
+    #[cfg_attr(
+        not(feature = "audio"),
+        expect(dead_code, reason = "only the sound of the gun waits for it")
+    )]
     pub(crate) home_s: f32,
 }
 
@@ -902,10 +906,10 @@ impl RecoilSpec {
     #[cfg(test)]
     pub(crate) fn of(kick: f32, stiffness: f32, damping: f32, max_length: f32) -> Self {
         let file = RecoilFile {
-            kick: Positive(kick),
-            stiffness: Positive(stiffness),
-            damping: Amount(damping),
-            max_length: Sourced(Positive(max_length)),
+            kick: checked(kick),
+            stiffness: checked(stiffness),
+            damping: checked(damping),
+            max_length: Sourced(checked(max_length)),
         };
         file.try_into().unwrap()
     }

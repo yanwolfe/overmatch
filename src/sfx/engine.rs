@@ -9,7 +9,7 @@ use bevy_seedling::prelude::{AudioSample, SpatialBasicNode, SpatialListener3D};
 use firewheel::collector::ArcGc;
 use serde::Deserialize;
 
-use super::clips::{Clips, Takes};
+use super::clips::{CUTS, Clips, Takes};
 use super::graph::{Desk, Layer, OPEN_HZ, own_leans};
 use super::gun::Hands;
 use super::mix::mix;
@@ -55,7 +55,7 @@ impl Engines {
 }
 
 /// How the engines' recordings were cut, each kind's in the order of its takes: `engines.ron` of the
-/// sound pack, whose script has counted a cut for every take.
+/// sound pack.
 #[derive(Resource, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Cuts {
@@ -74,39 +74,46 @@ fn gather(
     samples: Res<Assets<AudioSample>>,
     mut commands: Commands,
 ) {
-    let loops = |takes: &Takes, cut: &[Cut]| -> Option<Vec<Loop>> {
+    let petrol = [
+        (&clips.petrol_outside, &cuts.petrol_outside),
+        (&clips.petrol_inside, &cuts.petrol_inside),
+    ];
+    let diesel = [
+        (&clips.diesel_outside, &cuts.diesel_outside),
+        (&clips.diesel_inside, &cuts.diesel_inside),
+    ];
+    if !(petrol.iter().chain(&diesel))
+        .flat_map(|(takes, _)| takes.all())
+        .all(|clip| samples.contains(clip))
+    {
+        return;
+    }
+    let loops = |(takes, cut): (&Takes, &Vec<Cut>)| {
+        assert_eq!(
+            takes.all().len(),
+            cut.len(),
+            "{CUTS} of the sound pack: a cut for every take"
+        );
         (takes.all().iter().zip(cut))
-            .map(|(clip, cut)| {
-                Some(Loop {
-                    cut: cut.clone(),
-                    lead: cuts.lead,
-                    sound: samples.get(clip)?.get(),
-                })
+            .map(|(clip, cut)| Loop {
+                cut: cut.clone(),
+                lead: cuts.lead,
+                sound: samples.get(clip).expect("every one has loaded").get(),
             })
             .collect()
     };
-    let recorded = |outside: Option<_>, inside: Option<_>| {
-        let recorded = Recorded {
-            outside: outside?,
-            inside: inside?,
-        };
+    let recorded = |sides: [(&Takes, &Vec<Cut>); 2]| {
+        let [outside, inside] = sides.map(&loops);
+        let recorded = Recorded { outside, inside };
         if let Some(refused) = recorded.refused() {
-            panic!("engines.ron of the sound pack: {refused}");
+            panic!("{CUTS} of the sound pack: {refused}");
         }
-        Some(ArcGc::new(recorded))
+        ArcGc::new(recorded)
     };
-    let petrol = recorded(
-        loops(&clips.petrol_outside, &cuts.petrol_outside),
-        loops(&clips.petrol_inside, &cuts.petrol_inside),
-    );
-    let diesel = recorded(
-        loops(&clips.diesel_outside, &cuts.diesel_outside),
-        loops(&clips.diesel_inside, &cuts.diesel_inside),
-    );
-    let (Some(petrol), Some(diesel)) = (petrol, diesel) else {
-        return; // They still load.
-    };
-    commands.insert_resource(Engines { petrol, diesel });
+    commands.insert_resource(Engines {
+        petrol: recorded(petrol),
+        diesel: recorded(diesel),
+    });
     commands.remove_resource::<Cuts>();
 }
 
@@ -403,20 +410,34 @@ mod tests {
     }
 
     /// Each recording reaches the engine it is of, the side it was made from and the revs it was made
-    /// at: swapped, a petrol engine sounds like a diesel. Mutants: two of the four sets swapped, one
-    /// set used twice, a set in another order.
+    /// at: swapped, a petrol engine sounds like a diesel. The cuts are written as the art
+    /// repository's recipe writes them, which no other test reads. Mutants: two of the four sets
+    /// swapped, of the recordings or of their cuts, one set used twice, a set in another order.
     #[test]
     fn every_recording_comes_to_its_own_engine() {
         let mut studio = Studio::new(0);
         let world = studio.app.world_mut();
-        let cut = || loops(0.0, 0.0).into_iter().map(|one| one.cut).collect();
-        let cuts = Cuts {
-            lead: loops(0.0, 0.0)[0].lead,
-            petrol_outside: cut(),
-            petrol_inside: cut(),
-            diesel_outside: cut(),
-            diesel_inside: cut(),
-        };
+        let written = "(
+            // As make_engines.py writes it.
+            lead: 200,
+            petrol_outside: [
+                (cycles: 3, samples_per_cycle: 9000, pulse: [0.951, 1.049]),
+                (cycles: 3, samples_per_cycle: 6000, pulse: [0.951, 1.049]),
+            ],
+            petrol_inside: [
+                (cycles: 4, samples_per_cycle: 9000, pulse: [0.951, 1.049]),
+                (cycles: 4, samples_per_cycle: 6000, pulse: [0.951, 1.049]),
+            ],
+            diesel_outside: [
+                (cycles: 5, samples_per_cycle: 9000, pulse: [0.951, 1.049]),
+                (cycles: 5, samples_per_cycle: 6000, pulse: [0.951, 1.049]),
+            ],
+            diesel_inside: [
+                (cycles: 6, samples_per_cycle: 9000, pulse: [0.951, 1.049]),
+                (cycles: 6, samples_per_cycle: 6000, pulse: [0.951, 1.049]),
+            ],
+        )";
+        let cuts: Cuts = ron::de::from_str(written).unwrap();
         let mut samples = world.resource_mut::<Assets<AudioSample>>();
         // Each is one number all through: which it is.
         let mut made = 0.0;

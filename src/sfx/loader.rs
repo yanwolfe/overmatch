@@ -311,8 +311,12 @@ impl Before {
         let since = TickSpan::of(self.now.remaining_until(armed.now)).secs();
         (self.now, self.left) = (armed.now, left);
 
-        let once = |does, when, level: &Sourced<Amount>| {
-            Beat::from((when, does, level.0, Positive(1.0), Share(1.0)))
+        let once = |does, when, level: &Sourced<Amount>| Beat {
+            when,
+            does,
+            level: level.0.0,
+            speed: 1.0,
+            chance: 1.0,
         };
         let mut were = std::mem::take(&mut self.works);
         let mut heard = Vec::new();
@@ -413,8 +417,8 @@ impl Before {
             Job::Refill => {
                 let way = self.refills.another(&law.refills.0, rng);
                 add(rng, way, law.strays.0.0, share);
-                let (Amount(least), Amount(most)) = law.refill_level.0;
-                let level = rng.range(least, most);
+                let (least, most) = law.refill_level.0;
+                let level = rng.range(least.0, most.0);
                 for beat in &mut beats {
                     beat.level *= level;
                 }
@@ -715,9 +719,14 @@ mod tests {
     #[test]
     fn beats_that_cannot_be_played_are_refused() {
         assert_eq!(law().refused(f32::INFINITY), None);
-        let broken: [(&str, fn(&mut Law)); 3] = [
+        let broken: [(&str, fn(&mut Law)); 8] = [
             ("fetch", |law| law.fetch.0[0].when = 0.0),
+            ("drum", |law| law.drum.0[0].when = 0.0),
             ("bag", |law| law.bag.0[0].when = 1.0),
+            ("refills", |law| law.refills.0[3][0].when = 1.0),
+            ("from_far", |law| law.from_far.0[0].when = 0.0),
+            ("put_back", |law| law.put_back.0[0].when = 0.0),
+            ("into_the_gun", |law| law.into_the_gun.0[1][2].when = 0.0),
             ("not_again_within", |law| {
                 law.refills.0.truncate(law.not_again_within.0)
             }),

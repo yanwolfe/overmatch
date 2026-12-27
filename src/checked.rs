@@ -5,20 +5,20 @@
 use bevy::math::{Vec2, Vec3};
 use serde::Deserialize;
 
-/// A number that is checked as it is read.
+/// The unit beside each number keeps its making to this file, so one in play has been checked.
 macro_rules! checked {
     ($($(#[$doc:meta])* $name:ident: $holds:expr, $must:literal;)+) => {$(
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
         #[serde(try_from = "f32")]
-        pub(crate) struct $name(pub(crate) f32);
+        pub(crate) struct $name(pub(crate) f32, ());
 
         impl TryFrom<f32> for $name {
             type Error = &'static str;
 
             fn try_from(number: f32) -> Result<Self, Self::Error> {
                 let holds: fn(f32) -> bool = $holds;
-                holds(number).then_some(Self(number)).ok_or($must)
+                holds(number).then_some(Self(number, ())).ok_or($must)
             }
         }
     )+};
@@ -26,24 +26,27 @@ macro_rules! checked {
 
 checked! {
     Finite: f32::is_finite, "must be finite";
-    /// A size, a rate or an amount of light.
     Positive: |number| number.is_finite() && number > 0.0, "must be finite and above zero";
-    /// As much as there is, down to nothing.
     Amount: |number| number.is_finite() && number >= 0.0, "must be finite and 0 or more";
-    /// Nothing, a part or the whole.
     Share: |number| (0.0..=1.0).contains(&number), "a share is from 0 to 1";
     /// A part of a whole, and never all of it.
     Part: |number| (0.0..1.0).contains(&number), "a part is 0 or more, and under 1";
 }
 
-/// A size across and one along.
+/// A number of a test's own.
+#[cfg(test)]
+pub(crate) fn checked<T: TryFrom<f32, Error = &'static str>>(number: f32) -> T {
+    number.try_into().unwrap()
+}
+
+/// Two numbers above zero.
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(from = "(Positive, Positive)")]
-pub(crate) struct Sizes(pub(crate) Vec2);
+pub(crate) struct Positives(pub(crate) Vec2, ());
 
-impl From<(Positive, Positive)> for Sizes {
-    fn from((across, along): (Positive, Positive)) -> Self {
-        Self(Vec2::new(across.0, along.0))
+impl From<(Positive, Positive)> for Positives {
+    fn from((one, other): (Positive, Positive)) -> Self {
+        Self(Vec2::new(one.0, other.0), ())
     }
 }
 
@@ -52,6 +55,7 @@ impl From<(Positive, Positive)> for Sizes {
 pub(crate) struct Span {
     pub(crate) low: f32,
     pub(crate) high: f32,
+    _checked: (),
 }
 
 impl TryFrom<(f32, f32)> for Span {
@@ -59,7 +63,11 @@ impl TryFrom<(f32, f32)> for Span {
 
     fn try_from((low, high): (f32, f32)) -> Result<Self, Self::Error> {
         (low.is_finite() && high.is_finite() && low < high)
-            .then_some(Self { low, high })
+            .then_some(Self {
+                low,
+                high,
+                _checked: (),
+            })
             .ok_or("a span is two finite numbers, the lower first")
     }
 }
@@ -67,7 +75,7 @@ impl TryFrom<(f32, f32)> for Span {
 /// Light of a colour, linear Rec.709.
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(try_from = "(f32, f32, f32)")]
-pub(crate) struct Tint(pub(crate) Vec3);
+pub(crate) struct Tint(pub(crate) Vec3, ());
 
 impl TryFrom<(f32, f32, f32)> for Tint {
     type Error = &'static str;
@@ -75,7 +83,7 @@ impl TryFrom<(f32, f32, f32)> for Tint {
     fn try_from((r, g, b): (f32, f32, f32)) -> Result<Self, Self::Error> {
         let light = Vec3::new(r, g, b);
         (light.is_finite() && light.min_element() >= 0.0)
-            .then_some(Self(light))
+            .then_some(Self(light, ()))
             .ok_or("a colour is three finite amounts of light, none below zero")
     }
 }
