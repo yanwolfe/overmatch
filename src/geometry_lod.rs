@@ -39,6 +39,9 @@
 //! `VisibilityRange` slot for the app's lifetime, so per-frame threshold mutation is off the table
 //! by construction.
 //!
+//! The tank this client drives is the exception to distance ([`DrivenTank`]): its two bands are
+//! constants, and they are written when the tank changes hands.
+//!
 //! Shadows inherit observer-based range selection; no shadow-specific derivation exists.
 //!
 //! # Who mounts what
@@ -54,6 +57,7 @@ use std::sync::Arc;
 
 use bevy::asset::AssetId;
 use bevy::camera::visibility::VisibilityRange;
+use bevy::ecs::system::SystemParam;
 use bevy::gltf::{Gltf, GltfMesh, GltfMeshName};
 use bevy::mesh::MeshTag;
 use bevy::prelude::*;
@@ -62,8 +66,25 @@ use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 pub(crate) use certificate::Chain;
 
 use crate::kind::Look;
+use crate::tank::Controlled;
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::view::ViewProfile;
+
+/// The tank this client drives, which draws its near parts at every distance and on every setting:
+/// the follow camera can stand past a far shape's switch, and it is the tank the player looks at
+/// all the time. Both ladders ask here, this one for its bands and `track::link_view` for its belts.
+#[derive(SystemParam)]
+pub(crate) struct DrivenTank<'w, 's> {
+    parents: Query<'w, 's, &'static ChildOf>,
+    driven: Query<'w, 's, (), With<Controlled>>,
+}
+
+impl DrivenTank<'_, '_> {
+    /// Whether `part` hangs under it.
+    pub(crate) fn wears(&self, part: Entity) -> bool {
+        (self.parents.iter_ancestors(part)).any(|ancestor| self.driven.contains(ancestor))
+    }
+}
 
 /// The certificate key of one source primitive: `<meshName>#<primitiveIndex>`.
 pub(crate) fn chain_key(mesh: &str, primitive: usize) -> String {
@@ -80,8 +101,13 @@ pub(crate) struct GeometryLodLevel {
 }
 
 impl GeometryLodLevel {
-    /// The range this level owns under `view`.
-    fn band(&self, view: ViewProfile) -> VisibilityRange {
+    /// The range this level owns under `view`. On the tank this client drives ([`DrivenTank`]) the
+    /// source owns every distance and a rung none.
+    fn band(&self, view: ViewProfile, driven: bool) -> VisibilityRange {
+        if driven {
+            let start = if self.level == 0 { 0.0 } else { f32::INFINITY };
+            return VisibilityRange::abrupt(start, f32::INFINITY);
+        }
         (self.chain.chain.bands(view).into_iter().nth(self.level))
             .expect("a level is the source or one of its chain's rungs (attach_rungs)")
     }
@@ -118,8 +144,9 @@ impl PartialEq for GeometryLodLevel {
 }
 
 /// What a mesh drawn over a scene primitive takes from it, with `clone_components`, to be drawn at
-/// that primitive's level of detail and no other: [`adapt_bands`] moves both bands alike. A
-/// primitive at source detail has neither, and draws at every distance.
+/// that primitive's level of detail and no other: the copy hangs under the same tank, so
+/// [`adapt_bands`] moves both bands alike. A primitive at source detail has neither, and draws at
+/// every distance.
 pub(crate) type LodBand = (GeometryLodLevel, VisibilityRange);
 
 /// This scene primitive has been through the chain scan. Primitives the certificate does not name
@@ -168,7 +195,13 @@ pub(crate) fn plugin(app: &mut App) {
             ),
             compose_view_profile.run_if(resource_exists::<crate::view::ViewFacts>),
             adapt_bands
-                .run_if(resource_exists_and_changed::<ViewProfile>)
+                .run_if(
+                    resource_exists::<ViewProfile>.and_then(
+                        resource_changed::<ViewProfile>
+                            .or_else(any_match_filter::<Added<Controlled>>)
+                            .or_else(any_component_removed::<Controlled>),
+                    ),
+                )
                 .after(compose_view_profile),
         )
             .chain()
@@ -341,6 +374,7 @@ fn attach_rungs(
     >,
     parents: Query<&ChildOf>,
     source_detail: Query<(), With<SourceDetail>>,
+    driven: DrivenTank,
 ) {
     for (entity, joined, standard, surface, tag, name) in &fresh {
         let mut primitive = commands.entity(entity);
@@ -370,12 +404,13 @@ fn attach_rungs(
                 chain.key(),
             ),
         };
+        let driven = driven.wears(entity);
         let level = |level| {
             let level = GeometryLodLevel {
                 chain: Arc::clone(chain),
                 level,
             };
-            let band = level.band(*view);
+            let band = level.band(*view, driven);
             (level, band)
         };
         primitive.insert(level(0));
@@ -446,18 +481,19 @@ pub(crate) fn compose_view_profile(
     );
 }
 
-/// Rewrite every band on a profile move. THE ONE WRITER, apart from the bind and a [`LodBand`] as
-/// it is taken.
+/// Rewrite the bands when the profile moves or the driven tank changes hands. THE ONE WRITER, apart
+/// from the bind and a [`LodBand`] as it is taken.
 ///
 /// `GeometryLodLevel` is exactly the set of entities bevy selects for. A track belt carries none:
 /// its rung is a fact it owns and rewrites (`track::link_view`), and a band on it would be a second
 /// writer of it.
 fn adapt_bands(
     view: Res<ViewProfile>,
-    mut levels: Query<(&GeometryLodLevel, &mut VisibilityRange)>,
+    driven: DrivenTank,
+    mut levels: Query<(Entity, &GeometryLodLevel, &mut VisibilityRange)>,
 ) {
-    for (level, mut range) in &mut levels {
-        *range = level.band(*view);
+    for (entity, level, mut range) in &mut levels {
+        range.set_if_neq(level.band(*view, driven.wears(entity)));
     }
 }
 
@@ -477,7 +513,8 @@ mod tests {
             ViewProfile::of(facts, 1.0)
         };
         let levels = GeometryLodLevel::fixture();
-        let at = |height_px| levels.each_ref().map(|level| level.band(view(height_px)));
+        let band = |level: &GeometryLodLevel, height_px| level.band(view(height_px), false);
+        let at = |height_px| levels.each_ref().map(|level| band(level, height_px));
         let (before, after) = (at(1080.0), at(2160.0));
         assert!(before != after, "the view moves the switch");
         let mut world = World::new();
@@ -495,6 +532,73 @@ mod tests {
                 assert!(held == Some(band), "level {level}");
             }
         }
+    }
+
+    /// The tank this client drives draws its source from any distance, every other tank by distance,
+    /// and the rule goes with the driving; a player relies on it ([`DrivenTank`]). Mutants: a bind
+    /// that asks the distance alone, and a tank that is taken, handed over or given up with no new
+    /// bands before the view next moves.
+    #[test]
+    fn the_driven_tank_draws_its_source_at_every_distance_and_no_other_does() {
+        let mut app = App::new();
+        app.add_plugins(plugin);
+        let facts = ViewFacts::new(1.0, 1080.0).expect("a measured view");
+        let view = ViewProfile::of(facts, 1.0);
+        app.insert_resource(view);
+        let [source, _] = GeometryLodLevel::fixture();
+        let switch = source.chain().chain().switches(view)[0];
+        let tanks = [(); 2].map(|()| app.world_mut().spawn_empty().id());
+        for driven in [None, Some(0), Some(1), None] {
+            for (index, &tank) in tanks.iter().enumerate() {
+                let mut tank = app.world_mut().entity_mut(tank);
+                if driven == Some(index) {
+                    tank.insert(Controlled);
+                } else {
+                    tank.remove::<Controlled>();
+                }
+            }
+            app.update();
+            // A part whose scene lands while the tank is already driven, or not.
+            for &tank in &tanks {
+                app.world_mut().spawn((
+                    GltfMeshName("part".to_owned()),
+                    JoinedChain(Arc::clone(&source.chain)),
+                    MeshMaterial3d::<StandardMaterial>::default(),
+                    ChildOf(tank),
+                ));
+            }
+            app.update();
+            for (index, &tank) in tanks.iter().enumerate() {
+                for part in children(app.world(), tank) {
+                    for (distance, by_distance) in [(0.0, 0), (switch, 1), (switch * 100.0, 1)] {
+                        let own = driven == Some(index);
+                        assert_eq!(
+                            drawn(app.world(), part, distance),
+                            [if own { 0 } else { by_distance }],
+                            "tank {index} at {distance} m, driven: {driven:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn children(world: &World, of: Entity) -> Vec<Entity> {
+        world.get::<Children>(of).expect("it has some").to_vec()
+    }
+
+    /// The levels of a bound `part` that draw `distance` metres from the eye.
+    fn drawn(world: &World, part: Entity, distance: f32) -> Vec<usize> {
+        let mut levels = children(world, part);
+        levels.insert(0, part);
+        levels.retain(|&level| {
+            let band = world.get::<VisibilityRange>(level);
+            band.expect("a band").is_visible_at_all(distance)
+        });
+        let level = |entity| world.get::<GeometryLodLevel>(entity);
+        (levels.into_iter())
+            .map(|entity| level(entity).expect("a level").level)
+            .collect()
     }
 
     /// EVERY RUNG MESH RECORD SHIPS TANGENTS.

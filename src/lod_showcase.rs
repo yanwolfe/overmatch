@@ -68,9 +68,8 @@ pub(crate) struct ShowcaseTank {
     /// [`Quat::IDENTITY`] here because the hull's longitudinal axis is its local Z and the sight
     /// line is X.
     pub(crate) yaw: Quat,
-    /// Which rung to pin this tank's belts to, or `None` for the player (whose belts select
-    /// normally — the player is the control, and its track is what the ladder does when nobody is
-    /// interfering).
+    /// Which rung to pin this tank's belts to, or `None` for the player, whose belts draw the
+    /// authored shoe at every distance ([`crate::geometry_lod::DrivenTank`]).
     pub(crate) clamp: Option<usize>,
     pub(crate) name: String,
     pub(crate) controlled: bool,

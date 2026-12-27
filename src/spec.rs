@@ -1449,9 +1449,9 @@ pub struct TankSpec {
     pub servos: HashMap<String, ServoSpec>,
     /// **Declared armour** keyed by model node name — the only nodes that are ballistic volumes,
     /// each as main armour, external armour or a component with its facets (design §12). A node
-    /// wearing a registry substance and not keyed here is plain view geometry; a node keyed here
-    /// wears registry substances only, and bind refuses a key naming no ballistic volume, since an
-    /// entry the march never meets is an authoring error.
+    /// not keyed here may wear a decor substance alone ([`crate::substances::HardSubstance::decor`]);
+    /// a node keyed here wears registry substances only, and bind refuses a key naming no ballistic
+    /// volume, since an entry the march never meets is an authoring error.
     #[serde(deserialize_with = "unique_volumes")]
     pub volumes: HashMap<String, VolumeSpec>,
     /// Collision-proxy nodes (convex hull, Vehicle layer), by node name, each with its substance.

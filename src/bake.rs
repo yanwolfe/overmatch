@@ -27,7 +27,8 @@ mod report;
 use report::sorted;
 pub use report::{Check, Finding, Severity, Stage, Subject, has_error, render};
 
-/// L2 consumer laws refuse sim construction; each row therefore has Error severity.
+/// L2 consumer laws refuse sim construction, so each row has Error severity but [`L2_DECOR`], which
+/// is a list for the author.
 static L2_SPEC: Check = Check {
     id: "L2.SPEC",
     stage: Stage::Consumer,
@@ -57,6 +58,19 @@ static L2_WITNESS_ROLE: Check = Check {
     severity: Severity::Error,
     law: "a volume declared crew wears only witness substances, and a witness substance is worn \
           only by a volume declared crew (ADR-0040)",
+};
+static L2_UNDECLARED_SUBSTANCE: Check = Check {
+    id: "L2.UNDECLARED_SUBSTANCE",
+    stage: Stage::Consumer,
+    severity: Severity::Error,
+    law: "a node that is neither a volume nor a collision proxy wears no substance but one the \
+          registry calls decor: rounds pass through it while it is drawn",
+};
+static L2_DECOR: Check = Check {
+    id: "L2.DECOR",
+    stage: Stage::Consumer,
+    severity: Severity::Info,
+    law: "rounds pass through every part the sheet declares no volume",
 };
 static L2_COMPONENT_SUBSTANCE: Check = Check {
     id: "L2.COMPONENT_SUBSTANCE",
@@ -308,9 +322,9 @@ pub(crate) struct TankGeometry {
     pub collision_proxies: Vec<usize>,
     /// Every declared armour node (the keys of [`TankSpec::volumes`]): MEMBERSHIP IS THE DECLARATION,
     /// never the material. A node is here iff the sheet names it, and a named node wears registry
-    /// substances only. A node that wears one without being named is view geometry and holds no
-    /// substance primitive. Name-sorted, so spawn order is deterministic without depending on the
-    /// glTF node order.
+    /// substances only. A drawn node that wears one without being named is decor and holds no
+    /// substance primitive, or the bake refuses it. Name-sorted, so spawn order is deterministic
+    /// without depending on the glTF node order.
     pub ballistic_volumes: Vec<usize>,
 }
 
@@ -375,6 +389,7 @@ impl TankBlueprint {
             spec,
             geometry,
             transmission,
+            notes: _,
         } = asset;
         // DERIVED from the mark wire's unsigned part index and signed millimetre coordinates.
         assert!(
@@ -412,9 +427,8 @@ impl TankBlueprint {
 ///
 /// * **Ballistic volumes — DECLARED.** A node marches iff the sheet names it
 ///   (a key of [`TankSpec::volumes`]). Every primitive of a declared node wears a registry
-///   substance, whose resistance the walk reads; a registry material on an undeclared node is view
-///   geometry and captures nothing. Nothing is parsed out
-///   of a node name.
+///   substance, whose resistance the walk reads. An undeclared node captures nothing: a substance
+///   on it is decor or refused ([`MeshCapture::undeclared`]). Nothing is parsed out of a node name.
 /// * **Collision proxies — DECLARED.** The `colliders` list in `<tank>.tank.ron`, never a suffix,
 ///   names them. Every primitive is captured as a hull source, not a substance.
 ///
@@ -847,6 +861,8 @@ pub(crate) struct CertifiedAsset {
     pub spec: TankSpec,
     pub geometry: TankGeometry,
     pub transmission: TransmissionParams,
+    /// What the report tells the author of a pair that passed.
+    pub notes: Vec<Finding>,
 }
 
 #[cfg(test)]
@@ -862,6 +878,7 @@ impl CertifiedAsset {
             spec,
             geometry,
             transmission,
+            notes: Vec::new(),
         }
     }
 }
@@ -896,11 +913,12 @@ pub(crate) fn certify_sheet(
     registry: &SubstanceRegistry,
 ) -> Result<CertifiedAsset, Vec<Finding>> {
     let transmission = admit_sheet(&spec, glb)?;
-    let geometry = capture_tank_geometry(glb, &spec, registry)?;
+    let (geometry, notes) = capture_tank_geometry(glb, &spec, registry)?;
     Ok(CertifiedAsset {
         spec,
         geometry,
         transmission,
+        notes,
     })
 }
 
@@ -946,7 +964,7 @@ fn spec_subject_for(glb: &Path) -> Subject {
     }
 }
 
-/// Verify one asset pair and return the whole report, in order. Empty means certified.
+/// Verify one asset pair and return the whole report, in order. Certified unless [`has_error`].
 ///
 /// The pair is named by the model alone: the spec sheet is its sibling `<id>.tank.ron`.
 pub fn verify_asset(glb: &Path, registry: Option<&Path>) -> Vec<Finding> {
@@ -972,7 +990,7 @@ fn verify_asset_in_policy(glb: &Path, registry: Option<&Path>) -> Vec<Finding> {
         }
     };
     match certify_asset(glb, &spec_ron, &registry) {
-        Ok(_) => Vec::new(),
+        Ok(asset) => asset.notes,
         Err(findings) => findings,
     }
 }
@@ -1048,12 +1066,12 @@ fn admit_sheet(spec: &TankSpec, path: &Path) -> Result<TransmissionParams, Vec<F
 }
 
 /// Capture an admitted sheet's geometry from the glb, using only `gltf`, independent of app state,
-/// for both runtime and offline compilation.
+/// for both runtime and offline compilation. Beside it, [`CertifiedAsset::notes`].
 fn capture_tank_geometry(
     path: &Path,
     spec: &TankSpec,
     registry: &SubstanceRegistry,
-) -> Result<TankGeometry, Vec<Finding>> {
+) -> Result<(TankGeometry, Vec<Finding>), Vec<Finding>> {
     let refused = |evidence: String, repair: &str| {
         vec![Finding::new(
             &L2_DOCUMENT,
@@ -1127,6 +1145,7 @@ fn capture_tank_geometry(
     let mut by_name: HashMap<String, usize> = HashMap::new();
     by_name.insert(nodes[0].name.clone(), 0);
     let mut findings: Vec<Finding> = Vec::new();
+    let mut decor: BTreeSet<String> = BTreeSet::new();
 
     // Depth-first traversal mirrors the loader's spawn recursion.
     let mut stack: Vec<(gltf::Node, usize)> = scene.nodes().map(|n| (n, 0usize)).collect();
@@ -1159,7 +1178,13 @@ fn capture_tank_geometry(
         let root_scale = nodes[parent].root_scale * transform.scale;
 
         let primitives = match node.mesh() {
-            Some(mesh) => capture.primitives(&mesh, &name, root_scale, &mut findings),
+            Some(mesh) if capture.declares(&name) => {
+                capture.primitives(&mesh, &name, root_scale, &mut findings)
+            }
+            Some(mesh) => {
+                capture.undeclared(&mesh, &name, &mut decor, &mut findings);
+                Vec::new()
+            }
             None => Vec::new(),
         };
 
@@ -1225,7 +1250,23 @@ fn capture_tank_geometry(
     if report::has_error(&findings) {
         return Err(sorted(findings));
     }
-    Ok(geometry)
+    let notes = if decor.is_empty() {
+        Vec::new()
+    } else {
+        let listed: Vec<&str> = decor.iter().map(String::as_str).collect();
+        vec![Finding::new(
+            &L2_DECOR,
+            Subject::document(path),
+            format!(
+                "{} parts wear a substance and are no volume: {}",
+                listed.len(),
+                listed.join(", ")
+            ),
+            "account for each: a part here that should stop a round belongs in the sheet's \
+             `volumes`",
+        )]
+    };
+    Ok((geometry, notes))
 }
 
 /// Playable handles must resolve before spawn, and the Gunner must be able to aim through the
@@ -1308,11 +1349,49 @@ struct MeshCapture<'a> {
 }
 
 impl MeshCapture<'_> {
-    /// The primitives of node `name`'s mesh the sim consumes, in primitive order: for a declared
-    /// armour node every primitive, gated by [`manifold_gate`] at the node's composed
-    /// `root_scale`; for any other node none of its substance primitives (they are view
-    /// geometry), and every primitive of a declared collision proxy. Refusals are appended to `findings`: the node's role-coherence
-    /// refusals first, then each captured primitive's, in primitive order.
+    /// Whether the sheet declares node `name` armour or a collision proxy, so that the sim consumes
+    /// its mesh ([`Self::primitives`]).
+    fn declares(&self, name: &str) -> bool {
+        self.declared_armour.contains(name) || self.declared_colliders.contains(name)
+    }
+
+    /// Check what the mesh of node `name`, which the sheet does not declare, is made of: it joins
+    /// `decor` or is refused by name ([`HardSubstance::decor`]). Ordinary art is neither.
+    ///
+    /// [`HardSubstance::decor`]: crate::substances::HardSubstance::decor
+    fn undeclared(
+        &self,
+        mesh: &gltf::Mesh,
+        name: &str,
+        decor: &mut BTreeSet<String>,
+        findings: &mut Vec<Finding>,
+    ) {
+        let materials: BTreeSet<&str> = mesh
+            .primitives()
+            .filter_map(|primitive| primitive.material().name())
+            .collect();
+        for material in materials {
+            match self.registry.get(material) {
+                Ok(substance) if substance.decor() => {
+                    decor.insert(name.to_owned());
+                }
+                Ok(_) => findings.push(Finding::new(
+                    &L2_UNDECLARED_SUBSTANCE,
+                    Subject::node(name),
+                    format!("wears `{material}` and is not in the sheet's `volumes`"),
+                    "give it a material that is no substance or a decor one (`decor: true` in \
+                     assets/materials/materials.ron), or declare the node in `volumes`",
+                )),
+                // Not a registry key: ordinary art.
+                Err(_) => {}
+            }
+        }
+    }
+
+    /// The primitives of the declared node `name`'s mesh, in primitive order: of armour gated by
+    /// [`manifold_gate`] at the node's composed `root_scale`, of a collision proxy as hull sources.
+    /// Refusals are appended to `findings`: the node's role-coherence refusals first, then each
+    /// captured primitive's, in primitive order.
     fn primitives(
         &self,
         mesh: &gltf::Mesh,
@@ -1358,8 +1437,8 @@ impl MeshCapture<'_> {
                     "declared armour, and {plain} of its primitive(s) wear no registry \
                      substance ({ballistic} do)"
                 ),
-                "give every primitive of the node a registry substance, or drop the node from \
-                 the sheet's `volumes`",
+                "give every primitive of the node a registry substance, or move the art \
+                 primitives to their own node",
             ));
         }
         if is_collider && is_armour {
@@ -1908,7 +1987,7 @@ mod tests {
                 servos: {
                     "BodyYaw": (role: Yaw, drive: Hand(hand_rate: (1.0, Fixture("rate"))), travel: Continuous, requires: []),
                     "SightYaw": (role: Yaw, drive: Hand(hand_rate: (2.0, Fixture("rate"))), travel: Continuous, requires: []),
-                    "SightPitch": (role: Pitch, drive: Hand(hand_rate: (3.0, Fixture("rate"))), travel: Continuous, requires: []),
+                    "SightPitch": (role: Pitch, drive: Hand(hand_rate: (3.0, Fixture("rate"))), travel: Limited(min: -5.0, max: 10.0), requires: []),
                 }, weapons: {
                     "Main": (
                         trigger: Primary,
@@ -2265,7 +2344,7 @@ mod tests {
         for model in &shipped {
             let findings = verify_asset(model, None);
             assert!(
-                findings.is_empty(),
+                !has_error(&findings),
                 "{}: {}",
                 model.display(),
                 render(&findings)
@@ -2430,7 +2509,7 @@ mod tests {
             &["Proxy"],
             &[("Station_L", "Left"), ("Absent", "Right")],
             &[],
-            &["Station_L", "Station_R"],
+            &["Plate", "Station_L", "Station_R"],
         );
         let findings = verify("absent-node", &nodes, &absent);
         assert_eq!(refusals(&findings), ["L2.SPEC"], "{}", render(&findings));
@@ -2748,7 +2827,7 @@ mod tests {
             &["Proxy"],
             &STATIONS,
             &["Proxy"],
-            &["Station_L", "Station_R"],
+            &["Plate", "Station_L", "Station_R"],
         );
         let findings = verify("inert-facet", &nodes, &facets);
         assert_eq!(
@@ -2776,11 +2855,8 @@ mod tests {
                 .holding(solid(material, [0.0, 3.0, 0.0]))
         };
         let declared = |entry: &str| {
-            fixture::spec(&["Proxy"], &STATIONS, &[], &["Station_L", "Station_R"]).replacen(
-                "volumes: {",
-                &format!("volumes: {{\"Seat\": {entry}, "),
-                1,
-            )
+            let (_, spec) = sound_vehicle();
+            spec.replacen("volumes: {", &format!("volumes: {{\"Seat\": {entry}, "), 1)
         };
         let crew = declared("(crew: Driver)");
 
@@ -2810,7 +2886,7 @@ mod tests {
                     &["Proxy"],
                     &STATIONS,
                     &[],
-                    &["Station_L", "Station_R", "Seat"],
+                    &["Plate", "Station_L", "Station_R", "Seat"],
                 ),
                 witness_role,
             ),
@@ -2854,13 +2930,13 @@ mod tests {
             &["Proxy"],
             &STATIONS,
             &["Block"],
-            &["Station_L", "Station_R"],
+            &["Plate", "Station_L", "Station_R"],
         );
         let plate = fixture::spec(
             &["Proxy"],
             &STATIONS,
             &[],
-            &["Station_L", "Station_R", "Block"],
+            &["Plate", "Station_L", "Station_R", "Block"],
         );
 
         for (id, node, spec) in [
@@ -2909,23 +2985,46 @@ mod tests {
         assert_eq!(findings[0].subject.name, "Shield");
     }
 
+    /// L2.UNDECLARED_SUBSTANCE — a part drawn in armour or as a crew box and left out of the sheet
+    /// is refused by name; a round would pass through it unseen. The mutant takes it for decor.
+    #[test]
+    fn a_part_in_armour_or_a_crew_box_the_sheet_leaves_out_is_refused() {
+        let (_, spec) = sound_vehicle();
+        for material in [SUBSTANCE, "Flesh"] {
+            let left_out = Node::new("Left_Out")
+                .child_of("Hull")
+                .holding(solid(material, [0.0, 3.0, 0.0]));
+            let findings = verify("left-out", &sound_vehicle_with(left_out), &spec);
+            let report = render(&findings);
+            assert_eq!(refusals(&findings), ["L2.UNDECLARED_SUBSTANCE"], "{report}");
+            assert_eq!(findings[0].subject.name, "Left_Out");
+            assert!(report.contains(material), "{report}");
+        }
+    }
+
     /// Armour membership is the sheet's declaration, never a material. Invariant: an undeclared
-    /// node wearing a registry substance is view geometry (no volume, no captured primitive, no
-    /// finding), and a declared node wearing a non-registry material is refused by name. A mutant
-    /// that reads membership off the material makes the first half fail; one that accepts a
-    /// declared node of art makes the second fail. The shadow-proxy and collision-proxy checks
-    /// and the spawn consumers read the same set.
+    /// node wearing a decor substance is view geometry (no volume, no captured primitive), listed
+    /// for the author by `L2.DECOR`, and a declared node wearing a non-registry material is refused
+    /// by name. A mutant that reads membership off the material makes the first half fail; one that
+    /// accepts a declared node of art makes the second fail. The shadow-proxy and collision-proxy
+    /// checks and the spawn consumers read the same set.
     #[test]
     fn armour_is_what_the_sheet_declares_not_what_a_material_implies() {
+        let registry = SubstanceRegistry::shipped();
+        let decor = registry
+            .keys()
+            .into_iter()
+            .find(|name| registry.get(name).is_ok_and(|s| s.decor()))
+            .expect("the shipped registry names a decor substance");
         let (mut nodes, spec) = sound_vehicle();
         nodes.push(
             Node::new("Decor")
                 .child_of("Hull")
-                .holding(solid(SUBSTANCE, [0.0, 3.0, 0.0])),
+                .holding(solid(decor, [0.0, 3.0, 0.0])),
         );
         let asset = fixture::write("undeclared-decor", &nodes, &spec);
-        let certified = certify_asset(&asset.glb, &spec, &SubstanceRegistry::shipped())
-            .expect("an undeclared registry-material node certifies");
+        let certified = certify_asset(&asset.glb, &spec, &registry)
+            .expect("an undeclared decor node certifies");
         let geometry = &certified.geometry;
         assert!(!geometry.is_ballistic("Decor"), "undeclared is no volume");
         let decor = &geometry.nodes[geometry.by_name["Decor"]];
@@ -2934,6 +3033,11 @@ mod tests {
             "an undeclared node's substance primitives are not captured"
         );
         assert!(geometry.is_ballistic("Plate"), "declared is a volume");
+        // The report the door prints, not the certified asset alone: the author reads it there.
+        let printed = verify("undeclared-decor-printed", &nodes, &spec);
+        assert_eq!(refusals(&printed), ["L2.DECOR"], "{}", render(&printed));
+        assert!(!has_error(&printed), "a list fails no build");
+        assert!(printed[0].evidence.contains("Decor"));
 
         let (mut nodes, spec) = sound_vehicle();
         nodes[1] = Node::new("Plate")
