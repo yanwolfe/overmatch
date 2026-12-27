@@ -124,16 +124,16 @@ pub fn cast_shapes_heightfield_shape<D: ?Sized + QueryDispatcher>(
     /*
      * Enlarge the ranges by 1 to account for any movement within one cell.
      */
-    if ray.dir.z > 0.0 {
-        curr_range_i.end += 1;
-    } else if ray.dir.z < 0.0 {
+    // OVERMATCH PATCH: at both ends. The ranges move on as the center enters a cell, while the shape
+    // still lies over the line of cells behind it.
+    if ray.dir.z != 0.0 {
         curr_range_i.start -= 1;
+        curr_range_i.end += 1;
     }
 
-    if ray.dir.x > 0.0 {
-        curr_range_j.end += 1;
-    } else if ray.dir.x < 0.0 {
+    if ray.dir.x != 0.0 {
         curr_range_j.start -= 1;
+        curr_range_j.end += 1;
     }
 
     /*
@@ -167,7 +167,8 @@ pub fn cast_shapes_heightfield_shape<D: ?Sized + QueryDispatcher>(
         }
     }
 
-    if ray.dir.y == 0.0 {
+    // OVERMATCH PATCH: a level motion leaves the cells it starts over too; only a vertical one stays.
+    if ray.dir.x == 0.0 && ray.dir.z == 0.0 {
         return Ok(best_hit);
     }
 
@@ -203,11 +204,13 @@ pub fn cast_shapes_heightfield_shape<D: ?Sized + QueryDispatcher>(
             break;
         }
 
-        if toi_x >= 0.0 && toi_x <= toi_z {
+        // OVERMATCH PATCH: a crossing rounded to just before the start is one all the same; without it
+        // a center that starts on a line never leaves its cell.
+        if toi_x <= toi_z {
             cell.1 += ray.dir.x.signum() as isize;
         }
 
-        if toi_z >= 0.0 && toi_z <= toi_x {
+        if toi_z <= toi_x {
             cell.0 += ray.dir.z.signum() as isize;
         }
 
@@ -221,14 +224,16 @@ pub fn cast_shapes_heightfield_shape<D: ?Sized + QueryDispatcher>(
         curr_range_j.start += cell_diff.1;
         curr_range_j.end += cell_diff.1;
 
+        // OVERMATCH PATCH: the ranges are half-open, so the line entered going up is the one before
+        // `end`.
         let new_line_i = if cell_diff.0 > 0 {
-            curr_range_i.end
+            curr_range_i.end - 1
         } else {
             curr_range_i.start
         };
 
         let new_line_j = if cell_diff.1 > 0 {
-            curr_range_j.end
+            curr_range_j.end - 1
         } else {
             curr_range_j.start
         };
@@ -236,7 +241,13 @@ pub fn cast_shapes_heightfield_shape<D: ?Sized + QueryDispatcher>(
         let ignore_line_i = new_line_i < 0 || new_line_i >= ncells_i as isize;
         let ignore_line_j = new_line_j < 0 || new_line_j >= ncells_j as isize;
 
-        if ignore_line_i && ignore_line_j {
+        // OVERMATCH PATCH: done once the shape has left the field on one side. The line of an axis it
+        // does not move along stays inside for good.
+        if (ray.dir.z > 0.0 && curr_range_i.start >= ncells_i as isize)
+            || (ray.dir.z < 0.0 && curr_range_i.end <= 0)
+            || (ray.dir.x > 0.0 && curr_range_j.start >= ncells_j as isize)
+            || (ray.dir.x < 0.0 && curr_range_j.end <= 0)
+        {
             break;
         }
 
