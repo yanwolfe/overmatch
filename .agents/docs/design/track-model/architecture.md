@@ -1645,17 +1645,17 @@ track: (
   turns the same way at either end; the drive end only decides where the drawn loop starts, because
   belt phase zero seats a pin at the sprocket's end of the return run, the one point of its wrap
   that suspension travel does not move.
-- **A road wheel swings on its arm** (#508). The sheet names the arm's node, whose origin is the
-  pivot; the wheel's own node gives the arm's length and its angle at rest. The state stays the
-  axle's height over rest, because springs, stops and the contact band are heights, and
-  `track::circles::SwingArm::moved` alone turns a height into a place, for the sim's poses and the
-  drawn wheel alike; the drawn arm turns about its pivot to the same place, and the drawn wheel rolls
-  on the belt it swings along. Refused before play: an arm that ends inside its springs' travel, a
-  wheel or an arm hung under another moving part, and neighbours, an end wheel included, that come
-  level fore and aft in the travel, since the belly walk needs its circles in order. `track::rig_geom::Ride` is a
-  suspension that passed; whatever poses a wheel asks for one, and the sandbox's sliders stop where
-  it does. The support law has no wheel to swing: its loop is the rest loop, its travel keyed to
-  where the axles rest.
+- **A road wheel swings on its arm** (#508). The sheet names the arm's node, whose origin is
+  the pivot; the wheel's own node gives the arm's length and its angle at rest. The state stays
+  the axle's height over rest, because springs, stops and the contact band are heights, and
+  `track::circles::SwingArm::moved` alone turns a height into a place, for the sim's poses and
+  the drawn wheel alike; the drawn arm turns about its pivot to the same place, and the drawn
+  wheel rolls on the belt it swings along. Refused before play: an arm that ends inside its
+  springs' travel, a wheel or an arm hung under another moving part, and neighbours, an end
+  wheel included, that come level fore and aft in the travel, since the belly walk needs its
+  circles in order. `track::rig_geom::Ride` is a suspension that passed; whatever poses a wheel
+  asks for one, and the sandbox's sliders stop where it does. The support law has no wheel to
+  swing: its loop is the rest loop, its travel keyed to where the axles rest.
 - **The drawn wheel reads its ground in columns fixed to the hull** (`track::wheels`), over the whole
   width its lower arc sweeps. Each column forbids the heights at which the arc covers it and stands
   in it, and the wheel eases to the highest forbidden one; on an arm that carried it straight up that

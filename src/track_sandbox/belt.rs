@@ -40,8 +40,8 @@ use crate::track::transmission::{self, TransmissionInput};
 use crate::track::wheels::{wheel_lift_step, wheel_lift_target};
 use crate::track::wrap;
 
-/// The sandbox's terrain resource: the track core's [`BlockField`](crate::track::oracle::BlockField), probed at
-/// [`PROBE_REACH`](crate::track::contact::forces::PROBE_REACH) by every call site.
+/// The sandbox's terrain resource, the track core's
+/// [`BlockField`](crate::track::oracle::BlockField).
 pub(super) use crate::track::terrain::TrackField as TerrainField;
 
 /// The rig's drivetrain step, open from its opening to its commit inside one physics step, and the

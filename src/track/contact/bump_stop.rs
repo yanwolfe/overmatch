@@ -1,8 +1,9 @@
 //! Rigid track contacts in the game's tank driving physics (game state only).
 //!
-//! [`TrackColliders`] caches body-local shapes from the running gear. [`spawn_track_colliders`] attaches them synchronously with every simulated game or sandbox body:
-//! a full-width compression stop per side on [`Layer::Vehicle`], and thin slices at the true shoe
-//! faces on [`Layer::TrackSide`]. The slices extend the stop to the rest belt's outer surface;
+//! [`TrackColliders`] caches body-local shapes from the running gear. [`spawn_track_colliders`]
+//! attaches them synchronously with every simulated game or sandbox body: a full-width compression
+//! stop per side on [`Layer::Vehicle`], and thin slices at the true shoe faces on
+//! [`Layer::TrackSide`]. The slices extend the stop to the rest belt's outer surface;
 //! their thickness lies entirely inside the shoe width. Only their lateral planes meet bodies;
 //! the contact hook removes their radial contacts. Each side also hangs its run face
 //! (`run_face`). Every face carries the belt's surface speed, and the solver's friction impulses

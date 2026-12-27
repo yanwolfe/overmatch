@@ -476,8 +476,9 @@ fn each_wheel_is_drawn_on_its_own_arm(world: &World, tank: Entity, kind: &Kind) 
 
 /// EACH TANK IS DRAWN FROM ITS OWN KIND'S FILES, with two kinds in one client's world: its scene,
 /// the shoes its belts repeat, its levels of detail and its paint, and its wheels on the arms its own
-/// sheet gives them. The player tells one tank from another by them. Mutant: a view resource that holds one tank's, or a cache keyed by what two
-/// kinds share. What two kinds of one link count would share is held by
+/// sheet gives them. The player tells one tank from another by them. Mutant: a view resource that
+/// holds one tank's, or a cache keyed by what two kinds share. What two kinds of one link count would
+/// share is held by
 /// `track::belt_draw::tests::two_shoes_of_one_count_share_no_mesh_material_or_eviction`: the
 /// shipped counts differ.
 #[test]
