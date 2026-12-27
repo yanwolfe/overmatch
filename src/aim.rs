@@ -38,7 +38,7 @@ pub(crate) static AIM_LIMIT: LazyLock<f32> =
 /// every tank's armour volumes from its armour set posed live ([`LiveArmour`]), so the signs predict
 /// the shell's truth, tanks included. `own` tank's set is excluded: every aim ray legitimately
 /// starts inside or behind its armour (the optic resolve at the lens inside the mantlet, the
-/// third-person pick behind own turret, the bore ray at the muzzle inside the barrel's
+/// third-person pick behind own turret, the round's way from the muzzle inside the barrel's
 /// exposed-component volume), and a self-hit would weld the aim to the tank itself. Falls back to
 /// `max` on a miss (sky / above the horizon); the CAST itself is clamped to
 /// [`crate::world::VIEW_CAST_MAX_M`] — nothing exists between the world diagonal and [`MAX_RANGE`]
