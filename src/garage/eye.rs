@@ -159,7 +159,7 @@ fn open(eye: Res<Eye>, settings: Res<Settings>, bounced: Res<Bounced>, mut comma
         IsDefaultUiCamera,
         CameraProfile::Garage,
         Exposure {
-            ev100: room.exposure_ev100.0,
+            ev100: room.exposure_ev100.0.0,
         },
         CURVE,
         Projection::Perspective(PerspectiveProjection::default()), // `fit` sets its field.

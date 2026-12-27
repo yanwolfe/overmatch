@@ -5,13 +5,15 @@ They come from the private art repository, at the commit the register (assets/sf
 to it. Most may ship inside the game and must never be passed on as sounds: neither the pack nor a clip may go into git, a
 cache, or an artifact of its own.
 
-The pack: a line "<name> <bytes>" for each clip in name order, an empty line, then the clips end to end. The same clips
-give the same bytes, so the register's sha256 names exactly one pack. src/sfx/clips.rs reads it.
+The pack: a line "<name> <bytes>" for each clip and for `engines.ron`, how the engines' clips were cut, in name order; an
+empty line; then all of them end to end. The same files give the same bytes, so the register's sha256 names exactly one
+pack. src/sfx/clips.rs reads it.
 """
 import hashlib, os, pathlib, re, subprocess, sys, tempfile
 
 ART = "git@github.com:yanwolfe/overmatch-art.git"
 CLIPS = "sound/clips"
+CUTS = "engines.ron"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 REGISTER = ROOT / "assets/sfx/clips.ron"
 PACK = ROOT / "assets/sound.pack"
@@ -49,8 +51,10 @@ def packed(folder):
     ]:
         if names:
             sys.exit(f"{REGISTER}: clips that {wrong}: {', '.join(sorted(names))}")
-    index = "".join(f"{name} {len(clip)}\n" for name, clip in sorted(clips.items()))
-    return f"{index}\n".encode() + b"".join(clip for _, clip in sorted(clips.items()))
+    # As text, so that how a checkout ends its lines changes no pack.
+    held = sorted({**clips, CUTS: (folder / CUTS).read_text().encode()}.items())
+    index = "".join(f"{name} {len(file)}\n" for name, file in held)
+    return f"{index}\n".encode() + b"".join(file for _, file in held)
 
 
 def main():

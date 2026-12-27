@@ -24,6 +24,7 @@ use serde::Deserialize;
 
 use super::super::mix::{EngineMix, Pitch, mix};
 use super::super::output::RATE;
+use crate::checked::{Amount, Finite, Positive};
 use crate::sim_tick::SIM_STEP;
 use crate::vfx::ViewRng;
 
@@ -42,13 +43,13 @@ const FASTEST: usize = 2;
 const READ: usize = FASTEST * STEP + 5;
 
 /// How a recording was cut.
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub(in crate::sfx) struct Cut {
     pub cycles: u32,
     pub samples_per_cycle: u32,
     /// How strong the breath is through one cycle, around 1.
-    pub pulse: Vec<f32>,
+    pub pulse: Vec<Finite>,
 }
 
 /// An engine that holds its revs, as recorded.
@@ -88,9 +89,6 @@ impl Recorded {
                 if one.samples() == 0 || cut.pulse.is_empty() {
                     return Some(format!("{side} {n}: it has no cycle, or no pulse"));
                 }
-                if !(cut.pulse.iter()).all(|swell| swell.is_finite()) {
-                    return Some(format!("{side} {n}: its pulse is not all numbers"));
-                }
                 if one.lead < READ {
                     return Some(format!(
                         "{side} {n}: a `lead` of {} samples, where one reading takes {READ}",
@@ -100,7 +98,7 @@ impl Recorded {
                 let (held, needed) = (one.sound.len_frames(), one.samples() + 2 * one.lead);
                 if held != needed as u64 || one.sound.num_channels().get() != 2 {
                     return Some(format!(
-                        "{side} {n}: {held} samples in {} channels, where its facts want {needed} \
+                        "{side} {n}: {held} samples in {} channels, where its cut wants {needed} \
                          in 2",
                         one.sound.num_channels()
                     ));
@@ -139,7 +137,7 @@ impl Make {
     fn sounding(&self, rpm: f32, pitch: &Pitch) -> f32 {
         let Recorded { outside, inside } = &*self.recorded;
         let [highest, highest_inside] = [outside, inside].map(|side| side[side.len() - 1].rpm());
-        let (bend, end) = (pitch.true_to * highest, pitch.reaches * highest);
+        let (bend, end) = (pitch.true_to.0 * highest, pitch.reaches.0 * highest);
         let climb = (end - bend) / (self.governed_rpm - bend).max(end - bend);
         (rpm.min(bend) + (rpm - bend).max(0.0) * climb)
             .min(FASTEST as f32 * highest.min(highest_inside))
@@ -259,7 +257,7 @@ impl Loop {
             let at = (cycle + turns * n as f64).fract() * pulse.len() as f64;
             let near = (at as usize).min(pulse.len() - 1);
             let swell =
-                pulse[near].lerp(pulse[(near + 1) % pulse.len()], (at - near as f64) as f32);
+                (pulse[near].0).lerp(pulse[(near + 1) % pulse.len()].0, (at - near as f64) as f32);
             *out += share * air[n] * 1.0_f32.lerp(swell, swells).max(0.0);
         }
     }
@@ -353,14 +351,14 @@ impl Engine {
     fn new(node: EngineNode, mix: &'static EngineMix) -> Self {
         let make = &node.make;
         let mut rng = ViewRng::seeded(make.seed);
-        let differ = mix.bangs.0.cylinders_differ;
+        let differ = mix.bangs.0.cylinders_differ.0;
         let strength = (0..make.cylinders)
             .map(|_| 1.0 + rng.range(-differ, differ))
             .collect();
         let turned = f64::from(rng.next_f32());
         let notes = std::array::from_fn(|n| {
             let (rings, level) = mix.pipes_ring.0[n];
-            Note::new(make.pipe_hz[n], rings, level)
+            Note::new(make.pipe_hz[n], rings.0, level.0)
         });
         Self {
             rpm: node.rpm,
@@ -389,14 +387,15 @@ impl Engine {
     fn step(&mut self, frames: usize) -> [[f32; STEP]; PORTS] {
         let (mix, make) = (self.mix, &*self.node.make);
         self.rpm += (self.node.rpm - self.rpm) * goes(frames, REVS_FOLLOW_S);
-        self.burn += (self.node.burn - self.burn) * goes(frames, mix.load_follows_s.0);
+        self.burn += (self.node.burn - self.burn) * goes(frames, mix.load_follows_s.0.0);
         let (rpm, burn) = (self.rpm, self.burn);
-        let of_burn = |(none, full): (f32, f32)| none.lerp(full, burn);
+        let of_burn = |(none, full): (Amount, Amount)| none.0.lerp(full.0, burn);
         let share = |(from, to): (f32, f32), at: f32| ((at - from) / (to - from)).clamp(0.0, 1.0);
         let revs = share((make.idle_rpm, make.governed_rpm), rpm);
-        let of_revs = |(idle, governed): (f32, f32)| idle.lerp(governed, revs);
-        let size = (make.peak_torque_nm / mix.torque_nm.0).powf(mix.size_grows.0);
-        let alive = share(mix.dies_between.0, rpm / make.idle_rpm) * size;
+        let of_revs = |(idle, governed): (Amount, Amount)| idle.0.lerp(governed.0, revs);
+        let size = (make.peak_torque_nm / mix.torque_nm.0.0).powf(mix.size_grows.0.0);
+        let (dead, whole) = mix.dies_between.0;
+        let alive = share((dead.0, whole.0), rpm / make.idle_rpm) * size;
 
         let sounding = make.sounding(rpm, &mix.pitch.0);
         // Two turns of the crank to a cycle.
@@ -407,7 +406,7 @@ impl Engine {
             of_burn(notes.level),
             of_burn(notes.bright),
         );
-        let (low, air) = (passes(notes.bright_from_hz), of_burn(breath.level));
+        let (low, air) = (passes(notes.bright_from_hz.0), of_burn(breath.level));
         let loudness = alive * of_revs(mix.revs_level.0);
         let voice = |lows: &mut f32, loops: &[Loop], apart: f64| {
             let span = Span {
@@ -436,19 +435,23 @@ impl Engine {
         };
 
         let (bangs, torn, spits) = (&mix.bangs.0, &mix.torn.0, &mix.spits.0);
-        let grown = |(none, full): (f32, f32), power: f32| none.lerp(full, burn.powf(power));
+        let grown = |(none, full): (Amount, Amount), power: Positive| {
+            none.0.lerp(full.0, burn.powf(power.0))
+        };
         let bang = grown(bangs.level, bangs.grows);
-        let uneven = of_revs(bangs.uneven) * (1.0 + bangs.pulling_strays * burn);
-        let falls = [bangs.fall_s, of_burn(bangs.rise_s)].map(|s| (-1.0 / rate() / s).exp());
-        let tears = grown(torn.level, torn.grows) * if make.silenced { torn.silenced } else { 1.0 };
-        let band = [torn.to_hz, torn.from_hz].map(passes);
-        if burn >= spits.under_burn {
+        let uneven = of_revs(bangs.uneven) * (1.0 + bangs.pulling_strays.0 * burn);
+        let rise_s = bangs.rise_s.0.0.lerp(bangs.rise_s.1.0, burn);
+        let falls = [bangs.fall_s.0, rise_s].map(|s| (-1.0 / rate() / s).exp());
+        let tears =
+            grown(torn.level, torn.grows) * if make.silenced { torn.silenced.0 } else { 1.0 };
+        let band = [torn.to_hz.0, torn.from_hz.0].map(passes);
+        if burn >= spits.under_burn.0 {
             self.unburnt = 1.0;
         } else {
-            self.unburnt *= 1.0 - goes(frames, spits.for_s);
+            self.unburnt *= 1.0 - goes(frames, spits.for_s.0);
         }
-        let spitting = if make.spits && burn < spits.under_burn {
-            spits.chance * self.unburnt
+        let spitting = if make.spits && burn < spits.under_burn.0 {
+            spits.chance.0 * self.unburnt
         } else {
             0.0
         };
@@ -463,7 +466,7 @@ impl Engine {
                 let mut strength =
                     bang * self.strength[cylinder] * (1.0 + self.rng.range(-uneven, uneven));
                 if self.rng.next_f32() < spitting {
-                    strength *= spits.level;
+                    strength *= spits.level.0;
                 }
                 for falling in &mut self.pipes[cylinder % 2].falling {
                     *falling += strength;
@@ -488,7 +491,7 @@ impl Engine {
             if self.node.own {
                 *left += out[0];
                 *right += out[1];
-                *under = (weight * mix.weight_drives.0).tanh() * alive;
+                *under = (weight * mix.weight_drives.0.0).tanh() * alive;
             } else {
                 // As loud together as one in each ear.
                 let both = (out[0] + out[1]) * FRAC_1_SQRT_2;
@@ -503,7 +506,7 @@ impl Engine {
 
     /// The crank is at rest, and what it did last has rung out.
     fn rests(&self) -> bool {
-        self.node.rpm <= 0.0 && self.rpm < self.mix.dies_between.0.0 * self.node.make.idle_rpm
+        self.node.rpm <= 0.0 && self.rpm < self.mix.dies_between.0.0.0 * self.node.make.idle_rpm
     }
 }
 
@@ -539,6 +542,7 @@ pub(super) mod fixture {
     use bevy_seedling::prelude::AudioSample;
 
     use super::*;
+    use crate::checked;
 
     /// The revs of the loops, the last two as far apart as they may be.
     pub(in super::super) const RPM: [f32; 3] = [600.0, 1000.0, 2000.0];
@@ -561,7 +565,7 @@ pub(super) mod fixture {
                 cut: Cut {
                     cycles,
                     samples_per_cycle,
-                    pulse: vec![1.0; 4],
+                    pulse: vec![checked::of(1.0); 4],
                 },
                 lead: LEAD,
                 sound: sound.get(),
@@ -575,6 +579,7 @@ pub(super) mod fixture {
 mod tests {
     use super::fixture::{RPM, loops, loops_of};
     use super::*;
+    use crate::checked;
     use crate::sfx::mix::Mix;
 
     /// An engine of `cylinders` that burns all it can, by the shipped mix but for what `spoil`
@@ -586,7 +591,8 @@ mod tests {
     fn engine_of(tones: [f32; 3], cylinders: usize, rpm: f32, spoil: fn(&mut EngineMix)) -> Engine {
         let mix = Box::leak(Box::new(Mix::shipped()));
         // True as far as there are recordings, whatever the taste.
-        (mix.engine.pitch.0.true_to, mix.engine.pitch.0.reaches) = (1.0, 1.2);
+        (mix.engine.pitch.0.true_to, mix.engine.pitch.0.reaches) =
+            (checked::of(1.0), checked::of(1.2));
         spoil(&mut mix.engine);
         let make = Make {
             recorded: ArcGc::new(Recorded {
@@ -596,7 +602,7 @@ mod tests {
             idle_rpm: RPM[0],
             governed_rpm: 1.5 * RPM[2],
             cylinders,
-            peak_torque_nm: mix.engine.torque_nm.0,
+            peak_torque_nm: mix.engine.torque_nm.0.0,
             pipe_hz: [50.0, 100.0, 200.0],
             silenced: false,
             spits: false,
@@ -612,7 +618,7 @@ mod tests {
     }
 
     fn without_bangs(mix: &mut EngineMix) {
-        mix.bangs.0.level = (0.0, 0.0);
+        mix.bangs.0.level = (checked::of(0.0), checked::of(0.0));
     }
 
     fn heard(engine: &mut Engine, seconds: f32) -> Vec<f32> {
@@ -642,7 +648,8 @@ mod tests {
                 "{periods} periods in {cycles} cycles at {rpm} rpm"
             );
 
-            let alike: fn(&mut EngineMix) = |mix| mix.bangs.0.uneven = (0.0, 0.0);
+            let alike: fn(&mut EngineMix) =
+                |mix| mix.bangs.0.uneven = (checked::of(0.0), checked::of(0.0));
             let sound = heard(&mut engine(0.0, 1, rpm, alike), SECONDS);
             let loud = 0.5 * loudest(&sound);
             // A bang has died away long before the next, a cycle on.
@@ -735,10 +742,10 @@ mod tests {
         }
     }
 
-    /// Recordings that do not fit their facts stop the game while it loads: played, they would click
+    /// Recordings that do not fit their cuts stop the game while it loads: played, they would click
     /// once a cycle, or read past their end.
     #[test]
-    fn recordings_that_do_not_fit_their_facts_are_refused() {
+    fn recordings_that_do_not_fit_their_cuts_are_refused() {
         type Spoil = fn(&mut Vec<Loop>);
         let refused = |spoil: Spoil| {
             let mut inside = loops(0.2, 0.1);
@@ -750,15 +757,12 @@ mod tests {
             .refused()
         };
         assert_eq!(refused(|_| ()), None);
-        let spoiled: [(&str, Spoil); 8] = [
+        let spoiled: [(&str, Spoil); 7] = [
             ("`lead`", |loops| loops[0].lead = 10),
             ("between two loops", |loops| loops.truncate(1)),
             ("inside 2: ", |loops| loops[1].cut.samples_per_cycle += 1),
             ("no cycle", |loops| loops[0].cut.cycles = 0),
             ("no pulse", |loops| loops[0].cut.pulse.clear()),
-            ("not all numbers", |loops| {
-                loops[0].cut.pulse[1] = f32::INFINITY
-            }),
             ("must rise", |loops| loops.swap(0, 1)),
             // The same samples as three times the cycles: an engine three times as fast.
             ("must rise", |loops| {

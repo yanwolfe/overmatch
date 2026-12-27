@@ -41,6 +41,7 @@ mod bitprobe;
 pub use bitprobe::run_bitprobe;
 mod branding;
 mod camera;
+mod checked;
 /// A collider moved onto another rigid body (a launched turret's) drops its contact pairs, so
 /// Avian makes them again naming its new body. Mounted by `damage::plugin`, the only launcher.
 mod collider_rehome;

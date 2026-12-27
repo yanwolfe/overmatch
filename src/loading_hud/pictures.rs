@@ -10,6 +10,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use serde::Deserialize;
 
 use super::look::{self, Srgb};
+use crate::checked::Amount;
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::rounds::{RoundFacts, RoundRegistry};
 
@@ -56,25 +57,10 @@ struct Paints {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Paint {
-    srgb: Srgb,
-    /// The width of the line a part clears along its edge before it is painted.
-    gap: Gap,
-}
-
-/// In the outlines' unit: finite, and zero for no line.
-#[derive(Clone, Copy, Deserialize)]
-#[serde(try_from = "Sourced<f32>")]
-struct Gap(f32);
-
-impl TryFrom<Sourced<f32>> for Gap {
-    type Error = String;
-    fn try_from(Sourced(gap): Sourced<f32>) -> Result<Self, String> {
-        if gap.is_finite() && gap >= 0.0 {
-            Ok(Self(gap))
-        } else {
-            Err(format!("gap: {gap} must be finite and not negative"))
-        }
-    }
+    srgb: Sourced<Srgb>,
+    /// The width of the line a part clears along its edge before it is painted, in the outlines'
+    /// unit; 0 for no line.
+    gap: Sourced<Amount>,
 }
 
 /// A kind of round, cut open.
@@ -179,7 +165,7 @@ pub(crate) fn icon(key: &str, scale: f32) -> (Image, Vec2) {
     let icon = table
         .icon(key)
         .expect("the plugin checks every shipped round that a card shows");
-    (table.drawn(icon, scale), look::get().card.icon_px.0)
+    (table.drawn(icon, scale), look::get().card.icon_px.0.0)
 }
 
 /// What a card is drawn with, painted for one size of pixel.
@@ -197,7 +183,7 @@ pub(super) struct Pictures {
 
 /// The room round a shape for its dark rim, in UI pixels on every side.
 fn rim_room() -> f32 {
-    look::get().rim_px.0.ceil()
+    look::get().rim_px.0.0.ceil()
 }
 
 impl Pictures {
@@ -243,33 +229,33 @@ fn shell_room() -> Vec2 {
 
 /// A mark's picture, in UI pixels.
 pub(super) fn mark_size() -> Vec2 {
-    look::get().card.mark_px.0 + 2.0 * rim_room()
+    look::get().card.mark_px.0.0 + 2.0 * rim_room()
 }
 
 impl RoundIcons {
     fn drawn(&self, icon: &Icon, scale: f32) -> Image {
         let look = &look::get().card;
-        let unit = look.icon_unit_px.0 * scale;
-        let blur = look.icon_shade_px.0 * scale;
-        picture(look.icon_px.0 * scale, |at| {
+        let unit = look.icon_unit_px.0.0 * scale;
+        let blur = look.icon_shade_px.0.0 * scale;
+        picture(look.icon_px.0.0 * scale, |at| {
             let (mut ink, mut nearest) = (Ink::CLEAR, f32::INFINITY);
             for shape in &icon.shapes.0 {
                 let paint = self.paint.of(shape.part);
                 let off = distance(at / unit, &shape.outlines) * unit;
                 nearest = nearest.min(off);
                 ink = ink
-                    .cleared(cover(off - paint.gap.0 * unit / 2.0))
-                    .under(paint.srgb.0, cover(off));
+                    .cleared(cover(off - paint.gap.0.0 * unit / 2.0))
+                    .under(paint.srgb.0.channels(), cover(off));
             }
             // The logistic curve stands in for a blurred edge's: within a hundredth of it.
-            let shade = look.icon_shade.0 / (1.0 + (1.7 * nearest / blur).exp());
+            let shade = look.icon_shade.0.0 / (1.0 + (1.7 * nearest / blur).exp());
             Ink::CLEAR.under(Vec3::ZERO, shade).beneath(ink)
         })
     }
 
     fn ready(&self, full: bool, scale: f32) -> Image {
         let look = look::get();
-        let edge = (!full).then_some((look.edge_px.0, look.empty.0));
+        let edge = (!full).then_some((look.edge_px.0.0, look.empty.0.0));
         shape(shell_room(), &self.ready_shell.0, edge, scale)
     }
 }
@@ -278,8 +264,8 @@ impl RoundIcons {
 fn mark(full: bool, scale: f32) -> Image {
     let look = &look::get().card;
     let corners = [(-0.5, -0.5), (0.5, -0.5), (0.0, 0.5)];
-    let corners = corners.map(|(x, y)| Vec2::new(x, y) * look.mark_px.0);
-    let edge = (!full).then_some((look.mark_edge_px.0, 1.0));
+    let corners = corners.map(|(x, y)| Vec2::new(x, y) * look.mark_px.0.0);
+    let edge = (!full).then_some((look.mark_edge_px.0.0, 1.0));
     shape(mark_size(), &corners, edge, scale)
 }
 
@@ -291,7 +277,7 @@ fn shape(size: Vec2, corners: &[Vec2], edge: Option<(f32, f32)>, scale: f32) -> 
     picture(size * scale, |at| {
         let off = distance(at / scale, [corners]) * scale;
         let along = |width: f32| cover(off.abs() - width * scale / 2.0);
-        let rim = Ink::CLEAR.under(Vec3::ZERO, look.rim.0 * along(2.0 * look.rim_px.0));
+        let rim = Ink::CLEAR.under(Vec3::ZERO, look.rim.0.0 * along(2.0 * look.rim_px.0.0));
         let ink = edge.map_or(cover(off), |(width, tone)| tone * along(width));
         rim.under(white, ink)
     })

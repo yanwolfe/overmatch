@@ -22,8 +22,8 @@ pub(super) struct Studio {
 }
 
 impl Studio {
-    /// The layer as it ships with every shipped kind in the battle, at `volume` percent, heard from
-    /// the world's origin facing -Z. Nobody sits at a test: its recordings are silence.
+    /// The layer as it ships, in a match with every shipped kind, at `volume` percent, heard from the
+    /// world's origin facing -Z. Nobody sits at a test: its recordings are silence.
     pub(super) fn new(volume: u16) -> Self {
         let mut app = App::new();
         app.add_plugins((
@@ -33,6 +33,8 @@ impl Studio {
                 ..default()
             },
             TransformPlugin,
+            bevy::state::app::StatesPlugin,
+            crate::flow::in_match_plugin,
         ))
         .insert_resource(crate::unattended::Unattended)
         .init_resource::<crate::sight::SightMode>()

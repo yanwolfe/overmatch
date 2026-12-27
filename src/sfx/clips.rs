@@ -5,6 +5,7 @@
 //! is missing or another. A run nobody sits at ([`Unattended`]) opens no sound device and needs no
 //! pack: its every clip is silence.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -14,6 +15,7 @@ use bevy_seedling::prelude::AudioSample;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
+use super::engine::Cuts;
 use super::output::RATE;
 use crate::assets::{PresentationLoads, asset_root, require_file};
 use crate::geometry_lod::certificate::sha256;
@@ -22,6 +24,8 @@ use crate::unattended::Unattended;
 use crate::vfx::ViewRng;
 
 const PACK: &str = "sound.pack";
+/// The one file of the pack that is no clip: the [`Cuts`] of the engines' recordings.
+pub(super) const CUTS: &str = "engines.ron";
 const FETCHED: &str = "the game's recordings, which scripts/sound-pack fetches";
 
 /// One `T` for each kind of recording; the register says what each is of.
@@ -146,12 +150,6 @@ fn register() -> &'static Register {
     &REGISTER
 }
 
-/// How many takes each kind has.
-#[cfg(test)]
-pub(super) fn registered_takes() -> Recordings<usize> {
-    register().clips.map(|entry| entry.takes)
-}
-
 /// The takes of one kind, of which none is heard twice running.
 pub(super) struct Takes {
     clips: Vec<Handle<AudioSample>>,
@@ -218,13 +216,17 @@ pub(super) fn load(
         commands.insert_resource(Clips::of(|_| silence.clone()));
         return;
     }
-    let pack = unpacked(&asset_root(), &register().sha256);
+    let mut pack = unpacked(&asset_root(), &register().sha256);
+    let cuts = pack.remove(CUTS).expect(MADE);
+    let cuts: Cuts = ron::de::from_bytes(&cuts)
+        .unwrap_or_else(|error| panic!("{CUTS} of the sound pack: {error}"));
+    commands.insert_resource(cuts);
     commands.insert_resource(required_of(pack, &memory, &server, &mut required));
 }
 
 /// Every take of the register out of `pack`, each of them required before play.
 fn required_of(
-    pack: Vec<(String, Vec<u8>)>,
+    pack: BTreeMap<String, Vec<u8>>,
     memory: &EmbeddedAssetRegistry,
     server: &AssetServer,
     required: &mut PresentationLoads,
@@ -241,9 +243,12 @@ fn required_of(
     })
 }
 
-/// The clips of the pack under `root`, which must have the sha256 `registered`: its script made it,
+const MADE: &str = "scripts/sound-pack writes an index, an empty line, the clips and how the engines' \
+                    were cut";
+
+/// The files of the pack under `root`, which must have the sha256 `registered`: its script made it,
 /// so past that nothing in it can be wrong.
-fn unpacked(root: &Path, registered: &str) -> Vec<(String, Vec<u8>)> {
+fn unpacked(root: &Path, registered: &str) -> BTreeMap<String, Vec<u8>> {
     let pack = require_file(root, PACK, FETCHED);
     let found = sha256(&pack[..]).expect("reading memory does not fail");
     assert!(
@@ -252,16 +257,15 @@ fn unpacked(root: &Path, registered: &str) -> Vec<(String, Vec<u8>)> {
          registers {registered}) — run scripts/sound-pack",
         root.join(PACK).display()
     );
-    let made = "scripts/sound-pack writes an index, an empty line and the clips";
-    let end = (pack.windows(2).position(|pair| pair == b"\n\n")).expect(made);
-    let index = str::from_utf8(&pack[..end]).expect(made);
+    let end = (pack.windows(2).position(|pair| pair == b"\n\n")).expect(MADE);
+    let index = str::from_utf8(&pack[..end]).expect(MADE);
     let mut rest = &pack[end + 2..];
     (index.lines())
         .map(|line| {
-            let (name, bytes) = line.split_once(' ').expect(made);
-            let (clip, after) = rest.split_at(bytes.parse().expect(made));
+            let (name, bytes) = line.split_once(' ').expect(MADE);
+            let (file, after) = rest.split_at(bytes.parse().expect(MADE));
             rest = after;
-            (name.to_owned(), clip.to_vec())
+            (name.to_owned(), file.to_vec())
         })
         .collect()
 }
@@ -289,10 +293,10 @@ mod tests {
         let sha256 = packed(&root, b"case1 3\nroom1 4\n\nabc\n\nde");
         assert_eq!(
             unpacked(&root.dir, &sha256),
-            [
+            BTreeMap::from([
                 ("case1".to_owned(), b"abc".to_vec()),
                 ("room1".to_owned(), b"\n\nde".to_vec())
-            ]
+            ])
         );
     }
 
@@ -309,9 +313,9 @@ mod tests {
     /// A person's run on a pack whose every clip is `recording`, once the loading screen lets it play:
     /// whether each take can be heard.
     fn heard_after_loading(recording: &[u8]) -> Vec<bool> {
-        let mut pack = Vec::new();
+        let mut pack = BTreeMap::new();
         Clips::of(|name| {
-            pack.push((name.to_owned(), recording.to_vec()));
+            pack.insert(name.to_owned(), recording.to_vec());
             Handle::default()
         });
         let mut studio = Studio::new(0);
