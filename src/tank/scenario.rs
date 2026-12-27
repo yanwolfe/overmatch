@@ -561,7 +561,9 @@ fn spawn_tank_when_loaded(
         next.set(AppState::Playing);
         return;
     }
-    let [a_kind, b_kind] = [0, 1].map(|index| lineup.deal(index));
+    // THROWAWAY, never merged: the player takes the second tank, at the first one's place.
+    let second = usize::from(std::env::var_os("OVERMATCH_PROBE_SECOND").is_some());
+    let [a_kind, b_kind] = [second, 1 - second].map(|index| lineup.deal(index));
     let target = target_scenario();
     match target {
         Some(TargetScenario::Fires) => require_aim_role(a_kind.sheet(), AimRole::Engine),

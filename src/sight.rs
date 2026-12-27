@@ -94,7 +94,42 @@ pub fn plugin(app: &mut App) {
                 .in_set(TankDeviceSet)
                 .in_set(GameplaySet),
         )
-        .add_systems(Update, mark_view_subject_body.in_set(GameplaySet));
+        .add_systems(Update, mark_view_subject_body.in_set(GameplaySet))
+        .add_systems(PreUpdate, probe.after(bevy::input::InputSystems));
+}
+
+/// THROWAWAY, never merged: `OVERMATCH_PROBE_BARREL=on|whole|sharp|hidden` holds the sight open, with
+/// the own tank soft, soft with each tile's reads in one pass, sharp, or left out of the view.
+pub(crate) fn probe_barrel() -> Option<&'static str> {
+    static ARM: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
+        let arm = std::env::var("OVERMATCH_PROBE_BARREL").ok()?;
+        assert!(
+            ["on", "whole", "sharp", "hidden"].contains(&arm.as_str()),
+            "OVERMATCH_PROBE_BARREL={arm}: want on, whole, sharp or hidden"
+        );
+        info!("probe: the sight is held open, barrel {arm}");
+        Some(arm)
+    });
+    ARM.as_deref()
+}
+
+fn probe(
+    mut mode: ResMut<SightMode>,
+    tank: Query<(), With<Controlled>>,
+    mut camera: Query<&mut crate::render_policy::CameraProfile, With<crate::view::PlayerView>>,
+) {
+    let Some(arm) = probe_barrel() else {
+        return;
+    };
+    if tank.is_empty() {
+        return;
+    }
+    mode.set_if_neq(SightMode::Gunner);
+    if arm == "hidden" {
+        for mut profile in &mut camera {
+            profile.set_if_neq(crate::render_policy::CameraProfile::KillCamLesson);
+        }
+    }
 }
 
 /// Toggle only to a view with a live crewman.

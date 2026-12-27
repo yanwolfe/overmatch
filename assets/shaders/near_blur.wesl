@@ -1,10 +1,11 @@
 // What stands near an eye's lens, as soft as that eye sees it (src/near_blur.rs, which owns the law).
 //
-// Four passes over the part of the view the main pass drew. `widest` finds how far a disc of light
-// reaches in each tile, and `spread` lets every tile know the discs of its neighbours that reach
-// into it, so `gather` looks only as far round a pixel as something there spreads. `gather` draws
-// the near things into a picture of half the size, with the share of the pupil they cover in alpha;
-// `lay_over` puts it over the view, which keeps its own sharpness everywhere else.
+// Five passes over the part of the view the main pass drew. `widest_in_rows` and `widest` find how
+// far a disc of light reaches in each tile, along its rows of pixels and then over them, and `spread`
+// lets every tile know the discs of its neighbours that reach into it, so `gather` looks only as far
+// round a pixel as something there spreads. `gather` draws the near things into a picture of half the
+// size, with the share of the pupil they cover in alpha; `lay_over` puts it over the view, which
+// keeps its own sharpness everywhere else.
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import bevy_render::view::View;
@@ -35,6 +36,8 @@ struct Pupil {
 @group(0) @binding(3) var colour: texture_2d<f32>;
 @group(0) @binding(4) var reaches: texture_2d<f32>;
 
+@group(0) @binding(1) var rows: texture_2d<f32>;
+
 @group(0) @binding(0) var tiles: texture_2d<f32>;
 
 @group(0) @binding(1) var picture: texture_2d<f32>;
@@ -63,8 +66,41 @@ fn reach(texel: vec2<i32>) -> f32 {
     return min(pupil.width_m / 2.0 * per_metre * px_per_radian, widest);
 }
 
+// One pixel for each row of each tile. With one pixel to read a whole tile, all the passes together
+// take more than twice as long (MEASURED on an M4, at 810 and 1080 lines).
+@fragment
+fn widest_in_rows(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let side = i32(tile_px());
+    let y = i32(in.position.y);
+    if y >= drawn().y {
+        return vec4<f32>(0.0);
+    }
+    let start = i32(in.position.x) * side;
+    let end = min(start + side, drawn().x);
+    var most = 0.0;
+    for (var x = start; x < end; x++) {
+        most = max(most, reach(vec2<i32>(x, y)));
+    }
+    // In tiles, so that `spread` needs no view.
+    return vec4<f32>(most / f32(side), 0.0, 0.0, 0.0);
+}
+
 @fragment
 fn widest(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let side = i32(tile_px());
+    let tile = vec2<i32>(in.position.xy);
+    let start = tile.y * side;
+    let end = min(start + side, drawn().y);
+    var most = 0.0;
+    for (var y = start; y < end; y++) {
+        most = max(most, textureLoad(rows, vec2<i32>(tile.x, y), 0).x);
+    }
+    return vec4<f32>(most, 0.0, 0.0, 0.0);
+}
+
+// THROWAWAY, never merged: what `widest_in_rows` and `widest` do, in one pass.
+@fragment
+fn whole(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let side = i32(tile_px());
     let corner = vec2<i32>(in.position.xy) * side;
     let end = min(corner + side, drawn());
@@ -74,7 +110,6 @@ fn widest(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             most = max(most, reach(vec2<i32>(x, y)));
         }
     }
-    // In tiles, so that the next pass needs no view.
     return vec4<f32>(most / f32(side), 0.0, 0.0, 0.0);
 }
 

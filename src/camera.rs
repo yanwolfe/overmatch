@@ -329,9 +329,13 @@ impl EyeItem<'_, '_> {
     fn through(&mut self, instrument: &Instrument, muzzle_m: f32) {
         let look = crate::sight::look::get();
         let fov = lens_fov(instrument.field(), self.lens().aspect_ratio);
-        let pupil = Pupil {
-            width_m: look.eye_pupil_m() * instrument.magnification(),
-            past_m: muzzle_m,
+        let pupil = if matches!(crate::sight::probe_barrel(), Some("sharp" | "hidden")) {
+            Pupil::PINHOLE
+        } else {
+            Pupil {
+                width_m: look.eye_pupil_m() * instrument.magnification(),
+                past_m: muzzle_m,
+            }
         };
         self.see(fov, look.optic_near_m.0, pupil);
     }
