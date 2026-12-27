@@ -15,12 +15,9 @@
 //!   moment it lands.
 //! - The dress ([`Dress::vehicle`]): on a tank's `WorldInstanceReady`, every primitive whose glTF
 //!   material names a visual swaps its `StandardMaterial` for a surface material and takes a
-//!   [`MeshTag`] naming its rest frame. A primitive whose material names none (a proxy, a
-//!   crew witness), or that glTF leaves unnamed, wears its own look through a surface material too
-//!   ([`own_material`]), so it receives the terrain shadow (`terrain_shadow`) like the rest of the
-//!   tank. A bare track shoe and all that hangs under it is the track's
-//!   (`track::link_view::TrackShoes`), hidden as it lands, and keeps its `StandardMaterial`: the belt
-//!   draws the shoe.
+//!   [`MeshTag`] naming its rest frame. A primitive whose material names none (a proxy, a crew
+//!   witness), or that glTF leaves unnamed, keeps the glb's own, and so does a bare track shoe with
+//!   all that hangs under it (`track::link_view::TrackShoes`): the belt draws the shoe.
 //!
 //! # Invariants
 //!
@@ -103,10 +100,8 @@ const FLAG_MAPS: u32 = 1;
 const FLAG_PAINT: u32 = 2;
 /// The livery carries camouflage.
 const FLAG_CAMO: u32 = 4;
-/// The glb material's own look: bevy's normal, its normal map included, stands.
-const FLAG_OWN: u32 = 8;
 /// The visual carries a [`Grain`].
-const FLAG_GRAIN: u32 = 16;
+const FLAG_GRAIN: u32 = 8;
 /// The most camouflage colours a pattern carries: its R, G and B coverage.
 const CAMO_COLOURS: usize = 3;
 /// How far a rest row's axis lengths may differ, relative to the first, before its node is refused
@@ -470,11 +465,9 @@ pub(crate) struct TankSurface {
     #[uniform(100)]
     pub params: TankSurfaceParams,
     /// The visual's albedo where the surface shows it, else [`SurfaceVehicles`]'s stand-in. Bevy
-    /// binds the image's own sampler beside it, so a finished surface ([`surface_material`]) always
-    /// holds an image carrying the repeating surface sampler here: left empty, bevy's fallback would
-    /// clamp every map and the pattern. A glb material's own look ([`own_material`]) leaves it empty
-    /// and never samples through that fallback: the shader reads only under `FLAG_MAPS`, `FLAG_GRAIN`,
-    /// or `FLAG_PAINT` with `FLAG_CAMO`.
+    /// binds the image's own sampler beside it, so a surface ([`surface_material`]) always holds an
+    /// image carrying the repeating surface sampler here: left empty, bevy's fallback would clamp
+    /// every map and the pattern.
     #[texture(101)]
     #[sampler(102)]
     pub visual_albedo: Option<Handle<Image>>,
@@ -716,34 +709,6 @@ fn surface_material(
     }
 }
 
-/// The surface material for a glb material `original` that names no visual, a crew box's or a
-/// proxy's (`L1.SUBSTANCE_IDENTITY` refuses any other): its own look, whole, under the terrain
-/// shadow. It binds no image of the surface's own and reads no rest frame, so it
-/// is final the frame it is made.
-fn own_material(
-    original: &StandardMaterial,
-    rest_frames: Handle<ShaderBuffer>,
-    terrain_shadow: &TerrainShadow,
-) -> TankSurfaceMaterial {
-    TankSurfaceMaterial {
-        base: original.clone(),
-        extension: TankSurface {
-            params: TankSurfaceParams {
-                flags: FLAG_OWN,
-                ..default()
-            },
-            visual_albedo: None,
-            visual_normal: None,
-            visual_arm: None,
-            camo_pattern: None,
-            rest_frames,
-            noise: None,
-            terrain_shadow_field: terrain_shadow.field.clone(),
-            terrain_shadow: terrain_shadow.uniform,
-        },
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // The dress
 // ---------------------------------------------------------------------------------------------
@@ -753,8 +718,7 @@ struct Vehicle {
     rest_frames: Handle<ShaderBuffer>,
     /// Node path, and whether the grain runs along the piece → row of the rest table.
     rows: HashMap<(String, bool), u32>,
-    /// glb material, and whether the part wears the pattern → its surface material, of a visual or
-    /// its own look.
+    /// glb material, and whether the part wears the pattern → its surface material.
     materials: HashMap<(AssetId<StandardMaterial>, bool), Handle<TankSurfaceMaterial>>,
     /// The folder of its kind, by which its coat is found.
     kind: String,
@@ -879,8 +843,8 @@ fn node_path(
     path.join("/")
 }
 
-/// The library visual a glb material of `name` names. One with no name or no visual keeps its own
-/// look.
+/// The library visual a glb material of `name` names. A primitive of one with no name or no visual
+/// keeps it: a proxy's or a crew box's (`L1.SUBSTANCE_IDENTITY` refuses any other).
 fn visual_of(name: Option<&str>) -> Option<&'static str> {
     SubstanceRegistry::shipped_static().visual(name?)
 }
@@ -969,7 +933,6 @@ impl Dress<'_, '_> {
         };
         let camouflage = self.vehicles.coat(kind.id()).camouflage.as_ref();
         let mut worn: Vec<Worn> = Vec::new();
-        let mut own: Vec<(Entity, Handle<StandardMaterial>)> = Vec::new();
         for &entity in landed {
             if under(entity, &|name| shoes.lists(name)) {
                 continue;
@@ -979,7 +942,6 @@ impl Dress<'_, '_> {
                 continue;
             };
             let Some(visual) = visual_of(name.map(|name| name.0.as_str())) else {
-                own.push((entity, material.0.clone()));
                 continue;
             };
             let drawn = self.vehicles.look(visual);
@@ -996,7 +958,7 @@ impl Dress<'_, '_> {
                 mesh: mesh.0.clone(),
             });
         }
-        if worn.is_empty() && own.is_empty() {
+        if worn.is_empty() {
             return;
         }
 
@@ -1052,41 +1014,6 @@ impl Dress<'_, '_> {
                 .remove::<MeshMaterial3d<StandardMaterial>>()
                 .insert((MeshMaterial3d(handle), MeshTag::new(row)));
         }
-        for (entity, original) in own {
-            let handle = self.own(scene, &original);
-            self.commands
-                .entity(entity)
-                .remove::<MeshMaterial3d<StandardMaterial>>()
-                .insert(MeshMaterial3d(handle));
-        }
-    }
-
-    /// The vehicle's own-look surface material for glb material `original`, made on first sight.
-    fn own(
-        &mut self,
-        scene: AssetId<WorldAsset>,
-        original: &Handle<StandardMaterial>,
-    ) -> Handle<TankSurfaceMaterial> {
-        let vehicle = self
-            .vehicles
-            .vehicles
-            .get_mut(&scene)
-            .expect("the dress builds the vehicle before it wears a material");
-        let key = (original.id(), false);
-        if let Some(handle) = vehicle.materials.get(&key) {
-            return handle.clone();
-        }
-        let base = self.standard.get(original).expect(
-            "a glb's materials are labelled assets of its load, in place before its scene \
-             instantiates, and the primitive's handle holds its own",
-        );
-        let handle = self.surfaces.add(own_material(
-            base,
-            vehicle.rest_frames.clone(),
-            &self.terrain_shadow,
-        ));
-        vehicle.materials.insert(key, handle.clone());
-        handle
     }
 
     /// The vehicle's surface material for `piece`, made on first sight.
@@ -1249,8 +1176,8 @@ fn dress_on_ready(
 }
 
 /// The tanks' specimens for the warm-up: each mesh of every kind this client has been asked to show,
-/// at every level of detail, in the material a dress gives it, under a coat of no kind's: every coat
-/// of a surface shares its pipeline.
+/// at every level of detail, in the material a dress gives it or leaves it, under a coat of no
+/// kind's: every coat of a surface shares its pipeline.
 #[expect(
     clippy::too_many_arguments,
     reason = "the glbs, and a store for each kind of asset a specimen reads or makes"
@@ -1273,23 +1200,21 @@ fn show_specimens(
         camouflage: None,
     };
     for authored in glbs.tank_body(&meshes) {
-        let original = standard.get(&authored.material);
-        let original = original.expect("a loaded glb's materials load with it");
-        let rest_frames = rest_frames.clone();
-        let material = match visual_of(authored.name.as_deref()) {
-            Some(visual) => surface_material(
-                original,
-                vehicles.look(visual),
-                &coat,
-                false,
-                &vehicles.shared,
-                rest_frames,
-                &terrain_shadow,
-            ),
-            None => own_material(original, rest_frames, &terrain_shadow),
+        let Some(visual) = visual_of(authored.name.as_deref()) else {
+            warm_up::show(&mut commands, group, &authored.mesh, &authored.material);
+            continue;
         };
-        let material = surfaces.add(material);
-        warm_up::show(&mut commands, group, &authored.mesh, &material);
+        let original = standard.get(&authored.material);
+        let made = surface_material(
+            original.expect("a loaded glb's materials load with it"),
+            vehicles.look(visual),
+            &coat,
+            false,
+            &vehicles.shared,
+            rest_frames.clone(),
+            &terrain_shadow,
+        );
+        warm_up::show(&mut commands, group, &authored.mesh, &surfaces.add(made));
     }
 }
 
@@ -1902,17 +1827,15 @@ mod tests {
         }
     }
 
-    /// THE DRESS SWAPS EVERY DRAWN PRIMITIVE, ONCE PER VEHICLE, UNDER THE TERRAIN SHADOW. A
+    /// THE DRESS SWAPS EVERY WORN PRIMITIVE, ONCE PER VEHICLE, UNDER THE TERRAIN SHADOW. A
     /// primitive whose material names a visual leaves its standard material for a surface material
     /// and is tagged with its rest row, the node chain's translation; one whose material names none,
-    /// or has no name, wears its own look through a surface material, untagged; every primitive under
-    /// a bare shoe keeps its standard material, whatever that is named, and so does a primitive under
-    /// the root that is not the scene's. Every surface binds the world's terrain shadow, so no part
-    /// of the tank draws lit inside a hill's shadow. A second instance of the vehicle shares the
-    /// first's materials and rest table and finds the same row by node path. A mutant that left a proxy
-    /// or an unnamed primitive in its standard material, dressed any listed shoe but the first, bound
-    /// no shadow, tagged row 0, rebuilt the table per instance or minted a material per instance
-    /// fails here.
+    /// or has no name, keeps it, and so does every primitive under a bare shoe, whatever its material
+    /// is named, and a primitive under the root that is not the scene's. Every surface binds the
+    /// world's terrain shadow, so no worn part draws lit inside a hill's shadow. A second instance of
+    /// the vehicle shares the first's materials and rest table and finds the same row by node path. A
+    /// mutant that dressed a proxy or any listed shoe but the first, bound no shadow, tagged row 0,
+    /// rebuilt the table per instance or minted a material per instance fails here.
     #[test]
     fn the_dress_swaps_worn_primitives_and_shares_one_material_per_vehicle() {
         let mut app = dress_app();
@@ -1960,25 +1883,10 @@ mod tests {
                 Some(&MeshTag::new(1)),
                 "its rest row"
             );
-            for (own, what) in [
-                (view.proxy, "a proxy"),
-                (view.unnamed, "an unnamed primitive"),
-            ] {
-                let material = surface(own)
-                    .unwrap_or_else(|| panic!("{what} wears its own look as a surface"));
-                let material = world
-                    .resource::<Assets<TankSurfaceMaterial>>()
-                    .get(material.id())
-                    .expect("the dress added the own-look material");
-                assert_eq!(
-                    material.extension.params.flags, FLAG_OWN,
-                    "{what}: its own look"
-                );
-                assert!(world.get::<MeshTag>(own).is_none(), "{what}: untagged");
-            }
+            let bare = [(view.proxy, "a proxy"), (view.unnamed, "an unnamed one")];
             let shoes = view.shoes.map(|shoe| (shoe, "a bare shoe's subtree"));
             let hung = (view.hung, "what the game hung under the tank");
-            for (kept, what) in shoes.into_iter().chain([hung]) {
+            for (kept, what) in bare.into_iter().chain(shoes).chain([hung]) {
                 assert!(
                     world
                         .get::<MeshMaterial3d<StandardMaterial>>(kept)
@@ -2001,8 +1909,8 @@ mod tests {
         );
         assert_eq!(
             world.resource::<Assets<TankSurfaceMaterial>>().len(),
-            3,
-            "one worn and two own-look materials for the vehicle"
+            1,
+            "one material for the vehicle's worn primitives"
         );
         assert_eq!(
             world.resource::<Assets<ShaderBuffer>>().len(),

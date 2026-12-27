@@ -168,10 +168,9 @@ ASSUMED, not a reconstruction of a documented scheme.
   `materials.ron` row names a visual swaps its glb material for a surface material: one per
   (vehicle, material, with or without the pattern), shared by every instance of the vehicle. A
   primitive whose material names no visual (the collision and shadow proxies, the crew boxes; the
-  exporter refuses any other, `L1.SUBSTANCE_IDENTITY`) wears its glb material's own
-  look, whole, through a surface material too (`own_material`), so the baked terrain shadow
-  (`terrain_shadow`) falls on all of the tank; only the bare track shoes, which nothing
-  draws, keep their `StandardMaterial`: the belt draws the shoe. LOD rungs wear their source primitive's
+  exporter refuses any other, `L1.SUBSTANCE_IDENTITY`) keeps the glb's own, as the bare track shoes
+  do, which nothing draws: the belt draws the shoe. The baked terrain shadow (`terrain_shadow`) falls
+  on every surface; the crew boxes, inside a closed hull, go without. LOD rungs wear their source primitive's
   material (`geometry_lod`), and the pen cam's x-ray dresses and restores the surface material like
   the standard one.
 - **Loading.** The maps and the patterns of every kind a client can show are asked for at startup and
