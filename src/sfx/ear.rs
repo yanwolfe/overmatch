@@ -8,7 +8,7 @@ use firewheel::dsp::volume::amp_to_db;
 
 use super::mix::mix;
 use super::output::RATE;
-use crate::flow::MatchResourceExt;
+use crate::flow::{Flow, MatchResourceExt};
 use crate::guns::MuzzleBlast;
 
 /// The one loop of the ringing, which [`super::graph`] lets through as the ear rings.
@@ -134,7 +134,11 @@ impl Ear {
 
 pub(super) fn plugin(app: &mut App) {
     app.init_match_resource::<Ear>()
-        .add_observer(|strike: On<Struck>, mut ear: ResMut<Ear>| ear.struck(strike.db))
+        // A far gun's strike may arrive once the match is over.
+        .add_observer(
+            (|strike: On<Struck>, mut ear: ResMut<Ear>| ear.struck(strike.db))
+                .run_if(in_state(Flow::InMatch)),
+        )
         .add_systems(PostStartup, ring)
         // Before the own gun's shot, so that it is heard at its full strike.
         .add_systems(PreUpdate, mend);

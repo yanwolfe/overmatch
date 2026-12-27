@@ -6,7 +6,6 @@
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::time::DelayedCommandQueue;
 use bevy_seedling::prelude::{
     AudioSample, PlaybackSettings, SamplePlayer, SpatialBasicNode, SpatialListener3D, Volume,
     sample_effects,
@@ -18,7 +17,7 @@ use super::ear::{Struck, peak_db};
 use super::graph::{Layer, around, dulled, own, placed, starting_at};
 use super::mix::{GunMix, Piece, mix};
 use crate::ballistics::{FireShell, Projectile, STALE_FIRE_TICKS, ShotSource};
-use crate::flow::Flow;
+use crate::flow::{Flow, FlowScoped};
 use crate::kind::Kind;
 use crate::sight::SightMode;
 use crate::sim_tick::SIM_STEP;
@@ -27,25 +26,7 @@ use crate::tank::{Controlled, Muzzle, TankRoot, Weapon, WeaponIndex, controlled_
 use crate::vfx::ViewRng;
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_observer(on_shot)
-        .add_systems(Update, pass_by)
-        .add_systems(OnExit(Flow::InMatch), fall_silent);
-}
-
-/// A match's guns end with it, those whose sound is still on its way included. Nothing else in the
-/// game delays a command.
-fn fall_silent(
-    mut on_their_way: Query<(Entity, &mut DelayedCommandQueue)>,
-    sounding: Query<Entity, (With<Layer>, With<SamplePlayer>)>,
-    mut commands: Commands,
-) {
-    for (entity, mut delayed) in &mut on_their_way {
-        delayed.queue.silence_drop_warning();
-        commands.entity(entity).despawn();
-    }
-    for entity in &sounding {
-        commands.entity(entity).despawn();
-    }
+    app.add_observer(on_shot).add_systems(Update, pass_by);
 }
 
 /// One recording to play, `after_s` from now.
@@ -115,40 +96,32 @@ impl Hands<'_, '_> {
     }
 
     pub(super) fn play(&mut self, voice: Voice, place: impl Bundle) {
-        let (after_s, sound) = (voice.after_s, self.sound(voice, place));
-        self.when_due(after_s, |world: &mut World| {
-            world.spawn(sound);
-        });
+        self.start(voice, (), place);
     }
 
     /// A sound made inside the player's own `tank`, which goes along with it: heard from outside, it
     /// falls with distance as `placed` says.
     pub(super) fn play_aboard(&mut self, voice: Voice, tank: Entity, placed: SpatialBasicNode) {
-        let place = (ChildOf(tank), Transform::IDENTITY, own(placed));
-        let (after_s, sound) = (voice.after_s, self.sound(voice, place));
-        self.when_due(after_s, move |world: &mut World| {
-            // A tank that has left the battle took its sounds along.
-            if world.get_entity(tank).is_ok() {
-                world.spawn(sound);
-            }
-        });
+        self.start(voice, ChildOf(tank), (Transform::IDENTITY, own(placed)));
     }
 
-    fn sound<P: Bundle>(&self, voice: Voice, place: P) -> impl Bundle + use<P> {
-        (
+    /// A sound that waits has its entity from now on, so that the end of the match, or of the tank
+    /// it is `of`, takes it along before it was heard.
+    fn start(&mut self, voice: Voice, of: impl Bundle, place: impl Bundle) {
+        let ends = (FlowScoped(Flow::InMatch), of);
+        let sound = (
             voice.layer,
             SamplePlayer::new(voice.clip).with_volume(Volume::Decibels(amp_to_db(voice.level))),
             PlaybackSettings::default().with_speed(voice.speed.into()),
             starting_at(self.time.elapsed_secs() + voice.after_s),
             place,
-        )
-    }
-
-    fn when_due(&mut self, after_s: f32, start: impl Command) {
-        if after_s > 0.0 {
-            self.commands.delayed().secs(after_s).queue(start);
+        );
+        if voice.after_s > 0.0 {
+            let waits = self.commands.spawn(ends).id();
+            let mut later = self.commands.delayed();
+            (later.secs(voice.after_s).entity(waits)).try_insert(sound);
         } else {
-            self.commands.queue(start);
+            self.commands.spawn((ends, sound));
         }
     }
 }
@@ -707,7 +680,8 @@ mod tests {
     }
 
     /// Back in the garage the battle is over: what sounds of it ends, and a gun whose sound is still
-    /// on its way is never heard.
+    /// on its way is never heard, nor does it shut the ear. Mutants: a sound of no match, one that
+    /// has a match only once it is heard, a strike that lands in the garage.
     #[test]
     fn a_matchs_guns_end_with_it() {
         let mut studio = Studio::sounding(100);
@@ -716,7 +690,8 @@ mod tests {
             fire(&mut studio, false, Vec3::NEG_Z * away_s * sound, |_| {});
         }
         assert!(peak(&studio.roll(0.2)) > 0.0);
-        studio.app.world_mut().run_schedule(OnExit(Flow::InMatch));
+        let mut flow = studio.app.world_mut().resource_mut::<NextState<Flow>>();
+        flow.set(Flow::Lobby);
         studio.roll(0.2);
         // The filters' own tails are far below hearing by then.
         assert!(peak(&studio.roll(1.0)) < 1e-4);
