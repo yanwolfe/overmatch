@@ -158,7 +158,7 @@ fn app_with(
         });
         let spawned = app
             .world_mut()
-            .spawn((PlayerView, CameraProfile::BattlefieldThirdPerson))
+            .spawn((PlayerView, CameraProfile::Battlefield))
             .id();
         world(app, player, spawned);
         camera = Some(spawned);
@@ -503,7 +503,7 @@ fn respawn_or_disconnect_mid_beat_leaves_nothing() {
         let world = app.world();
         assert_eq!(
             world.get::<CameraProfile>(camera),
-            Some(&CameraProfile::BattlefieldThirdPerson),
+            Some(&CameraProfile::Battlefield),
             "{case} at {at:?}"
         );
         assert!(
@@ -668,7 +668,7 @@ fn each_beats_channels_resolve_on_its_first_frame() {
     let layers = |app: &App| app.world().get::<RenderLayers>(camera).cloned();
     for (beat_now, profile) in [
         (Beat::Lesson, CameraProfile::KillCamLesson),
-        (Beat::Killer, CameraProfile::BattlefieldThirdPerson),
+        (Beat::Killer, CameraProfile::Battlefield),
     ] {
         reach(&mut app, beat_now);
         assert_eq!(layers(&app), Some(profile.mask()), "{beat_now:?}");

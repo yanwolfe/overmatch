@@ -60,6 +60,11 @@ start from where the gun stands.
   overshoot.
 - The glass is the instrument's true field, drawn as a circle over nearly all of the view's *smaller*
   side, so every tank's glass is as large and a wider field shows as less magnification.
+- The player's own barrel is in the picture, beside the glass where the lens stands beside the gun. It
+  turns with the gun while the view leads, and recoils there. An eye that looks far off sees a near
+  thing soft, spread over the angle its pupil takes up from there, and a glass makes the pupil at the
+  lens as many times wider as it magnifies (`src/near_blur.rs`); nothing says that a barrel is to be
+  soft. Nothing nearer to the lens than `optic_near_m` is drawn, which leaves out the sight's own tube.
 - A hollow copy of the mark stands where it is wanted and fades as the mark arrives; at a stop it
   stays, amber, with a bar on the side the gun cannot leave.
 
@@ -106,6 +111,10 @@ in a buffer made when the tank or the view's size changes. Digits and letters ar
 - **A camera on the bore, or held on the aim point**: the two ends of the blend. On the first the view
   trails the mouse, on the second the gun lags in a still view. 0.8 was settled in play on 2026-10-20.
 - **An optic whose camera the mouse steers while the gun chases it**: cut after play.
+- **The player's own tank left out of the sight** (as it was): the glass hung in the air, and nothing in
+  it showed the gun turning, stopping or firing.
+- **A sharp barrel, or one made see-through**: sharp it draws the eye off the target, and see-through it
+  is no thing at all.
 - **A spring on the view**: a view with state of its own overshoots.
 - **A circle over the view's larger side**: framing, not a glass; it cut off the top of the picture and
   let the aim leave the screen.

@@ -765,7 +765,7 @@ mod tests {
         app.init_resource::<Assets<Image>>().add_plugins(plugin);
         let world = app.world_mut();
         let commander = world
-            .spawn((Camera3d::default(), CameraProfile::BattlefieldThirdPerson))
+            .spawn((Camera3d::default(), CameraProfile::Battlefield))
             .id();
         let sandbox = world.spawn(Camera3d::default()).id();
         let inset = world
@@ -927,7 +927,7 @@ mod tests {
         world.spawn((Camera3d::default(), CameraProfile::PenCamInset));
         assert!(!settled(&mut world), "no battlefield view yet");
         let view = world
-            .spawn((Camera3d::default(), CameraProfile::BattlefieldThirdPerson))
+            .spawn((Camera3d::default(), CameraProfile::Battlefield))
             .id();
         assert!(!settled(&mut world), "an unlit view");
         world.init_resource::<crate::render_cost::Ablate>();

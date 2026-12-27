@@ -203,7 +203,7 @@ fn drawn_battle() -> App {
     app.world_mut().spawn((window, PrimaryWindow));
     app.world_mut().spawn((
         PlayerView,
-        CameraProfile::BattlefieldThirdPerson,
+        CameraProfile::Battlefield,
         Transform::from_xyz(30.0, 12.0, 0.0).looking_at(Vec3::new(10.0, 1.0, -4.0), Vec3::Y),
     ));
     finish_plugins(&mut app);

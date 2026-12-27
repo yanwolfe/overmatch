@@ -9,6 +9,8 @@
     optic_span_fraction: (0.97, Taste("optic: the glass's diameter as a share of the view's smaller side, near all of it")),
     optic_feather_fraction: (0.03, Taste("optic: how far in from its rim the glass blurs into the surround, as a share of its radius")),
     optic_surround_linear_rgba: ((0.0, 0.0, 0.0, 1.0), Taste("optic: opaque black surround")),
+    optic_near_m: (0.25, StandIn("the sight's own tube and the rim of its opening, which the model draws and the glass would show as a wall: nothing this near to the lens is drawn")),
+    eye_pupil_mm: (3.0, Unknown("a gunner's pupil at the eyepiece in daylight, ASSUMED 3 mm; the published law of pupil size by brightness and field (Watson and Yellott 2012, doi 10.1167/12.10.12) would settle it")),
     marks_srgba: ((0.05, 0.06, 0.04, 1.0), Taste("optic: near-black ink of the marks, scales and threads on the glass")),
     view_surround_srgba: ((0.0, 0.0, 0.0, 1.0), Taste("view status: opaque black backing when no sight picture is available")),
     toast_seconds: (2.0, Taste("sight refusal: readable banner lifetime")),

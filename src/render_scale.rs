@@ -490,7 +490,7 @@ pub(crate) fn ready_pipeline<'a>(
 /// current view does not match, which is how this node costs literally nothing at scale 1.0. The
 /// override's value is not read here: the shader takes it from `View::main_pass_viewport`, so the
 /// stretch can never disagree with the scissor the main pass actually used.
-fn render_scale_upscale(
+pub(crate) fn render_scale_upscale(
     view: ViewQuery<
         (&ViewTarget, &RenderScaleUpscaleId, &ViewUniformOffset),
         With<MainPassResolutionOverride>,
