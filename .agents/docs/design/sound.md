@@ -17,7 +17,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 | Sound | Follows | In the game today | Missing |
 |---|---|---|---|
 | Engine, how often it bangs | crank speed, cylinder count | built, off `EngineRun` | nothing |
-| Engine, how hard it bangs | load: what it burns, as a share of what it could at these revs | built, off `EngineRun` | nothing |
+| Engine, how hard it bangs | load: what it burns, as a share of what it could at these revs; and the revs | built, off `EngineRun` | nothing |
 | Gear change | the end of the change, and how long it took | built for the player's own tank, off `TankTransmission` | nothing |
 | Track links | how far each belt has run, link pitch, each shoe's mass, how soft the ground is | built, off `TrackDrive`, the tank sheet and the ground types | whether the tracks touch the ground: a tank on its roof slaps its links all the same |
 | Squeaks | low speed, dry or cold weather | built, with one share of dry pins, less on mud and sand | a weather fact on the map |
@@ -37,7 +37,8 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 
 ## The engine
 
-- **One node for each tank reads the recordings from where the crank stands** (`src/sfx/engine/synth.rs`), so no loop starts over and none is pitched as a whole. The library's sampler cannot hold two loops at one place of the crank. Load changes how hard each cylinder bangs, how much the notes growl and how open the highs are; no filter slides.
+- **One node for each tank reads the recordings from where the crank stands** (`src/sfx/engine/synth.rs`), so no loop starts over and none is pitched as a whole. The library's sampler cannot hold two loops at one place of the crank. Load changes how sharply each cylinder bangs and how open the highs are, and at low revs how loud it all is; no filter slides.
+- **An engine turned fast stays loud when its throttle shuts**, and sinks with its revs. By load alone, every change of gear was a hole in the sound: 15 dB within a quarter of a second, where recorded tanks fall 1 to 3 dB in that time and 5 to 10 dB over the next second or two (MEASURED: a Tiger II by its engine, a T-34 from inside, a Panzer IV's exhaust, of which only the hiss goes at once). So a tank that coasts or cruises is louder than it was, by some 2 dB at its top speed and 5 dB on a light throttle, and never as loud as one that pulls (DERIVED, with the law run outside the game).
 - Load leaves the governor out of its whole: with it, a tank that holds its top speed would sound flat out. It is measured against a healthy engine, so in the game's damage model a reduced engine, or a short-handed Drive task, sounds weaker. Matching revs, turning on the spot and catching the idle burn too, and are heard. MEASURED in scripted drives of both tanks: 0.14 to 0.17 idling, 1 pulling, about 0.7 at top speed, 0 for as long as the tank drags its engine along or changes gear.
 - Revs and load reach a client once a tick at most, up to 97 rpm apart (MEASURED). They are blended on the view cursor, as the hull and the belts are, so a tank is heard straining where it is seen climbing.
 - No recording was made near a governor. Above about 1,200 rpm the pitch climbs less than the crank does: a taste the owner has accepted.
