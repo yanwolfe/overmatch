@@ -28,6 +28,7 @@ use bevy::prelude::*;
 // so the muzzle flash and the impact phantom fall stale together — one constant, no drift.
 use crate::ballistics::{FireShell, STALE_FIRE_TICKS};
 use crate::guns::{CoreSprite, GroundBlast};
+use crate::sky::{GroundLight, Sky};
 use crate::tank::{TankRoot, Weapon, WeaponIndex};
 use crate::view::PlayerView;
 use crate::warm_up;
@@ -65,7 +66,7 @@ pub(super) fn plugin(app: &mut App) {
 /// Preloaded muzzle-dressing assets: the shared quad, the two sprite atlases, and the per-effect
 /// gradient LUTs (one grayscale sprite set, recolored per effect — the LUT trick).
 #[derive(Resource)]
-struct MuzzleVfxAssets {
+pub(super) struct MuzzleVfxAssets {
     renderer: crate::guns::MuzzleRenderer,
     quad: Handle<Mesh>,
     /// The starburst core: a 2×2 scorch-starburst atlas (a spiky radial star per shot).
@@ -91,6 +92,8 @@ struct MuzzleVfxAssets {
     /// sheet whose MID-tones are the fire.
     blast_lut: Handle<Image>,
     smoke_lut: Handle<Image>,
+    /// What lights a mass in the air: the sky's light on level ground.
+    pub(super) light: GroundLight,
 }
 
 impl MuzzleVfxAssets {
@@ -133,7 +136,7 @@ impl MuzzleVfxAssets {
                     self.renderer.smoke_boost,
                     0.0,
                     soft_particle_depth(),
-                    mass_luminance(),
+                    mass_luminance(self.light),
                 ),
             },
             atlas: self.smoke_atlas.clone(),
@@ -159,7 +162,7 @@ impl MuzzleVfxAssets {
                     0.0,
                     0.0,
                     soft_particle_depth(),
-                    mass_luminance() * albedo_gain,
+                    mass_luminance(self.light) * albedo_gain,
                 ),
             },
             atlas: self.dust_atlas.clone(),
@@ -169,8 +172,9 @@ impl MuzzleVfxAssets {
     }
 }
 
-fn setup_muzzle_assets(
+pub(super) fn setup_muzzle_assets(
     mut commands: Commands,
+    sky: Res<Sky>,
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
@@ -213,14 +217,18 @@ fn setup_muzzle_assets(
     // Smoke LUT: warm powder-gray at birth cooling to a pale neutral, albedo riding the sprite
     // signal; heat only in the young, bright texels (flash-lit smoke blooms for the first instants,
     // then it is inert mass).
+    let light = sky.level_ground_light();
     let smoke_lut = gradient_lut(&mut images, |x, y| {
         let lum = look().smoke_luma.0 + look().smoke_luma.1 * x;
         let warm = (1.0 - y) * look().smoke_warmth;
-        let color = lit(Vec3::new(
-            lum * (look().smoke_red + warm),
-            lum * (look().smoke_green.0 + look().smoke_green.1 * warm),
-            lum * look().smoke_blue,
-        ));
+        let color = lit(
+            light,
+            Vec3::new(
+                lum * (look().smoke_red + warm),
+                lum * (look().smoke_green.0 + look().smoke_green.1 * warm),
+                lum * look().smoke_blue,
+            ),
+        );
         let heat = x * (-y * look().smoke_cooling).exp();
         (color, heat)
     });
@@ -239,14 +247,27 @@ fn setup_muzzle_assets(
         flash_lut,
         blast_lut,
         smoke_lut,
+        light,
     });
 }
 
 /// One palette per lifted-soil colour ([`crate::ground_types::DustResponse::colour_srgb`]), made
-/// the first time that colour's ground lifts dust and kept for the session: the ground table is
+/// the first time that colour's ground lifts dust and kept while its sky lasts: the ground table is
 /// the colours' one home, and a tuned table makes its new colour's palette on its next shot.
-#[derive(Resource, Default)]
-pub(super) struct DustPalettes(BTreeMap<[u32; 3], Handle<Image>>);
+#[derive(Resource)]
+pub(super) struct DustPalettes {
+    pub(super) light: GroundLight,
+    of: BTreeMap<[u32; 3], Handle<Image>>,
+}
+
+impl FromWorld for DustPalettes {
+    fn from_world(world: &mut World) -> Self {
+        Self {
+            light: world.get_resource_or_init::<Sky>().level_ground_light(),
+            of: BTreeMap::new(),
+        }
+    }
+}
 
 impl DustPalettes {
     /// The palette of soil of albedo `colour_srgb`: the albedo where the sprite signal is strong
@@ -259,14 +280,15 @@ impl DustPalettes {
         images: &mut Assets<Image>,
         colour_srgb: [f32; 3],
     ) -> Handle<Image> {
-        self.0
+        let light = self.light;
+        self.of
             .entry(colour_srgb.map(f32::to_bits))
             .or_insert_with(|| {
                 let albedo = LinearRgba::from(Color::srgb_from_array(colour_srgb)).to_vec3();
                 gradient_lut(images, |x, y| {
                     let shade = (look().soil_shade.x + look().soil_shade.y * x)
                         * (look().soil_shade.z + look().soil_shade.w * (1.0 - y));
-                    (lit(albedo * shade), 0.0)
+                    (lit(light, albedo * shade), 0.0)
                 })
             })
             .clone()
@@ -879,6 +901,7 @@ mod tests {
             flash_lut: Handle::default(),
             blast_lut: Handle::default(),
             smoke_lut: Handle::default(),
+            light: Sky::default().level_ground_light(),
         });
         app
     }
@@ -1448,7 +1471,7 @@ mod tests {
     /// The lit soil texel: linear albedo times the colour of the light on level ground, in 8-bit RGB.
     fn stored_linear(colour_srgb: [f32; 3]) -> [u8; 3] {
         let albedo = LinearRgba::from(Color::srgb_from_array(colour_srgb)).to_vec3();
-        let lit = albedo * crate::sky::level_ground_light().colour;
+        let lit = albedo * Sky::default().level_ground_light().colour;
         lit.to_array()
             .map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
     }
@@ -1461,7 +1484,7 @@ mod tests {
     /// with the base ground's colour replaced.
     #[test]
     fn each_puff_is_its_grounds_soil_lit_as_the_ground_is() {
-        let light = crate::sky::level_ground_light().lux / std::f32::consts::PI;
+        let light = Sky::default().level_ground_light().lux / std::f32::consts::PI;
         for colour in [[0.6, 0.5, 0.3], [0.2, 0.25, 0.3]] {
             let mut app = harness_ground(0.0);
             app.world_mut()

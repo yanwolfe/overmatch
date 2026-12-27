@@ -38,6 +38,7 @@ use bevy::shader::ShaderRef;
 use bevy::transform::TransformSystems;
 
 use crate::render_policy::VisualScope;
+use crate::sky::GroundLight;
 use crate::view::PlayerView;
 use crate::warm_up;
 
@@ -108,15 +109,15 @@ pub(crate) fn soft_particle_depth() -> f32 {
     super::look::impact().soft_particle_depth
 }
 
-/// What a mass of albedo one gives off, lit as level ground is, cd/m² in the strongest channel of that light:
+/// What a mass of albedo one gives off in `light`, that on level ground, cd/m² in its strongest channel:
 /// the lane `vfx_billboard.wesl` reads out of `VfxParams::glow.w`. Its palette is [`lit`].
-pub(super) fn mass_luminance() -> f32 {
-    crate::sky::level_ground_light().lux / std::f32::consts::PI
+pub(super) fn mass_luminance(light: GroundLight) -> f32 {
+    light.lux / std::f32::consts::PI
 }
 
-/// Linear `albedo` in the colour of the light on level ground, as a mass's palette holds it.
-pub(super) fn lit(albedo: Vec3) -> LinearRgba {
-    LinearRgba::from_vec3(albedo * crate::sky::level_ground_light().colour)
+/// Linear `albedo` in the colour of `light`, that on level ground, as a mass's palette holds it.
+pub(super) fn lit(light: GroundLight, albedo: Vec3) -> LinearRgba {
+    LinearRgba::from_vec3(albedo * light.colour)
 }
 
 /// One FAMILY's flipbook + erosion + gradient-map billboard material (fragment:
@@ -170,7 +171,7 @@ pub(crate) struct BillboardLook {
 }
 
 /// The lane table and every family material made so far: one per distinct (atlas, LUT, alpha mode),
-/// made on its family's first sprite and kept for the session.
+/// made on its family's first sprite and kept while its sky lasts.
 #[derive(Resource)]
 pub(crate) struct BillboardFamilies {
     lanes: Handle<ShaderBuffer>,
@@ -193,6 +194,13 @@ impl FromWorld for BillboardFamilies {
             lanes: world.resource_mut::<Assets<ShaderBuffer>>().add(table),
             made: Vec::new(),
         }
+    }
+}
+
+impl BillboardFamilies {
+    /// Let go of every family, whose palettes hold a light that is over.
+    pub(super) fn retire(&mut self) {
+        self.made.clear();
     }
 }
 

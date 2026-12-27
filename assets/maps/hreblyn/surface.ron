@@ -3,7 +3,7 @@
 // authored size), the metres it was authored at, the mean of its occlusion, which its crevices are
 // counted from, the ground type it is (a key into `assets/terrain/ground_types.ron`), the colour its
 // picture is multiplied by, how it takes water and snow, and how the four blend. How wet the match is and
-// how much snow is left are the light's (`view/sky.ron`); how water, snow, furrows and tufts look is one
+// how much snow is left are its sky's (`view/sky/`); how water, snow, furrows and tufts look is one
 // for every map (`assets/terrain/ground_look.ron`).
 //
 // A ground type's dust is a pack's mean colour times its tint too (`dust.colour_srgb` in

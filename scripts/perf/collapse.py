@@ -69,11 +69,13 @@ LOG_FETCH_TIMEOUT_S = 30
 LOGS_RATE_LIMITED = 75
 # The server log directive whose send_server_packets lines replication_windows parses.
 REPLICATION_TRACE = "lightyear_replication::server=trace"
+# The local server's capture plan: one sky, so that two runs compare.
+ONE_SKY = ROOT / "scripts/perf/one-sky.ron"
 # The levers this runner sets on its own server and clients; --server-env may not replace one.
 RUNNER_KEYS = frozenset({
     "OVERMATCH_UNATTENDED", "OVERMATCH_WINDOW", "OVERMATCH_LOADTEST",
     "OVERMATCH_RAM", "OVERMATCH_BOT", "OVERMATCH_SERVER_STATS_S", "OVERMATCH_SERVER_BIND",
-    "OVERMATCH_SERVER", "OVERMATCH_HARNESS",
+    "OVERMATCH_SERVER", "OVERMATCH_HARNESS", "OVERMATCH_CAPTURE",
 })
 
 
@@ -465,7 +467,7 @@ def run_match(args, out, recipe):
         if local:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
                 sock.bind(("127.0.0.1", 5888))
-            spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND="127.0.0.1", OVERMATCH_SERVER_STATS_S="1", OVERMATCH_BOT=str(args.tanks-client_count), **dict(args.server_env)))
+            spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND="127.0.0.1", OVERMATCH_CAPTURE=str(ONE_SKY), OVERMATCH_SERVER_STATS_S="1", OVERMATCH_BOT=str(args.tanks-client_count), **dict(args.server_env)))
         verified_host = admit_server(snapshot, children, start + args.startup_grace, args.rehearsal)
         clients = [spawn("overmatch", out / f"client{i}.log", dict(OVERMATCH_SERVER=address, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / f"client{i}-frames.jsonl"))) for i, script in enumerate(scripts)]
         deadline = start + 2 * args.startup_grace + args.duration
@@ -940,7 +942,7 @@ def run_ram(args, out, recipe):
         if local:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
                 sock.bind(("127.0.0.1", 5888))
-            spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND="127.0.0.1", **dict(args.server_env)))
+            spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND="127.0.0.1", OVERMATCH_CAPTURE=str(ONE_SKY), **dict(args.server_env)))
         host = admit_server(snapshot, children, start + args.startup_grace, local)
         client = dict(OVERMATCH_SERVER=address, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / "client-frames.jsonl"))
         if args.clip:

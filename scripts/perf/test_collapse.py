@@ -492,6 +492,32 @@ class RamTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "replication window"):
             collapse.replication_windows(text.replace('"sequence":2', '"sequence":3'))
 
+    def test_a_local_server_is_handed_one_sky(self):
+        """Two local runs are filmed and priced under one light: a server with no plan draws its first
+        Battle's sky by lot. `debris-lab compare` relies on it. Mutant: either runner without the plan."""
+        class Gone:
+            def poll(self):
+                return 1
+            def wait(self):
+                return 1
+
+        servers = []
+        def spawn(command, **kwargs):
+            servers.append(kwargs["env"])
+            return Gone()
+
+        ram, _ = self.fixture()
+        args = SimpleNamespace(target="local", deployment=None, tanks=1, clients=1, duration=3, startup_grace=1,
+                               rehearsal=True, bin=Path("/fixture/bin"), replication_trace=False, server_env=[],
+                               clip=None)
+        match = dict(tanks=1, events=[dict(at_s=0.5, instances=["a"])])
+        for runner, recipe in [(collapse.run_match, match), (collapse.run_ram, ram)]:
+            with tempfile.TemporaryDirectory() as directory, patch("socket.socket"), \
+                 patch("collapse.subprocess.Popen", side_effect=spawn), \
+                 contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(RuntimeError, "startup line"):
+                runner(args, Path(directory), recipe)
+        self.assertEqual([server["OVERMATCH_CAPTURE"] for server in servers], [str(collapse.ONE_SKY)] * 2)
+
     def test_match_trace_uses_shared_validation_and_attributes_each_overrun(self):
         # Fixture: one wave straddles stats lines; the reader must retain exact tick identity.
         _, ram = self.fixture()

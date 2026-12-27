@@ -1,5 +1,5 @@
-//! The terrain's sun shadow as a baked occlusion field (issue #170): generated once, when the
-//! heightfield loads, from the canonical [`HeightGrid`] toward the fixed sun, and bound by every lit
+//! The terrain's sun shadow as a baked occlusion field (issue #170): generated once a sky, whose sun
+//! stands still, from the canonical [`HeightGrid`], and bound by every lit
 //! battlefield material as [`TerrainShadow`] — ground, tank surfaces and their belts and hull marks,
 //! constructions and trees — so a ridge shades what stands under it with no terrain caster in the
 //! cascades. Each receiver's fragment runs the receiver law (`assets/shaders/terrain_shadow.wesl`)
@@ -56,6 +56,7 @@ use bevy::render::render_resource::{
     AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat,
 };
 use bevy::shader::ShaderRef;
+use bevy::tasks::{ParallelSliceMut, TaskPool};
 
 use crate::terrain_grid::{HeightGrid, node_world_coord};
 
@@ -116,9 +117,9 @@ struct Ray {
     near_miss_depth: f32,
 }
 
-/// Bake `grid`'s occlusion toward `toward_sun` (a direction with a positive rise). Pure, and
-/// deterministic for one grid and direction.
-pub(crate) fn bake(grid: &HeightGrid, toward_sun: Vec3) -> OcclusionField {
+/// Bake `grid`'s occlusion toward `toward_sun` (a direction with a positive rise) on `pool`'s threads.
+/// Pure, and deterministic for one grid and direction.
+pub(crate) fn bake(grid: &HeightGrid, toward_sun: Vec3, pool: &TaskPool) -> OcclusionField {
     let n = grid.size() as usize;
     let texel_m = grid.world_size() / (n - 1) as f32;
     let horizontal = Vec2::new(toward_sun.x, toward_sun.z);
@@ -146,19 +147,9 @@ pub(crate) fn bake(grid: &HeightGrid, toward_sun: Vec3) -> OcclusionField {
         near_miss_depth: near_miss_depth(texel_m, toward_sun.y / run),
     };
     let mut records = vec![[0.0, -1.0]; n * n];
-    let threads = std::thread::available_parallelism()
-        .map_or(1, std::num::NonZero::get)
-        .min(n);
-    let rows_per_thread = n.div_ceil(threads);
-    std::thread::scope(|scope| {
-        for (chunk_index, chunk) in records.chunks_mut(rows_per_thread * n).enumerate() {
-            let ray = &ray;
-            scope.spawn(move || {
-                for (offset, record) in chunk.iter_mut().enumerate() {
-                    let k = chunk_index * rows_per_thread * n + offset;
-                    *record = record_at(grid, ray, k % n, k / n);
-                }
-            });
+    records.par_chunk_map_mut(pool, n, |j, row: &mut [[f32; 2]]| {
+        for (i, record) in row.iter_mut().enumerate() {
+            *record = record_at(grid, &ray, i, j);
         }
     });
     OcclusionField {
@@ -224,10 +215,11 @@ fn local_relief(grid: &HeightGrid, i: usize, j: usize) -> f32 {
 
 /// The terrain shadow as every receiving material binds it: the field's records at binding 150 and
 /// its law at 151 (`assets/shaders/terrain_shadow.wesl`). Each material holds its own copy, made
-/// from this resource, so a receiver made before [`install`] would never see the field:
-/// `world::spawn_environment` installs it before it makes the ground's and the constructions'
+/// from this resource, so a receiver made before the world's first field would never see it:
+/// `world::spawn_environment` inserts that before it makes the ground's and the constructions'
 /// materials, the hull marks and the ponds build theirs after that system, and the tank surfaces and
-/// belts are made when their glb lands.
+/// belts are made when their glb lands. Another sky's field is given to each kind of receiver by name
+/// (`world::relight`, [`hand_over`]).
 ///
 /// The default is a world with no field (the test course, a sandbox): no records, bevy's fallback
 /// image bound in their place, and a uniform saying the field is absent, so the law returns full
@@ -336,50 +328,67 @@ impl MaterialExtension for TerrainShadowed {
     }
 }
 
-/// Bake the field toward `toward_sun`, insert it as the [`TerrainShadow`] every receiver binds and
-/// return it. Called once, from the world's spawn, on windowed compositions only.
-pub(crate) fn install(
-    commands: &mut Commands,
-    images: &mut Assets<Image>,
-    grid: &HeightGrid,
-    toward_sun: Vec3,
-) -> TerrainShadow {
-    let started = Instant::now();
-    let field = bake(grid, toward_sun);
-    let n = field.size as usize;
-    let shadowed = (0..field.records.len())
-        .filter(|&k| {
-            field
-                .line_over(k)
-                .is_some_and(|line| line > grid.sample(k % n, k / n))
-        })
-        .count();
-    info!(
-        "terrain shadow: {size}² field, {texel:.3} m texel, {shadowed} nodes in shadow, baked in \
-         {ms:.0} ms",
-        size = field.size,
-        texel = field.texel_m,
-        ms = started.elapsed().as_secs_f64() * 1000.0,
-    );
-    let image = Image::new(
-        Extent3d {
-            width: field.size,
-            height: field.size,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        texel_bytes(&field),
-        TEXEL_FORMAT,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    let shadow = handed_over(
-        &field,
-        images.add(image),
-        toward_sun,
-        crate::sky::sun_angular_radius_rad(),
-    );
-    commands.insert_resource(shadow.clone());
-    shadow
+/// A field baked for one sun, before any material can bind it.
+pub(crate) struct Baked {
+    picture: Image,
+    uniform: TerrainShadowUniform,
+}
+
+impl Baked {
+    /// `grid`'s field toward `toward_sun`, worked out on `pool`'s threads.
+    pub(crate) fn toward(grid: &HeightGrid, toward_sun: Vec3, pool: &TaskPool) -> Self {
+        let started = Instant::now();
+        let field = bake(grid, toward_sun, pool);
+        let n = field.size as usize;
+        let shadowed = (0..field.records.len())
+            .filter(|&k| {
+                field
+                    .line_over(k)
+                    .is_some_and(|line| line > grid.sample(k % n, k / n))
+            })
+            .count();
+        info!(
+            "terrain shadow: {size}² field, {texel:.3} m texel, {shadowed} nodes in shadow, baked in \
+             {ms:.0} ms",
+            size = field.size,
+            texel = field.texel_m,
+            ms = started.elapsed().as_secs_f64() * 1000.0,
+        );
+        let picture = Image::new(
+            Extent3d {
+                width: field.size,
+                height: field.size,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            texel_bytes(&field),
+            TEXEL_FORMAT,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        let uniform = law_uniform(&field, toward_sun, crate::sky::sun_angular_radius_rad());
+        Self { picture, uniform }
+    }
+
+    /// What the receivers bind.
+    pub(crate) fn bound(self, images: &mut Assets<Image>) -> TerrainShadow {
+        TerrainShadow {
+            field: Some(images.add(self.picture)),
+            uniform: self.uniform,
+        }
+    }
+}
+
+/// Give every `M` that stands the world's [`TerrainShadow`], which it holds where `bound` finds it.
+pub(crate) fn hand_over<M: Asset>(
+    world: &mut World,
+    bound: impl Fn(&mut M) -> (&mut Option<Handle<Image>>, &mut TerrainShadowUniform),
+) {
+    let shadow = world.resource::<TerrainShadow>().clone();
+    for (_, receiver) in world.resource_mut::<Assets<M>>().iter_mut() {
+        let (field, uniform) = bound(receiver);
+        field.clone_from(&shadow.field);
+        *uniform = shadow.uniform;
+    }
 }
 
 /// The texture format of the field's records (module doc).
@@ -399,29 +408,25 @@ fn texel_bytes(field: &OcclusionField) -> Vec<u8> {
         .collect()
 }
 
-/// What the receivers bind for `field` baked toward `toward_sun`, its records in `image`, under a
-/// sun of angular radius `sun_radius_rad`.
-fn handed_over(
+/// The law's uniform for `field` baked toward `toward_sun`, under a sun of angular radius
+/// `sun_radius_rad`.
+fn law_uniform(
     field: &OcclusionField,
-    image: Handle<Image>,
     toward_sun: Vec3,
     sun_radius_rad: f32,
-) -> TerrainShadow {
+) -> TerrainShadowUniform {
     let dir = toward_sun.normalize();
     let horizontal = Vec2::new(dir.x, dir.z);
     let run = horizontal.length();
-    TerrainShadow {
-        field: Some(image),
-        uniform: TerrainShadowUniform {
-            map: Vec4::new(
-                field.origin.x,
-                field.origin.y,
-                field.texel_m.recip(),
-                field.texel_m,
-            ),
-            ray: Vec4::new(horizontal.x / run, horizontal.y / run, dir.y / run, 1.0),
-            law: Vec4::new(sun_radius_rad, MIN_PENUMBRA_M, 0.0, 0.0),
-        },
+    TerrainShadowUniform {
+        map: Vec4::new(
+            field.origin.x,
+            field.origin.y,
+            field.texel_m.recip(),
+            field.texel_m,
+        ),
+        ray: Vec4::new(horizontal.x / run, horizontal.y / run, dir.y / run, 1.0),
+        law: Vec4::new(sun_radius_rad, MIN_PENUMBRA_M, 0.0, 0.0),
     }
 }
 
@@ -433,6 +438,11 @@ mod tests {
     /// Fixture suns as (elevation°, azimuth° from +X toward +Z): low and high, on and off the
     /// cells' diagonals, so nothing below leans on one direction's alignment with the grid.
     const SUNS: [(f32, f32); 4] = [(17.0, 45.0), (17.0, 10.0), (30.0, 200.0), (12.0, 290.0)];
+
+    fn bake(grid: &HeightGrid, toward_sun: Vec3) -> OcclusionField {
+        let pool = bevy::tasks::ComputeTaskPool::get_or_init(TaskPool::default);
+        super::bake(grid, toward_sun, pool)
+    }
 
     fn sun(elevation_deg: f32, azimuth_deg: f32) -> Vec3 {
         let (sin_e, cos_e) = elevation_deg.to_radians().sin_cos();
@@ -709,14 +719,23 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
         )
     }
 
-    /// A world holding the shipped sun beside `others` (whether each casts shadows, and where it
+    /// The sun the fixture field below is baked for.
+    fn baked_sun() -> Vec3 {
+        let (elevation, azimuth) = SUNS[0];
+        sun(elevation, azimuth)
+    }
+
+    /// A world holding that sun beside `others` (whether each casts shadows, and where it
     /// shines from), with a field baked toward that sun or none, run through the one-sun check.
     fn check_lights(field: bool, others: &[(bool, Vec3)]) {
         use bevy::ecs::system::RunSystemOnce;
         let mut world = World::new();
-        let toward = crate::sky::toward_sun();
+        let toward = baked_sun();
         world.insert_resource(if field {
-            handed_over(&bake(&ridge(), toward), Handle::default(), toward, 0.0)
+            TerrainShadow {
+                field: Some(Handle::default()),
+                uniform: law_uniform(&bake(&ridge(), toward), toward, 0.0),
+            }
         } else {
             TerrainShadow::default()
         });
@@ -760,7 +779,7 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
     #[test]
     #[should_panic(expected = "the terrain shadow field holds one shadow-casting sun")]
     fn a_field_refuses_a_second_sun_casting_shadows() {
-        check_lights(true, &[(true, crate::sky::toward_sun() * 3.0)]);
+        check_lights(true, &[(true, baked_sun() * 3.0)]);
     }
 
     /// The receiver law every lit mesh's pipeline compiles is valid WGSL on its own, so a broken
@@ -779,7 +798,7 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
     }
 
     /// Run the shipped receiver law on a headless compute device over `field` (baked toward `sun`,
-    /// handed over exactly as [`install`] hands it), one visibility per query.
+    /// handed over as [`Baked`] hands it), one visibility per query.
     fn run_receiver_law(field: &OcclusionField, sun: Vec3, queries: &[Vec4]) -> Vec<f32> {
         use bevy::render::render_resource::encase;
         use bevy::tasks::block_on;
@@ -864,15 +883,11 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
         );
         let mut uniform = encase::UniformBuffer::new(Vec::new());
         uniform
-            .write(
-                &handed_over(
-                    field,
-                    Handle::default(),
-                    sun,
-                    crate::sky::sun_angular_radius_rad(),
-                )
-                .uniform,
-            )
+            .write(&law_uniform(
+                field,
+                sun,
+                crate::sky::sun_angular_radius_rad(),
+            ))
             .expect("the field's uniform layout");
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,

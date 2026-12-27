@@ -10,6 +10,7 @@ mod ember;
 mod ground;
 /// The decals that draw each vehicle's replicated hull marks.
 mod hull_marks;
+pub(crate) use hull_marks::MarkMaterial;
 mod impact;
 pub(crate) mod look;
 pub(crate) use look::{ConstructionCracks, construction_cracks, construction_twigs, diagram};
@@ -20,8 +21,6 @@ mod scatter_hit;
 mod tracer;
 mod trail;
 
-#[cfg(test)]
-pub(crate) use hull_marks::MarkMaterial;
 #[cfg(test)]
 pub(crate) use trail::{TrailHarnessSet, TrailStationMeshEvidence, VfxTrailMaterial};
 
@@ -43,6 +42,37 @@ pub(crate) fn reconstruct_world(world: &mut World) {
         // A ring keeps an occupant's id past its own end-of-life despawn; that one is already gone.
         let _ = world.try_despawn(entity);
     }
+}
+
+/// Light the effects as the world's sky does: their palettes hold its colour. What is in the air keeps the
+/// light it rose in.
+pub(crate) fn relight(world: &mut World) {
+    let palettes = muzzle::DustPalettes::from_world(world);
+    world.insert_resource(palettes);
+    world
+        .resource_mut::<billboard::BillboardFamilies>()
+        .retire();
+    const MOUNTED: &str = "what these set up at the start stands in every world that draws";
+    world
+        .run_system_cached(impact::setup_impact_assets)
+        .expect(MOUNTED);
+    world
+        .run_system_cached(muzzle::setup_muzzle_assets)
+        .expect(MOUNTED);
+    world
+        .run_system_cached(trail::setup_trail_assets)
+        .expect(MOUNTED);
+}
+
+/// How bright, in lux, each holder of the sky's light takes it to be.
+#[cfg(test)]
+pub(crate) fn lit_at(world: &World) -> [f32; 3] {
+    [
+        world.resource::<impact::ImpactAssets>().light,
+        world.resource::<muzzle::MuzzleVfxAssets>().light,
+        world.resource::<muzzle::DustPalettes>().light,
+    ]
+    .map(|light| light.lux)
 }
 
 #[cfg(test)]

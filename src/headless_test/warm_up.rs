@@ -166,7 +166,7 @@ impl GltfExtensionHandler for GlbLoads {
 /// The offline game's battle, of two tanks of different kinds, and every plugin that draws in it, on
 /// level ground with the construction fixtures, before its first frame. No renderer, and the camera
 /// stands still.
-fn drawn_battle() -> App {
+pub(crate) fn drawn_battle() -> App {
     let mut app = headless_shell();
     let loads = GlbLoads::default();
     app.world_mut()
@@ -189,11 +189,13 @@ fn drawn_battle() -> App {
         ))
         .add_plugins((
             render_policy::plugin,
+            crate::sky::plugin,
             crate::view::plugin,
             crate::geometry_lod::plugin,
             crate::ballistics::view_plugin,
             crate::construction::view::plugin,
             crate::construction::view::crumbs::plugin,
+            crate::ponds::plugin,
             crate::track::view_plugin,
             crate::vfx::plugin,
             crate::damage_cam::pen_cam::materials,
@@ -216,7 +218,7 @@ fn drawn_battle() -> App {
 
 /// Run `app` with its clock frozen until the tanks stand with their belts drawn and every kind the
 /// lineup fields has its look, by when everything the loading screen waits for has loaded.
-fn load(app: &mut App) {
+pub(crate) fn load(app: &mut App) {
     let started = Instant::now();
     loop {
         app.update();

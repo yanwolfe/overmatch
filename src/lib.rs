@@ -240,7 +240,7 @@ pub(crate) mod terrain_grid;
 /// decoded grid and selected by `VisibilityRange`. Collider, oracle and `height_at` stay unchanged.
 /// See the module doc.
 mod terrain_lod;
-/// The terrain's sun shadow, baked once from the canonical grid toward the fixed sun and sampled by
+/// The terrain's sun shadow, baked once a sky from the canonical grid toward its sun and sampled by
 /// every lit fragment in place of terrain casters in the cascades. View-only. See the module doc.
 mod terrain_shadow;
 /// The ground's surface packs, their authored sizes, grounds and tints, and how they blend, as the map's
@@ -792,6 +792,7 @@ impl Plugin for ClientPlugin {
         // a windowed root that mounts a ladder without it has a terrain layer that never reselects.
         app.add_plugins((
             view::plugin,
+            sky::plugin,
             geometry_lod::plugin,
             ballistics::view_plugin,
             // The broken constructions and their fallen pieces (view-only, ADR-0014).
@@ -867,7 +868,12 @@ impl Plugin for NetClientPlugin {
             track::view_plugin,
         ));
         // Both LOD ladders require `view`; see `ClientPlugin`.
-        app.add_plugins((view::plugin, geometry_lod::plugin, warm_up::plugin));
+        app.add_plugins((
+            view::plugin,
+            sky::plugin,
+            geometry_lod::plugin,
+            warm_up::plugin,
+        ));
         app.add_plugins((
             // The render half of ballistics (see `ClientPlugin`): the shell glb, the tracer streak
             // and hold visibility. `SimPlugin` mounts only the sim half.

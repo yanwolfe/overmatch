@@ -110,10 +110,15 @@ pub(crate) struct Repair {
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Scene {
     /// The sun's elevation, degrees, strictly between 0 and 90, on every root that lights the
-    /// world (`sky::sun_elevation_deg`): the key light, its sky and the baked terrain shadow move
+    /// world (`sky::Lighting::admitted`): the key light, its sky and the baked terrain shadow move
     /// together. The illuminance is not rebalanced: a lower sun reads darker. Default the shipped
     /// sun.
     pub(crate) sun_elevation_deg: Option<f32>,
+    /// Which of the map's skies (`skies.ron`) the offline root and the armour sandbox stand under, and a
+    /// server fights its first Battle under (`scripts/perf/one-sky.ron`, by which measured runs compare); a
+    /// name the map does not list is refused at start. Default the first listed, and on a server one drawn by
+    /// lot.
+    pub(crate) sky: Option<String>,
     /// The armour sandbox's x-ray at start: `false` shows the target in its own surface. Default
     /// `true`.
     pub(crate) xray: bool,
@@ -125,6 +130,7 @@ impl Default for Scene {
     fn default() -> Self {
         Self {
             sun_elevation_deg: None,
+            sky: None,
             xray: true,
             demo: None,
         }
@@ -1130,6 +1136,7 @@ mod tests {
                 ),
                 scene: (
                     sun_elevation_deg: 12.5,
+                    sky: "noon",
                     xray: false,
                     demo: TrackPrints(x: 70.0, z: -20.0, heading_deg: 90.0, at: 10.0, hold: Pivot),
                 ),
@@ -1211,6 +1218,7 @@ mod tests {
             plan.scene,
             Scene {
                 sun_elevation_deg: Some(12.5),
+                sky: Some("noon".to_owned()),
                 xray: false,
                 demo: Some(Demo::TrackPrints {
                     x: 70.0,
@@ -1244,7 +1252,10 @@ mod tests {
         assert!(plan.keys.is_empty());
         let scene = &plan.scene;
         assert!(scene.xray);
-        assert_eq!((scene.sun_elevation_deg, scene.demo), (None, None));
+        assert_eq!(
+            (scene.sun_elevation_deg, &scene.sky, scene.demo),
+            (None, &None, None)
+        );
         let scene = CapturePlan::parse("()").expect("an empty plan");
         assert_eq!(scene.frames, None);
     }

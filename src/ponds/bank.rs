@@ -1,6 +1,6 @@
 //! What stands round a pond, which its water mirrors: from places over the water, how high the land rises
-//! in each direction, how far off, and how bright it looks from there. Worked out once, while the match
-//! loads. `assets/shaders/pond.wesl` reads it ([`super::water`]).
+//! in each direction, how far off, and how bright it looks from there. Worked out once a sky.
+//! `assets/shaders/pond.wesl` reads it ([`super::water`]).
 //!
 //! A place keeps a crest's height and its distance, never the angle to it. Along a straight bank those two
 //! run straight from place to place and the angle does not, least of all in the last metres before the
@@ -13,7 +13,7 @@
 use std::f32::consts::TAU;
 
 use bevy::math::{UVec2, Vec2, Vec3};
-use bevy::tasks::{ComputeTaskPool, ParallelSliceMut, TaskPool};
+use bevy::tasks::{ParallelSliceMut, TaskPool};
 
 use crate::terrain_grid::{HeightGrid, node_world_coord};
 
@@ -54,12 +54,14 @@ pub(super) struct Bank {
 
 impl Bank {
     /// The land round the water that stands at `level_m` in `cells` of `grid`, each by its lowest node.
-    /// `light` is the luminance of the land at a world XZ, as it looks from so many metres off.
+    /// `light` is the luminance of the land at a world XZ, as it looks from so many metres off. Worked out on
+    /// `pool`'s threads.
     pub(super) fn round(
         grid: &HeightGrid,
         cells: &[[usize; 2]],
         level_m: f32,
         light: impl Fn(Vec2, f32) -> Vec3 + Send + Sync,
+        pool: &TaskPool,
     ) -> Self {
         let cells = || cells.iter().map(|&[i, j]| UVec2::new(i as u32, j as u32));
         let low = cells().reduce(UVec2::min).expect("a pond wets a cell");
@@ -93,21 +95,17 @@ impl Bank {
         };
         let highest_m = grid.max_height_in_square(0.0, 0.0, grid.half_extent()) - level_m;
         let mut land = vec![Land::default(); eyes.len() * DIRECTIONS as usize];
-        land.par_chunk_map_mut(
-            ComputeTaskPool::get_or_init(TaskPool::default),
-            eyes.len(),
-            |direction, seen: &mut [Land]| {
-                let toward = Vec2::from_angle(TAU * direction as f32 / DIRECTIONS as f32);
-                for (k, (seen, eye)) in seen.iter_mut().zip(&eyes).enumerate() {
-                    let Some(eye) = eye.map(at) else {
-                        continue;
-                    };
-                    let place = UVec2::new(k as u32 % places.x, k as u32 / places.x);
-                    *seen = land_ahead(grid, level_m, highest_m, eye, toward, &light);
-                    seen.off_m -= (at(low + place * PLACE_CELLS) - eye).dot(toward);
-                }
-            },
-        );
+        land.par_chunk_map_mut(pool, eyes.len(), |direction, seen: &mut [Land]| {
+            let toward = Vec2::from_angle(TAU * direction as f32 / DIRECTIONS as f32);
+            for (k, (seen, eye)) in seen.iter_mut().zip(&eyes).enumerate() {
+                let Some(eye) = eye.map(at) else {
+                    continue;
+                };
+                let place = UVec2::new(k as u32 % places.x, k as u32 / places.x);
+                *seen = land_ahead(grid, level_m, highest_m, eye, toward, &light);
+                seen.off_m -= (at(low + place * PLACE_CELLS) - eye).dot(toward);
+            }
+        });
         Self {
             origin: at(low),
             step_m: PLACE_CELLS as f32 * cell_m(grid),
@@ -206,7 +204,8 @@ mod tests {
         };
         let grid = HeightGrid::new(samples.into(), 129, extent);
         let cells = crate::ponds::fill(&grid, Vec2::ZERO, 0.0, 1.0).expect("the pool holds water");
-        Bank::round(&grid, &cells, 0.0, light)
+        let pool = bevy::tasks::ComputeTaskPool::get_or_init(TaskPool::default);
+        Bank::round(&grid, &cells, 0.0, light, pool)
     }
 
     /// The land at world XZ `at` toward `turn` directions from +X, as `pond.wesl`'s `land_round` blends it.

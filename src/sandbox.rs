@@ -256,7 +256,7 @@ pub fn plugin(app: &mut App) {
         // exactly like the game is: without this, quitting the sandbox wedges the process instead
         // of ending it (see `crate::quit`).
         crate::quit::plugin,
-        world::plugin,
+        (world::plugin, crate::sky::plugin),
         ballistics::sim_plugin,
         damage::plugin,
         // The live view both LOD ladders select through — this root mounts `world::plugin`'s
@@ -571,10 +571,10 @@ fn setup_overlay_materials(
 /// overlay's plates (rendered by the overlay camera) get no scene light and read flat/dark.
 ///
 /// No shadows: this light only shades the overlay layer.
-fn spawn_overlay_light(mut commands: Commands) {
+fn spawn_overlay_light(mut commands: Commands, sky: Res<crate::sky::Sky>) {
     commands.spawn((
-        crate::sky::sun_light(),
-        crate::sky::sun_transform(),
+        sky.sun_light(),
+        sky.sun_transform(),
         RenderLayers::layer(OVERLAY_LAYER),
     ));
 }

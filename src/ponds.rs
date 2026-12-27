@@ -17,6 +17,7 @@ use std::time::Instant;
 
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use bevy::tasks::{ComputeTaskPool, TaskPool};
 use serde::Deserialize;
 
 use crate::checked::{Positive, Share};
@@ -25,6 +26,7 @@ use crate::ground_types::GroundTypes;
 use crate::map::MapManifest;
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::render_policy::VisualScope;
+use crate::sky::Sky;
 use crate::terrain_blend::GroundFromAfar;
 use crate::terrain_grid::{HeightGrid, TERRAIN_MESH_USAGE, node_world_coord};
 use crate::terrain_shadow::TerrainShadow;
@@ -34,9 +36,10 @@ mod bank;
 mod water;
 use bank::Bank;
 pub(crate) use water::PondMaterial;
+use water::Water;
 
 pub(crate) fn plugin(app: &mut App) {
-    // The water binds the terrain shadow, so it is made after the world installs it.
+    // The water binds the terrain shadow, so it is made after the world's.
     app.add_plugins(MaterialPlugin::<PondMaterial>::default())
         .add_systems(
             Startup,
@@ -92,55 +95,83 @@ struct Filled {
     level_m: f32,
 }
 
-/// A pond as it is drawn.
+/// A pond as it is drawn, before it stands.
 struct Drawn {
-    water: Mesh,
-    bank: Bank,
+    surface: Mesh,
+    water: Water,
 }
+
+/// The ponds of a map under one sky, before they stand.
+pub(crate) struct Ponds(Vec<Drawn>);
 
 /// The played map's ponds, where the world stands on that map's own land; no other land has any.
 fn read(
+    sky: Res<Sky>,
     ground: Res<GroundField>,
     grid: Option<Res<HeightGrid>>,
     manifest: Option<Res<MapManifest>>,
-) -> (Look, Vec<Drawn>) {
-    let look = Look::shipped();
+) -> Option<Ponds> {
     if !ground.is_the_maps() {
-        return (look, Vec::new());
+        return None;
     }
     let (grid, manifest) = grid
         .zip(manifest)
         .expect("the map's ground is read beside its heights and its manifest");
+    let pool = ComputeTaskPool::get_or_init(TaskPool::default);
+    Some(under(*sky, &ground, &grid, &manifest, pool))
+}
+
+/// The ponds of the map `manifest` tells of under `sky`, on its own `ground` and heights, worked out on
+/// `pool`'s threads.
+pub(crate) fn under(
+    sky: Sky,
+    ground: &GroundField,
+    grid: &HeightGrid,
+    manifest: &MapManifest,
+    pool: &TaskPool,
+) -> Ponds {
+    let look = Look::shipped();
     let started = Instant::now();
-    let ponds = load(&crate::assets::asset_root(), &grid, look.wade_m.0.0);
+    let ponds = load(&crate::assets::asset_root(), grid, look.wade_m.0.0);
     let filled = started.elapsed();
-    let light = crate::sky::land_light();
-    let afar = GroundFromAfar::new(
-        &manifest,
-        &GroundTypes::load_shipped(),
-        crate::sky::ground_weather(),
-    );
+    let light = sky.land_light();
+    let afar = GroundFromAfar::new(manifest, &GroundTypes::load_shipped(), sky.ground_weather());
     // In the open sun: the shade one hill throws on another is not in it.
     let seen = |at: Vec2, off_m: f32| {
-        light.seen(afar.albedo(ground.weights_at(at)), facing(&grid, at), off_m)
+        light.seen(afar.albedo(ground.weights_at(at)), facing(grid, at), off_m)
     };
-    let ponds: Vec<Drawn> = (ponds.iter())
-        .map(|pond| Drawn {
-            water: surface(&grid, pond),
-            bank: Bank::round(&grid, &pond.cells, pond.level_m, seen),
+    let mut places = 0;
+    let drawn: Vec<Drawn> = (ponds.iter())
+        .map(|pond| {
+            let bank = Bank::round(grid, &pond.cells, pond.level_m, seen, pool);
+            places += bank.places.element_product();
+            Drawn {
+                surface: surface(grid, pond),
+                water: Water::new(&look, &bank, sky.toward_sun()),
+            }
         })
         .collect();
     info!(
-        "ponds: {} filled in {:.1} ms, the land round them seen from {} places in {:.1} ms",
-        ponds.len(),
+        "ponds: {} filled in {:.1} ms, the land round them seen from {places} places in {:.1} ms",
+        drawn.len(),
         filled.as_secs_f64() * 1000.0,
-        ponds
-            .iter()
-            .map(|pond| pond.bank.places.element_product())
-            .sum::<u32>(),
         (started.elapsed() - filled).as_secs_f64() * 1000.0,
     );
-    (look, ponds)
+    Ponds(drawn)
+}
+
+/// Put `ponds` in the place of those that stand.
+pub(crate) fn stand_anew(world: &mut World, ponds: Option<Ponds>) {
+    let old: Vec<Entity> = world
+        .query_filtered::<Entity, With<Pond>>()
+        .iter(world)
+        .collect();
+    for pond in old {
+        world.despawn(pond);
+    }
+    world
+        .run_system_cached_with(stand, ponds)
+        .expect("a world that is drawn has what a pond is made with");
 }
 
 /// The way the ground of `grid` faces at world XZ `at`, over a cell to each side.
@@ -288,27 +319,24 @@ fn surface(grid: &HeightGrid, Filled { cells, level_m }: &Filled) -> Mesh {
 }
 
 fn stand(
-    In((look, ponds)): In<(Look, Vec<Drawn>)>,
+    In(ponds): In<Option<Ponds>>,
     terrain_shadow: Res<TerrainShadow>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<PondMaterial>>,
     mut commands: Commands,
 ) {
-    for Drawn { water, bank } in ponds {
-        let material = water::material(
-            &look,
-            &bank,
-            crate::sky::toward_sun(),
-            &terrain_shadow,
-            &mut images,
-        );
+    let Some(Ponds(drawn)) = ponds else {
+        return; // Land that is not the map's own has none.
+    };
+    for Drawn { surface, water } in drawn {
+        let water = water.bound(&terrain_shadow, &mut images);
         commands.spawn((
             Name::new("Pond"),
             Pond,
             Transform::IDENTITY,
-            Mesh3d(meshes.add(water)),
-            MeshMaterial3d(materials.add(material)),
+            Mesh3d(meshes.add(surface)),
+            MeshMaterial3d(materials.add(water)),
             // Level with its shore, so it has no shadow to cast.
             VisualScope::BAKED_CASTER,
         ));
@@ -328,7 +356,7 @@ fn show_specimen(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
@@ -379,6 +407,26 @@ mod tests {
         let ponds: String = inside.iter().map(pond).collect();
         let text = format!(r#"(drawing: "land.toml", ponds: [{ponds}])"#);
         parse("ponds.ron", &text, grid, WADE)
+    }
+
+    /// The bowl's pond as a match draws it.
+    fn pool() -> Option<Ponds> {
+        let grid = bowl();
+        let ponds = water(&grid, &[[0.5, 0.5]], LEVEL).expect("a bowl holds water");
+        let threads = ComputeTaskPool::get_or_init(TaskPool::default);
+        let drawn = ponds.iter().map(|pond| {
+            let bank = Bank::round(&grid, &pond.cells, pond.level_m, |_, _| Vec3::ONE, threads);
+            Drawn {
+                surface: surface(&grid, pond),
+                water: Water::new(&Look::shipped(), &bank, Vec3::Y),
+            }
+        });
+        Some(Ponds(drawn.collect()))
+    }
+
+    /// Put the bowl's pond into `world`, on land that has none of its own.
+    pub(crate) fn stand_one(world: &mut World) {
+        stand_anew(world, pool());
     }
 
     fn vertices(water: &Mesh) -> Vec<Vec3> {
@@ -500,21 +548,10 @@ mod tests {
     fn the_warm_up_draws_a_pond_before_the_match_does() {
         let mut app = headless_shell();
         app.init_resource::<TerrainShadow>()
+            .init_resource::<Sky>()
             .insert_resource(GroundField::unpainted(&GroundTypes::load_shipped()))
             .add_plugins((render_policy::plugin, plugin))
-            .add_systems(
-                Startup,
-                (|| {
-                    let grid = bowl();
-                    let ponds = water(&grid, &[[0.5, 0.5]], LEVEL).expect("a bowl holds water");
-                    let drawn = ponds.iter().map(|pond| Drawn {
-                        water: surface(&grid, pond),
-                        bank: Bank::round(&grid, &pond.cells, pond.level_m, |_, _| Vec3::ONE),
-                    });
-                    (Look::shipped(), drawn.collect::<Vec<_>>())
-                })
-                .pipe(stand),
-            );
+            .add_systems(Startup, pool.pipe(stand));
         finish_plugins(&mut app);
         let camera = app
             .world_mut()

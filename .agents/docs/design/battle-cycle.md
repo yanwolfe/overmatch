@@ -55,7 +55,8 @@ again, and ECS entity identities are new.
 | Construction debris and stress-fixture debris | Bodies and carriers depart; new Battle starts without loose pieces | Only current Battle carriers are spawned by authority |
 | Cosmetic track prints | Startup print-store constructor, new GPU images and empty shoe memory; old uploads address unbound images | View-local history begins at join |
 | Ground scars and other billboards | Occupants depart and their rings use the startup constructors | View-local effects begin at join |
-| Terrain samples/collider, immutable terrain field, ground material/masks, lighting and shared meshes | Immutable construction retained; terrain has no deformation state | Shared shipped data, checked by the content fingerprint |
+| Sky | The next in the map's list, by `BattleState.sky`; looks only | The Battle's, before the loading screen goes (`world::relight`) |
+| Terrain samples/collider, immutable terrain field, ground material/masks and shared meshes | Immutable construction retained; terrain has no deformation state | Shared shipped data, checked by the content fingerprint |
 
 Each ledger and environment pose carrier carries `WorldGeneration`, selected by
 the Battle number. The authority replaces ledger entities rather than truncating

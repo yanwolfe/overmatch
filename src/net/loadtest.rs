@@ -719,11 +719,11 @@ mod tests {
         .unwrap();
         app.init_resource::<Record>();
         app.world_mut().spawn(BattleState {
-            number: 1,
             phase: BattlePhase::Combat {
                 ends_at: crate::sim_tick::SimTick::new(1000),
                 late_join: super::super::battle::LateJoin::Closed,
             },
+            ..default()
         });
         app.world_mut().resource_mut::<Loadtest>().state = RunState::Running {
             started: Instant::now()
@@ -841,11 +841,11 @@ mod tests {
             "waiting is not combat"
         );
         app.world_mut().entity_mut(battle).insert(BattleState {
-            number: 1,
             phase: BattlePhase::Combat {
                 ends_at: crate::sim_tick::SimTick::new(1000),
                 late_join: super::super::battle::LateJoin::Closed,
             },
+            ..default()
         });
         app.update();
         assert!(matches!(

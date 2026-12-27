@@ -32,6 +32,7 @@ use crate::ballistics::{
 use crate::command::{DeviceCommand, TankCommand};
 use crate::garage::{Garage, NotFielded};
 use crate::run_window::RunWindow;
+use crate::sky::Sky;
 use crate::state::{AppState, GameplaySet};
 use crate::tank::{
     Controlled as GameControlled, Muzzle, Rig, TankRoot, TankSim, Weapon, WeaponIndex,
@@ -924,7 +925,8 @@ pub(super) fn refusal_probe(app: &mut App) -> (Option<super::matchmaking::Server
 }
 
 /// Latch [`ConnectRetry::tank_seen`] once the own tank is presented: its view has bound
-/// (`TankViewReady`) and a combat or results snapshot has arrived.
+/// (`TankViewReady`), a combat or results snapshot has arrived, and the world stands under that Battle's
+/// sky.
 /// `tank::view::bind_tank_view` binds only a root carrying `SimParts`, which
 /// the body assembly inserts with the local `Tank` after the rig has attached to the replicated
 /// `Position` and `Rotation`, so the bound view implies the pose and the complete body.
@@ -938,11 +940,16 @@ fn latch_tank_seen(
         ),
     >,
     battles: Query<&super::battle::BattleState>,
+    sky: Option<Res<Sky>>,
     mut retry: ResMut<ConnectRetry>,
 ) {
     // No Battle yet, or one that waits for a player, has no phase to show: keep loading.
     let playable = match battles.single() {
-        Ok(battle) => !matches!(battle.phase, super::battle::BattlePhase::WaitingForPlayer),
+        Ok(battle) => {
+            !matches!(battle.phase, super::battle::BattlePhase::WaitingForPlayer)
+                // A client that draws nothing has no sky.
+                && sky.is_none_or(|laid| *laid == Sky::of(battle.sky))
+        }
         Err(bevy::ecs::query::QuerySingleError::NoEntities(_)) => false,
         Err(bevy::ecs::query::QuerySingleError::MultipleEntities(_)) => {
             panic!("a client replicates exactly one Battle before presenting its own tank")
@@ -2409,8 +2416,8 @@ mod tests {
         assert!(app.world().get::<GameControlled>(remote).is_some());
     }
 
-    /// Loading needs the own bound view and a playable snapshot, in either arrival order.
-    /// Another tank's view cannot release it; later tank removal retains the once-ready latch.
+    /// Loading needs the own bound view, a playable snapshot and its Battle's sky over the world, in any
+    /// order. Another tank's view cannot release it; later tank removal retains the once-ready latch.
     #[test]
     fn loading_waits_for_the_own_tanks_bound_view() {
         use bevy::ecs::system::RunSystemOnce;
@@ -2450,9 +2457,17 @@ mod tests {
             !world.resource::<ConnectRetry>().tank_seen,
             "a stale empty-server snapshot cannot expose a waiting screen"
         );
+        let combat = super::super::battle::BattleState::combat_fixture();
         *world
             .get_mut::<super::super::battle::BattleState>(battle)
-            .unwrap() = super::super::battle::BattleState::combat_fixture();
+            .unwrap() = combat;
+        world.insert_resource(Sky::of(combat.sky.next()));
+        world.run_system_once(latch_tank_seen).unwrap();
+        assert!(
+            !world.resource::<ConnectRetry>().tank_seen,
+            "the player would see the light change over the battlefield"
+        );
+        world.insert_resource(Sky::of(combat.sky));
         world.run_system_once(latch_tank_seen).unwrap();
         assert!(world.resource::<ConnectRetry>().tank_seen);
         world.despawn(own);

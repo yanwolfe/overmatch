@@ -65,7 +65,7 @@ fn garage_app() -> App {
             crate::SimPlugin,
             crate::damage_cam::delivery::offline_clock,
             crate::flow::plugin,
-            crate::render_policy::plugin,
+            (crate::render_policy::plugin, crate::sky::plugin),
             crate::view::plugin,
             crate::geometry_lod::plugin,
             crate::track::view_plugin,

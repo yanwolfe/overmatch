@@ -130,12 +130,8 @@ fn look(wetness: f32, snow_left: f32) -> TerrainBlendParams {
     mud.keeps_snow = 0.0;
     let look = GroundLook::parse("look", look::tests::FIXTURE).expect("the fixture look");
     let mut params = TerrainBlendParams::default();
-    set_look(
-        &mut params,
-        &surface,
-        &look,
-        GroundWeather { wetness, snow_left },
-    );
+    set_look(&mut params, &surface, &look);
+    set_weather(&mut params, &surface, GroundWeather { wetness, snow_left });
     params
 }
 

@@ -21,6 +21,7 @@ use serde_json::json;
 use crate::ballistics::{PenetrationMarks, ShellPath, Shot};
 use crate::render_policy::{ScopeResolution, VisualScope};
 use crate::rounds::{FlightEffects, SmokeEmission};
+use crate::sky::Sky;
 use crate::view::PlayerView;
 use crate::warm_up;
 use crate::{ShotClock, ShotId};
@@ -155,29 +156,34 @@ struct TrailAssets {
     material: Handle<VfxTrailMaterial>,
 }
 
-fn setup_trail_assets(
+pub(super) fn setup_trail_assets(
     mut commands: Commands,
+    sky: Res<Sky>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<VfxTrailMaterial>>,
 ) {
     let noise = noise_texture(&mut images);
     // Powder smoke: warm gray young trail cooling toward a pale, slightly blue dissipation; a
     // whisper of heat right at the fresh end so the first meters catch a little bloom.
+    let light = sky.level_ground_light();
     let lut = gradient_lut(&mut images, |x, y| {
         let lum = look().luma.0 + look().luma.1 * x;
         let warm = (1.0 - y) * look().warmth;
-        let color = lit(Vec3::new(
-            lum * (look().red + warm),
-            lum * (look().green.0 + look().green.1 * warm),
-            lum * (look().blue.0 + look().blue.1 * y),
-        ));
+        let color = lit(
+            light,
+            Vec3::new(
+                lum * (look().red + warm),
+                lum * (look().green.0 + look().green.1 * warm),
+                lum * (look().blue.0 + look().blue.1 * y),
+            ),
+        );
         let heat = look().heat.0 * x * (-y * look().heat.1).exp();
         (color, heat)
     });
     let material = materials.add(VfxTrailMaterial {
         params: TrailParams {
             shape: look().shape,
-            glow: Vec4::new(look().glow.0, look().glow.1, mass_luminance(), 0.0),
+            glow: Vec4::new(look().glow.0, look().glow.1, mass_luminance(light), 0.0),
         },
         noise,
         lut,
