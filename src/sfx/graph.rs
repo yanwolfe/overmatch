@@ -127,8 +127,10 @@ pub(super) struct Desk {
 const STANDS: &str = "`build` spawns the desk's nodes, and nothing ends one";
 
 impl Desk {
-    /// Gives an engine its way out: `node`, and the node that places its exhausts, `ends_at` on the
-    /// tank, in the world, in that order.
+    /// Gives an engine its way out, its exhausts `ends_at` on the tank: returns `node`, then the node
+    /// that places them. The other two sounds of the player's own engine have no place even from
+    /// outside: from where the weight under it comes no ear can tell, and the engine as the crew hear
+    /// it is a murmur there.
     pub(super) fn stand(
         &self,
         node: EngineNode,
@@ -136,12 +138,8 @@ impl Desk {
         commands: &mut Commands,
     ) -> [Entity; 2] {
         let [exhausts, inside, weight] = self.engines;
-        let (within_m, falls) = mix().engine.falls();
         let place = commands
-            .spawn((
-                placed(within_m, falls),
-                Transform::from_translation(ends_at),
-            ))
+            .spawn((mix().engine.placed(), Transform::from_translation(ends_at)))
             .id();
         commands.entity(place).connect(exhausts);
         let engine = commands.spawn(node).id();
@@ -170,6 +168,7 @@ pub(super) fn plugin(app: &mut App) {
             (
                 set_volume.run_if(resource_changed::<Settings>),
                 take_seat.run_if(resource_changed::<SightMode>),
+                sit,
                 furnish_room.run_if(resource_exists::<Unfurnished>),
             ),
         )
@@ -319,6 +318,39 @@ pub(super) fn placed(within_m: f32, falls: f32) -> SpatialBasicNode {
             ..default()
         },
         ..default()
+    }
+}
+
+/// A sound of the player's own tank ([`own`]).
+#[derive(Component)]
+pub(super) struct Own;
+
+/// What places a sound of the player's own tank: as `placed` says from outside, as wide as it was
+/// recorded, and around them while they sit in it.
+pub(super) fn own(placed: SpatialBasicNode, view: SightMode) -> impl Bundle {
+    let wide = SpatialBasicNode {
+        downmix: false,
+        panning_threshold: own_leans(view),
+        ..placed
+    };
+    sample_effects![(wide, Own)]
+}
+
+/// How far to one side a sound of the player's own tank may lean.
+pub(super) fn own_leans(view: SightMode) -> f32 {
+    match view {
+        SightMode::ThirdPerson => mix().panning.0,
+        SightMode::Gunner => 0.0,
+    }
+}
+
+/// A player who changes their view takes what already sounds with them.
+fn sit(view: Res<SightMode>, mut sounding: Query<&mut SpatialBasicNode, With<Own>>) {
+    for mut place in &mut sounding {
+        let leans = own_leans(*view);
+        if place.panning_threshold != leans {
+            place.panning_threshold = leans;
+        }
     }
 }
 
@@ -554,8 +586,8 @@ mod tests {
         assert_eq!(peak(&studio.roll(0.1)), 0.0);
     }
 
-    /// Hatch shut, the run-out comes close; head out it is a murmur, as the mix has it. A mutant that
-    /// leaves the seat where it was at the start fails.
+    /// Hatch shut, the run-out comes close; from outside it is a murmur, as the mix has it. A mutant
+    /// that leaves the seat where it was at the start fails.
     #[test]
     fn the_seat_follows_the_view() {
         let mut studio = Studio::new(100);

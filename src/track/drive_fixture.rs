@@ -194,7 +194,7 @@ pub(crate) fn lab_drivetrain() -> FixtureDrivetrain {
             exhaust: ExhaustSpec {
                 notes_hz: Sourced([40.0, 80.0, 160.0]),
                 silenced: Sourced(false),
-                nodes: vec!["Hull".to_owned()],
+                nodes: vec!["Exhaust".to_owned()],
             },
             rated_rpm: Sourced(1800.0),
             torque_curve: Sourced(vec![

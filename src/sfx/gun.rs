@@ -1,7 +1,6 @@
 //! What a shot sounds like. One law makes every gun's sound of pieces, from its bore, its speed and
 //! its blast; the numbers are the mix's. A gun is heard from its muzzle, another's once its sound has
-//! come the way. The player's own comes with the hull, the run-out, the breech and the case, and is
-//! all around them while they sit in the tank.
+//! come the way. The player's own comes with the hull, the run-out, the breech and the case.
 //!
 //! An automatic gun is silent: its bursts are not recorded yet.
 
@@ -16,7 +15,7 @@ use firewheel::dsp::volume::{amp_to_db, db_to_amp};
 
 use super::clips::{Clips, Takes};
 use super::ear::{Struck, peak_db};
-use super::graph::{Layer, around, dulled, placed, starting_at};
+use super::graph::{Layer, around, dulled, own, placed, starting_at};
 use super::mix::{GunMix, Piece, mix};
 use crate::ballistics::{FireShell, Projectile, STALE_FIRE_TICKS, ShotSource};
 use crate::flow::Flow;
@@ -117,39 +116,40 @@ impl Hands<'_, '_> {
     }
 
     pub(super) fn play(&mut self, voice: Voice, place: impl Bundle) {
-        let sound = (
+        let (after_s, sound) = (voice.after_s, self.sound(voice, place));
+        self.when_due(after_s, |world: &mut World| {
+            world.spawn(sound);
+        });
+    }
+
+    /// A sound made inside the player's own `tank`, which goes along with it: heard from outside, it
+    /// falls with distance as `placed` says.
+    pub(super) fn play_aboard(&mut self, voice: Voice, tank: Entity, placed: SpatialBasicNode) {
+        let place = (ChildOf(tank), Transform::IDENTITY, own(placed, *self.view));
+        let (after_s, sound) = (voice.after_s, self.sound(voice, place));
+        self.when_due(after_s, move |world: &mut World| {
+            // A tank that has left the battle took its sounds along.
+            if world.get_entity(tank).is_ok() {
+                world.spawn(sound);
+            }
+        });
+    }
+
+    fn sound<P: Bundle>(&self, voice: Voice, place: P) -> impl Bundle + use<P> {
+        (
             voice.layer,
             SamplePlayer::new(voice.clip).with_volume(Volume::Decibels(amp_to_db(voice.level))),
             PlaybackSettings::default().with_speed(voice.speed.into()),
             starting_at(self.time.elapsed_secs() + voice.after_s),
             place,
-        );
-        if voice.after_s > 0.0 {
-            self.commands.delayed().secs(voice.after_s).spawn(sound);
+        )
+    }
+
+    fn when_due(&mut self, after_s: f32, start: impl Command) {
+        if after_s > 0.0 {
+            self.commands.delayed().secs(after_s).queue(start);
         } else {
-            self.commands.spawn(sound);
-        }
-    }
-
-    /// A sound made inside the player's own tank, which goes along with it.
-    pub(super) fn play_aboard(&mut self, voice: Voice, tank: Entity) {
-        let place = (ChildOf(tank), Transform::IDENTITY);
-        self.play_own(voice, place, mix().engine.falls());
-    }
-
-    /// A sound of the player's own tank, as wide as it was recorded: around them while they sit in
-    /// it, and from outside from its `place`. From `within_m` on it falls as distance to the power
-    /// `falls`.
-    fn play_own(&mut self, voice: Voice, place: impl Bundle, (within_m, falls): (f32, f32)) {
-        match *self.view {
-            SightMode::Gunner => self.play(voice, sample_effects![around()]),
-            SightMode::ThirdPerson => {
-                let wide = SpatialBasicNode {
-                    downmix: false,
-                    ..placed(within_m, falls)
-                };
-                self.play(voice, (place, sample_effects![wide]));
-            }
+            self.commands.queue(start);
         }
     }
 }
@@ -271,10 +271,7 @@ fn on_shot(
             voice.after_s += arrives_s;
             let place = (
                 Transform::from_translation(fire.origin),
-                sample_effects![
-                    placed(law.near_m.0, law.far_falls.0),
-                    dulled(mix().air_dulls_hz_m.0 / distance_m)
-                ],
+                sample_effects![law.placed(), dulled(mix().air_dulls_hz_m.0 / distance_m)],
             );
             hands.play(voice, place);
         }
@@ -297,11 +294,11 @@ fn on_shot(
         match voice.layer {
             Layer::Edge | Layer::Shot => {
                 let muzzle = Transform::from_translation(fire.origin);
-                hands.play_own(voice, muzzle, (law.near_m.0, law.far_falls.0));
+                hands.play(voice, (muzzle, own(law.placed(), *player.view)));
             }
-            // It answers from all sides.
+            // The land about the player answers from all sides, and a far gun's from over there.
             Layer::Land => hands.play(voice, sample_effects![around()]),
-            _ => hands.play_aboard(voice, source.tank),
+            _ => hands.play_aboard(voice, source.tank, law.placed()),
         }
     }
     // Neither this nor the sound waits for its way to the camera: a finger notices.
@@ -506,27 +503,41 @@ mod tests {
         assert!(peak(&studio.roll(0.15)) > 0.0);
     }
 
-    /// The own shot strikes the player's ears at once, through their hull while they sit in it;
-    /// another's when its sound arrives. Mutants: ears struck with a far gun's flash, a hull that
-    /// keeps nothing out, one that is there for a camera outside too.
+    /// The own shot strikes the player's ears at once: from outside at the camera, and through the
+    /// hull in the middle of the tank while they sit in it. Another's strikes when its sound arrives.
+    /// Mutants: the two views swapped, a hull that keeps nothing out, ears struck with a far gun's
+    /// flash.
     #[test]
     fn a_shot_strikes_the_ear_as_it_is_heard() {
         let lost = |studio: &Studio| -studio.app.world().resource::<Ear>().left().world_db;
-        let own = |view| {
+        // Fixture: the muzzle is ahead of the tank's middle, and the camera behind it.
+        let (muzzle, camera) = (Vec3::NEG_Z * 10.0, Vec3::Z * 8.0);
+        let own = |view, ears: Vec3| {
             let mut studio = Studio::sounding(0);
             studio.app.insert_resource(view);
-            fire(&mut studio, true, Vec3::NEG_Z * 10.0, |_| {});
+            let world = studio.app.world_mut();
+            let mut listeners = world.query_filtered::<&mut Transform, With<SpatialListener3D>>();
+            listeners.single_mut(world).unwrap().translation = camera;
+            studio.roll(0.05);
+            let mut blast = None;
+            fire(&mut studio, true, muzzle, |shot| blast = Some(shot.blast));
             studio.roll(0.01);
             let mut kinds = (studio.app.world_mut()).query_filtered::<&Kind, With<Controlled>>();
             let kind = kinds.single(studio.app.world()).unwrap();
-            (lost(&studio), kind.sheet().hull_keeps_out_db.0)
+            let hull_db = match view {
+                SightMode::ThirdPerson => 0.0,
+                SightMode::Gunner => kind.sheet().hull_keeps_out_db.0,
+            };
+            let peak = peak_db(blast.unwrap(), Dir3::NEG_Z, ears - muzzle, hull_db);
+            (lost(&studio), peak)
         };
-        let ((out, _), (inside, hull_db)) = (own(SightMode::ThirdPerson), own(SightMode::Gunner));
+        let (out, out_db) = own(SightMode::ThirdPerson, camera);
+        let (inside, inside_db) = own(SightMode::Gunner, Vec3::ZERO);
         // Loudness as heard halves with every 10 dB.
-        let through = (-hull_db / 10.0).exp2();
+        let as_loud = ((inside_db - out_db) / 10.0).exp2();
         assert!(
-            out > 0.0 && (inside / out - through).abs() < 0.01,
-            "{inside} against {out}, through {hull_db} dB"
+            out > 0.0 && (inside / out - as_loud).abs() < 0.01,
+            "{inside} against {out}, not {as_loud}"
         );
 
         let sound = mix().gun.sound_speed_mps.0;
@@ -586,6 +597,27 @@ mod tests {
         let (_, others, _) = first_heard(false, SightMode::ThirdPerson);
         for layer in [Layer::Hull, Layer::RunOut, Layer::Breech, Layer::Case] {
             assert!(!others.contains_key(&layer), "{layer:?}");
+        }
+    }
+
+    /// A battle that ends takes its tanks, and what was still to sound in them. A mutant that lets it
+    /// sound without them, from wherever it finds itself.
+    #[test]
+    fn a_tank_that_leaves_takes_its_sounds_along() {
+        let mut studio = Studio::sounding(0);
+        fire(&mut studio, true, Vec3::NEG_Z * 5.0, |_| {});
+        studio.roll(0.05);
+        let world = studio.app.world_mut();
+        let mut own = world.query_filtered::<Entity, With<Controlled>>();
+        let tank = own.single(world).unwrap();
+        world.entity_mut(tank).despawn();
+        // Fixture: longer than any shipped gun's breech and case wait.
+        for _ in 0..200 {
+            studio.roll(0.01);
+            let world = studio.app.world_mut();
+            for layer in world.query::<&Layer>().iter(world) {
+                assert!(!matches!(layer, Layer::Breech | Layer::Case), "{layer:?}");
+            }
         }
     }
 

@@ -50,7 +50,7 @@ static L2_ROLE_COHERENCE: Check = Check {
     law: "a mesh is either wholly a substance solid or wholly art; a substance solid wears matter, \
           never an unworn substance; a declared collider is not armour and carries usable mesh data; \
           every declared component is a ballistic node, and a roadwheel station is one or holds \
-          a declared hard volume beneath it",
+          a declared hard volume beneath it; an exhaust has a place of its own",
 };
 static L2_WITNESS_ROLE: Check = Check {
     id: "L2.WITNESS_ROLE",
@@ -1736,6 +1736,10 @@ fn declared_roles_resolve(
             // Armour is drawn geometry that casts its own shadow; a node that is both would be
             // silenced and stood in for by itself.
             NodeRole::ShadowProxy if ballistic => Some("it is declared armour".to_string()),
+            // The engine is heard from its origin.
+            NodeRole::Exhaust if node.transform.translation == Vec3::ZERO => {
+                Some("its origin is its parent's, not at the exhaust".to_string())
+            }
             _ => None,
         };
         if let Some(evidence) = refusal.filter(|_| !refused_at_capture.contains(name)) {
@@ -1743,8 +1747,8 @@ fn declared_roles_resolve(
                 &L2_ROLE_COHERENCE,
                 Subject::node(&node.name).element(format!("declared {role:?}")),
                 evidence,
-                "give the node the geometry its declared role needs, or declare the role on the \
-                 node that has it",
+                "give the node the geometry or the origin its declared role needs, or declare the \
+                 role on the node that has it",
             ));
         }
         // `rig_world_pose` composes rigidly — position and rotation only — so a scale anywhere on
@@ -2808,6 +2812,10 @@ mod tests {
                 ("weapons[\"Main\"].muzzle", "Muzzle"),
                 ("weapons[\"Main\"].barrel", "Recoil"),
                 ("turret.node", "Turret_Yaw"),
+                (
+                    "track.powertrain.transmission.engine.exhaust.nodes",
+                    "Exhaust"
+                ),
             ]
         );
 
@@ -3166,6 +3174,19 @@ mod tests {
             render(&findings)
         );
         assert_eq!(findings[0].subject.name, "Shield");
+    }
+
+    /// L2.ROLE_COHERENCE — an exporter that applies transforms leaves every origin at the hull's,
+    /// and the engine would sound from the tank's middle. The mutant takes any node for an exhaust.
+    #[test]
+    fn an_exhaust_without_a_place_of_its_own_is_refused() {
+        let (nodes, spec) = sound_vehicle();
+        let at_the_hull = spec.replace("nodes: [\"Exhaust\"]", "nodes: [\"Hull\"]");
+        assert_ne!(at_the_hull, spec);
+        let findings = verify("exhaust-at-the-hull", &nodes, &at_the_hull);
+        let report = render(&findings);
+        assert_eq!(refusals(&findings), ["L2.ROLE_COHERENCE"], "{report}");
+        assert_eq!(findings[0].subject.name, "Hull");
     }
 
     /// L2.UNDECLARED_SUBSTANCE — a part drawn in armour or as a crew box and left out of the sheet

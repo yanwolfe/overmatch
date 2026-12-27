@@ -2,8 +2,10 @@
 
 use std::sync::LazyLock;
 
+use bevy_seedling::prelude::SpatialBasicNode;
 use serde::Deserialize;
 
+use super::graph::placed;
 use super::output::RATE;
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::sight::SightMode;
@@ -104,10 +106,9 @@ pub(super) struct Spits {
 }
 
 impl EngineMix {
-    /// How near what sounds in a tank grows no louder from outside (m), and the power of distance its
-    /// level falls by from there.
-    pub(super) fn falls(&self) -> (f32, f32) {
-        (self.near_m.0, self.far_falls.0)
+    /// An engine, and the gearbox behind it, in the world.
+    pub(super) fn placed(&self) -> SpatialBasicNode {
+        placed(self.near_m.0, self.far_falls.0)
     }
 
     /// The first number the law cannot take, and why. Its numbers are divided by, raised to powers
@@ -323,6 +324,13 @@ impl Seat {
             ]
             .iter()
             .all(|(db, hz)| db.is_finite() && hz.is_finite() && *hz > 0.0)
+    }
+}
+
+impl GunMix {
+    /// A gun, and what is done at it, in the world.
+    pub(super) fn placed(&self) -> SpatialBasicNode {
+        placed(self.near_m.0, self.far_falls.0)
     }
 }
 

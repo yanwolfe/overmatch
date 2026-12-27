@@ -487,7 +487,7 @@ fn work(guns: Guns, kinds: Query<&Kind>, mut before: Local<Before>, mut hands: H
         voice.level *= beat.level;
         voice.speed *= beat.speed;
         voice.after_s = beat.when;
-        hands.play_aboard(voice, tank);
+        hands.play_aboard(voice, tank, mix().gun.placed());
     }
 }
 
