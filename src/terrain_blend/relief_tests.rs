@@ -1,4 +1,5 @@
-//! Headless checks of the shipped relief helpers, using their WGSL rather than a Rust copy.
+//! Headless checks of the shipped shader's helpers, the prints' relief and the ground's look, using their
+//! WGSL rather than a Rust copy.
 
 use super::*;
 
@@ -9,9 +10,10 @@ fn helpers() -> String {
     source[start..end].replace("@group(MATERIAL_BIND_GROUP)", "@group(0)")
 }
 
-/// The terrain's divergent marches must remain valid WGSL without implicit derivatives. Parsing
-/// and validating the actual helpers catches an implicit textureSample in either march, before a
-/// player selects parallax or sun shadow and pipeline creation fails.
+/// The terrain's divergent marches must remain valid WGSL without implicit derivatives, and the laws of
+/// the ground's look valid WGSL at all. Parsing and validating the actual helpers catches an implicit
+/// textureSample in either march, before a player selects parallax or sun shadow and pipeline creation
+/// fails.
 #[test]
 fn terrain_blend_relief_helpers_validate_without_implicit_derivatives() {
     let source = format!(
@@ -108,6 +110,147 @@ fn terrain_blend_relief_landings_ridges_fade_and_window_are_correct() {
     assert_eq!(&values[12..16], &[1.0; 4], "an open floor sees the sun");
 }
 
+/// The shipped look under `weather`.
+fn look(wetness: f32, snow_left: f32) -> TerrainBlendParams {
+    let mut params = TerrainBlendParams::default();
+    let weather = GroundWeather { wetness, snow_left };
+    set_look(&mut params, surface(), weather);
+    params
+}
+
+/// The laws alone: they read no print.
+fn evaluate_look(body: &str, params: &TerrainBlendParams, results: u32) -> Vec<[f32; 4]> {
+    let lanes = evaluate(body, params, 1, &[0, 0], results);
+    lanes.as_chunks::<4>().0.to_vec()
+}
+
+/// WATER STANDS WHERE A GROUND HOLDS IT, and nowhere else: dry ground is unchanged under any track, so
+/// a dry match and a pack that holds nothing look as their pictures do; no water stays on a steep slope,
+/// so a pool never hangs on a bank; a track only ever adds water, so a rut is never drier than the ground
+/// beside it; and what is not under water is dull, even where the scan was taken wet, so a damp road
+/// against a low sun does not read as ice. Each slot holds a different amount, the first none.
+#[test]
+#[ignore = "manual headless GPU correctness check; requires a compute adapter, never a window"]
+fn water_darkens_and_stands_only_where_the_ground_holds_it() {
+    let mut params = look(1.0, 0.0);
+    params.wetness = Vec4::new(0.0, 0.3, 0.7, 1.0); // Fixture.
+    // Per slot: a level place at five shares of a track, then a trodden bank past every limit, of dull
+    // soil and of a shiny scan.
+    let results = evaluate_look(
+        "for (var slot = 0u; slot < SLOTS; slot++) {
+        var ground = vec4(0.0);
+        ground[slot] = 1.0;
+        for (var i = 0u; i < 7u; i++) {
+            var plane = vec3(0.0, 1.0, 0.0);
+            var trodden = 0.25 * f32(i);
+            if i >= 5u {
+                plane = normalize(vec3(1.0, 1.0, 0.0));
+                trodden = 1.0;
+            }
+            var soil = Look(vec3(0.5), 0.9, normalize(vec3(0.3, 1.0, 0.2)), 0.5);
+            if i == 6u {
+                soil.roughness = 0.1;
+            }
+            let place = Place(ground, plane, trodden, Patches(), Furrows());
+            let wet = wet_ground(soil, place);
+            result[slot * 7u + i] = vec4(
+                wet.albedo.r, wet.roughness, wet.occlusion, distance(wet.normal, soil.normal));
+        }
+    }",
+        &params,
+        28,
+    );
+    let soil = [0.5, 0.9, 0.5, 0.0];
+    let same = |look: &[f32; 4]| look.iter().zip(soil).all(|(a, b)| (a - b).abs() < 1e-6);
+    let slots = results.as_chunks::<7>().0;
+    for (slot, looks) in slots.iter().enumerate() {
+        let [level @ .., bank, shiny] = looks;
+        assert!(same(bank), "slot {slot}: water on a bank: {bank:?}");
+        let dull = (shiny[1] - params.wet.y).abs() < 1e-6;
+        assert!(dull, "slot {slot}: a bank shines: {shiny:?}");
+        assert_eq!(slot == 0, level.iter().all(same), "slot {slot}: {level:?}");
+        for pair in level.windows(2) {
+            let darker = pair[1][0] <= pair[0][0] && pair[1][1] <= pair[0][1];
+            assert!(darker, "slot {slot}: a track dries the ground: {pair:?}");
+        }
+    }
+    let pooled = slots[3][4][1];
+    assert!((pooled - params.pool.w).abs() < 1e-6, "soaked and trodden");
+}
+
+/// THE LAST SNOW LIES ONLY WHERE SOME IS LEFT: none in a match without it, none on ground that keeps
+/// none and none where a sole has been, however much is left and however well the place keeps it. A rut
+/// under snow would hide that somebody passed.
+#[test]
+#[ignore = "manual headless GPU correctness check; requires a compute adapter, never a window"]
+fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
+    // Per slot: untouched and trodden, on a steep slope to the north in a trough.
+    let body = "for (var slot = 0u; slot < SLOTS; slot++) {
+        for (var trodden = 0u; trodden < 2u; trodden++) {
+            var ground = vec4(0.0);
+            ground[slot] = 1.0;
+            let plane = normalize(vec3(0.0, 1.0, -0.5));
+            let soil = Look(vec3(0.0), 0.5, plane, 0.5);
+            let place = Place(
+                ground, plane, f32(trodden), Patches(), Furrows(1.0, 1.0, 1.0, vec3(0.0)));
+            let white = snowy_ground(soil, place);
+            result[slot * 2u + trodden] = vec4(
+                white.albedo.r / blend.snow.r, white.roughness - 0.5, white.occlusion - 0.5, 0.0);
+        }
+    }";
+    let keeps = surface().packs().map(|pack| pack.keeps_snow);
+    assert!(keeps.contains(&0.0) && keeps != [0.0; 4], "{keeps:?}");
+    for snow_left in [0.0, 0.05, 0.5, 1.0] {
+        let results = evaluate_look(body, &look(0.0, snow_left), 8);
+        for ([untouched, trodden], keeps) in results.as_chunks::<2>().0.iter().zip(keeps) {
+            assert_eq!(*trodden, [0.0; 4], "a track, {snow_left} left");
+            let some = snow_left * keeps > 0.0;
+            assert_eq!(untouched[0] > 0.0, some, "{snow_left} left, keeps {keeps}");
+        }
+    }
+}
+
+/// A FIELD KEEPS ITS COLOUR FROM NEAR TO FAR. Furrows too fine for the pixels are drawn as their mean,
+/// so that mean, over one furrow, must be what a near field averages to: its albedo and its slope
+/// exactly, and the share of it under snow to within a tenth of the field, less than an eye can tell
+/// between two places in a patchy one. Otherwise a ring of another colour walks ahead of the player.
+#[test]
+#[ignore = "manual headless GPU correctness check; requires a compute adapter, never a window"]
+fn a_furrows_mean_is_what_it_fades_to() {
+    // Per amount of snow: the mean over one furrow, drawn whole, half and not at all.
+    let body = "var widths = array(0.0, 0.375, 1.0); // Of a pixel, in furrows.
+    for (var drawn = 0u; drawn < 3u; drawn++) {
+        let pixel = vec2(widths[drawn] / blend.furrow.x, 0.0);
+        var mean = vec4(0.0);
+        for (var i = 0u; i < 256u; i++) {
+            let p = vec2((f32(i) + 0.5) / 256.0 / blend.furrow.x, 7.0);
+            let furrows = furrows_at(p, 0.0, 1.0, pixel, vec2(0.0), 0.0);
+            let soil = Look(vec3(0.0), 0.5, vec3(0.0, 1.0, 0.0), 1.0);
+            let place = Place(
+                blend.ploughed, soil.normal, 0.0, Patches(vec3(0.0), vec3(1.0)), furrows);
+            mean += vec4(furrow_gain(furrows), furrows.slope.x,
+                snowy_ground(soil, place).albedo.r / blend.snow.r, abs(furrows.slope.x)) / 256.0;
+        }
+        result[drawn] = mean;
+    }";
+    let mut striped = false;
+    for tenth in 0..=10 {
+        let left = tenth as f32 / 10.0;
+        let params = look(0.0, left);
+        assert_eq!(params.ploughed.element_sum(), 1.0, "one ploughed pack");
+        let means = evaluate_look(body, &params, 3);
+        let (near, far) = (means[0], means[2]);
+        assert!(near[3] > 0.1 && far[3] == 0.0, "{near:?} fades to {far:?}");
+        striped |= (0.1..0.9).contains(&near[2]);
+        for mean in &means {
+            assert!((mean[0] - far[0]).abs() < 1e-4, "albedo: {means:?}");
+            assert!(mean[1].abs() < 1e-4, "slope: {means:?}");
+            assert!((mean[2] - far[2]).abs() < 0.1, "snow, {left}: {means:?}");
+        }
+    }
+    assert!(striped, "some amount of snow lies in stripes");
+}
+
 /// Run `body`, WGSL statements writing `results` vec4s into `result`, after the shipped helpers on
 /// a surface-free compute device: `params` is the material's uniform and `texels` (`Rg8Unorm`,
 /// `side` square, linearly filtered, repeating) the near store. Returns the vec4s' lanes in order.
@@ -128,7 +271,7 @@ pub(crate) fn evaluate(
         .expect("a headless compute device");
     let source = format!(
         r#"{}
-@group(0) @binding(111) var<storage, read_write> result: array<vec4<f32>, {results}>;
+@group(0) @binding(112) var<storage, read_write> result: array<vec4<f32>, {results}>;
 @compute @workgroup_size(1)
 fn check() {{
     {body}
@@ -170,7 +313,7 @@ fn check() {{
                 },
             ),
             entry(
-                111,
+                112,
                 buffer(wgpu::BufferBindingType::Storage { read_only: false }),
             ),
         ],
@@ -259,7 +402,7 @@ fn check() {{
                 resource: wgpu::BindingResource::TextureView(&view),
             },
             wgpu::BindGroupEntry {
-                binding: 111,
+                binding: 112,
                 resource: result.as_entire_binding(),
             },
         ],

@@ -58,9 +58,10 @@
 //!   `inset_half`, `inset_masks`, `inset_bloom` price the pen cam corner's parts while it shows
 //!   (`scripts/perf/run-pencam-attribution.sh`): its target at half size (the mask views follow,
 //!   keyed by size), no mask cameras, no bloom on its camera.
-//!   `terrain_macro` skips the terrain shader's per-pixel macro tint and `terrain_layers` draws the
-//!   base pack everywhere, whatever the mask paints, both through shader defs on the terrain
-//!   material (`terrain_blend::TerrainAblate`); the picture changes (flatter ground).
+//!   `terrain_patches`, `terrain_furrows`, `terrain_wet` and `terrain_snow` each take one of the laws
+//!   of the ground's look out of the terrain shader, and `terrain_layers` draws the base pack
+//!   everywhere, whatever the mask paints, all through shader defs on the terrain material
+//!   (`terrain_blend::TerrainAblate`; `scripts/perf/run-terrain-pricing.sh`); the picture changes.
 //!   `terrain-casters`, `construction-casters`, `tank-casters` suppress only casting
 //!   through render policy; receivers and main-view geometry retain their roles.
 //! * `SPIKE_SHADOW_FILTER=gaussian|hardware|temporal`, `SPIKE_SHADOW_SPLITS=<metres,...>` and
@@ -94,6 +95,7 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use serde_json::json;
 
 use crate::render_policy::CameraProfile;
+use crate::terrain_blend::TerrainAblate;
 use crate::trace::{JsonlSink, role_path};
 
 /// Resolution: census sampling interval, bounding diagnostic log volume for a stepwise scene.
@@ -117,21 +119,11 @@ pub(crate) struct Ablate {
     /// No mask cameras for the pen cam inset.
     pub(crate) inset_masks: bool,
     inset_bloom: bool,
-    /// The terrain shader's macro tint skipped (`TERRAIN_NO_MACRO`).
-    terrain_macro: bool,
-    /// The base pack everywhere, whatever the mask paints (`TERRAIN_BASE_ONLY`).
-    terrain_layers: bool,
+    /// The terrain material's shader-def levers; read when `world` builds the material.
+    pub(crate) terrain: TerrainAblate,
 }
 
 impl Ablate {
-    /// The terrain material's shader-def levers; read when `world` builds the material.
-    pub(crate) fn terrain_ablate(self) -> crate::terrain_blend::TerrainAblate {
-        crate::terrain_blend::TerrainAblate {
-            macro_tint: self.terrain_macro,
-            base_only: self.terrain_layers,
-        }
-    }
-
     /// A comma-separated feature list; an error names the unknown feature and valid choices.
     fn parse(list: &str) -> Result<Self, RenderControlError> {
         let mut ablate = Self::default();
@@ -153,8 +145,11 @@ impl Ablate {
                 "inset_half" => ablate.inset_half = true,
                 "inset_masks" => ablate.inset_masks = true,
                 "inset_bloom" => ablate.inset_bloom = true,
-                "terrain_macro" => ablate.terrain_macro = true,
-                "terrain_layers" => ablate.terrain_layers = true,
+                "terrain_patches" => ablate.terrain.patches = true,
+                "terrain_furrows" => ablate.terrain.furrows = true,
+                "terrain_wet" => ablate.terrain.wet = true,
+                "terrain_snow" => ablate.terrain.snow = true,
+                "terrain_layers" => ablate.terrain.base_only = true,
                 unknown => return Err(RenderControlError::Ablation(unknown.to_owned())),
             }
         }
@@ -211,7 +206,7 @@ impl std::fmt::Display for RenderControlError {
             Self::Ablation(value) => (
                 "SPIKE_ABLATE",
                 value,
-                "bloom, env_light, sky, fog, depth_prepass, ui, terrain-casters, construction-casters, tank-casters, inset_half, inset_masks, inset_bloom, terrain_macro or terrain_layers",
+                "bloom, env_light, sky, fog, depth_prepass, ui, terrain-casters, construction-casters, tank-casters, inset_half, inset_masks, inset_bloom, terrain_patches, terrain_furrows, terrain_wet, terrain_snow or terrain_layers",
             ),
         };
         write!(f, "{name}={value:?}: expected {expected}")
@@ -872,14 +867,35 @@ mod tests {
         assert!(ablate.fog && !ablate.sky);
         let ablate = Ablate::parse("inset_half,inset_masks,inset_bloom").expect("inset levers");
         assert!(ablate.inset_half && ablate.inset_masks && ablate.inset_bloom && !ablate.bloom);
-        let terrain = Ablate::parse("terrain_macro")
-            .expect("terrain lever")
-            .terrain_ablate();
-        assert!(terrain.macro_tint && !terrain.base_only);
-        let terrain = Ablate::parse("terrain_layers")
-            .expect("terrain lever")
-            .terrain_ablate();
-        assert!(terrain.base_only && !terrain.macro_tint);
+        let none = TerrainAblate::default();
+        for (lever, removed) in [
+            (
+                "terrain_patches",
+                TerrainAblate {
+                    patches: true,
+                    ..none
+                },
+            ),
+            (
+                "terrain_furrows",
+                TerrainAblate {
+                    furrows: true,
+                    ..none
+                },
+            ),
+            ("terrain_wet", TerrainAblate { wet: true, ..none }),
+            ("terrain_snow", TerrainAblate { snow: true, ..none }),
+            (
+                "terrain_layers",
+                TerrainAblate {
+                    base_only: true,
+                    ..none
+                },
+            ),
+        ] {
+            let ablate = Ablate::parse(lever).expect("terrain lever");
+            assert_eq!(ablate.terrain, removed, "{lever}");
+        }
         assert_eq!(
             Ablate::parse("bloom,envlight").unwrap_err(),
             RenderControlError::Ablation("envlight".into()),

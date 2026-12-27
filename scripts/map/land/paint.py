@@ -1,4 +1,5 @@
-"""Which ground lies where: field, grass, road, yard, slope and mud, as shares of every spot."""
+"""Which ground lies where: field, grass, road, yard, slope and mud, as shares of every spot; and which
+way the fields are ploughed."""
 
 from __future__ import annotations
 
@@ -22,8 +23,9 @@ EDGE_BLUR = 0.55
 
 
 def paint(drawing, grid, ground, buildings):
-    """Each ground's share, by its name: TEXELS x TEXELS, row 0 in the north; at every spot they
-    add up to 1. `ground` holds the final heights."""
+    """Each ground's share, by its name, and the line across the furrows, radians from +X toward +Z:
+    TEXELS x TEXELS, row 0 in the north; at every spot the shares add up to 1. `ground` holds the final
+    heights."""
     rules = drawing.paint
     slope = grid.slope_deg(ground.heights, SLOPE_BLUR)
     hollow = over_hollow(rules, grid, ground.heights)
@@ -33,7 +35,9 @@ def paint(drawing, grid, ground, buildings):
     yard = trodden(drawing, grid, buildings)
     pale = np.maximum(np.maximum(bed, yard) * ~wet, bare_slope(rules.pale, grid, ground.road, slope))
     pale = np.minimum(pale, 1 - mud)
-    grass = grassy(rules, grid, ground, slope, hollow)
+    block, across, width = blocks(rules.strips, grid, ground.heights)
+    unploughed = fallow(rules.strips, grid, block, across, width)
+    grass = grassy(rules, grid, ground, slope, hollow, unploughed)
     grass = np.minimum(grass, 1 - mud - pale)
     steep = to_picture(slope) > rules.mud.never_over_deg
     near_road = to_picture((ground.road < rules.pale.bed_reach).astype(float)) > 0.5
@@ -42,7 +46,7 @@ def paint(drawing, grid, ground, buildings):
     road, yard = pale * near_road, pale * (in_yard & ~near_road)
     painted = dict(zip(GROUNDS, (field, grass, road, yard, pale - road - yard, mud)))
     print("ground:", ", ".join(f"{name} {100 * one.mean():.0f} %" for name, one in painted.items()))
-    return painted
+    return painted, ndimage.zoom(across[block], TEXELS / len(block), order=0)
 
 
 def to_picture(field):
@@ -72,15 +76,15 @@ def over_hollow(rules, grid, heights):
     return even - ndimage.minimum_filter(even, window)
 
 
-def grassy(paint_rules, grid, ground, slope, hollow):
-    """1 where the plough does not come or came last year, 0 elsewhere."""
+def grassy(paint_rules, grid, ground, slope, hollow, unploughed):
+    """1 where the plough does not come or came last year (`unploughed`), 0 elsewhere."""
     rules = paint_rules.grass
     meadow = (hollow < rules.meadow_hollow_m) & (slope < rules.meadow_slope_deg)
     meadow &= ground.heights < rules.meadow_under_m
     left = (slope > rules.over_deg) | (
         grid.distance_to(slope > rules.bank_deg) < rules.beside_bank_m
     )
-    grass = fallow(paint_rules.strips, grid, ground.heights) | meadow | left
+    grass = unploughed | meadow | left
     inner, outer = rules.verge
     return (grass | ((ground.road > inner) & (ground.road < outer))).astype(float)
 
@@ -98,9 +102,10 @@ def trodden(drawing, grid, buildings):
     return yard
 
 
-def fallow(rules, grid, heights):
-    """The strips left in old grass. The map falls into blocks, each the land nearest to one random
-    point, and a block's strips run level along its hill."""
+def blocks(rules, grid, heights):
+    """The map falls into blocks, each the land nearest to one random point and ploughed level along its
+    hill, in strips of one width: the block of every place, and by block the line across its furrows,
+    radians from +X toward +Z, and its strips' width."""
     half = grid.side / 2
     rng = np.random.default_rng(rules.seed)
     centres = rng.uniform(-half, half, (rules.blocks, 2))
@@ -108,13 +113,17 @@ def fallow(rules, grid, heights):
     _, block = cKDTree(centres).query(places)
     rise = np.gradient(ndimage.gaussian_filter(heights, PLOUGH_BLUR), grid.spacing)
     south, east = (np.bincount(block.ravel(), one.ravel(), rules.blocks) for one in rise)
-    across = (np.arctan2(east, -south) + np.pi / 2)[block]
-    width = rng.choice(rules.widths_m, rules.blocks)[block]
-    metres = grid.x * np.cos(across) + grid.z * np.sin(across)
+    return block, np.arctan2(east, -south) + np.pi / 2, rng.choice(rules.widths_m, rules.blocks)
+
+
+def fallow(rules, grid, block, across, width):
+    """The strips left in old grass. `across` and `width` are by block."""
+    half = grid.side / 2
+    metres = grid.x * np.cos(across[block]) + grid.z * np.sin(across[block])
     # Room for the strips to either side of the map's middle whichever way a block is ploughed, so
     # that a block's strips keep their lots when another block turns.
     most = math.ceil(math.hypot(half, half) / min(rules.widths_m))
-    strip = np.floor(metres / width).astype(int) + most
+    strip = np.floor(metres / width[block]).astype(int) + most
     lots = np.random.default_rng(rules.fallow_seed).random((rules.blocks, 2 * most + 1))
     return lots[block, strip] < rules.fallow_share
 

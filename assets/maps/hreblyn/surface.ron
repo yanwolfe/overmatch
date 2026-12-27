@@ -1,7 +1,9 @@
 // This map's ground (`src/terrain_surface.rs`): which Poly Haven pack the base and each blended
 // layer is (a folder under `assets/terrain/`, whose `cc.txt` carries the attribution and the
 // authored size), the metres it was authored at, the ground type it is (a key into
-// `assets/terrain/ground_types.ron`), the colour its picture is multiplied by, and the blend's look.
+// `assets/terrain/ground_types.ron`), the colour its picture is multiplied by, how it takes water and
+// snow, and the look laid over all four. How wet the match is and how much snow is left are the light's
+// (`view/sky.ron`).
 //
 // Both sides of a match read it, since the ground type is what a track stands on, and the map's
 // digest covers every byte: change anything here and only a server with the same file lets you in.
@@ -12,6 +14,10 @@
         authored_m: (2.0, Measured("Poly Haven withered_grass `dimensions: [1999.9996, 1999.9996]` mm, api.polyhaven.com/info/withered_grass")),
         ground: "turf",
         tint: ((0.547, 0.599, 0.511), Taste("ground colour: dead grass at a linear albedo of (0.235, 0.185, 0.105), over the scan's MEASURED mean (0.4300, 0.3086, 0.2054)")),
+        holds_water: (0.22, Taste("wet ground: the share of the match's wetness this ground takes up")),
+        damp_albedo: (0.59, Taste("wet ground: what is left of dead grass's albedo when it is soaked")),
+        pattern: (Tufts, Taste("ground pattern: last year's grass stands in tufts")),
+        keeps_snow: (0.75, Taste("last snow: what lies between the tufts, less than on open soil")),
     ),
     // In the mask's channel order: layer i is mask channel i. The base and then these are the slices of
     // the map's `derived/ground_*.ktx2`, which `scripts/encode-terrain-ktx2.sh ground` reads from here
@@ -23,6 +29,10 @@
             authored_m: (2.0, Measured("Poly Haven farm_soil `dimensions: [2000, 2000]` mm, api.polyhaven.com/info/farm_soil")),
             ground: "black earth",
             tint: ((0.405, 0.620, 1.196), Taste("ground colour: black earth at a linear albedo of (0.040, 0.032, 0.026), over the scan's MEASURED mean (0.0988, 0.0516, 0.0217)")),
+            holds_water: (0.46, Taste("wet ground: the share of the match's wetness this ground takes up")),
+            damp_albedo: (0.42, Taste("wet ground: what is left of black earth's albedo when it is soaked")),
+            pattern: (Furrows, Taste("ground pattern: the plough left it in furrows")),
+            keeps_snow: (1.0, Taste("last snow: open soil, the ground that keeps it longest")),
         ),
         // G: bare loess, in road beds, yards and cut banks.
         (
@@ -30,6 +40,10 @@
             authored_m: (2.07, Measured("Poly Haven dirt_floor `dimensions: [2069.9997, 2069.9997]` mm, api.polyhaven.com/info/dirt_floor")),
             ground: "loess",
             tint: ((0.347, 0.483, 0.659), Taste("ground colour: pale loess at a linear albedo of (0.165, 0.128, 0.086), over the scan's MEASURED mean (0.4754, 0.2652, 0.1304)")),
+            holds_water: (0.62, Taste("wet ground: the share of the match's wetness this ground takes up")),
+            damp_albedo: (0.33, Taste("wet ground: what is left of loess's albedo when it is soaked, the most any of the four darkens")),
+            pattern: (Plain, Taste("ground pattern: trodden or cut bare")),
+            keeps_snow: (0.3, Taste("last snow: a road is driven and a cut bank is steep")),
         ),
         // B: mud.
         (
@@ -37,12 +51,55 @@
             authored_m: (1.3, Measured("Poly Haven brown_mud_03 `dimensions: [1299.996, 1299.996]` mm; its `scale: \"1,2\"` disagrees and is not read")),
             ground: "mud",
             tint: ((0.402, 0.405, 0.492), Taste("ground colour: mud at a linear albedo of (0.038, 0.030, 0.024), over the scan's MEASURED mean (0.0945, 0.0742, 0.0488)")),
+            holds_water: (1.0, Taste("wet ground: the share of the match's wetness this ground takes up")),
+            damp_albedo: (0.40, Taste("wet ground: what is left of mud's albedo when it is soaked")),
+            pattern: (Plain, Taste("ground pattern: nothing holds a shape in it")),
+            keeps_snow: (0.0, Taste("last snow: it lies in water, where snow is gone first")),
         ),
     ],
     blend: (
         ao_bias: (0.5, Taste("terrain blend edge: how far a layer's own ambient occlusion raises its weight, as a fraction of it, so a pack boundary follows the material's detail rather than the mask's texels")),
         window: (0.4, Taste("terrain blend edge: the biased-weight gap behind the leading layer at which a layer stops contributing; the transition width")),
-        macro_period_m: (60.0, Taste("terrain repeat breakup: metres per period of the low-frequency albedo gain, so it varies across a pack's repeat")),
-        macro_amplitude: (0.12, Taste("terrain repeat breakup: how far the gain moves the blended albedo, as a fraction of it")),
+    ),
+    patterns: (
+        share: ((0.35, 0.8), Taste("ground pattern: the share of a ploughed or tufted ground at which its pattern starts and is whole, so it ends inside a pack's edge")),
+        patches: (
+            wide_m: (60.0, Taste("terrain repeat breakup: metres a patch of the wide albedo gain, across a pack's repeat")),
+            wide_gain: ((0.18, 0.22, 0.27), Taste("terrain repeat breakup: how far the wide patches move each channel, as a fraction of it; more in blue, so a dark patch is also a warmer one")),
+            narrow_m: (7.0, Taste("terrain repeat breakup: metres a patch of the narrow albedo gain, a few repeats of a pack")),
+            narrow_gain: (0.16, Taste("terrain repeat breakup: how far the narrow patches move the albedo, as a fraction of it")),
+        ),
+        furrows: (
+            every_m: (0.95, Taste("furrows: metres from one to the next, wide enough to read from a tank")),
+            dark: (0.42, Taste("furrows: the share of the albedo a trough takes")),
+            slope: (0.5, Taste("furrows: the slope of a furrow's side, as rise over run")),
+            bend: (0.1, Taste("furrows: how far the narrow patches bend the line, in furrows, so it is not a ruler's")),
+        ),
+        tufts: (
+            every_m: (0.55, Taste("tufts: metres a tuft")),
+            between: (0.5, Taste("tufts: the albedo gain between them, where the ground is in their shade")),
+            on_top: (1.22, Taste("tufts: the albedo gain on them")),
+        ),
+    ),
+    water: (
+        track_gain: (1.0, Taste("wet ground: how much more water a place holds where a sole has pressed it lower")),
+        damp_roughness: (0.69, Taste("wet ground: the roughness of soaked soil, dull: smoother than this, a damp road against a low sun reads as ice")),
+        narrow_gain: (0.6, Taste("wet ground: how far the narrow patches raise and lower the water, so pools lie in some and not in others")),
+        crevice_gain: (0.8, Taste("wet ground: how far a pack's own crevices raise the water, so a pool's edge follows the soil")),
+        runs_off_deg: ((8.0, 22.0), Taste("wet ground: the slopes from which damp runs off and on which none stays; half of it is left at 15")),
+        pools_from: ((0.85, 1.05), Taste("wet ground: the water at which a pool starts and is whole")),
+        pools_level_deg: ((4.0, 8.0), Taste("wet ground: the slopes from which a pool runs off and on which none stands")),
+        pool_albedo: ((0.5, 0.46, 0.4), Taste("wet ground: what a pool leaves of the damp soil's albedo, a channel each")),
+        pool_roughness: (0.06, Taste("wet ground: standing water, nearly a mirror")),
+    ),
+    snow: (
+        albedo: ((0.6, 0.635, 0.68), Taste("last snow: old and wet, a little blue")),
+        roughness: (0.85, Taste("last snow: wet, but no mirror")),
+        edge: (0.07, Taste("last snow: half the width of a patch's edge, in the bar's units")),
+        buries: (0.6, Taste("last snow: how far it evens out the soil's relief")),
+        north: (3.1, Taste("last snow: how well a slope to the north keeps it, over the sine of the slope")),
+        narrow: (0.45, Taste("last snow: how well the narrow patches keep it")),
+        gaps: (0.1, Taste("last snow: how well the gaps of the tuft patches keep it")),
+        troughs: (0.4, Taste("last snow: how well a furrow's trough keeps it")),
     ),
 )

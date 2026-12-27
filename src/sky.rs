@@ -3,7 +3,8 @@
 //! `spawn_sun` is called only behind the world's window guard. The environment is filtered once
 //! and shared by battlefield views, and those that paint their own background draw the sky
 //! ([`draw_sky`]) at the fill's one luminance. All of them are drawn at the sky file's exposure and
-//! curve ([`expose_battlefield_views`]), through its haze ([`haze_battlefield_views`]). Each
+//! curve ([`expose_battlefield_views`]), through its haze ([`haze_battlefield_views`]). What the
+//! weather left on the ground comes with the light ([`ground_weather`]). Each
 //! [`Bake`] holds the sky in world orientation ([`world_direction`]), so its glow lies on the side
 //! the key light comes from. See `.agents/docs/design/map-surroundings.md` for the design.
 
@@ -71,6 +72,11 @@ struct Lighting {
     curve: Sourced<Curve>,
     /// How far off haze leaves land a twentieth of its contrast, the least an eye tells apart.
     visibility_m: Sourced<f32>,
+    /// How wet the ground is, 0 dry to 1 soaked: what the weather before the match left in it. Rain in
+    /// the match would be a value of its own.
+    ground_wetness: Sourced<f32>,
+    /// How much of the winter's snow is left, 0..=1.
+    snow_left: Sourced<f32>,
 }
 
 /// The curves a map can choose from. Each is a pipeline of the last pass.
@@ -129,11 +135,14 @@ impl Lighting {
         if data.glow_exponent.0 <= 0 {
             return Err(refuse("glow_exponent", "author a positive lobe exponent"));
         }
-        if !data.glow_strength.0.is_finite() || !(0.0..=1.0).contains(&data.glow_strength.0) {
-            return Err(refuse(
-                "glow_strength",
-                "author a finite blend strength in [0, 1]",
-            ));
+        for (field, share) in [
+            ("glow_strength", data.glow_strength.0),
+            ("ground_wetness", data.ground_wetness.0),
+            ("snow_left", data.snow_left.0),
+        ] {
+            if !(0.0..=1.0).contains(&share) {
+                return Err(refuse(field, "author a share in [0, 1]"));
+            }
         }
         for (field, channels) in [
             ("sun_srgb", data.sun_srgb.0),
@@ -184,7 +193,30 @@ impl Lighting {
             ..default()
         }
     }
+
+    fn ground_weather(&self) -> GroundWeather {
+        GroundWeather {
+            wetness: self.ground_wetness.0,
+            snow_left: self.snow_left.0,
+        }
+    }
 }
+
+/// What the weather left on the ground, the same all match and on every client. Looks only: no grip
+/// reads it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GroundWeather {
+    /// `Lighting::ground_wetness`.
+    pub(crate) wetness: f32,
+    /// `Lighting::snow_left`.
+    pub(crate) snow_left: f32,
+}
+
+/// The match's ground weather.
+pub(crate) fn ground_weather() -> GroundWeather {
+    LIGHTING.ground_weather()
+}
+
 /// Resolution: shadow lookup offset suppresses numerical self-shadowing at grazing incidence.
 /// Shadow normal bias for the sun. Bevy's default (1.8) is tuned for a mid-height light; at 17°
 /// the depth slope across one shadow-map texel grows by `cot(17°)/cot(55°)` ≈ 4.7×, which is
@@ -753,6 +785,8 @@ mod tests {
     exposure_ev100: (12.0, Fixture("not Bevy's default")),
     curve: (AgX, Fixture("not Bevy's default")),
     visibility_m: (2000.0, Fixture("a hazy day")),
+    ground_wetness: (0.5, Fixture("a damp day")),
+    snow_left: (0.5, Fixture("a thaw")),
 )"#;
 
     /// Client startup requires readable, admitted sky data; every refusal names its file,
@@ -807,6 +841,9 @@ mod tests {
             ("exposure_ev100", "NaN"),
             ("curve", "Reinhard"),
             ("visibility_m", "0.0"),
+            ("ground_wetness", "1.1"),
+            ("ground_wetness", "NaN"),
+            ("snow_left", "-0.1"),
         ] {
             let text = admissible
                 .lines()

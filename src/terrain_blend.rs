@@ -3,7 +3,7 @@
 //!
 //! Material construction is view only (ADR-0014); pack membership and painted weights also
 //! supply simulation ground facts through [`crate::ground_field`]. The height grid and collider
-//! remain one geometric surface. The dedicated server reads those facts without construction a material.
+//! remain one geometric surface. The dedicated server reads those facts without constructing a material.
 //!
 //! # The four packs
 //!
@@ -26,13 +26,13 @@
 //! ([`crate::terrain_surface::Pack::tint`]). The shader multiplies each pack's albedo by its tint
 //! before the blend.
 //!
-//! # The macro tint
+//! # The ground's look
 //!
-//! Every pack repeats at its authored size, a few metres, and that grid is visible across a map. The
-//! shader multiplies the BLENDED albedo by a low-frequency gain over world XZ
-//! ([`crate::terrain_surface::BlendLook::macro_period_m`]) — one gain for all four packs, after
-//! the mix. It moves brightness, which is what a repeat is read by; the packs, the normals and the
-//! ARM are untouched.
+//! Every pack repeats at its authored size, a few metres, and that grid is visible across a map. Over
+//! the BLENDED packs the shader therefore lays patches of noise and, by what a pack is
+//! ([`crate::terrain_surface::Pattern`]), tufts or furrows; and then what the weather left there
+//! ([`GroundWeather`]): damp, pools and the last snow. All of it is looks, read from
+//! [`TerrainBlendParams`]'s lanes ([`set_look`]); its laws are the shader's.
 //!
 //! # Track prints
 //!
@@ -57,8 +57,9 @@ use bevy::shader::ShaderRef;
 use crate::ground_types::{GroundTypes, PrintResponse};
 use crate::map::MapManifest;
 use crate::render_policy::VisualScope;
+use crate::sky::GroundWeather;
 use crate::terrain_grid::{RowOrder, TerrainExtent};
-use crate::terrain_surface::surface;
+use crate::terrain_surface::{Pack, Pattern, TerrainSurface, surface};
 use crate::warm_up;
 
 /// The ground material: bevy's `StandardMaterial`, for its lighting parameters and no maps, extended
@@ -186,10 +187,12 @@ pub(crate) struct TerrainBlendParams {
     /// [`SKIP_WEIGHT`], `w`: the mesh's UV per world metre (1 / the base pack's authored metres),
     /// which moves the UV with a parallax offset.
     pub blend_law: Vec4,
-    /// `x`: periods per metre (1 / [`crate::terrain_surface::BlendLook::macro_period_m`]), `y`: its
-    /// `macro_amplitude`, `zw`: unused.
-    /// World-space, so it rides no UV set and no pack's authored size.
-    pub macro_tint: Vec4,
+    /// [`crate::terrain_surface::Patches`]: `x` and `y` the wide and the narrow patches per metre, `z`
+    /// [`crate::terrain_surface::Tufts::every_m`]'s, `w` the narrow gain. World-space, so they ride no
+    /// UV set and no pack's authored size.
+    pub patches: Vec4,
+    /// `xyz`: [`crate::terrain_surface::Patches::wide_gain`]; `w`: unused.
+    pub wide_tint: Vec4,
     /// Per slot, `xyz`: [`crate::terrain_surface::Pack::tint`]; `w`: unused.
     pub pack_tint: [Vec4; 4],
     /// Per slot (`x` the base pack, `yzw` the layers), from the ground type the pack names: the
@@ -218,6 +221,35 @@ pub(crate) struct TerrainBlendParams {
     /// (0 lighting only, 1 parallax, 2 parallax with the sun's shadow), `y` the distance (m) relief
     /// reaches, `z` the distance over which it fades to lighting only (m).
     pub print_relief: Vec4,
+    /// Per slot: [`GroundWeather::wetness`] times [`Pack::holds_water`].
+    pub wetness: Vec4,
+    /// Per slot: [`Pack::damp_albedo`].
+    pub damp_albedo: Vec4,
+    /// Per slot: 1 where the pack is [`Pattern::Furrows`], else 0.
+    pub ploughed: Vec4,
+    /// Per slot: 1 where the pack is [`Pattern::Tufts`], else 0.
+    pub tufted: Vec4,
+    /// Per slot: [`GroundWeather::snow_left`] times [`Pack::keeps_snow`].
+    pub snow_left: Vec4,
+    /// `xy`: [`crate::terrain_surface::Patterns::share`], `zw`: the tufts' `between` and `on_top`.
+    pub pattern: Vec4,
+    /// [`crate::terrain_surface::Furrows`]: `x` furrows per metre, `y` `dark`, `z` `slope`, `w` `bend`.
+    pub furrow: Vec4,
+    /// [`crate::terrain_surface::Water`]: `x` `track_gain`, `y` `damp_roughness`, `z` `narrow_gain`,
+    /// `w` `crevice_gain`.
+    pub wet: Vec4,
+    /// The sines of `runs_off_deg` (`xy`) and of `pools_level_deg` (`zw`).
+    pub runoff: Vec4,
+    /// `xyz`: `pool_albedo`, `w`: `pool_roughness`.
+    pub pool: Vec4,
+    /// `xy`: `pools_from`, `zw`: unused.
+    pub pool_fill: Vec4,
+    /// [`crate::terrain_surface::Snow`]: `xyz` `albedo`, `w` `roughness`.
+    pub snow: Vec4,
+    /// `x` `north`, `y` `narrow`, `z` `gaps`, `w` `troughs`.
+    pub snow_keeps: Vec4,
+    /// `x` `edge`, `y` `buries`, `zw` unused.
+    pub snow_edge: Vec4,
 }
 
 /// The terrain blend's half of [`TerrainMaterial`]: the packs' three arrays ([`PackMap`]), the map's
@@ -228,7 +260,7 @@ pub(crate) struct TerrainBlendParams {
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 #[bind_group_data(TerrainAblate)]
 pub(crate) struct TerrainBlend {
-    /// Pricing instruments (`SPIKE_ABLATE=terrain_macro,terrain_layers`); both off in play.
+    /// Pricing instruments (`render_cost`'s `SPIKE_ABLATE=terrain_…`); all off in play.
     pub ablate: TerrainAblate,
     #[uniform(100)]
     pub params: TerrainBlendParams,
@@ -256,6 +288,10 @@ pub(crate) struct TerrainBlend {
     /// through the mask's clamping sampler, for the same reason.
     #[texture(110)]
     pub prints_world: Handle<Image>,
+    /// The way of the furrows, laid like the mask ([`ploughing_asset`]). No sampler: the shader loads one
+    /// texel, since an angle between two fields' would be neither's.
+    #[texture(111)]
+    pub ploughing: Handle<Image>,
     /// The terrain shadow ([`crate::terrain_shadow::TerrainShadow`]).
     #[texture(150, sample_type = "float", filterable = false)]
     pub terrain_shadow_field: Option<Handle<Image>>,
@@ -268,8 +304,15 @@ pub(crate) struct TerrainBlend {
 /// the shipped shader with no def set.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) struct TerrainAblate {
-    /// Defines `TERRAIN_NO_MACRO`: the per-pixel macro tint is skipped.
-    pub macro_tint: bool,
+    /// Defines `TERRAIN_NO_PATCHES`: no patches and no tufts, whose noise the other laws then read at
+    /// its mean.
+    pub patches: bool,
+    /// Defines `TERRAIN_NO_FURROWS`.
+    pub furrows: bool,
+    /// Defines `TERRAIN_NO_WET`: no damp and no pools.
+    pub wet: bool,
+    /// Defines `TERRAIN_NO_SNOW`.
+    pub snow: bool,
     /// Defines `TERRAIN_BASE_ONLY`: the base pack draws everywhere, whatever the mask paints.
     pub base_only: bool,
 }
@@ -296,11 +339,16 @@ impl MaterialExtension for TerrainBlend {
             info!("terrain_blend: pipeline specialized with {ablate:?}");
         }
         if let Some(fragment) = descriptor.fragment.as_mut() {
-            if ablate.macro_tint {
-                fragment.shader_defs.push("TERRAIN_NO_MACRO".into());
-            }
-            if ablate.base_only {
-                fragment.shader_defs.push("TERRAIN_BASE_ONLY".into());
+            for (removed, def) in [
+                (ablate.patches, "TERRAIN_NO_PATCHES"),
+                (ablate.furrows, "TERRAIN_NO_FURROWS"),
+                (ablate.wet, "TERRAIN_NO_WET"),
+                (ablate.snow, "TERRAIN_NO_SNOW"),
+                (ablate.base_only, "TERRAIN_BASE_ONLY"),
+            ] {
+                if removed {
+                    fragment.shader_defs.push(def.into());
+                }
             }
         }
         Ok(())
@@ -319,10 +367,70 @@ pub(crate) fn mask_map(extent: TerrainExtent, rows: RowOrder) -> Vec4 {
     Vec4::new(per_metre, toward_z, 0.5, 0.5)
 }
 
-/// The material's parameters for the map being drawn: each pack's UV scale and tint and the blend's
-/// look from the surface's data, the mask mapping from the manifest, and each pack's ground type's
-/// print response from `ground`, with the prints' stores as they start.
-pub(crate) fn params(manifest: &MapManifest, ground: &GroundTypes) -> TerrainBlendParams {
+/// The picture of the way the played map's fields are ploughed, as the asset server names it: grey, the
+/// line ACROSS a field's furrows as an angle, 0 to 180 degrees from +X toward +Z as 0 to 1, over the
+/// map's square in the mask's row order. `scripts/map/build_map.py` writes it.
+pub(crate) fn ploughing_asset() -> String {
+    crate::map::derived_asset("ploughing.png")
+}
+
+/// Write the ground's look into `params`: what `surface` says of its packs and patterns, under the
+/// match's `weather`.
+fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, weather: GroundWeather) {
+    let lane = |of: &dyn Fn(&Pack) -> f32| Vec4::from_array(surface.packs().map(of));
+    let wearing = |pattern: Pattern| lane(&|pack| f32::from(u8::from(pack.pattern == pattern)));
+    let rgb = |[r, g, b]: [f32; 3], w: f32| Vec4::new(r, g, b, w);
+    let pair = |[start, whole]: [f32; 2], [z, w]: [f32; 2]| Vec4::new(start, whole, z, w);
+    let sines = |degrees: [f32; 2]| degrees.map(|slope| slope.to_radians().sin());
+
+    let patterns = &surface.patterns;
+    let (patches, furrows, tufts) = (&patterns.patches, &patterns.furrows, &patterns.tufts);
+    params.patches = Vec4::new(
+        1.0 / patches.wide_m.0,
+        1.0 / patches.narrow_m.0,
+        1.0 / tufts.every_m.0,
+        patches.narrow_gain.0,
+    );
+    params.wide_tint = rgb(patches.wide_gain.0, 0.0);
+    params.pattern = pair(patterns.share.0, [tufts.between.0, tufts.on_top.0]);
+    params.ploughed = wearing(Pattern::Furrows);
+    params.tufted = wearing(Pattern::Tufts);
+    params.furrow = Vec4::new(
+        1.0 / furrows.every_m.0,
+        furrows.dark.0,
+        furrows.slope.0,
+        furrows.bend.0,
+    );
+
+    let water = &surface.water;
+    params.wetness = lane(&|pack| weather.wetness * pack.holds_water);
+    params.damp_albedo = lane(&|pack| pack.damp_albedo);
+    params.wet = Vec4::new(
+        water.track_gain.0,
+        water.damp_roughness.0,
+        water.narrow_gain.0,
+        water.crevice_gain.0,
+    );
+    params.runoff = pair(sines(water.runs_off_deg.0), sines(water.pools_level_deg.0));
+    params.pool = rgb(water.pool_albedo.0, water.pool_roughness.0);
+    params.pool_fill = pair(water.pools_from.0, [0.0; 2]);
+
+    let snow = &surface.snow;
+    params.snow_left = lane(&|pack| weather.snow_left * pack.keeps_snow);
+    params.snow = rgb(snow.albedo.0, snow.roughness.0);
+    params.snow_keeps = Vec4::new(snow.north.0, snow.narrow.0, snow.gaps.0, snow.troughs.0);
+    params.snow_edge = Vec4::new(snow.edge.0, snow.buries.0, 0.0, 0.0);
+}
+
+/// The material's parameters for the map being drawn: each pack's UV scale and tint, the blend law and
+/// the ground's look from the surface's data, the mask mapping from the manifest, and each pack's ground
+/// type's print response from `ground`, under the match's `weather`, with the prints' stores as they
+/// start.
+pub(crate) fn params(
+    manifest: &MapManifest,
+    ground: &GroundTypes,
+    weather: GroundWeather,
+) -> TerrainBlendParams {
     let surface = surface();
     let look = &surface.blend;
     let mut params = TerrainBlendParams {
@@ -334,7 +442,6 @@ pub(crate) fn params(manifest: &MapManifest, ground: &GroundTypes) -> TerrainBle
             SKIP_WEIGHT,
             1.0 / surface.base.authored_m,
         ),
-        macro_tint: Vec4::new(1.0 / look.macro_period_m, look.macro_amplitude, 0.0, 0.0),
         pack_tint: surface.packs().map(|pack| pack.tint.extend(0.0)),
         print_near: crate::track_prints::near_params(Vec2::ZERO),
         print_world: crate::track_prints::world_params(manifest.extent.world_size_m),
@@ -344,6 +451,7 @@ pub(crate) fn params(manifest: &MapManifest, ground: &GroundTypes) -> TerrainBle
         ..default()
     };
     set_print_lanes(&mut params, ground);
+    set_look(&mut params, surface, weather);
     params
 }
 

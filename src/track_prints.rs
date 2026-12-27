@@ -753,6 +753,7 @@ mod tests {
                     masks: default(),
                     prints_near: default(),
                     prints_world: default(),
+                    ploughing: default(),
                     terrain_shadow_field: None,
                     terrain_shadow: default(),
                 },

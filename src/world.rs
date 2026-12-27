@@ -303,6 +303,13 @@ pub(crate) fn spawn_environment(
             let pack_albedo = load(PackMap::Albedo, MapEncoding::Srgb);
             let pack_normal = load(PackMap::Normal, MapEncoding::Linear);
             let pack_arm = load(PackMap::Arm, MapEncoding::Linear);
+            let ploughing = required_map(
+                &asset_server,
+                &mut loads,
+                &crate::terrain_blend::ploughing_asset(),
+                MapEncoding::Linear,
+                MapTiling::Stretched,
+            );
             // The same heightfield supplies the baked sun shadow every receiver binds, so it is
             // installed before any of their materials is made. Terrain geometry does not also cast
             // into the cascades.
@@ -331,15 +338,20 @@ pub(crate) fn spawn_environment(
                 extension: crate::terrain_blend::TerrainBlend {
                     ablate: ablate
                         .as_deref()
-                        .map(|ablate| ablate.terrain_ablate())
+                        .map(|ablate| ablate.terrain)
                         .unwrap_or_default(),
-                    params: crate::terrain_blend::params(map, &ground),
+                    params: crate::terrain_blend::params(
+                        map,
+                        &ground,
+                        crate::sky::ground_weather(),
+                    ),
                     pack_albedo,
                     pack_normal,
                     pack_arm,
                     masks,
                     prints_near: prints.near.clone(),
                     prints_world: prints.world.clone(),
+                    ploughing,
                     terrain_shadow_field: shadow.field.clone(),
                     terrain_shadow: shadow.uniform,
                 },
@@ -748,6 +760,7 @@ mod tests {
             &packs.pack_albedo,
             &packs.pack_normal,
             &packs.pack_arm,
+            &packs.ploughing,
             &secondary.secondary_albedo,
             &secondary.secondary_normal,
             &secondary.secondary_arm,

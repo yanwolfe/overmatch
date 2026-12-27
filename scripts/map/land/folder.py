@@ -14,18 +14,20 @@ from .paint import TEXELS
 
 HEIGHTS = "terrain_height.png"
 MASKS = "terrain_masks.png"
+PLOUGHING = "derived/ploughing.png"
 #: A height's greatest value in the picture.
 FULL = 65535
 
 
-def write(folder, drawing, source, standing, painted):
-    """Writes the heights, the masks (`painted`), the objects, the kinds and the player's map.
-    `source` is the drawing's file name."""
+def write(folder, drawing, source, standing, painted, across):
+    """Writes the heights, the masks (`painted`), the way of the furrows (`across`), the objects, the kinds
+    and the player's map. `source` is the drawing's file name."""
     heights = encode(standing.heights, drawing.map.height_span_m)
     (folder / "derived").mkdir(parents=True, exist_ok=True)
     Image.fromarray(heights).save(folder / HEIGHTS)
     Image.fromarray(map_picture(heights)).save(folder / "derived/map_ui.png")
     Image.fromarray(painted).save(folder / MASKS)
+    Image.fromarray(ploughing(across)).save(folder / PLOUGHING)
     (folder / "level.json").write_text(json.dumps(level(drawing, standing), indent=1))
     (folder / "prototypes.ron").write_text(prototypes(drawing, source))
 
@@ -57,6 +59,11 @@ def masks(channels, grounds):
         for names in (channels.red, channels.green, channels.blue)
     ]
     return np.round(np.stack(layers, axis=-1) * 255).astype(np.uint8)
+
+
+def ploughing(across):
+    """The line across the furrows, radians, as 8-bit grey: 0 to 180 degrees as 0 to 1."""
+    return np.round(across % np.pi / np.pi * 255).astype(np.uint8)
 
 
 def level(drawing, standing):

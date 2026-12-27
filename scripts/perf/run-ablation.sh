@@ -31,9 +31,10 @@
 #     'battle-b||OVERMATCH_BATTLE=1' 'probes-b||OVERMATCH_PROBE_TANKS=30'
 # Caster exclusions (instruments, not product settings): SPIKE_ABLATE=terrain-casters,
 #   construction-casters,tank-casters (comma-separated; each removes only that class's casting).
-# SPIKE_ABLATE=terrain_macro (no per-pixel macro tint) and terrain_layers (the base pack everywhere,
-#   whatever the mask paints) are shader-def levers on the terrain material (src/terrain_blend.rs,
-#   assets/shaders/terrain_blend.wesl); the picture goes flatter. Battery: run-terrain-pricing.sh.
+# SPIKE_ABLATE=terrain_patches, terrain_furrows, terrain_wet, terrain_snow (each one law of the ground's
+#   look) and terrain_layers (the base pack everywhere, whatever the mask paints) are shader-def levers
+#   on the terrain material (src/terrain_blend.rs, assets/shaders/terrain_blend.wesl); the picture
+#   changes. Battery: run-terrain-pricing.sh.
 # Independent stock controls (environment assignments in the third condition field):
 #   SPIKE_SHADOW_FILTER=gaussian|hardware|temporal (per battlefield camera)
 #   SPIKE_SHADOW_SPLITS=40,118.3216,350 (explicit far bounds in metres; selects count and envelope,

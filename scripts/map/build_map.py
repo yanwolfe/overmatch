@@ -14,13 +14,13 @@ folder, so change the drawing and run this again. The libraries are pinned becau
 and tree comes from numpy's random numbers, the smoothing is scipy's and the pictures are Pillow's:
 another version may give another map.
 
-It writes `terrain_height.png`, `terrain_masks.png`, `level.json`, `prototypes.ron` and
-`derived/map_ui.png`, and prints what it placed. `boundary.ron`, `surface.ron` and `view/sky.ron` are
-authored by hand: it leaves them alone, and a folder without them is a fault. A drawing that cannot be
-built stops it before anything is written, with the entry at fault and the repair. It ends by running
-`check_map.py` on the folder, since nothing before that holds the map to the game's limits. Exits 1
-on a drawing it refuses or a fault the check finds; the folder of a faulty map stays, to be looked
-at.
+It writes `terrain_height.png`, `terrain_masks.png`, `level.json`, `prototypes.ron`,
+`derived/map_ui.png` and `derived/ploughing.png`, and prints what it placed. `boundary.ron`,
+`surface.ron` and `view/sky.ron` are authored by hand: it leaves them alone, and a folder without them
+is a fault. A drawing that cannot be built stops it before anything is written, with the entry at fault
+and the repair. It ends by running `check_map.py` on the folder, since nothing before that holds the map
+to the game's limits. Exits 1 on a drawing it refuses or a fault the check finds; the folder of a faulty
+map stays, to be looked at.
 """
 
 from __future__ import annotations
@@ -42,9 +42,9 @@ def build(source, target):
     ground = earthworks.dress(drawing, grid, heights.bare_land(drawing.land, grid))
     standing = placing.place(drawing, grid, ground, sizes)
     ground = ground._replace(heights=standing.heights)
-    grounds = paint.paint(drawing, grid, ground, standing.buildings)
+    grounds, across = paint.paint(drawing, grid, ground, standing.buildings)
     painted = folder.masks(drawing.masks, grounds)
-    folder.write(target, drawing, source.name, standing, painted)
+    folder.write(target, drawing, source.name, standing, painted, across)
     print(
         f"{target}: heights {ground.heights.min():.2f} to {ground.heights.max():.2f} m,"
         f" {len(standing.buildings)} buildings, {len(standing.trees)} trees"

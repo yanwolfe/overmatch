@@ -24,6 +24,11 @@ import constants::MATERIAL_BIND_GROUP;
 // ray is marched into the depth (parallax), and from where it lands toward the sun (the rut's
 // self-shadow). Both offset the UV and the world position BEFORE the standard PBR input is built,
 // so the picture and its lighting shift together.
+//
+// THE GROUND'S LOOK is laid over the blended packs in this order: the patches and tufts, the furrows,
+// the prints, the water (`wet_ground`), the last snow (`snowy_ground`). Each reads the ground by the
+// painted weights, as the prints do. All of it is looks: no grip reads it. A pattern finer than the
+// pixels fades to its own mean (`shown`), so a field keeps its colour from near to far.
 
 import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
@@ -42,8 +47,12 @@ struct TerrainBlendParams {
     mask_map: vec4<f32>,
     // x: AO bias, y: blend window, z: skip threshold, w: the mesh's UV per world metre.
     blend_law: vec4<f32>,
-    // x: macro-tint periods per metre, y: macro-tint amplitude. zw: unused.
-    macro_tint: vec4<f32>,
+    // The patches of noise (`patches_at`): xyz: periods per metre of the wide, the narrow and the
+    // tuft one. w: how far the narrow one moves the albedo.
+    patches: vec4<f32>,
+    // xyz: how far the wide patches move each channel of the albedo, so they shift its hue too.
+    // w: unused.
+    wide_tint: vec4<f32>,
     // xyz: each slot's albedo multiplier, linear. w: unused.
     pack_tint: array<vec4<f32>, SLOTS>,
     // Per slot (x the base, yzw the layers), the ground type each pack names: the sole's sinkage per
@@ -64,6 +73,37 @@ struct TerrainBlendParams {
     // x: relief level (0 lighting only, 1 parallax, 2 parallax and the sun's shadow), y: the
     // distance relief reaches (m), z: the distance it fades to lighting only over (m).
     print_relief: vec4<f32>,
+    // Per slot: how wet the ground is today, 0..1, and what is left of its albedo when it is soaked.
+    wetness: vec4<f32>,
+    damp_albedo: vec4<f32>,
+    // Per slot: 1 where the pack is ploughed, 1 where it grows tufts, and how much snow is left on it.
+    ploughed: vec4<f32>,
+    tufted: vec4<f32>,
+    snow_left: vec4<f32>,
+    // xy: the share of a ploughed or tufted ground at which its pattern starts and is whole. zw: the
+    // albedo gain between tufts, and on them.
+    pattern: vec4<f32>,
+    // x: furrows per metre, y: the share of albedo a trough takes, z: the slope of a furrow's side,
+    // w: how far the narrow patches bend the line, in furrows.
+    furrow: vec4<f32>,
+    // x: how much more water a trodden place holds, y: the roughness of soaked ground, zw: how far
+    // the narrow patches and the crevices (1 less the occlusion) raise the water.
+    wet: vec4<f32>,
+    // Sines of the ground's slope: xy: where damp starts to run off and none stays, zw: where pools
+    // start to run off and none stands.
+    runoff: vec4<f32>,
+    // rgb: what a pool multiplies the albedo by, w: its roughness.
+    pool: vec4<f32>,
+    // xy: the water at which a pool starts and is whole. zw: unused.
+    pool_fill: vec4<f32>,
+    // rgb: snow's albedo, w: its roughness.
+    snow: vec4<f32>,
+    // How well each keeps snow: x: a slope to the north, y: the narrow patches, z: the gaps of the tuft
+    // patches, w: a furrow's trough.
+    snow_keeps: vec4<f32>,
+    // x: half the width of a snow patch's edge, y: how far snow evens out the ground under it.
+    // zw: unused.
+    snow_edge: vec4<f32>,
 }
 
 @group(MATERIAL_BIND_GROUP) @binding(100) var<uniform> blend: TerrainBlendParams;
@@ -80,16 +120,18 @@ struct TerrainBlendParams {
 // through the mask's.
 @group(MATERIAL_BIND_GROUP) @binding(109) var print_near_texture: texture_2d<f32>;
 @group(MATERIAL_BIND_GROUP) @binding(110) var print_world_texture: texture_2d<f32>;
+// The line across each field's furrows, as an angle: 0 to 180 degrees from +X toward +Z as 0 to 1,
+// laid like the mask. Read with `textureLoad`, so no two fields' angles are ever mixed.
+@group(MATERIAL_BIND_GROUP) @binding(111) var ploughing_texture: texture_2d<f32>;
 
 // The packs: the base, then a layer for each of the mask's three channels. A pack's slot is its slice
 // in the arrays.
 const SLOTS: u32 = 4u;
 
-// The macro tint's second octave, as a multiple of the first. NON-INTEGER, so the two octaves
-// share no period and their sum does not repeat anywhere inside a map.
-const MACRO_OCTAVE_RATIO: f32 = 2.7;
-// Peak of the two-octave sum: the octaves are 1 and 1/2, each in 0..1.
-const MACRO_PEAK: f32 = 1.5;
+const PI: f32 = 3.14159265;
+// The variance of `patch_noise` over its range of -1 to 1 (DERIVED: a corner's 1/3, times the 0.743
+// that the smoothstep between two corners leaves of it, once for each axis).
+const PATCH_VARIANCE: f32 = 0.184;
 
 // The near store's G (the pressure a link bore, over its full scale) that reads as wholly trodden.
 // Resolution: G is nonzero exactly on a footprint, and a link bears at least its first press step
@@ -116,23 +158,182 @@ const SUN_SOFTNESS_MIN_M: f32 = 0.003;
 // own lighting already has it dark. ASSUMED.
 const SUN_MIN_SINE: f32 = 0.02;
 
-// One lattice corner's value, in 0..1.
-fn macro_hash(cell: vec2<f32>) -> f32 {
-    return fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453123);
+// Odd multipliers that scatter a lattice corner's numbers over all 32 bits.
+const HASH_X: u32 = 0x9E3779B1u;
+const HASH_Z: u32 = 0x85EBCA77u;
+const HASH_MIX: u32 = 0xC2B2AE3Du;
+
+// Smooth value noise in -1..1, its mean 0: a lattice cell's four corners hashed, then interpolated on
+// a smoothstep so the field is continuous across cells. The hash is of whole numbers: a float one may
+// be rounded another way for the same corner in the next cell, which draws the cell's edge.
+fn patch_noise(p: vec2<f32>) -> f32 {
+    let cell = floor(p);
+    let f = p - cell;
+    let w = f * f * (3.0 - 2.0 * f);
+    let at = vec2<u32>(vec2<i32>(cell)) * vec2(HASH_X, HASH_Z);
+    var corners = (at.x + vec4(0u, HASH_X, 0u, HASH_X)) ^ (at.y + vec4(0u, 0u, HASH_Z, HASH_Z));
+    corners = (corners ^ (corners >> vec4(15u))) * HASH_MIX;
+    let values = vec4<f32>(corners >> vec4(16u)) / 32767.5 - 1.0;
+    let sides = mix(values.xz, values.yw, w.x);
+    return mix(sides.x, sides.y, w.y);
 }
 
-// Smooth value noise in 0..1: four hashed lattice corners, interpolated on a smoothstep so the
-// field is continuous across cells. Read at world scale, where the lattice indices stay small
-// enough for `sin` to hash without precision loss.
-fn macro_noise(p: vec2<f32>) -> f32 {
-    let cell = floor(p);
-    let f = fract(p);
-    let w = f * f * (3.0 - 2.0 * f);
-    return mix(
-        mix(macro_hash(cell), macro_hash(cell + vec2(1.0, 0.0)), w.x),
-        mix(macro_hash(cell + vec2(0.0, 1.0)), macro_hash(cell + vec2(1.0, 1.0)), w.x),
-        w.y,
+// How much of a pattern is drawn where a pixel spans `periods` of it: the whole to a quarter, none
+// from a half on, where the pixels could no longer follow it and it would crawl. What is not drawn is
+// the pattern's mean.
+fn shown(periods: f32) -> f32 {
+    return 1.0 - smoothstep(0.25, 0.5, periods);
+}
+
+// The noise the ground's look is broken by at one place.
+struct Patches {
+    // The wide, the narrow and the tuft one, each in -1..1 and faded to 0, its mean.
+    value: vec3<f32>,
+    // How much of each is drawn.
+    shown: vec3<f32>,
+}
+
+// The patches at world XZ `p`, where a pixel spans `pixel_m` at most. The tufts' is not computed
+// where none of it would show.
+fn patches_at(p: vec2<f32>, pixel_m: f32) -> Patches {
+    let drawn = vec3(
+        shown(pixel_m * blend.patches.x),
+        shown(pixel_m * blend.patches.y),
+        shown(pixel_m * blend.patches.z),
     );
+    var value = vec3(
+        patch_noise(p * blend.patches.x), patch_noise(p * blend.patches.y), 0.0);
+    if drawn.z > 0.0 {
+        value.z = patch_noise(p * blend.patches.z);
+    }
+    return Patches(value * drawn, drawn);
+}
+
+// How whole a pattern is where its ground has `share` of the place.
+fn pattern_share(share: f32) -> f32 {
+    return smoothstep(blend.pattern.x, blend.pattern.y, share);
+}
+
+// The albedo gain of `tufted` ground (0..1) at the tuft patches' `value`. Both the noise and the
+// smoothstep are even about their middle, so its mean is the middle gain, which it also fades to.
+fn tuft_gain(tufted: f32, value: f32) -> f32 {
+    return mix(1.0, mix(blend.pattern.z, blend.pattern.w, smoothstep(-0.5, 0.5, value)), tufted);
+}
+
+// A ploughed field's furrows at one place. `Furrows()` is none.
+struct Furrows {
+    // How ploughed the place is, 0..1.
+    ploughed: f32,
+    // -1 on a crest to 1 in a trough, faded to 0, its mean.
+    wave: f32,
+    // How much of the wave is drawn.
+    shown: f32,
+    // The ground's fall toward the trough, world XZ in xz, like the prints' `depth_slope`.
+    slope: vec3<f32>,
+}
+
+// The furrows at world XZ `p`, `angle` the line across them (radians from +X toward +Z), `ddx`/`ddy`
+// the screen derivatives of `p`, `bend` the narrow patches' value.
+fn furrows_at(
+    p: vec2<f32>, angle: f32, ploughed: f32, ddx: vec2<f32>, ddy: vec2<f32>, bend: f32,
+) -> Furrows {
+    let across = vec2(cos(angle), sin(angle)) * blend.furrow.x;
+    let drawn = shown(abs(dot(ddx, across)) + abs(dot(ddy, across)));
+    let turn = fract(dot(p, across) + blend.furrow.w * bend) * 2.0 * PI;
+    let fall = cos(turn) * blend.furrow.z * ploughed * drawn / blend.furrow.x;
+    return Furrows(ploughed, sin(turn) * drawn, drawn, vec3(across.x * fall, 0.0, across.y * fall));
+}
+
+// A furrow's albedo gain: linear in the wave, so its mean over a furrow is what it fades to.
+fn furrow_gain(furrows: Furrows) -> f32 {
+    return 1.0 - blend.furrow.y * furrows.ploughed * (0.5 + 0.5 * furrows.wave);
+}
+
+// The ground as the light meets it.
+struct Look {
+    albedo: vec3<f32>,
+    roughness: f32,
+    normal: vec3<f32>,
+    occlusion: f32,
+}
+
+// Where that ground lies.
+struct Place {
+    // The painted weights, slot order.
+    ground: vec4<f32>,
+    // The normal of the ground's own plane, no relief in it.
+    plane: vec3<f32>,
+    // The share of the place a sole has covered.
+    trodden: f32,
+    patches: Patches,
+    furrows: Furrows,
+}
+
+// How wet ground of print weights `ground` is today, 0..1, before any slope or track.
+fn wetness_of(ground: vec4<f32>) -> f32 {
+    return dot(ground, blend.wetness);
+}
+
+// What damp leaves of the albedo of ground of print weights `ground`, `damp` 0 dry and 1 soaked.
+fn damp_gain(ground: vec4<f32>, damp: f32) -> f32 {
+    return 1.0 - damp * (1.0 - dot(ground, blend.damp_albedo));
+}
+
+// THE WATER. Damp darkens the soil and leaves it dull; only water that stands is smooth. A place holds
+// water by its ground, and a sole presses it lower, so a track holds more of the same: ground that
+// holds none stays dry under any track. Water runs off a slope. Ground of wetness 0 keeps its look, but
+// for the shine of a scan taken wet: no soil is smoother than soaked soil.
+fn wet_ground(look: Look, place: Place) -> Look {
+    let held = wetness_of(place.ground) * (1.0 + blend.wet.x * place.trodden);
+    // The sine of the ground's slope.
+    let steep = length(place.plane.xz);
+    let damp = saturate(held) * (1.0 - smoothstep(blend.runoff.x, blend.runoff.y, steep));
+    // Water stands where it stands deepest: in the patches' low spots and the soil's crevices first.
+    let low = max(1.0 + blend.wet.z * place.patches.value.y
+        + blend.wet.w * (1.0 - look.occlusion), 0.0);
+    let pool = smoothstep(blend.pool_fill.x, blend.pool_fill.y, held * low)
+        * (1.0 - smoothstep(blend.runoff.z, blend.runoff.w, steep));
+
+    var wet = look;
+    wet.albedo *= damp_gain(place.ground, damp) * mix(vec3(1.0), blend.pool.rgb, pool);
+    let dull = mix(max(look.roughness, blend.wet.y), blend.wet.y, damp);
+    wet.roughness = mix(dull, blend.pool.w, pool);
+    wet.normal = normalize(mix(look.normal, place.plane, pool));
+    wet.occlusion = mix(look.occlusion, 1.0, pool);
+    return wet;
+}
+
+// THE LAST SNOW lies where the sun and the wind reach it least: on slopes that face north (-Z), in
+// troughs and between tufts, broken by the narrow patches. A ground's `snow_left` lowers the bar it
+// has to pass, and none is left where a sole has been. With none left the ground is unchanged.
+//
+// What `shown` takes out of the patches and furrows widens the edge by as much variance, so a field
+// half under snow in stripes near by is half white, not bare or buried, where the stripes are too
+// fine to draw. A smoothstep of half-width h spreads its edge like a distribution of variance h²/5.
+fn snowy_ground(look: Look, place: Place) -> Look {
+    let left = dot(place.ground, blend.snow_left) * (1.0 - place.trodden);
+    let trough = 0.5 * blend.snow_keeps.w * place.furrows.ploughed;
+    let lies = -blend.snow_keeps.x * place.plane.z
+        + blend.snow_keeps.y * place.patches.value.y
+        - blend.snow_keeps.z * place.patches.value.z
+        + trough * (1.0 + place.furrows.wave);
+
+    let faded = 1.0 - place.patches.shown * place.patches.shown;
+    let lost = PATCH_VARIANCE * (blend.snow_keeps.y * blend.snow_keeps.y * faded.y
+            + blend.snow_keeps.z * blend.snow_keeps.z * faded.z)
+        + 0.5 * trough * trough * (1.0 - place.furrows.shown * place.furrows.shown);
+    let edge = blend.snow_edge.x;
+    let half = sqrt(edge * edge + 5.0 * lost);
+    let bar = 1.0 - left + edge;
+    let snow = smoothstep(bar - half, bar + half, lies) * saturate(left / (2.0 * edge));
+
+    let buried = snow * blend.snow_edge.y;
+    var white = look;
+    white.albedo = mix(look.albedo, blend.snow.rgb, snow);
+    white.roughness = mix(look.roughness, blend.snow.w, snow);
+    white.normal = normalize(mix(look.normal, place.plane, buried));
+    white.occlusion = mix(look.occlusion, 1.0, buried);
+    return white;
 }
 
 // The print's ground weights from the mask's painted weights, in slot order: the base pack where
@@ -285,11 +486,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let ddx_uv = dpdx(in.uv);
     let ddy_uv = dpdy(in.uv);
 
-    let mask = textureSample(
-        masks_texture,
-        masks_sampler,
-        world_xz * blend.mask_map.xy + blend.mask_map.zw,
-    ).rgb;
+    let mask_uv = world_xz * blend.mask_map.xy + blend.mask_map.zw;
+    let mask = textureSample(masks_texture, masks_sampler, mask_uv).rgb;
     let ground = print_weights(mask);
 
     // The prints' world layer: what share of this ground a sole has covered. Uniform control
@@ -430,19 +628,32 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         blended_roughness += roughness[i] * weight;
     }
 
-    // THE MACRO TINT. Every pack repeats at its own authored metres, and a repeat is caught by its
+    // THE PATCHES. Every pack repeats at its own authored metres, and a repeat is caught by its
     // large-scale BRIGHTNESS pattern rather than by its detail — so a low-frequency gain over the
-    // blended albedo breaks the read without touching normal, ARM or the packs themselves. Applied
-    // to the mix: once, for all four.
+    // blended albedo breaks the read without touching normal, ARM or the packs themselves. The gain
+    // stays above 0: its amplitudes add up to less than 1.
     //
-    // A function of world XZ and nothing else — no camera term, so it does not swim under motion.
-@if(!TERRAIN_NO_MACRO) {
-    let macro_uv = in.world_position.xz * blend.macro_tint.x;
-    let macro_field = macro_noise(macro_uv) + 0.5 * macro_noise(macro_uv * MACRO_OCTAVE_RATIO);
-    // 0..MACRO_PEAK to -1..1, then a gain of 1 ± amplitude. The amplitude is bounded below 1, so
-    // the gain is strictly positive whatever the field returns.
-    let macro_signed = macro_field * (2.0 / MACRO_PEAK) - 1.0;
-    blended_albedo *= 1.0 + blend.macro_tint.y * macro_signed;
+    // A function of world XZ, faded by the pixel's footprint: it does not swim under motion.
+    let pixel_m = sqrt(max(dot(ddx_xz, ddx_xz), dot(ddy_xz, ddy_xz)));
+    var patches = Patches();
+@if(!TERRAIN_NO_PATCHES) {
+    patches = patches_at(world_xz, pixel_m);
+    blended_albedo *= 1.0 + blend.wide_tint.rgb * patches.value.x + blend.patches.w * patches.value.y;
+    let tufted = pattern_share(dot(ground, blend.tufted));
+    blended_albedo *= tuft_gain(tufted, patches.value.z);
+}
+
+    // The furrows, which a track flattens.
+    var furrows = Furrows();
+@if(!TERRAIN_NO_FURROWS) {
+    let ploughed = pattern_share(dot(ground, blend.ploughed)) * (1.0 - footprint);
+    if ploughed > 0.0 {
+        let texel = vec2<i32>(mask_uv * vec2<f32>(textureDimensions(ploughing_texture)));
+        let angle = textureLoad(ploughing_texture, texel, 0).r * PI;
+        furrows = furrows_at(world_xz, angle, ploughed, ddx_xz, ddy_xz, patches.value.y);
+        blended_albedo *= furrow_gain(furrows);
+        depth_slope += furrows.slope;
+    }
 }
 
     // The trodden ground's look, by the same painted weights as its depth.
@@ -453,12 +664,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let surface_normal = normalize(blended_normal);
     let leaned = surface_normal + depth_slope - surface_normal * dot(surface_normal, depth_slope);
 
-    pbr_input.material.base_color = vec4(blended_albedo, pbr_input.material.base_color.a);
-    pbr_input.N = normalize(leaned);
-    pbr_input.diffuse_occlusion = vec3(blended_occlusion);
-    pbr_input.material.perceptual_roughness = blended_roughness;
+    var look = Look(
+        blended_albedo,
+        blended_roughness,
+        normalize(leaned),
+        blended_occlusion,
+    );
+    let place = Place(ground, geometric_normal, footprint, patches, furrows);
+@if(!TERRAIN_NO_WET) {
+    look = wet_ground(look, place);
+}
+@if(!TERRAIN_NO_SNOW) {
+    look = snowy_ground(look, place);
+}
+
+    pbr_input.material.base_color = vec4(look.albedo, pbr_input.material.base_color.a);
+    pbr_input.N = look.normal;
+    pbr_input.diffuse_occlusion = vec3(look.occlusion);
     // Metallic is not blended: the material's metallic factor is hard zero, so every pack's B
     // channel multiplies out to a dielectric ground whatever the mask says.
+    pbr_input.material.perceptual_roughness = look.roughness;
 
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
 
