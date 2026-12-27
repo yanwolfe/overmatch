@@ -1213,12 +1213,10 @@ pub struct EngineSpec {
     /// Do-not-exceed crank speed, at or beyond completed fuel cut. The torque curve brackets
     /// governed speed but may end before or after this limit; its tail remains end-clamped.
     pub(crate) crank_limit_rpm: Sourced<f32>,
-    /// The audio law reads the count as the four-stroke firing rate `rpm × cylinders / 2 / 60`.
+    /// Each fires once in two turns of the crank.
     pub(crate) cylinders: Sourced<u32>,
-    /// The recording this engine runs on, and the measured rate that anchors it. Absent = a silent
-    /// engine — the vehicle simply carries no loop.
-    #[serde(default)]
-    pub sound: Option<EngineSoundSpec>,
+    pub(crate) fuel: Sourced<Fuel>,
+    pub(crate) exhaust: ExhaustSpec,
     /// The rpm the per-gear speeds are quoted at.
     pub(crate) rated_rpm: Sourced<f32>,
     /// `(rpm, N·m)` authoring points, ascending rpm; one label says where each comes from.
@@ -1232,17 +1230,21 @@ pub struct EngineSpec {
     pub(crate) clutch_capacity_nm: Sourced<f32>,
 }
 
-/// One engine's loop recording: the clip, and the cylinder-pop rate MEASURED off it. Both are facts
-/// about the file — the playback-speed law that consumes them lives in `sfx`, and holds no tank
-/// numbers of its own.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fuel {
+    Petrol,
+    Diesel,
+}
+
+/// What is heard of an engine's exhaust pipes ([`crate::sfx`]): of two of them, into which its
+/// cylinders fire in turn, as the banks of a V do.
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
-pub struct EngineSoundSpec {
-    /// Asset-relative path to the seamless loop.
-    pub clip: String,
-    /// Cylinder pops per second in the recording as it sits on disk (playback speed 1.0). MEASURED
-    /// off the audio, never read off the filename.
-    pub clip_pop_hz: f32,
+pub struct ExhaustSpec {
+    /// The three lowest notes a bang leaves ringing in them.
+    pub(crate) notes_hz: Sourced<[f32; 3]>,
+    /// A silencer stands between the engine and the air.
+    pub(crate) silenced: Sourced<bool>,
 }
 
 /// The gear ladders as authored per-gear top belt speeds (km/h) at `rated_rpm`.
@@ -1465,6 +1467,10 @@ pub struct TankSpec {
     /// collision role, and a node listed here alone is shadow-only and collides with nothing.
     /// Required; `[]` is a tank whose drawn geometry casts its own shadow at every range.
     pub shadow_proxies: Vec<String>,
+    /// Drawn parts of the hull that bend, by node name: the gun goes through where one stands, as a
+    /// barrel pushes a whip aerial aside, and comes to rest on every other (`tank::DeckStop`).
+    /// Required; `[]` is a hull with nothing on it that bends.
+    pub flexible: Vec<String>,
     /// Roadwheel stations in wire-slot order. Explicit, replacing the `Wheel_{L,R}_{n}` pattern.
     pub roadwheels: Vec<RoadwheelSpec>,
     /// Weapons keyed by logical name — the **source of truth** for the tank's armament. Each names
@@ -1497,6 +1503,8 @@ pub enum NodeRole {
     /// A shadow proxy — a caster standing in for its parent's drawn geometry at range, never
     /// armour.
     ShadowProxy,
+    /// A drawn part that bends out of the gun's way.
+    Flexible,
     /// A roadwheel station, which carries its own wheel mesh.
     Roadwheel,
     /// The arm a roadwheel swings on, about the node's origin.
@@ -1535,7 +1543,7 @@ impl NodeRole {
             | Self::Shoe
             | Self::Weapon
             | Self::Assembly => true,
-            Self::Volume | Self::Collider | Self::ShadowProxy => false,
+            Self::Volume | Self::Collider | Self::ShadowProxy | Self::Flexible => false,
         }
     }
 }
@@ -1872,9 +1880,9 @@ impl TankSpec {
         fn at(role: NodeRole, node: &str, field: String) -> NodeReference<'_> {
             NodeReference { role, node, field }
         }
-        // `servos` and `volumes` are keyed BY the node name and `colliders` and `shadow_proxies`
-        // are lists of them, so the field alone names the entry; the rest hold the name inside a
-        // keyed or indexed one.
+        // `servos` and `volumes` are keyed BY the node name and `colliders`, `shadow_proxies` and
+        // `flexible` are lists of them, so the field alone names the entry; the rest hold the name
+        // inside a keyed or indexed one.
         references.extend(
             self.servos
                 .keys()
@@ -1894,6 +1902,11 @@ impl TankSpec {
             self.shadow_proxies
                 .iter()
                 .map(|node| at(NodeRole::ShadowProxy, node, "shadow_proxies".to_owned())),
+        );
+        references.extend(
+            self.flexible
+                .iter()
+                .map(|node| at(NodeRole::Flexible, node, "flexible".to_owned())),
         );
         for (index, wheel) in self.roadwheels.iter().enumerate() {
             let node_field = RoadwheelSpec::node_field(index);
@@ -2142,21 +2155,13 @@ impl TankSpec {
         // Structural rules need no geometry. Running-gear admission checks the physical
         // tables, side inertia equality and coupling divisor against the actual pitch radius.
         let transmission = t.nominal_transmission_params(&self.roadwheels, self.mass)?;
-        // Engine audio data: the firing rate divides by neither, but both are DIVISORS in the
-        // playback law (`sfx`) — a 0-cylinder engine pops at 0 Hz and a 0 Hz recording makes the
-        // anchor infinite.
         let engine = &t.powertrain.transmission.engine;
         if engine.cylinders.0 < 1 {
             return Err("engine.cylinders must be >= 1 (got 0)".into());
         }
-        if let Some(sound) = engine.sound.as_ref()
-            && !(sound.clip_pop_hz.is_finite() && sound.clip_pop_hz > 0.0)
-        {
-            return Err(format!(
-                "engine.sound.clip_pop_hz must be finite and > 0 (got {})",
-                sound.clip_pop_hz
-            )
-            .into());
+        let notes = engine.exhaust.notes_hz.0;
+        if !(notes.iter()).all(|hz| hz.is_finite() && *hz > 0.0) {
+            return Err(format!("engine.exhaust.notes_hz must be above 0 (got {notes:?})").into());
         }
         // A capability the sheet does not key reads as unavailable to every consumer, so each one is
         // stated before its requirement is inspected.
@@ -2405,7 +2410,8 @@ TankSpec(
                     crank_limit_rpm: (2400.0, Fixture("fixture crank limit")),
                     rated_rpm: (2400.0, Fixture("fixture gear-speed anchor")),
                     cylinders: (6, Fixture("fixture cylinders")),
-                    sound: (clip: "sfx/engine/fixture_loop.ogg", clip_pop_hz: 40.0),
+                    fuel: (Petrol, Fixture("fixture fuel")),
+                    exhaust: (notes_hz: ((40.0, 80.0, 160.0), Fixture("fixture pipes")), silenced: (false, Fixture("fixture pipes"))),
                     torque_curve: ([(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)], Fixture("fixture curve")),
                     drag_fraction: (0.25, Fixture("fixture motoring drag")),
                     inertia_kgm2: (4.0, Fixture("fixture crank")),
@@ -2454,6 +2460,7 @@ TankSpec(
     },
     colliders: [(node: "Hull_Collider", substance: "RHA")],
     shadow_proxies: [],
+    flexible: [],
     roadwheels: [
         (node: "Wheel_L_0", arm: "Arm_L_0", side: Left, spin_inertia_kgm2: (8.0, Fixture("fixture station")), tread: (radius: 0.4, spans: [(-0.1, 0.1)])),
         (node: "Wheel_R_0", arm: "Arm_R_0", side: Right, spin_inertia_kgm2: (8.0, Fixture("fixture station")), tread: (radius: 0.4, spans: [(-0.1, 0.1)])),
@@ -3339,23 +3346,11 @@ TankSpec(
     #[test]
     fn validate_rejects_broken_transmission_blocks() {
         let cases: [(&str, fn(&mut TransmissionSpec)); 21] = [
-            // Engine audio data: both are DIVISORS in the playback law — a 0-cylinder engine pops
-            // at 0 Hz (silence played at speed 0) and a 0 Hz recording makes the anchor infinite.
+            // An engine that nothing drags on burns nothing at all to turn: a share of no torque.
+            ("drag_fraction", |tr| tr.engine.drag_fraction = Sourced(0.0)),
             ("cylinders", |tr| tr.engine.cylinders = Sourced(0)),
-            ("clip_pop_hz", |tr| {
-                tr.engine
-                    .sound
-                    .as_mut()
-                    .expect("the fixture authors a sound block")
-                    .clip_pop_hz = 0.0;
-            }),
-            ("clip_pop_hz", |tr| {
-                tr.engine
-                    .sound
-                    .as_mut()
-                    .expect("the fixture authors a sound block")
-                    .clip_pop_hz = f32::NAN;
-            }),
+            // A pipe that rings at nothing stays in the sound for good.
+            ("engine.exhaust", |tr| tr.engine.exhaust.notes_hz.0[1] = 0.0),
             // Coupling requires positive crank inertia and finite clutch capacity.
             ("inertia_kgm2", |tr| tr.engine.inertia_kgm2 = Sourced(0.0)),
             ("clutch_capacity_nm", |tr| {
@@ -3708,6 +3703,7 @@ TankSpec(
             ),
             ("neutral_hold", "neutral_hold: None,", ""),
             ("shadow_proxies", "shadow_proxies: [],", ""),
+            ("flexible", "flexible: [],", ""),
             (
                 "capabilities",
                 "capabilities: { Drive: [Engine, Transmission] },",
@@ -3920,15 +3916,5 @@ TankSpec(
             let err = spec.validate().unwrap_err().to_string();
             assert!(err.contains("drive_controls"), "{err}");
         }
-    }
-
-    /// Silence is authorable: an engine with no `sound` block is a vehicle that runs no loop, not
-    /// an authoring omission — the field is optional and validation passes without it.
-    #[test]
-    fn an_engine_without_a_sound_block_is_legal_silence() {
-        let mut spec = fixture();
-        fixture_transmission(&mut spec).engine.sound = None;
-        spec.validate()
-            .expect("a vehicle may declare no engine recording");
     }
 }

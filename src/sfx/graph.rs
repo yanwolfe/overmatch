@@ -1,5 +1,6 @@
-//! The way every sound takes. A piece of a gun's sound goes through its [`Layer`], where the seat
-//! takes its share, and on by the gun's bus; the rest of the world goes by the world's. The ear
+//! The way every sound takes. A piece of a gun's sound goes through its [`Layer`], and an engine's
+//! through a bus for each of its ports, where the seat takes its share. The guns go on by the gun's
+//! bus, the rest of the world by the world's. The ear
 //! ([`Ear`]) turns both down after a loud shot, the limiter keeps the sum under full scale, and the
 //! player's volume comes last. A click and the ringing pass the ear by.
 //!
@@ -16,6 +17,7 @@ use firewheel::nodes::svf::{DEFAULT_Q, SvfStereoNode as Filter};
 
 use super::clips::Clips;
 use super::ear::{Ear, Ringing};
+use super::engine::synth::EngineNode;
 use super::mix::{Seat, mix};
 use super::output::RATE;
 use super::rounding::RoundingNode;
@@ -26,11 +28,7 @@ use crate::sight::SightMode;
 #[derive(PoolLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Hand;
 
-/// One loop for each tank with an engine to hear.
-#[derive(PoolLabel, Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct Engines;
-
-/// One piece of a gun's sound.
+/// One sound that plays once: a piece of a gun's, or the gearbox's.
 #[derive(PoolLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Layer {
     /// The first milliseconds.
@@ -43,10 +41,11 @@ pub(super) enum Layer {
     RunOut,
     Breech,
     Case,
+    GearChange,
 }
 
 impl Layer {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Edge,
         Self::Passing,
         Self::Shot,
@@ -55,39 +54,41 @@ impl Layer {
         Self::RunOut,
         Self::Breech,
         Self::Case,
+        Self::GearChange,
     ];
 
     /// Resolution: how many of it sound at once, a bound on what a frame of sound costs. Past it
     /// the one that has played longest gives way ([`starting_at`]), by then a tail under all the
-    /// others. `Hull`, `RunOut`, `Breech` and `Case` are the player's own gun's; the rest hold every
-    /// gun of a battle.
+    /// others. `Hull`, `RunOut`, `Breech`, `Case` and `GearChange` are the player's own tank's; the
+    /// rest hold every gun of a battle.
     const fn voices(self) -> usize {
         match self {
             Self::Edge | Self::Passing => 16,
             Self::Shot => 32,
             Self::Land => 24,
-            Self::Hull | Self::RunOut | Self::Breech | Self::Case => 4,
+            Self::Hull | Self::RunOut | Self::Breech | Self::Case | Self::GearChange => 4,
         }
     }
 
-    fn through(self, seat: &Seat) -> (f32, f32) {
+    fn through(self) -> Through {
         match self {
-            Self::Edge | Self::Passing => seat.edge,
-            Self::Shot => seat.shot,
-            Self::Hull => seat.hull,
-            Self::Land => seat.land,
-            Self::RunOut => seat.run_out,
-            Self::Breech => seat.breech,
-            Self::Case => seat.case,
+            Self::Edge | Self::Passing => |seat| seat.edge,
+            Self::Shot => |seat| seat.shot,
+            Self::Hull => |seat| seat.hull,
+            Self::Land => |seat| seat.land,
+            Self::RunOut => |seat| seat.run_out,
+            Self::Breech => |seat| seat.breech,
+            Self::Case => |seat| seat.case,
+            Self::GearChange => |seat| seat.gear_change,
         }
     }
 }
 
+/// What a seat lets through of one sound: dB, and the highest note in Hz.
+type Through = fn(&Seat) -> (f32, f32);
+
 /// Resolution: clicks at once. A finger does not get ahead of eight.
 const HAND: usize = 8;
-/// Resolution: engine places that stand ready, a full battle's; the pool grows past it by itself,
-/// for an engine that found none would stay silent all match.
-const ENGINES: usize = 32;
 /// Resolution: how far the limiter sees ahead, and so how late every sound is, the player's own
 /// click included. The library's own 50 ms is a delay a finger notices.
 const LIMITER_ATTACK_S: f32 = 0.005;
@@ -101,13 +102,15 @@ const ROOM_S: f64 = 1.0;
 /// between 512 and 1,024 (MEASURED).
 const CHANGES: usize = 2_048;
 /// Past hearing: everything is let through.
-const OPEN_HZ: f32 = 20_000.0;
+pub(super) const OPEN_HZ: f32 = 20_000.0;
 
 /// The nodes that move while the game runs.
 #[derive(Resource)]
-struct Desk {
-    /// Each layer's volume and filter.
-    layers: [(Layer, Entity, Entity); Layer::ALL.len()],
+pub(super) struct Desk {
+    /// The volume and the filter of each sound that loses something on its way to the seat.
+    seated: Vec<(Through, Entity, Entity)>,
+    /// Of every engine: its exhausts, itself from inside, the weight under it.
+    engines: [Entity; 3],
     room: Entity,
     /// What the ear leaves of the world and of the guns, and the filter over both.
     world: Entity,
@@ -119,6 +122,26 @@ struct Desk {
 
 const STANDS: &str = "`build` spawns the desk's nodes, and nothing ends one";
 
+impl Desk {
+    /// Gives an engine its way out: `node`, and the node that places its exhausts in the world, in
+    /// that order.
+    pub(super) fn stand(&self, node: EngineNode, commands: &mut Commands) -> [Entity; 2] {
+        let [exhausts, inside, weight] = self.engines;
+        let law = &mix().engine;
+        let place = commands
+            .spawn((placed(law.near_m.0, law.far_falls.0), Transform::default()))
+            .id();
+        commands.entity(place).connect(exhausts);
+        let engine = commands.spawn(node).id();
+        commands
+            .entity(engine)
+            .connect_with(place, &[(0, 0), (1, 1)])
+            .connect_with(inside, &[(2, 0), (2, 1)])
+            .connect_with(weight, &[(3, 0), (3, 1)]);
+        [engine, place]
+    }
+}
+
 pub(super) fn plugin(app: &mut App) {
     let mut engine = AudioContextConfig::default();
     engine.0.immediate_event_capacity = CHANGES;
@@ -127,6 +150,7 @@ pub(super) fn plugin(app: &mut App) {
         .insert_resource(AudioGraphTemplate::Empty)
         .register_node::<Filter>()
         .register_node::<ConvolutionNode>()
+        .register_node::<EngineNode>()
         .register_simple_node::<RoundingNode>()
         .add_systems(Startup, build)
         .add_systems(
@@ -215,14 +239,16 @@ fn build(mut commands: Commands) {
         .id();
     commands.entity(room).connect(world);
     commands.insert_resource(Unfurnished);
-    commands
-        .spawn((
-            SamplerPool(Engines),
-            PoolSize(ENGINES..=usize::MAX),
-            // The law of distance in the open: pressure falls as 1/distance.
-            sample_effects![placed(mix.authored_level_within_m.0, 1.0)],
-        ))
-        .connect(world);
+    let mut seated = Vec::new();
+    let seats: [Through; 3] = [|seat| seat.exhaust, |seat| seat.engine, |seat| seat.weight];
+    let engines = seats.map(|through| {
+        let volume = commands.spawn(VolumeNode::default()).id();
+        let filter = commands.spawn(lowpass(OPEN_HZ)).id();
+        commands.entity(volume).connect(filter);
+        commands.entity(filter).connect(world);
+        seated.push((through, volume, filter));
+        volume
+    });
 
     let mut rounded = |ceiling| {
         let node = commands.spawn(RoundingNode::under(ceiling)).id();
@@ -231,12 +257,13 @@ fn build(mut commands: Commands) {
     };
     let edges = rounded(mix.edge_rounds_at.0);
     let bodies = rounded(mix.body_rounds_at.0);
-    let layers = Layer::ALL.map(|layer| {
+    for layer in Layer::ALL {
         let filter = commands.spawn(lowpass(OPEN_HZ)).id();
         match layer {
             Layer::Edge | Layer::Passing => commands.entity(filter).connect(edges),
             Layer::Shot | Layer::Hull => commands.entity(filter).connect(bodies),
             Layer::Land => commands.entity(filter).connect(gun),
+            Layer::GearChange => commands.entity(filter).connect(world),
             Layer::RunOut | Layer::Breech | Layer::Case => {
                 commands.entity(filter).connect(gun).connect(room)
             }
@@ -252,10 +279,11 @@ fn build(mut commands: Commands) {
             ))
             .id();
         commands.entity(pool).connect(filter);
-        (layer, pool, filter)
-    });
+        seated.push((layer.through(), pool, filter));
+    }
     commands.insert_resource(Desk {
-        layers,
+        seated,
+        engines,
         room,
         world,
         gun,
@@ -319,8 +347,8 @@ fn take_seat(
     mut rooms: Query<&mut ConvolutionNode>,
 ) {
     let seat = mix().seats.of(*view);
-    for &(layer, volume, filter) in &desk.layers {
-        let (level_db, highest_hz) = layer.through(seat);
+    for &(through, volume, filter) in &desk.seated {
+        let (level_db, highest_hz) = through(seat);
         volumes.get_mut(volume).expect(STANDS).volume = Volume::Decibels(level_db);
         filters.get_mut(filter).expect(STANDS).cutoff_hz = highest_hz;
     }
@@ -385,6 +413,10 @@ mod tests {
     /// Seconds a gain needs to settle: past the slowest fall of an ear and the limiter's release.
     const SETTLE: f32 = 1.0;
 
+    /// A sound on the world's bus.
+    #[derive(PoolLabel, Debug, Clone, PartialEq, Eq, Hash)]
+    struct OfTheWorld;
+
     /// A tone in `layer` for `seconds`, `level` loud, around the player.
     fn sound(studio: &mut Studio, layer: Layer, seconds: f32, level: f32) {
         let clip = studio.tone(seconds);
@@ -393,40 +425,6 @@ mod tests {
             SamplePlayer::new(clip).with_volume(Volume::Decibels(amp_to_db(level))),
             sample_effects![around()],
         ));
-    }
-
-    /// Players rely on distance to place what they hear: an engine twice as far has half the
-    /// pressure, as far out as a battle reaches, and it is so from its first sample. A mutant that
-    /// keeps the library's own muffling fails.
-    #[test]
-    fn an_engine_falls_as_one_over_distance_from_its_first_sample() {
-        let near = mix().authored_level_within_m.0;
-        let heard = [near, 2.0 * near, 10.0 * near].map(|distance| {
-            let mut studio = Studio::new(100);
-            let clip = studio.tone(4.0);
-            (studio.app.world_mut()).spawn((
-                Engines,
-                SamplePlayer::new(clip),
-                Transform::from_translation(Vec3::NEG_Z * distance),
-            ));
-            let first = peak(&studio.roll(0.05));
-            studio.roll(SETTLE);
-            (first, peak(&studio.roll(0.1)))
-        });
-        let [(_, near), (_, twice), (_, ten)] = heard;
-        assert!(
-            near > 0.1,
-            "an engine where it is authored is heard: {near}"
-        );
-        assert!((near / twice - 2.0).abs() < 0.05, "{near} against {twice}");
-        assert!((near / ten - 10.0).abs() < 0.3, "{near} against {ten}");
-        for (first, settled) in heard {
-            // The filters under every sound take the first waves of a tone to settle.
-            assert!(
-                (first / settled - 1.0).abs() < 0.2,
-                "an engine starts at {first} and settles at {settled}"
-            );
-        }
     }
 
     /// A platoon firing at once must not clip: the player's device cuts what is over full scale
@@ -608,7 +606,11 @@ mod tests {
             amp_to_db(before / peak(&studio.roll(0.1)))
         };
         let world = |world: &mut World, player: SamplePlayer| {
-            world.spawn((Engines, player, Transform::IDENTITY));
+            let bus = world.resource::<Desk>().world;
+            let mut commands = world.commands();
+            commands.spawn(SamplerPool(OfTheWorld)).connect(bus);
+            commands.spawn((OfTheWorld, player));
+            world.flush();
         };
         let gun = |world: &mut World, player: SamplePlayer| {
             world.spawn((Layer::Land, player, sample_effects![around()]));

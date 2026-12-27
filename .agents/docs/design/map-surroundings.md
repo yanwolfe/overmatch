@@ -643,7 +643,7 @@ spawn limit, the invisibility and the routed landing response are P. The zero gr
 **Witnesses (W1c, W1d).**
 - W1c (server body containment and physical queries):
   - a debris piece thrown outward, flat and spinning, stays inside;
-  - `ground_distance` toward the edge returns the wall's distance;
+  - `ground_distance` toward the edge stops the ball at the wall's face;
   - a hull resting on a shipped-size face, or pressed into its margin, gets a manifold with the
     face's normal and no point inside the solid;
   - these witnesses read Avian's configured contact tolerance, never restate it;

@@ -1363,7 +1363,7 @@ idle can run down to rest, and the recovery guard never supplies energy of its o
 healthy idle-guard band is a StandIn for the missing stall/restart law, authored in
 `assets/driving/engine.ron`; it does not also shape engine friction. The separate numerical drag-sign band is Resolution: one rpm,
 at the public readout's whole-rpm resolution; above that band the run-down follows the authored
-drag and crank inertia. A stopped public crank pauses its running sound loop.
+drag and crank inertia.
 
 A supply change takes effect on its tick. Through a locked clutch the torque step reaches
 the belts on that tick; transmitted capacity and the Unmanned reset also step immediately.
@@ -1450,7 +1450,7 @@ motor's own watts. No battery or generator stands behind the electric one, so it
 engine out of action; whether a turret should need its engine is open (#273).
 This section owns the servo narrative. The tank sheet owns the facts and their provenance.
 
-**Inputs and law.** `EngineRpm` is published from `TankTransmission`; an engine-powered drive reads
+**Inputs and law.** `EngineRun` is published from `TankTransmission`; an engine-powered drive reads
 that whole-rpm crank magnitude, an electric one neither it nor the engine. Accessory capacity uses
 `TransmissionParams::torque_at` at `r = min(rpm, governed_rpm)`, before the governor's fuel cut. Above the governor, capacity
 holds the governed power budget: the crank still turns, and a fuel cut is not a lost drive.
@@ -1494,6 +1494,16 @@ its construction states; a sourced brake or self-locking traverse would be a con
 on the row. **DERIVED** on the Tiger at governed steady rate: yaw coasts 10.7 degrees in 0.68 s,
 pitch 6.6 degrees in 0.65 s unless a travel stop absorbs it. `Hand` construction has no declared
 inertia: it holds at once and otherwise keeps its kinematic, operator-scaled hand rate.
+
+The Gunner's gun also comes to rest on its own hull (#543). The sheet's lower stop is the mounting's,
+the same all round; how much higher the barrel is held at each turn of the turret is read off the
+model at load (`tank::DeckStop`), from everything drawn on the hull but what the sheet says bends (the
+Tiger's whip aerial); any other part too tall to raise the gun over is refused. **DERIVED** on the
+Tiger: held 3.3 to 7.9 degrees down over its rear corners, where the sheet allows 8, by its air cleaners, their
+hoses and the exhausts; the T-34-85 clears its deck all round. The gun stands on the deck while the
+turret turns, so it is carried up and over: the turret is never stopped by it. Rejected: a table in
+the sheet, a second copy of the shape that goes stale with it; and a gun raised ahead of the deck by
+its own drive, which costs depression beside the deck for a turn nobody asked for.
 
 The game's damage model: a Driver out of action on a stopped tank no longer supplies the
 Driver-operated idle catch (`idle_catch_capacity` reads `DriveSupply::served_task_rate`).

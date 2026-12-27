@@ -9,6 +9,7 @@ use bevy::prelude::*;
 
 // The battle scene (`OVERMATCH_BATTLE`): its spawn is the scenario's, its runtime `run_offline`'s.
 pub(crate) mod battle;
+mod deck_stop;
 mod gunner;
 mod integrity;
 pub(crate) mod loading;
@@ -22,6 +23,7 @@ mod spawn;
 mod template;
 mod view;
 
+pub(crate) use deck_stop::{Barrel, DeckStop, Overtopped};
 pub use gunner::GunnerView;
 pub(crate) use integrity::authored_attachment;
 pub use loading::{WeaponGate, WeaponGateState};
@@ -33,16 +35,18 @@ pub(crate) use model::rig_world_pose;
     reason = "the model's facade list; each target and feature set reaches a different subset"
 )]
 pub use model::{
-    CommanderView, Controlled, EngineSound, FuzePicks, Hull, Muzzle, Rig, Roadwheel, Tank,
-    TankRoot, TankServos, TankSim, TankViews, TrackSide, Turret, TurretBody, ViewKind, Weapon,
-    WeaponFuzes, WeaponIndex, WeaponRound, WeaponSlots,
+    CommanderView, Controlled, FuzePicks, Hull, Muzzle, Rig, Roadwheel, Tank, TankRoot, TankServos,
+    TankSim, TankViews, TrackSide, Turret, TurretBody, ViewKind, Weapon, WeaponFuzes, WeaponIndex,
+    WeaponRound, WeaponSlots,
 };
 pub(crate) use model::{HullBody, controlled_one, explicit_mass};
 pub use scenario::{client_plugin, sp_spawn_plugin};
+pub(crate) use servo::{
+    OverDeck, ServoRest, StreamedServoPose, registered_angle, selected, servo_aim_frame,
+};
 pub use servo::{
     ServoCommand, ServoIndex, ServoRole, ServoSpec, ServoState, servo_pose, shortest_angle,
 };
-pub(crate) use servo::{ServoRest, StreamedServoPose, registered_angle, selected, servo_aim_frame};
 #[cfg(test)]
 pub(crate) use servo::{drive_servos, restore_servo_truth};
 pub(crate) use spawn::{attach_replicated_tank_body, spawn_authority};

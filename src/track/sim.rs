@@ -98,9 +98,8 @@ pub struct DriveSignal {
 /// The joint transmission's path-dependent state (gear/window/steering/direction/crank plus the
 /// clutch regime, park lever, brake pedal and reversal pause). Server-authoritative, advanced only
 /// where the body is dynamic through [`collect_surface_speeds`], and
-/// replicated as one atomic snapshot to the tank's OWNER only; every other listener reads the
-/// crank through [`EngineRpm`]. The determinism trace hashes every field of the exhaustive
-/// projection (`transmission::transmission_state_projection`) in stable order, floats as raw bits.
+/// replicated as one atomic snapshot to the tank's OWNER only. The determinism trace hashes every
+/// field of the exhaustive projection (`transmission::transmission_state_projection`) in stable order, floats as raw bits.
 #[derive(Component, Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct TankTransmission(pub TransmissionState);
 
@@ -110,29 +109,62 @@ impl TankTransmission {
     }
 }
 
-/// The public crank rotation magnitude, in whole rpm: the one transmission fact a listener other than the
-/// tank's owner needs (its engine sound). Written from [`TankTransmission`] by
-/// [`publish_engine_rpm`] wherever the body simulates, constructed beside it at spawn, and
-/// replicated to every client.
+/// What everyone may know of a tank's engine: how fast its crank turns and how much it burns. The
+/// authority publishes it as each tick's drivetrain commits ([`commit_drivetrains`]), it is built
+/// beside the transmission at spawn, and every client receives it.
 ///
-/// Error against the crank magnitude: ≤ 0.5 rpm (round to nearest) over 0–65 535 rpm; a crank
-/// outside that band saturates to its bound. Nonfinite sim state is a bug. Postcard writes the `u16` as a varint:
-/// 2 bytes from 128 to 16 383 rpm.
+/// Revs are the crank's magnitude in whole rpm, off by at most 0.5 up to 65 535, where they stop.
+/// The burn is the tick's mean ([`transmission::TransmissionReport::burn`]), off by at most 1/50.
+/// Postcard writes 3 bytes from 128 to 16 383 rpm.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub struct EngineRpm(pub u16);
+pub struct EngineRun {
+    rpm: u16,
+    /// Of 255, so that every byte is a share, and in steps of 8, so that it changes seldom.
+    burn: u8,
+}
 
-impl EngineRpm {
-    pub fn of(transmission: &TankTransmission) -> Self {
+impl EngineRun {
+    pub fn of(transmission: &TankTransmission, burn: f32) -> Self {
         let omega = transmission.0.omega_e;
         assert!(
-            omega.is_finite(),
-            "public RPM requires a finite simulated crank"
+            omega.is_finite() && burn.is_finite(),
+            "a public engine requires a finite simulated crank and torques"
         );
-        Self((omega.abs() / transmission::RPM_TO_RAD).round() as u16)
+        Self {
+            rpm: (omega.abs() / transmission::RPM_TO_RAD).round() as u16,
+            burn: ((burn * 32.0).round() * 8.0) as u8,
+        }
+    }
+
+    /// A free crank at its idling revs, as a tank spawns.
+    pub fn idling(params: &TransmissionParams) -> Self {
+        Self::of(
+            &TankTransmission::from_spec(params),
+            transmission::idling_burn(params),
+        )
     }
 
     pub fn rpm(self) -> f32 {
-        f32::from(self.0)
+        f32::from(self.rpm)
+    }
+
+    /// From 0, a crank that fires not at all, to 1, a healthy engine's rack full open.
+    pub fn burn(self) -> f32 {
+        f32::from(self.burn) / 255.0
+    }
+
+    /// `share` of the way to `next`, for a view between two ticks.
+    pub(crate) fn toward(self, next: Self, share: f32) -> Self {
+        let between = |from: f32, to: f32| from.lerp(to, share).round();
+        Self {
+            rpm: between(self.rpm.into(), next.rpm.into()) as u16,
+            burn: between(self.burn.into(), next.burn.into()) as u8,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at_rpm(rpm: u16) -> Self {
+        Self { rpm, burn: 0 }
     }
 }
 
@@ -315,9 +347,7 @@ fn drivetrain_physics_plugin(app: &mut App) {
     )
     .add_systems(
         PhysicsSchedule,
-        (commit_drivetrains, publish_engine_rpm)
-            .chain()
-            .in_set(SolverSystems::PostSubstep),
+        commit_drivetrains.in_set(SolverSystems::PostSubstep),
     );
     app.add_systems(
         SubstepSchedule,
@@ -326,21 +356,6 @@ fn drivetrain_physics_plugin(app: &mut App) {
             .after(SubstepSolverSystems::Relax)
             .before(avian3d::dynamics::solver::xpbd::XpbdSolverSystems::SolveConstraints),
     );
-}
-
-/// Mirror each simulated crank onto its public [`EngineRpm`]. The same dynamic-body gate as
-/// [`open_drivetrains`]: a replica's `EngineRpm` arrives from its authority and is never
-/// rewritten locally. `set_if_neq`, so an unchanged whole rpm costs no change tick and no resend.
-fn publish_engine_rpm(
-    mut tanks: Query<(&RigidBody, &TankTransmission, &mut EngineRpm), With<Tank>>,
-) {
-    tanks
-        .par_iter_mut()
-        .for_each(|(body, transmission, mut rpm)| {
-            if matches!(*body, RigidBody::Dynamic) {
-                rpm.set_if_neq(EngineRpm::of(transmission));
-            }
-        });
 }
 
 /// The Driver feels the step ([`super::driver`]) on its load: the sampled contacts as pushes and
@@ -801,7 +816,7 @@ fn commit_drivetrains(
             (Entity, &RigidBody, &ParsedTankCommand),
             &mut DrivetrainStep,
             &mut TrackDrive,
-            &mut TankTransmission,
+            (&mut TankTransmission, &mut EngineRun),
             &mut DriveSignal,
             &mut super::driver::DriverSense,
             &mut TrackGripEffect,
@@ -820,7 +835,7 @@ fn commit_drivetrains(
             (entity, body, command),
             mut pending,
             mut drive,
-            mut transmission,
+            (mut transmission, mut engine),
             mut signal,
             mut sense,
             mut effect,
@@ -853,6 +868,7 @@ fn commit_drivetrains(
             });
             pending.warm = tick.warm;
             transmission.set_if_neq(TankTransmission(tick.state.transmission));
+            engine.set_if_neq(EngineRun::of(&transmission, report.burn));
             #[cfg(feature = "bitprobe")]
             {
                 effect.transmission_probe = report.bitprobe;
@@ -1030,6 +1046,7 @@ mod tests {
         let kind = app.world().resource::<FixtureKind>().0.share();
         let (running, declared) = (kind.running_gear(), kind.drivetrain().trans());
         let trans = TankTransmission::from_spec(declared);
+        let run = EngineRun::idling(declared);
         let sense = super::super::driver::DriverSense::for_cut(declared.shift_ticks);
         let elements =
             TrackGripElements::for_links(running.count, running.columns[0].samples().len());
@@ -1047,7 +1064,7 @@ mod tests {
                 kind,
                 elements,
                 DriveSignal::default(),
-                trans,
+                (trans, run),
                 sense,
             ))
             .id()
@@ -1469,6 +1486,20 @@ mod tests {
     fn finish_adapter(app: &mut App) {
         commit_adapter(app);
         app.world_mut().run_schedule(DriveCloseTest);
+    }
+
+    /// What every player hears of an engine is what it does, whole at both ends: a byte that wrapped
+    /// would turn a full pedal into a coasting tank.
+    #[test]
+    fn a_public_engine_is_within_its_steps_of_the_real_one() {
+        let gearbox = TankTransmission::from_spec(crate::kind::fixture().drivetrain().trans());
+        for burn in (0..=256).map(|part| part as f32 / 256.0) {
+            let public = EngineRun::of(&gearbox, burn).burn();
+            assert!((public - burn).abs() <= 1.0 / 50.0, "{public} for {burn}");
+        }
+        let [none, all] = [0.0, 1.0].map(|burn| EngineRun::of(&gearbox, burn));
+        assert_eq!([none.burn(), all.burn()], [0.0, 1.0]);
+        assert_eq!([none.toward(all, 0.0), none.toward(all, 1.0)], [none, all]);
     }
 
     /// A holding brake constrains the hull through rigid solver contacts. With cached friction,

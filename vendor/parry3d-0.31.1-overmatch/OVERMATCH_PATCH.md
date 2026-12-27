@@ -11,15 +11,16 @@ VCS record are omitted; neither is read for a path dependency. The benches, exam
 integration tests (85 files, 0.6 MB) are omitted: a dependency's are never built, and cargo does
 not look for the files `Cargo.toml` still lists for them. `Cargo.toml` is the published one.
 
-Subject: the game's server physics (contact generation between rigid bodies). Game state only.
+Subject: the game's server physics (contact generation between rigid bodies) and its camera (a shape
+swept over the terrain). Game state only.
 
 Avian is the only dependent (`cargo tree -i parry3d`). The lock's `parry2d`, `parry2d-f64` and
 `parry3d-f64` are optional dependencies of crates the game does not enable; none is built.
 
 Each patched file tags its changes `OVERMATCH PATCH` where they begin; the `Corners::from_slice`
 sites that follow from the field types carry no tag of their own. Fork lines by
-`diff --minimal -ruN` of `src/` against the published crate: 239 (MEASURED), 8 of them the first
-change and 32 the face merge.
+`diff --minimal -ruN` of `src/` against the published crate: 274 (MEASURED), 8 of them the first
+change, 32 the face merge and 35 the sweep over a height field.
 
 ## The closest-point pair under normal constraints (`src/query/contact_manifolds/contact_manifolds_pfm_pfm.rs`): kept where it overlaps
 
@@ -95,3 +96,15 @@ Guards, in `src/tests/parry_manifold_witness.rs`:
 `two_hulls_face_on_face_report_every_corner_inside_the_other_face`,
 `a_corner_over_a_face_of_many_corners_is_held_at_its_depth_under_the_face`,
 `a_hulls_face_bends_by_no_more_than_the_merge_tolerance`.
+
+## A shape swept over a height field (`src/query/shape_cast/shape_cast_heightfield_shape.rs`): no cell stepped over
+
+Upstream's walk over the cells leaves some of them out, and gives up on a level sweep and on some that
+start on a grid line, so a shape goes through the ground:
+[local upstream draft](../../upstream/parry-heightfield-sweep-skips-cells.md). The game sweeps one
+shape over the terrain, the eye of the outside cameras (`world::ground_distance`). Avian's swept CCD
+takes the same walk only for a body with a linear `SweptCcd`, and no shipped body has one.
+
+Guards: `a_ball_swept_over_the_ground_meets_its_first_triangle_whichever_way_it_goes` in
+`src/tests/parry_manifold_witness.rs`, and `the_eye_pulled_in_by_the_ground_looks_from_above_it` in
+`src/world.rs`.

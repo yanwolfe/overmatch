@@ -20,11 +20,11 @@ use super::gunner::GunnerView;
 use super::integrity::authored_attachment;
 use super::loading::{WeaponGate, WeaponGateState};
 use super::model::{
-    CommanderView, EngineSound, FuzePicks, Gun, GunBarrel, Hull, HullBody, Muzzle, Rig, Roadwheel,
-    TankRoot, TankServos, TankSim, TankViews, TrackSide, Turret, TurretBody, Weapon, WeaponFuzes,
+    CommanderView, FuzePicks, Gun, GunBarrel, Hull, HullBody, Muzzle, Rig, Roadwheel, TankRoot,
+    TankServos, TankSim, TankViews, TrackSide, Turret, TurretBody, Weapon, WeaponFuzes,
     WeaponIndex, WeaponSlots, WeaponState, explicit_mass,
 };
-use super::servo::{ServoCommand, ServoIndex, ServoMechanism, ServoRest, ServoSpec};
+use super::servo::{OverDeck, ServoCommand, ServoIndex, ServoMechanism, ServoRest, ServoSpec};
 use super::view::SimParts;
 use crate::Layer;
 use crate::bake::{MeshGeometry, TankBlueprint, TankGeometry};
@@ -39,7 +39,7 @@ use crate::spec::{ComponentSpec, TankSpec, Trigger, VolumeSpec, WeaponSpec};
 use crate::substances::Matter;
 use crate::track::contact::bump_stop::TrackColliders;
 use crate::track::driver::DriverSense;
-use crate::track::sim::{DriveSignal, EngineRpm, TankTransmission, TrackGripElements};
+use crate::track::sim::{DriveSignal, EngineRun, TankTransmission, TrackGripElements};
 use crate::track::transmission::TransmissionParams;
 
 /// The root's member id.
@@ -91,8 +91,7 @@ struct AuthorityState {
     /// Only `engine.idle_rpm` reaches it (the crank seed); the geometry-coupled params (gears,
     /// kappa, sprocket radius) live in the kind's `Drivetrain`, built on the measured `RigGeom`.
     transmission: TankTransmission,
-    /// The public crank speed read off `transmission`.
-    rpm: EngineRpm,
+    engine: EngineRun,
     /// The Driver's ledger, empty: nothing has been felt before the first tick. It averages one
     /// shift cut, a gearbox datum the nominal params carry.
     sense: DriverSense,
@@ -115,6 +114,8 @@ struct ServoEntry {
     spec: ServoSpec,
     /// Spawn data, never a first-tick capture.
     rest: ServoRest,
+    /// `None` for every servo but a gunner's Pitch servo.
+    deck: Option<OverDeck>,
 }
 
 struct WeaponEntry {
@@ -178,8 +179,6 @@ struct RootBody {
     views: TankViews,
     /// Every local recoil/tracer slot, in weapon slot order.
     sim: TankSim,
-    /// `None` for an engine that authors no `sound`: the tank runs silent.
-    engine_sound: Option<EngineSound>,
 }
 
 impl Body {
@@ -218,10 +217,18 @@ impl Body {
             .servo_entries
             .iter()
             .zip(&rig.servo_nodes)
-            .map(|((_, servo), &index)| ServoEntry {
+            .map(|(&(name, servo), &index)| ServoEntry {
                 node: at(index),
-                spec: (*servo).clone(),
+                spec: servo.clone(),
                 rest: ServoRest(geometry.nodes[index].transform.rotation),
+                deck: (spec.gunner.as_ref().filter(|gunner| gunner.pitch == *name))
+                    .zip(geometry.deck_stop.clone())
+                    .map(|(gunner, stop)| OverDeck {
+                        turret: (rig.servo_entries.iter())
+                            .position(|(name, _)| **name == gunner.yaw)
+                            .expect("the sheet's validate() declares the gunner's servos"),
+                        stop,
+                    }),
             })
             .collect();
         let weapons: Vec<_> = rig
@@ -313,7 +320,7 @@ impl Body {
         let authority = AuthorityState {
             grip: TrackGripElements::for_links(resolution.stations, resolution.lateral_points),
             transmission,
-            rpm: EngineRpm::of(&transmission),
+            engine: EngineRun::idling(params),
             sense: DriverSense::for_cut(params.shift_ticks),
             gate: WeaponGate {
                 weapons: (weapons.iter().zip(&rig.weapon_entries))
@@ -344,7 +351,6 @@ impl Body {
             sim: TankSim {
                 weapons: vec![WeaponState::default(); rig.weapon_entries.len()],
             },
-            engine_sound: engine_sound(spec),
         };
         let contact_radius = contact_radius(geometry, &track_colliders);
         let stance_points = stance_points(geometry, &track_colliders);
@@ -456,7 +462,7 @@ impl Body {
         (
             state.grip.clone(),
             state.transmission,
-            state.rpm,
+            state.engine,
             state.sense.clone(),
             // The shaped drive signal starts at rest, as the command does.
             DriveSignal::default(),
@@ -490,6 +496,9 @@ impl Body {
                 servo.spec.role,
                 servo.rest,
             ));
+            if let Some(deck) = &servo.deck {
+                commands.entity(members[servo.node]).insert(deck.clone());
+            }
         }
         for (slot, weapon) in self.weapons.iter().enumerate() {
             commands.entity(members[weapon.muzzle]).insert((
@@ -622,9 +631,6 @@ impl Body {
                     .collect(),
             ),
         ));
-        if let Some(sound) = &body.engine_sound {
-            commands.entity(root).insert(sound.clone());
-        }
 
         // UNIT SCALE AT THE ROOT, BIT-EXACTLY (§13.6). `bake::manifold_gate` refuses an authored
         // scale other than 1 and `ballistics::collect` refuses a collider that reaches the world at
@@ -1102,20 +1108,6 @@ fn views(file: &str, spec: &TankSpec, geometry: &TankGeometry, pivot: Vec3) -> T
             requires: spec.commander.requires.clone(),
         },
     }
-}
-
-/// The engine's recording and the crank facts its playback speed derives from, lifted out of the
-/// declared transmission. `None` for an engine that authors no `sound`.
-fn engine_sound(spec: &TankSpec) -> Option<EngineSound> {
-    let engine = &spec.track.powertrain.transmission.engine;
-    let sound = engine.sound.as_ref()?;
-    Some(EngineSound {
-        clip: sound.clip.clone(),
-        clip_pop_hz: sound.clip_pop_hz,
-        cylinders: engine.cylinders.0,
-        idle_rpm: engine.idle_rpm.0,
-        governed_rpm: engine.governed_rpm.0,
-    })
 }
 
 /// [`Body::contact_radius`].

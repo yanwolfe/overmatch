@@ -3,7 +3,8 @@
 //! See `.agents/docs/design/map-surroundings.md` for map asset ownership.
 
 use avian3d::prelude::{
-    Collider, CollisionLayers, LayerMask, RigidBody, SpatialQuery, SpatialQueryFilter,
+    Collider, CollisionLayers, LayerMask, RigidBody, ShapeCastConfig, SpatialQuery,
+    SpatialQueryFilter,
 };
 use bevy::prelude::*;
 
@@ -423,8 +424,7 @@ pub(crate) fn spawn_environment(
         return;
     }
 
-    // The ground: a static slab whose top face sits at y=0 — the same plane the analytic
-    // `ground_distance` assumes, so aim/camera are unaffected.
+    // The ground: a static slab whose top face sits at y=0.
     spawn_block(
         &mut commands,
         &mut blocks,
@@ -553,28 +553,130 @@ fn spawn_test_course(
 /// supplies the sky point when a ray meets no surface; simulation does not read this cap.
 pub(crate) const VIEW_CAST_MAX_M: f32 = 2_500.0;
 
-/// Distance along `ray` to the terrain, capped at `max`, falling back to `max` when the ray
-/// misses (sky / above the horizon). A world raycast against the `Terrain` layer ONLY — the orbit
-/// camera's ground pull-in, which must ignore tanks (a tank crossing behind the player must not
-/// yank the camera in). Aim rays use `aim::aim_distance` instead, which adds the `Armor` layer so
-/// the aim dots predict what a shell would actually meet, tanks included. The CAST is clamped to
+/// How far a ball of `radius` goes along `ray` before it touches the terrain, capped at `max`, and
+/// `max` when it touches none (sky / above the horizon). A cast against the `Terrain` layer ONLY —
+/// the orbit camera's ground pull-in, which must ignore tanks (a tank crossing behind the player must
+/// not yank the camera in). Aim rays use `aim::aim_distance` instead, which adds the `Armor` layer so
+/// the aim predicts what a shell would actually meet, tanks included. The CAST is clamped to
 /// [`VIEW_CAST_MAX_M`] (nothing exists beyond the world diagonal); the miss fallback stays `max`.
-pub fn ground_distance(spatial: &SpatialQuery, ray: Ray3d, max: f32) -> f32 {
+pub fn ground_distance(spatial: &SpatialQuery, radius: f32, ray: Ray3d, max: f32) -> f32 {
+    let cast = ShapeCastConfig {
+        // A ball that starts against one face of the ground may still leave it.
+        ignore_origin_penetration: true,
+        ..ShapeCastConfig::from_max_distance(max.min(VIEW_CAST_MAX_M))
+    };
     spatial
-        .cast_ray(
+        .cast_shape(
+            &Collider::sphere(radius),
             ray.origin,
+            Quat::IDENTITY,
             ray.direction,
-            max.min(VIEW_CAST_MAX_M),
-            true,
+            &cast,
             &SpatialQueryFilter::from_mask(Layer::Terrain),
         )
-        .map(|hit| hit.distance)
-        .unwrap_or(max)
+        .map_or(max, |hit| hit.distance)
 }
 
 #[cfg(test)]
 mod tests {
+    use bevy::camera::CameraProjection;
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
+    use crate::camera::{ORBIT_FAR, eye_ball, orbit_body};
+
+    /// The picture begins at the near plane, so ground between it and the eye is not drawn, and the
+    /// player sees the sky under it. Pulled in over flat ground, up, down and along banks and across a
+    /// rut, the whole near plane stays above the ground, and the eye goes as near the ground as that
+    /// allows. A pivot against the floor leaves the camera free to go up. Mutants: the eye cast as a
+    /// point; a ball of the near distance alone, or blind to the window's shape, which a wide window
+    /// along the steep bank shows; a cast that stops where it starts.
+    #[test]
+    fn the_eye_pulled_in_by_the_ground_looks_from_above_it() {
+        // Fixture: a flat floor 16 m wide between two banks that rise 1 in 2 and, 16 m on, 3 in 2;
+        // across all of it a rut 2 m wide, its sides 1 in 2.
+        const STEEP_FROM_M: f32 = 24.0;
+        const NODES: u32 = 257;
+        let manifest = crate::map::tests::fixture_manifest(64.0, -1.0, 2.0);
+        let extent = manifest.extent;
+        let place = |node: u32| {
+            node as f32 / (NODES - 1) as f32 * extent.world_size_m - extent.half_extent()
+        };
+        let samples: Vec<f32> = (0..NODES * NODES)
+            .map(|index| (place(index % NODES), place(index / NODES)))
+            .map(|(x, z)| {
+                let bank = 0.5 * (x.abs() - 8.0).max(0.0) + (x.abs() - STEEP_FROM_M).max(0.0);
+                let rut = 0.5 * (1.0 - (z - 6.0).abs()).max(0.0);
+                bank - rut
+            })
+            .collect();
+        let grid = crate::terrain_grid::HeightGrid::new(samples.into(), NODES, extent);
+        let mut app = boundary::tests::world_on(manifest, grid.clone(), false);
+
+        for aspect_ratio in [16.0 / 9.0, 32.0 / 9.0] {
+            let lens = PerspectiveProjection {
+                aspect_ratio,
+                ..default()
+            };
+            let radius = eye_ball(&lens);
+            let body = |app: &mut App, pivot: Vec3, look: Quat| {
+                let forward = Dir3::new(look * Vec3::NEG_Z).unwrap();
+                app.world_mut()
+                    .run_system_once(move |spatial: SpatialQuery| {
+                        orbit_body(pivot, forward, ORBIT_FAR, |ray, max| {
+                            ground_distance(&spatial, radius, ray, max)
+                        })
+                    })
+                    .unwrap()
+            };
+            let mut pulled_in = 0;
+            // Pivots over the floor, on each bank, on the steep and before the rut.
+            for (x, z) in [
+                (0.0, -8.0),
+                (-14.0, -8.0),
+                (14.0, -8.0),
+                (32.0, -8.0),
+                (0.5, 2.0),
+            ] {
+                let pivot = Vec3::new(x, grid.height_at(x, z) + 1.5, z);
+                for turn in 0..24_u8 {
+                    for up_deg in [5.0_f32, 20.0, 35.0, 60.0, 85.0] {
+                        let yaw = f32::from(turn) * 15_f32.to_radians();
+                        let look = Quat::from_euler(EulerRot::YXZ, yaw, up_deg.to_radians(), 0.0);
+                        let eye = body(&mut app, pivot, look);
+                        let case = format!(
+                            "{aspect_ratio}, from ({x}, {z}), turned {yaw}, looking up {up_deg}"
+                        );
+                        for corner in &lens.get_frustum_corners(-lens.near, -lens.far)[..4] {
+                            let corner = eye + look * Vec3::from(*corner);
+                            let above = corner.y - grid.height_at(corner.x, corner.z);
+                            // Slack: the cast's own tolerance.
+                            assert!(above > -1e-3, "{case}: a corner stands at {above}");
+                        }
+                        if eye.distance(pivot) < ORBIT_FAR {
+                            pulled_in += 1;
+                            let height = eye.y - grid.height_at(eye.x, eye.z);
+                            // Straight down from a ball that touches the rut's side on the bank, the
+                            // steepest ground there.
+                            let bank = if eye.x.abs() + radius > STEEP_FROM_M {
+                                1.5
+                            } else {
+                                0.5
+                            };
+                            let most = radius * Vec3::new(bank, 1.0, 0.5).length();
+                            assert!(height < 1.02 * most, "{case}: the eye stands at {height}");
+                        }
+                    }
+                }
+            }
+            assert!(pulled_in > 100, "the ground pulls in {pulled_in} views");
+
+            // Against the floor, looking down.
+            let pivot = Vec3::new(0.0, radius / 2.0, -8.0);
+            let eye = body(&mut app, pivot, Quat::from_rotation_x(-0.6));
+            assert!((eye.distance(pivot) - ORBIT_FAR).abs() < 1e-3, "{eye}");
+        }
+    }
 
     /// The dedicated server shares the world installer but must construct no client sky.
     /// Clients with a window still require the sun.
