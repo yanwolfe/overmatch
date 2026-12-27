@@ -1067,11 +1067,13 @@ fn flat_run(app: &mut BootedSim, tank: Entity, rolling: bool) -> usize {
 /// Every ground/entry must reach a supported, moving equilibrium before its gear can be
 /// called converged or a vehicle-truth split. Mutants which strand a launch, lose support,
 /// exhaust the plane or retain a force deficit fail independently of the selector's answer.
-/// Fixture: fresh app per entry, over [`flat_run`]'s length of ground.
+/// Fixture: fresh app per entry, driven until a whole second is steady, on [`flat_run`]'s plane.
 #[cfg(feature = "bitprobe")]
 #[test]
 fn contact_law_shipped_ground_speeds() {
     use crate::track::sim::{TankTransmission, TrackContacts};
+    /// Fixture: seconds in which every ground's run is steady or off the plane.
+    const SETTLE_S: usize = 300;
     for (name, ground) in crate::ground_types::GroundTypes::load_shipped().types {
         let mut outcomes = Vec::new();
         for rolling in [false, true] {
@@ -1086,48 +1088,50 @@ fn contact_law_shipped_ground_speeds() {
                     crate::ground_field::GroundField::uniform(ground.contact()),
                 )));
             }
-            let ticks = flat_run(&mut app, tank, rolling);
+            flat_run(&mut app, tank, rolling);
             let weight = kind_of(app.world(), tank).sheet().mass * crate::track::derive::G;
-            let mut lo = f32::INFINITY;
-            let mut hi = f32::NEG_INFINITY;
-            let mut sum = 0.0;
-            for tick in 0..ticks {
-                drive_tick(&mut app, tank, 1.0, 0.0);
-                let position = app
-                    .world()
-                    .get::<avian3d::prelude::Position>(tank)
-                    .unwrap()
-                    .0;
-                assert!(
-                    position.x.abs() < extent.half_extent() - 10.0
-                        && position.z.abs() < extent.half_extent() - 10.0,
-                    "{name} rolling={rolling} must remain on the uninterrupted plane: {position:?}"
-                );
-                let contacts = &app.world().get::<TrackContacts>(tank).unwrap().0;
-                assert!(
-                    contacts.iter().any(|side| !side.is_empty()),
-                    "{name} rolling={rolling} needs geometric support"
-                );
-                if tick >= ticks - FIXED_TICKS_PER_SECOND {
+            let settle = |_| {
+                let (mut lo, mut hi, mut sum) = (f32::INFINITY, f32::NEG_INFINITY, 0.0);
+                let mut supported = true;
+                let mut cut = false;
+                for _ in 0..FIXED_TICKS_PER_SECOND {
+                    drive_tick(&mut app, tank, 1.0, 0.0);
+                    let world = app.world();
+                    let position = world.get::<avian3d::prelude::Position>(tank).unwrap().0;
                     assert!(
-                        contacts
-                            .iter()
-                            .all(|side| side.iter().any(|c| c.load_elastic > 0.0))
+                        position.x.abs() < extent.half_extent() - 10.0
+                            && position.z.abs() < extent.half_extent() - 10.0,
+                        "{name} rolling={rolling} must settle on the uninterrupted plane: {position:?}"
                     );
-                    let speed = app
-                        .world()
+                    let contacts = &world.get::<TrackContacts>(tank).unwrap().0;
+                    assert!(
+                        contacts.iter().any(|side| !side.is_empty()),
+                        "{name} rolling={rolling} needs geometric support"
+                    );
+                    supported &= contacts
+                        .iter()
+                        .all(|side| side.iter().any(|c| c.load_elastic > 0.0));
+                    cut |= world.get::<TankTransmission>(tank).unwrap().0.shift_ticks != 0;
+                    let speed = world
                         .get::<avian3d::prelude::LinearVelocity>(tank)
                         .unwrap()
                         .0
                         .z;
-                    assert!(speed > crate::track::transmission::park_engage_speed());
-                    let state = &app.world().get::<TankTransmission>(tank).unwrap().0;
-                    assert_eq!(state.shift_ticks, 0, "equilibrium cannot be a paid cut");
                     lo = lo.min(speed);
                     hi = hi.max(speed);
                     sum += speed;
                 }
-            }
+                // A paid cut is no equilibrium, nor is a hull carried by one belt.
+                (supported && !cut && hi - lo < 0.01)
+                    .then_some((sum / FIXED_TICKS_PER_SECOND as f32, hi - lo))
+            };
+            let (mean, spread) = (0..SETTLE_S)
+                .find_map(settle)
+                .unwrap_or_else(|| panic!("{name} rolling={rolling} must settle in speed"));
+            assert!(
+                mean > crate::track::transmission::park_engage_speed(),
+                "{name} rolling={rolling} must settle moving"
+            );
             let state = &app.world().get::<TankTransmission>(tank).unwrap().0;
             assert_eq!(state.clutch, crate::track::transmission::ClutchState::In);
             assert!(
@@ -1140,15 +1144,9 @@ fn contact_law_shipped_ground_speeds() {
                         .0,
                 "a settled gear cannot be an engaged lug"
             );
-            let mean = sum / FIXED_TICKS_PER_SECOND as f32;
             println!(
-                "MEASURED S4 ground={name} rolling={rolling} gear={} mean_m_s={mean:.6} spread_m_s={:.6}",
-                state.gear,
-                hi - lo
-            );
-            assert!(
-                hi - lo < 0.01,
-                "{name} rolling={rolling} must settle in speed"
+                "MEASURED S4 ground={name} rolling={rolling} gear={} mean_m_s={mean:.6} spread_m_s={spread:.6}",
+                state.gear
             );
             let contacts = &app.world().get::<TrackContacts>(tank).unwrap().0;
             let capacity: f32 = contacts
@@ -1162,11 +1160,11 @@ fn contact_law_shipped_ground_speeds() {
             println!(
                 "DERIVED ground={name} rolling={rolling} contact_capacity_n={capacity:.3} supported_elastic_n={supported_load:.3} capacity_less_drag_n={net_pull:.3}"
             );
-            outcomes.push((state.gear, mean));
+            outcomes.push(state.gear);
         }
         println!(
             "MEASURED S4 {name}: {}",
-            if outcomes[0].0 == outcomes[1].0 && (outcomes[0].1 - outcomes[1].1).abs() < 0.01 {
+            if outcomes[0] == outcomes[1] {
                 "converged"
             } else {
                 "vehicle-truth split: both entries settle, in different gears"

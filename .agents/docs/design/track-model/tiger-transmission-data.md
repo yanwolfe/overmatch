@@ -13,7 +13,8 @@ ANCHOR (source-stated) / DERIVED (arithmetic from anchors) / INFERRED (assumptio
   Tiger authors `gearbox.shift_addressing: Direct`: the scheduler may commit F6→F4 in one paid
   shift window. This is a selection capability, not a faster generic gearbox rule.
 - Per-gear max speeds @ 3000 rpm (km/h): F1 2.8, F2 4.3, F3 6.2, F4 9.2, F5 14.1, F6 20.9,
-  F7 30.5, F8 45.4; R1–R4 identical to F1–F4 [ANCHOR — hamby; Jentz scan gives 2.84 for F1]
+  F7 30.5, F8 45.4; R1–R4 identical to F1–F4 [ANCHOR — hamby; Jentz scan gives 2.84 for F1;
+  the reverse speeds are contradicted by D 656/21+, #561]
 - Top gear: gearbox 0.98 × final drive 10.55 = total 10.339 [ANCHOR]
 - The gearbox part of D 656/21+ (February 1943), p. 3, prints the speeds at 3000 rpm as 2.8, 4.2,
   6.1, 9.1, 13.9, 21.3, 30.0 and 45.0 km/h [ANCHOR]; the sheet keeps the list above.
@@ -39,7 +40,7 @@ engine part:
 - "The engine may run at a normal speed of 3000 rpm. Higher speeds are not allowed." [ANCHOR, p. 18,
   for both engines]
 - A centrifugal governor closes throttles of its own, whatever the pedal does, "to protect against
-  passing the highest speed" [ANCHOR, p. 16]. Its setting is not printed; the HL230's is, 3000 rpm.
+  passing the highest speed" [ANCHOR, p. 16]. Its setting for this engine is not printed.
 - A warm engine idles at about 500 rpm [ANCHOR, p. 22]. The Panther's manuals of 1944 give 800 rpm.
 - Torque: no figure found.
 
@@ -84,14 +85,16 @@ r_s — speed ratios are r_s-independent, so the ladder survives whichever tooth
 
 | rpm | N·m | provenance |
 |---:|---:|---|
-| 800 | 1207 | INFERRED: the HL230's point × 650/700 |
+| 800 | 1207 | INFERRED: the HL230's point × 650/700; the game holds it flat down to idle |
 | 2100 | 1718 | INFERRED: the HL230's peak × 650/700 |
 | 2500 | 1566 | INFERRED: the HL230's point × 650/700 |
 | 3000 | 1522 | DERIVED from the 650 PS anchor |
 
-The two engines share stroke, compression, valve timing and carburettors, and their powers at
-3000 rpm are in the ratio of their printed displacements (0.929 and 0.928), so one factor carries the
-curve over. A full-load curve of the HL210 would replace it.
+The two engines share stroke, compression, valve timing and the type of carburettor, and their powers
+at 3000 rpm are in the ratio of their printed displacements (0.929 and 0.928), so one factor carries
+the curve over. The carburettors' control differs (the pedal, p. 6; the HL230's by its governor from
+1800 rpm, p. 16), so the shape below that speed is the weakest part. A full-load curve of the HL210
+would replace it.
 
 The sheet's `governed_rpm` is where the game's governor begins to cut and its cut is complete
 `governor_cut_rpm` (100) later, so 2900 puts the engine's highest speed at the 3000 that p. 18 allows.
