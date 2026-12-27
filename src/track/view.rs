@@ -25,20 +25,22 @@ use bevy::world_serialization::WorldInstanceReady;
 use crate::construction::view::DrawnPieces;
 use crate::kind::{Kind, Look};
 use crate::render_policy::VisualScope;
+use crate::spec::RoadwheelSpec;
 use crate::tank::{Roadwheel, Tank, TrackSide, ViewNode};
 use crate::warm_up;
 
 use super::belt_draw::BeltAssets;
-use super::circles::WrapCircles;
+use super::circles::{EndWheel, Lift, WrapCircles};
 use super::contact::forces::PROBE_REACH;
 use super::gear_phase::{GearFrame, hull_from_parent, spin_angle, sprocket_angle};
 use super::link_view::{self, BeltFrames, Stragglers};
 use super::oracle::{BlockField, DepthOracle, HullField};
+use super::rig_geom::nodes_field;
 use super::shadow_proxy::{self, ProxySide, ProxyStep};
 use super::side::Side;
 use super::sim::TrackDrive;
 use super::terrain::TrackField;
-use super::wheels::{WheelParams, wheel_lift_rise_omega, wheel_lift_step, wheel_lift_target};
+use super::wheels::{wheel_lift_rise_omega, wheel_lift_step, wheel_lift_target};
 use super::wrap;
 
 /// Ordering owner for the track view's presented-pose read: after physics writeback (Avian has
@@ -354,20 +356,21 @@ struct RigSide {
 }
 
 struct RigWheel {
-    /// Hull-local authored axle position, independent of the belt pin plane.
-    pivot: Vec3,
+    /// Hull-local authored axle position at rest, independent of the belt pin plane.
+    axle_rest: Vec3,
     frame: GearFrame,
-    /// Declared axle-relative tread surfaces; the gap between discs is not a contact surface.
-    tread: crate::spec::WheelTread,
-    /// Cosmetic lift state.
-    dy: f32,
+    /// Cosmetic lift state: where the wheel stands on its arm, and its speed (m/s, up).
+    lift: Lift,
     dvel: f32,
     target: ContactTarget,
     /// The GLB view node lift + spin write to (never the sim entity).
     view: Entity,
+    /// The arm it hangs on, drawn: its view node and the authored pose the swing turns.
+    arm_view: Entity,
+    arm_frame: GearFrame,
 }
 
-/// A GLB re-instantiation (hot reload during authoring) replaces the wheel/sprocket view
+/// A GLB re-instantiation (hot reload during authoring) replaces the running-gear view
 /// entities a bound rig points at: drop the rig and its belts, and `bind_track_rigs` rebinds
 /// against the fresh tree next frame.
 fn rebind_on_reinstance(
@@ -391,12 +394,12 @@ fn rebind_on_reinstance(
     commands.entity(ready.entity).remove::<TrackRig>();
 }
 
-/// Attach a [`TrackRig`] to every tank whose presentation is ready: it has its [`Look`], all
-/// roadwheel sim entities carry `ViewNode` links (i.e. `bind_tank_view` ran), and the per-side
-/// `Sprocket_*`/`Idler_*` rig meshes are found in the GLB tree. Retries until then — no ordering
-/// coupling to the `WorldInstanceReady` observer. All numeric geometry (pitch, plate,
-/// sprocket/idler/wheel circles) comes from its own kind; the GLB scan only finds the entities to
-/// spin.
+/// Attach a [`TrackRig`] to every tank whose presentation is attached: it has its [`Look`], and its
+/// road wheels their `ViewNode` links (`bind_tank_view` ran). Until then it tries again each frame,
+/// with no ordering coupling to the `WorldInstanceReady` observer. The whole scene has landed by
+/// then, so a node of the running gear that it lacks is a bug, and panics. All numeric geometry
+/// (pitch, plate, sprocket/idler/wheel circles) comes from its own kind; the GLB scan only finds the
+/// entities to spin.
 #[expect(
     clippy::too_many_arguments,
     reason = "attaches a rig: tanks, hierarchy, names, wheels, transforms and the belt assets"
@@ -405,7 +408,8 @@ fn bind_track_rigs(
     tanks: Query<(Entity, &Kind, &Look), (With<Tank>, Without<TrackRig>)>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
-    names: Query<&Name>,
+    // A sim part shares its name with the view node it is linked to.
+    names: Query<(&Name, Has<ViewNode>)>,
     wheels: Query<(&Roadwheel, Option<&ViewNode>)>,
     // Authored local poses and ancestor frames are captured before transform propagation.
     node_transforms: Query<&Transform>,
@@ -419,6 +423,8 @@ fn bind_track_rigs(
         let mut side_wheels: [Vec<(Vec3, GearFrame, Entity, usize)>; 2] = [Vec::new(), Vec::new()];
         let mut sprocket_view = [None, None];
         let mut idler_view = [None, None];
+        // By sheet row, as the wheels they carry.
+        let mut arm_views = vec![None; sheet.roadwheels.len()];
         for entity in children.iter_descendants(root) {
             if let Ok((wheel, view)) = wheels.get(entity) {
                 // Presentation not attached yet — try again next frame.
@@ -432,7 +438,7 @@ fn bind_track_rigs(
                 let frame = GearFrame::new(rest, parent).unwrap_or_else(|fault| {
                     panic!("{}: roadwheel view {:?}: {fault}", kind.file(), view.0)
                 });
-                let address = names
+                let (address, _) = names
                     .get(entity)
                     .expect("a spawn-built wheel station retains its declared node name");
                 let row = sheet
@@ -446,26 +452,26 @@ fn bind_track_rigs(
                     view.0,
                     row,
                 ));
-            } else if let Ok(name) = names.get(entity) {
+            } else if let Ok((name, false)) = names.get(entity) {
                 if let Some(side) = track.sprocket.nodes.side_of(name) {
                     sprocket_view[side] = Some(entity);
                 } else if let Some(side) = track.idler.nodes.side_of(name) {
                     idler_view[side] = Some(entity);
+                } else if let Some(row) =
+                    (sheet.roadwheels.iter()).position(|declared| declared.arm == name.as_str())
+                {
+                    arm_views[row] = Some(entity);
                 }
             }
         }
-        let [Some(sl), Some(sr)] = sprocket_view else {
-            continue;
+        let end_views = |wheel: EndWheel, views: [Option<Entity>; 2]| {
+            views.map(|view| view.unwrap_or_else(|| no_view_node(kind, nodes_field(wheel))))
         };
-        let [Some(il), Some(ir)] = idler_view else {
-            continue;
-        };
-        if side_wheels.iter().any(Vec::is_empty) {
-            continue;
-        }
+        let [sl, sr] = end_views(EndWheel::Sprocket, sprocket_view);
+        let [il, ir] = end_views(EndWheel::Idler, idler_view);
 
         // Capture each fixed node in its actual parent frame, before transform propagation.
-        let frame = |node| {
+        let frame_of = |node| {
             let rest = *node_transforms
                 .get(node)
                 .expect("a declared gear view keeps its authored Transform");
@@ -475,7 +481,8 @@ fn bind_track_rigs(
                 panic!("{}: running-gear view {node:?}: {fault}", kind.file())
             })
         };
-        let (sl_rest, sr_rest, il_rest, ir_rest) = (frame(sl), frame(sr), frame(il), frame(ir));
+        let (sl_rest, sr_rest, il_rest, ir_rest) =
+            (frame_of(sl), frame_of(sr), frame_of(il), frame_of(ir));
         // The belts: one entity per side drawing the glb's OWN link mesh once per material link, the
         // left side wearing its genuine mirror.
         let [belt_l, belt_r] = Side::ALL.map(|side| {
@@ -491,23 +498,24 @@ fn bind_track_rigs(
         let rig_wheels = |side: Side| -> Vec<RigWheel> {
             (geom.stations.get(side).iter())
                 .map(|station| {
-                    let &(pivot, frame, view, _) = side_wheels[side.index()]
+                    let &(axle_rest, frame, view, _) = side_wheels[side.index()]
                         .iter()
                         .find(|(_, _, _, row)| *row == station.row)
                         .unwrap_or_else(|| {
-                            panic!(
-                                "{}: roadwheels[{}] has no view node; repair the scene/spec correspondence",
-                                kind.file(), station.row
-                            )
+                            no_view_node(kind, &RoadwheelSpec::node_field(station.row))
                         });
+                    let arm_view = arm_views[station.row].unwrap_or_else(|| {
+                        no_view_node(kind, &RoadwheelSpec::arm_field(station.row))
+                    });
                     RigWheel {
-                        pivot,
+                        axle_rest,
                         frame,
-                        tread: station.tread.clone(),
-                        dy: 0.0,
+                        lift: Lift::REST,
                         dvel: 0.0,
                         target: Default::default(),
                         view,
+                        arm_view,
+                        arm_frame: frame_of(arm_view),
                     }
                 })
                 .collect()
@@ -560,6 +568,27 @@ fn bind_track_rigs(
             pieces: Default::default(),
         });
     }
+}
+
+/// What draws each road wheel of `tank`, by station: its own node, then its arm's.
+#[cfg(test)]
+pub(crate) fn wheel_views(world: &World, tank: Entity) -> super::side::PerSide<Vec<[Entity; 2]>> {
+    let rig = world
+        .get::<TrackRig>(tank)
+        .expect("a tank with its tracks drawn");
+    super::side::PerSide(rig.sides.each_ref().map(|side| {
+        (side.wheels.iter())
+            .map(|wheel| [wheel.view, wheel.arm_view])
+            .collect()
+    }))
+}
+
+/// The view scene of `kind` has landed without the node that its sheet names in `field`.
+fn no_view_node(kind: &Kind, field: &str) -> ! {
+    panic!(
+        "{}: {field} has no view node; repair the scene/spec correspondence",
+        kind.file()
+    )
 }
 
 /// Hang the belt's SHADOW CASTER on a freshly bound rig: one ribbon entity per side
@@ -679,11 +708,7 @@ fn drive_track_views(
     for (kind, root, drive, mut rig) in &mut tanks {
         let rig = &mut *rig;
         let gear = kind.running_gear();
-        let bump_stop = kind.sheet().track.suspension.bump_stop;
-        let max_droop = Side::ALL
-            .map(|side| gear.max_droop(side))
-            .into_iter()
-            .fold(0.0, f32::max);
+        let ride = gear.ride();
         let pressure_kpa = crate::track_prints::tank_ground_pressure_kpa(gear.geometry());
         let affine =
             Affine3A::from_scale_rotation_translation(root.scale, root.rotation, root.translation);
@@ -724,12 +749,9 @@ fn drive_track_views(
             depth_m: |xz| {
                 (depths.as_ref()).map_or(0.0, |depths| depths.full_press_m(xz, pressure_kpa))
             },
-            max_sink_m: max_droop,
+            max_sink_m: ride.droop(),
         };
-        // A probe station lies on the running gear's shapes moved by at most its travel, and its ray
-        // runs PROBE_REACH past the station.
-        let gather_m =
-            kind.body().track_colliders().contact_radius() + bump_stop.max(max_droop) + PROBE_REACH;
+        let gather_m = kind.body().track_colliders().contact_radius() + gear.wheel_probes_m();
         hulls.clear();
         drawn.near(affine.translation.into(), gather_m, &mut hulls);
         let pieces_changed = refresh && rig.pieces != *hulls;
@@ -762,35 +784,27 @@ fn drive_track_views(
             phase
         });
 
-        // View wheel lift: probe the field at each wheel's REAL position across its DISC (not
-        // the shoe), ease the lift (implicit rise / ballistic fall), then the wrap fits the belt
+        // View wheel lift: probe the field across each wheel's DISC (not the shoe) wherever its arm
+        // carries it, ease the lift (implicit rise / ballistic fall), then the wrap fits the belt
         // around the lifted circles. On a snap the lift re-bases to the fresh target instantly.
         let down = affine
             .transform_vector3(Vec3::NEG_Y)
             .try_normalize()
             .expect("a presented hull has a finite nonsingular transform");
         for (si, side) in rig.sides.iter_mut().enumerate() {
-            let circles = side.rest.road_wheels();
-            for (wheel, (_, pin_radius)) in side.wheels.iter_mut().zip(circles) {
-                let wparams = WheelParams {
-                    reach: pin_radius + gear.face_offset(),
-                    ease_omega: wheel_lift_rise_omega(),
-                    max_lift: bump_stop,
-                    max_droop: gear.max_droop(Side::ALL[si]),
-                    lateral_spans: &wheel.tread.spans,
-                    probe_reach: PROBE_REACH,
-                };
+            for (station, wheel) in side.wheels.iter_mut().enumerate() {
+                let wparams = gear.wheel(Side::ALL[si], station);
                 let target =
                     wheel
                         .target
                         .sample(refresh, wheel_changed || pieces_changed, alpha, || {
-                            wheel_lift_target(field, &affine, down, wheel.pivot, &wparams)
+                            wheel_lift_target(field, &affine, down, wheel.axle_rest, wparams)
                         });
                 if snapped {
-                    wheel.dy = target;
+                    wheel.lift = wparams.travel.at(target);
                     wheel.dvel = 0.0;
                 } else {
-                    wheel_lift_step(&mut wheel.dy, &mut wheel.dvel, target, dt, &wparams);
+                    wheel_lift_step(&mut wheel.lift, &mut wheel.dvel, target, dt, wparams);
                 }
             }
         }
@@ -799,7 +813,7 @@ fn drive_track_views(
         let circles = rig
             .sides
             .each_ref()
-            .map(|side| side.rest.lifted(|station| side.wheels[station].dy));
+            .map(|side| side.rest.lifted(|station| side.wheels[station].lift));
         // Material pitch = belt_len / count exactly — the pin registration the sprocket lock
         // assumes. The wrap wraps phase by the material loop itself, so a whole-loop advance
         // shifts link identity by `count` ≡ 0 — seamless by construction.
@@ -863,16 +877,19 @@ fn drive_track_views(
                     .entity(side.belt)
                     .insert(VisualScope::PROXIED_CASTER);
             }
-            // Wheels roll on the track's INNER face, at their own tread radius. Every axle angle is
-            // NEGATIVE (Bevy +X rotation moves a wheel's bottom toward −Z, and positive phase
-            // scrolls the lower run toward +Z) — `spin_angle` is the single flip point if a future
-            // model's conventions differ.
-            for wheel in &side.wheels {
+            // Wheels stand where their arms carry them, and an arm turns about its own origin, the
+            // pivot.
+            for (station, wheel) in side.wheels.iter().enumerate() {
                 let mut transform = views
                     .get_mut(wheel.view)
                     .expect("a bound wheel view keeps its transform until the rig is invalidated");
-                let angle = spin_angle(phases[si], wheel.tread.radius);
-                transform.set_if_neq(wheel.frame.pose(wheel.dy, angle));
+                let params = gear.wheel(Side::ALL[si], station);
+                let (arm, spin) = (params.arm, params.spin(wheel.lift, phases[si]));
+                transform.set_if_neq(wheel.frame.pose(arm.moved(wheel.lift), spin));
+                let mut transform = views
+                    .get_mut(wheel.arm_view)
+                    .expect("a bound arm view lives with its rig");
+                transform.set_if_neq(wheel.arm_frame.pose(Vec2::ZERO, arm.turned(wheel.lift)));
             }
             // The sprocket and idler both carry their own axle-origin translation, so they are
             // posed by composing the spin onto their captured REST transform (never overwriting it):
@@ -896,14 +913,14 @@ fn drive_track_views(
                     side.sprocket_origin,
                     side.sprocket_first_shoe,
                 );
-                tr.set_if_neq(side.sprocket_rest.pose(0.0, angle));
+                tr.set_if_neq(side.sprocket_rest.pose(Vec2::ZERO, angle));
             }
             {
                 let mut tr = views
                     .get_mut(side.idler_view)
                     .expect("a bound idler view lives with its rig");
                 let angle = spin_angle(phases[si], side.rest.idler().1);
-                tr.set_if_neq(side.idler_rest.pose(0.0, angle));
+                tr.set_if_neq(side.idler_rest.pose(Vec2::ZERO, angle));
             }
         }
     }
@@ -911,8 +928,11 @@ fn drive_track_views(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::super::link_view::LinkFrame;
     use super::super::rig_geom::RigGeom;
+    use super::super::wheels::WheelParams;
     use super::*;
 
     /// Tank-part presentation consumes fresh view facts, then writes running gear before globals
@@ -1050,17 +1070,18 @@ mod tests {
                 rest: rest.clone(),
                 wheels: (geom.stations.get(side).iter())
                     .map(|station| RigWheel {
-                        pivot: station.centre.with_x(plane_x),
+                        axle_rest: station.centre.with_x(plane_x),
                         frame: GearFrame::new(
                             Transform::from_translation(station.centre.with_x(plane_x)),
                             Affine3A::IDENTITY,
                         )
                         .unwrap(),
-                        tread: station.tread.clone(),
-                        dy: 0.0,
+                        lift: Lift::REST,
                         dvel: 0.0,
                         target: Default::default(),
                         view: spawn_pose(world),
+                        arm_view: spawn_pose(world),
+                        arm_frame: GearFrame::new(Transform::IDENTITY, Affine3A::IDENTITY).unwrap(),
                     })
                     .collect(),
                 sprocket_view: spawn_pose(world),
@@ -1100,6 +1121,37 @@ mod tests {
         }
     }
 
+    /// The fixture kind's tank at rest on flat ground, wearing `rig`, with what
+    /// [`drive_track_views`] reads.
+    fn stand(world: &mut World, rig: TrackRig) -> Entity {
+        let (kind, geom) = fixture_gear();
+        world.insert_resource(Assets::<Mesh>::default());
+        world.insert_resource(TrackField {
+            revision: Some(0),
+            field: Some(print_ground(vec![])),
+        });
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
+        world
+            .spawn((
+                kind.share(),
+                Transform::from_translation(Vec3::Y * geom.hull_rest_y),
+                TrackDrive::default(),
+                rig,
+            ))
+            .id()
+    }
+
+    /// Run `schedule` for one frame. FIXTURE: at 128 Hz.
+    fn frame(world: &mut World, schedule: &mut Schedule) {
+        let dt = std::time::Duration::from_secs_f64(1.0 / 128.0);
+        world.resource_mut::<Time>().advance_by(dt);
+        world.resource_mut::<Time<Fixed>>().advance_by(dt);
+        schedule.run(world);
+    }
+
     /// One side's ribbon section, from the measured shoe.
     fn fixture_section(geom: &RigGeom, side: Side) -> shadow_proxy::Section {
         shadow_proxy::Section::from_shoe(
@@ -1110,18 +1162,18 @@ mod tests {
         )
     }
 
-    /// Invariant: an exactly settled, standing tank writes no belt table, wheel transform or ribbon
-    /// asset, and a moving belt writes its tables and NO per-link transform: the only transforms
-    /// the view writes are the running gear's. Transform propagation, the belt upload and render
-    /// extraction rely on both. The shipped rig is fixture data; the pass conditions are generic and
-    /// independent of its counts. ASSUMED fixture cadence: stationary warmup followed by repeated
-    /// identical presentation frames.
+    /// Invariant: an exactly settled, standing tank writes no belt table, wheel or arm transform or
+    /// ribbon asset, and a moving belt writes its tables and NO per-link transform: the only
+    /// transforms the view writes are the running gear's, and an arm's only while its wheel rises or
+    /// falls. Transform propagation, the belt upload and render extraction rely on all of it. The
+    /// shipped rig is fixture data; the pass conditions are generic and independent of its counts.
+    /// ASSUMED fixture cadence: stationary warmup followed by repeated identical presentation frames.
     #[test]
     fn settled_standing_tank_writes_no_belt_wheel_or_ribbon_data() {
         #[derive(Resource, Default)]
         struct Writes {
-            transforms: Vec<Entity>,
-            tables: Vec<Entity>,
+            transforms: HashSet<Entity>,
+            tables: HashSet<Entity>,
             meshes: bool,
         }
         fn count_writes(
@@ -1130,96 +1182,123 @@ mod tests {
             tables: Query<Entity, Changed<BeltFrames>>,
             meshes: Res<Assets<Mesh>>,
         ) {
-            writes.transforms = poses.iter().collect();
-            writes.tables = tables.iter().collect();
-            writes.meshes = meshes.is_changed();
+            writes.transforms.extend(&poses);
+            writes.tables.extend(&tables);
+            writes.meshes |= meshes.is_changed();
         }
-        let (kind, geom) = fixture_gear();
+        let (_, geom) = fixture_gear();
         let world = &mut World::new();
         let mut rig = fixture_rig(world, geom);
         for (side, rig_side) in [Side::Left, Side::Right].into_iter().zip(&mut rig.sides) {
             let entity = world.spawn(Transform::IDENTITY).id();
             rig_side.proxy = Some(ProxySide::new(entity, fixture_section(geom, side)));
         }
-        let tank = world
-            .spawn((
-                kind.share(),
-                Transform::from_translation(Vec3::Y * geom.hull_rest_y),
-                TrackDrive::default(),
-                rig,
-            ))
-            .id();
-        world.insert_resource(Assets::<Mesh>::default());
-        world.insert_resource(TrackField {
-            revision: Some(0),
-            field: Some(print_ground(vec![])),
-        });
-        world.insert_resource(Time::<()>::default());
-        world.insert_resource(Time::<Fixed>::from_duration(
-            crate::sim_tick::SIM_STEP.timestep,
-        ));
+        let wheels = || rig.sides.iter().flat_map(|side| &side.wheels);
+        let arms: HashSet<Entity> = wheels().map(|wheel| wheel.arm_view).collect();
+        let ends = (rig.sides.iter()).flat_map(|side| [side.sprocket_view, side.idler_view]);
+        let turning: HashSet<Entity> = wheels().map(|wheel| wheel.view).chain(ends).collect();
+        let belts: HashSet<Entity> = rig.sides.iter().map(|side| side.belt).collect();
+        let tank = stand(world, rig);
         world.init_resource::<Writes>();
         let mut schedule = Schedule::default();
         schedule.add_systems((drive_track_views, count_writes).chain());
-        let dt = std::time::Duration::from_secs_f64(1.0 / 128.0);
-        for frame in 0..1024 {
-            world.resource_mut::<Time>().advance_by(dt);
-            world.resource_mut::<Time<Fixed>>().advance_by(dt);
-            schedule.run(world);
-            let writes = world.resource::<Writes>();
-            if frame == 0 {
+        // What `frames` frames write between them.
+        let mut run = |world: &mut World, frames: usize| {
+            for _ in 0..frames {
+                frame(world, &mut schedule);
+            }
+            std::mem::take(&mut *world.resource_mut::<Writes>())
+        };
+        let mut settle = |world: &mut World, case: &str| {
+            let written = run(world, 768);
+            for still in 0..256 {
+                let late = run(world, 1);
                 assert!(
-                    !writes.transforms.is_empty() && writes.tables.len() == 2 && writes.meshes,
-                    "cold placement must write"
+                    late.transforms.is_empty() && late.tables.is_empty() && !late.meshes,
+                    "{case}, settled frame {still}: {} poses, {} belt tables, ribbon {}",
+                    late.transforms.len(),
+                    late.tables.len(),
+                    late.meshes
                 );
             }
-            if frame >= 768 {
-                assert!(
-                    writes.transforms.is_empty(),
-                    "settled pose write on frame {frame}"
-                );
-                assert!(
-                    writes.tables.is_empty(),
-                    "settled belt table write on frame {frame}"
-                );
-                assert!(
-                    !writes.meshes,
-                    "settled ribbon asset write on frame {frame}"
-                );
-            }
-        }
+            written
+        };
+        settle(world, "standing");
+        // Off its ground the tank droops its wheels, and every arm turns with its own.
+        world.get_mut::<Transform>(tank).unwrap().translation.y += 0.05; // ASSUMED fixture rise (m).
+        let raised = settle(world, "raised");
+        assert!(
+            arms.is_subset(&raised.transforms),
+            "a wheel that falls turns its arm"
+        );
         // A phase change must wake every live output path again, even on an unchanged hull.
         for side in &mut world.get_mut::<TrackDrive>(tank).unwrap().sides {
             side.phase += 0.03; // ASSUMED fixture travel in metres.
         }
-        schedule.run(world);
-        let rig = world.get::<TrackRig>(tank).unwrap();
-        let gear: Vec<Entity> = rig
-            .sides
-            .iter()
-            .flat_map(|side| {
-                side.wheels
-                    .iter()
-                    .map(|wheel| wheel.view)
-                    .chain([side.sprocket_view, side.idler_view])
-            })
-            .collect();
-        let belts: Vec<Entity> = rig.sides.iter().map(|side| side.belt).collect();
-        let writes = world.resource::<Writes>();
-        assert!(
-            !writes.transforms.is_empty() && writes.meshes,
-            "belt motion must resume writes"
+        let scrolled = settle(world, "scrolled");
+        assert!(scrolled.meshes, "belt motion must resume writes");
+        assert_eq!(
+            scrolled.transforms, turning,
+            "belt motion turns the wheels, sprockets and idlers and nothing else: its shoes move \
+             through its table, never through a per-link transform, and an arm stands still"
         );
-        assert!(
-            writes.transforms.iter().all(|moved| gear.contains(moved)),
-            "the view wrote a transform that is not a wheel, sprocket or idler: a belt's shoes move \
-             through its table, never through a per-link transform"
+        assert_eq!(
+            scrolled.tables, belts,
+            "a moving belt writes both its tables"
         );
-        let mut tables = writes.tables.clone();
-        tables.sort();
-        let mut expected = belts;
-        expected.sort();
-        assert_eq!(tables, expected, "a moving belt writes both its tables");
+    }
+
+    /// Invariant: every drawn arm ends at its own wheel, however the hull leans over its ground: the
+    /// arm's whole pose carries the model's own line from pivot to axle to where that wheel is drawn.
+    /// Mutants: an arm turned the other way, one that leaves its pivot, one posed by the other side's
+    /// arm, and one posed by its wheel's row in the sheet. FIXTURE: the shipped model's own nodes, each
+    /// arm at rest on its pivot, and a hull pitched and rolled on flat ground until its wheels settle,
+    /// each at a height of its own.
+    #[test]
+    fn a_drawn_arm_ends_at_its_own_wheel_on_a_leaning_hull() {
+        let (kind, geom) = fixture_gear();
+        let sheet = kind.sheet();
+        let model = super::super::rig_geom::fixture_geometry(sheet);
+        let node = |name: &String| model.nodes[model.by_name[name]].root_position;
+        let world = &mut World::new();
+        let mut rig = fixture_rig(world, geom);
+        for (side, drawn) in Side::ALL.into_iter().zip(&mut rig.sides) {
+            for (station, wheel) in geom.stations.get(side).iter().zip(&mut drawn.wheels) {
+                let pivot = node(&sheet.roadwheels[station.row].arm);
+                let rest = Transform::from_translation(pivot);
+                wheel.arm_frame = GearFrame::new(rest, Affine3A::IDENTITY).unwrap();
+            }
+        }
+        let tank = stand(world, rig);
+        world.get_mut::<Transform>(tank).unwrap().rotation =
+            Quat::from_rotation_z(0.03) * Quat::from_rotation_x(0.02);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(drive_track_views);
+        for _ in 0..768 {
+            frame(world, &mut schedule);
+        }
+        let rig = world.get::<TrackRig>(tank).expect("the rig");
+        for (side, drawn) in Side::ALL.into_iter().zip(&rig.sides) {
+            let heights = (drawn.wheels.iter()).map(|wheel| wheel.lift.height());
+            let [low, high] = [f32::min, f32::max].map(|pick| heights.clone().reduce(pick));
+            assert!(
+                high.zip(low).is_some_and(|(high, low)| high - low > 0.01),
+                "fixture: the {side:?} wheels stand at one height"
+            );
+            for (station, wheel) in geom.stations.get(side).iter().zip(&drawn.wheels) {
+                let declared = &sheet.roadwheels[station.row];
+                let (axle, pivot) = (node(&declared.node), node(&declared.arm));
+                let pose = |view| *world.get::<Transform>(view).expect("a view keeps its pose");
+                let end = pose(wheel.arm_view).transform_point(axle - pivot);
+                let apart = end - pose(wheel.view).translation;
+                // Resolution: the f32 rounding of a pose a few metres from the hull's origin.
+                assert!(
+                    apart.y.hypot(apart.z) < 1e-5,
+                    "{side:?} {}: its arm ends {apart} m from it",
+                    declared.node
+                );
+            }
+        }
     }
 
     /// Invariant: a still hull's wheels and belt follow the drawn pieces under them. A piece shown
@@ -1243,23 +1322,19 @@ mod tests {
             schedule: &mut Schedule,
             tank: Entity,
         ) -> (Vec<f32>, Vec<f32>) {
-            let tick = |world: &mut World, schedule: &mut Schedule| {
-                let dt = std::time::Duration::from_secs_f64(1.0 / 128.0);
-                world.resource_mut::<Time>().advance_by(dt);
-                world.resource_mut::<Time<Fixed>>().advance_by(dt);
-                schedule.run(world);
-            };
-            tick(world, schedule);
+            frame(world, schedule);
             let mut rig = world.get_mut::<TrackRig>(tank).expect("the rig");
-            for wheel in rig.sides.iter_mut().flat_map(|side| side.wheels.iter_mut()) {
-                wheel.dy = wheel
-                    .target
-                    .current
-                    .expect("a sampled wheel holds its target");
-                wheel.dvel = 0.0;
+            let (kind, _) = fixture_gear();
+            for (side, drawn) in Side::ALL.into_iter().zip(&mut rig.sides) {
+                let travel = kind.running_gear().ride().travel(side);
+                for wheel in &mut drawn.wheels {
+                    let target = wheel.target.current;
+                    wheel.lift = travel.at(target.expect("a sampled wheel holds its target"));
+                    wheel.dvel = 0.0;
+                }
             }
             // The wheels stay on their unchanged targets; the belt wraps them where they stand.
-            tick(world, schedule);
+            frame(world, schedule);
             let rig = world.get::<TrackRig>(tank).expect("the rig");
             (
                 rig.sides
@@ -1286,7 +1361,7 @@ mod tests {
                 .fold(f32::NEG_INFINITY, f32::max)
         }
         let (kind, geom) = fixture_gear();
-        let travel = kind.sheet().track.suspension.bump_stop;
+        let travel = (kind.running_gear().ride()).travel(Side::Right).rise();
         let face_offset = kind.running_gear().face_offset();
         let world = &mut World::new();
         let rig = fixture_rig(world, geom);
@@ -1296,36 +1371,18 @@ mod tests {
             .map(|(_, radius)| radius + face_offset)
             .fold(0.0, f32::max);
         let first = travel + reach / 2.0;
-        let (left, right) = wheel
-            .tread
-            .spans
-            .iter()
-            .flat_map(|&(lo, hi)| [wheel.pivot.x + lo, wheel.pivot.x + hi])
+        let tread = &geom.stations.get(Side::Right)[side.wheels.len() / 2].tread;
+        let (left, right) = (tread.spans.iter())
+            .flat_map(|&(lo, hi)| [wheel.axle_rest.x + lo, wheel.axle_rest.x + hi])
             .chain(side.lateral_stations.map(|station| side.plane_x + station))
             .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), x| {
                 (lo.min(x), hi.max(x))
             });
         // The box reaches down to the ground at its first top.
         let half = Vec3::new(right - left, first, 2.0 * reach) / 2.0;
-        let (middle_x, under_z) = ((left + right) / 2.0, wheel.pivot.z);
+        let (middle_x, under_z) = ((left + right) / 2.0, wheel.axle_rest.z);
         let at = |top: f32| Transform::from_xyz(middle_x, top - half.y, under_z);
-        let tank = world
-            .spawn((
-                kind.share(),
-                Transform::from_translation(Vec3::Y * geom.hull_rest_y),
-                TrackDrive::default(),
-                rig,
-            ))
-            .id();
-        world.insert_resource(Assets::<Mesh>::default());
-        world.insert_resource(TrackField {
-            revision: Some(0),
-            field: Some(print_ground(vec![])),
-        });
-        world.insert_resource(Time::<()>::default());
-        world.insert_resource(Time::<Fixed>::from_duration(
-            crate::sim_tick::SIM_STEP.timestep,
-        ));
+        let tank = stand(world, rig);
         let mut schedule = Schedule::default();
         schedule.add_systems(drive_track_views);
         let bare = sample(world, &mut schedule, tank);
@@ -1405,37 +1462,20 @@ mod tests {
     fn no_empty_mesh_reaches_a_render_entity_before_or_after_the_first_fit() {
         /// Frames the fixture runs before the belt state lands. ASSUMED.
         const LATE_FRAMES: usize = 5;
-        let (kind, geom) = fixture_gear();
+        let (_, geom) = fixture_gear();
         let world = &mut World::new();
         let rig = fixture_rig(world, geom);
         let belts: Vec<Entity> = rig.sides.iter().map(|side| side.belt).collect();
-        let tank = world
-            .spawn((
-                kind.share(),
-                Transform::from_translation(Vec3::Y * geom.hull_rest_y),
-            ))
-            .id();
-        world.insert_resource(Assets::<Mesh>::default());
+        let tank = stand(world, rig);
+        world.entity_mut(tank).remove::<TrackDrive>();
         world.insert_resource(Assets::<StandardMaterial>::default());
-        world.insert_resource(TrackField {
-            revision: Some(0),
-            field: Some(print_ground(vec![])),
-        });
-        world.insert_resource(Time::<()>::default());
-        world.insert_resource(Time::<Fixed>::from_duration(
-            crate::sim_tick::SIM_STEP.timestep,
-        ));
         let mut schedule = Schedule::default();
         schedule.add_systems((attach_shadow_proxies, drive_track_views).chain());
-        world.entity_mut(tank).insert(rig);
-        let dt = std::time::Duration::from_secs_f64(1.0 / 128.0);
-        for frame in 0..LATE_FRAMES + 3 {
-            if frame == LATE_FRAMES {
+        for ran in 0..LATE_FRAMES + 3 {
+            if ran == LATE_FRAMES {
                 world.entity_mut(tank).insert(TrackDrive::default());
             }
-            world.resource_mut::<Time>().advance_by(dt);
-            world.resource_mut::<Time<Fixed>>().advance_by(dt);
-            schedule.run(world);
+            frame(world, &mut schedule);
 
             let drawn: Vec<Handle<Mesh>> = world
                 .query::<&Mesh3d>()
@@ -1448,12 +1488,12 @@ mod tests {
             };
             assert!(
                 meshes.iter().all(|(_, mesh)| drawable(mesh)),
-                "an empty mesh asset on frame {frame}"
+                "an empty mesh asset on frame {ran}"
             );
             for mesh in &drawn {
                 assert!(
                     meshes.get(mesh).is_some_and(drawable),
-                    "a Mesh3d names an empty or absent mesh on frame {frame}"
+                    "a Mesh3d names an empty or absent mesh on frame {ran}"
                 );
             }
             let rig = world.get::<TrackRig>(tank).expect("the rig");
@@ -1463,13 +1503,13 @@ mod tests {
                 let silenced = world.get::<VisualScope>(belt) == Some(&VisualScope::PROXIED_CASTER);
                 assert_eq!(
                     ribbon.is_some(),
-                    frame >= LATE_FRAMES,
-                    "a ribbon has a mesh from the frame its first fit lands, frame {frame}"
+                    ran >= LATE_FRAMES,
+                    "a ribbon has a mesh from the frame its first fit lands, frame {ran}"
                 );
                 assert_eq!(
                     ribbon.is_some(),
                     silenced,
-                    "the ribbon's mesh and its silenced shoes arrive together, frame {frame}"
+                    "the ribbon's mesh and its silenced shoes arrive together, frame {ran}"
                 );
                 assert_eq!(ribbon, proxy.mesh.as_ref().map(Handle::id));
             }
@@ -1501,16 +1541,14 @@ mod tests {
             rays: Cell::new(0),
         };
         let affine = Affine3A::from_translation(Vec3::Y * 0.5);
-        let params = WheelParams {
-            reach: 0.5,
-            ease_omega: wheel_lift_rise_omega(),
-            max_lift: 0.2,
-            max_droop: 0.15,
-            lateral_spans: &[(-0.08, 0.08)],
-            probe_reach: PROBE_REACH,
+        let travel = (one_wheel_gear().travel(0.15, 0.2)).expect("the fixture's arm reaches it");
+        let tread = crate::spec::WheelTread {
+            radius: 0.45,
+            spans: vec![(-0.08, 0.08)],
         };
+        let params = WheelParams::new(one_wheel_gear().arm(0), travel, &tread, 0.05);
         let mut target = ContactTarget::default();
-        let (mut dy, mut dvel) = (0.0, 0.0);
+        let (mut lift, mut dvel) = (Lift::REST, 0.0);
         let mut states = Default::default();
         let mut reference_states = Default::default();
         let mut contacts = Default::default();
@@ -1518,11 +1556,11 @@ mod tests {
         for frame in 0..768 {
             let refresh = frame % 2 == 0;
             let alpha = if refresh { 0.0 } else { 0.5 };
-            let lift = target.sample(refresh, false, alpha, || {
+            let height = target.sample(refresh, false, alpha, || {
                 wheel_lift_target(&field, &affine, Vec3::NEG_Y, Vec3::ZERO, &params)
             });
-            wheel_lift_step(&mut dy, &mut dvel, lift, 1.0 / 128.0, &params);
-            let circles = one_wheel_gear().lifted(|_| dy);
+            wheel_lift_step(&mut lift, &mut dvel, height, 1.0 / 128.0, &params);
+            let circles = one_wheel_gear().lifted(|_| lift);
             let input = wrap::WrapInput {
                 dt: 1.0 / 128.0,
                 affine,
@@ -1640,7 +1678,7 @@ mod tests {
         );
         assert!(oracle.0.replace(0) > 0);
         // Articulation can change the route's station count between contact samples.
-        let circles = circles.lifted(|_| -0.1);
+        let circles = circles.raised(|_| -0.1);
         let moved = Affine3A::from_translation(Vec3::new(0.0, 0.45, 0.02));
         wrap::step_cached(
             &input(&circles, moved),

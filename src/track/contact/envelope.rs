@@ -38,19 +38,14 @@ pub(crate) fn wheel_travel_knots(circles: &WrapCircles, travel: f32) -> Vec<(f32
 /// The derived law: what the calibration hands back for [`ForceParams`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EnvelopeCalibration {
-    /// Rest outer face → green envelope (m): the caller's chain-clamped droop, floored at
-    /// [`MIN_ENVELOPE_TRAVEL`].
-    pub free_travel: f32,
     /// `weight / A₀` (N/m per metre of contacting belt).
     pub stiffness_per_m: f32,
     /// `2ζ√(k_total·m) · travel / A₀` (N·s/m per metre).
     pub damping_per_m: f32,
 }
 
-/// Floor on the envelope travel (m): an infeasible link count clamps the droop to zero, and
-/// a zero-travel envelope has no area to calibrate against. The floor keeps the law finite
-/// and obviously wrong-feeling (a near-rigid pad) instead of dividing by zero — the link
-/// window warning already names the real problem.
+/// Resolution: the least droop (m) running-gear admission lets the law be calibrated on. The stiffness
+/// is the weight over the area this travel opens, so it grows without bound as the travel closes.
 pub(crate) const MIN_ENVELOPE_TRAVEL: f32 = 0.01;
 
 /// Flat ground at y = 0 with the oracle's DIRECTIONAL-cast semantics (depth measured along
@@ -104,7 +99,7 @@ pub(crate) struct EnvelopeSide<'a> {
 }
 
 /// Calibrate the envelope law. `free_travel` is the caller's chain-clamped droop
-/// (`RigGeom::droop_travel(..).effective`); each side's `columns` plus
+/// (`Ride::droop`), at least [`MIN_ENVELOPE_TRAVEL`]; each side's `columns` plus
 /// `engage_depth`/`face_offset`/`probe_reach` must be EXACTLY what the live
 /// [`ForceParams`]/[`SideInput`] will carry, `count` the force-station count — the whole
 /// point is that the calibration pass and the live law are the same computation.
@@ -123,7 +118,6 @@ pub(crate) fn calibrate(
     ride_frequency: f32,
     damping_ratio: f32,
 ) -> EnvelopeCalibration {
-    let free_travel = free_travel.max(MIN_ENVELOPE_TRAVEL);
     let probe = ForceParams {
         face_offset,
         free_travel,
@@ -175,7 +169,6 @@ pub(crate) fn calibrate(
     let mass = weight_n / crate::track::derive::G;
     let c_total = crate::track::derive::damping_coefficient(mass, ride_frequency, damping_ratio);
     EnvelopeCalibration {
-        free_travel,
         stiffness_per_m: weight_n / area,
         damping_per_m: c_total * free_travel / area,
     }
@@ -256,26 +249,6 @@ mod tests {
             cal.stiffness_per_m,
             expected_k,
         );
-        assert_eq!(cal.free_travel, travel);
         assert!(cal.damping_per_m > 0.0);
-    }
-
-    /// The degenerate guard: zero droop (infeasible link count) floors at
-    /// [`MIN_ENVELOPE_TRAVEL`] instead of dividing by zero.
-    #[test]
-    fn a_zero_travel_request_floors_instead_of_exploding() {
-        let loop_pts = rect_loop(0.0);
-        // Real callers floor the travel BEFORE construction knots — mirror that here.
-        let knots = [(-1.0, MIN_ENVELOPE_TRAVEL), (1.0, MIN_ENVELOPE_TRAVEL)];
-        let columns = [(-0.1, 0.25), (0.0, 0.5), (0.1, 0.25)];
-        let sides = [-1.5_f32, 1.5].map(|plane_x| EnvelopeSide {
-            loop_pts: &loop_pts,
-            plane_x,
-            knots: &knots,
-            columns: columns.into(),
-        });
-        let cal = calibrate(&sides, 25, 0.025, 0.002, 0.5, 100_000.0, 0.0, 1.2, 0.35);
-        assert_eq!(cal.free_travel, MIN_ENVELOPE_TRAVEL);
-        assert!(cal.stiffness_per_m.is_finite() && cal.stiffness_per_m > 0.0);
     }
 }

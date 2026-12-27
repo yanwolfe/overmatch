@@ -2538,6 +2538,8 @@ mod tests {
                 ("colliders", "Proxy"),
                 ("roadwheels[0].node", "Station_L"),
                 ("roadwheels[1].node", "Station_R"),
+                ("roadwheels[0].arm", "Arm_0"),
+                ("roadwheels[1].arm", "Arm_1"),
                 ("track.shoes[0].node", "Shoe"),
                 ("track.shoes[0].pin_end", "Shoe_End"),
                 ("track.shoes[0].pin_start", "Shoe_Start"),
