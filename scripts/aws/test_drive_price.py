@@ -162,8 +162,8 @@ class Reading(unittest.TestCase):
     def test_scripted_tanks_count_in_play_beside_the_clients(self):
         """A workload's scripted server tanks are tanks in play: the recorder waits for clients
         plus bots, so a run is valid when every tick holds them all, and invalid when only the
-        clients' stand. The hosted capacity curve (`scripts/aws/drive/e4-*`) reads its tank count
-        off this."""
+        clients' stand. The hosted price of the 30-tank match (`scripts/aws/drive/e4-shuttle-30.json`)
+        reads its tank count off this."""
         workload = WORKLOAD | {"bots": 3, "server_script": server_script(5)}
         ticks = [tick(n, 3000.0, 500.0, tanks=5) for n in range(1, 1001)]
         result = drive_price.analyse(log(ticks, workload=workload), workload)

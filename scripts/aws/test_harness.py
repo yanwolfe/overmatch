@@ -1509,7 +1509,7 @@ class Session(unittest.TestCase):
 
 class TickRecord(unittest.TestCase):
     def test_kept_ticks_hold_each_seconds_targets_and_pieces_one_number_per_piece(self):
-        """The capacity curves (`scripts/aws/drive/`) read the kept `ticks.json.gz` alone: each
+        """The hosted drives (`scripts/aws/drive/`) are read from the kept `ticks.json.gz` alone: each
         second's named constructions and loose-piece records ride with its tick rows, and a piece
         keeps one number across seconds. Raw entity bits of twelve digits read as an account to
         the scrub, which would merge two pieces under one mask; renumbering keeps them apart."""
