@@ -55,7 +55,7 @@ use crate::construction::ConstructionLibrary;
 use crate::terrain_grid::{RowOrder, TerrainExtent};
 
 /// The map every build loads: `assets/maps/<MAP_ID>/`.
-pub(crate) const MAP_ID: &str = "kalinovo";
+pub(crate) const MAP_ID: &str = "hreblyn";
 
 /// Directory holding one folder per map, relative to the resolved asset root
 /// (`crate::assets::asset_root`).

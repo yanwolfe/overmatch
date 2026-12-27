@@ -13,9 +13,9 @@
 //! | `TrackDrive` belt speed, per side | 2 B: i16 | 2⁻¹⁰ m/s ≈ 0.98 mm/s | ±32 m/s | finite values clamp; non-finite: bug, panic | ≤ 0.49 mm/s |
 //! | `TrackDrive` belt phase, per side | 3 B: u24, wrapped | 2⁻¹⁴ m ≈ 0.061 mm | modulo `BELT_PHASE_WRAP_M` = 1024 m | wrapped by design; non-finite: bug, panic | ≤ 0.031 mm, modulo the wrap |
 //!
-//! Every step is a power of two, so every code decodes to an exact f32. Kalinovo spans ±750 m
-//! (`assets/maps/kalinovo/level.json`), inside the packed position range; a larger map's far
-//! ground costs the 13-byte form, never a wrong position.
+//! Every step is a power of two, so every code decodes to an exact f32. The shipped map spans
+//! ±750 m, inside the packed position range; a larger map's far ground costs the 13-byte form,
+//! never a wrong position.
 //!
 //! The belt state feeds the track view, which draws a phase carried at the belt speed and eased
 //! onto the replicated phase (`track::view`'s `presented_phase`): its errors sit three orders

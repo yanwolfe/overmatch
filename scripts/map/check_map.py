@@ -377,10 +377,8 @@ def bad_strip(placed, ground):
     yield text
 
 
-def main():
-    if len(sys.argv) != 3:
-        sys.exit(__doc__)
-    folder, assets = map(Path, sys.argv[1:])
+def check(folder, assets):
+    """Prints every fault and warning of the map; returns how many faults."""
     level = json.loads((folder / "level.json").read_text())
     ground = read_ground(folder, level)
     placed = read_placed(folder, assets, level)
@@ -400,7 +398,13 @@ def main():
             print(f"FAULT    {rule}: {text}")
             faults += 1
     print(f"{faults} faults")
-    return 1 if faults else 0
+    return faults
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    return 1 if check(*map(Path, sys.argv[1:])) else 0
 
 
 if __name__ == "__main__":

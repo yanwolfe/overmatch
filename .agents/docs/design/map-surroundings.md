@@ -37,13 +37,16 @@ Where code and prose disagree, the code wins, and the row says so.
 
 ### 1.1 Files in `assets/maps/kalinovo/`
 
+The game loads `assets/maps/hreblyn/`, which `scripts/map/build_map.py` writes from a tracked drawing,
+`scripts/map/hreblyn.toml`. These rows survey the folder it replaces.
+
 | File | Producer | Read by | Class | Evidence |
 |---|---|---|---|---|
 | `level.json` | Houdini export, format `overmatch_bevy_level` v1, hand-edited since. The Houdini scene is not in the repo. | `map::parse` (`src/map.rs:558-623`); the content digest (`map.rs:485-504`); the server pack (`.github/actions/build-server/action.yml:114-115`) | **P**: the source is off-repo and edits land on the exported product. Replaced by #221's pipeline with tracked source. The provisional marks are already in the data: `"placeholder": true` on `house_proxy` and `church_proxy`, `spawn_points_note: "ASSUMED…"`. | 710 instances. MEASURED: `fir_a_0201` stands at x = 749.9 m, 0.09 m from the edge; 26 instances stand within 10 m. Houses are ≥ 117.9 m from the edge, spawn points ≥ 30 m. `church_proxy` has 0 instances. |
 | `terrain_height.png` | the same off-repo export | `terrain_grid::decode_height_grid` reads the bytes itself and decodes them (`grid_from_png`); the digest reads them again (`map.rs:493`) | Product **B** (LFS, `.gitattributes:20`); source **P**, as above. | Decoded once and downsampled once to 1025² (`terrain_grid.rs:90`). |
 | `terrain_masks.png` | `scripts/map/extract_masks.py`, from a TIFF kept off-repo (`extract_masks.py:6-8`, `:39`) | `ground_field` for sim ground types (`GroundField::load_painted`); the view's mask image, built from that decode (`world::ground_mask_image`) | Product **B**. Script **P**: its source is off-repo, replaced by #221. **U**: the server reads the masks but the digest does not fold them (`map.rs:485-504`); W1a folds them (R1). | The script refuses misalignment at full resolution before writing (`extract_masks.py:17-20`). |
 | `prototypes.ron` | hand-authored, game-owned | `map::parse` (`map.rs:562-584`), `check_prototype` (`:524`), the digest | **B** | Every id the placement uses or the author declares must resolve, or `map::parse` panics (`map.rs:571-584`). |
-| `derived/map_ui.png` | a python/PIL recipe written only in a doc comment (`src/net/spawn_map.rs:46-61`) | `net::spawn_map`, a client plugin; excluded from the server pack (`action.yml:114-115`); pushed-asset list (`scripts/hooks/test_pushed_assets.sh:382`) | **P**: untracked generator. Replaced by a startup derivation from `HeightGrid` (R3a), a pure 1024² downshift, which deletes the recipe and the LFS product. No lane here does it. | `derived/` is "what WE generate from the authored data" (`map.rs:59-62`, `:86-89`). |
+| `derived/map_ui.png` | a python/PIL recipe that is not in the repo | `net::spawn_map`, a client plugin; excluded from the server pack (`action.yml:114-115`); pushed-asset list (`scripts/hooks/test_pushed_assets.sh:382`) | **P**: untracked generator. Replaced by a startup derivation from `HeightGrid` (R3a), a pure 1024² downshift, which deletes the recipe and the LFS product. No lane here does it. | `derived/` is "what WE generate from the authored data" (`map.rs:59-62`, `:86-89`). |
 
 ### 1.2 What the map places, and its sources
 
@@ -112,7 +115,7 @@ Where each kind lives follows from its toolchain:
 - (b) **Offline**, when it is expensive, needs authoring tools, or certifies. Rust stages go in
   `tools/` (`bake-constructions`); Blender pipelines go in `scripts/` (`scripts/prop/build.py:1-8`).
 - (c) **Provisional**: an untracked or uncertified one-off (`extract_masks.py`, whose source is
-  off-repo; the `map_ui.png` doc-comment recipe). Each names its replacement.
+  off-repo; the `map_ui.png` recipe). Each names its replacement.
 
 **R4. Provisional is marked in one form per layer.**
 - Data: `StandIn("<the missing law or fact>; replaced by <what>")` (`src/provenance.rs`), or the

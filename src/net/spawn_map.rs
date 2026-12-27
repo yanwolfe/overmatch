@@ -46,14 +46,12 @@ pub(crate) fn spawn_limit(half_extent: f32) -> f32 {
 }
 
 /// The map image, in the selected map's `derived/` folder: an 8-BIT RGB copy of the terrain
-/// heightmap, generated from the 16-bit source the manifest names (python3/PIL: the manifest's own
-/// row order applied first — rows reversed for a `-Z` export, exactly as `terrain_grid::RowOrder`
-/// does at decode — then numpy `>> 8` downshift, LANCZOS resize to 1024², grayscale → RGB).
+/// heightmap, which `scripts/map/build_map.py` writes beside it.
 ///
-/// The row order is not a detail of the recipe, it is the whole point: this image is what the
-/// player clicks on, and [`uv_to_world`] answers in the world the GRID describes. Generated from
-/// the file's raw rows instead, the panel would show a map mirrored north–south against the terrain
-/// it points at — `the_ui_map_follows_the_ground` is the standing check.
+/// Its rows run in the GRID's order, `-Z` at the top, whatever order the heightmap's own run in
+/// (`terrain_grid::RowOrder`): this image is what the player clicks on, and [`uv_to_world`] answers
+/// in the world the grid describes. In another order the panel would show a map mirrored north–south
+/// against the terrain it points at — `the_ui_map_follows_the_ground` is the standing check.
 ///
 /// The UI must NOT load the 16-bit file directly: bevy decodes a Luma16 PNG into an `R16Uint`
 /// GPU texture, and `Uint` textures are not filterable — `bevy_ui`'s `ui_material_bind_group`

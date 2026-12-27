@@ -1,0 +1,141 @@
+"""Which ground lies where: field, grass, road, slope and mud, as shares of every spot."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+from scipy import ndimage
+from scipy.spatial import cKDTree
+
+from .drawing import GROUNDS
+from .plane import clamp, fade
+
+#: Spots a side. The masks are stretched over the map, so this is about one to a ground cell; a
+#: finer picture would describe shape the ground does not have.
+TEXELS = 1024
+# Resolution, in grid steps: what is evened out before the slope is read, before a place is compared
+# with its hollow, and before a block's one way of ploughing is read off the hill.
+SLOPE_BLUR, HOLLOW_BLUR, PLOUGH_BLUR = 0.8, 4, 16
+# Resolution: softens the edges of the grounds, grid steps, so that no edge shows the grid's stairs.
+EDGE_BLUR = 0.55
+
+
+def paint(drawing, grid, ground, buildings):
+    """Each ground's share, by its name: TEXELS x TEXELS, row 0 in the north; at every spot they
+    add up to 1. `ground` holds the final heights."""
+    rules = drawing.paint
+    slope = grid.slope_deg(ground.heights, SLOPE_BLUR)
+    hollow = over_hollow(rules, grid, ground.heights)
+    wet = ground.water > ground.heights
+    bed = clamp(fade(ground.road, rules.pale.bed))
+    mud = muddy(rules.mud, grid, ground, slope, hollow, wet, bed)
+    yard = trodden(drawing, grid, buildings)
+    pale = np.maximum(np.maximum(bed, yard) * ~wet, bare_slope(rules.pale, grid, ground.road, slope))
+    pale = np.minimum(pale, 1 - mud)
+    grass = grassy(rules, grid, ground, slope, hollow)
+    grass = np.minimum(grass, 1 - mud - pale)
+    steep = to_picture(slope) > rules.mud.never_over_deg
+    near_road = to_picture((ground.road < rules.pale.bed_reach).astype(float)) > 0.5
+    in_yard = to_picture((yard > 0).astype(float)) > 0.5
+    field, grass, pale, mud = shares(rules.least_share, grass, pale, mud, steep)
+    road, yard = pale * near_road, pale * (in_yard & ~near_road)
+    painted = dict(zip(GROUNDS, (field, grass, road, yard, pale - road - yard, mud)))
+    print("ground:", ", ".join(f"{name} {100 * one.mean():.0f} %" for name, one in painted.items()))
+    return painted
+
+
+def to_picture(field):
+    """A field at the picture's spots, the outermost on the map's edge: each within half a grid step
+    of the spot's own middle."""
+    return ndimage.zoom(field, TEXELS / len(field), order=1)
+
+
+def shares(least, grass, pale, mud, steep):
+    """The three grounds and the field under them at the picture's spots, traces left out."""
+    over = np.stack(
+        [to_picture(ndimage.gaussian_filter(one, EDGE_BLUR)) for one in (grass, pale, mud)]
+    )
+    over[over < least] = 0
+    over[2][steep] = 0
+    over /= np.maximum(over.sum(0), 1)
+    field = 1 - over.sum(0)
+    field[field < least] = 0
+    every = np.stack([field, *over])
+    return every / every.sum(0)
+
+
+def over_hollow(rules, grid, heights):
+    """Metres over the lowest ground in the square that reaches `hollow_within_m` to each side."""
+    even = ndimage.gaussian_filter(heights, HOLLOW_BLUR)
+    window = 2 * int(rules.hollow_within_m / grid.spacing) + 1
+    return even - ndimage.minimum_filter(even, window)
+
+
+def grassy(paint_rules, grid, ground, slope, hollow):
+    """1 where the plough does not come or came last year, 0 elsewhere."""
+    rules = paint_rules.grass
+    meadow = (hollow < rules.meadow_hollow_m) & (slope < rules.meadow_slope_deg)
+    meadow &= ground.heights < rules.meadow_under_m
+    left = (slope > rules.over_deg) | (
+        grid.distance_to(slope > rules.bank_deg) < rules.beside_bank_m
+    )
+    grass = fallow(paint_rules.strips, grid, ground.heights) | meadow | left
+    inner, outer = rules.verge
+    return (grass | ((ground.road > inner) & (ground.road < outer))).astype(float)
+
+
+def trodden(drawing, grid, buildings):
+    """How far feet and carts have worn the turf away round each building."""
+    rules = drawing.paint.pale
+    ragged = grid.waves(rules.yard_ragged)
+    yard = np.zeros_like(grid.x)
+    for one in buildings:
+        within = drawing.building_kinds[one.kind].yard_m + ragged
+        within -= np.hypot(grid.x - one.x, grid.z - one.z)
+        if drawing.building_kinds[one.kind].yard_m:
+            yard = np.maximum(yard, clamp(within / rules.yard_edge_m))
+    return yard
+
+
+def fallow(rules, grid, heights):
+    """The strips left in old grass. The map falls into blocks, each the land nearest to one random
+    point, and a block's strips run level along its hill."""
+    half = grid.side / 2
+    rng = np.random.default_rng(rules.seed)
+    centres = rng.uniform(-half, half, (rules.blocks, 2))
+    places = np.stack([grid.x + grid.waves(rules.bend), grid.z], axis=-1)
+    _, block = cKDTree(centres).query(places)
+    rise = np.gradient(ndimage.gaussian_filter(heights, PLOUGH_BLUR), grid.spacing)
+    south, east = (np.bincount(block.ravel(), one.ravel(), rules.blocks) for one in rise)
+    across = (np.arctan2(east, -south) + np.pi / 2)[block]
+    width = rng.choice(rules.widths_m, rules.blocks)[block]
+    metres = grid.x * np.cos(across) + grid.z * np.sin(across)
+    # Room for the strips to either side of the map's middle whichever way a block is ploughed, so
+    # that a block's strips keep their lots when another block turns.
+    most = math.ceil(math.hypot(half, half) / min(rules.widths_m))
+    strip = np.floor(metres / width).astype(int) + most
+    lots = np.random.default_rng(rules.fallow_seed).random((rules.blocks, 2 * most + 1))
+    return lots[block, strip] < rules.fallow_share
+
+
+def bare_slope(rules, grid, road, slope):
+    """Pale earth where the ground is too steep to hold its turf, and sooner beside a road."""
+    patches = clamp(rules.slope_cover + grid.waves(rules.slope_ragged))
+    bare = clamp(fade(slope, rules.slope_deg)) * patches
+    cutting = clamp(fade(slope, rules.cutting_deg)) * (road < rules.cutting_within)
+    return np.maximum(bare, cutting)
+
+
+def muddy(rules, grid, ground, slope, hollow, wet, bed):
+    """Mud under and round the water, in hollows, and on a road's bed only where it crosses one."""
+    water_m = grid.distance_to(wet)
+    level = slope < rules.hollow_slope_deg
+    shore = clamp(fade(water_m, rules.from_water_m) + grid.waves(rules.water_ragged))
+    shore *= water_m < rules.water_reach_m
+    sump = clamp(fade(hollow, rules.hollow_m) + grid.waves(rules.hollow_ragged))
+    sump *= level & (ground.heights < rules.hollow_under_m)
+    mud = np.where(wet, 1, clamp(shore + sump)) * clamp(fade(slope, rules.slope_deg))
+    churned = clamp(fade(hollow, rules.road_hollow_m) + grid.waves(rules.road_ragged))
+    churned *= bed * level * rules.road_share
+    return np.where((bed > 0.5) & ~wet, churned, mud)

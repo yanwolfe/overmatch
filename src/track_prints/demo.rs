@@ -25,10 +25,10 @@
 //!         ui: false,
 //!         gizmos: false,
 //!     ),
-//!     scene: (demo: Some(TrackPrints(x: 599.9, z: -599.9, heading_deg: 195.0, at: 10.0))),
+//!     scene: (demo: Some(TrackPrints(x: -415.0, z: -260.0, heading_deg: 90.0, at: 10.0))),
 //! )
-//! TrackPrints(x: 302.5, z: 542.7, heading_deg: 315.0, at: 10.0, steer: -1.0)   (sand)
-//! TrackPrints(x: 70.0, z: -20.0, heading_deg: 90.0, at: 10.0)                  (the base pack)
+//! TrackPrints(x: 290.0, z: -410.0, heading_deg: 135.0, at: 10.0, steer: -1.0)   (dirt)
+//! TrackPrints(x: 300.0, z: 130.0, heading_deg: 0.0, at: 10.0)                   (the base pack)
 //! ```
 //!
 //! Mounted only by the offline composition (`run_offline`): nothing it writes leaves the process.

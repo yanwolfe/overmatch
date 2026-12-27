@@ -1,0 +1,9 @@
+// Written by scripts/map/build_map.py from hreblyn.toml: change the drawing, not this.
+{
+    "house": Construction(asset: "house_1"),
+    "hall": Construction(asset: "hall_1"),
+    "poplar": Construction(asset: "fir_1"),
+    "willow": Construction(asset: "fir_1"),
+    "fruit": Construction(asset: "fir_1"),
+    "linden": Construction(asset: "fir_1"),
+}

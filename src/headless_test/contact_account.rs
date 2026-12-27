@@ -283,8 +283,9 @@ fn contact_account_closes_momentum() {
     println!("MEASURED contact account maximum momentum residual {max_error} N s");
 }
 
-/// Observation only: the owner's foundation-crossing stimulus on the shipped map. Fixture
-/// coordinates and input times identify the reproduction; no emergent motion is asserted.
+/// Observation only: the owner's foundation-crossing stimulus on the shipped map, 137 m of open
+/// ground and then a house's front, met square. Fixture coordinates and input times identify the
+/// reproduction; no emergent motion is asserted.
 #[test]
 #[cfg(feature = "bitprobe")]
 #[ignore = "operator contact account; prints one record per tick, no trajectory gate"]
@@ -297,14 +298,14 @@ fn contact_account_snag() {
         .single(app.world())
         .unwrap();
     // Fixture heading uses the operator lever's convention: heading from +Z, hull front -Z.
-    let rotation = Quat::from_rotation_y(176.08_f32.to_radians() + std::f32::consts::PI);
+    let rotation = Quat::from_rotation_y(198.78_f32.to_radians() + std::f32::consts::PI);
     let at = app
         .world_mut()
         .run_system_once(
             move |kinds: Query<&Kind>, grid: Res<crate::terrain_grid::HeightGrid>| {
                 crate::terrain_grid::spawn_pos(
                     Some(&grid),
-                    Vec2::new(-641.434, 153.384),
+                    Vec2::new(-428.68, 263.636),
                     (kinds.get(tank).expect("a tank carries its kind").body()).stance(rotation),
                 )
             },

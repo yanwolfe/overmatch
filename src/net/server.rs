@@ -738,8 +738,8 @@ fn admit_spawn_levers(
 /// its centre, where `scatter` projected it — so the margin is the construction's own height. A block
 /// whose top does not clear that surface is drivable ground (the flat-slab world's 1500 m ground
 /// block, a buried course slab) and denies nothing. Against the CANDIDATE's ground the margin
-/// would instead be the roof's clearance over `spawn_pos`'s max-over-footprint sample, which the
-/// shipped map cuts to 0.08 m on one house.
+/// would instead be the roof's clearance over `spawn_pos`'s max-over-footprint sample, which ground
+/// rising beside a house can cut to nothing.
 ///
 /// The footprint is the [`TerrainBlock`] encoding the analytic track field is built from
 /// (`track::terrain::build_track_field`) — the unit cube posed by the Transform — taken as its
