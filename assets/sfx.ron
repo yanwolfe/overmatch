@@ -54,7 +54,7 @@
     filters_ring: (1.06, Taste("every filter but the hurt ear's: how much of an edge its cutoff has, as its Q")),
     // What a loud peak does to the player's ears. A strike is a number from 0 to 1: how far they are shut.
     ear: (
-        peak_db: (165.5, Measured("US Army TM 8-60, read in a search excerpt: 163.3 to 167.5 dB in the turret of a 105 mm M60 with its hatches open; the middle")),
+        peak_db: (165.4, Measured("US Army TM 8-60, read in a search excerpt: 163.3 to 167.5 dB in the turret of a 105 mm M60 with its hatches open; the middle")),
         peak_blast_j: (1.37e7, Unknown("that gun's blast, by the law of `MuzzleBlast`, with some 5.6 kg of powder behind a 5.8 kg shot at 1,478 m/s, for which no source was read; the round fired in the measurement would settle it")),
         peak_at_m: (5.5, Unknown("from that gun's muzzle to its crew's ears; the measurement's own drawing would settle it")),
         brake_db: (4.5, Unknown("what a muzzle brake adds beside its gun and behind it; the same gun measured with and without one would settle it")),

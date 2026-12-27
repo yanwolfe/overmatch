@@ -455,15 +455,15 @@ mod tests {
             studio.roll(SETTLE);
             peak(&studio.roll(0.1))
         };
-        let (ceiling, quiet) = (mix().body_rounds_at.0, 0.01);
-        for level in [ceiling, 10.0] {
-            let straight = level * heard(quiet) / quiet;
-            let rounded = ceiling * (straight / ceiling).tanh();
+        let ceiling = mix().body_rounds_at.0;
+        // What the way there makes of a shot too quiet to be rounded.
+        let gain = heard(0.01) / 0.01;
+        for (straight, rounded) in [(ceiling, 1.0_f32.tanh()), (10.0 * ceiling, 1.0)] {
             // The driven copy of the lows comes on top.
-            let against = heard(level) / rounded;
+            let against = heard(straight / gain) / (rounded * ceiling);
             assert!(
                 (0.9..1.2).contains(&against),
-                "{level} is heard {against} times as loud as the ceiling leaves it"
+                "{straight} is heard {against} times as loud as the ceiling leaves it"
             );
         }
     }
@@ -500,8 +500,8 @@ mod tests {
         assert!(peak(&studio.roll(0.1)) > 0.01);
     }
 
-    /// The edge of a near shot is whole, whichever far gun had the voice before. A mutant whose
-    /// filter glides from one sound to the next dulls it.
+    /// The edge of a near shot is whole, whichever far gun was heard through the voice before. A
+    /// mutant whose filter glides from one sound to the next dulls it.
     #[test]
     fn a_voice_keeps_nothing_of_its_last_sound() {
         let edge = |after_a_far_one: bool| {

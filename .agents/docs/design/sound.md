@@ -43,7 +43,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 - Hiss belongs to the first moment of the blast and dies with it. Any hiss that arrives later reads as a separate sound.
 - Recoil: the T-34-85's gun slides [280 to 320 mm](https://firearmcentral.fandom.com/wiki/ZiS-S-53), the Merkava 3's [300 mm](https://en.wikipedia.org/wiki/IMI_120_mm_gun); both are pushed back by gas. The Tiger's is assumed to be. The game hears the run-out its own barrel makes: 0.53 s for both main guns (DERIVED from the recoil springs in the tank sheets), where the page guessed 0.60 and 0.65 s.
 - Passing round: peak by Whitham's formula, about 160 dB for an 88 mm at 6 m (DERIVED). From 800 m the 85 mm's boom follows its crack by 1.3 s (DERIVED), so the gap tells a player how far off the gun is.
-- At the ear the level starts from 165.5 dB for a [105 mm gun with hatches open](https://apps.dtic.mil/sti/tr/pdf/AD0627820.pdf) (search excerpt). Hulls are said to keep out 18 to 25 dB; the tank sheets hold a guess for each. A muzzle brake is louder beside its gun and behind it, not in front.
+- At the ear the level starts from 165.4 dB for a [105 mm gun with hatches open](https://apps.dtic.mil/sti/tr/pdf/AD0627820.pdf) (search excerpt). Hulls are said to keep out 18 to 25 dB; the tank sheets hold a guess for each. A muzzle brake strikes the ear harder beside its gun and behind it, not in front.
 
 ## After a shot
 

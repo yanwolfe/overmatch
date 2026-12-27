@@ -290,7 +290,10 @@ impl Mix {
         }
         (ear.ring_notes_hz.0.iter())
             .any(|(hz, share)| u32::from(*hz) * 2 >= RATE.get() || !share.is_finite())
-            .then(|| "ear.ring_notes_hz must lie under half the engine's rate".into())
+            .then(|| {
+                "ear.ring_notes_hz: each is a note under half the engine's rate and a finite share"
+                    .into()
+            })
     }
 }
 
@@ -315,9 +318,17 @@ mod tests {
     #[test]
     fn a_mix_the_laws_cannot_take_is_refused() {
         type Spoil = fn(&mut Mix);
-        let spoiled: [(&str, Spoil); 6] = [
+        let spoiled: [(&str, Spoil); 10] = [
             ("gun.blast_j", |mix| mix.gun.blast_j.0 = 0.0),
             ("ear.shuts_at_db", |mix| mix.ear.shuts_at_db.0 = f32::NAN),
+            ("panning", |mix| mix.panning.0 = 1.5),
+            ("playback floor", |mix| mix.engine_lug_fraction.0 = 1.5),
+            ("playback floor", |mix| {
+                mix.engine_overshoot_fraction.0 = 0.5
+            }),
+            ("ear.ring_notes_hz", |mix| {
+                mix.ear.ring_notes_hz.0[2].0 = 30_000
+            }),
             ("ear.stays_shut_s", |mix| mix.ear.stays_shut_s.0.1 = -1.0),
             ("gun.slap", |mix| mix.gun.slap.0.level = -6.0),
             ("seats.inside", |mix| mix.seats.inside.0.case.1 = 0.0),

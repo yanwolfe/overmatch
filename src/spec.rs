@@ -2986,7 +2986,8 @@ TankSpec(
 
     /// `validate()` refuses a recoil stop that is not a finite positive length, naming the weapon.
     /// [`RecoilSpec::stepped`] holds the barrel at the stop: a NaN stop compares false and never
-    /// holds, an infinite one bounds nothing, and one at or ahead of battery leaves no stroke. A mutant that drops any arm of the check loads these.
+    /// holds, an infinite one bounds nothing, and one at or ahead of battery leaves no stroke. A
+    /// mutant that drops any arm of the check loads these.
     #[test]
     fn validate_rejects_a_recoil_stop_that_is_not_a_positive_length() {
         for stop in [0.0, -0.1, f32::NAN, f32::INFINITY] {

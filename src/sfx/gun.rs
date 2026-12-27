@@ -518,9 +518,15 @@ mod tests {
                     first.entry(*layer).or_insert(after_s);
                 }
             }
-            (ears, first, spring.back_after_s().unwrap())
+            (ears, first, spring)
         };
-        let ([left, right], first, home_s) = first_heard(true);
+        let ([left, right], first, spring) = first_heard(true);
+        // The barrel as the simulation steps it, until it is less than a millimetre from battery.
+        let (mut back, mut home_s) = ((0.0, spring.kick), 0.0);
+        while home_s == 0.0 || back.0 > 1e-3 {
+            back = spring.stepped(back.0, back.1, SIM_STEP.dt());
+            home_s += SIM_STEP.dt();
+        }
         assert!(
             left > 0.0 && (left / right - 1.0).abs() < 1e-3,
             "{left}, {right}"

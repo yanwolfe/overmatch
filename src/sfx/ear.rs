@@ -136,7 +136,7 @@ pub(super) fn plugin(app: &mut App) {
     app.init_match_resource::<Ear>()
         .add_observer(|strike: On<Struck>, mut ear: ResMut<Ear>| ear.struck(strike.db))
         .add_systems(PostStartup, ring)
-        // Before the frame's shots, so that one is heard at its full strike.
+        // Before the own gun's shot, so that it is heard at its full strike.
         .add_systems(PreUpdate, mend);
 }
 
@@ -176,7 +176,7 @@ mod tests {
         (0..frames).fold(ear, |ear, _| ear.after(1.0 / 60.0))
     }
 
-    /// A deafened player hears again: the level first, then the high notes, then the ringing ends.
+    /// A deafened player hears again: the level first, then the high notes, and nothing rings on.
     /// A mutant that never mends leaves them deaf for the match.
     #[test]
     fn an_ear_opens_again() {
@@ -210,6 +210,21 @@ mod tests {
             let dull = ear.level.by.max(ear.highs.by);
             assert!(dull < 0.1 && ear.ring < 0.01, "every {pace_s} s: {ear:?}");
         }
+    }
+
+    /// The high notes come back in their own time: a far gun that finds the level open again leaves
+    /// them where they are. A mutant that lets one wait stand for both opens them at once.
+    #[test]
+    fn a_weaker_strike_leaves_the_high_notes_shut() {
+        let law = &mix().ear;
+        let hardest = law.shuts_at_db.0;
+        let (stays, longer) = law.stays_shut_s.0;
+        let level_open = stays + longer + law.opens_in_s.0 + 0.1;
+        let before = struck(Ear::default(), hardest, level_open);
+        let after = struck(before, hardest - 40.0, 0.0);
+        assert!(before.level.by == 0.0 && after.level.by > 0.0);
+        assert!(before.highs.by > after.level.by, "{before:?}");
+        assert_eq!(before.highs, after.highs);
     }
 
     /// Two guns fire almost together: the louder one's ringing is not cut short by the

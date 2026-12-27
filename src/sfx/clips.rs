@@ -1,9 +1,9 @@
 //! The game's recordings, by what they are of.
 //!
-//! This repository holds their register alone (`assets/sfx/clips.ron`). A person's run reads them out of `assets/sound.pack`, which
-//! `scripts/sound-pack` fetches, and stops while loading when that is missing or another. A run
-//! nobody sits at ([`Unattended`]) opens no sound device and needs no pack: its every clip is
-//! silence.
+//! This repository holds their register alone (`assets/sfx/clips.ron`). A person's run reads them
+//! out of `assets/sound.pack`, which `scripts/sound-pack` fetches, and stops while loading when that
+//! is missing or another. A run nobody sits at ([`Unattended`]) opens no sound device and needs no
+//! pack: its every clip is silence.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -16,7 +16,7 @@ use serde::de::IgnoredAny;
 
 use super::output::RATE;
 use crate::assets::{PresentationLoads, asset_root, require_file};
-use crate::geometry_lod::certificate::sha256_file;
+use crate::geometry_lod::certificate::sha256;
 use crate::provenance::from_shipped_str;
 use crate::unattended::Unattended;
 use crate::vfx::ViewRng;
@@ -173,17 +173,16 @@ fn required_of(
     })
 }
 
-/// The clips of the pack under `root`, which must be the one of `sha256`: its script made it, so
-/// past that nothing in it can be wrong.
-fn unpacked(root: &Path, sha256: &str) -> Vec<(String, Vec<u8>)> {
+/// The clips of the pack under `root`, which must have the sha256 `registered`: its script made it,
+/// so past that nothing in it can be wrong.
+fn unpacked(root: &Path, registered: &str) -> Vec<(String, Vec<u8>)> {
     let pack = require_file(root, PACK, FETCHED);
-    let path = root.join(PACK);
-    let found = sha256_file(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let found = sha256(&pack[..]).expect("reading memory does not fail");
     assert!(
-        found == sha256,
+        found == registered,
         "{}: {FETCHED}: these are another version's (sha256 {found}, and assets/sfx/clips.ron \
-         registers {sha256}) — run scripts/sound-pack",
-        path.display()
+         registers {registered}) — run scripts/sound-pack",
+        root.join(PACK).display()
     );
     let made = "scripts/sound-pack writes an index, an empty line and the clips";
     let end = (pack.windows(2).position(|pair| pair == b"\n\n")).expect(made);
@@ -209,10 +208,9 @@ mod tests {
 
     /// A pack as the script writes it, and its sha256.
     fn packed(root: &ScratchDir, pack: &[u8]) -> String {
-        let path = root.dir.join(PACK);
         std::fs::create_dir_all(&root.dir).unwrap();
-        std::fs::write(&path, pack).unwrap();
-        sha256_file(&path).unwrap()
+        std::fs::write(root.dir.join(PACK), pack).unwrap();
+        sha256(pack).unwrap()
     }
 
     /// Each clip comes out as it went in. A mutant that is off by a byte hands the decoder the end
