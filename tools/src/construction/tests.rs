@@ -722,13 +722,13 @@ fn a_planar_cut_leaves_no_crease_the_collision_library_flattens() {
     admitted(&asset, id).expect("the game's gate admits every chunk's joints");
 }
 
-/// A STRETCHED CUT HOLDING A CREASE IS REFUSED, NAMING ITS PIECE: a stretched cut keeps every cell
-/// (module doc), so one whose cell holds a crease ([`fracture::creased`]) would put a joint on no
-/// face of the hull the game rebuilds; the cutter refuses it, naming the fix. Mutant: stretched
-/// cells returned unchecked. Fixture: `fir_1`'s trunk cut 0.12 m across its grain, a draft size
-/// whose own cells crease.
+/// A STRETCHED CUT LEAVES NO CREASE, AND LOSES NO MATTER TO IT: a chunk holding one
+/// ([`fracture::creased`]) would put a joint on no face of the hull the game rebuilds, so its site
+/// goes and its neighbours take its matter. Mutants: stretched cells returned unchecked, or a
+/// creased cell dropped without cutting again. Fixture: `fir_1`'s trunk cut 0.12 m across its
+/// grain, a draft size whose own cells crease.
 #[test]
-fn a_stretched_cut_holding_a_crease_is_refused_naming_its_piece() {
+fn a_stretched_cut_leaves_no_crease_and_loses_no_matter() {
     let fir = (specs(&crate::repo_root()).expect("the shipped specs parse"))
         .into_iter()
         .find(|spec| spec.construction.id == "fir_1")
@@ -747,11 +747,17 @@ fn a_stretched_cut_holding_a_crease_is_refused_naming_its_piece() {
         (cells.iter()).any(|cell| fracture::creased(&trunk.solid, cell)),
         "the fixture's own cells crease"
     );
-    let refusal = fracture::chunks(&trunk, id).unwrap_err();
+    let chunks = fracture::chunks(&trunk, id).unwrap();
     assert!(
-        refusal.starts_with("trunk:") && refusal.contains("crease"),
-        "{refusal}"
+        chunks.len() > 1 && !(chunks.iter()).any(|chunk| fracture::creased(&trunk.solid, chunk)),
+        "{} chunks",
+        chunks.len()
     );
+    let (sum, whole): (f64, f64) = (
+        chunks.iter().map(Polyhedron::volume).sum(),
+        trunk.solid.volume(),
+    );
+    assert!((sum - whole).abs() < 1e-9 * whole, "{sum} m³ of {whole}");
 }
 
 /// A MEMBER IS CUT SQUARE TO ITS GRAIN INTO A CHAIN OF LENGTHS: `round(L / pitch_m)` pieces, each
