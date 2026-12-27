@@ -476,8 +476,8 @@ pub(super) fn boxes(world: &mut World) -> [Entity; 4] {
 
 #[cfg(test)]
 mod tests {
-    use super::super::GunFixture;
     use super::*;
+    use crate::own_guns::GunFixture;
 
     /// The player times a shot by the arc and the seconds: whatever state the gun is in, they say
     /// how far the load is, how long it still takes, and nothing at all where no shot is coming.

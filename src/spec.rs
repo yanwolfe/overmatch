@@ -356,6 +356,15 @@ pub(crate) enum FireMode {
     },
 }
 
+/// What a unit of a belt-fed gun's rounds comes in, and so what the crew does to put one on.
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+pub(crate) enum HeldIn {
+    /// Lifted off the gun whole, and the next pushed on.
+    Drum,
+    /// Hung on the gun, whose cover opens to lay the belt in.
+    Bag,
+}
+
 /// What a tank's machine guns fire: units of one round, all of them shared, wherever they lie
 /// ([`crate::tank::loading::WeaponGate::spare`]).
 #[derive(Deserialize, Clone, Debug)]
@@ -363,8 +372,9 @@ pub(crate) enum FireMode {
 pub struct BeltSpec {
     /// A key of the round registry (`assets/rounds/`) that every belt-fed mount's gun chambers.
     pub round: String,
-    /// The rounds of one unit: what the crew puts on a gun at once, a drum or a bag.
+    /// The rounds of one unit: what the crew puts on a gun at once.
     pub(crate) unit: Sourced<std::num::NonZeroU16>,
+    pub(crate) held_in: Sourced<HeldIn>,
     /// The units carried beside the one on each gun, however many guns.
     pub(crate) spare: Sourced<u16>,
     /// One round in this many traces, `0` = none (`shooting::tracer_round`). NOT a VFX knob: real
@@ -2518,6 +2528,7 @@ TankSpec(
     belts: (
         round: "7.9mm_AP",
         unit: (100, Fixture("fixture")),
+        held_in: (Bag, Fixture("fixture")),
         spare: (9, Fixture("fixture")),
         tracer_every: (5, Fixture("fixture")),
     ),

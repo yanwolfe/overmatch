@@ -36,6 +36,7 @@ impl Studio {
         ))
         .insert_resource(crate::unattended::Unattended)
         .init_resource::<crate::sight::SightMode>()
+        .init_resource::<crate::WeaponClock>()
         .insert_resource(Lineup::of_every_shipped_kind())
         .insert_resource(Settings {
             volume: VolumePercent(volume),
