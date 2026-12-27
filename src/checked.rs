@@ -86,7 +86,7 @@ impl From<(Share, Share, Share)> for Albedo {
 }
 
 /// Light of a colour, linear Rec.709.
-#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(try_from = "(f32, f32, f32)")]
 pub(crate) struct Tint(pub(crate) Vec3, ());
 

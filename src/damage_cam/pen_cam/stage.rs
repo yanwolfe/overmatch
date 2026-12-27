@@ -35,7 +35,7 @@
 //! in the game.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use bevy::camera::ScalingMode;
 use bevy::camera::visibility::VisibilityRange;
@@ -46,6 +46,7 @@ use bevy::mesh::VertexAttributeValues;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
+use serde::Deserialize;
 
 use super::look::{self, FieldPrint, Footprint, Layer, LookMaterial, MaskSet, Masks, Stand};
 use super::material::{GlowMaterial, OutlineMaterial, SliceCut, SliceMaterial, SliceParams};
@@ -55,8 +56,10 @@ use super::potency::Potency;
 use super::timeline::{self, Condition, CornerKind};
 use super::view::{Proxy, StageView, ViewMesh};
 use super::{Corner, CornerRig, Exhibits, Knobs, WorldViewer};
+use crate::checked::{Finite, Positive};
 use crate::damage_cam::Role;
 use crate::geometry_lod::LodBand;
+use crate::provenance::{Sourced, from_shipped_str};
 use crate::render_policy::{CameraProfile, LightProfile, VisualScope};
 use crate::rounds::BodyModel;
 
@@ -286,6 +289,27 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<Stage>();
 }
 
+/// What lights the stage: `assets/ui/pen_cam.ron`, whose text says how.
+static STAGE_LIGHT: LazyLock<StageLight> = LazyLock::new(|| {
+    let text = include_str!("../../../assets/ui/pen_cam.ron");
+    from_shipped_str("assets/ui/pen_cam.ron", text).unwrap_or_else(|error| panic!("{error}"))
+});
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StageLight {
+    fill_cd_m2: Sourced<Positive>,
+    lamps: Vec<Lamp>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lamp {
+    lux: Sourced<Positive>,
+    elevation_deg: Sourced<Finite>,
+    azimuth_deg: Sourced<Finite>,
+}
+
 /// A camera drawing `profile`'s channels as the corner shows them, through `lens`, into a
 /// placeholder image: the corner's or the warm-up's.
 pub(super) fn inset_camera(
@@ -308,14 +332,16 @@ pub(super) fn inset_camera(
         Bloom::NATURAL,
         lens,
         profile,
-        // The stage has no sky: an even fill stands in for one.
-        AmbientLight::default(),
+        AmbientLight {
+            brightness: STAGE_LIGHT.fill_cd_m2.0.0,
+            ..default()
+        },
         crate::render_scale::NativeResolution,
     )
 }
 
 /// The inset camera, inactive, into a placeholder image until the corner's layout sizes one; the
-/// stage's two key lights, for that camera alone (in the kill cam's lesson the round stands in the
+/// stage's lamps, for that camera alone (in the kill cam's lesson the round stands in the
 /// battlefield's light); the shell, hidden.
 pub fn spawn_inset(commands: &mut Commands, images: &mut Assets<Image>, stage: &mut Stage) {
     let lens = Projection::Perspective(PerspectiveProjection {
@@ -329,13 +355,11 @@ pub fn spawn_inset(commands: &mut Commands, images: &mut Assets<Image>, stage: &
         CornerRig,
     ));
     stage.camera = Some(camera.id());
-    for (illuminance, toward) in [
-        (3500.0, Vec3::new(0.4, 1.0, 0.3)),
-        (1200.0, Vec3::new(-0.6, 0.3, -0.5)),
-    ] {
+    for lamp in &STAGE_LIGHT.lamps {
+        let toward = crate::sky::toward_light(lamp.elevation_deg.0.0, lamp.azimuth_deg.0.0);
         commands.spawn((
             DirectionalLight {
-                illuminance,
+                illuminance: lamp.lux.0.0,
                 shadow_maps_enabled: false,
                 ..default()
             },

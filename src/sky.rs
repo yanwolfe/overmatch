@@ -11,6 +11,7 @@
 
 use std::{
     f32::consts::{PI, TAU},
+    num::NonZeroU8,
     path::Path,
     sync::{Arc, LazyLock, Mutex},
 };
@@ -29,7 +30,8 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::ShaderCacheError;
 use serde::Deserialize;
 
-use crate::checked::Positive;
+use crate::assets::require_text;
+use crate::checked::{Finite, Positive, Share, Tint};
 use crate::curve::{self, CURVE};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::render_policy::{CameraProfile, LightProfile};
@@ -118,8 +120,8 @@ impl Sky {
     /// casting is the caller's call — the overlay light must not cast.
     pub(crate) fn sun_light(self) -> DirectionalLight {
         DirectionalLight {
-            color: Color::srgb_from_array(self.0.look.sun_srgb.0),
-            illuminance: self.0.look.sun_illuminance_lux.0,
+            color: self.0.look.sun_colour(),
+            illuminance: self.0.look.sun_illuminance_lux.0.0,
             shadow_normal_bias: SUN_SHADOW_NORMAL_BIAS,
             ..default()
         }
@@ -129,7 +131,7 @@ impl Sky {
     /// camera, not around the light's position — so the authored stand-off is purely so the entity reads
     /// sensibly in debug views.
     pub(crate) fn sun_transform(self) -> Transform {
-        Transform::from_translation(self.toward_sun() * self.0.look.sun_debug_distance_m.0)
+        Transform::from_translation(self.toward_sun() * self.0.look.sun_debug_distance_m.0.0)
             .looking_at(Vec3::ZERO, Vec3::Y)
     }
 
@@ -151,7 +153,7 @@ impl Sky {
             Name::new("Sky light filter"),
             GeneratedEnvironmentMapLight {
                 environment_map: source,
-                intensity: self.0.look.sky_intensity_cd_m2.0,
+                intensity: self.0.look.sky_intensity_cd_m2.0.0,
                 ..default()
             },
         )
@@ -162,7 +164,7 @@ impl Sky {
     fn skybox(self, picture: Handle<Image>) -> Skybox {
         Skybox {
             image: Some(picture),
-            brightness: self.0.look.sky_intensity_cd_m2.0,
+            brightness: self.0.look.sky_intensity_cd_m2.0.0,
             rotation: Quat::IDENTITY,
         }
     }
@@ -204,37 +206,37 @@ struct Lighting {
     /// Sun elevation above the horizon, degrees. A low one shows relief: at a grazing angle a normal-mapped
     /// bump swings from lit to self-shadowed across centimetres, where a high sun lights every ripple alike.
     /// Its long shadows are also cover and a range cue.
-    sun_elevation_deg: Sourced<f32>,
+    sun_elevation_deg: Sourced<Positive>,
     /// Sun azimuth, degrees from +X toward +Z.
-    sun_azimuth_deg: Sourced<f32>,
+    sun_azimuth_deg: Sourced<Finite>,
     /// The sun's light on a face turned to it, lux, before its colour takes its share: each channel keeps
     /// that of `sun_srgb`.
-    sun_illuminance_lux: Sourced<f32>,
+    sun_illuminance_lux: Sourced<Positive>,
     /// Sun colour. A strongly orange key would tint the albedo readings the gunner uses to tell surfaces
     /// apart.
-    sun_srgb: Sourced<[f32; 3]>,
+    sun_srgb: Sourced<[Share; 3]>,
     /// The sky's luminance where a colour below is 1, cd/m². Its light fills the shadows, and gives metals
     /// something to reflect: a fully metallic surface has no diffuse response.
-    sky_intensity_cd_m2: Sourced<f32>,
-    sun_debug_distance_m: Sourced<f32>,
-    zenith_linear: Sourced<[f32; 3]>,
-    haze_linear: Sourced<[f32; 3]>,
-    glow_linear: Sourced<[f32; 3]>,
-    ground_linear: Sourced<[f32; 3]>,
-    glow_exponent: Sourced<i32>,
-    glow_strength: Sourced<f32>,
+    sky_intensity_cd_m2: Sourced<Positive>,
+    sun_debug_distance_m: Sourced<Positive>,
+    zenith_linear: Sourced<Tint>,
+    haze_linear: Sourced<Tint>,
+    glow_linear: Sourced<Tint>,
+    ground_linear: Sourced<Tint>,
+    glow_exponent: Sourced<NonZeroU8>,
+    glow_strength: Sourced<Share>,
     /// How bright the battlefield's light is drawn: an exposure value at ISO 100, one stop darker for
     /// each one more.
-    exposure_ev100: Sourced<f32>,
+    exposure_ev100: Sourced<Finite>,
     /// How many stops of the curve one stop of that light becomes, from middle grey ([`curve::contrast`]).
     contrast: Sourced<Positive>,
     /// How far off haze leaves land a twentieth of its contrast, the least an eye tells apart.
-    visibility_m: Sourced<f32>,
+    visibility_m: Sourced<Positive>,
     /// How wet the ground is, 0 dry to 1 soaked: what the weather before the match left in it. Rain in
     /// the match would be a value of its own.
-    ground_wetness: Sourced<f32>,
+    ground_wetness: Sourced<Share>,
     /// How much of the winter's snow is left, 0..=1.
-    snow_left: Sourced<f32>,
+    snow_left: Sourced<Share>,
 }
 
 /// What a view lays its light on the screen with.
@@ -246,12 +248,7 @@ type Exposed = (
 
 impl Lighting {
     fn load(path: &Path) -> Self {
-        let text = std::fs::read_to_string(path).unwrap_or_else(|error| {
-            panic!(
-                "{}: sky: {error}; restore the file, or take its name off the map's skies.ron",
-                path.display()
-            )
-        });
+        let text = require_text(path, "restore it, or take its name off the map's skies.ron");
         Self::parse(&path.display().to_string(), &text).unwrap_or_else(|error| {
             panic!("{error}; sky: author every required field with valid values and provenance")
         })
@@ -259,74 +256,23 @@ impl Lighting {
 
     fn parse(file: &str, text: &str) -> Result<Self, String> {
         let data: Self = from_shipped_str(file, text)?;
-        let refuse = |field: &str, fix: &str| format!("{file}: {field}: {fix}");
-        if !data.sun_elevation_deg.0.is_finite()
-            || !(0.0..90.0).contains(&data.sun_elevation_deg.0)
-            || data.sun_elevation_deg.0 == 0.0
-        {
-            return Err(refuse(
+        let refuse = |field: &str, fix: &str| Err(format!("{file}: {field}: {fix}"));
+        if data.sun_elevation_deg.0.0 >= 90.0 {
+            return refuse(
                 "sun_elevation_deg",
-                "author a finite elevation strictly between the horizon and the zenith",
-            ));
+                "author an elevation under the zenith's 90",
+            );
         }
-        if !data.sun_azimuth_deg.0.is_finite() {
-            return Err(refuse(
-                "sun_azimuth_deg",
-                "author a finite bearing in degrees",
-            ));
-        }
-        if !data.exposure_ev100.0.is_finite() {
-            return Err(refuse("exposure_ev100", "author a finite exposure value"));
-        }
-        for (field, value) in [
-            ("sun_illuminance_lux", data.sun_illuminance_lux.0),
-            ("sky_intensity_cd_m2", data.sky_intensity_cd_m2.0),
-            ("sun_debug_distance_m", data.sun_debug_distance_m.0),
-            ("visibility_m", data.visibility_m.0),
-        ] {
-            if !value.is_finite() || value <= 0.0 {
-                return Err(refuse(field, "author a finite positive magnitude"));
-            }
-        }
-        if data.glow_exponent.0 <= 0 {
-            return Err(refuse("glow_exponent", "author a positive lobe exponent"));
-        }
-        for (field, share) in [
-            ("glow_strength", data.glow_strength.0),
-            ("ground_wetness", data.ground_wetness.0),
-            ("snow_left", data.snow_left.0),
-        ] {
-            if !(0.0..=1.0).contains(&share) {
-                return Err(refuse(field, "author a share in [0, 1]"));
-            }
-        }
-        for (field, channels) in [
-            ("sun_srgb", data.sun_srgb.0),
-            ("zenith_linear", data.zenith_linear.0),
-            ("haze_linear", data.haze_linear.0),
-            ("glow_linear", data.glow_linear.0),
-            ("ground_linear", data.ground_linear.0),
-        ] {
-            if channels
-                .iter()
-                .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
-            {
-                return Err(refuse(field, "author finite channels in [0, 1]"));
-            }
-        }
-        if data.sun_srgb.0 == [0.0; 3] {
-            return Err(refuse(
-                "sun_srgb",
-                "author a colour; a black sun gives no light",
-            ));
+        if data.sun_srgb.0.iter().all(|channel| channel.0 == 0.0) {
+            return refuse("sun_srgb", "author a colour; a black sun gives no light");
         }
         // Bevy leaves the grading out of a last pass that has none, which is a pipeline of its own: a match
         // that came to it from another sky would build it in play.
         if data.contrast.0.0 == 1.0 {
-            return Err(refuse(
+            return refuse(
                 "contrast",
                 "author any other than exactly 1, which draws with another pipeline",
-            ));
+            );
         }
         Ok(data)
     }
@@ -337,8 +283,8 @@ impl Lighting {
     fn admitted(self, name: &'static str) -> Admitted {
         let elevation_deg = crate::dev_capture::plan()
             .and_then(|plan| plan.scene.sun_elevation_deg)
-            .unwrap_or(self.sun_elevation_deg.0);
-        let toward_sun = sun_direction(elevation_deg, self.sun_azimuth_deg.0);
+            .unwrap_or(self.sun_elevation_deg.0.0);
+        let toward_sun = toward_light(elevation_deg, self.sun_azimuth_deg.0.0);
         Admitted {
             name,
             toward_sun,
@@ -347,9 +293,13 @@ impl Lighting {
         }
     }
 
+    fn sun_colour(&self) -> Color {
+        Color::srgb_from_array(self.sun_srgb.0.map(|channel| channel.0))
+    }
+
     fn exposure(&self) -> Exposure {
         Exposure {
-            ev100: self.exposure_ev100.0,
+            ev100: self.exposure_ev100.0.0,
         }
     }
 
@@ -387,16 +337,14 @@ impl Lighting {
                 sky += up * sky_radiance(self, toward_sun, from, Bake::Light);
             }
         }
-        let sky = sky * self.sky_intensity_cd_m2.0 * TAU / (RINGS * BEARINGS) as f32;
-        let sun = Color::srgb_from_array(self.sun_srgb.0)
-            .to_linear()
-            .to_vec3();
+        let sky = sky * self.sky_intensity_cd_m2.0.0 * TAU / (RINGS * BEARINGS) as f32;
+        let sun = self.sun_colour().to_linear().to_vec3();
         LandLight {
             toward_sun,
-            sun: sun * self.sun_illuminance_lux.0,
+            sun: sun * self.sun_illuminance_lux.0.0,
             sky,
-            haze: Vec3::from_array(self.haze_linear.0) * self.sky_intensity_cd_m2.0,
-            visibility_m: self.visibility_m.0,
+            haze: self.haze_linear.0.0 * self.sky_intensity_cd_m2.0.0,
+            visibility_m: self.visibility_m.0.0,
         }
     }
 
@@ -404,20 +352,20 @@ impl Lighting {
     /// the sun, exposure included: Bevy exposes a skybox, and takes a fog's colour as it is. It has no
     /// glow toward the sun, for which Bevy would read the sun's shadow again in every pixel.
     fn haze(&self) -> DistanceFog {
-        let drawn = self.sky_intensity_cd_m2.0 * self.exposure().exposure();
-        let [red, green, blue] = self.haze_linear.0.map(|channel| channel * drawn);
+        let drawn = self.sky_intensity_cd_m2.0.0 * self.exposure().exposure();
+        let [red, green, blue] = (self.haze_linear.0.0 * drawn).to_array();
         DistanceFog {
             color: Color::linear_rgb(red, green, blue),
             directional_light_color: Color::NONE,
-            falloff: FogFalloff::from_visibility(self.visibility_m.0),
+            falloff: FogFalloff::from_visibility(self.visibility_m.0.0),
             ..default()
         }
     }
 
     fn ground_weather(&self) -> GroundWeather {
         GroundWeather {
-            wetness: self.ground_wetness.0,
-            snow_left: self.snow_left.0,
+            wetness: self.ground_wetness.0.0,
+            snow_left: self.snow_left.0.0,
         }
     }
 }
@@ -534,9 +482,9 @@ pub(crate) fn sun_angular_radius_rad() -> f32 {
     SUN.sun_angular_radius_rad.0
 }
 
-/// The one place that turns a sun's two angles, degrees, into a unit vector toward it: elevation
-/// above the horizon, azimuth from +X toward +Z.
-fn sun_direction(elevation_deg: f32, azimuth_deg: f32) -> Vec3 {
+/// The unit vector toward a sun or a lamp from its two angles, degrees: elevation above the horizon,
+/// azimuth from +X toward +Z.
+pub(crate) fn toward_light(elevation_deg: f32, azimuth_deg: f32) -> Vec3 {
     let (sin_elevation, cos_elevation) = elevation_deg.to_radians().sin_cos();
     let (sin_azimuth, cos_azimuth) = azimuth_deg.to_radians().sin_cos();
     Vec3::new(
@@ -582,10 +530,10 @@ impl Bake {
 /// underside of a hull and the lower run of track darker than their tops (a uniform environment
 /// would flatten them exactly the way ambient light does).
 fn sky_radiance(look: &Lighting, toward_sun: Vec3, dir: Vec3, bake: Bake) -> Vec3 {
-    let zenith = Vec3::from_array(look.zenith_linear.0);
-    let haze = Vec3::from_array(look.haze_linear.0);
-    let glow = Vec3::from_array(look.glow_linear.0);
-    let ground = Vec3::from_array(look.ground_linear.0);
+    let zenith = look.zenith_linear.0.0;
+    let haze = look.haze_linear.0.0;
+    let glow = look.glow_linear.0.0;
+    let ground = look.ground_linear.0.0;
 
     let sky = |up: f32| {
         // `sqrt` hugs the gradient to the horizon, where a real low-sun sky keeps its warmth.
@@ -597,7 +545,7 @@ fn sky_radiance(look: &Lighting, toward_sun: Vec3, dir: Vec3, bake: Bake) -> Vec
         let toward = dir.xz().normalize_or_zero().dot(sun_xz).max(0.0);
         base.lerp(
             glow,
-            toward.powi(look.glow_exponent.0) * (1.0 - t) * look.glow_strength.0,
+            toward.powi(i32::from(look.glow_exponent.0.get())) * (1.0 - t) * look.glow_strength.0.0,
         )
     };
     let up = dir.y.clamp(-1.0, 1.0);
@@ -1016,6 +964,13 @@ mod tests {
     snow_left: (0.5, Fixture("a thaw")),
 )"#;
 
+    /// [`SKY`], and the way to its sun.
+    fn look() -> (Lighting, Vec3) {
+        let look: Lighting = ron::from_str(SKY).unwrap();
+        let toward = toward_light(look.sun_elevation_deg.0.0, look.sun_azimuth_deg.0.0);
+        (look, toward)
+    }
+
     /// Client startup requires readable, admitted sky data; every refusal names its file,
     /// field and repair so a map author can correct it before play.
     #[test]
@@ -1025,7 +980,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sky.ron");
         for (text, field, fix) in [
-            (None, "sky:", "skies.ron"),
+            (None, "sky.ron: ", "skies.ron"),
             (Some("()"), "sun_elevation_deg", "author"),
             (Some("("), "sky:", "author"),
         ] {
@@ -1045,7 +1000,8 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// The world refuses malformed authored light before startup, including test-only provenance.
+    /// The world refuses malformed authored light before startup, including test-only provenance. What a
+    /// number's own type refuses is [`crate::checked`]'s.
     #[test]
     fn lighting_is_required_and_checked_before_play() {
         let admissible = SKY.replace("Fixture(", "Taste(");
@@ -1057,20 +1013,8 @@ mod tests {
         }
         for (field, value) in [
             ("sun_elevation_deg", "90.0"),
-            ("sun_azimuth_deg", "NaN"),
-            ("sun_illuminance_lux", "0.0"),
-            ("sun_debug_distance_m", "0.0"),
-            ("sky_intensity_cd_m2", "0.0"),
-            ("glow_exponent", "0"),
-            ("glow_strength", "2.0"),
-            ("sun_srgb", "(2.0, 0.0, 0.0)"),
             ("sun_srgb", "(0.0, 0.0, 0.0)"),
-            ("exposure_ev100", "NaN"),
             ("contrast", "1.0"),
-            ("visibility_m", "0.0"),
-            ("ground_wetness", "1.1"),
-            ("ground_wetness", "NaN"),
-            ("snow_left", "-0.1"),
         ] {
             let text = admissible
                 .lines()
@@ -1141,8 +1085,7 @@ mod tests {
     /// bake keeps the ground's bounce there. FIXTURE DATA: the sampled azimuths and depressions.
     #[test]
     fn the_drawn_sky_below_the_horizon_is_the_horizon() {
-        let look: Lighting = ron::from_str(SKY).unwrap();
-        let toward = sun_direction(look.sun_elevation_deg.0, look.sun_azimuth_deg.0);
+        let (look, toward) = look();
         for azimuth_deg in [0.0_f32, 45.0, 200.0] {
             let (sin, cos) = azimuth_deg.to_radians().sin_cos();
             let horizon = sky_radiance(&look, toward, Vec3::new(cos, 0.0, sin), Bake::Drawn);
@@ -1164,12 +1107,11 @@ mod tests {
     /// forgotten, or laid on twice.
     #[test]
     fn haze_ends_in_the_drawn_horizon() {
-        let look: Lighting = ron::from_str(SKY).unwrap();
-        let toward = sun_direction(look.sun_elevation_deg.0, look.sun_azimuth_deg.0);
+        let (look, toward) = look();
         let away = Vec3::new(-toward.x, 0.0, -toward.z).normalize();
         // As Bevy draws a skybox: its brightness times the view's exposure.
         let horizon = sky_radiance(&look, toward, away, Bake::Drawn)
-            * look.sky_intensity_cd_m2.0
+            * look.sky_intensity_cd_m2.0.0
             * look.exposure().exposure();
         let haze = look.haze();
         let colour = haze.color.to_linear();
@@ -1178,7 +1120,7 @@ mod tests {
         let FogFalloff::Exponential { density } = haze.falloff else {
             panic!("haze thins what lies behind it by the same share every metre");
         };
-        let kept = (-density * look.visibility_m.0).exp();
+        let kept = (-density * look.visibility_m.0.0).exp();
         assert!((kept - 0.05).abs() < 1e-4, "{kept} of the contrast is left");
     }
 
@@ -1187,8 +1129,7 @@ mod tests {
     /// thins it by another share a metre.
     #[test]
     fn land_in_a_mirror_pales_as_drawn_land_does() {
-        let look: Lighting = ron::from_str(SKY).unwrap();
-        let toward = sun_direction(look.sun_elevation_deg.0, look.sun_azimuth_deg.0);
+        let (look, toward) = look();
         let haze = look.haze();
         let FogFalloff::Exponential { density } = haze.falloff else {
             panic!("haze thins what lies behind it by the same share every metre");
@@ -1246,7 +1187,7 @@ mod tests {
             .get::<Skybox>(commander)
             .expect("the commander view draws the sky");
         let look = &Sky::default().0.look;
-        assert_eq!(drawn.brightness, look.sky_intensity_cd_m2.0);
+        assert_eq!(drawn.brightness, look.sky_intensity_cd_m2.0.0);
         for view in [sandbox, lesson] {
             let skybox = world
                 .get::<Skybox>(view)
@@ -1264,8 +1205,8 @@ mod tests {
     /// none.
     #[test]
     fn a_battlefield_view_is_exposed_as_its_map_says_and_the_garages_keeps_its_own() {
-        let look: Lighting = ron::from_str(SKY).unwrap();
-        assert_eq!(look.exposure().ev100, look.exposure_ev100.0);
+        let (look, _) = look();
+        assert_eq!(look.exposure().ev100, look.exposure_ev100.0.0);
 
         // Fixture: no map's.
         let own = || {
@@ -1314,20 +1255,22 @@ mod tests {
     /// counted straight on or white.
     #[test]
     fn level_ground_is_lit_by_the_files_sun_and_sky() {
-        let look: Lighting = ron::from_str(SKY).unwrap();
-        let toward = sun_direction(look.sun_elevation_deg.0, look.sun_azimuth_deg.0);
+        let (look, toward) = look();
         let light = look.land(toward).on_level_ground();
 
-        let [zenith, haze, glow] =
-            [look.zenith_linear.0, look.haze_linear.0, look.glow_linear.0].map(Vec3::from_array);
+        let [zenith, haze, glow] = [
+            look.zenith_linear.0.0,
+            look.haze_linear.0.0,
+            look.glow_linear.0.0,
+        ];
         // DERIVED: the integral of `sky_radiance` over the upper half, by the sine of its height. With t the
         // root of that sine, the sine by 1 - t comes to 1/10, by t to 2/5, by (1 - t)² to 1/30 and by
         // t (1 - t) to 1/15; the sun's half of a sixth power of the cosine to 5π/16.
-        let glow = (glow / 10.0 - haze / 30.0 - zenith / 15.0) * look.glow_strength.0;
+        let glow = (glow / 10.0 - haze / 30.0 - zenith / 15.0) * look.glow_strength.0.0;
         let sky = TAU * (haze / 10.0 + zenith * 0.4) + glow * TAU * 5.0 / 32.0;
         // DERIVED: half of sRGB is 0.2140 of the light.
         let sun = Vec3::new(1.0, 0.2140, 0.0) * 17.0_f32.to_radians().sin();
-        let expected = sun * look.sun_illuminance_lux.0 + sky * look.sky_intensity_cd_m2.0;
+        let expected = sun * look.sun_illuminance_lux.0.0 + sky * look.sky_intensity_cd_m2.0.0;
 
         let off = (light.colour * light.lux / expected - Vec3::ONE).abs();
         assert!(off.max_element() < 1e-3, "{light:?}, not {expected} lux");
@@ -1341,9 +1284,9 @@ mod tests {
     /// face-size test cannot see that. FIXTURE DATA: the bearings.
     #[test]
     fn the_light_bake_glows_on_the_suns_side() {
-        let look: Lighting = ron::from_str(SKY).unwrap();
+        let (look, _) = look();
         for bearing_deg in [30.0_f32, 235.0] {
-            let toward = sun_direction(look.sun_elevation_deg.0, bearing_deg);
+            let toward = toward_light(look.sun_elevation_deg.0.0, bearing_deg);
             let bake = bake_cubemap(&look, toward, Bake::Light);
             let brightest = (0..360)
                 .map(|degree| degree as f32)
@@ -1455,7 +1398,7 @@ mod tests {
         app.update();
         let old = run_filter(&mut app);
 
-        let look: Lighting = ron::from_str(SKY).unwrap();
+        let (look, _) = look();
         let sky = Sky(Box::leak(Box::new(look.admitted("fixture"))));
         lay(app.world_mut(), sky, sky.cube_maps());
         app.update();
@@ -1470,7 +1413,7 @@ mod tests {
         assert!(light.shadow_maps_enabled, "the sun still casts");
         let drawn = app.world().entity(view);
         let behind = drawn.get::<Skybox>().expect("the view draws the sky");
-        assert_eq!(behind.brightness, sky.0.look.sky_intensity_cd_m2.0);
+        assert_eq!(behind.brightness, sky.0.look.sky_intensity_cd_m2.0.0);
         let haze = drawn.get::<DistanceFog>().expect("the view has the haze");
         assert_eq!(haze.color, sky.0.look.haze().color);
         assert!(sky.0.look.exposes((
