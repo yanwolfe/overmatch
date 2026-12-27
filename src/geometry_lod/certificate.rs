@@ -11,6 +11,8 @@
 //! sha256 the certificate recorded is a panic in every build, naming the file. The certificate is
 //! the seam ADR-0033 §8 demanded: measurements paired with the wrong bytes are a claim about a
 //! surface that is not on screen, and the pairing is exactly what a staged publish can interrupt.
+//! The sim artifact's hash also carries the door's proof of the armour to a start, which does not
+//! repeat it (ADR-0035): [`CertifiedModel`], which only the check makes, is all a tank is read from.
 //!
 //! EACH SIDE FINGERPRINTS WHAT IT READS. The dedicated server opens only `<id>.sim.glb`, so it
 //! verifies `sim_glb_sha`; a client opens both artifacts and verifies both. [`TrioMember`] is that
@@ -195,11 +197,30 @@ fn validate(certificate: &Certificate, path: &Path) {
     }
 }
 
+/// A trio member on disk whose bytes its certificate names. [`verify_member`] alone makes one.
+pub(crate) struct CertifiedModel(PathBuf);
+
+impl CertifiedModel {
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// Tank `id`'s trio member, held to its own certificate.
+pub(crate) fn certified(root: &Path, id: &str, member: TrioMember) -> CertifiedModel {
+    verify_member(&load(root, id), root, id, member)
+}
+
 /// Fingerprint one trio member against the certificate, or abort naming both.
 ///
 /// The whole file is hashed: the recorded sha is over the artifact's bytes as published, and a
 /// partial read certifies a prefix.
-pub(crate) fn verify_member(certificate: &Certificate, root: &Path, id: &str, member: TrioMember) {
+pub(crate) fn verify_member(
+    certificate: &Certificate,
+    root: &Path,
+    id: &str,
+    member: TrioMember,
+) -> CertifiedModel {
     let path = member_path(root, id, member);
     let measured = sha256_file(&path).unwrap_or_else(|err| {
         panic!(
@@ -219,6 +240,7 @@ pub(crate) fn verify_member(certificate: &Certificate, root: &Path, id: &str, me
         certificate_path(root, id).display(),
         rebuild_command(id),
     );
+    CertifiedModel(path)
 }
 
 /// [`sha256`] of a file, streamed — the artifacts run to tens of megabytes and never need to be

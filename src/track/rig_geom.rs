@@ -8,11 +8,10 @@
 //! either end. Tread radii and pin-to-face offsets are separate physical facts.
 //! `hard_stop_polyline` encloses the compressed outer shoe surface for rigid bottoming.
 
-use std::path::Path;
-
 use bevy::math::{Affine3A, Dir3, Vec2, Vec3};
 
 use crate::bake::TankBlueprint;
+use crate::geometry_lod::certificate::CertifiedModel;
 use crate::spec::RoadwheelSpec;
 use crate::tank::TrackSide;
 use crate::track::route::build_route;
@@ -390,12 +389,12 @@ pub(crate) fn road_wheel_reach(stations: &[RoadStation]) -> (f32, f32) {
 }
 
 impl RigGeom {
-    /// Measure both sides' running gear off the sim artifact `glb` as `blueprint`'s sheet declares
+    /// Measure both sides' running gear off the sim artifact `model` as `blueprint`'s sheet declares
     /// it, admitted for the sheet's own suspension, with the transmission and reflected belt
     /// inertia admitted on the measured radii.
     pub(crate) fn build(
         blueprint: &TankBlueprint,
-        glb: &Path,
+        model: &CertifiedModel,
     ) -> Result<
         (
             Self,
@@ -408,7 +407,7 @@ impl RigGeom {
         // The module's only file read. Mass supplies nominal ground pressure as well as readouts;
         // geometry still comes only from the sim artifact.
         let track = &blueprint.spec.track;
-        let model = DerivedModel::build(blueprint.spec.mass, &track.shoes, glb);
+        let model = DerivedModel::build(blueprint.spec.mass, &track.shoes, model.path());
         let teeth = track.sprocket.teeth;
         let gear = |side: Side| -> Result<_, RigFault> {
             // The sheet's field and node name for an end wheel, as every refusal quotes them.
@@ -1126,8 +1125,8 @@ pub(crate) fn rig_of(spec: crate::spec::TankSpec) -> RigGeom {
 
 /// The fixture kind's model.
 #[cfg(test)]
-fn fixture_model() -> std::path::PathBuf {
-    crate::geometry_lod::certificate::member_path(
+fn fixture_model() -> CertifiedModel {
+    crate::geometry_lod::certificate::certified(
         &crate::assets::asset_root(),
         crate::kind::fixture().id(),
         crate::geometry_lod::certificate::TrioMember::Sim,

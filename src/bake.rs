@@ -12,6 +12,7 @@ use bevy::prelude::*;
 use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
 use crate::ballistics::BallisticSurfaces;
+use crate::geometry_lod::certificate::CertifiedModel;
 use crate::kind::Kind;
 use crate::spec::{NodeReference, NodeRole, TankSpec};
 use crate::substances::{Matter, SubstanceRegistry};
@@ -200,6 +201,21 @@ pub(crate) struct PrimitiveSubstance {
 }
 
 impl MeshGeometry {
+    /// What of the index buffer is not whole triangles over the primitive's own vertices.
+    pub(crate) fn malformed_indices(&self) -> Option<String> {
+        let (indices, vertices) = (&self.indices, self.positions.len());
+        if indices.is_empty() || !indices.len().is_multiple_of(3) {
+            return Some(format!("{} indices", indices.len()));
+        }
+        let past: Vec<String> = (indices.iter().enumerate())
+            .filter(|&(_, &vertex)| vertex as usize >= vertices)
+            .map(|(at, vertex)| {
+                format!("triangle {} indexes vertex {vertex} of {vertices}", at / 3)
+            })
+            .collect();
+        first_of(&past)
+    }
+
     /// The name of every triangle's shell and corners, for §13.4 pairing: without them, coincident
     /// shells of one primitive and duplicate claims of one shell present the same three numbers to
     /// the collector.
@@ -582,7 +598,7 @@ pub(crate) fn manifold_gate(
 /// inside [`CERTIFIED_RANGE`]. All three are judged, so one report names every form defect at once.
 fn form_refusals(at: &impl Fn() -> Subject, primitive: &MeshGeometry, scale: Vec3) -> Vec<Finding> {
     let mut findings: Vec<Finding> = Vec::new();
-    if let Some(evidence) = malformed_indices(&primitive.indices, primitive.positions.len()) {
+    if let Some(evidence) = primitive.malformed_indices() {
         findings.push(Finding::new(
             &L2_PRIMITIVE_FORM,
             at(),
@@ -648,18 +664,6 @@ fn weld(positions: &[[f32; 3]]) -> (Vec<u32>, Vec<[f32; 3]>) {
         welded.push(id);
     }
     (welded, points)
-}
-
-/// What of an index buffer is not whole triangles over `vertices` vertices.
-fn malformed_indices(indices: &[u32], vertices: usize) -> Option<String> {
-    if indices.is_empty() || !indices.len().is_multiple_of(3) {
-        return Some(format!("{} indices", indices.len()));
-    }
-    let past: Vec<String> = (indices.iter().enumerate())
-        .filter(|&(_, &vertex)| vertex as usize >= vertices)
-        .map(|(at, vertex)| format!("triangle {} indexes vertex {vertex} of {vertices}", at / 3))
-        .collect();
-    first_of(&past)
 }
 
 /// Refused unless every triangle encloses area. Zero area is repeated welded ids, or distinct
@@ -848,38 +852,68 @@ impl TankAsset {
     }
 }
 
-/// Who answers for the shells of a model's armour.
-#[derive(Clone, Copy, PartialEq)]
-enum Shells {
-    /// The certificate that names the model's bytes: a start.
-    Certified,
-    /// [`manifold_gate`], while the model is read: the asset door.
-    ToProve,
+/// A model to read, by who answers for its armour's buffers ([`manifold_gate`]).
+#[derive(Clone, Copy)]
+enum Model<'a> {
+    /// The certificate that names its bytes: a start.
+    Certified(&'a CertifiedModel),
+    /// The gate, while the model is read: the asset door, whose verdict a certificate rests on.
+    ToProve(&'a Path),
+}
+
+impl Model<'_> {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Certified(model) => model.path(),
+            Self::ToProve(path) => path,
+        }
+    }
 }
 
 /// Read the certified model of a spec/model pair under every `L2.*` law but [`manifold_gate`]'s, or
 /// return deterministic, ordered refusals.
 pub(crate) fn read_asset(
-    glb: &Path,
+    model: &CertifiedModel,
     spec_ron: &str,
     registry: &SubstanceRegistry,
 ) -> Result<TankAsset, Vec<Finding>> {
-    read_model(glb, parse_sheet(glb, spec_ron)?, registry)
+    read_model(model, parse_sheet(model.path(), spec_ron)?, registry)
 }
 
 /// [`read_asset`] for a sheet already parsed.
 pub(crate) fn read_model(
-    glb: &Path,
+    model: &CertifiedModel,
     spec: TankSpec,
     registry: &SubstanceRegistry,
 ) -> Result<TankAsset, Vec<Finding>> {
-    let transmission = admit_sheet(&spec, glb)?;
-    let (geometry, _) = capture_tank_geometry(glb, &spec, registry, Shells::Certified)?;
-    Ok(TankAsset {
+    admit_and_capture(Model::Certified(model), spec, registry).map(|(asset, _)| asset)
+}
+
+/// [`read_asset`] for a model no certificate answers for, under every `L2.*` law. Beside the asset,
+/// what the report tells the author of a pair that passed.
+fn prove_asset(
+    glb: &Path,
+    spec_ron: &str,
+    registry: &SubstanceRegistry,
+) -> Result<(TankAsset, Vec<Finding>), Vec<Finding>> {
+    admit_and_capture(Model::ToProve(glb), parse_sheet(glb, spec_ron)?, registry)
+}
+
+/// The one way to the capture. The sheet is admitted first, because the capture takes the nodes each
+/// list declares to be distinct: one declared twice would become two parts of the tank.
+fn admit_and_capture(
+    model: Model,
+    spec: TankSpec,
+    registry: &SubstanceRegistry,
+) -> Result<(TankAsset, Vec<Finding>), Vec<Finding>> {
+    let transmission = admit_sheet(&spec, model.path())?;
+    let (geometry, notes) = capture_tank_geometry(model, &spec, registry)?;
+    let asset = TankAsset {
         spec,
         geometry,
         transmission,
-    })
+    };
+    Ok((asset, notes))
 }
 
 fn parse_sheet(glb: &Path, spec_ron: &str) -> Result<TankSpec, Vec<Finding>> {
@@ -962,11 +996,7 @@ fn verify_asset_in_policy(glb: &Path, registry: Option<&Path>) -> Vec<Finding> {
             )];
         }
     };
-    let read = parse_sheet(glb, &spec_ron).and_then(|spec| {
-        admit_sheet(&spec, glb)?;
-        capture_tank_geometry(glb, &spec, &registry, Shells::ToProve)
-    });
-    match read {
+    match prove_asset(glb, &spec_ron, &registry) {
         Ok((_, notes)) => notes,
         Err(findings) => findings,
     }
@@ -1049,11 +1079,11 @@ fn admit_sheet(spec: &TankSpec, path: &Path) -> Result<TransmissionParams, Vec<F
 /// for both runtime and offline compilation. Beside it, what the report tells the author of a pair
 /// that passed.
 fn capture_tank_geometry(
-    path: &Path,
+    model: Model,
     spec: &TankSpec,
     registry: &SubstanceRegistry,
-    shells: Shells,
 ) -> Result<(TankGeometry, Vec<Finding>), Vec<Finding>> {
+    let path = model.path();
     let refused = |evidence: String, repair: &str| {
         vec![Finding::new(
             &L2_DOCUMENT,
@@ -1097,7 +1127,7 @@ fn capture_tank_geometry(
 
     let capture = MeshCapture {
         registry,
-        shells,
+        prove: matches!(model, Model::ToProve(_)),
         declared_colliders: &declared_colliders,
         declared_armour: &declared_armour,
         buffers: &buffers,
@@ -1427,11 +1457,11 @@ fn collider_substances(spec: &TankSpec, registry: &SubstanceRegistry) -> Vec<Fin
         .collect()
 }
 
-/// Capture inputs: the substance registry ([`classify`]), who answers for the shells, declared
-/// proxies/armour and resolved buffers.
+/// Capture inputs: the substance registry ([`classify`]), whether the armour's buffers are still to
+/// [prove](manifold_gate), declared proxies/armour and resolved buffers.
 struct MeshCapture<'a> {
     registry: &'a SubstanceRegistry,
-    shells: Shells,
+    prove: bool,
     declared_colliders: &'a HashSet<&'a str>,
     declared_armour: &'a HashSet<&'a str>,
     buffers: &'a [Vec<u8>],
@@ -1567,7 +1597,7 @@ impl MeshCapture<'_> {
                 substance,
                 colliders: ColliderCache::default(),
             };
-            if self.shells == Shells::ToProve
+            if self.prove
                 && geometry.substance.is_some()
                 && let Err(refusals) = manifold_gate(name, index, &geometry, root_scale)
             {
@@ -1920,7 +1950,7 @@ fn transform_bits_eq(a: &Transform, b: &Transform) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry_lod::certificate::{TrioMember, member_path};
+    use crate::geometry_lod::certificate::{TrioMember, certified};
     use fixture::{CLOSED, Node, Primitive, boxed, pierced, solid};
 
     /// A registry substance, and a material made of none. Which two does not matter.
@@ -2017,16 +2047,16 @@ mod tests {
              max_length: (0.5, Fixture(\"fixture\"))), bore_length: (1.0,",
         );
         let asset = fixture::write("deck", &nodes, &sheet);
-        let certify = |sheet: &str| read_asset(&asset.glb, sheet, &SubstanceRegistry::shipped());
-        let report = render(&certify(&sheet).err().expect("the rod does not bend"));
+        let read = |sheet: &str| prove_asset(&asset.glb, sheet, &SubstanceRegistry::shipped());
+        let report = render(&read(&sheet).err().expect("the rod does not bend"));
         assert!(
             report.contains("`Rod`") && report.contains("flexible"),
             "{report}"
         );
 
-        let certified = certify(&sheet.replace("flexible: []", "flexible: [\"Rod\"]"))
+        let (bends, _) = read(&sheet.replace("flexible: []", "flexible: [\"Rod\"]"))
             .unwrap_or_else(|findings| panic!("{}", render(&findings)));
-        let stop = (certified.geometry.deck_stop.as_ref()).expect("the gun has a barrel");
+        let stop = (bends.geometry.deck_stop.as_ref()).expect("the gun has a barrel");
 
         // The corner of the square barrel meets the box's near edge, 1.5 m out.
         let corner = 0.02_f32.sqrt();
@@ -2045,10 +2075,10 @@ mod tests {
     fn assembly_root_does_not_follow_optics() {
         let (nodes, sheet) = sound_vehicle();
         let asset = fixture::write("assembly-root", &nodes, &sheet);
-        let mut spec: TankSpec = ron::from_str(&sheet).unwrap();
-        let geometry = read_model(&asset.glb, spec.clone(), &SubstanceRegistry::shipped())
-            .unwrap()
-            .geometry;
+        let (asset, _) = prove_asset(&asset.glb, &sheet, &SubstanceRegistry::shipped()).unwrap();
+        let TankAsset {
+            mut spec, geometry, ..
+        } = asset;
         let expected = geometry.by_name["Hull"];
         assert_eq!(
             geometry.by_name.get(&spec.turret.node).copied(),
@@ -2073,11 +2103,11 @@ mod tests {
         let (mut nodes, sheet) = two_part_turret();
         let asset = fixture::write("independent-sight", &nodes, &sheet);
         let registry = SubstanceRegistry::shipped();
-        let certified =
-            read_asset(&asset.glb, &sheet, &registry).expect("independent construction certifies");
-        let geometry = &certified.geometry;
+        let (independent, _) = prove_asset(&asset.glb, &sheet, &registry)
+            .expect("the door passes an independent sight");
+        let geometry = &independent.geometry;
         assert_eq!(
-            geometry.by_name.get(&certified.spec.turret.node).copied(),
+            geometry.by_name.get(&independent.spec.turret.node).copied(),
             Some(geometry.by_name["Assembly"])
         );
         for (old, new, field) in [
@@ -2095,7 +2125,7 @@ mod tests {
             ),
         ] {
             let report = render(
-                &read_asset(&asset.glb, &sheet.replace(old, new), &registry)
+                &prove_asset(&asset.glb, &sheet.replace(old, new), &registry)
                     .err()
                     .expect("invalid rig sheet is refused"),
             );
@@ -2114,7 +2144,7 @@ mod tests {
         nodes[index].parent = Some("Hull".into());
         let asset = fixture::write("unrelated-sight", &nodes, &unrelated);
         let report = render(
-            &read_asset(&asset.glb, &unrelated, &registry)
+            &prove_asset(&asset.glb, &unrelated, &registry)
                 .err()
                 .expect("yaw must turn its declared sight"),
         );
@@ -2419,10 +2449,10 @@ mod tests {
         for kind in crate::kind::shipped_kinds() {
             let id = kind.id();
             let walked = |member: TrioMember| {
-                let path = member_path(&root, id, member);
-                let asset = read_model(&path, kind.sheet().clone(), &registry);
+                let model = certified(&root, id, member);
+                let asset = read_model(&model, kind.sheet().clone(), &registry);
                 let asset = asset.unwrap_or_else(|findings| {
-                    panic!("{} extracts: {}", path.display(), render(&findings))
+                    panic!("{} extracts: {}", model.path().display(), render(&findings))
                 });
                 fingerprint(&asset.geometry)
             };
@@ -2447,9 +2477,8 @@ mod tests {
     /// the assertions so they cannot impose a coordinate-origin restriction on future construction.
     #[test]
     fn every_shipped_asset_passes_the_consumer_contract() {
-        let mut shipped = fixture::shipped_assets();
-        for model in &shipped {
-            let findings = verify_asset(model, None);
+        for model in fixture::shipped_assets() {
+            let findings = verify_asset(&model, None);
             assert!(
                 !has_error(&findings),
                 "{}: {}",
@@ -2458,22 +2487,18 @@ mod tests {
             );
         }
         // Fixture: authored station frames may be at the model origin; mesh shape cannot establish
-        // axle alignment. Certification already checks every declared rigid frame's unit scale.
+        // axle alignment. The contract already checks every declared rigid frame's unit scale.
         let (nodes, spec) = sound_vehicle();
         let at_origin = fixture::write("origin-axles", &nodes, &spec);
-        let asset = read_asset(&at_origin.glb, &spec, &SubstanceRegistry::shipped())
-            .expect("the origin-axle fixture certifies");
-        assert!(asset.geometry.roadwheels.iter().all(|&(index, _)| {
-            asset.geometry.nodes[index].root_position.to_array() == [0.0; 3]
-        }));
-        shipped.push(at_origin.glb.clone());
-        for model in shipped {
-            let spec_ron =
-                std::fs::read_to_string(spec_ron_name(&model)).expect("the sheet is readable");
-            let asset = read_asset(&model, &spec_ron, &SubstanceRegistry::shipped())
-                .expect("the pair certifies");
-            let geometry = &asset.geometry;
-
+        let (at_origin, _) = prove_asset(&at_origin.glb, &spec, &SubstanceRegistry::shipped())
+            .expect("the door passes a vehicle with its axles at the origin");
+        let at_origin = &at_origin.geometry;
+        assert!(
+            (at_origin.roadwheels.iter())
+                .all(|&(index, _)| at_origin.nodes[index].root_position == Vec3::ZERO)
+        );
+        let shipped = crate::kind::shipped_kinds().map(|kind| kind.body().geometry());
+        for geometry in shipped.chain([at_origin]) {
             // Declared volumes carry usable armour; spawn follows name order, not glTF node order.
             let names: Vec<&str> = geometry
                 .ballistic_volumes
@@ -2510,13 +2535,10 @@ mod tests {
     /// keyed one from the walk, fails here; the march and the spawn rely on the two agreeing.
     #[test]
     fn the_bake_captures_exactly_the_declared_armour() {
-        let registry = SubstanceRegistry::shipped();
-        for model in fixture::shipped_assets() {
-            let spec_ron =
-                std::fs::read_to_string(spec_ron_name(&model)).expect("the sheet is readable");
-            let asset = read_asset(&model, &spec_ron, &registry).expect("the pair certifies");
-            let geometry = &asset.geometry;
-            let declared: BTreeSet<&str> = asset.spec.volumes.keys().map(String::as_str).collect();
+        for kind in crate::kind::shipped_kinds() {
+            let (id, geometry) = (kind.id(), kind.body().geometry());
+            let declared: BTreeSet<&str> =
+                kind.sheet().volumes.keys().map(String::as_str).collect();
             let volumes: BTreeSet<&str> = geometry
                 .ballistic_volumes
                 .iter()
@@ -2528,18 +2550,11 @@ mod tests {
                 .filter(|node| node.is_ballistic())
                 .map(|node| node.name.as_str())
                 .collect();
+            assert_eq!(volumes, declared, "{id}: volumes differ from the sheet");
             assert_eq!(
-                volumes,
-                declared,
-                "{}: volumes differ from the sheet",
-                model.display()
-            );
-            assert_eq!(
-                captured,
-                declared,
-                "{}: substance primitives captured on a node the sheet does not declare, or none \
+                captured, declared,
+                "{id}: substance primitives captured on a node the sheet does not declare, or none \
                  on one it does",
-                model.display()
             );
         }
     }
@@ -2554,19 +2569,14 @@ mod tests {
     /// The loop is discovery: nothing here is one model's count, and a second tank adds no line.
     #[test]
     fn every_shipped_asset_is_a_tank_the_assembler_can_build() {
-        for model in fixture::shipped_assets() {
-            let spec_ron =
-                std::fs::read_to_string(spec_ron_name(&model)).expect("the sheet is readable");
-            let asset = read_asset(&model, &spec_ron, &SubstanceRegistry::shipped())
-                .expect("the pair certifies");
-            let geometry = &asset.geometry;
-            let named = |what: &str| format!("{}: `{what}`", model.display());
+        for kind in crate::kind::shipped_kinds() {
+            let (id, geometry) = (kind.id(), kind.body().geometry());
+            let named = |what: &str| format!("{id}: `{what}`");
 
             assert!(
                 !geometry.ballistic_volumes.is_empty(),
-                "{}: no node wears a registry substance — the material library link is broken, \
+                "{id}: no node wears a registry substance — the material library link is broken, \
                  and every plate on this vehicle is decor to the march",
-                model.display()
             );
             // The assembler resolves these by name and nothing declares them, so nothing else can
             // notice they are gone until a tank is spawned.
@@ -2805,8 +2815,7 @@ mod tests {
             1,
         );
         let asset = fixture::write("unvalidated-extraction", &nodes, &spec);
-        let parsed: TankSpec = ron::de::from_str(&spec).expect("it parses");
-        let findings = read_model(&asset.glb, parsed, &SubstanceRegistry::shipped())
+        let findings = prove_asset(&asset.glb, &spec, &SubstanceRegistry::shipped())
             .err()
             .expect("an invalid sheet is refused before its model is captured");
         assert_eq!(refusals(&findings), ["L2.SPEC"], "{}", render(&findings));
@@ -3155,9 +3164,9 @@ mod tests {
                 .holding(solid(decor, [0.0, 3.0, 0.0])),
         );
         let asset = fixture::write("undeclared-decor", &nodes, &spec);
-        let certified =
-            read_asset(&asset.glb, &spec, &registry).expect("an undeclared decor node certifies");
-        let geometry = &certified.geometry;
+        let (asset, _) =
+            prove_asset(&asset.glb, &spec, &registry).expect("the door passes undeclared decor");
+        let geometry = &asset.geometry;
         assert!(!geometry.is_ballistic("Decor"), "undeclared is no volume");
         let decor = &geometry.nodes[geometry.by_name["Decor"]];
         assert!(
@@ -3165,7 +3174,7 @@ mod tests {
             "an undeclared node's substance primitives are not captured"
         );
         assert!(geometry.is_ballistic("Plate"), "declared is a volume");
-        // The report the door prints, not the certified asset alone: the author reads it there.
+        // The report the door prints, not the asset alone: the author reads it there.
         let printed = verify("undeclared-decor-printed", &nodes, &spec);
         assert_eq!(refusals(&printed), ["L2.DECOR"], "{}", render(&printed));
         assert!(!has_error(&printed), "a list fails no build");
@@ -3201,9 +3210,9 @@ mod tests {
                 .child_of("Hull")
                 .holding(solid(material, [0.0, 0.0, 0.0]));
             let asset = fixture::write(&format!("look-{material}"), &nodes, &spec);
-            let geometry = read_asset(&asset.glb, &spec, &registry)
-                .unwrap_or_else(|findings| panic!("{}", render(&findings)))
-                .geometry;
+            let (asset, _) = prove_asset(&asset.glb, &spec, &registry)
+                .unwrap_or_else(|findings| panic!("{}", render(&findings)));
+            let geometry = asset.geometry;
             let plate = &geometry.nodes[geometry.by_name["Plate"]];
             let substance = plate.primitives[0].substance.as_ref();
             substance.expect("a volume wears a substance").clone()
