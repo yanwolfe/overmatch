@@ -2,8 +2,10 @@
 
 use std::sync::LazyLock;
 
+use bevy_seedling::prelude::SpatialBasicNode;
 use serde::Deserialize;
 
+use super::graph::placed;
 use super::output::RATE;
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::sight::SightMode;
@@ -104,6 +106,11 @@ pub(super) struct Spits {
 }
 
 impl EngineMix {
+    /// An engine, and the gearbox behind it, in the world.
+    pub(super) fn placed(&self) -> SpatialBasicNode {
+        placed(self.near_m.0, self.far_falls.0)
+    }
+
     /// The first number the law cannot take, and why. Its numbers are divided by, raised to powers
     /// and played, so each is above 0.
     fn refused(&self) -> Option<String> {
@@ -265,14 +272,14 @@ pub(super) struct SmallSpeakers {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Seats {
-    hatch: Sourced<Seat>,
+    outside: Sourced<Seat>,
     inside: Sourced<Seat>,
 }
 
 impl Seats {
     pub(super) fn of(&self, view: SightMode) -> &Seat {
         match view {
-            SightMode::ThirdPerson => &self.hatch.0,
+            SightMode::ThirdPerson => &self.outside.0,
             SightMode::Gunner => &self.inside.0,
         }
     }
@@ -317,6 +324,13 @@ impl Seat {
             ]
             .iter()
             .all(|(db, hz)| db.is_finite() && hz.is_finite() && *hz > 0.0)
+    }
+}
+
+impl GunMix {
+    /// A gun, and what is done at it, in the world.
+    pub(super) fn placed(&self) -> SpatialBasicNode {
+        placed(self.near_m.0, self.far_falls.0)
     }
 }
 
@@ -436,7 +450,7 @@ impl Mix {
             return Some(wrong);
         }
         for (seat, through) in [
-            ("hatch", &self.seats.hatch.0),
+            ("outside", &self.seats.outside.0),
             ("inside", &self.seats.inside.0),
         ] {
             if !through.lets_sound_through() {

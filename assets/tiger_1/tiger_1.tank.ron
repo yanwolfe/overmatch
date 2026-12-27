@@ -98,6 +98,7 @@ TankSpec(
                     exhaust: (
                         notes_hz: ((41.0, 80.0, 165.0), Unknown("no pipe measured; its length and the heat of the gas in it, or a recording of an HL210, would settle them")),
                         silenced: (true, Measured("D 656/21+ (February 1943), chassis part p. 75: silencers outside the hull")),
+                        nodes: ["Exhaust_Cap_L", "Exhaust_Cap_R"],
                     ),
                     torque_curve: ([(800.0, 1207.0), (2100.0, 1718.0), (2500.0, 1566.0), (3000.0, 1522.0)], Unknown("no HL210 torque figure read; a full-load curve would settle it. 650 PS at 3000 rpm makes the last point; the others are the HL230's curve times 650/700, the two engines' power at that speed. The 800 rpm point is a guess at 0.70 of the peak, held flat below it; tiger-transmission-data.md, HL210 torque curve")),
                     drag_fraction: (0.25, Unknown("HL210 motoring torque: inferred from motoring at 20-30% of rated torque mid-band; settled by a motoring curve")),
