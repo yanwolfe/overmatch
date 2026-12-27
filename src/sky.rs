@@ -523,8 +523,8 @@ impl Bake {
     }
 }
 
-/// The analytic sky as LINEAR radiance ratios in `0..1` toward world direction `dir`, under a sun
-/// toward `toward_sun`; the absolute level is `Lighting::sky_intensity_cd_m2`. The zenith's colour
+/// The analytic sky toward world direction `dir`, under a sun toward `toward_sun`: LINEAR radiance as a
+/// share of `Lighting::sky_intensity_cd_m2`, which may pass 1. The zenith's colour
 /// overhead, the haze's at the horizon, a broad glow on the sun's side, and the ground's dim bounce
 /// below — the ground half matters as much as the sky half, because it is what keeps the
 /// underside of a hull and the lower run of track darker than their tops (a uniform environment
@@ -754,17 +754,11 @@ fn expose_battlefield_views(
 
 /// Put the sky's haze between every battlefield view and what it draws. No setting thins it: haze is
 /// contrast, and contrast is how a tank is seen.
-///
-/// A frame-cost ablation (`SPIKE_ABLATE=fog`, `render_cost`) leaves every view without it.
 fn haze_battlefield_views(
     mut commands: Commands,
     sky: Res<Sky>,
-    ablate: Option<Res<crate::render_cost::Ablate>>,
     views: Query<(Entity, Option<&CameraProfile>, Has<DistanceFog>), With<Camera3d>>,
 ) {
-    if ablate.is_some_and(|ablate| ablate.fog) {
-        return;
-    }
     for (view, profile, hazed) in &views {
         if draws_battlefield(profile) && (!hazed || sky.is_changed()) {
             commands.entity(view).insert(sky.0.look.haze());
@@ -772,8 +766,8 @@ fn haze_battlefield_views(
     }
 }
 
-/// Whether every battlefield view has the sky's light and haze, or goes without one by ablation, and
-/// the sky's exposure and contrast; not before there is a view. Light and haze are in the key of every
+/// Whether every battlefield view has the sky's light, or goes without it by ablation, and its haze,
+/// exposure and contrast; not before there is a view. Light and haze are in the key of every
 /// pipeline the view draws with, and contrast and curve choose its last pass's, so the warm-up waits for
 /// them.
 pub(crate) fn settled(
@@ -789,15 +783,14 @@ pub(crate) fn settled(
         With<Camera3d>,
     >,
 ) -> bool {
-    let (unlit, clear) = ablate.map_or((false, false), |ablate| (ablate.env_light, ablate.fog));
+    let unlit = ablate.is_some_and(|ablate| ablate.env_light);
     let mut views = views
         .iter()
         .filter(|(profile, ..)| draws_battlefield(*profile))
         .peekable();
     views.peek().is_some()
-        && views.all(|(_, lit, hazed, exposed)| {
-            (lit || unlit) && (hazed || clear) && sky.0.look.exposes(exposed)
-        })
+        && views
+            .all(|(_, lit, hazed, exposed)| (lit || unlit) && hazed && sky.0.look.exposes(exposed))
 }
 
 /// Whether a 3-D view draws the battlefield: a battlefield profile, or none (the armour
@@ -809,19 +802,13 @@ fn draws_battlefield(profile: Option<&CameraProfile>) -> bool {
 /// Draw the sky behind every battlefield view that paints its own background ([`DrawnSky`]). A view
 /// that does not clear its target (the sandbox's overlay and UI cameras) composites over a lower
 /// view's picture, which a skybox would paint over.
-///
-/// A frame-cost ablation (`SPIKE_ABLATE=sky`, `render_cost`) leaves every view without it.
 fn draw_sky(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     sky: Res<Sky>,
     drawn: Option<Res<DrawnSky>>,
-    ablate: Option<Res<crate::render_cost::Ablate>>,
     views: Query<(Entity, &Camera, Option<&CameraProfile>, Option<&Skybox>), With<Camera3d>>,
 ) {
-    if ablate.is_some_and(|ablate| ablate.sky) {
-        return;
-    }
     let mut views = views
         .iter()
         .filter(|(_, camera, profile, _)| {
@@ -1445,7 +1432,7 @@ mod tests {
 
     /// The warm-up's rig waits for the light, the haze, the contrast and the curve: one drawn before them
     /// builds pipelines no match draws with, and leaves the match's own to it. A view that lights its own
-    /// stage is not waited for, and what is ablated never comes.
+    /// stage is not waited for, and light that is ablated never comes.
     #[test]
     fn the_sky_is_settled_once_every_battlefield_view_has_what_the_map_gives_it() {
         use crate::render_cost::Ablate;
@@ -1469,10 +1456,9 @@ mod tests {
         world.init_resource::<Ablate>();
         world.resource_mut::<Ablate>().env_light = true;
         assert!(!settled(&mut world), "no haze yet");
-        world.resource_mut::<Ablate>().fog = true;
-        assert!(settled(&mut world), "neither light nor haze is coming");
-        world.remove_resource::<Ablate>();
         world.entity_mut(view).insert(look.haze());
+        assert!(settled(&mut world), "no light is coming");
+        world.remove_resource::<Ablate>();
         assert!(!settled(&mut world), "no light yet");
         world
             .entity_mut(view)

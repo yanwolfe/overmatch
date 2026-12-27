@@ -216,8 +216,7 @@ sampled for: `(c.x, c.y, −c.z)` of the cube direction `c`, the inverse of Bevy
   (`src/render_policy.rs`): the battlefield and the kill cam lesson; and, as the environment light
   does, on a view with no profile (the armour sandbox's) when the view clears its own target. A
   view that does not clear composites over a lower one, which a skybox would paint over.
-  `sky::draw_sky` attaches it beside `sky::light_battlefield_views`, through their one predicate,
-  so `SPIKE_ABLATE=sky` and `env_light` remove each alone.
+  `sky::draw_sky` attaches it beside `sky::light_battlefield_views`, through their one predicate.
 - The pen cam inset keeps its own clear colour (`src/damage_cam/pen_cam/stage.rs:286`).
 
 **Brightness.** One number, `sky_intensity_cd_m2`: the `Skybox` brightness and the environment
@@ -303,9 +302,7 @@ on the shipped composition.
   - the shader is exercised by L3b's capture of the outland rim against the sky at three azimuths,
     pixel values reported MEASURED and judged by eye (visual-parity doctrine: pixels point, they do
     not gate).
-- Ablate keys `fog` (L2a) and `fog_scatter` (L2b) in `render_cost::Ablate`
-  (`src/render_cost.rs:104-121`). Their user is the frame-cost runner. Both are reported, MEASURED on
-  the M4.
+- What the haze (L2a) and its lobe (L2b) each cost is reported, MEASURED on the M4.
 
 **Visibility V.**
 - One row in each sky's file:
@@ -730,7 +727,7 @@ does not refuse it.
 | Sky data (V0 delivered) | the map's `view/sky/`, admitted at client first use; sun behind the window gate; server pack excludes `view/` | none | none |
 | Sky module (V1 delivered) | `src/sky.rs` owns admission, the sun, analytic bake and filter-once light; existing sky witnesses retain their assertions | none | none |
 | Sky light bake (L1a delivered) | `Bake`; the light bake evaluated in world orientation (`world_direction`), `Rgba16Float`; `sky_intensity_cd_m2 = 0` refused | none | none |
-| Drawn sky (L1b delivered) | `Bake::Drawn`, 512² cube view in world orientation, the horizon value below the horizon; `Skybox` on battlefield views that clear, at `sky_intensity_cd_m2`; ablate key `sky` | none | none |
+| Drawn sky (L1b delivered) | `Bake::Drawn`, 512² cube view in world orientation, the horizon value below the horizon; `Skybox` on battlefield views that clear, at `sky_intensity_cd_m2` | none | none |
 | Haze | Koschmieder fog; one unshadowed lobe for sky and fog | the 8 km default (playtest fork) | the fork's verdict |
 | Outland | stitched, attribute-continuous view mesh to 1.25·V | odd-reflection height; mirrored mask | authored outland, or terrain past the boundary (#221) |
 | Clouds, sun disk | baked, static; one shared solar radius | none | none |
@@ -786,9 +783,9 @@ south-east, square to the sun's bearing, so the faces in view take their fill fr
 | **V0** View folder | Codex | none | Moves `lighting.ron` to `maps/kalinovo/view/sky.ron`, read at first use. The sun spawns under the window guard; `world::plugin` stops parsing. Adds the `view/` allowlist line. States R1 in `map.rs`. | A missing or malformed `sky.ron` panics, naming file, field and fix (test). The server artifact smoke passes without `view/`. Frames compared once in the report; no behaviour change claimed. | 1, 6 | none |
 | **V1** Sky module | Codex | V0 | Moves the sky code into `src/sky.rs`, mechanically. | Existing sky tests pass unmoved in meaning; frames compared once in the report. | 1 | none |
 | **L1a** World-oriented light bake | Claude | V1 | Adds `Bake`, `Rgba16Float`, and the (x, y, −z) evaluation; refuses `sky_intensity_cd_m2 = 0`. | Asymmetric-bearing test (§3.1). The fill glow moves to the sun's side; hull shading compared in the report. | hull close-up, 6 | none |
-| **L1b** Draw the sky | Claude | L1a | Adds the `Drawn` bake (512², Cube view, horizon value below the horizon), the `Skybox` on battlefield views, and ablate key `sky`. | Cube-view test; face-size test covers both bakes; grey gone in frames 1–7; pen cam corner unchanged; sky-to-ground luminance reported. | 1, 2, 4, 6; kill cam lesson | none |
-| **L2a** Plain haze | Claude | L1b | Adds `visibility_m`, `DistanceFog` with exposure-scaled colour, the V refusal, the fork file, and ablate key `fog`. | Cost MEASURED. | 1, 3, 4, 7 | 5 km default |
-| **L2b** One lobe | Claude | L2a | Moves the glow onto the 3-D lobe and derives `directional_light_color`. Adds the vendored unshadowed-scatter patch and its `OVERMATCH_PATCH.md` entry, the glow, sun-channel and finite refusals, and ablate key `fog_scatter`. | Shared-coefficient test (§3.2). Cost MEASURED. | 6, in the optic | none |
+| **L1b** Draw the sky | Claude | L1a | Adds the `Drawn` bake (512², Cube view, horizon value below the horizon), and the `Skybox` on battlefield views. | Cube-view test; face-size test covers both bakes; grey gone in frames 1–7; pen cam corner unchanged; sky-to-ground luminance reported. | 1, 2, 4, 6; kill cam lesson | none |
+| **L2a** Plain haze | Claude | L1b | Adds `visibility_m`, `DistanceFog` with exposure-scaled colour, the V refusal and the fork file. | Cost MEASURED. | 1, 3, 4, 7 | 5 km default |
+| **L2b** One lobe | Claude | L2a | Moves the glow onto the 3-D lobe and derives `directional_light_color`. Adds the vendored unshadowed-scatter patch and its `OVERMATCH_PATCH.md` entry, and the glow, sun-channel and finite refusals. | Shared-coefficient test (§3.2). Cost MEASURED. | 6, in the optic | none |
 | **L2c** VFX under haze | Claude | L2a | Billboards and trails apply the fog factor. | A tracer and smoke at 1–2 km fade as the ground behind them; cost MEASURED. | optic tracer | none |
 | **L3a** Outland topology | Claude | none (pure) | `src/outland.rs`'s mesh function: loops, transitions, sectors, odd-reflection height, seam normals and UVs, tangents. | §3.3's tests. Vertex count MEASURED. | none | odd-reflection height |
 | **L3b** Outland spawn | Claude | L3a, L2b | Spawns from `view/outland.ron` (`fade_m` refusal) to 1.25·V, with the terrain material. Adds `VisualScope::OUTLAND`, `CasterClass::Outland`, ablate key `outland`, and the Outland glossary entry. | Cost MEASURED; rim pixels at three azimuths reported (§3.2's shader witness). | 5, 1, 3, 7; rim ×3 | none new |
