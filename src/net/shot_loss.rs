@@ -93,6 +93,7 @@ fn scripted_shell(
     FireShell {
         effects: crate::rounds::FlightEffects::fixture_traced(),
         muzzle: crate::guns::MuzzleEmission::fixture_cannon(),
+        blast: crate::guns::MuzzleBlast::fixture(),
         birth: MUZZLE,
         origin: MUZZLE,
         direction: Dir3::NEG_Z,
@@ -149,7 +150,6 @@ fn arm_fixture_weapons(add: On<Add<NetTank>>, mut commands: Commands) {
                 fire: Vec::new(),
                 load: Vec::new(),
                 trigger: crate::spec::Trigger::Primary,
-                report_clips: Vec::new(),
             },
         ));
     }

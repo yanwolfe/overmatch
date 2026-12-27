@@ -16,7 +16,7 @@ use crate::damage::{
 };
 use crate::guns::{GunRegistry, Mechanism};
 use crate::provenance::Sourced;
-use crate::sim_tick::TickSpan;
+use crate::sim_tick::{SIM_STEP, TickSpan};
 use crate::tank::ServoSpec;
 use crate::tank::loading::{PlaceGroup, Racks, Refill};
 use crate::track::transmission::{DriveMount, SteeringSpec, TransmissionParams, refused};
@@ -534,8 +534,7 @@ struct WeaponSpecFile {
     #[serde(default)]
     pub barrel: Option<String>,
     /// The mount's gun: a key of the gun registry (`assets/guns/`), whose ammunition table gives
-    /// every round it fires its muzzle speed, whose mechanism [`Self::fire_mode`] shares, and whose
-    /// report the weapon plays.
+    /// every round it fires its muzzle speed, and whose mechanism [`Self::fire_mode`] shares.
     pub gun: String,
     /// Required (no code default, ADR-0011).
     fire_mode: FireMode,
@@ -699,7 +698,7 @@ impl WeaponSpec {
                      barrel's stroke"
                 ));
             }
-            // The live spring integrates all three every tick (`shooting::apply_recoil`): a kick of
+            // The live spring integrates all three every tick ([`RecoilSpec::stepped`]): a kick of
             // zero is a recoiling barrel that never moves (omit `barrel` instead), no stiffness
             // never returns it to battery, and a NaN in any of them is a NaN barrel pose.
             for (field, value, floor_is_legal) in [
@@ -713,6 +712,13 @@ impl WeaponSpec {
                         "recoil.{field} must be finite and {domain} (got {value})"
                     ));
                 }
+            }
+            if recoil.back_after_s().is_none() {
+                return Err(format!(
+                    "recoil: a spring of stiffness {} and damping {} has not brought the barrel \
+                     home {HOME_WITHIN_S} s after a shot — more stiffness, or less damping",
+                    recoil.stiffness, recoil.damping
+                ));
             }
         }
         match &self.feed {
@@ -783,7 +789,7 @@ impl WeaponSpecFile {
 }
 
 /// A weapon's procedural barrel recoil: a 1-DOF damped spring along the bore, between two stops.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, Copy)]
 #[serde(deny_unknown_fields)]
 pub struct RecoilSpec {
     /// Backward impulse on firing (m/s along −bore). Higher = harder, longer kick.
@@ -793,9 +799,49 @@ pub struct RecoilSpec {
     /// Damping; slightly underdamped lets the barrel lumber home with a small settle.
     pub damping: f32,
     /// The recoil stop: the farthest the barrel travels back from battery, in METRES, the buffer's
-    /// mechanical limit. No run of kicks carries the barrel past it (`shooting::apply_recoil`), so
+    /// mechanical limit. No run of kicks carries the barrel past it ([`Self::stepped`]), so
     /// `validate()` refuses a stop that is not finite and positive.
     pub max_length: Sourced<f32>,
+}
+
+/// Resolution: a barrel this near battery is home to the eye. A spring that only creeps back would
+/// never be all the way there.
+const HOME_M: f32 = 1e-3;
+/// Resolution: longer than any gun takes to run out, and a bound on the search for it.
+const HOME_WITHIN_S: f32 = 10.0;
+
+impl RecoilSpec {
+    /// The barrel `dt` seconds on: how far back from battery it stands (m), and how fast it goes
+    /// back (m/s).
+    pub(crate) fn stepped(&self, offset: f32, velocity: f32, dt: f32) -> (f32, f32) {
+        // Damped spring back to battery: offset'' = -k·offset - c·offset'.
+        // Resolution: semi-implicit Euler once per tick. The stepping takes energy as a damper
+        // would, more as √k·dt grows, so a kick's peak travel falls short of the continuous
+        // spring's and follows the tick (backlog sim-step-36).
+        let velocity = velocity + (-self.stiffness * offset - self.damping * velocity) * dt;
+        let offset = offset + velocity * dt;
+        // The two stops: battery ahead (the barrel can't return past its rest position) and the
+        // recoil stop behind (the buffer's limit). Each holds the barrel and zeroes its velocity,
+        // so no run of kicks carries it past either mechanical stop.
+        if offset < 0.0 {
+            (0.0, 0.0)
+        } else if offset > self.max_length.0 {
+            (self.max_length.0, 0.0)
+        } else {
+            (offset, velocity)
+        }
+    }
+
+    /// Seconds from a shot until the barrel is home again; `None` if [`HOME_WITHIN_S`] is not
+    /// enough, which no sheet that loads has.
+    pub(crate) fn back_after_s(&self) -> Option<f32> {
+        let dt = SIM_STEP.dt();
+        let (mut offset, mut velocity) = (0.0, self.kick);
+        (1..=(HOME_WITHIN_S / dt) as u32).find_map(|tick| {
+            (offset, velocity) = self.stepped(offset, velocity, dt);
+            (offset < HOME_M).then_some(tick as f32 * dt)
+        })
+    }
 }
 
 /// The Gunner's station: the two servos they lay the main gun with and the sight they aim through.
@@ -1389,6 +1435,9 @@ pub struct TankSpec {
     #[serde(deserialize_with = "declared")]
     pub gunner: Option<GunnerSpec>,
     pub commander: CommanderSpec,
+    /// What the shut hull takes off a shot's peak on its way to the ears inside, dB. Sound only
+    /// (`sfx::ear`): the game's crew are not deafened.
+    pub hull_keeps_out_db: Sourced<f32>,
     /// Continuous-track running gear, material loop, powertrain, and contact law — the
     /// locomotion spec (phase B: the track model IS the driving sim) and the track view's
     /// per-vehicle data.
@@ -2121,6 +2170,14 @@ impl TankSpec {
             )
             .into());
         }
+        let hull_db = self.hull_keeps_out_db.0;
+        if !(hull_db.is_finite() && hull_db >= 0.0) {
+            return Err(format!(
+                "hull_keeps_out_db must be finite and at least 0 dB (got {hull_db}) — a hull makes \
+                 no shot louder"
+            )
+            .into());
+        }
         self.check_seats_and_gates()?;
         self.check_armament()?;
         self.check_views()?;
@@ -2329,6 +2386,7 @@ TankSpec(
         requires: [Gunner, Breech],
     )),
     commander: (field_deg: (60.0, Fixture("view")), requires: []),
+    hull_keeps_out_db: (20.0, Fixture("a hull")),
     track: (
         pin_plane_x: (left: -1.3, right: 1.3),
         shoes: [(node: "Shoe", pin_start: "Shoe_Start", pin_end: "Shoe_End")],
@@ -2677,7 +2735,7 @@ TankSpec(
             barrel: weapon.barrel.clone(),
             gun: weapon.gun.clone(),
             fire_mode,
-            recoil: weapon.recoil.clone(),
+            recoil: weapon.recoil,
             fire: weapon.fire.clone(),
             load: weapon.load.clone(),
         }
@@ -2972,8 +3030,9 @@ TankSpec(
     }
 
     /// `validate()` refuses a recoil stop that is not a finite positive length, naming the weapon.
-    /// `shooting::apply_recoil` holds the barrel at the stop: a NaN stop compares false and never holds, an infinite one bounds nothing, and one at
-    /// or ahead of battery leaves no stroke. A mutant that drops any arm of the check loads these.
+    /// [`RecoilSpec::stepped`] holds the barrel at the stop: a NaN stop compares false and never
+    /// holds, an infinite one bounds nothing, and one at or ahead of battery leaves no stroke. A
+    /// mutant that drops any arm of the check loads these.
     #[test]
     fn validate_rejects_a_recoil_stop_that_is_not_a_positive_length() {
         for stop in [0.0, -0.1, f32::NAN, f32::INFINITY] {
@@ -2993,7 +3052,7 @@ TankSpec(
     }
 
     /// `validate()` refuses a recoil spring the live barrel cannot integrate, naming the weapon and
-    /// the field: `shooting::apply_recoil` steps kick, stiffness and damping every tick, so a NaN is
+    /// the field: [`RecoilSpec::stepped`] steps kick, stiffness and damping every tick, so a NaN is
     /// a NaN barrel pose, a zero kick or stiffness a barrel that never moves or never returns. A
     /// zero damping is an undamped spring and loads.
     /// The main bore is resolved by finding THE `Primary` weapon (`tank::spawn`'s rig, `command`,
@@ -3067,6 +3126,26 @@ TankSpec(
             .expect("the fixture's cannon recoils")
             .damping = 0.0;
         assert!(undamped.validate().is_ok(), "an undamped spring loads");
+        // A spring that only creeps home loads as long as it gets there.
+        for (stiffness, loads) in [(90.0, true), (0.1, false)] {
+            let mut creeping = fixture();
+            let recoil = (creeping.weapons.get_mut("Cannon"))
+                .and_then(|weapon| weapon.recoil.as_mut())
+                .expect("the fixture's cannon recoils");
+            (recoil.stiffness, recoil.damping) = (stiffness, 30.0);
+            assert_eq!(creeping.validate().is_ok(), loads, "stiffness {stiffness}");
+        }
+    }
+
+    /// A hull that made a shot louder, or by a NaN, would shut the crew's ears for good.
+    #[test]
+    fn validate_refuses_a_hull_that_lets_more_sound_in_than_there_is() {
+        for decibels in [-1.0, f32::NAN, f32::INFINITY] {
+            let mut spec = fixture();
+            spec.hull_keeps_out_db = Sourced(decibels);
+            let err = spec.validate().unwrap_err().to_string();
+            assert!(err.contains("hull_keeps_out_db"), "{decibels}: {err}");
+        }
     }
 
     /// `validate()` refuses hull body data the solver cannot integrate, naming the field: `Mass`

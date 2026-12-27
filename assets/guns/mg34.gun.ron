@@ -9,13 +9,12 @@
         the S.m.K. (panzerworld.com/german-ammunition-nomenclature)")),
     ammunition: {
         "7.9mm_AP": (muzzle_speed: (755.0, Unknown("no source recorded in the repo; settled by a
-            cited firing table"))),
+            cited firing table")),
+            powder_kg: (0.0029, Unknown("no source recorded in the repo; settled by a cited charge"))),
     },
     // A belt fired on a held trigger: 750 rpm is the 0.08 s cyclic interval, never gated on crew.
     mechanism: Automatic(cyclic_rpm: (750.0, Unknown("no source recorded in the repo; settled by a
         cited rate of fire"))),
-    // No MG recording in the library yet: silent until one is cut and listed here.
-    report_clips: [],
     // The muzzle's construction, the one per-gun fact of its view-only muzzle emission
     // (`src/guns/muzzle.rs`): each round's muzzle energy sizes the rest (`assets/vfx/muzzle.ron`).
     muzzle_shape: (FlashHider, Unknown("CLAIMED: the MG 34's muzzle ends in a conical cap on its

@@ -241,9 +241,6 @@ pub struct Weapon {
     pub load: Requirement,
     /// Command channel for this weapon; independent of its mechanism.
     pub trigger: Trigger,
-    /// The gun's report clips (asset-relative paths); empty = a silent weapon. `sfx` rolls one per
-    /// round off this list.
-    pub report_clips: Vec<String>,
 }
 
 /// One round a weapon can load, resolved at spawn: its name from the round registry
@@ -316,7 +313,7 @@ impl WeaponRound {
 
 impl Weapon {
     /// The weapon `name` as `sheet` authors it in `spec`, without its recoiling barrel's entity:
-    /// every round fired from the mount's gun, what it runs on, the gun's report. An error names
+    /// every round fired from the mount's gun, and what it runs on. An error names
     /// what does not resolve; on a validated sheet this is `Ok`.
     pub(crate) fn of_sheet(
         sheet: &crate::spec::TankSpec,
@@ -327,22 +324,16 @@ impl Weapon {
             .map(|key| WeaponRound::fired_from(&spec.gun, key))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| err.to_string())?;
-        let report_clips = crate::guns::GunRegistry::shipped()
-            .gun(&spec.gun)
-            .map_err(|err| err.to_string())?
-            .report_clips()
-            .to_vec();
         Ok(Self {
             name: name.to_owned(),
             bore_length: spec.bore_length.0,
             rounds,
             fire_cycle: sheet.fire_cycle(spec),
-            recoil: spec.recoil.clone(),
+            recoil: spec.recoil,
             barrel: None,
             fire: spec.fire.clone(),
             load: spec.load.clone(),
             trigger: spec.trigger,
-            report_clips,
         })
     }
 }

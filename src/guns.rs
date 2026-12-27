@@ -4,17 +4,17 @@
 //! round fired from a gun, and nowhere else does a round get a speed.
 //!
 //! Entry points: [`GunRegistry::shipped`] (embedded, parsed once), [`GunRegistry::round`] (a round
-//! through the gun that fires it), [`GunRegistry::gun`] (a gun's mechanism and report) and
+//! through the gun that fires it), [`GunRegistry::gun`] (a gun's mechanism) and
 //! [`GunRegistry::round_by_key`] (a round through the one gun whose table lists it, for a reader
 //! that holds a round key and no gun).
 //!
 //! # A gun file
 //!
 //! `names`: the gun's display designations, several where one tube was named for several cradles;
-//! `caliber`: its nominal calibre (m); `ammunition`: `{ "<round key>": (muzzle_speed: (m/s, Kind)) }`;
+//! `caliber`: its nominal calibre (m); `ammunition`: `{ "<round key>": (muzzle_speed: (m/s, Kind),
+//! powder_kg: (kg, Kind)) }`, the powder read only for the shot's sound ([`MuzzleBlast`]);
 //! `mechanism`: `Single` (one round per trigger edge) or `Automatic(cyclic_rpm: (rpm, Kind))` (a
-//! belt fired on a held trigger, one round every 60/rpm s); `report_clips`: the gun's report takes
-//! (asset-relative paths, one rolled per round fired; `[]` is a silent gun, a decision);
+//! belt fired on a held trigger, one round every 60/rpm s);
 //! `muzzle_shape`: `(MuzzleBrake|FlashHider, Kind)`, the gun's muzzle construction
 //! ([`MuzzleShape`]), the one per-gun fact of its view-only muzzle emission: the muzzle law
 //! (`guns::muzzle`) sizes each round's emission from that round's muzzle energy, and every round
@@ -32,11 +32,12 @@
 //! naming a round twice; a row naming no round; a row whose round the force law cannot state at its
 //! speed ([`RoundFacts::fired_at`]); a row whose round has no positive finite launched mass, or whose
 //! speed is not positive and finite, which leaves its shot no muzzle energy, naming the round's file
-//! or the row. And for the registry as a whole: a round no gun's table lists,
-//! which no shot could ever fire.
+//! or the row; a row whose powder leaves no blast behind its shell. And for the registry as a
+//! whole: a round no gun's table lists, which no shot could ever fire.
 //!
 //! [`RoundFacts::fired_at`]: crate::rounds::RoundFacts::fired_at
 
+mod blast;
 mod muzzle;
 
 use serde::Deserialize;
@@ -47,6 +48,7 @@ use crate::provenance::Sourced;
 use crate::rounds::{Round, RoundError, RoundRegistry};
 use crate::spec::FireMechanism;
 
+pub(crate) use blast::MuzzleBlast;
 pub(crate) use muzzle::{
     CoreSprite, FlameJet, Flames, FlashLight, GroundBlast, MuzzleEmission, MuzzleEnergy,
     MuzzleEnergyError, MuzzleLook, MuzzleRenderer, MuzzleShape,
@@ -60,7 +62,6 @@ struct GunFile {
     caliber: Sourced<f32>,
     ammunition: KeyedMap<AmmunitionFile>,
     mechanism: MechanismFile,
-    report_clips: Vec<String>,
     muzzle_shape: Sourced<MuzzleShape>,
 }
 
@@ -102,16 +103,16 @@ impl Mechanism {
 struct AmmunitionFile {
     /// m/s.
     muzzle_speed: Sourced<f32>,
+    powder_kg: Sourced<f32>,
 }
 
-/// One gun, validated: each round its table lists, fired at the speed the table gives it, its
-/// mechanism and its report.
+/// One gun, validated: each round its table lists, fired at the speed the table gives it, and its
+/// mechanism.
 #[derive(Clone, Debug)]
 pub(crate) struct Gun {
     display_name: String,
     ammunition: BTreeMap<String, Round>,
     mechanism: Mechanism,
-    report_clips: Vec<String>,
 }
 
 impl Gun {
@@ -122,11 +123,6 @@ impl Gun {
 
     pub(crate) fn mechanism(&self) -> Mechanism {
         self.mechanism
-    }
-
-    /// The report takes, asset-relative; empty for a silent gun.
-    pub(crate) fn report_clips(&self) -> &[String] {
-        &self.report_clips
     }
 }
 
@@ -262,8 +258,11 @@ fn resolved(key: &str, file: GunFile, rounds: &RoundRegistry) -> Result<Gun, Str
             let muzzle = look.emission(shape, energy, mechanism).map_err(|error| format!(
                 "assets/guns/{key}.gun.ron's ammunition[{round_key:?}] with assets/vfx/muzzle.ron: {error}"
             ))?;
+            let blast = MuzzleBlast::of(row.powder_kg.0, energy, shape).map_err(|error| {
+                format!("assets/guns/{key}.gun.ron's ammunition[{round_key:?}]: {error}")
+            })?;
             let round = facts
-                .fired_at(speed, muzzle)
+                .fired_at(speed, muzzle, blast)
                 .map_err(|reason| format!("ammunition {round_key:?} at {speed} m/s: {reason}"))?;
             Ok((round_key, round))
         })
@@ -272,7 +271,6 @@ fn resolved(key: &str, file: GunFile, rounds: &RoundRegistry) -> Result<Gun, Str
         display_name,
         ammunition,
         mechanism,
-        report_clips: file.report_clips,
     })
 }
 
@@ -434,13 +432,16 @@ mod tests {
         let rows = rows
             .iter()
             .map(|(round, speed)| {
-                format!(r#""{round}": (muzzle_speed: ({speed}, Fixture("fixture")))"#)
+                format!(
+                    r#""{round}": (muzzle_speed: ({speed}, Fixture("fixture")),
+                        powder_kg: (3.0, Fixture("fixture")))"#
+                )
             })
             .collect::<Vec<_>>()
             .join(", ");
         format!(
             r#"(names: [({name:?}, Fixture("fixture"))], caliber: ({caliber}, Fixture("fixture")),
-                ammunition: {{ {rows} }}, mechanism: {mechanism}, report_clips: [],
+                ammunition: {{ {rows} }}, mechanism: {mechanism},
                 muzzle_shape: {FIXTURE_MUZZLE})"#
         )
     }
@@ -451,8 +452,8 @@ mod tests {
     /// An inline fixture gun file closed with [`FIXTURE_MUZZLE`].
     fn with_muzzle(text: &str) -> String {
         text.replace(
-            "report_clips: [])",
-            &format!("report_clips: [], muzzle_shape: {FIXTURE_MUZZLE})"),
+            "mechanism: Single)",
+            &format!("mechanism: Single, muzzle_shape: {FIXTURE_MUZZLE})"),
         )
     }
 
@@ -496,10 +497,11 @@ mod tests {
             let muzzle = MuzzleLook::shipped()
                 .emission(MuzzleShape::FlashHider, energy, Mechanism::Single)
                 .unwrap();
+            let blast = MuzzleBlast::of(3.0, energy, MuzzleShape::FlashHider).unwrap();
             let expected = rounds
                 .get(key)
                 .expect("the fixture registry carries every key it was built with")
-                .fired_at(speed, muzzle)
+                .fired_at(speed, muzzle, blast)
                 .expect("the fixture round is inside the force law's domain at its speed");
             assert_eq!(guns.round("Gun", key).as_ref(), Ok(&expected), "{key}");
             assert_eq!(guns.round_by_key(key).as_ref(), Ok(&expected), "{key}");
@@ -567,8 +569,7 @@ mod tests {
 
     /// Every shipped gun loads, every shipped round is chambered by exactly one of them, and every
     /// row of every table is inside the force law's domain (`fired_at`, at load). A mutant that
-    /// lets a round no gun lists load leaves it with no speed, a shot nothing can fire. Every
-    /// report take names an `.ogg`: the sound loader resolves the path verbatim.
+    /// lets a round no gun lists load leaves it with no speed, a shot nothing can fire.
     #[test]
     fn every_shipped_round_is_chambered_by_one_shipped_gun() {
         let guns = GunRegistry::shipped();
@@ -576,14 +577,6 @@ mod tests {
         for key in RoundRegistry::shipped().keys() {
             guns.round_by_key(key)
                 .unwrap_or_else(|err| panic!("{key}: {err}"));
-        }
-        for (key, gun) in &guns.guns {
-            for clip in gun.report_clips() {
-                assert!(
-                    clip.ends_with(".ogg"),
-                    "gun {key:?}: report clip `{clip}` must name an .ogg"
-                );
-            }
         }
     }
 
@@ -607,9 +600,10 @@ mod tests {
 
     /// Each refusal of one gun file names the gun and the field: no name or an undrawable one, a
     /// calibre not finite and positive, a cyclic rate not finite and positive, an empty table, a row
-    /// naming no round, a round outside the force law's domain at its speed, a speed or a cyclic
-    /// rate without provenance and a round listed twice. Every one would otherwise hand the shot a
-    /// round it cannot state, a belt with no cyclic interval, or a gun nobody can show.
+    /// naming no round, a round outside the force law's domain at its speed, a powder charge its
+    /// shell outweighs, a speed or a cyclic rate without provenance and a round listed twice. Every
+    /// one would otherwise hand the shot a round it cannot state, a blast of no size, a belt with no
+    /// cyclic interval, or a gun nobody can show.
     #[test]
     fn a_gun_that_cannot_fire_or_be_shown_is_refused() {
         let rounds = fixture_rounds(&["Probe"]);
@@ -623,8 +617,9 @@ mod tests {
             (
                 with_muzzle(
                     r#"(names: [], caliber: (0.05, Fixture("x")),
-                    ammunition: { "Probe": (muzzle_speed: (700.0, Fixture("x"))) },
-                    mechanism: Single, report_clips: [])"#,
+                    ammunition: { "Probe": (muzzle_speed: (700.0, Fixture("x")),
+                                            powder_kg: (3.0, Fixture("x"))) },
+                    mechanism: Single)"#,
                 ),
                 "names",
             ),
@@ -645,6 +640,11 @@ mod tests {
             (gun_file("Gun Mk. 1", "0.05", &[("Probe", "0.0")]), "speed"),
             (gun_file("Gun Mk. 1", "0.05", &[("Probe", "NaN")]), "speed"),
             (
+                gun_file("Gun Mk. 1", "0.05", &[("Probe", "700.0")])
+                    .replace("powder_kg: (3.0", "powder_kg: (0.1"),
+                "powder_kg",
+            ),
+            (
                 belt(r#"Automatic(cyclic_rpm: (0.0, Fixture("x")))"#),
                 "cyclic_rpm",
             ),
@@ -664,8 +664,8 @@ mod tests {
             (
                 with_muzzle(
                     r#"(names: [("Gun Mk. 1", Fixture("x"))], caliber: (0.05, Fixture("x")),
-                    ammunition: { "Probe": (muzzle_speed: 700.0) }, mechanism: Single,
-                    report_clips: [])"#,
+                    ammunition: { "Probe": (muzzle_speed: 700.0, powder_kg: (3.0, Fixture("x"))) },
+                    mechanism: Single)"#,
                 ),
                 "provenance",
             ),
@@ -673,9 +673,9 @@ mod tests {
             (
                 with_muzzle(
                     r#"(names: [("Gun Mk. 1", Fixture("x"))], caliber: (0.05, Fixture("x")),
-                    ammunition: { "Probe": (muzzle_speed: (700.0, Fixture("x"))),
-                                  "Probe": (muzzle_speed: (710.0, Fixture("x"))) },
-                    mechanism: Single, report_clips: [])"#,
+                    ammunition: { "Probe": (muzzle_speed: (700.0, Fixture("x")), powder_kg: (3.0, Fixture("x"))),
+                                  "Probe": (muzzle_speed: (710.0, Fixture("x")), powder_kg: (3.0, Fixture("x"))) },
+                    mechanism: Single)"#,
                 ),
                 "twice",
             ),

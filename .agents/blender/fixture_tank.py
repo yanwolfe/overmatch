@@ -66,6 +66,7 @@ TankSpec(
     turret: (node: "Hull", mass: (100.0, Derived("nominal cuboid design: 100 kg/m^3 density x 1 m^3 volume = 100 kg")), inertia_extents: ((1.0, 1.0, 1.0), Derived("nominal uniform one-metre cube"))),
     gunner: None,
     commander: (field_deg: (60.0, Taste("nominal view; nobody plays this sheet")), requires: []),
+    hull_keeps_out_db: (20.0, Unknown("nominal; nobody hears this sheet")),
     track: (
         pin_plane_x: (left: -1.0, right: 1.0),
         shoes: [(node: "Link", pin_start: "Pin_Start", pin_end: "Pin_End")],
