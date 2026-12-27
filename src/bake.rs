@@ -1908,7 +1908,7 @@ mod tests {
                 servos: {
                     "BodyYaw": (role: Yaw, drive: Hand(hand_rate: (1.0, Fixture("rate"))), travel: Continuous, requires: []),
                     "SightYaw": (role: Yaw, drive: Hand(hand_rate: (2.0, Fixture("rate"))), travel: Continuous, requires: []),
-                    "SightPitch": (role: Pitch, drive: Hand(hand_rate: (3.0, Fixture("rate"))), travel: Continuous, requires: []),
+                    "SightPitch": (role: Pitch, drive: Hand(hand_rate: (3.0, Fixture("rate"))), travel: Limited(min: -5.0, max: 10.0), requires: []),
                 }, weapons: {
                     "Main": (
                         trigger: Primary,

@@ -188,8 +188,15 @@ impl ServoSpec {
     /// angle of −π..π. A servo with stops never turns through the seam behind it: it takes the target
     /// as it reads, held to its stops, though the other stop may stand nearer the target.
     pub(crate) fn turn_to(&self, target: f32, from: f32) -> f32 {
+        let rest = (self.travel_limits()).map_or(target, |(min, max)| target.clamp(min, max));
+        self.way_to(rest, from)
+    }
+
+    /// [`Self::turn_to`] with the stops out of the way: the whole turn to `target`, on the side this
+    /// servo sets out for it.
+    pub(crate) fn way_to(&self, target: f32, from: f32) -> f32 {
         match self.travel {
-            Travel::Limited { min, max } => target.clamp(min, max) - from,
+            Travel::Limited { .. } => target - from,
             Travel::Continuous => shortest_angle(target - from),
         }
     }
