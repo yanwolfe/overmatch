@@ -1006,10 +1006,10 @@ pub(crate) struct ShellTerminal {
     pub after_bounces: u32,
 }
 
-/// What a keyed shot did at each resolved face, in the game's damage model: the struck volume,
-/// the travel and calibre beside the verdict. Independent of the first-terminal receipt, since
-/// the authority can reach further vehicles afterward. Raised wherever the march runs; the
-/// authority's cosmetic record (`hull_marks`) is its one reader, and the simulation never reads it.
+/// What a keyed shot did at each resolved face, in the game's damage model: whose face, the
+/// travel and calibre beside the verdict. Raised wherever the march runs, once per face, in the
+/// step the round meets it; also past the first terminal, since the shot can reach further
+/// vehicles. The simulation never reads it.
 #[derive(Event, Clone, Copy, Debug)]
 pub(crate) struct ShellStrike {
     pub feedback: crate::substances::SurfaceFeedback,
@@ -1017,8 +1017,8 @@ pub(crate) struct ShellStrike {
     /// The strike's ordinal in [`PenetrationMarks::log`], so no two resolved faces of one shot
     /// share it, including faces reached after the first terminal.
     pub sequence: u32,
-    /// The volume owning the struck face.
-    pub struck: Entity,
+    /// The tank whose face it is; `None` for any other matter.
+    pub struck: Option<StruckVolume>,
     /// Where the round met the face (WORLD): a bounce's contact point, a terminal's entrance — the
     /// face, never an embed point inside the material.
     pub at: Vec3,
@@ -1034,6 +1034,16 @@ pub(crate) struct ShellStrike {
     /// What the round did at the face: `Ricochet` for a bounce, `Stopped` or `Through` for a
     /// terminal.
     pub verdict: Verdict,
+}
+
+/// The game's damage model: the tank and the volume of it a round met, as they stood when the
+/// crossing was decided. The round may meet the face a step later, so a reader takes nothing about
+/// either for granted: the tank can have left the world with all its volumes, and a turret its
+/// tank.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StruckVolume {
+    pub tank: Entity,
+    pub volume: Entity,
 }
 
 /// Authority-only report that a keyed shot first took a shown HP point from a tank's pool
@@ -5055,6 +5065,10 @@ pub(crate) mod march_tests {
     #[derive(Resource, Default)]
     struct ImpactLog(Vec<Captured>);
 
+    /// Every [`ShellStrike`] the march raised, oldest first.
+    #[derive(Resource, Default)]
+    struct StrikeLog(Vec<ShellStrike>);
+
     fn capture_impact(impact: On<Impact>, mut log: ResMut<ImpactLog>) {
         log.0.push(Captured {
             style: impact.style,
@@ -5182,6 +5196,8 @@ pub(crate) mod march_tests {
         .init_resource::<RetainSpentShells>()
         .init_resource::<ImpactLog>()
         .add_observer(capture_impact)
+        .init_resource::<StrikeLog>()
+        .add_observer(|strike: On<ShellStrike>, mut log: ResMut<StrikeLog>| log.0.push(*strike))
         // The game's damage-model march on a fixture-controlled clock: each update advances
         // the manual virtual duration independently of the production schedule.
         .add_systems(Update, integrate_projectiles);
@@ -6647,8 +6663,6 @@ pub(crate) mod march_tests {
         core: RoundBody,
         verdict: Verdict,
     ) -> ShellStrike {
-        #[derive(Resource, Default)]
-        struct Strikes(Vec<ShellStrike>);
         let thickness = if verdict == Verdict::Stopped {
             1.0
         } else if verdict == Verdict::Ricochet {
@@ -6672,11 +6686,6 @@ pub(crate) mod march_tests {
                 .rotation = Quat::from_rotation_z(75.0_f32.to_radians());
             settle(&mut app);
         }
-        app.init_resource::<Strikes>().add_observer(
-            |event: On<ShellStrike>, mut strikes: ResMut<Strikes>| {
-                strikes.0.push(*event);
-            },
-        );
         let shell = spawn_round(&mut app, core, Vec3::Y * 51.0, Vec3::NEG_Y * 800.0);
         *app.world_mut().get_mut::<Projectile>(shell).unwrap() =
             fixture_round_with(flying, core, Vec3::NEG_Y * 800.0);
@@ -6690,7 +6699,7 @@ pub(crate) mod march_tests {
         app.update();
         let strike = *app
             .world()
-            .resource::<Strikes>()
+            .resource::<StrikeLog>()
             .0
             .first()
             .expect("the fixture reaches its first face");
@@ -6699,6 +6708,100 @@ pub(crate) mod march_tests {
             "the fixture resolves its requested contact class"
         );
         strike
+    }
+
+    /// The march's world with one static body, a child of it per piece (full extents, centre,
+    /// resistance), and a keyed 88 at 800 m/s from `height` straight down on them. Fixture data.
+    fn round_over_a_body(pieces: &[(Vec3, Vec3, f32)], height: f32) -> (App, Entity, Vec<Entity>) {
+        let mut app = bare_world(false);
+        let world = app.world_mut();
+        let body = world.spawn((RigidBody::Static, Transform::default())).id();
+        let pieces = pieces
+            .iter()
+            .map(|&(size, at, resistance)| {
+                world
+                    .spawn((
+                        ChildOf(body),
+                        Transform::from_translation(at),
+                        box_trimesh(size),
+                        CollisionLayers::new([Layer::Armor], LayerMask::ALL),
+                        BallisticVolume {
+                            material: walk::VolumeMaterial::fixture(resistance),
+                            substance: "fixture".into(),
+                        },
+                    ))
+                    .id()
+            })
+            .collect();
+        settle(&mut app);
+        let shell = spawn_round(&mut app, FIXTURE_88, Vec3::Y * height, Vec3::NEG_Y * 800.0);
+        app.world_mut().entity_mut(shell).insert(Shot(a_shot()));
+        (app, body, pieces)
+    }
+
+    /// The game's damage model decides a round's way through a whole body at first contact, so it
+    /// can meet a later face of it in the next step, after that piece has broken away. The battle
+    /// scene's counts rely on that strike too, as no tank's. Mutant: a strike that reads its piece
+    /// from the world as it goes out.
+    #[test]
+    fn a_face_that_left_before_the_round_met_it_is_still_struck() {
+        let size = Vec3::new(3.0, 0.05, 3.0);
+        // A 16 ms step flies about 12.8 m: the round ends it between the two walls.
+        let (mut app, _, walls) = round_over_a_body(
+            &[(size, Vec3::Y * 50.0, STEEL), (size, Vec3::Y * 44.0, STEEL)],
+            60.0,
+        );
+        app.update();
+        let struck = |app: &App| {
+            let strikes = &app.world().resource::<StrikeLog>().0;
+            strikes
+                .iter()
+                .map(|strike| (strike.at.y.round(), strike.struck.is_none()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            struck(&app),
+            [(50.0, true)],
+            "the step ends between the walls"
+        );
+        app.world_mut().despawn(walls[1]);
+        app.update();
+        assert_eq!(struck(&app), [(50.0, true), (44.0, true)]);
+    }
+
+    /// The game's damage model: a round can empty an ammunition pool and throw the turret before
+    /// it has come through the armour it went in by. Its hole belongs to the hull's record all the
+    /// same, for the player looks for the round that threw the turret. Mutant: a strike announced
+    /// when the crossing ends, after the turret has left its tank.
+    #[test]
+    fn the_round_that_throws_a_turret_leaves_its_hole() {
+        use crate::hull_marks::HullMarks;
+        // Soft and deep, so the round is still inside when the step ends.
+        let (mut app, tank, parts) =
+            round_over_a_body(&[(Vec3::new(3.0, 20.0, 3.0), Vec3::Y * 45.0, 0.1)], 60.0);
+        crate::hull_marks::plugin(&mut app);
+        let turret = parts[0];
+        app.world_mut()
+            .entity_mut(turret)
+            .insert((Name::new("Turret"), VolumeOf(tank)));
+        app.world_mut().entity_mut(tank).insert((
+            HullMarks::default(),
+            crate::tank::SimParts([("Turret".to_owned(), turret)].into_iter().collect()),
+        ));
+        app.update();
+        assert!(
+            app.world().resource::<ImpactLog>().0.is_empty(),
+            "the step ends inside the turret"
+        );
+        // Off its tank, as `damage::launch_turrets_on_cookoff` leaves it; static, to stay put.
+        app.world_mut()
+            .entity_mut(turret)
+            .remove::<ChildOf>()
+            .insert(RigidBody::Static);
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<ImpactLog>().0.len(), 1);
+        assert_eq!(app.world().get::<HullMarks>(tank).unwrap().len(), 1);
     }
 
     /// The game's damage model spends a tick's seconds at the speed each stretch actually has.

@@ -57,7 +57,7 @@ use super::walk::{
 };
 use super::{
     ArmourMark, ComponentHealth, CrossingEnd, Impact, ImpactOutcome, ImpactSurface, MARCH_EPS,
-    MarchingShell, ProjectileMarchWorld, ShellRicochet, ShellStrike, ShellTerminal,
+    MarchingShell, ProjectileMarchWorld, ShellRicochet, ShellStrike, ShellTerminal, StruckVolume,
     TerminalVerdict, Verdict, VolumeCrossing,
 };
 use crate::cost::stages::{Stage, Stages, Work};
@@ -1846,6 +1846,13 @@ impl Bite {
         let transit = &self.legs[1];
         self.approach + (point - transit.from).dot(*transit.axis)
     }
+
+    fn verdict(&self) -> TerminalVerdict {
+        match self.end {
+            BiteEnd::Embedded { .. } => TerminalVerdict::Stopped,
+            BiteEnd::Perforated { .. } => TerminalVerdict::Through,
+        }
+    }
 }
 
 /// How a bite ended.
@@ -2851,7 +2858,10 @@ fn apply_bounce(
             feedback: bounce.feedback,
             shot: shot.0,
             sequence: (shell.marks.log.len() - 1) as u32,
-            struck: bounce.struck,
+            struck: bounce.owner.map(|tank| StruckVolume {
+                tank,
+                volume: bounce.struck,
+            }),
             at: bounce.position,
             normal: bounce.normal,
             incoming: Vec3::from(bounce.incoming),
@@ -2866,15 +2876,48 @@ fn apply_bounce(
     }
 }
 
-fn finish_bite(
+/// The game's damage model: raise a bite's [`ShellStrike`] as the round goes in, its verdict
+/// already decided. Its end can fall in a later step, when what its own lines set off has taken
+/// the struck turret off its tank.
+fn strike_bite(
     bite: &Bite,
     flying_caliber: f32,
     mark: usize,
+    shell: &MarchingShell,
+    commands: &mut Commands,
+) {
+    let Some(shot) = shell.shot else {
+        return; // Tank-less sandbox shots strike for nobody.
+    };
+    let verdict = Verdict::from(bite.verdict());
+    commands.trigger(ShellStrike {
+        feedback: bite.feedback,
+        shot: shot.0,
+        sequence: mark as u32,
+        struck: bite.owner.map(|tank| StruckVolume {
+            tank,
+            volume: bite.struck,
+        }),
+        at: bite.entrance,
+        normal: bite.normal,
+        incoming: Vec3::from(bite.incoming),
+        caliber: flying_caliber,
+        contact_caliber: super::face_contact_caliber(
+            verdict,
+            flying_caliber,
+            shell.projectile.penetrator_caliber(),
+        ),
+        verdict,
+    });
+}
+
+fn finish_bite(
+    bite: &Bite,
     shell: &mut MarchingShell,
     terminal_emitted: &mut bool,
     commands: &mut Commands,
 ) {
-    let (verdict, position, terminal_at) = match &bite.end {
+    let position = match &bite.end {
         BiteEnd::Embedded { at, .. } => {
             #[cfg(any(feature = "dev_ui", test))]
             shell.marks.events.push(PenetrationEvent {
@@ -2882,9 +2925,7 @@ fn finish_bite(
                 exit: *at,
             });
             shell.path.points.push(*at);
-            // The struck FACE reads at the visible surface for an embed, the embed point being
-            // inside the steel.
-            (TerminalVerdict::Stopped, *at, *at)
+            *at
         }
         BiteEnd::Perforated { exit, .. } => {
             #[cfg(any(feature = "dev_ui", test))]
@@ -2893,9 +2934,10 @@ fn finish_bite(
                 exit: *exit,
             });
             shell.path.points.push(*exit);
-            (TerminalVerdict::Through, bite.entrance, bite.entrance)
+            bite.entrance
         }
     };
+    let verdict = bite.verdict();
     commands.trigger(Impact {
         position,
         normal: bite.normal,
@@ -2903,33 +2945,17 @@ fn finish_bite(
         surface: ImpactSurface::Material(bite.feedback),
         outcome: verdict.into(),
     });
-    if let Some(shot) = shell.shot {
-        if !*terminal_emitted {
-            *terminal_emitted = true;
-            shell.terminal_report.0 = true;
-            commands.trigger(ShellTerminal {
-                shot: shot.0,
-                position: terminal_at,
-                normal: bite.normal,
-                verdict,
-                after_bounces: shell.marks.ricochets.len() as u32,
-            });
-        }
-        commands.trigger(ShellStrike {
-            feedback: bite.feedback,
+    if let Some(shot) = shell.shot
+        && !*terminal_emitted
+    {
+        *terminal_emitted = true;
+        shell.terminal_report.0 = true;
+        commands.trigger(ShellTerminal {
             shot: shot.0,
-            sequence: mark as u32,
-            struck: bite.struck,
-            at: bite.entrance,
+            position,
             normal: bite.normal,
-            incoming: Vec3::from(bite.incoming),
-            caliber: flying_caliber,
-            contact_caliber: super::face_contact_caliber(
-                verdict.into(),
-                flying_caliber,
-                shell.projectile.penetrator_caliber(),
-            ),
-            verdict: verdict.into(),
+            verdict,
+            after_bounces: shell.marks.ricochets.len() as u32,
         });
     }
 }

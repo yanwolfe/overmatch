@@ -24,7 +24,7 @@
 use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::prelude::*;
 
-use crate::ballistics::{ShellStrike, Verdict};
+use crate::ballistics::{ShellStrike, StruckVolume, Verdict};
 use crate::camera::{CameraCaptive, CaptiveCameraPlaced};
 use crate::kind::Kind;
 use crate::tank::{Controlled, SimParts, Tank, ViewNode, Weapon};
@@ -168,7 +168,10 @@ fn strike_target(
                 fire_tick: index as u32,
             },
             sequence: 0,
-            struck: volume,
+            struck: Some(StruckVolume {
+                tank: target,
+                volume,
+            }),
             at,
             normal,
             incoming,
