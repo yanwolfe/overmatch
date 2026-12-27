@@ -86,7 +86,7 @@ TankSpec(
                     rated_rpm: (2400.0, Derived("nominal engine design: the speed the gear speeds are quoted at")),
                     cylinders: (1, Derived("nominal engine design: one cylinder")),
                     fuel: (Petrol, Derived("nominal engine design: petrol")),
-                    exhaust: (notes_hz: ((40.0, 80.0, 160.0), Derived("nominal engine design: a pipe that rings at 40 Hz and its octaves")), barks: (1.0, Derived("nominal engine design: an open pipe"))),
+                    exhaust: (notes_hz: ((40.0, 80.0, 160.0), Derived("nominal engine design: a pipe that rings at 40 Hz and its octaves")), silenced: (false, Derived("nominal engine design: an open pipe"))),
                     torque_curve: ([(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)], Derived("nominal engine design: 1200 N m at the governor, less on either side")),
                     drag_fraction: (0.25, Derived("nominal engine design: motoring takes a quarter of peak torque mid-band")),
                     // Synthetic crank admission uses the delivered torque slope, including fuel cut.

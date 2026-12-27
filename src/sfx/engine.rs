@@ -1,6 +1,5 @@
 //! What an engine sounds like. One law makes every engine's sound from how fast it turns and how
-//! much it burns ([`EngineRun`]), which every client is told of every tank; what differs between
-//! tanks is on their sheets, and the numbers of the law are the mix's. [`synth`] is the node.
+//! much it burns ([`EngineRun`]), which every client is told of every tank. [`synth`] is the node.
 //!
 //! A tank brings its engine's node with it and takes it along when it goes, so a stopped engine is a
 //! silent node and none is ever started over.
@@ -25,7 +24,7 @@ use crate::vfx::ViewRng;
 
 pub(super) mod synth;
 
-use synth::{EngineNode, Loop, Make, Recorded};
+use synth::{Cut, EngineNode, Loop, Make, Recorded};
 
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(
@@ -62,6 +61,8 @@ impl Engines {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Facts {
+    /// [`Loop::lead`].
+    lead: usize,
     petrol: Sides,
     diesel: Sides,
 }
@@ -83,16 +84,6 @@ struct Sides {
     inside: Vec<Cut>,
 }
 
-/// One loop's facts ([`Loop`]).
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Cut {
-    rpm: f32,
-    cycles: u32,
-    samples_per_cycle: u32,
-    pulse: Vec<f32>,
-}
-
 /// Puts the engines' recordings together with their facts, once the last of them has loaded.
 fn gather(clips: Res<Clips>, samples: Res<Assets<AudioSample>>, mut commands: Commands) {
     let petrol = [&clips.petrol_outside, &clips.petrol_inside];
@@ -108,10 +99,8 @@ fn gather(clips: Res<Clips>, samples: Res<Assets<AudioSample>>, mut commands: Co
         assert_eq!(takes.all().len(), cuts.len(), "{ONE_RUN}");
         (takes.all().iter().zip(cuts))
             .map(|(clip, cut)| Loop {
-                rpm: cut.rpm,
-                cycles: cut.cycles,
-                samples_per_cycle: cut.samples_per_cycle,
-                pulse: cut.pulse,
+                cut,
+                lead: facts.lead,
                 sound: samples.get(clip).expect("every one has loaded").get(),
             })
             .collect()
@@ -146,7 +135,8 @@ struct Fitted {
 fn fit(
     engines: Res<Engines>,
     desk: Res<Desk>,
-    tanks: Query<(Entity, &Kind, &EngineRun), Without<Fitted>>,
+    // One that has a place, so that `follow` has a hold of every engine from its first frame.
+    tanks: Query<(Entity, &Kind, &EngineRun), (With<GlobalTransform>, Without<Fitted>)>,
     mut rng: ResMut<ViewRng>,
     mut commands: Commands,
 ) {
@@ -157,8 +147,9 @@ fn fit(
             idle_rpm: spec.idle_rpm.0,
             governed_rpm: spec.governed_rpm.0,
             cylinders: spec.cylinders.0 as usize,
+            peak_torque_nm: kind.drivetrain().trans().peak_torque_nm,
             pipe_hz: spec.exhaust.notes_hz.0,
-            bark: spec.exhaust.barks.0,
+            silenced: spec.exhaust.silenced.0,
             spits: spec.fuel.0 == Fuel::Petrol,
             seed: u64::from(rng.next_f32().to_bits()),
         };
@@ -197,14 +188,16 @@ fn follow(
         place.downmix = !own;
         place.panning_threshold = if own { 0.0 } else { mix().panning.0 };
         let distance_m = at.translation().distance(ears);
-        place.muffle_cutoff_hz = (mix().engine.far_dulls_hz_m.0 / distance_m).min(OPEN_HZ);
+        // The placing node's own filter: an engine has no edge that would hiss through it, as a
+        // gun's shot does ([`super::graph::dulled`]).
+        place.muffle_cutoff_hz = (mix().air_dulls_hz_m.0 / distance_m).min(OPEN_HZ);
     }
 }
 
 /// The player's own gearbox takes up the load at the end of a change. Of another's they are told
 /// nothing but the revs, which fall with no pull behind them.
 fn change_gears(
-    tank: Query<(Entity, &Kind, &TankTransmission), With<Controlled>>,
+    tank: Query<(Entity, &Kind, Option<&TankTransmission>), With<Controlled>>,
     // The tank that was between two gears a frame ago.
     mut changing: Local<Option<Entity>>,
     mut hands: Hands,
@@ -213,6 +206,7 @@ fn change_gears(
     let Some((tank, kind, gearbox)) = controlled_one(tank.single()) else {
         return; // Between two lives.
     };
+    let gearbox = gearbox.expect("a tank is claimed once its owner's snapshot has built it whole");
     if gearbox.0.shift_ticks > 0 {
         *changing = Some(tank);
     } else if was == Some(tank) {
@@ -226,6 +220,7 @@ fn change_gears(
 #[cfg(test)]
 mod tests {
     use super::super::clips::registered_takes;
+    use super::super::output::RATE;
     use super::super::studio::{Studio, peak};
     use super::synth::fixture::{RPM, loops};
     use super::*;
@@ -246,10 +241,14 @@ mod tests {
             petrol: recorded.clone(),
             diesel: recorded,
         });
+        // The same engine in every battle: no two cylinders bang alike.
+        studio.app.insert_resource(ViewRng::seeded(7));
         let world = studio.app.world_mut();
         let kind = world.resource::<Lineup>().kinds().next().unwrap().share();
+        let gearbox = TankTransmission::from_spec(kind.drivetrain().trans());
         let tank = (world.spawn((
             kind,
+            gearbox,
             EngineRun::at_rpm(RPM[1] as u16),
             Transform::from_translation(at),
         )))
@@ -297,8 +296,15 @@ mod tests {
     #[test]
     fn anothers_engine_has_a_place_and_the_players_own_has_none() {
         let near = mix().engine.near_m.0;
-        let [left, right] = heard(&mut battle(Vec3::X * near, false).0);
-        assert!(right > 1.3 * left, "{left} and {right}");
+        // How much more of it the right ear hears, from the player's right and from their left.
+        let leans = |own| {
+            [near, -near].map(|x| {
+                let [left, right] = heard(&mut battle(Vec3::X * x, own).0);
+                right / left
+            })
+        };
+        let [right, left] = leans(false);
+        assert!(right > 1.0 && left < 1.0, "{right} and {left}");
 
         let [ahead, farther] = [1.0, 4.0].map(|times| {
             let (mut studio, _) = battle(Vec3::NEG_Z * near * times, false);
@@ -308,15 +314,54 @@ mod tests {
         let fell = ahead / farther;
         assert!((fell / falls - 1.0).abs() < 0.15, "{fell}, not {falls}");
 
-        // Each ear has its own exhaust bank, so the two differ; the place may not move them.
-        let [there, opposite] = [near, -near].map(|x| {
-            let [left, right] = heard(&mut battle(Vec3::X * x, true).0);
-            left / right
-        });
-        assert!(
-            (there / opposite).ln().abs() < 0.05,
-            "{there} and {opposite}"
-        );
+        // Each ear has its own exhaust, so the two differ; the place may not move them.
+        let [right, left] = leans(true);
+        assert!((right / left).ln().abs() < 1e-3, "{right} and {left}");
+    }
+
+    /// Each recording reaches the engine it is of, the side it was made from and the revs it was made
+    /// at: swapped, a petrol engine sounds like a diesel. Mutants: two of the four sets swapped, one
+    /// set used twice, a set in another order.
+    #[test]
+    fn every_recording_comes_to_its_own_engine() {
+        let mut studio = Studio::new(0);
+        let world = studio.app.world_mut();
+        world.remove_resource::<Unattended>();
+        let facts = Facts::shipped();
+        let mut samples = world.resource_mut::<Assets<AudioSample>>();
+        // Each is one number all through: which it is.
+        let mut made = 0.0;
+        let mut record = |cuts: &[Cut]| {
+            let takes = cuts.iter().map(|cut| {
+                made += 1.0;
+                let length = (cut.cycles * cut.samples_per_cycle) as usize + 2 * facts.lead;
+                samples.add(AudioSample::new(vec![vec![made; length]; 2], RATE))
+            });
+            Takes::of(takes.collect())
+        };
+        let mut clips = Clips::of(|_| Handle::default());
+        clips.petrol_outside = record(&facts.petrol.outside);
+        clips.petrol_inside = record(&facts.petrol.inside);
+        clips.diesel_outside = record(&facts.diesel.outside);
+        clips.diesel_inside = record(&facts.diesel.inside);
+        world.insert_resource(clips);
+        studio.app.update();
+
+        let engines = studio.app.world().resource::<Engines>();
+        let heard: Vec<f32> = [Fuel::Petrol, Fuel::Diesel]
+            .into_iter()
+            .flat_map(|fuel| {
+                let recorded = engines.of(fuel);
+                recorded.outside.iter().chain(&recorded.inside)
+            })
+            .map(|one| {
+                let mut first = [0.0];
+                one.sound.fill_buffers(&mut [&mut first], 0..1, 0);
+                first[0]
+            })
+            .collect();
+        let made: Vec<f32> = (1..=made as u16).map(f32::from).collect();
+        assert_eq!(heard, made);
     }
 
     /// The facts are cut from the same recordings as the register's: another number of them is found

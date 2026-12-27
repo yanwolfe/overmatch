@@ -98,9 +98,8 @@ pub struct DriveSignal {
 /// The joint transmission's path-dependent state (gear/window/steering/direction/crank plus the
 /// clutch regime, park lever, brake pedal and reversal pause). Server-authoritative, advanced only
 /// where the body is dynamic through [`collect_surface_speeds`], and
-/// replicated as one atomic snapshot to the tank's OWNER only; every other listener reads the
-/// crank through [`EngineRun`]. The determinism trace hashes every field of the exhaustive
-/// projection (`transmission::transmission_state_projection`) in stable order, floats as raw bits.
+/// replicated as one atomic snapshot to the tank's OWNER only. The determinism trace hashes every
+/// field of the exhaustive projection (`transmission::transmission_state_projection`) in stable order, floats as raw bits.
 #[derive(Component, Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct TankTransmission(pub TransmissionState);
 
@@ -156,7 +155,7 @@ impl EngineRun {
 
     /// `share` of the way to `next`, for a view between two ticks.
     pub(crate) fn toward(self, next: Self, share: f32) -> Self {
-        let between = |from: f32, to: f32| (from + (to - from) * share).round();
+        let between = |from: f32, to: f32| from.lerp(to, share).round();
         Self {
             rpm: between(self.rpm.into(), next.rpm.into()) as u16,
             burn: between(self.burn.into(), next.burn.into()) as u8,

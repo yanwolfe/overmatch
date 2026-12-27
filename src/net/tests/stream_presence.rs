@@ -238,8 +238,6 @@ mod tests {
                         Interpolated,
                         crate::net::protocol::NetTank,
                         crate::kind::fixture().share(),
-                        crate::track::sim::EngineRun::at_rpm(0),
-                        history(crate::track::sim::EngineRun::at_rpm(0)),
                         Position(at),
                         Rotation::default(),
                         history(Position(at)),
@@ -321,62 +319,6 @@ mod tests {
         );
     }
 
-    /// The game's netcode: a visible replica's body waits for its public crank speed, so the engine
-    /// the body brings starts at the authority's crank, never a reconstructed one. The
-    /// snapshot-preserving attachment itself is `tank::spawn`'s
-    /// `a_replica_attaches_around_its_join_in_progress_snapshot`.
-    #[test]
-    fn a_replica_body_waits_for_its_crank() {
-        use crate::tank::Rig;
-        use crate::track::sim::EngineRun;
-
-        let _lease = crate::headless_test::BOOT_LEASE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut app = client_gameplay_app();
-        let rest = fixture_pose(0.0, 0.0, 0.0);
-        let at = Position(Vec3::new(0.0, 2.0, 0.0));
-        let root = app
-            .world_mut()
-            .spawn((
-                Remote,
-                Interpolated,
-                crate::net::protocol::NetTank,
-                crate::kind::fixture().share(),
-                at,
-                history(at),
-                Rotation::default(),
-                history(Rotation::default()),
-                rest.clone(),
-                history(rest),
-                crate::track::sim::TrackDrive::default(),
-                history(crate::track::sim::TrackDrive::default()),
-            ))
-            .id();
-        for tick in 89..=100 {
-            complete_tick(&mut app, tick);
-            app.update();
-        }
-        for _ in 0..3 {
-            app.update();
-        }
-        assert!(
-            app.world().get::<Position>(root).is_some() && app.world().get::<Rig>(root).is_none(),
-            "a visible replica without its crank speed stays unattached"
-        );
-        // Fixture crank.
-        let crank = EngineRun::at_rpm(1234);
-        app.world_mut()
-            .entity_mut(root)
-            .insert((crank, history(crank)));
-        app.update();
-        assert!(
-            app.world().get::<Rig>(root).is_some(),
-            "the crank's arrival attaches the body"
-        );
-        assert_eq!(app.world().get::<EngineRun>(root), Some(&crank));
-    }
-
     /// The game's netcode: a replica's turret state is sampled on its hull's cursor. A remote
     /// tank turning while its turret holds a world bearing keeps that bearing in every frame's
     /// presented state; a turret applied on arrival, or on any clock but the hull's, leads or
@@ -411,8 +353,6 @@ mod tests {
                 Interpolated,
                 crate::net::protocol::NetTank,
                 crate::kind::fixture().share(),
-                crate::track::sim::EngineRun::at_rpm(0),
-                history(crate::track::sim::EngineRun::at_rpm(0)),
                 at,
                 history(at),
                 Rotation::default(),
@@ -520,8 +460,6 @@ mod tests {
                     Interpolated,
                     crate::net::protocol::NetTank,
                     crate::kind::fixture().share(),
-                    crate::track::sim::EngineRun::at_rpm(0),
-                    history(crate::track::sim::EngineRun::at_rpm(0)),
                     at,
                     history(at),
                     Rotation::default(),

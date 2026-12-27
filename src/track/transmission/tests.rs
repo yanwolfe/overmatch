@@ -903,8 +903,9 @@ fn an_engine_burns_by_its_rack() {
         at_rest = step(&fp, &tp, &mut st, &parked).burn;
     }
     let spawned = idling_burn(&tp);
+    // One step of what is published of it.
     assert!(
-        spawned > 0.0 && (at_rest / spawned - 1.0).abs() < 0.1,
+        spawned > 0.0 && (at_rest - spawned).abs() < 8.0 / 255.0,
         "{at_rest} at rest, {spawned} at its spawn"
     );
 }

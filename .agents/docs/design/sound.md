@@ -40,8 +40,9 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 - Load leaves the governor out of its whole: with it, a tank that holds its top speed would sound flat out. It is measured against a healthy engine, so in the game's damage model a reduced engine, or a short-handed Drive task, sounds weaker. Matching revs, turning on the spot and catching the idle burn too, and are heard. MEASURED in scripted drives of both tanks: 0.14 to 0.17 idling, 1 pulling, about 0.7 at top speed, 0 for as long as the tank drags its engine along or changes gear.
 - Revs and load reach a client once a tick at most, up to 97 rpm apart (MEASURED). They are blended on the view cursor, as the hull and the belts are, so a tank is heard straining where it is seen climbing.
 - No recording was made near a governor. Above about 1,200 rpm the pitch climbs less than the crank does: a taste the owner has accepted.
-- A petrol engine spits in its pipes when the throttle shuts, because it is petrol. What a tank's own pipes ring at is on its sheet, unmeasured for both tanks.
+- A petrol engine spits in its pipes when the throttle shuts, because it is petrol. What a tank's own pipes ring at, and whether they have a silencer, is on its sheet, unmeasured for both tanks.
 - **Only the player's own engine has the full form:** two exhausts, the engine from inside, the weight under it. Another's is one channel with every bang in it, for from outside its two pipes are one point. Share of a block of sound, middle value on the slowest of three hosted machines (Windows, MEASURED): 0.73 % for the own, 0.31 % for another's, so about 10 % for a battle of 32 (DERIVED). Far engines keep their bangs: those cost next to nothing over the loops and carry the low notes, which travel furthest.
+- A bigger engine sounds fuller: its loudness follows its peak torque. All of them are heard as a V whose cylinders fire into two pipes in turn; another construction needs a field on the sheet.
 - A tank brings its node when it spawns. MEASURED: forty added under a steady tone left the tone the same to the sample.
 - The silence after an engine stops needs a way to stop it. In the game's damage model it stops only when it, or the Driver, is out of action.
 
@@ -114,7 +115,7 @@ Next step for this part: the missing pieces go on the sound page first, for the 
 - The [echo node](https://docs.rs/firewheel-nodes/0.15.0/src/firewheel_nodes/convolution.rs.html) takes echoes up to 4 s by default (ours run 2.6 s), gives the echo alone, and fades out and in when the echo is swapped. Three places mixed by share therefore means three nodes with a level each. It works in blocks of 1,024 samples, 21 ms at 48 kHz (DERIVED).
 - MEASURED in a throwaway hosted build on Windows, Linux and macOS: an echo is not late (0 samples), but a pool made by its own first sound loses that sound's send, so every pool stands before play; swapping an echo dips it 13 dB for 25 ms. Forty plain sounds cost 0.1 ms of a 10.7 ms block on macOS. Twenty-four placed by the shape of the head and three echoes besides cost 2.2 to 6.1 ms on average and up to 9.5 ms on Windows, 25 ms on a hosted Mac: so that placing is for the nearest few only.
 - Rejected: one mixer of our own behind Bevy's `Decodable`. It would work, but we would write and keep the groups, sends, echo and resampling ourselves.
-- Cost: the page's code runs one tank 35 to 67 times faster than real time on this Mac (MEASURED, in node). Far tanks use loops only, no single links.
+- Cost: the page's code runs one tank 35 to 67 times faster than real time on this Mac (MEASURED, in node). Far tracks use loops only, no single links.
 
 Order of work, each ending in a build the owner can play:
 

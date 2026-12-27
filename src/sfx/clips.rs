@@ -117,6 +117,11 @@ pub(super) struct Takes {
 }
 
 impl Takes {
+    #[cfg(test)]
+    pub(super) fn of(clips: Vec<Handle<AudioSample>>) -> Self {
+        Self { clips, last: 0 }
+    }
+
     pub(super) fn next(&mut self, rng: &mut ViewRng) -> Handle<AudioSample> {
         let others = self.clips.len() - 1;
         let step = 1 + rng.range(0.0, others as f32) as usize;

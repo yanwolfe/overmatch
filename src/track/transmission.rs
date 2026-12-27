@@ -351,8 +351,8 @@ impl TransmissionParams {
             ),
             (
                 "engine.drag_fraction",
-                "a share of peak torque in [0, 1]",
-                (0.0..=1.0).contains(&engine.drag_fraction.0),
+                "a share of peak torque above 0, up to 1: every engine drags",
+                engine.drag_fraction.0 > 0.0 && engine.drag_fraction.0 <= 1.0,
             ),
             (
                 "engine.inertia_kgm2",
@@ -2173,8 +2173,9 @@ fn free_crank_impulse(tp: &TransmissionParams, omega: f32, fuel: f32, drag: f32,
 }
 
 /// Engine force law at the starting crank speed: the crank's free impulse (N m s) over an
-/// interval of `h` s, the combustion power available (W) and the [`burn_share`]. Pedal, steering and shift matching
-/// request one fuel rack; idle catch and construction drag retain their own data-owned laws.
+/// interval of `h` s, the combustion power available (W) and the [`burn_share`]. Pedal, steering and
+/// shift matching request one fuel rack; idle catch and construction drag retain their own
+/// data-owned laws.
 #[expect(
     clippy::too_many_arguments,
     reason = "the free-impulse law's inputs: params, supply, the turn's crank speed, engagement, throttle, belt speed, ratio, crank speed and the interval"

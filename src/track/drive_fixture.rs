@@ -193,7 +193,7 @@ pub(crate) fn lab_drivetrain() -> FixtureDrivetrain {
             fuel: Sourced(Fuel::Petrol),
             exhaust: ExhaustSpec {
                 notes_hz: Sourced([40.0, 80.0, 160.0]),
-                barks: Sourced(1.0),
+                silenced: Sourced(false),
             },
             rated_rpm: Sourced(1800.0),
             torque_curve: Sourced(vec![

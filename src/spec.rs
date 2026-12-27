@@ -1236,14 +1236,15 @@ pub enum Fuel {
     Diesel,
 }
 
-/// What is heard of an engine's exhaust pipes ([`crate::sfx`]).
+/// What is heard of an engine's exhaust pipes ([`crate::sfx`]): of two of them, into which its
+/// cylinders fire in turn, as the banks of a V do.
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ExhaustSpec {
     /// The three lowest notes a bang leaves ringing in them.
     pub(crate) notes_hz: Sourced<[f32; 3]>,
-    /// How torn the air at their mouths is; 1 is an open pipe.
-    pub(crate) barks: Sourced<f32>,
+    /// A silencer stands between the engine and the air.
+    pub(crate) silenced: Sourced<bool>,
 }
 
 /// The gear ladders as authored per-gear top belt speeds (km/h) at `rated_rpm`.
@@ -2147,15 +2148,9 @@ impl TankSpec {
         if engine.cylinders.0 < 1 {
             return Err("engine.cylinders must be >= 1 (got 0)".into());
         }
-        let exhaust = &engine.exhaust;
-        if !(exhaust.notes_hz.0.iter().chain([&exhaust.barks.0]))
-            .all(|value| value.is_finite() && *value > 0.0)
-        {
-            return Err(format!(
-                "engine.exhaust: `notes_hz` and `barks` must be above 0 (got {:?} and {})",
-                exhaust.notes_hz.0, exhaust.barks.0
-            )
-            .into());
+        let notes = engine.exhaust.notes_hz.0;
+        if !(notes.iter()).all(|hz| hz.is_finite() && *hz > 0.0) {
+            return Err(format!("engine.exhaust.notes_hz must be above 0 (got {notes:?})").into());
         }
         // A capability the sheet does not key reads as unavailable to every consumer, so each one is
         // stated before its requirement is inspected.
@@ -2405,7 +2400,7 @@ TankSpec(
                     rated_rpm: (2400.0, Fixture("fixture gear-speed anchor")),
                     cylinders: (6, Fixture("fixture cylinders")),
                     fuel: (Petrol, Fixture("fixture fuel")),
-                    exhaust: (notes_hz: ((40.0, 80.0, 160.0), Fixture("fixture pipes")), barks: (1.0, Fixture("fixture pipes"))),
+                    exhaust: (notes_hz: ((40.0, 80.0, 160.0), Fixture("fixture pipes")), silenced: (false, Fixture("fixture pipes"))),
                     torque_curve: ([(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)], Fixture("fixture curve")),
                     drag_fraction: (0.25, Fixture("fixture motoring drag")),
                     inertia_kgm2: (4.0, Fixture("fixture crank")),
@@ -3339,13 +3334,11 @@ TankSpec(
     #[test]
     fn validate_rejects_broken_transmission_blocks() {
         let cases: [(&str, fn(&mut TransmissionSpec)); 21] = [
+            // An engine that nothing drags on burns nothing at all to turn: a share of no torque.
+            ("drag_fraction", |tr| tr.engine.drag_fraction = Sourced(0.0)),
             ("cylinders", |tr| tr.engine.cylinders = Sourced(0)),
-            // A pipe that rings at nothing, or a level that is not a number, stays in the sound for
-            // good.
+            // A pipe that rings at nothing stays in the sound for good.
             ("engine.exhaust", |tr| tr.engine.exhaust.notes_hz.0[1] = 0.0),
-            ("engine.exhaust", |tr| {
-                tr.engine.exhaust.barks = Sourced(f32::NAN)
-            }),
             // Coupling requires positive crank inertia and finite clutch capacity.
             ("inertia_kgm2", |tr| tr.engine.inertia_kgm2 = Sourced(0.0)),
             ("clutch_capacity_nm", |tr| {

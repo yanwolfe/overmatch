@@ -1031,7 +1031,7 @@ pub(crate) fn plugin(app: &mut App) {
         .replicate()
         .add_interpolation_with(drive_signal_lerp);
     // The declared transmission's correlated state: one atomic snapshot, owner-only
-    // (`disclosure::CombatDisclosure`). What every client may know of the engine is `EngineRun`.
+    // (`disclosure::CombatDisclosure`).
     app.component::<TankTransmission>()
         .replicate_with(super::tank_wire::transmission());
     // On the hull's cursor clock, so a tank is heard straining where it is seen climbing.

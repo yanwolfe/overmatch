@@ -1,27 +1,28 @@
 (
-    authored_level_within_m: (50.0, Taste("world sound: how near one stays at its authored level before distance takes over")),
+    air_dulls_hz_m: (9.0e5, StandIn("the air's own damping, which takes the high notes first: the highest note let through, times the distance")),
     panning: (0.6, Taste("stereo width of a sound at the player's side")),
     limiter_release_s: (0.2, Taste("the whole mix: how fast it comes back up after a peak pushed it down")),
     click_level_db: (-6.0, Taste("trigger switch and refusal feedback mix level")),
     // Every engine, by one law: recordings read where the crank stands, and a bang for each cylinder under them. A pair is a
     // number while the engine burns nothing and while it burns all it can, unless it says otherwise.
     engine: (
-        pitch: ((true_to: 0.8, reaches: 1.2), Taste("no recording was made near a governor: up to `true_to` of the highest one's revs the pitch is the crank's own, and past it climbs more gently, to `reaches` at the governor")),
+        pitch: ((true_to: 0.8, reaches: 1.2), StandIn("recordings made near a governor, which there are none of: up to `true_to` of the highest one's revs the pitch is the crank's own, and past it climbs more gently, to `reaches` at the governor. The bangs follow it by choice, to stay one sound with the recordings")),
         dies_between: ((0.15, 0.7), Taste("an engine running down, by shares of its idling revs: it starts to fade at the second and is silent at the first")),
         load_follows_s: (0.07, Taste("how fast the sound follows what the engine burns")),
+        torque_nm: (2000.0, Unit("the peak torque of an engine of size 1")),
+        size_grows: (0.5, Taste("a stronger engine is louder: its level grows as its size to this power")),
         revs_level: ((0.3, 1.0), Taste("how loud the recordings are at the idling revs and at the governed")),
         notes: ((growls: (3.1, 7.0), level: (0.5, 0.88), bright_from_hz: 900.0, bright: (0.53, 1.6)), Taste("the engine's notes: under load they are driven into a growl, and what lies above `bright_from_hz` comes up")),
         breath: ((level: (0.31, 2.15), swells: (1.0, 3.4)), Taste("the engine's breath: its level, and how deep it swells with each cylinder")),
-        bangs: ((level: (0.13, 1.17), grows: 0.7, rise_s: (0.0019, 0.0003), fall_s: 0.0065, uneven: (0.4, 0.06), cylinders_differ: 0.2), Taste("one cylinder's bang in its exhaust: the load makes it louder, as its power `grows`, and sharper. At the idling revs the bangs are rough (the first of `uneven`), at the governed even")),
-        pipes_ring: (((1.7, 1.5), (2.3, 1.15), (3.0, 0.9)), Taste("an exhaust pipe's three notes: how long each rings on after a bang, in its own periods, and how loud it is")),
-        torn: ((level: (0.037, 0.635), from_hz: 350.0, to_hz: 2700.0), Taste("the torn air at the mouth of the exhaust")),
+        bangs: ((level: (0.13, 1.17), grows: 0.7, rise_s: (0.0019, 0.0003), fall_s: 0.0065, uneven: (0.4, 0.06), pulling_strays: 1.0, cylinders_differ: 0.2), Taste("one cylinder's bang in its exhaust: the load makes it louder, as its power `grows`, and sharper. One strays from the next by the first of `uneven` at the idling revs and by the second at the governed, as shares, and by `pulling_strays` more of that under load; one cylinder's differ from another's by `cylinders_differ`")),
+        pipes_ring: (((1.7, 1.5), (2.3, 1.15), (3.0, 0.9)), Taste("an exhaust pipe's three notes: how long each rings on after a bang, as its Q, and how loud it is")),
+        torn: ((level: (0.03, 0.51), grows: 2.0, silenced: 0.5, from_hz: 350.0, to_hz: 2700.0), Taste("the torn air at the mouth of the exhaust: the load makes it louder, as its power `grows`, and a silencer leaves `silenced` of it")),
         spits: ((under_burn: 0.04, chance: 0.1, level: 7.0, for_s: 1.6), Taste("an engine that spits: with its throttle shut, the share of its bangs that go off in the pipe instead, how much louder those are, and how long until what the pipe held is gone")),
         weight_drives: (1.2, Taste("the deepest note of the bangs, driven, under the player's own engine")),
         near_m: (12.0, Taste("others' engines: how near one grows no louder")),
         far_falls: (0.8, Taste("others' engines: the level falls as distance to this power. The 1.0 of the open air would leave most of a battle unheard")),
-        far_dulls_hz_m: (9.0e5, StandIn("the air's own damping, which takes the high notes first: the highest note let through, times the distance")),
         // Level and pitch as a gun's piece has them, and its size is the seconds the change takes.
-        gear_change: ((level: 0.9, grows: 0.5, deepens: 0.0, wanders: 0.1), Taste("the player's own gearbox taking up the load: the longer the engine was let go, the harder it lands")),
+        gear_change: ((level: 0.9, grows: 0.5, deepens: 0.0, wanders: 0.1), StandIn("the load the clutch takes up at the end of a change, which would size its clunk")),
     ),
     // Every gun, by one law. A piece's level is `level` × size^`grows`, its pitch size^-`deepens`, and `wanders` is how far
     // the pitch strays from shot to shot, as a share. A gun's size is the cube root of its blast against `blast_j`; the
@@ -45,8 +46,8 @@
         passing: ((level: 1.4, grows: 0.5, deepens: 0.4, wanders: 0.05), Taste("a round going past faster than sound, at `passing_within_m`")),
         passing_within_m: (6.0, Taste("a passing round: how near its crack grows no louder")),
         passing_falls: (0.75, Derived("Whitham's law of a supersonic body's pressure wave: its peak falls as distance to the power -3/4")),
+        near_m: (50.0, Taste("others' guns: how near one grows no louder")),
         far_falls: (0.45, Taste("others' guns: the level falls as distance to this power. The 1.0 of the open air would leave most of a battle unheard")),
-        far_dulls_hz_m: (9.0e5, StandIn("the air's own damping, which takes the high notes first: the highest note let through, times the distance")),
         sound_speed_mps: (340.0, Measured("dry air at 15 °C, ISO 2533")),
     ),
     // Loud shots are rounded off, the edge on its own and the body on its own, as an ear or a microphone does it, so that a

@@ -1363,7 +1363,7 @@ idle can run down to rest, and the recovery guard never supplies energy of its o
 healthy idle-guard band is a StandIn for the missing stall/restart law, authored in
 `assets/driving/engine.ron`; it does not also shape engine friction. The separate numerical drag-sign band is Resolution: one rpm,
 at the public readout's whole-rpm resolution; above that band the run-down follows the authored
-drag and crank inertia. A stopped public crank pauses its running sound loop.
+drag and crank inertia.
 
 A supply change takes effect on its tick. Through a locked clutch the torque step reaches
 the belts on that tick; transmitted capacity and the Unmanned reset also step immediately.

@@ -22,9 +22,7 @@ pub(crate) fn spawn_authority<B: Bundle>(
 }
 
 /// Transitional ADR-0014 exception for `net::rig`: attach to a replicated root of `kind` with a
-/// valid pose and its authoritative [`EngineRun`](crate::track::sim::EngineRun) (and, on the owner's own tank,
-/// [`TankTransmission`](crate::track::sim::TankTransmission)) already present. Normal spawn paths
-/// must use [`Kind::spawn`].
+/// valid pose. Normal spawn paths must use [`Kind::spawn`].
 pub(crate) fn attach_replicated_tank_body<B: Bundle>(
     commands: &mut Commands,
     root: Entity,

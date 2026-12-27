@@ -1421,6 +1421,40 @@ fn contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistanc
     }
 }
 
+/// Every player tells a tank that pulls from one that coasts by its engine, and hears it from what
+/// the tick publishes: more than at rest under a full pedal, and nothing while the tank still rolls
+/// with the pedal up. Mutants: a burn published as none, or without the pedal's share of it.
+#[test]
+fn a_tank_is_heard_to_pull_and_to_coast() {
+    use crate::track::sim::EngineRun;
+
+    let mut app = booted_driving_grid(driving_plane(0.0));
+    start_fixed_clock(&mut app);
+    app.update();
+    let tank = app
+        .world_mut()
+        .query_filtered::<Entity, (With<Tank>, With<Controlled>)>()
+        .single(app.world())
+        .expect("one controlled tank");
+    // Fixture: seconds for each command to have its way.
+    let mut burns = |throttle: f32, seconds: usize| -> Vec<f32> {
+        (0..seconds * FIXED_TICKS_PER_SECOND)
+            .map(|_| {
+                drive_tick(&mut app, tank, throttle, 0.0);
+                let run = app.world().get::<EngineRun>(tank);
+                run.expect("a tank publishes its engine").burn()
+            })
+            .collect()
+    };
+    let at_rest = *burns(0.0, 4).last().unwrap();
+    let pulls = burns(1.0, 4).into_iter().fold(0.0, f32::max);
+    let coasts = burns(0.0, 1).into_iter().fold(1.0, f32::min);
+    assert!(
+        pulls > 0.9 && pulls > at_rest && at_rest > 0.0 && coasts == 0.0,
+        "{at_rest} at rest, {pulls} pulling, {coasts} coasting"
+    );
+}
+
 /// The game's damage model: a parked tank's drivetrain keeps stepping while its hull rests. With
 /// its engine's HP pool emptied the crank runs down to a stall (its clutch springing in may slide
 /// the parked brakes and wake the hull); the crew's repair refills the pool while the hull rests,

@@ -97,7 +97,7 @@ TankSpec(
                     fuel: (Petrol, Measured("alanhamby.com/technical.shtml, Fuel: gasoline")),
                     exhaust: (
                         notes_hz: ((41.0, 80.0, 165.0), Unknown("no pipe measured; its length and the heat of the gas in it, or a recording of an HL230, would settle them")),
-                        barks: (0.4, Taste("the torn air at its exhausts, far duller than an open pipe's")),
+                        silenced: (true, Unknown("no manual page read: two tall silencers under shields on the stern plate, as in photographs; a parts list would settle it")),
                     ),
                     torque_curve: ([(800.0, 1300.0), (2100.0, 1850.0), (2500.0, 1686.0), (3000.0, 1639.0)], Unknown("the 800 rpm point is inferred at 0.70 of the peak: no low-speed torque reached, settled by an HL230 torque curve read below 2100 rpm. The anchors: 1850 N m at 2100 rpm is the published peak; 600 PS at 2500 and 700 PS at 3000 rpm make the other two; tiger-transmission-data.md, HL230 torque curve")),
                     drag_fraction: (0.25, Unknown("HL230 motoring torque: inferred from motoring at 20-30% of rated torque mid-band; settled by a motoring curve")),
