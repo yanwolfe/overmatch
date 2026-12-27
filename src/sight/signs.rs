@@ -358,8 +358,8 @@ fn plates(shape: &Shape, look: &SignsLook, view: Vec2, px: f32) -> [(Sign, Marks
         ),
         (Sign::Solid, mark.clone(), ink(look.ink(), None)),
         (Sign::Hollow, mark.clone(), ink(look.ink(), Some(line))),
-        (Sign::Refused, mark, ink(look.refused(), Some(line))),
-        (Sign::Bar, bar, ink(look.refused(), None)),
+        (Sign::Refused, mark, ink(look.amber(), Some(line))),
+        (Sign::Bar, bar, ink(look.amber(), None)),
         (Sign::Dashes, dashes, ink(look.pale(), None)),
     ]
 }
@@ -458,7 +458,7 @@ pub(super) fn place_signs(
         look,
         px,
         mark: signs.mark,
-        edge: look.edge_ui_px.0 * px * settings.reticle_size.factor(),
+        edge: look.edge_share.0 * look.circle(settings.reticle_size) * px,
     };
     // Nothing without a tank, nor while the camera has no view; and in the game's damage model
     // nothing for a tank that is knocked out, over whose view the kill camera plays.

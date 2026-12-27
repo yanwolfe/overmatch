@@ -1,9 +1,8 @@
 // How the loading of the guns is shown: the arcs round the aim, the card of shells at the bottom, the
 // pile of ready shells beside it and the machine guns' bars over it (`.agents/docs/design/loading.md`).
-// Lengths are UI pixels, opacities are blended in linear light.
+// Lengths are UI pixels, opacities are blended in linear light. White, amber and the circle round the
+// aim are the aiming signs' (`assets/ui/sight.ron`).
 (
-    ink: ((0.957, 0.945, 0.910), Taste("loading display: warm white")),
-    amber: ((0.941, 0.710, 0.271), Taste("loading display: the slow part of a load, and the crew's work beside the gun")),
     rim: (0.70, Taste("loading display: how dark the rim of every line and shape is, to read over sky and snow")),
     rim_px: (1.2, Taste("loading display: how far the rim reaches past a line")),
     edge_px: (1.0, Taste("loading display: the outline of an empty place")),
@@ -11,7 +10,7 @@
     word_shade: (0.78, Taste("loading display: how dark the shadow of the text is")),
     word_shade_px: (1.0, Taste("loading display: how far the text's shadow falls, right and down")),
     outside: (
-        radius: (120.0, Taste("load arc outside: clear of a tank at fighting distance; the player's setting scales it")),
+        radius: (1.0, Taste("load arc outside: on the circle round the aim, as a share of its radius")),
         span_deg: (96.0, Taste("load arc outside: long enough to read the seconds off")),
         track_px: (2.0, Taste("load arc outside: thin while nothing happens")),
         filled_px: (5.0, Taste("load arc outside: the part already done stands out")),

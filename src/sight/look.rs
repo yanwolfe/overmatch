@@ -6,6 +6,7 @@ use bevy::prelude::{Alpha, Color};
 use serde::Deserialize;
 
 use crate::provenance::{Sourced, from_shipped_str};
+use crate::settings::ReticleSizePercent;
 
 const FILE: &str = "assets/ui/sight.ron";
 const DATA: &str = include_str!("../../assets/ui/sight.ron");
@@ -51,14 +52,16 @@ pub(crate) struct SightLook {
     pub(crate) toast: LabelLook,
 }
 
-/// The aiming signs (`sight::signs`).
+/// The aiming signs (`sight::signs`), whose colours and circle the loading display shares.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SignsLook {
     ink_srgba: Sourced<[f32; 4]>,
     /// The signs beside the main ones are the ink at this opacity.
     pub(crate) pale_opacity: Sourced<f32>,
-    refused_srgba: Sourced<[f32; 4]>,
+    amber_srgba: Sourced<[f32; 4]>,
+    /// Its radius at a reticle size of 100 %.
+    circle_ui_px: Sourced<f32>,
     /// Round every sign, so that it reads on any ground.
     rim_srgba: Sourced<[f32; 4]>,
     pub(crate) rim_ui_px: Sourced<f32>,
@@ -76,8 +79,8 @@ pub(crate) struct SignsLook {
     pub(crate) dashes_ui_px: Sourced<(f32, f32)>,
     /// Between one sign and the next.
     pub(crate) gap_ui_px: Sourced<f32>,
-    /// How far from the view's middle a gun off the screen is shown, at the reticle's full size.
-    pub(crate) edge_ui_px: Sourced<f32>,
+    /// How far from the view's middle a gun off the screen is shown, as a share of the circle.
+    pub(crate) edge_share: Sourced<f32>,
     /// How far from the glass's own mark the wanted place's sign is gone, and is whole.
     pub(crate) fade_ui_px: Sourced<(f32, f32)>,
     /// How near its rest the gun is there, and how far from it no longer is.
@@ -95,12 +98,17 @@ impl SignsLook {
         self.ink().with_alpha(self.pale_opacity.0)
     }
 
-    pub(crate) fn refused(&self) -> Color {
-        colour(self.refused_srgba.0)
+    pub(crate) fn amber(&self) -> Color {
+        colour(self.amber_srgba.0)
     }
 
     pub(crate) fn rim(&self) -> Color {
         colour(self.rim_srgba.0)
+    }
+
+    /// The radius of the circle round the aim (UI px).
+    pub(crate) fn circle(&self, size: ReticleSizePercent) -> f32 {
+        self.circle_ui_px.0 * size.factor()
     }
 
     /// The open aim, across: a line round where the aim's dot would be.
@@ -136,12 +144,13 @@ impl SignsLook {
             ("signs.middle_ui_px", self.middle_ui_px.0),
             ("signs.mark_ui_px", self.mark_ui_px.0),
             ("signs.gap_ui_px", self.gap_ui_px.0),
-            ("signs.edge_ui_px", self.edge_ui_px.0),
+            ("signs.circle_ui_px", self.circle_ui_px.0),
         ] {
             positive(field, value)?;
         }
         for (field, value) in [
             ("signs.pale_opacity", self.pale_opacity.0),
+            ("signs.edge_share", self.edge_share.0),
             ("signs.blocked_share", self.blocked_share.0),
         ] {
             if !(value > 0.0 && value < 1.0) {
@@ -150,7 +159,7 @@ impl SignsLook {
         }
         for (field, channels) in [
             ("signs.ink_srgba", self.ink_srgba.0),
-            ("signs.refused_srgba", self.refused_srgba.0),
+            ("signs.amber_srgba", self.amber_srgba.0),
             ("signs.rim_srgba", self.rim_srgba.0),
         ] {
             rgba(field, channels)?;
@@ -305,7 +314,8 @@ mod tests {
             "toast_top_percent",
             "ink_srgba",
             "pale_opacity",
-            "refused_srgba",
+            "amber_srgba",
+            "circle_ui_px",
             "rim_srgba",
             "rim_ui_px",
             "line_ui_px",
@@ -315,7 +325,7 @@ mod tests {
             "bar_ui_px",
             "dashes_ui_px",
             "gap_ui_px",
-            "edge_ui_px",
+            "edge_share",
             "fade_ui_px",
             "there_deg",
             "blocked_share",
@@ -342,7 +352,9 @@ mod tests {
             ("optic_near_m", "0.0"),
             ("eye_pupil_mm", "0.0"),
             ("pale_opacity", "0.0"),
+            ("circle_ui_px", "0.0"),
             ("line_ui_px", "0.0"),
+            ("edge_share", "1.0"),
             ("bar_ui_px", "(2.0, 7.0)"),
             ("dashes_ui_px", "(3.0, 3.0)"),
             ("fade_ui_px", "(7.0, 2.0)"),
@@ -367,7 +379,7 @@ mod tests {
         }
         for field in [
             "ink_srgba",
-            "refused_srgba",
+            "amber_srgba",
             "rim_srgba",
             "view_prompt",
             "toast",
@@ -378,7 +390,7 @@ mod tests {
             let mut data = SightLook::parse(DATA).unwrap();
             match field {
                 "ink_srgba" => data.signs.ink_srgba.0[0] = 2.0,
-                "refused_srgba" => data.signs.refused_srgba.0[0] = f32::NAN,
+                "amber_srgba" => data.signs.amber_srgba.0[0] = f32::NAN,
                 "rim_srgba" => data.signs.rim_srgba.0[3] = -1.0,
                 "view_prompt" => data.view_prompt.font_ui_px.0 = 0.0,
                 "toast" => data.toast.colour_srgba.0[0] = -1.0,

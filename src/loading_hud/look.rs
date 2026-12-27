@@ -113,8 +113,6 @@ impl Srgb {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Look {
-    pub(super) ink: Srgb,
-    pub(super) amber: Srgb,
     pub(super) rim: Tone,
     pub(super) rim_px: Size,
     pub(super) edge_px: Size,
@@ -144,7 +142,7 @@ pub(super) struct Look {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ArcLook {
-    /// Outside in UI pixels, in the sight as a share of the glass's.
+    /// As a share of the circle it follows: outside the one round the aim, in the sight the glass's.
     pub(super) radius: Size,
     pub(super) span_deg: Size,
     pub(super) track_px: Size,

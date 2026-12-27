@@ -58,7 +58,7 @@ Sizes are for a 1920 x 1080 screen and scale with it. Nothing fades while idle.
 
 **Machine guns:** above the card, side by side, one bar for each gun, always 64 long, cut into the units the gun holds. Amber is the unit going on; an amber edge means empty with nobody free. One "+N" at the end counts the spare units.
 
-**Where it stands.** Outside, the arcs stand round the point the player looks at, never round where the gun points. Their radius is 120, which the setting RETICLE SIZE scales. The set range stands right of the right arc. In the gunner's sight the arcs move to its border and follow the glass, which itself moves on the screen: the load at 1.02 of its radius, the ready shells at 1.07. The card moves to the lower right corner. The range is not printed there, since the glass shows it. The amber dot of the held look is drawn above the arcs.
+**Where it stands.** Outside, the arcs stand round the point the player looks at, never round where the gun points. They run on the circle round the aim, of radius 120, which the setting RETICLE SIZE scales and the aiming signs share (`assets/ui/sight.ron`). The set range stands right of the right arc. In the gunner's sight the arcs move to its border and follow the glass, which itself moves on the screen: the load at 1.02 of its radius, the ready shells at 1.07. The card moves to the lower right corner. The range is not printed there, since the glass shows it. The amber dot of the held look is drawn above the arcs.
 
 **When the crew is out of action** (**not played**, this design's proposal): a gun that is loaded but cannot be fired has a faint arc and no seconds; a load that nobody can go on with keeps its progress and loses its seconds. A machine gun nobody can fire is faint too.
 
