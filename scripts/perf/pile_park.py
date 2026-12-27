@@ -14,22 +14,22 @@ GPU-less (`OVERMATCH_WINDOW=headless`, `OVERMATCH_UNATTENDED=1`).
 Conditions (default `pile flat rubble rubble flat pile`: each twice, as a palindrome, so a drift
 linear in time cancels from each condition's mean). Each runs a fresh local server and one
 scripted client (`net::harness`), whose tank is the only one:
-  pile    spawns --runup-m short of the map's `house_0001` on the heading of
-          `scripts/perf/ram.json`, holds full throttle for --throttle-s, brakes to a stop and
-          then has no demand (`Drive::Park`): it rams the house and parks in its rubble;
-  flat    spawns on flat ground (--flat-pose, a patch of 20 cm relief over 40 m on the shipped
-          heightmap) and never drives (`Drive::Idle`);
-  rubble  the flat run while the recorder fells `house_0001` at --fell-at-s on its tick clock
+  pile    spawns --runup-m short of the `HOUSE` the run brings, at heading 0 in its frame, holds
+          full throttle for --throttle-s, brakes to a stop and then has no demand (`Drive::Park`):
+          it rams the house and parks in its rubble;
+  flat    spawns on the most level free ground of the map and never drives (`Drive::Idle`);
+  rubble  the flat run while the recorder fells that house at --fell-at-s on its tick clock
           (src/net/loadtest.rs): that house's rubble
           with no tank on it, which splits a pile run's excess between the pile and the tank.
-Each spawn is a horizontal point: the server sets the tank's height there as every spawn does
-(`terrain_grid::spawn_pos`). The poses, the ram recipe and the constructions belong to one map
-(`MAP`); with another in play (`MAP_ID` in src/map.rs) the runner stops before anything starts.
+Every condition runs on one copy of the played map with the house added, on ground found in the map's
+data (scripts/perf/ground.py), and a map without it is refused; summary.json names the map and its
+digest, for which alone the numbers hold. Each spawn is a horizontal point: the server sets the
+tank's height there as every spawn does (`terrain_grid::spawn_pos`).
 
 The recorder is the scheduled-collapse trace (`OVERMATCH_LOADTEST`, src/net/loadtest.rs): every
 fixed tick from combat admission, with its stage and phase wall times, Avian's step counters and
-the production work counts. Outside a rubble run its one event names a construction far from both
-spawns, at a time the run never reaches, so it fells nothing. The window is the trace's ticks
+the production work counts. Outside a rubble run its one event names the house at a time the run
+never reaches, so it fells nothing. The window is the trace's ticks
 whose `elapsed_s` lies in [lead + --settle-s, lead + --settle-s + --park-s], where lead is the
 throttle's end (the harness's lead-in, `RUN_LEAD`, plus --throttle-s, at the fixed tick) and
 --settle-s covers the braking; every condition uses the same window. `tick_us` includes the
@@ -47,10 +47,9 @@ Evidence is refused, never patched, naming the file and line: a stats record tha
 (only the kill's torn final line, with no line end, is skipped), a record without its trace, a
 record or trace tick of another shape, a trace tick lacking a quantity the run reads, a failed
 process census, a binary that cannot start, a session process that cannot be stopped, or a settle
-span with no tick.
+span with no tick, or a log that states no one map digest.
 A duration or tick count that is not finite and positive is refused at the command line, and a
-checkout whose revision git cannot read refuses the whole run. A spawn point outside the play
-area fails each run's gate on the server listening; the server's log names the point.
+checkout whose revision git cannot read refuses the whole run.
 
 Products in --out: <run>.server.log, <run>.client.log, <run>.window.jsonl (the window's tick
 rows), <run>.harness.ron, summary.json (per run and pooled per condition) and summary.txt.
@@ -63,10 +62,8 @@ import math
 import os
 from pathlib import Path
 
-import re
 import sys
 import signal
-import socket
 import statistics
 import subprocess
 import time
@@ -74,17 +71,16 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from trace_timing import positive as finite_positive
 
-from collapse import client_tank, run_lead_seconds
+import ground
+from collapse import ENDPOINT, GOVERNED_M_S, client_tank, local_env, port_free, run_lead_seconds
 
 ROOT = Path(__file__).resolve().parents[2]
-# The server binds this host on the game's fixed port (src/net/client.rs, SERVER_PORT).
-ENDPOINT = ("127.0.0.1", 5888)
 # Resolution: a window must hold this share of its ticks to count.
 WINDOW_SHARE = 0.95
-# The map of --flat-pose, `scripts/perf/ram.json` and every construction named here.
-MAP = "kalinovo"
-# The recorder's never-fired event: a construction far from both spawns, after any run's end.
-IDLE_RECORDER = {"tanks": 1, "events": [{"at_s": 1.0e6, "instances": ["house_0037"]}]}
+# The kind of house whose rubble is priced.
+HOUSE = "house_1"
+# Resolution: past any run's end, on the recorder's clock.
+NEVER_S = 1.0e6
 CENSUS_LEAVES = ("contact_census_us",)
 COUNTS = ("awake", "avian.pairs", "avian.touching_pairs", "avian.points", "avian.constraints",
           "avian.colors", "avian.broad_phase_candidates", "work.contact_points",
@@ -108,20 +104,6 @@ READ = tuple(dict.fromkeys(("elapsed_s", "tanks") + PIECE_LIFT + COUNTS + CENSUS
                            + tuple(k for k in TIMES if k != "net_us")))
 
 
-def poses(args):
-    """(at, rot) per condition: the pile run-up on the ram recipe's heading, else flat ground."""
-    level = json.loads((ROOT / "assets/maps" / MAP / "level.json").read_text())
-    house = next(i for i in level["instances"] if i["id"] == "house_0001")
-    heading = math.radians(json.loads((ROOT / "scripts/perf/ram.json").read_text())["heading_deg"])
-    # Quat::from_rotation_y(heading) * -Z, as `net::ram` plans its approach.
-    dx, dz = -math.sin(heading), -math.cos(heading)
-    hx, _, hz = house["translation"]
-    pile = (hx - dx * args.runup_m, hz - dz * args.runup_m)
-    rot = (0.0, math.sin(heading / 2), 0.0, math.cos(heading / 2))
-    flat = (tuple(args.flat_pose), (0.0, 0.0, 0.0, 1.0))
-    return {"pile": (pile, rot), "flat": flat, "rubble": flat}
-
-
 class Refused(Exception):
     """A run's own evidence is unusable; the message names what and where."""
 
@@ -143,22 +125,6 @@ def wait_quiet(limit_s):
             return None
         time.sleep(5)
     return time.monotonic() - start
-
-
-def local_env():
-    """No inherited measurement lever, window or sound enters a local run."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OVERMATCH_", "SPIKE_"))}
-    env.update(OVERMATCH_UNATTENDED="1", NO_COLOR="1", BEVY_ASSET_ROOT=str(ROOT))
-    return env
-
-
-def port_free():
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        try:
-            sock.bind(ENDPOINT)
-        except OSError:
-            return False
-    return True
 
 
 def launch(exe, env, log):
@@ -265,32 +231,30 @@ def describe(rows):
     return out
 
 
-def run(args, name, condition, pose, out):
-    """One condition's record and window rows; refused evidence marks the record INVALID."""
-    record = {"run": name, "condition": condition, "pose": pose}
+def run(args, name, condition, start, house, assets, out):
+    """One condition's record and window rows, its tank at `start` on the map under `assets`, where
+    `house` stands; refused evidence marks the record INVALID."""
+    record = {"run": name, "condition": condition, "pose": start.pose()}
     try:
-        return measure(args, name, condition, pose, out, record)
+        return measure(args, name, condition, start, house, assets, out, record)
     except Refused as refusal:
         # Cleanup may already have recorded a process it could not stop; keep both.
         record["invalid"] = "; ".join(filter(None, [record.get("invalid"), str(refusal)]))
         return record, []
 
 
-def measure(args, name, condition, pose, out, record):
+def measure(args, name, condition, start, house, assets, out, record):
     drive = f"Park(throttle_s: {args.throttle_s}, hold_m_s: Full)" if condition == "pile" else "Idle"
-    (at, rot) = pose
     lead_s = run_lead_seconds() + args.throttle_s
     start_s = lead_s + args.settle_s
     end_s = start_s + args.park_s
     script = out / f"{name}.harness.ron"
     script.write_text(
         f'(tank: "{client_tank(0)}", duration_s: {end_s + 60}, drive: {drive}, '
-        f"spawn_poses: [(at: ({at[0]:.3f}, {at[1]:.3f}), "
-        f"rot: ({rot[0]:.6f}, {rot[1]:.6f}, {rot[2]:.6f}, {rot[3]:.6f}))])\n")
-    base = dict(local_env(), OVERMATCH_HARNESS=str(script))
-    recorder = IDLE_RECORDER
-    if condition == "rubble":
-        recorder = {"tanks": 1, "events": [{"at_s": args.fell_at_s, "instances": ["house_0001"]}]}
+        f"spawn_poses: [{start.pose()}])\n")
+    base = dict(local_env(assets), OVERMATCH_HARNESS=str(script))
+    at_s = args.fell_at_s if condition == "rubble" else NEVER_S
+    recorder = {"tanks": 1, "events": [{"at_s": at_s, "instances": [house]}]}
     server_env = dict(base, OVERMATCH_SERVER_BIND=ENDPOINT[0], OVERMATCH_SERVER_STATS_S="1",
                       OVERMATCH_LOADTEST=json.dumps(recorder, separators=(",", ":")))
     client_env = dict(base, OVERMATCH_WINDOW="headless",
@@ -345,6 +309,10 @@ def measure(args, name, condition, pose, out, record):
                                                                 str(refusal))))
     if "invalid" in record:
         return record, []
+    try:
+        record["map_digest"] = ground.digest(server_log.read_text(errors="replace"))
+    except ValueError as error:
+        raise Refused(f"{server_log}: {error}") from error
     rows, flats, awake_bodies, settled = [], [], [], None
     timestep_s = None
     for where, load in traces(server_log):
@@ -431,10 +399,9 @@ def main():
     parser.add_argument("--bin", type=Path, default=ROOT / "target/perf")
     parser.add_argument("conditions", nargs="*",
                         default=["pile", "flat", "rubble", "rubble", "flat", "pile"])
-    parser.add_argument("--runup-m", type=positive(float), default=30.0)
+    parser.add_argument("--runup-m", type=positive(float), default=27.0,
+                        help="from the tank's middle to the house's bounds (default 27)")
     parser.add_argument("--throttle-s", type=positive(float), default=10.0)
-    parser.add_argument("--flat-pose", type=float, nargs=2, default=(680.0, -520.0),
-                        metavar=("X", "Z"))
     parser.add_argument("--fell-at-s", type=positive(float), default=1.0)
     parser.add_argument("--settle-s", type=positive(float), default=10.0)
     parser.add_argument("--park-s", type=positive(float), default=30.0)
@@ -442,27 +409,27 @@ def main():
     args = parser.parse_args()
     if any(c not in ("pile", "flat", "rubble") for c in args.conditions):
         parser.error("conditions are pile, flat and rubble")
-    if not all(math.isfinite(v) for v in args.flat_pose):
-        parser.error("--flat-pose takes finite coordinates")
-    played = re.findall(r'\bMAP_ID: &str = "(.*?)";', (ROOT / "src/map.rs").read_text())
-    if played != [MAP]:
-        parser.error(f"its poses and constructions are those of the map {MAP}, and src/map.rs plays "
-                     f"{', '.join(played) or 'none it can read'}; set them for that map, and MAP")
+    stage = ground.Stage(ground.played())
+    try:
+        pile, = stage.tanks_into(HOUSE, 1, args.runup_m, 0, 0, args.throttle_s * GOVERNED_M_S)
+        level, = stage.tanks(1, 0)
+    except ground.NoGround as error:
+        raise Refused(str(error)) from error
+    starts = {"pile": pile, "flat": level, "rubble": level}
     args.bin = args.bin.resolve()
     head = revision()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     caffeinate = subprocess.Popen(["caffeinate", "-ims", "-w", str(os.getpid())])
-    spawn = poses(args)
-    manifest = {"head": head, "bin": str(args.bin),
-                "args": {k: str(v) for k, v in vars(args).items()},
-                "poses": spawn, "runs": []}
+    assets = ground.staged(stage.land, stage.files(), out / "game")
+    manifest = {"head": head, "bin": str(args.bin), "map": stage.land.name,
+                "args": {k: str(v) for k, v in vars(args).items()}, "runs": []}
     pooled = {}
     try:
         for n, condition in enumerate(args.conditions, 1):
             name = f"r{n:02d}-{condition}"
             print(f"== {name}", file=sys.stderr, flush=True)
-            record, rows = run(args, name, condition, spawn[condition], out)
+            record, rows = run(args, name, condition, starts[condition], pile.target, assets, out)
             manifest["runs"].append(record)
             print(f"   {record.get('invalid', 'valid')}", file=sys.stderr, flush=True)
             if "invalid" not in record:
