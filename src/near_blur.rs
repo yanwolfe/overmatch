@@ -101,6 +101,7 @@ pub(crate) fn plugin(app: &mut App) {
 /// One pass, by the shader's entry point.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Step {
+    WidestInRows,
     Widest,
     Spread,
     Gather,
@@ -111,6 +112,7 @@ impl Step {
     /// The entry point, and the name its time is recorded under, inside `near_blur`.
     fn name(self) -> &'static str {
         match self {
+            Self::WidestInRows => "widest_in_rows",
             Self::Widest => "widest",
             Self::Spread => "spread",
             Self::Gather => "gather",
@@ -149,9 +151,10 @@ impl NearBlur {
         };
         let stage = ShaderStages::FRAGMENT;
         let entries = match step {
-            Step::Widest => {
+            Step::WidestInRows => {
                 BindGroupLayoutEntries::sequential(stage, (view(), pupil(), depth())).to_vec()
             }
+            Step::Widest => BindGroupLayoutEntries::sequential(stage, (view(), texel())).to_vec(),
             Step::Spread => BindGroupLayoutEntries::single(stage, texel()).to_vec(),
             Step::Gather => BindGroupLayoutEntries::sequential(
                 stage,
@@ -178,7 +181,7 @@ impl SpecializedRenderPipeline for NearBlur {
     fn specialize(&self, key: Key) -> RenderPipelineDescriptor {
         let entry_point = key.step.name();
         let (format, blend) = match key.step {
-            Step::Widest | Step::Spread => (REACH_FORMAT, None),
+            Step::WidestInRows | Step::Widest | Step::Spread => (REACH_FORMAT, None),
             Step::Gather => (PICTURE_FORMAT, None),
             Step::LayOver => (key.format, Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
         };
@@ -232,8 +235,9 @@ fn init(
 /// What one view's passes draw with and into this frame.
 #[derive(Component)]
 struct Passes {
-    pipelines: [CachedRenderPipelineId; 4],
+    pipelines: [CachedRenderPipelineId; 5],
     multisampled: bool,
+    rows: TextureView,
     widest: TextureView,
     spread: TextureView,
     picture: TextureView,
@@ -260,7 +264,14 @@ fn prepare(
         let multisampled = msaa.samples() > 1;
         // Asked for by a pinhole too, so that the warm-up builds them and not the first look
         // through a sight.
-        let pipelines = [Step::Widest, Step::Spread, Step::Gather, Step::LayOver].map(|step| {
+        let pipelines = [
+            Step::WidestInRows,
+            Step::Widest,
+            Step::Spread,
+            Step::Gather,
+            Step::LayOver,
+        ]
+        .map(|step| {
             let key = Key {
                 step,
                 multisampled,
@@ -293,6 +304,7 @@ fn prepare(
         commands.entity(view).insert(Passes {
             pipelines,
             multisampled,
+            rows: texture("near_blur_rows", UVec2::new(tiles.x, size.y), REACH_FORMAT),
             widest: texture("near_blur_widest", tiles, REACH_FORMAT),
             spread: texture("near_blur_spread", tiles, REACH_FORMAT),
             picture: texture(
@@ -320,7 +332,13 @@ fn soften(
 ) {
     let (target, passes, prepass, view_at, pupil_at) = view.into_inner();
     let ready = |id| ready_pipeline(cache.get_render_pipeline_state(id), "near-blur");
-    let [Some(widest), Some(spread), Some(gather), Some(lay_over)] = passes.pipelines.map(ready)
+    let [
+        Some(rows),
+        Some(widest),
+        Some(spread),
+        Some(gather),
+        Some(lay_over),
+    ] = passes.pipelines.map(ready)
     else {
         return; // The shader has not loaded yet.
     };
@@ -334,9 +352,14 @@ fn soften(
     let device = ctx.render_device().clone();
     let groups = [
         device.create_bind_group(
+            "near_blur_widest_in_rows",
+            &layout(Step::WidestInRows),
+            &BindGroupEntries::sequential((view.clone(), pupil.clone(), depth)),
+        ),
+        device.create_bind_group(
             "near_blur_widest",
             &layout(Step::Widest),
-            &BindGroupEntries::sequential((view.clone(), pupil.clone(), depth)),
+            &BindGroupEntries::sequential((view.clone(), &passes.rows)),
         ),
         device.create_bind_group(
             "near_blur_spread",
@@ -389,23 +412,30 @@ fn soften(
     };
     let both = [view_at.offset, pupil_at.index()];
     draw(
-        Step::Widest,
-        fresh(&passes.widest),
-        widest,
+        Step::WidestInRows,
+        fresh(&passes.rows),
+        rows,
         &groups[0],
         &both,
     );
-    draw(Step::Spread, fresh(&passes.spread), spread, &groups[1], &[]);
+    draw(
+        Step::Widest,
+        fresh(&passes.widest),
+        widest,
+        &groups[1],
+        &[view_at.offset],
+    );
+    draw(Step::Spread, fresh(&passes.spread), spread, &groups[2], &[]);
     draw(
         Step::Gather,
         fresh(&passes.picture),
         gather,
-        &groups[2],
+        &groups[3],
         &both,
     );
     // Over the view's own texture, so that nothing is copied where the picture is empty.
     let over = target.get_unsampled_color_attachment();
-    draw(Step::LayOver, over, lay_over, &groups[3], &[view_at.offset]);
+    draw(Step::LayOver, over, lay_over, &groups[4], &[view_at.offset]);
     time_span.end(ctx.command_encoder());
 }
 
