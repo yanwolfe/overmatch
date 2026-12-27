@@ -64,7 +64,8 @@ use super::super::timeline;
 use super::super::{Corner, CornerRig, Exhibit, WorldViewer};
 use super::{CloseCorner, Rig as SlotRig, Slot};
 use crate::camera::{
-    CameraCaptive, CaptiveCameraPlaced, OrbitCamera, commander_view, orbit_body, orbit_pivot,
+    CameraCaptive, CaptiveCameraPlaced, OrbitCamera, commander_view, eye_ball, orbit_body,
+    orbit_pivot,
 };
 use crate::command::{Bindings, ButtonBinding, TankCommand};
 use crate::damage::TankKnockedOut;
@@ -832,17 +833,18 @@ fn place(
     let forward = Dir3::new(look * Vec3::NEG_Z).expect(
         "the game's damage-model captive camera rotation defines a finite, nonzero look direction",
     );
+    let Projection::Perspective(lens) = projection.as_mut() else {
+        panic!(
+            "the player camera is spawned with a perspective lens, and every writer keeps it one"
+        );
+    };
+    lens.fov = view.fov;
     let body = orbit_body(centre, forward, run.radius, |ray, max| {
-        ground_distance(&spatial, ray, max)
+        ground_distance(&spatial, eye_ball(lens), ray, max)
     });
     let want = Transform::from_translation(body).with_rotation(look);
     if *transform != want {
         *transform = want;
-    }
-    if let Projection::Perspective(p) = projection.as_mut()
-        && p.fov != view.fov
-    {
-        p.fov = view.fov;
     }
     let want = if run.beat() == Beat::Lesson {
         CameraProfile::KillCamLesson
