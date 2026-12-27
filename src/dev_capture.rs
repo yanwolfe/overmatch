@@ -273,19 +273,6 @@ fn hold_keys(time: Res<Time>, mut holds: ResMut<KeyHolds>, mut keys: ResMut<Butt
     holds.held = active;
 }
 
-#[derive(Resource)]
-struct BoundOrbit(Entity);
-
-fn bind_orbit(world: &mut World) -> Result<Entity, plan::PlanError> {
-    world
-        .query_filtered::<Entity, (
-            With<crate::view::PlayerView>,
-            With<crate::camera::OrbitCamera>,
-        )>()
-        .single(world)
-        .map_err(plan::PlanError::OrbitCamera)
-}
-
 fn prepare_output(path: &Path) -> Result<(), plan::PlanError> {
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|source| plan::PlanError::Output {
@@ -342,25 +329,6 @@ fn mount(app: &mut App, frames: &plan::Frames, approach: Option<&Approach>) {
     }
     match frames.camera {
         plan::Camera::Player => {}
-        plan::Camera::Orbit { direction } => {
-            let rotation = Transform::IDENTITY.looking_to(direction, Dir3::Y).rotation;
-            app.add_systems(PostStartup, |world: &mut World| {
-                let camera = bind_orbit(world).unwrap_or_else(|error| plan::refuse(error));
-                world.insert_resource(BoundOrbit(camera));
-            });
-            app.add_systems(
-                PostUpdate,
-                (move |camera: Res<BoundOrbit>, mut transforms: Query<&mut Transform>| {
-                    transforms
-                        .get_mut(camera.0)
-                        .expect("the orbit camera bound at startup retains its transform")
-                        .rotation = rotation;
-                })
-                .before(crate::camera::OrbitCameraSet)
-                .before(crate::camera::GunnerCameraPlaced)
-                .after(crate::state::PlayerInputSet),
-            );
-        }
         plan::Camera::Pose { eye, look } => {
             let pose = Pose {
                 eye: eye.into(),
@@ -1062,18 +1030,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    /// Capture operators get a field-level refusal on a free-fly root before frame systems run.
-    #[test]
-    fn orbit_binding_refuses_a_root_without_an_orbit_camera() {
-        let mut world = World::new();
-        world.spawn((crate::view::PlayerView, Transform::IDENTITY));
-        let error = bind_orbit(&mut world).unwrap_err().to_string();
-        assert!(
-            error.contains("frames.camera") && error.contains("Pose"),
-            "{error}"
-        );
     }
 
     /// A file blocking the parent directory must refuse startup through the plan error boundary.

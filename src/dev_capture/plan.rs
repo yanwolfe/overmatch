@@ -225,11 +225,6 @@ pub(crate) enum Camera {
     /// The root's own camera writers.
     #[default]
     Player,
-    /// The player's orbit held on a world bearing; its live terrain pull-in still places the body.
-    Orbit {
-        #[serde(deserialize_with = "orbit_direction")]
-        direction: Dir3,
-    },
     /// Held at `eye` looking at `look` (world metres, two distinct points) for the whole run, as a
     /// captor (`camera::CameraCaptive`): the player's own writers stand aside, and the lens stays
     /// the one the camera last had.
@@ -241,18 +236,6 @@ pub(crate) enum Camera {
     /// scripted client's approach ([`super::Anchor::Approach`]) metres in the approach's frame
     /// (x right, y up, z behind).
     Follow { offset: (f32, f32, f32) },
-}
-
-fn orbit_direction<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Dir3, D::Error> {
-    use serde::de::Error;
-    let direction = Vec3::from(<(f32, f32, f32)>::deserialize(deserializer)?);
-    let repair = "frames.camera.direction: author a finite nonzero bearing with a horizontal component; rescale its components to unit magnitude";
-    let unit = Dir3::new(direction).map_err(|_| D::Error::custom(repair))?;
-    // Bevy's look_to selects another axis if this cross product cannot normalize.
-    if !unit.as_vec3().is_normalized() || Vec3::Y.cross(-unit.as_vec3()).try_normalize().is_none() {
-        return Err(D::Error::custom(repair));
-    }
-    Ok(unit)
 }
 
 /// One key read as pressed from anchored second `from` until anchored second `to` (`Time` as `Update`
@@ -596,7 +579,6 @@ pub(crate) enum PlanError {
     Read(std::io::Error),
     Parse(ron::error::SpannedError),
     Field(String),
-    OrbitCamera(bevy::ecs::query::QuerySingleError),
     FollowWithoutTank(super::Anchor),
     /// A field the root's anchor contradicts.
     Anchor {
@@ -629,10 +611,6 @@ impl std::fmt::Display for PlanError {
             }
             Self::Parse(error) => error.fmt(f),
             Self::Field(error) => f.write_str(error),
-            Self::OrbitCamera(error) => write!(
-                f,
-                "frames.camera: {error}; choose Pose on a root without exactly one player orbit camera"
-            ),
             Self::FollowWithoutTank(anchor) => write!(
                 f,
                 "frames.camera: Follow follows the controlled tank; only a Scenario root or a scripted client's approach guarantees it at the anchor ({anchor:?} does not); choose a fixed camera (Pose) or a Scenario root"
@@ -751,7 +729,7 @@ impl CapturePlan {
                 );
             }
             match frames.camera {
-                Camera::Player | Camera::Orbit { .. } => {}
+                Camera::Player => {}
                 Camera::Pose { eye, look } => {
                     let (eye, look) = (Vec3::from(eye), Vec3::from(look));
                     if !(eye.is_finite() && look.is_finite() && eye != look) {
@@ -1277,7 +1255,7 @@ mod tests {
         assert_eq!(scene.frames, None);
     }
 
-    /// The board's capture recipes must preserve their requested UI geometry; invalid outside
+    /// A capture must preserve its requested UI geometry; invalid outside
     /// input fails at plan admission, rather than publishing a misleading or unusable image.
     #[test]
     fn capture_scale_is_explicit_and_refused_outside_its_domain() {
@@ -1299,32 +1277,6 @@ mod tests {
                     .unwrap_err()
                     .to_string()
                     .contains("scale_factor")
-            );
-        }
-    }
-
-    /// The wall plan selects an orbit bearing; undefined bases are refused before play.
-    #[test]
-    fn wall_capture_uses_an_admitted_orbit_bearing() {
-        let plan = CapturePlan::parse(include_str!(
-            "../../scripts/capture/surroundings/w1d-wall.ron"
-        ))
-        .unwrap();
-        assert!(matches!(plan.frames.unwrap().camera, Camera::Orbit { .. }));
-        for direction in [
-            "(0.0,0.0,0.0)",
-            "(0.0,1.0,0.0)",
-            "(1e-30,1.0,0.0)",
-            "(NaN,0.0,1.0)",
-            "(inf,0.0,1.0)",
-        ] {
-            let text =
-                format!(r#"(frames: (out: "f.png", camera: Orbit(direction: {direction})))"#);
-            assert!(
-                CapturePlan::parse(&text)
-                    .unwrap_err()
-                    .to_string()
-                    .contains("frames.camera.direction")
             );
         }
     }
