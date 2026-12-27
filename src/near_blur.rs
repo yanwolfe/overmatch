@@ -3,17 +3,19 @@
 //! An eye that looks far off gathers the light of a near point over its whole pupil, so the point is
 //! spread over a disc as wide as the pupil looks from there: `pupil / distance` radians. Through a
 //! glass of some magnification the pupil at the lens is that many times the eye's own. A muzzle some
-//! metres before a gunner's lens is soft by a few pixels, its breech end by tens, and the ground
-//! farther off than a few tens of metres by none. Nothing says what is to be soft: the law asks a
-//! pixel only for its distance.
+//! metres before a gunner's lens is soft by a few pixels, its breech end by tens. An eye focuses on
+//! what it looks at, so all that stands farther off than what it looks past is as sharp as it was
+//! drawn. Nothing says what is to be soft: the law asks a pixel only for its distance.
 //!
-//! [`Pupil`] on the player's camera states the one number. The passes are in
+//! [`Pupil`] on the player's camera states both numbers. The passes are in
 //! `assets/shaders/near_blur.wesl`, and run before the main pass's part of the view is stretched over
 //! the window (`render_scale`) and before bloom. They read the depth `scene_depth` copies.
 //!
 //! Rejected: bevy's `DepthOfField`, which spreads each pixel by its own distance alone, so a near
-//! thing keeps a hard outline against the sharp ground behind it; and drawing the near things once
-//! for each of many places on the pupil, which is exact and costs that many tanks.
+//! thing keeps a hard outline against the sharp ground behind it; drawing the near things once for
+//! each of many places on the pupil, which is exact and costs that many tanks; and one law for the
+//! near thing and the world, whose own few pixels of softness behind a barrel made the barrel's edge
+//! hard again.
 
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::core_pipeline::{Core3d, Core3dSystems, FullscreenShader};
@@ -50,17 +52,22 @@ const SHADER_PATH: &str = "shaders/near_blur.wesl";
 /// it is spread. DERIVED: 17 pixels high on 1080 lines, so that a disc at its widest spans six.
 const TILES_HIGH: u32 = 64;
 
-/// How wide the pupil of whoever looks through a camera stands at its lens. Wide, it makes what is
-/// near soft.
+/// The pupil of whoever looks through a camera. Wide, it makes what is near soft.
 #[derive(Component, Clone, Copy, PartialEq, Debug, ShaderType, ExtractComponent)]
 #[extract_app(RenderApp)]
 pub(crate) struct Pupil {
+    /// Across, at the lens.
     pub(crate) width_m: f32,
+    /// How deep into the view what the eye looks past reaches. It is focused on all beyond.
+    pub(crate) past_m: f32,
 }
 
 impl Pupil {
     /// Everything is sharp: a view that is nobody's eye.
-    pub(crate) const PINHOLE: Self = Self { width_m: 0.0 };
+    pub(crate) const PINHOLE: Self = Self {
+        width_m: 0.0,
+        past_m: 0.0,
+    };
 }
 
 /// Mounted by `camera::plugin`, beside the depth it reads.

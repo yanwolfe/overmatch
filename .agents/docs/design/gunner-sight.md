@@ -63,6 +63,8 @@ start from where the gun stands.
 - The player's own barrel is in the picture, beside the glass where the lens stands beside the gun. It
   turns with the gun while the view leads, and recoils there. It is soft as anything so near is to an
   eye that looks far off (`src/near_blur.rs` states the law); nothing says that a barrel is to be soft.
+  The eye looks past its own muzzle and is focused on all beyond it, so the world stays as sharp as
+  it is drawn, a wall a few metres off too.
   Nothing nearer to the lens than `optic_near_m` is drawn, which leaves out the sight's own tube.
 - A hollow copy of the mark stands where it is wanted and fades as the mark arrives; at a stop it
   stays, amber, with a bar on the side the gun cannot leave.

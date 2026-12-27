@@ -20,12 +20,10 @@ const REACH_TILES: i32 = 6;
 const SAMPLES: i32 = 48;
 // Radians between one sample and the next on a sunflower's spiral, which covers a disc evenly.
 const GOLDEN_ANGLE: f32 = 2.39996323;
-// Resolution: a disc this wide in radius (pixels) fills one pixel of the half picture: nearer to sharp
-// than that it would only lose detail.
-const SHARP: f32 = 1.0;
 
 struct Pupil {
     width_m: f32,
+    past_m: f32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -51,20 +49,18 @@ fn tile_px() -> f32 {
     return ceil(view.main_pass_viewport.w / TILES_HIGH);
 }
 
-// The radius (pixels) of the disc over which the light of one pixel is spread.
+// The radius (pixels) of the disc over which the light of one pixel is spread: zero for all that the
+// eye looks at, and so more than zero for a near thing alone.
 fn reach(texel: vec2<i32>) -> f32 {
     // The projection is infinite and reversed: its depth is the near plane's distance over the
     // pixel's own, and the sky's is zero.
     let per_metre = textureLoad(depth, texel, 0) / view.clip_from_view[3][2];
+    if per_metre * pupil.past_m < 1.0 {
+        return 0.0;
+    }
     let px_per_radian = view.main_pass_viewport.w / 2.0 * view.clip_from_view[1][1];
     let widest = f32(REACH_TILES) * tile_px();
     return min(pupil.width_m / 2.0 * per_metre * px_per_radian, widest);
-}
-
-// How far what spreads its light this wide counts as a near thing. It grows over one more pixel, so
-// that no line shows where the ground begins to be soft, on the ground or on a barrel before it.
-fn nearness(radius: f32) -> f32 {
-    return saturate(radius - SHARP);
 }
 
 @fragment
@@ -106,23 +102,25 @@ fn spread(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn gather(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let here = vec2<i32>(in.position.xy * 2.0);
-    if any(here >= drawn()) {
+    // The first of the four pixels this one stands for; at an odd end of the drawn part there are fewer.
+    let corner = vec2<i32>(in.position.xy) * 2;
+    if any(corner >= drawn()) {
         return vec4<f32>(0.0);
     }
+    let here = min(corner + 1, drawn() - 1);
     let radius = textureLoad(reaches, vec2<i32>(vec2<f32>(here) / tile_px()), 0).x * tile_px();
-    if radius <= SHARP {
+    if radius == 0.0 {
         return vec4<f32>(0.0);
     }
 
     // A near point sends this pixel its light divided by its own disc's area, for each share of the
-    // looked-at disc that one sample stands for.
+    // looked-at disc that one sample stands for. The first sample is the pixel itself.
     var light = vec3<f32>(0.0);
     var cover = 0.0;
     var behind = vec3<f32>(0.0);
     var open = 0.0;
     for (var i = 0; i < SAMPLES; i++) {
-        let out = sqrt((f32(i) + 0.5) / f32(SAMPLES)) * radius;
+        let out = sqrt(f32(i) / f32(SAMPLES)) * radius;
         let turn = f32(i) * GOLDEN_ANGLE;
         let texel = here + vec2<i32>(round(out * vec2<f32>(cos(turn), sin(turn))));
         if any(texel < vec2<i32>(0)) || any(texel >= drawn()) {
@@ -130,11 +128,11 @@ fn gather(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         }
         let own = reach(texel);
         let seen = textureLoad(colour, texel, 0).rgb;
-        let near = nearness(own);
-        behind += seen * (1.0 - near);
-        open += 1.0 - near;
-        if own >= out {
-            let share = near * radius * radius / (own * own * f32(SAMPLES));
+        if own == 0.0 {
+            behind += seen;
+            open += 1.0;
+        } else if own >= out {
+            let share = radius * radius / (own * own * f32(SAMPLES));
             light += seen * share;
             cover += share;
         }
@@ -143,31 +141,32 @@ fn gather(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
     let covered = min(cover, 1.0);
-    let soft = vec4<f32>(light / cover * covered, covered);
+    let soft = light / cover * covered;
 
-    // Where a near thing itself is in the view, what is seen beside it shows through its soft edge.
+    // `lay_over` draws all of these pixels in part from here. Where a near thing stands in one of them,
+    // its own hard edge must not stay in the view, and what is seen beside it shows through instead.
+    var hides = false;
+    for (var y = -1; y <= 2; y++) {
+        for (var x = -1; x <= 2; x++) {
+            let texel = clamp(corner + vec2<i32>(x, y), vec2<i32>(0), drawn() - 1);
+            hides = hides || reach(texel) > 0.0;
+        }
+    }
+    if !hides {
+        return vec4<f32>(soft, covered);
+    }
     var through = light / cover;
     if open > 0.0 {
         through = behind / open;
     }
-    let whole = vec4<f32>(soft.rgb + through * (1.0 - covered), 1.0);
-    // `lay_over` draws all of these pixels in part from here, and where a near thing stands in one of
-    // them its own hard edge must not stay in the view.
-    var most = 0.0;
-    for (var y = -2; y <= 1; y++) {
-        for (var x = -2; x <= 1; x++) {
-            let texel = clamp(here + vec2<i32>(x, y), vec2<i32>(0), drawn() - 1);
-            most = max(most, reach(texel));
-        }
-    }
-    return mix(soft, whole, nearness(most));
+    return vec4<f32>(soft + through * (1.0 - covered), 1.0);
 }
 
 @fragment
 fn lay_over(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let size = vec2<f32>(textureDimensions(picture));
     // The half picture's own drawn part ends here; a tap beyond it would mix in nothing.
-    let end = max(view.main_pass_viewport.zw / 2.0 - 0.5, vec2<f32>(0.5));
+    let end = ceil(view.main_pass_viewport.zw / 2.0) - 0.5;
     let at = clamp(in.position.xy / 2.0, vec2<f32>(0.5), end);
     return textureSampleLevel(picture, picture_sampler, at / size, 0.0);
 }

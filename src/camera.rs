@@ -324,13 +324,14 @@ impl EyeItem<'_, '_> {
         self.see(fov, PerspectiveProjection::default().near, Pupil::PINHOLE)
     }
 
-    /// A gunner's eye behind `instrument`: what stands near the glass is soft, and the sight's own
-    /// tube, which stands nearer still, is not drawn.
-    fn through(&mut self, instrument: &Instrument) {
+    /// A gunner's eye behind `instrument`, looking past the muzzle, `muzzle_m` deep in the view: what
+    /// stands nearer is soft, and the sight's own tube, nearer still, is not drawn.
+    fn through(&mut self, instrument: &Instrument, muzzle_m: f32) {
         let look = crate::sight::look::get();
         let fov = lens_fov(instrument.field(), self.lens().aspect_ratio);
         let pupil = Pupil {
             width_m: look.eye_pupil_m() * instrument.magnification(),
+            past_m: muzzle_m,
         };
         self.see(fov, look.optic_near_m.0, pupil);
     }
@@ -466,6 +467,8 @@ struct OpticPose {
     look: Dir3,
     up: Vec3,
     instrument: Arc<Instrument>,
+    /// How deep in the view the gun's muzzle stands, the end of the own tank before the lens.
+    muzzle_m: f32,
 }
 
 /// Look through the Gunner's sight: from its lens on the drawn gun, along the glass's axis turned
@@ -496,11 +499,13 @@ fn gunner_look(
         )
     });
     let facing = sight.gun.rotation * lead;
+    let (eye, look) = (sight.lens(), facing * sight.gunner.sight.axis());
     Some(OpticPose {
-        eye: sight.lens(),
-        look: facing * sight.gunner.sight.axis(),
+        eye,
+        look,
         up: facing * Vec3::Y,
         instrument: sight.gunner.instrument.clone(),
+        muzzle_m: (sight.muzzle - eye).dot(*look),
     })
 }
 
@@ -519,15 +524,16 @@ fn place_optic_camera(
         look,
         up,
         instrument,
+        muzzle_m,
     }) = pose
     else {
         return;
     };
     assert!(
-        eye.is_finite() && look.is_finite() && up.is_finite(),
+        eye.is_finite() && look.is_finite() && up.is_finite() && muzzle_m.is_finite(),
         "the gun's optic pose is finite"
     );
-    seeing.through(&instrument);
+    seeing.through(&instrument, muzzle_m);
     let pose = Transform::from_translation(eye).looking_to(look, up);
     *transform = pose;
     *global_transform = GlobalTransform::from(pose);
@@ -583,10 +589,11 @@ mod tests {
             .unwrap();
     }
 
-    /// In the sight the pupil stands at the lens as many times wider as the glass magnifies, and the
-    /// sight's own tube is cut off; back outside all is as before, sharp and drawn from near on.
-    /// Mutants: the eye's bare pupil; a view that stays soft, or cut off, when the player leaves the
-    /// sight.
+    /// In the sight the pupil stands at the lens as many times wider as the glass magnifies, softens
+    /// nothing beyond the muzzle, and the sight's own tube is cut off; back outside all is as before,
+    /// sharp and drawn from near on.
+    /// Mutants: the eye's bare pupil; a world made soft; a view that stays soft, or cut off, when the
+    /// player leaves the sight.
     #[test]
     fn near_things_are_soft_in_the_sight_alone() {
         let mut world = optic_placement_world(1);
@@ -596,10 +603,13 @@ mod tests {
         assert_eq!(*eye.pupil, Pupil::PINHOLE);
 
         let (glass, look) = (Instrument::threaded(), crate::sight::look::get());
-        eye.through(&glass);
+        eye.through(&glass, 3.0);
         assert!(glass.magnification() > 1.0);
-        let pupil = look.eye_pupil_m() * glass.magnification();
-        assert_eq!(eye.pupil.width_m, pupil);
+        let pupil = Pupil {
+            width_m: look.eye_pupil_m() * glass.magnification(),
+            past_m: 3.0,
+        };
+        assert_eq!(*eye.pupil, pupil);
         assert_eq!(eye.lens().near, look.optic_near_m.0);
 
         let lens = eye.unaided(1.0);
@@ -622,7 +632,8 @@ mod tests {
     /// game's damage model with the turret launched off a tank that had one, nothing leads it.
     ///
     /// Mutants: the true field written for the camera's own; a lead dropped, or worked from the gun's
-    /// place in the world; the lost turret's servos asked for a lay.
+    /// place in the world; the lost turret's servos asked for a lay; what is soft ended at the bore's
+    /// length, or at the muzzle's straight distance.
     #[test]
     fn the_optic_looks_through_the_drawn_guns_own_glass() {
         // Fixture sight: lens and axis off the pivot and the bore.
@@ -679,6 +690,7 @@ mod tests {
             let hull = node(tank, hull_at);
             let turret = node(hull, gun_at);
             let gun = node(turret, gun_at);
+            let muzzle = node(gun, gun_at * Transform::from_xyz(0.0, 0.0, -4.0));
             for (servo, role, slot) in [(turret, ServoRole::Yaw, 0), (gun, ServoRole::Pitch, 1)] {
                 world.entity_mut(servo).insert((
                     ServoSpec::test_continuous(role, 1.0),
@@ -691,7 +703,7 @@ mod tests {
                 turret,
                 gunner_yaw: turret,
                 gun,
-                muzzle: gun,
+                muzzle,
             });
             if aimed {
                 let mark = sight.mark(asked, round.superelevation(0.0));
@@ -709,8 +721,8 @@ mod tests {
                 .run_system_once(gunner_look.pipe(place_optic_camera))
                 .unwrap();
 
-            let (camera, projection) = world
-                .query_filtered::<(&GlobalTransform, &Projection), With<PlayerView>>()
+            let (camera, projection, pupil) = world
+                .query_filtered::<(&GlobalTransform, &Projection, &Pupil), With<PlayerView>>()
                 .single(&world)
                 .unwrap();
             let led = Lay {
@@ -734,6 +746,10 @@ mod tests {
             // The view is wider than high, so its height is the smaller side.
             let span = (FIELD_DEG.to_radians() / 2.0).tan() / (lens.fov / 2.0).tan();
             assert!((span - look.optic_span_fraction.0).abs() < 1e-5, "{case}");
+            // The muzzle, on the bore through the gun's own place, is the last thing drawn soft.
+            let seen =
+                (camera.affine().inverse()).transform_point3(gun_at * Vec3::new(0.0, 0.0, -4.0));
+            assert!((-seen.z - pupil.past_m).abs() < 1e-3, "{case}");
         }
     }
 
