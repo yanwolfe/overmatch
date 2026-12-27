@@ -218,29 +218,22 @@ def lobby_short(spawns, assets):
 
 
 def misdrawn(folder, ground):
-    """`src/net/spawn_map.rs`'s two readings of the map picture against the ground, with the
-    limits its test states."""
+    """`src/net/spawn_map.rs`'s reading of the map picture against the ground, with the limit its
+    test states."""
     # `ImageBuffer::to_luma8`'s weights.
     picture = np.asarray(Image.open(folder / "derived/map_ui.png")) @ [0.2126, 0.7152, 0.0722]
-    samples, follows, margin = (
-        source("net/spawn_map.rs", name) for name in ("SAMPLES", "FOLLOWS", "MIRROR_MARGIN")
-    )
+    samples, follows = (source("net/spawn_map.rs", name) for name in ("SAMPLES", "FOLLOWS"))
     share = (np.arange(samples) + 0.5) / samples
     pixels = (share * len(picture)).astype(int)
     drawn = picture[np.ix_(pixels, pixels)]
     line = (share - 0.5) * 2 * ground.half
     heights = ground.at(line[None, :], line[:, None])
-    honest, mirrored = (
-        np.corrcoef(read.ravel(), heights.ravel())[0, 1] for read in (drawn, drawn[::-1])
-    )
-    # Written so that a flat picture, which correlates as NaN, is a fault.
-    if not honest > follows:
-        yield f"map_ui.png follows the ground at {honest:.3f}, over {follows} wanted"
-    elif not mirrored < honest - margin:
-        yield (
-            f"mirrored north to south it follows the ground at {mirrored:.3f} against {honest:.3f}; "
-            f"{margin} between them is wanted, so the land is too much the same north and south"
-        )
+    if np.ptp(drawn) == np.ptp(heights) == 0:
+        return  # Level ground, drawn level.
+    found = np.corrcoef(drawn.ravel(), heights.ravel())[0, 1]
+    # Written so that a level picture of uneven ground, which correlates as NaN, is a fault.
+    if not found > follows:
+        yield f"map_ui.png follows the ground at {found:.3f}, over {follows} wanted"
 
 
 def duel_pairs():
