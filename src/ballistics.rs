@@ -1646,9 +1646,6 @@ pub struct SpallRay {
 /// strength and marched directions. The recorder reads its strength to reconstruct the field.
 #[derive(Clone)]
 pub struct SpallCone {
-    /// The game's damage-model source volumes, retained for authority-local effect attribution.
-    #[cfg(any(test, feature = "dev_ui"))]
-    pub(crate) exited: Vec<Entity>,
     /// The tank whose box held its origin ([`resolve::TankBox`]): it loads nothing outside that
     /// box. `None` for a cone thrown in the open.
     pub inside: Option<Entity>,
@@ -4204,8 +4201,6 @@ fn throw_spall_cone(
         );
     let rays = walk_field(&throw, &spread, dose, context, is_box);
     spall.cones.push(SpallCone {
-        #[cfg(any(test, feature = "dev_ui"))]
-        exited: source.exited.clone(),
         inside: throw.inside.map(|bounds| bounds.tank()),
         origin: source.position,
         axis: throw.axis,
@@ -6909,26 +6904,6 @@ pub(crate) mod march_tests {
         assert_eq!(lines[0].crossing.energy, shock);
         assert_eq!(lines[0].entrance_energy, shock);
         assert_eq!(lines[0].entrance_momentum, lines[0].momentum);
-    }
-
-    /// The game's damage-model inspector relies on the real throw retaining its emitting solids.
-    /// Fixture: one perforated plate; replacing source identity with an empty list fails.
-    #[test]
-    fn a_live_exit_cone_retains_its_emitting_volume() {
-        let mut app = world_with_plate(Vec3::new(3.0, 0.05, 3.0), Vec3::Y * 50.0);
-        let plate = app
-            .world_mut()
-            .query_filtered::<Entity, With<BallisticVolume>>()
-            .single(app.world())
-            .unwrap();
-        let shell = spawn_round(&mut app, FIXTURE_88, Vec3::Y * 51.0, Vec3::NEG_Y * 800.0);
-        app.update();
-        let cones = &app.world().get::<SpallMarks>(shell).unwrap().cones;
-        assert!(
-            !cones.is_empty(),
-            "the fixture must emit a field through real playback"
-        );
-        assert!(cones.iter().all(|cone| cone.exited.contains(&plate)));
     }
 
     /// The game's damage model must deliver the whole resolved momentum exchange independently

@@ -17,25 +17,9 @@ pub(crate) struct Launch {
     pub(crate) mass_properties: MassProperties3d,
 }
 
-/// Occupied geometry and field impulses in a frame about `centroid`. Contacts carry force only;
-/// their momentum is already integrated by physics or the construction sweep.
-#[cfg(any(test, feature = "dev_ui"))]
-pub(crate) fn launch_colliders(
-    centroid: Vec3,
-    colliders: Vec<(usize, avian3d::prelude::Collider)>,
-    density: impl Fn(usize) -> f32,
-    loads: &[Load],
-) -> Launch {
-    use avian3d::dynamics::rigid_body::mass_properties::bevy_heavy::ComputeMassProperties3d;
-    let total = colliders
-        .iter()
-        .map(|(c, shape)| shape.mass_properties(density(*c)))
-        .fold(MassProperties3d::default(), |sum, part| sum + part);
-    launch_mass(centroid, total, loads)
-}
-
-/// [`launch_colliders`]'s law on the group's summed occupied mass `total`, in the frame about
-/// `centroid`.
+/// The launch of a group of summed occupied mass `total` under the field impulses of `loads`, in
+/// the frame about `centroid`. Contacts carry force only; their momentum is already integrated by
+/// physics or the construction sweep.
 pub(crate) fn launch_mass(centroid: Vec3, total: MassProperties3d, loads: &[Load]) -> Launch {
     assert!(total.mass > 0.0, "a freed group has occupied mass");
     let inverse_inertia = total.angular_inertia_tensor().inverse();

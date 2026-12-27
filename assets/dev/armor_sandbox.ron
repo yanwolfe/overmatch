@@ -1,0 +1,4 @@
+(
+    // The folder under `assets/` of the range's tank: its target, and whose gun it fires.
+    tank: "tiger_1",
+)

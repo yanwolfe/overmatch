@@ -117,8 +117,6 @@ pub(crate) struct Scene {
     /// The armour sandbox's x-ray at start: `false` shows the target in its own surface. Default
     /// `true`.
     pub(crate) xray: bool,
-    /// The armour sandbox's wall prototype ([`RangeWall`]).
-    pub(crate) range_wall: Option<RangeWall>,
     /// The offline root's scripted demo ([`Demo`]).
     pub(crate) demo: Option<Demo>,
 }
@@ -128,34 +126,9 @@ impl Default for Scene {
         Self {
             sun_elevation_deg: None,
             xray: true,
-            range_wall: None,
             demo: None,
         }
     }
-}
-
-/// The armour sandbox's wall prototype as the run opens it (`sandbox::wall`).
-#[derive(Deserialize, Debug, Clone, PartialEq, Default)]
-#[serde(deny_unknown_fields, default)]
-pub(crate) struct RangeWall {
-    /// The one case the script fires ([`RangeWallCase`]); absent, the wall waits for its keys.
-    pub(crate) case: Option<RangeWallCase>,
-    /// The blast tool's charge without its casing.
-    pub(crate) bare: bool,
-    /// The script's last frames stand at the witness panel rather than the wall's front.
-    pub(crate) witness: bool,
-    /// The help panel open.
-    pub(crate) help: bool,
-}
-
-/// What the wall script fires, in the game's environment destruction (game state only).
-#[derive(Deserialize, Debug, Clone, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub(crate) enum RangeWallCase {
-    /// One of the wall's rounds, by its shipped key.
-    Round(String),
-    /// A burst of filler `kg` at `standoff_m` from the wall's front face.
-    Blast { kg: f32, standoff_m: f32 },
 }
 
 /// A scripted demo on the offline root, which takes the player's tank or camera from the player.
@@ -842,16 +815,6 @@ impl CapturePlan {
                 "scene.sun_elevation_deg: {degrees} is not strictly between 0 and 90"
             ));
         }
-        if let Some(RangeWall {
-            case: Some(RangeWallCase::Blast { kg, standoff_m }),
-            ..
-        }) = scene.range_wall
-            && !(kg.is_finite() && kg > 0.0 && standoff_m.is_finite() && standoff_m >= 0.0)
-        {
-            return Err(format!(
-                "scene.range_wall.case: a blast of {kg} kg at {standoff_m} m"
-            ));
-        }
         if let Some(Demo::TrackPrints {
             x,
             z,
@@ -1168,7 +1131,6 @@ mod tests {
                 scene: (
                     sun_elevation_deg: 12.5,
                     xray: false,
-                    range_wall: (case: Blast(kg: 1.0, standoff_m: 3.0), bare: true, witness: true),
                     demo: TrackPrints(x: 70.0, z: -20.0, heading_deg: 90.0, at: 10.0, hold: Pivot),
                 ),
             )"#,
@@ -1250,15 +1212,6 @@ mod tests {
             Scene {
                 sun_elevation_deg: Some(12.5),
                 xray: false,
-                range_wall: Some(RangeWall {
-                    case: Some(RangeWallCase::Blast {
-                        kg: 1.0,
-                        standoff_m: 3.0,
-                    }),
-                    bare: true,
-                    witness: true,
-                    help: false,
-                }),
                 demo: Some(Demo::TrackPrints {
                     x: 70.0,
                     z: -20.0,
@@ -1291,12 +1244,7 @@ mod tests {
         assert!(plan.keys.is_empty());
         let scene = &plan.scene;
         assert!(scene.xray);
-        assert_eq!(
-            (scene.sun_elevation_deg, &scene.range_wall, scene.demo),
-            (None, &None, None)
-        );
-        let wall = CapturePlan::parse("(scene: (range_wall: ()))").expect("a valid plan");
-        assert_eq!(wall.scene.range_wall, Some(RangeWall::default()));
+        assert_eq!((scene.sun_elevation_deg, scene.demo), (None, None));
         let scene = CapturePlan::parse("()").expect("an empty plan");
         assert_eq!(scene.frames, None);
     }
@@ -1455,10 +1403,6 @@ mod tests {
             (
                 "(scene: (sun_elevation_deg: 90.0))".to_owned(),
                 "scene.sun_elevation_deg",
-            ),
-            (
-                "(scene: (range_wall: (case: Blast(kg: 0.0, standoff_m: 1.0))))".to_owned(),
-                "scene.range_wall.case",
             ),
             (
                 "(garage: [(at: 2.0, tank: \"a\", eye: (0.0, 0.0, 0.0)), \
