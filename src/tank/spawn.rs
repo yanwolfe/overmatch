@@ -255,7 +255,7 @@ mod proxy_tests {
     /// replica's aim and sight rays still meet its armour, from its set posed live (a replica keeps
     /// no pose history). A part given a collider again costs every tree, broad phase and pose sync
     /// a body per primitive for nothing; a reader still taking a tank's armour from avian's tree
-    /// misses it. The player's aim dots and gun lay on a net client rely on it. Fixture: the shipped
+    /// misses it. The player's aiming signs and gun lay on a net client rely on it. Fixture: the shipped
     /// tank as authority and replica, overlapping at the origin; the authority aims, so its own
     /// armour is excluded; avian's tree is empty.
     #[test]
@@ -514,7 +514,7 @@ mod proxy_tests {
     /// The game's damage model: a replica's aim rays meet its turret, turned, and its gun, pitched,
     /// where the hierarchy poses them. A replica's set keeps no pose history, so each frame is
     /// posed from its node's present local `Transform`; a set posing frames at rest, or ignoring
-    /// that local pose, puts the turret where it is not. The player's aim dots on a net client
+    /// that local pose, puts the turret where it is not. The player's aiming signs on a net client
     /// rely on it. Fixture: the shipped tank as replica, aimed at by the authority (excluded) from
     /// the front with a 3×3 grid across its turret's box; the yaw servo turned and the gun pitched
     /// by fixture angles; avian's tree is empty.

@@ -1,5 +1,5 @@
-//! Where the gun is told to look: the third-person commit, its HUD dots, and the fixed-clock
-//! [`drive_aim_servos`] every tank's servos follow.
+//! Where the gun is told to look: the third-person commit, and the fixed-clock [`drive_aim_servos`]
+//! every tank's servos follow. What the player sees of it is `sight::signs`.
 //!
 //! [`CommittedAim`] holds the point the gunner's MARK is meant to lie on, in the hull's frame
 //! (ADR-0001: an unstabilized lay). Each frame the view the player is in ([`commit_aim`] here,
@@ -15,17 +15,15 @@ use std::sync::LazyLock;
 use avian3d::prelude::{LayerMask, Position, Rotation, SpatialQuery, SpatialQueryFilter};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::prelude::*;
-use bevy::ui::UiSystems;
 
 use crate::Layer;
 use crate::ballistics::armour_set::LiveArmour;
-use crate::camera::GunnerCameraPlaced;
 use crate::command::{AimIntent, ParsedTankCommand, TankCommand, TankDeviceSet};
 use crate::firecontrol::Ranging;
-use crate::flow::{Flow, FlowScoped, InMatchSystems, MatchResourceExt};
-use crate::sight::{SightMode, SightToggled, in_third_person};
+use crate::flow::MatchResourceExt;
+use crate::sight::{SightToggled, in_third_person};
 use crate::state::{GameplaySet, PlayerInputSet};
-use crate::tank::{Controlled, Hull, Rig, ServoCommand, ServoRole, TankRoot, TankServos, ViewNode};
+use crate::tank::{Rig, ServoCommand, ServoRole, TankRoot, TankServos};
 use crate::view::PlayerView;
 use laying::{GunnerPost, HullPoses};
 
@@ -81,20 +79,6 @@ pub(crate) fn aim_distance(
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AimCommit;
 
-/// HUD: the third-person aiming crosshair — screen centre, which is where [`commit_aim`] casts its
-/// pick ray. Held there by its flexbox parent, so it carries no position of its own.
-#[derive(Component)]
-struct CentreReticle;
-
-/// HUD: where the barrel is actually pointing (lags the reticle) — the gun's reality.
-#[derive(Component)]
-struct BoreIndicator;
-
-/// HUD: the committed aim point, where the mark is meant to lie. Shown only during free-look, since
-/// otherwise it sits exactly under the center reticle.
-#[derive(Component)]
-struct AimIndicator;
-
 pub fn sim_plugin(app: &mut App) {
     LazyLock::force(&MAX_RANGE);
     // In `GameplaySet`, so `drive_servos` (`.after(GameplaySet)`) integrates the fresh targets
@@ -135,125 +119,20 @@ impl CommittedAim {
     }
 }
 
-/// The third-person aim commit + HUD dots — client-side: devices → command, and reprojection.
+/// The third-person aim commit — client-side: devices → command.
 pub fn client_plugin(app: &mut App) {
     crate::flow::require(app, "aim::client_plugin");
-    app.init_match_resource::<CommittedAim>()
-        .add_systems(OnEnter(Flow::InMatch), spawn_hud)
-        .add_systems(
-            Update,
-            // `CommittedAim` owns why only the outgoing mode may write on a toggle frame.
-            commit_aim
-                .run_if(in_third_person)
-                .before(SightToggled)
-                .in_set(AimCommit)
-                .in_set(PlayerInputSet)
-                .in_set(TankDeviceSet)
-                .in_set(GameplaySet),
-        )
-        // Presentation, not input: no `PlayerInputSet`, so the dot answers the view it is in even
-        // with the cursor free. `.after(SightToggled)` puts the hide on the frame of the switch.
-        .add_systems(
-            Update,
-            update_centre_reticle
-                .after(SightToggled)
-                .in_set(GameplaySet)
-                .in_set(InMatchSystems),
-        );
-    mount_indicator_placement(app);
-}
-
-/// Reproject indicators after the camera and UI scale are current, before layout consumes them.
-fn mount_indicator_placement(app: &mut App) {
-    // Camera propagation/placement and UI scale precede projection, avoiding lag/jitter
-    // against the rendered view, most visible at optic zoom.
-    app.add_systems(
-        PostUpdate,
-        (update_bore_indicator, update_aim_indicator)
-            .in_set(GameplaySet)
-            .after(TransformSystems::Propagate)
-            .after(GunnerCameraPlaced)
-            .after(UiSystems::Propagate)
-            .before(UiSystems::Layout)
-            .in_set(InMatchSystems),
+    app.init_match_resource::<CommittedAim>().add_systems(
+        Update,
+        // `CommittedAim` owns why only the outgoing mode may write on a toggle frame.
+        commit_aim
+            .run_if(in_third_person)
+            .before(SightToggled)
+            .in_set(AimCommit)
+            .in_set(PlayerInputSet)
+            .in_set(TankDeviceSet)
+            .in_set(GameplaySet),
     );
-}
-
-fn spawn_hud(mut commands: Commands) {
-    let look = crate::sight::look::get();
-    // Third person is the default view; `update_centre_reticle` hides the centre dot in the optic.
-    commands
-        .spawn((
-            FlowScoped(Flow::InMatch),
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                CentreReticle,
-                Node {
-                    width: Val::Px(look.centre.diameter_ui_px.0),
-                    height: Val::Px(look.centre.diameter_ui_px.0),
-                    border_radius: BorderRadius::MAX,
-                    ..default()
-                },
-                BackgroundColor(look.centre.colour()),
-                Visibility::Visible,
-            ));
-        });
-
-    commands.spawn((
-        FlowScoped(Flow::InMatch),
-        BoreIndicator,
-        Node {
-            position_type: PositionType::Absolute,
-            width: Val::Px(look.bore.diameter_ui_px.0),
-            height: Val::Px(look.bore.diameter_ui_px.0),
-            border_radius: BorderRadius::MAX,
-            ..default()
-        },
-        BackgroundColor(look.bore.colour()),
-        Visibility::Hidden,
-    ));
-    commands.spawn((
-        FlowScoped(Flow::InMatch),
-        AimIndicator,
-        Node {
-            position_type: PositionType::Absolute,
-            width: Val::Px(look.aim.diameter_ui_px.0),
-            height: Val::Px(look.aim.diameter_ui_px.0),
-            border_radius: BorderRadius::MAX,
-            ..default()
-        },
-        BackgroundColor(look.aim.colour()),
-        Visibility::Hidden,
-    ));
-}
-
-/// Third-person centre names `commit_aim`'s ray. The optic aims by the mark on its glass; another
-/// centre would claim a false aim. No tank, no aim.
-fn centre_dot_visible(mode: SightMode, has_tank: bool) -> bool {
-    has_tank && mode == SightMode::ThirdPerson
-}
-
-fn update_centre_reticle(
-    mode: Res<SightMode>,
-    controlled: Query<(), With<Controlled>>,
-    mut reticle: Query<&mut Visibility, With<CentreReticle>>,
-) {
-    let mut visibility = reticle
-        .single_mut()
-        .expect("the in-match aim HUD is spawned with exactly one centre reticle");
-    visibility.set_if_neq(if centre_dot_visible(*mode, !controlled.is_empty()) {
-        Visibility::Visible
-    } else {
-        Visibility::Hidden
-    });
 }
 
 /// Pick a world point through screen centre (the orbit camera is world-locked, ADR-0038) and commit
@@ -377,152 +256,6 @@ struct LaidTank {
     rotation: Quat,
 }
 
-/// Project `world_point` to the screen and place a HUD dot there (its top-left offset by
-/// `half_size` to centre the dot), hiding it when the point is off-screen or behind the camera.
-fn place_indicator(
-    node: &mut Node,
-    visibility: &mut Visibility,
-    camera: &Camera,
-    cam_transform: &GlobalTransform,
-    world_point: Vec3,
-    half_size: f32,
-    target: &ComputedUiRenderTargetInfo,
-) {
-    match camera.world_to_viewport(cam_transform, world_point) {
-        Ok(screen)
-            if camera
-                .logical_viewport_rect()
-                .expect("a successful viewport projection has the viewport it projected into")
-                .contains(screen) =>
-        {
-            // Camera logical pixels -> physical target pixels -> this node's UI pixels.
-            let to_ui = camera
-                .target_scaling_factor()
-                .expect("a successful viewport projection has the camera's target scale")
-                / target.scale_factor();
-            let screen = screen * to_ui;
-            node.left = Val::Px(screen.x - half_size);
-            node.top = Val::Px(screen.y - half_size);
-            *visibility = Visibility::Visible;
-        }
-        Ok(_) | Err(_) => *visibility = Visibility::Hidden,
-    }
-}
-
-/// Third person's own: in the optic the mark says where the gun is laid.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a system spanning the view, aim-ray geometry, the player camera, the drawn muzzle and its dot"
-)]
-fn update_bore_indicator(
-    mode: Res<SightMode>,
-    spatial: SpatialQuery,
-    armour: LiveArmour,
-    camera_query: Query<(&Camera, &GlobalTransform), With<PlayerView>>,
-    controlled: Query<(Entity, &Rig), With<Controlled>>,
-    view_nodes: Query<&ViewNode>,
-    muzzle: Query<&GlobalTransform>,
-    mut indicator: Query<
-        (&mut Node, &mut Visibility, &ComputedUiRenderTargetInfo),
-        With<BoreIndicator>,
-    >,
-) {
-    let (camera, cam_transform) = camera_query
-        .single()
-        .expect("the in-match aim HUD has exactly one player camera");
-    let (mut node, mut visibility, target) = indicator
-        .single_mut()
-        .expect("the in-match aim HUD spawns exactly one indicator of each kind");
-    let controlled = crate::tank::controlled_one(controlled.single());
-    let Some((tank, rig)) = controlled.filter(|_| *mode == SightMode::ThirdPerson) else {
-        visibility.set_if_neq(Visibility::Hidden);
-        return;
-    };
-    // The VIEW muzzle (design §6C): the bore dot must ride the render-smoothed chain — the sim
-    // muzzle steps at tick rate since the sim/view split.
-    let Ok(muzzle) = muzzle.get(ViewNode::resolve(
-        view_nodes.get(rig.muzzle).ok(),
-        rig.muzzle,
-    )) else {
-        visibility.set_if_neq(Visibility::Hidden);
-        return;
-    };
-
-    // MEASURED during network rig binding: a zeroed muzzle GlobalTransform can make unchecked
-    // `forward()` normalization panic. Fallible direction skips that frame.
-    let Ok(direction) = Dir3::new(muzzle.rotation() * -Vec3::Z) else {
-        return;
-    };
-    let ray = Ray3d::new(muzzle.translation(), direction);
-    let point = ray.get_point(aim_distance(&spatial, &armour, ray, *MAX_RANGE, tank));
-
-    place_indicator(
-        &mut node,
-        &mut visibility,
-        camera,
-        cam_transform,
-        point,
-        crate::sight::look::get().bore.diameter_ui_px.0 / 2.0,
-        target,
-    );
-}
-
-fn update_aim_indicator(
-    mode: Res<SightMode>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    // Current parentless camera Transform is its world pose (ADR-0003); reproject held aim
-    // through it as free-look pans. `commit_aim` picks through GlobalTransform.
-    camera_query: Query<(&Camera, &Transform), With<PlayerView>>,
-    controlled: Query<(Entity, &Rig), With<Controlled>>,
-    committed: Res<CommittedAim>,
-    hull: Query<&GlobalTransform, With<Hull>>,
-    mut indicator: Query<
-        (&mut Node, &mut Visibility, &ComputedUiRenderTargetInfo),
-        With<AimIndicator>,
-    >,
-) {
-    let (camera, cam_transform) = camera_query
-        .single()
-        .expect("the in-match aim HUD has exactly one player camera");
-    let cam_transform = GlobalTransform::from(*cam_transform);
-    let (mut node, mut visibility, target) = indicator
-        .single_mut()
-        .expect("the in-match aim HUD spawns exactly one indicator of each kind");
-
-    // The optic has no free look, and a cursor of its own on this point.
-    if *mode != SightMode::ThirdPerson || !mouse.pressed(MouseButton::Right) {
-        *visibility = Visibility::Hidden;
-        return;
-    }
-
-    let Some((tank, rig)) = crate::tank::controlled_one(controlled.single()) else {
-        *visibility = Visibility::Hidden;
-        return;
-    };
-    let Ok(hull) = hull.get(rig.hull) else {
-        *visibility = Visibility::Hidden;
-        return;
-    };
-
-    // No committed aim yet (before first aim, or free-look from frame one).
-    let Some(point) = committed.get(tank) else {
-        *visibility = Visibility::Hidden;
-        return;
-    };
-    // On the RENDERED hull, the pose the player is looking at.
-    let world = hull.transform_point(point);
-
-    place_indicator(
-        &mut node,
-        &mut visibility,
-        camera,
-        &cam_transform,
-        world,
-        crate::sight::look::get().aim.diameter_ui_px.0 / 2.0,
-        target,
-    );
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     /// Aim authorship must expose an internal pose failure before emitting a pick or retaining
@@ -554,29 +287,6 @@ pub(crate) mod tests {
         rig.run(commit_aim);
     }
 
-    /// Marker authors own diameter and colour; the spawner must not retain a Rust taste.
-    #[test]
-    fn hud_marker_sizes_and_colours_come_from_sight_data() {
-        use bevy::ecs::system::RunSystemOnce;
-
-        fn check<M: Component>(world: &mut World, look: &crate::sight::look::DotLook) {
-            let (node, background) = world
-                .query_filtered::<(&Node, &BackgroundColor), With<M>>()
-                .single(world)
-                .unwrap();
-            assert_eq!(node.width, Val::Px(look.diameter_ui_px.0));
-            assert_eq!(node.height, Val::Px(look.diameter_ui_px.0));
-            assert_eq!(background.0.to_linear(), look.colour().to_linear());
-        }
-
-        let mut world = World::new();
-        world.run_system_once(spawn_hud).unwrap();
-        let look = crate::sight::look::get();
-        check::<CentreReticle>(&mut world, &look.centre);
-        check::<BoreIndicator>(&mut world, &look.bore);
-        check::<AimIndicator>(&mut world, &look.aim);
-    }
-
     use std::collections::VecDeque;
     use std::time::Duration;
 
@@ -590,97 +300,9 @@ pub(crate) mod tests {
     use crate::firecontrol::{RangeTable, lay::SightLine};
     use crate::sight::{drive_gunner_aim, instrument::Instrument};
     use crate::tank::{
-        GunnerView, ServoIndex, ServoRest, ServoSpec, Tank, TankViews, drive_servos, rig_world_pose,
+        Controlled, GunnerView, ServoIndex, ServoRest, ServoSpec, Tank, TankViews, drive_servos,
+        rig_world_pose,
     };
-
-    /// A successfully projected point may still be beyond a viewport edge. The aim and bore
-    /// widgets share this placer, so neither may show an off-screen dot or clamp it to an edge.
-    #[test]
-    fn indicators_hide_points_beyond_the_viewport() {
-        // Fixture: a finite perspective camera and points in front, beyond each edge, and behind.
-        let camera = Camera {
-            computed: ComputedCameraValues {
-                clip_from_view: glam::camera::rh::proj::directx::perspective_infinite_reverse(
-                    std::f32::consts::FRAC_PI_2,
-                    16.0 / 9.0,
-                    0.1,
-                ),
-                target_info: Some(RenderTargetInfo {
-                    physical_size: UVec2::new(1280, 720),
-                    scale_factor: 1.0,
-                }),
-                ..default()
-            },
-            ..default()
-        };
-        let pose = GlobalTransform::default();
-        for (point, visible) in [
-            (Vec3::new(0.0, 0.0, -10.0), true),
-            (Vec3::new(-100.0, 0.0, -10.0), false),
-            (Vec3::new(100.0, 0.0, -10.0), false),
-            (Vec3::new(0.0, -100.0, -10.0), false),
-            (Vec3::new(0.0, 100.0, -10.0), false),
-            (Vec3::new(0.0, 0.0, 10.0), false),
-        ] {
-            if point.z < 0.0 {
-                assert!(
-                    camera.world_to_viewport(&pose, point).is_ok(),
-                    "the regression must exercise projections that succeed even beyond an edge"
-                );
-            }
-            let mut node = Node::default();
-            let mut visibility = Visibility::Visible;
-            place_indicator(
-                &mut node,
-                &mut visibility,
-                &camera,
-                &pose,
-                point,
-                2.0,
-                &ComputedUiRenderTargetInfo::default(),
-            );
-            assert_eq!(
-                visibility,
-                if visible {
-                    Visibility::Visible
-                } else {
-                    Visibility::Hidden
-                },
-                "point {point} must only show inside the viewport"
-            );
-        }
-    }
-
-    /// Use the shipped indicator spawner and schedule in the sight's GPU-less layout scene.
-    pub(crate) fn mount_layout_fixture(app: &mut App) {
-        app.init_resource::<ColliderTrees>()
-            .init_resource::<ButtonInput<MouseButton>>()
-            .add_systems(Startup, spawn_hud);
-        mount_indicator_placement(app);
-    }
-
-    pub(crate) fn laid_out_indicator_centres(world: &mut World) -> [(&'static str, Vec2); 2] {
-        let (bore, visibility) = world
-            .query_filtered::<(&UiGlobalTransform, &Visibility), With<BoreIndicator>>()
-            .single(world)
-            .unwrap();
-        assert_eq!(
-            *visibility,
-            Visibility::Visible,
-            "the fixture's bore projects on screen"
-        );
-        let bore = bore.translation;
-        let (aim, visibility) = world
-            .query_filtered::<(&UiGlobalTransform, &Visibility), With<AimIndicator>>()
-            .single(world)
-            .unwrap();
-        assert_eq!(
-            *visibility,
-            Visibility::Visible,
-            "the fixture holds a committed aim in free-look"
-        );
-        [("bore", bore), ("aim", aim.translation)]
-    }
 
     /// Fixture: fixed integration step, seconds.
     const TICK: f32 = crate::sim_tick::SIM_STEP.dt();

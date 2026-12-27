@@ -1,4 +1,5 @@
-//! The sight's HUD beside the glass itself ([`super::glass`]): the cursor, the refusal banner and the black over a view whose crewman is out of action.
+//! The sight's HUD: mounts the glass ([`super::glass`]) and the aiming signs ([`super::signs`]), and
+//! owns the refusal banner and the black over a view whose crewman is out of action.
 //! Crew status is the game's damage-model state: HP pools at stations.
 //!
 //! Writes only UI nodes, never gun commands. Removing this layer cannot change [`super`]'s aim law.
@@ -10,7 +11,6 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 
-use crate::aim::CommittedAim;
 use crate::camera::GunnerCameraPlaced;
 use crate::damage::{ControlledTank, TankKnockedOut};
 use crate::damage_cam::pen_cam::game::KillCamGate;
@@ -20,13 +20,9 @@ use crate::state::GameplaySet;
 use crate::tank::{Controlled, TankViews, ViewKind};
 use crate::ui_font::{UiFonts, set_text};
 
-use super::glass::{self, OnScreen, fit_glass, place_glass, spawn_glass};
+use super::glass::{self, fit_glass, place_glass, spawn_glass};
+use super::signs::{fit_signs, place_signs, spawn_signs};
 use super::{SightMode, view_available};
-
-/// The on-screen intent cursor, the marker the gun chases: it moves with the mouse at once, and the
-/// mark follows as far as the gun can.
-#[derive(Component)]
-struct IntentReticle;
 
 /// Full-screen black overlay shown when the active view's crewman is out of action, plus a center prompt
 /// telling the player to switch to the other view. Hidden while that station is available.
@@ -68,7 +64,7 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(Startup, spawn_view_death_overlay)
         .add_systems(
             OnEnter(Flow::InMatch),
-            (spawn_intent_reticle, spawn_toast, spawn_glass),
+            (spawn_toast, spawn_glass, spawn_signs),
         )
         .add_systems(
             Update,
@@ -91,13 +87,18 @@ pub(super) fn plugin(app: &mut App) {
 /// Mount the same projection schedule in the client and the headless layout fixture.
 fn mount_placement(app: &mut App) {
     // In Update, so that this frame lays out the plates it makes.
-    app.add_systems(Update, fit_glass.in_set(GameplaySet).in_set(InMatchSystems));
-    // Reproject after camera placement and transform propagation: the glass and the camera read the
-    // same drawn gun. The aim commits before the fixed loop; `interpolate_servos` presents the
+    app.add_systems(
+        Update,
+        (fit_glass, fit_signs)
+            .in_set(GameplaySet)
+            .in_set(InMatchSystems),
+    );
+    // Reproject after camera placement and transform propagation: the glass, the signs and the camera
+    // read the same drawn gun. The aim commits before the fixed loop; `interpolate_servos` presents the
     // servos' angles in Update.
     app.add_systems(
         PostUpdate,
-        (update_intent_reticle, place_glass)
+        (place_glass, place_signs)
             .in_set(GameplaySet)
             .after(TransformSystems::Propagate)
             .after(GunnerCameraPlaced)
@@ -106,23 +107,6 @@ fn mount_placement(app: &mut App) {
             .before(UiSystems::Layout)
             .in_set(InMatchSystems),
     );
-}
-
-fn spawn_intent_reticle(mut commands: Commands) {
-    let look = &crate::sight::look::get().intent;
-    commands.spawn((
-        FlowScoped(Flow::InMatch),
-        IntentReticle,
-        Node {
-            position_type: PositionType::Absolute,
-            width: Val::Px(look.diameter_ui_px.0),
-            height: Val::Px(look.diameter_ui_px.0),
-            border_radius: BorderRadius::MAX,
-            ..default()
-        },
-        BackgroundColor(look.colour()),
-        Visibility::Hidden,
-    ));
 }
 
 /// The full-screen black overlay + center prompt, shown when the active view's crewman is out of action.
@@ -193,50 +177,6 @@ fn spawn_toast(mut commands: Commands, fonts: Res<UiFonts>) {
                 Visibility::Hidden,
             ));
         });
-}
-
-/// Where the mark is wanted: the committed point, seen through the glass. The dot fades as the mark
-/// arrives, so then nothing covers the target; at a stop the mark never does, and the dot stays.
-///
-/// Reads the memory `super::drive_gunner_aim` wrote before this frame's fixed loop, on the hull and
-/// through the camera this frame draws.
-fn update_intent_reticle(
-    on_screen: OnScreen,
-    committed: Res<CommittedAim>,
-    mut reticle: Query<
-        (
-            &mut Node,
-            &mut BackgroundColor,
-            &mut Visibility,
-            &ComputedUiRenderTargetInfo,
-        ),
-        With<IntentReticle>,
-    >,
-) {
-    let (mut node, mut background, mut visibility, target) = reticle
-        .single_mut()
-        .expect("entering a match spawns exactly one intent cursor");
-    // Before a tank's first commitment there is no point to draw.
-    let seen = on_screen.picture().and_then(|picture| {
-        let point = committed.get(picture.sight.tank)?;
-        let at = on_screen.project(picture.sight.hull * point)?;
-        // Physical pixels to this node's own.
-        let scale = target.scale_factor();
-        Some((at / scale, at.distance(picture.mark) / scale))
-    });
-    let look = crate::sight::look::get();
-    let (gone, whole) = look.intent_fade_ui_px.0;
-    let Some((at, left)) = seen.filter(|(_, left)| *left > gone) else {
-        visibility.set_if_neq(Visibility::Hidden);
-        return;
-    };
-    let corner = at - Vec2::splat(look.intent.diameter_ui_px.0 / 2.0);
-    node.left = Val::Px(corner.x);
-    node.top = Val::Px(corner.y);
-    let colour = look.intent.colour();
-    let share = ((left - gone) / (whole - gone)).min(1.0);
-    background.0 = colour.with_alpha(colour.alpha() * share);
-    visibility.set_if_neq(Visibility::Visible);
 }
 
 /// Whether the kill cam owns the controlled tank's view: the kill cam is mounted ([`KillCamGate`])
@@ -346,12 +286,17 @@ fn update_toast(
 
 #[cfg(test)]
 mod tests {
+    use avian3d::collider_tree::ColliderTrees;
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
+    use crate::aim::CommittedAim;
     use crate::firecontrol::{RangeTable, Ranging, lay::SightLine};
     use crate::sight::instrument::Instrument;
-    use crate::tank::{GunnerView, Hull, Rig};
+    use crate::sight::signs::{Sign, tests::assert_shown};
+    use crate::tank::{
+        GunnerView, Hull, Rig, ServoIndex, ServoRest, ServoRole, ServoSpec, TankServos,
+    };
     use crate::view::PlayerView;
 
     /// Capture hides UI roots, including a toast's parent; a shown child must inherit it.
@@ -397,17 +342,9 @@ mod tests {
             hud: Handle::default(),
             body: Handle::default(),
         });
-        world.run_system_once(spawn_intent_reticle).unwrap();
         world.run_system_once(spawn_view_death_overlay).unwrap();
         world.run_system_once(spawn_toast).unwrap();
         let look = crate::sight::look::get();
-        let (node, colour) = world
-            .query_filtered::<(&Node, &BackgroundColor), With<IntentReticle>>()
-            .single(&world)
-            .unwrap();
-        assert_eq!(node.width, Val::Px(look.intent.diameter_ui_px.0));
-        assert_eq!(node.height, Val::Px(look.intent.diameter_ui_px.0));
-        assert_eq!(colour.0.to_linear(), look.intent.colour().to_linear());
         let backing = world
             .query_filtered::<&BackgroundColor, With<ViewDeathOverlay>>()
             .single(&world)
@@ -431,20 +368,22 @@ mod tests {
 
     /// One coordinate system for the player: laid out by Bevy's own layout, at any window and UI
     /// scale, each plate's origin stands on the projection of the line it rides, a ring has the range
-    /// set at its index, the surround's hole stands on the glass's axis, and the cursor on the
-    /// committed point. Third person shows none of it. The camera looks away from the gun as it does
-    /// while the gun turns.
+    /// set at its index, and the surround's hole stands on the glass's axis. The aiming signs stand on
+    /// the committed point, over the glass while the mark is away from it, and in third person beside
+    /// the gun's mark, which hangs under the point its line reaches at the aim's distance: solid when
+    /// it is there, and in the tank's own shape. Third person shows no glass. The camera looks away
+    /// from the gun as it does while the gun turns.
     ///
     /// Mutants: a camera-logical point written to `Val::Px` unconverted; the window's scale without
     /// `UiScale`; a stale placement, or the last tank's plates; a hole pinned to the screen's centre;
-    /// a plate's corner for its origin; a ring on the mark, still, or turned the wrong way; a cursor
-    /// that stays over the mark it has reached; a glass left over the third-person view.
+    /// a plate's corner for its origin; a ring on the mark, still, or turned the wrong way; a sign
+    /// that stays over the mark that has reached it; a gun's mark at the bore's end, or from the
+    /// muzzle; a glass left over the third-person view.
     #[test]
     fn the_glass_is_laid_out_on_the_drawn_sight() {
         use crate::settings::UiScalePercent;
         use bevy::window::WindowResolution;
 
-        type SightNodes = Or<(With<glass::Glass>, With<IntentReticle>)>;
         const VIEWPORT: UVec2 = UVec2::new(1280, 720);
         // Fixture: an ordinary display, two fractional desktop scalings and a retina 2x.
         const WINDOW_SCALES: [f32; 5] = [1.0, 1.25, 1.5, 2.0, 1.0];
@@ -463,13 +402,12 @@ mod tests {
         })))
         .insert_resource(SightMode::Gunner)
         .init_resource::<Ranging>()
-        .add_systems(Startup, (spawn_intent_reticle, spawn_glass))
         .init_resource::<CommittedAim>()
-        .add_plugins((
-            glass::plugin,
-            mount_placement,
-            crate::aim::tests::mount_layout_fixture,
-        ));
+        .init_resource::<ButtonInput<MouseButton>>()
+        // No collider, so every ray ends at the sky.
+        .init_resource::<ColliderTrees>()
+        .add_systems(Startup, (spawn_glass, spawn_signs))
+        .add_plugins((glass::plugin, mount_placement));
         // `App::run` normally drives plugin finish/cleanup; a bare `update()` loop must do it.
         while app.plugins_state() == bevy::app::PluginsState::Adding {
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -498,25 +436,40 @@ mod tests {
             Transform::from_translation(GUN + sight.lens()),
             PlayerView,
         ));
-        let gun = world.spawn(Transform::from_translation(GUN)).id();
-        let hull = world.spawn((Hull, Transform::IDENTITY)).id();
-        // One tank for each way of reading the range.
+        // One tank for each way of reading the range, with how much of its mark's longer side stands
+        // above the mark's point: none of a triangle, half the width of a line with a round end.
         let tanks = [
-            Instrument::threaded(),
-            Instrument::test(FIELD_DEG, AXIS_BELOW_DEG, 4000.0),
+            (Instrument::threaded(), 0.0),
+            (Instrument::test(FIELD_DEG, AXIS_BELOW_DEG, 4000.0), 0.1),
         ]
-        .map(|instrument| {
+        .map(|(instrument, over)| {
             let mut views = crate::tests::tank_views(1.0);
             views.gunner = GunnerView::test(sight, instrument, round.clone());
             views.gunner.coaxial = Some(round.clone());
-            let rig = Rig {
+            let tank = world
+                .spawn((views, Transform::IDENTITY, TankServos::for_count(2)))
+                .id();
+            let hull = world.spawn((Hull, Transform::IDENTITY, ChildOf(tank))).id();
+            let mut servo = |role, slot, at, parent| {
+                let pose = Transform::from_translation(at);
+                let (spec, rest) = (
+                    ServoSpec::test_continuous(role, 1.0),
+                    ServoRest(Quat::IDENTITY),
+                );
+                world
+                    .spawn((pose, spec, rest, ServoIndex(slot), ChildOf(parent)))
+                    .id()
+            };
+            let turret = servo(ServoRole::Yaw, 0, GUN, hull);
+            let gun = servo(ServoRole::Pitch, 1, Vec3::ZERO, turret);
+            world.entity_mut(tank).insert(Rig {
                 hull,
-                turret: hull,
-                gunner_yaw: gun,
+                turret,
+                gunner_yaw: turret,
                 gun,
                 muzzle: gun,
-            };
-            world.spawn((views, rig)).id()
+            });
+            (tank, gun, over)
         });
         world
             .resource_mut::<ButtonInput<MouseButton>>()
@@ -534,7 +487,7 @@ mod tests {
                 .set_scale_factor_override(Some(window_scale));
             for (turn, percent) in ui_scales.into_iter().enumerate() {
                 app.insert_resource(UiScale(UiScalePercent(percent).factor()));
-                let (tank, other) = match (window + turn) % 2 {
+                let ((tank, gun, over), (other, ..)) = match (window + turn) % 2 {
                     0 => (tanks[0], tanks[1]),
                     _ => (tanks[1], tanks[0]),
                 };
@@ -559,7 +512,7 @@ mod tests {
                     let world = app.world_mut();
                     world
                         .entity_mut(gun)
-                        .insert(Transform::from_translation(GUN).with_rotation(rotation));
+                        .insert(Transform::from_rotation(rotation));
                     world.resource_mut::<Ranging>().range = range;
                     world.resource_mut::<CommittedAim>().set(tank, point);
                     *world.resource_mut::<SightMode>() = SightMode::Gunner;
@@ -581,40 +534,31 @@ mod tests {
                     let centre = projected(world, lens + rotation * sight.axis() * far);
                     let at_mark = projected(world, lens + mark * far);
                     let committed = projected(world, point);
+                    let at_mark_there = projected(world, lens + mark * 300.0);
                     glass::tests::assert_laid_out(world, centre, at_mark, ROUND_OFF, &case);
 
-                    let (cursor, visibility) = world
-                        .query_filtered::<(&UiGlobalTransform, &Visibility), With<IntentReticle>>()
-                        .single(world)
-                        .unwrap();
-                    assert_eq!(*visibility == Visibility::Hidden, arrived, "{case}");
-                    // Layout rounds a plain node to the pixel grid.
-                    let rounded = 0.5 + ROUND_OFF;
-                    let miss = |a: Vec2, b: Vec2| (a - b).abs().max_element();
-                    assert!(
-                        arrived || miss(cursor.translation, committed) <= rounded,
-                        "{case}: the cursor at {} misses {committed}",
-                        cursor.translation,
-                    );
+                    let wanted = (!arrived).then_some((Sign::Hollow, committed));
+                    assert_shown(world, wanted.as_slice(), ROUND_OFF, &case);
 
                     *world.resource_mut::<SightMode>() = SightMode::ThirdPerson;
                     app.update();
                     let world = app.world_mut();
-                    let bore =
-                        projected(world, GUN + rotation * Vec3::NEG_Z * *crate::aim::MAX_RANGE);
-                    let shown: Vec<_> = world
-                        .query_filtered::<&Visibility, SightNodes>()
-                        .iter(world)
-                        .copied()
-                        .collect();
-                    assert_eq!(shown, [Visibility::Hidden; 2], "{case}");
-                    let dots = crate::aim::tests::laid_out_indicator_centres(world);
-                    for ((kind, at), want) in dots.into_iter().zip([bore, committed]) {
-                        assert!(
-                            miss(at, want) <= rounded,
-                            "{case}: the {kind} dot at {at} misses {want}"
-                        );
-                    }
+                    let glass = world
+                        .query_filtered::<&Visibility, With<glass::Glass>>()
+                        .single(world)
+                        .unwrap();
+                    assert_eq!(*glass, Visibility::Hidden, "{case}");
+                    let signs = &crate::sight::look::get().signs;
+                    let px = window_scale * UiScalePercent(percent).factor();
+                    let under = (signs.gap_ui_px.0 + over * signs.mark_ui_px.0) * px;
+                    // The player holds the aim and looks round.
+                    let gun_sign = if arrived { Sign::Solid } else { Sign::Hollow };
+                    let wanted = [
+                        (Sign::Middle, VIEWPORT.as_vec2() / 2.0),
+                        (Sign::Aim, committed),
+                        (gun_sign, at_mark_there + Vec2::Y * under),
+                    ];
+                    assert_shown(world, &wanted, ROUND_OFF, &case);
                 }
             }
         }

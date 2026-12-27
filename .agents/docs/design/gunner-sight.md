@@ -60,8 +60,21 @@ start from where the gun stands.
   overshoot.
 - The glass is the instrument's true field, drawn as a circle over nearly all of the view's *smaller*
   side, so every tank's glass is as large and a wider field shows as less magnification.
-- A dot stands where the mark is wanted and fades as the mark arrives; at a stop it stays. The bore dot, the crosshair and
-  the held aim's dot belong to third person.
+- A hollow copy of the mark stands where it is wanted and fades as the mark arrives; at a stop it
+  stays, amber, with a bar on the side the gun cannot leave.
+
+## The aiming signs
+
+`sight::signs` says two things in either view: where the player aims, and how far the gun has come.
+In third person the aim is a white dot, and the gun is the main mark of its own tank's sight: hollow
+while it comes, solid when it is there, so every tank brings its own sign and a new one needs no
+drawing. It stands where the gun's mark meets the aim's distance, whatever range is set. A gun off the
+screen is shown on a circle about the middle, pointing the way to it. Where a stop or the tank's own
+deck holds the gun, the mark stays hollow with a bar on the side it cannot go on to; where something
+ends the bore's way short of the aim, the mark is struck out there and dashes lead on to an open aim.
+
+The owner chose the sight's own mark over a ring that closes round the aim and over four strokes that
+draw together (27 December 2026, on a page to play with; #550).
 
 ## An instrument is a file
 

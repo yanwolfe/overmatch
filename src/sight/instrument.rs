@@ -28,7 +28,8 @@ pub(crate) struct Instrument {
     glass_axis_below_zero_deg: Sourced<f32>,
     /// How many mils its country divides the circle into.
     mils_in_circle: Sourced<f32>,
-    /// The mark, from the point that is laid on the target.
+    /// The mark, from the point that is laid on the target. Its first figure, the main mark, also
+    /// stands for the gun outside the glass ([`Self::main_mark`]).
     pub(crate) mark: Vec<Figure>,
     pub(crate) divisions: Sourced<Divisions>,
     pub(crate) reading: Reading,
@@ -66,6 +67,20 @@ impl Shape {
             Self::Stroke(_, points) => points.clone(),
             &Self::Triangle(a, b, c) => vec![a, b, c],
         }
+    }
+
+    /// The longer side of the box it fills, in mils.
+    pub(crate) fn span(&self) -> f32 {
+        let width = match self {
+            Self::Stroke(width, _) => *width,
+            Self::Triangle(..) => 0.0,
+        };
+        let points = self.points();
+        let side = |along: fn(&Place) -> f32| {
+            let places = || points.iter().map(along);
+            places().fold(f32::MIN, f32::max) - places().fold(f32::MAX, f32::min)
+        };
+        width + side(|place| place.0).max(side(|place| place.1))
     }
 }
 
@@ -150,6 +165,15 @@ impl Instrument {
         std::f32::consts::TAU / self.mils_in_circle.0
     }
 
+    /// The figure whose point is laid on the target.
+    pub(crate) fn main_mark(&self) -> &Shape {
+        let main = self.mark.first();
+        &main
+            .expect("the gate refuses an instrument without a mark")
+            .shape
+            .0
+    }
+
     /// The farthest range the gunner can set (m).
     pub(crate) fn scale_end_m(&self) -> f32 {
         match &self.reading {
@@ -213,6 +237,12 @@ impl Instrument {
             {
                 return Err(format!("mark[{index}] has a place that is not finite"));
             }
+            if figure.shape.0.span() <= 0.0 {
+                return Err(format!("mark[{index}] has no size; set its corners apart"));
+            }
+        }
+        if self.mark.is_empty() {
+            return Err("mark is empty; author the main mark first".into());
         }
         let Divisions { every_m, numbered } = self.divisions.0;
         positive(&[
@@ -398,12 +428,21 @@ mod tests {
             .lines()
             .find(|line| line.contains("coaxial:"))
             .expect("the fixture has a second scale");
+        let mark = (whole.lines())
+            .find(|line| line.contains("mark: ["))
+            .expect("the fixture has a mark");
         for (whole_part, part, named) in [
             ("4.0, Fixture", "0.0, Fixture", "magnification"),
             ("(16.0,", "(45.0,", "eyepiece"),
             ("(6000.0,", "(-1.0,", "mils_in_circle"),
             ("line_mil: 0.5", "line_mil: 0.0", "ticks.line_mil"),
             ("at: ([(0.0, 0.0)]", "at: ([]", "mark[0]"),
+            (
+                "(1.0, -1.0), (-1.0, -1.0)",
+                "(0.0, 0.0), (0.0, 0.0)",
+                "no size",
+            ),
+            (mark, "mark: [],", "mark is empty"),
             ("deg: (4.0", "deg: (9.0", "thread_above_centre_deg"),
             ("numbered: 2", "numbered: 0", "divisions.numbered"),
             ("every_m: 100.0", "every_m: 75.0", "whole hundreds"),

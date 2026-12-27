@@ -13,8 +13,8 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
 use super::glyphs::Glyphs;
-use super::instrument::{Divisions, Place, Reading, RingLook, Scale, ScaleTicks, Shape};
-use super::plate::{self, Marks, PlateMaterial};
+use super::instrument::{Divisions, Place, Reading, RingLook, Scale, ScaleTicks};
+use super::plate::{self, Ink, Marks, PlateMaterial, PlateNode};
 use super::{SightMode, look};
 use crate::firecontrol::Ranging;
 use crate::flow::{Flow, FlowScoped};
@@ -39,10 +39,12 @@ pub(crate) struct SightPose<'a> {
     pub(crate) hull: Isometry3d,
     /// The gun frame (`firecontrol::lay`).
     pub(crate) gun: Isometry3d,
+    pub(crate) muzzle: Vec3,
 }
 
 impl DrawnSight<'_, '_> {
-    /// `None` before spawn and between possessions, when no tank is controlled.
+    /// `None` before spawn and between possessions, when no tank is controlled, and while a net
+    /// client binds the tank's model: a drawn node's pose is zero then (MEASURED), and turns nothing.
     pub(crate) fn pose(&self) -> Option<SightPose<'_>> {
         let (tank, rig, views) = controlled_one(self.controlled.single())?;
         let pose = |node| {
@@ -51,14 +53,19 @@ impl DrawnSight<'_, '_> {
                 .expect("a controlled rig's nodes have their poses, bound to a view or not")
                 .to_isometry()
         };
-        let gun = ViewNode::resolve(self.view_nodes.get(rig.gun).ok(), rig.gun);
+        let drawn = |node| pose(ViewNode::resolve(self.view_nodes.get(node).ok(), node));
+        let (hull, gun) = (pose(rig.hull), drawn(rig.gun));
+        if !hull.rotation.is_finite() || !gun.rotation.is_finite() {
+            return None;
+        }
         Some(SightPose {
             tank,
             gunner: &views
                 .expect("a controlled tank carries its spawn-built TankViews")
                 .gunner,
-            hull: pose(rig.hull),
-            gun: pose(gun),
+            hull,
+            gun,
+            muzzle: drawn(rig.muzzle).translation.into(),
         })
     }
 }
@@ -66,6 +73,12 @@ impl DrawnSight<'_, '_> {
 impl SightPose<'_> {
     pub(crate) fn lens(&self) -> Vec3 {
         self.gun * self.gunner.sight.lens()
+    }
+
+    /// The line the mark lies on, with the range set at `range_m`.
+    pub(super) fn mark(&self, range_m: f32) -> Ray3d {
+        let line = (self.gunner.sight).line(self.gunner.superelevation(range_m));
+        Ray3d::new(self.lens(), self.gun.rotation * line)
     }
 }
 
@@ -124,14 +137,7 @@ fn plates(gunner: &GunnerView, fit: Fit) -> Vec<(Ride, Marks)> {
     let mut mark = Marks::default();
     for figure in &instrument.mark {
         for &place in &figure.at.0 {
-            let on_plate = |point: Place| on_glass(place) + on_glass(point);
-            match &figure.shape.0 {
-                Shape::Stroke(width, points) => {
-                    let points: Vec<_> = points.iter().copied().map(on_plate).collect();
-                    mark.stroke(width * mil, &points);
-                }
-                &Shape::Triangle(a, b, c) => mark.triangle([a, b, c].map(on_plate)),
-            }
+            mark.shape(&figure.shape.0, on_glass(place), mil, 0.0);
         }
     }
 
@@ -306,20 +312,49 @@ pub(super) struct Glass {
 #[derive(Component)]
 pub(super) struct Surround;
 
+/// What one set of plates over the view is made for.
 #[derive(Clone, Copy, PartialEq)]
-struct MadeFor {
+pub(super) struct MadeFor {
     tank: Entity,
-    viewport: UVec2,
+    pub(super) viewport: UVec2,
     /// Physical pixels to a UI pixel.
-    ui_scale: f32,
+    pub(super) ui_scale: f32,
+}
+
+/// The tank and the view the plates over it are to fit.
+#[derive(SystemParam)]
+pub(super) struct PlatesFor<'w, 's> {
+    controlled: Query<'w, 's, (Entity, Option<&'static TankViews>), With<Controlled>>,
+    camera: Query<'w, 's, &'static Camera, With<PlayerView>>,
+}
+
+impl PlatesFor<'_, '_> {
+    /// `None` without a tank, before spawn and between possessions, and without a size, before the
+    /// camera's first frame and in a minimised window. `target` is the plates' root's.
+    pub(super) fn view(
+        &self,
+        target: &ComputedUiRenderTargetInfo,
+    ) -> Option<(MadeFor, &GunnerView)> {
+        let camera = self
+            .camera
+            .single()
+            .expect("the client constructs exactly one player camera before entering a match");
+        let viewport = camera
+            .physical_viewport_size()
+            .filter(|viewport| viewport.min_element() > 0)?;
+        let (tank, views) = controlled_one(self.controlled.single())?;
+        let views = views.expect("a controlled tank carries its spawn-built TankViews");
+        let made_for = MadeFor {
+            tank,
+            viewport,
+            ui_scale: target.scale_factor(),
+        };
+        Some((made_for, &views.gunner))
+    }
 }
 
 #[derive(Component)]
-pub(super) struct GlassPlate {
-    ride: Ride,
-    /// The plate's origin from its node's corner (physical pixels).
-    origin: Vec2,
-}
+pub(super) struct GlassPlate(Ride);
 
 pub(super) fn plugin(app: &mut App) {
     app.add_plugins((
@@ -384,8 +419,7 @@ pub(super) fn spawn_glass(mut commands: Commands, mut masks: ResMut<Assets<Optic
 /// Make the plates of the controlled tank's instrument, when the tank or the view's size changes.
 /// In third person too, so that the first frame in the optic has them.
 pub(super) fn fit_glass(
-    controlled: Query<(Entity, Option<&TankViews>), With<Controlled>>,
-    camera: Query<&Camera, With<PlayerView>>,
+    plates_for: PlatesFor,
     mut glass: Query<(Entity, &mut Glass, &ComputedUiRenderTargetInfo)>,
     old: Query<Entity, With<GlassPlate>>,
     mut commands: Commands,
@@ -395,23 +429,7 @@ pub(super) fn fit_glass(
     let (root, mut glass, target) = glass
         .single_mut()
         .expect("entering a match spawns exactly one glass");
-    let camera = camera
-        .single()
-        .expect("the client constructs exactly one player camera before entering a match");
-    // No tank before spawn and between possessions; no size before the camera's first frame, nor in
-    // a minimised window.
-    let wanted = controlled_one(controlled.single())
-        .zip(camera.physical_viewport_size())
-        .filter(|(_, viewport)| viewport.min_element() > 0)
-        .map(|((tank, views), viewport)| {
-            let views = views.expect("a controlled tank carries its spawn-built TankViews");
-            let made_for = MadeFor {
-                tank,
-                viewport,
-                ui_scale: target.scale_factor(),
-            };
-            (made_for, &views.gunner)
-        });
+    let wanted = plates_for.view(target);
     let made_for = wanted.map(|(made_for, _)| made_for);
     if glass.made_for == made_for {
         return;
@@ -424,24 +442,16 @@ pub(super) fn fit_glass(
         return;
     };
     let fit = Fit::of(gunner.instrument.field(), made_for.viewport.as_vec2());
+    let ink = Ink {
+        colour: look::get().marks(),
+        outline: None,
+        rim: None,
+    };
     for (ride, marks) in plates(gunner, fit) {
-        let plate = marks.cut(&mut buffers);
-        commands.spawn((
-            ChildOf(root),
-            GlassPlate {
-                ride,
-                origin: plate.origin,
-            },
-            MaterialNode(materials.add(plate.material)),
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::ZERO,
-                top: Val::ZERO,
-                width: Val::Px(plate.size.x / made_for.ui_scale),
-                height: Val::Px(plate.size.y / made_for.ui_scale),
-                ..default()
-            },
-        ));
+        let plate = marks
+            .cut(ink, &mut buffers)
+            .node(made_for.ui_scale, &mut materials);
+        commands.spawn((ChildOf(root), GlassPlate(ride), plate));
     }
 }
 
@@ -463,14 +473,33 @@ pub(super) struct Picture<'a> {
 }
 
 impl OnScreen<'_, '_> {
+    pub(super) fn mode(&self) -> SightMode {
+        *self.mode
+    }
+
+    /// The range set (m).
+    pub(super) fn range_m(&self) -> f32 {
+        self.ranging.range
+    }
+
+    /// The sight itself, in either view; `None` as [`DrawnSight::pose`].
+    pub(super) fn sight(&self) -> Option<SightPose<'_>> {
+        self.sight.pose()
+    }
+
+    /// The view's size in physical pixels; `None` before the camera's first frame.
+    pub(super) fn view(&self) -> Option<Vec2> {
+        let (camera, _) = self.camera();
+        camera.physical_viewport_size().map(|size| size.as_vec2())
+    }
+
     /// `None` outside the optic, without a tank, and while the camera has no view.
     pub(super) fn picture(&self) -> Option<Picture<'_>> {
         if *self.mode != SightMode::Gunner {
             return None;
         }
-        let sight = self.sight.pose()?;
-        let (camera, _) = self.camera();
-        let viewport = camera.physical_viewport_size()?.as_vec2();
+        let sight = self.sight()?;
+        let viewport = self.view()?;
         let line = &sight.gunner.sight;
         let lens = sight.lens();
         // A line's direction decides alone where it falls, but `lens + direction` rounds on the
@@ -500,6 +529,14 @@ impl OnScreen<'_, '_> {
         Some(place * to_physical)
     }
 
+    /// The way from the view's middle to `point`, behind the camera too: a unit step on the screen.
+    pub(super) fn way_to(&self, point: Vec3) -> Vec2 {
+        let (_, pose) = self.camera();
+        let from_eye = pose.affine().inverse().transform_point3(point);
+        // Every way round is as short to a point straight behind.
+        Vec2::new(from_eye.x, -from_eye.y).normalize_or(Vec2::Y)
+    }
+
     fn camera(&self) -> (&Camera, &GlobalTransform) {
         self.camera
             .single()
@@ -513,7 +550,12 @@ pub(super) fn place_glass(
     mut glass: Query<&mut Visibility, With<Glass>>,
     surround: Query<&MaterialNode<OpticMaskMaterial>, With<Surround>>,
     mut masks: ResMut<Assets<OpticMaskMaterial>>,
-    mut plates: Query<(&GlassPlate, &mut UiTransform, &ComputedUiRenderTargetInfo)>,
+    mut plates: Query<(
+        &GlassPlate,
+        &PlateNode,
+        &mut UiTransform,
+        &ComputedUiRenderTargetInfo,
+    )>,
 ) {
     let mut visibility = glass
         .single_mut()
@@ -524,18 +566,13 @@ pub(super) fn place_glass(
     };
     visibility.set_if_neq(Visibility::Visible);
 
-    for (plate, mut transform, target) in &mut plates {
-        let (at, turn) = match plate.ride {
+    for (GlassPlate(ride), node, mut transform, target) in &mut plates {
+        let (at, turn) = match *ride {
             Ride::Glass => (picture.centre, 0.0),
             Ride::Mark => (picture.mark, 0.0),
             Ride::Ring(turn_per_m) => (picture.centre, turn_per_m * on_screen.ranging.range),
         };
-        let corner = (at - plate.origin) / target.scale_factor();
-        transform.set_if_neq(UiTransform {
-            translation: Val2::px(corner.x, corner.y),
-            rotation: Rot2::radians(turn),
-            ..default()
-        });
+        transform.set_if_neq(node.stand(at, turn, target.scale_factor()));
     }
 
     let radius = radius(picture.viewport) / picture.viewport.y;
@@ -592,25 +629,19 @@ pub(super) mod tests {
         let drawn = plates(gunner, fit);
         let dot_set = world.resource::<Ranging>().range / gunner.instrument.divisions.0.every_m;
         let mut laid_out = 0;
-        for (plate, node, at) in world
-            .query::<(&GlassPlate, &ComputedNode, &UiGlobalTransform)>()
+        for (&GlassPlate(ride), node, at) in world
+            .query::<(&GlassPlate, &PlateNode, &UiGlobalTransform)>()
             .iter(world)
         {
-            let stands =
-                |place: Vec2| at.transform_point2(plate.origin + place - node.size() / 2.0);
-            let want = if plate.ride == Ride::Mark {
-                mark
-            } else {
-                centre
-            };
+            let stands = |place: Vec2| node.laid_out(at, place);
+            let want = if ride == Ride::Mark { mark } else { centre };
             let origin = stands(Vec2::ZERO);
             assert!(
                 (origin - want).abs().max_element() <= slack,
-                "{case}: a plate on {:?} stands at {origin}, not {want}",
-                plate.ride
+                "{case}: a plate on {ride:?} stands at {origin}, not {want}"
             );
-            if matches!(plate.ride, Ride::Ring(_)) {
-                let (_, ring) = drawn.iter().find(|(ride, _)| *ride == plate.ride).unwrap();
+            if matches!(ride, Ride::Ring(_)) {
+                let (_, ring) = drawn.iter().find(|(drawn, _)| *drawn == ride).unwrap();
                 let mut dots = ring.strokes().filter(|(from, to)| from == to);
                 let (dot, _) = dots.nth(dot_set as usize).unwrap();
                 let read = stands(dot) - centre;
