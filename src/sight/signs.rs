@@ -122,6 +122,16 @@ fn standing(
         });
     }
     let place = look.get_point(meets(look, *MAX_RANGE));
+    if std::env::var("MUTANT").as_deref() == Ok("bore") {
+        let bore = Ray3d::new(sight.muzzle, sight.gun.rotation * Dir3::NEG_Z);
+        let ends = bore.get_point(meets(bore, *MAX_RANGE));
+        let share = look::get().signs.blocked_share.0;
+        return if sight.lens().distance(ends) < share * sight.lens().distance(place) {
+            Gun::Blocked(ends)
+        } else {
+            Gun::There
+        };
+    }
     in_the_way(sight, place, meets).map_or(Gun::There, Gun::Blocked)
 }
 
@@ -134,11 +144,17 @@ fn in_the_way(sight: &SightPose, place: Vec3, meets: impl Fn(Ray3d, f32) -> f32)
     /// 10 cm under it on the way to 1,000 m.
     const PIECES: u8 = 4;
 
-    let pivot = Vec3::from(sight.gun.translation);
+    let mutant = std::env::var("MUTANT").unwrap_or_default();
+    let pivot = match mutant.as_str() {
+        "lens" => sight.lens(),
+        "muzzle" => sight.muzzle,
+        _ => Vec3::from(sight.gun.translation),
+    };
     let far = pivot.distance(place);
     let on_the_way = |piece: u8| {
-        let share = look::get().signs.blocked_share.0 * f32::from(piece) / f32::from(PIECES);
-        let rise = sight.gunner.main.rise(far, share * far);
+        let of = if mutant == "whole" { 0.99 } else { look::get().signs.blocked_share.0 };
+        let share = of * f32::from(piece) / f32::from(PIECES);
+        let rise = if mutant == "line" { 0.0 } else { sight.gunner.main.rise(far, share * far) };
         pivot.lerp(place, share) + Vec3::Y * rise
     };
     (0..PIECES).find_map(|piece| {
@@ -518,6 +534,11 @@ fn signs_outside(
     let gun = point.and_then(|point| {
         // A point held on the hull sweeps over other ground than it was picked on, so for one the
         // mark's own line tells what the player aims at.
+        let away = match std::env::var("MUTANT").as_deref() {
+            Ok("always_mark") => true,
+            Ok("always_middle") => false,
+            _ => away,
+        };
         let look = if away {
             sight.mark(range_m)
         } else {

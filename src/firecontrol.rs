@@ -120,7 +120,7 @@ impl RangeTable {
     /// `along` m down it: launched at that place's angle, by then it has dropped by its angle for
     /// `along`. Nothing past [`Self::reach`], where the sky lies: it has a direction and no range.
     pub(crate) fn rise(&self, range: f32, along: f32) -> f32 {
-        if range > self.reach() {
+        if range > self.reach() && std::env::var("MUTANT").as_deref() != Ok("sky") {
             return 0.0;
         }
         along * (self.superelevation(range) - self.superelevation(along))
