@@ -106,7 +106,7 @@ fn panel(
                         .show(ui, |ui| {
                             ui.add(
                                 // Logarithmic: the soil softnesses span 0.05 to 1.6 mm/kPa.
-                                egui::Slider::new(&mut print.softness_mm_per_kpa, 0.0..=3.0)
+                                egui::Slider::new(&mut print.softness_mm_per_kpa.value, 0.0..=3.0)
                                     .logarithmic(true)
                                     .smallest_positive(0.01)
                                     .text("softness, mm/kPa (0 hard)"),
@@ -119,11 +119,11 @@ fn panel(
                                 .text("depth cap, mm"),
                             );
                             ui.add(
-                                egui::Slider::new(&mut print.darkening, 0.0..=1.0)
+                                egui::Slider::new(&mut print.darkening.value, 0.0..=1.0)
                                     .text("darkening"),
                             );
                             ui.add(
-                                egui::Slider::new(&mut print.roughness_gain, 0.2..=1.5)
+                                egui::Slider::new(&mut print.roughness_gain.value, 0.2..=1.5)
                                     .text("roughness gain"),
                             );
                             if let Some(kpa) = kpa {

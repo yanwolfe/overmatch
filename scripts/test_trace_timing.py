@@ -17,8 +17,8 @@ class TraceTimingTests(unittest.TestCase):
             with self.subTest(meta=meta), self.assertRaisesRegex(ValueError, "capture: "):
                 fixed_step(meta, "capture")
         for value in (None, True, 0, -1, float("nan"), float("inf"), "64"):
-            with self.subTest(value=value), self.assertRaises(RuntimeError):
-                tick_seconds({"tick_hz": value})
+            with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, "capture: "):
+                tick_seconds({"tick_hz": value}, "capture")
 
     def test_cli_seconds_refuse_values_that_cannot_bound_a_capture(self):
         for text in ("0", "-1", "nan", "inf", "no"):

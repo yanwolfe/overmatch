@@ -54,10 +54,10 @@ in the entity's spawn transaction. A GLB is a view and authoring input, never a 
 constructor. Loaded assets may delay admission or view attachment; they may not cause simulation
 state to appear late on an already-replicated entity.
 
-The content seam is the validated, spawn-ready `kind::Kind`, one for each tank folder. The simulation
+The content seam is the validated, spawn-ready `kind::Kind`, one for each year of each tank folder. The simulation
 consumes that plain data, parsed as the app is composed from the folder's sheet and its certified sim
 artifact `<id>.sim.glb` (ADR-0035), sha256-checked against `<id>.lod.json` before it is read. The
-handshake compares every kind's id, sheet and sim artifact (`kind::content_digest`). What is still
+handshake compares every tank's id, sheet and sim artifact (`kind::content_digest`). What is still
 target (ADR-0014): a versioned plain-data artifact in place of the parse.
 
 ### Determinism and schedules

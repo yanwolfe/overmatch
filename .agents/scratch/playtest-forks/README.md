@@ -94,12 +94,12 @@ stays in the Battle while two crew members are in action. `TankKnockedOut` stays
 and the Battle read it); no capability is gated on it.
 
 **The losing arm.** A, knocked out only at zero crew in action so a lone survivor could still
-staff one position (the F1 backfill state), is deleted from the code and from the crew sweep. A
-tank seating fewer than two crew stations is knocked out at spawn under this rule; every shipped
-tank seats more.
+staff one position (the F1 backfill state), is deleted from the code. A tank seating fewer than two
+crew stations is knocked out at spawn under this rule; every shipped tank seats more.
 
-**Lives in.** `knockout_from_counts` and `mark_dead_tanks` in `src/damage.rs`; the crew sweep
-(`src/ballistics/crew_sweep.rs`) measures shots to knockout under it.
+**Lives in.** `knockout_from_counts` and `mark_dead_tanks` in `src/damage.rs`. The crew sweep that
+measured shots to knockout under it (`src/ballistics/crew_sweep.rs`) is retired; in the tree at
+`98a55bd51`.
 
 ---
 

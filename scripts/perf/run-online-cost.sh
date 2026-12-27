@@ -223,15 +223,14 @@ condition_launched() {
 }
 
 condition_poll() {
-  local cond="$1" log="$2" stream="$3" span="$4" i release_s t_first
+  local cond="$1" log="$2" stream="$3" span="$4" i release_s
   if [[ -z "$connected" ]] && grep -q -- "$INPUT_SLOT" "$log"; then
     connected=1
     launch_load "$cond"
   fi
   if [[ -z "$released" ]]; then
     release_s="$(sed -n "s/.*$RELEASED .*frame_s=\([0-9.]*\).*/\1/p" "$log" | head -n1)"
-    t_first="$(frame_run_t_first "$stream")"
-    if [[ -n "$release_s" && -n "$t_first" && -n "$span" ]]; then
+    if [[ -n "$release_s" && -n "$span" ]]; then
       for (( i = 1; i <= load_count; i++ )); do
         grep -q -- "$INPUT_SLOT" "$OUT/$cond.load$i.log" 2>/dev/null || return 0
       done

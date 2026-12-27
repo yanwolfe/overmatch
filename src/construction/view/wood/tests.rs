@@ -154,7 +154,8 @@ pub(in crate::construction::view) fn stem() -> ConstructionKind {
 /// stump keeps its share, a limb broken off its heel, and no player looks into a tree or through it.
 /// Areas and volumes are those of the boxes [`DRAWN`], less the sides two of them share. Mutants: a
 /// triangle left whole to one chunk; a wall drawn by both its chunks, by neither, or lit from within; a
-/// limb's foot left open; cells that leave a gap or overlap where two lengths meet.
+/// limb's foot left open; cells that leave a gap or overlap where two lengths meet; a corner on the cut
+/// taken twice, which draws a face of no area.
 #[test]
 fn the_pieces_of_a_tree_are_its_wood_cut_and_closed() {
     let kind = stem();
@@ -203,7 +204,11 @@ fn the_pieces_of_a_tree_are_its_wood_cut_and_closed() {
                     at.distance(at.clamp(lo, hi)) < 1e-5,
                     "{chunks:?}: chunk {chunk} draws {at}"
                 );
-                assert!(area.dot(Vec3::from_array(normals[v])) > 0.0, "lit at {at}");
+                assert!(
+                    area.dot(Vec3::from_array(normals[v])) > 0.0,
+                    "{chunks:?}: chunk {chunk} draws {corners:?}, of area {area}, lit along {:?}",
+                    normals[v]
+                );
                 // The bark's picture runs up each limb from its foot.
                 let up = if chunk == 4 { at.x - 0.5 } else { at.y };
                 assert!(
@@ -348,7 +353,7 @@ fn a_hole_in_a_tree_opens_in_its_bark() {
 #[test]
 fn a_crack_runs_along_the_bark() {
     let kind = stem();
-    let cut = kind.dressing.wood().expect("a tree").cut(&kind);
+    let cut = kind.dressing.twigs().expect("a tree").wood.cut(&kind);
     let mut lengths = [0.0; 2];
     for ((p, q), out) in cut.rims(1, 0) {
         let side = Vec3::Z * p.z.signum();

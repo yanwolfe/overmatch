@@ -253,14 +253,14 @@ stand-in **stays unchanged** while that bulk mismatch is unresolved. This fit ne
 bulk nor establishes a shared physical work/pressure law. No numeric M79 source series was
 reached beyond the comparison rows already recorded here.
 
-The ignored `measure_plate_limit_speeds` tool uses a **Fixture** body of 15 lb and 3 in and the
-two existing steel hit-nose proxies (1-crh and hemisphere). NPG 1125 Fig. 3 provides **BY EYE**
-F (±1,000) at x = 0.10–0.50; the repo note takes x = 0.65 and 1.00 from the printed NPG 16-43
-rows (**MEASURED source values**). x = 0.24 linearly interpolates the 0.20 and 0.25 F rows
-(**DERIVED**). The fit uses ±1,000 F as its shape budget. Record speeds
-are **DERIVED** from F, not measured by this game. M79's own nose was not reached. The issue's
-195 / 302 / 435 / 616 m/s estimates are **DERIVED low-speed limits** omitting target inertia;
-the shipped inverse includes it. The gap is present with either proxy.
+The speeds below come from `measure_plate_limit_speeds` (retired; in the tree at `98a55bd51`),
+with a **Fixture** body of 15 lb and 3 in and the two existing steel hit-nose proxies (1-crh and
+hemisphere). NPG 1125 Fig. 3 provides **BY EYE** F (±1,000) at x = 0.10–0.50; the repo note takes x
+= 0.65 and 1.00 from the printed NPG 16-43 rows (**MEASURED source values**). x = 0.24 linearly
+interpolates the 0.20 and 0.25 F rows (**DERIVED**). The fit uses ±1,000 F as its shape budget.
+Record speeds are **DERIVED** from F, not measured by this game. M79's own nose was not reached. The
+issue's 195 / 302 / 435 / 616 m/s estimates are **DERIVED low-speed limits** omitting target
+inertia; the shipped inverse includes it. The gap is present with either proxy.
 
 | x | Record F (BY EYE unless marked) | Record speed m/s (DERIVED) | Before m/s, 1-crh | After m/s, 1-crh | After F minus record F |
 |---|---:|---:|---:|---:|---:|
@@ -273,7 +273,7 @@ the shipped inverse includes it. The gap is present with either proxy.
 | 0.65 | 46,300 (MEASURED source) | 367.21 | 515.876221 | 366.625885 | -73.9 |
 | 1.00 | 50,800 (MEASURED source) | 499.74 | 653.524536 | 653.524536 | +15,632.8 |
 
-Before and after values are **MEASURED** by the ignored inverse-law instrument; F differences
+Before and after values are **MEASURED** by that inverse-law instrument; F differences
 are **DERIVED**. The required unchanged one-calibre
 boundary cannot also match its firing row: that residual belongs to the bulk law. The hemisphere
 proxy gives **71.635674 / 173.039932 / 312.399109 / 682.900269 m/s (MEASURED)** after the fit
@@ -446,9 +446,9 @@ law: its capability is 114.93 reference-mm and its exit speed 259.69 m/s; the re
 round loses 2.7035 MJ. Matching the target gave the former transport coefficient about 0.877,
 rounded to 0.88; including the field weights' half-strength normalization and the transport
 conversion gives `u_C`. The reference fixture still emits 396.513336 HP, or 396.5 to one decimal
-(MEASURED by the ignored bed `spall_cone::tests::the_shipped_emission_totals`). The retired
-hole-calibre and speed-ratio terms have no part in this law: a thin plate yields a weak cone,
-and a barely perforating round yields the strongest cone that plate gives.
+(MEASURED by `spall_cone::tests::the_shipped_emission_totals`, retired; in the tree at
+`98a55bd51`). The retired hole-calibre and speed-ratio terms have no part in this law: a thin plate
+yields a weak cone, and a barely perforating round yields the strongest cone that plate gives.
 
 The walker and records carry the **energy the field carries**: strength `S = E_C / q`,
 `q = EMITTED_SHARE = ½` the exact normalization of the field weights, so the field emits
@@ -897,13 +897,13 @@ construction record). The unit then stayed fixed when the ring drove the current
 crew knockout radius of `sqrt(13920.84 × 0.2 / (4π × 30)) = 2.72 m`. Keeping the unit preserves
 the chosen ring's game potency; it does not claim the ring was re-tuned to the old sphere target.
 
-MEASURED by the ignored bed `spall_cone::tests::the_shipped_emission_totals`, the shipped ring
-emits 13,920.837891 HP (13,920.837333 HP in the earlier transport representation). The
-previously quoted 13,922 HP is an approximate derived figure, not the measured total;
-preserving behaviour takes precedence over tuning to that quotation. A thin unshadowed face `A` wholly inside the band has
-knockout radius `R = sqrt(H_B A b / (4π pool))`, `b = 4π p_Ω`, its brightness relative to a
-uniform sphere. DERIVED from the shipped construction above, with the 30 HP crew pool and
-0.2 m² face (a module follows from its own authored pool and face):
+MEASURED by `spall_cone::tests::the_shipped_emission_totals` (retired; in the tree at
+`98a55bd51`), the shipped ring emits 13,920.837891 HP (13,920.837333 HP in the earlier transport
+representation). The previously quoted 13,922 HP is an approximate derived figure, not the measured
+total; preserving behaviour takes precedence over tuning to that quotation. A thin unshadowed face
+`A` wholly inside the band has knockout radius `R = sqrt(H_B A b / (4π pool))`, `b = 4π p_Ω`, its
+brightness relative to a uniform sphere. DERIVED from the shipped construction above, with the 30 HP
+crew pool and 0.2 m² face (a module follows from its own authored pool and face):
 
 | field | where | `b` | crew (0.2 m²) |
 |---|---|---|---|
@@ -2401,14 +2401,15 @@ reports on the energy-unit lane were verified against the code before this table
 | Claude P3 | nothing tested the pen cam's per-mechanism joule-to-HP conversion | verified: no test compared a planned field's HP with its mechanism's unit | code commit: `each_planned_field_reads_its_own_mechanisms_unit` compares every recorded field's planned HP with the sim's dose edge at its own unit |
 | Claude P3 | the crew half of `a_fields_hp_unit_moves_crew_dose_and_never_crushed_volume` passes the `ShotDose::add_field` mutant, and the E1 row omits the unit substitution | verified by reading: the crew half called `field_units` itself | code commit: the crew half sums through `ShotDose::add_field` against `u × joules` at two fixture units, neither 1/3000 (the mutant gives 2.2× and 1.1× them, DERIVED, not run); E1 row amended |
 
-MEASURED after the partition, `spall_cone::tests::the_shipped_emission_totals`: the reference
-cone (2.7035 MJ lost, ratio 1) emits 396.513336 HP, unchanged, and carries 162,210 J; a Brick
-chunk every direction stops on (135.46 MJ/m³) crushes 0.001197 m³. Neither earlier figure is now
-true: 0.019958 m³ spent the lost energy a second time and 0.008781 m³ read the HP unit as
-energy. The ring emits 13,920.84 HP, unchanged. In the re-recorded pen cam scenarios s10's
-barrel line dose moves from 297.19 to 279.36 HP, `1 − κ` of it, since gun steel exits at ratio 1,
-and still empties its 250 HP pool (the 245.18 HP §5 quoted was already stale); s9's breech moves
-by 0.00015 HP; field doses move by at most an f32 step; no pool's state moves.
+MEASURED after the partition, `spall_cone::tests::the_shipped_emission_totals` (retired; in the
+tree at `98a55bd51`): the reference cone (2.7035 MJ lost, ratio 1) emits 396.513336 HP,
+unchanged, and carries 162,210 J; a Brick chunk every direction stops on (135.46 MJ/m³) crushes
+0.001197 m³. Neither earlier figure is now true: 0.019958 m³ spent the lost energy a second time and
+0.008781 m³ read the HP unit as energy. The ring emits 13,920.84 HP, unchanged. In the re-recorded
+pen cam scenarios s10's barrel line dose moves from 297.19 to 279.36 HP, `1 − κ` of it, since gun
+steel exits at ratio 1, and still empties its 250 HP pool (the 245.18 HP §5 quoted was already
+stale); s9's breech moves by 0.00015 HP; field doses move by at most an f32 step; no pool's state
+moves.
 
 ### Reduced modules and capability rates (#228)
 

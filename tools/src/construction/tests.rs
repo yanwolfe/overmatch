@@ -1463,26 +1463,6 @@ fn the_bake_entry_distinguishes_absent_unchanged_and_unreadable_output() {
     assert_eq!(preserved, unreadable, "a refused bake preserves the output");
 }
 
-/// THE BAKE TAKES SPECS BY ID: it reads the ones named and no other, and an id nothing bakes is
-/// refused naming it. Mutant: an unknown id skipped, a bake that reports success and writes nothing.
-#[test]
-fn a_spec_is_read_by_its_id_and_an_unknown_one_is_refused() {
-    let root = crate::repo_root();
-    let mut ids: Vec<String> = (specs(&root).unwrap().into_iter())
-        .map(|spec| spec.construction.id)
-        .take(1)
-        .collect();
-    let read: Vec<String> = (specs_of(&root, &ids).unwrap().into_iter())
-        .map(|spec| spec.construction.id)
-        .collect();
-    assert_eq!(read, ids);
-    ids.push("no_such_construction".into());
-    let err = specs_of(&root, &ids)
-        .err()
-        .expect("an unknown id is refused");
-    assert!(err.to_string().contains("no_such_construction"), "{err}");
-}
-
 /// Command startup preserves the filesystem cause when the input directory is absent.
 #[test]
 fn spec_enumeration_retains_io_error_kinds() {

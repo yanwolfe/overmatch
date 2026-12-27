@@ -610,7 +610,7 @@ fn house_bed() -> Bed {
 }
 
 #[test]
-#[ignore = "the belt friction probe, run on demand"]
+#[ignore = "the belt friction probe, for #347"]
 fn belt_friction_probe() {
     CASES.iter().for_each(run);
 }

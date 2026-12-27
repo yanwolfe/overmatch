@@ -22,7 +22,7 @@ pub(super) struct Trench {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Scene {
-    /// The folder of the tank the rig is.
+    /// The name of the kind the rig is.
     pub(super) tank: String,
     pub(super) trenches: Vec<Trench>,
     pub(super) washboards: Sourced<Vec<(f32, f32, usize, f32)>>,

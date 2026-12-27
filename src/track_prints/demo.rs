@@ -13,9 +13,9 @@
 //! (`scripts/perf/run-track-prints-cost.sh`, a plan with no `frames`). The hold's start is logged
 //! on the `Time<Real>` clock the frame stream (`crate::frame_cost`) stamps its rows on.
 //!
-//! The four spots on the shipped map (fixture data: stretches where one pack dominates the mask,
-//! the same spots `OVERMATCH_START` names), with `OVERMATCH_CAPTURE=<plan>.ron target/debug/overmatch
-//! --offline`:
+//! A plan, run with `OVERMATCH_CAPTURE=<plan>.ron target/debug/overmatch --offline`, on the mud of
+//! `START_SPOTS` (`tank/scenario.rs`), the stretches of the shipped map where one ground dominates the
+//! mask; `steer: -1.0` turns the pivot the other way:
 //!
 //! ```text
 //! (
@@ -27,9 +27,6 @@
 //!     ),
 //!     scene: (demo: Some(TrackPrints(x: -439.0, z: 89.0, heading_deg: 0.0, at: 10.0))),
 //! )
-//! TrackPrints(x: 290.0, z: -410.0, heading_deg: 135.0, at: 10.0, steer: -1.0)   (black earth)
-//! TrackPrints(x: -285.0, z: -269.0, heading_deg: 340.0, at: 10.0)               (loess)
-//! TrackPrints(x: 300.0, z: 130.0, heading_deg: 0.0, at: 10.0)                   (turf, the base)
 //! ```
 //!
 //! Mounted only by the offline composition (`run_offline`): nothing it writes leaves the process.

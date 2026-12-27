@@ -72,7 +72,7 @@ use crate::keyed_map::KeyedMap;
 use crate::kind::{Kind, Look};
 use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
-use crate::spec::TankSpec;
+use crate::spec::{TankSpec, versions};
 use crate::substances::SubstanceRegistry;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::warm_up;
@@ -129,12 +129,14 @@ struct Part {
 }
 
 impl Parts {
-    /// Read scene 0 of the view file `file`, the shoes of the tank `sheet` apart, for `livery`. Refuses,
-    /// before any view stands, what a dress could not find, turn or paint, naming the file and the fix.
+    /// Read scene 0 of the view file `file`, the shoes of the tank `sheet` and the parts its `year` lacks
+    /// apart, for `livery`. Refuses, before any view stands, what a dress could not find, turn or paint
+    /// and a part that is missing, naming the file and the fix.
     pub(crate) fn read(
         document: &gltf::Document,
         file: &str,
         sheet: &TankSpec,
+        year: &versions::Parts,
         livery: &Livery,
         library: &VisualLibrary,
     ) -> Self {
@@ -156,6 +158,13 @@ impl Parts {
                 held.contains(part.as_str()),
                 "{file} holds no node {part:?}, which the livery's `unpatterned` names; correct the \
                  name there or remove it"
+            );
+        }
+        for part in year.has.union(&year.lacks) {
+            assert!(
+                held.contains(part.as_str()),
+                "{file} holds no node {part:?}, which the sheet's `varies` names; correct the name \
+                 there, or name the part so in the source scene and re-export"
             );
         }
         let scene = document.scenes().next();
@@ -180,7 +189,7 @@ impl Parts {
             .collect();
         while let Some((node, above, patterned)) = stack.pop() {
             let name = node.name().expect("checked above");
-            if shoes.contains(name) {
+            if shoes.contains(name) || year.lacks.contains(name) {
                 continue;
             }
             let rest = if articulated.contains(name) {
@@ -792,18 +801,19 @@ pub(crate) struct SurfacePlan {
 }
 
 impl SurfacePlan {
-    /// The plan for the view file `file` of the tank `sheet` under `livery`, the loading screen held
+    /// The plan for the view file `file` of a tank of `kind` under `livery`, the loading screen held
     /// for its maps ([`required_map`]). Refuses what [`Parts::read`] does.
     pub(crate) fn of(
         document: &gltf::Document,
         file: &str,
-        sheet: &TankSpec,
+        kind: &Kind,
         livery: &Livery,
         server: &AssetServer,
         loads: &mut PresentationLoads,
     ) -> Self {
         let library = VisualLibrary::shipped();
-        let Parts { worn, rows } = Parts::read(document, file, sheet, livery, &library);
+        let Parts { worn, rows } =
+            Parts::read(document, file, kind.sheet(), kind.parts(), livery, &library);
         let mut looks = HashMap::new();
         for part in worn.values() {
             looks.entry(part.visual).or_insert_with(|| {
@@ -824,7 +834,7 @@ impl SurfacePlan {
         }
     }
 
-    /// The surfaces of `scene`, which has landed from the file the plan was read from.
+    /// The surfaces of `scene`, the kind's own of the file the plan was read from.
     pub(crate) fn make(
         &self,
         scene: &World,
@@ -1117,14 +1127,20 @@ mod tests {
             .expect("fixture data: a material of such a visual")
     }
 
-    /// `document` read for the fixture tank, under a pattern that leaves `part` alone.
-    fn read(document: &gltf::Document, part: &str) -> Parts {
+    /// `document` read for the fixture tank in a year that lacks `lacks`, under a pattern that leaves
+    /// `part` alone.
+    fn read(document: &gltf::Document, part: &str, lacks: &[&str]) -> Parts {
+        let year = versions::Parts {
+            lacks: lacks.iter().map(|part| (*part).to_owned()).collect(),
+            ..default()
+        };
         let sheet = crate::kind::fixture().sheet();
         let livery = livery_sparing(part);
         Parts::read(
             document,
             "fixture.glb",
             sheet,
+            &year,
             &livery,
             &VisualLibrary::shipped(),
         )
@@ -1134,8 +1150,9 @@ mod tests {
     /// moves and no further, so a pattern on a turning turret does not swim; the pattern leaves the
     /// running gear, where it would flicker, and the livery's parts alone, with what hangs from them;
     /// a piece of wood has a frame of its own. What wears no visual and all that hangs under a shoe
-    /// keeps the glb's material. The dress and the shader rely on each. Mutants: a frame read through
-    /// the turret, one of the two lists dropped, a shoe's child dressed.
+    /// keeps the glb's material, and a part the year lacks takes none, for its scene has no such node.
+    /// The dress and the shader rely on each. Mutants: a frame read through the turret, one of the two
+    /// lists dropped, a shoe's or a lacking part's child dressed.
     #[test]
     fn a_view_file_tells_each_worn_part_its_frame_and_whether_it_is_patterned() {
         let sheet = crate::kind::fixture().sheet();
@@ -1144,7 +1161,7 @@ mod tests {
         let wheel = (sheet.running_gear_nodes().next()).expect("a tank has wheels");
         let shoe = sheet.track.shoes[0].node.as_str();
         let nodes = json!([
-            {"name": "Outer", "mesh": 0, "translation": [0, 1, 0], "children": [1, 2, 3, 4, 5, 6]},
+            {"name": "Outer", "mesh": 0, "translation": [0, 1, 0], "children": [1, 2, 3, 4, 5, 6, 10]},
             {"name": turret, "translation": [9, 9, 9], "children": [7]},
             {"name": wheel, "mesh": 0},
             {"name": shoe, "mesh": 0, "children": [8]},
@@ -1154,9 +1171,11 @@ mod tests {
             {"name": "Cupola", "mesh": 0, "translation": [0, 0, 3]},
             {"name": "Lug", "mesh": 0},
             {"name": "Clip", "mesh": 0},
+            {"name": "Canisters", "children": [11]},
+            {"name": "Canister", "mesh": 0},
         ]);
         let meshes: [&[&str]; 3] = [&[paint], &["not a material"], &[paint, wood]];
-        let parts = read(&view(nodes, &meshes), "Clips");
+        let parts = read(&view(nodes, &meshes), "Clips", &["Canisters"]);
         let found = |node: &str, material: &str| {
             let part = parts.worn.get(&(node.to_owned(), material.to_owned()))?;
             Some((parts.rows[part.row as usize], part.patterned))
@@ -1172,7 +1191,7 @@ mod tests {
         assert_eq!(
             parts.worn.len(),
             6,
-            "no witness, no shoe and nothing under one"
+            "no witness, no shoe, no lacking part and nothing under one"
         );
     }
 
@@ -1188,9 +1207,9 @@ mod tests {
                 {"name": "Worn", "mesh": 0}
             ])
         };
-        let refused = |nodes: Value, part: &'static str, words: &[&str]| {
+        let refused = |nodes: Value, part: &'static str, lacks: &[&'static str], words: &[&str]| {
             let document = view(nodes, &[&[paint], &[paint, paint]]);
-            let failure = std::panic::catch_unwind(|| read(&document, part));
+            let failure = std::panic::catch_unwind(|| read(&document, part, lacks));
             let failure = failure.err().expect("the file must be refused");
             let message = failure
                 .downcast_ref::<String>()
@@ -1200,14 +1219,16 @@ mod tests {
             }
         };
         let (even, stretched) = ([2.0; 3], [1.01, 1.0, 1.0]);
-        read(&view(under("Outer", even), &[&[paint]]), "Worn");
-        read(&view(under(turret, stretched), &[&[paint]]), "Worn");
-        refused(under("Outer", stretched), "Worn", &["Worn", "re-export"]);
-        refused(under("Outer", even), "Wron", &["Wron", "unpatterned"]);
-        refused(under("Worn", even), "Worn", &["Worn", "two nodes"]);
-        refused(json!([{"mesh": 0}]), "Worn", &["node 0", "no name"]);
+        read(&view(under("Outer", even), &[&[paint]]), "Worn", &[]);
+        read(&view(under(turret, stretched), &[&[paint]]), "Worn", &[]);
+        let bent = under("Outer", stretched);
+        refused(bent, "Worn", &[], &["Worn", "re-export"]);
+        refused(under("Outer", even), "Wron", &[], &["Wron", "unpatterned"]);
+        refused(under("Outer", even), "Worn", &["Lid"], &["Lid", "varies"]);
+        refused(under("Worn", even), "Worn", &[], &["Worn", "two nodes"]);
+        refused(json!([{"mesh": 0}]), "Worn", &[], &["node 0", "no name"]);
         let twice = json!([{"name": "Worn", "mesh": 1}]);
-        refused(twice, "Worn", &["Worn", paint, "twice"]);
+        refused(twice, "Worn", &[], &["Worn", paint, "twice"]);
     }
 
     /// EVERY WORN MATERIAL HAS A LOOK. Startup stops on a material whose visual the library does not
@@ -1245,8 +1266,8 @@ mod tests {
                 files.push((format!("{maps}_arm.ktx2"), false));
             }
         }
-        for id in crate::kind::shipped_ids() {
-            files.extend((Livery::load(id).camouflage).map(|camo| (camo.path(), false)));
+        for tank in crate::kind::shipped_tanks() {
+            files.extend((Livery::load(tank).camouflage).map(|camo| (camo.path(), false)));
         }
         assert!(files.len() > 3, "the library ships packs");
         for (path, is_srgb) in files {

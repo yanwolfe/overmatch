@@ -201,23 +201,6 @@ fn a_run_is_a_pure_function_of_its_seed() {
     );
 }
 
-/// SURVEY (`cargo test -- --ignored survey --nocapture`): the full report of every shipped tank at
-/// CI scale, for a human.
-#[test]
-#[ignore]
-fn survey() {
-    for kind in crate::kind::shipped_kinds() {
-        let report = run_at(
-            kind,
-            FuzzConfig {
-                rays: 20_000,
-                ..default()
-            },
-        );
-        println!("{}", render(&report));
-    }
-}
-
 /// The game's damage model panics on a broken material binding. The fuzzer must retain each
 /// reproducing ray and continue, so one bug cannot hide the later rays in the same survey.
 #[test]

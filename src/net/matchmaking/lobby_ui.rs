@@ -34,6 +34,8 @@ const FILL_PARENT: Val = Val::Percent(100.0);
 pub(super) enum Target {
     /// An arrow of the tank row.
     Tank(Step),
+    /// An arrow of the [`YearRow`].
+    Year(Step),
     /// The tick box of a continent: select or clear all its locations.
     GroupTick(String),
     /// The rest of a continent's row: list or hide its locations.
@@ -50,14 +52,21 @@ pub(super) enum Target {
 const LOBBY_SPAWNED: &str = "the lobby screen spawns one list and one status line on entering Flow::Lobby, and its \
      refreshers run only there";
 
-/// What a text of the tank row says.
+/// What a text about the tank says.
 #[derive(Component)]
 pub(super) enum TankText {
     /// The tank the player brings.
     Name,
+    /// The year they bring it in.
+    Year,
     /// [`Garage::notice`].
     Notice,
 }
+
+/// The row under the tank's in which its year is picked. A tank of one year leaves it unseen and in its
+/// place, so the arrows above stay under the pointer that clicks them.
+#[derive(Component)]
+pub(super) struct YearRow;
 
 #[derive(Component)]
 pub(super) struct LobbyList;
@@ -183,7 +192,7 @@ fn spawn_upper(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
         });
 }
 
-/// The strip along the bottom: the tank, what there is to say, and JOIN or CANCEL.
+/// The strip along the bottom: the tank and its year, what there is to say, and JOIN or CANCEL.
 /// [`refresh_tank`] and [`refresh_strip`] fill its texts.
 fn spawn_strip(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     let look = &look::get().lobby;
@@ -202,21 +211,25 @@ fn spawn_strip(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             BackgroundColor(MODAL_BG),
         ))
         .with_children(|strip| {
-            button(strip, fonts, Target::Tank(Step::Previous), "<");
-            // As wide for every name, so an arrow stays under the pointer that clicks it.
             strip
                 .spawn(Node {
-                    width: Val::Px(look.tank_width_px.0),
-                    justify_content: JustifyContent::Center,
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(look.row_gap_px.0),
                     ..default()
                 })
-                .with_child((
-                    TankText::Name,
-                    Text::new(""),
-                    font(&fonts.hud, look.tank_px.0),
-                    TextColor(TEXT),
-                ));
-            button(strip, fonts, Target::Tank(Step::Next), ">");
+                .with_children(|picks| {
+                    let row = Node {
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(look.strip_gap_px.0),
+                        ..default()
+                    };
+                    let name = (TankText::Name, look.tank_px.0);
+                    (picks.spawn(row.clone()))
+                        .with_children(|row| spawn_pick(row, fonts, Target::Tank, name));
+                    let year = (TankText::Year, look.row_px.0);
+                    (picks.spawn((YearRow, row, Visibility::Hidden)))
+                        .with_children(|row| spawn_pick(row, fonts, Target::Year, year));
+                });
             strip.spawn(ShellChoice::default());
             strip
                 .spawn(Node {
@@ -246,15 +259,50 @@ fn spawn_strip(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
         });
 }
 
-/// The row is live while a join waits: the match is told the tank as its link connects.
+/// What is picked, between the arrows that pick another.
+fn spawn_pick(
+    row: &mut ChildSpawnerCommands,
+    fonts: &UiFonts,
+    to: fn(Step) -> Target,
+    (says, size_px): (TankText, f32),
+) {
+    let look = &look::get().lobby;
+    button(row, fonts, to(Step::Previous), "<");
+    // As wide for every name, so an arrow stays under the pointer that clicks it.
+    row.spawn(Node {
+        width: Val::Px(look.tank_width_px.0),
+        justify_content: JustifyContent::Center,
+        ..default()
+    })
+    .with_child((
+        says,
+        Text::new(""),
+        font(&fonts.hud, size_px),
+        TextColor(TEXT),
+    ));
+    button(row, fonts, to(Step::Next), ">");
+}
+
+/// Both rows are live while a join waits: the match is told the tank as its link connects.
 pub(super) fn refresh_tank(
     garage: Res<Garage>,
+    lineup: Res<Lineup>,
     mut texts: Query<(&TankText, &mut Text, &mut Node)>,
+    mut years: Query<&mut Visibility, With<YearRow>>,
 ) {
+    let choice = garage.years_of_tank(&lineup).len() > 1;
+    for mut row in &mut years {
+        row.set_if_neq(if choice {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
     for (which, mut text, mut node) in &mut texts {
         let said = match which {
-            TankText::Name => Some(garage.tank().sheet().display_name.as_str()),
-            TankText::Notice => garage.notice(),
+            TankText::Name => Some(printable(&garage.tank().sheet().display_name)),
+            TankText::Year => Some(garage.tank().id().year.to_string()),
+            TankText::Notice => garage.notice().map(printable),
         };
         let display = if said.is_some() {
             Display::Flex
@@ -264,7 +312,7 @@ pub(super) fn refresh_tank(
         if node.display != display {
             node.display = display;
         }
-        text.set_if_neq(Text::new(said.map(printable).unwrap_or_default()));
+        text.set_if_neq(Text::new(said.unwrap_or_default()));
     }
 }
 
@@ -607,7 +655,7 @@ pub(super) fn refresh_strip(
         let (shown, enabled, row) = match target {
             Target::Join => (idle, joinable, false),
             Target::Cancel => (waiting, true, false),
-            Target::Retry | Target::Tank(_) => (true, true, false),
+            Target::Retry | Target::Tank(_) | Target::Year(_) => (true, true, false),
             Target::GroupExpand(_) | Target::Location(_) => (true, true, true),
             Target::GroupTick(_) => continue,
         };
@@ -648,6 +696,7 @@ pub(super) fn clicked(
     let editable = !lobby.flow.busy();
     match target {
         Target::Tank(step) => garage.step(*step, &lineup),
+        Target::Year(step) => garage.step_year(*step, &lineup),
         Target::GroupExpand(continent) => {
             if !lobby.expanded.remove(continent) {
                 lobby.expanded.insert(continent.clone());
@@ -674,6 +723,7 @@ pub(super) fn clicked(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kind::Kind;
 
     #[test]
     fn printable_keeps_ascii_and_folds_latin_letters() {
@@ -683,20 +733,31 @@ mod tests {
         assert_eq!(printable("plain ASCII ~"), "plain ASCII ~");
     }
 
-    /// A player reads which tank they bring, and that the one they saved is gone from this version,
-    /// until an arrow picks another, while their join waits too. A row that lagged the arrows, arrows
-    /// that did nothing under a waiting join, or a saved tank replaced without a word, would take
-    /// them into the match in a tank they did not choose. Fixture: a saved tank of no folder.
+    /// A player reads which tank they bring, in which year where it has several, and that the one they
+    /// saved is gone from this version, until an arrow picks another, while their join waits too. A row
+    /// that lagged the arrows, arrows that did nothing under a waiting join, or a saved tank replaced
+    /// without a word, would take them into the match in a tank they did not choose. Fixture: a saved
+    /// tank of no folder.
     #[test]
-    fn the_tank_row_names_the_pick_and_says_when_the_saved_one_is_gone() {
+    fn the_tank_rows_name_the_pick_and_say_when_the_saved_one_is_gone() {
         let scratch = crate::settings::ScratchDir::new("lobby-tank");
         std::fs::create_dir_all(&scratch.dir).unwrap();
         let file = scratch.dir.join(crate::garage::FILE);
         std::fs::write(&file, "(tank: \"no_such_tank\")").unwrap();
-        let lineup = Lineup::of_every_shipped_kind();
-        let [first, next, after] =
-            [0, 1, 2].map(|nth| printable(&lineup.deal(nth).sheet().display_name));
-        assert_ne!(first, next, "the fixture needs two kinds");
+        // Fixture: a tank in two of its years, then another in one.
+        let every = Lineup::of_every_shipped_kind();
+        let years = (every.tanks().find(|years| years.len() > 1))
+            .expect("the fixture needs a tank of two years");
+        let single = (every
+            .tanks()
+            .find(|other| other[0].id().tank != years[0].id().tank))
+        .expect("the fixture needs a second tank");
+        let lineup = Lineup::of_each([&years[0], &years[1], &single[0]].map(Kind::share));
+        let name = |kind: &Kind| Some(printable(&kind.sheet().display_name));
+        let first = (name(&years[0]), Some(years[0].id().year.to_string()));
+        // One year is no choice, and its row is not shown.
+        let next = (name(&single[0]), None);
+        let other = years[1].id().clone();
         let garage = Garage::kept(Some(file), &lineup);
         let notice = garage.notice().expect("the saved tank is gone").to_owned();
 
@@ -717,35 +778,44 @@ mod tests {
         app.update();
         let row = |app: &mut App| {
             let world = app.world_mut();
-            let (mut name, mut notice) = (None, None);
+            let (mut name, mut year, mut notice) = (None, None, None);
             for (which, text, node) in world.query::<(&TankText, &Text, &Node)>().iter(world) {
                 let shown = (node.display != Display::None).then(|| text.0.clone());
                 match which {
                     TankText::Name => name = shown,
+                    TankText::Year => year = shown,
                     TankText::Notice => notice = shown,
                 }
             }
-            (name, notice)
+            let row = (world.query_filtered::<&Visibility, With<YearRow>>())
+                .single(world)
+                .expect("the strip has one row of years");
+            ((name, year.filter(|_| *row != Visibility::Hidden)), notice)
         };
-        assert_eq!(row(&mut app), (Some(first), Some(notice)));
-
-        let world = app.world_mut();
-        let (arrow, _) = world
-            .query::<(Entity, &Target)>()
-            .iter(world)
-            .find(|(_, target)| **target == Target::Tank(Step::Next))
-            .expect("the row has an arrow each side");
-        world.trigger(super::super::primary_click(arrow));
-        app.update();
-        assert_eq!(row(&mut app), (Some(next), None));
+        let click = |app: &mut App, arrow: Target| {
+            let world = app.world_mut();
+            let (arrow, _) = world
+                .query::<(Entity, &Target)>()
+                .iter(world)
+                .find(|(_, target)| **target == arrow)
+                .expect("each row has an arrow each side");
+            world.trigger(super::super::primary_click(arrow));
+            app.update();
+        };
+        assert_eq!(row(&mut app), (first.clone(), Some(notice)));
+        click(&mut app, Target::Tank(Step::Next));
+        assert_eq!(row(&mut app), (next, None));
 
         let join = app.world_mut().resource_mut::<Lobby>().flow.join(0.0);
         assert!(join.is_some(), "a join waits");
-        app.world_mut().trigger(super::super::primary_click(arrow));
-        app.update();
+        click(&mut app, Target::Tank(Step::Next));
+        assert_eq!(row(&mut app), (first.clone(), None));
+        click(&mut app, Target::Year(Step::Next));
+        assert_eq!(
+            row(&mut app),
+            ((first.0, Some(other.year.to_string())), None)
+        );
         assert!(app.world().resource::<Lobby>().flow.busy());
-        assert_eq!(row(&mut app), (Some(after.clone()), None));
-        let brought = app.world().resource::<Garage>().tank();
-        assert_eq!(printable(&brought.sheet().display_name), after);
+        assert_eq!(*app.world().resource::<Garage>().tank().id(), other);
     }
 }

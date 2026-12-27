@@ -33,20 +33,20 @@ const SCENARIO_DIR: &str = "dev/pen_cam";
 const SCENARIO_LIST: &str = "scenarios.ron";
 
 /// Fixed-step length the march is driven at (s).
-pub(super) const STEP: Duration = Duration::from_millis(16);
+const STEP: Duration = Duration::from_millis(16);
 /// The shooter every scenario names: fixture data, a player name no match produced. The shooter
 /// fires one of the struck tank's own weapons, so its vehicle is that tank's.
 const FIXTURE_SHOOTER: &str = "Fixture Gunner";
 
 /// Steps a shot is marched for: 8 × 16 ms carries a main-gun round ~100 m (DERIVED), the whole
 /// tank and the run-out past it.
-pub(super) const STEPS: usize = 8;
+const STEPS: usize = 8;
 
 /// The scenario list as written.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScenarioList {
-    /// The folder of the tank the shots strike.
+    /// The tank the shots strike ([`crate::kind::KindId`]).
     tank: String,
     shots: Vec<Scenario>,
 }
@@ -54,7 +54,7 @@ struct ScenarioList {
 /// One scripted shot. Positions are metres in the target's spawn frame: the probe tank's root at
 /// the origin, the world's axes (`-Z` its front, `+Y` up). The target's pose turns the tank under
 /// the shot; the shot itself does not move.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Scenario {
     /// The record's file stem.
@@ -92,15 +92,6 @@ struct Scenario {
 
 /// The probe world holding a tank of `kind` posed for `scenario`, with the march driven on [`STEP`] and spent shells kept.
 fn scenario_world(kind: &TankKind, scenario: &Scenario) -> App {
-    scenario_world_under(kind, scenario, None)
-}
-
-/// [`scenario_world`] throwing `law`'s cones in place of the shipped shape's.
-fn scenario_world_under(
-    kind: &TankKind,
-    scenario: &Scenario,
-    law: Option<&spall_cone::ConeShape>,
-) -> App {
     let pose = Transform::from_translation(PROBE_TANK_AT)
         .with_rotation(Quat::from_rotation_y(scenario.hull_yaw_deg.to_radians()));
     let mut app = probe_world_posed(kind, pose).expect("the struck tank builds");
@@ -109,9 +100,6 @@ fn scenario_world_under(
         // Fixture: bounds enclose the analytical flight space independently of the selected map.
         .insert_resource(crate::map::tests::fixture_manifest(4096.0, -1024.0, 2048.0))
         .add_systems(Update, integrate_projectiles);
-    if let Some(law) = law {
-        app.insert_resource(spall_cone::SpallLaw(law.clone()));
-    }
     if scenario.turret_yaw_deg != 0.0 || scenario.gun_elevation_deg != 0.0 {
         let tank = app.world().resource::<ProbeTank>().0;
         let rig = app.world().get::<Rig>(tank).expect("the tank has a rig");
@@ -142,30 +130,10 @@ fn scenario_world_under(
     app
 }
 
-/// Fire `scenario` at a tank of `kind` and read back its record.
+/// Fire `scenario` at a tank of `kind` and read back its record: every nonzero field is walked and
+/// recorded with its addressed doses.
 fn record_scenario(kind: &TankKind, scenario: &Scenario) -> PenetrationReport {
-    record_timed(kind, scenario, None).0
-}
-
-/// [`record_scenario`] under `law`'s cones (the shipped shape's when `None`), the wall time (s) its
-/// march steps took. Every nonzero field is walked and recorded with its addressed doses.
-fn record_timed(
-    kind: &TankKind,
-    scenario: &Scenario,
-    law: Option<&spall_cone::ConeShape>,
-) -> (PenetrationReport, f64) {
-    record_edited(kind, scenario, law, |_| {})
-}
-
-/// [`record_timed`] with the instrument's world setup applied before the shot.
-fn record_edited(
-    kind: &TankKind,
-    scenario: &Scenario,
-    law: Option<&spall_cone::ConeShape>,
-    edit: impl FnOnce(&mut App),
-) -> (PenetrationReport, f64) {
-    let mut app = scenario_world_under(kind, scenario, law);
-    edit(&mut app);
+    let mut app = scenario_world(kind, scenario);
     let tank = app.world().resource::<ProbeTank>().0;
     let weapon = (kind.sheet().weapons)
         .get(&scenario.weapon)
@@ -202,16 +170,14 @@ fn record_edited(
             Transform::from_translation(origin).looking_to(direction, Vec3::Y),
         ))
         .id();
-    let started = std::time::Instant::now();
     for _ in 0..STEPS {
         app.update();
     }
     march_to_the_end(&mut app, tank, shell, scenario);
-    let marched = started.elapsed().as_secs_f64();
     let facts = ShotFacts {
         shooter: Some(Shooter {
             name: FIXTURE_SHOOTER.to_owned(),
-            vehicle: kind.file().to_owned(),
+            vehicle: kind.id().to_string(),
         }),
         launch: origin,
         muzzle: scenario.muzzle.map(|muzzle| PROBE_TANK_AT + muzzle),
@@ -222,8 +188,8 @@ fn record_edited(
     };
     let mut report = record::report(app.world_mut(), &struck, shell, &facts)
         .unwrap_or_else(|| panic!("{}: the shot opens no pen cam", scenario.name));
-    report.vehicle = Some(kind.file().to_owned());
-    (report, marched)
+    report.vehicle = Some(kind.id().to_string());
+    report
 }
 
 /// The game's damage model keeps the encounter open while the round flies inside the tank or
@@ -386,32 +352,6 @@ fn scenarios() -> (&'static TankKind, Vec<Scenario>) {
     (kind, list.shots)
 }
 
-/// The game's damage model: review instrument, with no verdict or firing-row pass condition.
-#[test]
-#[ignore = "measurement tool: inspect changed scenarios before re-recording"]
-fn measure_plate_capacity_scenarios() {
-    let dir = crate::assets::asset_root().join(SCENARIO_DIR);
-    let (kind, scenarios) = scenarios();
-    for scenario in scenarios {
-        let stored = PenetrationReport::load(&dir.join(format!("{}.ron", scenario.name))).unwrap();
-        let actual = record_scenario(kind, &scenario);
-        println!(
-            "MEASURED {} verdict {:?}->{:?}; skids {}->{}; plates {}->{}; fields {}->{}",
-            scenario.name,
-            stored.impact.verdict,
-            actual.impact.verdict,
-            stored.ricochets.len(),
-            actual.ricochets.len(),
-            stored.plates.len(),
-            actual.plates.len(),
-            stored.spall.len(),
-            actual.spall.len()
-        );
-        println!("BEFORE {}", serde_json::to_string(&stored).unwrap());
-        println!("AFTER {}", serde_json::to_string(&actual).unwrap());
-    }
-}
-
 /// Re-records every scenario file from today's march (ignored; a tool, run on demand):
 /// `OVERMATCH_BLESS=1 cargo test --lib pen_cam::bless -- --ignored` writes them
 /// ([`crate::tests::bless`]), and the diff is the review; without it the test records and checks
@@ -419,7 +359,7 @@ fn measure_plate_capacity_scenarios() {
 /// only when its scenario earns its stated verdict, its own path reads that verdict, it is
 /// self-consistent, and its round is a registry key.
 #[test]
-#[ignore = "a tool: OVERMATCH_BLESS=1 re-records the scenario files"]
+#[ignore = "a tool: OVERMATCH_BLESS=1 re-records the files `damage_cam`'s tests play"]
 fn bless_scenarios() {
     let dir = crate::assets::asset_root().join(SCENARIO_DIR);
     let bless = crate::tests::bless();
@@ -459,99 +399,6 @@ fn bless_scenarios() {
         }
     }
 }
-
-/// The server cost of one cone throw under the shipped law at each of [`COST_DIRECTIONS`]
-/// (ignored; run it on demand). Every nonzero cone is thrown. Each
-/// penetrating scenario's march steps are timed under the shipped shape at `N` directions and at
-/// one; the throw's cost is the difference over the cones thrown, scaled from `N − 1` to `N`
-/// directions. The best of [`COST_RUNS`] runs is taken.
-/// `scripts/serial-cargo test --profile perf --lib --features dev_ui,bitprobe pen_cam::spall_law_cost -- --ignored --nocapture`
-#[test]
-#[ignore = "a measurement, run on demand"]
-fn spall_law_cost() {
-    let (kind, scenarios) = scenarios();
-    let best = |scenario: &Scenario, law: &spall_cone::ConeShape| {
-        (0..COST_RUNS)
-            .map(|_| {
-                let (report, marched) = record_timed(kind, scenario, Some(law));
-                (marched, report.spall.len())
-            })
-            .fold((f64::INFINITY, 0), |(t, _), (s, cones)| (t.min(s), cones))
-    };
-    let one = spall_cone::ConeShape::shipped_at(1);
-    let penetrating: Vec<Scenario> = scenarios
-        .into_iter()
-        .filter(|s| s.verdict == ShotVerdict::Penetration)
-        .collect();
-    for directions in COST_DIRECTIONS {
-        let law = spall_cone::ConeShape::shipped_at(directions);
-        let (mut extra, mut cones) = (0.0, 0);
-        for scenario in &penetrating {
-            let (full, thrown) = best(scenario, &law);
-            let (single, _) = best(scenario, &one);
-            extra += full - single;
-            cones += thrown;
-        }
-        let n = directions as f64;
-        println!(
-            "N = {directions}: {cones} cones, {:.3} ms per throw",
-            1000.0 * extra / cones.max(1) as f64 * n / (n - 1.0).max(1.0)
-        );
-    }
-}
-
-/// The direction counts the throw's cost is measured at.
-const COST_DIRECTIONS: [usize; 4] = [24, 64, 128, 256];
-
-/// The server cost of one burst field's throw at each of [`BURST_COST_DIRECTIONS`] (ignored; run
-/// it on demand). The first scenario's line is fired with every burst round of the registry, its
-/// march timed with the ring at `N` directions and at one; the throw's cost is the difference,
-/// scaled from `N − 1` to `N` directions, the best of [`COST_RUNS`] runs. Its timings compare only
-/// with other `perf` timings.
-/// `scripts/serial-cargo test --profile perf --lib --features dev_ui,bitprobe pen_cam::burst_law_cost -- --ignored --nocapture`
-#[test]
-#[ignore = "a measurement, run on demand"]
-fn burst_law_cost() {
-    let (kind, scenarios) = scenarios();
-    let line = scenarios.into_iter().next().expect("a scenario");
-    let registry = crate::rounds::RoundRegistry::shipped();
-    let bursting: Vec<&str> = registry
-        .keys()
-        .filter(|key| registry.get(key).is_ok_and(|round| round.burst.is_some()))
-        .collect();
-    assert!(!bursting.is_empty(), "the registry holds a burst round");
-    for key in bursting {
-        let scenario = Scenario {
-            round: Some(key.to_owned()),
-            ..line.clone()
-        };
-        let best = |directions: usize| {
-            (0..COST_RUNS)
-                .map(|_| {
-                    let fields = spall_cone::BurstFields::shipped_at(directions);
-                    record_edited(kind, &scenario, None, |app| {
-                        app.insert_resource(spall_cone::BurstLaw(fields));
-                    })
-                    .1
-                })
-                .fold(f64::INFINITY, f64::min)
-        };
-        let one = best(1);
-        for directions in BURST_COST_DIRECTIONS {
-            let n = directions as f64;
-            println!(
-                "{key}: N = {directions}: {:.3} ms per throw",
-                1000.0 * (best(directions) - one) * n / (n - 1.0)
-            );
-        }
-    }
-}
-
-/// The direction counts the burst's throw cost is measured at.
-const BURST_COST_DIRECTIONS: [usize; 3] = [64, 256, 684];
-
-/// The runs a cost is the best of.
-const COST_RUNS: usize = 9;
 
 /// Every entity carrying a volume of a node the tank file tags external carries
 /// [`ExternalArmour`], a mixed node's per-substance volumes included, and no other does.

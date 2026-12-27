@@ -79,7 +79,7 @@ def purge():
             bpy.data.scenes.remove(scene)
     for collection in (
         bpy.data.objects, bpy.data.meshes, bpy.data.materials, bpy.data.node_groups,
-        bpy.data.actions, bpy.data.armatures, bpy.data.images,
+        bpy.data.actions, bpy.data.armatures, bpy.data.images, bpy.data.collections,
     ):
         for datablock in list(collection):
             collection.remove(datablock)
@@ -371,10 +371,13 @@ CANON_KEYS = ("RHA", "MildSteel", "Rubber")
 OWN_MATERIAL = ("Hull", "Turret")
 
 
-def canon(*node_references, material_names=CANON_KEYS, own_material_nodes=OWN_MATERIAL):
+def canon(
+    *node_references, material_names=CANON_KEYS, own_material_nodes=OWN_MATERIAL, fits=()
+):
     """A canon file's contents, as `Canon.read` would return them."""
     return export_tank.Canon(
-        tuple(node_references), frozenset(material_names), frozenset(own_material_nodes)
+        tuple(node_references), frozenset(material_names), frozenset(own_material_nodes),
+        frozenset(fits),
     )
 
 
@@ -1085,6 +1088,52 @@ def spec_references_a_name_two_objects_carry():
     assert "2 export-bound object(s)" in of(findings, "L1.SPEC_REFERENCES")[0].evidence
 
 
+# ── L1.FIT_PARTS ─────────────────────────────────────────────────────────────────────────────────
+
+def fitted_scene():
+    """The clean tank with a turret that not every year has, its muzzle below it, in a collection of
+    its own under `Fits`."""
+    scene = clean_scene()
+    fits = bpy.data.collections.new(export_tank.FITS)
+    part = bpy.data.collections.new("Turret")
+    scene.collection.children.link(fits)
+    fits.children.link(part)
+    for name in ("Turret", "Muzzle"):
+        scene.collection.objects.unlink(bpy.data.objects[name])
+        part.objects.link(bpy.data.objects[name])
+    return scene
+
+
+@case
+def fit_parts_the_sheet_names_and_the_collection_holds():
+    """A part is named by its top object alone: what hangs below comes with it."""
+    scene = fitted_scene()
+    named = canon(fits=("Turret",))
+    assert_silent(export_tank.lint(source_of(scene, canonical=named)), "L1.FIT_PARTS")
+
+
+@case
+def fit_parts_in_the_collection_the_sheet_does_not_name():
+    """The sheet names the muzzle and forgets the turret, which would stand in every year."""
+    scene = fitted_scene()
+    findings = export_tank.lint(source_of(scene, canonical=canon(fits=("Muzzle",))))
+    assert_fires(findings, "L1.FIT_PARTS", Severity.ERROR)
+    hits = of(findings, "L1.FIT_PARTS")
+    assert [hit.subject.name for hit in hits] == ["Turret"], hits
+    assert_exit(findings, 1)
+
+
+@case
+def fit_parts_the_sheet_names_outside_the_collection():
+    """An artist who hides the year's collections would still see it. A name no object carries is
+    refused too: the year would go without the part it was given."""
+    scene = clean_scene()
+    findings = export_tank.lint(source_of(scene, canonical=canon(fits=("Turret", "Bustle"))))
+    assert_fires(findings, "L1.FIT_PARTS", Severity.ERROR)
+    named = {hit.subject.name for hit in of(findings, "L1.FIT_PARTS")}
+    assert named == {"Bustle", "Turret", "Muzzle"}, named
+
+
 # ── L1.NONEMPTY_MESH ─────────────────────────────────────────────────────────────────────────────
 
 @case
@@ -1570,7 +1619,7 @@ def the_source_inventory_is_closed():
         "L1.SAVED_SOURCE", "L1.EXPORT_SCOPE", "L1.LOCAL_MODEL_DATA", "L1.MODIFIER_STACK",
         "L1.DEFORMATION", "L1.ANIMATION", "L1.TRANSFORM_FINITE", "L1.HANDEDNESS",
         "L1.UNAPPLIED_SCALE", "L1.UNIQUE_NAMES", "L1.DEFAULT_NAMES", "L1.SPEC_REFERENCES",
-        "L1.NONEMPTY_MESH", "L1.FINITE_MESH_DATA", "L1.ZERO_AREA_TRIANGLE",
+        "L1.FIT_PARTS", "L1.NONEMPTY_MESH", "L1.FINITE_MESH_DATA", "L1.ZERO_AREA_TRIANGLE",
         "L1.DUPLICATE_TRIANGLE", "L1.LOOSE_GEOMETRY", "L1.TEXTURE_UV_SOURCE", "L1.UV_FINITE",
         "L1.ZERO_AREA_UV", "L1.SUBSTANCE_IDENTITY", "L1.BACK_FACES", "L1.TEXTURE_SOURCE", "L1.SOURCE_CENSUS",
     }
@@ -1593,12 +1642,14 @@ def canon_read_takes_the_generator_s_document_and_nothing_else():
         "node_references": [{"field": FIELD, "node": "Hull"}],
         "material_names": ["RHA", "Rubber"],
         "own_material_nodes": ["Link"],
+        "fits": ["Turret"],
     })
     read, note = export_tank.Canon.read(path)
     assert note is None, note
     assert read.node_references == ((FIELD, "Hull"),), read.node_references
     assert read.material_names == frozenset({"RHA", "Rubber"}), read.material_names
     assert read.own_material_nodes == frozenset({"Link"}), read.own_material_nodes
+    assert read.fits == frozenset({"Turret"}), read.fits
 
     for absent, expected in (
         (None, "no --canon file"),
@@ -1606,7 +1657,7 @@ def canon_read_takes_the_generator_s_document_and_nothing_else():
         (write_canon("truncated", '{"node_references": ['), "not readable"),
         (write_canon("half", {"node_references": []}), "shape"),
         (write_canon("wrong", {"node_references": [{"node": "Hull"}], "material_names": [],
-                               "own_material_nodes": []}),
+                               "own_material_nodes": [], "fits": []}),
          "shape"),
     ):
         read, note = export_tank.Canon.read(absent)
@@ -1930,6 +1981,7 @@ def an_exporter_that_writes_no_candidate_is_one_refusal_of_the_door_s_own():
         "node_references": [],
         "material_names": list(CANON_KEYS),
         "own_material_nodes": list(OWN_MATERIAL),
+        "fits": [],
     })
     clean_scene()
     path = os.path.join(_WORK, "raw-is-a-directory.glb")
@@ -2003,6 +2055,7 @@ def lint_mode_reads_the_canon_file_it_is_given():
         "node_references": [{"field": FIELD, "node": "Sponson"}],
         "material_names": list(CANON_KEYS),
         "own_material_nodes": list(OWN_MATERIAL),
+        "fits": [],
     })
     clean_scene()
     findings = export_tank.run("lint", path)
@@ -2019,6 +2072,7 @@ def the_command_line_carries_the_canon_path_to_the_pass():
         "node_references": [{"field": FIELD, "node": "Sponson"}],
         "material_names": list(CANON_KEYS),
         "own_material_nodes": list(OWN_MATERIAL),
+        "fits": [],
     })
     clean_scene()
     argv, sys.argv = sys.argv, ["blender", "--", "--mode", "lint", "--canon", path]

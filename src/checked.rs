@@ -29,6 +29,8 @@ checked! {
     Positive: |number| number.is_finite() && number > 0.0, "must be finite and above zero";
     Amount: |number| number.is_finite() && number >= 0.0, "must be finite and 0 or more";
     Share: |number| (0.0..=1.0).contains(&number), "a share is from 0 to 1";
+    /// A share that is never nothing.
+    Fraction: |number| number > 0.0 && number <= 1.0, "a fraction is above 0, and 1 at most";
     /// A part of a whole, and never all of it.
     Part: |number| (0.0..1.0).contains(&number), "a part is 0 or more, and under 1";
 }
@@ -50,7 +52,7 @@ impl From<(Positive, Positive)> for Positives {
     }
 }
 
-#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(try_from = "(f32, f32)")]
 pub(crate) struct Span {
     pub(crate) low: f32,
@@ -69,6 +71,17 @@ impl TryFrom<(f32, f32)> for Span {
                 _checked: (),
             })
             .ok_or("a span is two finite numbers, the lower first")
+    }
+}
+
+/// An albedo, linear Rec.709, or what is left of one: a share of the light, a channel each.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(from = "(Share, Share, Share)")]
+pub(crate) struct Albedo(pub(crate) Vec3, ());
+
+impl From<(Share, Share, Share)> for Albedo {
+    fn from((r, g, b): (Share, Share, Share)) -> Self {
+        Self(Vec3::new(r.0, g.0, b.0), ())
     }
 }
 
@@ -107,6 +120,7 @@ mod tests {
         assert_eq!(loads::<Positive>(&numbers), [no, no, yes, yes, yes, no, no]);
         assert_eq!(loads::<Amount>(&numbers), [no, yes, yes, yes, yes, no, no]);
         assert_eq!(loads::<Share>(&numbers), [no, yes, yes, yes, no, no, no]);
+        assert_eq!(loads::<Fraction>(&numbers), [no, no, yes, yes, no, no, no]);
         assert_eq!(loads::<Part>(&numbers), [no, yes, yes, no, no, no, no]);
         let spans = ["(-1.0, 1.0)", "(1.0, 1.0)", "(0.0, inf)", "(NaN, 1.0)"];
         assert_eq!(loads::<Span>(&spans), [yes, no, no, no]);

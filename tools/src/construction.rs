@@ -483,22 +483,6 @@ pub struct Spec {
 /// Every spec under the repository root's [`SPECS_DIR`], of every form, in file name order. Refuses
 /// a file whose id is not its stem and two specs of one id.
 pub fn specs(root: &Path) -> Result<Vec<Spec>, BakeError> {
-    read_specs(root, |_| true)
-}
-
-/// The specs of `ids`, read as [`specs`] reads them, the others unread. Refuses an id no spec bakes.
-pub fn specs_of(root: &Path, ids: &[String]) -> Result<Vec<Spec>, BakeError> {
-    let specs = read_specs(root, |stem| ids.iter().any(|id| id == stem))?;
-    match (ids.iter()).find(|&id| specs.iter().all(|spec| spec.construction.id != *id)) {
-        None => Ok(specs),
-        Some(id) => Err(BakeError::Admission(format!(
-            "no spec under {SPECS_DIR} bakes {id:?}"
-        ))),
-    }
-}
-
-/// The specs whose file's stem `wanted` takes ([`specs`]).
-fn read_specs(root: &Path, wanted: impl Fn(&str) -> bool) -> Result<Vec<Spec>, BakeError> {
     let _shipped = spec::Shipped::enter();
     let dir = root.join(SPECS_DIR);
     let mut names: Vec<String> = std::fs::read_dir(&dir)
@@ -517,9 +501,7 @@ fn read_specs(root: &Path, wanted: impl Fn(&str) -> bool) -> Result<Vec<Spec>, B
         })
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
-        .filter(|name| {
-            (FORMS.iter()).any(|(suffix, _)| name.strip_suffix(suffix).is_some_and(&wanted))
-        })
+        .filter(|name| FORMS.iter().any(|(suffix, _)| name.ends_with(suffix)))
         .collect();
     names.sort();
     let mut out: Vec<Spec> = Vec::with_capacity(names.len());

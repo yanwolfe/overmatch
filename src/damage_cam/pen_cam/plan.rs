@@ -934,7 +934,8 @@ pub(super) mod tests {
             .vehicle
             .as_deref()
             .expect("a recorded scenario names its vehicle");
-        TankShapes::of(crate::kind::of_sheet(vehicle), &report.servo_deg)
+        let kind = crate::kind::shipped().named(vehicle).unwrap();
+        TankShapes::of(kind, &report.servo_deg)
     }
 
     fn record(name: &str) -> PenetrationReport {
@@ -1002,7 +1003,7 @@ pub(super) mod tests {
                     Record { stem, report, plan }
                 })
                 .collect();
-            let tank = crate::kind::of_sheet(&vehicle);
+            let tank = crate::kind::shipped().named(&vehicle).unwrap();
             Self { records, tank }
         }
 

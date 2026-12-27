@@ -1,6 +1,6 @@
 #![enable(implicit_some)]
 // The game's damage-model recorder's scripted shots, the pen cam tests' fixtures
-// (`ballistics::pen_cam`). `tank` names the folder of the tank they strike. Positions are metres in the target's spawn frame: the tank
+// (`ballistics::pen_cam`). `tank` names the tank they strike and its year. Positions are metres in the target's spawn frame: the tank
 // root at the origin, -Z its front, +Y up; a pose turns the tank under the shot. `verdict` is what
 // the shot earns on that tank today, checked on every run. `round` names a key of the round
 // registry (`assets/rounds/`) that the weapon's gun chambers, whether or not the mount stows it,
@@ -8,7 +8,7 @@
 // round, unless they name another: s12 the sub-calibre round, s13, s15 and s16 the burst round,
 // which bursts as the ring. Every shot is fixture data.
 (
-    tank: "tiger_1",
+    tank: "tiger_1/1942",
     shots: [
         (
             name: "s1_through_crew",

@@ -3,10 +3,10 @@
 //! mask's row order. View only: it is one of the map's derived files, so no peer has to hold the same one.
 //!
 //! A spot's red is the share of it under tall tufts and its alpha the share under short ones, together 255
-//! at most; its green is the tall ones' height; its blue is the tone that the albedo of the grass and of bare
-//! loess is multiplied by, 128 being 1. Only a spot with grass has tufts, and only one with grass or on a bare
-//! slope a tone of its own: a road, a yard, a field or mud has 128. [`crate::grass`] stands the tufts, and
-//! reads beside the picture how many and how tall a full channel says.
+//! at most; its green is the tall ones' height; its blue is the tone that multiplies the albedo of the grass
+//! and of bare loess, and 128 leaves it as it is. Only a spot with grass has tufts, and only one with grass or
+//! on a bare slope a tone of its own: a road, a yard, a field or mud has 128. [`crate::grass`] stands the
+//! tufts, and reads beside the picture how many and how tall a full channel says.
 
 use std::path::Path;
 use std::time::Instant;

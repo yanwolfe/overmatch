@@ -113,13 +113,12 @@ struct TerrainBlendParams {
     pool_fill: vec4<f32>,
     // rgb: snow's albedo, w: its roughness.
     snow: vec4<f32>,
-    // How well each keeps snow: x: a slope to the north, y: a hollow of the land, z: a furrow's trough,
-    // w: a crevice.
+    // What keeps snow, by its name in `assets/terrain/ground_look.ron`: x: north, y: hollows, z: troughs,
+    // w: crevices.
     snow_keeps: vec4<f32>,
-    // How well each of the patches keeps snow, in their order. The small one's is below 0, and in the straw
-    // it is its tufts': they keep less snow, and the gaps between them as much more.
+    // The same of the patches, in their order. The small one's is below 0: the straw's tufts'.
     snow_patches: vec4<f32>,
-    // x: half the width of a snow patch's edge, y: how far snow evens out the ground under it. zw: unused.
+    // x: edge, y: buries. zw: unused.
     snow_edge: vec4<f32>,
 }
 
@@ -414,11 +413,8 @@ fn wet_ground(look: Look, place: Place) -> Look {
     return wet;
 }
 
-// THE LAST SNOW lies where the sun and the wind reach it least: on slopes that face north (-Z), in the
-// hollows of the land, in troughs, between the straw's tufts and in the soil's crevices. The wide patches
-// leave much of it in some fields and none in others, the narrow ones break it up, and a finer one frays
-// its edge. A ground's `snow_left` lowers the bar it has to pass, and none is left where a sole has been.
-// With none left the ground is unchanged.
+// THE LAST SNOW lies where what keeps it passes a bar, by the law `assets/terrain/ground_look.ron` tells.
+// North is -Z. None is left where a sole has been, and with none left the ground is unchanged.
 fn snowy_ground(look: Look, place: Place) -> Look {
     let left = dot(place.ground, blend.snow_left) * (1.0 - place.footprint);
     let trough = 0.5 * blend.snow_keeps.z * place.furrows.ploughed;

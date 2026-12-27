@@ -1,6 +1,19 @@
-//! A tree's drawn wood, whole and broken. A whole tree draws its near or its far shape; a broken one,
-//! and each piece of it, draws what its chunks hold of the near one ([`Wood::part`]), so the bark, the
-//! limbs and the twigs a player saw stay where they were and are cut where the tree broke.
+//! What a kind that grows twigs draws, whole and broken: the wood its dressing holds ([`Wood`]) and
+//! never a hull. Each corner has a normal and a place in the bark of its own, so light and bark run on
+//! where two limbs meet; the bark is the kind's own ([`OwnSurface`]), tinted by the height it grew at
+//! ([`BarkTint`]).
+//!
+//! **Whole**, it has two shapes, near and far, under the same kites, so the twigs hide the same share of
+//! what is behind them in both. One entity draws the one or the other by its mesh handle
+//! ([`select_shapes`]), by the pixels their difference covers in the player's view, through a sight as
+//! without one.
+//!
+//! **Broken**, from its first swapped element on, it and each piece of it draw what their chunks hold of
+//! the near one ([`Wood::part`]), at every distance, so the bark, the limbs and the twigs a player saw
+//! stay where they were and are cut where the tree broke. A crack is dark where it meets the bark. A
+//! hole, cut in its chunk's hull, opens in the bark ([`through_bark`]), and its inner wall is timber.
+//!
+//! # The cut
 //!
 //! The bake cut each length of a solid limb into the cells of its sites, and parted a limb's lengths
 //! on the planes its bends lie on. [`Cells`] is that cut again as functions of a point, which deal out
@@ -23,25 +36,8 @@
 use std::sync::OnceLock;
 
 use super::super::fracture::{Joint, plane_axes};
+use super::super::schema::HeldBy;
 use super::*;
-
-/// One limb's near wood as the dressing file states it.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct LimbFile {
-    held: HeldFile,
-    pub(super) wood: PatchFile,
-}
-
-/// What of the construction holds a limb's near wood.
-#[derive(Debug, Deserialize)]
-enum HeldFile {
-    /// The chunks of the component named as the limb is: per length, foot first, the site each chunk
-    /// was cut about, in their order.
-    Cut(Vec<Vec<[f32; 3]>>),
-    /// The chunk this point lies in.
-    Hung([f32; 3]),
-}
 
 /// What a kind that grows twigs draws under its kites.
 #[derive(Debug, Clone, PartialEq)]
@@ -129,18 +125,18 @@ impl Limb {
     /// along the grain. Refuses, by the limb's name, what [`Faces::wood`], [`Cells::resolve`] and
     /// [`holder`] refuse.
     pub(super) fn resolve(
-        file: &LimbFile,
+        file: &DrawnLimb,
         (tint, stretch): (BarkTint, f32),
         asset: &ConstructionAsset,
         layout: &Layout,
     ) -> Result<Self, String> {
         let limb = &file.wood.limb;
         let held = match &file.held {
-            HeldFile::Cut(sites) => {
+            HeldBy::Cut(sites) => {
                 let cells = Cells::resolve(limb, sites, stretch, asset, layout);
                 Held::Cut(cells.map_err(|error| format!("near wood of {limb:?}: held: {error}"))?)
             }
-            &HeldFile::Hung(at) => Held::Hung(holder(
+            &HeldBy::Hung(at) => Held::Hung(holder(
                 &format!("near wood of {limb:?}"),
                 at.into(),
                 layout,
@@ -402,7 +398,7 @@ fn crossing(from: f32, to: f32) -> f32 {
     from / (from - to)
 }
 
-/// The part of a convex `polygon` under `plane`; `None` where it has none.
+/// The part of a convex `polygon` under `plane`, each of its corners once; `None` where it has none.
 fn kept(polygon: Vec<Corner>, plane: Vec4) -> Option<Vec<Corner>> {
     let heights: Vec<f32> = (polygon.iter())
         .map(|corner| height(plane, corner.at))
@@ -416,7 +412,8 @@ fn kept(polygon: Vec<Corner>, plane: Vec4) -> Option<Vec<Corner>> {
         if heights[k] <= 0.0 {
             part.push(polygon[k]);
         }
-        if (heights[k] > 0.0) != (heights[next] > 0.0) {
+        // An edge that ends on the plane does not cross it: that corner is the part's already.
+        if heights[k] * heights[next] < 0.0 {
             // One place whichever way the edge is walked: the face beyond it walks it back.
             let ends = if polygon[k].at.to_array() <= polygon[next].at.to_array() {
                 [k, next]

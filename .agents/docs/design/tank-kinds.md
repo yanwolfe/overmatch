@@ -10,35 +10,37 @@ core. This is the one design taken from them, with what each lost and why.
 
 ## The design
 
-1. At startup the game turns every tank folder it ships into one finished, read-only **kind**.
+1. At startup the game turns every year of every tank folder it ships into one finished, read-only **kind**.
 2. Every tank carries its kind from the batch that creates it. There is no "the tank" to ask.
 3. A mechanism that differs between tanks is a type whose variants list only their own numbers.
 4. A tank states its kind first on the wire; what follows is checked against that kind.
-5. A new tank is a new folder. A wrong fact stops the game before play, naming file, field and fix.
+5. A new tank is a new folder, and a new year of a tank is rows in its sheet. A wrong fact stops the game before play, naming file, field and fix.
 
 ## 1. The kind
 
-Three modules, whose items state their own contracts:
+Four modules, whose items state their own contracts:
 
-- `src/kind.rs`: `Kind`, everything one folder says, read-only and shared by every tank of it, and
-  `Kinds`, every folder, read before any schedule runs. `build.rs` embeds the sheets as it does rounds
-  and guns; the sim glb is read from disk.
+- `src/kind.rs`: `Kind`, everything one folder says of one year, read-only and shared by every tank
+  of it, and `Kinds`, every year of every folder, read before any schedule runs. `build.rs` embeds the
+  sheets as it does rounds and guns; the sim glb is read from disk.
+- `src/spec/versions.rs`: the sheet file, which holds all the years of a tank, and the one join that
+  makes a whole sheet of each. The design: [tank versions](../../scratch/tank-versions-design-2026-12-26.md).
 - `src/kind/look.rs`, client only: `Look`, what a kind is drawn with, and `Looks`, which asks for it.
-- `src/battle_mode.rs`: `Lineup`, the kinds an app may field, in order.
+- `src/battle_mode.rs`: `Lineup`, the tanks an app may field, in order, each in its years.
 
 - `Kind` on the server holds everything the sim reads; `Look` needs loaded assets and never feeds it.
 - **What stops "ask the world".** The per-kind types are no resources, so `Res<..>` of one does not
   compile, and no constant or macro names a tank. `Kinds` offers no first, only or iterator of kinds: a
-  kind comes from a tank, from a name in data, or from the lineup. `of_sheet` and `shot_vocabulary` both
-  answer to a name in data, the one a shot's record holds, and hand out no "the" kind.
+  kind comes from a tank, from a name in data (`tank/year`, the one a shot's record holds too), or from
+  the lineup.
 - **What stops a tank of no kind.** What only a tank holds, `TrackGripElements` and `NetTank`, is
   added through `kind::admit_tank`.
 - **What stops a second asker for a view glb.** `Looks` alone makes the `ViewGlb` a root shows.
 - **What stops a view glb, a surface map or a sound read in a match.** A client asks for those of its
   lineup's kinds before the first frame, and takes no tank of another kind.
-- The lineup (which kinds a Battle may field, in order) is a line in `assets/modes/battle.ron`. Each
+- The lineup (which tanks a Battle may field, in which years) is a line in `assets/modes/battle.ron`. Each
   sandbox's data file has a `tank` line, and its lineup is that kind alone; `bitprobe` and the
-  ballistic fuzzer take the folder as a required argument. None has a default.
+  ballistic fuzzer take the kind's name as a required argument. None has a default.
 
 ## 2. Mechanisms
 
@@ -73,7 +75,7 @@ weak one falls short of the turn, and past about a third of the weight more buys
 
 ## 3. The wire
 
-- `Kind` itself replicates, as its place among the folders, at the highest rule priority. Its read function
+- `Kind` itself replicates, as its place among the kinds, at the highest rule priority. Its read function
   stores the kind in Replicon's per-entity storage; `ServoAngles` and `TankTransmission` are then
   admitted against that kind, and `NetTank` is refused without one. An entity's components land in one
   insertion, so a client holds a tank with its kind or no tank. A kind the client's lineup does not
@@ -85,7 +87,7 @@ weak one falls short of the turn, and past about a third of the weight more buys
   entity's components are written and applied in that order (`replicated_archetypes.rs`, `client.rs`),
   storage is per entity and dropped with it (`client.rs:201`), an immutable component can be written
   (`receive_fns.rs:81`). A test pins the order; if it breaks, every join fails loudly.
-- The handshake's `tank` term covers every kind's id, sheet and sim glb, and `battle.ron`, so two peers
+- The handshake's `tank` term covers every tank's id, sheet and sim glb, and `battle.ron`, so two peers
   in a match hold one lineup and only a faulty peer sends a kind outside it. Each life is a new root
   and states its kind.
 - A player's kind goes the other way, once for each connection (#489). `Garage` (`src/garage.rs`) holds
@@ -137,7 +139,7 @@ that has to learn of it is a leak: the interface is in the wrong spot or too nar
 the places outside the mechanism's own module that name a variant, with the reason each one stays. A
 leak is fixed by moving the boundary, never by adding an arm at the reader.
 
-**What learns of a new kind.** Its folder and, for a Battle to field it, a line in the lineup. Cargo
+**What learns of a new kind.** Its folder, or a year in the folder's sheet, and, for a Battle to field it, the lineup. Cargo
 watches the sheets it knows, not `assets/` for a new folder, so an incremental build also needs
 `build.rs` touched; the load gate says so.
 

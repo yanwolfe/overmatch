@@ -20,30 +20,9 @@
 //! weight distribution, and no bearing share: the sole is read as bearing the whole footprint,
 //! though it bears only part of it (on the shipped shoe about 40 %, MEASURED from its mesh).
 //!
-//! # Where the starting values come from
-//!
-//! Traction and rolling facts carry their own provenance. Each softness is its ground's sinkage in
-//! the ground-stamping note's §2 table
-//! (`.agents/scratch/impact-feedback-2026-10-28/track-prints-ground-stamping.md`) over that table's
-//! DERIVED 110.946 kPa: firm dirt 5.930 mm, DERIVED from the note's CLAIMED sandy-loam Bekker fit,
-//! so 0.0534 mm/kPa; gravel 7.602 mm, DERIVED from the note's ASSUMED game curve (150 kPa at 10 mm,
-//! exponent 1.10), so 0.0685 mm/kPa; dry sand 92 mm, DERIVED from its CLAIMED dry-sand fit, so
-//! 0.8 mm/kPa; soft mud ASSUMED at 1.6 mm/kPa and held at the note's ASSUMED 0.15 m visual cap (its
-//! heavy-clay fit's 1.5 m is rejected there); intact paving zero, hard. Sandy loam
-//! is the same §2 arithmetic on the same source's 15%-moisture sandy loam (NASA TM-20250006958
-//! Table 1: kc 5.27, kphi 1515.04, n 0.7): `[110.946 / (5.27/0.70 + 1515.04)]^(1/0.7)` = 23.716 mm,
-//! so 0.2138 mm/kPa. Turf and loess stand on sandy loam's values and black earth on dirt's: no
-//! source gives theirs.
-//! The linear softness stands in for each fit's exponent away from that pressure. The other caps
-//! are ASSUMED.
-//!
-//! Dirt's fit, the source's 11%-moisture sandy loam, is printed with kphi 11127.97 kN/m^(n+2).
-//! Back in Bekker's lb/in units its kc 52.53 is 11.00 and 1127.97 would be 6.000, where the
-//! printed value is 59.19, so a doubled digit is likely (DERIVED); at 1127.97 firm dirt would sink
-//! 70.8 mm. Unsettled until Wong's own table is read.
-//!
-//! Darkening and roughness are ASSUMED: enough for a footprint to read at 10–30 m. The owner tunes
-//! them by eye (`track_prints::tuning`), and the chosen values are written back here.
+//! A softness is the ground's sinkage at one pressure over that pressure, so it stands in for the
+//! exponent of each ground's own curve. The file says where each came from. The prints' tastes are tuned by
+//! eye in play (`track_prints::tuning`), which writes the table back.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -62,14 +41,14 @@ pub(crate) const GROUND_TYPES_PATH: &str = "terrain/ground_types.ron";
 pub(crate) struct PrintResponse {
     /// Print depth per unit of ground pressure, mm per kPa: how deep the sole sinks; finite, not
     /// negative, zero on hard ground.
-    pub(crate) softness_mm_per_kpa: f32,
+    pub(crate) softness_mm_per_kpa: Labelled<f32>,
     /// The deepest print this ground draws, mm, whatever the pressure: a track-prints taste, from 0
     /// to the near store's clearance span ([`crate::track_prints::CLEARANCE_SPAN_M`]).
     pub(crate) depth_cap_mm: Labelled<f32>,
     /// The share of the ground's albedo a print takes away where a sole lay, 0..=1.
-    pub(crate) darkening: f32,
+    pub(crate) darkening: Labelled<f32>,
     /// Roughness multiplier where a sole lay, finite and positive: below 1 reads wet.
-    pub(crate) roughness_gain: f32,
+    pub(crate) roughness_gain: Labelled<f32>,
 }
 
 impl PrintResponse {
@@ -77,7 +56,7 @@ impl PrintResponse {
     #[cfg(any(feature = "dev_ui", test))]
     pub(crate) fn depth_m(&self, kpa: f32) -> f32 {
         let params = crate::terrain_blend::TerrainBlendParams {
-            print_softness: Vec4::splat(self.softness_mm_per_kpa / 1000.0),
+            print_softness: Vec4::splat(self.softness_mm_per_kpa.value / 1000.0),
             print_cap: Vec4::splat(self.depth_cap_mm.value / 1000.0),
             ..Default::default()
         };
@@ -86,27 +65,25 @@ impl PrintResponse {
 
     /// The albedo multiplier where a sole lay: 0..=1, as `darkening` is.
     pub(crate) fn albedo_gain(&self) -> f32 {
-        1.0 - self.darkening
+        1.0 - self.darkening.value
     }
 }
 
-/// How readily one ground type gives up dust to a muzzle blast, and what that dust looks like
-/// (view only, `vfx::muzzle`). The domain is [`GroundTypes::parse`]'s.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// How readily one ground type gives up dust to a muzzle blast (view only, `vfx::muzzle`). What colour the
+/// dust is stands with the pack ([`crate::terrain_surface::Pack::albedo`]). The domain is
+/// [`GroundTypes::parse`]'s.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DustResponse {
     /// The share of a gun's authored dust cloud this ground lifts when dry, 0..=1: loose fines give it
     /// all, paving little. The match's water takes its part of that share
     /// ([`crate::terrain_blend::dust_sources`]).
-    pub(crate) erodibility: f32,
-    /// The lifted soil's albedo, sRGB, each channel 0..=1: the colour of the ground's own fines when
-    /// dry, which the key light lights like the ground they came from.
-    pub(crate) colour_srgb: [f32; 3],
+    pub(crate) erodibility: Labelled<f32>,
 }
 
 /// What a round's strike on this ground throws (view only, `vfx::impact`): its own fact beside
 /// [`DustResponse`], since a muzzle blast's gas and a round's strike do not lift a ground alike.
-/// The thrown soil's colour is [`DustResponse::colour_srgb`]. The domain is [`GroundTypes::parse`]'s.
+/// The domain is [`GroundTypes::parse`]'s.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StrikeResponse {
@@ -120,7 +97,8 @@ pub(crate) struct StrikeResponse {
 /// One painted ground's part in a strike, per [`GroundTypes::strike_sources`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StrikeSource {
-    pub(crate) colour_srgb: [f32; 3],
+    /// Its soil's, when dry.
+    pub(crate) albedo: Vec3,
     pub(crate) sparks: bool,
 }
 
@@ -247,6 +225,11 @@ impl GroundTypes {
                     &ground.rolling_resistance,
                     "measure coast-down at a stated pressure",
                 ),
+                (
+                    "print.softness_mm_per_kpa",
+                    &ground.print.softness_mm_per_kpa,
+                    "measure the depth of a track's print at a stated pressure",
+                ),
             ] {
                 if !fact(number) {
                     return Err(GroundTableError::Refused(format!(
@@ -279,27 +262,9 @@ impl GroundTypes {
                 ),
                 (
                     "dust.erodibility",
-                    ground.dust.erodibility,
-                    (0.0..=1.0).contains(&ground.dust.erodibility),
+                    ground.dust.erodibility.value,
+                    (0.0..=1.0).contains(&ground.dust.erodibility.value),
                     "a share in 0..=1",
-                ),
-                (
-                    "dust.colour_srgb",
-                    ground.dust.colour_srgb[0],
-                    (0.0..=1.0).contains(&ground.dust.colour_srgb[0]),
-                    "an sRGB channel in 0..=1",
-                ),
-                (
-                    "dust.colour_srgb",
-                    ground.dust.colour_srgb[1],
-                    (0.0..=1.0).contains(&ground.dust.colour_srgb[1]),
-                    "an sRGB channel in 0..=1",
-                ),
-                (
-                    "dust.colour_srgb",
-                    ground.dust.colour_srgb[2],
-                    (0.0..=1.0).contains(&ground.dust.colour_srgb[2]),
-                    "an sRGB channel in 0..=1",
                 ),
                 (
                     "strike.lifted",
@@ -309,8 +274,9 @@ impl GroundTypes {
                 ),
                 (
                     "print.softness_mm_per_kpa",
-                    print.softness_mm_per_kpa,
-                    print.softness_mm_per_kpa.is_finite() && print.softness_mm_per_kpa >= 0.0,
+                    print.softness_mm_per_kpa.value,
+                    print.softness_mm_per_kpa.value.is_finite()
+                        && print.softness_mm_per_kpa.value >= 0.0,
                     "finite and 0 or more",
                 ),
                 (
@@ -323,14 +289,14 @@ impl GroundTypes {
                 ),
                 (
                     "print.darkening",
-                    print.darkening,
-                    (0.0..=1.0).contains(&print.darkening),
+                    print.darkening.value,
+                    (0.0..=1.0).contains(&print.darkening.value),
                     "a share in 0..=1",
                 ),
                 (
                     "print.roughness_gain",
-                    print.roughness_gain,
-                    print.roughness_gain.is_finite() && print.roughness_gain > 0.0,
+                    print.roughness_gain.value,
+                    print.roughness_gain.value.is_finite() && print.roughness_gain.value > 0.0,
                     "a finite multiplier above 0",
                 ),
             ] {
@@ -390,13 +356,13 @@ impl GroundTypes {
     /// ground's read (the slot's painted weight times its [`StrikeResponse::lifted`]) and its soil. The
     /// shares sum to the blended lift, in 0..=1.
     pub(crate) fn strike_sources(&self, weights: Vec4) -> [(f32, StrikeSource); 4] {
-        let grounds = crate::terrain_surface::surface().grounds();
+        let packs = crate::terrain_surface::surface().packs();
         std::array::from_fn(|slot| {
-            let ground = self.get(grounds[slot]);
+            let ground = self.get(&packs[slot].ground);
             (
                 weights[slot] * ground.strike.lifted.value,
                 StrikeSource {
-                    colour_srgb: ground.dust.colour_srgb,
+                    albedo: packs[slot].albedo,
                     sparks: ground.strike.sparks.value,
                 },
             )
@@ -439,6 +405,25 @@ impl GroundTypes {
 mod tests {
     use super::*;
 
+    /// FIXTURE DATA: a row's `print` block and its `dust` block.
+    const PRINT: &str = r#"print: (softness_mm_per_kpa: (0.5, Fixture("fixture")), depth_cap_mm: (50.0, Fixture("fixture")), darkening: (0.2, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")))"#;
+    const DUST: &str = r#"dust: (erodibility: (0.5, Fixture("fixture")))"#;
+
+    /// FIXTURE DATA: how a ground of this softness and cap prints.
+    fn print(softness_mm_per_kpa: f32, depth_cap_mm: f32) -> PrintResponse {
+        let [softness_mm_per_kpa, depth_cap_mm, darkening, roughness_gain] =
+            [softness_mm_per_kpa, depth_cap_mm, 0.0, 1.0].map(|value| Labelled {
+                value,
+                label: crate::provenance::Provenance::Fixture("fixture".into()),
+            });
+        PrintResponse {
+            softness_mm_per_kpa,
+            depth_cap_mm,
+            darkening,
+            roughness_gain,
+        }
+    }
+
     /// A minimal table text: every ground a terrain pack names, each with every field
     /// authored, the base pack's carrying `base` in place of its block.
     /// Fixture placeholders stand for no ground; rolling reads the shared hard datum so a new
@@ -447,9 +432,7 @@ mod tests {
         let hard = crate::track::contact::forces::rigid_rolling_resistance();
         let block = format!(
             "grip: (0.5, Fixture(\"fixture\")), elastic_length_m: (0.01, Fixture(\"fixture\")), \
-                     print: (softness_mm_per_kpa: 0.5, depth_cap_mm: (50.0, Fixture(\"fixture\")), darkening: 0.2, \
-                     roughness_gain: 1.0), rolling_resistance: ({hard}, \
-                     Fixture(\"fixture\")), dust: (erodibility: 0.5, colour_srgb: (0.5, 0.4, 0.3)), \
+                     {PRINT}, rolling_resistance: ({hard}, Fixture(\"fixture\")), {DUST}, \
                      strike: (lifted: (0.5, Fixture(\"fixture\")), sparks: (false, \
                      Fixture(\"fixture\")))"
         );
@@ -469,22 +452,14 @@ mod tests {
     /// exactly when its softness and its cap are both above zero.
     #[test]
     fn a_ground_with_no_softness_prints_no_depth() {
-        let rigid = PrintResponse {
-            softness_mm_per_kpa: 0.0,
-            depth_cap_mm: Labelled {
-                value: 150.0,
-                label: crate::provenance::Provenance::Fixture("fixture cap".into()),
-            },
-            darkening: 0.0,
-            roughness_gain: 1.0,
-        };
+        let rigid = print(0.0, 150.0);
         for kpa in [0.0, 50.0, 111.0, 255.0] {
             assert_eq!(rigid.depth_m(kpa), 0.0, "a rigid ground at {kpa} kPa");
         }
         let table = GroundTypes::load(&GroundTypes::shipped_path()).expect("the shipped table");
         for (name, ground) in &table.types {
             let print = &ground.print;
-            let prints = print.softness_mm_per_kpa > 0.0 && print.depth_cap_mm.value > 0.0;
+            let prints = print.softness_mm_per_kpa.value > 0.0 && print.depth_cap_mm.value > 0.0;
             assert_eq!(print.depth_m(100.0) > 0.0, prints, "{name}");
         }
     }
@@ -495,15 +470,7 @@ mod tests {
     #[test]
     fn higher_ground_pressure_prints_deeper_on_the_same_ground() {
         // Fixture: keep the cap law exercised even if every shipped ground is tuned to be rigid.
-        let deformable = PrintResponse {
-            softness_mm_per_kpa: 0.5,
-            depth_cap_mm: Labelled {
-                value: 50.0,
-                label: crate::provenance::Provenance::Fixture("fixture cap".into()),
-            },
-            darkening: 0.0,
-            roughness_gain: 1.0,
-        };
+        let deformable = print(0.5, 50.0);
         let table = GroundTypes::load(&GroundTypes::shipped_path()).expect("the shipped table");
         for (name, print) in std::iter::once(("inline fixture", &deformable)).chain(
             table
@@ -511,14 +478,14 @@ mod tests {
                 .iter()
                 .map(|(name, ground)| (name.as_str(), &ground.print)),
         ) {
-            let cap_mm = print.depth_cap_mm.value;
-            if print.softness_mm_per_kpa <= 0.0 || cap_mm <= 0.0 {
+            let (softness, cap_mm) = (print.softness_mm_per_kpa.value, print.depth_cap_mm.value);
+            if softness <= 0.0 || cap_mm <= 0.0 {
                 // Grounds that cannot print have no increasing interval.
                 continue;
             }
             // Both witnesses must be below this ground's cap: a valid live-tuned table may
             // saturate at either of the fixed pressures a fixture happened to choose.
-            let cap_kpa = cap_mm / print.softness_mm_per_kpa;
+            let cap_kpa = cap_mm / softness;
             let (light, heavy) = (0.25 * cap_kpa, 0.5 * cap_kpa);
             assert!(
                 print.depth_m(heavy) > print.depth_m(light),
@@ -544,17 +511,14 @@ mod tests {
     #[test]
     fn a_ground_that_states_too_little_is_refused_at_load() {
         let shear = "elastic_length_m: (0.01, Fixture(\"fixture\")), ";
-        let block = format!(
-            "grip: (0.5, Fixture(\"fixture\")), {shear}print: (softness_mm_per_kpa: 0.5, depth_cap_mm: (50.0, Fixture(\"fixture\")), darkening: 0.2, \
-                     roughness_gain: 1.0)"
+        let block = format!("grip: (0.5, Fixture(\"fixture\")), {shear}{PRINT}");
+        let dust = format!(
+            "{DUST}, strike: (lifted: (0.5, Fixture(\"fixture\")), sparks: (false, \
+             Fixture(\"fixture\")))"
         );
-        let dust = "dust: (erodibility: 0.5, colour_srgb: (0.5, 0.4, 0.3)), strike: (lifted: (0.5, \
-                    Fixture(\"fixture\")), sparks: (false, Fixture(\"fixture\")))";
-        let bare_dust = "dust: (erodibility: 0.5, colour_srgb: (0.5, 0.4, 0.3))";
         let hard = crate::track::contact::forces::rigid_rolling_resistance();
         let rolling = format!("rolling_resistance: ({hard}, Fixture(\"fixture\"))");
-        let with_strike =
-            |strike: &str| format!("{block}, {rolling}, {bare_dust}, strike: ({strike})");
+        let with_strike = |strike: &str| format!("{block}, {rolling}, {DUST}, strike: ({strike})");
         for (missing, base) in [
             (
                 "print",
@@ -568,7 +532,7 @@ mod tests {
                 "provenance",
                 format!("{block}, {rolling}, {dust}").replace(shear, "elastic_length_m: 0.01, "),
             ),
-            ("strike", format!("{block}, {rolling}, {bare_dust}")),
+            ("strike", format!("{block}, {rolling}, {DUST}")),
             (
                 "lifted",
                 with_strike("sparks: (false, Fixture(\"fixture\"))"),
@@ -595,15 +559,9 @@ mod tests {
                 ),
             ),
             (
-                "colour_srgb",
-                format!(
-                    "{block}, {rolling}, dust: (erodibility: 0.5), strike: (lifted: (0.5, Fixture(\"fixture\")), sparks: (false, Fixture(\"fixture\")))"
-                ),
-            ),
-            (
                 "erodibility",
                 format!(
-                    "{block}, {rolling}, dust: (colour_srgb: (0.5, 0.4, 0.3)), strike: (lifted: (0.5, Fixture(\"fixture\")), sparks: (false, Fixture(\"fixture\")))"
+                    "{block}, {rolling}, dust: (), strike: (lifted: (0.5, Fixture(\"fixture\")), sparks: (false, Fixture(\"fixture\")))"
                 ),
             ),
         ] {
@@ -631,13 +589,19 @@ mod tests {
     fn ground_coefficients_require_fact_provenance() {
         let table = GroundTypes::load_shipped();
         let text = table.to_file_text().unwrap();
-        for field in ["grip", "elastic_length_m", "rolling_resistance"] {
+        for field in [
+            "grip",
+            "elastic_length_m",
+            "rolling_resistance",
+            "print.softness_mm_per_kpa",
+        ] {
             let mut invalid = table.clone();
             let ground = invalid.types.get_mut("gravel").unwrap();
             let number = match field {
                 "grip" => &mut ground.grip,
                 "elastic_length_m" => &mut ground.elastic_length_m,
-                _ => &mut ground.rolling_resistance,
+                "rolling_resistance" => &mut ground.rolling_resistance,
+                _ => &mut ground.print.softness_mm_per_kpa,
             };
             number.label = crate::provenance::Provenance::Taste("fixture invalid job".into());
             let error = GroundTypes::parse(&invalid.to_file_text().unwrap())
@@ -656,8 +620,7 @@ mod tests {
     /// (`track_prints::store`), and a roughness gain of 0 or less is no surface. Every terrain
     /// collider and the prints read the table through [`GroundTypes::parse`]. Mutant: a
     /// parse that skips a field's check, or checks only one of sign and finiteness, loads one of
-    /// these. Every soil colour channel is checked independently: lifting dust relies on all of
-    /// them. A zero grip and a zero elastic length are in domain and load, and a misspelt field is
+    /// these. A zero grip and a zero elastic length are in domain and load, and a misspelt field is
     /// refused rather than read as a ground that states none.
     #[test]
     fn a_value_out_of_domain_is_refused_at_load_naming_the_ground() {
@@ -670,18 +633,17 @@ mod tests {
             friction,
             rolling,
             erodibility,
-            red,
-            green,
-            blue,
             lifted,
             shear,
-        ]: [&str; 12]| {
+        ]: [&str; 9]| {
             format!(
                 "grip: ({friction}, Fixture(\"fixture\")), elastic_length_m: ({shear}, Fixture(\"fixture\")), \
-                 print: (softness_mm_per_kpa: {softness}, depth_cap_mm: ({cap}, Fixture(\"fixture\")), darkening: \
-                 {darkening}, roughness_gain: {roughness}), \
+                 print: (softness_mm_per_kpa: ({softness}, Fixture(\"fixture\")), \
+                 depth_cap_mm: ({cap}, Fixture(\"fixture\")), \
+                 darkening: ({darkening}, Fixture(\"fixture\")), \
+                 roughness_gain: ({roughness}, Fixture(\"fixture\"))), \
                  rolling_resistance: ({rolling}, Fixture(\"fixture\")), \
-                 dust: (erodibility: {erodibility}, colour_srgb: ({red}, {green}, {blue})), \
+                 dust: (erodibility: ({erodibility}, Fixture(\"fixture\"))), \
                  strike: (lifted: ({lifted}, Fixture(\"fixture\")), sparks: (false, \
                  Fixture(\"fixture\")))"
             )
@@ -698,9 +660,6 @@ mod tests {
             hard.as_str(),
             "0.5",
             "0.5",
-            "0.4",
-            "0.3",
-            "0.5",
             "0.01",
         ];
         let fields = [
@@ -711,22 +670,16 @@ mod tests {
             "grip",
             "rolling_resistance",
             "dust.erodibility",
-            "dust.colour_srgb",
-            "dust.colour_srgb",
-            "dust.colour_srgb",
             "strike.lifted",
             "elastic_length_m",
         ];
-        let bad: [&[&str]; 12] = [
+        let bad: [&[&str]; 9] = [
             &["-0.1", "inf", "NaN"],
             &["-1.0", "256.0", "inf", "NaN"],
             &["-0.1", "1.1", "NaN"],
             &["0.0", "-1.0", "inf", "NaN"],
             &["-0.1", "inf", "-inf", "NaN"],
             &["-0.01", below_hard.as_str(), "inf", "NaN"],
-            &["-0.1", "1.1", "NaN"],
-            &["-0.1", "1.1", "NaN"],
-            &["-0.1", "1.1", "NaN"],
             &["-0.1", "1.1", "NaN"],
             &["-0.1", "1.1", "NaN"],
             &["-0.001", "inf", "NaN"],
@@ -747,7 +700,7 @@ mod tests {
         }
         let mut zero = ok;
         zero[4] = "0.0";
-        zero[11] = "0.0";
+        zero[8] = "0.0";
         let zero = GroundTypes::parse(&table_text(&row(zero)))
             .expect("zero grip and zero elastic length are in domain");
         assert_eq!(zero.get(base).contact().grip, 0.0);
@@ -766,22 +719,18 @@ mod tests {
     #[test]
     fn strike_sources_weigh_each_pack_by_its_own_lift() {
         let mut table = GroundTypes::load(&GroundTypes::shipped_path()).expect("the shipped table");
-        for (slot, name) in crate::terrain_surface::surface()
-            .grounds()
-            .iter()
-            .enumerate()
-        {
-            let ground = table.types.get_mut(*name).expect("a pack's ground");
+        let packs = crate::terrain_surface::surface().packs();
+        for (slot, pack) in packs.iter().enumerate() {
+            let ground = table.types.get_mut(&pack.ground).expect("a pack's ground");
             ground.strike.lifted.value = 0.1 * (slot + 1) as f32;
             ground.strike.sparks.value = slot == 2;
-            ground.dust.erodibility = 1.0 - ground.strike.lifted.value;
-            ground.dust.colour_srgb = [0.1 * (slot + 1) as f32; 3];
+            ground.dust.erodibility.value = 1.0 - ground.strike.lifted.value;
         }
         let weights = Vec4::new(0.4, 0.3, 0.2, 0.1);
         for (slot, (share, soil)) in table.strike_sources(weights).into_iter().enumerate() {
             let own = 0.1 * (slot + 1) as f32;
             assert_eq!(share, weights[slot] * own, "slot {slot}");
-            assert_eq!(soil.colour_srgb, [own; 3], "slot {slot}");
+            assert_eq!(soil.albedo, packs[slot].albedo, "slot {slot}");
             assert_eq!(soil.sparks, slot == 2, "slot {slot}");
         }
     }

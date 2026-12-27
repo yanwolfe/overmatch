@@ -44,6 +44,9 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from trace_timing import tick_seconds
+# Last, so none of its modules hides another's.
+sys.path.append(str(Path(__file__).resolve().parents[1] / "prop"))
+import ron
 
 from online_cost import ANSI
 
@@ -281,7 +284,7 @@ def client_frames(log, path, duration):
                 break
             raise RuntimeError(f"{path}:{number}: malformed frame row") from error
         if row.get("k") == "meta":
-            interval = tick_seconds(row)
+            interval = tick_seconds(row, f"{path}:{number}")
             if step is not None and interval != step:
                 raise RuntimeError(f"{path}:{number}: timing metadata changed within the capture")
             step = interval
@@ -560,16 +563,26 @@ def run_lead_seconds():
     return int(match[1].replace("_", ""))
 
 
+def lineup(mode):
+    """The tanks that `mode`, a `battle.ron`'s text, fields: each with its years, in the file's order."""
+    try:
+        return [(row["tank"], row["years"]) for row in ron.parse(mode)["lineup"]]
+    except (KeyError, TypeError) as error:
+        raise ValueError("its lineup is not a list of tanks with their years") from error
+
+
+def dealt_tank(mode, k):
+    """The tank and year scripted client `k` (from 0) brings by the lineup in `mode`: dealt as
+    `battle_mode::Lineup::deal` does, so a run of several clients fields every tank."""
+    tanks = lineup(mode)
+    tank, years = tanks[k % len(tanks)]
+    return f"{tank}/{years[k // len(tanks) % len(years)]}"
+
+
 def client_tank(k):
-    """The tank scripted client `k` (from 0) brings: the Battle's lineup in turn, so a run of
-    several clients fields every kind. The server plans a ram for the lineup's first. The shell
-    runners read it through --print-client-tanks."""
-    source = (ROOT / "assets/modes/battle.ron").read_text()
-    match = re.search(r"^ *lineup: \[(.+)\]", source, re.M)
-    if not match:
-        raise RuntimeError("the Battle's lineup changed its form: update client_tank")
-    lineup = re.findall(r'"([^"]+)"', match[1])
-    return lineup[k % len(lineup)]
+    """What scripted client `k` brings by this checkout's lineup. The server plans a ram for the
+    lineup's first. The shell runners read it through --print-client-tanks."""
+    return dealt_tank((ROOT / "assets/modes/battle.ron").read_text(), k)
 
 
 # Inclusive or outside-tick measurements, not independent leaf stages.

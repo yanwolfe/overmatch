@@ -995,7 +995,7 @@ mod tests {
 
     /// Runs in a subprocess because a panic hook belongs to the whole process, including tests.
     #[test]
-    #[ignore = "subprocess fixture for panic reporting"]
+    #[ignore = "subprocess of `panic_reports_message_location_and_backtrace_once_and_preserves_default_output`"]
     fn panic_hook_child() {
         let config = HostedConfig::from_env().unwrap().unwrap();
         let previous = std::panic::take_hook();
@@ -1014,7 +1014,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "subprocess fixture: exactly one isolated panic"]
+    #[ignore = "subprocess of `single_panic_exits_after_its_report_without_waiting_for_the_watchdog`"]
     fn single_panic_child() {
         let config = HostedConfig::from_env().unwrap().unwrap();
         install_panic_hook(&config).unwrap();
@@ -1026,7 +1026,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[ignore = "subprocess fixture: an undrained stderr pipe"]
+    #[ignore = "subprocess of `panic_deadline_covers_a_full_undrained_stderr_pipe`"]
     fn blocked_stderr_child() {
         let config = HostedConfig::from_env().unwrap().unwrap();
         install_panic_hook(&config).unwrap();
@@ -1052,7 +1052,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "subprocess fixture: heartbeat retirement during a panic"]
+    #[ignore = "subprocess of `clean_finish_waits_for_an_inflight_panic_and_cannot_return_success`"]
     fn shutdown_during_panic_child() {
         let config = HostedConfig::from_env().unwrap().unwrap();
         install_panic_hook(&config).unwrap();
@@ -1070,7 +1070,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "subprocess fixture: panic capture overlaps reporter joining"]
+    #[ignore = "subprocess of `panic_during_reporter_join_claims_end_before_clean_shutdown_can_stop_the_container`"]
     fn panic_while_joining_child() {
         let config = HostedConfig::from_env().unwrap().unwrap();
         let previous = std::panic::take_hook();
@@ -1099,7 +1099,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "subprocess fixture for the shipped server entry point"]
+    #[ignore = "subprocess of `shipped_hosted_entry_reports_a_startup_asset_panic`"]
     fn hosted_entry_child() {
         crate::run_server();
     }

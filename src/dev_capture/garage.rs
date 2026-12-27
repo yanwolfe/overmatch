@@ -1,7 +1,8 @@
 //! The capture's tour of the Garage: at each of the plan's stops ([`super::plan::GarageStop`]) the
 //! tank is picked as an arrow picks it, and the eye stands where the stop says. The picks are kept
 //! beside the frames, never in the player's file, and written when a player's are, once the Garage
-//! has rested; a plan that takes no frame keeps none. The stops' and the frames' seconds count from
+//! has rested; a plan that takes no frame keeps none. Every run starts as a new player's: what an
+//! earlier one kept there goes first. The stops' and the frames' seconds count from
 //! the Garage's opening, which the load and the warm-up put at another second of every run. A stop
 //! logs its second on [`Time<Real>`], which `SPIKE_FRAME_COST`'s rows carry, so a swap's cost is read
 //! there.
@@ -51,6 +52,15 @@ pub(crate) fn garage_plugin(app: &mut App) {
         .collect::<Result<Vec<_>, _>>()
         .unwrap_or_else(|error| plan::refuse(plan::PlanError::Field(error)));
     let kept = (plan.frames.as_ref()).map(|frames| frames.out.with_file_name(garage::FILE));
+    if let Some(earlier) = &kept
+        && let Err(error) = std::fs::remove_file(earlier)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        plan::refuse(plan::PlanError::Field(format!(
+            "frames.out: {} is an earlier run's and cannot be removed: {error}",
+            earlier.display()
+        )));
+    }
     let garage = Garage::kept(kept, lineup);
     app.insert_resource(garage)
         .insert_resource(Tour {

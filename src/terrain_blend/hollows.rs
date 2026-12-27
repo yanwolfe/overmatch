@@ -1,15 +1,16 @@
 //! The hollows of the land: how far each place lies under the ground round it, as a ditch, the foot of a
 //! bank and the floor of a dell do, or over it, as a ridge does. The last snow stays in them. View only.
 //!
-//! They are measured from the height field alone, while the map loads, and stored in the fourth channel of
-//! the mask's picture, which the shader reads at every pixel anyway. What tracks press into the ground is
-//! no part of them, as no snow lies on a track.
+//! A place is measured against the mean height of the ground in two squares round it, as one that takes in a
+//! dell does not see a ditch. Both come from the height field alone, while the map loads, and are stored in
+//! the fourth channel of the mask's picture, which the shader reads at every pixel anyway. What tracks press
+//! into the ground is no part of them, as no snow lies on a track.
 
 use std::time::Instant;
 
 use bevy::math::{FloatExt, Vec2};
 
-use super::look::{GroundLook, Snow};
+use super::look::GroundLook;
 use crate::terrain_grid::HeightGrid;
 
 /// What the channel holds on an even slope: its bytes 1 to 255 are -1 to 1, as a normal map's are.
@@ -27,7 +28,9 @@ pub(crate) struct Hollows {
 impl Hollows {
     pub(crate) fn of(grid: &HeightGrid) -> Self {
         let started = Instant::now();
-        let hollows = Self::measured(grid, &GroundLook::shipped().snow);
+        let snow = GroundLook::shipped().snow;
+        let reaches_m = snow.hollow_reach_m.0.map(|reach| reach.0);
+        let hollows = Self::measured(grid, reaches_m, snow.hollow_whole.0.0);
         bevy::log::info!(
             "ground: the land's hollows measured in {:.1} ms",
             started.elapsed().as_secs_f64() * 1000.0
@@ -35,9 +38,10 @@ impl Hollows {
         hollows
     }
 
-    /// A node counts for how far it lies under the mean of a square round it, as a share of how far the
-    /// square reaches, so a bank of one slope counts the same in either.
-    fn measured(grid: &HeightGrid, look: &Snow) -> Self {
+    /// A node counts for how far it lies under the mean of a square that reaches each of `reaches_m` to
+    /// every side, as a share of that reach, so a bank of one slope counts the same in either; at the share
+    /// `whole` it lies wholly in a hollow.
+    fn measured(grid: &HeightGrid, reaches_m: [f32; 2], whole: f32) -> Self {
         let side = grid.size() as usize;
         let node_m = grid.world_size() / (side - 1) as f32;
 
@@ -53,9 +57,9 @@ impl Hollows {
             }
         }
 
-        let squares = look.hollow_reach_m.0.map(|reach_m| {
+        let squares = reaches_m.map(|reach_m| {
             let reach = (reach_m / node_m).round().max(1.0);
-            (reach as usize, look.hollow_whole.0 * reach * node_m)
+            (reach as usize, whole * reach * node_m)
         });
         let hollow = |i: usize, j: usize| {
             let height = f64::from(grid.sample(i, j));
@@ -99,7 +103,6 @@ impl Hollows {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terrain_blend::look;
     use crate::terrain_grid::TerrainExtent;
 
     /// SNOW STAYS IN THE HOLLOWS OF THE LAND, narrow or wide, and leaves its ridges; on an even slope,
@@ -107,11 +110,11 @@ mod tests {
     /// hillside would whiten for lying askew. Mutants: the sign turned; either of the two squares left
     /// out; a square cut off at the map's edge.
     /// FIXTURE DATA: a slope of 1 in 5 both ways, 96 m a side; in it a ditch 3 m wide, a dell with a floor
-    /// 20 m wide between banks of 1 in 4, or neither, each also upside down.
+    /// 20 m wide between banks of 1 in 4, or neither, each also upside down; squares that reach 6 m and 25 m,
+    /// and 0.1 of that a whole hollow.
     #[test]
     fn a_ditch_and_a_dell_are_hollows_and_a_slope_is_none() {
         const SIDE: u32 = 97;
-        let look = GroundLook::parse("look", look::tests::FIXTURE).expect("the fixture look");
         let extent = TerrainExtent {
             world_size_m: (SIDE - 1) as f32,
             height_offset_m: 0.0,
@@ -123,7 +126,8 @@ mod tests {
                 .map(|node| ((node % SIDE) as f32 - half, (node / SIDE) as f32 - half))
                 .map(|(x, z)| 0.2 * (x + z) + cut(x))
                 .collect();
-            Hollows::measured(&HeightGrid::new(samples.into(), SIDE, extent), &look.snow)
+            let grid = HeightGrid::new(samples.into(), SIDE, extent);
+            Hollows::measured(&grid, [6.0, 25.0], 0.1)
         };
 
         let slope = measured(&|_| 0.0);
@@ -140,6 +144,8 @@ mod tests {
                 let land = measured(&|x| way * cut(x));
                 i32::from(land.stored(Vec2::new(0.0, 5.0))) - i32::from(LEVEL)
             });
+            // DERIVED: 126 in the ditch and 60 in the dell. Without the narrow square the ditch has 29,
+            // without the wide one the dell 0.
             assert!(deep > 40, "{name}: {deep}");
             assert_eq!(high, -deep, "{name}, upside down");
         }

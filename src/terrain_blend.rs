@@ -29,10 +29,9 @@
 //! # The ground's look
 //!
 //! Every pack repeats at its authored size, a few metres, and that grid is visible across a map. Over
-//! the BLENDED packs the shader therefore lays patches of noise and, by what a pack is
-//! ([`crate::terrain_surface::Pattern`]), straw ([`straw`]) or furrows; then what the weather left there
-//! ([`GroundWeather`]): damp, pools and the last snow; and over it the straw that no tuft stands for
-//! ([`crate::grass`]). All of it is looks, one for every map ([`look`]); its laws are the shader's.
+//! the BLENDED packs the shader therefore lays patches of noise and, by what a pack is, straw ([`straw`]) or
+//! furrows; then what the weather left there: damp, pools and the last snow ([`look`]); and over it the straw
+//! that no tuft stands for ([`crate::grass`]). Its laws are the shader's.
 //!
 //! # Track prints
 //!
@@ -56,6 +55,7 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
+use crate::checked::Span;
 use crate::grass::StrawLanes;
 use crate::ground_types::{GroundTypes, PrintResponse};
 use crate::map::MapManifest;
@@ -82,16 +82,15 @@ fn slot_grounds(table: &GroundTypes) -> [&crate::ground_types::GroundType; 4] {
 
 /// What `ground` gives a muzzle blast, per slot: its share of a dry, fully erodible ground's cloud (the
 /// slot's painted weight times its [`crate::ground_types::DustResponse::erodibility`], less the share
-/// that water binds) and that slot's dust response. The shares sum to 0..=1, and to 0 on soaked ground.
+/// that water binds) and its soil's albedo when dry. The shares sum to 0..=1, and to 0 on soaked ground.
 pub(crate) fn dust_sources(
     table: &GroundTypes,
     ground: &crate::track_prints::WetGround,
-) -> [(f32, crate::ground_types::DustResponse); 4] {
-    let grounds = slot_grounds(table);
+) -> [(f32, Vec3); 4] {
+    let (packs, grounds) = (surface().packs(), slot_grounds(table));
     std::array::from_fn(|slot| {
-        let dust = grounds[slot].dust;
-        let dry = ground.weights[slot] * dust.erodibility;
-        (dry * ground.loose(), dust)
+        let dry = ground.weights[slot] * grounds[slot].dust.erodibility.value;
+        (dry * ground.loose(), packs[slot].albedo)
     })
 }
 
@@ -101,10 +100,10 @@ pub(crate) fn print_lanes(table: &GroundTypes) -> [Vec4; 4] {
     let grounds = slot_grounds(table);
     let lane = |of: fn(&PrintResponse) -> f32| Vec4::from_array(grounds.map(|g| of(&g.print)));
     [
-        lane(|p| p.softness_mm_per_kpa / 1000.0),
+        lane(|p| p.softness_mm_per_kpa.value / 1000.0),
         lane(|p| p.depth_cap_mm.value / 1000.0),
         lane(PrintResponse::albedo_gain),
-        lane(|p| p.roughness_gain),
+        lane(|p| p.roughness_gain.value),
     ]
 }
 
@@ -143,27 +142,19 @@ pub(crate) fn damp_gain(params: &TerrainBlendParams, weights: Vec4, damp: f32) -
 /// they hold the water. It has no snow on it, no tracks and nothing else the shader adds a pixel.
 pub(crate) struct GroundFromAfar {
     params: TerrainBlendParams,
-    /// Each slot's mean albedo when dry, linear.
-    soils: [Vec3; 4],
 }
 
 impl GroundFromAfar {
     pub(crate) fn new(manifest: &MapManifest, table: &GroundTypes, weather: GroundWeather) -> Self {
         Self {
             params: params(manifest, table, weather),
-            // A ground's dust has the mean colour of its pack, tint included (the map's `surface.ron`).
-            soils: slot_grounds(table).map(|ground| {
-                Color::srgb_from_array(ground.dust.colour_srgb)
-                    .to_linear()
-                    .to_vec3()
-            }),
         }
     }
 
     /// The linear albedo of ground of print weights `weights`.
     pub(crate) fn albedo(&self, weights: Vec4) -> Vec3 {
-        let dry: Vec3 = (self.soils.iter().zip(weights.to_array()))
-            .map(|(&soil, weight)| soil * weight)
+        let dry: Vec3 = (surface().packs().iter().zip(weights.to_array()))
+            .map(|(pack, weight)| pack.albedo * weight)
             .sum();
         dry * damp_gain(&self.params, weights, wetness_of(&self.params, weights))
     }
@@ -231,17 +222,29 @@ impl PackMap {
     }
 }
 
-/// The packs the arrays are cut from, a name a line in slot order. The script that cuts them writes it.
+/// What the arrays are cut from, a line a slice ([`slices`]). The script that cuts them writes it.
 const CUT_PACKS: &str = "ground_packs.txt";
 
-/// Refuse the played map's arrays under the asset root `root` unless they are cut from the packs its
-/// surface names, in that order. The arrays hold no names: the old picture would be drawn, unseen,
-/// at the new pack's size, under its tint and on its ground.
+/// What each slice of `surface`'s arrays is cut from, in slot order: a pack, and its metres a side if it
+/// grows straw, as its scan is evened out over them first.
+fn slices(surface: &TerrainSurface) -> [String; 4] {
+    surface.packs().map(|pack| {
+        if pack.pattern == Pattern::Tufts {
+            format!("{}:{:?}", pack.pack, pack.authored_m)
+        } else {
+            pack.pack.clone()
+        }
+    })
+}
+
+/// Refuse the played map's arrays under the asset root `root` unless they are cut from what its surface
+/// states. The arrays hold no names: the old picture would be drawn, unseen, at the new pack's size,
+/// under its tint and on its ground.
 pub(crate) fn check_cut(root: &Path) {
     let path = root.join(crate::map::derived_asset(CUT_PACKS));
     std::fs::read_to_string(&path)
         .map_err(|error| error.to_string())
-        .and_then(|cut| cut_from(&cut, surface().packs().map(|pack| pack.pack.as_str())))
+        .and_then(|cut| cut_from(&cut, &slices(surface())))
         .unwrap_or_else(|error| {
             panic!(
                 "map: {}: {error}; run `scripts/encode-terrain-ktx2.sh ground`",
@@ -250,13 +253,13 @@ pub(crate) fn check_cut(root: &Path) {
         });
 }
 
-fn cut_from(cut: &str, packs: [&str; 4]) -> Result<(), String> {
+fn cut_from(cut: &str, slices: &[String; 4]) -> Result<(), String> {
     let cut: Vec<&str> = cut.lines().collect();
-    if cut == packs {
+    if cut == slices {
         return Ok(());
     }
     Err(format!(
-        "the ground's pictures are cut from {cut:?}, and surface.ron names {packs:?}"
+        "the ground's pictures are cut from {cut:?}, and surface.ron states {slices:?}"
     ))
 }
 
@@ -520,67 +523,73 @@ pub(crate) fn set_weather(
 fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &GroundLook) {
     let lane = |of: &dyn Fn(&Pack) -> f32| Vec4::from_array(surface.packs().map(of));
     let wearing = |pattern: Pattern| lane(&|pack| f32::from(u8::from(pack.pattern == pattern)));
-    let rgb = |[r, g, b]: [f32; 3], w: f32| Vec4::new(r, g, b, w);
-    let pair = |[start, whole]: [f32; 2], [z, w]: [f32; 2]| Vec4::new(start, whole, z, w);
-    let sines = |degrees: [f32; 2]| degrees.map(|slope| slope.to_radians().sin());
+    let pair = |Span { low, high, .. }: Span, [z, w]: [f32; 2]| Vec4::new(low, high, z, w);
 
     let patterns = &look.patterns;
     let (patches, furrows) = (&patterns.patches, &patterns.furrows);
     params.patches = Vec4::new(
-        1.0 / patches.wide_m.0,
-        1.0 / patches.narrow_m.0,
-        1.0 / patches.small_m.0,
-        1.0 / look.snow.fray_m.0,
+        1.0 / patches.wide_m.0.0,
+        1.0 / patches.narrow_m.0.0,
+        1.0 / patches.small_m.0.0,
+        1.0 / look.snow.fray_m.0.0,
     );
-    params.wide_tint = rgb(patches.wide_gain.0, patches.narrow_gain.0);
-    params.pattern = pair(patterns.share.0, [patterns.tone_crevices.0, 0.0]);
+    params.wide_tint =
+        Vec3::from_array(patches.wide_gain.0.map(|gain| gain.0)).extend(patches.narrow_gain.0.0);
+    params.pattern = pair(patterns.share.0, [patterns.tone_crevices.0.0, 0.0]);
     params.ploughed = wearing(Pattern::Furrows);
     params.tufted = wearing(Pattern::Tufts);
     params.toned = params.tufted + wearing(Pattern::Toned);
     params.furrow = Vec4::new(
-        1.0 / furrows.every_m.0,
-        furrows.dark.0,
-        furrows.slope.0,
-        furrows.bend.0,
+        1.0 / furrows.every_m.0.0,
+        furrows.dark.0.0,
+        furrows.slope.0.0,
+        furrows.bend.0.0,
     );
 
     let water = &look.water;
     params.damp_albedo = lane(&|pack| pack.damp_albedo);
-    params.wet = Vec4::new(water.track_gain.0, water.damp_roughness.0, 0.0, 0.0);
+    params.wet = Vec4::new(water.track_gain.0.0, water.damp_roughness.0.0, 0.0, 0.0);
     params.wet_low = Vec4::new(
-        water.narrow_gain.0,
-        water.small_gain.0,
-        water.crevice_gain.0,
+        water.narrow_gain.0.0,
+        water.small_gain.0.0,
+        water.crevice_gain.0.0,
         0.0,
     );
-    params.runoff = pair(sines(water.runs_off_deg.0), sines(water.pools_level_deg.0));
-    params.pool = rgb(water.pool_albedo.0, water.pool_roughness.0);
+    let (damp, pools) = (water.runs_off_deg.0, water.pools_level_deg.0);
+    params.runoff = Vec4::new(damp.low, damp.high, pools.low, pools.high)
+        .map(|degrees| degrees.to_radians().sin());
+    params.pool = water.pool_albedo.0.0.extend(water.pool_roughness.0.0);
     params.pool_fill = pair(
         water.pools_from.0,
-        [look.soil_reflectance.0, water.reflectance.0],
+        [look.soil_reflectance.0.0, water.reflectance.0.0],
     );
 
     let snow = &look.snow;
-    params.snow = rgb(snow.albedo.0, snow.roughness.0);
+    params.snow = snow.albedo.0.0.extend(snow.roughness.0.0);
     params.snow_keeps = Vec4::new(
-        snow.north.0,
-        snow.hollows.0,
-        snow.troughs.0,
-        snow.crevices.0,
+        snow.north.0.0,
+        snow.hollows.0.0,
+        snow.troughs.0.0,
+        snow.crevices.0.0,
     );
-    params.snow_patches = Vec4::new(snow.wide.0, snow.narrow.0, -snow.small.0, snow.fray.0);
-    params.snow_edge = pair([snow.edge.0, snow.buries.0], [0.0; 2]);
+    params.snow_patches = Vec4::new(
+        snow.wide.0.0,
+        snow.narrow.0.0,
+        -snow.small.0.0,
+        snow.fray.0.0,
+    );
+    params.snow_edge = Vec4::new(snow.edge.0.0, snow.buries.0.0, 0.0, 0.0);
 }
 
 /// What loose soil and what grows on it mirror, as a `StandardMaterial` takes it
 /// ([`look::GroundLook::soil_reflectance`]).
 pub(crate) fn soil_reflectance() -> f32 {
-    GroundLook::shipped().soil_reflectance.0
+    GroundLook::shipped().soil_reflectance.0.0
 }
 
 /// How strongly standing water mirrors, as a `StandardMaterial` takes it ([`look::Water::reflectance`]).
 pub(crate) fn water_reflectance() -> f32 {
-    GroundLook::shipped().water.reflectance.0
+    GroundLook::shipped().water.reflectance.0.0
 }
 
 /// The material's parameters for the map being drawn: each pack's UV scale and tint and the blend law from
@@ -598,8 +607,8 @@ pub(crate) fn params(
         pack_uv_scale: Vec4::from_array(surface.packs().map(|pack| surface.uv_scale(pack))),
         mask_map: mask_map(manifest.extent, manifest.rows),
         blend_law: Vec4::new(
-            blend.ao_bias,
-            blend.window,
+            blend.ao_bias.0.0,
+            blend.window.0.0,
             SKIP_WEIGHT,
             1.0 / surface.base.authored_m,
         ),
@@ -722,22 +731,28 @@ mod tests {
         }
     }
 
-    /// THE PICTURES ARE THE PACKS': the shipped arrays are cut from the packs the shipped surface names,
-    /// and a pack swapped, moved, left out or added since the last cut is refused.
+    /// THE PICTURES ARE THE PACKS': the shipped arrays are cut from what the shipped surface states, and
+    /// a pack swapped, moved, left out or added since the last cut is refused, as is one that grew no straw
+    /// then or has other metres now. FIXTURE DATA: four packs of 10 m, straw on the first.
     #[test]
     fn pictures_cut_from_other_packs_are_refused() {
         check_cut(&crate::map::tests::shipped_assets());
 
-        let packs = ["a", "b", "c", "d"];
-        assert_eq!(cut_from("a\nb\nc\nd\n", packs), Ok(()));
+        let text = crate::terrain_surface::tests::fixture_text();
+        let mut surface = TerrainSurface::parse("surface", &text).expect("the fixture surface");
+        surface.base.pattern = Pattern::Tufts;
+        let slices = slices(&surface);
+        assert_eq!(cut_from("base:10.0\nred\ngreen\nblue\n", &slices), Ok(()));
         for cut in [
             "",
-            "a\nb\nc\ne\n",
-            "a\nc\nb\nd\n",
-            "a\nb\nc\n",
-            "a\nb\nc\nd\ne\n",
+            "base:10.0\nred\ngreen\ngrey\n",
+            "base:10.0\ngreen\nred\nblue\n",
+            "base:10.0\nred\ngreen\n",
+            "base:10.0\nred\ngreen\nblue\ngrey\n",
+            "base\nred\ngreen\nblue\n",
+            "base:9.0\nred\ngreen\nblue\n",
         ] {
-            assert!(cut_from(cut, packs).is_err(), "{cut:?}");
+            assert!(cut_from(cut, &slices).is_err(), "{cut:?}");
         }
     }
 
@@ -751,10 +766,14 @@ mod tests {
         let [softness, cap, albedo, roughness] = print_lanes(&table);
         for (slot, name) in surface().grounds().into_iter().enumerate() {
             let print = &table.get(name).print;
-            assert_eq!(softness[slot], print.softness_mm_per_kpa / 1000.0, "{name}");
+            assert_eq!(
+                softness[slot],
+                print.softness_mm_per_kpa.value / 1000.0,
+                "{name}"
+            );
             assert_eq!(cap[slot], print.depth_cap_mm.value / 1000.0, "{name}");
             assert_eq!(albedo[slot], print.albedo_gain(), "{name}");
-            assert_eq!(roughness[slot], print.roughness_gain, "{name}");
+            assert_eq!(roughness[slot], print.roughness_gain.value, "{name}");
         }
     }
 

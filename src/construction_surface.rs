@@ -26,7 +26,7 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::{ShaderDefVal, ShaderRef};
 
 use crate::assets::PresentationLoads;
-use crate::checked::{Positives, Share};
+use crate::checked::{Fraction, Positives};
 use crate::provenance::Sourced;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::world::{MapEncoding, MapTiling, required_map};
@@ -148,8 +148,9 @@ struct Bark {
 /// What a twig picture's generator states of it.
 #[derive(serde::Deserialize)]
 struct TwigPicture {
-    /// The coverage from which a fragment is kept, at which each level keeps its sprays' shares.
-    cutoff: Sourced<Share>,
+    /// The coverage from which a fragment is kept, at which each level keeps its sprays' shares. Never 0:
+    /// a kite would be a solid leaf, and by a 0 the shader knows the shared material, which has no bark.
+    cutoff: Sourced<Fraction>,
     /// Each spray's outline in the picture: foot, right, tip, left; v down. The game draws the kites a
     /// dressing holds and reads none here.
     #[cfg(test)]
@@ -200,8 +201,8 @@ pub(crate) struct Surface {
     pub secondary_normal: Handle<Image>,
     #[texture(104)]
     pub secondary_arm: Handle<Image>,
-    /// The construction's hole table ([`crate::construction::view::hole_table`]), or [`no_holes`] on the
-    /// shared material, whose opaque variant never reads it.
+    /// The construction's hole table ([`crate::construction::view::hole_table`]), or [`no_holes`] where
+    /// no chunk of it has a hole. The opaque variant never reads it; a [`cut_out`] one does.
     #[storage(105, read_only)]
     pub holes: Handle<ShaderBuffer>,
     /// The kind's twig picture ([`OwnSurface::twigs`]), read only at a twig; `None` on the shared
@@ -255,7 +256,8 @@ impl MaterialExtension for Surface {
     }
 }
 
-/// The table the shared material binds: one empty record, as a storage binding holds at least one.
+/// The table of constructions without a hole, whatever their chunks: one empty record, as a storage
+/// binding holds at least one.
 pub(crate) fn no_holes() -> ShaderBuffer {
     ShaderBuffer::from(vec![Vec4::ZERO])
 }
@@ -788,50 +790,16 @@ pub(crate) mod tests {
         kept as f32 / inside as f32
     }
 
-    /// THE SHADER READS THE PARAMETERS THE CPU WRITES: same fields, same order. Encase lays the bytes out
-    /// by the Rust struct and nothing checks the WESL one against it, so two numbers swapped on one side
-    /// alone cut every twig at its roughness. Each value written is its place (fixture data).
+    /// THE SHADER READS THE PARAMETERS THE CPU WRITES: same fields, same order. Nothing else holds the
+    /// two declarations together, so two numbers swapped on one side alone cut every twig at its
+    /// roughness.
     #[test]
     fn the_parameters_are_laid_out_as_the_shader_reads_them() {
-        use bevy::render::render_resource::encase::UniformBuffer;
-        let shader = include_str!("../assets/shaders/construction_bindings.wesl");
-        let fields: Vec<&str> = shader
-            .split_once("struct SurfaceParams {")
-            .and_then(|(_, rest)| rest.split_once('}'))
-            .expect("construction_bindings.wesl declares `struct SurfaceParams`")
-            .0
-            .lines()
-            .map(|line| line.trim().trim_end_matches(','))
-            .filter(|line| !line.is_empty() && !line.starts_with("//"))
-            .collect();
-        assert_eq!(
-            fields,
-            [
-                "secondary_per_m: f32",
-                "twig_cutoff: f32",
-                "twig_lean: f32",
-                "twig_roughness: f32",
-                "breaks: array<vec4<f32>, 6>",
-            ]
-        );
-        let params = SurfaceParams {
-            secondary_per_m: 0.0,
-            twig_cutoff: 1.0,
-            twig_lean: 2.0,
-            twig_roughness: 3.0,
-            breaks: std::array::from_fn(|k| {
-                Vec4::new(4.0, 5.0, 6.0, 7.0) + Vec4::splat(4.0 * k as f32)
-            }),
-        };
-        let mut uniform = UniformBuffer::new(Vec::<u8>::new());
-        uniform
-            .write(&params)
-            .expect("the material's uniform layout");
-        let written: Vec<f32> = (uniform.into_inner().as_chunks::<4>().0.iter())
-            .map(|word| f32::from_le_bytes(*word))
-            .collect();
-        let places: Vec<f32> = (0..28_u8).map(f32::from).collect();
-        assert_eq!(written, places, "four numbers, then six vectors");
+        use crate::vfx::gpu_layout_tests::{rust_lanes, shader, wgsl_lanes};
+        let read = wgsl_lanes(&shader("construction_bindings.wesl"), "SurfaceParams");
+        let (names, types): (Vec<String>, Vec<String>) = read.into_iter().unzip();
+        assert_eq!(rust_lanes(&SurfaceParams::default()), names);
+        assert_eq!(types, ["f32", "f32", "f32", "f32", "array<vec4<f32>, 6>"]);
     }
 
     /// WHAT A BARE CROWN HIDES DOES NOT DEPEND ON DISTANCE. The shipped twig picture is one linear
@@ -846,7 +814,8 @@ pub(crate) mod tests {
         use bevy::render::render_resource::TextureFormat;
         const TWIGS: &str = "constructions/twigs/twigs";
         const SMALLEST: u32 = 8;
-        // Resolution: twice what `share_kept`'s points leave open (MEASURED, 0.9 % at most).
+        // A decision: nobody sees a far crown hide a fiftieth more or less than a near one. `share_kept`'s
+        // points leave 0.9 % of it open at most (MEASURED).
         const TOLERANCE: f32 = 0.02;
         let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
         let bytes = std::fs::read(assets.join(format!("{TWIGS}.ktx2")))

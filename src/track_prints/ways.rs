@@ -15,6 +15,7 @@ use serde::Deserialize;
 
 use super::stamp::{self, ClearanceStamp};
 use super::store::{KPA_PER_UNIT, NEAR_TEXEL_M, Placement, PrintLaw, PrintStores, StampEntry};
+use crate::checked::{Amount, Positive};
 use crate::provenance::{Sourced, from_shipped_str};
 
 /// From one pressing of the tread to the next along the way, m. Resolution: twenty near texels, so few
@@ -31,15 +32,15 @@ const PLATE_M: f32 = 1.1;
 #[serde(deny_unknown_fields)]
 struct Written {
     /// The width of one rut, m.
-    tread_m: Sourced<f32>,
+    tread_m: Sourced<Positive>,
     /// From the middle of one rut of a pass to that of the other, m.
-    gauge_m: Sourced<f32>,
+    gauge_m: Sourced<Positive>,
     /// How far a pass strays to a side of its way, m.
-    wander_m: Sourced<f32>,
+    wander_m: Sourced<Amount>,
     /// The distance over which it strays from one side toward another, m.
-    wander_over_m: Sourced<f32>,
+    wander_over_m: Sourced<Positive>,
     /// The ground pressure that pressed every rut, kPa.
-    kpa: Sourced<f32>,
+    kpa: Sourced<Positive>,
     ways: Vec<WrittenWay>,
 }
 
@@ -101,24 +102,18 @@ impl Ways {
     pub(super) fn parse(file: &str, text: &str, world_size_m: f32) -> Result<Self, String> {
         let written: Written = from_shipped_str(file, text)?;
         let refuse = |field: &str, fix: &str| Err(format!("{file}: {field}: {fix}"));
-        let (tread_m, gauge_m) = (written.tread_m.0, written.gauge_m.0);
+        let (tread_m, gauge_m, kpa) = (written.tread_m.0.0, written.gauge_m.0.0, written.kpa.0.0);
         // The near store keeps a texel at least half covered, so a narrower tread leaves gaps.
-        if !tread_m.is_finite() || tread_m < 2.0 * NEAR_TEXEL_M {
-            return refuse("tread_m", "author a finite width of 0.1 m or more");
+        if tread_m < 2.0 * NEAR_TEXEL_M {
+            return refuse("tread_m", "author a width of 0.1 m or more");
         }
-        if !gauge_m.is_finite() || gauge_m <= tread_m {
+        if gauge_m <= tread_m {
             return refuse(
                 "gauge_m",
-                "author a finite distance above tread_m, so that two ruts lie apart",
+                "author a distance above tread_m, so that two ruts lie apart",
             );
         }
-        if !written.wander_m.0.is_finite() || written.wander_m.0 < 0.0 {
-            return refuse("wander_m", "author a finite distance of 0 or more");
-        }
-        if !written.wander_over_m.0.is_finite() || written.wander_over_m.0 <= 0.0 {
-            return refuse("wander_over_m", "author a finite distance above 0");
-        }
-        if !(KPA_PER_UNIT..=255.0 * KPA_PER_UNIT).contains(&written.kpa.0) {
+        if !(KPA_PER_UNIT..=255.0 * KPA_PER_UNIT).contains(&kpa) {
             return refuse(
                 "kpa",
                 "author a pressure from 1 to 255 kPa, what a print can hold",
@@ -136,9 +131,9 @@ impl Ways {
         Ok(Self {
             tread_m,
             gauge_m,
-            wander_m: written.wander_m.0,
-            wander_over_m: written.wander_over_m.0,
-            kpa: written.kpa.0,
+            wander_m: written.wander_m.0.0,
+            wander_over_m: written.wander_over_m.0.0,
+            kpa,
             ways,
         })
     }
@@ -395,7 +390,6 @@ mod tests {
         for (kpa, passes, points, field) in [
             ("0.5", "3", straight, "kpa"),
             ("256.0", "3", straight, "kpa"),
-            ("NaN", "3", straight, "kpa"),
             ("255.0", "0", straight, "zero"),
             ("255.0", "3", "", "ways[0].points"),
             ("255.0", "3", "(0.0, 0.0)", "ways[0].points"),

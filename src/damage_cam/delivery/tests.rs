@@ -15,10 +15,10 @@ pub(crate) fn report(name: &str) -> PenetrationReport {
 
 /// The vocabulary of `report`'s vehicle, the shipped rounds and `cone`.
 pub(crate) fn vocabulary_with(report: &PenetrationReport, cone: &ConeShape) -> ShotVocabulary {
-    let file = report.vehicle.as_deref().unwrap();
-    let kind = crate::kind::of_sheet(file);
+    let name = report.vehicle.clone().unwrap();
+    let kind = crate::kind::shipped().named(&name).unwrap();
     ShotVocabulary::new(
-        [(file, kind.body().geometry(), kind.sheet())],
+        [(name, kind.body().geometry(), kind.sheet())],
         RoundRegistry::shipped(),
         cone,
         crate::ballistics::spall_cone::BurstFields::shipped(),

@@ -168,7 +168,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
 
     let core = in.uv_b.x > 1.5;
     let timber = in.uv_b.x - select(0.0, 2.0, core) > 0.5;
-    // Only a kind that grows twigs has a cutoff, and its primary pack is its bark.
+    // Only a kind that grows twigs has a cutoff, never 0, and its primary pack is its bark.
     let under_bark = walled && !timber && surface.twig_cutoff > 0.0;
     let secondary = timber || under_bark;
     if secondary {

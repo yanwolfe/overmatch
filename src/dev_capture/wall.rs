@@ -406,6 +406,8 @@ fn aimed_at(
 /// Stand the plan's preview constructions beside the cue's house (module doc), each on the ground at
 /// its own XZ as the map stands its own (the height grid there), drawn with the material the map's own
 /// of its kind wear where the root draws, at unit scale, and frame them with the preview's camera.
+/// Refuses a plan that previews a kind with a bark and twigs of its own on a map that places none of it,
+/// which loads neither.
 ///
 /// # Panics
 ///
@@ -445,6 +447,14 @@ fn place_preview(
         let kind = library
             .get(&placed.asset)
             .expect("the preview library loaded every preview asset");
+        if let (Some(look), Some(brings)) = (&look, kind.dressing.brings())
+            && !look.own.contains_key(brings)
+        {
+            super::plan::refuse(PlanError::Field(format!(
+                "wall.preview {}: this map loads no {:?} for {:?}; preview it on a map that places one",
+                placed.id, brings.bark, placed.asset
+            )));
+        }
         let (x, z) = placed.offset;
         let mut at = house.translation + house.rotation * Vec3::new(x, 0.0, z);
         at.y = grid.height_at(at.x, at.z);

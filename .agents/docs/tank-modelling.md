@@ -112,6 +112,13 @@ The T-34-85's wheel has 1,362 triangles for 6,060, its shoes 40 and 20 for 900 a
 - `exhaust.nodes` names the part each exhaust's gas leaves by. The engine is heard from there, so each such part keeps its origin at itself; the game refuses one whose origin is the model's.
 - Where the model and a manual disagree, the sheet keeps the manual's number.
 
+**The years of a tank** share one `.blend` and one sheet. What differs between them:
+
+- One top node for each make of a thing and each frame it moves with: an empty at its parent's origin, unturned and unscaled, with everything of the make under it. The wheels' moving nodes stay shared, and the make hangs below each.
+- All of these, and nothing shared, lie in the collection `Fits`, one collection a make below it. The sheet's `varies` names the top nodes and the years that have them; `L1.FIT_PARTS` refuses a part the two do not agree on.
+- Names say what a part is, not when: `Cupola_Two_Leaf`. A year in a name turns false once two years share the part. `_Look` stays last.
+- Another lower hull or turret ring makes another tank, not a year.
+
 **Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`; never edit those. It compiles the game's checks, so it needs a machine that may compile. Before that, run `tools/tank-modelling/shells.py` on an exported `.glb`: it needs no compiler and finds the shapes that pass through themselves, which the build refuses. The Tiger's upper side plate did, by 2 mm (MEASURED).
 
 ## Replacing a tank that is already in the game

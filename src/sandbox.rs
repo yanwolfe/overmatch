@@ -1,7 +1,7 @@
 //! The armour sandbox, mounted only by `bin/armor_sandbox`: a shooting range for the game's damage
 //! model.
 //!
-//! The range has one tank, the folder `assets/dev/armor_sandbox.ron` names. The free-fly camera
+//! The range has one tank, of the kind `assets/dev/armor_sandbox.ron` names. The free-fly camera
 //! holds its primary weapon as a [`FreeShooter`] ([`RangeGun`]) and fires the selected round down
 //! the view axis through the game's round-to-shell mapping ([`FireShell::of_round`]). Downrange
 //! stand four static RHA plates and the tank itself.
@@ -103,7 +103,7 @@ struct RangeGun;
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RangeData {
-    /// The folder of the range's tank.
+    /// The range's tank ([`kind::KindId`]).
     tank: String,
 }
 
@@ -116,7 +116,7 @@ fn lineup(app: &mut App) {
     .unwrap_or_else(|error| panic!("{error}"));
     let lineup = Lineup::named(
         "assets/dev/armor_sandbox.ron: tank",
-        [data.tank.as_str()],
+        &data.tank,
         app.world().resource::<Kinds>(),
     );
     app.insert_resource(lineup);

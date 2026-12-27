@@ -578,7 +578,7 @@ fn recorded(
     let mut report = record::report_from(world, &tank, log, &recording.facts)?;
     report.killed = struck.killed;
     let kind = (world.get::<Kind>(struck.tank)).expect("a tank comes with its Kind, in one batch");
-    report.vehicle = Some(kind.file().to_owned());
+    report.vehicle = Some(kind.id().to_string());
     let life = world
         .get::<CombatantId>(struck.tank)
         .zip(world.get::<CombatantLife>(struck.tank))

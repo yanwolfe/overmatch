@@ -13,8 +13,8 @@ run the same pass and, when it holds no error, write the raw candidate the rest 
 — the consumer contract, the texture bake and the comparison are the wrapper's phases, because
 Blender's embedded interpreter is not where a Rust CLI or a minute-long encoder belongs.
 
-The canon file is the wrapper's job to produce, with `asset_verify --canon`; two of the laws are
-stated in canonical Rust lists and refuse mechanically without it.
+The canon file is the wrapper's job to produce, with `asset_verify --canon`; the laws stated in its
+canonical Rust lists refuse mechanically without it.
 
 Two refusals precede every mode and every check. `door.toolchain` asserts the glTF exporter this
 Blender loaded against `scripts/toolchain.py` — the frozen `EXPORT_SETTINGS` are promises about
@@ -150,9 +150,9 @@ CANON_ABSENT = "no --canon file was given"
 class Canon:
     """The canonical lists this pass may not maintain a second copy of, as the Rust CLI emits them.
 
-    So `L1.SPEC_REFERENCES` holds no vocabulary of RON field names, `L1.SUBSTANCE_IDENTITY` none of
-    materials, and neither it nor `L1.BACK_FACES` one of the parts it stands aside for; the laws are
-    stated here in words Rust owns.
+    So `L1.SPEC_REFERENCES` holds no vocabulary of RON field names, `L1.FIT_PARTS` none of the tank's
+    fits, `L1.SUBSTANCE_IDENTITY` none of materials, and neither it nor `L1.BACK_FACES` one of the
+    parts it stands aside for; the laws are stated here in words Rust owns.
     """
 
     #: `(RON path, node name)` pairs, in the order the generator emitted them. The path is the
@@ -163,6 +163,8 @@ class Canon:
     material_names: frozenset
     #: The nodes that keep the model's own material: proxies nobody sees, the track shoes, their box.
     own_material_nodes: frozenset
+    #: The top node of every part the sheet gives to some years of the tank and not to others.
+    fits: frozenset
 
     @classmethod
     def read(cls, path):
@@ -177,11 +179,12 @@ class Canon:
             )
             names = frozenset(str(name) for name in document["material_names"])
             own = frozenset(str(node) for node in document["own_material_nodes"])
+            fits = frozenset(str(node) for node in document["fits"])
         except (OSError, ValueError) as error:
             return (None, "{} is not readable as one JSON document: {}".format(path, error))
         except (KeyError, TypeError) as error:
             return (None, "{} does not hold the canon file's shape: {}".format(path, error))
-        return (cls(references, names, own), None)
+        return (cls(references, names, own, fits), None)
 
 
 CANON_MISSING = Check(
@@ -189,18 +192,18 @@ CANON_MISSING = Check(
     stage=Stage.DOOR,
     severity=Severity.ERROR,
     law="the canon file `{}` writes was given to --canon and read; L1.SPEC_REFERENCES, "
-        "L1.SUBSTANCE_IDENTITY and L1.BACK_FACES are stated in its lists and do not run without "
-        "it".format(CANON_COMMAND),
+        "L1.FIT_PARTS, L1.SUBSTANCE_IDENTITY and L1.BACK_FACES are stated in its lists and do not "
+        "run without it".format(CANON_COMMAND),
 )
 
 
 def check_canon(source: "Source") -> List[Finding]:
     """The DOOR's refusal, not a source law's.
 
-    Three of the source laws are stated in canonical Rust lists, and the wrapper produces them. Their
+    Some of the source laws are stated in canonical Rust lists, and the wrapper produces them. Their
     absence is the door failing to feed the pass — a mechanical refusal of the same kind as an
     unpinned exporter or an unresolved library — so it is one row under the door's own id, and the
-    L1 inventory stays exactly the closed one the design ratified. The three laws simply do not run:
+    L1 inventory stays exactly the closed one the design ratified. Those laws simply do not run:
     a report that named them would read as if they had been evaluated.
     """
     if source.canon is not None:
@@ -329,6 +332,17 @@ SPEC_REFERENCES = Check(
         "object",
 )
 
+#: The collection that holds, one collection a fit, the parts not every year of the tank has.
+FITS = "Fits"
+
+FIT_PARTS = Check(
+    id="L1.FIT_PARTS",
+    stage=Stage.SOURCE,
+    severity=Severity.ERROR,
+    law="the collection `{}` holds every object the spec sheet's `varies` names as a part, all that "
+        "hangs below one, and nothing else".format(FITS),
+)
+
 #: Blender's collision suffix: exactly three digits, appended to an otherwise stock name.
 _COPY_SUFFIX = re.compile(r"\.\d{3}$")
 
@@ -339,12 +353,14 @@ EXPORT_BOUND_TYPES = frozenset({"MESH", "EMPTY"})
 @dataclass
 class Source:
     """The lint's whole view of one tank: where the blend is stored, the export-bound objects, and
-    the canonical lists two of the laws are stated in."""
+    the canonical lists some of the laws are stated in."""
 
     #: `bpy.data.filepath` — empty when the blend has never been saved.
     filepath: str
     scene_name: str
     objects: List[object] = field(default_factory=list)
+    #: The names of those that lie in the collection `FITS` or in one below it.
+    in_fits: frozenset = frozenset()
     canon: Optional[Canon] = None
     #: Why there is no canon, when `canon` is None.
     canon_note: str = CANON_ABSENT
@@ -355,10 +371,12 @@ class Source:
         bpy.context.view_layer.update()
         scene = scene or bpy.context.scene
         canon, note = Canon.read(canon_path)
+        fits = [held for held in scene.collection.children_recursive if held.name == FITS]
         return cls(
             filepath=bpy.data.filepath,
             scene_name=scene.name,
             objects=list(scene.objects),
+            in_fits=frozenset(obj.name for held in fits for obj in held.all_objects),
             canon=canon,
             canon_note=note or CANON_ABSENT,
         )
@@ -839,6 +857,46 @@ def check_spec_references(source: Source) -> List[Finding]:
             "{} export-bound object(s) carry this name".format(matches),
             "rename the object the spec means to `{}`, export the one it expects, or edit `{}` in "
             "the spec sheet to the name the model actually carries".format(node, field),
+        ))
+    return findings
+
+
+def check_fit_parts(source: Source) -> List[Finding]:
+    """The artist sees one year of the tank by its collections, the game builds one by the sheet's
+    list. A part the sheet forgot would stand on the tank in every year, and nothing after this pass
+    could tell it from one that belongs there."""
+    if source.canon is None:
+        return []
+
+    def varies(obj) -> bool:
+        while obj is not None:
+            if obj.name in source.canon.fits:
+                return True
+            obj = obj.parent
+        return False
+
+    findings = [
+        Finding(
+            FIT_PARTS,
+            Subject(SubjectKind.OBJECT, part, "declared in `varies`"),
+            "no export-bound object carries this name",
+            "rename the part's top object to `{}`, or edit `varies` in the spec sheet to the name "
+            "the model carries".format(part),
+        )
+        for part in sorted(source.canon.fits - {obj.name for obj in source.objects})
+    ]
+    for obj in source.objects:
+        held = obj.name in source.in_fits
+        if held == varies(obj):
+            continue
+        findings.append(Finding(
+            FIT_PARTS,
+            Subject(SubjectKind.OBJECT, obj.name),
+            "in the collection `{}`, and in no part the sheet names".format(FITS) if held else
+            "of a part the sheet names, and outside the collection `{}`".format(FITS),
+            "name its top object in the years that have it, under `varies` in the spec sheet, or "
+            "move it out of `{}` if every year has it".format(FITS) if held else
+            "move it into its part's collection under `{}`".format(FITS),
         ))
     return findings
 
@@ -2049,6 +2107,7 @@ L1_CHECKS = (
     check_unique_names,
     check_default_names,
     check_spec_references,
+    check_fit_parts,
     check_nonempty_mesh,
     check_finite_mesh_data,
     check_zero_area_triangle,
@@ -2165,8 +2224,9 @@ def _parse(argv: Optional[List[str]] = None):
     parser.add_argument("--glb", help="the tracked glb the chain writes in export mode and "
                                       "compares against in verify mode")
     parser.add_argument("--canon", help="the canon file `{}` writes: the canonical lists "
-                                        "L1.SPEC_REFERENCES, L1.SUBSTANCE_IDENTITY and "
-                                        "L1.BACK_FACES are stated in".format(CANON_COMMAND))
+                                        "L1.SPEC_REFERENCES, L1.FIT_PARTS, "
+                                        "L1.SUBSTANCE_IDENTITY and L1.BACK_FACES are stated "
+                                        "in".format(CANON_COMMAND))
     parser.add_argument("--raw", help="where export and verify write the raw candidate — the "
                                       "wrapper's temporary file, never the tracked glb, which only "
                                       "a chain that passed every stage may replace")

@@ -91,7 +91,7 @@ git -C "$REPO" config commit.gpgsign false
 # BASE — one asset trio with the two artifacts the build publishes beside it, the shared material
 # library, and some code.
 pointer assets/tiger_1/tiger_1.blend "tiger blend v1" place
-write   assets/tiger_1/tiger_1.tank.ron "TankSpec(mass: 1.0)"
+write   assets/tiger_1/tiger_1.tank.ron "TankSheet(mass: 1.0)"
 pointer assets/tiger_1/tiger_1.glb   "tiger model v1" place
 pointer assets/tiger_1/tiger_1.sim.glb "tiger sim v1" place
 write   assets/tiger_1/tiger_1.lod.json "{}"
@@ -107,8 +107,8 @@ BASE=$(at HEAD)
 write assets/shell/shell.blend "a workbench blend"
 write assets/shell/shell.glb   "a workbench model"
 write assets/proto/proto.blend "a source with no model yet"
-write assets/proto/proto.tank.ron "TankSpec(mass: 3.0)"
-write assets/derived/derived.tank.ron "TankSpec(mass: 4.0)"
+write assets/proto/proto.tank.ron "TankSheet(mass: 3.0)"
+write assets/derived/derived.tank.ron "TankSheet(mass: 4.0)"
 write assets/derived/derived.glb "a model with no source"
 write assets/staging/candidate.glb "a model nothing sourced"
 write assets/staging/candidate.ron "not a tank sheet"
@@ -117,7 +117,7 @@ PARTIAL=$(at HEAD)
 
 # A SECOND VEHICLE, in a directory nobody wrote down.
 pointer assets/panther/panther.blend "panther blend v1" place
-write   assets/panther/panther.tank.ron "TankSpec(mass: 2.0)"
+write   assets/panther/panther.tank.ron "TankSheet(mass: 2.0)"
 pointer assets/panther/panther.glb   "panther model v1" place
 pointer assets/panther/panther.sim.glb "panther sim v1" place
 write   assets/panther/panther.lod.json "{}"
@@ -141,7 +141,7 @@ commit "a side branch"
 SIDE=$(at side)
 git -C "$REPO" checkout -q "$MAIN"
 git -C "$REPO" merge -q --no-ff --no-commit side >/dev/null 2>&1
-write assets/tiger_1/tiger_1.tank.ron "TankSpec(mass: 1.5)"   # in neither parent
+write assets/tiger_1/tiger_1.tank.ron "TankSheet(mass: 1.5)"   # in neither parent
 git -C "$REPO" add -A && git -C "$REPO" commit -q -m "merge side"
 MERGE=$(at HEAD)
 
@@ -667,7 +667,7 @@ is "an object's path is its own first four hex digits" \
 
 assets_hydrate_file "$BASE" assets/tiger_1/tiger_1.tank.ron "$SCRATCH/sheet.ron" 2>/dev/null
 says "a small non-pointer blob hydrates" yes $?
-is "…verbatim" "TankSpec(mass: 1.0)" "$(cat "$SCRATCH/sheet.ron")"
+is "…verbatim" "TankSheet(mass: 1.0)" "$(cat "$SCRATCH/sheet.ron")"
 
 assets_hydrate_file "$BASE" assets/tiger_1/tiger_1.glb "$SCRATCH/model.glb" 2>/dev/null
 says "a pointer hydrates through this clone's object store" yes $?
@@ -716,7 +716,7 @@ is "…and the registry half of that library, from the same revision" \
    "SubstanceRegistry()" "$(cat "$SCRATCH/whole/assets/materials/materials.ron" 2>/dev/null)"
 
 is "…with every sibling the build reads and publishes, and their real bytes" \
-   "tiger blend v1 TankSpec(mass: 1.0) tiger model v1 tiger sim v1 {}" \
+   "tiger blend v1 TankSheet(mass: 1.0) tiger model v1 tiger sim v1 {}" \
    "$(cat "$SCRATCH/whole/assets/tiger_1/tiger_1.blend" \
           "$SCRATCH/whole/assets/tiger_1/tiger_1.tank.ron" \
           "$SCRATCH/whole/assets/tiger_1/tiger_1.glb" \
@@ -724,7 +724,7 @@ is "…with every sibling the build reads and publishes, and their real bytes" \
           "$SCRATCH/whole/assets/tiger_1/tiger_1.lod.json" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
 
 is "a second vehicle hydrates by the same rule" \
-   "panther blend v1 TankSpec(mass: 2.0) panther model v2 panther sim v1 {}" \
+   "panther blend v1 TankSheet(mass: 2.0) panther model v2 panther sim v1 {}" \
    "$(assets_hydrate "$PANTHER" assets/panther/panther "$SCRATCH/second" >/dev/null 2>&1
       cat "$SCRATCH/second/assets/panther/panther.blend" \
           "$SCRATCH/second/assets/panther/panther.tank.ron" \

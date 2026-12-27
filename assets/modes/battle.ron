@@ -1,9 +1,14 @@
 // ASSUMED starting values, provisional and tuned in play (#220): spawn distances in horizontal
 // metres, the respawn wait in seconds from a tank's knockout.
 (
-    // The tanks a Battle fields, by folder name. Players pick from them in this order, a new player
-    // starting at the first; bots are dealt them in turn, past the last from the first again.
-    lineup: ["tiger_1", "t_34_85"],
+    // The tanks a Battle fields, by folder name, each in the years of its sheet it may be brought in.
+    // Players pick from both in this order: a new player starts at the first tank, and a tank opens on
+    // its first year. Bots are dealt the tanks in turn, past the last from the first again in its next
+    // year.
+    lineup: [
+        (tank: "tiger_1", years: [1942]),
+        (tank: "t_34_85", years: [1945, 1944]),
+    ],
     target_distance_m: 400.0,
     minimum_distance_m: 200.0,
     respawn_wait_s: 10.0,

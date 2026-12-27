@@ -4,17 +4,7 @@
 //! VIEW ONLY (ADR-0014). The mesh is every element's hull, face by face: the drawn silhouette is
 //! exactly the colliders' union, and an opening, which is no element, is a hole the camera sees
 //! through. Faces two elements share stay in the mesh; they lie inside the wall and are never seen.
-//! A kind that grows twigs is the exception while it stands whole.
-//!
-//! # Drawn wood
-//!
-//! A kind that grows twigs draws the wood its dressing holds ([`Wood`]) and never a hull: each corner
-//! has a normal and a place in the bark of its own, so light and bark run on where two limbs meet. The
-//! wood has two shapes, near and far, under the same kites, so the twigs hide the same share of what is
-//! behind them in both. While no element of it is swapped one entity draws the one or the other by its
-//! mesh handle ([`select_shapes`]), by the pixels their difference covers in the player's view, through
-//! a sight as without one. From then on the construction and each piece of it draw what their chunks
-//! hold of the near one ([`felled`]), at every distance, with bare wood where they broke.
+//! A kind that grows twigs draws the wood of its dressing instead, whole and broken ([`wood`]).
 //!
 //! # Metres and declared surface frames
 //!
@@ -32,13 +22,12 @@
 //! shows when the round that made it is drawn arriving. A construction with a swapped element draws its
 //! own mesh ([`broken_mesh`]): whole elements as before, a swapped element's standing chunks as
 //! their hulls, framed exactly as the element's faces, so a swapped wall looks unchanged until a
-//! chunk goes; one with nothing left standing draws no mesh at all, never an empty one. A tree draws
-//! its standing chunks' wood instead ([`wood`]), so it too looks unchanged until one goes. A relieved
+//! chunk goes; one with nothing left standing draws no mesh at all, never an empty one. A relieved
 //! material draws the faces a departed neighbour opened, and the matter beside them, rough
 //! ([`relief`]). A redraw rebuilds only the elements whose drawn chunks moved ([`Sections`]). Cracks are
-//! dark strips where an opened seam meets its element's surface, or a tree's bark ([`crack_mesh`]). A
-//! fallen group draws its chunks' hulls, or their wood, on its body or carrier ([`piece_mesh`]), holes
-//! and all. A fallen chunk stays on its construction, where it stood, until a shown group draws it
+//! dark strips where an opened seam meets its element's surface ([`crack_mesh`]). A fallen group draws
+//! its chunks' hulls on its body or carrier ([`piece_mesh`]), holes and all. A fallen chunk stays on its
+//! construction, where it stood, until a shown group draws it
 //! ([`ShownOnPieces`]): a group shows only once its entity holds a pose, which can be frames after its
 //! fall is presented, so every chunk is drawn every frame across a fall.
 //!
@@ -51,8 +40,7 @@
 //! UV's `y`, a whole element's 0, so a fragment finds its chunk's holes. A hole is matter missing
 //! from its chunk, so a chunk that falls keeps it: a fallen piece's faces carry their chunk's place
 //! in the piece + 1, and a piece whose chunks hold a hole wears its own copy with its
-//! [`piece_hole_table`] bound. A tree's holes, cut in its chunks' hulls, open in its bark, and under
-//! bark their inner wall is the timber.
+//! [`piece_hole_table`] bound.
 //!
 //! # Dressing: skin and crown
 //!
@@ -62,9 +50,8 @@
 //! substance's own surface; every exposed face, a cut inside an element or an element plane other
 //! solids covered, wears its substance's surface untinted (the wood). A crown is cards (branches), each
 //! drawn front and back, or kites of bare twigs, each drawn once and cut out along the kind's twig
-//! picture (`assets/shaders/construction_twigs.wesl`). A kind that grows twigs names no skin: its drawn
-//! wood wears the bark it brings, tinted by the height it grew at ([`BarkTint`]), in the material of that
-//! bark and its twig picture ([`OwnSurface`]). A card, a kite or a limb too thin to be solid belongs to
+//! picture (`assets/shaders/construction_twigs.wesl`). A kind that grows twigs names no skin: its wood
+//! wears the bark it brings. A card, a kite or a limb too thin to be solid belongs to
 //! the one law chunk holding its base ([`holder`]) and is drawn exactly where that chunk's faces are: on
 //! the construction while the chunk stands, on the fallen group holding it, nowhere once it is dust.
 //! Skin and crown follow the shown shape and piece visibility, so they move at the shared
@@ -87,7 +74,9 @@ use super::breakage::{
     on_face, open_ends,
 };
 use super::fracture::{Block, Fate, Side, clip_polygon};
-use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
+use super::schema::{
+    ConstructionAsset, DrawnKite, DrawnLimb, DrawnPatch, PLANE_TOLERANCE_M, SurfaceFrame,
+};
 use crate::checked::{Amount, Positive};
 use crate::construction_surface::{
     ConstructionMaterial, OwnSurface, SurfaceLane, holed, lane_for_substance,
@@ -105,7 +94,7 @@ pub(crate) mod crumbs;
 mod relief;
 mod wood;
 pub(crate) use relief::{Reliefs, break_params, refuse_folds};
-use wood::{Limb, LimbFile, Wood};
+use wood::{Limb, Wood};
 
 /// `<id>.dressing.ron` as authored or generated (module doc).
 #[derive(Debug, Deserialize)]
@@ -133,6 +122,9 @@ enum CrownFile {
         srgb: Sourced<Vec3>,
         cards: Vec<CardFile>,
     },
+    /// [`wood`]. It is here for the trees of issue #548 and goes if they are turned down, and with it all
+    /// it alone calls: the twig picture and its shader, a kind's [`OwnSurface`], the bake's tree form, and
+    /// the hard broadleaf's rows in `assets/materials/`.
     Twigs {
         /// [`OwnSurface::bark`], under the tints of [`BarkTint`].
         bark: String,
@@ -145,23 +137,10 @@ enum CrownFile {
         gap_m: Amount,
         /// How many times as long along the grain as across it the bake cut the chunks.
         stretch: Positive,
-        near: Vec<LimbFile>,
-        far: Vec<PatchFile>,
-        kites: Vec<KiteFile>,
+        near: Vec<DrawnLimb>,
+        far: Vec<DrawnPatch>,
+        kites: Vec<DrawnKite>,
     },
-}
-
-/// One limb's drawn wood.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PatchFile {
-    /// What a refusal calls it by.
-    limb: String,
-    /// Each corner's place, construction metres; its unit normal; and its place in the bark's
-    /// picture, metres of bark, v down.
-    corners: Vec<([f32; 3], [f32; 3], [f32; 2])>,
-    /// Each three corners, counter-clockwise seen from outside.
-    triangles: Vec<[u32; 3]>,
 }
 
 /// Where a card grows from, then its flat polygon's corners in order, construction metres.
@@ -170,16 +149,6 @@ struct PatchFile {
 struct CardFile {
     base: [f32; 3],
     corners: Vec<[f32; 3]>,
-}
-
-/// Where a kite of twigs grows from and its corners in order, construction metres, then each corner's
-/// place in the twig picture, v down.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct KiteFile {
-    base: [f32; 3],
-    corners: [[f32; 3]; 4],
-    uv: [[f32; 2]; 4],
 }
 
 /// One branch card: its owning law chunk and its polygon's corners, construction frame at authored size.
@@ -232,14 +201,18 @@ enum Crown {
         tint: [f32; 4],
         cards: Vec<Card>,
     },
-    Twigs {
-        brings: OwnSurface,
-        /// Their vertex colour.
-        tint: [f32; 4],
-        kites: Vec<Kite>,
-        /// Boxed: a bare kind's crown would else hold its room.
-        wood: Box<Wood>,
-    },
+    /// Boxed: a bare kind's crown would else hold its room.
+    Twigs(Box<Twigs>),
+}
+
+/// The crown of a kind that grows twigs, and the wood under it.
+#[derive(Debug, Clone, PartialEq)]
+struct Twigs {
+    brings: OwnSurface,
+    /// The kites' vertex colour.
+    tint: [f32; 4],
+    kites: Vec<Kite>,
+    wood: Wood,
 }
 
 /// Resolution: a card's corners lie within this distance (m) of their mean plane; the generator
@@ -312,7 +285,7 @@ impl Dressing {
                 let limbs = (near.iter())
                     .map(|limb| Limb::resolve(limb, (barked, stretch.0), asset, layout))
                     .collect::<Result<_, String>>()?;
-                Crown::Twigs {
+                Crown::Twigs(Box::new(Twigs {
                     brings: OwnSurface {
                         bark: bark.clone(),
                         twigs: picture.clone(),
@@ -321,8 +294,8 @@ impl Dressing {
                     kites: (kites.iter().enumerate())
                         .map(|(k, kite)| Kite::resolve(k, kite, layout))
                         .collect::<Result<_, String>>()?,
-                    wood: Box::new(Wood::new(limbs, Faces::wood("far", far, barked)?, gap_m.0)),
-                }
+                    wood: Wood::new(limbs, Faces::wood("far", far, barked)?, gap_m.0),
+                }))
             }
         };
         Ok(Self {
@@ -334,17 +307,14 @@ impl Dressing {
 
     /// What the kind brings beside the shared material; `None` for one that grows no twigs.
     pub(crate) fn brings(&self) -> Option<&OwnSurface> {
-        match &self.crown {
-            Crown::Bare | Crown::Cards { .. } => None,
-            Crown::Twigs { brings, .. } => Some(brings),
-        }
+        self.twigs().map(|twigs| &twigs.brings)
     }
 
-    /// The drawn wood of a kind that grows twigs.
-    fn wood(&self) -> Option<&Wood> {
+    /// The crown and the wood of a kind that grows twigs.
+    fn twigs(&self) -> Option<&Twigs> {
         match &self.crown {
             Crown::Bare | Crown::Cards { .. } => None,
-            Crown::Twigs { wood, .. } => Some(wood),
+            Crown::Twigs(twigs) => Some(twigs),
         }
     }
 }
@@ -397,7 +367,7 @@ impl Exterior {
 impl BarkTint {
     /// The tints `foot` and `top` over a tree drawn as `near`. Refuses one that draws no wood above
     /// the ground.
-    fn of(foot: [f32; 4], top: [f32; 4], near: &[LimbFile]) -> Result<Self, String> {
+    fn of(foot: [f32; 4], top: [f32; 4], near: &[DrawnLimb]) -> Result<Self, String> {
         let top_m = (near.iter().flat_map(|limb| &limb.wood.corners))
             .map(|&([_, y, _], ..)| y)
             .fold(0.0, f32::max);
@@ -421,7 +391,7 @@ impl BarkTint {
 impl Kite {
     /// The dressing's `k`-th kite. Refuses what [`Card::resolve`] refuses, and a corner outside the
     /// twig picture, whose read repeats: past an edge it would show another spray.
-    fn resolve(k: usize, file: &KiteFile, layout: &Layout) -> Result<Self, String> {
+    fn resolve(k: usize, file: &DrawnKite, layout: &Layout) -> Result<Self, String> {
         let name = format!("kite {k}");
         if !(file.uv.iter().flatten()).all(|part| (0.0..=1.0).contains(part)) {
             return Err(format!(
@@ -687,7 +657,7 @@ fn bark_right(corners: [(Vec3, Vec3, Vec2); 3]) -> Result<(Vec3, bool), &'static
 impl Faces {
     /// The wood `patches` draw under the bark's `tint`: what the dressing calls `shape`. Refuses a
     /// shape with no triangle, and what [`Self::patch`] refuses, by its limb's name.
-    fn wood(shape: &str, patches: &[PatchFile], tint: BarkTint) -> Result<Self, String> {
+    fn wood(shape: &str, patches: &[DrawnPatch], tint: BarkTint) -> Result<Self, String> {
         let mut faces = Self::default();
         for patch in patches {
             (faces.patch(patch, tint))
@@ -702,7 +672,7 @@ impl Faces {
     /// `patch` under `tint`, in the bark's lane and tagged to read no hole. Refuses a corner that is
     /// not finite or whose normal is not unit, a triangle of corners it does not have, what
     /// [`bark_right`] refuses, and a corner whose triangles run the picture different ways.
-    fn patch(&mut self, patch: &PatchFile, tint: BarkTint) -> Result<(), String> {
+    fn patch(&mut self, patch: &DrawnPatch, tint: BarkTint) -> Result<(), String> {
         let corners: Vec<(Vec3, Vec3, Vec2)> = (patch.corners.iter())
             .map(|&(at, normal, uv)| (at.into(), normal.into(), uv.into()))
             .collect();
@@ -964,11 +934,8 @@ fn hull_skin(kind: &ConstructionKind, e: usize, n: Vec3, corners: &[Vec3]) -> Sk
 /// A whole construction's mesh in its own frame at authored size (module doc): every element and the
 /// crown, or the near shape of a kind that grows twigs.
 pub(crate) fn mesh(kind: &ConstructionKind) -> Mesh {
-    if let Crown::Twigs {
-        tint, kites, wood, ..
-    } = &kind.dressing.crown
-    {
-        return grown(wood.near(), kites, *tint);
+    if let Some(twigs) = kind.dressing.twigs() {
+        return twigs.grown(twigs.wood.near());
     }
     let mut faces = Faces::default();
     for e in 0..kind.layout.element_blocks.len() {
@@ -977,29 +944,25 @@ pub(crate) fn mesh(kind: &ConstructionKind) -> Mesh {
     faces.mesh()
 }
 
-/// `wood` under every one of `kites` in `tint`.
-fn grown(mut wood: Faces, kites: &[Kite], tint: [f32; 4]) -> Mesh {
-    for kite in kites {
-        wood.kite(kite, tint, Vec3::ZERO);
+impl Twigs {
+    /// `wood`, its near or its far shape, under every kite.
+    fn grown(&self, mut wood: Faces) -> Mesh {
+        for kite in &self.kites {
+            wood.kite(kite, self.tint, Vec3::ZERO);
+        }
+        wood.mesh()
     }
-    wood.mesh()
-}
 
-/// What a tree of `kind` draws of the law chunks `tags` gives a hole tag, one entry a chunk, drawn
-/// together `offset` back: their wood ([`Wood::part`]) and the kites that grow from them. `None` for a
-/// kind that grows no twigs.
-fn felled(kind: &ConstructionKind, tags: &[Option<f32>], offset: Vec3) -> Option<Mesh> {
-    let Crown::Twigs {
-        tint, kites, wood, ..
-    } = &kind.dressing.crown
-    else {
-        return None;
-    };
-    let mut faces = wood.part(kind, tags, offset);
-    for kite in kites.iter().filter(|kite| tags[kite.card.owner].is_some()) {
-        faces.kite(kite, *tint, offset);
+    /// What `kind`, whose crown this is, draws of the law chunks `tags` gives a hole tag, one entry a
+    /// chunk, drawn together `offset` back: their wood ([`Wood::part`]) and the kites that grow from
+    /// them.
+    fn felled(&self, kind: &ConstructionKind, tags: &[Option<f32>], offset: Vec3) -> Mesh {
+        let mut faces = self.wood.part(kind, tags, offset);
+        for kite in (self.kites.iter()).filter(|kite| tags[kite.card.owner].is_some()) {
+            faces.kite(kite, self.tint, offset);
+        }
+        faces.mesh()
     }
-    Some(faces.mesh())
 }
 
 /// The two shapes a kind that grows twigs draws while it stands whole, on its [`View`], whose
@@ -1022,12 +985,8 @@ impl Shapes {
         near: &Handle<Mesh>,
         meshes: &mut Assets<Mesh>,
     ) -> Option<Self> {
-        let Crown::Twigs {
-            tint, kites, wood, ..
-        } = &kind.dressing.crown
-        else {
-            return None;
-        };
+        let twigs = kind.dressing.twigs()?;
+        let wood = &twigs.wood;
         let started = std::time::Instant::now();
         wood.cut(kind);
         info!(
@@ -1038,14 +997,12 @@ impl Shapes {
         );
         let limbs = wood.near().positions;
         let limbs = limbs.iter().map(|&at| Vec3::from_array(at));
-        let twigs = kites
-            .iter()
-            .flat_map(|kite| kite.card.corners.iter().copied());
+        let kites = (twigs.kites.iter()).flat_map(|kite| kite.card.corners.iter().copied());
         Some(Self {
             near: near.clone(),
-            far: meshes.add(grown(wood.far.clone(), kites, *tint)),
+            far: meshes.add(twigs.grown(wood.far.clone())),
             gap_m: wood.gap_m,
-            bounds: (limbs.chain(twigs))
+            bounds: (limbs.chain(kites))
                 .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| {
                     (lo.min(p), hi.max(p))
                 }),
@@ -1075,15 +1032,14 @@ pub(crate) struct Sections(Vec<Option<(Option<Vec<bool>>, Faces)>>);
 /// every standing chunk of each swapped element its hull, so a chunk turned to dust or fallen is a
 /// hole; the crown drawn with the matter that owns it. `sections` holds what the last draw of this
 /// construction drew; only an element whose drawn chunks moved is rebuilt. A kind that grows twigs
-/// draws no hull but the wood of its standing chunks ([`felled`]), put together from what its kind
-/// holds, and keeps no section.
+/// keeps none: its wood is put together from what its kind holds ([`Twigs::felled`]).
 pub(crate) fn broken_mesh(kind: &ConstructionKind, shape: &Shape, sections: &mut Sections) -> Mesh {
     let standing = |c: usize| shape.fate[c] == Fate::Standing;
-    let tags: Vec<Option<f32>> = (0..kind.layout.chunks.len())
-        .map(|c| standing(c).then_some((c + 1) as f32))
-        .collect();
-    if let Some(tree) = felled(kind, &tags, Vec3::ZERO) {
-        return tree;
+    if let Some(twigs) = kind.dressing.twigs() {
+        let tags: Vec<Option<f32>> = (0..kind.layout.chunks.len())
+            .map(|c| standing(c).then_some((c + 1) as f32))
+            .collect();
+        return twigs.felled(kind, &tags, Vec3::ZERO);
     }
     sections
         .0
@@ -1111,16 +1067,15 @@ pub(crate) fn broken_mesh(kind: &ConstructionKind, shape: &Shape, sections: &mut
     faces.mesh()
 }
 
-/// A fallen group's mesh, its chunks' hulls, or the wood of a tree's, and their share of the crown
-/// about `origin` (asset frame), framed where they stood, the `k`-th chunk's faces tagged `k + 1`
-/// (module doc).
+/// A fallen group's mesh, its chunks' hulls and their share of the crown about `origin` (asset frame),
+/// framed where they stood, the `k`-th chunk's faces tagged `k + 1` (module doc).
 pub(crate) fn piece_mesh(kind: &ConstructionKind, chunks: &[u16], origin: Vec3) -> Mesh {
-    let mut tags = vec![None; kind.layout.chunks.len()];
-    for (k, &c) in chunks.iter().enumerate() {
-        tags[usize::from(c)] = Some((k + 1) as f32);
-    }
-    if let Some(tree) = felled(kind, &tags, origin) {
-        return tree;
+    if let Some(twigs) = kind.dressing.twigs() {
+        let mut tags = vec![None; kind.layout.chunks.len()];
+        for (k, &c) in chunks.iter().enumerate() {
+            tags[usize::from(c)] = Some((k + 1) as f32);
+        }
+        return twigs.felled(kind, &tags, origin);
     }
     let mut faces = Faces::default();
     let together = |c: usize| chunks.iter().any(|&o| usize::from(o) == c);
@@ -1178,7 +1133,7 @@ fn table(
     offset: Vec3,
 ) -> Option<Vec<Vec4>> {
     let (asset, layout) = (&kind.asset, &kind.layout);
-    let cut = kind.dressing.wood().map(|wood| wood.cut(kind));
+    let cut = kind.dressing.twigs().map(|twigs| twigs.wood.cut(kind));
     let headers = slots.len();
     let mut table = vec![Vec4::ZERO; headers];
     for (slot, c) in slots.enumerate() {
@@ -1284,7 +1239,7 @@ pub(crate) fn crack_mesh(
 ) -> Option<Mesh> {
     let layout = &kind.layout;
     let standing = |c: usize| shape.fate[c] == Fate::Standing;
-    let cut = kind.dressing.wood().map(|wood| wood.cut(kind));
+    let cut = kind.dressing.twigs().map(|twigs| twigs.wood.cut(kind));
     let mut relieved = BTreeMap::new();
     let mut strips = Strips::default();
     for (j, joint) in layout.joints.iter().enumerate() {
@@ -3634,7 +3589,7 @@ pub(crate) mod tests {
         match &dressing.crown {
             Crown::Bare => Vec::new(),
             Crown::Cards { cards, .. } => cards.iter().map(|card| card.owner).collect(),
-            Crown::Twigs { kites, .. } => kites.iter().map(|kite| kite.card.owner).collect(),
+            Crown::Twigs(twigs) => twigs.kites.iter().map(|kite| kite.card.owner).collect(),
         }
     }
 
@@ -3684,10 +3639,10 @@ pub(crate) mod tests {
             .get_mut(id)
             .expect("the library holds the kind");
         let (mut grown, _) = crowned((**kind).clone(), Leaf::Kite, &[0]);
-        let Crown::Twigs { brings, .. } = &mut grown.dressing.crown else {
+        let Crown::Twigs(twigs) = &mut grown.dressing.crown else {
             unreachable!("crowned with kites");
         };
-        *brings = own.clone();
+        twigs.brings = own.clone();
         *kind = std::sync::Arc::new(grown);
     }
 
@@ -3997,11 +3952,11 @@ pub(crate) mod tests {
 
     /// Fixture: a triangle on the side of a leaning limb as a dressing file holds it, a metre across the
     /// limb and two along it, and which way runs across.
-    fn leaning_wood() -> (PatchFile, Vec3) {
+    fn leaning_wood() -> (DrawnPatch, Vec3) {
         let (n, along) = (Vec3::Z, Vec3::new(0.6, 0.8, 0.0));
         let across = along.cross(n);
         let corner = |at: Vec3, uv: [f32; 2]| (at.to_array(), n.to_array(), uv);
-        let patch = PatchFile {
+        let patch = DrawnPatch {
             limb: "bough".into(),
             corners: vec![
                 corner(Vec3::ZERO, [0.0, 0.0]),
@@ -4013,7 +3968,7 @@ pub(crate) mod tests {
         (patch, across)
     }
 
-    fn drawn_wood(patch: PatchFile) -> Result<Faces, String> {
+    fn drawn_wood(patch: DrawnPatch) -> Result<Faces, String> {
         let untinted = BarkTint {
             foot: Vec4::ONE,
             top: Vec4::ONE,
@@ -4049,7 +4004,7 @@ pub(crate) mod tests {
     /// one fault.
     #[test]
     fn wood_that_cannot_be_drawn_is_refused_by_its_limb() {
-        let cases: [(fn(&mut PatchFile), &str); 7] = [
+        let cases: [(fn(&mut DrawnPatch), &str); 7] = [
             (|patch| patch.triangles[0][2] = 3, "triangles[0]: name"),
             (|patch| patch.corners[1].1 = [0.0, 0.0, 2.0], "corners[1]"),
             (|patch| patch.corners[2].0[0] = f32::NAN, "corners[2]"),
@@ -4169,10 +4124,10 @@ pub(crate) mod tests {
         const LINES: f32 = 1440.0;
         let mut world = World::new();
         let (kind, shapes) = grown_tree(&mut world);
-        let Crown::Twigs { kites, .. } = &kind.dressing.crown else {
-            unreachable!("a tree");
-        };
-        let firsts: Vec<Vec3> = kites.iter().map(|kite| kite.card.corners[0]).collect();
+        let twigs = kind.dressing.twigs().expect("a tree");
+        let firsts: Vec<Vec3> = (twigs.kites.iter())
+            .map(|kite| kite.card.corners[0])
+            .collect();
         let meshes = world.resource::<Assets<Mesh>>();
         for shape in [&shapes.near, &shapes.far] {
             let twigs = leaf_faces(meshes.get(shape).unwrap(), &firsts, Vec3::ZERO);

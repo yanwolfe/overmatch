@@ -419,7 +419,7 @@ fn report(name: &str, outcome: &Result<Log, String>) {
 /// blast can meet it as fixed matter, and stays supported while it is frozen. Fixture offsets and
 /// run-ups; the counts are observations.
 #[test]
-#[ignore = "a measurement bed, run on demand"]
+#[ignore = "#569: a measurement bed, run on demand"]
 fn frozen_rubble_meets_a_tank_and_a_charge() {
     let mut strikes: Vec<(String, Strike)> = [-3.0, 0.0, 3.0]
         .into_iter()
@@ -467,7 +467,7 @@ fn frozen_rubble_meets_a_tank_and_a_charge() {
 /// The game's environment destruction: the same thaw, run twice and once with every entity's
 /// bits shifted in order, repeats every pose bit and every freeze and thaw to the end.
 #[test]
-#[ignore = "a measurement bed, run on demand"]
+#[ignore = "#569: a measurement bed, run on demand"]
 fn frozen_rubble_thaws_the_same_way_every_run() {
     let strike = Strike::Drive {
         offset_m: 0.0,

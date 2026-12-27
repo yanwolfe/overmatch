@@ -19,9 +19,12 @@ and a start takes the certificate's word: it reads a tank only from a `Certified
 of the hash alone makes. Proving them at every start cost MEASURED 1.6 of 1.7 s a tank on a hosted
 two-core machine. The certificate names the model, not the sheet nor the laws: a sheet that newly
 declares a drawn part a volume, or a law tightened since, is caught by CI and not by the start that
-first reads it. Such a start stops, naming the part, where the part's node is scaled or its triangles are
-not whole ones over its own vertices; with any other of these faults it plays. The door proves the view
-artifact; the sim artifact a start reads holds the same triangles, which `verify` and a test hold it to.
+first reads it. Such a start stops, naming the part, where the part's node is scaled, its triangles are
+not whole ones over its own vertices, or a coordinate is not finite or past the 32.8 m a hull mark can
+state. The other faults it does not see, and they are not harmless: a round's walk that meets an open or
+self-crossing shell can stop the server in play (`ballistics::walk::WalkError`). CI closes that gap, not
+the start. The door proves the view artifact; the sim artifact a start reads holds the same triangles,
+which `verify` and a test hold it to.
 
 Amended 2026-12-27 (#222): the sim artifact is no longer a byte-strip. It carried the view's vertices,
 split for normals and texture coordinates nobody reads there, so a change of a tank's look changed the

@@ -2,7 +2,7 @@
 # =============================== RUNBOOK ===============================
 # The track prints' relief levels in frames (cosmetic terrain marks, issue 125): what each TRACK
 # PRINTS level — LIGHTING, PARALLAX, SUN SHADOW — costs while prints fill the screen, on the mud
-# pack and on the base pack. The relief is drawn only on print pixels within TRACK PRINT RANGE, so
+# and on turf. The relief is drawn only on print pixels within TRACK PRINT RANGE, so
 # the scene is prints held on screen: the track-print demo (src/track_prints/demo.rs) sets the
 # player's tank down on the spot at the plan's `at` (10 s), drives it straight, stops, pivots,
 # drives out, and from ~37 s holds the camera ~10 m off the pivot for good (the demo's `hold`), at
@@ -11,10 +11,9 @@
 # Nothing but those two settings differs between two conditions on one ground. Offline
 # single-player path, no server.
 #
-# Conditions: <ground>-<level>; ground mud (-439,89 heading 0°) or base (300,130 heading
-# 0°) — the demo's documented spots, fixture data where one pack dominates the painted mask —
-# and level lighting, parallax or sun. Default order: mud-lighting mud-parallax mud-sun
-# base-lighting base-parallax base-sun. Deltas print per ground against its lighting condition.
+# Conditions: <ground>-<level>; ground mud or turf, two of START_SPOTS (src/tank/scenario.rs), and
+# level lighting, parallax or sun. Default order: mud-lighting mud-parallax mud-sun turf-lighting
+# turf-parallax turf-sun. Deltas print per ground against its lighting condition.
 #
 # Build: the shipped features (no dev_ui, no bitprobe), which carry the demo, under the `perf` profile:
 #   scripts/serial-cargo build --locked --profile perf --bin overmatch
@@ -76,12 +75,12 @@ esac
 
 CONDITIONS=("$@")
 if (( ${#CONDITIONS[@]} == 0 )); then
-  CONDITIONS=(mud-lighting mud-parallax mud-sun base-lighting base-parallax base-sun)
-  [[ -n "$SMOKE" ]] && CONDITIONS=(mud-lighting base-sun)
+  CONDITIONS=(mud-lighting mud-parallax mud-sun turf-lighting turf-parallax turf-sun)
+  [[ -n "$SMOKE" ]] && CONDITIONS=(mud-lighting turf-sun)
 fi
 for cond in "${CONDITIONS[@]}"; do
   case "$cond" in
-    mud-lighting|mud-parallax|mud-sun|base-lighting|base-parallax|base-sun) ;;
+    mud-lighting|mud-parallax|mud-sun|turf-lighting|turf-parallax|turf-sun) ;;
     *) echo "unknown condition $cond" >&2; exit 1 ;;
   esac
 done
@@ -105,7 +104,7 @@ condition_gates() {
   (( stamps > 0 )) || frame_run_invalid "$cond" "no prints were laid before the hold: $line"
   local hold_t="${${line#*real t=}%%s *}"
   local t_first
-  t_first="$(frame_run_t_first "$stream")"
+  t_first="$(frame_stream_start "$stream")"
   (( hold_t <= t_first + WARMUP_S )) \
     || frame_run_invalid "$cond" "the hold began at t=${hold_t}s, after the measurement window opened at t=$((t_first + WARMUP_S))s — raise WARMUP_S"
   echo "$cond: $line" >>"$OUT/manifest.txt"
@@ -115,7 +114,7 @@ condition_gates() {
 for cond in "${CONDITIONS[@]}"; do
   case "$cond" in
     mud-*) spot="x: -439.0, z: 89.0, heading_deg: 0.0" ;;
-    base-*) spot="x: 300.0, z: 130.0, heading_deg: 0.0" ;;
+    turf-*) spot="x: 300.0, z: 130.0, heading_deg: 0.0" ;;
   esac
   plan="$OUT/$cond.plan.ron"
   print -r -- "(scene: (demo: Some(TrackPrints($spot, at: 10.0, hold: Some($hold)))))" >"$plan"
@@ -128,7 +127,7 @@ for cond in "${CONDITIONS[@]}"; do
     OVERMATCH_UNATTENDED=1 OVERMATCH_CAPTURE="$plan"
 done
 
-for ground in mud base; do
+for ground in mud turf; do
   streams=("$OUT/$ground"-*.client.jsonl)
   (( ${#streams[@]} > 0 )) || continue
   baseline="$ground-lighting"
