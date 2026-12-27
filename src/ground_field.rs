@@ -1,5 +1,5 @@
 //! The GROUND FIELD: which ground type is under each point of the map, sim side. The map's painted
-//! blend weights (`terrain.masks` in its `level.json`, R recesses, G slopes, B lowlands) are
+//! blend weights (`terrain.masks` in its `level.json`, a channel for each layer of the surface) are
 //! decoded once at the data edge, synchronously at startup beside the height grid
 //! ([`crate::terrain_grid::decode_height_grid`], ADR-0014: never the view's loaded texture), and
 //! held with the ground-type table's row for each of the four packs (the slot order of
@@ -319,12 +319,12 @@ mod tests {
         });
         let table = GroundTypes::load(&GroundTypes::shipped_path()).expect("the shipped table");
         let row = |name: &str| table.get(name).contact();
-        let [base, recesses, slopes, lowlands] = crate::terrain_surface::surface().grounds();
+        let [base, first, second, third] = crate::terrain_surface::surface().grounds();
         for (xz, ground) in [
             (Vec2::new(-15.0, -15.0), row(base)),
-            (Vec2::new(15.0, -15.0), row(recesses)),
-            (Vec2::new(-15.0, 15.0), row(slopes)),
-            (Vec2::new(15.0, 15.0), row(lowlands)),
+            (Vec2::new(15.0, -15.0), row(first)),
+            (Vec2::new(-15.0, 15.0), row(second)),
+            (Vec2::new(15.0, 15.0), row(third)),
         ] {
             let read = field.ground_at(xz);
             assert_eq!(
@@ -380,7 +380,7 @@ mod tests {
     /// declares, so a `-Z` export lands its first row at `+Z` as the material's mask mapping
     /// (`terrain_blend::mask_map`) puts it. A field that skipped the row fold reads the mirrored
     /// patch; a mask at another resolution than the map declares is refused, naming the size.
-    /// FIXTURE DATA: a 4² mask over 40 m, its first row fully recesses-painted.
+    /// FIXTURE DATA: a 4² mask over 40 m, its first row painted fully with the first layer.
     #[test]
     fn the_field_folds_the_declared_row_order() {
         let side = 4;

@@ -195,9 +195,8 @@ impl SpawnRule {
 /// The highest ground under a spawn at `xz` whose construction reaches `reach_m` from its root:
 /// the maximum over the square of that half-side, which covers the reach at any yaw. Never the
 /// centre: MEASURED centre-only placement buried uphill axles 1.65 m. Resolved at spawn time, from
-/// a horizontal definition: authored Y goes stale when a map is re-authored or rescaled (MEASURED
-/// counterexample: fixed `y = 2.0` duel spawns sat ~116 m below terrain). No grid means the flat
-/// slab at y = 0.
+/// a horizontal definition: an authored Y goes stale when a map is re-authored or rescaled, and
+/// starts a tank inside a hill. No grid means the flat slab at y = 0.
 fn spawn_surface_height(grid: Option<&HeightGrid>, xz: Vec2, reach_m: f32) -> f32 {
     grid.map_or(0.0, |grid| {
         // Outside the collider there is no surface; an edge-clamped height would spawn a tank
@@ -1539,8 +1538,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// Sim-owned spawns must clear real terrain at their XZ and footprint. See
-    /// [`spawn_surface_height`] for the MEASURED ~116 m fixed-Y counterexample.
+    /// Sim-owned spawns must clear real terrain at their XZ and footprint
+    /// ([`spawn_surface_height`]).
     /// Net-owned lane, bot and map-clamp spawns use the same [`assert_spawn_clears_terrain`] in
     /// `net::server`: `src/net/tests/net_boundary.rs` forbids sim dependencies on `crate::net`,
     /// keeping single-player runnable without it. Cover the generated far probe layout too: the first

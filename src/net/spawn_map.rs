@@ -65,10 +65,10 @@ const UI_MAP_FILE: &str = "map_ui.png";
 /// square would stretch. Reads the PNG's header alone.
 fn check_ui_map(bytes: &[u8]) -> Result<(), String> {
     use image::ImageDecoder;
-    const FIX: &str = "make it again from the map's heightmap: its rows from north to south, its \
-                       samples >> 8, a square 8-bit RGB PNG";
+    const FIX: &str = "it must be a square 8-bit RGB PNG; build the map's folder again with \
+                       scripts/map/build_map.py";
     let image = image::codecs::png::PngDecoder::new(std::io::Cursor::new(bytes))
-        .map_err(|error| format!("not a readable PNG ({error}); restore the file, or {FIX}"))?;
+        .map_err(|error| format!("not a readable PNG ({error}); {FIX}"))?;
     let (colour, (width, height)) = (image.color_type(), image.dimensions());
     if colour != image::ColorType::Rgb8 || width != height {
         return Err(format!("{colour:?} of {width}x{height}; {FIX}"));

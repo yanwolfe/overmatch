@@ -13,19 +13,19 @@
     // In the mask's channel order: layer i is mask channel i and slice i of the blend arrays, which
     // `scripts/encode-terrain-ktx2.sh blend` reads from here and cuts in this order.
     layers: [
-        // R, recesses: where dirt and debris settle.
+        // R.
         (
             pack: "dirt_aerial_03",
             authored_m: (25.0, Measured("Poly Haven dirt_aerial_03 `dimensions: [25000, 25000]` mm, confirmed by its `scale: \"25M x 25M\"`")),
             ground: "dirt",
         ),
-        // G, slopes: where land slides, exposing sand and soil.
+        // G.
         (
             pack: "coast_sand_05",
             authored_m: (25.0, Measured("Poly Haven coast_sand_05 `dimensions: [24999.998, 25000.002]` mm, a scan fit read as 25 m")),
             ground: "sand",
         ),
-        // B, lowlands: swampy, marshy, moist.
+        // B.
         (
             pack: "aerial_mud_1",
             authored_m: (8.0, Measured("Poly Haven aerial_mud_1 `dimensions: [8000, 8000]` mm; its `scale: \"40x40\"` disagrees and is not read")),

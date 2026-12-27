@@ -30,7 +30,7 @@ pub(crate) fn surface() -> &'static TerrainSurface {
 }
 
 /// The base pack, then the layers in the mask's channel order: a layer's index is its mask channel
-/// (R recesses, G slopes, B lowlands) and its slice in the blend arrays.
+/// (R, G, B) and its slice in the blend arrays.
 #[derive(Debug)]
 pub(crate) struct TerrainSurface {
     pub(crate) base: Pack,
@@ -134,7 +134,7 @@ impl TerrainSurface {
             .map_err(|layers: Vec<Pack>| {
                 format!(
                     "{file}: layers: {} declared; declare exactly 3, one per mask channel \
-                     (R recesses, G slopes, B lowlands)",
+                     (R, G, B)",
                     layers.len()
                 )
             })?;

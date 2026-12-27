@@ -381,9 +381,10 @@ struct TerrainBlock {
     masks: MasksBlock,
 }
 
-/// The surface-weight masks a map paints its ground blend with — R = recesses, G = slopes,
-/// B = lowlands, independent linear weights. REQUIRED of every map, on the failure law's own
-/// terms: the ground is drawn by blending them ([`crate::terrain_blend`]), so a manifest without
+/// The surface-weight masks a map paints its ground blend with: R, G and B are the independent
+/// linear weights of the surface's three layers, in their order
+/// ([`crate::terrain_surface::TerrainSurface::layers`]). REQUIRED of every map, on the failure law's
+/// own terms: the ground is drawn by blending them ([`crate::terrain_blend`]), so a manifest without
 /// them describes a world this build cannot render.
 #[derive(serde::Deserialize)]
 struct MasksBlock {
@@ -1040,7 +1041,7 @@ pub(crate) mod tests {
     }
 
     /// Decode the declared 8-bit RGB resolution, refusing LFS pointers. Channels are independent
-    /// linear weights: R = recesses, G = slopes, B = lowlands.
+    /// linear weights.
     #[test]
     fn shipped_terrain_masks_decode_as_declared() {
         let manifest = shipped_manifest();

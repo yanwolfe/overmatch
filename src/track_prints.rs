@@ -244,8 +244,7 @@ impl PrintDepths {
         }
     }
 
-    /// FIXTURE: a loaded one-texel mask painting `mask` everywhere (R recesses, G slopes,
-    /// B lowlands).
+    /// FIXTURE: a loaded one-texel mask painting `mask` everywhere, a weight for each layer.
     #[cfg(test)]
     pub(crate) fn painted_everywhere(mask: Vec3) -> Self {
         Self {

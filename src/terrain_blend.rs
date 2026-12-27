@@ -9,11 +9,10 @@
 //!
 //! Which packs, their authored metres, their grounds and the blend's tastes are the surface's data
 //! ([`crate::terrain_surface`]). The BASE pack is the surface everywhere the masks are silent. The
-//! three LAYERS are in the mask's channel order: R = recesses, G = slopes, B = lowlands (the map
-//! manifest's `terrain.masks` block declares the same one). Each layer is a slice of the three
-//! 2D-ARRAY textures the encode script cuts ([`LAYER_TEXTURE_PATH`] and its siblings), because
-//! texture slots are the binding constraint: nine separate layer maps do not fit beside bevy's PBR
-//! bind group, three arrays do.
+//! three LAYERS are in the mask's channel order: R weighs the first, G the second, B the third. Each
+//! layer is a slice of the three 2D-ARRAY textures the encode script cuts ([`LAYER_TEXTURE_PATH`] and
+//! its siblings), because texture slots are the binding constraint: nine separate layer maps do not
+//! fit beside bevy's PBR bind group, three arrays do.
 //!
 //! # Per-pack UV scale lives HERE, not on the mesh
 //!
@@ -104,9 +103,9 @@ pub(crate) fn set_print_lanes(params: &mut TerrainBlendParams, table: &GroundTyp
     params.print_roughness = roughness;
 }
 
-/// The print's ground weights from the mask's painted weights `mask` (R recesses, G slopes,
-/// B lowlands), in slot order: the base pack where the mask is silent, each layer by its painted
-/// weight, normalised. `terrain_blend.wesl`'s `print_weights` is this law, line for line.
+/// The print's ground weights from the mask's painted weights `mask`, in slot order: the base pack
+/// where the mask is silent, each layer by its painted weight, normalised. `terrain_blend.wesl`'s
+/// `print_weights` is this law, line for line.
 pub(crate) fn print_weights(mask: Vec3) -> Vec4 {
     let base = 1.0 - (mask.x + mask.y + mask.z).clamp(0.0, 1.0);
     let weights = Vec4::new(base, mask.x, mask.y, mask.z).max(Vec4::ZERO);
@@ -218,8 +217,8 @@ pub(crate) struct TerrainBlend {
     #[texture(105, dimension = "2d_array")]
     #[sampler(106)]
     pub layer_arm: Handle<Image>,
-    /// The map's own weight masks, STRETCHED once over its world square — R = recesses,
-    /// G = slopes, B = lowlands, linear weights that do not sum to 1.
+    /// The map's own weight masks, STRETCHED once over its world square: a channel for each layer,
+    /// linear weights that do not sum to 1.
     #[texture(107)]
     #[sampler(108)]
     pub masks: Handle<Image>,
