@@ -535,7 +535,8 @@ mod tests {
 
     use bevy_seedling::prelude::{AudioSample, SamplePlayer};
 
-    use super::super::graph;
+    use super::super::clips::Clips;
+    use super::super::{ear, graph};
     use super::*;
 
     /// The shipped output on the devices `open` makes.
@@ -549,8 +550,11 @@ mod tests {
             AssetPlugin::default(),
             TransformPlugin,
             graph::plugin,
+            ear::plugin,
         ))
-        .init_resource::<crate::settings::Settings>();
+        .insert_resource(Clips::of(|_| Handle::default()))
+        .init_resource::<crate::settings::Settings>()
+        .init_resource::<crate::sight::SightMode>();
         if unattended {
             crate::unattended::mount(&mut app);
         }

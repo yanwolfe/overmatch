@@ -239,11 +239,9 @@ impl Body {
                     muzzle: at(muzzle),
                     barrel: barrel.map(|index| BarrelEntry {
                         node: at(index),
-                        recoil: weapon.recoil.as_ref().map(|recoil| RecoilParams {
+                        recoil: weapon.recoil.map(|spring| RecoilParams {
                             rest: geometry.nodes[index].transform.translation,
-                            stiffness: recoil.stiffness,
-                            damping: recoil.damping,
-                            max_length: recoil.max_length.0,
+                            spring,
                         }),
                     }),
                     weapon: built,

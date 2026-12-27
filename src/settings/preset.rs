@@ -191,6 +191,7 @@ mod tests {
             ui_scale: UiScalePercent(125),
             reticle_size: ReticleSizePercent(150),
             volume: VolumePercent(40),
+            ringing: VolumePercent(30),
             debug_panel: DebugPanel::Off,
             pen_cam_corner: PenCamCorner::ThroughOnly,
             kill_cam: KillCam::Off,

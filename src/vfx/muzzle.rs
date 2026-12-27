@@ -952,7 +952,6 @@ mod tests {
                     fire: Vec::new(),
                     load: Vec::new(),
                     trigger: crate::spec::Trigger::Primary,
-                    report_clips: Vec::new(),
                 },
                 TankRoot(root),
                 WeaponIndex(0),
@@ -961,6 +960,7 @@ mod tests {
         app.world_mut().trigger(FireShell {
             effects: crate::rounds::FlightEffects::fixture_traced(),
             muzzle,
+            blast: crate::guns::MuzzleBlast::fixture(),
             birth: FIRE_ORIGIN,
             origin: FIRE_ORIGIN,
             direction: Dir3::X,

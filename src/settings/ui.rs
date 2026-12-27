@@ -80,7 +80,7 @@ impl Tab {
 
 /// The footer hint while the tab strip is selected. ASCII only — it reaches `Text`.
 const TAB_STRIP_HINT: &str = "Left and right switch tabs. VIDEO holds display and graphics; \
-     SOUND holds the volume; GAMEPLAY holds the pen cam, the kill cam and the debug panel.";
+     SOUND holds the volume and the ringing; GAMEPLAY holds the pen cam, the kill cam and the debug panel.";
 
 /// VOLUME's hint while there is no device to hear it on.
 const SOUND_MISSING_HINT: &str = "No sound: the game has no working sound device. It keeps trying; plug one in, or check the \
@@ -123,6 +123,8 @@ enum Row {
     ReticleSize,
     /// See `settings::VolumePercent`.
     Volume,
+    /// See `Settings::ringing`.
+    Ringing,
     DebugPanel,
     /// Which of the player's hits open the pen cam's corner — see `settings::PenCamCorner`.
     PenCamCorner,
@@ -140,7 +142,7 @@ enum RowKind {
 }
 
 impl Row {
-    const ORDER: [Row; 21] = [
+    const ORDER: [Row; 22] = [
         Row::Preset,
         // Preset-driven rows must sit directly below PRESET, as its hint promises.
         Row::RenderScale,
@@ -160,6 +162,7 @@ impl Row {
         Row::UiScale,
         Row::ReticleSize,
         Row::Volume,
+        Row::Ringing,
         Row::PenCamCorner,
         Row::KillCam,
         Row::ReduceMotion,
@@ -186,7 +189,7 @@ impl Row {
             | Row::FrameCap
             | Row::UiScale
             | Row::ReticleSize => Tab::Video,
-            Row::Volume => Tab::Sound,
+            Row::Volume | Row::Ringing => Tab::Sound,
             Row::PenCamCorner | Row::KillCam | Row::ReduceMotion | Row::DebugPanel => Tab::Gameplay,
         }
     }
@@ -213,6 +216,7 @@ impl Row {
             Row::UiScale => "UI SCALE",
             Row::ReticleSize => "RETICLE SIZE",
             Row::Volume => "VOLUME",
+            Row::Ringing => "RINGING EARS",
             Row::DebugPanel => "DEBUG PANEL",
             Row::PenCamCorner => "PEN CAM CORNER",
             Row::KillCam => "KILL CAM",
@@ -294,6 +298,9 @@ impl Row {
                  In the gunner's sight they always go round the glass."
             }
             Row::Volume => "How loud the whole game is. 0% is silent.",
+            Row::Ringing => {
+                "How loud your ears ring after a big gun fires close by. 0% is no ringing at all."
+            }
             Row::DebugPanel => {
                 "Ping, jitter, frame rate and version in the corner during an online match."
             }
@@ -317,7 +324,8 @@ impl Row {
             | Row::FrameCap
             | Row::UiScale
             | Row::ReticleSize
-            | Row::Volume => RowKind::Slider,
+            | Row::Volume
+            | Row::Ringing => RowKind::Slider,
             _ => RowKind::Stepper,
         }
     }
@@ -375,6 +383,7 @@ impl Row {
                 .reticle_size
                 .percent(settings.reticle_size.0),
             Row::Volume => settings_look().volume.percent(settings.volume.0),
+            Row::Ringing => settings_look().volume.percent(settings.ringing.0),
             Row::DebugPanel => settings.debug_panel.label().to_string(),
             Row::PenCamCorner => settings.pen_cam_corner.label().to_string(),
             Row::KillCam => settings.kill_cam.label().to_string(),
@@ -441,6 +450,10 @@ impl Row {
                 let volume = &mut settings.volume.0;
                 *volume = settings_look().volume.stepped(*volume, delta);
             }
+            Row::Ringing => {
+                let ringing = &mut settings.ringing.0;
+                *ringing = settings_look().volume.stepped(*ringing, delta);
+            }
             Row::DebugPanel => {
                 settings.debug_panel = step_in(&DebugPanel::ORDER, settings.debug_panel, delta);
             }
@@ -474,6 +487,7 @@ impl Row {
                     .fraction(settings.reticle_size.0),
             ),
             Row::Volume => Some(settings_look().volume.fraction(settings.volume.0)),
+            Row::Ringing => Some(settings_look().volume.fraction(settings.ringing.0)),
             _ => None,
         }
     }
@@ -496,6 +510,9 @@ impl Row {
             }
             Row::Volume => {
                 settings.volume.0 = settings_look().volume.at_fraction(fraction);
+            }
+            Row::Ringing => {
+                settings.ringing.0 = settings_look().volume.at_fraction(fraction);
             }
             _ => {}
         }
@@ -1788,7 +1805,7 @@ mod tests {
                         Row::FrameCap => usize::from(FrameCap::stops()),
                         Row::UiScale => usize::from(settings_look().ui_scale.stops()),
                         Row::ReticleSize => usize::from(settings_look().reticle_size.stops()),
-                        Row::Volume => usize::from(settings_look().volume.stops()),
+                        Row::Volume | Row::Ringing => usize::from(settings_look().volume.stops()),
                         Row::PenCamCorner => PenCamCorner::ORDER.len(),
                         Row::KillCam => KillCam::ORDER.len(),
                         Row::ReduceMotion => ReduceMotion::ORDER.len(),

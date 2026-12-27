@@ -793,9 +793,7 @@ impl Plugin for ClientPlugin {
         // The pen cam's shooter corner over the player's own hits (view-only; the store it reads
         // is mounted by `GamePlugin`).
         app.add_plugins(damage_cam::pen_cam::game::plugin);
-        // View-layer audio (view-only, ADR-0014 — the server never mounts this): the trigger click,
-        // each weapon's authored report on the fire seam, and the per-tank engine loop. An
-        // unattended run (`windowed_runtime`) silences it.
+        // View only (ADR-0014).
         #[cfg(feature = "audio")]
         app.add_plugins(sfx::plugin);
         // Offline frame-budget sweeps need no server; both client roots mount this recorder.
@@ -887,9 +885,7 @@ impl Plugin for NetClientPlugin {
             // Required `PageEntry` names its visibility declarer.
             settings::plugin(settings::PageEntry::OverlayMenu),
         ));
-        // View-layer audio (see `ClientPlugin`): the trigger click, each weapon's authored report,
-        // and the engine loop on own AND remote tanks — every root carries the public `EngineRpm`,
-        // so one code path. An unattended run (`windowed_runtime`) silences it.
+        // View only (ADR-0014).
         #[cfg(feature = "audio")]
         app.add_plugins(sfx::plugin);
         // The pen cam's shooter corner over the player's own hits (view-only; the store it reads
