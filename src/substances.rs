@@ -8,10 +8,10 @@
 //! (material facts, declared effective behaviour, mechanisms reading them) is
 //! `.agents/scratch/damage-cam-2026-10-08/research/recommendation-solid-shot.md` Part 1.
 //!
-//! THIS IS THE CLASSIFIER, not just a table. [`crate::bake`] asks it about every glTF primitive's
-//! material name: `Ok` means the primitive IS a ballistic volume made of that substance, `Err`
-//! means it is ordinary art. Membership and resistance therefore come from one lookup and cannot
-//! disagree.
+//! The tank sheet says which nodes are volumes; this registry says what a primitive is made of.
+//! [`crate::bake`] asks it about every glTF primitive's material name: `Ok` names a substance, `Err`
+//! means ordinary art. A node that wears a substance and is no volume is decor where its row says
+//! so ([`HardSubstance::decor`]), and refused elsewhere.
 //!
 //! # Three kinds of substance
 //!
@@ -378,6 +378,10 @@ pub struct HardSubstance {
     /// The facts a round's burst block reads where the substance is a burst core too, or `None`.
     /// The walk never reads them.
     pub burst: Option<BurstFacts>,
+    /// Whether a part the sheet declares no volume may wear it: what fenders, stowage and tools are
+    /// made of. Rounds pass through such a part, so a substance that only means armour, a gun or a
+    /// module is not decor.
+    pub decor: bool,
 }
 
 impl HardSubstance {
@@ -429,6 +433,11 @@ impl Substance {
         }
     }
 
+    /// [`HardSubstance::decor`]; a witness and an unworn substance are never decor.
+    pub fn decor(&self) -> bool {
+        self.hard().is_some_and(|hard| hard.decor)
+    }
+
     /// The burst facts its row states, of a hard or an unworn substance; `None` where it states
     /// none, and for a witness, which states nothing.
     pub fn burst(&self) -> Option<BurstFacts> {
@@ -458,7 +467,8 @@ pub enum Matter {
 /// view's visual library (`assets/materials/visuals.ron`), not a number, and carries none; the
 /// reference's resistance is the unit's definition and carries none either.
 /// A hard row's `burst` is optional, absent read as `None`; an unworn row authors it, as it states
-/// nothing else.
+/// nothing else. A hard row without `decor` is not decor, so the bake refuses the part a row forgot
+/// to allow.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 enum SubstanceFile {
@@ -475,6 +485,8 @@ enum SubstanceFile {
         friction: Option<Sourced<f32>>,
         #[serde(default)]
         burst: Option<BurstFile>,
+        #[serde(default)]
+        decor: bool,
     },
     Witness,
     Unworn {
@@ -897,6 +909,7 @@ fn converted(name: &str, file: SubstanceFile) -> Result<(Substance, Option<Strin
             bulk,
             friction,
             burst,
+            decor,
         } => {
             if visual.trim().is_empty() {
                 return Err(format!(
@@ -920,6 +933,7 @@ fn converted(name: &str, file: SubstanceFile) -> Result<(Substance, Option<Strin
                 bulk: bulk.map(|bulk| (*bulk).facts(name)).transpose()?,
                 friction: friction.map(|friction| friction.0),
                 burst: burst.map(BurstFile::facts),
+                decor,
             };
             (Substance::Hard(hard), Some(visual))
         }

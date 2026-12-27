@@ -49,6 +49,7 @@ pub(crate) struct DriveTick {
     /// What the solver's contacts moved into each belt, N s.
     contact_impulse: [f64; 2],
     power_time: f64,
+    burn_time: f64,
     held: [bool; 2],
     locked: bool,
     driving: bool,
@@ -90,6 +91,7 @@ impl DriveTick {
             gear_impulse: [0.0; 2],
             contact_impulse: [0.0; 2],
             power_time: 0.0,
+            burn_time: 0.0,
             held: [true; 2],
             locked: true,
             driving: false,
@@ -146,6 +148,7 @@ impl DriveTick {
             self.held[i] &= report.held[i];
         }
         self.power_time += f64::from(report.power_available) * dt;
+        self.burn_time += f64::from(report.burn) * dt;
         self.locked &= report.locked;
         self.driving |= report.driving;
         self.brakes_slide |= report.brakes_slide;
@@ -235,6 +238,7 @@ impl DriveTick {
         report.forces = self.impulse.map(mean);
         report.gear_forces = self.gear_impulse.map(mean);
         report.power_available = (self.power_time / self.elapsed) as f32;
+        report.burn = (self.burn_time / self.elapsed) as f32;
         report.held = self.held;
         report.locked = self.locked;
         report.driving = self.driving;

@@ -10,7 +10,7 @@ use bevy::time::TimeUpdateStrategy;
 use super::*;
 use crate::ballistics::MarchProbe;
 use crate::construction::fracture::{Bond, FIT_ONLY_PRODUCTS};
-use crate::construction::tests::{column_construction, shipped_house};
+use crate::construction::tests::{column_construction, shipped_house, shipped_kinds};
 use crate::contact_transfer::ContactTransfers;
 use crate::scatter::MapInstance;
 
@@ -295,37 +295,18 @@ fn isolate(app: &mut App, root: Entity, group: &[usize]) {
     });
 }
 
-/// Every construction kind the shipped map admits, by asset.
-fn admitted_kinds() -> Vec<(String, Arc<ConstructionKind>)> {
-    let manifest = crate::map::tests::shipped_manifest();
-    let assets: BTreeSet<_> = manifest
-        .prototypes
-        .values()
-        .filter_map(|prototype| match prototype {
-            crate::map::Prototype::Construction { asset } => Some(asset.clone()),
-            _ => None,
-        })
-        .collect();
-    assets
-        .into_iter()
-        .map(|asset| {
-            let kind = manifest.constructions.get(&asset).unwrap().clone();
-            (asset, kind)
-        })
-        .collect()
-}
-
-/// The game's environment destruction: on every admitted kind, each chunk bears by the grain its
+/// The game's environment destruction: on every shipped kind, each chunk bears by the grain its
 /// element declares, laid along that element's axis, and a chunk of an element that declares
 /// none bears alike every way. The joint law (`fracture::Material::young_toward`) and the seams
 /// (`fracture::Grained`) read no other grain, so a layout that drops or crosses an
 /// element's frame fails here.
 #[test]
-fn admitted_kinds_lay_each_chunks_grain_along_its_elements() {
+fn shipped_kinds_lay_each_chunks_grain_along_its_elements() {
     use crate::construction::fracture::Grain;
     use crate::construction::schema::SurfaceFrame;
     let mut grained = 0;
-    for (asset, kind) in admitted_kinds() {
+    for kind in shipped_kinds() {
+        let asset = &kind.asset.id;
         for (c, material) in kind.layout.materials.iter().enumerate() {
             let element = &kind.asset.elements[usize::from(kind.layout.element_of[c])];
             match (element.surface_frame, material.grain) {
@@ -341,7 +322,7 @@ fn admitted_kinds_lay_each_chunks_grain_along_its_elements() {
             }
         }
     }
-    assert!(grained > 0, "an admitted kind holds grained matter");
+    assert!(grained > 0, "a shipped kind holds grained matter");
 }
 
 /// Spawns prepared departures as the departure boundary does, through one command queue.
@@ -356,17 +337,16 @@ fn spawn_departures(app: &mut App, departures: Vec<PreparedDeparture>) {
 
 /// The game's environment destruction: matter that leaves a structure stays in the world as a
 /// body unless a named law removes it (a crush, the play-area floor). The smallest above-ground
-/// chunk of every admitted kind, and of a fixture far smaller than any, freed alone, is one
+/// chunk of every shipped kind, and of a fixture far smaller than any, freed alone, is one
 /// dynamic piece with centroid-local colliders, and the ledger writes no dust for it. The Driver
 /// and presentation rely on this for all freed matter. Mutants: a size or mass floor on a
 /// released fragment (it goes to dust and no piece owns it); a body's local colliders dropped.
 #[test]
 fn freed_matter_of_any_size_stays_a_body_with_centroid_local_colliders() {
     // Fixture: the unit column scaled to 2 cm cells.
-    let mut kinds = vec![("small_fixture".to_owned(), scaled_column(0.02))];
-    kinds.extend(admitted_kinds());
-    for (asset, kind) in kinds {
-        let kind = &kind;
+    let mut kinds = vec![scaled_column(0.02)];
+    kinds.extend(shipped_kinds().cloned());
+    for kind in &kinds {
         let structure = &kind.structure;
         let Some(chunk) = (0..structure.chunks.len())
             .filter(|&c| !structure.buried(c))
@@ -487,7 +467,8 @@ fn freed_matter_of_any_size_stays_a_body_with_centroid_local_colliders() {
         assert!(
             !(app.world().resource::<Record>().entries.iter())
                 .any(|entry| entry.event == Event::Dust(chunk as u16)),
-            "{asset}: the ledger writes no dust for freed matter"
+            "{}: the ledger writes no dust for freed matter",
+            kind.asset.id
         );
     }
 }
@@ -3809,7 +3790,7 @@ fn a_chunk_freed_in_place_takes_no_energy_from_its_neighbours() {
 }
 
 /// The game's environment destruction separates contact only where two bodies' coplanar faces
-/// meet. On every admitted kind and on a site's footed parts, read from the joints' own geometry
+/// meet. On every shipped kind and on a site's footed parts, read from the joints' own geometry
 /// rather than the code that picks faces: each contact hull is its chunk's half-spaces with the
 /// faces at its joints set back `LOOSE_GAP_M`, a seam foot's on its part's cut, so two chunks
 /// freed in place stand at least twice that apart, and no other face moves. Fixture: the footed
@@ -3818,7 +3799,7 @@ fn a_chunk_freed_in_place_takes_no_energy_from_its_neighbours() {
 /// flush and fails; a proportional inset moves farther faces by more and fails.
 #[test]
 fn contact_hulls_set_back_only_joint_faces_by_the_contact_gap() {
-    for (_, kind) in admitted_kinds() {
+    for kind in shipped_kinds() {
         // The kind's hulls are its chunks' whole, as baked.
         let structure = &kind.layout.structure(&kind.asset);
         for (c, block) in kind.layout.blocks.iter().enumerate() {

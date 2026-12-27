@@ -326,7 +326,8 @@ impl TryFrom<InstanceFields> for ParsedInstance {
     }
 }
 
-/// Admit the identity space once; every peer numbers the same id-sorted placements.
+/// Admit the identity space once: an id names one placement, and every peer numbers the same
+/// id-sorted placements.
 fn deserialize_instances<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<InstanceRecord>, D::Error> {
@@ -340,6 +341,12 @@ fn deserialize_instances<'de, D: serde::Deserializer<'de>>(
         )));
     }
     records.sort_by(|a, b| a.id.cmp(&b.id));
+    if let Some(twins) = records.windows(2).find(|pair| pair[0].id == pair[1].id) {
+        return Err(D::Error::custom(format!(
+            "field instances[{}].id names more than one placement — give each placement an id of its own",
+            twins[0].id
+        )));
+    }
     Ok(records
         .into_iter()
         .zip(0..=u16::MAX)
@@ -1408,6 +1415,27 @@ pub(crate) mod tests {
                 }));
         });
         fixture.refuses(&["level.json", "field instances", "reduce to at most 65536"]);
+    }
+
+    /// The levers find a placement by the first match of its id, so a twin would silently never be
+    /// the one hit. Mutant: the comparison dropped, or made in the file's order, where these twins
+    /// stand apart.
+    #[test]
+    fn two_placements_with_one_id_are_refused_by_load_and_digest() {
+        let fixture = MapFixture::new();
+        std::fs::write(prototypes_path(&fixture.0), HOUSE_LIBRARY).unwrap();
+        // Fixture: three houses clear of one another.
+        let records = [("twin", -5), ("other", 0), ("twin", 5)].map(|(id, x)| {
+            serde_json::json!({
+                "prototype":"house", "id":id, "translation":[x,0,0], "rotation":[0,0,0,1]
+            })
+        });
+        fixture.edit_level(|level| level["instances"] = serde_json::json!(records));
+        fixture.refuses(&[
+            "level.json",
+            "field instances[twin].id",
+            "give each placement an id of its own",
+        ]);
     }
 
     pub(crate) fn fixture_records(value: serde_json::Value) -> Vec<InstanceRecord> {

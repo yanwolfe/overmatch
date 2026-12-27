@@ -1421,6 +1421,40 @@ fn contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistanc
     }
 }
 
+/// Every player tells a tank that pulls from one that coasts by its engine, and hears it from what
+/// the tick publishes: more than at rest under a full pedal, and nothing while the tank still rolls
+/// with the pedal up. Mutants: a burn published as none, or without the pedal's share of it.
+#[test]
+fn a_tank_is_heard_to_pull_and_to_coast() {
+    use crate::track::sim::EngineRun;
+
+    let mut app = booted_driving_grid(driving_plane(0.0));
+    start_fixed_clock(&mut app);
+    app.update();
+    let tank = app
+        .world_mut()
+        .query_filtered::<Entity, (With<Tank>, With<Controlled>)>()
+        .single(app.world())
+        .expect("one controlled tank");
+    // Fixture: seconds for each command to have its way.
+    let mut burns = |throttle: f32, seconds: usize| -> Vec<f32> {
+        (0..seconds * FIXED_TICKS_PER_SECOND)
+            .map(|_| {
+                drive_tick(&mut app, tank, throttle, 0.0);
+                let run = app.world().get::<EngineRun>(tank);
+                run.expect("a tank publishes its engine").burn()
+            })
+            .collect()
+    };
+    let at_rest = *burns(0.0, 4).last().unwrap();
+    let pulls = burns(1.0, 4).into_iter().fold(0.0, f32::max);
+    let coasts = burns(0.0, 1).into_iter().fold(1.0, f32::min);
+    assert!(
+        pulls > 0.9 && pulls > at_rest && at_rest > 0.0 && coasts == 0.0,
+        "{at_rest} at rest, {pulls} pulling, {coasts} coasting"
+    );
+}
+
 /// The game's damage model: a parked tank's drivetrain keeps stepping while its hull rests. With
 /// its engine's HP pool emptied the crank runs down to a stall (its clutch springing in may slide
 /// the parked brakes and wake the hull); the crew's repair refills the pool while the hull rests,
@@ -1433,7 +1467,7 @@ fn a_tank_repaired_at_rest_catches_its_idle_and_its_powered_traverse() {
     use crate::ballistics::ComponentHealth;
     use crate::damage::{FunctionRole, VolumeOf};
     use crate::tank::{ServoIndex, ServoRole, ServoState, TankRoot, TankServos};
-    use crate::track::sim::{EngineRpm, TankTransmission};
+    use crate::track::sim::{EngineRun, TankTransmission};
     use avian3d::prelude::Sleeping;
 
     fn resting(app: &App, tank: Entity) -> bool {
@@ -1448,25 +1482,26 @@ fn a_tank_repaired_at_rest_catches_its_idle_and_its_powered_traverse() {
         }
         panic!("a parked tank with no demand must come to rest");
     }
-    fn rpm(app: &App, tank: Entity) -> u16 {
+    fn rpm(app: &App, tank: Entity) -> f32 {
         app.world()
-            .get::<EngineRpm>(tank)
-            .expect("tank has an rpm")
-            .0
+            .get::<EngineRun>(tank)
+            .expect("a tank publishes its engine")
+            .rpm()
     }
     // The crank reaches `target` rpm with the hull resting at every tick on the way, and each
     // tick publishes the crank that tick completed (engine sound and powered servos read it).
-    fn resting_until_rpm(app: &mut App, tank: Entity, target: u16, why: &str) {
+    fn resting_until_rpm(app: &mut App, tank: Entity, target: f32, why: &str) {
         for _ in 0..8 * FIXED_TICKS_PER_SECOND {
             assert!(resting(app, tank), "{why}: the hull woke");
-            let crank = EngineRpm::of(
+            let crank = EngineRun::of(
                 app.world()
                     .get::<TankTransmission>(tank)
                     .expect("tank has a transmission"),
+                0.0,
             );
             assert_eq!(
                 rpm(app, tank),
-                crank.0,
+                crank.rpm(),
                 "{why}: the public rpm lags the resting crank"
             );
             if rpm(app, tank) == target {
@@ -1557,7 +1592,7 @@ fn a_tank_repaired_at_rest_catches_its_idle_and_its_powered_traverse() {
 
     rest(&mut app, tank);
     let idle = rpm(&app, tank);
-    assert!(idle > 0, "a parked tank's crank idles");
+    assert!(idle > 0.0, "a parked tank's crank idles");
     let running = traverses(&mut app, tank, &slots);
     rest(&mut app, tank);
 
@@ -1569,7 +1604,7 @@ fn a_tank_repaired_at_rest_catches_its_idle_and_its_powered_traverse() {
     }
     let stalls = (0..8 * FIXED_TICKS_PER_SECOND).any(|_| {
         drive_tick(&mut app, tank, 0.0, 0.0);
-        rpm(&app, tank) == 0
+        rpm(&app, tank) == 0.0
     });
     assert!(stalls, "an engine out of action stalls its crank");
     rest(&mut app, tank);

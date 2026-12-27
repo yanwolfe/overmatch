@@ -53,7 +53,7 @@ impl NetTankStatus {
 
 /// Immutable policy attached at tank spawn. It exposes the replicated internal snapshots
 /// (`NetCrew`, `WeaponGate`, `WeaponFuzes`, `TankTransmission`, `DriveSignal`) only to `owner`;
-/// what every client needs of the drivetrain rides public `EngineRpm` and `TrackDrive`.
+/// what every client needs of the drivetrain rides public `EngineRun` and `TrackDrive`.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 #[component(immutable)]
 pub(super) struct CombatDisclosure {
@@ -163,7 +163,7 @@ mod tests {
         use bevy_replicon::prelude::{AppRuleExt, Replicated, RepliconPlugins, ServerPlugin};
         use bevy_replicon::test_app::{ServerTestAppExt, TestClientEntity};
 
-        use crate::track::sim::EngineRpm;
+        use crate::track::sim::EngineRun;
 
         let mut server = App::new();
         let mut owner = App::new();
@@ -178,7 +178,7 @@ mod tests {
             .replicate::<DriveSignal>()
             .replicate::<NetCrew>()
             .replicate::<RespawnState>()
-            .replicate::<EngineRpm>();
+            .replicate::<EngineRun>();
         }
         server.add_visibility_filter::<CombatDisclosure>();
         for app in [&mut server, &mut owner, &mut other] {
@@ -211,7 +211,7 @@ mod tests {
             CombatDisclosure::owner(owner_link),
             transmission,
             signal,
-            EngineRpm(712),
+            EngineRun::at_rpm(712),
         ));
         server.update();
         for client in [&mut owner, &mut other] {
@@ -224,7 +224,7 @@ mod tests {
             let mut query = world.query_filtered::<(
                 Option<&TankTransmission>,
                 Option<&DriveSignal>,
-                Option<&EngineRpm>,
+                Option<&EngineRun>,
                 Option<&NetCrew>,
             ), With<Remote>>();
             let rows: Vec<_> = query
@@ -246,14 +246,14 @@ mod tests {
             (
                 Some(transmission),
                 Some(signal),
-                Some(EngineRpm(712)),
+                Some(EngineRun::at_rpm(712)),
                 Some(repair_snapshot)
             ),
             "the owner receives the transmission, the drive signal and the public rpm"
         );
         assert_eq!(
             received(&mut other),
-            (None, None, Some(EngineRpm(712)), None),
+            (None, None, Some(EngineRun::at_rpm(712)), None),
             "another client receives the public rpm, never the transmission or the drive signal"
         );
         assert_eq!(

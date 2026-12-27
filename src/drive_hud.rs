@@ -413,7 +413,7 @@ mod tests {
                 omega_e: rpm * crate::track::transmission::RPM_TO_RAD,
                 ..TransmissionState::from_spec(tp)
             };
-            let public = crate::track::sim::EngineRpm::of(&TankTransmission(state));
+            let public = crate::track::sim::EngineRun::of(&TankTransmission(state), 0.0);
             let operating = crate::track::transmission::readout(&state, tp);
             let row = standard_drive_row(&state, &operating, 0.0);
             assert_eq!(public.rpm(), operating.rpm.abs());

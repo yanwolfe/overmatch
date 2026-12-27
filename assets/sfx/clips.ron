@@ -5,8 +5,8 @@
 // Sonniss: a file of the GDC bundles, https://sonniss.com/gdc-bundle-license/ (free in a finished game, never passed on
 // as sounds, never used to train AI). CC0: public domain, freesound.org by number. Own: computed by us.
 (
-    commit: "c621e04775a36316a6e1cbe2740c9010e1668002",
-    sha256: "4709dadced665cd1fc582f3341a3467934e27465131d911924bbf080cdf1e6a2",
+    commit: "85cad437d94a0a13d6d3fcc84ced7ac143a24f1e",
+    sha256: "dddee251fbde9262e87a1ff8018d46aae6defd7bfe116c2daff2919c32aa15a3",
     clips: (
         // The switch under the player's finger.
         click: (file: "click", takes: 1, from: [
@@ -96,6 +96,31 @@
         passing: (file: "pcrk", takes: 5, from: [
             CC0(817032),
             Own,
+        ]),
+        // Loops of a running engine, from the slowest to the fastest, heard outside and inside. Its notes are on the left, its breath
+        // on the right; `engines.ron` says what each turned at.
+        petrol_outside: (file: "petrolOut", takes: 5, from: [
+            Sonniss("panzer_iv_t10_ext_start_idle_steady_blips_main"),
+            Sonniss("tiger_ii_t12_onbrd_start_drive_gearshifts_stop_off_engine_RE20"),
+        ]),
+        petrol_inside: (file: "petrolIn", takes: 4, from: [
+            Sonniss("panzer_iii_t15_onbrd_idle_revs_blips_interior"),
+            Sonniss("stug_40_t12_onbrd_start_idle_revs_interior"),
+            Sonniss("tiger_ii_t12_onbrd_start_drive_gearshifts_stop_off_engine_RE20"),
+        ]),
+        diesel_outside: (file: "dieselOut", takes: 4, from: [
+            Sonniss("Chieftain_t9_Onbrd_Idle_Steady_Exhaust_Mix"),
+            Sonniss("T-34_t2_onboard_startup_driving_idle_int"),
+            Sonniss("TAJ_-_Tank_Driving_and_Stopping,_Revving,_Close_To_Far_MS_Stereo_"),
+        ]),
+        diesel_inside: (file: "dieselIn", takes: 3, from: [
+            Sonniss("T-34_t2_onboard_startup_driving_idle_int"),
+        ]),
+        // The gearbox taking up the load.
+        gear_change: (file: "gear", takes: 3, from: [
+            Sonniss("SKOT_t23_Var_SFX_Tail_Door_Close_MKH8060"),
+            Sonniss("tiger_ii_t29_var_sfx_hatch_close_slam_and_open_tracking_MKH60"),
+            CC0(407325),
         ]),
     ),
 )
