@@ -29,10 +29,9 @@
 //! # The ground's look
 //!
 //! Every pack repeats at its authored size, a few metres, and that grid is visible across a map. Over
-//! the BLENDED packs the shader therefore lays patches of noise and, by what a pack is
-//! ([`crate::terrain_surface::Pattern`]), straw ([`straw`]) or furrows; and then what the weather left there
-//! ([`GroundWeather`]): damp, pools and the last snow. All of it is looks, one for every map ([`look`]);
-//! its laws are the shader's.
+//! the BLENDED packs the shader therefore lays patches of noise and, by what a pack is, straw ([`straw`]) or
+//! furrows; and then what the weather left there: damp, pools and the last snow ([`look`]). Its laws are the
+//! shader's.
 //!
 //! # Track prints
 //!
@@ -56,6 +55,7 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 
+use crate::checked::Span;
 use crate::ground_types::{GroundTypes, PrintResponse};
 use crate::map::MapManifest;
 use crate::render_policy::VisualScope;
@@ -467,61 +467,67 @@ pub(crate) fn set_weather(
 fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &GroundLook) {
     let lane = |of: &dyn Fn(&Pack) -> f32| Vec4::from_array(surface.packs().map(of));
     let wearing = |pattern: Pattern| lane(&|pack| f32::from(u8::from(pack.pattern == pattern)));
-    let rgb = |[r, g, b]: [f32; 3], w: f32| Vec4::new(r, g, b, w);
-    let pair = |[start, whole]: [f32; 2], [z, w]: [f32; 2]| Vec4::new(start, whole, z, w);
-    let sines = |degrees: [f32; 2]| degrees.map(|slope| slope.to_radians().sin());
+    let pair = |Span { low, high, .. }: Span, [z, w]: [f32; 2]| Vec4::new(low, high, z, w);
 
     let patterns = &look.patterns;
     let (patches, furrows) = (&patterns.patches, &patterns.furrows);
     params.patches = Vec4::new(
-        1.0 / patches.wide_m.0,
-        1.0 / patches.narrow_m.0,
-        1.0 / patches.small_m.0,
-        1.0 / look.snow.fray_m.0,
+        1.0 / patches.wide_m.0.0,
+        1.0 / patches.narrow_m.0.0,
+        1.0 / patches.small_m.0.0,
+        1.0 / look.snow.fray_m.0.0,
     );
-    params.wide_tint = rgb(patches.wide_gain.0, patches.narrow_gain.0);
-    params.pattern = pair(patterns.share.0, [patterns.tone_crevices.0, 0.0]);
+    params.wide_tint =
+        Vec3::from_array(patches.wide_gain.0.map(|gain| gain.0)).extend(patches.narrow_gain.0.0);
+    params.pattern = pair(patterns.share.0, [patterns.tone_crevices.0.0, 0.0]);
     params.ploughed = wearing(Pattern::Furrows);
     params.tufted = wearing(Pattern::Tufts);
     params.toned = params.tufted + wearing(Pattern::Toned);
     params.furrow = Vec4::new(
-        1.0 / furrows.every_m.0,
-        furrows.dark.0,
-        furrows.slope.0,
-        furrows.bend.0,
+        1.0 / furrows.every_m.0.0,
+        furrows.dark.0.0,
+        furrows.slope.0.0,
+        furrows.bend.0.0,
     );
 
     let water = &look.water;
     params.damp_albedo = lane(&|pack| pack.damp_albedo);
-    params.wet = Vec4::new(water.track_gain.0, water.damp_roughness.0, 0.0, 0.0);
+    params.wet = Vec4::new(water.track_gain.0.0, water.damp_roughness.0.0, 0.0, 0.0);
     params.wet_low = Vec4::new(
-        water.narrow_gain.0,
-        water.small_gain.0,
-        water.crevice_gain.0,
+        water.narrow_gain.0.0,
+        water.small_gain.0.0,
+        water.crevice_gain.0.0,
         0.0,
     );
-    params.runoff = pair(sines(water.runs_off_deg.0), sines(water.pools_level_deg.0));
-    params.pool = rgb(water.pool_albedo.0, water.pool_roughness.0);
+    let (damp, pools) = (water.runs_off_deg.0, water.pools_level_deg.0);
+    params.runoff = Vec4::new(damp.low, damp.high, pools.low, pools.high)
+        .map(|degrees| degrees.to_radians().sin());
+    params.pool = water.pool_albedo.0.0.extend(water.pool_roughness.0.0);
     params.pool_fill = pair(
         water.pools_from.0,
-        [look.soil_reflectance.0, water.reflectance.0],
+        [look.soil_reflectance.0.0, water.reflectance.0.0],
     );
 
     let snow = &look.snow;
-    params.snow = rgb(snow.albedo.0, snow.roughness.0);
+    params.snow = snow.albedo.0.0.extend(snow.roughness.0.0);
     params.snow_keeps = Vec4::new(
-        snow.north.0,
-        snow.hollows.0,
-        snow.troughs.0,
-        snow.crevices.0,
+        snow.north.0.0,
+        snow.hollows.0.0,
+        snow.troughs.0.0,
+        snow.crevices.0.0,
     );
-    params.snow_patches = Vec4::new(snow.wide.0, snow.narrow.0, -snow.small.0, snow.fray.0);
-    params.snow_edge = pair([snow.edge.0, snow.buries.0], [0.0; 2]);
+    params.snow_patches = Vec4::new(
+        snow.wide.0.0,
+        snow.narrow.0.0,
+        -snow.small.0.0,
+        snow.fray.0.0,
+    );
+    params.snow_edge = Vec4::new(snow.edge.0.0, snow.buries.0.0, 0.0, 0.0);
 }
 
 /// How strongly standing water mirrors, as a `StandardMaterial` takes it ([`look::Water::reflectance`]).
 pub(crate) fn water_reflectance() -> f32 {
-    GroundLook::shipped().water.reflectance.0
+    GroundLook::shipped().water.reflectance.0.0
 }
 
 /// The material's parameters for the map being drawn: each pack's UV scale and tint and the blend law from

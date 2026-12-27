@@ -50,7 +50,7 @@ impl From<(Positive, Positive)> for Positives {
     }
 }
 
-#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(try_from = "(f32, f32)")]
 pub(crate) struct Span {
     pub(crate) low: f32,
@@ -72,7 +72,7 @@ impl TryFrom<(f32, f32)> for Span {
     }
 }
 
-/// An albedo, linear Rec.709: the share of the light that comes back, a channel each.
+/// An albedo, linear Rec.709, or what is left of one: a share of the light, a channel each.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(from = "(Share, Share, Share)")]
 pub(crate) struct Albedo(pub(crate) Vec3, ());

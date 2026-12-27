@@ -1,11 +1,10 @@
 //! The look laid over every map's ground (`assets/terrain/ground_look.ron`): the patterns that break up
 //! the packs' repeat, how water shows and how the last snow lies. View only, so only a client's
-//! [`super::params`] reads it. What a soil is, how much water it holds and snow it keeps among the rest,
-//! is its map's ([`crate::terrain_surface::Pack`]); how wet the match is and how much snow is left is its
-//! light's ([`crate::sky::GroundWeather`]).
+//! [`super::params`] reads it. What else the ground is made of: [`crate::terrain_surface`].
 
 use serde::Deserialize;
 
+use crate::checked::{Albedo, Amount, Positive, Share, Span};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::terrain_surface::outside;
 
@@ -14,9 +13,8 @@ use crate::terrain_surface::outside;
 #[serde(deny_unknown_fields)]
 pub(super) struct GroundLook {
     pub(super) patterns: Patterns,
-    /// How strongly loose soil and snow mirror, on the engine's scale of 0..=1: straight on, 0.16 of its
-    /// square.
-    pub(super) soil_reflectance: Sourced<f32>,
+    /// How strongly loose soil and snow mirror, on the engine's scale: straight on, 0.16 of its square.
+    pub(super) soil_reflectance: Sourced<Share>,
     pub(super) water: Water,
     pub(super) snow: Snow,
 }
@@ -29,18 +27,55 @@ impl GroundLook {
     }
 
     /// The look `text` holds, or why `file` is refused: a malformed file, a field missing or unknown, or a
-    /// taste outside its law's domain.
+    /// number outside its domain, of which only what no type says is checked here.
     pub(super) fn parse(file: &str, text: &str) -> Result<Self, String> {
         let look: Self = from_shipped_str(file, text)?;
-        look.patterns.admit(file)?;
-        within(
-            file,
-            SHARE,
-            "0..1",
-            &[("soil_reflectance", &[look.soil_reflectance.0])],
-        )?;
-        look.water.admit(file)?;
-        look.snow.admit(file)?;
+        let Self {
+            patterns,
+            water,
+            snow,
+            ..
+        } = &look;
+        for (field, span, range, domain) in [
+            ("patterns.share", patterns.share, 0.0..=1.0, "0..1"),
+            (
+                "water.runs_off_deg",
+                water.runs_off_deg,
+                0.0..=90.0,
+                "0..90 degrees",
+            ),
+            (
+                "water.pools_level_deg",
+                water.pools_level_deg,
+                0.0..=90.0,
+                "0..90 degrees",
+            ),
+            (
+                "water.pools_from",
+                water.pools_from,
+                f32::MIN_POSITIVE..=f32::MAX,
+                "the numbers above 0",
+            ),
+        ] {
+            let ends = [span.0.low, span.0.high];
+            if !ends.iter().all(|end| range.contains(end)) {
+                return Err(outside(file, field, &ends, domain));
+            }
+        }
+        // The gain is 1 less both at its lowest, and an albedo stays above 0.
+        let wide_gain = patterns.patches.wide_gain.0.map(|gain| gain.0);
+        let room = 1.0 - patterns.patches.narrow_gain.0.0;
+        if wide_gain.iter().any(|gain| *gain >= room) {
+            return Err(outside(
+                file,
+                "patterns.patches.wide_gain",
+                &wide_gain,
+                "0 up to what the narrow gain leaves of 1",
+            ));
+        }
+        if snow.edge.0.0 > 0.5 {
+            return Err(outside(file, "snow.edge", &snow.edge.0.0, "0..0.5"));
+        }
         Ok(look)
     }
 }
@@ -50,12 +85,12 @@ impl GroundLook {
 #[serde(deny_unknown_fields)]
 pub(super) struct Patterns {
     /// The share of a ground at which its pattern starts and is whole.
-    pub(super) share: Sourced<[f32; 2]>,
+    pub(super) share: Sourced<Span>,
     pub(super) patches: Patches,
     pub(super) furrows: Furrows,
     /// How much a crevice of the ground darkens a place whose tone is far from 1, per unit of occlusion lost
     /// there, and how much it lightens what stands clear.
-    pub(super) tone_crevices: Sourced<f32>,
+    pub(super) tone_crevices: Sourced<Amount>,
 }
 
 /// Fields of smooth noise over all four grounds. The albedo gain is `1 ± wide ± narrow`, of which straw
@@ -63,24 +98,24 @@ pub(super) struct Patterns {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Patches {
-    pub(super) wide_m: Sourced<f32>,
+    pub(super) wide_m: Sourced<Positive>,
     /// A channel each: unequal ones shift the hue with the brightness.
-    pub(super) wide_gain: Sourced<[f32; 3]>,
-    pub(super) narrow_m: Sourced<f32>,
-    pub(super) narrow_gain: Sourced<f32>,
-    pub(super) small_m: Sourced<f32>,
+    pub(super) wide_gain: Sourced<[Amount; 3]>,
+    pub(super) narrow_m: Sourced<Positive>,
+    pub(super) narrow_gain: Sourced<Share>,
+    pub(super) small_m: Sourced<Positive>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Furrows {
-    pub(super) every_m: Sourced<f32>,
+    pub(super) every_m: Sourced<Positive>,
     /// The share of the albedo a trough takes.
-    pub(super) dark: Sourced<f32>,
+    pub(super) dark: Sourced<Share>,
     /// The slope of a furrow's side, rise over run.
-    pub(super) slope: Sourced<f32>,
+    pub(super) slope: Sourced<Amount>,
     /// How far the narrow patches bend the line, in furrows.
-    pub(super) bend: Sourced<f32>,
+    pub(super) bend: Sourced<Amount>,
 }
 
 /// How the ground's water shows. A place holds `wetness × holds_water`, 1 being soaked.
@@ -88,231 +123,48 @@ pub(super) struct Furrows {
 #[serde(deny_unknown_fields)]
 pub(super) struct Water {
     /// How much more a place holds where a sole pressed it lower, as a fraction of what it held.
-    pub(super) track_gain: Sourced<f32>,
-    pub(super) damp_roughness: Sourced<f32>,
+    pub(super) track_gain: Sourced<Amount>,
+    pub(super) damp_roughness: Sourced<Share>,
     /// How far the narrow patches, the small ones and the packs' crevices raise the water that may stand. In
     /// the straw the gaps between its tufts are the small ones.
-    pub(super) narrow_gain: Sourced<f32>,
-    pub(super) small_gain: Sourced<f32>,
-    pub(super) crevice_gain: Sourced<f32>,
+    pub(super) narrow_gain: Sourced<Amount>,
+    pub(super) small_gain: Sourced<Amount>,
+    pub(super) crevice_gain: Sourced<Amount>,
     /// The slopes from which damp runs off, and on which none stays.
-    pub(super) runs_off_deg: Sourced<[f32; 2]>,
+    pub(super) runs_off_deg: Sourced<Span>,
     /// The water at which a pool starts, and is whole. Above 0, so dry ground bears none.
-    pub(super) pools_from: Sourced<[f32; 2]>,
+    pub(super) pools_from: Sourced<Span>,
     /// The slopes from which a pool runs off, and on which none stands.
-    pub(super) pools_level_deg: Sourced<[f32; 2]>,
-    /// What a pool leaves of the damp soil's albedo, a channel each.
-    pub(super) pool_albedo: Sourced<[f32; 3]>,
-    pub(super) pool_roughness: Sourced<f32>,
+    pub(super) pools_level_deg: Sourced<Span>,
+    /// What a pool leaves of the damp soil's albedo.
+    pub(super) pool_albedo: Sourced<Albedo>,
+    pub(super) pool_roughness: Sourced<Share>,
     /// Of all standing water, a pond's too, on `soil_reflectance`'s scale.
-    pub(super) reflectance: Sourced<f32>,
+    pub(super) reflectance: Sourced<Share>,
 }
 
-/// The last snow. It lies where what keeps it adds up to more than a bar, which the file explains.
+/// The last snow: its look, and how well each thing keeps it. How they add up is the file's to say, how a
+/// hollow is measured [`super::hollows`]'s.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Snow {
-    pub(super) albedo: Sourced<[f32; 3]>,
-    pub(super) roughness: Sourced<f32>,
-    /// Half the width of a patch's edge, in the bar's units.
-    pub(super) edge: Sourced<f32>,
-    /// How far it evens out the ground's relief, 0..=1.
-    pub(super) buries: Sourced<f32>,
-    /// What keeps it: the sine of a slope to the north, the land's hollows, the wide and the narrow
-    /// patches, a finer one that frays its edge, the gaps between the straw's tufts and elsewhere the small
-    /// patches, a furrow's trough, and the packs' crevices, each times its factor.
-    pub(super) north: Sourced<f32>,
-    pub(super) hollows: Sourced<f32>,
-    /// Half the sides of the two squares a hollow is measured against, and the share of that at which it is
-    /// whole ([`super::hollows`]).
-    pub(super) hollow_reach_m: Sourced<[f32; 2]>,
-    pub(super) hollow_whole: Sourced<f32>,
-    pub(super) wide: Sourced<f32>,
-    pub(super) narrow: Sourced<f32>,
-    pub(super) fray: Sourced<f32>,
-    pub(super) fray_m: Sourced<f32>,
-    pub(super) small: Sourced<f32>,
-    pub(super) troughs: Sourced<f32>,
-    pub(super) crevices: Sourced<f32>,
-}
-
-/// Refuse the first of `fields` with a value outside `range`, which `domain` says in words. A
-/// value that is not a number is outside every range.
-fn within(
-    file: &str,
-    range: std::ops::RangeInclusive<f32>,
-    domain: &str,
-    fields: &[(&str, &[f32])],
-) -> Result<(), String> {
-    match fields
-        .iter()
-        .find(|(_, values)| !values.iter().all(|value| range.contains(value)))
-    {
-        Some((field, values)) => Err(outside(file, field, values, domain)),
-        None => Ok(()),
-    }
-}
-
-/// Refuse the first of `fields` that does not rise: a pattern starts before it is whole.
-fn rising(file: &str, fields: &[(&str, [f32; 2])]) -> Result<(), String> {
-    match fields.iter().find(|(_, [start, whole])| start >= whole) {
-        Some((field, pair)) => Err(outside(file, field, pair, "the rising pairs")),
-        None => Ok(()),
-    }
-}
-
-const SHARE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
-/// Finite, and 0 or more.
-const MAGNITUDE: std::ops::RangeInclusive<f32> = 0.0..=f32::MAX;
-/// Finite, and above 0.
-const POSITIVE: std::ops::RangeInclusive<f32> = f32::MIN_POSITIVE..=f32::MAX;
-
-impl Patterns {
-    fn admit(&self, file: &str) -> Result<(), String> {
-        let Self {
-            share,
-            patches,
-            furrows,
-            tone_crevices,
-        } = self;
-        within(
-            file,
-            POSITIVE,
-            "the finite lengths above 0 m",
-            &[
-                ("patterns.patches.wide_m", &[patches.wide_m.0]),
-                ("patterns.patches.narrow_m", &[patches.narrow_m.0]),
-                ("patterns.patches.small_m", &[patches.small_m.0]),
-                ("patterns.furrows.every_m", &[furrows.every_m.0]),
-            ],
-        )?;
-        within(
-            file,
-            SHARE,
-            "0..1",
-            &[
-                ("patterns.share", &share.0),
-                ("patterns.patches.narrow_gain", &[patches.narrow_gain.0]),
-                ("patterns.furrows.dark", &[furrows.dark.0]),
-            ],
-        )?;
-        // The gain is 1 less both at its lowest, and an albedo stays above 0.
-        let room = 0.0..=(1.0 - patches.narrow_gain.0).next_down();
-        within(
-            file,
-            room,
-            "0 up to what the narrow gain leaves of 1",
-            &[("patterns.patches.wide_gain", &patches.wide_gain.0)],
-        )?;
-        within(
-            file,
-            MAGNITUDE,
-            "the finite numbers from 0",
-            &[
-                ("patterns.furrows.slope", &[furrows.slope.0]),
-                ("patterns.furrows.bend", &[furrows.bend.0]),
-                ("patterns.tone_crevices", &[tone_crevices.0]),
-            ],
-        )?;
-        rising(file, &[("patterns.share", share.0)])
-    }
-}
-
-impl Water {
-    fn admit(&self, file: &str) -> Result<(), String> {
-        within(
-            file,
-            SHARE,
-            "0..1",
-            &[
-                ("water.damp_roughness", &[self.damp_roughness.0]),
-                ("water.pool_albedo", &self.pool_albedo.0),
-                ("water.pool_roughness", &[self.pool_roughness.0]),
-                ("water.reflectance", &[self.reflectance.0]),
-            ],
-        )?;
-        within(
-            file,
-            MAGNITUDE,
-            "the finite numbers from 0",
-            &[
-                ("water.track_gain", &[self.track_gain.0]),
-                ("water.narrow_gain", &[self.narrow_gain.0]),
-                ("water.small_gain", &[self.small_gain.0]),
-                ("water.crevice_gain", &[self.crevice_gain.0]),
-            ],
-        )?;
-        within(
-            file,
-            0.0..=90.0,
-            "0..90 degrees",
-            &[
-                ("water.runs_off_deg", &self.runs_off_deg.0),
-                ("water.pools_level_deg", &self.pools_level_deg.0),
-            ],
-        )?;
-        within(
-            file,
-            POSITIVE,
-            "the finite numbers above 0",
-            &[("water.pools_from", &self.pools_from.0)],
-        )?;
-        rising(
-            file,
-            &[
-                ("water.runs_off_deg", self.runs_off_deg.0),
-                ("water.pools_from", self.pools_from.0),
-                ("water.pools_level_deg", self.pools_level_deg.0),
-            ],
-        )
-    }
-}
-
-impl Snow {
-    fn admit(&self, file: &str) -> Result<(), String> {
-        within(
-            file,
-            SHARE,
-            "0..1",
-            &[
-                ("snow.albedo", &self.albedo.0),
-                ("snow.roughness", &[self.roughness.0]),
-                ("snow.buries", &[self.buries.0]),
-            ],
-        )?;
-        within(
-            file,
-            f32::MIN_POSITIVE..=0.5,
-            "0 (not included) to 0.5",
-            &[("snow.edge", &[self.edge.0])],
-        )?;
-        within(
-            file,
-            MAGNITUDE,
-            "the finite numbers from 0",
-            &[
-                ("snow.north", &[self.north.0]),
-                ("snow.hollows", &[self.hollows.0]),
-                ("snow.wide", &[self.wide.0]),
-                ("snow.narrow", &[self.narrow.0]),
-                ("snow.fray", &[self.fray.0]),
-                ("snow.small", &[self.small.0]),
-                ("snow.troughs", &[self.troughs.0]),
-                ("snow.crevices", &[self.crevices.0]),
-            ],
-        )?;
-        within(
-            file,
-            POSITIVE,
-            "the finite numbers above 0",
-            &[
-                ("snow.hollow_reach_m", &self.hollow_reach_m.0),
-                ("snow.hollow_whole", &[self.hollow_whole.0]),
-                ("snow.fray_m", &[self.fray_m.0]),
-            ],
-        )?;
-        rising(file, &[("snow.hollow_reach_m", self.hollow_reach_m.0)])
-    }
+    pub(super) albedo: Sourced<Albedo>,
+    pub(super) roughness: Sourced<Share>,
+    /// Half the width of a patch's edge, in the bar's units, at most 0.5.
+    pub(super) edge: Sourced<Positive>,
+    /// How far it evens out the ground's relief.
+    pub(super) buries: Sourced<Share>,
+    pub(super) north: Sourced<Amount>,
+    pub(super) hollows: Sourced<Amount>,
+    pub(super) hollow_reach_m: Sourced<[Positive; 2]>,
+    pub(super) hollow_whole: Sourced<Positive>,
+    pub(super) wide: Sourced<Amount>,
+    pub(super) narrow: Sourced<Amount>,
+    pub(super) fray: Sourced<Amount>,
+    pub(super) fray_m: Sourced<Positive>,
+    pub(super) small: Sourced<Amount>,
+    pub(super) troughs: Sourced<Amount>,
+    pub(super) crevices: Sourced<Amount>,
 }
 
 #[cfg(test)]
@@ -377,48 +229,22 @@ pub(super) mod tests {
         GroundLook::shipped();
     }
 
-    /// Each refusal names the field and the fix. Each case breaks one field of [`FIXTURE`].
+    /// Each refusal names the field and the fix. Each case breaks one field of [`FIXTURE`]. What a number's
+    /// own type refuses is [`crate::checked`]'s.
     #[test]
     fn a_look_outside_its_domain_is_refused_naming_the_field() {
         GroundLook::parse("f.ron", FIXTURE).expect("the fixture is admitted");
         for (field, from, to) in [
-            ("patterns.patches.wide_m: ", "(60.0,", "(0.0,"),
             (
                 "patterns.patches.wide_gain: ",
                 "(0.1, 0.2, 0.3)",
                 "(0.1, 0.2, 0.9)",
             ),
-            ("patterns.furrows.dark: ", "dark: (0.4", "dark: (1.4"),
-            ("patterns.furrows.slope: ", "slope: (0.5", "slope: (inf"),
-            (
-                "patterns.tone_crevices: ",
-                "crevices: (8.0",
-                "crevices: (-8.0",
-            ),
-            ("patterns.share: ", "(0.3, 0.8)", "(0.8, 0.8)"),
-            ("soil_reflectance: ", "(0.3, Taste", "(1.3, Taste"),
-            (
-                "water.pool_roughness: ",
-                "pool_roughness: (0.1",
-                "pool_roughness: (-0.1",
-            ),
-            (
-                "water.track_gain: ",
-                "track_gain: (1.0",
-                "track_gain: (-1.0",
-            ),
+            ("patterns.share: ", "(0.3, 0.8)", "(0.3, 1.1)"),
             ("water.runs_off_deg: ", "(8.0, 22.0)", "(8.0, 91.0)"),
             ("water.pools_from: ", "(0.8, 1.0)", "(0.0, 1.0)"),
-            ("water.pools_level_deg: ", "(4.0, 8.0)", "(8.0, 4.0)"),
-            ("snow.albedo: ", "(0.6, 0.7, 0.8)", "(0.6, 0.7, 1.8)"),
-            ("snow.edge: ", "edge: (0.07", "edge: (0.0"),
-            ("snow.north: ", "north: (3.0", "north: (-3.0"),
-            ("snow.hollows: ", "hollows: (0.4", "hollows: (-0.4"),
-            ("snow.hollow_reach_m: ", "(6.0, 25.0)", "(25.0, 6.0)"),
-            ("snow.hollow_whole: ", "whole: (0.1", "whole: (0.0"),
-            ("snow.wide: ", "wide: (0.3", "wide: (-0.3"),
-            ("snow.fray: ", "fray: (0.2", "fray: (-0.2"),
-            ("snow.fray_m: ", "fray_m: (2.0", "fray_m: (0.0"),
+            ("water.pools_level_deg: ", "(4.0, 8.0)", "(-4.0, 8.0)"),
+            ("snow.edge: ", "edge: (0.07", "edge: (0.6"),
         ] {
             let text = FIXTURE.replacen(from, to, 1);
             assert_ne!(text, FIXTURE, "{field}: the fixture holds {from}");

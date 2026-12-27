@@ -2,8 +2,12 @@
 //! each blended layer is, the metres each was authored at, the ground type each is, its colour, how it
 //! takes water and snow, and how the four blend. [`read`] admits the file, for [`surface`] on first use
 //! and for the map's digest, so a bad one is refused before play naming the field and the fix. Every
-//! build reads it, the server for the grounds. The look laid over every map's ground is the client's
-//! (`terrain_blend::look`).
+//! build reads it, the server for the grounds.
+//!
+//! What else the ground is made of. `assets/terrain/ground_types.ron` ([`crate::ground_types`]): how each
+//! type of ground bears a track and gives up prints, dust and thrown soil. `assets/terrain/ground_look.ron`
+//! (`terrain_blend::look`): how patterns, water and snow look on every map, the client's alone. The match's
+//! sky ([`crate::sky::GroundWeather`]): how wet it is and how much snow is left.
 //!
 //! Its readers: [`crate::terrain_grid`] and [`crate::terrain_lod`] cut the mesh UV at the base
 //! pack's authored metres; [`crate::terrain_blend`] scales each pack's UV and packs the rest into the

@@ -1,13 +1,6 @@
-// This map's ground (`src/terrain_surface.rs`): which Poly Haven pack the base and each blended
-// layer is (a folder under `assets/terrain/`, whose `cc.txt` carries the attribution and the
-// authored size), the metres it was authored at, the mean of its occlusion, which its crevices are
-// counted from, the ground type it is (a key into `assets/terrain/ground_types.ron`), its colour, how it
-// takes water and snow, and how the four blend. How wet the match is and how much snow is left are its
-// sky's (`view/sky/`); how water, snow, furrows and tufts look is one for every map
-// (`assets/terrain/ground_look.ron`).
-//
-// A pack's `albedo` is its ground's own when dry, linear, a channel each: of its dust and its thrown soil
-// too. Its picture is multiplied by that over the picture's `mean`, so another scan needs only its mean.
+// This map's ground: which Poly Haven pack the base and each blended layer is, what each says of its
+// ground, and how the four blend. `src/terrain_surface.rs` says what each field is and which file holds
+// what else of the ground.
 //
 // Both sides of a match read it, since the ground type is what a track stands on, and the map's
 // digest covers every byte: change anything here and only a server with the same file lets you in.
