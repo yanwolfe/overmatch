@@ -1,6 +1,6 @@
 The video game's environment-destruction instrument uses real match clients and ordinary server simulation. Run `collapse.sh --help` for the full interface. A rehearsal records counts on the local machine; the hosted server supplies pricing evidence.
 
-`rest-1.json`, `rest-3.json`, and `rest-6.json` each fell their named map houses together at 2 s on the recorder's tick clock (`src/net/loadtest.rs`) after combat admission. They schedule no further breaks. Observe for 65 seconds and check `counts.json`: each target must have `falls > 0`, `awake == 0`, `sleeping + frozen > 0`, and at least 30 seconds in its unchanged resting suffix. These are sampled per-second observations. `falls` and `dust` count chunks; `awake`, `sleeping` and `frozen` count physical groups (`src/debris/freeze.rs`). Replicated pose carriers do not count as additional matter.
+`rest-1.json` fells one house at 2 s on the recorder's tick clock (`src/net/loadtest.rs`) after combat admission, and schedules no further break. Observe for 65 seconds and check `counts.json`: the target must have `falls > 0`, `awake == 0`, `sleeping + frozen > 0`, and at least 30 seconds in its unchanged resting suffix. These are sampled per-second observations. `falls` and `dust` count chunks; `awake`, `sleeping` and `frozen` count physical groups (`src/debris/freeze.rs`). Replicated pose carriers do not count as additional matter.
 
 ```sh
 scripts/perf/collapse.sh --target local --rehearsal   --schedule scripts/perf/rest-1.json --tanks 30 --clients 2 --duration 65   --out tmp/harness-spread/clients-2
@@ -92,30 +92,22 @@ own (`tools/constructions/wall_*.wall.ron`):
 
 | instance | at (x, z) | what | passes (the hull's travel) |
 |---|---|---|---|
-| `wall_brick_double_0001` | (0, -50) | two one-brick leaves, 8 m | `ram-wall-double` (north) |
-| `wall_brick_0001` | (25, -50) | one-brick leaf, 8 m × 2.7 m, the reference | `ram-wall-brick` (north), `ram-wall-brick-45` (south-east) |
-| `wall_brick_coarse_0001` | (50, -50) | the reference at a 1.6 m cell | `ram-wall-coarse` (north) |
+| `wall_brick_0001` | (25, -50) | one-brick leaf, 8 m × 2.7 m, the reference | `ram-wall-brick` (north) |
 | `wall_brick_fine_0001` | (75, -50) | the reference at a 0.15 m cell | `ram-wall-fine` (north) |
 | `wall_boards_0001` | (100, -50) | boards on posts over a brick plinth, 8 m | `ram-wall-boards` (north, meeting the posts' side) |
-| `wall_brick_corner_0001` | (125, -50) | an L of two 5 m runs, turned 45° so its inside faces north | `ram-wall-corner` (south, into the inside) |
-| `wall_brick_long_0001` | (165, 10) | one-brick leaf, 12 m, laid along `Z` | `ram-wall-long-along` (south, end-on), `ram-wall-long` (east, face-on) |
 
-The walls stand 25 m apart, so a pass through one leaves its neighbours alone; the 45° pass
-comes from the north-west and passes 15 m from the double wall's end. Ground under each footprint lies within 0.16 m (MEASURED from `terrain_height.png`).
+The walls stand 25 m apart or more, so a pass through one leaves its neighbours alone. Ground under each footprint lies within 0.16 m (MEASURED from `terrain_height.png`).
 The ground falls gently northward: a northbound approach descends 4 to 7 m over its 198 m (DERIVED
 from `terrain_height.png`) and meets its wall at governed speed. Southbound it climbs, and the hull
-falls short of admission (DERIVED: 91 % of governed speed at the double wall), so the double wall, the
-reference wall, its two cuts and the board wall are met northbound. The corner's governed contact, southbound, states a margin of 3.
+falls short of admission (DERIVED: 91 % of governed speed), so the walls are met northbound.
 
-Three passes state a fact of the run beside the route:
+Two passes state a fact of the run beside the route:
 
-- `ram-fir.json` and `ram-wall-long-along.json` lay their line 1.035 m off the target. The planner
-  finds the met face by rays from the hull's collision points, none of which leads on the centre
-  line, so a trunk or a wall's end is laid on the line of the point that does (MEASURED: the
-  reference wall's `plan.panel.at`; backlog dev-22). The scripted driver does not steer, and over
-  137 m of run-up to the long wall the hull drifted 1.2 m to its left (MEASURED, one run:
-  with the line to the wall's left it passed the wall untouched), so that line lies to the wall's
-  right and the slower contacts meet the wall's end nearer the hull's left side.
+- `ram-fir.json` lays its line 1.035 m off the target. The planner finds the met face by rays from
+  the hull's collision points, none of which leads on the centre line, so a trunk is laid on the
+  line of the point that does (MEASURED: the reference wall's `plan.panel.at`; backlog dev-22). The
+  scripted driver does not steer: over a 137 m run-up the hull drifted 1.2 m to its left (MEASURED,
+  one run).
 - `ram-wall-boards.json` stands the hull 0.1 m short for its contact from rest and admits it up
   to 1.0 m/s: at the others' 0.02 m its lowest point met the plinth as it settled, before the
   capture's first row.
@@ -140,9 +132,7 @@ the design asks for are absent because the game has no concrete material row, an
 (boulder, wreck) is placed.
 
 `--clip PLAN`, local `--ram` with one contact, is `scripts/debris-lab`'s (its plan follows behind
-the hull; `scripts/capture/proving-side.ron` follows square off its side and
-`scripts/capture/proving-raised.ron` holds the proving ground's row of six from a fixed raised
-camera): the driving client renders the
+the hull; `scripts/capture/proving-side.ron` follows square off its side): the driving client renders the
 capture plan's frames on a hidden window, in the run's folder (the plan's relative paths land
 there) and with its own settings folder. Its frames open on the tank's approach to the recipe's
 construction (`dev_capture`, `Anchor::Approach`), and the run completes only once the client logs
