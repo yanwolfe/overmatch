@@ -836,6 +836,10 @@ mod tests {
         let half = grid.half_extent();
         let (mut drawn, mut mirrored, mut ground) = (Vec::new(), Vec::new(), Vec::new());
         const SAMPLES: u32 = 64;
+        /// The correlation over which the picture follows the ground.
+        const FOLLOWS: f32 = 0.95;
+        /// How much worse the mirrored picture must follow it for the claim to tell them apart.
+        const MIRROR_MARGIN: f32 = 0.2;
         let pixel = |uv: Vec2| {
             let px = |t: f32, n: u32| ((t * n as f32) as u32).min(n - 1);
             f32::from(
@@ -856,12 +860,12 @@ mod tests {
         let honest = correlation(&drawn, &ground);
         let flipped = correlation(&mirrored, &ground);
         assert!(
-            honest > 0.95,
+            honest > FOLLOWS,
             "the panel's pixels and the click math's world disagree (correlation {honest:.3}) — \
              the derived UI map is not in the grid's row order",
         );
         assert!(
-            flipped < honest - 0.2,
+            flipped < honest - MIRROR_MARGIN,
             "north–south mirroring the panel reads just as well ({flipped:.3} vs {honest:.3}), so \
              this claim proves nothing about orientation",
         );

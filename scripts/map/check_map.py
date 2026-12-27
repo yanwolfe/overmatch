@@ -5,8 +5,9 @@
 
 Checks what the tests of the shipped map say only after a build, or nothing says: the room between
 objects, level ground, start points, the map picture, the duel's places and the battle strip.
-The load gate (`src/map.rs`) owns every other rule. An authoring tool, not a CI gate; needs numpy
-and Pillow. Exits 1 on a fault; a warning is what the game accepts and an author should look at.
+The rules of the load gate (`src/map.rs`) are not repeated here. An authoring tool, not a CI gate;
+needs numpy and Pillow. Exits 1 on a fault; a warning is for an author to look at. The game accepts
+some of the faults too.
 """
 
 import ast
@@ -44,12 +45,15 @@ ANCHOR_STEP_M, HEADING_STEP_DEG, RASTER_M, SPREAD_M, NAMED = 10.0, 5, 2.0, 50.0,
 
 
 def source(file, name):
-    """The value the game's source `file` binds to the constant `name`."""
+    """The value the game's source `file` binds to `name`, in the one place it does."""
     text = (REPO / "src" / file).read_text()
-    found = re.search(rf"\b(?:const|let) {name}\b[^=]*= (.*?);", text, re.S)
-    if not found:
-        sys.exit(f"check_map: src/{file} binds no {name}; read this limit where it lives now")
-    return ast.literal_eval(found[1].replace("Vec2::new", ""))
+    found = re.findall(rf"\b(?:const|let) {name}\b[^=]*= (.*?);", text, re.S)
+    if len(found) != 1:
+        sys.exit(
+            f"check_map: src/{file} binds {name} {len(found)} times, not once; read this limit "
+            "where it lives now"
+        )
+    return ast.literal_eval(found[0].replace("Vec2::new", ""))
 
 
 def battle(name):
@@ -91,8 +95,11 @@ class Ground:
 def read_ground(folder, level):
     block = level["terrain"]["heightmap"]
     decode, half = block["height_decode"], block["world_extent_xz"]["maximum"][0]
-    heights = np.asarray(Image.open(folder / block["asset"])).astype(float)
-    heights = heights / 65535 * decode["scale_m"] + decode["offset_m"]
+    picture = Image.open(folder / block["asset"])
+    full = {"L": 255, "I;16": 65535}.get(picture.mode)
+    if full is None:
+        sys.exit(f"check_map: {block['asset']} is {picture.mode}; make it 8-bit or 16-bit grey")
+    heights = np.asarray(picture) / full * decode["scale_m"] + decode["offset_m"]
     if block["image_axes"]["row_increases_toward"] == "-Z":
         heights = heights[::-1]
     size = source("terrain_grid.rs", "GRID_RESOLUTION")
@@ -137,7 +144,9 @@ def read_placed(folder, assets, level):
     placed = []
     for record in level["instances"]:
         x, _, z = record["translation"]
-        _, y, _, w = record["rotation"]
+        tilt_x, y, tilt_z, w = record["rotation"]
+        if tilt_x or tilt_z:
+            sys.exit(f"check_map: {record['id']} is tilted; every check here takes it as upright")
         yaw = 2 * math.atan2(y, w)
         turn = np.array([[math.cos(yaw), -math.sin(yaw)], [math.sin(yaw), math.cos(yaw)]])
         placed.append(Placed(record["id"], np.array([x, z]), turn, *kinds[record["prototype"]]))
@@ -162,7 +171,7 @@ def too_close(placed):
                 )
 
 
-def unlevel(placed, ground):
+def footing(placed, ground):
     """A building's foot reaches below its origin; what has none, a tree, stands on any ground."""
     for thing in placed:
         if thing.low[1] >= 0:
@@ -171,11 +180,13 @@ def unlevel(placed, ground):
         lines = (np.linspace(a, b, math.ceil((b - a) / 0.25) + 1) for a, b in sides)
         under = thing.world(np.stack(np.meshgrid(*lines), axis=-1).reshape(-1, 2))
         relief = ground.at(*under.T) - ground.at(*thing.at)
-        if np.abs(relief).max() > PAD_M:
+        in_air = relief.min() < thing.low[1]
+        if in_air or np.abs(relief).max() > PAD_M:
             yield (
+                "foot in the air" if in_air else "not level",
                 f"{thing.id} at {spot(thing.at)}: the ground under it runs from "
                 f"{relief.min():.3f} to {relief.max():.3f} m about its origin, its foot is at "
-                f"{thing.low[1]:.2f} m"
+                f"{thing.low[1]:.2f} m",
             )
 
 
@@ -211,7 +222,9 @@ def misdrawn(folder, ground):
     limits its test states."""
     # `ImageBuffer::to_luma8`'s weights.
     picture = np.asarray(Image.open(folder / "derived/map_ui.png")) @ [0.2126, 0.7152, 0.0722]
-    samples = source("net/spawn_map.rs", "SAMPLES")
+    samples, follows, margin = (
+        source("net/spawn_map.rs", name) for name in ("SAMPLES", "FOLLOWS", "MIRROR_MARGIN")
+    )
     share = (np.arange(samples) + 0.5) / samples
     pixels = (share * len(picture)).astype(int)
     drawn = picture[np.ix_(pixels, pixels)]
@@ -221,12 +234,12 @@ def misdrawn(folder, ground):
         np.corrcoef(read.ravel(), heights.ravel())[0, 1] for read in (drawn, drawn[::-1])
     )
     # Written so that a flat picture, which correlates as NaN, is a fault.
-    if not honest > 0.95:
-        yield f"map_ui.png follows the ground at {honest:.3f}, over 0.95 wanted"
-    elif not mirrored < honest - 0.2:
+    if not honest > follows:
+        yield f"map_ui.png follows the ground at {honest:.3f}, over {follows} wanted"
+    elif not mirrored < honest - margin:
         yield (
             f"mirrored north to south it follows the ground at {mirrored:.3f} against {honest:.3f}; "
-            "0.2 between them is wanted, so the land is too much the same north and south"
+            f"{margin} between them is wanted, so the land is too much the same north and south"
         )
 
 
@@ -379,9 +392,8 @@ def main():
     ground = read_ground(folder, level)
     placed = read_placed(folder, assets, level)
     spawns = np.array(level["spawn_points"], np.float32)
-    for rule, found in (("not level", unlevel(placed, ground)), ("duel", sloping_duel(ground))):
-        for text in found:
-            print(f"warning  {rule}: {text}")
+    for rule, text in (*footing(placed, ground), *(("duel", t) for t in sloping_duel(ground))):
+        print(f"warning  {rule}: {text}")
     faults = 0
     for rule, found in (
         ("too close", too_close(placed)),
