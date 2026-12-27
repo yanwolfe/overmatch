@@ -119,12 +119,12 @@ impl TankTransmission {
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct EngineRun {
     rpm: u16,
-    /// Of 255, so that every byte is a share, and in steps of 8, so that it changes seldom.
+    /// Of 255, so that every byte is a share, and in steps of [`Self::BURN_STEP`].
     burn: u8,
 }
 
 impl EngineRun {
-    /// What the burn changes by at least, of 255.
+    /// Resolution: what the published burn changes by at least, of 255, so that it is seldom sent.
     pub(crate) const BURN_STEP: u8 = 8;
 
     pub fn of(transmission: &TankTransmission, burn: f32) -> Self {

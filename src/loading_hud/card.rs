@@ -684,8 +684,8 @@ fn shown_pile<'a>(part: PilePart, gun: &MainGun, pictures: &'a Pictures) -> Opti
             (place < pile.places).then_some(Shown::Picture(picture, tint))
         }
         PilePart::Ready => (hidden > 0).then(|| Shown::Words(ready.to_string(), ink(1.0))),
-        PilePart::Refill => (gun.view.refill)
-            .map(|refilling| Shown::Words(format!("{:.1}", refilling.secs), amber(1.0))),
+        PilePart::Refill => (gun.view.refill.and_then(|refilling| refilling.secs))
+            .map(|secs| Shown::Words(format!("{secs:.1}"), amber(1.0))),
     }
 }
 

@@ -382,7 +382,8 @@ impl Before {
                 continue;
             }
             // The gun's state reaches a client ahead of the clock its progress is read at: the end
-            // of the way is still to come, and keeps its measure.
+            // of the way is still to come, and keeps its measure at the full rate. A slower crew's
+            // comes early by a part of that lead.
             let ahead = |when: f32| (when - stood.at) * if stood.back { -1.0 } else { 1.0 };
             if stood.back != got_in {
                 let rest = beats.iter().filter(|beat| ahead(beat.when) > 0.0);
@@ -522,6 +523,10 @@ mod tests {
         }
 
         fn look(&mut self) -> Vec<Does> {
+            self.beats().iter().map(|beat| beat.does).collect()
+        }
+
+        fn beats(&mut self) -> Vec<Beat> {
             let armed = Armed {
                 now: self.gun.now,
                 weapons: vec![(&self.gun.weapon, &self.gun.gate.weapons[0])],
@@ -529,7 +534,7 @@ mod tests {
                 quality: HashMap::default(),
             };
             let heard = (self.before).heard(Entity::PLACEHOLDER, &armed, None, &mut self.rng);
-            heard.into_iter().map(|(_, beat)| beat.does).collect()
+            heard.into_iter().map(|(_, beat)| beat).collect()
         }
 
         /// What is heard until `last` is, a frame coming every `frame` ticks of the crew's work;
@@ -605,14 +610,7 @@ mod tests {
         let seen_at = turret.gun.now;
         turret.gun.work(4, 1.0);
         turret.gun.now = seen_at;
-        let armed = Armed {
-            now: seen_at,
-            weapons: vec![(&turret.gun.weapon, &turret.gun.gate.weapons[0])],
-            spare: 0,
-            quality: HashMap::default(),
-        };
-        let heard = (turret.before).heard(Entity::PLACEHOLDER, &armed, None, &mut turret.rng);
-        let (_, slam) = heard.last().expect("it got in");
+        let slam = *turret.beats().last().expect("it got in");
         assert_eq!(slam.does, Does::Slam);
         assert!(
             (slam.when - TickSpan::of(4).secs()).abs() < 1e-3,
@@ -684,6 +682,37 @@ mod tests {
         );
         assert_eq!(count(&heard, Does::Slam), 4);
         assert_eq!(count(&heard, Does::Full), 1);
+    }
+
+    /// A job is heard from where it stands. Mutants: what is done already played at once when a crew
+    /// goes on after nobody could, or when a player comes to a tank whose crew is at it.
+    #[test]
+    fn what_is_done_already_is_not_heard_again() {
+        let mut turret = Turret::new(GunFixture::new());
+        turret.gun.fire();
+        turret.until(Does::Slam, 1, false);
+        let mut heard = Vec::new();
+        while !turret.supply().refilling() {
+            turret.gun.work(1, 1.0);
+            heard.extend(turret.look());
+        }
+        let progress = |turret: &Turret| {
+            let refill = turret.gun.seen(1.0, true).view.refill;
+            refill.map(|refilling| refilling.progress)
+        };
+        while progress(&turret).expect("a shell is being moved up") < 0.97 {
+            turret.gun.work(1, 1.0);
+            heard.extend(turret.look());
+        }
+        turret.gun.work(1, 0.0);
+        heard.extend(turret.look());
+        turret.gun.work(1, 1.0);
+        heard.extend(turret.look());
+        let refills = &law().refills.0;
+        assert!(refills.iter().any(|way| is(&heard, way)), "{heard:?}");
+
+        turret.before = Before::default();
+        assert_eq!(turret.look(), []);
     }
 
     /// The owner heard the same refill come round too often. A mutant that forgets the last ways.
