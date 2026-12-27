@@ -1,6 +1,6 @@
 # Contact classes: what the contact walk does on real code
 
-Subject: the game's damage model, how a round moves across armour; game state only. Instrument: the `#[ignore]`d test `contact_classes_on_every_shipped_hull` in `src/ballistics/contact_classes.rs`, real shots through the real march and resolve. Every shipped hull is its fixture, none its spec; nothing here passes or fails on a tank's numbers. The tables below were measured on `tiger_1` alone. Numbers are MEASURED unless labelled. Two seeded runs gave identical tables apart from T9's microseconds.
+Subject: the game's damage model, how a round moves across armour; game state only. Instrument: the `#[ignore]`d test `contact_classes_on_every_shipped_hull` in `src/ballistics/contact_classes.rs` (retired; in the tree at `11b9b3e00`), real shots through the real march and resolve. Every shipped hull is its fixture, none its spec; nothing here passes or fails on a tank's numbers. The tables below were measured on `tiger_1` alone. Numbers are MEASURED unless labelled. Two seeded runs gave identical tables apart from T9's microseconds.
 
 **Bottom line.** The handoff fix solved rests at first contact, tick phase for nearly every aim, unrelated motion and moving targets. It did not solve the same rest one exchange later (25.2 % of edge shots), the marks (174 mm at 75°, 516 mm at 85°, exactly as the design says), or long chains at one contact. §8's condition for shrinking to lanes 4 and 7 is not met, and those are not the lanes the numbers ask for; the verdict is after the tables. Two march panics met here (24 shots) come first.
 
@@ -24,7 +24,6 @@ All shipped arms, muzzle and a quarter of muzzle speed. First exchange shares ar
 
 Every zero-turn at a first exchange belongs to the HE arm (T1c); every kinetic arm reads 0.0 % there. DERIVED from `decide_playback`, not traced: an instant fuze takes a first touch that would bite through `clear_path`, which is not noted, so the HE arm's first noted exchange is often the piece flying on from the burst, born on the surface. 7.9 mm rounds, which fly one line and no disc, read 0.0 % zero-turn anywhere in the shot in every class.
 
-<!-- contact_classes tables begin -->
 All tables MEASURED on the shipped hull (the fixture), edit-profile test binary, seed `0x5eedc0de0260`, up to 24 aims per class, obliquity and calibre. Calibres fired: 88.0 mm, 35.7 mm, 7.9 mm. Rounds: kwk36_l56 88mm_AP, kwk36_l56 88mm_APHE_ring, kwk36_l56 88mm_HE, kwk36_l56 88mm_APCR, mg34 7.9mm_AP. Speeds: muzzle and 0.25 of it (fixture). Phase: uniform per aim.
 
 ### T0. What the armour offers: aims kept, and the class mix of uniform aims
@@ -547,8 +546,6 @@ Per class, its longest chain and its first zero-turn rest, as the seeded instrum
 - full plate aim, `mg34 7.9mm_AP`: born at Vec3(13.628284, 4.320487, -4.3828654), post-step velocity Vec3(-16.450659, -136.67728, 129.13275), tank at Vec3(12.0, 3.0, -7.0): game's damage model: the closing corridor must contain every opened shell's exit; incomplete_corridor: IncompleteCorridor { sample: 0, open: [ShellKey { volume: 208v0, primitive: 263v0, shell: 0 }], length: 0.6971237 }
 - wedge aim, `mg34 7.9mm_AP`: born at Vec3(10.076007, 1.3322017, -5.4783688), post-step velocity Vec3(36.176228, 163.79178, -86.54535), tank at Vec3(12.0, 3.0, -7.0): game's damage model: certified closed shells alternate from established membership; unexpected_exit: UnexpectedExit { sample: 0, key: ShellKey { volume: 292v0, primitive: 292v0, shell: 0 }, t: 0.4851020517145097, triangles: [166] }
 
-
-<!-- contact_classes tables end -->
 
 ## The design against real code
 

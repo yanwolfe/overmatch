@@ -80,8 +80,7 @@ its parameters are. The two nursery lints were enabled on their findings, MEASUR
 
 **cargo-deny** (`deny.toml`, job `deny`): a vulnerability advisory fails; an unmaintained or yanked
 crate warns; a license outside the allow-list fails; a second glam in the built graph fails; an
-unknown registry or git source fails. Mutation testing (`.github/workflows/mutants.yml`) is an on-demand instrument,
-never a gate.
+unknown registry or git source fails. Mutation testing is never a gate.
 
 Two binding consequences:
 

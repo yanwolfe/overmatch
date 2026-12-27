@@ -88,11 +88,6 @@ mod pen_cam;
 #[cfg(test)]
 mod crew_sweep;
 
-/// What the contact walk does per geometric class (ignored; run on demand): real shots at each
-/// shipped hull through the real march, read per exchange.
-#[cfg(test)]
-mod contact_classes;
-
 /// The game's pen cam recorder on the fixed tick: rounds fired at fixture tanks read back as the
 /// records the authority emits.
 #[cfg(test)]
@@ -2145,8 +2140,6 @@ struct ProjectileMarchWorld<'w, 's> {
     burst_law: Option<Res<'w, spall_cone::BurstLaw>>,
     #[cfg(test)]
     step_crossings: Option<Res<'w, resolve::StepCrossings>>,
-    #[cfg(test)]
-    contact_log: Option<Res<'w, contact_classes::ContactLog>>,
     // Present only where the authority stats consumer installed it.
     stages: Option<Res<'w, crate::cost::stages::Stages>>,
 }
@@ -3606,7 +3599,7 @@ fn decide_playback(
                     .unwrap_or_else(|error| error.panic())
                     .decision
             } else {
-                let decided = resolve::decide(
+                resolve::decide(
                     context,
                     admit,
                     &shell.projectile.round,
@@ -3615,18 +3608,7 @@ fn decide_playback(
                     &flight,
                     distance,
                 )
-                .unwrap_or_else(|error| error.panic());
-                #[cfg(test)]
-                contact_classes::note(
-                    context,
-                    admit,
-                    &shell.projectile.round,
-                    shell.projectile.contact,
-                    &flight,
-                    distance,
-                    &decided,
-                );
-                decided
+                .unwrap_or_else(|error| error.panic())
             }
         } else {
             let reach = if flight.holds_material() {

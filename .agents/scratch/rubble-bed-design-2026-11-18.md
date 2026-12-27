@@ -160,7 +160,7 @@ A disposable arm in `src/headless_test/track_scorecard/rubble_climb.rs` on the e
 ## Risks and what I could not establish
 
 - **Mounds as obstacles.** A repose slope of 35–45° is at or past track grip, so a tall mound may stall the tank until the bearing law flattens its toe. The level-ground bearing form also overstates a crest's capacity. If the tank hangs on mounds a player would expect it to squash, the missing term is the slope-crest reduction, not a tuned number.
-- **Rounds.** `src/ballistics/contact_classes.rs` holds the ground as a `HeightGrid`. I did not trace how a round's march would meet the bed.
+- **Rounds.** The march holds the ground as a `HeightGrid` (`ProjectileMarchWorld::grid`, `src/ballistics.rs`). I did not trace how a round's march would meet the bed.
 - **Track field caching.** `TrackField` rebuilds on `TerrainMap.revision`. I did not find which consumers cache against it or what a per-tick bed change costs them.
 - **Parry.** Per-cell triangle removal is present in the parry3d 0.27.0 source in the local registry; the lock pins 0.31.1, which I did not check.
 - **A fresh collapse without welds.** How many bodies remain and how the mound looks are unmeasured; run 2 converted welds mid-run.
