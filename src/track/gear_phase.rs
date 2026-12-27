@@ -77,7 +77,8 @@ pub(crate) fn fold(angle: f32, period: f32) -> f32 {
 // Posing a bound node
 // ---------------------------------------------------------------------------------------------
 
-/// The node's local transform for `dy` metres of travel along `up` and `angle` of spin about `axle`.
+/// The node's local transform with its origin `moved` (m) and turned by `angle` about `axle`, both in
+/// its parent's space.
 ///
 /// Two things are load-bearing. The spin PRE-multiplies the authored rotation — that applies it in
 /// the node's PARENT space, so it is a rotation about the hull's lateral axis whatever the node's
@@ -86,15 +87,9 @@ pub(crate) fn fold(angle: f32, period: f32) -> f32 {
 /// untouched by the spin, which is what makes this a rotation about the NODE ORIGIN — the
 /// hand-corrected true axle (bake invariant `rotating_nodes_carry_their_own_axle_origin`) — rather
 /// than about the model origin. The authored scale is carried, never assumed.
-pub(crate) fn gear_transform(
-    rest: &Transform,
-    up: Vec3,
-    axle: Vec3,
-    dy: f32,
-    angle: f32,
-) -> Transform {
+pub(crate) fn gear_transform(rest: &Transform, moved: Vec3, axle: Vec3, angle: f32) -> Transform {
     Transform {
-        translation: rest.translation + up * dy,
+        translation: rest.translation + moved,
         rotation: Quat::from_axis_angle(axle, angle) * rest.rotation,
         scale: rest.scale,
     }
@@ -105,6 +100,8 @@ pub(crate) fn gear_transform(
 #[derive(Clone, Copy)]
 pub(crate) struct GearFrame {
     rest: Transform,
+    /// The hull's `+z`, `+y` and `+x` in the parent's space.
+    aft: Vec3,
     up: Vec3,
     axle: Vec3,
 }
@@ -140,6 +137,7 @@ impl GearFrame {
         let axle = parent_from_hull.transform_vector3(Vec3::X) * handedness;
         Ok(Self {
             rest,
+            aft: parent_from_hull.transform_vector3(Vec3::Z),
             up: parent_from_hull.transform_vector3(Vec3::Y),
             axle: axle.try_normalize().ok_or(GearFrameFault)?,
         })
@@ -150,8 +148,11 @@ impl GearFrame {
         self.rest
     }
 
-    pub(crate) fn pose(&self, dy: f32, angle: f32) -> Transform {
-        gear_transform(&self.rest, self.up, self.axle, dy, angle)
+    /// The node with its origin `moved` `(z, y)` in the hull's side plane (m) and turned by `angle`
+    /// about the hull's lateral axis. A hull-fixed node moves by zero.
+    pub(crate) fn pose(&self, moved: Vec2, angle: f32) -> Transform {
+        let moved = self.aft * moved.x + self.up * moved.y;
+        gear_transform(&self.rest, moved, self.axle, angle)
     }
 }
 
@@ -202,12 +203,14 @@ mod tests {
             scale: Vec3::splat(0.7),
         };
         let frame = GearFrame::new(rest, parent).expect("uniform fixture parent frame");
-        let (dy, angle) = (0.045, -0.7); // Fixture travel (m) and spin (rad).
+        let (moved, angle) = (Vec2::new(-0.02, 0.045), -0.7); // Fixture travel (m) and spin (rad).
         let point = Vec3::new(0.0, -0.4, 0.0);
         let axle = parent.transform_point3(rest.translation);
         let before = parent.transform_point3(rest.transform_point(point));
-        let expected = axle + Quat::from_rotation_x(angle) * (before - axle) + Vec3::Y * dy;
-        let after = parent.transform_point3(frame.pose(dy, angle).transform_point(point));
+        let expected = axle
+            + Quat::from_rotation_x(angle) * (before - axle)
+            + Vec3::new(0.0, moved.y, moved.x);
+        let after = parent.transform_point3(frame.pose(moved, angle).transform_point(point));
         assert!((after - expected).length() < 1e-5);
         assert!(
             GearFrame::new(
@@ -243,32 +246,32 @@ mod tests {
     }
 
     /// The composition rule, against the two things the export has actually shipped: a baked 180° Y
-    /// rotation and a non-unit scale. Travel must stay hull-vertical, spin must stay about the
+    /// rotation and a non-unit scale. Travel must stay the hull's, spin must stay about the
     /// HULL's lateral axis (not the node's flipped one), the scale must survive, and the node ORIGIN
     /// — the hand-corrected axle — must not move when only the spin changes.
     #[test]
-    fn a_flipped_scaled_node_still_travels_up_and_spins_about_the_axle() {
+    fn a_flipped_scaled_node_still_travels_with_the_hull_and_spins_about_the_axle() {
         let rest = Transform {
             translation: Vec3::new(1.67, 0.51, -1.88),
             rotation: Quat::from_rotation_y(std::f32::consts::PI),
             scale: Vec3::splat(0.8),
         };
-        let angle = -0.7;
-        let posed = gear_transform(&rest, Vec3::Y, Vec3::X, 0.045, angle);
+        let (moved, angle) = (Vec3::new(0.0, 0.045, -0.02), -0.7);
+        let posed = gear_transform(&rest, moved, Vec3::X, angle);
 
         assert_eq!(posed.scale, rest.scale, "the authored scale must survive");
         assert_eq!(
             posed.translation,
-            rest.translation + Vec3::Y * 0.045,
-            "travel is hull-vertical and nothing else",
+            rest.translation + moved,
+            "travel is the hull's and nothing else",
         );
         // The node origin (the axle) is exactly the translation — spin does not move it.
-        let spun_only = gear_transform(&rest, Vec3::Y, Vec3::X, 0.045, angle * 3.0);
+        let spun_only = gear_transform(&rest, moved, Vec3::X, angle * 3.0);
         assert_eq!(spun_only.translation, posed.translation);
         // The game's hull-fixed entry point carries the captured REST translation verbatim:
         // overwriting it drags the node to the tank origin at phase zero.
         assert_eq!(
-            gear_transform(&rest, Vec3::ZERO, Vec3::X, 0.0, angle).translation,
+            gear_transform(&rest, Vec3::ZERO, Vec3::X, angle).translation,
             rest.translation
         );
 

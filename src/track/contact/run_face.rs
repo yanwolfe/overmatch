@@ -1,6 +1,6 @@
 //! The belt's face against loose bodies, in the game's tank driving physics (game state only).
 //!
-//! One collider per side, cut at the droop belt's outer face ([`RunShape::build`]) and hung on the
+//! One collider per side, cut from the support's contact envelope ([`outline`]) and hung on the
 //! hull at spawn with the stop (`bump_stop::spawn_track_colliders`; ADR-0014), on [`run_layers`]:
 //! it meets loose pieces and nothing else, as Avian's own contact. The narrative and its
 //! alternatives are the design's (`.agents/docs/design/track-model/track-contact.md`):
@@ -40,15 +40,13 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 
-use super::forces::{LinkRise, LoosePatch};
+use super::forces::{LinkRise, LoosePatch, SideInput};
 use super::stop_contacts::{Bearing, BeltFace, ShoeFace};
 use super::{LooseLoads, Step};
 use crate::Layer;
 use crate::avian_ext::reaction_bound::{At, Bounds, Member};
 use crate::cost::stages::{Stage, Stages};
-use crate::track::derive::SuspensionParams;
-use crate::track::rig_geom::{Pose, RigGeom};
-use crate::track::route::build_route;
+use crate::track::running_gear::RunningGear;
 use crate::track::side::Side;
 use crate::track::sim::TrackRise;
 
@@ -61,10 +59,10 @@ pub(crate) struct RunShape {
 }
 
 impl RunShape {
-    pub(crate) fn build(geom: &RigGeom, side: Side, params: &SuspensionParams) -> Self {
-        let outline = outline(geom, side, params);
+    pub(crate) fn build(gear: &RunningGear, side: Side) -> Self {
+        let outline = outline(&gear.side_input(side), gear.face_offset());
         Self {
-            collider: super::bump_stop::across_shoe(geom, side, &outline),
+            collider: super::bump_stop::across_shoe(gear.geometry(), side, &outline),
             face: BeltFace::new(side, outline, Bearing::Whole),
         }
     }
@@ -104,17 +102,27 @@ pub(crate) fn loose(kind: RigidBody, layers: CollisionLayers) -> bool {
 }
 
 /// Resolution: the least turn a run outline's vertex keeps, as the sine of its angle (about 2°).
-/// The raw route's near-collinear arc points make sliver faces, and the convex contact against a
-/// piece answers them with loaded points 1.5–3 km deep (MEASURED with the raw route).
+/// Near-collinear points make sliver faces, and the convex contact against a piece answers them with
+/// loaded points 1.5–3 km deep (MEASURED with every arc point kept). It stays over the 1.5° within
+/// which parry takes two faces of a hull for one (DERIVED from its merge tolerance).
 const OUTLINE_TURN_MIN: f32 = 0.035;
 
-/// One side's run outline in the side plane `(z, y)`: the convex hull of the droop belt's outer
-/// face, every vertex turning less than [`OUTLINE_TURN_MIN`] dropped.
-fn outline(geom: &RigGeom, side: Side, params: &SuspensionParams) -> Vec<Vec2> {
-    let outer = geom
-        .circles(side, Pose::Droop, params)
-        .grown(geom.model.pin_to_outer);
-    let mut points = build_route(&outer, 0.0).pts;
+/// Resolution: how many belt phases across one force station the outline is cut from. What a link
+/// between two of them stands out by stays under what a dropped vertex may cut off
+/// ([`OUTLINE_TURN_MIN`]).
+const OUTLINE_PHASES: u8 = 8;
+
+/// One side's run outline in the side plane `(z, y)`: the convex hull of the support's contact
+/// envelope over the belt's phases ([`SideInput::links`]), every vertex turning less than
+/// [`OUTLINE_TURN_MIN`] dropped. INVARIANT: wherever the support can load a piece, the run stands to
+/// answer it, or nothing returns the load it sets aside. A dropped vertex may be an end of the flat,
+/// so the bottom need not be level.
+fn outline(input: &SideInput, face_offset: f32) -> Vec<Vec2> {
+    let step = input.station_pitch() / f32::from(OUTLINE_PHASES);
+    let mut points: Vec<Vec2> = (0..OUTLINE_PHASES)
+        .flat_map(|phase| input.links(f64::from(step * f32::from(phase))).1)
+        .flat_map(|link| link.envelope(face_offset))
+        .collect();
     points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     points.dedup();
     let straight = |o: Vec2, a: Vec2, b: Vec2| {
@@ -403,6 +411,7 @@ pub(crate) fn plugin(app: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::forces::StationLink;
     use super::*;
 
     /// The law (module doc): a body's rows are one group that holds the support law's whole load on
@@ -513,6 +522,55 @@ mod tests {
                 [Answer { load: 0.0, .. }]
             ),
             "a body the law does not load is held at nothing"
+        );
+    }
+
+    /// Wherever the support can load a loose piece, the run stands to answer: the support sets that
+    /// load aside for the run's rows, so what it loads outside the run nobody returns, and the hull
+    /// sinks until it does. Mutants: an outline of the belt round the drooped wheels, which stands
+    /// inside the envelope on the side their arms swing them from; one belt phase's links alone; the
+    /// rest face. Resolution: a dropped vertex cuts off at most half a link by the sine of its turn.
+    #[test]
+    fn a_run_stands_wherever_the_support_can_load_a_piece() {
+        let mut swings = [false; 2]; // Forward and aft as the wheels droop.
+        for kind in crate::kind::shipped_kinds() {
+            let gear = kind.running_gear();
+            for side in Side::ALL {
+                let travel = gear.ride().travel(side);
+                let arm = gear.geometry().rest.get(side).arm(0);
+                let swing = arm.moved(travel.at(-travel.droop())).x;
+                swings[usize::from(swing > 0.0)] = true;
+
+                let input = gear.side_input(side);
+                let outline = outline(&input, gear.face_offset());
+                let edges = outline.iter().zip(outline.iter().cycle().skip(1));
+                let outside = |p: Vec2| {
+                    (edges.clone())
+                        .map(|(&a, &b)| (p - a).dot(LinkRise::outward((b - a).normalize())))
+                        .fold(f32::NEG_INFINITY, f32::max)
+                };
+                let cut = OUTLINE_TURN_MIN * input.station_pitch() / 2.0;
+                // Midway between the phases the outline is cut from, where a link stands out most.
+                for phase in 0..OUTLINE_PHASES {
+                    let share = (f32::from(phase) + 0.5) / f32::from(OUTLINE_PHASES);
+                    let phase = f64::from(input.station_pitch() * share);
+                    for link in input.links(phase).1.filter(StationLink::sprung) {
+                        for at in link.envelope(gear.face_offset()) {
+                            assert!(
+                                outside(at) <= cut,
+                                "{} {side:?}: the support reaches {} m past the run at {at}, more \
+                                 than the {cut} m a dropped vertex cuts off",
+                                kind.id(),
+                                outside(at)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            swings, [true; 2],
+            "fixture: the shipped tanks' wheels swing forward and aft as they droop"
         );
     }
 

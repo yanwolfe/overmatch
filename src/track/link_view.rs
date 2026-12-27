@@ -1551,8 +1551,7 @@ mod tests {
     /// drawn rung must be exactly the finest any shoe earns at its own distance.
     #[test]
     fn a_belt_selects_on_its_nearest_shoe() {
-        use crate::track::derive::SuspensionParams;
-        use crate::track::rig_geom::{Pose, fixture_rig};
+        use crate::track::rig_geom::{Pose, fixture_ride, fixture_rig};
         use crate::track::route::{build_route, resample};
 
         /// How far the near and far shoes stand from the belt origin, along the camera's own axis.
@@ -1607,7 +1606,7 @@ mod tests {
 
         // The articulated, conformed belt, fitted exactly as the consumers fit it.
         let route = build_route(
-            &rig.circles(side, Pose::Droop, &SuspensionParams::default()),
+            &rig.circles(side, Pose::Droop, &fixture_ride()),
             rig.belt_len(),
         );
         let stations: Vec<Vec2> = resample(&route.pts, rig.pitch, 0.0)

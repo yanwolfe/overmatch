@@ -92,9 +92,9 @@ impl GripDetail {
 pub(crate) struct SuspensionViz {
     /// The at-rest route: the taut wrap at the pose Blender authored (orange). ON at boot.
     pub rest_route: bool,
-    /// The max-droop route: rest circles lowered by the static deflection (green).
+    /// The max-droop route: the wheels where their arms hang at full droop (green).
     pub droop_route: bool,
-    /// The max-compression route: rest circles raised by the bump stop (red).
+    /// The max-compression route: the wheels where their arms stand at the bump stop (red).
     pub compression_route: bool,
     /// The 3-column contact sampler, drawn on the droop route.
     pub grip: GripDetail,
@@ -170,7 +170,7 @@ fn draw_suspension(
 ) {
     let (hull, drive, kind) = hull.single().expect(ONE_HULL);
     let geom = kind.running_gear().geometry();
-    let p = &retune.shown(kind).suspension;
+    let ride = &retune.shown(kind).ride;
     let belt_len = geom.belt_len();
 
     for side in Side::ALL {
@@ -185,12 +185,12 @@ fn draw_suspension(
 
         // --- At-rest route (orange): the taut wrap at the authored rest pose ---
         if viz.rest_route {
-            let rest = build_route(&geom.circles(side, Pose::Rest, p), belt_len);
+            let rest = build_route(&geom.circles(side, Pose::Rest, ride), belt_len);
             draw_loop(&mut gizmos, hull, side, &rest.pts, plane_x, ORANGE);
         }
 
         // --- Max-droop route (green) — also the datum the grip columns and the box are read off ---
-        let droop = build_route(&geom.circles(side, Pose::Droop, p), belt_len);
+        let droop = build_route(&geom.circles(side, Pose::Droop, ride), belt_len);
         if viz.droop_route {
             draw_loop(&mut gizmos, hull, side, &droop.pts, plane_x, GREEN);
         }
@@ -199,7 +199,7 @@ fn draw_suspension(
         }
         // --- Max-compression / bump-stop route (red) ---
         if viz.compression_route {
-            let comp = build_route(&geom.circles(side, Pose::Compression, p), belt_len);
+            let comp = build_route(&geom.circles(side, Pose::Compression, ride), belt_len);
             draw_loop(&mut gizmos, hull, side, &comp.pts, plane_x, RED);
         }
 

@@ -1,7 +1,7 @@
 //! Which side of a belt segment is OUT, stated once for everything that walks a loop.
 //!
 //! Every belt loop runs counter-clockwise in the side plane `(z, y)`: `super::route` builds it so,
-//! and `RigGeom::validate` refuses the wheels no loop goes round.
+//! and `RigGeom::admit` refuses the wheels no loop goes round.
 
 use bevy::prelude::*;
 

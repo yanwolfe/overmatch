@@ -1884,7 +1884,7 @@ fn contact_law_forward_step_trace() {
             .fold(0.0, |widest: f32, (_, share)| widest.max(share));
         let pitch = Side::ALL
             .into_iter()
-            .map(|side| gear.station_pitch(side))
+            .map(|side| gear.side_input(side).station_pitch())
             .fold(0.0, f32::max);
         gear.params().support_damping_per_m * share * pitch
     };

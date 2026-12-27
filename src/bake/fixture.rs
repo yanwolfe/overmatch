@@ -147,8 +147,8 @@ impl Drop for Asset {
 /// Write one synthetic asset: the nodes as a glb, and `spec` as its sibling sheet.
 ///
 /// `id` names the directory and both files, so the door's mechanical `<id>.glb` →
-/// `<id>.tank.ron` sibling rule is what the tests exercise. The shoe [`spec_with`] lists is in every
-/// model, so a test states only the nodes its own law is about.
+/// `<id>.tank.ron` sibling rule is what the tests exercise. The shoe [`spec_with`] lists and the arms
+/// of its two roadwheels are in every model, so a test states only the nodes its own law is about.
 pub(crate) fn write(id: &str, nodes: &[Node], spec: &str) -> Asset {
     static WRITTEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let directory = std::env::temp_dir().join(format!(
@@ -159,12 +159,14 @@ pub(crate) fn write(id: &str, nodes: &[Node], spec: &str) -> Asset {
     std::fs::create_dir_all(&directory).expect("the fixture directory is writable");
     let glb = directory.join(format!("{id}.glb"));
     std::fs::write(directory.join(format!("{id}.tank.ron")), spec).expect("the sheet is writable");
-    let shoe = [
+    let shared = [
+        Node::new("Arm_0"),
+        Node::new("Arm_1"),
         Node::new("Shoe"),
         Node::new("Shoe_Start").child_of("Shoe"),
         Node::new("Shoe_End").child_of("Shoe"),
     ];
-    let nodes: Vec<&Node> = nodes.iter().chain(&shoe).collect();
+    let nodes: Vec<&Node> = nodes.iter().chain(&shared).collect();
     std::fs::write(&glb, glb_bytes(&nodes)).expect("the model is writable");
     Asset { directory, glb }
 }
@@ -203,8 +205,9 @@ pub(super) fn spec_with(
         .join(", ");
     let roadwheels = roadwheels
         .iter()
-        .map(|(node, side)| {
-            format!("(node: \"{node}\", side: {side}, spin_inertia_kgm2: (1.0, Fixture(\"fixture station\")), tread: (radius: 0.4, spans: [(-0.1, 0.1)]))")
+        .enumerate()
+        .map(|(index, (node, side))| {
+            format!("(node: \"{node}\", arm: \"Arm_{index}\", side: {side}, spin_inertia_kgm2: (1.0, Fixture(\"fixture station\")), tread: (radius: 0.4, spans: [(-0.1, 0.1)]))")
         })
         .collect::<Vec<_>>()
         .join(", ");

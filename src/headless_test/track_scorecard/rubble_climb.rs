@@ -821,7 +821,9 @@ fn flips(after: &[Tick], weight: f32, wheels_per_side: usize) -> Value {
 fn run(case: &Case) {
     let (mut bed, site) = settle(case);
     let wheels_per_side = bed.geom().stations.get(Side::Left).len();
-    let max_droop = bed.kind().running_gear().max_droop(Side::Left);
+    let max_droop = (bed.kind().running_gear().ride())
+        .travel(Side::Left)
+        .droop();
     let weight = bed.weight();
     let begin_y = bed.hull().position.y;
     let pieces_at_drive = bed.pieces.len();
