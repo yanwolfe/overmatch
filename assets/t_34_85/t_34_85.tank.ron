@@ -38,15 +38,15 @@ TankSpec(
     track: (
         // MEASURED: 1949 manual p. 15, 2,450 mm between the tracks' centres.
         pin_plane_x: (left: -1.225, right: 1.225),
-        // A horned shoe and a plain one in turn, 36 of each a side.
+        // A horned shoe and a plain one in turn, 36 of each a side. The manuals' 1,070 and 1,150 kg a track
+        // make their mean 14.9 and 16.0 kg.
         shoes: [
-            (node: "Link", pin_start: "Pin_Start", pin_end: "Pin_End"),
-            (node: "Link_Plain", pin_start: "Link_Plain_Pin_Start", pin_end: "Link_Plain_Pin_End"),
+            (node: "Link", pin_start: "Pin_Start", pin_end: "Pin_End", mass: (17.69, Measured("the US analysis: 39 lb"))),
+            (node: "Link_Plain", pin_start: "Link_Plain_Pin_Start", pin_end: "Link_Plain_Pin_End", mass: (13.61, Measured("the US analysis: 30 lb"))),
         ],
         substance: "TrackSteel",
         // MEASURED: 1949 manual p. 27, 72 shoes a side.
         link_count: 72,
-        link_mass: (15.65, Derived("the mean of the US analysis's 30 lb plain and 39 lb horned shoes, which alternate; the manuals' 1,070 and 1,150 kg a track give 14.9 and 16.0")),
         // UNKNOWN: no figure read; the other vehicle's.
         hinge_torque: 45.0,
         // UNKNOWN, both: no shoe drawing read. Inward must pass the 37.0 degrees the idler asks for

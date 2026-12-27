@@ -571,7 +571,7 @@ fn startup_dump(app: &App, tank: Entity) -> StartupBuilder {
     out.f32("spec.inertia_extents.z", spec.inertia_extents.2);
     let track = &spec.track;
     out.u32("spec.track.link_count", track.link_count as u32);
-    out.f32("spec.track.link_mass", track.link_mass.0);
+    out.f32("spec.track.link_mass", track.link_mass());
     out.f32("spec.track.hinge_torque", track.hinge_torque);
     // The hinge stops as the sim sees them — RADIANS, past the spec's degrees seam.
     out.f32(

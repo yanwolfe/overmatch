@@ -3296,8 +3296,10 @@ mod tests {
     fn doubled_link_mass_brakes_slower_by_its_derived_inertia() {
         let measure = |scale: f32| {
             let mut spec = super::super::rig_geom::fixture_sheet();
-            let link_inertia = spec.track.link_count as f32 * spec.track.link_mass.0;
-            spec.track.link_mass.0 *= scale;
+            let link_inertia = spec.track.link_count as f32 * spec.track.link_mass();
+            for shoe in &mut spec.track.shoes {
+                shoe.mass.0.0 *= scale;
+            }
             let kind = crate::kind::on_sheet(spec);
             let Drivetrain {
                 trans,
