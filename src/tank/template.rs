@@ -909,8 +909,8 @@ fn classify_volume(
             // since comes here unproven (ADR-0035), and the collider's own panic would not name it.
             if let Some(fault) = primitive.malformed_indices() {
                 panic!(
-                    "{file}: the mesh of ballistic volume `{name}` holds {fault}, which the asset \
-                     door refuses: mend it in the .blend and build the tank again"
+                    "{file}: the mesh of ballistic volume `{name}` is malformed: {fault}. The asset \
+                     door refuses it: mend it in the .blend and build the tank again"
                 );
             }
             // The volume a part belongs to: the witness node, the node, or (split) the primitive
@@ -1208,6 +1208,23 @@ mod tests {
         let entry = spec.servos.remove(&servo).expect("listed above");
         spec.servos.insert("FixtureMissingNode".into(), entry);
         body_on(spec);
+    }
+
+    /// A volume whose triangles name vertices it does not have stops the start naming the sheet and
+    /// the part: the author of a sheet newer than its model's certificate has nothing else to go by
+    /// (ADR-0035).
+    #[test]
+    #[should_panic(
+        expected = "fixture.tank.ron: the mesh of ballistic volume `Plate` is malformed: triangle 0"
+    )]
+    fn a_volume_with_a_triangle_past_its_vertices_is_named() {
+        let mut geometry = fixture_geometry(&fixture_sheet());
+        let volume = geometry.ballistic_volumes[0];
+        let node = &mut geometry.nodes[volume];
+        for primitive in &mut node.primitives {
+            primitive.indices[0] = u32::MAX;
+        }
+        classify_volume("fixture.tank.ron", "Plate", None, node, 1, 1);
     }
 
     /// The game's damage model: the spawned rest-pose assembly and admitted hull must rebuild

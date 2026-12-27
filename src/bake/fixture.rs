@@ -5,7 +5,7 @@
 //! shipped model can only ever witness the PASSING side of a law — its value is entirely in what it
 //! refuses — and a test that pins a real vehicle's counts makes the second vehicle a gate edit.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::geometry_lod::certificate::{TrioMember, member_path};
 
@@ -138,6 +138,13 @@ pub(crate) struct Asset {
     pub glb: PathBuf,
 }
 
+impl Asset {
+    /// The asset root its folder stands in.
+    pub(super) fn root(&self) -> &Path {
+        &self.directory
+    }
+}
+
 impl Drop for Asset {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.directory);
@@ -156,9 +163,10 @@ pub(crate) fn write(id: &str, nodes: &[Node], spec: &str) -> Asset {
         std::process::id(),
         WRITTEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    std::fs::create_dir_all(&directory).expect("the fixture directory is writable");
-    let glb = directory.join(format!("{id}.glb"));
-    std::fs::write(directory.join(format!("{id}.tank.ron")), spec).expect("the sheet is writable");
+    let glb = member_path(&directory, id, TrioMember::View);
+    let folder = glb.parent().expect("a file has a folder");
+    std::fs::create_dir_all(folder).expect("the fixture directory is writable");
+    std::fs::write(folder.join(format!("{id}.tank.ron")), spec).expect("the sheet is writable");
     let shared = [
         Node::new("Arm_0"),
         Node::new("Arm_1"),

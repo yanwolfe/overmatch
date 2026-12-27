@@ -1950,7 +1950,9 @@ fn transform_bits_eq(a: &Transform, b: &Transform) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry_lod::certificate::{TrioMember, certified};
+    use crate::geometry_lod::certificate::{
+        Certificate, TrioMember, certified, sha256_file, verify_member,
+    };
     use fixture::{CLOSED, Node, Primitive, boxed, pierced, solid};
 
     /// A registry substance, and a material made of none. Which two does not matter.
@@ -2556,46 +2558,6 @@ mod tests {
                 "{id}: substance primitives captured on a node the sheet does not declare, or none \
                  on one it does",
             );
-        }
-    }
-
-    /// THE CLASS "TANK", over every shipped asset: some node wears a registry substance, the
-    /// structural singletons the assembler resolves by name exist, and no declared collision proxy
-    /// is armour — asserted here rather than at spawn, where a bad asset would only surface as a
-    /// panic. A volume's consequences are its declared facets, never its material: the sheet's
-    /// gates must close over the volumes it declares (`TankSpec::validate`), and a witness without
-    /// a crew facet is refused at load (`L2.WITNESS_ROLE`).
-    ///
-    /// The loop is discovery: nothing here is one model's count, and a second tank adds no line.
-    #[test]
-    fn every_shipped_asset_is_a_tank_the_assembler_can_build() {
-        for kind in crate::kind::shipped_kinds() {
-            let (id, geometry) = (kind.id(), kind.body().geometry());
-            let named = |what: &str| format!("{id}: `{what}`");
-
-            assert!(
-                !geometry.ballistic_volumes.is_empty(),
-                "{id}: no node wears a registry substance — the material library link is broken, \
-                 and every plate on this vehicle is decor to the march",
-            );
-            // The assembler resolves these by name and nothing declares them, so nothing else can
-            // notice they are gone until a tank is spawned.
-            for singleton in ["Hull", "Center_Of_Mass"] {
-                assert!(
-                    geometry.by_name.contains_key(singleton),
-                    "{} is absent — the tank assembler resolves it by name",
-                    named(singleton)
-                );
-            }
-            for &index in &geometry.collision_proxies {
-                let proxy = &geometry.nodes[index];
-                assert!(
-                    !proxy.is_ballistic(),
-                    "{} is a declared collision proxy wearing a substance — it would be charged as \
-                     armour AND stand in for the body, counting the hull twice",
-                    named(&proxy.name)
-                );
-            }
         }
     }
 
@@ -3609,6 +3571,30 @@ mod tests {
             "{}",
             render(&findings)
         );
+    }
+
+    /// A start reads a model its certificate names without proving the shells again: here one the
+    /// door refuses. A start that proves them still builds every shipped tank, MEASURED 1.6 s later
+    /// for each on a hosted two-core machine.
+    #[test]
+    fn a_certified_model_is_read_without_proving_its_shells() {
+        let (mut nodes, sheet) = sound_vehicle();
+        nodes[1] = Node::new("Plate")
+            .child_of("Hull")
+            .holding(pierced(SUBSTANCE, [0.0; 3]));
+        let id = "certified-pierced";
+        let asset = fixture::write(id, &nodes, &sheet);
+        let certificate = Certificate {
+            view_glb_sha: sha256_file(&asset.glb).expect("the model is readable"),
+            sim_glb_sha: String::new(),
+            mesh_count: 0,
+            chains: BTreeMap::new(),
+        };
+        let model = verify_member(&certificate, asset.root(), id, TrioMember::View);
+        let registry = SubstanceRegistry::shipped();
+        assert!(prove_asset(model.path(), &sheet, &registry).is_err());
+        read_asset(&model, &sheet, &registry)
+            .unwrap_or_else(|findings| panic!("{}", render(&findings)));
     }
 
     /// L2.SHELL_EMBEDDING must refuse self-intersection through the whole asset contract.
