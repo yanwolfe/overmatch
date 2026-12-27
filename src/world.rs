@@ -291,6 +291,7 @@ pub(crate) fn spawn_environment(
             // The ground's packs (`terrain_surface`; Poly Haven, CC0, see each pack folder's
             // `cc.txt`), one 2D array per kind of map, tiled in world space by the mesh's UVs.
             use crate::terrain_blend::PackMap;
+            crate::terrain_blend::check_cut(&crate::assets::asset_root());
             let mut load = |map: PackMap, encoding| {
                 required_map(
                     &asset_server,

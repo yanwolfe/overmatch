@@ -49,9 +49,9 @@ def build(source, target):
         f"{target}: heights {ground.heights.min():.2f} to {ground.heights.max():.2f} m,"
         f" {len(standing.buildings)} buildings, {len(standing.trees)} trees"
     )
-    # The picture reads each pack that lies at a pixel, so this is what the ground costs a frame.
-    layers = (painted > 0).sum(axis=-1).mean()
-    print(f"{target}: {layers:.2f} painted layers a texel on the mean, at most 0.70")
+    # The game reads each pack that lies at a pixel, the base one where the layers leave room for it.
+    packs = (painted > 0).sum(axis=-1) + (painted.sum(axis=-1) < 255)
+    print(f"{target}: {packs.mean():.2f} packs a texel on the mean, what the ground costs a frame")
 
 
 def main():

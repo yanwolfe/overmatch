@@ -38,7 +38,9 @@ Where code and prose disagree, the code wins, and the row says so.
 ### 1.1 Files in `assets/maps/kalinovo/`
 
 The game loads `assets/maps/hreblyn/`, which `scripts/map/build_map.py` writes from a tracked drawing,
-`scripts/map/hreblyn.toml`. These rows survey the folder it replaces.
+`scripts/map/hreblyn.toml`. These rows survey the folder it replaces, which the game can no longer
+load: a map needs a `surface.ron` with its ground's texture arrays, and a `view/sky.ron` that states the
+exposure, the curve, the haze and the ground's weather, and this one has none of them.
 
 | File | Producer | Read by | Class | Evidence |
 |---|---|---|---|---|
@@ -89,7 +91,7 @@ Only rules the pieces below exercise.
 |---|---|---|---|
 | `assets/maps/<id>/` | authored data both binaries read: manifest, library, heightmap, masks, `boundary.ron`, `surface.ron` | folded | packed |
 | `assets/maps/<id>/view/` (new) | authored data only the client reads: `sky.ron`, `outland.ron` | not folded | excluded by one `-not -path 'assets/maps/*/view/*'` line, plus a line in the allowlist comment |
-| `assets/maps/<id>/derived/` | products we generate for the client: `map_ui.png`, the way of the furrows (`ploughing.png`), the ground's texture arrays (`ground_{diff,nor_gl,arm}.ktx2`) | not folded | excluded (today) |
+| `assets/maps/<id>/derived/` | products we generate for the client: `map_ui.png`, the way of the furrows (`ploughing.png`), the ground's texture arrays (`ground_{diff,nor_gl,arm}.ktx2`) and the packs they are cut from (`ground_packs.txt`) | not folded | excluded (today) |
 
 - A look edit then moves neither the protocol id nor the server.
 - Changing who reads a file means moving it between folders.

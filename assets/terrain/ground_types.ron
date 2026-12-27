@@ -20,8 +20,9 @@
 // DERIVED from a CLAIMED dry-sand fit, sandy loam 23.716 mm DERIVED from NASA TM-20250006958
 // Table 1's sandy loam at 15% moisture; mud's is ASSUMED under the note's ASSUMED 0.15 m cap; paving
 // is 0, hard. Turf and loess take sandy loam's softness and black earth takes dirt's, as they take
-// their grip and motion resistance: the nearest sourced soils stand in for them. Each depth cap carries its own label. Every other print value is ASSUMED, tuned by
-// eye in play (`track_prints::tuning`).
+// their grip and motion resistance: the nearest sourced soils stand in for them. Each depth cap
+// carries its own label. Every other print value is ASSUMED, tuned by eye in play
+// (`track_prints::tuning`).
 // terrain_solver_friction is the explicit Avian solid-body stand-in, not track grip.
 // Track laws and row derivations: .agents/docs/design/track-model/architecture.md section 5a.
 // Each strike value carries its own label and note. Every erodibility is ASSUMED, no source read:

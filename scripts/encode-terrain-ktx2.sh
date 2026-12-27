@@ -22,7 +22,8 @@
 # and then the layers — one array per map type, because the ground material's texture slots are the
 # constraint: twelve separate bindings do not fit beside bevy's PBR bind group, three array bindings
 # do. A slice cannot be cut on its own. Run it when the packs of the map's `surface.ron`, or their
-# order, change.
+# order, change: it leaves the names it cut in `ground_packs.txt` beside the arrays, and the game
+# refuses to start on others.
 #
 #   pack                                res   source
 #   each of the ground's four           2048  4k  one slice of the ground's arrays
@@ -184,6 +185,8 @@ encode_pack() {
 encode_ground() {
     out="$MAP_DIR/derived"
     mkdir -p "$out"
+    # No names while the arrays are being cut, so a run that stops half way leaves none that hold.
+    : > "$out/ground_packs.txt"
     albedo_sources=""
     nor_sources=""
     arm_sources=""
@@ -199,6 +202,8 @@ encode_ground() {
     encode nor_gl "$GROUND_RES" "$out/ground_nor_gl.ktx2" $nor_sources
     # shellcheck disable=SC2086
     encode arm "$GROUND_RES" "$out/ground_arm.ktx2" $arm_sources
+    # shellcheck disable=SC2086
+    printf '%s\n' $GROUND_PACKS > "$out/ground_packs.txt"
     echo "ktx2  ▸ the ground at ${GROUND_RES}², slices: $GROUND_PACKS —" \
         "$(du -ch "$out"/ground_*.ktx2 | tail -1 | cut -f1)"
 }

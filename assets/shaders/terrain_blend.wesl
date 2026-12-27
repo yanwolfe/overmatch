@@ -683,8 +683,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.base_color = vec4(look.albedo, pbr_input.material.base_color.a);
     pbr_input.N = look.normal;
     pbr_input.diffuse_occlusion = vec3(look.occlusion);
-    // Metallic is not blended: the material's metallic factor is hard zero, so every pack's B
-    // channel multiplies out to a dielectric ground whatever the mask says.
+    // The arrays' B, a pack's metallic, is read nowhere: the ground's is the material's own, 0.
     pbr_input.material.perceptual_roughness = look.roughness;
 
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);

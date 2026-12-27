@@ -5,6 +5,9 @@
 // snow, and the look laid over all four. How wet the match is and how much snow is left are the light's
 // (`view/sky.ron`).
 //
+// A ground type's dust is a pack's mean colour times its tint too (`dust.colour_srgb` in
+// `ground_types.ron`): change a pack or a tint here, and that colour there.
+//
 // Both sides of a match read it, since the ground type is what a track stands on, and the map's
 // digest covers every byte: change anything here and only a server with the same file lets you in.
 (

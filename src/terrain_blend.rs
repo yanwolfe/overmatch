@@ -44,6 +44,8 @@
 //! CPU can reproduce the sole's sinkage it draws ([`sinkage_m`]): the drawn belt sinks by that
 //! depth (`track::view`), and nothing senses the ground per stamp.
 
+use std::path::Path;
+
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{
     ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
@@ -180,10 +182,39 @@ impl PackMap {
     }
 }
 
-/// Resolution: weight at or below which a pack is not sampled at all. HALF A MASK QUANTISATION STEP
-/// (the mask is 8-bit, so a stored weight is a multiple of 1/255): the skip therefore fires
-/// exactly on the weights the mask stores as zero and on no other, and the three texture reads it
-/// saves would have added nothing.
+/// The packs the arrays are cut from, a name a line in slot order. The script that cuts them writes it.
+const CUT_PACKS: &str = "ground_packs.txt";
+
+/// Refuse the played map's arrays under the asset root `root` unless they are cut from the packs its
+/// surface names, in that order. The arrays hold no names: the old picture would be drawn, unseen,
+/// at the new pack's size, under its tint and on its ground.
+pub(crate) fn check_cut(root: &Path) {
+    let path = root.join(crate::map::derived_asset(CUT_PACKS));
+    std::fs::read_to_string(&path)
+        .map_err(|error| error.to_string())
+        .and_then(|cut| cut_from(&cut, surface().packs().map(|pack| pack.pack.as_str())))
+        .unwrap_or_else(|error| {
+            panic!(
+                "map: {}: {error}; run `scripts/encode-terrain-ktx2.sh ground`",
+                path.display()
+            )
+        });
+}
+
+fn cut_from(cut: &str, packs: [&str; 4]) -> Result<(), String> {
+    let cut: Vec<&str> = cut.lines().collect();
+    if cut == packs {
+        return Ok(());
+    }
+    Err(format!(
+        "the ground's pictures are cut from {cut:?}, and surface.ron names {packs:?}"
+    ))
+}
+
+/// Resolution: weight at or below which a pack is not sampled at all. HALF A MASK QUANTISATION STEP:
+/// the mask is 8-bit, so a layer's stored weight is a multiple of 1/255, and so is the base's, which
+/// is worked out as what the layers leave of 1. On a texel the skip therefore fires exactly where a
+/// weight is zero; between two it drops half a step at most, which no eye tells.
 const SKIP_WEIGHT: f32 = 0.5 / 255.0;
 
 /// The uniform block `terrain_blend.wesl` reads — the whole CPU→shader contract, and the single
@@ -555,6 +586,25 @@ mod tests {
                 "{path} must present as texture_2d_array, or the material's \
                  dimension = \"2d_array\" binding cannot be satisfied",
             );
+        }
+    }
+
+    /// THE PICTURES ARE THE PACKS': the shipped arrays are cut from the packs the shipped surface names,
+    /// and a pack swapped, moved, left out or added since the last cut is refused.
+    #[test]
+    fn pictures_cut_from_other_packs_are_refused() {
+        check_cut(&crate::map::tests::shipped_assets());
+
+        let packs = ["a", "b", "c", "d"];
+        assert_eq!(cut_from("a\nb\nc\nd\n", packs), Ok(()));
+        for cut in [
+            "",
+            "a\nb\nc\ne\n",
+            "a\nc\nb\nd\n",
+            "a\nb\nc\n",
+            "a\nb\nc\nd\ne\n",
+        ] {
+            assert!(cut_from(cut, packs).is_err(), "{cut:?}");
         }
     }
 

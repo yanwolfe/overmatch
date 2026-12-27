@@ -79,7 +79,8 @@ struct Lighting {
     snow_left: Sourced<f32>,
 }
 
-/// The curves a map can choose from. Each is a pipeline of the last pass.
+/// The curves a map can choose from. Each is a pipeline of the last pass. There are two for the pick of
+/// the map's light, which is by eye; once it is made, the one no map names is deleted.
 #[derive(Clone, Copy, Debug, Deserialize)]
 enum Curve {
     TonyMcMapface,
