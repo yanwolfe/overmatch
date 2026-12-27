@@ -136,6 +136,8 @@ mod near_blur;
 /// The networking implementation. Executables enter through [`run_client`] and [`run_server`];
 /// the adapter tree is private to the library.
 mod net;
+/// The controlled tank's guns, as its own player may see and hear them.
+mod own_guns;
 // Shared authored coordinate bound; admission and player picks must use the same square.
 pub(crate) use net::spawn_map::spawn_limit;
 pub(crate) use net::{env_flag, env_parse, env_text, env_value, refuse_start};
@@ -200,6 +202,8 @@ mod settings;
 /// (ADR-0014), which is built without it.
 #[cfg(feature = "audio")]
 mod sfx;
+/// The shells a player takes along, chosen on the start screen.
+mod shell_choice;
 mod shooting;
 /// The SHOT-LIFECYCLE recorder (`SPIKE_SHOT_TRACE=<path>`): an env-gated JSONL log of what happens to
 /// each [`ShotId`] on BOTH ends — the authority's fire/keyframe/terminal/damage emissions, and the

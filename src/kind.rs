@@ -23,6 +23,7 @@ use crate::rounds::RoundRegistry;
 use crate::spec::TankSpec;
 use crate::substances::SubstanceRegistry;
 use crate::tank::Body;
+use crate::tank::shell_load::ShellLoad;
 use crate::track::contact::bump_stop::TrackColliders;
 use crate::track::rig_geom::RigGeom;
 use crate::track::running_gear::{Drivetrain, RunningGear};
@@ -108,9 +109,20 @@ impl Kind {
         &self.0.running_gear
     }
 
-    /// Spawn a tank of this kind with its whole simulation body, `root` on its root entity.
+    /// Spawn a tank of this kind with its whole simulation body and its usual shells, `root` on its
+    /// root entity.
     pub(crate) fn spawn<B: Bundle>(&self, commands: &mut Commands, root: B) -> Entity {
-        crate::tank::spawn_authority(commands, self.body(), (self.share(), root))
+        self.spawn_with(commands, &ShellLoad::usual(self.sheet()), root)
+    }
+
+    /// [`spawn`](Self::spawn) with the shells its player chose.
+    pub(crate) fn spawn_with<B: Bundle>(
+        &self,
+        commands: &mut Commands,
+        load: &ShellLoad,
+        root: B,
+    ) -> Entity {
+        crate::tank::spawn_authority(commands, self.body(), load, (self.share(), root))
     }
 
     /// The same kind for another holder: a lineup that fields it, a spawn waiting for its commit, a

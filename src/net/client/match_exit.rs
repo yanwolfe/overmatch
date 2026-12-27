@@ -73,8 +73,11 @@ pub(super) fn client_app() -> App {
     app.add_plugins(ClientPlugins {
         tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
+    let mut garage = Garage::of(crate::kind::fixture().share());
+    // A choice of the player's own: a link that states the usual load is seen.
+    (garage.change_shells(0, crate::garage::ShellStep::Fewer)).expect("one shell fewer fits");
     app.insert_resource(Lineup::of_every_shipped_kind())
-        .insert_resource(Garage::of(crate::kind::fixture().share()));
+        .insert_resource(garage);
     crate::net::protocol::plugin(&mut app);
     crate::net::debris_stress::install_client(&mut app);
     // The tests mark the attempt initiated, so what the loading screen waits for never lands.
@@ -356,7 +359,9 @@ fn an_ended_match_tells_the_player_its_server_was_lost() {
 fn a_stall_past_the_give_up_over_a_live_server_reconnects_into_the_match() {
     let _udp = lock_real_udp_test();
     let (mut server, mut client) = in_match();
-    let stated = await_joins(&mut server, &mut client, 1);
+    let garage = client.world().resource::<Garage>();
+    let brought = JoinBattle::bringing(garage.tank(), garage.shells());
+    await_joins(&mut server, &mut client, 1);
     let link = links(&mut client)[0];
     client.insert_resource(TimeUpdateStrategy::ManualDuration(SLOW_FRAME));
     for _ in 0..OUTAGE_FRAMES {
@@ -405,8 +410,8 @@ fn a_stall_past_the_give_up_over_a_live_server_reconnects_into_the_match() {
     assert!(client.world().resource::<Closed>().0.is_empty());
     assert_eq!(
         await_joins(&mut server, &mut client, 2),
-        [stated[0]; 2],
-        "each of the two links is told the one tank"
+        vec![brought; 2],
+        "each of the two links is told the one tank and its shells"
     );
 }
 

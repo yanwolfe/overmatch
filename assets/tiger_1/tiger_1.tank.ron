@@ -490,6 +490,7 @@ TankSpec(
         round: "7.9mm_AP",
         unit: (150, Unknown("the commonly reported load, 32 bags of 150; no stowage table in the repo;
             settled by a cited stowage table")),
+        held_in: (Bag, Unknown("the same uncited report; settled by the same table")),
         spare: (30, Derived("the 32 bags of the same uncited report less the one on each gun")),
         tracer_every: (5, Unknown("ASSUMED: one round in five; settled by a cited loading order")),
     ),

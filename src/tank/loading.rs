@@ -866,7 +866,10 @@ impl ShellSupply {
                     ..
                 },
                 Some(Refill { span, .. }),
-            ) => work.secs(now, *span),
+            ) => Some(Refilling {
+                progress: 1.0 - work.left(now, *span).fraction(),
+                secs: work.secs(now, *span),
+            }),
             _ => None,
         };
         LoadView { gun, refill }
@@ -891,9 +894,16 @@ impl ShellSupply {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct LoadView {
     pub gun: GunView,
-    /// Until the shell being carried forward lies ready (s); `None` while there is none, or nobody
-    /// to carry it.
-    pub refill: Option<f32>,
+    /// The shell being carried forward.
+    pub refill: Option<Refilling>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Refilling {
+    /// 0 at the shell's place, 1 where it lies ready.
+    pub progress: f32,
+    /// Until then (s); `None` while nobody can carry it.
+    pub secs: Option<f32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1611,7 +1621,8 @@ mod tests {
             while gun.supply.ready() == ready {
                 gun.tick();
                 let view = gun.supply.view(&gun.racks, at(gun.now), rate);
-                shown.extend(view.refill.map(|secs| (gun.now, secs)));
+                let secs = view.refill.and_then(|refilling| refilling.secs);
+                shown.extend(secs.map(|secs| (gun.now, secs)));
             }
             near(&format!("refill, rate {rate}"), &shown, gun.now);
         }

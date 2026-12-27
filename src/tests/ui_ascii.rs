@@ -83,6 +83,7 @@ const BARLOW_TEXT_FILES: &[&str] = &[
     // The Garage: its own labels, and the words the other files compose for it.
     "src/net/matchmaking/lobby_ui.rs",
     "src/garage.rs",
+    "src/shell_choice.rs",
     "src/net/matchmaking/picker.rs",
     "src/net/matchmaking/ticket.rs",
     "src/net/matchmaking/failure.rs",

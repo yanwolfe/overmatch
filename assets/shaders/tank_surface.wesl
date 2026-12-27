@@ -16,9 +16,13 @@ import constants::MATERIAL_BIND_GROUP;
 // (`nor_gl`) normal map's green points. Normals blend by the whiteout rule in the rest frame and go to
 // world space through the mesh's inverse transpose.
 //
+// A visual without maps breaks its colour up with a grain out of one noise texture in three
+// dimensions, read at the rest-frame position itself: no projection, no seam. The noise is read at the
+// level whose texel is the pixel's size, so detail smaller than a pixel becomes its average.
+//
 // DERIVATIVES ARE TAKEN ONCE, UP FRONT. A projection whose weight is below `SKIP` is not sampled, a
-// branch that is not uniform across a quad, so every fetch is `textureSampleGrad` with gradients
-// computed outside it.
+// branch that is not uniform across a quad, so every fetch of a map is `textureSampleGrad` with
+// gradients computed outside it, and every one of the noise names its level.
 
 import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
@@ -36,8 +40,11 @@ struct TankSurfaceParams {
     camo_r: vec4<f32>,
     camo_g: vec4<f32>,
     camo_b: vec4<f32>,
-    // x: the visual's repeats per metre. y: the camouflage pattern's repeats per metre. zw: unused.
+    // x: the visual's repeats per metre. y: the camouflage pattern's repeats per metre. z: the
+    // grain's relief, 0..1. w: its growth rings per metre, 0 for patches.
     scale: vec4<f32>,
+    // rgb: the grain's second colour, linear. a: the share of the surface it holds.
+    second: vec4<f32>,
     // `FLAG_*` below.
     flags: u32,
 }
@@ -52,8 +59,8 @@ struct RestFrame {
 
 @group(MATERIAL_BIND_GROUP) @binding(100) var<uniform> surface: TankSurfaceParams;
 @group(MATERIAL_BIND_GROUP) @binding(101) var visual_albedo: texture_2d<f32>;
-// The one sampler of the extension (repeat, trilinear, anisotropic): every map and the pattern read
-// through it. Bevy takes it from the image at 101, which a finished surface always binds: the
+// The one sampler of the extension (repeat, trilinear, anisotropic): every map, the pattern and the
+// noise read through it. Bevy takes it from the image at 101, which a finished surface always binds: the
 // visual's albedo, or a stand-in carrying the same sampler where the surface draws none
 // (`src/tank_surface.rs`). A surface waiting for its maps binds nothing there, so this is bevy's
 // clamping fallback, but its flags are 0 and nothing below samples through it. Every sampler a
@@ -64,6 +71,9 @@ struct RestFrame {
 @group(MATERIAL_BIND_GROUP) @binding(104) var visual_arm: texture_2d<f32>;
 @group(MATERIAL_BIND_GROUP) @binding(105) var camo_pattern: texture_2d<f32>;
 @group(MATERIAL_BIND_GROUP) @binding(106) var<storage, read> rest_frames: array<RestFrame>;
+// Four octaves of noise, repeating in all three directions (`scripts/visuals/surface_noise.py`): its
+// slope in rgb, its height in a.
+@group(MATERIAL_BIND_GROUP) @binding(107) var noise: texture_3d<f32>;
 
 // The visual ships maps (`Maps` in `visuals.ron`); without, the standard half's factors are its look.
 const FLAG_MAPS: u32 = 1u;
@@ -74,6 +84,8 @@ const FLAG_CAMO: u32 = 4u;
 // The glb material's own look (a primitive whose material names no visual): bevy's normal, its
 // normal map included, stands.
 const FLAG_OWN: u32 = 8u;
+// The visual carries a grain (`Grain` in `visuals.ron`).
+const FLAG_GRAIN: u32 = 16u;
 
 // How sharply the projections hand over around an edge: the weight of an axis is the eighth power
 // of the normal's component along it. ASSUMED: a fillet of a few degrees blends, a flat plate reads
@@ -109,10 +121,103 @@ fn whiteout(t: vec3<f32>, n: vec3<f32>, axis: u32) -> vec3<f32> {
     }
 }
 
+// What a stored slope of 0..1 spans either side of 0 (`scripts/visuals/surface_noise.py`).
+const NOISE_SLOPE: f32 = 12.0;
+// A rotation that cuts the noise at a crooked angle: no plate runs along its repeat.
+const CROOKED = mat3x3<f32>(
+    vec3(0.36, 0.48, -0.80),
+    vec3(-0.80, 0.60, 0.0),
+    vec3(0.48, 0.64, 0.60),
+);
+// Sets two reads of one place apart, so that they do not show the same spots.
+const APART = vec3<f32>(0.31, 0.57, 0.83);
+// Metres from one piece's wood to the next (`PIECE` in `src/tank_surface.rs`).
+const PIECE: f32 = 5.0;
+
+// The noise at `at`, in repeats: slope (xyz) and height, −1..1 (w).
+fn noise_at(at: vec3<f32>, level: f32) -> vec4<f32> {
+    let texel = textureSampleLevel(noise, surface_sampler, at, level);
+    return vec4((texel.xyz * 2.0 - 1.0) * NOISE_SLOPE, texel.w * 2.0 - 1.0);
+}
+
+// The noise of `per_metre` repeats across and `along` down Z, at `p` metres; its slope is given along
+// the axes of `p`. `level` is the level of one repeat a metre. `nth` tells the reads of one place apart.
+fn grain_at(p: vec3<f32>, per_metre: f32, along: f32, nth: f32, level: f32) -> vec4<f32> {
+    let stretched = p * vec3(per_metre, per_metre, along);
+    let sampled = noise_at(CROOKED * stretched + nth * APART, level + log2(per_metre));
+    return vec4(sampled.xyz * CROOKED, sampled.w);
+}
+
+struct Grained {
+    albedo: vec3<f32>,
+    roughness: f32,
+    metallic: f32,
+    // What the relief adds to the normal, along the axes of the position.
+    tilt: vec3<f32>,
+}
+
+// The bare numbers of the two grains are TASTE, judged by eye on both tanks: how a patch and a ring
+// are drawn. What tells one visual from another is in `visuals.ron`.
+
+// How much of the noise's variance a read at `level` averages away. MEASURED on the shipped file.
+fn lost(level: f32) -> f32 {
+    return smoothstep(0.5, 6.0, level);
+}
+
+// Patches of the second colour over the first, and an uneven surface.
+fn patches(first: Grained, p: vec3<f32>, level: f32) -> Grained {
+    const BROAD: f32 = 1.6;
+    const FINE: f32 = 24.0;
+    let broad = grain_at(p, BROAD, BROAD, 0.0, level);
+    let fine = grain_at(p, FINE, FINE, 2.0, level);
+    // What the reads average away widens the edge between the two colours by the same variance
+    // (five times, a smoothstep's own being a fifth of its half width squared), so the second colour
+    // holds its authored share at every distance: within 0.05 for shares of 0.2 to 0.8, MEASURED.
+    let edge = sqrt(0.048 + 0.103 * lost(level + log2(BROAD)) + 0.120 * lost(level + log2(FINE)));
+    let share = smoothstep(-edge, edge,
+        (surface.second.a - 0.5) * 0.62 + 0.45 * broad.w + 0.49 * fine.w);
+    var out: Grained;
+    out.albedo = mix(first.albedo, surface.second.rgb, share) * (1.0 + 0.16 * fine.w);
+    out.roughness = clamp(
+        first.roughness + 0.12 * share * (1.0 - first.roughness) + 0.05 * fine.w, 0.0, 1.0);
+    out.metallic = first.metallic * (1.0 - 0.35 * share);
+    out.tilt = fine.xyz * (0.004 + 0.053 * surface.scale.z);
+    return out;
+}
+
+// Bare wood, `p` in the piece's own frame, its length along Z: a tree's growth rings round a pith
+// beside the piece, drawn out along its length. `px` is the pixel's size in metres.
+fn wood(first: Grained, p: vec3<f32>, n: vec3<f32>, px: f32, level: f32) -> Grained {
+    // Metres from the piece's middle to the pith.
+    const PITH = vec2<f32>(0.045, 0.028);
+    let rings = surface.scale.w;
+    let sway = noise_at(vec3(p.z * 0.7, 0.13, 0.37), 3.0).xy;
+    // Never finer than 8 mm: sharper, the grain breaks up into streaks close by.
+    let coarse = grain_at(p, 21.0, 0.8, 1.0, max(level, 0.0));
+    let broad = grain_at(p, 1.6, 1.6, 0.0, level);
+    let ring = fract(length(p.xy - PITH - 0.0011 * sway) * rings + 0.9 * coarse.w);
+    // The dark wood of each summer's end; its average once a ring is no wider than a pixel.
+    const LATE: f32 = 0.39;
+    let late = mix(
+        smoothstep(0.25, 0.92, ring) * (1.0 - smoothstep(0.95, 1.0, ring)),
+        LATE,
+        smoothstep(0.25, 0.9, px * rings),
+    );
+    let sawn = pow(abs(n.z), 4.0);
+    let dark = saturate(
+        surface.second.a + 0.62 * (late - LATE) + 0.28 * coarse.w + 0.25 * broad.w);
+    // No two pieces come from one tree.
+    let tone = 0.86 + 0.28 * fract(0.618 * round(p.z / PIECE));
+    var out = first;
+    out.albedo = mix(first.albedo, surface.second.rgb, dark) * tone * (1.0 - 0.30 * sawn);
+    out.tilt = vec3(coarse.xy, 0.0) * 0.024 * surface.scale.z * (1.0 - sawn);
+    return out;
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
-    // The standard half: the material's factors (white and 1 under a pack, the visual's own on a flat
-    // one), bevy's own normal preparation and every non-texture parameter.
+    // The standard half: the material's factors (white and 1 under a pack, the visual's own on a
+    // finish), bevy's own normal preparation and every non-texture parameter.
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
@@ -176,6 +281,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         roughness *= arm.g;
         metallic *= arm.b;
         normal = normalize(blended);
+    }
+
+    if (flags & FLAG_GRAIN) != 0u {
+        let px = max(length(dpx), length(dpy));
+        let level = log2(max(px, 1e-6) * f32(textureDimensions(noise).x));
+        let first = Grained(albedo, roughness, metallic, vec3(0.0));
+        var grained: Grained;
+        if surface.scale.w > 0.0 {
+            grained = wood(first, p, n, px, level);
+        } else {
+            grained = patches(first, p, level);
+        }
+        albedo = grained.albedo;
+        roughness = grained.roughness;
+        metallic = grained.metallic;
+        normal = normalize(n - (grained.tilt - n * dot(grained.tilt, n)));
     }
 
     if paint {

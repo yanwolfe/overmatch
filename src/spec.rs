@@ -19,6 +19,7 @@ use crate::provenance::Sourced;
 use crate::sim_tick::{SIM_STEP, TickSpan};
 use crate::tank::ServoSpec;
 use crate::tank::loading::{PlaceGroup, Racks, Refill};
+use crate::tank::shell_load::LoadFault;
 use crate::track::transmission::{DriveMount, SteeringSpec, TransmissionParams, refused};
 
 /// One declared armour node, keyed by model node name in [`TankSpec::volumes`]: main armour, external
@@ -356,6 +357,15 @@ pub(crate) enum FireMode {
     },
 }
 
+/// What a unit of a belt-fed gun's rounds comes in, and so what the crew does to put one on.
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+pub(crate) enum HeldIn {
+    /// Lifted off the gun whole, and the next pushed on.
+    Drum,
+    /// Hung on the gun, whose cover opens to lay the belt in.
+    Bag,
+}
+
 /// What a tank's machine guns fire: units of one round, all of them shared, wherever they lie
 /// ([`crate::tank::loading::WeaponGate::spare`]).
 #[derive(Deserialize, Clone, Debug)]
@@ -363,8 +373,9 @@ pub(crate) enum FireMode {
 pub struct BeltSpec {
     /// A key of the round registry (`assets/rounds/`) that every belt-fed mount's gun chambers.
     pub round: String,
-    /// The rounds of one unit: what the crew puts on a gun at once, a drum or a bag.
+    /// The rounds of one unit: what the crew puts on a gun at once.
     pub(crate) unit: Sourced<std::num::NonZeroU16>,
+    pub(crate) held_in: Sourced<HeldIn>,
     /// The units carried beside the one on each gun, however many guns.
     pub(crate) spare: Sourced<u16>,
     /// One round in this many traces, `0` = none (`shooting::tracer_round`). NOT a VFX knob: real
@@ -438,6 +449,9 @@ pub struct StowageEntry {
     pub round: String,
     /// Rounds carried in the usual load, at least one.
     pub(crate) count: Sourced<u16>,
+    /// How many of the tank's places take this round; left out when all of them do.
+    #[serde(default)]
+    pub(crate) most: Option<Sourced<u16>>,
 }
 
 /// The mechanism category a fired round carries across the simulation and network seams.
@@ -644,18 +658,36 @@ fn check_shells(
             }
         }
     }
-    let places: u32 = (racks.groups().iter())
-        .map(|group| u32::from(group.places))
-        .sum();
-    let shells: u32 = (stowage.iter())
-        .map(|stowed| u32::from(stowed.count.0))
-        .sum();
-    if shells > places {
+    let places = weapon.shell_places();
+    let limited = |stowed: &&StowageEntry| stowed.most.is_some();
+    if let [first, second, ..] = stowage.iter().filter(limited).collect::<Vec<_>>()[..] {
         return Err(format!(
-            "stowage: {shells} shells for {places} places — lower the counts or author the places"
+            "rounds {:?} and {:?} both state `most` — whether the same places refuse both is not \
+             said, and a second limit is not built",
+            first.round, second.round
         ));
     }
-    Ok(())
+    for stowed in stowage {
+        let (round, Sourced(count)) = (&stowed.round, stowed.count);
+        match stowed.most {
+            Some(Sourced(most)) if u32::from(most) >= places => {
+                return Err(format!(
+                    "round {round:?}: `most` is {most} of {places} places — leave it out when every \
+                     place takes the round"
+                ));
+            }
+            Some(Sourced(most)) if count > most => {
+                return Err(format!(
+                    "round {round:?}: a count of {count} and `most` {most} — lower the count or \
+                     correct `most`"
+                ));
+            }
+            Some(_) | None => {}
+        }
+    }
+    weapon
+        .check_load(&weapon.usual_load())
+        .map_err(|fault| format!("stowage: {fault} — lower the counts or author the places"))
 }
 
 impl WeaponSpec {
@@ -672,6 +704,37 @@ impl WeaponSpec {
         (self.stowage().iter())
             .map(|stowed| stowed.count.0)
             .collect()
+    }
+
+    /// The places the mount's shells lie in; none on one fed from belts.
+    pub(crate) fn shell_places(&self) -> u32 {
+        match &self.feed {
+            Feed::Shells { racks, .. } => (racks.groups().iter())
+                .map(|group| u32::from(group.places))
+                .sum(),
+            Feed::Belts { .. } => 0,
+        }
+    }
+
+    /// Whether the mount's places take `load`, so many of each stowed round in stowage order.
+    pub(crate) fn check_load(&self, load: &[u16]) -> Result<(), LoadFault> {
+        let stowage = self.stowage();
+        if load.len() != stowage.len() {
+            return Err(LoadFault::OtherKinds);
+        }
+        for (stowed, &shells) in stowage.iter().zip(load) {
+            if let Some(Sourced(most)) = stowed.most
+                && shells > most
+            {
+                return Err(LoadFault::TooMany { shells, most });
+            }
+        }
+        let shells = load.iter().map(|&count| u32::from(count)).sum();
+        let places = self.shell_places();
+        if shells > places {
+            return Err(LoadFault::Full { shells, places });
+        }
+        Ok(())
     }
 
     /// Why the mount cannot be loaded, fire or recoil, if it cannot. Its rounds are
@@ -1668,6 +1731,13 @@ impl TankSpec {
         }
     }
 
+    /// The gun the player picks a shell for: the only one that may be loaded shell by shell.
+    pub(crate) fn main_gun(&self) -> &WeaponSpec {
+        (self.weapons.values())
+            .find(|weapon| weapon.trigger == Trigger::Primary)
+            .expect("a sheet with a gunner has one Primary weapon, and no other sheet is played")
+    }
+
     /// The rounds of the spare belts the tank sets out with; none without a belt-fed gun.
     pub(crate) fn spare_rounds(&self) -> u32 {
         (self.belts.as_ref()).map_or(0, |belts| belts.unit() * u32::from(belts.spare.0))
@@ -1958,6 +2028,24 @@ impl TankSpec {
         references.sort_unstable();
         references.dedup();
         references
+    }
+
+    /// Every node that turns on an axle or a pivot of the running gear: the road wheels with their
+    /// arms, the sprockets and the idlers.
+    pub fn running_gear_nodes(&self) -> impl Iterator<Item = &str> {
+        let ends = [&self.track.sprocket.nodes, &self.track.idler.nodes];
+        (self.roadwheels.iter())
+            .flat_map(|wheel| [&*wheel.node, &*wheel.arm])
+            .chain((ends.into_iter()).flat_map(|nodes| [&*nodes.left, &*nodes.right]))
+    }
+
+    /// Every node drawn, if at all, with the model's own material rather than one the registry
+    /// names: collision and shadow proxies, the track shoes, which the belt draws, and their box.
+    pub fn own_material_nodes(&self) -> impl Iterator<Item = &str> {
+        (self.colliders.iter().map(|collider| &*collider.node))
+            .chain(self.shadow_proxies.iter().map(String::as_str))
+            .chain(self.track.shoes.iter().map(|shoe| &*shoe.node))
+            .chain([crate::track::marker_model::LINK_BOX])
     }
 
     /// Every node the sheet moves relative to its parent: servo frames, recoiling barrels, roadwheel
@@ -2500,6 +2588,7 @@ TankSpec(
     belts: (
         round: "7.9mm_AP",
         unit: (100, Fixture("fixture")),
+        held_in: (Bag, Fixture("fixture")),
         spare: (9, Fixture("fixture")),
         tracer_every: (5, Fixture("fixture")),
     ),
@@ -2791,6 +2880,7 @@ TankSpec(
             .map(|round| StowageEntry {
                 round: (*round).to_owned(),
                 count: Sourced(count),
+                most: None,
             })
             .collect()
     }
@@ -2984,7 +3074,7 @@ TankSpec(
     /// and busy while it is not, and one gun has shells. Each refusal names the field to fix.
     #[test]
     fn a_mount_the_loading_law_cannot_serve_is_refused() {
-        let cases: [(&str, fn(&mut WeaponSpec)); 3] = [
+        let cases: [(&str, fn(&mut WeaponSpec)); 6] = [
             ("refill.by names Gunner", |weapon| {
                 refilled_by(weapon, vec![Group::Single(Part::Gunner)]);
             }),
@@ -2993,6 +3083,17 @@ TankSpec(
             }),
             ("56 shells for 55 places", |weapon| {
                 stowed(weapon)[0].count = Sourced(46);
+            }),
+            ("a count of 40 and `most` 39", |weapon| {
+                stowed(weapon)[0].most = Some(Sourced(39));
+            }),
+            ("`most` is 55 of 55 places", |weapon| {
+                stowed(weapon)[0].most = Some(Sourced(55));
+            }),
+            ("both state `most`", |weapon| {
+                for limited in stowed(weapon) {
+                    limited.most = Some(Sourced(50));
+                }
             }),
         ];
         for (named, edit) in cases {

@@ -32,7 +32,8 @@ fn sound_tank(kind: &Kind) -> impl Bundle + use<> {
         kind.share(),
         ServoAngles(kind.body().initial_servo_angles()),
         TankTransmission(TransmissionState::from_spec(kind.drivetrain().trans())),
-        kind.body().weapon_state(),
+        kind.body()
+            .weapon_state(&crate::tank::shell_load::ShellLoad::usual(kind.sheet())),
         Replicate::to_clients(NetworkTarget::All),
         InterpolationTarget::to_clients(NetworkTarget::All),
     )

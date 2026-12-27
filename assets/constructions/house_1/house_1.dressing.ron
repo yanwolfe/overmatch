@@ -1,5 +1,5 @@
 // View dressing: `construction::view::Dressing`.
 (
-    skin: [],
-    cards: [],
+    skin: None,
+    crown: Bare,
 )

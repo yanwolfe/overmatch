@@ -172,6 +172,16 @@ pub(super) fn check(key: &str) -> Result<(), String> {
     RoundIcons::shipped().icon(key).map(|_| ())
 }
 
+/// The picture of the round keyed `key` for `scale` physical pixels to a UI pixel, and its size in UI
+/// pixels.
+pub(crate) fn icon(key: &str, scale: f32) -> (Image, Vec2) {
+    let table = RoundIcons::shipped();
+    let icon = table
+        .icon(key)
+        .expect("the plugin checks every shipped round that a card shows");
+    (table.drawn(icon, scale), look::get().card.icon_px.0)
+}
+
 /// What a card is drawn with, painted for one size of pixel.
 #[derive(Resource)]
 pub(super) struct Pictures {
@@ -199,12 +209,7 @@ impl Pictures {
         let table = RoundIcons::shipped();
         let mut kinds = HashMap::new();
         for key in rounds {
-            kinds.entry(key.to_owned()).or_insert_with(|| {
-                let icon = table
-                    .icon(key)
-                    .expect("the plugin checks every shipped round that a card shows");
-                images.add(table.drawn(icon, scale))
-            });
+            (kinds.entry(key.to_owned())).or_insert_with(|| images.add(icon(key, scale).0));
         }
         Self {
             scale,

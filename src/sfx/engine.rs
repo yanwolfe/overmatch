@@ -131,7 +131,8 @@ struct Fitted {
     place: Entity,
 }
 
-/// Gives every tank that has come into the match its engine's nodes.
+/// Gives every tank that has come into the match its engine's nodes. One whose place or engine the
+/// server has not told yet waits for it.
 fn fit(
     engines: Res<Engines>,
     desk: Res<Desk>,

@@ -1059,7 +1059,7 @@ fn spawn_pending_tanks(
     // order: one already waiting on occupancy first, then the lower client id. A join has no
     // combatant id until it spawns, so its key is the `PeerId` it connected with.
     queue.sort_by_key(|join| (!join.waiting, join.client_id));
-    let mut joins: Vec<(Entity, PeerId)> = Vec::new();
+    let mut joins: Vec<(Entity, PeerId, Loadout)> = Vec::new();
     let mut points: Vec<(&Kind, Vec2, Quat)> = Vec::new();
     // Serial: each XZ choice reads earlier reservations in `live`.
     for join in queue {
@@ -1070,9 +1070,8 @@ fn spawn_pending_tanks(
             // A queued join may disconnect while every authored point is too close.
             continue;
         };
-        let kind = loadout
-            .expect("a link is queued with the tank it brought")
-            .kind();
+        let loadout = loadout.expect("a link is queued with the tank it brought");
+        let kind = loadout.kind();
         let (xz, rot) = if fixed.is_empty() {
             let Some(xz) = placement.choose(&manifest.spawn_points, &live, 2.0 * radius) else {
                 // All points are inside the minimum: keep this join queued until one is free.
@@ -1095,7 +1094,7 @@ fn spawn_pending_tanks(
         };
         // Commands are deferred: later clients in this pass must see the point already handed out.
         live.push(xz);
-        joins.push((link, client_id));
+        joins.push((link, client_id, loadout.share()));
         if let Some(ram) = ram.as_deref_mut() {
             ram.admit_tank(kind);
         }
@@ -1106,10 +1105,10 @@ fn spawn_pending_tanks(
     spawns
         .0
         .extend(joins.into_iter().zip(points).zip(grounded).map(
-            |(((link, client_id), (kind, _, rot)), pos)| PlayerSpawn {
+            |(((link, client_id, loadout), (_, _, rot)), pos)| PlayerSpawn {
                 link,
                 client_id,
-                kind: kind.share(),
+                loadout,
                 pos,
                 rot,
                 life: PlayerLife::Join,
@@ -1126,7 +1125,7 @@ struct PlayerSpawns(Vec<PlayerSpawn>);
 struct PlayerSpawn {
     link: Entity,
     client_id: PeerId,
-    kind: Kind,
+    loadout: Loadout,
     pos: Vec3,
     rot: Quat,
     life: PlayerLife,
@@ -1147,7 +1146,7 @@ enum PlayerLife {
 /// Commit the evaluated [`PlayerSpawns`] in push order: each life's identity, then its structural
 /// changes. The one player step that takes [`CombatantIds`]; evaluation never holds it. Everything
 /// the tanks of a kind share was prepared at load ([`Kind`]), so each spawn here only allocates its
-/// entities and inserts the kind's values with its links.
+/// entities, lays its few shells into the gun's places and inserts the kind's values with its links.
 fn commit_player_spawns(
     mut spawns: ResMut<PlayerSpawns>,
     mut combatants: ResMut<CombatantIds>,
@@ -1159,7 +1158,7 @@ fn commit_player_spawns(
     for PlayerSpawn {
         link,
         client_id,
-        kind,
+        loadout,
         pos,
         rot,
         life,
@@ -1171,7 +1170,7 @@ fn commit_player_spawns(
                 let life = combatants.life(combatant);
                 spawn_player_tank(
                     &mut commands,
-                    &kind,
+                    &loadout,
                     link,
                     client_id,
                     pos,
@@ -1191,7 +1190,7 @@ fn commit_player_spawns(
                 let life = combatants.life(combatant);
                 let fresh = spawn_player_tank(
                     &mut commands,
-                    &kind,
+                    &loadout,
                     link,
                     client_id,
                     pos,
@@ -1215,11 +1214,11 @@ fn commit_player_spawns(
 /// bundle so reacquisition cannot drift from first spawn.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the authoritative tank's construction inputs: kind, link, peer, pose and combatant identity"
+    reason = "the authoritative tank's construction inputs: loadout, link, peer, pose and combatant identity"
 )]
 fn spawn_player_tank(
     commands: &mut Commands,
-    kind: &Kind,
+    loadout: &Loadout,
     link: Entity,
     client_id: PeerId,
     spawn_pos: Vec3,
@@ -1227,8 +1226,10 @@ fn spawn_player_tank(
     combatant: CombatantId,
     life: CombatantLife,
 ) -> Entity {
-    let root = kind.spawn(
+    let kind = loadout.kind();
+    let root = kind.spawn_with(
         commands,
+        loadout.shells(),
         (
             (
                 Name::new("Tank"),
@@ -1691,7 +1692,7 @@ fn commit_bot_spawns(
 /// knockout) is refused: it is dropped, and the client, which shows the time left, sends another.
 /// Runs after the command bridge; its [`commit_player_spawns`] runs before the driving snapshot.
 /// Both initial placement and automatic respawn use `SpawnPlacement`; the player's persistent
-/// spawn-map pick still wins. The next life is a tank of the same kind.
+/// spawn-map pick still wins. The next life is what the player brought: the same kind, loaded anew.
 #[expect(
     clippy::too_many_arguments,
     reason = "a respawn sweep spanning dead tanks, remotes, occupancy, lineup, spawn lane, overrides, terrain and obstacles"
@@ -1705,12 +1706,11 @@ fn respawn_player_tanks(
             &CombatantId,
             &CombatantLife,
             &mut RespawnState,
-            &Kind,
         ),
         With<TankKnockedOut>,
     >,
     gate: RespawnGate,
-    remotes: Query<&RemoteId>,
+    links: Query<(&RemoteId, Option<&Loadout>)>,
     // Every tank root's live position — the occupancy set an override spawn checks against
     // (includes dead husks still on the field and the bot; excludes roots swept this pass).
     tanks: Query<(Entity, &Position, &Kind, Has<TankKnockedOut>), With<NetTank>>,
@@ -1733,7 +1733,7 @@ fn respawn_player_tanks(
     // respawned to a client that is leaving.
     let mut requests: Vec<Request> = dead
         .iter()
-        .filter(|(_, command, _, _, _, state, _)| state.waiting || command.respawn)
+        .filter(|(_, command, _, _, _, state)| state.waiting || command.respawn)
         .filter(
             |(root, _, _, combatant, life, ..)| match gate.opening(**combatant, **life) {
                 Opening::Open => true,
@@ -1743,15 +1743,16 @@ fn respawn_player_tanks(
                 }
             },
         )
-        .filter_map(|(root, _, controlled, combatant, _, state, kind)| {
-            let remote = remotes.get(controlled.owner).ok()?;
+        .filter_map(|(root, _, controlled, combatant, _, state)| {
+            let (remote, loadout) = links.get(controlled.owner).ok()?;
+            let loadout = loadout.expect("a link that has a tank brought it");
             Some(Request {
                 root,
                 link: controlled.owner,
                 client_id: remote.0,
                 combatant: *combatant,
                 previous: *state,
-                kind: kind.share(),
+                loadout: loadout.share(),
             })
         })
         .collect();
@@ -1792,7 +1793,7 @@ fn respawn_player_tanks(
             previous,
             ..
         } = request;
-        let radius = request.kind.body().contact_radius();
+        let radius = request.loadout.kind().body().contact_radius();
         // The link's own fixed pose; a picked point keeps that pose's turn.
         let pose = (!fixed.is_empty()).then(|| lane_pose(&fixed, lane.of(link)));
         let rot = pose.map_or(Quat::IDENTITY, |(_, _, rot)| rot);
@@ -1878,7 +1879,7 @@ fn respawn_player_tanks(
         accepted.push((request, xz, rot));
     }
     let points: Vec<(&Kind, Vec2, Quat)> = (accepted.iter())
-        .map(|(request, xz, rot)| (&request.kind, *xz, *rot))
+        .map(|(request, xz, rot)| (request.loadout.kind(), *xz, *rot))
         .collect();
     let grounded = ground_spawns(height.as_deref(), &points);
     // Pushed in priority order, the order the commit replaces roots in.
@@ -1889,7 +1890,7 @@ fn respawn_player_tanks(
             .map(|((request, _, rot), pos)| PlayerSpawn {
                 link: request.link,
                 client_id: request.client_id,
-                kind: request.kind,
+                loadout: request.loadout,
                 pos,
                 rot,
                 life: PlayerLife::Replaces {
@@ -1908,7 +1909,7 @@ struct Request {
     client_id: PeerId,
     combatant: CombatantId,
     previous: RespawnState,
-    kind: Kind,
+    loadout: Loadout,
 }
 
 /// Circling bots author device commands before parsing and the Battle's hold, each from its own
@@ -1943,6 +1944,8 @@ fn drive_bot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tank::shell_load::ShellLoad;
+    use crate::tank::{WeaponGate, WeaponGateState};
 
     /// The harness orders its script and recorder after BattleCycle. Mount the shipped install:
     /// moving cycle_battles out of that set must break their ordering contract.
@@ -2821,17 +2824,23 @@ mod tests {
         link
     }
 
-    /// `link` states `kinds` in one frame; the kinds its player then has on the field.
-    fn state_tanks(app: &mut App, link: Entity, kinds: &[&Kind]) -> Vec<String> {
+    /// `link` states all of `stated` in one frame.
+    fn state(app: &mut App, link: Entity, stated: impl IntoIterator<Item = JoinBattle>) {
         let mut sender = app
             .world_mut()
             .get_mut::<MessageSender<JoinBattle>>(link)
             .unwrap();
-        for kind in kinds {
-            sender.send::<SpawnChannel>(JoinBattle::bringing(kind));
+        for join in stated {
+            sender.send::<SpawnChannel>(join);
         }
         app.update(); // Local delivery runs in Last, after the receiver drain.
         app.update();
+    }
+
+    /// `link` states `kinds` in one frame; the kinds its player then has on the field.
+    fn state_tanks(app: &mut App, link: Entity, kinds: &[&Kind]) -> Vec<String> {
+        let usual = |kind: &&Kind| JoinBattle::bringing(kind, &ShellLoad::usual(kind.sheet()));
+        state(app, link, kinds.iter().map(usual));
         app.world_mut()
             .query_filtered::<&Kind, With<ControlledBy>>()
             .iter(app.world())
@@ -2870,6 +2879,48 @@ mod tests {
             .get_mut::<MessageReceiver<LoadoutRefusal>>(link)
             .unwrap();
         assert_eq!(answers.receive().count(), 1);
+    }
+
+    /// A player fights with the shells they chose, and shells that are not their tank's are refused
+    /// whole. A load trimmed to fit, or the usual one in its place, would send them out with shells
+    /// they did not choose, and a peer's counts taken unread would break the loading law.
+    #[test]
+    fn a_tank_comes_with_the_shells_its_player_chose_and_never_with_others() {
+        let mut app = spawn_pick_app();
+        let brought = crate::kind::fixture();
+        app.insert_resource(Lineup::of(brought));
+        let link = stating_link(&mut app);
+        let chosen = one_fewer(brought);
+        let stated = JoinBattle::bringing(brought, &chosen);
+        let of_other_kinds = [chosen.counts(), &[1]].concat();
+        let refused = stated.clone().with_shells(of_other_kinds);
+        state(&mut app, link, [refused, stated]);
+        let world = app.world_mut();
+        let mut answers = world
+            .get_mut::<MessageReceiver<LoadoutRefusal>>(link)
+            .unwrap();
+        assert_eq!(answers.receive().count(), 1);
+        let gate = (world.query_filtered::<&WeaponGate, With<ControlledBy>>())
+            .single(world)
+            .expect("the second statement brings the tank");
+        assert_eq!(shells(gate), chosen.counts());
+    }
+
+    /// A load of the player's own: the usual one less a shell of the first kind.
+    fn one_fewer(kind: &Kind) -> ShellLoad {
+        let usual = ShellLoad::usual(kind.sheet());
+        let fewer = usual.counts()[0] - 1;
+        (usual.with(0, fewer, kind.sheet())).expect("one shell fewer fits")
+    }
+
+    /// How many shells of each kind the tank has.
+    fn shells(gate: &WeaponGate) -> &[u16] {
+        (gate.weapons.iter())
+            .find_map(|weapon| match weapon {
+                WeaponGateState::Shells(supply) => Some(supply.left()),
+                WeaponGateState::Belt(_) => None,
+            })
+            .expect("a tank's main gun has shells")
     }
 
     /// A ram capture measures the tank its plan was derived for. A player who brings another ends
@@ -3444,10 +3495,10 @@ mod tests {
         }
     }
 
-    /// In the game's damage model, every life of a player is a tank of the kind they brought, and
-    /// every life of a bot one of the kind it was dealt. A spawn or a respawn that asked the lineup
-    /// for a player's tank would hand them one they did not pick. Fixture: the players bring the
-    /// lineup's kinds against its order.
+    /// In the game's damage model, every life of a player is a tank of the kind and with the shells
+    /// they brought, and every life of a bot one of the kind it was dealt. A spawn or a respawn that
+    /// asked the lineup for a player's tank, or its sheet for the shells, would hand them what they
+    /// did not pick. Fixture: the players bring the lineup's kinds against its order.
     #[test]
     fn every_life_is_a_tank_of_the_kind_its_owner_brought_or_was_dealt() {
         let mut app = placement_app();
@@ -3464,26 +3515,37 @@ mod tests {
             );
         app.update();
         let kinds = |app: &mut App| {
-            let mut kinds: Vec<(CombatantId, String, Entity)> = app
+            let mut kinds: Vec<(CombatantId, (String, Vec<u16>), Entity)> = app
                 .world_mut()
-                .query::<(&CombatantId, &Kind, Entity)>()
+                .query::<(&CombatantId, &Kind, &WeaponGate, Entity)>()
                 .iter(app.world())
-                .map(|(&combatant, kind, root)| (combatant, kind.id().to_owned(), root))
+                .map(|(&combatant, kind, gate, root)| {
+                    let brought = (kind.id().to_owned(), shells(gate).to_vec());
+                    (combatant, brought, root)
+                })
                 .collect();
             kinds.sort_by_key(|(combatant, ..)| combatant.0);
             kinds
         };
         let bots = kinds(&mut app);
-        assert_eq!([&bots[0].1, &bots[1].1], [&dealt[0], &dealt[1]]);
+        assert_eq!([&bots[0].1.0, &bots[1].1.0], [&dealt[0], &dealt[1]]);
         for (_, _, root) in &bots {
             knock_out(&mut app, *root);
         }
         // The husks leave the one spawn point free for each player in turn.
         for (nth, brought) in brought.iter().enumerate() {
             let link = join(&mut app, nth as u64 + 1, brought);
+            let load = one_fewer(brought);
+            let stated = JoinBattle::bringing(brought, &load);
+            let loadout = Loadout::admit(stated, app.world().resource::<Lineup>());
+            (app.world_mut().entity_mut(link)).insert(loadout.expect("the lineup holds it"));
             app.update();
-            let (_, kind, root) = kinds(&mut app).pop().expect("the player's tank");
-            assert_eq!(kind, brought.id(), "player {nth}");
+            let (_, (kind, shells), root) = kinds(&mut app).pop().expect("the player's tank");
+            assert_eq!(
+                (&*kind, &*shells),
+                (brought.id(), load.counts()),
+                "player {nth}"
+            );
             knock_out(&mut app, root);
             app.world_mut()
                 .get_mut::<TankCommand>(root)

@@ -71,19 +71,17 @@ scene = bpy.context.scene; scene.name = 'Tank'; scene.unit_settings.system = 'ME
 def coll(name, parent): c = bpy.data.collections.new(name); parent.children.link(c); return c
 TANK = coll('Tank', scene.collection); BALL, DECOR, RIG, GEAR = (coll(n, TANK) for n in ('Ballistic', 'Decor', 'Rig', 'RunningGear')); LAID = coll('Track_Laid_Out', TANK)
 
-# Substances come from the game's own library, so armour is armour by its material; everything that is only for show wears a local one.
+# Every part wears a material of the game's own library, by name: its matter and its look. The tank's sheet says which parts are armour.
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(OUT))      # a relative link needs the file to have a place first
-WANT = ['RHA', 'Cast', 'MildSteel', 'Rubber', 'GunSteel']
+WANT = ['RHA', 'Cast', 'MildSteel', 'Rubber', 'GunSteel', 'BareWood', 'BurntSteel', 'CoatedSteel', 'Glass', 'ToolSteel', 'TrackSteel', 'WireRope']
 with bpy.data.libraries.load(str(LIBRARY), link=True, relative=True) as (src, dst): dst.materials = [m for m in WANT if m in src.materials]
 MATS.update({m.name: m for m in dst.materials}); assert sorted(MATS) == sorted(WANT)
-for name, rgb, metal, rough in (('Mat_Sheet_Steel', (.20, .25, .15), 0, .6), ('Mat_Fittings', (.13, .15, .11), 0, .55), ('Mat_Track_Steel', (.16, .13, .11), .6, .55), ('Mat_Glass', (.75, .85, .9), 0, .1), ('Mat_Wood', (.33, .22, .12), 0, .8), ('Mat_Bare_Steel', (.30, .30, .31), .8, .4)):
-    m = bpy.data.materials.new(name); m.diffuse_color = (*rgb, 1); m.use_nodes = True; b = m.node_tree.nodes['Principled BSDF']; b.inputs['Base Color'].default_value = (*rgb, 1); b.inputs['Metallic'].default_value = metal; b.inputs['Roughness'].default_value = rough; MATS[name] = m
 
 HULL = place('Hull', None, RIG, (0, 0, 0)); HULL.empty_display_size = .5
 RING = place('Turret_Yaw', None, RIG, (0, RING_Y, ROOF), HULL); RING.empty_display_size = .8; RING.empty_display_type = 'CIRCLE'
 armour = lambda name, part, mat='RHA', **k: emit(name, part, BALL, [mat], parent=k.pop('parent', HULL), **k)
-decor = lambda name, part, mats=('Mat_Fittings',), **k: emit(name, part, DECOR, list(mats), parent=HULL, **k)
+decor = lambda name, part, mats=('MildSteel',), **k: emit(name, part, DECOR, list(mats), parent=HULL, **k)
 def both(fn, name, part, *a, **k): return fn(name + '_R', part, *a, **k), fn(name + '_L', part.mirror(), *a, **k)
 
 # ------------------------------------------------------------------------------------------------ the hull's planes
@@ -194,10 +192,10 @@ def slats(fr, l, w, n, c, mat=0):
         b = w * (i + .5) / n; k = w / n * .8; f2 = Frame(fr.P(0, b, c), fr.u, fr.v * cos(35) - fr.n * sin(35)); p.join(box(f2, 2, l - 2, -k, k, -3, 3, mat))
     return p
 g = Frame(W3(GX0, GY0, H), (0, -1, 0), (1, 0, 0)); g = g if g.n.z > 0 else Frame(W3(GX1, GY0, H), (0, -1, 0), (-1, 0, 0))
-both(decor, 'Deck_Grille_Inner', grille(g, GY0 - DJ, GX1 - GX0, 6, 6)); both(decor, 'Deck_Louvres_Inner', slats(g, GY0 - DJ, GX1 - GX0, 5, -48), ('Mat_Sheet_Steel',))
+both(decor, 'Deck_Grille_Inner', grille(g, GY0 - DJ, GX1 - GX0, 6, 6)); both(decor, 'Deck_Louvres_Inner', slats(g, GY0 - DJ, GX1 - GX0, 5, -48))
 o = W3(ox(U1), SG0, -DECK_H * U1); g = Frame(o, (0, -1, 0), (-1, 0, 1)); w = DECK_H * math.sqrt(2) * (U2 - U1)
 if g.n.x < 0: g = Frame(W3(ox(U1), SG1, -DECK_H * U1), (0, 1, 0), (-1, 0, 1))
-both(decor, 'Deck_Grille_Outer', grille(g, SG0 - SG1, w, 4, 6)); both(decor, 'Deck_Louvres_Outer', slats(g, SG0 - SG1, w, 3, -40), ('Mat_Sheet_Steel',))
+both(decor, 'Deck_Grille_Outer', grille(g, SG0 - SG1, w, 4, 6)); both(decor, 'Deck_Louvres_Outer', slats(g, SG0 - SG1, w, 3, -40))
 def along(y):                                                 # the fan cover's height above the roof at y
     for (a, z0), (b, z1) in zip(prof, prof[1:]):
         if b <= y <= a: return z0 + (z1 - z0) * (a - y) / (a - b)
@@ -207,8 +205,8 @@ def strip(x0, x1, up, dn, y0=M0, y1=M1):
     return Part().add(v, [[i * 4 + k, i * 4 + (k + 1) % 4, i * 4 + 4 + (k + 1) % 4, i * 4 + 4 + k] for i in range(len(ys_) - 1) for k in range(4)] + [[0, 1, 2, 3], [len(v) - 4 + k for k in range(4)]])
 mesh = many(*[strip(x - 2, x + 2, -4, -8, M0 - 2, M1 + 8) for x in np.arange(-MX + 24, MX - 20, 39)], *[strip(-MX + 1, MX - 1, -8, -12, y + 2, y - 2) for y in np.arange(M0 - 28, M1 + 20, -39)])
 decor('Deck_Fan_Mesh', mesh)
-decor('Deck_Fan_Mesh_Frame', many(*[strip(x - 14, x + 14, 4, -2.5, M0 - 2, M1 + 6) for x in (-430, -143, 143, 430)], *[strip(x - 14, x + 14, 4, .2) for x in (-MX - 14, MX + 14)], strip(-MX - 28, MX + 28, 5, .2, M0 + 12, M0 - 4), strip(-MX - 28, MX + 28, 5, .2, M1 + 4, M1 - 16)), ('Mat_Sheet_Steel',))
-g = Frame(W3(-MX, M1 + 19, -52), (1, 0, 0), (0, 1, 0)); decor('Deck_Fan_Shutters', slats(g, 2 * MX, M0 - M1 - 23, 7, 0), ('Mat_Sheet_Steel',))
+decor('Deck_Fan_Mesh_Frame', many(*[strip(x - 14, x + 14, 4, -2.5, M0 - 2, M1 + 6) for x in (-430, -143, 143, 430)], *[strip(x - 14, x + 14, 4, .2) for x in (-MX - 14, MX + 14)], strip(-MX - 28, MX + 28, 5, .2, M0 + 12, M0 - 4), strip(-MX - 28, MX + 28, 5, .2, M1 + 4, M1 - 16)))
+g = Frame(W3(-MX, M1 + 19, -52), (1, 0, 0), (0, 1, 0)); decor('Deck_Fan_Shutters', slats(g, 2 * MX, M0 - M1 - 23, 7, 0))
 
 # ------------------------------------------------------------------------------------------------ driver's hatch and hull machine gun
 f0, p_ = round_rect(**HATCH), round_rect(**HATCH, grow=-13); body = lid(BOW, f0, p_, 30, HATCH_THICK - 30)
@@ -224,7 +222,7 @@ def knuckles(fr, a0, a1, b, r, c, n, gap=2.5, k=8):
 decor('Driver_Hatch_Hinge', many(knuckles(BOW, hx - 250, hx + 250, hy - 20, 17, 17, 7), box(BOW, hx - 268, hx + 268, hy - 64, hy - 38, 0, 16, bevel=(4, 30))))
 decor('Driver_Hatch_Locks', many(*[revolve([(0, 0), (20, 0), (20, 8), (13, 13), (0, 13)], BOW.P(hx + s * 196, hy + 585, 30), BOW.n, even(10)) for s in (1, -1)]))
 wedge = lambda fr, a0, a1, b0, b1, c, k: slab([fr.P(a, b, c) for a, b in ((a0 + k, b0 + k), (a1 - k, b0 + k), (a1 - k, b1 - k), (a0 + k, b1 - k))], [fr.P(a, b, 0) for a, b in ((a0, b0), (a1, b0), (a1, b1), (a0, b1))])
-decor('Hull_Splash_Strips', many(wedge(BOW, -578, 70, 856, 919, 24, 20), wedge(BOW, -317, 317, 33, 115, 38, 22)), ('Mat_Sheet_Steel',))   # W, 34-28-376
+decor('Hull_Splash_Strips', many(wedge(BOW, -578, 70, 856, 919, 24, 20), wedge(BOW, -317, 317, 33, 115, 38, 22)))   # W, 34-28-376
 # the housing: from the drawn outline on the plate up to a round mouth that looks forward and a little up
 # half width about the gun, distance down the plate; M on 34-28-376
 half = [(0, 249), (50, 256), (100, 283), (147, 340), (180, 385), (204, 427), (225, 514), (236, 602), (243, 690), (243, 750), (232, 790), (205, 812), (160, 819), (80, 819), (0, 819)]
@@ -276,7 +274,7 @@ def exhaust(s):
     return fl.join(Part().add(v, f))
 for s, k in ((-1, 'R'), (1, 'L')):                            # the stern frame's U runs to the left
     armour('Exhaust_Cover_' + k, exhaust(s), 'Cast', sharp=40)
-    decor('Exhaust_Pipe_' + k, revolve([(50, 480), (56, 480), (56, 786), (50, 786)], STERN.P(s * PIPE_X, 0, 77), STERN.v, even(16), closed=True), ('Mat_Track_Steel',))
+    decor('Exhaust_Pipe_' + k, revolve([(50, 480), (56, 480), (56, 786), (50, 786)], STERN.P(s * PIPE_X, 0, 77), STERN.v, even(16), closed=True), ('BurntSteel',))
     decor('Exhaust_Bolts_' + k, many(*[prism(STERN, ring_pts(s * PIPE_X + a, b, 14, 6), 14, 25) for a, b in ((-120, 470), (-120, 610), (120, 470), (120, 610), (0, 280))]))
 f2 = 1 / cos(STERN_ANGLE); spots = [(1178, 349), (1103, 277), (1031, 196), (959, 113), (895, 40), (1001, 349), (835, 349), (835, 452), (835, 547), (835, 633), (693, 633), (334, 638), (168, 638)]
 decor('Hull_Stern_Bolts', many(*[bolt(STERN, s * a, h * f2, 18, 13) for a, h in spots for s in (1, -1)], bolt(STERN, 0, 638 * f2, 18, 13)))
@@ -302,18 +300,18 @@ for s, k in ((1, 'R'), (-1, 'L')):
 decor('Hull_Bow_Plugs', many(*[revolve([(0, 0), (36, 0), (34, 10), (20, 18), (0, 20)], BOW.P(s * 756, 1304), BOW.n, even(12)) for s in (1, -1)]))
 rails = lambda: many(*[rail(lambda a, c: side(a, 118, c), y0, y1, RAIL_STAND) for y0, y1 in ((1352, 845), (775, 268), (198, -309), (-379, -886))])
 both(decor, 'Grab_Rails', rails())
-both(decor, 'Hull_Ring_Guard', wedge(SIDE, -936, -287, 6, 104, 22, 14), ('Mat_Sheet_Steel',))
+both(decor, 'Hull_Ring_Guard', wedge(SIDE, -936, -287, 6, 104, 22, 14))
 plates = many(*[prism(TOP, [(s * a, b) for a, b in q], 0, 12) for s in (1, -1) for q in ([(868, 1392), (695, 1392), (695, 1300), (740, 1225), (868, 1225)], [(868, -15), (868, 205), (790, 205), (700, 90), (700, -15)], [(805 + 58 * cos(t), 1130 + 84 * sin(t)) for t in range(0, 360, 30)])])
-decor('Roof_Cover_Plates', plates, ('Mat_Sheet_Steel',))
+decor('Roof_Cover_Plates', plates)
 LX, LY, LH = -1142, 1640, 95                                  # M on the later plan: left side only
 c = W3(LX, LY, LH)
-decor('Headlight', many(revolve([(0, -96), (38, -90), (68, -66), (85, -22), (90, 26), (90, 48), (0, 48)], c, (0, 1, 0), even(20)), revolve([(0, 48), (84, 48), (84, 50), (48, 59), (0, 63)], c, (0, 1, 0), even(20), mat=1)), ('Mat_Fittings', 'Mat_Glass'))
+decor('Headlight', many(revolve([(0, -96), (38, -90), (68, -66), (85, -22), (90, 26), (90, 48), (0, 48)], c, (0, 1, 0), even(20)), revolve([(0, 48), (84, 48), (84, 50), (48, 59), (0, 63)], c, (0, 1, 0), even(20), mat=1)), ('MildSteel', 'Glass'))
 lam = lambda y, d, c: Vector((-side(y, d, c).x, y, side(y, d, c).z))
 decor('Headlight_Bracket', many(tube([W3(LX - 8, LY - 14, 226), W3(LX, LY - 14, 178)], 15), tube([lam(1585, 268, 14), lam(1520, 120, 14), lam(1478, 30, 14), lam(1470, 12, 11.5)], 11)))
 
 # ------------------------------------------------------------------------------------------------ fenders: 4 mm sheet
 FT, FI, FL = 4, 887, LOWER_HALF + 2; KNEE, TIPH = 2790, 730   # sheet; inner edge M on the later plan; its edge beside the hull side; the bend and the tip's depth, M on the base
-fend = lambda *a, **k: both(decor, *a, ('Mat_Sheet_Steel',), **k)
+fend = lambda *a, **k: both(decor, *a, **k)
 x0, x1 = xo(FENDER_H + FT) + .5, FENDER_HALF; f0, r0 = ybi(FLOOR_H) + 6, -2650
 fend('Fender_Middle', thicken([W3(x0, f0, FENDER_H), W3(x1 - 5, f0, FENDER_H), W3(x1, f0, FENDER_H + 26), W3(x0, r0, FENDER_H), W3(x1 - 5, r0, FENDER_H), W3(x1, r0, FENDER_H + 26)], [(0, 1, 4, 3), (1, 2, 5, 4)], FT, (0, 0, 1), [(W3(0, f0, 0), (0, 1, 0)), (W3(0, r0, 0), (0, 1, 0))]))
 yc = yb(FENDER_H) + 10; tip = (FENDER_FRONT_Y, TIPH)
@@ -362,7 +360,7 @@ def tank_straps(ys_):
     return p
 for k, s, y, ys_ in TANKS:                                   # the two on the right stand end to end: no handles between them
     m = (lambda p: p) if s > 0 else (lambda p: p.mirror())
-    decor('Fuel_Tank_' + k, m(fuel_tank(y, {'R_Front': (0,), 'R_Rear': (1,)}.get(k, (0, 1)))), ('Mat_Sheet_Steel',)); decor('Fuel_Tank_Brackets_' + k, m(tank_rest(ys_))); decor('Fuel_Tank_Straps_' + k, m(tank_straps(ys_)))
+    decor('Fuel_Tank_' + k, m(fuel_tank(y, {'R_Front': (0,), 'R_Rear': (1,)}.get(k, (0, 1))))); decor('Fuel_Tank_Brackets_' + k, m(tank_rest(ys_))); decor('Fuel_Tank_Straps_' + k, m(tank_straps(ys_)))
 
 # stowage boxes on the fenders, clear of the foot of the leaning side. Left, the gun's tools: ends M on the later plan, height M there and on the base.
 # Right, under the fuel tanks: ends M on hull plan 34-28-143-5, height M on the base
@@ -377,18 +375,18 @@ def stowage(y0, y1, z1, lid_, hinges, latches, handles):
         for x in (BX0 + 34, BX1 - 34): p.join(prism(Frame((x, e, FZ), (0, d, 0), (0, 0, 1)), [(0, 0), (38, 0), (38, 5), (5, 5), (5, 40), (0, 40)], -16, 16)).join(prism(TOP_AT(x, e + d * 22, FZ + 5), ring_pts(0, 0, 9, 6), 0, 9))
     return p
 TOP_AT = lambda x, y, z: Frame((x, y, z), (1, 0, 0), (0, 1, 0))
-decor('Stowage_Box_L', stowage(600, 1862, ROOF - 266, 26, (660, 1231, 1802), (782, 1680), True).mirror(), ('Mat_Sheet_Steel',))
-decor('Stowage_Box_R', stowage(-1853, -880, FZ + 104, 18, (-1740, -990), (-1688, -1066), False), ('Mat_Sheet_Steel',))
+decor('Stowage_Box_L', stowage(600, 1862, ROOF - 266, 26, (660, 1231, 1802), (782, 1680), True).mirror())
+decor('Stowage_Box_R', stowage(-1853, -880, FZ + 104, 18, (-1740, -990), (-1688, -1066), False))
 
 # the two-man saw on the left side: M on the later plan. A wooden guard in two halves covers the teeth, as on 34-28-143-5
 SY0, SY1, SYM = -152, 840, 344; low_ = lambda y: 471 - 89 * abs(y - SYM) / (SY1 - SYM)            # its ends, its middle, its lower edge
 LSIDE = Frame(Vector((-SIDE.o.x, 0, SIDE.o.z)), (0, 1, 0), Vector((-SIDE.v.x, 0, SIDE.v.z))); assert LSIDE.n.x < 0             # left side: a forward, b down the slope, c off it
 blade = prism(LSIDE, [(SY0, 322), (SYM, 322), (SY1, 322), (SY1, low_(SY1)), (SYM, low_(SYM)), (SY0, low_(SY0))], 12, 15); wood = Part()
 for a, b in ((SY0 + 18, SYM - 3), (SYM + 3, SY1 - 18)): wood.join(prism(LSIDE, [(a, low_(a) - 16), (b, low_(b) - 16), (b, low_(b) + 14), (a, low_(a) + 14)], 6, 11, mat=1)).join(prism(LSIDE, [(a, low_(a) - 16), (b, low_(b) - 16), (b, low_(b) + 14), (a, low_(a) + 14)], 16, 21, mat=1))
-for y in (SY0 - 12, SY1 + 12):
-    wood.join(revolve([(0, 218), (13, 219), (17, 228), (16, 290), (13, 318), (0, 318)], LSIDE.P(y, 0, 24), LSIDE.v, even(12), mat=1))
+for k, y in (('R', SY0 - 12), ('F', SY1 + 12)):      # each handle is a part of its own: the game runs the grain along a part's longest side
+    decor('Saw_Handle_' + k, revolve([(0, 218), (13, 219), (17, 228), (16, 290), (13, 318), (0, 318)], LSIDE.P(y, 0, 24), LSIDE.v, even(12)), ('BareWood',))
     blade.join(revolve([(0, 318), (16, 318), (16, 392), (0, 392)], LSIDE.P(y, 0, 24), LSIDE.v, even(12)))
-decor('Saw', blade.join(wood), ('Mat_Bare_Steel', 'Mat_Wood'))
+decor('Saw', blade.join(wood), ('ToolSteel', 'BareWood'))
 decor('Saw_Clips', many(*[prism(Frame(LSIDE.P(y, 0, 0), LSIDE.v, LSIDE.n), [(286, 0), (318, 0), (318, 17), (338, 17), (338, 21), (312, 21), (312, 5), (286, 5)], -20, 20) for y in (60, 640)],
       *[prism(Frame(LSIDE.P(y, 0, 0), LSIDE.v, LSIDE.n), [(low_(y) + 20, 0), (low_(y) + 52, 0), (low_(y) + 52, 5), (low_(y) + 25, 5), (low_(y) + 25, 27), (low_(y) + 2, 27), (low_(y) + 2, 23), (low_(y) + 20, 23)], -20, 20) for y in (60, 640)]))
 
@@ -409,7 +407,7 @@ for k in ('Outer', 'Inner'):
     a, b = ENDS[k]; way = [a.P(10, 0), a.P(-40, 0)] + [Vector(q) for q in WAY[k]] + [b.P(-40, 0), b.P(10, 0)]
     fine = [way[0]]                                           # rounded: a point a third of the way along each side of a corner
     for p, q, r in zip(way, way[1:], way[2:]): c0, c1 = min(60, (q - p).length / 3), min(60, (r - q).length / 3); fine += [q + (p - q).normalized() * c0, q + (r - q).normalized() * c1]
-    decor('Tow_Cable_' + k, many(cable_end(a), cable_end(b)).join(tube(fine + [way[-1]], ROPE, 10, mat=1)), ('Mat_Fittings', 'Mat_Bare_Steel'), sharp=40)
+    decor('Tow_Cable_' + k, many(cable_end(a), cable_end(b)).join(tube(fine + [way[-1]], ROPE, 10, mat=1)), ('CoatedSteel', 'WireRope'), sharp=40)
 clip = lambda x, y: tube([(x + 20 * a, y, FZ + 15 + b) for a, b in [(-1, -15)] + [(cos(t), 20 * sin(t)) for t in range(180, -1, -30)] + [(1, -15)]], 4)
 stud = lambda f, a, h: many(revolve([(0, 0), (9, 0), (9, h + 10), (0, h + 10)], f.P(a, 0, -25), f.n, even(10)), prism(Frame(f.P(a, 0, -25), f.v, f.n.cross(f.v)), round_rect(0, 0, 128, 34, 8, 8, 2), h, h + 6), prism(Frame(f.P(a, 0, -25), f.v, f.n.cross(f.v)), ring_pts(0, 0, 15, 6), h + 6, h + 16))
 fa, fb = ENDS['Outer'][0], ENDS['Inner'][0]; fa = Frame(fa.o, fa.u, fa.v if fa.n.z > 0 else -fa.v); fb = Frame(fb.o, fb.u, fb.v if fb.n.x > 0 else -fb.v)
@@ -459,7 +457,7 @@ spare = Part()
 for i in range(5):
     m = Matrix((-BOW.v, BOW.u, BOW.n)).transposed().to_4x4(); m.translation = BOW.P((i - 2.5) * PITCH, 1215, 12 + PIN_UP); spare.join(SHOE_H if i % 2 else SHOE_P, m)
     if i % 2 == 0: spare.join(many(*[many(prism(BOW, ring_pts((i - 2) * PITCH, 1215 + s * 195, 15, 6), 12 + SHOE_THICK, 60), prism(BOW, ring_pts((i - 2) * PITCH, 1215 + s * 195, 18, 8), 0, 12)) for s in (1, -1)]))
-decor('Spare_Shoes', spare, ('Mat_Track_Steel',), sharp=40)
+decor('Spare_Shoes', spare, ('TrackSteel',), sharp=40)
 
 # ------------------------------------------------------------------------------------------------ wheels
 def spoked(n, hub, rim, face, cone, groove, ribs, small, large, rib_w, phase=0, mirror_ribs=True):
@@ -568,7 +566,7 @@ meshes = {}
 for k, s in (('L', -1), ('R', 1)):
     for i in range(SHOES):
         a, b = pins[i], pins[(i + 1) % SHOES]; Y = Vector((0, b[0] - a[0], b[1] - a[1])).normalized(); X = Vector((1, 0, 0)); Z = X.cross(Y); kind = 'Horned' if i % 2 == 0 else 'Plain'; name = f'Track_{k}_{i:02d}'
-        if kind not in meshes: ob = emit(name, SHOE_H if kind == 'Horned' else SHOE_P, LAID, ['Mat_Track_Steel'], origin=(0, 0, 0), mesh_name='Link_' + kind, sharp=40); meshes[kind] = ob.data
+        if kind not in meshes: ob = emit(name, SHOE_H if kind == 'Horned' else SHOE_P, LAID, ['TrackSteel'], origin=(0, 0, 0), mesh_name='Link_' + kind, sharp=40); meshes[kind] = ob.data
         else: ob = bpy.data.objects.new(name, meshes[kind]); LAID.objects.link(ob)
         m = Matrix((X, Y, Z)).transposed().to_4x4(); m.translation = Vector((s * TRACK_X, a[0], a[1])) / 1000; ob.matrix_world = m
 

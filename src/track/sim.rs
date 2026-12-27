@@ -119,20 +119,25 @@ impl TankTransmission {
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct EngineRun {
     rpm: u16,
-    /// Of 255, so that every byte is a share, and in steps of 8, so that it changes seldom.
+    /// Of 255, so that every byte is a share, and in steps of [`Self::BURN_STEP`].
     burn: u8,
 }
 
 impl EngineRun {
+    /// Resolution: what the published burn changes by at least, of 255, so that it alone
+    /// seldom has the two sent.
+    pub(crate) const BURN_STEP: u8 = 8;
+
     pub fn of(transmission: &TankTransmission, burn: f32) -> Self {
         let omega = transmission.0.omega_e;
         assert!(
             omega.is_finite() && burn.is_finite(),
             "a public engine requires a finite simulated crank and torques"
         );
+        let step = f32::from(Self::BURN_STEP);
         Self {
             rpm: (omega.abs() / transmission::RPM_TO_RAD).round() as u16,
-            burn: ((burn * 32.0).round() * 8.0) as u8,
+            burn: ((burn * 256.0 / step).round() * step) as u8,
         }
     }
 

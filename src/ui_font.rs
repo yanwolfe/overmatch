@@ -15,6 +15,14 @@ pub(crate) struct UiFonts {
 
 include!(concat!(env!("OUT_DIR"), "/ui_style_authored.rs"));
 
+pub(crate) fn font(handle: &Handle<Font>, px: f32) -> TextFont {
+    TextFont {
+        font: handle.clone().into(),
+        font_size: FontSize::Px(px),
+        ..default()
+    }
+}
+
 /// A centered overlay banner. `node_markers` own the backdrop's lifetime and layer; `text_markers`
 /// identify a label that changes. `backdrop: None` leaves the scene undimmed. Every banner uses
 /// the required overlay font size and colour.

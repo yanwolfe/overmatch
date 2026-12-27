@@ -148,19 +148,21 @@ CANON_ABSENT = "no --canon file was given"
 
 @dataclass(frozen=True)
 class Canon:
-    """The two canonical lists this pass may not maintain a second copy of, as the Rust CLI emits
-    them: every typed node reference the tank's spec sheet makes, and the substance registry's keys.
+    """The canonical lists this pass may not maintain a second copy of, as the Rust CLI emits them.
 
-    So `L1.SPEC_REFERENCES` holds no vocabulary of RON field names and `L1.SUBSTANCE_IDENTITY` no
-    vocabulary of substances; both laws are stated here in words Rust owns.
+    So `L1.SPEC_REFERENCES` holds no vocabulary of RON field names, `L1.SUBSTANCE_IDENTITY` none of
+    materials, and neither it nor `L1.BACK_FACES` one of the parts it stands aside for; the laws are
+    stated here in words Rust owns.
     """
 
     #: `(RON path, node name)` pairs, in the order the generator emitted them. The path is the
     #: line the reference was AUTHORED at — `weapons["Coax_MG"].barrel` — and is rendered
     #: verbatim: the vocabulary is Rust's, and a second one here is what the design forbids.
     node_references: tuple
-    #: Every material datablock name the registry declares.
-    substance_keys: frozenset
+    #: Every material datablock name the registry declares, substances and looks.
+    material_names: frozenset
+    #: The nodes that keep the model's own material: proxies nobody sees, the track shoes, their box.
+    own_material_nodes: frozenset
 
     @classmethod
     def read(cls, path):
@@ -173,20 +175,21 @@ class Canon:
             references = tuple(
                 (str(row["field"]), str(row["node"])) for row in document["node_references"]
             )
-            keys = frozenset(str(key) for key in document["substance_keys"])
+            names = frozenset(str(name) for name in document["material_names"])
+            own = frozenset(str(node) for node in document["own_material_nodes"])
         except (OSError, ValueError) as error:
             return (None, "{} is not readable as one JSON document: {}".format(path, error))
         except (KeyError, TypeError) as error:
             return (None, "{} does not hold the canon file's shape: {}".format(path, error))
-        return (cls(references, keys), None)
+        return (cls(references, names, own), None)
 
 
 CANON_MISSING = Check(
     id="door.canon-missing",
     stage=Stage.DOOR,
     severity=Severity.ERROR,
-    law="the canon file `{}` writes was given to --canon and read; L1.SPEC_REFERENCES and "
-        "L1.SUBSTANCE_IDENTITY are stated in its two lists and do not run without "
+    law="the canon file `{}` writes was given to --canon and read; L1.SPEC_REFERENCES, "
+        "L1.SUBSTANCE_IDENTITY and L1.BACK_FACES are stated in its lists and do not run without "
         "it".format(CANON_COMMAND),
 )
 
@@ -194,10 +197,10 @@ CANON_MISSING = Check(
 def check_canon(source: "Source") -> List[Finding]:
     """The DOOR's refusal, not a source law's.
 
-    Two of the source laws are stated in canonical Rust lists, and the wrapper produces them. Their
+    Three of the source laws are stated in canonical Rust lists, and the wrapper produces them. Their
     absence is the door failing to feed the pass — a mechanical refusal of the same kind as an
     unpinned exporter or an unresolved library — so it is one row under the door's own id, and the
-    L1 inventory stays exactly the closed one the design ratified. The two laws simply do not run:
+    L1 inventory stays exactly the closed one the design ratified. The three laws simply do not run:
     a report that named them would read as if they had been evaluated.
     """
     if source.canon is not None:
@@ -1510,9 +1513,17 @@ SUBSTANCE_IDENTITY = Check(
     id="L1.SUBSTANCE_IDENTITY",
     stage=Stage.SOURCE,
     severity=Severity.ERROR,
-    law="a material whose name is a registry key is the one linked from canonical "
-        "assets/materials/materials.blend; a material linked from that library resolves to an "
-        "exact registry key; case-folded and .### near-misses of registry keys are refused",
+    law="every face of a part wears a material the registry declares, linked from canonical "
+        "assets/materials/materials.blend, but for the proxies and track shoes the sheet names; "
+        "case-folded and .### near-misses of registry keys are refused on those too",
+)
+
+BACK_FACES = Check(
+    id="L1.BACK_FACES",
+    stage=Stage.SOURCE,
+    severity=Severity.ERROR,
+    law="every part's material culls its back faces: a part is a closed solid, so a back face "
+        "costs a shader run nobody sees",
 )
 
 #: Where the canonical material library stands INSIDE the repository that holds the tank source.
@@ -1565,21 +1576,46 @@ def _near_miss(name: str, keys) -> Optional[str]:
 
 
 def _export_materials(source: Source):
-    """Every material an export-bound object's polygons reference, once, with an object that wears
+    """Every material an export-bound object's polygons reference, once, with the objects that wear
     it. Keyed by name AND library: a counterfeit and the datablock it imitates share a name, which
     is the defect itself."""
-    seen = set()
-    materials = []
+    materials = {}
     for obj, _mesh in _export_mesh_objects(source):
         for _index, material in sorted(_used_materials(obj).items()):
             if material is None:
                 continue
             library = material.library.filepath if material.library is not None else None
-            if (material.name, library) in seen:
-                continue
-            seen.add((material.name, library))
-            materials.append((material, obj))
-    return materials
+            materials.setdefault((material.name, library), (material, []))[1].append(obj)
+    return list(materials.values())
+
+
+def _is_part(source: Source, obj) -> bool:
+    """Whether `obj` is a part of the tank, not a proxy, a track shoe or the shoes' box."""
+    return obj.name not in source.canon.own_material_nodes
+
+
+def _part(source: Source, objects):
+    """The first of `objects` that is a part of the tank, or None."""
+    return next((obj for obj in objects if _is_part(source, obj)), None)
+
+
+def check_back_faces(source: Source) -> List[Finding]:
+    if source.canon is None:
+        return []
+    findings = []
+    for material, objects in _export_materials(source):
+        part = _part(source, objects)
+        if part is not None and not material.use_backface_culling:
+            findings.append(Finding(
+                BACK_FACES,
+                Subject(SubjectKind.MATERIAL, material.name, "on object `{}`".format(part.name)),
+                "draws both faces of every triangle",
+                "switch on Backface Culling in the material's settings, in {} if it is linked from "
+                "there; if the part then shows a hole, close it".format(
+                    os.path.join(*CANONICAL_LIBRARY)
+                ),
+            ))
+    return findings
 
 
 def check_substance_identity(source: Source) -> List[Finding]:
@@ -1589,10 +1625,23 @@ def check_substance_identity(source: Source) -> List[Finding]:
     material came from."""
     if source.canon is None:
         return []
-    keys = source.canon.substance_keys
+    keys = source.canon.material_names
     library = canonical_library(source)
-    findings = []
-    for material, obj in _export_materials(source):
+    findings = [
+        Finding(
+            SUBSTANCE_IDENTITY,
+            Subject(SubjectKind.OBJECT, obj.name),
+            "has faces that wear no material",
+            "give every face a material of {}".format(
+                library or os.path.join(*CANONICAL_LIBRARY)
+            ),
+        )
+        for obj, _mesh in _export_mesh_objects(source)
+        if _is_part(source, obj) and None in _used_materials(obj).values()
+    ]
+    for material, objects in _export_materials(source):
+        part = _part(source, objects)
+        obj = part or objects[0]
         subject = Subject(SubjectKind.MATERIAL, material.name, "on object `{}`".format(obj.name))
         canonical = _canonically_linked(material, library)
         if material.name in keys:
@@ -1619,8 +1668,7 @@ def check_substance_identity(source: Source) -> List[Finding]:
                 SUBSTANCE_IDENTITY,
                 subject,
                 "reads as the registry key `{}` without being it".format(near),
-                "if this is armour, delete it and link `{}` from {}; if it is art, give it a name "
-                "that is not one of the registry's".format(
+                "delete it and link `{}` from {}".format(
                     near, library or os.path.join(*CANONICAL_LIBRARY)
                 ),
             ))
@@ -1634,6 +1682,16 @@ def check_substance_identity(source: Source) -> List[Finding]:
                 "relink the material to a key the registry declares, or author `{}` in "
                 "assets/materials/materials.ron — the datablock name is the join key between the "
                 "library and the numbers".format(material.name),
+            ))
+        elif part is not None:
+            findings.append(Finding(
+                SUBSTANCE_IDENTITY,
+                subject,
+                "is no material the registry declares",
+                "link the material the part is made of from {}, or author a new one there and in "
+                "assets/materials/materials.ron: a `Look` if only its surface is new".format(
+                    library or os.path.join(*CANONICAL_LIBRARY)
+                ),
             ))
     return findings
 
@@ -2000,6 +2058,7 @@ L1_CHECKS = (
     check_uv_finite,
     check_zero_area_uv,
     check_substance_identity,
+    check_back_faces,
     check_texture_source,
     check_source_census,
 )
@@ -2105,9 +2164,9 @@ def _parse(argv: Optional[List[str]] = None):
     parser.add_argument("--mode", required=True, choices=("lint", "export", "verify"))
     parser.add_argument("--glb", help="the tracked glb the chain writes in export mode and "
                                       "compares against in verify mode")
-    parser.add_argument("--canon", help="the canon file `{}` writes: the canonical node-reference "
-                                        "list and substance keys L1.SPEC_REFERENCES and "
-                                        "L1.SUBSTANCE_IDENTITY are stated in".format(CANON_COMMAND))
+    parser.add_argument("--canon", help="the canon file `{}` writes: the canonical lists "
+                                        "L1.SPEC_REFERENCES, L1.SUBSTANCE_IDENTITY and "
+                                        "L1.BACK_FACES are stated in".format(CANON_COMMAND))
     parser.add_argument("--raw", help="where export and verify write the raw candidate — the "
                                       "wrapper's temporary file, never the tracked glb, which only "
                                       "a chain that passed every stage may replace")
