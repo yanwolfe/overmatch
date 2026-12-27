@@ -22,9 +22,7 @@ pub(crate) fn spawn_authority<B: Bundle>(
 }
 
 /// Transitional ADR-0014 exception for `net::rig`: attach to a replicated root of `kind` with a
-/// valid pose and its authoritative [`EngineRpm`](crate::track::sim::EngineRpm) (and, on the owner's own tank,
-/// [`TankTransmission`](crate::track::sim::TankTransmission)) already present. Normal spawn paths
-/// must use [`Kind::spawn`].
+/// valid pose. Normal spawn paths must use [`Kind::spawn`].
 pub(crate) fn attach_replicated_tank_body<B: Bundle>(
     commands: &mut Commands,
     root: Entity,
@@ -32,7 +30,7 @@ pub(crate) fn attach_replicated_tank_body<B: Bundle>(
     root_bundle: B,
     pose: StreamedServoPose,
 ) {
-    // Replicated authority state (EngineRpm, the public ServoAngles; the owner's TankTransmission,
+    // Replicated authority state (EngineRun, the public ServoAngles; the owner's TankTransmission,
     // DriveSignal, WeaponGate, WeaponFuzes) arrived in the replication init snapshot. Do not
     // overwrite it with fresh spec-derived values.
     commands
@@ -60,7 +58,7 @@ mod proxy_tests {
 
     /// An authority tank and a replica of the fixture kind, spawned into one world.
     fn authority_and_replica(world: &mut World) -> (Entity, Entity) {
-        use crate::track::sim::EngineRpm;
+        use crate::track::sim::EngineRun;
         use avian3d::prelude::{Position, RigidBody, Rotation};
         let kind = crate::kind::fixture();
         let authority = kind.spawn(
@@ -68,7 +66,7 @@ mod proxy_tests {
             (RigidBody::Dynamic, Transform::IDENTITY),
         );
         world.flush();
-        let crank = *world.get::<EngineRpm>(authority).unwrap();
+        let crank = *world.get::<EngineRun>(authority).unwrap();
         let angles = world
             .get::<super::super::TankServos>(authority)
             .unwrap()
@@ -161,7 +159,7 @@ mod proxy_tests {
     #[test]
     fn a_replica_attaches_around_its_join_in_progress_snapshot() {
         use crate::tank::{TankServos, WeaponGate, WeaponGateState};
-        use crate::track::sim::{EngineRpm, TankTransmission, TrackGripElements};
+        use crate::track::sim::{EngineRun, TankTransmission, TrackGripElements};
         use avian3d::prelude::{Position, RigidBody, Rotation};
         let kind = crate::kind::fixture();
         let mut world = World::new();
@@ -176,7 +174,7 @@ mod proxy_tests {
         gate.weapons.fill(WeaponGateState::belt_of(4321));
         let mut grip = world.get::<TrackGripElements>(authority).unwrap().clone();
         grip.sides[0].strain[0] = Vec3::X;
-        let snapshot = (EngineRpm(1234), transmission, gate, grip);
+        let snapshot = (EngineRun::at_rpm(1234), transmission, gate, grip);
         let replica = world
             .spawn((
                 kind.share(),
@@ -204,7 +202,7 @@ mod proxy_tests {
         );
         world.flush();
         let attached = world.entity(replica);
-        assert_eq!(attached.get::<EngineRpm>(), Some(&snapshot.0));
+        assert_eq!(attached.get::<EngineRun>(), Some(&snapshot.0));
         assert_eq!(attached.get::<TankTransmission>(), Some(&snapshot.1));
         assert_eq!(attached.get::<WeaponGate>(), Some(&snapshot.2));
         assert_eq!(attached.get::<TrackGripElements>(), Some(&snapshot.3));

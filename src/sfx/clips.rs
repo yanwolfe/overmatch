@@ -41,6 +41,11 @@ pub(super) struct Recordings<T: Send + Sync + 'static> {
     pub case: T,
     pub room: T,
     pub passing: T,
+    pub petrol_outside: T,
+    pub petrol_inside: T,
+    pub diesel_outside: T,
+    pub diesel_inside: T,
+    pub gear_change: T,
 }
 
 impl<T: Send + Sync + 'static> Recordings<T> {
@@ -59,6 +64,11 @@ impl<T: Send + Sync + 'static> Recordings<T> {
             case: to(&self.case),
             room: to(&self.room),
             passing: to(&self.passing),
+            petrol_outside: to(&self.petrol_outside),
+            petrol_inside: to(&self.petrol_inside),
+            diesel_outside: to(&self.diesel_outside),
+            diesel_inside: to(&self.diesel_inside),
+            gear_change: to(&self.gear_change),
         }
     }
 }
@@ -94,6 +104,12 @@ fn register() -> &'static Register {
     &REGISTER
 }
 
+/// How many takes each kind has.
+#[cfg(test)]
+pub(super) fn registered_takes() -> Recordings<usize> {
+    register().clips.map(|entry| entry.takes)
+}
+
 /// The takes of one kind, of which none is heard twice running.
 pub(super) struct Takes {
     clips: Vec<Handle<AudioSample>>,
@@ -101,6 +117,11 @@ pub(super) struct Takes {
 }
 
 impl Takes {
+    #[cfg(test)]
+    pub(super) fn of(clips: Vec<Handle<AudioSample>>) -> Self {
+        Self { clips, last: 0 }
+    }
+
     pub(super) fn next(&mut self, rng: &mut ViewRng) -> Handle<AudioSample> {
         let others = self.clips.len() - 1;
         let step = 1 + rng.range(0.0, others as f32) as usize;
@@ -111,6 +132,11 @@ impl Takes {
     /// The first take, for a recording that is not played but read.
     pub(super) fn first(&self) -> &Handle<AudioSample> {
         &self.clips[0]
+    }
+
+    /// Every take in order, where each is of something else: an engine at rising revs.
+    pub(super) fn all(&self) -> &[Handle<AudioSample>] {
+        &self.clips
     }
 }
 

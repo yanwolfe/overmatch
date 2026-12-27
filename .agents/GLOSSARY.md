@@ -143,7 +143,7 @@ The artist's mesh as it sits in the .blend — rung 0 of every chain, deviation 
 _Avoid_: base model, raw model (the source IS the shipped L0)
 
 **Far shape**:
-A simpler object drawn in a part's place far away: made by the tank's own script from the same measures, declared in the `.blend` by the near mesh (`far_shape`), never cut from its triangles. A part without one is drawn as built at every distance.
+A simpler object drawn in a part's place far away: made by the tank's own script from the same measures, declared in the `.blend` by the near mesh (`far_shape`), never cut from its triangles. A part without one is drawn as built at every distance, and so is every part of the tank this client drives.
 _Avoid_: decimated mesh, LOD mesh
 
 **Deviation**:
