@@ -1,9 +1,10 @@
 //! The capture's tour of the Garage: at each of the plan's stops ([`super::plan::GarageStop`]) the
 //! tank is picked as an arrow picks it, and the eye stands where the stop says. The picks are kept
-//! beside the frames, never in the player's file, so a swap pays for the save a player's does; a
-//! plan that takes no frame keeps none. The stops' and the frames' seconds count from the Garage's
-//! opening, which the load and the warm-up put at another second of every run. A stop logs its
-//! second on [`Time<Real>`], which `SPIKE_FRAME_COST`'s rows carry, so a swap's cost is read there.
+//! beside the frames, never in the player's file, and written when a player's are, once the Garage
+//! has rested; a plan that takes no frame keeps none. The stops' and the frames' seconds count from
+//! the Garage's opening, which the load and the warm-up put at another second of every run. A stop
+//! logs its second on [`Time<Real>`], which `SPIKE_FRAME_COST`'s rows carry, so a swap's cost is read
+//! there.
 //!
 //! The plan's `hand` works the start screen as a player's mouse does, from what lies under the pointer
 //! on ([`move_hand`]).

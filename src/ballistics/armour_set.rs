@@ -80,7 +80,7 @@ pub(super) struct Part<E = Entity> {
     pub bounds: Bounds,
     /// Its shape in its own coordinates.
     pub shape: Collider,
-    /// The bake's manifold certificate for a trimesh part; `None` for a fixture's convex part.
+    /// The names of a trimesh part's surfaces; `None` for a fixture's convex part.
     pub surfaces: Option<super::BallisticSurfaces>,
     pub role: Role<E>,
 }

@@ -37,6 +37,7 @@ impl Studio {
             crate::flow::in_match_plugin,
         ))
         .insert_resource(crate::unattended::Unattended)
+        .insert_state(crate::state::AppState::Playing)
         .init_resource::<crate::sight::SightMode>()
         .init_resource::<crate::WeaponClock>()
         .insert_resource(Lineup::of_every_shipped_kind())

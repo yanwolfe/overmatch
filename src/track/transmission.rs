@@ -264,7 +264,7 @@ impl TransmissionParams {
             ),
             ("track.pin_plane_x", "half-tread (m)", half_tread_m),
             (
-                "track.link_mass / track.link_count / spin_inertia_kgm2 of the wheels",
+                "track.shoes[].mass / track.link_count / spin_inertia_kgm2 of the wheels",
                 "belt inertia a side (kg)",
                 belt_inertia,
             ),
@@ -468,7 +468,7 @@ impl TransmissionParams {
                 if !super::block::conditioning_resolvable(
                     &inertias, &rows, 0, // This construction's crank coordinate.
                 ) {
-                    return Err("transmission.steering / gearbox.forward_speeds_kmh / gearbox.reverse_speeds_kmh / engine.rated_rpm / engine.inertia_kgm2 / track.link_mass / track.link_count / roadwheels[].spin_inertia_kgm2 / roadwheels[].tread.radius / track.sprocket.spin_inertia_kgm2 / track.idler.spin_inertia_kgm2 / track.sprocket.teeth / track.idler.radius: row conditioning falls below the solver rank resolution; separate near-dependent ratios or correct the inertias".into());
+                    return Err("transmission.steering / gearbox.forward_speeds_kmh / gearbox.reverse_speeds_kmh / engine.rated_rpm / engine.inertia_kgm2 / track.shoes[].mass / track.link_count / roadwheels[].spin_inertia_kgm2 / roadwheels[].tread.radius / track.sprocket.spin_inertia_kgm2 / track.idler.spin_inertia_kgm2 / track.sprocket.teeth / track.idler.radius: row conditioning falls below the solver rank resolution; separate near-dependent ratios or correct the inertias".into());
                 }
             }
         }

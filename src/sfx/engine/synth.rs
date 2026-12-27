@@ -5,10 +5,12 @@
 //! at the one place the crank stands at, so neither starts over and neither beats against the other.
 //! Each is split into its notes, which repeat with the cycle, and its breath, which does not: the
 //! breath plays at its own speed and only swells with the crank, for breath that rises with the revs
-//! sounds like a mouth over a microphone. Under both, every cylinder's bang is made here, harder and
-//! sharper the more the engine burns.
+//! sounds like a mouth over a microphone. Under both, every cylinder's bang is made here.
+//!
+//! How bright and sharp they are goes by what the engine burns. How loud goes by that only at low
+//! revs: one that turns fast is nearly as loud with its throttle shut as pulling.
 
-use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
+use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 
 use bevy::prelude::{Component, FloatExt};
 use firewheel::channel_config::{ChannelConfig, ChannelCount};
@@ -23,18 +25,14 @@ use firewheel::sample_resource::SampleResource;
 use serde::Deserialize;
 
 use super::super::mix::{EngineMix, Pitch, mix};
-use super::super::output::RATE;
-use crate::checked::{Amount, Finite, Positive};
-use crate::sim_tick::SIM_STEP;
+use super::super::synth::{InSteps, Note, STEP, TOLD_FOLLOWS_S, goes, passes, rate};
+use crate::checked::{Amount, Finite};
 use crate::vfx::ViewRng;
 
 /// What the node gives, by port: the exhausts in the left ear and in the right, the engine as its
 /// crew hears it, and the weight under it. Of a tank that is not the player's own the first two are
 /// one sound and the others silent.
 const PORTS: usize = 4;
-/// Resolution: how often a loop's playing speed, the levels and the bangs' shape are worked out. At
-/// 1.3 ms a step is under any that an ear tells from a glide.
-const STEP: usize = 64;
 /// Resolution: the most a loop is played faster than recorded, a bound on what one step reads.
 /// [`Recorded::refused`] holds neighbours to it, and [`Make::sounding`] what lies past the last.
 const FASTEST: usize = 2;
@@ -271,35 +269,6 @@ fn between(samples: &[f32], on: f32) -> f32 {
     b + 0.5 * on * (c - a + on * (2.0 * a - 5.0 * b + 4.0 * c - d + on * (3.0 * (b - c) + d - a)))
 }
 
-/// One note of a pipe, struck by what goes through it.
-#[derive(Clone, Copy)]
-struct Note {
-    keeps: f32,
-    turns: f32,
-    level: f32,
-    was: [f32; 2],
-}
-
-impl Note {
-    /// A resonance at `hz` whose Q is `rings`.
-    fn new(hz: f32, rings: f32, level: f32) -> Self {
-        let keeps = (-PI * hz / rings / rate()).exp();
-        Self {
-            keeps: keeps * keeps,
-            turns: 2.0 * keeps * (TAU * hz / rate()).cos(),
-            level: (1.0 - keeps) * level,
-            was: [0.0; 2],
-        }
-    }
-
-    fn struck(&mut self, by: f32) -> f32 {
-        let [last, before] = self.was;
-        let now = self.turns * last - self.keeps * before + self.level * by;
-        self.was = [now, last];
-        now
-    }
-}
-
 /// One exhaust of the two ([`crate::spec::ExhaustSpec`]).
 struct Pipe {
     /// A bang is the difference of two falls, a fast one that gives it its edge and a slow one.
@@ -309,25 +278,6 @@ struct Pipe {
     /// Two filters, of which the difference is the band of torn air.
     torn: [f32; 2],
 }
-
-fn rate() -> f32 {
-    RATE.get() as f32
-}
-
-/// How much of the way a first-order fall goes in `samples`, one that has done 1 - 1/e of it in
-/// `seconds`.
-fn goes(samples: usize, seconds: f32) -> f32 {
-    1.0 - (-(samples as f32) / rate() / seconds).exp()
-}
-
-/// The same for a filter's corner at `hz`, each sample.
-fn passes(hz: f32) -> f32 {
-    1.0 - (-TAU * hz / rate()).exp()
-}
-
-/// Resolution: the revs come in steps, one a tick or one a picture. Followed over as long as a tick
-/// they glide.
-const REVS_FOLLOW_S: f32 = SIM_STEP.timestep.as_secs_f32();
 
 struct Engine {
     node: EngineNode,
@@ -382,16 +332,24 @@ impl Engine {
             node,
         }
     }
+}
 
-    /// `frames` samples, at most a [`STEP`], in every port.
+impl InSteps<PORTS> for Engine {
+    /// The crank is at rest, and what it did last has rung out.
+    fn rests(&self) -> bool {
+        self.node.rpm <= 0.0 && self.rpm < self.mix.dies_between.0.0.0 * self.node.make.idle_rpm
+    }
+
     fn step(&mut self, frames: usize) -> [[f32; STEP]; PORTS] {
         let (mix, make) = (self.mix, &*self.node.make);
-        self.rpm += (self.node.rpm - self.rpm) * goes(frames, REVS_FOLLOW_S);
+        self.rpm += (self.node.rpm - self.rpm) * goes(frames, TOLD_FOLLOWS_S);
         self.burn += (self.node.burn - self.burn) * goes(frames, mix.load_follows_s.0.0);
         let (rpm, burn) = (self.rpm, self.burn);
-        let of_burn = |(none, full): (Amount, Amount)| none.0.lerp(full.0, burn);
         let share = |(from, to): (f32, f32), at: f32| ((at - from) / (to - from)).clamp(0.0, 1.0);
         let revs = share((make.idle_rpm, make.governed_rpm), rpm);
+        // What the engine moves: at its idling revs what it burns, at high ones all it can.
+        let moves = burn.lerp(1.0, share((0.0, mix.moves_by.0.0), revs));
+        let of_moves = |(none, full): (Amount, Amount)| none.0.lerp(full.0, moves);
         let of_revs = |(idle, governed): (Amount, Amount)| idle.0.lerp(governed.0, revs);
         let size = (make.peak_torque_nm / mix.torque_nm.0.0).powf(mix.size_grows.0.0);
         let (dead, whole) = mix.dies_between.0;
@@ -399,21 +357,21 @@ impl Engine {
 
         let sounding = make.sounding(rpm, &mix.pitch.0);
         // Two turns of the crank to a cycle.
-        let turns = f64::from(sounding) / 120.0 / f64::from(RATE.get());
+        let turns = f64::from(sounding) / 120.0 / f64::from(rate());
         let (notes, breath) = (&mix.notes.0, &mix.breath.0);
         let (growls, level, bright) = (
-            of_burn(notes.growls),
-            of_burn(notes.level),
-            of_burn(notes.bright),
+            of_moves(notes.growls),
+            of_moves(notes.level),
+            notes.bright.0.0.lerp(notes.bright.1.0, burn),
         );
-        let (low, air) = (passes(notes.bright_from_hz.0), of_burn(breath.level));
+        let (low, air) = (passes(notes.bright_from_hz.0), of_moves(breath.level));
         let loudness = alive * of_revs(mix.revs_level.0);
         let voice = |lows: &mut f32, loops: &[Loop], apart: f64| {
             let span = Span {
                 place: self.place,
                 turns,
                 apart,
-                swells: of_burn(breath.swells),
+                swells: of_moves(breath.swells),
                 frames,
             };
             let [mut sound, breath] = read(loops, sounding, span);
@@ -435,15 +393,12 @@ impl Engine {
         };
 
         let (bangs, torn, spits) = (&mix.bangs.0, &mix.torn.0, &mix.spits.0);
-        let grown = |(none, full): (Amount, Amount), power: Positive| {
-            none.0.lerp(full.0, burn.powf(power.0))
-        };
-        let bang = grown(bangs.level, bangs.grows);
+        let bang = (bangs.level.0.0).lerp(bangs.level.1.0, moves.powf(bangs.grows.0));
         let uneven = of_revs(bangs.uneven) * (1.0 + bangs.pulling_strays.0 * burn);
         let rise_s = bangs.rise_s.0.0.lerp(bangs.rise_s.1.0, burn);
         let falls = [bangs.fall_s.0, rise_s].map(|s| (-1.0 / rate() / s).exp());
-        let tears =
-            grown(torn.level, torn.grows) * if make.silenced { torn.silenced.0 } else { 1.0 };
+        let tears = (torn.level.0.0).lerp(torn.level.1.0, burn.powf(torn.grows.0))
+            * if make.silenced { torn.silenced.0 } else { 1.0 };
         let band = [torn.to_hz.0, torn.from_hz.0].map(passes);
         if burn >= spits.under_burn.0 {
             self.unburnt = 1.0;
@@ -503,11 +458,6 @@ impl Engine {
         self.place.breathed += frames as u64;
         ports
     }
-
-    /// The crank is at rest, and what it did last has rung out.
-    fn rests(&self) -> bool {
-        self.node.rpm <= 0.0 && self.rpm < self.mix.dies_between.0.0.0 * self.node.make.idle_rpm
-    }
 }
 
 impl AudioNodeProcessor for Engine {
@@ -523,26 +473,19 @@ impl AudioNodeProcessor for Engine {
         buffers: ProcBuffers,
         _extra: &mut ProcExtra,
     ) -> ProcessStatus {
-        if self.rests() {
-            return ProcessStatus::ClearAllOutputs;
-        }
-        for from in (0..info.frames).step_by(STEP) {
-            let frames = STEP.min(info.frames - from);
-            let ports = self.step(frames);
-            for (out, port) in buffers.outputs.iter_mut().zip(ports) {
-                out[from..from + frames].copy_from_slice(&port[..frames]);
-            }
-        }
-        ProcessStatus::OutputsModified
+        self.block(info, buffers)
     }
 }
 
 #[cfg(test)]
 pub(super) mod fixture {
+    use std::f32::consts::TAU;
+
     use bevy_seedling::prelude::AudioSample;
 
     use super::*;
     use crate::checked;
+    use crate::sfx::output::RATE;
 
     /// The revs of the loops, the last two as far apart as they may be.
     pub(in super::super) const RPM: [f32; 3] = [600.0, 1000.0, 2000.0];
@@ -717,28 +660,37 @@ mod tests {
     }
 
     /// Under load an engine is louder and brighter at the same revs, which is how a tank that climbs
-    /// is told from one that coasts. Mutants: a burn that never reaches the bangs or the notes.
+    /// is told from one that coasts. At high revs a shut throttle takes far less of it, or every
+    /// change of gear is a hole in the sound. Mutants: a burn that never reaches the bangs or the
+    /// notes; bangs or notes whose loudness goes by it alone.
     #[test]
-    fn an_engine_that_burns_more_is_louder_and_brighter() {
-        for spoil in [without_bangs as fn(&mut EngineMix), |_| ()] {
-            let [coasts, idles, pulls] = [0.0, 0.15, 1.0].map(|burn| {
-                let mut engine = engine(0.2, 12, RPM[1], spoil);
-                engine.node.burn = burn;
-                heard(&mut engine, 1.0);
-                let sound = heard(&mut engine, 2.0);
-                let power = |sound: &mut dyn Iterator<Item = f32>| {
-                    sound.map(|x| f64::from(x).powi(2)).sum::<f64>()
-                };
-                let whole = power(&mut sound.iter().copied());
-                let edges = power(&mut sound.windows(2).map(|two| two[1] - two[0]));
-                (whole, edges / whole)
+    fn the_throttle_is_heard_most_at_low_revs() {
+        let loud_and_bright = |engine: fn(f32) -> Engine, rpm, burn| {
+            let mut engine = engine(rpm);
+            engine.node.burn = burn;
+            heard(&mut engine, 1.0);
+            let sound = heard(&mut engine, 2.0);
+            let power = |sound: &mut dyn Iterator<Item = f32>| {
+                sound.map(|x| f64::from(x).powi(2)).sum::<f64>()
+            };
+            let whole = power(&mut sound.iter().copied());
+            let edges = power(&mut sound.windows(2).map(|two| two[1] - two[0]));
+            (10.0 * whole.log10(), edges / whole)
+        };
+        let notes = |rpm| engine(0.2, 12, rpm, without_bangs);
+        let bangs = |rpm| engine(0.0, 12, rpm, |_| ());
+        for engine in [notes as fn(f32) -> Engine, bangs] {
+            let [slow, fast] = [RPM[0], 1.4 * RPM[2]].map(|rpm| {
+                let [shut, idles, pulls] =
+                    [0.0, 0.15, 1.0].map(|burn| loud_and_bright(engine, rpm, burn));
+                assert!(
+                    shut.0 < idles.0 && idles.0 < pulls.0,
+                    "at {rpm} rpm: {shut:?} {idles:?} {pulls:?}"
+                );
+                assert!(shut.1 < pulls.1, "at {rpm} rpm: {shut:?} {pulls:?}");
+                pulls.0 - shut.0
             });
-            assert!(coasts.0 > 0.0);
-            assert!(
-                coasts.0 < idles.0 && idles.0 < pulls.0,
-                "{coasts:?} {idles:?} {pulls:?}"
-            );
-            assert!(coasts.1 < pulls.1, "{coasts:?} {pulls:?}");
+            assert!(fast < 0.7 * slow, "{fast} dB, and {slow} dB at idling revs");
         }
     }
 

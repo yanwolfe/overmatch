@@ -69,10 +69,9 @@ TankSpec(
     hull_keeps_out_db: (20.0, Unknown("nominal; nobody hears this sheet")),
     track: (
         pin_plane_x: (left: -1.0, right: 1.0),
-        shoes: [(node: "Link", pin_start: "Pin_Start", pin_end: "Pin_End")],
+        shoes: [(node: "Link", pin_start: "Pin_Start", pin_end: "Pin_End", mass: (10.0, Derived("nominal link design: 20 kg/m linear mass x 0.5 m length = 10 kg")))],
         substance: "RHA",
         link_count: 8,
-        link_mass: (10.0, Derived("nominal link design: 20 kg/m linear mass x 0.5 m length = 10 kg")),
         hinge_torque: 1.0,
         link_angle: (inward_deg: 40.0, outward_deg: 10.0),
         sprocket: (spin_inertia_kgm2: ((left: 4.0, right: 4.0), Derived("nominal rotating design: two 8 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 4 kg m^2")), first_shoe_rad: (left: 0.0, right: 0.0), teeth: 9, nodes: (left: "Sprocket_L", right: "Sprocket_R")),

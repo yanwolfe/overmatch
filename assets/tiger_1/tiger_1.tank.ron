@@ -45,12 +45,11 @@ TankSpec(
         // MEASURED from the sim artifact's pin markers; the shoe is mirrored on the left.
         pin_plane_x: (left: -1.411, right: 1.411),
         // Every shoe is alike.
-        shoes: [(node: "Link", pin_start: "Pin_Start", pin_end: "Pin_End")],
+        shoes: [(node: "Link", pin_start: "Pin_Start", pin_end: "Pin_End", mass: (30.0, Unknown("Complete shoe, pin and connector assembly mass is unverified; weigh an assembly or obtain a parts-manual mass to replace this provisional 30 kg")))],
         // The `materials.ron` row the links are of: its friction is the track's side of every
         // contact pair, the belt on the ground or a piece, and its bump stops and side plates.
         substance: "TrackSteel",
         link_count: 97,
-        link_mass: (30.0, Unknown("Complete shoe, pin and connector assembly mass is unverified; weigh an assembly or obtain a parts-manual mass to replace this provisional 30 kg")),
         hinge_torque: 45.0,
         // Hard articulation stops, in DEGREES (the `_deg` suffix is the unit contract; `spec.rs`
         // converts to radians once, at the deserialisation seam — nothing downstream sees

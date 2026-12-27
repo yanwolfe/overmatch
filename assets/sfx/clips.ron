@@ -5,8 +5,8 @@
 // Sonniss: a file of the GDC bundles, https://sonniss.com/gdc-bundle-license/ (free in a finished game, never passed on
 // as sounds, never used to train AI). CC0: public domain, freesound.org by number. Own: computed by us.
 (
-    commit: "5eae99a5061380ebd1b3d1edb39db5d6cb6f4681",
-    sha256: "281dc5417bc8d171290d6c20c4dd1707bf1411fcab110bd647c1fe0e14175fc5",
+    commit: "245250fab39e9a6fad814c503d098d71e1444997",
+    sha256: "20234ed0e03a8a42585f089b4cab36f397f0259e171e21a5ce1379e5e6309b85",
     clips: (
         // The switch under the player's finger.
         click: (file: "click", takes: 1, from: [
@@ -236,6 +236,51 @@
             CC0(329906),
             CC0(675628),
             Own,
+        ]),
+        // A track's link slapped down on the ground.
+        link: (file: "link", takes: 32, from: [
+            Sonniss("panzer_iii_t3_onbrd_slow_drive_uneven_stop_tracks_right"),
+            Sonniss("stuart_m5a1_t10_onbrd_fast_drive_short_stop_tracks_RE50"),
+            Sonniss("tiger_ii_t2_ext_slow_by_stop_point_exhaust_CSS5"),
+        ]),
+        // A heavy link put down slowly on something hard.
+        clunk: (file: "clunk", takes: 12, from: [
+            Sonniss("SKOT_t23_Var_SFX_Tail_Door_Close_MKH8060"),
+            Sonniss("panzer_iii_t3_onbrd_slow_drive_uneven_stop_tracks_right"),
+            Sonniss("tiger_ii_t29_var_sfx_hatch_close_slam_and_open_tracking_MKH60"),
+            CC0(640204),
+        ]),
+        // A dry pin that turns.
+        squeak: (file: "squeak", takes: 14, from: [
+            Sonniss("Metal_Creak_13"),
+            Sonniss("panzer_iii_t3_onbrd_slow_drive_uneven_stop_tracks_right"),
+            Sonniss("panzer_iv_t6_onbrd_start_medium_drive_various_stop_off_tracks_right"),
+            Sonniss("stug_40_t6_onbrd_start_fast_drive_stop_off_tracks_right"),
+            Sonniss("tiger_ii_t2_ext_slow_by_stop_point_exhaust_CSS5"),
+        ]),
+        // A road wheel over a bump.
+        bump: (file: "bump", takes: 5, from: [
+            Sonniss("Howitzer,M101,C3,105_mm,Medium_Distant,Right_Side,Shot,Firm,Heavy,EQ_Version,Soft_Attack"),
+            Sonniss("SKOT_t23_Var_SFX_Tail_Door_Close_MKH8060"),
+            Sonniss("T-34_foley_cannon_height_adjustment"),
+            Sonniss("tiger_ii_t29_var_sfx_hatch_close_slam_and_open_tracking_MKH60"),
+        ]),
+        // A lump of earth that falls off a track.
+        clod: (file: "clod", takes: 16, from: [
+            CC0(392008),
+            CC0(504626),
+            CC0(584891),
+        ]),
+        // The ground under the tracks: a loop each.
+        ground_dirt: (file: "dirt", takes: 1, from: [
+            CC0(577504),
+        ]),
+        ground_mud: (file: "mud", takes: 1, from: [
+            CC0(577504),
+        ]),
+        // A hull shaking under way, a loop.
+        rumble: (file: "rumble", takes: 1, from: [
+            Sonniss("T-34_t2_onboard_startup_driving_idle_int"),
         ]),
     ),
 )

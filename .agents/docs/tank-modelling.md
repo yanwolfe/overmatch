@@ -112,7 +112,7 @@ The T-34-85's wheel has 1,362 triangles for 6,060, its shoes 40 and 20 for 900 a
 - `exhaust.nodes` names the part each exhaust's gas leaves by. The engine is heard from there, so each such part keeps its origin at itself; the game refuses one whose origin is the model's.
 - Where the model and a manual disagree, the sheet keeps the manual's number.
 
-**Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`; never edit those. It compiles the game's checks, so it needs a machine that may compile. Before that, run `tools/tank-modelling/shells.py` on an exported `.glb`: it needs no compiler and finds the shapes that pass through themselves, which the game refuses at load. The Tiger's upper side plate did, by 2 mm, and every test that loads the Tiger failed (MEASURED).
+**Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json`; never edit those. It compiles the game's checks, so it needs a machine that may compile. Before that, run `tools/tank-modelling/shells.py` on an exported `.glb`: it needs no compiler and finds the shapes that pass through themselves, which the build refuses. The Tiger's upper side plate did, by 2 mm (MEASURED).
 
 ## Replacing a tank that is already in the game
 

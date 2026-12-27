@@ -1137,7 +1137,7 @@ fn fixture_model() -> std::path::PathBuf {
 /// The fixture kind's model as `spec` declares it.
 #[cfg(test)]
 pub(crate) fn fixture_geometry(spec: &crate::spec::TankSpec) -> crate::bake::TankGeometry {
-    crate::bake::certify_sheet(
+    crate::bake::read_model(
         &fixture_model(),
         spec.clone(),
         &crate::substances::SubstanceRegistry::shipped(),
@@ -1154,7 +1154,7 @@ fn rig_on(
 ) -> Result<RigGeom, RigFault> {
     let blueprint = TankBlueprint::new(
         "fixture.tank.ron".into(),
-        crate::bake::CertifiedAsset::fixture(spec, geometry),
+        crate::bake::TankAsset::fixture(spec, geometry),
     );
     RigGeom::build(&blueprint, &fixture_model()).map(|(geom, ..)| geom)
 }
@@ -1429,7 +1429,7 @@ mod tests {
             .expect("a station belongs to its authored hierarchy");
         let mut blueprint = TankBlueprint::new(
             "fixture.tank.ron".into(),
-            crate::bake::CertifiedAsset::fixture(spec, geometry),
+            crate::bake::TankAsset::fixture(spec, geometry),
         );
         assert_eq!(
             axle_position(&blueprint, axle, "roadwheels[0].node").unwrap(),

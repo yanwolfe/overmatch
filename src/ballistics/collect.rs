@@ -203,7 +203,7 @@ pub(super) fn collect_collider(
         TypedShape::TriMesh(mesh) => {
             // SURFACE IDENTITY IS NOT OPTIONAL FOR ARMOUR. Without it the walk cannot tell two
             // shells closing at one `t` from one shell claimed twice, and it must not guess —
-            // so a trimesh whose certificate is missing or the wrong length is an unprobed
+            // so a trimesh whose surface names are missing or the wrong length is an unprobed
             // candidate, which is the same silence as an absent one.
             let surfaces = surfaces
                 .filter(|surfaces| {
@@ -212,9 +212,9 @@ pub(super) fn collect_collider(
                 })
                 .ok_or(WalkError::CollectorFailed {
                     volume: node,
-                    reason: "a trimesh candidate carries no per-triangle manifold certificate",
+                    reason: "a trimesh candidate carries no surface name for every triangle",
                 })?;
-            // THE CERTIFICATE IS ABOUT THE UNSCALED BUFFER. Everything `bake::manifold_gate`
+            // THE PROOF IS ABOUT THE UNSCALED BUFFER. Everything `bake::manifold_gate`
             // proved — closure, winding, positive volume, the welded ids the contacts below are
             // named with — it proved on the authored positions, which is why it refuses a
             // ballistic node that is not unit-scale. Avian re-derives the scaled shape from
@@ -2511,8 +2511,8 @@ mod tests {
     /// independent f64 reference finds a crossing.
     ///
     /// The answer is not a wider band — it is that this triangle is not geometry. Both ends of it
-    /// are outside [`crate::bake::CERTIFIED_RANGE`], so the bake refuses it before a collider is
-    /// ever built, and the kernel's bound is written as a claim about that domain. This test is what
+    /// are outside [`crate::bake::CERTIFIED_RANGE`], so the asset door refuses it before a collider
+    /// is ever built, and the kernel's bound is written as a claim about that domain. This test is what
     /// makes the exclusion a fact rather than a footnote: the domain predicate REFUSES it, and the
     /// kernel's answer here is recorded, not defended.
     #[test]
@@ -2874,7 +2874,6 @@ mod tests {
                         debris_ratio: 2.0,
                     },
                 }),
-                certificate: None,
                 colliders: Default::default(),
             },
             Vec3::ONE,

@@ -1,20 +1,13 @@
-use std::path::PathBuf;
-
 use bevy::camera::NormalizedRenderTarget;
 use bevy::input::touch::TouchPhase;
 use bevy::picking::backend::HitData;
 use bevy::picking::pointer::{Location, PointerId};
 
 use super::*;
-use crate::battle_mode::Lineup;
 use crate::net::ui_ownership::{client_ui_app, enter};
-use crate::settings::ScratchDir;
 
-/// The start screen of a player whose choices are kept in `file`.
-fn start_screen(file: PathBuf) -> App {
+fn start_screen() -> App {
     let mut app = client_ui_app();
-    let garage = Garage::kept(Some(file), app.world().resource::<Lineup>());
-    app.insert_resource(garage);
     enter(&mut app, Flow::Lobby);
     app
 }
@@ -70,8 +63,7 @@ const MORE: Press = Press::Shell(0, ShellStep::More);
 /// the player with a load they did not mean.
 #[test]
 fn a_press_is_one_shell_and_a_held_button_goes_on_until_the_tank_is_full() {
-    let scratch = ScratchDir::new("shells-held");
-    let mut app = start_screen(scratch.dir.join(crate::garage::FILE));
+    let mut app = start_screen();
     let usual = read(&mut app);
     let before = counts(&app)[0];
     let click = Duration::from_secs_f32(look::get().lobby.shells_hold_secs.0).mul_f32(0.9);
@@ -99,8 +91,7 @@ fn a_press_is_one_shell_and_a_held_button_goes_on_until_the_tank_is_full() {
 /// line. A sign or a remainder lost would send the number the wrong way or nowhere.
 #[test]
 fn a_line_of_the_wheel_is_one_shell_of_the_kind_under_it() {
-    let scratch = ScratchDir::new("shells-wheel");
-    let mut app = start_screen(scratch.dir.join(crate::garage::FILE));
+    let mut app = start_screen();
     let before = counts(&app)[0];
     let world = app.world_mut();
     let picture = (world.query::<(Entity, &Picture)>().iter(world))
@@ -130,34 +121,4 @@ fn a_line_of_the_wheel_is_one_shell_of_the_kind_under_it() {
         });
         assert_eq!(counts(&app)[0], after, "{y} {unit:?}");
     }
-}
-
-/// The choice is in the player's file once the hand rests, and when the player leaves the screen or
-/// the game before that.
-/// Kept in memory alone, it would be gone at the next start.
-#[test]
-fn the_choice_is_kept_when_the_hand_rests_and_when_the_player_leaves() {
-    let scratch = ScratchDir::new("shells-kept");
-    let mut app = start_screen(scratch.dir.join(crate::garage::FILE));
-    let kept = |app: &App| {
-        let lineup = app.world().resource::<Lineup>();
-        let next_start = Garage::kept(Some(scratch.dir.join(crate::garage::FILE)), lineup);
-        next_start.shells().counts().to_vec()
-    };
-    let usual = counts(&app);
-    frame(&mut app, Some(FEWER), true, Duration::ZERO);
-    assert_eq!(kept(&app), usual, "one write for a held button, at its end");
-    frame(&mut app, None, false, REST);
-    assert_ne!(kept(&app), usual);
-    assert_eq!(kept(&app), counts(&app));
-
-    frame(&mut app, Some(FEWER), true, Duration::ZERO);
-    enter(&mut app, Flow::Joining);
-    assert_eq!(kept(&app), counts(&app));
-
-    enter(&mut app, Flow::Lobby);
-    frame(&mut app, Some(FEWER), true, Duration::ZERO);
-    app.world_mut().write_message(AppExit::Success);
-    app.world_mut().run_schedule(Last);
-    assert_eq!(kept(&app), counts(&app));
 }
