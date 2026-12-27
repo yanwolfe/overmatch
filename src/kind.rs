@@ -1,4 +1,5 @@
-//! A kind of tank: everything one tank folder says, read and checked before any schedule runs.
+//! A kind of tank: everything one tank folder says of one year, read and checked before any schedule
+//! runs.
 //!
 //! Every tank carries its [`Kind`] from the batch that creates it, and whoever needs a fact about a
 //! tank asks that tank. [`Kinds`] answers to a name written in data, and offers no first, only or
@@ -14,13 +15,15 @@ use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 
 use crate::bake::{
-    Check, Finding, Severity, Stage, Subject, TankAsset, TankBlueprint, read_asset, render,
+    Check, Finding, Severity, Stage, Subject, TankAsset, TankBlueprint, by_year, read_asset,
+    read_sheet, render,
 };
 use crate::ballistics::spall_cone::{BurstFields, ConeShape};
 use crate::damage_cam::wire::ShotVocabulary;
 use crate::geometry_lod::certificate::{CertifiedModel, TrioMember, certified, member_path};
 use crate::rounds::RoundRegistry;
 use crate::spec::TankSpec;
+use crate::spec::versions::{Parts, Version};
 use crate::substances::SubstanceRegistry;
 use crate::tank::Body;
 use crate::tank::shell_load::ShellLoad;
@@ -62,13 +65,30 @@ static AIM_CHAIN: Check = Check {
           servo, whose angle every peer is sent",
 };
 
+/// What data calls a kind, written `<tank>/<year>`. A file of a tank's folder is every year's, so
+/// whatever reads one takes the `tank` alone.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct KindId {
+    /// The folder's name.
+    pub tank: String,
+    pub year: u16,
+}
+
+impl std::fmt::Display for KindId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.tank, self.year)
+    }
+}
+
 /// One tank's kind, shared by every tank of it. The sim reads it; it never changes.
 #[derive(Component)]
 #[component(immutable)]
 pub(crate) struct Kind(Arc<KindData>);
 
 struct KindData {
-    id: String,
+    id: KindId,
+    /// As [`Kind::place`].
+    place: u8,
     blueprint: TankBlueprint,
     body: Body,
     running_gear: RunningGear,
@@ -76,24 +96,28 @@ struct KindData {
 }
 
 impl Kind {
-    /// The folder's name.
-    pub(crate) fn id(&self) -> &str {
+    pub(crate) fn id(&self) -> &KindId {
         &self.0.id
     }
 
-    /// The sheet's path under the asset root: the name a shot record gives the vehicle.
+    /// The sheet's path under the asset root, for a message that sends its author there.
     pub(crate) fn file(&self) -> &str {
         &self.0.blueprint.file
     }
 
-    /// Its place among the shipped kinds, which is what the wire sends of it.
+    /// Its place among the shipped kinds, which is what the wire sends of it: the tanks in byte
+    /// order, the years of each rising.
     pub(crate) fn place(&self) -> u8 {
-        (TANK_SHEETS.iter().position(|(id, _)| *id == self.id()))
-            .expect("every kind is read from a folder this build embeds") as u8
+        self.0.place
     }
 
     pub(crate) fn sheet(&self) -> &TankSpec {
         &self.0.blueprint.spec
+    }
+
+    /// The top nodes of its tank's fits: a model file holds every year's.
+    pub(crate) fn parts(&self) -> &Parts {
+        &self.0.blueprint.parts
     }
 
     /// The model's geometry, what a spawn assembles from it, and how it stands on the ground.
@@ -134,11 +158,25 @@ impl Kind {
     /// This kind with its sheet edited, rebuilt and checked whole; tanks of this one keep it.
     #[cfg(any(feature = "dev_ui", test))]
     pub(crate) fn retuned(&self, edit: impl FnOnce(&mut TankSpec)) -> Result<Self, Vec<Finding>> {
-        let mut sheet = self.sheet().clone();
-        edit(&mut sheet);
-        let model = certified(&crate::assets::asset_root(), self.id(), TrioMember::Sim);
-        let asset = crate::bake::read_model(&model, sheet, &SubstanceRegistry::shipped())?;
-        Self::build(self.id(), &model, asset)
+        let mut version = self.version();
+        edit(&mut version.spec);
+        let model = certified(
+            &crate::assets::asset_root(),
+            &self.id().tank,
+            TrioMember::Sim,
+        );
+        let asset = read_asset(&model, version, &SubstanceRegistry::shipped())?;
+        Self::build(self.id().clone(), self.place(), &model, asset)
+    }
+
+    /// The year of its tank's sheet it was read from.
+    #[cfg(any(feature = "dev_ui", test))]
+    pub(crate) fn version(&self) -> Version {
+        Version {
+            year: self.id().year,
+            spec: self.sheet().clone(),
+            parts: self.parts().clone(),
+        }
     }
 
     /// This kind with its derived parts edited, for a fixture no sheet declares.
@@ -146,6 +184,7 @@ impl Kind {
     pub(crate) fn refitted(&self, edit: impl FnOnce(&mut RunningGear, &mut Drivetrain)) -> Self {
         let KindData {
             id,
+            place,
             blueprint,
             running_gear,
             drivetrain,
@@ -157,6 +196,7 @@ impl Kind {
         let colliders = TrackColliders::new(&running_gear, friction);
         Self(Arc::new(KindData {
             id: id.clone(),
+            place: *place,
             blueprint: blueprint.clone(),
             body: Body::new(blueprint, colliders),
             running_gear,
@@ -164,25 +204,15 @@ impl Kind {
         }))
     }
 
-    /// Read the kind `id` from its folder under `root` and its embedded `sheet`. The model is the
-    /// sim artifact (ADR-0035), the one file the server and the clients all open, so every peer
-    /// walks and drives on the same accessor bytes.
-    fn read(
-        root: &Path,
-        id: &str,
-        sheet: &str,
-        substances: &SubstanceRegistry,
-    ) -> Result<Self, Vec<Finding>> {
-        let model = certified(root, id, TrioMember::Sim);
-        let asset =
-            crate::provenance::with_shipped_policy(|| read_asset(&model, sheet, substances))?;
-        Self::build(id, &model, asset)
-    }
-
     /// Every part of a kind, each from the ones before it: the aim chain's gate, running gear
     /// measured off `model`, drivetrain on the measured radii, support law, body.
-    fn build(id: &str, model: &CertifiedModel, asset: TankAsset) -> Result<Self, Vec<Finding>> {
-        let blueprint = TankBlueprint::new(folder_file(id, folders::SHEET), asset);
+    fn build(
+        id: KindId,
+        place: u8,
+        model: &CertifiedModel,
+        asset: TankAsset,
+    ) -> Result<Self, Vec<Finding>> {
+        let blueprint = TankBlueprint::new(folder_file(&id.tank, folders::SHEET), asset);
         let refused = |check: &'static Check, fault: String, repair: &str| {
             let sheet = Subject::spec(Path::new(&blueprint.file));
             vec![Finding::new(check, sheet, fault, repair)]
@@ -208,7 +238,8 @@ impl Kind {
         let colliders = TrackColliders::new(&running_gear, blueprint.spec.track.friction());
         let body = Body::new(&blueprint, colliders);
         Ok(Self(Arc::new(KindData {
-            id: id.to_owned(),
+            id,
+            place,
             blueprint,
             body,
             running_gear,
@@ -227,12 +258,7 @@ pub(crate) fn admit_tank(world: DeferredWorld, HookContext { entity, .. }: HookC
     );
 }
 
-const _: () = assert!(
-    TANK_SHEETS.len() <= 1 << u8::BITS,
-    "a kind rides the wire as one byte: widen Kind::place before adding this folder"
-);
-
-/// Every kind this build ships, in byte order of the id.
+/// Every kind this build ships, each at its [`Kind::place`].
 #[derive(Resource)]
 pub(crate) struct Kinds(Vec<Kind>);
 
@@ -263,9 +289,10 @@ impl Kinds {
             .collect();
         let substances = SubstanceRegistry::shipped();
         let mut kinds = Vec::new();
-        for (id, sheet) in TANK_SHEETS {
-            match Kind::read(root, id, sheet, &substances) {
-                Ok(kind) => kinds.push(kind),
+        for (tank, sheet) in TANK_SHEETS {
+            let place = kinds.len();
+            match Self::read(root, tank, sheet, place, &substances) {
+                Ok(years) => kinds.extend(years),
                 Err(refused) => findings.extend(refused),
             }
         }
@@ -276,15 +303,44 @@ impl Kinds {
         }
     }
 
+    /// Every year of `tank`, from its folder under `root` and its embedded `sheet`, the first of them
+    /// at `place`. The model is the sim artifact (ADR-0035), the one file the server and the clients
+    /// all open, so every peer walks and drives on the same accessor bytes.
+    fn read(
+        root: &Path,
+        tank: &str,
+        sheet: &str,
+        place: usize,
+        substances: &SubstanceRegistry,
+    ) -> Result<Vec<Kind>, Vec<Finding>> {
+        let subject = Subject::spec(Path::new(&folder_file(tank, folders::SHEET)));
+        let versions = crate::provenance::with_shipped_policy(|| read_sheet(subject, sheet))?;
+        let years = versions.len();
+        let model = certified(root, tank, TrioMember::Sim);
+        let (mut kinds, mut refused) = (Vec::new(), Vec::new());
+        for (nth, version) in versions.into_iter().enumerate() {
+            let year = version.year;
+            let place = u8::try_from(place + nth)
+                .expect("a kind rides the wire as one byte: widen Kind::place for this year");
+            let tank = tank.to_owned();
+            let kind = read_asset(&model, version, substances)
+                .and_then(|asset| Kind::build(KindId { tank, year }, place, &model, asset));
+            match kind {
+                Ok(kind) => kinds.push(kind),
+                Err(findings) => refused.push((year, findings)),
+            }
+        }
+        if refused.is_empty() {
+            Ok(kinds)
+        } else {
+            Err(by_year(years, refused))
+        }
+    }
+
     /// The same kinds for a test's app.
     #[cfg(test)]
     pub(crate) fn share(&self) -> Self {
         Self(self.0.iter().map(Kind::share).collect())
-    }
-
-    /// The kind whose sheet is `file`, as a shot's record names the tank it struck.
-    pub(crate) fn of_sheet(&self, file: &str) -> Option<&Kind> {
-        self.0.iter().find(|kind| kind.file() == file)
     }
 
     /// The [`shot_vocabulary`] of a record kept in a file, which may strike any shipped kind.
@@ -292,21 +348,21 @@ impl Kinds {
         shot_vocabulary(&self.0)
     }
 
-    /// The kind whose folder is `id`, for a name written in data.
-    pub(crate) fn named(&self, id: &str) -> Result<&Kind, UnknownKind> {
+    /// The kind data calls `name`, as [`KindId`] is written.
+    pub(crate) fn named(&self, name: &str) -> Result<&Kind, UnknownKind> {
         (self.0.iter())
-            .find(|kind| kind.id() == id)
+            .find(|kind| kind.id().to_string() == name)
             .ok_or_else(|| UnknownKind {
-                id: id.to_owned(),
-                known: self.0.iter().map(|kind| kind.id().to_owned()).collect(),
+                name: name.to_owned(),
+                known: self.0.iter().map(|kind| kind.id().to_string()).collect(),
             })
     }
 }
 
-/// A name in data that no tank folder answers to. The reader adds the file that says it.
+/// A name in data that no year of a tank answers to. The reader adds the file that says it.
 #[derive(Debug)]
 pub(crate) struct UnknownKind {
-    id: String,
+    name: String,
     known: Vec<String>,
 }
 
@@ -314,29 +370,43 @@ impl std::fmt::Display for UnknownKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "no tank folder is named {:?}; name one of [{}], or add assets/{}/",
-            self.id,
-            self.known.join(", "),
-            self.id
+            "no tank is named {:?}; name one of [{}], or add a tank folder or a year to a sheet",
+            self.name,
+            self.known.join(", ")
         )
     }
 }
 
 impl std::error::Error for UnknownKind {}
 
+/// The sheet of the kind data calls `name`, for a record read where no kind is.
+pub(crate) fn sheet_named(name: &str) -> Result<TankSpec, String> {
+    let unknown = || format!("no tank is named {name:?}");
+    let (tank, year) = name.split_once('/').ok_or_else(unknown)?;
+    let (_, sheet) = (TANK_SHEETS.iter())
+        .find(|(folder, _)| *folder == tank)
+        .ok_or_else(unknown)?;
+    let versions = crate::provenance::with_shipped_policy(|| crate::spec::versions::read(sheet))?;
+    (versions.into_iter())
+        .find(|version| version.year.to_string() == year)
+        .map(|version| version.spec)
+        .ok_or_else(unknown)
+}
+
 /// The words the shot records of tanks of `kinds` are told in: the kinds' own, the shipped rounds'
 /// and the shapes their fields are thrown in. The game's damage model, game state only.
 pub(crate) fn shot_vocabulary<'a>(kinds: impl IntoIterator<Item = &'a Kind>) -> ShotVocabulary {
     ShotVocabulary::new(
-        (kinds.into_iter()).map(|kind| (kind.file(), kind.body().geometry(), kind.sheet())),
+        (kinds.into_iter())
+            .map(|kind| (kind.id().to_string(), kind.body().geometry(), kind.sheet())),
         RoundRegistry::shipped(),
         ConeShape::shipped(),
         BurstFields::shipped(),
     )
 }
 
-/// What two peers must hold alike to share a match's tanks: every kind's id, sheet and sim model,
-/// in the order kinds are numbered on the wire. The handshake states it before any app exists.
+/// What two peers must hold alike to share a match's tanks: every folder's name, sheet and sim model,
+/// which say every kind and its place on the wire. The handshake states it before any app exists.
 pub(crate) fn content_digest(root: &Path) -> u64 {
     let models: Vec<Vec<u8>> = TANK_SHEETS
         .iter()
@@ -354,10 +424,10 @@ pub(crate) fn content_digest(root: &Path) -> u64 {
     )
 }
 
-/// Fold each kind's id, sheet and model, each led by its length so no byte can move between them.
-fn digest<'a>(kinds: impl Iterator<Item = [&'a [u8]; 3]>) -> u64 {
+/// Fold each folder's name, sheet and model, each led by its length so no byte can move between them.
+fn digest<'a>(folders: impl Iterator<Item = [&'a [u8]; 3]>) -> u64 {
     use crate::fingerprint::{FNV_OFFSET_BASIS, fnv1a_64};
-    kinds.flatten().fold(
+    folders.flatten().fold(
         fnv1a_64(FNV_OFFSET_BASIS, b"overmatch-kinds-v1"),
         |hash, part| fnv1a_64(fnv1a_64(hash, &(part.len() as u64).to_le_bytes()), part),
     )
@@ -382,9 +452,9 @@ pub(crate) fn plugin(app: &mut App) {
     app.insert_resource(kinds);
 }
 
-/// The folder of every shipped kind.
+/// Every shipped tank's folder.
 #[cfg(test)]
-pub(crate) fn shipped_ids() -> impl Iterator<Item = &'static str> {
+pub(crate) fn shipped_tanks() -> impl Iterator<Item = &'static str> {
     TANK_SHEETS.iter().map(|(id, _)| *id)
 }
 
@@ -403,12 +473,6 @@ pub(crate) fn fixture() -> &'static Kind {
             .share()
     });
     &FIXTURE
-}
-
-/// The shipped kind whose sheet is `file`, as a recorded scenario names its tank.
-#[cfg(test)]
-pub(crate) fn of_sheet(file: &str) -> &'static Kind {
-    (shipped().of_sheet(file)).unwrap_or_else(|| panic!("no shipped tank's sheet is {file}"))
 }
 
 /// A shipped kind built with `need`, for a test of a law that only some constructions have.
@@ -444,25 +508,26 @@ mod tests {
     use super::*;
     use crate::tank::{TankServos, WeaponGate, WeaponGateState};
 
-    /// Tanks of every shipped kind in one world are each built from their own folder: the body the
-    /// root carries, the belt and the gear ladder are the ones that tank's own sheet declares. A
-    /// kind built from another's sheet or model, or a tank handed another's kind, fails here.
+    /// Tanks of every shipped kind in one world are each built from their own folder and year: the
+    /// body the root carries, its plates, the belt and the gear ladder are the ones that year's own
+    /// sheet declares. A kind built from another's sheet or model, a tank handed another's kind, or two
+    /// kinds at one place on the wire, fails here.
     #[test]
     fn tanks_of_two_kinds_share_a_world_and_no_fact() {
         let kinds = shipped();
         let mut world = World::new();
-        let tanks: Vec<(Entity, TankSpec)> = TANK_SHEETS
-            .iter()
-            .map(|(id, sheet)| {
-                let kind = kinds.named(id).unwrap();
+        let mut tanks: Vec<(Entity, TankSpec)> = Vec::new();
+        for (tank, sheet) in TANK_SHEETS {
+            let read = || crate::spec::versions::read(sheet).unwrap();
+            for Version { year, spec, .. } in crate::provenance::with_shipped_policy(read) {
+                let kind = kinds.named(&format!("{tank}/{year}")).unwrap();
                 let tank = kind.spawn(&mut world.commands(), Transform::IDENTITY);
-                (
-                    tank,
-                    crate::provenance::from_shipped_str(id, sheet).unwrap(),
-                )
-            })
-            .collect();
+                tanks.push((tank, spec));
+            }
+        }
         world.flush();
+        let places: std::collections::HashSet<u8> = kinds.0.iter().map(Kind::place).collect();
+        assert_eq!(places.len(), tanks.len());
         assert!(
             tanks
                 .windows(2)
@@ -474,6 +539,12 @@ mod tests {
             let id = kind.id();
             assert_eq!(kind.sheet().display_name, sheet.display_name, "{id}");
             assert_eq!(world.get::<Mass>(tank).unwrap().0, sheet.mass, "{id}");
+            let geometry = kind.body().geometry();
+            assert!(
+                (sheet.volumes.keys()).all(|plate| geometry.is_ballistic(plate))
+                    && geometry.ballistic_volumes.len() == sheet.volumes.len(),
+                "{id}"
+            );
             assert_eq!(
                 world.get::<TankServos>(tank).unwrap().states.len(),
                 sheet.servos.len(),
@@ -514,17 +585,21 @@ mod tests {
         }
     }
 
-    /// A name no folder answers to is refused with the name and the ones there are: a lineup or a
+    /// A name no year of a tank answers to is refused with the name and the ones there are: a lineup or a
     /// replay that fell back to some kind would play another tank than its data says.
     #[test]
     fn an_unknown_name_is_refused_with_the_known_ones() {
-        let refused = (shipped().named("no such tank"))
-            .err()
-            .expect("no folder has this name")
-            .to_string();
-        assert!(refused.contains("no such tank"), "{refused}");
-        for (id, _) in TANK_SHEETS {
-            assert!(refused.contains(id), "{id}: {refused}");
+        // A tank without its year is no kind either.
+        for name in ["no such tank", TANK_SHEETS[0].0] {
+            let refused = (shipped().named(name))
+                .err()
+                .expect("no kind has this name")
+                .to_string();
+            assert!(refused.contains(&format!("{name:?}")), "{refused}");
+            for kind in shipped_kinds() {
+                let id = kind.id().to_string();
+                assert!(refused.contains(&id), "{id}: {refused}");
+            }
         }
     }
 
@@ -533,9 +608,7 @@ mod tests {
     /// is refused naming the sheet and the field. The tuning tools rely on it.
     #[test]
     fn a_retuned_kind_is_built_and_refused_as_a_shipped_one() {
-        let kinds = shipped();
-        let (id, _) = TANK_SHEETS[0];
-        let kind = kinds.named(id).unwrap();
+        let kind = fixture();
         let mass = kind.sheet().mass;
         let heavier = kind
             .retuned(|sheet| sheet.mass *= 1.01)
@@ -562,15 +635,18 @@ mod tests {
     #[test]
     fn a_gun_hung_from_an_unstreamed_part_is_refused() {
         let kind = fixture();
-        let model = certified(&crate::assets::asset_root(), kind.id(), TrioMember::Sim);
-        let (sheet, substances) = (kind.sheet().clone(), SubstanceRegistry::shipped());
-        let mut asset = crate::bake::read_model(&model, sheet, &substances)
+        let model = certified(
+            &crate::assets::asset_root(),
+            &kind.id().tank,
+            TrioMember::Sim,
+        );
+        let mut asset = read_asset(&model, kind.version(), &SubstanceRegistry::shipped())
             .unwrap_or_else(|findings| panic!("{}", render(&findings)));
         let gunner = (kind.sheet().gunner.as_ref()).expect("a shipped tank has a gunner");
         let yaw = asset.geometry.by_name[&gunner.yaw];
         let wheel = asset.geometry.roadwheels[0].0;
         asset.geometry.nodes[yaw].parent = Some(wheel);
-        let refused = Kind::build(kind.id(), &model, asset)
+        let refused = Kind::build(kind.id().clone(), kind.place(), &model, asset)
             .err()
             .expect("no peer is sent a road wheel's travel");
         assert_eq!(refused[0].check.id, AIM_CHAIN.id);
@@ -589,11 +665,11 @@ mod tests {
             std::fs::create_dir_all(path.parent().expect("a file has a folder")).unwrap();
             std::fs::write(path, model).unwrap();
         };
-        for id in shipped_ids() {
+        for id in shipped_tanks() {
             write(id, "model");
         }
         let same = content_digest(&root);
-        let changed: Vec<(&str, u64)> = shipped_ids()
+        let changed: Vec<(&str, u64)> = shipped_tanks()
             .map(|id| {
                 write(id, "changed");
                 let digest = content_digest(&root);
@@ -607,9 +683,9 @@ mod tests {
         }
     }
 
-    /// Peers whose copies of any one kind differ, in its id, its sheet or its model, state different
+    /// Peers whose copies of any one folder differ, in its name, its sheet or its model, state different
     /// digests and refuse each other at the handshake; so do peers holding the same bytes split
-    /// otherwise. A mutant folding only one kind, or no lengths, connects them.
+    /// otherwise. A mutant folding only one folder, or no lengths, connects them.
     #[test]
     fn the_digest_covers_every_part_of_every_kind() {
         // FIXTURE DATA.

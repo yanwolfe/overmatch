@@ -90,7 +90,7 @@ for scenario in "${SCENARIOS[@]}"; do
   fi
   duration_s="$DURATION_S"
   fields='drive: Fire(secondary: true)'
-  second= tank=tiger_1
+  second= tank=tiger_1/1942
   case "$scenario" in
     idle1) fields='drive: Idle' ;;
     fire2) second='drive: Fire(secondary: true)' ;;
@@ -99,8 +99,8 @@ for scenario in "${SCENARIOS[@]}"; do
   esac
   scenario_failed=0
   if [[ -n "$second" ]]; then
-    tank=t_34_85
-    if start_client "${scenario}b" tiger_1 "$duration_s" "$second"; then CB=$CLIENT_PID
+    tank=t_34_85/1945
+    if start_client "${scenario}b" tiger_1/1942 "$duration_s" "$second"; then CB=$CLIENT_PID
     else scenario_failed=1; fi
     [[ "$scenario" != armor1 ]] || sleep 1 # ASSUMED target admission lead.
   fi

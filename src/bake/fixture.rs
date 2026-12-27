@@ -238,7 +238,7 @@ pub(super) fn spec_with(
         .join(", ");
     format!(
         "#![enable(implicit_some)]
-TankSpec(
+TankSheet(versions: [1], varies: {{}}, shared: (
     display_name: \"Fixture\",
     // Fixture: a 1 kg hull remains after the 1 kg assembly detaches.
     mass: 2.0,
@@ -307,7 +307,7 @@ TankSpec(
     roadwheels: [{roadwheels}],
     capabilities: {{ Drive: [Engine, Transmission] }},
     drive_controls: NotRequired,
-)
+))
 "
     )
 }
@@ -455,10 +455,10 @@ fn container(json: &[u8], binary: &[u8]) -> Vec<u8> {
     glb
 }
 
-/// Every shipped kind's view model.
+/// Every shipped tank's view model.
 pub(super) fn shipped_assets() -> Vec<PathBuf> {
     let root = crate::assets::asset_root();
-    crate::kind::shipped_ids()
-        .map(|id| member_path(&root, id, TrioMember::View))
+    crate::kind::shipped_tanks()
+        .map(|tank| member_path(&root, tank, TrioMember::View))
         .collect()
 }

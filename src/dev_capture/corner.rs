@@ -84,7 +84,7 @@ fn ask_for_the_struck_kind(
     mut loads: ResMut<PresentationLoads>,
 ) {
     let report = (cue.report.as_ref()).expect("no cue fires before startup");
-    let kind = (kinds.of_sheet(report.payload.vehicle()))
+    let kind = (kinds.named(report.payload.vehicle()))
         .expect("the report decoded against this build's own kinds");
     looks.ask(kind, &server, &mut loads);
 }

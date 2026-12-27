@@ -22,13 +22,14 @@ fn records() -> Vec<(String, PenetrationReport)> {
 
 /// The vocabulary of every vehicle the recorded scenarios name.
 fn vocabulary(records: &[(String, PenetrationReport)]) -> ShotVocabulary {
-    let mut files: Vec<&str> = records
+    let mut names: Vec<&str> = records
         .iter()
         .filter_map(|(_, report)| report.vehicle.as_deref())
         .collect();
-    files.sort();
-    files.dedup();
-    crate::kind::shot_vocabulary(files.into_iter().map(crate::kind::of_sheet))
+    names.sort();
+    names.dedup();
+    let kinds = crate::kind::shipped();
+    crate::kind::shot_vocabulary(names.into_iter().map(|name| kinds.named(name).unwrap()))
 }
 
 /// Fixture identities: the shooter combatant 7, the struck combatant 9 in its second life.

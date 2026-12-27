@@ -119,7 +119,7 @@ mod hud;
 mod hull_marks;
 /// A data file's table keyed by name, refusing a duplicated key at parse.
 mod keyed_map;
-/// A kind of tank: everything one tank folder says, finished before play. Every tank carries its
+/// A kind of tank: everything one tank folder says of one year, finished before play. Every tank carries its
 /// own (`.agents/docs/design/tank-kinds.md`).
 mod kind;
 /// How the player sees the guns being loaded: the reticle's arcs and seconds, the card of shells

@@ -1,5 +1,5 @@
-//! A table as authored in a data file, keyed by name: the rounds' and guns' tables and the tank
-//! surface's visual library parse through it.
+//! A table as authored in a data file, keyed by name: the rounds' and guns' tables, the tank sheets'
+//! and the tank surface's visual library parse through it.
 
 use std::collections::BTreeMap;
 

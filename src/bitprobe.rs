@@ -458,7 +458,7 @@ pub(crate) fn physics_plugins() -> bevy::app::PluginGroupBuilder {
     crate::offline_physics().disable::<PhysicsInterpolationPlugin>()
 }
 
-/// The probe's app, driving the tank whose folder is `tank`.
+/// The probe's app, driving the tank of the kind named `tank`.
 fn build_app(tank: &str) -> Result<App, BitprobeError> {
     let mut app = App::new();
     // The network authority's plugin floor, so the fixture tank simulates beside the same bevy
@@ -946,7 +946,7 @@ fn tick_payloads(world: &World, tank: Entity) -> [Vec<u32>; SEAM_NAMES.len()] {
 #[derive(Debug)]
 pub enum BitprobeError {
     Usage,
-    /// No tank folder has the given name; holds the refusal's text.
+    /// No kind has the given name; holds the refusal's text.
     Tank(String),
     PluginInitializationTimeout,
     Output(std::io::Error),
@@ -956,7 +956,7 @@ impl std::fmt::Display for BitprobeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Usage => {
-                f.write_str("usage: bitprobe <tank folder under assets/> <output.obp.gz>")
+                f.write_str("usage: bitprobe <tank folder under assets/>/<year> <output.obp.gz>")
             }
             Self::Tank(unknown) => f.write_str(unknown),
             Self::PluginInitializationTimeout => {
@@ -988,7 +988,10 @@ pub fn run_bitprobe() -> Result<(), BitprobeError> {
 
     let startup = startup_dump(&app, tank);
     let kind = &app.world().resource::<FixtureKind>().0;
-    let mut writer = DumpWriter::create(PathBuf::from(output), &header(kind.id(), &startup))?;
+    let mut writer = DumpWriter::create(
+        PathBuf::from(output),
+        &header(&kind.id().to_string(), &startup),
+    )?;
     for tick in 0..TICK_COUNT {
         let (throttle, steer) = scripted_input(tick);
         {
@@ -1013,7 +1016,7 @@ mod tests {
     /// The differential instrument relies on `spawn_fixture`'s every-tick driving contract.
     #[test]
     fn fixture_captures_one_driving_pass_per_settling_tick() {
-        let mut app = build_app(crate::kind::fixture().id()).expect("a shipped tank");
+        let mut app = build_app(&crate::kind::fixture().id().to_string()).expect("a shipped tank");
         wait_for_plugins(&mut app).expect("the probe's plugins initialize");
         let tank = prepare_fixture(&mut app);
         app.insert_resource(TimeUpdateStrategy::FixedTimesteps(1));

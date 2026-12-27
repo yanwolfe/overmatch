@@ -21,7 +21,7 @@
 //!   breaking ties ([`Recency`]); never arrival, as the store's channel is unordered. One older
 //!   than any the slot has admitted since it last held nothing, or than any admitted one still
 //!   waiting on its impact, is dropped; of several presented together only the newest opens.
-//! * **What it draws.** The struck tank's stage view, of the tank file the record names, under
+//! * **What it draws.** The struck tank's stage view, of the tank the record names, under
 //!   the record's plan over that tank's shapes ([`TankShapes`]); a component the
 //!   shooter's projection does not list is the base layout, untinted.
 //! * **Teardown.** The slot's entities exist from an arrival until the slot closes with nothing
@@ -281,9 +281,9 @@ pub(crate) struct Rig<'w, 's> {
 }
 
 impl Rig<'_, '_> {
-    /// The kind a decoded record names the struck tank by: `vehicle`, its sheet.
+    /// The kind of the struck tank, which a decoded record calls `vehicle`.
     fn kind(&self, vehicle: &str) -> &Kind {
-        (self.kinds.of_sheet(vehicle))
+        (self.kinds.named(vehicle))
             .expect("a record decodes against the vocabulary of this build's own kinds")
     }
 
@@ -659,15 +659,15 @@ mod tests {
             report
                 .vehicle
                 .as_deref()
-                .expect("the record names its tank file"),
+                .expect("the record names its vehicle"),
         );
     }
 
-    /// Tank files whose view glb lands in the fixture ([`stage_of`]).
+    /// Vehicles whose view glb lands in the fixture ([`stage_of`]).
     #[derive(Resource, Default)]
     struct StandIns(BTreeSet<String>);
 
-    /// Tank file `vehicle`'s view glb lands: once the slot rigs the corner and spawns the stage view
+    /// The view glb of `vehicle` lands: once the slot rigs the corner and spawns the stage view
     /// (`Rig::ready`), [`load_stand_ins`] gives the view what its glb would.
     pub(super) fn stage_of(app: &mut App, vehicle: &str) {
         app.world_mut()
@@ -677,7 +677,7 @@ mod tests {
     }
 
     /// Spawns a stage view's scene in place of the glb the headless app has no loader for: under the
-    /// view's root the hull node and a node per servo. A view of a tank file [`stage_of`] has not
+    /// view's root the hull node and a node per servo. A view of a vehicle [`stage_of`] has not
     /// named is never placed, as a view whose glb has not landed.
     fn load_stand_ins(
         mut commands: Commands,
@@ -689,7 +689,7 @@ mod tests {
         let (Some(staged), Some(stand_ins)) = (staged, stand_ins) else {
             return;
         };
-        if !stand_ins.0.contains(staged.kind.file()) || loaded.contains(staged.root) {
+        if !stand_ins.0.contains(&staged.kind.id().to_string()) || loaded.contains(staged.root) {
             return;
         }
         commands.entity(staged.root).with_children(|scene| {

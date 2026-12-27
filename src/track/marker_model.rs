@@ -484,7 +484,7 @@ mod tests {
     fn a_view_file_measures_as_its_sim_file_does() {
         for kind in crate::kind::shipped_kinds() {
             let read = |member| {
-                let path = member_path(&crate::assets::asset_root(), kind.id(), member);
+                let path = member_path(&crate::assets::asset_root(), &kind.id().tank, member);
                 DerivedModel::build(1.0, &kind.sheet().track.shoes, &path)
             };
             let (view, sim) = (read(TrioMember::View), read(TrioMember::Sim));

@@ -473,7 +473,7 @@ fn run(kind: &Kind, case: &Case) {
         })
         .collect();
     let line = json!({
-        "kind": kind.id(),
+        "kind": kind.id().to_string(),
         "label": case.label,
         "steer": case.steer,
         "throttle": case.throttle,
@@ -587,7 +587,7 @@ fn straight_run_up(kind: &Kind) {
         })
         .collect();
     let line = json!({
-        "kind": kind.id(),
+        "kind": kind.id().to_string(),
         "label": "straight run-up",
         "ticks": ticks.len(),
         "tick_hz": TICKS,
@@ -634,7 +634,7 @@ fn pull_table(kind: &Kind) {
             .collect();
         println!(
             "TURNPROBE-PULL {}",
-            json!({"kind": kind.id(), "command": command, "launch_gears": tp.launch_gears, "gears": rows})
+            json!({"kind": kind.id().to_string(), "command": command, "launch_gears": tp.launch_gears, "gears": rows})
         );
     }
 }
@@ -673,7 +673,7 @@ fn drive_off(kind: &Kind, label: &str, ground: &Ground) {
             }));
         }
     }
-    let line = json!({"kind": kind.id(), "label": label, "marks": marks});
+    let line = json!({"kind": kind.id().to_string(), "label": label, "marks": marks});
     println!("TURNPROBE-DRIVE {line}");
 }
 
@@ -696,7 +696,7 @@ fn park(kind: &Kind, label: &str, ground: &Ground, arrival: Arrival) {
             * 1e3
     };
     let line = json!({
-        "kind": kind.id(),
+        "kind": kind.id().to_string(),
         "label": label,
         "arrival": format!("{arrival:?}"),
         "park_at_start": stood,
@@ -739,7 +739,7 @@ fn shot(kind: &Kind, arrival: Arrival) {
     );
     let end = back.len() - 1;
     let line = json!({
-        "kind": kind.id(),
+        "kind": kind.id().to_string(),
         "arrival": format!("{arrival:?}"),
         "farthest_mm": back.iter().copied().fold(0.0, f32::max) * 1e3,
         "end_mm": back[end] * 1e3,
@@ -781,7 +781,7 @@ fn brake_stop(kind: &Kind, gear: u8) {
         track(&bed, brake_ticks + tick);
     }
     let line = json!({
-        "kind": kind.id(),
+        "kind": kind.id().to_string(),
         "label": format!("brake g{gear}"),
         "pull_gear": pull_gear,
         "pull_speed_m_s": pull_speed,

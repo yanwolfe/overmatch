@@ -255,7 +255,7 @@ pub(crate) const TIGER_BELT_INERTIA: f32 = 4_750.0;
 /// is named, not dealt: [`TIGER_BELT_INERTIA`] and the mount are at its scale.
 fn tiger_spec() -> crate::spec::TankSpec {
     crate::kind::shipped()
-        .named("tiger_1")
+        .named("tiger_1/1942")
         .unwrap_or_else(|unknown| panic!("the drive fixtures: {unknown}"))
         .sheet()
         .clone()

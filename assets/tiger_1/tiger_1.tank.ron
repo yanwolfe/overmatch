@@ -1,501 +1,505 @@
 #![enable(implicit_some)]
-TankSpec(
-    // The name a player reads for this vehicle (knockout feed, pen cam).
-    display_name: "Tiger I",
-    mass: 57_000.0,
-    // DERIVED: the box whose moments the vehicle has: this model's listed armour, gun and running gear as steel
-    // (40.8 t), the links (5.8 t) where they lie, and the other 10.3 t, engine and gearbox included, as an even
-    // block filling the lower hull, a StandIn.
-    // The model's Center_Of_Mass follows from the same three. Weighing would settle both.
-    inertia_extents: (3.5, 2.3, 5.7),
-    // The game's damage model (game state only): the detached assembly's free body, mass in kg
-    // and full inertia-box extents in m.
-    turret: (
-        node: "Turret_Yaw",
-        mass: (8_840.0, Derived("the model's listed turret and gun solids as steel; one solid block stands for breech, cradle and recoil gear, and the bin, the fittings, the crew and what is stowed are left out. Weighing the complete assembly would settle it")),
-        inertia_extents: ((2.1, 0.8, 3.9), Derived("the box whose moments the same solids have about their own middle")),
-    ),
-    gunner: (
-        yaw: "Turret_Yaw",
-        pitch: "Main_Gun_Pitch",
-        sight: (
-            lens: (
-                left_m: (0.458, Measured("the middle of the mantlet's two sight openings from the bore, on the School of Tank Technology's front view of 1944 at 3.565 mm a pixel; good to 10 mm")),
-                up_m: (0.067, Measured("the same openings and drawing; good to 10 mm")),
-                ahead_m: (0.204, StandIn("how far behind the mantlet's front face the lens sits; the face itself, measured on the model along the bore at the openings, good to 10 mm")),
-            ),
-            instrument: "tzf_9b",
+TankSheet(
+    versions: [1942],
+    varies: {},
+    shared: (
+        // The name a player reads for this vehicle (knockout feed, pen cam).
+        display_name: "Tiger I",
+        mass: 57_000.0,
+        // DERIVED: the box whose moments the vehicle has: this model's listed armour, gun and running gear as steel
+        // (40.8 t), the links (5.8 t) where they lie, and the other 10.3 t, engine and gearbox included, as an even
+        // block filling the lower hull, a StandIn.
+        // The model's Center_Of_Mass follows from the same three. Weighing would settle both.
+        inertia_extents: (3.5, 2.3, 5.7),
+        // The game's damage model (game state only): the detached assembly's free body, mass in kg
+        // and full inertia-box extents in m.
+        turret: (
+            node: "Turret_Yaw",
+            mass: (8_840.0, Derived("the model's listed turret and gun solids as steel; one solid block stands for breech, cradle and recoil gear, and the bin, the fittings, the crew and what is stowed are left out. Weighing the complete assembly would settle it")),
+            inertia_extents: ((2.1, 0.8, 3.9), Derived("the box whose moments the same solids have about their own middle")),
         ),
-        requires: [Gunner],
-    ),
-    // Through a hatch, unaided.
-    commander: (field_deg: (45.0, Taste("commander view: a naked-eye frame that holds the own tank with ground on both sides of it")), requires: [Commander]),
-    hull_keeps_out_db: (20.0, Unknown("a guess: armoured vehicles are said to keep out 18 to 25 dB, and this hull's plates are thicker than a medium tank's; a level measured inside and outside a preserved tank would settle it")),
-    // Continuous track (track architecture §7). link_count 97 = the lowest count that
-    // leaves the springs their whole 173 mm of droop at ride_frequency 1.2 Hz (DERIVED: 96 leaves 99 mm):
-    // full suspension travel with the minimum slack that permits it — playtest-confirmed 2026-07-24. The real
-    // Tiger ran 96/side (chain-limited, as a tensioned track is); revisit if belt-tension
-    // forces ever land. Window recomputes when ride_frequency moves — recheck after retuning.
-    // This block is authored VEHICLE DATA: link count, link physicals, articulation limits, the
-    // sprocket's teeth and datum, the pin planes, the idler radii and the ride / powertrain
-    // models; each station's tread is in `roadwheels`. The shoe's own numbers (pitch, plate
-    // thickness, faces) are MEASURED off the glb's link markers, and the axle centres are the
-    // declared nodes' positions (see track::rig_geom / track::marker_model).
-    track: (
-        // MEASURED from the sim artifact's pin markers; the shoe is mirrored on the left.
-        pin_plane_x: (left: -1.411, right: 1.411),
-        // Every shoe is alike.
-        shoes: [(node: "Link", pin_start: "Pin_Start", pin_end: "Pin_End", mass: (30.0, Unknown("Complete shoe, pin and connector assembly mass is unverified; weigh an assembly or obtain a parts-manual mass to replace this provisional 30 kg")))],
-        // The `materials.ron` row the links are of: its friction is the track's side of every
-        // contact pair, the belt on the ground or a piece, and its bump stops and side plates.
-        substance: "TrackSteel",
-        link_count: 97,
-        hinge_torque: 45.0,
-        // Hard articulation stops, in DEGREES (the `_deg` suffix is the unit contract; `spec.rs`
-        // converts to radians once, at the deserialisation seam — nothing downstream sees
-        // degrees). ASYMMETRIC because the shoe is: folding INWARD (toward the wheels) the guide
-        // horns close on each other, folding OUTWARD (away from them) the ground-side structure
-        // does. Two different features, two different numbers, both authored as POSITIVE
-        // magnitudes named for their direction — a signed pair here is a sign convention waiting
-        // to be read backwards.
-        //   inward  40° — the WRAP direction: every wheel the belt bends around costs a fold this
-        //           way (the tightest, the idler, demands
-        //           19.96°: a 0.130 m pitch on its 0.375 m pin radius).
-        //   outward 18° — a return run sagging, a shoe cresting a rock.
-        // HAND-MEASURED in Blender on an earlier shoe. This one, turned about the shared pin in steps of
-        // 3°, first meets its neighbour between 42° and 45° inward and between 18° and 21° outward, so the
-        // shape allows both. Pin and bushing clearance and the end connectors, which it does not model,
-        // could stop a real one sooner.
-        link_angle: ( inward_deg: 40.0, outward_deg: 18.0 ),
-        // 20 teeth (model-verified count). The pitch radius is chord-exact from the MEASURED
-        // pitch × teeth (marker-derived, ~0.4155 m); the sprocket centre is its declared node's.
-        // Reductions absorb the radius (speeds are anchored), so the tooth count is feel-neutral
-        // for the transmission.
-        //
-        // first_shoe_rad: MEASURED, the tip of one of the model's teeth at rest. One shoe is listed, so
-        // any tip serves.
-        sprocket: ( spin_inertia_kgm2: ((left: 26.0, right: 26.0), Unknown("No assembly axial moment measured; provisional rounded uniform-disc estimate from assumed 300 kg and 0.416 m radius. Settle with the complete sprocket mass distribution or a spin test")), teeth: 20, first_shoe_rad: (left: 0.05797, right: 0.05797), nodes: ( left: "Sprocket_L", right: "Sprocket_R" ) ),
-        // The idler meshes' view nodes, one per side.
-        // MEASURED contact radii from the sim artifact's two idlers (m).
-        idler: ( spin_inertia_kgm2: ((left: 12.0, right: 12.0), Unknown("No assembly axial moment measured; provisional rounded uniform-disc estimate from assumed 200 kg and 0.35 m radius. Settle with complete idler mass distribution or a spin test")), radius: (left: 0.35, right: 0.35), nodes: ( left: "Idler_L", right: "Idler_R" ) ),
-        // Belt inertia is DERIVED from the links and every declared rotating wheel assembly.
-        // The crank/flywheel inertia remains engine-side in the transmission below.
-        powertrain: (
-            // Drivetrain anchors: .agents/docs/design/track-model/tiger-transmission-data.md.
-            // Architecture: "wheel controlled hydraulic operated regenerative" [ANCHOR]: the
-            // L600 fixed-radius box, whose steering gear turns the belts' difference while the main
-            // clutch drives their mean.
-            transmission: (
-                // HL210 P45, the engine of a tank of December 1942.
-                engine: (
-                    idle_rpm: (500.0, Measured("D 656/21+ (February 1943), engine part p. 22: a warm engine idles at about 500 rpm")),
-                    governed_rpm: (2900.0, Derived("crank_limit_rpm less assets/driving/engine.ron's governor_cut_rpm: D 656/21+ (February 1943), engine part p. 16, the centrifugal governor keeps the engine from passing its highest speed, so its cut is complete there")),
-                    crank_limit_rpm: (3000.0, Measured("D 656/21+ (February 1943), engine part p. 18: the engine may run at 3000 rpm, higher speeds are not allowed; independent of the torque curve")),
-                    rated_rpm: (3000.0, Measured("the engine speed the per-gear speeds are quoted at; tiger-transmission-data.md, Anchors")),
-                    cylinders: (12, Measured("alanhamby.com/technical.shtml, Engine type: water-cooled V-12")),
-                    fuel: (Petrol, Measured("alanhamby.com/technical.shtml, Fuel: gasoline")),
-                    exhaust: (
-                        notes_hz: ((41.0, 80.0, 165.0), Unknown("no pipe measured; its length and the heat of the gas in it, or a recording of an HL210, would settle them")),
-                        silenced: (true, Measured("D 656/21+ (February 1943), chassis part p. 75: silencers outside the hull")),
-                        nodes: ["Exhaust_Cap_L", "Exhaust_Cap_R"],
+        gunner: (
+            yaw: "Turret_Yaw",
+            pitch: "Main_Gun_Pitch",
+            sight: (
+                lens: (
+                    left_m: (0.458, Measured("the middle of the mantlet's two sight openings from the bore, on the School of Tank Technology's front view of 1944 at 3.565 mm a pixel; good to 10 mm")),
+                    up_m: (0.067, Measured("the same openings and drawing; good to 10 mm")),
+                    ahead_m: (0.204, StandIn("how far behind the mantlet's front face the lens sits; the face itself, measured on the model along the bore at the openings, good to 10 mm")),
+                ),
+                instrument: "tzf_9b",
+            ),
+            requires: [Gunner],
+        ),
+        // Through a hatch, unaided.
+        commander: (field_deg: (45.0, Taste("commander view: a naked-eye frame that holds the own tank with ground on both sides of it")), requires: [Commander]),
+        hull_keeps_out_db: (20.0, Unknown("a guess: armoured vehicles are said to keep out 18 to 25 dB, and this hull's plates are thicker than a medium tank's; a level measured inside and outside a preserved tank would settle it")),
+        // Continuous track (track architecture §7). link_count 97 = the lowest count that
+        // leaves the springs their whole 173 mm of droop at ride_frequency 1.2 Hz (DERIVED: 96 leaves 99 mm):
+        // full suspension travel with the minimum slack that permits it — playtest-confirmed 2026-07-24. The real
+        // Tiger ran 96/side (chain-limited, as a tensioned track is); revisit if belt-tension
+        // forces ever land. Window recomputes when ride_frequency moves — recheck after retuning.
+        // This block is authored VEHICLE DATA: link count, link physicals, articulation limits, the
+        // sprocket's teeth and datum, the pin planes, the idler radii and the ride / powertrain
+        // models; each station's tread is in `roadwheels`. The shoe's own numbers (pitch, plate
+        // thickness, faces) are MEASURED off the glb's link markers, and the axle centres are the
+        // declared nodes' positions (see track::rig_geom / track::marker_model).
+        track: (
+            // MEASURED from the sim artifact's pin markers; the shoe is mirrored on the left.
+            pin_plane_x: (left: -1.411, right: 1.411),
+            // Every shoe is alike.
+            shoes: [(node: "Link", pin_start: "Pin_Start", pin_end: "Pin_End", mass: (30.0, Unknown("Complete shoe, pin and connector assembly mass is unverified; weigh an assembly or obtain a parts-manual mass to replace this provisional 30 kg")))],
+            // The `materials.ron` row the links are of: its friction is the track's side of every
+            // contact pair, the belt on the ground or a piece, and its bump stops and side plates.
+            substance: "TrackSteel",
+            link_count: 97,
+            hinge_torque: 45.0,
+            // Hard articulation stops, in DEGREES (the `_deg` suffix is the unit contract; `spec.rs`
+            // converts to radians once, at the deserialisation seam — nothing downstream sees
+            // degrees). ASYMMETRIC because the shoe is: folding INWARD (toward the wheels) the guide
+            // horns close on each other, folding OUTWARD (away from them) the ground-side structure
+            // does. Two different features, two different numbers, both authored as POSITIVE
+            // magnitudes named for their direction — a signed pair here is a sign convention waiting
+            // to be read backwards.
+            //   inward  40° — the WRAP direction: every wheel the belt bends around costs a fold this
+            //           way (the tightest, the idler, demands
+            //           19.96°: a 0.130 m pitch on its 0.375 m pin radius).
+            //   outward 18° — a return run sagging, a shoe cresting a rock.
+            // HAND-MEASURED in Blender on an earlier shoe. This one, turned about the shared pin in steps of
+            // 3°, first meets its neighbour between 42° and 45° inward and between 18° and 21° outward, so the
+            // shape allows both. Pin and bushing clearance and the end connectors, which it does not model,
+            // could stop a real one sooner.
+            link_angle: ( inward_deg: 40.0, outward_deg: 18.0 ),
+            // 20 teeth (model-verified count). The pitch radius is chord-exact from the MEASURED
+            // pitch × teeth (marker-derived, ~0.4155 m); the sprocket centre is its declared node's.
+            // Reductions absorb the radius (speeds are anchored), so the tooth count is feel-neutral
+            // for the transmission.
+            //
+            // first_shoe_rad: MEASURED, the tip of one of the model's teeth at rest. One shoe is listed, so
+            // any tip serves.
+            sprocket: ( spin_inertia_kgm2: ((left: 26.0, right: 26.0), Unknown("No assembly axial moment measured; provisional rounded uniform-disc estimate from assumed 300 kg and 0.416 m radius. Settle with the complete sprocket mass distribution or a spin test")), teeth: 20, first_shoe_rad: (left: 0.05797, right: 0.05797), nodes: ( left: "Sprocket_L", right: "Sprocket_R" ) ),
+            // The idler meshes' view nodes, one per side.
+            // MEASURED contact radii from the sim artifact's two idlers (m).
+            idler: ( spin_inertia_kgm2: ((left: 12.0, right: 12.0), Unknown("No assembly axial moment measured; provisional rounded uniform-disc estimate from assumed 200 kg and 0.35 m radius. Settle with complete idler mass distribution or a spin test")), radius: (left: 0.35, right: 0.35), nodes: ( left: "Idler_L", right: "Idler_R" ) ),
+            // Belt inertia is DERIVED from the links and every declared rotating wheel assembly.
+            // The crank/flywheel inertia remains engine-side in the transmission below.
+            powertrain: (
+                // Drivetrain anchors: .agents/docs/design/track-model/tiger-transmission-data.md.
+                // Architecture: "wheel controlled hydraulic operated regenerative" [ANCHOR]: the
+                // L600 fixed-radius box, whose steering gear turns the belts' difference while the main
+                // clutch drives their mean.
+                transmission: (
+                    // HL210 P45, the engine of a tank of December 1942.
+                    engine: (
+                        idle_rpm: (500.0, Measured("D 656/21+ (February 1943), engine part p. 22: a warm engine idles at about 500 rpm")),
+                        governed_rpm: (2900.0, Derived("crank_limit_rpm less assets/driving/engine.ron's governor_cut_rpm: D 656/21+ (February 1943), engine part p. 16, the centrifugal governor keeps the engine from passing its highest speed, so its cut is complete there")),
+                        crank_limit_rpm: (3000.0, Measured("D 656/21+ (February 1943), engine part p. 18: the engine may run at 3000 rpm, higher speeds are not allowed; independent of the torque curve")),
+                        rated_rpm: (3000.0, Measured("the engine speed the per-gear speeds are quoted at; tiger-transmission-data.md, Anchors")),
+                        cylinders: (12, Measured("alanhamby.com/technical.shtml, Engine type: water-cooled V-12")),
+                        fuel: (Petrol, Measured("alanhamby.com/technical.shtml, Fuel: gasoline")),
+                        exhaust: (
+                            notes_hz: ((41.0, 80.0, 165.0), Unknown("no pipe measured; its length and the heat of the gas in it, or a recording of an HL210, would settle them")),
+                            silenced: (true, Measured("D 656/21+ (February 1943), chassis part p. 75: silencers outside the hull")),
+                            nodes: ["Exhaust_Cap_L", "Exhaust_Cap_R"],
+                        ),
+                        torque_curve: ([(800.0, 1207.0), (2100.0, 1718.0), (2500.0, 1566.0), (3000.0, 1522.0)], Unknown("no HL210 torque figure read; a full-load curve would settle it. 650 PS at 3000 rpm makes the last point; the others are the HL230's curve times 650/700, the two engines' power at that speed. The 800 rpm point is a guess at 0.70 of the peak, held flat below it; tiger-transmission-data.md, HL210 torque curve")),
+                        drag_fraction: (0.25, Unknown("HL210 motoring torque: inferred from motoring at 20-30% of rated torque mid-band; settled by a motoring curve")),
+                        inertia_kgm2: (4.0, Unknown("HL210 crank, flywheel and main-clutch inertia: the middle of the 2.5-6 kg m^2 band of large multi-cylinder tank engines, of which a 0.5 m flywheel rim of 50-80 kg alone makes 2-4; settled by a flywheel datum")),
+                        clutch_capacity_nm: (2400.0, Unknown("main-clutch rating: a wet plate clutch inside the OLVAR box, which served the HL210 and the HL230 alike, so sized at about 1.3 of the larger engine's 1850 N m peak; settled by an OLVAR rating")),
                     ),
-                    torque_curve: ([(800.0, 1207.0), (2100.0, 1718.0), (2500.0, 1566.0), (3000.0, 1522.0)], Unknown("no HL210 torque figure read; a full-load curve would settle it. 650 PS at 3000 rpm makes the last point; the others are the HL230's curve times 650/700, the two engines' power at that speed. The 800 rpm point is a guess at 0.70 of the peak, held flat below it; tiger-transmission-data.md, HL210 torque curve")),
-                    drag_fraction: (0.25, Unknown("HL210 motoring torque: inferred from motoring at 20-30% of rated torque mid-band; settled by a motoring curve")),
-                    inertia_kgm2: (4.0, Unknown("HL210 crank, flywheel and main-clutch inertia: the middle of the 2.5-6 kg m^2 band of large multi-cylinder tank engines, of which a 0.5 m flywheel rim of 50-80 kg alone makes 2-4; settled by a flywheel datum")),
-                    clutch_capacity_nm: (2400.0, Unknown("main-clutch rating: a wet plate clutch inside the OLVAR box, which served the HL210 and the HL230 alike, so sized at about 1.3 of the larger engine's 1850 N m peak; settled by an OLVAR rating")),
-                ),
-                gearbox: (
-                    // OLVAR OG 40 12 16.
-                    forward_speeds_kmh: ([2.8, 4.3, 6.2, 9.2, 14.1, 20.9, 30.5, 45.4], Measured("top speed in each gear at rated_rpm: alanhamby.com/technical.shtml; tiger-transmission-data.md, Anchors")),
-                    reverse_speeds_kmh: ([2.8, 4.3, 6.2, 9.2], Measured("top speed in each reverse gear at rated_rpm: alanhamby.com/technical.shtml; tiger-transmission-data.md, Anchors")),
-                    launch_gears: (4, Measured("Tigerfibel D 656/27 (1943) p. 40, moving off: the selector to 1st-4th, '5th-8th impossible'")),
-                    max_step: (3, Derived("Tigerfibel D 656/27 (1943) p. 40: 1-2 gears may be skipped, up or down, once the transmission is warm; skipping two, one selector event moves three gears")),
-                    shift_secs: (0.31, Unknown("OLVAR preselector: a pre-selected shift completes with the drive uncoupled for a noticeable fraction of a second; 0.31 s is inferred from that, no shift-time datum reached. Settled by a measured OLVAR shift interruption time")),
-                ),
-                steering: Geared(
-                    // (R_tight, R_wide) per forward gear (m).
-                    radii: ([
-                        (3.44,  10.2),
-                        (5.28,  15.6),
-                        (7.62,  22.5),
-                        (11.30, 33.4),
-                        (17.32, 51.2),
-                        (25.68, 76.0),
-                        (37.47, 110.8),
-                        (55.78, 165.0),
-                    ], Derived("the published corners 3.44 m (first gear, tight) and 165 m (eighth, wide) with R proportional to 1/G within each detent, tight:wide 2.958 in every gear; tiger-transmission-data.md, The ladder")),
-                    reverse_radii: ([(3.44, 10.2), (5.28, 15.6), (7.62, 22.5), (11.30, 33.4)], Derived("the reverse gears have the speed anchors of the first four forward gears, so their radii")),
-                    // The gear drives one belt on and holds the other back, so the belts'
-                    // difference is bounded by 2× this: DERIVED 500 kN → 705 kN·m of yaw moment
-                    // against a footprint scrub of ~478 kN·m, read on an earlier body with its track middles at 1.528 m.
-                    // Treating capacity as the total difference-axis bound instead yields
-                    // DERIVED 353 kN·m, below scrub.
-                    capacity: (250_000.0, Unknown("steering-gear torque rating: sized at the grip limit of one track, about mu W / 2; settled by a published rating")),
-                    radius_rounding_share: (0.01, Resolution("relative radius-table rounding bound: one percent")),
-                    // This gearbox brake acts on the belts' mean in the neutral turn; parking clamps
-                    // both side discs: Tigerfibel D 656/27 p. 41; Spielberger pp. 51-55.
-                    neutral_hold: Some(StandIn("gearbox-brake torque and reduction to mean belt force are missing; the hold carries what both side brakes do until a sourced torque and reduction replace this rule (OLVAR manual D 656/21+ Pt 2 or measurement)")),
-                ),
-                // Argus side discs.
-                brakes: (
-                    rating: RatedSlope((35.0, Measured("Spielberger, Der Panzerkampfwagen Tiger und seine Abarten, 6th ed. 1998, pp. 190-192: climbing ability 35 degrees up and down"))),
-                    static_factor: (1.2, StandIn("side-disc and gearbox-brake static/sliding lining ratios unknown; one handbook stand-in covers both devices until either has a sourced lining ratio: DARCOM-P 706-358 (1976), section 14-8, pp. 14-17 to 14-18: tank brake design example uses service factor 0.50 and static factor 0.60 for larger static pad-rotor friction; ratio 1.2")),
+                    gearbox: (
+                        // OLVAR OG 40 12 16.
+                        forward_speeds_kmh: ([2.8, 4.3, 6.2, 9.2, 14.1, 20.9, 30.5, 45.4], Measured("top speed in each gear at rated_rpm: alanhamby.com/technical.shtml; tiger-transmission-data.md, Anchors")),
+                        reverse_speeds_kmh: ([2.8, 4.3, 6.2, 9.2], Measured("top speed in each reverse gear at rated_rpm: alanhamby.com/technical.shtml; tiger-transmission-data.md, Anchors")),
+                        launch_gears: (4, Measured("Tigerfibel D 656/27 (1943) p. 40, moving off: the selector to 1st-4th, '5th-8th impossible'")),
+                        max_step: (3, Derived("Tigerfibel D 656/27 (1943) p. 40: 1-2 gears may be skipped, up or down, once the transmission is warm; skipping two, one selector event moves three gears")),
+                        shift_secs: (0.31, Unknown("OLVAR preselector: a pre-selected shift completes with the drive uncoupled for a noticeable fraction of a second; 0.31 s is inferred from that, no shift-time datum reached. Settled by a measured OLVAR shift interruption time")),
+                    ),
+                    steering: Geared(
+                        // (R_tight, R_wide) per forward gear (m).
+                        radii: ([
+                            (3.44,  10.2),
+                            (5.28,  15.6),
+                            (7.62,  22.5),
+                            (11.30, 33.4),
+                            (17.32, 51.2),
+                            (25.68, 76.0),
+                            (37.47, 110.8),
+                            (55.78, 165.0),
+                        ], Derived("the published corners 3.44 m (first gear, tight) and 165 m (eighth, wide) with R proportional to 1/G within each detent, tight:wide 2.958 in every gear; tiger-transmission-data.md, The ladder")),
+                        reverse_radii: ([(3.44, 10.2), (5.28, 15.6), (7.62, 22.5), (11.30, 33.4)], Derived("the reverse gears have the speed anchors of the first four forward gears, so their radii")),
+                        // The gear drives one belt on and holds the other back, so the belts'
+                        // difference is bounded by 2× this: DERIVED 500 kN → 705 kN·m of yaw moment
+                        // against a footprint scrub of ~478 kN·m, read on an earlier body with its track middles at 1.528 m.
+                        // Treating capacity as the total difference-axis bound instead yields
+                        // DERIVED 353 kN·m, below scrub.
+                        capacity: (250_000.0, Unknown("steering-gear torque rating: sized at the grip limit of one track, about mu W / 2; settled by a published rating")),
+                        radius_rounding_share: (0.01, Resolution("relative radius-table rounding bound: one percent")),
+                        // This gearbox brake acts on the belts' mean in the neutral turn; parking clamps
+                        // both side discs: Tigerfibel D 656/27 p. 41; Spielberger pp. 51-55.
+                        neutral_hold: Some(StandIn("gearbox-brake torque and reduction to mean belt force are missing; the hold carries what both side brakes do until a sourced torque and reduction replace this rule (OLVAR manual D 656/21+ Pt 2 or measurement)")),
+                    ),
+                    // Argus side discs.
+                    brakes: (
+                        rating: RatedSlope((35.0, Measured("Spielberger, Der Panzerkampfwagen Tiger und seine Abarten, 6th ed. 1998, pp. 190-192: climbing ability 35 degrees up and down"))),
+                        static_factor: (1.2, StandIn("side-disc and gearbox-brake static/sliding lining ratios unknown; one handbook stand-in covers both devices until either has a sourced lining ratio: DARCOM-P 706-358 (1976), section 14-8, pp. 14-17 to 14-18: tank brake design example uses service factor 0.50 and static factor 0.60 for larger static pad-rotor friction; ratio 1.2")),
+                    ),
                 ),
             ),
+            // The ride model — everything else derives: spring rate m·(2πf)², static deflection
+            // g/(2πf)² ≈ 0.173 m (the droop envelope depth, chain-clamped by the link window),
+            // damper 2ζ√(k·m). Real tanks ride at ~1–1.5 Hz.
+            suspension: (
+                ride_frequency: 1.2, // Hz
+                damping_ratio: 0.35,
+                // Compression travel above rest (m) — the red hard stop. Tuned in the sandbox
+                // 2026-07-24: raised until the compression wrap clears the hull; note the belly
+                // hand-off — past ~0.15 m (DERIVED: idler rim bottom minus road-wheel rim bottom, off
+                // the mesh) the unsprung idler/sprocket own the red belly, so the extra travel here
+                // mostly widens the per-wheel stop, not the collider floor.
+                bump_stop: 0.200,
+                // Contact engage-ramp depth (m): the penetration over which a contact ramps from
+                // zero to full support — the anti-pop smoothing of the contact law.
+                engage: 0.02,
+            ),
         ),
-        // The ride model — everything else derives: spring rate m·(2πf)², static deflection
-        // g/(2πf)² ≈ 0.173 m (the droop envelope depth, chain-clamped by the link window),
-        // damper 2ζ√(k·m). Real tanks ride at ~1–1.5 Hz.
-        suspension: (
-            ride_frequency: 1.2, // Hz
-            damping_ratio: 0.35,
-            // Compression travel above rest (m) — the red hard stop. Tuned in the sandbox
-            // 2026-07-24: raised until the compression wrap clears the hull; note the belly
-            // hand-off — past ~0.15 m (DERIVED: idler rim bottom minus road-wheel rim bottom, off
-            // the mesh) the unsprung idler/sprocket own the red belly, so the extra travel here
-            // mostly widens the per-wheel stop, not the collider floor.
-            bump_stop: 0.200,
-            // Contact engage-ramp depth (m): the penetration over which a contact ramps from
-            // zero to full support — the anti-pop smoothing of the contact law.
-            engage: 0.02,
+        // Law, limitations and DERIVED rate comparisons live in design
+        // armor-penetration-and-damage.md section 7c. No drive fact below is a measured datum.
+        servos: {
+            "Turret_Yaw": (
+                role: Yaw,
+                drive: Powered(
+                    power: Engine(share: (0.01, Unknown("provisional crank-power share; traverse pump pressure, flow and efficiency versus crank rpm would settle it"))),
+                    stall_torque: (16_000.0, Unknown("provisional output N m; hydraulic motor stall pressure, displacement and reduction data would settle it")),
+                    bearing_friction: (8_000.0, Unknown("provisional running N m; unpowered assembly bearing-drag measurements would settle it")),
+                    moving_inertia_kgm2: (16_770.0, Derived("the same solids about the ring axis")),
+                    hand_rate: (1.0, Unknown("provisional degrees/s; handwheel ratio and sustained operator turn-rate measurements would settle it")),
+                ),
+                travel: Continuous,
+                requires: [Gunner],
+            ),
+            "Main_Gun_Pitch": (
+                role: Pitch,
+                drive: Powered(
+                    power: Engine(share: (0.002, Unknown("provisional crank-power share; elevation-drive pressure, flow and efficiency data would settle it"))),
+                    stall_torque: (5_000.0, Unknown("provisional output N m; elevation-drive stall torque and reduction data would settle it")),
+                    bearing_friction: (2_500.0, Unknown("provisional running N m; unpowered elevation bearing-drag measurements would settle it")),
+                    moving_inertia_kgm2: (4_510.0, Derived("the model's listed gun, mantlet and breech solids as steel about the trunnions; one solid block stands for breech, cradle and recoil gear. Weighing the assembly and its distribution would settle it")),
+                    hand_rate: (0.5, Unknown("provisional degrees/s; elevation handwheel ratio and operator turn-rate measurements would settle it")),
+                ),
+                travel: Limited(min: -8.0, max: 15.0),
+                requires: [Gunner],
+            ),
+            "Hull_MG_Yaw": (
+                role: Yaw,
+                drive: Hand(hand_rate: (45.0, Unknown("provisional degrees/s; operator ball-mount sweep measurements would settle it"))),
+                // 15 degrees to each side: Tank Encyclopedia's page on the captured T-VI-100 and ArmorSite's Tiger table.
+                // DERIVED from the drawn opening: the barrel meets its edge at about 17 on the gun's own side.
+                travel: Limited(min: -15.0, max: 15.0),
+                requires: [BowGunner],
+            ),
+            "Hull_MG_Pitch": (
+                role: Pitch,
+                drive: Hand(hand_rate: (45.0, Unknown("provisional degrees/s; operator ball-mount sweep measurements would settle it"))),
+                // ArmorSite gives 20 up and 10 down, Tank Encyclopedia 20 and 7.
+                travel: Limited(min: -10.0, max: 20.0),
+                requires: [BowGunner],
+            ),
+        },
+        // DECLARED ARMOUR (design §12). A node is a ballistic volume iff it is a key here, whatever
+        // material it wears; a drawn node not keyed here may wear a decor substance and no other.
+        // The substance a declared node wears (assets/materials/materials.ron, linked in from
+        // assets/materials/materials.blend) supplies its resistance, keyed by substance name. Each
+        // entry says what the volume is beyond armour: main armour `(main: true)`, external armour
+        // `(external: true)`, or a component with an hp pool and consequence facets (crew / ammo /
+        // function). A key naming no ballistic volume fails loud at bind, a witness substance (Flesh)
+        // with no crew facet is refused at load, and every part a gate requires must be a facet some
+        // volume here declares.
+        volumes: {
+            // hp is in whole HP points: the line's dose converts at ballistics::HP_PER_REFERENCE_MM,
+            // the field's at assets/ballistics/spall_cone.ron's calibration. A crew station authors
+            // no hp: its pool is the shared crew pool (assets/ballistics/box_classes.ron). Every other
+            // pool is authored here by hand and tuned in play; no rule ties it to the box's size.
+            // --- Main armour: plates and shells with nothing to declare beyond resisting a round ---
+            "Coax_MG_Body":            (main: true),
+            "Coax_MG_Holder":          (main: true),
+            "Commander_Cupola":        (main: true),
+            "Commander_Hatch":         (main: true),
+            "Cupola_Backing":          (main: true),
+            "Gun_Mantlet":             (main: true),
+            "Gun_Mask":                (main: true),
+            "Gunner_Telescope":        (main: true),
+            "Hull_Bottom":             (main: true),
+            "Hull_Breather":           (main: true),
+            "Hull_Cap_Fan_L":          (main: true),
+            "Hull_Cap_Fan_R":          (main: true),
+            "Hull_Cap_Intake_L":       (main: true),
+            "Hull_Cap_Intake_R":       (main: true),
+            "Hull_Cap_Water":          (main: true),
+            "Hull_Engine_Bulkhead":    (main: true),
+            "Hull_Engine_Cover":       (main: true),
+            "Hull_Engine_Hatch":       (main: true),
+            "Hull_Fan_Cover_L":        (main: true),
+            "Hull_Fan_Cover_R":        (main: true),
+            "Hull_Grille_Exit_L":      (main: true),
+            "Hull_Grille_Exit_R":      (main: true),
+            "Hull_Grille_Intake_L":    (main: true),
+            "Hull_Grille_Intake_R":    (main: true),
+            "Hull_Hatch_L":            (main: true),
+            "Hull_Hatch_R":            (main: true),
+            "Hull_LFP_Lower":          (main: true),
+            "Hull_LFP_Upper":          (main: true),
+            "Hull_MG_Ball":            (main: true),
+            "Hull_MG_Body":            (main: true),
+            "Hull_MG_Mantlet":         (main: true),
+            "Hull_MG_Socket":          (main: true),
+            "Hull_Rear":               (main: true),
+            "Hull_Rear_Deck":          (main: true),
+            "Hull_Rear_Lower":         (main: true),
+            "Hull_Side_Lower_L":       (main: true),
+            "Hull_Side_Lower_R":       (main: true),
+            "Hull_Side_Track_L":       (main: true),
+            "Hull_Side_Track_R":       (main: true),
+            "Hull_Side_Upper_L":       (main: true),
+            "Hull_Side_Upper_R":       (main: true),
+            "Hull_Top":                (main: true),
+            "Hull_Turret_Ring":        (main: true),
+            "Hull_UFP_Lower":          (main: true),
+            "Hull_UFP_Upper":          (main: true),
+            "Hull_Vent":               (main: true),
+            "Hull_Visor_Backing":      (main: true),
+            "Hull_Visor_Lower":        (main: true),
+            "Hull_Visor_Upper":        (main: true),
+            "Loader_Hatch":            (main: true),
+            "Turret_Bottom":           (main: true),
+            "Turret_Escape_Hatch":     (main: true),
+            "Turret_Fan_Cover":        (main: true),
+            "Turret_Front_Bars":       (main: true),
+            "Turret_Mask":             (main: true),
+            "Turret_Pistol_Port":      (main: true),
+            "Turret_Side":             (main: true),
+            "Turret_Top":              (main: true),
+            "Turret_Vision_Backing_L": (main: true),
+            "Turret_Vision_Backing_R": (main: true),
+            // --- Modules (hp = integrity; the substance carries resistance, independently) ---
+            // `supply` is what the HP pool lets the module supply its consumers: its held share, or
+            // all of it until knocked out. The engine's `Whole` is provisional (playtest fork F20).
+            "Engine":           (hp: 336, function: Engine, supply: Whole),
+            "Transmission":     (hp: 479, function: Transmission, supply: Held),
+            "Breech":           (hp: 142, function: Breech, supply: Held),
+            "Main_Gun_Barrel":  (hp: 250, function: GunBarrel, supply: Held),
+            // Each MG barrel serves its own weapon's barrel function, which that weapon's fire gate
+            // names, as the main gun's does.
+            "Coax_MG_Barrel":   (hp:   4, function: CoaxMgBarrel, supply: Held),
+            "Hull_MG_Barrel":   (hp:   4, function: BowMgBarrel, supply: Held),
+            // --- Crew --- the shared crew pool; an hp here does not load.
+            "Commander":        (crew: Commander),
+            "Gunner":           (crew: Gunner),
+            "Loader":           (crew: Loader),
+            "Driver":           (crew: Driver),
+            "BowGunner":        (crew: BowGunner),
+            // --- Ammunition (ammo: true means cookoff when its HP pool empties) ---
+            "Ammo_L_0":         (hp:  72, ammo: true),
+            "Ammo_L_1":         (hp:  72, ammo: true),
+            "Ammo_R_0":         (hp:  72, ammo: true),
+            "Ammo_R_1":         (hp:  72, ammo: true),
+            // --- Smoke launchers: damageable, deliberately INERT. They carry an hp pool so the round
+            // that shears one off is recorded, and no `function`, because nothing fires them yet. The
+            // facet is the seam the smoke-discharger work binds to; until then losing one costs the
+            // vehicle nothing.
+            "Smoke_Launcher_0": (hp:  14),
+            "Smoke_Launcher_1": (hp:  13),
+            "Smoke_Launcher_2": (hp:  11),
+            "Smoke_Launcher_3": (hp:  11),
+            "Smoke_Launcher_4": (hp:  13),
+            "Smoke_Launcher_5": (hp:  14),
+            // --- External armour: covers and guards that lie on unbroken plate, and the
+            // running gear outside the hull sides. It resists like any armour;
+            // perforating it is not a penetration of the tank (the pen cam's shot verdict). The track
+            // links wear no substance and are not volumes; the skirts are thin sheet and only drawn.
+            "Final_Drive_L":           (external: true),
+            "Final_Drive_R":           (external: true),
+            "Hull_Exhaust_Hood_L":     (external: true),
+            "Hull_Exhaust_Hood_R":     (external: true),
+            "Hull_Idler_Cover_L":      (external: true),
+            "Hull_Idler_Cover_R":      (external: true),
+            "Hull_MG_Collar":          (external: true),
+            "Hull_Starter_Cover":      (external: true),
+            "Hull_Stern_Plug":         (external: true),
+            "Hull_Visor_Deflector":    (external: true),
+            "Hull_Visor_Frame":        (external: true),
+            "Idler_Crank_L":           (external: true),
+            "Idler_Crank_R":           (external: true),
+            "Jack_Block_Holder":       (external: true),
+            "Loader_Hatch_Frame":      (external: true),
+            "Swing_Arm_L_0":           (external: true),
+            "Swing_Arm_L_1":           (external: true),
+            "Swing_Arm_L_2":           (external: true),
+            "Swing_Arm_L_3":           (external: true),
+            "Swing_Arm_L_4":           (external: true),
+            "Swing_Arm_L_5":           (external: true),
+            "Swing_Arm_L_6":           (external: true),
+            "Swing_Arm_L_7":           (external: true),
+            "Swing_Arm_R_0":           (external: true),
+            "Swing_Arm_R_1":           (external: true),
+            "Swing_Arm_R_2":           (external: true),
+            "Swing_Arm_R_3":           (external: true),
+            "Swing_Arm_R_4":           (external: true),
+            "Swing_Arm_R_5":           (external: true),
+            "Swing_Arm_R_6":           (external: true),
+            "Swing_Arm_R_7":           (external: true),
+            "Turret_Vision_Port_L":    (external: true),
+            "Turret_Vision_Port_R":    (external: true),
+            "Sprocket_L":       (external: true),
+            "Sprocket_R":       (external: true),
+            "Idler_L":          (external: true),
+            "Idler_R":          (external: true),
+            "Wheel_L_0":        (external: true),
+            "Wheel_L_1":        (external: true),
+            "Wheel_L_2":        (external: true),
+            "Wheel_L_3":        (external: true),
+            "Wheel_L_4":        (external: true),
+            "Wheel_L_5":        (external: true),
+            "Wheel_L_6":        (external: true),
+            "Wheel_L_7":        (external: true),
+            "Wheel_R_0":        (external: true),
+            "Wheel_R_1":        (external: true),
+            "Wheel_R_2":        (external: true),
+            "Wheel_R_3":        (external: true),
+            "Wheel_R_4":        (external: true),
+            "Wheel_R_5":        (external: true),
+            "Wheel_R_6":        (external: true),
+            "Wheel_R_7":        (external: true),
+        },
+        // Collision proxies (one convex hull per loose part, Vehicle layer) — DECLARED, replacing the `*_Collider` suffix
+        // scan. The suffix survives as a name because it reads well in Blender; nothing parses it.
+        // `substance` is the `materials.ron` row whose friction the proxy's hulls carry: the rolled
+        // armour both stand in for.
+        colliders: [
+            (node: "Hull_Collider", substance: "RHA"),
+            (node: "Turret_Collider", substance: "RHA"),
+        ],
+        // Shadow proxies: beyond the caster switch range each casts the shadow of the rigid node it is
+        // parented under, in place of that node's drawn geometry (tank::shadow_proxy). The two colliders
+        // stand in for the hull and the turret; Main_Gun_Barrel_Shadow, a shadow-only tube under the
+        // recoiling barrel node, stands in for the barrel (authored by .agents/blender/shadow_tube.py).
+        shadow_proxies: ["Hull_Collider", "Turret_Collider", "Main_Gun_Barrel_Shadow"],
+        // A whip aerial.
+        flexible: ["Antenna_Rod"],
+        // Front to rear; the order is the wheels' wire slots. A wheel is one object holding closed shells of
+        // MildSteel and three Rubber rims, declared armour in `volumes` above. An arm's origin is its pivot
+        // in the hull.
+        // MEASURED per-station tread radius and the three Rubber rims' flat treads, their bevelled edges left out, in the sim artifact.
+        // Spans are hull-X offsets from the station's authored axle, in metres.
+        roadwheels: [
+            (node: "Wheel_L_0", arm: "Swing_Arm_L_0", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28850, -0.22450), (0.04450, 0.10850), (0.15850, 0.22250)])),
+            (node: "Wheel_L_1", arm: "Swing_Arm_L_1", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.21617, -0.15217), (-0.10217, -0.03817), (0.23283, 0.29683)])),
+            (node: "Wheel_L_2", arm: "Swing_Arm_L_2", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28850, -0.22450), (0.04450, 0.10850), (0.15850, 0.22250)])),
+            (node: "Wheel_L_3", arm: "Swing_Arm_L_3", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.21617, -0.15217), (-0.10217, -0.03817), (0.23283, 0.29683)])),
+            (node: "Wheel_L_4", arm: "Swing_Arm_L_4", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28850, -0.22450), (0.04450, 0.10850), (0.15850, 0.22250)])),
+            (node: "Wheel_L_5", arm: "Swing_Arm_L_5", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.21617, -0.15217), (-0.10217, -0.03817), (0.23283, 0.29683)])),
+            (node: "Wheel_L_6", arm: "Swing_Arm_L_6", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28850, -0.22450), (0.04450, 0.10850), (0.15850, 0.22250)])),
+            (node: "Wheel_L_7", arm: "Swing_Arm_L_7", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.21617, -0.15217), (-0.10217, -0.03817), (0.23283, 0.29683)])),
+            (node: "Wheel_R_0", arm: "Swing_Arm_R_0", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.22250, -0.15850), (-0.10850, -0.04450), (0.22450, 0.28850)])),
+            (node: "Wheel_R_1", arm: "Swing_Arm_R_1", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.29683, -0.23283), (0.03817, 0.10217), (0.15217, 0.21617)])),
+            (node: "Wheel_R_2", arm: "Swing_Arm_R_2", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.22250, -0.15850), (-0.10850, -0.04450), (0.22450, 0.28850)])),
+            (node: "Wheel_R_3", arm: "Swing_Arm_R_3", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.29683, -0.23283), (0.03817, 0.10217), (0.15217, 0.21617)])),
+            (node: "Wheel_R_4", arm: "Swing_Arm_R_4", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.22250, -0.15850), (-0.10850, -0.04450), (0.22450, 0.28850)])),
+            (node: "Wheel_R_5", arm: "Swing_Arm_R_5", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.29683, -0.23283), (0.03817, 0.10217), (0.15217, 0.21617)])),
+            (node: "Wheel_R_6", arm: "Swing_Arm_R_6", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.22250, -0.15850), (-0.10850, -0.04450), (0.22450, 0.28850)])),
+            (node: "Wheel_R_7", arm: "Swing_Arm_R_7", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.29683, -0.23283), (0.03817, 0.10217), (0.15217, 0.21617)])),
+        ],
+        weapons: {
+            "MainGun": (
+                trigger: Primary,
+                muzzle: "Main_Gun_Muzzle",
+                bore_length: (4.095, Derived("DERIVED from the battery muzzle-to-Main_Gun_Pitch
+                    bore projection in tiger_1.sim.glb; ASSUMED that this pivot locates the bore start.
+                    The start moves with barrel recoil; replace this construction assumption with a
+                    measured breech-to-muzzle distance when available")),
+                barrel: "Main_Gun_Recoil",
+                gun: "kwk36_l56",
+                fire_mode: Single(
+                    stowage: [
+                        // The 1943 North Africa mix, most carried first: M.I.10 A/M564 via Brit43.
+                        (round: "88mm_APHE_ring", count: (61, Measured("CITED Brit43 pp.91-92: 61 APCBC of
+                            92, 66 %"))),
+                        (round: "88mm_HE", count: (23, Measured("CITED Brit43 pp.91-92: 23 HE of 92,
+                            25 %"))),
+                        (round: "88mm_APCR", count: (8, Measured("CITED Brit43 pp.91-92: 8 AP 40 of 92,
+                            9 %"))),
+                    ],
+                    places: [
+                        // Four bins of 16 in the hull sides.
+                        (count: (64, Measured("CITED the British plan of the racks as David Byrden
+                            corrects it, tiger1.info")),
+                            load_secs: (3.5, StandIn("no loading trial read"))),
+                        // Four boxes of 4 on the lower side walls, 6 under the turret's floor, 6 beside
+                        // the driver.
+                        (count: (28, Measured("CITED the same plan")),
+                            load_secs: (6.0, StandIn("no loading trial read"))),
+                    ],
+                    refill: (secs: (6.0, StandIn("no source: as long as loading from there")), by: [Loader]),
+                ),
+                // max_length is the recoil stop: the farthest the barrel travels back from battery, m.
+                // The tick-stepped spring peaks short of it from one shot; the continuous spring of
+                // this kick, stiffness and damping would pass it (backlog sim-step-36).
+                recoil: (kick: 14.0, stiffness: 90.0, damping: 14.0, max_length: (0.58,
+                    Unknown("ASSUMED 580 mm, the KwK 36 recoil length a secondary source gives
+                    (historyrise.com, 'the technical breakdown of the Tiger's 88mm gun system'); no
+                    gun handbook states it in the repo; settled by a cited handbook figure"))),
+                fire: [Gunner, Breech, GunBarrel],
+                load: [Loader, Breech],
+            ),
+            "Coax": (
+                trigger: Secondary,
+                muzzle: "Coax_MG_Muzzle",
+                bore_length: (0.243, Derived("DERIVED from the battery muzzle-to-Main_Gun_Pitch
+                    bore projection in tiger_1.sim.glb; ASSUMED that this pivot locates the bore start.
+                    The start moves with barrel recoil; replace this construction assumption with a
+                    measured breech-to-muzzle distance when available")),
+                barrel: "Coax_MG_Recoil",
+                gun: "mg34",
+                fire_mode: Automatic(change_secs: (3.5, StandIn("a timed change of this gun's bag"))),
+                // The tick-stepped spring peaks short of the stop in sustained fire at the gun's cyclic
+                // rate, so the stop holds the barrel only past that rate (backlog sim-step-36).
+                recoil: (kick: 3.0, stiffness: 240.0, damping: 18.0, max_length: (0.12,
+                    Unknown("ASSUMED: no handbook figure for the MG 34's barrel travel in the repo;
+                    0.12 m clears the spring's peak at the cyclic rate; settled by a cited handbook
+                    figure"))),
+                fire: [Backup([(1.0, [Gunner]), (1.0, [Loader])]), CoaxMgBarrel],
+                load: [Loader],
+            ),
+            "HullMG": (
+                trigger: Secondary,
+                muzzle: "Hull_MG_Muzzle",
+                bore_length: (0.3552, Derived("DERIVED from the battery muzzle-to-Hull_MG_Pitch
+                    bore projection in tiger_1.sim.glb; ASSUMED that this pivot locates the bore start.
+                    The start moves with barrel recoil; replace this construction assumption with a
+                    measured breech-to-muzzle distance when available")),
+                barrel: "Hull_MG_Recoil",
+                gun: "mg34",
+                fire_mode: Automatic(change_secs: (3.5, StandIn("a timed change of this gun's bag"))),
+                // The stop as the coax's: the same gun and spring.
+                recoil: (kick: 3.0, stiffness: 240.0, damping: 18.0, max_length: (0.12,
+                    Unknown("ASSUMED: no handbook figure for the MG 34's barrel travel in the repo;
+                    0.12 m clears the spring's peak at the cyclic rate; settled by a cited handbook
+                    figure"))),
+                fire: [BowGunner, BowMgBarrel],
+                load: [BowGunner],
+            ),
+        },
+        belts: (
+            round: "7.9mm_AP",
+            unit: (150, Unknown("the commonly reported load, 32 bags of 150; no stowage table in the repo;
+                settled by a cited stowage table")),
+            held_in: (Bag, Unknown("the same uncited report; settled by the same table")),
+            spare: (30, Derived("the 32 bags of the same uncited report less the one on each gun")),
+            tracer_every: (5, Unknown("ASSUMED: one round in five; settled by a cited loading order")),
         ),
+        drive_controls: Any([[Driver]]),
+        capabilities: {
+            Drive: [Driver, Engine, Transmission],
+        },
     ),
-    // Law, limitations and DERIVED rate comparisons live in design
-    // armor-penetration-and-damage.md section 7c. No drive fact below is a measured datum.
-    servos: {
-        "Turret_Yaw": (
-            role: Yaw,
-            drive: Powered(
-                power: Engine(share: (0.01, Unknown("provisional crank-power share; traverse pump pressure, flow and efficiency versus crank rpm would settle it"))),
-                stall_torque: (16_000.0, Unknown("provisional output N m; hydraulic motor stall pressure, displacement and reduction data would settle it")),
-                bearing_friction: (8_000.0, Unknown("provisional running N m; unpowered assembly bearing-drag measurements would settle it")),
-                moving_inertia_kgm2: (16_770.0, Derived("the same solids about the ring axis")),
-                hand_rate: (1.0, Unknown("provisional degrees/s; handwheel ratio and sustained operator turn-rate measurements would settle it")),
-            ),
-            travel: Continuous,
-            requires: [Gunner],
-        ),
-        "Main_Gun_Pitch": (
-            role: Pitch,
-            drive: Powered(
-                power: Engine(share: (0.002, Unknown("provisional crank-power share; elevation-drive pressure, flow and efficiency data would settle it"))),
-                stall_torque: (5_000.0, Unknown("provisional output N m; elevation-drive stall torque and reduction data would settle it")),
-                bearing_friction: (2_500.0, Unknown("provisional running N m; unpowered elevation bearing-drag measurements would settle it")),
-                moving_inertia_kgm2: (4_510.0, Derived("the model's listed gun, mantlet and breech solids as steel about the trunnions; one solid block stands for breech, cradle and recoil gear. Weighing the assembly and its distribution would settle it")),
-                hand_rate: (0.5, Unknown("provisional degrees/s; elevation handwheel ratio and operator turn-rate measurements would settle it")),
-            ),
-            travel: Limited(min: -8.0, max: 15.0),
-            requires: [Gunner],
-        ),
-        "Hull_MG_Yaw": (
-            role: Yaw,
-            drive: Hand(hand_rate: (45.0, Unknown("provisional degrees/s; operator ball-mount sweep measurements would settle it"))),
-            // 15 degrees to each side: Tank Encyclopedia's page on the captured T-VI-100 and ArmorSite's Tiger table.
-            // DERIVED from the drawn opening: the barrel meets its edge at about 17 on the gun's own side.
-            travel: Limited(min: -15.0, max: 15.0),
-            requires: [BowGunner],
-        ),
-        "Hull_MG_Pitch": (
-            role: Pitch,
-            drive: Hand(hand_rate: (45.0, Unknown("provisional degrees/s; operator ball-mount sweep measurements would settle it"))),
-            // ArmorSite gives 20 up and 10 down, Tank Encyclopedia 20 and 7.
-            travel: Limited(min: -10.0, max: 20.0),
-            requires: [BowGunner],
-        ),
-    },
-    // DECLARED ARMOUR (design §12). A node is a ballistic volume iff it is a key here, whatever
-    // material it wears; a drawn node not keyed here may wear a decor substance and no other.
-    // The substance a declared node wears (assets/materials/materials.ron, linked in from
-    // assets/materials/materials.blend) supplies its resistance, keyed by substance name. Each
-    // entry says what the volume is beyond armour: main armour `(main: true)`, external armour
-    // `(external: true)`, or a component with an hp pool and consequence facets (crew / ammo /
-    // function). A key naming no ballistic volume fails loud at bind, a witness substance (Flesh)
-    // with no crew facet is refused at load, and every part a gate requires must be a facet some
-    // volume here declares.
-    volumes: {
-        // hp is in whole HP points: the line's dose converts at ballistics::HP_PER_REFERENCE_MM,
-        // the field's at assets/ballistics/spall_cone.ron's calibration. A crew station authors
-        // no hp: its pool is the shared crew pool (assets/ballistics/box_classes.ron). Every other
-        // pool is authored here by hand and tuned in play; no rule ties it to the box's size.
-        // --- Main armour: plates and shells with nothing to declare beyond resisting a round ---
-        "Coax_MG_Body":            (main: true),
-        "Coax_MG_Holder":          (main: true),
-        "Commander_Cupola":        (main: true),
-        "Commander_Hatch":         (main: true),
-        "Cupola_Backing":          (main: true),
-        "Gun_Mantlet":             (main: true),
-        "Gun_Mask":                (main: true),
-        "Gunner_Telescope":        (main: true),
-        "Hull_Bottom":             (main: true),
-        "Hull_Breather":           (main: true),
-        "Hull_Cap_Fan_L":          (main: true),
-        "Hull_Cap_Fan_R":          (main: true),
-        "Hull_Cap_Intake_L":       (main: true),
-        "Hull_Cap_Intake_R":       (main: true),
-        "Hull_Cap_Water":          (main: true),
-        "Hull_Engine_Bulkhead":    (main: true),
-        "Hull_Engine_Cover":       (main: true),
-        "Hull_Engine_Hatch":       (main: true),
-        "Hull_Fan_Cover_L":        (main: true),
-        "Hull_Fan_Cover_R":        (main: true),
-        "Hull_Grille_Exit_L":      (main: true),
-        "Hull_Grille_Exit_R":      (main: true),
-        "Hull_Grille_Intake_L":    (main: true),
-        "Hull_Grille_Intake_R":    (main: true),
-        "Hull_Hatch_L":            (main: true),
-        "Hull_Hatch_R":            (main: true),
-        "Hull_LFP_Lower":          (main: true),
-        "Hull_LFP_Upper":          (main: true),
-        "Hull_MG_Ball":            (main: true),
-        "Hull_MG_Body":            (main: true),
-        "Hull_MG_Mantlet":         (main: true),
-        "Hull_MG_Socket":          (main: true),
-        "Hull_Rear":               (main: true),
-        "Hull_Rear_Deck":          (main: true),
-        "Hull_Rear_Lower":         (main: true),
-        "Hull_Side_Lower_L":       (main: true),
-        "Hull_Side_Lower_R":       (main: true),
-        "Hull_Side_Track_L":       (main: true),
-        "Hull_Side_Track_R":       (main: true),
-        "Hull_Side_Upper_L":       (main: true),
-        "Hull_Side_Upper_R":       (main: true),
-        "Hull_Top":                (main: true),
-        "Hull_Turret_Ring":        (main: true),
-        "Hull_UFP_Lower":          (main: true),
-        "Hull_UFP_Upper":          (main: true),
-        "Hull_Vent":               (main: true),
-        "Hull_Visor_Backing":      (main: true),
-        "Hull_Visor_Lower":        (main: true),
-        "Hull_Visor_Upper":        (main: true),
-        "Loader_Hatch":            (main: true),
-        "Turret_Bottom":           (main: true),
-        "Turret_Escape_Hatch":     (main: true),
-        "Turret_Fan_Cover":        (main: true),
-        "Turret_Front_Bars":       (main: true),
-        "Turret_Mask":             (main: true),
-        "Turret_Pistol_Port":      (main: true),
-        "Turret_Side":             (main: true),
-        "Turret_Top":              (main: true),
-        "Turret_Vision_Backing_L": (main: true),
-        "Turret_Vision_Backing_R": (main: true),
-        // --- Modules (hp = integrity; the substance carries resistance, independently) ---
-        // `supply` is what the HP pool lets the module supply its consumers: its held share, or
-        // all of it until knocked out. The engine's `Whole` is provisional (playtest fork F20).
-        "Engine":           (hp: 336, function: Engine, supply: Whole),
-        "Transmission":     (hp: 479, function: Transmission, supply: Held),
-        "Breech":           (hp: 142, function: Breech, supply: Held),
-        "Main_Gun_Barrel":  (hp: 250, function: GunBarrel, supply: Held),
-        // Each MG barrel serves its own weapon's barrel function, which that weapon's fire gate
-        // names, as the main gun's does.
-        "Coax_MG_Barrel":   (hp:   4, function: CoaxMgBarrel, supply: Held),
-        "Hull_MG_Barrel":   (hp:   4, function: BowMgBarrel, supply: Held),
-        // --- Crew --- the shared crew pool; an hp here does not load.
-        "Commander":        (crew: Commander),
-        "Gunner":           (crew: Gunner),
-        "Loader":           (crew: Loader),
-        "Driver":           (crew: Driver),
-        "BowGunner":        (crew: BowGunner),
-        // --- Ammunition (ammo: true means cookoff when its HP pool empties) ---
-        "Ammo_L_0":         (hp:  72, ammo: true),
-        "Ammo_L_1":         (hp:  72, ammo: true),
-        "Ammo_R_0":         (hp:  72, ammo: true),
-        "Ammo_R_1":         (hp:  72, ammo: true),
-        // --- Smoke launchers: damageable, deliberately INERT. They carry an hp pool so the round
-        // that shears one off is recorded, and no `function`, because nothing fires them yet. The
-        // facet is the seam the smoke-discharger work binds to; until then losing one costs the
-        // vehicle nothing.
-        "Smoke_Launcher_0": (hp:  14),
-        "Smoke_Launcher_1": (hp:  13),
-        "Smoke_Launcher_2": (hp:  11),
-        "Smoke_Launcher_3": (hp:  11),
-        "Smoke_Launcher_4": (hp:  13),
-        "Smoke_Launcher_5": (hp:  14),
-        // --- External armour: covers and guards that lie on unbroken plate, and the
-        // running gear outside the hull sides. It resists like any armour;
-        // perforating it is not a penetration of the tank (the pen cam's shot verdict). The track
-        // links wear no substance and are not volumes; the skirts are thin sheet and only drawn.
-        "Final_Drive_L":           (external: true),
-        "Final_Drive_R":           (external: true),
-        "Hull_Exhaust_Hood_L":     (external: true),
-        "Hull_Exhaust_Hood_R":     (external: true),
-        "Hull_Idler_Cover_L":      (external: true),
-        "Hull_Idler_Cover_R":      (external: true),
-        "Hull_MG_Collar":          (external: true),
-        "Hull_Starter_Cover":      (external: true),
-        "Hull_Stern_Plug":         (external: true),
-        "Hull_Visor_Deflector":    (external: true),
-        "Hull_Visor_Frame":        (external: true),
-        "Idler_Crank_L":           (external: true),
-        "Idler_Crank_R":           (external: true),
-        "Jack_Block_Holder":       (external: true),
-        "Loader_Hatch_Frame":      (external: true),
-        "Swing_Arm_L_0":           (external: true),
-        "Swing_Arm_L_1":           (external: true),
-        "Swing_Arm_L_2":           (external: true),
-        "Swing_Arm_L_3":           (external: true),
-        "Swing_Arm_L_4":           (external: true),
-        "Swing_Arm_L_5":           (external: true),
-        "Swing_Arm_L_6":           (external: true),
-        "Swing_Arm_L_7":           (external: true),
-        "Swing_Arm_R_0":           (external: true),
-        "Swing_Arm_R_1":           (external: true),
-        "Swing_Arm_R_2":           (external: true),
-        "Swing_Arm_R_3":           (external: true),
-        "Swing_Arm_R_4":           (external: true),
-        "Swing_Arm_R_5":           (external: true),
-        "Swing_Arm_R_6":           (external: true),
-        "Swing_Arm_R_7":           (external: true),
-        "Turret_Vision_Port_L":    (external: true),
-        "Turret_Vision_Port_R":    (external: true),
-        "Sprocket_L":       (external: true),
-        "Sprocket_R":       (external: true),
-        "Idler_L":          (external: true),
-        "Idler_R":          (external: true),
-        "Wheel_L_0":        (external: true),
-        "Wheel_L_1":        (external: true),
-        "Wheel_L_2":        (external: true),
-        "Wheel_L_3":        (external: true),
-        "Wheel_L_4":        (external: true),
-        "Wheel_L_5":        (external: true),
-        "Wheel_L_6":        (external: true),
-        "Wheel_L_7":        (external: true),
-        "Wheel_R_0":        (external: true),
-        "Wheel_R_1":        (external: true),
-        "Wheel_R_2":        (external: true),
-        "Wheel_R_3":        (external: true),
-        "Wheel_R_4":        (external: true),
-        "Wheel_R_5":        (external: true),
-        "Wheel_R_6":        (external: true),
-        "Wheel_R_7":        (external: true),
-    },
-    // Collision proxies (one convex hull per loose part, Vehicle layer) — DECLARED, replacing the `*_Collider` suffix
-    // scan. The suffix survives as a name because it reads well in Blender; nothing parses it.
-    // `substance` is the `materials.ron` row whose friction the proxy's hulls carry: the rolled
-    // armour both stand in for.
-    colliders: [
-        (node: "Hull_Collider", substance: "RHA"),
-        (node: "Turret_Collider", substance: "RHA"),
-    ],
-    // Shadow proxies: beyond the caster switch range each casts the shadow of the rigid node it is
-    // parented under, in place of that node's drawn geometry (tank::shadow_proxy). The two colliders
-    // stand in for the hull and the turret; Main_Gun_Barrel_Shadow, a shadow-only tube under the
-    // recoiling barrel node, stands in for the barrel (authored by .agents/blender/shadow_tube.py).
-    shadow_proxies: ["Hull_Collider", "Turret_Collider", "Main_Gun_Barrel_Shadow"],
-    // A whip aerial.
-    flexible: ["Antenna_Rod"],
-    // Front to rear; the order is the wheels' wire slots. A wheel is one object holding closed shells of
-    // MildSteel and three Rubber rims, declared armour in `volumes` above. An arm's origin is its pivot
-    // in the hull.
-    // MEASURED per-station tread radius and the three Rubber rims' flat treads, their bevelled edges left out, in the sim artifact.
-    // Spans are hull-X offsets from the station's authored axle, in metres.
-    roadwheels: [
-        (node: "Wheel_L_0", arm: "Swing_Arm_L_0", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28850, -0.22450), (0.04450, 0.10850), (0.15850, 0.22250)])),
-        (node: "Wheel_L_1", arm: "Swing_Arm_L_1", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.21617, -0.15217), (-0.10217, -0.03817), (0.23283, 0.29683)])),
-        (node: "Wheel_L_2", arm: "Swing_Arm_L_2", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28850, -0.22450), (0.04450, 0.10850), (0.15850, 0.22250)])),
-        (node: "Wheel_L_3", arm: "Swing_Arm_L_3", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.21617, -0.15217), (-0.10217, -0.03817), (0.23283, 0.29683)])),
-        (node: "Wheel_L_4", arm: "Swing_Arm_L_4", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28850, -0.22450), (0.04450, 0.10850), (0.15850, 0.22250)])),
-        (node: "Wheel_L_5", arm: "Swing_Arm_L_5", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.21617, -0.15217), (-0.10217, -0.03817), (0.23283, 0.29683)])),
-        (node: "Wheel_L_6", arm: "Swing_Arm_L_6", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.28850, -0.22450), (0.04450, 0.10850), (0.15850, 0.22250)])),
-        (node: "Wheel_L_7", arm: "Swing_Arm_L_7", side: Left, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.21617, -0.15217), (-0.10217, -0.03817), (0.23283, 0.29683)])),
-        (node: "Wheel_R_0", arm: "Swing_Arm_R_0", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.22250, -0.15850), (-0.10850, -0.04450), (0.22450, 0.28850)])),
-        (node: "Wheel_R_1", arm: "Swing_Arm_R_1", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.29683, -0.23283), (0.03817, 0.10217), (0.15217, 0.21617)])),
-        (node: "Wheel_R_2", arm: "Swing_Arm_R_2", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.22250, -0.15850), (-0.10850, -0.04450), (0.22450, 0.28850)])),
-        (node: "Wheel_R_3", arm: "Swing_Arm_R_3", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.29683, -0.23283), (0.03817, 0.10217), (0.15217, 0.21617)])),
-        (node: "Wheel_R_4", arm: "Swing_Arm_R_4", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.22250, -0.15850), (-0.10850, -0.04450), (0.22450, 0.28850)])),
-        (node: "Wheel_R_5", arm: "Swing_Arm_R_5", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.29683, -0.23283), (0.03817, 0.10217), (0.15217, 0.21617)])),
-        (node: "Wheel_R_6", arm: "Swing_Arm_R_6", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.22250, -0.15850), (-0.10850, -0.04450), (0.22450, 0.28850)])),
-        (node: "Wheel_R_7", arm: "Swing_Arm_R_7", side: Right, spin_inertia_kgm2: (32.0, Unknown("Complete station assembly axial moment is unmeasured; provisional uniform-disc estimate from assumed 400 kg at the declared 0.4 m tread radius. Settle with all rotating discs at this axle, their masses and radial distributions, or a spin test")), tread: (radius: 0.4, spans: [(-0.29683, -0.23283), (0.03817, 0.10217), (0.15217, 0.21617)])),
-    ],
-    weapons: {
-        "MainGun": (
-            trigger: Primary,
-            muzzle: "Main_Gun_Muzzle",
-            bore_length: (4.095, Derived("DERIVED from the battery muzzle-to-Main_Gun_Pitch
-                bore projection in tiger_1.sim.glb; ASSUMED that this pivot locates the bore start.
-                The start moves with barrel recoil; replace this construction assumption with a
-                measured breech-to-muzzle distance when available")),
-            barrel: "Main_Gun_Recoil",
-            gun: "kwk36_l56",
-            fire_mode: Single(
-                stowage: [
-                    // The 1943 North Africa mix, most carried first: M.I.10 A/M564 via Brit43.
-                    (round: "88mm_APHE_ring", count: (61, Measured("CITED Brit43 pp.91-92: 61 APCBC of
-                        92, 66 %"))),
-                    (round: "88mm_HE", count: (23, Measured("CITED Brit43 pp.91-92: 23 HE of 92,
-                        25 %"))),
-                    (round: "88mm_APCR", count: (8, Measured("CITED Brit43 pp.91-92: 8 AP 40 of 92,
-                        9 %"))),
-                ],
-                places: [
-                    // Four bins of 16 in the hull sides.
-                    (count: (64, Measured("CITED the British plan of the racks as David Byrden
-                        corrects it, tiger1.info")),
-                        load_secs: (3.5, StandIn("no loading trial read"))),
-                    // Four boxes of 4 on the lower side walls, 6 under the turret's floor, 6 beside
-                    // the driver.
-                    (count: (28, Measured("CITED the same plan")),
-                        load_secs: (6.0, StandIn("no loading trial read"))),
-                ],
-                refill: (secs: (6.0, StandIn("no source: as long as loading from there")), by: [Loader]),
-            ),
-            // max_length is the recoil stop: the farthest the barrel travels back from battery, m.
-            // The tick-stepped spring peaks short of it from one shot; the continuous spring of
-            // this kick, stiffness and damping would pass it (backlog sim-step-36).
-            recoil: (kick: 14.0, stiffness: 90.0, damping: 14.0, max_length: (0.58,
-                Unknown("ASSUMED 580 mm, the KwK 36 recoil length a secondary source gives
-                (historyrise.com, 'the technical breakdown of the Tiger's 88mm gun system'); no
-                gun handbook states it in the repo; settled by a cited handbook figure"))),
-            fire: [Gunner, Breech, GunBarrel],
-            load: [Loader, Breech],
-        ),
-        "Coax": (
-            trigger: Secondary,
-            muzzle: "Coax_MG_Muzzle",
-            bore_length: (0.243, Derived("DERIVED from the battery muzzle-to-Main_Gun_Pitch
-                bore projection in tiger_1.sim.glb; ASSUMED that this pivot locates the bore start.
-                The start moves with barrel recoil; replace this construction assumption with a
-                measured breech-to-muzzle distance when available")),
-            barrel: "Coax_MG_Recoil",
-            gun: "mg34",
-            fire_mode: Automatic(change_secs: (3.5, StandIn("a timed change of this gun's bag"))),
-            // The tick-stepped spring peaks short of the stop in sustained fire at the gun's cyclic
-            // rate, so the stop holds the barrel only past that rate (backlog sim-step-36).
-            recoil: (kick: 3.0, stiffness: 240.0, damping: 18.0, max_length: (0.12,
-                Unknown("ASSUMED: no handbook figure for the MG 34's barrel travel in the repo;
-                0.12 m clears the spring's peak at the cyclic rate; settled by a cited handbook
-                figure"))),
-            fire: [Backup([(1.0, [Gunner]), (1.0, [Loader])]), CoaxMgBarrel],
-            load: [Loader],
-        ),
-        "HullMG": (
-            trigger: Secondary,
-            muzzle: "Hull_MG_Muzzle",
-            bore_length: (0.3552, Derived("DERIVED from the battery muzzle-to-Hull_MG_Pitch
-                bore projection in tiger_1.sim.glb; ASSUMED that this pivot locates the bore start.
-                The start moves with barrel recoil; replace this construction assumption with a
-                measured breech-to-muzzle distance when available")),
-            barrel: "Hull_MG_Recoil",
-            gun: "mg34",
-            fire_mode: Automatic(change_secs: (3.5, StandIn("a timed change of this gun's bag"))),
-            // The stop as the coax's: the same gun and spring.
-            recoil: (kick: 3.0, stiffness: 240.0, damping: 18.0, max_length: (0.12,
-                Unknown("ASSUMED: no handbook figure for the MG 34's barrel travel in the repo;
-                0.12 m clears the spring's peak at the cyclic rate; settled by a cited handbook
-                figure"))),
-            fire: [BowGunner, BowMgBarrel],
-            load: [BowGunner],
-        ),
-    },
-    belts: (
-        round: "7.9mm_AP",
-        unit: (150, Unknown("the commonly reported load, 32 bags of 150; no stowage table in the repo;
-            settled by a cited stowage table")),
-        held_in: (Bag, Unknown("the same uncited report; settled by the same table")),
-        spare: (30, Derived("the 32 bags of the same uncited report less the one on each gun")),
-        tracer_every: (5, Unknown("ASSUMED: one round in five; settled by a cited loading order")),
-    ),
-    drive_controls: Any([[Driver]]),
-    capabilities: {
-        Drive: [Driver, Engine, Transmission],
-    },
 )

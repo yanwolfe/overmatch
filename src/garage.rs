@@ -9,6 +9,7 @@
 //! matchmaker's (`net::matchmaking`) and `shell_choice`'s.
 //! The design: `.agents/scratch/garage-room-2026-12-26.md`.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -19,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::battle_mode::Lineup;
 use crate::flow::Flow;
-use crate::kind::Kind;
+use crate::kind::{Kind, KindId};
 use crate::spec::TankSpec;
 use crate::tank::shell_load::{LoadFault, ShellLoad};
 
@@ -37,8 +38,8 @@ pub(crate) use eye::{Eye, drag};
 #[cfg(test)]
 pub(crate) use yard::{RainMaterial, YardMaterial};
 
-/// The player's file, in the settings directory. It names the tank by folder, since a
-/// [`Kind::place`] moves when a folder is added.
+/// The player's file, in the settings directory. It names a tank by folder, since a
+/// [`Kind::place`] moves when a folder or a year is added.
 pub(crate) const FILE: &str = "garage.ron";
 
 const NOT_FIELDED: &str = "Your saved tank is not in this version.";
@@ -46,6 +47,13 @@ const UNREADABLE: &str = "Your saved tank and shells could not be read.";
 const NOT_KEPT: &str = "Your tank and shells could not be saved. They hold until you quit.";
 const SHELLS_DO_NOT_FIT: &str =
     "Your saved shells no longer fit this tank. It takes its usual load.";
+
+/// The year the player picked for a tank is gone. `year` is the one they get, which the screen shows
+/// nowhere else when the tank has no other.
+fn year_not_fielded(year: u16) -> Cow<'static, str> {
+    format!("The year you picked for this tank is not in this version. You get the one of {year}.")
+        .into()
+}
 
 /// The room and the saving of the player's choice, for [`Flow::Lobby`]. Mounted beside
 /// `kind::look::plugin`, whose looks the stand shows, by the matchmaking client alone: a direct
@@ -91,8 +99,11 @@ fn leave(mut garage: ResMut<Garage>) {
 #[derive(Serialize, Deserialize)]
 struct Written {
     tank: String,
-    /// By a tank's folder; one left out takes its usual load. A tank of another version keeps its
-    /// shells here until that version is played again.
+    /// By a tank's folder, as `shells` are: a tank of another version keeps both here until that
+    /// version is played again. One left out opens on the first year the lineup lists of it.
+    #[serde(default)]
+    years: BTreeMap<String, u16>,
+    /// One left out takes its usual load.
     #[serde(default)]
     shells: BTreeMap<String, NamedLoad>,
 }
@@ -106,13 +117,15 @@ type NamedLoad = BTreeMap<String, u16>;
 pub(crate) struct Garage {
     tank: Kind,
     shells: ShellLoad,
-    /// What the player chose for each tank, as the file keeps it.
+    /// The year the player last had each tank in, as the file keeps it.
+    years: BTreeMap<String, u16>,
+    /// The shells they chose for each tank, whatever its year, as the file keeps them.
     chosen: BTreeMap<String, NamedLoad>,
     /// Whether the player has chosen anything since the file was written.
     unsaved: bool,
     /// Where the choice is kept; `None` for a scripted client and without a settings directory.
     file: Option<PathBuf>,
-    notice: Option<&'static str>,
+    notice: Option<Cow<'static, str>>,
 }
 
 /// One shell of a kind more, or one fewer.
@@ -122,12 +135,26 @@ pub(crate) enum ShellStep {
     More,
 }
 
-/// To the tank before or after in the lineup.
+/// To the one before or after in the lineup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Step {
     Previous,
     Next,
 }
+
+impl Step {
+    /// The place it leads to from `held` among `count`, past either end from the other.
+    fn place(self, held: usize, count: usize) -> usize {
+        let ahead = match self {
+            Step::Previous => count - 1,
+            Step::Next => 1,
+        };
+        (held + ahead) % count
+    }
+}
+
+/// Why a garage finds what it holds in the lineup.
+const HELD: &str = "a garage holds a tank of the lineup";
 
 impl Garage {
     /// The player's last pick, or the lineup's first for a new player. A player whose file cannot be
@@ -135,15 +162,16 @@ impl Garage {
     /// until their next pick.
     pub(crate) fn kept(file: Option<PathBuf>, lineup: &Lineup) -> Self {
         let mut garage = Self::of(lineup.deal(0).share());
-        let mut unused = None;
+        let mut unused: Option<&str> = None;
         match file.as_deref().map(last_choice) {
             None | Some(Ok(None)) => {}
-            Some(Ok(Some(Written { tank, shells }))) => {
-                garage.chosen = shells;
-                match fielded(Some(&tank), lineup) {
-                    Ok(tank) => garage.tank = tank,
-                    Err(fault) => {
-                        warn!("garage: the saved tank is not used: {fault}");
+            Some(Ok(Some(written))) => {
+                (garage.years, garage.chosen) = (written.years, written.shells);
+                let fielded = |years: &&[Kind]| years[0].id().tank == written.tank;
+                match lineup.tanks().find(fielded) {
+                    Some(years) => garage.tank = years[0].share(),
+                    None => {
+                        warn!("garage: {:?} is not in the lineup", written.tank);
                         unused = Some(NOT_FIELDED);
                     }
                 }
@@ -154,23 +182,30 @@ impl Garage {
             }
         }
         garage.file = file;
-        garage.load();
-        // The screen has one line: a tank that is not theirs comes before shells that do not fit,
-        // which the log has too.
-        garage.notice = unused.or(garage.notice);
+        garage.open(garage.years_of_tank(lineup));
+        if let Some(unused) = unused {
+            garage.notice = Some(unused.into());
+        }
         garage
     }
 
-    /// The tank a scripted client brings: the one its script names by folder, so a run says what it
-    /// drove.
-    pub(crate) fn stated(id: Option<&str>, lineup: &Lineup) -> Result<Self, NotFielded> {
-        fielded(id, lineup).map(Self::of)
+    /// The tank a scripted client brings: the one its script names ([`crate::kind::KindId`]), so a run
+    /// says what it drove.
+    pub(crate) fn stated(name: Option<&str>, lineup: &Lineup) -> Result<Self, NotFielded> {
+        (lineup.kinds())
+            .find(|kind| Some(&*kind.id().to_string()) == name)
+            .map(|kind| Self::of(kind.share()))
+            .ok_or_else(|| NotFielded {
+                named: name.map(str::to_owned),
+                lineup: lineup.kinds().map(|kind| kind.id().to_string()).collect(),
+            })
     }
 
     pub(crate) fn of(tank: Kind) -> Self {
         Self {
             shells: ShellLoad::usual(tank.sheet()),
             tank,
+            years: BTreeMap::new(),
             chosen: BTreeMap::new(),
             unsaved: false,
             file: None,
@@ -189,42 +224,71 @@ impl Garage {
 
     /// What went wrong with the player's file, until they choose again. The start screen shows it; a
     /// client on a direct link passes that screen by, and its player reads it in the log.
-    pub(crate) fn notice(&self) -> Option<&'static str> {
-        self.notice
+    pub(crate) fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
     }
 
-    /// [`pick`](Self::pick) the next tank `step`'s way, past the lineup's end from its other end.
+    /// The tank in each year the player can bring it in.
+    pub(crate) fn years_of_tank<'a>(&self, lineup: &'a Lineup) -> &'a [Kind] {
+        let mut tanks = lineup.tanks();
+        (tanks.find(|years| years[0].id().tank == self.tank.id().tank)).expect(HELD)
+    }
+
+    /// Bring the next tank `step`'s way, in the year the player last had it in.
     pub(crate) fn step(&mut self, step: Step, lineup: &Lineup) {
-        let kinds: Vec<&Kind> = lineup.kinds().collect();
-        let held = kinds
-            .iter()
-            .position(|kind| kind.id() == self.tank.id())
-            .expect("a garage holds a tank of the lineup");
-        let ahead = match step {
-            Step::Previous => kinds.len() - 1,
-            Step::Next => 1,
-        };
-        self.pick(kinds[(held + ahead) % kinds.len()]);
+        let mut tanks = lineup.tanks();
+        let count = tanks.len();
+        let held = tanks.position(|years| years[0].id().tank == self.tank.id().tank);
+        let next = step.place(held.expect(HELD), count);
+        self.open(lineup.tanks().nth(next).expect(HELD));
+        self.unsaved = true;
+    }
+
+    /// Bring the tank in its next year `step`'s way.
+    pub(crate) fn step_year(&mut self, step: Step, lineup: &Lineup) {
+        let years = self.years_of_tank(lineup);
+        let held = years.iter().position(|kind| kind.id() == self.tank.id());
+        self.pick(&years[step.place(held.expect(HELD), years.len())]);
     }
 
     /// Bring `tank`, one of the lineup's.
     pub(crate) fn pick(&mut self, tank: &Kind) {
+        self.bring(tank);
+        self.unsaved = true;
+    }
+
+    fn bring(&mut self, tank: &Kind) {
+        let KindId { tank: folder, year } = tank.id().clone();
+        self.years.insert(folder, year);
         self.tank = tank.share();
         self.load();
-        self.unsaved = true;
+    }
+
+    /// Bring the tank fielded in `years` as the player last had it, in the first of them if they never
+    /// did. They read it when that year is gone.
+    fn open(&mut self, years: &[Kind]) {
+        let last = self.years.get(&years[0].id().tank).copied();
+        let kept = (years.iter()).find(|kind| Some(kind.id().year) == last);
+        self.bring(kept.unwrap_or(&years[0]));
+        // The screen has one line: a tank that is not the one they picked comes before shells that do
+        // not fit, which the log has too.
+        if let (Some(last), None) = (last, kept) {
+            warn!("garage: {last} is not a year of {}", self.tank.id());
+            self.notice = Some(year_not_fielded(self.tank.id().year));
+        }
     }
 
     /// The shells the player chose for the tank, or its usual ones: when they chose none, and when
     /// their choice does not fit it, which they are told.
     fn load(&mut self) {
         let sheet = self.tank.sheet();
-        let chosen = self.chosen.get(self.tank.id());
+        let chosen = self.chosen.get(&self.tank.id().tank);
         (self.shells, self.notice) = match chosen.map(|named| of_names(named, sheet)) {
             None => (ShellLoad::usual(sheet), None),
             Some(Ok(shells)) => (shells, None),
             Some(Err(fault)) => {
                 warn!("garage: the shells kept for {}: {fault}", self.tank.id());
-                (ShellLoad::usual(sheet), Some(SHELLS_DO_NOT_FIT))
+                (ShellLoad::usual(sheet), Some(SHELLS_DO_NOT_FIT.into()))
             }
         };
     }
@@ -245,14 +309,14 @@ impl Garage {
             return Ok(());
         }
         let named = names(&shells, sheet);
-        self.chosen.insert(self.tank.id().to_owned(), named);
+        self.chosen.insert(self.tank.id().tank.clone(), named);
         (self.shells, self.unsaved, self.notice) = (shells, true, None);
         Ok(())
     }
 
     /// Forget the choice of shells for the tank.
     pub(crate) fn usual_shells(&mut self) {
-        self.chosen.remove(self.tank.id());
+        self.chosen.remove(&self.tank.id().tank);
         self.load();
         self.unsaved = true;
     }
@@ -264,7 +328,8 @@ impl Garage {
             return;
         }
         let written = Written {
-            tank: self.tank.id().to_owned(),
+            tank: self.tank.id().tank.clone(),
+            years: self.years.clone(),
             shells: self.chosen.clone(),
         };
         if let Err(error) = crate::settings::save(self.file.as_deref(), &written) {
@@ -273,7 +338,7 @@ impl Garage {
                 written.tank
             );
             // The pick may have said already that it could not use the shells kept for the tank.
-            self.notice.get_or_insert(NOT_KEPT);
+            self.notice.get_or_insert(NOT_KEPT.into());
         }
     }
 }
@@ -303,17 +368,6 @@ fn last_choice(file: &Path) -> Result<Option<Written>, KeptFault> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(KeptFault::Read(error)),
     }
-}
-
-/// The lineup's tank in the folder `id`.
-fn fielded(id: Option<&str>, lineup: &Lineup) -> Result<Kind, NotFielded> {
-    (lineup.kinds())
-        .find(|kind| Some(kind.id()) == id)
-        .map(Kind::share)
-        .ok_or_else(|| NotFielded {
-            named: id.map(str::to_owned),
-            lineup: lineup.kinds().map(|kind| kind.id().to_owned()).collect(),
-        })
 }
 
 /// Why the player's file says nothing.
@@ -356,39 +410,52 @@ mod tests {
     use super::*;
     use crate::settings::ScratchDir;
 
-    /// A player can reach every tank, and starts the next run in the one they left. An arrow that
-    /// stuck or skipped would hide a tank; a pick that was not saved would be lost with the run.
+    /// A player can reach every tank in every year, starts the next run in the one they left, and finds
+    /// each tank in the year they last had it in. An arrow that stuck or skipped would hide a tank; a
+    /// pick that was not saved would be lost with the run, and a year forgotten with a swap would have
+    /// to be picked again each time.
     #[test]
     fn the_arrows_reach_every_kind_and_the_next_start_brings_the_last_pick() {
         let scratch = ScratchDir::new("garage-pick");
         let file = Some(scratch.dir.join(FILE));
         let lineup = Lineup::of_every_shipped_kind();
-        let ids: Vec<&str> = lineup.kinds().map(Kind::id).collect();
         let mut garage = Garage::kept(file.clone(), &lineup);
-        assert_eq!((garage.tank().id(), garage.notice()), (ids[0], None));
-        for id in ids.iter().cycle().skip(1).take(ids.len()) {
+        let holds = |garage: &Garage, kind: &Kind| {
+            assert_eq!((garage.tank().id(), garage.notice()), (kind.id(), None));
+        };
+        holds(&garage, lineup.deal(0));
+        for years in lineup.tanks() {
+            for kind in years {
+                holds(&garage, kind);
+                garage.save();
+                holds(&Garage::kept(file.clone(), &lineup), kind);
+                garage.step_year(Step::Next, &lineup);
+            }
+            holds(&garage, &years[0]);
+            // To the last, which a tank of several years does not open on by itself.
+            garage.step_year(Step::Previous, &lineup);
             garage.step(Step::Next, &lineup);
-            garage.save();
-            assert_eq!(garage.tank().id(), *id);
-            let next_start = Garage::kept(file.clone(), &lineup);
-            assert_eq!((next_start.tank().id(), next_start.notice()), (*id, None));
         }
-        for id in ids.iter().rev() {
-            garage.step(Step::Previous, &lineup);
-            assert_eq!(garage.tank().id(), *id);
+        for years in lineup.tanks() {
+            holds(&garage, years.last().expect("a tank has a year"));
+            garage.step(Step::Next, &lineup);
         }
+        garage.step(Step::Previous, &lineup);
+        let last = lineup.tanks().last().expect("a lineup has a tank");
+        holds(&garage, last.last().expect("a tank has a year"));
     }
 
     /// A player whose file cannot be used still starts, reads why, and loses nothing until they
-    /// pick, nor the shells of a tank from another version after it. A start that stopped, said
-    /// nothing or wrote over the file would break one of the three. Fixtures: a tank of no folder, a
-    /// file cut short, a file that names none.
+    /// pick, nor the year and the shells of a tank from another version after it. A start that stopped,
+    /// said nothing or wrote over the file would break one of the three. Fixtures: a tank of no folder,
+    /// a file cut short, a file that names none.
     #[test]
     fn a_file_that_cannot_be_used_is_said_and_left_until_the_next_pick() {
         let lineup = Lineup::of_every_shipped_kind();
         for (nth, (written, notice)) in [
             (
-                "(tank: \"no_such_tank\", shells: {\"no_such_tank\": {\"no_such_round\": 1}})",
+                "(tank: \"no_such_tank\", years: {\"no_such_tank\": 1}, \
+                 shells: {\"no_such_tank\": {\"no_such_round\": 1}})",
                 NOT_FIELDED,
             ),
             ("(tank: ", UNREADABLE),
@@ -410,8 +477,45 @@ mod tests {
             assert_eq!(garage.notice(), None, "{written}");
             let next_start = Garage::kept(Some(file), &lineup);
             assert_eq!(next_start.tank().id(), garage.tank().id());
-            let shells = |text| ron::de::from_str(text).map(|Written { shells, .. }| shells);
-            assert_eq!(next_start.chosen, shells(written).unwrap_or_default());
+            let kept = ron::de::from_str::<Written>(written);
+            let (years, shells) = kept
+                .map(|kept| (kept.years, kept.shells))
+                .unwrap_or_default();
+            assert_eq!(next_start.chosen, shells);
+            assert!(
+                years
+                    .iter()
+                    .all(|kept| next_start.years.iter().any(|next| next == kept))
+            );
+        }
+    }
+
+    /// A player whose tank is no longer fielded in the year they picked gets it in another and reads
+    /// so once, with the year they got; one whose file is older than the years reads nothing. Without a
+    /// word they would take the wrong tank out. Fixture: a year no tank has.
+    #[test]
+    fn a_tank_whose_picked_year_is_gone_comes_in_another_and_it_is_said_once() {
+        let lineup = Lineup::of_every_shipped_kind();
+        let first = lineup.deal(0).id();
+        for (years, notice) in [
+            (String::new(), None),
+            (
+                format!(", years: {{{:?}: 1}}", first.tank),
+                Some(year_not_fielded(first.year)),
+            ),
+        ] {
+            let scratch = ScratchDir::new("garage-year");
+            std::fs::create_dir_all(&scratch.dir).unwrap();
+            let file = scratch.dir.join(FILE);
+            std::fs::write(&file, format!("(tank: {:?}{years})", first.tank)).unwrap();
+            let mut garage = Garage::kept(Some(file.clone()), &lineup);
+            assert_eq!(
+                (garage.tank().id(), garage.notice()),
+                (first, notice.as_deref())
+            );
+            garage.change_shells(0, ShellStep::Fewer).unwrap();
+            garage.save();
+            assert_eq!(Garage::kept(Some(file), &lineup).notice(), None);
         }
     }
 
@@ -425,16 +529,12 @@ mod tests {
         let lineup = Lineup::of_every_shipped_kind();
         let mut garage = Garage::kept(file.clone(), &lineup);
         let mut chosen = Vec::new();
-        for _ in lineup.kinds() {
+        for _ in lineup.tanks() {
             let usual = garage.shells().clone();
             assert_eq!(usual, ShellLoad::usual(garage.tank().sheet()));
             garage.change_shells(0, ShellStep::Fewer).unwrap();
             assert_ne!(garage.shells(), &usual);
-            chosen.push((
-                garage.tank().id().to_owned(),
-                garage.shells().clone(),
-                usual,
-            ));
+            chosen.push((garage.tank().id().clone(), garage.shells().clone(), usual));
             garage.step(Step::Next, &lineup);
         }
         garage.save();
@@ -447,7 +547,7 @@ mod tests {
             let kept = Garage::kept(file.clone(), &lineup);
             assert_eq!(kept.shells(), usual, "{id}");
             assert!(
-                !kept.chosen.contains_key(id),
+                !kept.chosen.contains_key(&id.tank),
                 "{id}: the usual load is no choice"
             );
             next_start.step(Step::Next, &lineup);
@@ -485,10 +585,11 @@ mod tests {
             let scratch = ScratchDir::new(&format!("garage-misfit-{nth}"));
             let file = scratch.dir.join(FILE);
             let written = Written {
-                tank: first.id().to_owned(),
+                tank: first.id().tank.clone(),
+                years: BTreeMap::new(),
                 shells: BTreeMap::from([
-                    (first.id().to_owned(), with(&first, &round, count)),
-                    (other.id().to_owned(), kept.clone()),
+                    (first.id().tank.clone(), with(&first, &round, count)),
+                    (other.id().tank.clone(), kept.clone()),
                 ]),
             };
             crate::settings::save(Some(&file), &written).unwrap();

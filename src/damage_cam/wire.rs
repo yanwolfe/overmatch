@@ -5,7 +5,7 @@
 //!
 //! # Vocabulary
 //!
-//! No name rides the wire. [`ShotVocabulary`] maps every name a record holds (vehicle file, servo,
+//! No name rides the wire. [`ShotVocabulary`] maps every name a record holds (vehicle, servo,
 //! volume — armour, external armour and component alike —, weapon, round) to an index, and holds
 //! the shapes the client rebuilds each ray's direction from: the spall cone's and the burst's.
 //! Both ends build it from data: each vehicle's tank file and sim artifact, the round registry, the
@@ -188,18 +188,18 @@ enum VolumeWord {
 /// One vehicle's names: servos, and every ballistic volume by the name a record gives it.
 #[derive(Clone, Debug)]
 struct VehicleWords {
-    file: String,
+    name: String,
     servos: Vec<String>,
     /// Name-sorted.
     volumes: Vec<(String, VolumeWord)>,
 }
 
 impl VehicleWords {
-    /// The vehicle of tank file `file`, its sim artifact `geometry` and its spec `spec`. A volume
+    /// The vehicle data calls `name`, its sim artifact `geometry` and its spec `spec`. A volume
     /// is named as the record names it: its node, or for each substance of a node of several, the
     /// node, the substance and the primitive's place among the node's volumes,
     /// `node/substance#k`, in substance order, as spawn hangs them.
-    fn new(file: &str, geometry: &TankGeometry, spec: &TankSpec) -> Self {
+    fn new(name: String, geometry: &TankGeometry, spec: &TankSpec) -> Self {
         let mut volumes = Vec::new();
         for &index in &geometry.ballistic_volumes {
             let node = &geometry.nodes[index];
@@ -248,7 +248,7 @@ impl VehicleWords {
         let mut servos: Vec<String> = spec.servos.keys().cloned().collect();
         servos.sort();
         Self {
-            file: file.to_owned(),
+            name,
             servos,
             volumes,
         }
@@ -260,14 +260,14 @@ impl VehicleWords {
             .binary_search_by(|(known, _)| known.as_str().cmp(name))
         {
             Ok(index) => index_u16(index, "volume"),
-            Err(_) => refuse(format!("{}: no volume named {name:?}", self.file)),
+            Err(_) => refuse(format!("{}: no volume named {name:?}", self.name)),
         }
     }
 
     fn volume_at(&self, index: u16) -> Result<&(String, VolumeWord), CodecError> {
         self.volumes
             .get(index as usize)
-            .map_or_else(|| refuse(format!("{}: no volume {index}", self.file)), Ok)
+            .map_or_else(|| refuse(format!("{}: no volume {index}", self.name)), Ok)
     }
 
     /// The component at `index`: its name, role, HP pool and function.
@@ -353,7 +353,7 @@ fn fold_cone(mut hash: u64, cone: &ConeShape, exponent: u32) -> u64 {
 /// cone shape and the burst fields'.
 #[derive(Resource, Clone, Debug)]
 pub(crate) struct ShotVocabulary {
-    /// File-sorted.
+    /// Name-sorted.
     vehicles: Vec<VehicleWords>,
     /// Every weapon of every vehicle, sorted, once.
     weapons: Vec<String>,
@@ -365,22 +365,22 @@ pub(crate) struct ShotVocabulary {
 }
 
 impl ShotVocabulary {
-    /// The vocabulary of `vehicles` — each a tank file (relative to the asset root), its sim
+    /// The vocabulary of `vehicles` — each the name data calls it by ([`crate::kind::KindId`]), its sim
     /// artifact and its spec —, the registry `rounds`, the cone shape `cone` and the burst fields
     /// `burst`.
     pub(crate) fn new<'a>(
-        vehicles: impl IntoIterator<Item = (&'a str, &'a TankGeometry, &'a TankSpec)>,
+        vehicles: impl IntoIterator<Item = (String, &'a TankGeometry, &'a TankSpec)>,
         rounds: &RoundRegistry,
         cone: &ConeShape,
         burst: &BurstFields,
     ) -> Self {
         let mut weapons = Vec::new();
         let mut words = Vec::new();
-        for (file, geometry, spec) in vehicles {
+        for (name, geometry, spec) in vehicles {
             weapons.extend(spec.weapons.keys().cloned());
-            words.push(VehicleWords::new(file, geometry, spec));
+            words.push(VehicleWords::new(name, geometry, spec));
         }
-        words.sort_by(|a, b| a.file.cmp(&b.file));
+        words.sort_by(|a, b| a.name.cmp(&b.name));
         weapons.sort();
         weapons.dedup();
         let mut vocabulary = Self {
@@ -405,7 +405,7 @@ impl ShotVocabulary {
     fn fold(&self) -> u64 {
         let mut hash = fnv1a_64(FNV_OFFSET_BASIS, b"overmatch-shot-vocabulary-v2\0");
         for vehicle in &self.vehicles {
-            hash = fingerprint_field(hash, b"vehicle", vehicle.file.as_bytes());
+            hash = fingerprint_field(hash, b"vehicle", vehicle.name.as_bytes());
             for servo in &vehicle.servos {
                 hash = fingerprint_field(hash, b"servo", servo.as_bytes());
             }
@@ -445,14 +445,14 @@ impl ShotVocabulary {
         )
     }
 
-    fn vehicle(&self, file: &str) -> Result<u16, CodecError> {
+    fn vehicle(&self, name: &str) -> Result<u16, CodecError> {
         match self
             .vehicles
             .iter()
-            .position(|vehicle| vehicle.file == file)
+            .position(|vehicle| vehicle.name == name)
         {
             Some(index) => index_u16(index, "vehicle"),
-            None => refuse(format!("no vehicle {file:?}")),
+            None => refuse(format!("no vehicle {name:?}")),
         }
     }
 
@@ -835,7 +835,7 @@ impl ShooterReplay {
         Ok(Self { record, report })
     }
 
-    /// The tank file of the struck vehicle.
+    /// The struck vehicle, as data calls it ([`crate::kind::KindId`]).
     pub(crate) fn vehicle(&self) -> &str {
         (self.report.vehicle.as_deref()).expect("a decoded record names its vehicle")
     }
@@ -984,10 +984,10 @@ fn encode(vocabulary: &ShotVocabulary, report: &PenetrationReport) -> Result<Rec
     if report.synthetic {
         return refuse("a synthetic report is never sent");
     }
-    let Some(file) = report.vehicle.as_deref() else {
+    let Some(name) = report.vehicle.as_deref() else {
         return refuse("the report names no vehicle");
     };
-    let vehicle_index = vocabulary.vehicle(file)?;
+    let vehicle_index = vocabulary.vehicle(name)?;
     let vehicle = vocabulary.vehicle_at(vehicle_index)?;
     for name in report.servo_deg.keys() {
         ShotVocabulary::named(&vehicle.servos, name, "servo")?;
@@ -1454,7 +1454,7 @@ fn decode(vocabulary: &ShotVocabulary, record: &Record) -> Result<PenetrationRep
         .collect::<Result<_, CodecError>>()?;
     let report = PenetrationReport {
         synthetic: false,
-        vehicle: Some(vehicle.file.clone()),
+        vehicle: Some(vehicle.name.clone()),
         servo_deg,
         round: ShotVocabulary::name_at(&vocabulary.rounds, record.round, "round")?.to_owned(),
         shooter: None,

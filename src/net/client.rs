@@ -2344,7 +2344,7 @@ mod tests {
         let file = scratch.dir.join(crate::garage::FILE);
         let lineup = crate::battle_mode::Lineup::of_every_shipped_kind();
         let last = lineup.deal(1).id();
-        std::fs::write(&file, format!("(tank: {last:?})")).unwrap();
+        std::fs::write(&file, format!("(tank: {:?})", last.tank)).unwrap();
         let player = garage(None, Some(file.clone()), &lineup);
         let player = player.expect("a player always brings a tank");
         assert_eq!(player.tank().id(), last);

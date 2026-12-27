@@ -514,7 +514,7 @@ mod tests {
     #[test]
     fn every_shipped_trio_is_coherent() {
         let root = crate::assets::asset_root();
-        for id in crate::kind::shipped_ids() {
+        for id in crate::kind::shipped_tanks() {
             let certificate = load(&root, id);
             verify_member(&certificate, &root, id, TrioMember::View);
             verify_member(&certificate, &root, id, TrioMember::Sim);
@@ -554,7 +554,7 @@ mod tests {
     fn every_distance_is_owned_by_exactly_one_level() {
         let root = crate::assets::asset_root();
         let view = ViewProfile::corpus();
-        let certificates = crate::kind::shipped_ids().map(|id| load(&root, id));
+        let certificates = crate::kind::shipped_tanks().map(|id| load(&root, id));
         for (key, chain) in certificates.flat_map(|certificate| certificate.chains) {
             let bands = chain.bands(view);
             assert_eq!(

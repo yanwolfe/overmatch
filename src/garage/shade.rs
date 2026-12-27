@@ -17,7 +17,7 @@ use bevy::prelude::*;
 
 use super::stand::Belts;
 use crate::battle_mode::Lineup;
-use crate::kind::Kind;
+use crate::kind::{Kind, KindId};
 use crate::render_policy::VisualScope;
 use crate::track::side::Side;
 use crate::warm_up;
@@ -38,7 +38,7 @@ pub(super) struct Shade;
 /// The patch of each tank of the lineup, by [`Kind::id`].
 #[derive(Resource)]
 pub(super) struct Shades {
-    patches: HashMap<String, Handle<Mesh>>,
+    patches: HashMap<KindId, Handle<Mesh>>,
     material: Handle<StandardMaterial>,
 }
 
@@ -52,7 +52,7 @@ fn cut(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
 ) {
-    let patch = |kind: &Kind| (kind.id().to_owned(), meshes.add(Plate::of(kind).patch()));
+    let patch = |kind: &Kind| (kind.id().clone(), meshes.add(Plate::of(kind).patch()));
     commands.insert_resource(Shades {
         patches: lineup.kinds().map(patch).collect(),
         // Its colour is its vertices'.

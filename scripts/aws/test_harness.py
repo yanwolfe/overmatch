@@ -1086,6 +1086,9 @@ class Failures(unittest.TestCase):
         shorter = Path(temp.name) / "battle.ron"
         need_s = harness.WARMUP_S + (harness.WINDOWS + 1) * WINDOW_S
         shorter.write_text(re.sub(r"(\bcombat_s:\s*)[0-9.]+", rf"\g<1>{need_s - 1}.0", MODE.read_text()))
+        # Fixture: a release that lists its tanks without years, whose clients know no `tank/year`.
+        yearless = Path(temp.name) / "yearless.ron"
+        yearless.write_text(re.sub(r"lineup: \[\n.+?\],\n    target", 'lineup: ["a"],\n    target', MODE.read_text(), flags=re.S))
         cases = [
             ("expired sign-in", SETTINGS, {"SCENARIO": "expired"}, None, 1, "sign-in"),
             ("unpublished tag", setting("--tag", "v9.9.9"), {}, None, 1, "is the tag published"),
@@ -1096,6 +1099,7 @@ class Failures(unittest.TestCase):
             ("a tag without the battle mode", SETTINGS, {"NO_BATTLE_MODE": "1"}, None, 1,
              "does the tag carry the battle mode"),
             ("windows past the tag's combat", SETTINGS, {"BATTLE_MODE": str(shorter)}, None, 1, "do not fit"),
+            ("a tag before the tanks' years", SETTINGS, {"BATTLE_MODE": str(yearless)}, None, 1, "measure a later release"),
             ("over the quota", setting("--server-type", "c7a.xlarge"), {}, None, 1, "vCPUs"),
             ("burstable type", setting("--client-type", "t3.small"), {}, None, 1, "burstable"),
             ("an earlier run's leftovers", SETTINGS, {}, leftover, 1, "earlier run"),
@@ -1460,6 +1464,29 @@ class Session(unittest.TestCase):
         self.assertEqual([drive.workload["trajectory"] for drive in drives], [0, 1])
         self.assertEqual({drive.out.parent.name for drive in drives}, {"fixture", "fixture-t1"})
         self.assertEqual(len({drive.workload["server_script"] for drive in drives}), 2)
+
+    def test_an_arm_that_does_not_field_a_scripted_tank_is_refused_before_a_machine_is_asked_for(self):
+        """Every arm's clients run this checkout's scripts, and a client that does not know its tank
+        stops only once its machine is paid for. Fixtures: a build that lists its tanks without years,
+        and one that fields the scripted tank in another year."""
+        tank, year = harness.client_tank(0).split("/")
+        modes = {"ours": MODE.read_text(), "yearless": f'(lineup: ["{tank}"])',
+                 "other": f'(lineup: [(tank: "{tank}", years: [{int(year) + 1}])])'}
+        workload = {"clients": 1, "observe_s": 60}
+        settings = mock.Mock(session_s=60, server_type="c7a.large", client_type="c7a.large")
+        with mock.patch.object(harness, "git", side_effect=lambda _, file: modes[file.split(":")[0]]), \
+             mock.patch.object(harness, "machine_script"), mock.patch.object(harness, "aws") as aws, \
+             mock.patch.object(harness, "cloud"):
+            for commit, refusal in [("ours", None), ("yearless", "arm b: .*years"), ("other", f"arm b: .*{tank}/{year}")]:
+                drives = [harness.Drive(harness.Arm(name, built, {}, {}), workload, Path(name), 1)
+                          for name, built in [("a", "ours"), ("b", commit)]]
+                aws.reset_mock()
+                if refusal is None:
+                    harness.preflight_session(settings, drives)
+                    continue
+                with self.subTest(commit), self.assertRaisesRegex(harness.Refused, refusal):
+                    harness.preflight_session(settings, drives)
+                aws.assert_not_called()
 
     def test_a_session_drives_every_arm_on_every_workload_each_round_and_no_arm_always_first(self):
         """The hosted re-price compares arms within a round on one host: an arm that always ran

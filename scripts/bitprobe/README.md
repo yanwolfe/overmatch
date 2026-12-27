@@ -16,10 +16,10 @@ asset present:
 
 ```sh
 cargo run --release --locked --features bitprobe --bin bitprobe -- \
-  tiger_1 bitprobe-macos-aarch64.obp.gz
+  tiger_1/1942 bitprobe-macos-aarch64.obp.gz
 ```
 
-The first argument is the tank's folder under `assets/`. Both legs name the same one: the comparator
+The first argument is the tank's folder under `assets/` and a year of its sheet. Both legs name the same one: the comparator
 refuses two dumps of different tanks.
 
 Push the exact branch under test, dispatch the Linux x86_64 leg, and use the run ID printed in the

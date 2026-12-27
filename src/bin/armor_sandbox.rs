@@ -1,7 +1,7 @@
 //! The armor ballistics sandbox binary — a runtime shell, like `main.rs`, that mounts the sandbox
 //! plugin (`overmatch::sandbox`) on `overmatch::windowed_runtime`, so `OVERMATCH_WINDOW` and
-//! `OVERMATCH_UNATTENDED` hold here as on every windowed root. Run with `cargo armor`. Its tank is the
-//! folder the `tank` line of `assets/dev/armor_sandbox.ron` names. See
+//! `OVERMATCH_UNATTENDED` hold here as on every windowed root. Run with `cargo armor`. Its tank is of the
+//! kind the `tank` line of `assets/dev/armor_sandbox.ron` names. See
 //! `.agents/docs/design/armor-penetration-and-damage.md` §11.
 
 use bevy::prelude::*;

@@ -46,7 +46,7 @@ const STEPS: usize = 8;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScenarioList {
-    /// The folder of the tank the shots strike.
+    /// The tank the shots strike ([`crate::kind::KindId`]).
     tank: String,
     shots: Vec<Scenario>,
 }
@@ -177,7 +177,7 @@ fn record_scenario(kind: &TankKind, scenario: &Scenario) -> PenetrationReport {
     let facts = ShotFacts {
         shooter: Some(Shooter {
             name: FIXTURE_SHOOTER.to_owned(),
-            vehicle: kind.file().to_owned(),
+            vehicle: kind.id().to_string(),
         }),
         launch: origin,
         muzzle: scenario.muzzle.map(|muzzle| PROBE_TANK_AT + muzzle),
@@ -188,7 +188,7 @@ fn record_scenario(kind: &TankKind, scenario: &Scenario) -> PenetrationReport {
     };
     let mut report = record::report(app.world_mut(), &struck, shell, &facts)
         .unwrap_or_else(|| panic!("{}: the shot opens no pen cam", scenario.name));
-    report.vehicle = Some(kind.file().to_owned());
+    report.vehicle = Some(kind.id().to_string());
     report
 }
 

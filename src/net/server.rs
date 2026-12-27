@@ -2844,7 +2844,7 @@ mod tests {
         app.world_mut()
             .query_filtered::<&Kind, With<ControlledBy>>()
             .iter(app.world())
-            .map(|kind| kind.id().to_owned())
+            .map(|kind| kind.id().to_string())
             .collect()
     }
 
@@ -2858,7 +2858,10 @@ mod tests {
         app.insert_resource(lineup);
         let link = stating_link(&mut app);
         for stated in [[&brought, &other], [&other, &other]] {
-            assert_eq!(state_tanks(&mut app, link, &stated), [brought.id()]);
+            assert_eq!(
+                state_tanks(&mut app, link, &stated),
+                [brought.id().to_string()]
+            );
             assert!(app.world().resource::<PendingClients>().0.is_empty());
         }
     }
@@ -2873,7 +2876,7 @@ mod tests {
         app.insert_resource(Lineup::of(&brought));
         let link = stating_link(&mut app);
         let fielded = state_tanks(&mut app, link, &[&unfielded, &brought]);
-        assert_eq!(fielded, [brought.id()]);
+        assert_eq!(fielded, [brought.id().to_string()]);
         let mut answers = app
             .world_mut()
             .get_mut::<MessageReceiver<LoadoutRefusal>>(link)
@@ -2930,12 +2933,13 @@ mod tests {
     fn a_player_with_another_tank_ends_the_ram_capture_naming_both() {
         use super::super::ram;
         let [planned, other] = [0, 1].map(|nth| shipped_lineup().deal(nth).share());
-        assert_ne!(planned.id(), other.id(), "the fixture needs two kinds");
+        let [plan, bring] = [&planned, &other].map(|kind| kind.id().to_string());
+        assert_ne!(plan, bring, "the fixture needs two kinds");
         for (brought, done) in [
             (&planned, serde_json::Value::Null),
             (
                 &other,
-                serde_json::json!({"other_tank": {"planned": planned.id(), "brought": other.id()}}),
+                serde_json::json!({"other_tank": {"planned": plan, "brought": bring}}),
             ),
         ] {
             let mut app = placement_app();
@@ -3154,11 +3158,11 @@ mod tests {
             app.world_mut()
                 .query::<(&ControlledBy, &Kind)>()
                 .iter(app.world())
-                .map(|(controlled, kind)| (controlled.owner, kind.id().to_owned()))
+                .map(|(controlled, kind)| (controlled.owner, kind.id().to_string()))
                 .collect()
         };
         let brought = [link, other].into_iter().zip(&brought);
-        let brought = brought.map(|(link, kind)| (link, kind.id().to_owned()));
+        let brought = brought.map(|(link, kind)| (link, kind.id().to_string()));
         let brought = brought.collect::<std::collections::BTreeMap<_, _>>();
         assert_eq!(kinds(&mut app), brought);
         assert_eq!(
@@ -3503,7 +3507,7 @@ mod tests {
     fn every_life_is_a_tank_of_the_kind_its_owner_brought_or_was_dealt() {
         let mut app = placement_app();
         let lineup = Lineup::of_every_shipped_kind();
-        let dealt = [0, 1].map(|nth| lineup.deal(nth).id().to_owned());
+        let dealt = [0, 1].map(|nth| lineup.deal(nth).id().to_string());
         assert_ne!(dealt[0], dealt[1], "the fixture needs two kinds");
         let brought = [1, 0].map(|nth| lineup.deal(nth).share());
         app.insert_resource(lineup)
@@ -3520,7 +3524,7 @@ mod tests {
                 .query::<(&CombatantId, &Kind, &WeaponGate, Entity)>()
                 .iter(app.world())
                 .map(|(&combatant, kind, gate, root)| {
-                    let brought = (kind.id().to_owned(), shells(gate).to_vec());
+                    let brought = (kind.id().to_string(), shells(gate).to_vec());
                     (combatant, brought, root)
                 })
                 .collect();
@@ -3543,7 +3547,7 @@ mod tests {
             let (_, (kind, shells), root) = kinds(&mut app).pop().expect("the player's tank");
             assert_eq!(
                 (&*kind, &*shells),
-                (brought.id(), load.counts()),
+                (&*brought.id().to_string(), load.counts()),
                 "player {nth}"
             );
             knock_out(&mut app, root);

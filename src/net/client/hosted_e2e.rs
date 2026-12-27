@@ -101,7 +101,8 @@ fn client_app(api: &str, log: bool, brought: &Kind) -> App {
     app.add_plugins(physics::physics_plugins());
     app.add_plugins(SimPlugin);
     app.insert_resource(crate::ClientReplica);
-    let script = Script::parse(&format!("(tank: {:?})", brought.id())).expect("a valid script");
+    let script =
+        Script::parse(&format!("(tank: {:?})", brought.id().to_string())).expect("a valid script");
     let lineup = app.world().resource::<Lineup>();
     let garage = garage(Some(&script), None, lineup).expect("a tank of the lineup");
     app.insert_resource(garage);
@@ -154,9 +155,9 @@ fn tanks(app: &mut App) -> usize {
 }
 
 /// A ticket must take its player into the match, in the tank they brought; every hosted join relies on
-/// the shipped connection, replica and screen wiring presenting the own tank without a renderer. Both
-/// players bring the lineup's second kind: a server that dealt tanks by turn, or a script whose tank
-/// was ignored, would put one of them in the first.
+/// the shipped connection, replica and screen wiring presenting the own tank without a renderer. The
+/// two bring one tank in two years: a wire that told the tank and not its year, a server that dealt
+/// tanks by turn, or a script whose tank was ignored, would put one of them in another.
 #[test]
 fn ticketed_players_reach_the_match_over_real_udp() {
     use crate::battle_mode::BattleMode;
@@ -192,9 +193,9 @@ fn ticketed_players_reach_the_match_over_real_udp() {
     test_harness::finish(&mut server_app);
     // Only the Worker is outside this witness: deliver its ready ticket to the real consumer.
     let lineup = BattleMode::shipped().lineup(crate::kind::shipped());
-    let brought = lineup.deal(1);
-    assert_ne!(brought.id(), lineup.deal(0).id(), "fixture: two kinds");
-    let mut clients = [(); 2].map(|()| client_app("http://127.0.0.1:9", false, brought));
+    let brought = (lineup.tanks().find(|years| years.len() > 1))
+        .expect("the fixture needs a tank of two years in the shipped lineup");
+    let mut clients = [0, 1].map(|nth| client_app("http://127.0.0.1:9", false, &brought[nth]));
     for client in &mut clients {
         matchmaking::ready_fixture(
             client.world_mut(),
@@ -233,7 +234,7 @@ fn ticketed_players_reach_the_match_over_real_udp() {
         );
         thread::sleep(FRAME);
     }
-    for client in &mut clients {
+    for (client, brought) in clients.iter_mut().zip(brought) {
         let world = client.world_mut();
         let own = world
             .query_filtered::<&Kind, With<NetControlled>>()

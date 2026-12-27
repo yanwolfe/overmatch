@@ -13,7 +13,6 @@ use bevy::gltf::extensions::{
 };
 use bevy::gltf::{GltfLoaderSettings, gltf};
 use bevy::window::PrimaryWindow;
-use bevy::world_serialization::WorldAssetRoot;
 
 use super::*;
 use crate::ballistics::{FireShell, ShotSource};
@@ -392,7 +391,7 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
     let loads = loads.expect("no load panics while it counts");
     let rounds = crate::rounds::BodyModel::shipped().iter();
     let rounds = rounds.map(|model| model.scene.to_owned());
-    let tanks = crate::kind::shipped_ids().map(view_file);
+    let tanks = crate::kind::shipped_tanks().map(view_file);
     for glb in rounds.chain(tanks) {
         assert!(loads.contains_key(&glb), "this battle never loaded {glb}");
     }
@@ -433,20 +432,27 @@ pub(crate) fn paints(world: &World, nodes: &[Entity]) -> Vec<Vec4> {
         .collect()
 }
 
-/// The view glb of the tank folder `id`, under the asset root.
-fn view_file(id: &str) -> String {
-    crate::kind::folder_file(id, certificate::TrioMember::View.suffix())
+/// The view glb of `tank`, under the asset root.
+fn view_file(tank: &str) -> String {
+    crate::kind::folder_file(tank, certificate::TrioMember::View.suffix())
 }
 
 /// Two shipped kinds that wear different paints.
 fn two_paints() -> Lineup {
-    let paint = |kind: &Kind| crate::tank_surface::Livery::load(kind.id()).drawn_paint();
+    let paint = |kind: &Kind| crate::tank_surface::Livery::load(&kind.id().tank).drawn_paint();
     let first = (crate::kind::shipped_kinds().next()).expect("a tank folder ships");
     let second = crate::kind::shipped_kinds()
         .find(|kind| paint(kind) != paint(first))
         .expect("the fixture needs two kinds of different paint");
-    let ids = [first.id(), second.id()];
-    Lineup::named("fixture", ids, crate::kind::shipped())
+    Lineup::of_each([first, second].map(Kind::share))
+}
+
+/// One shipped tank in two of its years.
+fn two_years() -> Lineup {
+    let every = Lineup::of_every_shipped_kind();
+    let years = (every.tanks().find(|years| years.len() > 1))
+        .expect("the fixture needs a tank of two years");
+    Lineup::of_each(years[..2].iter().map(Kind::share))
 }
 
 /// Every road wheel of `tank` is drawn by the two view nodes that one row of its sheet names, the
@@ -473,21 +479,29 @@ fn each_wheel_is_drawn_on_its_own_arm(world: &World, tank: Entity, kind: &Kind) 
     }
 }
 
-/// EACH TANK IS DRAWN FROM ITS OWN KIND'S FILES, with two kinds in one client's world: its scene,
-/// the shoes its belts repeat, its levels of detail and its paint, and its wheels on the arms its own
-/// sheet gives them. The player tells one tank from another by them. Each surface has its row of the
-/// rest table with it, or the paint would break at every node. Mutant: a view resource that holds one
-/// tank's, a cache keyed by what two kinds share, or a dress that drops the row. What two kinds of one link count would
-/// share is held by
+/// EACH TANK IS DRAWN AS ITS OWN KIND, with two kinds in one client's world, of two tanks or of one
+/// tank's two years: the parts of its own year and no other's, the meshes of its own file, the shoes
+/// its belts repeat, its levels of detail and its paint, and its wheels on the arms its own sheet
+/// gives them. The player tells one tank from another by them. Each surface has its row of the rest
+/// table with it, or the paint would break at every node. Mutant: a view resource that holds one
+/// tank's, a cache keyed by what two kinds share, a scene handed on with every year's parts, or a
+/// dress that drops the row. What two tanks of one link count would share is held by
 /// `track::belt_draw::tests::two_shoes_of_one_count_share_no_mesh_material_or_eviction`: the
 /// shipped counts differ.
 #[test]
-fn two_kinds_in_one_world_are_each_drawn_from_their_own_file() {
+fn two_kinds_in_one_world_are_each_drawn_as_their_own() {
     let _lease = BOOT_LEASE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for lineup in [two_paints(), two_years()] {
+        each_is_drawn_as_its_own(lineup);
+    }
+}
+
+/// The two tanks a battle of `lineup` stands.
+fn each_is_drawn_as_its_own(lineup: Lineup) {
     let mut app = drawn_battle();
-    app.insert_resource(two_paints());
+    app.insert_resource(lineup);
     load(&mut app);
 
     let world = app.world_mut();
@@ -496,7 +510,7 @@ fn two_kinds_in_one_world_are_each_drawn_from_their_own_file() {
         .iter(world)
         .map(|(tank, kind)| (tank, kind.share()))
         .collect();
-    let ids: HashSet<&str> = tanks.iter().map(|(_, kind)| kind.id()).collect();
+    let ids: HashSet<_> = tanks.iter().map(|(_, kind)| kind.id()).collect();
     assert_eq!(
         (tanks.len(), ids.len()),
         (2, 2),
@@ -512,13 +526,19 @@ fn two_kinds_in_one_world_are_each_drawn_from_their_own_file() {
     };
     for (tank, kind) in &tanks {
         let id = kind.id();
-        let own = Some(view_file(id));
+        let own = Some(view_file(&id.tank));
         let nodes = under(world, *tank);
-        let scene = world.get::<WorldAssetRoot>(*tank).expect("a shown tank");
-        assert_eq!(file_of(scene.0.id().untyped()), own, "{id}: its scene");
+        let named: HashSet<&str> = (nodes.iter())
+            .filter_map(|&node| world.get::<Name>(node).map(Name::as_str))
+            .collect();
+        for (parts, stand) in [(&kind.parts().has, true), (&kind.parts().lacks, false)] {
+            for part in parts {
+                assert_eq!(named.contains(part.as_str()), stand, "{id}: {part}");
+            }
+        }
         each_wheel_is_drawn_on_its_own_arm(world, *tank, kind);
         let look = world.get::<Look>(*tank).expect("a shown tank has its look");
-        let levels = certificate::load(&crate::assets::asset_root(), id).chains;
+        let levels = certificate::load(&crate::assets::asset_root(), &id.tank).chains;
 
         let (mut belts, mut reduced) = (0, 0);
         for &node in &nodes {
@@ -559,7 +579,7 @@ fn two_kinds_in_one_world_are_each_drawn_from_their_own_file() {
         assert_eq!(belts, 2, "{id}: a belt a side");
         assert!(reduced > 0, "{id}: no level of detail stands");
 
-        let paint = crate::tank_surface::Livery::load(id).drawn_paint();
+        let paint = crate::tank_surface::Livery::load(&id.tank).drawn_paint();
         let drawn = paints(world, &nodes);
         assert!(
             !drawn.is_empty() && drawn.iter().all(|&drawn| drawn == paint),

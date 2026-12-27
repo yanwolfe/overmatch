@@ -1,10 +1,10 @@
-//! Per-variant spec sheets as RON data assets (ADR-0010). The Blender model owns geometry and
+//! Per-tank spec sheets as RON data assets (ADR-0010). The Blender model owns geometry and
 //! spatial anchors; this owns the tuning numbers — mass + inertia, track powertrain/suspension, servo
-//! configs — that differ per tank variant. A `.tank.ron` file deserializes (via serde) straight
-//! into the same values the sim reads (`Mass`, `ForceParams`, `ServoSpec`), so
+//! configs — that differ per tank and per year of it. [`versions`] reads a `.tank.ron` file into one
+//! [`TankSpec`] a year, in the same values the sim reads (`Mass`, `ForceParams`, `ServoSpec`), so
 //! values stay plain-text, git-diffable, and separate from Blender. There are **no code defaults**
 //! (ADR-0011): a competitive sim never runs on guessed stats. A sheet is read once, into its tank's
-//! [`Kind`](crate::kind::Kind), before any schedule runs.
+//! [`Kind`](crate::kind::Kind)s, before any schedule runs.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -16,12 +16,15 @@ use crate::damage::{
     ModuleSupply, Part, Requirement,
 };
 use crate::guns::{GunRegistry, Mechanism};
+use crate::keyed_map::KeyedMap;
 use crate::provenance::Sourced;
 use crate::sim_tick::{SIM_STEP, TickSpan};
 use crate::tank::ServoSpec;
 use crate::tank::loading::{PlaceGroup, Racks, Refill};
 use crate::tank::shell_load::LoadFault;
 use crate::track::transmission::{DriveMount, SteeringSpec, TransmissionParams, refused};
+
+pub(crate) mod versions;
 
 /// One declared armour node, keyed by model node name in [`TankSpec::volumes`]: main armour, external
 /// armour, or a component with its facets.
@@ -79,33 +82,11 @@ struct VolumeEntry {
     supply: Option<ModuleSupply>,
 }
 
-/// `volumes` as a map that refuses a repeated key: a plain `HashMap` keeps the last of two
-/// declarations of one node, silently dropping the first.
+/// `volumes`, refusing a node declared twice: a node has exactly one role.
 fn unique_volumes<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<HashMap<String, VolumeSpec>, D::Error> {
-    struct Unique;
-    impl<'de> serde::de::Visitor<'de> for Unique {
-        type Value = HashMap<String, VolumeSpec>;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("a map of node name to volume entry")
-        }
-        fn visit_map<A: serde::de::MapAccess<'de>>(
-            self,
-            mut map: A,
-        ) -> Result<Self::Value, A::Error> {
-            let mut volumes = HashMap::new();
-            while let Some((node, volume)) = map.next_entry::<String, VolumeSpec>()? {
-                if volumes.insert(node.clone(), volume).is_some() {
-                    return Err(serde::de::Error::custom(format!(
-                        "volumes declares `{node}` twice"
-                    )));
-                }
-            }
-            Ok(volumes)
-        }
-    }
-    deserializer.deserialize_map(Unique)
+    KeyedMap::<VolumeSpec>::deserialize(deserializer).map(|volumes| volumes.0.into_iter().collect())
 }
 
 /// A field authored as a bare value, absent when not authored.
@@ -521,7 +502,7 @@ impl TryFrom<WeaponSpecFile> for WeaponSpec {
 fn deserialize_weapons<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<HashMap<String, WeaponSpec>, D::Error> {
-    crate::keyed_map::KeyedMap::<WeaponSpecFile>::deserialize(deserializer)?
+    KeyedMap::<WeaponSpecFile>::deserialize(deserializer)?
         .0
         .into_iter()
         .map(|(name, file)| {
@@ -2092,7 +2073,7 @@ impl TankSpec {
     /// Fail-fast semantic validation past what serde's shape check catches (ADR-0011: a competitive
     /// sim never runs on silently-bricked stats). serde proves the *fields* exist and typecheck; this
     /// proves the *values* yield a weapon that can actually fire and cycle. Each rejection names the
-    /// offending weapon. Called as a tank's folder is read (`bake::read_model`).
+    /// offending weapon. Called as a tank's folder is read (`bake::read_asset`).
     ///
     /// The rejections and their failure modes:
     /// - A weapon that cannot be loaded, fired or recoil ([`Self::check_armament`]); its delays, its
@@ -2503,7 +2484,7 @@ mod tests {
     /// it. Its numbers are round and meaningless; the only thing asserted about them is that
     /// `validate()` accepts the sheet unmutated (`the_fixture_sheet_is_valid_unmutated`), which is
     /// what makes each mutation's rejection attributable to the mutation.
-    const FIXTURE_RON: &str = r#"#![enable(implicit_some)]
+    pub(super) const FIXTURE_RON: &str = r#"#![enable(implicit_some)]
 TankSpec(
     display_name: "Fixture",
     mass: 30_000.0,
@@ -3623,8 +3604,9 @@ TankSpec(
         let (declaration, _) = declaration
             .split_once("\"\"\"")
             .expect("the Blender fixture SPEC declaration must close");
-        let spec: TankSpec = ron::de::from_str(declaration).unwrap();
-        spec.validate().unwrap();
+        for version in versions::read(declaration).unwrap() {
+            version.spec.validate().unwrap();
+        }
     }
 
     /// FIXTURE: wrap radii for [`fixture`]'s running gear: a sprocket pitch radius and the

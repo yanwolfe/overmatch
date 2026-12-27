@@ -40,7 +40,7 @@ impl std::fmt::Display for ValidationError {
             Self::Field(reason) => write!(f, "field: {reason}"),
             Self::Vehicle(why) => write!(
                 f,
-                "vehicle: {why}; a simulated record names its vehicle's readable tank file"
+                "vehicle: {why}; a simulated record names its vehicle, a tank and its year"
             ),
             Self::Servo(name) => write!(
                 f,
@@ -182,7 +182,7 @@ pub(super) fn check(report: &PenetrationReport) -> Result<(), ValidationError> {
     Ok(())
 }
 
-/// The game's damage model: a simulated local record names every servo its vehicle's tank file
+/// The game's damage model: a simulated local record names every servo its vehicle's sheet
 /// declares, and no other, as the codec's vocabulary requires of every sent and received record.
 /// Only a synthetic clip may omit an angle, to show that servo at its authored rest. The file edge
 /// ([`PenetrationReport::load`]) is the one local gate that resolves the vehicle.
@@ -194,13 +194,7 @@ pub(super) fn check_vehicle_servos(report: &PenetrationReport) -> Result<(), Val
         .vehicle
         .as_deref()
         .ok_or_else(|| ValidationError::Vehicle("none is named".to_owned()))?;
-    let path = crate::assets::asset_root().join(vehicle);
-    let unread = |error: &dyn std::fmt::Display| {
-        ValidationError::Vehicle(format!("{}: {error}", path.display()))
-    };
-    let text = std::fs::read_to_string(&path).map_err(|error| unread(&error))?;
-    let spec: crate::spec::TankSpec =
-        crate::provenance::from_shipped_str(vehicle, &text).map_err(|error| unread(&error))?;
+    let spec = crate::kind::sheet_named(vehicle).map_err(ValidationError::Vehicle)?;
     let declared = spec.servos.keys();
     let unnamed = declared
         .into_iter()
