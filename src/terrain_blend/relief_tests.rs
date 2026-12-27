@@ -39,7 +39,6 @@ fn terrain_blend_relief_helpers_validate_without_implicit_derivatives() {
 /// compute device; a Rust mirror or shader-text assertion would let a broken march pass. The fade
 /// is sampled where the selected reach and fade lanes put its ends and its middle.
 #[test]
-#[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn terrain_blend_relief_landings_ridges_fade_and_window_are_correct() {
     // Synthetic raster: 128-square, the production texel spacing; a ridge at column 33.
     const SIDE: u32 = 128;
@@ -118,14 +117,10 @@ pub(crate) fn evaluate(
     texels: &[u8],
     results: u32,
 ) -> Vec<f32> {
-    use bevy::tasks::block_on;
     use wgpu::util::DeviceExt;
 
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-        .expect("a headless compute adapter");
-    let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-        .expect("a headless compute device");
+    let gpu = crate::tests::gpu::Gpu::take();
+    let (device, queue) = gpu.device();
     let source = format!(
         r#"{}
 @group(0) @binding(111) var<storage, read_write> result: array<vec4<f32>, {results}>;

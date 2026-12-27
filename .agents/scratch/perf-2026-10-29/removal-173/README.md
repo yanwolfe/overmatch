@@ -35,8 +35,8 @@ lifecycle tests pass on stock, with the batching, and with both patches. The con
 removal per hidden stretch, fails on stock and with the batching alone (on the frame the meshes go
 invisible, and on every frame they move), and passes with the skip.
 
-The tests need a GPU adapter, so they are `#[ignore]`d and CI does not run them. Command:
-`scripts/serial-cargo test --lib --features dev_ui,bitprobe bevy_mesh_removal -- --ignored`.
+CI runs the tests, on a software GPU. Command:
+`scripts/serial-cargo test --lib --features dev_ui,bitprobe bevy_mesh_removal`.
 
 Found on the way, outside this path: inserting or removing `NoIndirectDrawing` on a live camera
 fails wgpu validation in stock 0.19.1 (`preprocess_gpu_indexed_frustum_culling_bind_group` meets

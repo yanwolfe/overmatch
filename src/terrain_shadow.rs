@@ -782,14 +782,10 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
     /// handed over exactly as [`install`] hands it), one visibility per query.
     fn run_receiver_law(field: &OcclusionField, sun: Vec3, queries: &[Vec4]) -> Vec<f32> {
         use bevy::render::render_resource::encase;
-        use bevy::tasks::block_on;
         use wgpu::util::DeviceExt;
 
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .expect("a headless compute adapter");
-        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("a headless compute device");
+        let gpu = crate::tests::gpu::Gpu::take();
+        let (device, queue) = gpu.device();
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("terrain shadow receiver law"),
             source: wgpu::ShaderSource::Wgsl(receiver_law_module().into()),
@@ -967,7 +963,6 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
     /// texel next to the edge without its near miss, once the crest runs oblique to the sun. Beyond
     /// the field's span it is silent.
     #[test]
-    #[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
     fn a_receiver_is_lit_above_its_occluders_line_and_shaded_below() {
         let terrain = ridge();
         // DERIVED slack for the f32 carry of a line over a few metres on a 72 m fixture.

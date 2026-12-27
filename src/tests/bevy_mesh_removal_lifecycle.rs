@@ -16,10 +16,8 @@
 //! which would leave the invariants checking a stale render world. MEASURED baseline: every
 //! family also passed on stock 0.19.1.
 //!
-//! The tests need a GPU adapter, which CI (`ubuntu-latest`) lacks: `RenderPlugin` with no backend
-//! builds no render world at all (`bevy_shadow_view_render_layers.rs`). So they are `#[ignore]`d
-//! and run by hand on a machine with one; they never open a window:
-//! `scripts/serial-cargo test --lib --features dev_ui,bitprobe bevy_mesh_removal -- --ignored`.
+//! The tests run on a GPU ([`super::gpu`]): `RenderPlugin` with no backend builds no render world at
+//! all. They never open a window.
 
 use std::any::TypeId;
 use std::collections::HashSet;
@@ -37,6 +35,8 @@ use bevy::render::render_resource::TextureFormat;
 use bevy::render::sync_world::MainEntity;
 use bevy::render::view::{ExtractedView, NoIndirectDrawing, RenderVisibleEntities};
 use bevy::render::{Render, RenderApp, RenderSystems};
+
+use super::gpu::Gpu;
 
 /// In front of the default camera (at the origin, looking down -Z).
 const IN_VIEW: Vec3 = Vec3::new(0.0, 0.0, -5.0);
@@ -70,18 +70,26 @@ struct Lab {
     material: Handle<StandardMaterial>,
     camera: Entity,
     target: Handle<Image>,
+    // Last, so that the app and its device are dropped within the turn.
+    _gpu: Gpu,
 }
 
 impl Lab {
     /// A windowless app on the machine's GPU, its render world built synchronously so each
     /// `update` extracts and prepares that frame, with one camera drawing into an image.
     fn new() -> Self {
+        let gpu = Gpu::take();
         let mut app = App::new();
         let plugins = crate::default_plugins()
             .set(WindowPlugin {
                 primary_window: None,
                 exit_condition: bevy::window::ExitCondition::DontExit,
                 ..default()
+            })
+            .set(bevy::render::RenderPlugin {
+                // A pipeline compiled in the background could outlast the turn.
+                synchronous_pipeline_compilation: true,
+                ..crate::client_render_plugin()
             })
             .disable::<bevy::winit::WinitPlugin>()
             .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>()
@@ -134,6 +142,7 @@ impl Lab {
             material,
             camera,
             target,
+            _gpu: gpu,
         };
         lab.frame();
         assert!(
@@ -355,7 +364,6 @@ impl Lab {
 /// Hidden by `Visibility`, by a hidden parent, or by the frustum, and shown again: the instance
 /// leaves and comes back with the pose it moved to while hidden.
 #[test]
-#[ignore = "guards vendor/bevy_pbr-0.20.1-overmatch/OVERMATCH_PATCH.md; needs a GPU adapter (module doc)"]
 fn visibility_transitions_keep_instances_true() {
     let mut lab = Lab::new();
     let plain = lab.cube(IN_VIEW);
@@ -398,7 +406,6 @@ fn visibility_transitions_keep_instances_true() {
 /// A mesh whose material is not prepared has no instance until it is; hiding and moving it
 /// meanwhile must not leave it without one once it is visible and its material ready.
 #[test]
-#[ignore = "guards vendor/bevy_pbr-0.20.1-overmatch/OVERMATCH_PATCH.md; needs a GPU adapter (module doc)"]
 fn material_readiness_keeps_instances_true() {
     let mut lab = Lab::new();
     let pending: Vec<Handle<StandardMaterial>> = (0..2)
@@ -448,7 +455,6 @@ fn material_readiness_keeps_instances_true() {
 
 /// `Mesh3d` removed and put back: visible, hidden, moving, and both in one frame.
 #[test]
-#[ignore = "guards vendor/bevy_pbr-0.20.1-overmatch/OVERMATCH_PATCH.md; needs a GPU adapter (module doc)"]
 fn mesh_removal_and_reinsertion_keep_instances_true() {
     let mut lab = Lab::new();
     let cube = lab.cube(IN_VIEW);
@@ -498,7 +504,6 @@ fn mesh_removal_and_reinsertion_keep_instances_true() {
 /// `NoCpuCulling` toggled per mesh, and the frame's culling mode switched by the cameras
 /// ([`Lab::replace_camera`]), with the mesh visible, hidden and moving across each switch.
 #[test]
-#[ignore = "guards vendor/bevy_pbr-0.20.1-overmatch/OVERMATCH_PATCH.md; needs a GPU adapter (module doc)"]
 fn culling_mode_switches_keep_instances_true() {
     let mut lab = Lab::new();
     let cube = lab.cube(IN_VIEW);
@@ -551,7 +556,6 @@ fn culling_mode_switches_keep_instances_true() {
 /// Despawned while visible, while hidden, while hidden and moving, while GPU-culled, and with its
 /// parent.
 #[test]
-#[ignore = "guards vendor/bevy_pbr-0.20.1-overmatch/OVERMATCH_PATCH.md; needs a GPU adapter (module doc)"]
 fn despawns_leave_no_instance() {
     let mut lab = Lab::new();
     let cubes: Vec<Entity> = (0..5)
@@ -593,7 +597,6 @@ fn despawns_leave_no_instance() {
 /// material never became ready has no instance and queues none. Without the skip it fails on the
 /// frame they go invisible and on every frame they move (MEASURED).
 #[test]
-#[ignore = "guards vendor/bevy_pbr-0.20.1-overmatch/OVERMATCH_PATCH.md; needs a GPU adapter (module doc)"]
 fn a_hidden_mesh_queues_one_removal_however_long_it_moves() {
     let mut lab = Lab::new();
     let plain = lab.cube(IN_VIEW);

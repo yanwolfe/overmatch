@@ -109,7 +109,8 @@ jobs:
           components: clippy
 
       # Bevy needs these to compile on Linux (alsa/udev + windowing), same as the
-      # release build.
+      # release build. mesa-vulkan-drivers is a Vulkan driver in software: the runner has no GPU,
+      # and some tests compute or draw on one (`src/tests/gpu.rs`).
       #
       # `update` is non-fatal here and in every other workflow: the runner image
       # ships populated apt indexes, so a mirror that stalls past the 300 s timeout
@@ -120,7 +121,7 @@ jobs:
           sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update || echo "apt-get update timed out or failed; installing from the indexes already on the runner image"
           sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
             pkg-config libasound2-dev libudev-dev \
-            libwayland-dev libxkbcommon-dev libx11-dev jq time
+            libwayland-dev libxkbcommon-dev libx11-dev jq time mesa-vulkan-drivers
 
       # One entry per cache family, shared by every job of that family on this OS: `shared-key`
       # replaces the job id rust-cache otherwise puts in the key. clippy is check-only (writes .rmeta,
