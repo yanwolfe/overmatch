@@ -33,7 +33,56 @@ pub(super) enum Sort {
 /// that stand the farthest off.
 pub(super) struct Table {
     pub(super) tufts: Vec<[u32; 4]>,
-    pub(super) piles: Vec<Pile>,
+    pub(super) piles: Piles,
+}
+
+/// The table's part on one row of tiles, whose piles count its own tufts from 0.
+struct Row {
+    tufts: Vec<[u32; 4]>,
+    piles: Vec<Pile>,
+}
+
+/// Every pile, row after row of tiles toward +Z, each row toward +X.
+pub(super) struct Piles {
+    pub(super) all: Vec<Pile>,
+    /// The piles of each row of tiles that has any.
+    rows: Vec<Range<usize>>,
+    /// How far past its tile, m, the farthest tuft may reach.
+    over_m: f32,
+}
+
+impl Piles {
+    fn new(all: Vec<Pile>) -> Self {
+        let mut rows: Vec<Range<usize>> = Vec::new();
+        for row in all.chunk_by(|one, next| one.tile.y == next.tile.y) {
+            let first = rows.last().map_or(0, |before| before.end);
+            rows.push(first..first + row.len());
+        }
+        let over = |pile: &Pile| {
+            let [low, high] = [pile.low, pile.high].map(|corner| corner.xz() - pile.tile);
+            (-low).max(high - f32::from(TILE_M)).max_element()
+        };
+        Self {
+            over_m: all.iter().map(over).fold(0.0, f32::max),
+            rows,
+            all,
+        }
+    }
+
+    /// Which of [`Self::all`] may hold a tuft within `off_m` of `eye`.
+    pub(super) fn near(&self, eye: Vec3, off_m: f32) -> impl Iterator<Item = usize> {
+        let off_m = off_m + self.over_m;
+        let low = eye.xz() - off_m - f32::from(TILE_M);
+        let high = eye.xz() + off_m;
+        let rows = self.rows.iter();
+        rows.filter(move |row| (low.y..=high.y).contains(&self.all[row.start].tile.y))
+            .flat_map(move |row| {
+                let piles = &self.all[row.clone()];
+                let first = piles.partition_point(|pile| pile.tile.x < low.x);
+                let end = piles.partition_point(|pile| pile.tile.x <= high.x);
+                row.start + first..row.start + end
+            })
+    }
 }
 
 /// The tufts of one sort on one tile.
@@ -118,13 +167,13 @@ impl Land<'_> {
             }
         });
         let mut tufts = vec![[0; 4]; rows.iter().map(|row| row.tufts.len()).sum()];
-        let mut piles = Vec::new();
+        let mut all = Vec::new();
         let (mut free, mut first) = (tufts.as_mut_slice(), 0);
         pool.scope(|scope| {
             for row in rows {
                 let (own, rest) = std::mem::take(&mut free).split_at_mut(row.tufts.len());
                 free = rest;
-                piles.extend(row.piles.into_iter().map(|pile| Pile {
+                all.extend(row.piles.into_iter().map(|pile| Pile {
                     first: first + pile.first,
                     ..pile
                 }));
@@ -132,7 +181,10 @@ impl Land<'_> {
                 scope.spawn(async move { own.copy_from_slice(&row.tufts) });
             }
         });
-        Table { tufts, piles }
+        Table {
+            tufts,
+            piles: Piles::new(all),
+        }
     }
 
     /// Tiles a side.
@@ -155,8 +207,8 @@ impl Land<'_> {
     }
 
     /// The tufts of a row of tiles.
-    fn row(&self, row: usize) -> Table {
-        let mut table = Table {
+    fn row(&self, row: usize) -> Row {
+        let mut grown = Row {
             tufts: Vec::new(),
             piles: Vec::new(),
         };
@@ -171,12 +223,12 @@ impl Land<'_> {
                 Vec2::new(column as f32, row as f32) * f32::from(TILE_M) - self.grid.half_extent();
             for (sort, placed) in [(Sort::Tall, &mut tall), (Sort::Short, &mut short)] {
                 if !placed.is_empty() {
-                    self.pile(&mut table, sort, tile, placed);
+                    self.pile(&mut grown, sort, tile, placed);
                     placed.clear();
                 }
             }
         }
-        table
+        grown
     }
 
     /// Add what the spot `i` toward +X and `j` toward +Z grows to `tall` and `short`.
@@ -249,9 +301,9 @@ impl Land<'_> {
         Vec2::new(rises(Vec2::X * step), rises(Vec2::Y * step))
     }
 
-    /// Add `placed` to `table` as the pile of `sort` on the tile at `tile`, each with its rank.
-    fn pile(&self, table: &mut Table, sort: Sort, tile: Vec2, placed: &mut [Placed]) {
-        let first = table.tufts.len() as u32;
+    /// Add `placed` to `row` as the pile of `sort` on the tile at `tile`, each with its rank.
+    fn pile(&self, row: &mut Row, sort: Sort, tile: Vec2, placed: &mut [Placed]) {
+        let first = row.tufts.len() as u32;
         // The ranks are dealt out by chance, so that a pile thins out evenly.
         let mut rng = ViewRng::seeded(first.into());
         for left in (1..placed.len()).rev() {
@@ -276,10 +328,10 @@ impl Land<'_> {
                     (i as f32 + 0.5) / count,
                 ]),
             };
-            table.tufts.push(record.record());
+            row.tufts.push(record.record());
         }
         let reach_m = self.look.reach_m(tallest_m);
-        table.piles.push(Pile {
+        row.piles.push(Pile {
             sort,
             tile,
             first,

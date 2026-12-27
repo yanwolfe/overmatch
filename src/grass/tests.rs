@@ -10,11 +10,19 @@ use crate::terrain_grid::{RowOrder, TerrainExtent};
 use crate::vfx::gpu_layout_tests::{rust_lanes, shader, wgsl_lanes};
 use crate::warm_up::Rig;
 
-/// FIXTURE DATA, m: a square of level land and its height.
+/// FIXTURE DATA: a square of land, m, one slope to the east and the south: its height in the middle, m, and
+/// its climb, rise over run.
 const SIDE_M: f32 = 64.0;
-const LEVEL_M: f32 = 3.0;
+const MIDDLE_M: f32 = 13.0;
+const CLIMB: Vec2 = Vec2::new(0.25, -0.125);
+/// FIXTURE: its heights a side.
+const NODES: u16 = 5;
 /// FIXTURE: the spots a side of its picture, 2 m each.
 const SPOTS: usize = 32;
+
+fn height_at(at: Vec2) -> f32 {
+    MIDDLE_M + CLIMB.dot(at)
+}
 
 /// FIXTURE: the west half of the land grows straw and the east half is bare. The picture, its rows running
 /// toward `rows`, is full of tall straw in the north and of short straw in the south, on both.
@@ -30,10 +38,14 @@ impl Field {
         let extent = TerrainExtent {
             world_size_m: SIDE_M,
             height_offset_m: 0.0,
-            height_span_m: 10.0,
+            height_span_m: 30.0,
         };
         let mask = (0..64 * 64)
             .map(|texel| if texel % 64 < 32 { Vec3::X } else { Vec3::ZERO })
+            .collect();
+        let node = |i: u16| SIDE_M * (f32::from(i) / f32::from(NODES - 1) - 0.5);
+        let heights: Vec<f32> = (0..NODES)
+            .flat_map(|z| (0..NODES).map(move |x| height_at(Vec2::new(node(x), node(z)))))
             .collect();
         let picture = (0..SPOTS)
             .flat_map(|row| {
@@ -48,7 +60,7 @@ impl Field {
             .flatten()
             .collect();
         Self {
-            grid: HeightGrid::new(vec![LEVEL_M; 25].into(), 5, extent),
+            grid: HeightGrid::new(heights.into(), NODES.into(), extent),
             ground: GroundField::fixture_mask(UVec2::splat(64), SIDE_M, mask),
             lanes: TerrainBlendParams {
                 mask_map: mask_map(extent, rows),
@@ -166,7 +178,7 @@ fn the_table_is_what_the_picture_says() {
         let Table { tufts, piles } = Field::new(rows).table(&look);
         let mut counts = [0.0_f32; 2];
         let mut next = 0;
-        for pile in &piles {
+        for pile in &piles.all {
             assert_eq!(pile.first, next, "piles follow each other");
             next += pile.count;
             let mut first = [false; 4];
@@ -182,7 +194,7 @@ fn the_table_is_what_the_picture_says() {
                     (shares(grows) * Vec2::new(f32::from(TALLEST_M), 1.0)).to_array();
                 let stands = Vec3::new(at.x, f32::from_bits(ground_m), at.y);
 
-                assert_eq!(stands.y, LEVEL_M);
+                assert!((stands.y - height_at(at)).abs() < 0.001, "{stands}");
                 assert!(
                     at.abs().max_element() <= 0.5 * SIDE_M,
                     "{at} is off the land"
@@ -276,6 +288,61 @@ fn the_sight_leaves_all_straw_to_the_ground() {
             .expect("the straw holds its ground's material");
         let told = ground.extension.straw_lanes.strip.w;
         assert_eq!(told, f32::from(u8::from(tufts)), "{pupil:?}");
+    }
+}
+
+/// THE STRAW FOLLOWS THE EYE: wherever it goes, and back out of the sight, each pile that has a tuft standing
+/// from there is drawn, whole where the eye is over it, and none that is out of reach. The player relies on it:
+/// else straw stands only where the match began, is thin at the tank's own feet, or every pile the tank ever
+/// passed is still paid for. Mutants: the eye looked from once; a pile never taken down; its batch never
+/// changed; the piles near by looked for a tile short; the look missed on leaving the sight.
+#[test]
+fn the_straw_follows_the_eye() {
+    let (mut app, view) = field();
+    let through = Pupil {
+        width_m: 0.02,
+        past_m: 5.0,
+    };
+    // Over the fixture's tall straw, then half way out of its reach, past it, and where only part of it stands.
+    let over = Vec3::new(-12.0, height_at(Vec2::splat(-12.0)), -12.0);
+    let far_m = Look::shipped().farthest_m();
+    for (eye, pupil) in [
+        (over, Pupil::PINHOLE),
+        (over + 0.5 * far_m * Vec3::X, Pupil::PINHOLE),
+        (over + 2.0 * far_m * Vec3::Z, Pupil::PINHOLE),
+        (over, through),
+        (over + 0.95 * far_m * Vec3::Z, Pupil::PINHOLE),
+        (over, Pupil::PINHOLE),
+    ] {
+        let at = Transform::from_translation(eye);
+        app.world_mut().entity_mut(view).insert((at, pupil));
+        app.update();
+        if pupil != Pupil::PINHOLE {
+            continue;
+        }
+        let world = app.world_mut();
+        let drawn: HashMap<usize, Handle<Mesh>> = world
+            .query::<(&MeshTag, &Mesh3d)>()
+            .iter(world)
+            .map(|(tag, batch)| (tag.value as usize, batch.0.clone()))
+            .collect();
+        let grass = world.resource::<Grass>();
+        for (at, pile) in grass.piles.all.iter().enumerate() {
+            let off_m = pile.distance_m(eye);
+            let standing = |off_m: f32| grass.look.thinning(pile.sort).count(pile.count, off_m);
+            let batch = drawn.get(&at);
+            if standing(off_m) > 0 {
+                assert!(batch.is_some(), "{pile:?} is not drawn from {eye}");
+            }
+            if standing(off_m - STEP_M) == 0 {
+                assert!(batch.is_none(), "{pile:?} is still drawn from {eye}");
+            }
+            if off_m == 0.0 {
+                let whole = Cut::of(pile.sort, pile.count, off_m);
+                assert_eq!(batch, Some(&grass.batches[&whole]), "{pile:?}");
+            }
+        }
+        assert_eq!(drawn.is_empty(), eye.z > far_m, "from {eye}");
     }
 }
 

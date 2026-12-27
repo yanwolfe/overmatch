@@ -43,7 +43,7 @@ pub(crate) use draw::TuftMaterial;
 use draw::{Cut, TuftLanes, Tufts};
 pub(crate) use look::StrawLanes;
 use look::{Look, Says};
-use table::{Land, Pile, Sort, Table};
+use table::{Land, Pile, Piles, Sort, Table};
 
 /// Resolution: the eye's way, m, between two looks at which piles may hold a tuft that stands. A longer one
 /// looks less often and draws more that have shrunk to nothing.
@@ -80,8 +80,9 @@ struct Grass {
     material: Handle<TuftMaterial>,
     /// The ground that paints what does not stand.
     ground: Handle<TerrainMaterial>,
-    /// Each with what draws it, while it may hold a tuft that stands. A pile's place is its `MeshTag`.
-    piles: Vec<(Pile, Option<(Entity, Cut)>)>,
+    piles: Piles,
+    /// What draws each pile that may hold a tuft that stands, by its place among them, which is its `MeshTag`.
+    shown: HashMap<usize, (Entity, Cut)>,
     batches: HashMap<Cut, Handle<Mesh>>,
     /// Whether the player's view draws tufts, once that is known.
     drawn: Option<bool>,
@@ -150,17 +151,17 @@ fn read(
     };
     let table = land.table(ComputeTaskPool::get_or_init(TaskPool::default));
     let count = |sort| -> u32 {
-        let piles = table.piles.iter().filter(|pile| pile.sort == sort);
+        let piles = table.piles.all.iter().filter(|pile| pile.sort == sort);
         piles.map(|pile| pile.count).sum()
     };
     info!(
         "straw: {} tall tufts and {} short ones in {} piles, placed in {:.1} ms MEASURED",
         count(Sort::Tall),
         count(Sort::Short),
-        table.piles.len(),
+        table.piles.all.len(),
         started.elapsed().as_secs_f64() * 1000.0,
     );
-    if table.piles.is_empty() {
+    if table.piles.all.is_empty() {
         return None;
     }
     let lanes = look.lanes(&says, soil(&manifest, sky.ground_weather()));
@@ -196,7 +197,7 @@ fn stand(
     let blend = &mut ground.extension;
     blend.straw_lanes = grown.lanes;
 
-    let records: Vec<[u32; 2]> = piles.iter().map(Pile::record).collect();
+    let records: Vec<[u32; 2]> = piles.all.iter().map(Pile::record).collect();
     let material = materials.add(TuftMaterial {
         base: StandardMaterial {
             // A strip is seen from both sides, and lit on both as the ground under it is.
@@ -218,7 +219,7 @@ fn stand(
         },
     });
     let mut batches = HashMap::new();
-    for pile in &piles {
+    for pile in &piles.all {
         for cut in Cut::every(pile.sort, pile.count) {
             batches.entry(cut).or_insert_with(|| meshes.add(cut.mesh()));
         }
@@ -236,7 +237,8 @@ fn stand(
         root,
         material,
         ground: grown.ground,
-        piles: piles.into_iter().map(|pile| (pile, None)).collect(),
+        piles,
+        shown: HashMap::new(),
         batches,
         drawn: None,
         looked_from: None,
@@ -269,36 +271,47 @@ fn follow_eye(
             .straw_lanes
             .set_drawn(drawn);
     }
+    if !drawn {
+        return Ok(()); // The next look waits for a view that draws them.
+    }
     let eye = pose.translation();
     if (grass.looked_from).is_some_and(|from| from.distance(eye) < STEP_M) {
         return Ok(());
     }
     grass.looked_from = Some(eye);
-    for (at, (pile, shown)) in grass.piles.iter_mut().enumerate() {
+    let cut = |at: usize| {
+        let pile = &grass.piles.all[at];
         // As near as any of its tufts may come before the next look.
         let near_m = pile.distance_m(eye) - STEP_M;
         let standing = grass.look.thinning(pile.sort).count(pile.count, near_m);
-        let cut = (standing > 0).then(|| Cut::of(pile.sort, standing, near_m));
-        if cut == shown.map(|(_, cut)| cut) {
-            continue;
+        (standing > 0).then(|| Cut::of(pile.sort, standing, near_m))
+    };
+    grass.shown.retain(|at, (entity, _)| {
+        let stands = cut(*at).is_some();
+        if !stands {
+            commands.entity(*entity).despawn();
         }
-        let Some(cut) = cut else {
-            if let Some((entity, _)) = shown.take() {
-                commands.entity(entity).despawn();
+        stands
+    });
+    let batch = |cut: Cut| Mesh3d(grass.batches[&cut].clone());
+    let reach_m = grass.look.farthest_m() + STEP_M;
+    for at in grass.piles.near(eye, reach_m) {
+        let Some(cut) = cut(at) else {
+            continue; // None of its tufts stands from here.
+        };
+        if let Some((entity, worn)) = grass.shown.get_mut(&at) {
+            if *worn != cut {
+                *worn = cut;
+                commands.entity(*entity).insert(batch(cut));
             }
             continue;
-        };
-        let batch = Mesh3d(grass.batches[&cut].clone());
-        if let Some((entity, worn)) = shown {
-            *worn = cut;
-            commands.entity(*entity).insert(batch);
-            continue;
         }
+        let pile = &grass.piles.all[at];
         let tile = Vec3::new(pile.tile.x, 0.0, pile.tile.y);
         let transform = Transform::from_translation(tile);
         let entity = commands
             .spawn((
-                batch,
+                batch(cut),
                 MeshMaterial3d(grass.material.clone()),
                 MeshTag::new(at as u32),
                 transform,
@@ -309,7 +322,7 @@ fn follow_eye(
                 ChildOf(grass.root),
             ))
             .id();
-        *shown = Some((entity, cut));
+        grass.shown.insert(at, (entity, cut));
     }
     Ok(())
 }

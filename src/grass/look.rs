@@ -153,6 +153,11 @@ impl Look {
         }
     }
 
+    /// How far off, m, the last tuft of any sort stands.
+    pub(super) fn farthest_m(&self) -> f32 {
+        self.tall.ends_m.0.high.max(self.short.ends_m.0.high)
+    }
+
     /// The lanes of this look on a map that `says` what its picture stands for, on ground of mean albedo
     /// `soil`, in a view that draws no tufts yet.
     pub(super) fn lanes(&self, says: &Says, soil: Vec3) -> StrawLanes {
