@@ -19,9 +19,8 @@
 #
 # Useful levers: `msaa:`, `render_scale:`, `shadow_distance:`, `shadow_cascades:`,
 # `shadow_resolution:`, `track_prints:` (video.ron, src/settings.rs); OVERMATCH_PROBE_TANKS;
-# SPIKE_ABLATE=bloom,env_light,sky,fog,depth_prepass,ui and SPIKE_PHASE_COUNTS=1
-#   (inset_half, inset_masks, inset_bloom price the pen cam corner: run-pencam-attribution.sh)
-#   (src/render_cost.rs).
+# SPIKE_ABLATE=<feature>[,<feature>...] and SPIKE_PHASE_COUNTS=1 (the features and what each removes:
+#   the module doc of src/render_cost.rs; the picture changes).
 # OVERMATCH_BATTLE=1 is the battle scene (src/tank/battle.rs): 30 tanks moving and firing on a
 # seeded script in place of the duel. Its first full 10 s summary window began 10 s into the stream
 # (MEASURED, warm dev build), so a run carrying it takes WARMUP_S=30, room for a cold start; the
@@ -29,12 +28,6 @@
 #   OFFSCREEN=1 WARMUP_S=30 scripts/perf/run-ablation.sh <out-dir> \
 #     'probes-a||OVERMATCH_PROBE_TANKS=30' 'battle-a||OVERMATCH_BATTLE=1' \
 #     'battle-b||OVERMATCH_BATTLE=1' 'probes-b||OVERMATCH_PROBE_TANKS=30'
-# Caster exclusions (instruments, not product settings): SPIKE_ABLATE=terrain-casters,
-#   construction-casters,tank-casters (comma-separated; each removes only that class's casting).
-# SPIKE_ABLATE=terrain_patches, terrain_furrows, terrain_wet, terrain_snow (each one law of the ground's
-#   look) and terrain_layers (the base pack everywhere, whatever the mask paints) are shader-def levers
-#   on the terrain material (src/terrain_blend.rs, assets/shaders/terrain_blend.wesl); the picture
-#   changes. Battery: run-terrain-pricing.sh.
 # Independent stock controls (environment assignments in the third condition field):
 #   SPIKE_SHADOW_FILTER=gaussian|hardware|temporal (per battlefield camera)
 #   SPIKE_SHADOW_SPLITS=40,118.3216,350 (explicit far bounds in metres; selects count and envelope,

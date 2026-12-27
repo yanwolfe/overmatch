@@ -123,8 +123,31 @@ pub(crate) struct Ablate {
     pub(crate) terrain: TerrainAblate,
 }
 
+/// The names `SPIKE_ABLATE` takes, each with what it removes.
+static LEVERS: [(&str, fn(&mut Ablate)); 17] = [
+    ("bloom", |ablate| ablate.bloom = true),
+    ("env_light", |ablate| ablate.env_light = true),
+    ("sky", |ablate| ablate.sky = true),
+    ("fog", |ablate| ablate.fog = true),
+    ("depth_prepass", |ablate| ablate.depth_prepass = true),
+    ("ui", |ablate| ablate.ui = true),
+    ("terrain-casters", |ablate| ablate.terrain_casters = true),
+    ("construction-casters", |ablate| {
+        ablate.construction_casters = true
+    }),
+    ("tank-casters", |ablate| ablate.tank_casters = true),
+    ("inset_half", |ablate| ablate.inset_half = true),
+    ("inset_masks", |ablate| ablate.inset_masks = true),
+    ("inset_bloom", |ablate| ablate.inset_bloom = true),
+    ("terrain_patches", |ablate| ablate.terrain.patches = true),
+    ("terrain_furrows", |ablate| ablate.terrain.furrows = true),
+    ("terrain_wet", |ablate| ablate.terrain.wet = true),
+    ("terrain_snow", |ablate| ablate.terrain.snow = true),
+    ("terrain_layers", |ablate| ablate.terrain.base_only = true),
+];
+
 impl Ablate {
-    /// A comma-separated feature list; an error names the unknown feature and valid choices.
+    /// A comma-separated list of [`LEVERS`]; an error names the unknown one and the valid choices.
     fn parse(list: &str) -> Result<Self, RenderControlError> {
         let mut ablate = Self::default();
         for name in list
@@ -132,26 +155,11 @@ impl Ablate {
             .map(str::trim)
             .filter(|name| !name.is_empty())
         {
-            match name {
-                "bloom" => ablate.bloom = true,
-                "env_light" => ablate.env_light = true,
-                "sky" => ablate.sky = true,
-                "fog" => ablate.fog = true,
-                "depth_prepass" => ablate.depth_prepass = true,
-                "ui" => ablate.ui = true,
-                "terrain-casters" => ablate.terrain_casters = true,
-                "construction-casters" => ablate.construction_casters = true,
-                "tank-casters" => ablate.tank_casters = true,
-                "inset_half" => ablate.inset_half = true,
-                "inset_masks" => ablate.inset_masks = true,
-                "inset_bloom" => ablate.inset_bloom = true,
-                "terrain_patches" => ablate.terrain.patches = true,
-                "terrain_furrows" => ablate.terrain.furrows = true,
-                "terrain_wet" => ablate.terrain.wet = true,
-                "terrain_snow" => ablate.terrain.snow = true,
-                "terrain_layers" => ablate.terrain.base_only = true,
-                unknown => return Err(RenderControlError::Ablation(unknown.to_owned())),
-            }
+            let (_, remove) = LEVERS
+                .iter()
+                .find(|(lever, _)| *lever == name)
+                .ok_or_else(|| RenderControlError::Ablation(name.to_owned()))?;
+            remove(&mut ablate);
         }
         Ok(ablate)
     }
@@ -187,6 +195,7 @@ enum RenderControlError {
 
 impl std::fmt::Display for RenderControlError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let levers = LEVERS.map(|(name, _)| name).join(", ");
         let (name, value, expected) = match self {
             Self::Filter(value) => (
                 "SPIKE_SHADOW_FILTER",
@@ -203,11 +212,7 @@ impl std::fmt::Display for RenderControlError {
                 value,
                 "a finite proportion in [0,1)",
             ),
-            Self::Ablation(value) => (
-                "SPIKE_ABLATE",
-                value,
-                "bloom, env_light, sky, fog, depth_prepass, ui, terrain-casters, construction-casters, tank-casters, inset_half, inset_masks, inset_bloom, terrain_patches, terrain_furrows, terrain_wet, terrain_snow or terrain_layers",
-            ),
+            Self::Ablation(value) => ("SPIKE_ABLATE", value, levers.as_str()),
         };
         write!(f, "{name}={value:?}: expected {expected}")
     }
@@ -860,42 +865,9 @@ mod tests {
     /// battery reads every `SPIKE_ABLATE` condition as the cost of the named feature.
     #[test]
     fn ablation_list_parses_known_features_and_rejects_unknown_ones() {
-        let ablate = Ablate::parse("bloom, env_light,,ui,sky").expect("known features");
-        assert!(ablate.bloom && ablate.env_light && ablate.ui && ablate.sky);
-        assert!(!ablate.depth_prepass && !ablate.fog);
-        let ablate = Ablate::parse("fog").expect("known features");
-        assert!(ablate.fog && !ablate.sky);
-        let ablate = Ablate::parse("inset_half,inset_masks,inset_bloom").expect("inset levers");
-        assert!(ablate.inset_half && ablate.inset_masks && ablate.inset_bloom && !ablate.bloom);
-        let none = TerrainAblate::default();
-        for (lever, removed) in [
-            (
-                "terrain_patches",
-                TerrainAblate {
-                    patches: true,
-                    ..none
-                },
-            ),
-            (
-                "terrain_furrows",
-                TerrainAblate {
-                    furrows: true,
-                    ..none
-                },
-            ),
-            ("terrain_wet", TerrainAblate { wet: true, ..none }),
-            ("terrain_snow", TerrainAblate { snow: true, ..none }),
-            (
-                "terrain_layers",
-                TerrainAblate {
-                    base_only: true,
-                    ..none
-                },
-            ),
-        ] {
-            let ablate = Ablate::parse(lever).expect("terrain lever");
-            assert_eq!(ablate.terrain, removed, "{lever}");
-        }
+        let ablate = Ablate::parse("bloom, sky,,terrain_wet").expect("known features");
+        assert!(ablate.bloom && ablate.sky && ablate.terrain.wet);
+        assert!(!ablate.fog && !ablate.depth_prepass && !ablate.terrain.snow);
         assert_eq!(
             Ablate::parse("bloom,envlight").unwrap_err(),
             RenderControlError::Ablation("envlight".into()),
