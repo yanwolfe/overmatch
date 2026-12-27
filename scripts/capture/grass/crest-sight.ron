@@ -1,0 +1,9 @@
+// From the bay, after scripts/serial-cargo build --features dev_ui,bitprobe --bin overmatch:
+// /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_START=-213.75,-519.7,50 OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_CAPTURE=scripts/capture/grass/crest-sight.ron target/debug/overmatch --offline
+// The same crest through the sight, which draws no tufts: all straw there is the ground's paint.
+(
+    frames: (
+        out: "tmp/capture/grass/crest-sight.png", at: [12.0], size: (1920, 1080), scale_factor: 1.0,
+        ui: false, gizmos: false, step_s: 0.015625, sight: true,
+    ),
+)

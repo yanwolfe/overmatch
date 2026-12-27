@@ -1,0 +1,9 @@
+// From the bay, after scripts/serial-cargo build --features dev_ui,bitprobe --bin overmatch:
+// /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_START=-213.75,-519.7,50 OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_CAPTURE=scripts/capture/grass/crest.ron target/debug/overmatch --offline
+// A crest 195 m off, where the last tufts stand and the ground's painted straw takes over: no edge or ring may show.
+(
+    frames: (
+        out: "tmp/capture/grass/crest.png", at: [12.0], size: (1920, 1080), scale_factor: 1.0,
+        ui: false, gizmos: false, step_s: 0.015625, camera: Pose(eye: (-213.75, 41.1, -519.7), look: (-63.3, 44.4, -395.6)),
+    ),
+)
