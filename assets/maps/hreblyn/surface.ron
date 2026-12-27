@@ -32,7 +32,13 @@
             mean: ((0.0988, 0.0516, 0.0217), Measured("the mean of the scan's `diff` picture, linear")),
             holds_water: (0.46, Taste("wet ground: the share of the match's wetness this ground takes up")),
             damp_albedo: (0.42, Taste("wet ground: what is left of black earth's albedo when it is soaked")),
-            pattern: (Furrows, Taste("ground pattern: the plough left it in furrows")),
+            pattern: (
+                Furrows(
+                    clods: (0.147, Measured("the spread about its mean of the red of the scan's `arm` picture, its crevices")),
+                    clods_m: (0.0052, Measured("the same picture drawn ever coarser: at a pixel this wide, metres, half of that spread's square is left")),
+                ),
+                Taste("ground pattern: the plough left it in furrows"),
+            ),
             keeps_snow: (1.0, Taste("last snow: open soil, the ground that keeps it longest")),
         ),
         // G: bare loess, in road beds, yards and cut banks.

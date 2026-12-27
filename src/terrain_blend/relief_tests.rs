@@ -7,6 +7,8 @@
 //! `scripts/serial-cargo test --lib --features dev_ui,bitprobe terrain_blend::relief_tests -- --ignored`
 
 use super::*;
+use crate::checked::of;
+use crate::provenance::Sourced;
 
 fn helpers() -> String {
     let source = include_str!("../../assets/shaders/terrain_blend.wesl");
@@ -124,7 +126,10 @@ fn look(wetness: f32, snow_left: f32) -> TerrainBlendParams {
             .expect("the fixture surface");
     surface.base.holds_water = 0.0;
     let [ploughed, _, mud] = &mut surface.layers;
-    ploughed.pattern = Pattern::Furrows;
+    ploughed.pattern = Pattern::Furrows {
+        clods: Sourced(of(0.15)),
+        clods_m: Sourced(of(0.005)),
+    };
     ploughed.keeps_snow = 1.0;
     mud.holds_water = 1.0;
     mud.keeps_snow = 0.0;
@@ -383,7 +388,7 @@ fn the_last_snows_share_of_the_ground_is_what_it_fades_to() {
 #[ignore = "needs a GPU compute adapter, which CI lacks; no script runs it: by hand when its shader changes"]
 fn a_ploughed_fields_share_of_snow_is_what_it_fades_to() {
     let params = look(0.0, 1.0);
-    let spread = params.snow_edge.z.sqrt();
+    let spread = params.clods.y.sqrt();
     assert!(spread > 0.1, "the fixture has clods: {spread}");
     // Per tenth of the snow left: the share under it with all three drawn whole, the furrows half and none.
     // The places stand on 64 phases of a furrow, 64 along each, and the crevices spread evenly about their
@@ -396,8 +401,8 @@ fn a_ploughed_fields_share_of_snow_is_what_it_fades_to() {
         let ground = blend.ploughed * 0.1 * f32(tenth);
         for (var seen = 0u; seen < 3u; seen++) {
             let pixel = widths[seen];
-            let left = blend.snow_edge.w / (pixel + blend.snow_edge.w);
-            let deepest = sqrt(3.0 * blend.snow_edge.z * left) / blend.snow_keeps.w;
+            let left = blend.clods_m.y / (pixel + blend.clods_m.y);
+            let deepest = sqrt(3.0 * blend.clods.y * left) / blend.snow_keeps.w;
             var share = 0.0;
             for (var i = 0u; i < 4096u; i++) {
                 let along = i / 64u;

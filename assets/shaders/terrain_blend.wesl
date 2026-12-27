@@ -43,6 +43,7 @@ import bevy_pbr::render::{
 };
 import super::terrain_shadow::visibility;
 
+// Where a lane is told by its name in `assets/terrain/ground_look.ron` alone, that file says what it means.
 struct TerrainBlendParams {
     // Per slot (x the base, yzw the layers), the pack's UV multiplier over the mesh's own UV.
     pack_uv_scale: vec4<f32>,
@@ -53,8 +54,7 @@ struct TerrainBlendParams {
     // The patches of noise (`patches_at`), periods per metre: x: the wide, y: the narrow, z: the small.
     // w: unused.
     patches: vec4<f32>,
-    // xyz: how far the wide patches move each channel of the albedo, so they shift its hue too.
-    // w: how far the narrow ones move all of it.
+    // xyz: `wide_gain`, w: `narrow_gain`.
     wide_tint: vec4<f32>,
     // xyz: each slot's albedo multiplier, linear. w: unused.
     pack_tint: array<vec4<f32>, SLOTS>,
@@ -87,38 +87,37 @@ struct TerrainBlendParams {
     tufted: vec4<f32>,
     toned: vec4<f32>,
     snow_left: vec4<f32>,
-    // xy: the share of a ground at which its pattern starts and is whole. z: how much a crevice darkens
-    // ground whose tone is far from 1. w: unused.
+    // xy: `share`, z: `tone_crevices`. w: unused.
     pattern: vec4<f32>,
-    // x: furrows per metre, y: the share of albedo a trough takes, z: the slope of a furrow's side,
-    // w: how far the narrow patches bend the line, in furrows.
+    // x: furrows per metre, y: `dark`, z: `slope`, w: `bend`.
     furrow: vec4<f32>,
-    // x: how much more water a trodden place holds, y: the roughness of soaked ground. zw: unused.
+    // x: `track_gain`, y: `damp_roughness`. zw: unused.
     wet: vec4<f32>,
-    // How far each raises the water that may stand: x: the narrow patches, y: the small ones, and in the
-    // straw the gaps between its tufts, z: the crevices (1 less the occlusion). w: unused.
+    // x: `narrow_gain`, y: `small_gain`, z: `crevice_gain`. w: unused.
     wet_low: vec4<f32>,
-    // Sines of the ground's slope: xy: where damp starts to run off and none stays, zw: where pools
-    // start to run off and none stands.
+    // The sines xy: of `runs_off_deg`, zw: of `pools_level_deg`.
     runoff: vec4<f32>,
-    // rgb: what a pool multiplies the albedo by, w: its roughness.
+    // rgb: `pool_albedo`, w: `pool_roughness`.
     pool: vec4<f32>,
-    // xy: the water at which a pool starts and is whole. The reflectance z: of loose soil and of snow, w: of
-    // standing water.
+    // xy: `pools_from`, z: `soil_reflectance`, w: the water's `reflectance`.
     pool_fill: vec4<f32>,
-    // rgb: snow's albedo, w: its roughness.
+    // The snow's, from here on. rgb: `albedo`, w: `roughness`.
     snow: vec4<f32>,
-    // What keeps snow, by its name in `assets/terrain/ground_look.ron`: x: north, y: hollows, z: troughs,
-    // w: crevices.
+    // x: `north`, y: `hollows`, z: `troughs`, w: `crevices`.
     snow_keeps: vec4<f32>,
-    // The same of the patches, in their order. The small one's is below 0: the straw's tufts'. w: unused.
+    // The patches', in their order: `wide`, `narrow` and `small`, the last below 0: the straw's tufts'.
+    // w: unused.
     snow_patches: vec4<f32>,
-    // The noise that frays the snow's edge. xyz: how well each of its sizes keeps snow, from the coarsest
-    // on, each `FRAY_FINER` times finer than the last. w: the coarsest's periods per metre.
+    // xyz: how much of `fray` each size of that noise has, from the coarsest on, w: the coarsest's periods
+    // per metre.
     snow_fray: vec4<f32>,
-    // x: edge, y: buries. The clods of ploughed ground: z: the variance they add to what keeps snow, w: the
-    // width of a pixel (m) that leaves half of it to see.
+    // x: `edge`, y: `buries`, z: how many times finer each size of the fray is than the one before it.
+    // w: unused.
     snow_edge: vec4<f32>,
+    // The clods of ploughed ground, per slot: the variance they add to what keeps snow, and the width of a
+    // pixel (m) that leaves half of it to see. Where nothing is ploughed, no variance and a width above 0.
+    clods: vec4<f32>,
+    clods_m: vec4<f32>,
 }
 
 @group(MATERIAL_BIND_GROUP) @binding(100) var<uniform> blend: TerrainBlendParams;
@@ -408,11 +407,6 @@ fn wet_ground(look: Look, place: Place) -> Look {
     return wet;
 }
 
-// How many times finer each size of the noise that frays the snow's edge is than the one before it.
-// Resolution: under 3, so that no scale between the first tongue of the rim and a tuft of straw goes without
-// one, and no whole number, so that their lattices never line up.
-const FRAY_FINER: f32 = 2.9;
-
 // THE LAST SNOW lies where what keeps it passes a bar, by the law `assets/terrain/ground_look.ron` tells.
 // North is -Z. None is left where a sole has been, and with none left the ground is unchanged.
 fn snowy_ground(look: Look, place: Place) -> Look {
@@ -427,7 +421,8 @@ fn snowy_ground(look: Look, place: Place) -> Look {
         + blend.snow_keeps.w * place.crevice
         + dot(blend.snow_patches.xyz, place.patches.value);
 
-    let per_metre = blend.snow_fray.w * vec3(1.0, FRAY_FINER, FRAY_FINER * FRAY_FINER);
+    let finer = blend.snow_edge.z;
+    let per_metre = blend.snow_fray.w * vec3(1.0, finer, finer * finer);
     let spanned = place.pixel * per_metre;
     let fray = blend.snow_fray.xyz * vec3(shown(spanned.x), shown(spanned.y), shown(spanned.z));
 
@@ -439,11 +434,13 @@ fn snowy_ground(look: Look, place: Place) -> Look {
     // from some metres on as mist. DERIVED for the shipped look, on any slope: for want of it the share moves
     // by up to 0.035 of a field where the crevices spread by 0.12 about their mean.
     let kept_by_patches = blend.snow_patches.xyz * blend.snow_patches.xyz;
-    let clods = place.furrows.ploughed * place.pixel / (place.pixel + blend.snow_edge.w);
+    // Of the ploughed packs here, each by its share of them.
+    let clods = dot(place.ground, blend.clods * place.pixel / (place.pixel + blend.clods_m))
+        / max(dot(place.ground, blend.ploughed), 1e-6);
     let lost = dot(kept_by_patches, place.patches.lost)
         + PATCH_VARIANCE * (dot(blend.snow_fray.xyz, blend.snow_fray.xyz) - dot(fray, fray))
         + 0.5 * trough * trough * (1.0 - place.furrows.shown * place.furrows.shown)
-        + blend.snow_edge.z * clods;
+        + place.furrows.ploughed * clods;
     let edge = blend.snow_edge.x;
     let half = widened(edge, lost);
     let bar = 1.0 - left + edge;

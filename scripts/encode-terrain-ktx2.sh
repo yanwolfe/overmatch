@@ -62,7 +62,7 @@ sys.path.insert(0, "scripts/prop")
 import ron
 surface = ron.load(sys.argv[1])
 def cut(pack):
-    straw = pack["pattern"][0].name == "Tufts"
+    straw = pack["pattern"][0] == ron.Call("Tufts", ())
     return "{}:{}".format(pack["pack"], float(pack["authored_m"][0])) if straw else pack["pack"]
 print(*map(cut, [surface["base"], *surface["layers"]]))
 PY

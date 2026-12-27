@@ -90,11 +90,18 @@ pub(crate) struct Pack {
 }
 
 /// What a scan a few metres wide cannot show of a ground.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) enum Pattern {
     Plain,
-    /// Ploughed, the way the map's ploughing picture says.
-    Furrows,
+    /// Ploughed, the way the map's ploughing picture says. Its clods break up the snow's edge near by; from
+    /// afar their spread stands in for them.
+    Furrows {
+        /// How far the picture of ambient occlusion spreads about [`Pack::occlusion`].
+        clods: Sourced<Amount>,
+        /// The width of a pixel, m, that leaves half of that spread's square to see.
+        clods_m: Sourced<Positive>,
+    },
     /// Grown over: last year's grass stands in tufts and lies light or dark, where the map's picture of its
     /// straw says.
     Tufts,

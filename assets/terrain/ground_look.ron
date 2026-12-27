@@ -26,7 +26,7 @@
     soil_reflectance: (0.2, StandIn("clods that shade each other: at a glancing angle loose soil and snow show their dark sides, not a sheen, and the engine's surface law has no such shade. One number for every soil, as nobody can tell two apart by it")),
     // A place holds the match's wetness times its pack's `holds_water`, 1 being soaked, and more in a track.
     water: (
-        track_gain: (1.0, Taste("wet ground: how much more water a place holds where a sole has pressed it lower")),
+        track_gain: (1.0, Taste("wet ground: how much more water a place holds where a sole has pressed it lower, as a fraction of what it held")),
         damp_roughness: (0.69, Taste("wet ground: the roughness of soaked soil, dull: smoother than this, a damp road against a low sun reads as ice")),
         narrow_gain: (0.6, Taste("wet ground: how far the narrow patches raise and lower the water, so pools lie in some and not in others")),
         small_gain: (0.35, Taste("wet ground: how far the small patches, and in the straw the gaps between its tufts and the tufts, raise and lower the water, so a pool's edge is ragged")),
@@ -42,11 +42,11 @@
     // and the match's `snow_left` times the pack's `keeps_snow` lowers it, to 0. What adds up: `north` times
     // the sine of a slope to the north (a slope to the south takes as much away), `hollows` times how far the
     // place lies in a hollow of the land, 1 in a ditch or at the foot of a bank and -1 on a ridge, `wide`
-    // and `narrow` times a patch each, -1 to 1, `fray` times a finer noise of three sizes, `small` times 1 between the straw's tufts and -1 on
-    // them, or a small patch where no straw stands, `troughs` times the depth in a furrow, 0 on its crest and 1
-    // in its trough, and `crevices` times how much darker a dip in the soil is than the mean of its pack
-    // (`occlusion` in `surface.ron`). So with half of it left, a `north` of 2.6 alone whitens a slope of 11
-    // degrees, and on level ground that none of the others helps no snow lies.
+    // and `narrow` times a patch each, -1 to 1, `fray` times a finer noise of three sizes, `small` times 1
+    // between the straw's tufts and -1 on them, or a small patch where no straw stands, `troughs` times the
+    // depth in a furrow, 0 on its crest and 1 in its trough, and `crevices` times how much darker a dip in the
+    // soil is than the mean of its pack (`occlusion` in `surface.ron`). So with half of it left, a `north` of
+    // 2.6 alone whitens a slope of 11 degrees, and on level ground that none of the others helps no snow lies.
     //
     // `src/terrain_blend/hollows.rs` says how a hollow is measured.
     snow: (
@@ -60,13 +60,11 @@
         hollow_whole: (0.06, Taste("last snow: how far under the ground round it a place is wholly in a hollow, as a share of those metres; a brook's bed and the foot of a road's bank are")),
         wide: (0.25, Taste("last snow: how well the wide patches keep it, so some fields keep much and others none")),
         narrow: (0.30, Taste("last snow: how well the narrow patches keep it")),
-        fray: (0.25, Taste("last snow: how well a finer noise of three sizes keeps it, which breaks a patch's rim into tongues, crumbs and holes; its finest, 0.26 m, is the first to drop where a frame on LOW runs out: DERIVED in three views, that saves 0.12 to 0.36 of a noise's evaluation per pixel of ground, half of what three sizes cost more than one where much snow lies")),
-        fray_m: (2.2, Taste("last snow: metres a patch of the coarsest size of that noise; each next one is 2.9 times finer")),
-        fray_falls: (0.65, Derived("2.9^-H with H = 0.4: noise whose sizes grow weaker so draws outlines of dimension (3 - H) / 2 = 1.3 (Kondev, Henley, Salinas, arXiv cond-mat/9907229), and the outlines of the bare patches in the thawing snow of a pasture have 1.24 to 1.40 (Johnston et al. 2025, Remote Sensing 17(11) 1885)")),
+        fray: (0.25, Taste("last snow: how well a finer noise of three sizes keeps it, which breaks a patch's rim into tongues, crumbs and holes")),
+        fray_m: (2.2, Taste("last snow: metres a patch of the coarsest size of that noise")),
+        fray_roughness: (0.4, Derived("H of a noise whose every size is weaker than the one before by the ratio of their widths to the power H. It draws outlines of dimension (3 - H) / 2 = 1.3 (Kondev, Henley, Salinas, arXiv cond-mat/9907229), and those of the bare patches in the thawing snow of a pasture have 1.24 to 1.40 (Johnston et al. 2025, Remote Sensing 17(11) 1885); three sizes of it reach 1.22")),
         small: (0.12, Taste("last snow: how well the gaps between the straw's tufts keep it, and how badly the tufts; elsewhere the small patches")),
         troughs: (0.4, Taste("last snow: how well a furrow's trough keeps it")),
         crevices: (1.0, Taste("last snow: how well the soil's own crevices keep it, so a patch's edge follows them")),
-        clods: (0.147, Measured("the spread about its mean of the red of farm_soil's `arm` picture, the crevices of the ground that is ploughed")),
-        clods_m: (0.0052, Measured("the same picture drawn ever coarser: at a pixel this wide, metres, half of that spread's square is left")),
     ),
 )
