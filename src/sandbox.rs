@@ -83,7 +83,7 @@ const PANEL_WIDTH: f32 = 300.0;
 /// Where the key legend starts, logical pixels: clear of the panel.
 const UI_LEFT: f32 = PANEL_WIDTH + 10.0;
 
-/// The round the range fires: an index into the [`RangeGun`]'s rounds (E/Q, or the panel), and an
+/// The round the range fires: an index into the [`RangeGun`]'s rounds (`1` to `9`, or the panel), and an
 /// optional muzzle-speed override, m/s, that stands in for range; `None` fires the round at its own
 /// speed. Every other property of the shot is the round's data. `Copy + PartialEq` for the panel's
 /// local-copy, write-on-change pattern.
@@ -912,8 +912,7 @@ fn reset_world(
 }
 
 /// Time controls on the **virtual** clock (which drives the fixed timestep the march/physics run
-/// on): `P` toggles pause; `1`/`2`/`3` set 1×/0.25×/0.1× for slow-motion study. Single-step lands
-/// in a later increment.
+/// on): Space toggles pause; Up and Down step through [`SPEEDS`].
 fn time_controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut time: ResMut<Time<Virtual>>,
