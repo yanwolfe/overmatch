@@ -730,7 +730,7 @@ fn spawn_ground_dust(
     muzzle: Vec3,
     dir: Vec3,
     ground_y: f32,
-    sources: [(f32, crate::ground_types::DustResponse); 4],
+    sources: [(f32, [f32; 3]); 4],
     light: f32,
     blast: &GroundBlast,
     kit: &mut MuzzleKit,
@@ -766,7 +766,7 @@ fn spawn_ground_dust(
         let spin = kit
             .rng
             .range(-look().ground_dust_spin_max, look().ground_dust_spin_max);
-        let palette = kit.palettes.palette(&mut kit.images, soil.colour_srgb);
+        let palette = kit.palettes.palette(&mut kit.images, soil);
         let material = kit.assets.dust_material(blast.opacity, palette, light);
         kit.billboard(BillboardSpec {
             material,
@@ -1465,10 +1465,7 @@ mod tests {
     /// on the last lifting source. A mutant that ignores the shares draws the wrong soil.
     #[test]
     fn a_puffs_soil_is_drawn_by_its_grounds_share() {
-        let soil = |red: f32| crate::ground_types::DustResponse {
-            erodibility: 1.0,
-            colour_srgb: [red, 0.0, 0.0],
-        };
+        let soil = |red: f32| [red, 0.0, 0.0];
         // FIXTURE DATA: four distinguishable soils, the first and third lifting nothing.
         let sources = [
             (0.0, soil(0.1)),
@@ -1476,7 +1473,7 @@ mod tests {
             (0.0, soil(0.3)),
             (0.5, soil(0.4)),
         ];
-        let red = |draw: f32| soil_of(&sources, draw).colour_srgb[0];
+        let red = |draw: f32| soil_of(&sources, draw)[0];
         assert_eq!(red(0.0), 0.2);
         assert_eq!(red(0.249), 0.2);
         assert_eq!(red(0.25), 0.4);

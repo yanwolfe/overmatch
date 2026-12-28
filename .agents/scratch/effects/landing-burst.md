@@ -91,7 +91,7 @@ The file is the list; these are the numbers that decide the look.
 | Share of a striking round's energy that throws earth | 0.086 | StandIn: the law of craters is missing. ASSUMED, so that a solid shot throws its earth about half as high as an explosive shell of its bore |
 | Clods: fingers, speed, sizes | from the page | Taste; gravity is `presentation.ron`'s |
 | Soil's colour, share lifted | `ground_types.ron` | already there |
-| Damp soil against its dry dust | 0.42 | Derived, per ground: a fine sandy loam, wet against dry, in visible light (Matthias et al. 2000); paving and mud 1 |
+| Damp soil against its dry dust | 0.42 | `ground_types.ron`, Derived: a fine sandy loam, wet against dry, in visible light (Matthias et al. 2000); paving and mud 1 |
 | Lumps that shade each other | 0.6 | Taste |
 | Flash: brightness, 3.5 ms, 30 ms | from the page, one of its units of light being 2,980 lux (DERIVED from the two suns) | Taste |
 | Time a cloud stands | 12 s for size 1 | Taste |
