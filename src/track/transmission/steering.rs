@@ -20,7 +20,6 @@ mod geared;
 
 use clutch_brake::ClutchBrake;
 pub(super) use geared::Geared;
-#[cfg(test)]
 pub(crate) use geared::detents;
 
 /// The sheet's steering block.

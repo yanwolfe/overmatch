@@ -27,7 +27,6 @@ mod advance;
 pub(crate) use advance::prepare_orders;
 pub(crate) use advance::{DriveState, DriveTick, Orders};
 mod steering;
-#[cfg(test)]
 pub(crate) use steering::detents;
 pub use steering::{Detent, SteerState, Turn};
 use steering::{DrivePath, Fitting, Pulled, Steering, TurnPower};

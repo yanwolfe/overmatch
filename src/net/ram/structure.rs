@@ -27,8 +27,8 @@ use crate::construction::{
     fracture::{Block, Fate},
 };
 
-/// Resolution: how near a face a shape cast's touch lies on it, m: the cast's rounding over an
-/// approach of tens of metres, and far under any thickness built.
+/// Resolution: faces whose distances from a touch differ by less than this, m, are touched alike: a
+/// shape cast's rounding over an approach of tens of metres, and far under any thickness built.
 const TOUCH_M: f32 = 1e-3;
 
 /// The panel the approach meets.
@@ -86,11 +86,17 @@ impl Panel {
             })
             .min_by(|(_, a), (_, b)| a.time_of_impact.total_cmp(&b.time_of_impact))
             .ok_or(missed)?;
-        let (normal, over_m) = (blocks[element].planes.iter())
-            .map(|&(normal, offset)| (normal, normal.dot(touch.point2) - offset))
-            .filter(|&(_, over_m)| over_m > -TOUCH_M)
+        // The touch lies on or under every face, so the nearest is the one it is least under.
+        let facing = (blocks[element].planes.iter())
+            .filter(|(normal, _)| normal.dot(heading) < 0.0)
+            .map(|&(normal, offset)| (normal, normal.dot(touch.point2) - offset));
+        let nearest = (facing.clone())
+            .map(|(_, over_m)| over_m)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let (normal, over_m) = facing
+            .filter(|&(_, over_m)| over_m > nearest - TOUCH_M)
             .min_by(|(a, _), (b, _)| a.dot(heading).total_cmp(&b.dot(heading)))
-            .expect("a block is touched on its surface");
+            .expect("a closed solid has a face toward any heading");
         let at = touch.point2 - normal * over_m;
         let component = kind.asset.elements[element].component;
         let face_m2 = (kind.asset.elements.iter().zip(blocks))
