@@ -339,6 +339,21 @@ fn an_impact_delay_is_flight_time_from_contact() {
     );
 }
 
+/// The game's damage model: a round whose fuze runs is kept past everything solid and bursts there,
+/// since the burst's fields reach back. Mutant: a flight ended by the bounds alone loses its burst.
+/// Fixture: ground to 4 m from the centre, and the slab inside it.
+#[test]
+fn a_running_fuze_bursts_beyond_everything_solid() {
+    let mut app = slab_of("Wood");
+    app.insert_resource(crate::map::tests::fixture_manifest(4.0, -1024.0, 2048.0));
+    listen(&mut app);
+    let shell = shot(&mut app, ORIGIN, Vec3::NEG_Z * SPEED, impact(DELAY_S));
+    advance(&mut app);
+    let bursts = &app.world().resource::<Heard>().bursts;
+    assert!(matches!(bursts[..], [(at, _)] if at.z < -4.0), "{bursts:?}");
+    assert!(app.world().get_entity(shell).is_err(), "its nose is let go");
+}
+
 /// The game's damage model: the exact free-flight apex is a transient state, never a skipped
 /// step that repeats the old upward velocity forever. An armed count spends the stationary
 /// tick too. FIXTURE DATA: the upward velocity cancelled by one manual gravity step.

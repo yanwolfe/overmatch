@@ -449,6 +449,11 @@ impl Replica {
 
 /// The game's damage model: replicas sample fire and server outcomes at the hulls' cursor.
 /// A late outcome is applied on this pass, with no collision query or waiting state.
+///
+/// The authority lets a flight go untold once nothing solid lies ahead of it, so a copy flies on over
+/// what is only drawn beyond the edge and ends here by itself, once everything solid is above it.
+/// An outcome later than that draws nothing: a round that landed is this deep only when word of it
+/// is late by the whole fall from the ground to the floor.
 pub(crate) fn present(
     mut shells: Query<(
         Entity,
@@ -461,9 +466,11 @@ pub(crate) fn present(
     clock: Res<PathClock>,
     fixed: Res<Time<Fixed>>,
     outcomes: Option<Res<super::SanctionedShots>>,
+    map: Res<crate::map::MapManifest>,
     mut trace: Option<ResMut<crate::shot_trace::ShotTrace>>,
     mut commands: Commands,
 ) {
+    let solids = map.solid_bounds();
     'shells: for (entity, mut projectile, mut transform, mut path, mut marks, shot) in &mut shells {
         let projectile = &mut *projectile;
         let drag = projectile.flying.drag_k;
@@ -585,6 +592,8 @@ pub(crate) fn present(
                 }
                 warn!(shot = ?shot.map(|shot| shot.0), seq = replica.drawn, "client: a public path never arrived");
             }
+            commands.entity(entity).despawn();
+        } else if solids.above(at, velocity) {
             commands.entity(entity).despawn();
         }
     }
@@ -770,6 +779,7 @@ pub(super) mod tests {
             .init_resource::<PathClock>()
             .init_resource::<SanctionedShots>()
             .init_resource::<Drawn>()
+            .insert_resource(crate::map::tests::fixture_manifest(4096.0, -1024.0, 2048.0))
             .add_observer(drawn)
             .add_systems(Update, present);
         let mut projectile = super::super::march_tests::fixture_round(FIXTURE_88, Vec3::Z * 800.0);
@@ -912,33 +922,34 @@ pub(super) mod tests {
         assert!(!path.points.contains(&strike), "{:?}", path.points);
     }
 
-    /// The game's damage model: even a cosmetic path below the world waits for a server end.
-    /// A late outcome must still have a consumer; the replica cannot retire on its free flight.
+    /// The game's damage model: nobody tells a copy that the authority let its flight go. It flies on
+    /// past the edge, a tracer over the land drawn there, and ends by itself once everything solid is
+    /// above it. Mutants: the authority's own rule, which ends a tracer in the air at the edge; a copy
+    /// that waits to be told.
     #[test]
-    fn a_late_server_end_keeps_its_consumer_below_the_world() {
+    fn an_untold_copy_flies_past_the_edge_and_ends_under_everything_solid() {
         let (mut app, entity) = replica_app();
-        app.world_mut()
-            .get_mut::<Projectile>(entity)
-            .unwrap()
-            .replica = Some(Replica::born(
-            100,
-            default(),
-            Vec3::Y
-                * (crate::map::tests::fixture_manifest(8.0, 0.0, 10.0)
-                    .play_area
-                    .floor_m()
-                    - 1.0),
-            Vec3::NEG_Y,
-        ));
-        app.update();
-        assert!(app.world().get_entity(entity).is_ok());
-        let mut end = super::super::path_fixture(shot(), 105);
-        end.stopped = true;
-        app.world_mut()
-            .resource_mut::<SanctionedShots>()
-            .insert(end);
-        app.update();
-        assert!(app.world().get_entity(entity).is_err());
+        let manifest = crate::map::tests::fixture_manifest(8.0, 0.0, 10.0);
+        let floor = manifest.play_area.floor_m();
+        app.insert_resource(manifest);
+        // Fixture: level fire, 130 m out and 0.1 m down by the cursor.
+        for (birth, drawn) in [(floor + 1.0, true), (floor, false)] {
+            app.world_mut()
+                .get_mut::<Projectile>(entity)
+                .unwrap()
+                .replica = Some(Replica::born(
+                100,
+                default(),
+                Vec3::Y * birth,
+                Vec3::X * 800.0,
+            ));
+            app.update();
+            assert_eq!(
+                app.world().get_entity(entity).is_ok(),
+                drawn,
+                "from {birth} m"
+            );
+        }
     }
 
     /// The game's damage model: a copy that has stopped waits for the outcome ahead of its stop, and
