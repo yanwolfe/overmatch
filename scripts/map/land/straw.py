@@ -81,8 +81,10 @@ def grow(drawing, grid, ground, standing, sizes, painted, strips, sedge):
     tone *= 1 - rules.shade.tall * np.minimum(tall / rules.shade.tall_from, 1)
     tone *= 1 - rules.shade.short * np.minimum(short / rules.shade.short_from, 1)
     tone *= rules.mean_tone / np.average(tone, weights=spots.grass)
-    # A bare slope dries and soaks as the mat beside it does.
-    tone[(spots.grass == 0) & (painted["slope"] == 0)] = 1
+    # A bare slope dries and soaks as the mat beside it does, but a road or a yard's way is no mat: the mat's tone
+    # on it is a shadow of nothing.
+    matted, bare = spots.grass + painted["slope"], painted["road"] + painted["yard"]
+    tone = 1 + (tone - 1) * matted / np.maximum(matted + bare, 1e-6)
     # The picture can say no brighter tone. The driest spots of a sound drawing may pass it, so they are
     # held and counted, not refused.
     held = (tone > TONE_MOST).sum()

@@ -11,7 +11,7 @@
   "scripts/map/land/plane.py": "fd6e5ed909daabc608401074564d21424c64e303905ca86844fec95b8ebaaf64",
   "scripts/map/land/props.py": "3abdc79eb156802f89d1ce08498289b199d33d122c7c36a7d3a73de7980041d1",
   "scripts/map/land/room.py": "c6ce5d5914e09b44eff183344b4104c8edbce96f632190382a5dab04bec74c82",
-  "scripts/map/land/straw.py": "474af5b735721ec589022b175687d9ba09c220817048c9eda1e65fe6dc1c8fab",
+  "scripts/map/land/straw.py": "438c80da1a91825896a7efcb62e4165307f00a44a2d89b8502ed5fccf08fda71",
   "scripts/map/land/yards.py": "57df857912e0f914938f1332028f7e1d0478494d6eebe83fbed3c6315898e5c2",
   "scripts/prop/ron.py": "a2c635603ea4e9b8f64da157e8af7916965205e96b9d0ed2d5a2436caea421be"
  },
@@ -100,7 +100,7 @@
   "derived/map_ui.png": "b605dab4a888420766b93279c739861c892ebf4a101395658222f27cab057904",
   "terrain_masks.png": "fa1b64c038d87fd70483878d1a541b31b4d29c891a5209cf94b3762ecb654cee",
   "derived/ploughing.png": "8ec3870d7f2c51bc1f4dbd058bb6ebf9b555d833ced8b9bd5d5b2a0403d9a58d",
-  "derived/terrain_straw.png": "cd3d902a810e4a7006b3781d8fa00e59ec018ecc0f85303b23689e9d5b56bac0",
+  "derived/terrain_straw.png": "b09dafe8e4176ecc11c750baccea3c21a93df7ae28ddac8f2eaca043f00e761c",
   "level.json": "c11ba7ef373312d91e9c9472175d278297637c9697d907910eff64ea254580a9",
   "prototypes.ron": "02c95c28fa4eb77d1927360d524eb260416e586a2d3e1edf249978a9884b943c",
   "derived/straw.ron": "e45425d183c11a853da07473367bb148a50b1adc85a2ba0e0cb9102fc22a2f15",
