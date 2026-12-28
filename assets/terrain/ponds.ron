@@ -6,7 +6,7 @@
     ripple: (
         slope: (0.012, Taste("pond: a breath of wind; the water's slope, root mean square, 0.7 degrees")),
         waves_m: ((0.2, 0.6), Taste("pond: ripples; the shortest by eye, and the longest, which is DERIVED: what a wind of 5 m/s raises over 200 m of open water, by how waves grow with that length, so it holds for ponds of about that size")),
-        crest_m: (4.0, Taste("pond: ripples; how far a crest runs before it lies half a wave out of line")),
+        crest_m: (1.5, Taste("pond: ripples; how far a crest runs before it lies half a wave out of line; short, as crests straight over many waves cross in a regular net")),
         patch_m: (30.0, Taste("pond: calm places and ruffled ones; across one of each")),
         patchy: (0.8, Taste("pond: calm places and ruffled ones; the share of the slope they lose and gain")),
     ),
