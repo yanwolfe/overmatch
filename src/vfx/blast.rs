@@ -132,7 +132,7 @@ fn gravity_mps2() -> f32 {
 pub(super) struct Contact {
     pub(super) at: Vec3,
     pub(super) normal: Vec3,
-    /// The round's velocity as it arrives, m/s, and its energy, J.
+    /// The round's velocity as it arrives, m/s, never zero, and its energy, J.
     pub(super) arriving: Vec3,
     pub(super) arriving_j: f32,
     /// The blast of the burst it sets off on the spot, J; 0 for none.
@@ -147,7 +147,8 @@ impl Contact {
     fn push(&self) -> (f32, f32, Vec3) {
         let own = look().earth.own_share * self.arriving_j;
         let push = own + self.blast_j;
-        let onward = (self.arriving.normalize_or_zero()).reject_from_normalized(self.normal);
+        let flies = Dir3::new(self.arriving).expect("only a round that moves meets the ground");
+        let onward = flies.reject_from_normalized(self.normal);
         let way = (self.normal + onward * (own / push)).normalize();
         (self.blast_j / push, size_of(push), way)
     }
