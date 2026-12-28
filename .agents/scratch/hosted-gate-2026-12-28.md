@@ -18,13 +18,15 @@ Every slot is taken: jobs wait 2 to 10 minutes to start, and the last job, `chec
 
 | Cut | Number | State |
 |---|---|---|
-| The lock that ran whole-app tests one at a time goes | 15 min 13 s to 8 min 57 s, all 3,284 pass (M) | Branch `park/gate-lock`; not reviewed, memory with more test threads still to read |
-| Tests built without thin-local LTO and line tables | Test build 544 to 383 s, peak 13.5 to 11.0 GB; running 537 to 599 s (M, our crate only) | Run `gate-c2` compares the whole `edit` profile, so CI and the Mac would share one |
+| The lock that ran whole-app tests one at a time goes | 15 min 13 s to 8 min 57 s, all 3,284 pass (M) | Branch `park/gate-lock`; not reviewed. With 4 test threads the test program holds 6.2 GB at most, the machine 7.5 (M). **Not known: with 10 threads, as on the Mac**, where the lock may have kept memory down |
+| Tests built without thin-local LTO and line tables | Test build 544 to 383 s, peak 13.5 to 11.0 GB; running 537 to 599 s (M, our crate only) | **`edit` holds**, run `gate-c2`, one machine (M): test build 361 s and 11.0 GB, against 352 s and 11.0 GB with only our crate changed; running 552 s against 511; all 3,284 pass. So CI and the Mac can share one profile, with `CARGO_PROFILE_EDIT_DEBUG=0`. The dependencies build once more, 20 min cold, then come from the cache |
 | The tool tests, and the library they link, move to the clippy job | 7 min off the tests job (D) | To do, after the profile is chosen: one cache family, saved by one job |
 | `assets.yml` compiles the test build again for `bake::`, which `ci.yml` runs on the same push | 9 to 11 min of a machine (M) | Branch `park/gate-doubles`, after the release cut |
 | `field-casts.yml` does the same on its Linux leg | One slot for each push that touches ballistics | Same branch |
 
-**The running, after the lock:** the sum over tests is 2,048 s of thread time, 1,530 s of processor time (M). Eleven tests take 639 s. The last four minutes use 60 % of the machine: network tests sleep a real millisecond a server tick, one test after another, and five crash-report tests wait for a child. 32 million thread switches. Run `gate-c1` measures the systems of a whole-app test run in turn on one thread, and 6 and 8 test threads.
+**The running, after the lock:** the sum over tests is 2,048 s of thread time, 1,530 s of processor time (M). Eleven tests take 639 s. The last four minutes use 60 % of the machine: network tests sleep a real millisecond a server tick, one test after another, and five crash-report tests wait for a child. 32 million thread switches. **Still open:** the systems of a whole-app test in turn on one thread, and 6 and 8 test threads. Run `gate-c1` was to measure them and says nothing: the test program was copied out of `target/`, where it no longer finds `assets/`, and 896 tests failed. Next time run it in place or set `BEVY_ASSET_ROOT`.
+
+**With the lock, the profile and the tool tests' move, the tests job is about 17 minutes** (D: 1 of setup, 6 of building, 9 to 10 of running).
 
 ## Splitting the crate: the numbers so far
 
