@@ -44,7 +44,7 @@ POINTS = 1 << 18
 #: (MEASURED).
 STEP = (0.7548776662466927, 0.5698402909980532)
 #: The coverage from which a sample is kept, and the level from which on a texel holds a share: 16 of level
-#: 0's a side. Why these is in their labels, which `main` writes; the second was judged on pictures.
+#: 0's a side. `main` writes the reasons as the labels beside them; the second was judged on pictures.
 CUTOFF, FAR_LEVEL = 0.5, 4
 #: How far a spray's share may lie off level 0's, as a share of it. Resolution: half of what the test
 #: of the shipped pictures lets pass.

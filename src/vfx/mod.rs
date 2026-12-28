@@ -290,7 +290,8 @@ pub(crate) mod gpu_layout_tests {
             "glam::Vec2" => "vec2<f32>",
             "glam::Vec3" => "vec3<f32>",
             "glam::Vec4" => LANE_WGSL,
-            // A block of a block has one name on both sides. A type to be told here yet has none in WGSL.
+            // A block of a block has one name on both sides. Any other type's name is none of WGSL's, so the
+            // two sides then differ, and the type wants an arm here.
             _ => rust.type_path_table().short_path(),
         }
         .to_owned()

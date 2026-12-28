@@ -173,10 +173,15 @@ impl GroundFromAfar {
 }
 
 /// How much of ground of print weights `weights` grows straw, 0..=1, from the material's own lanes.
-/// `terrain_blend.wesl`'s `pattern_share` is this law, on what shows of the packs.
 pub(crate) fn grown(params: &TerrainBlendParams, weights: Vec4) -> f32 {
+    pattern_share(params, weights.dot(params.tufted))
+}
+
+/// How far a pattern shows, 0..=1, on ground of which the packs that wear it are the share `worn`:
+/// `terrain_blend.wesl`'s `pattern_share`, there of what shows of the packs.
+fn pattern_share(params: &TerrainBlendParams, worn: f32) -> f32 {
     let [start, whole] = params.pattern.xy().to_array();
-    let along = ((weights.dot(params.tufted) - start) / (whole - start)).clamp(0.0, 1.0);
+    let along = ((worn - start) / (whole - start)).clamp(0.0, 1.0);
     along * along * (3.0 - 2.0 * along)
 }
 

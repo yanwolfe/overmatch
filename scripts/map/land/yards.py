@@ -102,6 +102,7 @@ def lay_out(drawing, grid, standing, sizes):
             _, first, *rest = house.way(there, house.door(other.at))
             ways += [other.way(first, there), [first, *rest]]
     for one in standing.props:
+        # No way leads to a well on a map with no house.
         if houses and one.kind in rules.goes_to:
             _, *place, _ = covers(sizes[one.kind], one)
             house = min(houses, key=lambda one: math.dist(one.at, place))

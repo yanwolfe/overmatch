@@ -274,7 +274,6 @@ on the shipped composition.
 - The exposure is the sky file's (§3.1), as the views that carry the fog are drawn at it.
 - Bevy does not scale the fog's base colour by exposure (`render/fog.rs:70-110`), so the fog system
   multiplies once.
-- DERIVED for today's rows: (0.51, 0.39, 0.25) linear.
 
 **Toward the sun: one unshadowed scattering law for sky and fog (L2b).**
 - The sky's glow moves from azimuth-only (`sky::Dome::radiance`) onto a 3-D forward lobe,
@@ -294,8 +293,8 @@ on the shipped composition.
     `vendor/bevy_pbr-0.20.1-overmatch/src/render/pbr_functions.wesl`: Bevy 0.20.1 still multiplies
     scattering by the receiver's shadow. This planned patch removes compute; it is not present
     in the current fork inventory.
-- Without the lobe, the horizon toward the sun is about 11 % brighter than the fog under it
-  (DERIVED from today's rows: 0.4·haze + 0.6·glow against haze).
+- Without the lobe, the horizon toward the sun is brighter than the fog under it wherever a sky's glow
+  is brighter than its haze.
 - Witnesses:
   - a CPU test pins the shared coefficients (invariant: the fog's horizon colour equals the drawn
     sky's horizon radiance at three azimuths; relied on by the outland's rim and the clouds);

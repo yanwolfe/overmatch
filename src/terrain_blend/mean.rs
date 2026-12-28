@@ -10,9 +10,9 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use super::look::GroundLook;
-use super::{TerrainBlendParams, set_look, set_weather, soil_from_afar};
+use super::{TerrainBlendParams, pattern_share, set_look, set_weather, soil_from_afar};
 use crate::assets::require_text;
-use crate::checked::Share;
+use crate::checked::{Amount, Share};
 use crate::map::{DRAW_AGAIN, derived_asset};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::sky::GroundWeather;
@@ -28,6 +28,8 @@ const ROUNDED: f32 = 1e-3;
 struct Cover {
     /// In slot order.
     shares: Sourced<[Share; 4]>,
+    /// The mean of the straw picture's tone on each.
+    tones: Sourced<[Amount; 4]>,
 }
 
 impl Cover {
@@ -44,8 +46,8 @@ impl Cover {
 }
 
 /// The mean linear albedo of the played map's ground, under the asset root `root`, as `weather` leaves it:
-/// each of its grounds by how much of the map it covers, as damp as it lies, with the last snow on it. What stands on
-/// the ground is not in it.
+/// each of its grounds by how much of the map it covers, in the straw picture's tone and as damp as it lies, with
+/// the last snow on it. What stands on the ground is not in it.
 pub(crate) fn albedo(root: &Path, weather: GroundWeather) -> Vec3 {
     let path = root.join(derived_asset("grounds.ron"));
     let cover = Cover::parse(
@@ -56,15 +58,19 @@ pub(crate) fn albedo(root: &Path, weather: GroundWeather) -> Vec3 {
     let mut params = TerrainBlendParams::default();
     set_look(&mut params, surface(), &GroundLook::shipped());
     set_weather(&mut params, surface(), weather);
-    (Vec4::AXES.into_iter().zip(cover.shares.0))
-        .map(|(ground, share)| {
-            let snow = snow_from_afar(&params, ground);
-            soil_from_afar(&params, ground).lerp(params.snow.truncate(), snow) * share.0
-        })
-        .sum()
+    (Vec4::AXES
+        .into_iter()
+        .zip(cover.shares.0)
+        .zip(cover.tones.0))
+    .map(|((ground, share), tone)| {
+        let snow = snow_from_afar(&params, ground);
+        let toned = 1.0 + pattern_share(&params, ground.dot(params.toned)) * (tone.0 - 1.0);
+        (soil_from_afar(&params, ground) * toned).lerp(params.snow.truncate(), snow) * share.0
+    })
+    .sum()
 }
 
-/// How far a patch of noise spreads about its mean: `terrain_blend.wesl`'s `PATCH_VARIANCE`.
+/// How far a patch of noise spreads about its mean: `terrain_blend.wesl`'s `PATCH_VARIANCE`, DERIVED there.
 const PATCH_VARIANCE: f32 = 0.184;
 
 /// The share of level ground of print weights `weights` under the last snow, where nothing has passed:

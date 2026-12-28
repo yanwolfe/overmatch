@@ -68,7 +68,7 @@ struct Growing {
     at: vec3<f32>,
     // Rise over run, to the east and to the south.
     climb: vec2<f32>,
-    // The picture's, 1 its mean ground's.
+    // The picture's; 1 leaves the ground in its pack's own colour.
     tone: f32,
     // The way the straw lies, a unit vector of world XZ.
     lay: vec2<f32>,
@@ -78,7 +78,8 @@ struct Growing {
     rank: f32,
 }
 
-// The tone of the ground that the picture's blue, `stored`, says: 1 is its mean ground's, 128 of its 255 steps.
+// The tone of the ground that the picture's blue, `stored`, says: 1, 128 of its 255 steps, leaves the ground in its
+// pack's own colour.
 fn picture_tone(stored: f32) -> f32 {
     return stored * 255.0 / 128.0;
 }
@@ -135,7 +136,7 @@ fn hidden(straw: StrawLanes, thick: f32, height: f32, along: f32) -> f32 {
     return 1.0 - exp(-thick * straw.strip.z * height * along);
 }
 
-// The albedo of a strip on ground of `tone`, the picture's (1 is its mean ground's), `lot` its chance, 0..1.
+// The albedo of a strip on ground of `tone`, the picture's, `lot` its chance, 0..1.
 fn strip_albedo(straw: StrawLanes, tone: f32, lot: f32) -> vec3<f32> {
     let paleness = saturate(
         straw.dry.w + straw.bleached.w * tone + straw.chance.x * (lot - 0.5));

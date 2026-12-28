@@ -158,7 +158,8 @@
                     picture's own bricks', (0.428, 0.154, 0.073) (`skin_linear_rgb` in crumbs.ron). MEASURED:
                     the reflectance of the brick V7, dry-pressed \"McGarvie Red\", in Climate 2018, 6(3), 56,
                     Table 14: 25.2 % at 630 to 690 nm and 13.5 % at 520 to 600 nm, by a spectrophotometer with
-                    an integrating sphere; the blue, 8 % at 450 to 500 nm, read off its Figure 8")),
+                    an integrating sphere; the blue, 8 % at 450 to 500 nm, read off its Figure 8. It lies on the picture's mortar too,
+                    which turns from tan to grey; `mortar_linear` in fracture.ron follows it")),
             )),
             maps: "constructions/brick_wall_006/brick_wall_006",
             metres_per_repeat: (3.0, Measured("Poly Haven brick_wall_006 `dimensions: [3000, 3000]` mm")),
