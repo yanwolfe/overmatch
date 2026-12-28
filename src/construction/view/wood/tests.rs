@@ -576,7 +576,7 @@ fn a_forked_section_is_cut_prong_by_prong() {
     let across = Vec4::new(0.0, 1.0, 0.0, -1.5);
     for (plane, parts, m2) in [(across, 1, 4.0), (-across, 2, 1.0)] {
         let walls: Vec<Wall> = (within(section.clone(), &[plane]).into_iter())
-            .flat_map(|section| section.walls([0, 1]))
+            .flat_map(|section| section.walls([Some(0), Some(1)]))
             .collect();
         let mut drawn = 0.0;
         for wall in &walls {
