@@ -178,8 +178,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
             pbr_input.material.base_color.a);
         pbr_input.N = pbr_input.world_normal;
         if timber {
+            // A bare face's v, along which the wood rises, runs back along `across`.
             let across = cross(pbr_input.world_normal, in.world_tangent.xyz) * in.world_tangent.w;
-            pbr_input.N = normalize(pbr_input.world_normal - split.slope * across);
+            pbr_input.N = normalize(pbr_input.world_normal + split.slope * across);
         }
         pbr_input.diffuse_occlusion = vec3(1.0);
         pbr_input.material.perceptual_roughness = surface.wood_roughness;

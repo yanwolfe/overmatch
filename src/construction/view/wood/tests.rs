@@ -21,7 +21,7 @@ pub(in crate::construction::view) const DRAWN: [[Vec3; 2]; 5] = [
 /// and a bough out of the upper one's side; and its dressing file, whose bark stands off the solid all
 /// round ([`DRAWN`]), open at each limb's foot and tip, with one kite on the bough.
 fn authored() -> (ConstructionKind, String) {
-    authored_in(0.0, "broadleaf_root_plate")
+    authored_in(0.0, "dug_in_mud")
 }
 
 /// Fixture: that tree with its foot at height `foot`, m, held to the ground by `hold`.
@@ -167,8 +167,7 @@ pub(in crate::construction::view) fn tear_m(kind: &ConstructionKind) -> f32 {
     let Held::Cut(cells) = &limbs.wood.near[0].held else {
         panic!("a solid trunk");
     };
-    let tear = cells.bends[0].tear.expect("wood that tears");
-    tear.amplitude_m
+    cells.bends[0].tear.amplitude_m
 }
 
 /// THE PIECES OF A TREE ARE THE TREE, CUT: however it breaks, its pieces share out its bark, laid as it
@@ -296,10 +295,11 @@ fn a_trunk_broken_across_its_grain_ends_in_splinters() {
     }
 }
 
-/// A TREE TORN OUT OF THE GROUND SHOWS BROKEN ROOTS, A POLE THE FOOT IT WAS SAWN TO: what a root plate holds
-/// ends in a tear that stays under the ground and is closed by bare wood; what soil holds ends flat, as it
-/// is drawn. Mutants: the flat end kept, the tear left open, one that reaches above the ground, a dug-in
-/// foot torn.
+/// A TREE TORN OUT OF THE GROUND SHOWS BROKEN ROOTS, A POLE THE FOOT IT WAS SAWN TO, AND A STUMP THAT STAYED
+/// IN IT ITS WHOLE FOOT: what a root plate holds ends in a tear that stays under the ground and is closed by
+/// bare wood; what soil holds, and what still stands, ends flat, as it is drawn. A player sees the last on a
+/// slope, where the tear would show in the air. Mutants: the flat end kept, the tear left open, one that
+/// reaches above the ground, a dug-in foot torn, a stump on its own tear, that tear drawn inside a stump.
 #[test]
 fn a_rooted_trunk_ends_in_broken_roots() {
     // Fixture: shallower than two tears of the shipped wood, so that the depth is what holds this one.
@@ -308,31 +308,36 @@ fn a_rooted_trunk_ends_in_broken_roots() {
         let (mut kind, text) = authored_in(FOOT_M, hold);
         kind.dressing =
             Dressing::resolve(&text, &kind.asset, &kind.layout).expect("a sound dressing");
-        let mesh = piece_mesh(&kind, &[0, 1], Vec3::ZERO);
-        let lanes = packs(&mesh, 0);
-        let Some(Indices::U32(indices)) = mesh.indices() else {
-            panic!("u32 indices");
-        };
-        let (mut open, mut low, mut high) = (Vec3::ZERO, f32::INFINITY, f32::NEG_INFINITY);
-        for (corners, face) in triangles(&mesh).iter().zip(indices.as_chunks::<3>().0) {
-            let [a, b, c] = *corners;
-            open += (b - a).cross(c - a) / 2.0;
-            // The bare wood of the lower length's other end lies a tear about 2 m up.
-            if lanes[face[0] as usize] != BARK_LANE && a.y < 1.0 {
-                low = low.min(a.y.min(b.y).min(c.y));
-                high = high.max(a.y.max(b.y).max(c.y));
+        let mut stump = Shape::intact(&kind.layout);
+        stump.fate[2..].fill(Fate::Fallen);
+        for (what, mesh, torn) in [
+            ("torn out", piece_mesh(&kind, &[0, 1], Vec3::ZERO), torn),
+            (
+                "standing",
+                broken_mesh(&kind, &stump, &mut Sections::default()),
+                false,
+            ),
+        ] {
+            let lanes = packs(&mesh, 0);
+            let Some(Indices::U32(indices)) = mesh.indices() else {
+                panic!("u32 indices");
+            };
+            let (mut open, mut low, mut high) = (Vec3::ZERO, f32::INFINITY, f32::NEG_INFINITY);
+            for (corners, face) in triangles(&mesh).iter().zip(indices.as_chunks::<3>().0) {
+                let [a, b, c] = *corners;
+                open += (b - a).cross(c - a) / 2.0;
+                // The bare wood of the lower length's other end lies a tear about 2 m up.
+                if lanes[face[0] as usize] != BARK_LANE && a.y < 1.0 {
+                    low = low.min(a.y.min(b.y).min(c.y));
+                    high = high.max(a.y.max(b.y).max(c.y));
+                }
             }
+            let foot = format!("{hold}, {what}: its foot runs from {low} to {high} m");
+            assert!(open.length() < 1e-3, "{hold}, {what}: open by {open} m²");
+            assert!(low > FOOT_M - 1e-4 && high < 1e-4, "{foot}");
+            assert_eq!(high - low > -FOOT_M / 2.0, torn, "{foot}");
+            assert!(torn || low < FOOT_M + 1e-4, "{foot}");
         }
-        assert!(open.length() < 1e-3, "{hold}: open by {open} m²");
-        assert!(
-            low > FOOT_M - 1e-4 && high < 1e-4,
-            "{hold}: its foot runs from {low} to {high} m"
-        );
-        assert_eq!(
-            high - low > -FOOT_M / 2.0,
-            torn,
-            "{hold}: its foot runs from {low} to {high} m"
-        );
     }
 }
 
@@ -474,6 +479,32 @@ fn wood_the_construction_does_not_hold_is_refused() {
     kind.layout.joints.clear();
     let error = resolve(&kind, &text);
     assert!(error.contains("no joint holds its length 0"), "{error}");
+    let (rooted, text) = authored_in(0.0, "broadleaf_root_plate");
+    let error = resolve(&rooted, &text);
+    let words = "\"trunk\": held: it roots and its wood ends on the ground";
+    assert!(error.contains(words), "{error}");
+}
+
+/// A CHUNK THAT ONLY HOLDS THIN LIMBS SHOWS NO HOLE: a fence shot through its web wears no material of its
+/// own for a hole nothing draws. Mutant: a table for every chunk with a hole. Fixture: the stem, all its
+/// limbs hung from one chunk.
+#[test]
+fn a_chunk_that_draws_no_wood_shows_no_hole() {
+    let mut kind = stem();
+    let Crown::Limbs(limbs) = &mut kind.dressing.crown else {
+        panic!("a tree");
+    };
+    for limb in &mut limbs.wood.near {
+        limb.held = Held::Hung(0);
+    }
+    let mut holes = vec![Vec::new(); kind.layout.chunks.len()];
+    holes[0] = vec![Hole {
+        from: [-250, 0, 0],
+        to: [250, 0, 0],
+        radius: 60,
+    }];
+    let whole = Shape::intact(&kind.layout);
+    assert_eq!(hole_table(&kind, &whole, &holes), None);
 }
 
 /// A HOLE IN A TREE OPENS IN ITS BARK, WHICH STANDS OFF THE HULL THE ROUND WAS CUT IN: a channel's end
@@ -576,7 +607,7 @@ fn a_forked_section_is_cut_prong_by_prong() {
     let across = Vec4::new(0.0, 1.0, 0.0, -1.5);
     for (plane, parts, m2) in [(across, 1, 4.0), (-across, 2, 1.0)] {
         let walls: Vec<Wall> = (within(section.clone(), &[plane]).into_iter())
-            .flat_map(|section| section.walls([Some(0), Some(1)]))
+            .flat_map(|section| section.walls([0, 1]))
             .collect();
         let mut drawn = 0.0;
         for wall in &walls {

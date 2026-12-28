@@ -11,8 +11,10 @@
 //! **Broken**, from its first swapped element on, it and each piece of it draw what their chunks hold of
 //! the near one ([`Wood::part`]), at every distance, so the bark, the limbs and the twigs a player saw
 //! stay where they were and are cut where the tree broke. A crack is dark where it meets the bark. A
-//! hole, cut in its chunk's hull, opens in the bark ([`through_bark`]). Bare wood, in a hole as where
-//! the tree broke, is the kind's own, freshly split (`construction_wood.wesl`).
+//! hole, cut in its chunk's hull, opens in the bark ([`through_bark`]); one through a chunk that only
+//! holds thin limbs, as a fence's web does, is not drawn, since its wall would stand in the air between
+//! them. Bare wood, in a hole as where the tree broke, is the kind's own, freshly split
+//! (`construction_wood.wesl`).
 //!
 //! # The cut
 //!
@@ -22,15 +24,16 @@
 //! chunk beneath it. Between two cells of a length it is the plane their solids meet on, long along the
 //! grain. Between two lengths, across the grain, the drawn wood tears instead, bark and all ([`Bend`]),
 //! so a chunk's splinters reach past the end of its solid. Under the ground a tree's trunk is torn the same
-//! way, as its roots break when it comes out; what a tear leaves below it is no chunk's. A chunk draws
-//! ([`Cut`]):
+//! way, as its roots break when it comes out. What that tear leaves below it is the ground's, drawn while a
+//! chunk stands over it: on a slope a stump's foot shows down to where the ground is lowest, and the tear
+//! may lie above that. A chunk draws ([`Cut`]):
 //!
 //! - **its skin**: its share of the limb's drawn triangles, cut where they cross from cell to cell,
 //!   each new corner between its edge's two in all it holds;
 //! - **its lids**: bare wood over the limb's open rims (its foot in its bearer, a tip, the gap left for
 //!   a limb it bears), which is the heel a limb shows when it breaks off;
 //! - **its walls**: the section of the closed limb between two cells, bare wood, drawn by either of its
-//!   two chunks while the other is not drawn with it, and where its roots broke always.
+//!   two chunks, or the ground, while the other is not drawn with it.
 //!
 //! Together they close, so a broken limb shows no inside. Each shell of a limb's bark, a knob's beside
 //! the trunk's it stands in, is closed by itself, and a scrap of bark that bounds no wood stays bark.
@@ -95,16 +98,29 @@ impl Wood {
     }
 
     /// The near wood of those chunks of `kind` that `tags`, per law chunk, gives a hole tag, drawn
-    /// together `offset` back.
+    /// together: about the origin `fallen` of a fallen piece, or, for `None`, where they stand, on the
+    /// roots the ground holds.
     pub(super) fn part(
         &self,
         kind: &ConstructionKind,
         tags: &[Option<f32>],
-        offset: Vec3,
+        fallen: Option<Vec3>,
     ) -> Faces {
         let cut = self.cut(kind);
+        let offset = fallen.unwrap_or(Vec3::ZERO);
+        let chunks = tags.len();
+        let mut tags = tags.to_vec();
+        tags.resize(cut.skins.len(), None);
+        if fallen.is_none() {
+            for wall in &cut.walls {
+                let [ground, over] = wall.chunks;
+                if ground >= chunks && tags[over].is_some() {
+                    tags[ground] = Some(0.0);
+                }
+            }
+        }
         let mut faces = Faces::default();
-        for (skin, tag) in cut.skins.iter().zip(tags) {
+        for (skin, tag) in cut.skins.iter().zip(&tags) {
             if let &Some(tag) = tag {
                 faces.placed(skin, (offset, tag));
             }
@@ -120,12 +136,14 @@ impl Wood {
             .map(|e| ElementLook::of(kind, e))
             .collect();
         for wall in &cut.walls {
-            let (side, (chunk, tag)) = match wall.chunks.map(|c| Some((c?, tags[c?]?))) {
-                [Some(own), None] => (0, own),
-                [None, Some(own)] => (1, own),
+            let (side, tag) = match wall.chunks.map(|c| tags[c]) {
+                [Some(tag), None] => (0, tag),
+                [None, Some(tag)] => (1, tag),
                 _ => continue, // Neither is drawn here, or both are and hide it.
             };
-            let look = &looks[usize::from(kind.layout.element_of[chunk])];
+            // A limb's lengths share one look, and the ground's number lies past every law chunk's.
+            let [one, other] = wall.chunks;
+            let look = &looks[usize::from(kind.layout.element_of[one.min(other)])];
             wall.draw(&mut faces, look, side, (offset, tag));
         }
         faces
@@ -189,17 +207,14 @@ struct Bend {
     plane: Vec4,
     /// The limb's other ones.
     beside: Vec<Vec4>,
-    /// How the wood tears there, `None` where it breaks clean.
-    tear: Option<Field>,
+    /// How the wood tears there.
+    tear: Field,
 }
 
 impl Bend {
     /// The cut there through the wood `pieces`, each its places ([`Field::facets`]).
     fn facets(&self, pieces: impl Iterator<Item = impl Iterator<Item = Vec3>>) -> Vec<Facet> {
-        match &self.tear {
-            Some(tear) => tear.facets(self.plane, &self.beside, pieces),
-            None => vec![Facet::flat(self.plane)],
-        }
+        self.tear.facets(self.plane, &self.beside, pieces)
     }
 
     /// The parts of `wood` before it and those past it: `wood` itself where all of it lies on one side.
@@ -229,16 +244,17 @@ struct Cells {
     bends: Vec<Bend>,
     /// Per length, each of its law chunks and its cell: a function of a point ([`height`]) that is the
     /// highest of the length's where the chunk's site `s` is the nearest, `2 p·Ms − s·Ms` in the cut's
-    /// metric `M`, which counts `1 / stretch²` of a square along the grain. The first is one cell and no
-    /// chunk where the ground keeps the ends of its roots.
-    lengths: Vec<Vec<(Option<usize>, Vec4)>>,
+    /// metric `M`, which counts `1 / stretch²` of a square along the grain. Where the ground keeps the
+    /// ends of its roots, the first is one cell, numbered past the law's chunks by the limb's component.
+    lengths: Vec<Vec<(usize, Vec4)>>,
 }
 
 impl Cells {
     /// Those of the component `limb`, whose elements are its lengths and whose drawn wood reaches down to
     /// `low_m`, cut about `sites` under `stretch`. Refuses a limb that is no component, sites that are not
     /// one in each chunk of each length, in their order, a length with no grain, two that follow each other
-    /// and do not meet, or meet along their grain, and one that roots along it ([`BEND_LEAN_MIN`]).
+    /// and do not meet, or meet along their grain, one that roots along it ([`BEND_LEAN_MIN`]) or ends on
+    /// the ground, and what [`Field::of_limb`] refuses.
     fn resolve(
         (limb, low_m): (&str, f32),
         sites: &[Vec<[f32; 3]>],
@@ -288,13 +304,13 @@ impl Cells {
                     let metric = site + grain * (shrink * grain.dot(site));
                     (2.0 * metric).extend(-site.dot(metric))
                 };
-                Ok((chunks.map(Some).zip(sites.iter().map(cell))).collect::<Vec<_>>())
+                Ok((chunks.zip(sites.iter().map(cell))).collect::<Vec<_>>())
             })
             .collect::<Result<_, String>>()?;
         // Its lengths share one grain and one substance.
         let grain = grain_of(0)?;
         let material = &asset.materials[usize::from(asset.elements[elements[0]].material)];
-        let tear = Field::of_limb(material, grain);
+        let tear = Field::of_limb(material, grain)?;
         let mut planes: Vec<Vec4> = (elements.windows(2).enumerate())
             .map(|(i, pair)| {
                 let element = |c: usize| usize::from(layout.element_of[c]);
@@ -335,18 +351,22 @@ impl Cells {
             }
             None => false,
         };
-        // Halfway down to its end, so that its roots break under the ground and above that end.
-        let half_m = -0.5 * low_m;
-        if let Some(tear) = tear
-            && rooted
-            && half_m > 0.0
-        {
+        if rooted {
+            // Halfway down to its end, so that its roots break under the ground and above that end.
+            let half_m = -0.5 * low_m;
+            if half_m <= 0.0 {
+                return Err(
+                    "it roots and its wood ends on the ground: put `foundation_y_m` under 0 and draw \
+                     the limb down to it"
+                        .into(),
+                );
+            }
             if Vec3::Y.dot(grain).abs() < BEND_LEAN_MIN {
                 return Err("it roots along its grain; stand its first length steeper".into());
             }
-            lengths.insert(0, vec![(None, Vec4::ZERO)]);
+            lengths.insert(0, vec![(layout.blocks.len() + component, Vec4::ZERO)]);
             planes.insert(0, Vec3::Y.extend(half_m));
-            tears.insert(0, Some(tear.held_to(half_m)));
+            tears.insert(0, tear.held_to(half_m));
         }
         let bends = (0..planes.len())
             .map(|i| Bend {
@@ -386,7 +406,7 @@ impl Cells {
             .collect()
     }
 
-    /// Give each chunk its part of the triangle `face`, a convex polygon.
+    /// Give each cell's chunk its part of the triangle `face`, a convex polygon.
     fn deal(&self, face: [Corner; 3], mut give: impl FnMut(usize, &[Corner])) {
         for (i, part) in self.along(face.to_vec(), None) {
             let cells = &self.lengths[i];
@@ -413,8 +433,8 @@ impl Cells {
                 let mine = (near.iter().filter(|&&o| o != k))
                     .map(|&o| cells[o].1 - cells[k].1)
                     .try_fold(part.clone(), Cuttable::under);
-                if let (Some(chunk), Some(mine)) = (cells[k].0, mine) {
-                    give(chunk, &mine);
+                if let Some(mine) = mine {
+                    give(cells[k].0, &mine);
                 }
             }
         }
@@ -570,24 +590,25 @@ impl Cuttable for Vec<Corner> {
 /// The near wood of a kind's solid limbs dealt out to its chunks (module doc).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Cut {
-    /// Per law chunk, its skin and its lids, tagged to read no hole.
+    /// Per law chunk, its skin and its lids, tagged to read no hole; then per component, those of the
+    /// roots the ground holds of it.
     skins: Vec<Faces>,
     walls: Vec<Wall>,
 }
 
 impl Cut {
     fn of(kind: &ConstructionKind, limbs: &[Limb]) -> Self {
-        let mut skins = vec![Faces::default(); kind.layout.blocks.len()];
+        let numbered = kind.layout.blocks.len() + kind.asset.components.len();
+        let mut skins = vec![Faces::default(); numbered];
         let mut walls = Vec::new();
         for limb in limbs {
             let Held::Cut(cells) = &limb.held else {
                 continue; // It goes whole.
             };
-            // A limb's lengths share one grain, run and substance.
-            let first = (cells.lengths.iter().flatten())
-                .find_map(|&(chunk, _)| chunk)
+            // A limb's lengths share one grain, run and substance, and the last is the law's.
+            let &(last, _) = (cells.lengths.last().and_then(|cells| cells.first()))
                 .expect("a solid limb has a chunk");
-            let look = ElementLook::of(kind, usize::from(kind.layout.element_of[first]));
+            let look = ElementLook::of(kind, usize::from(kind.layout.element_of[last]));
             let mut deal = |faces: &Faces, face: [u32; 3]| {
                 let face = face.map(|v| Corner::of(faces, v as usize));
                 cells.deal(face, |c, part| skins[c].convex(part));
@@ -611,7 +632,7 @@ impl Cut {
     /// Every corner chunk `c` draws, construction frame.
     pub(super) fn drawn(&self, c: usize) -> impl Iterator<Item = Vec3> + '_ {
         let skin = &self.skins[c].positions;
-        let walls = (self.walls.iter()).filter(move |wall| wall.chunks.contains(&Some(c)));
+        let walls = (self.walls.iter()).filter(move |wall| wall.chunks.contains(&c));
         (skin.iter().map(|&at| Vec3::from_array(at)))
             .chain(walls.flat_map(|wall| wall.outline.iter().map(|&(at, _)| at)))
     }
@@ -623,9 +644,8 @@ impl Cut {
         a: usize,
         b: usize,
     ) -> impl Iterator<Item = ((Vec3, Vec3), Vec3)> + '_ {
-        let ends = [Some(a), Some(b)];
         (self.walls.iter())
-            .filter(move |wall| wall.chunks == ends || wall.chunks == [ends[1], ends[0]])
+            .filter(move |wall| wall.chunks == [a, b] || wall.chunks == [b, a])
             .flat_map(|wall| {
                 let next = wall.outline.iter().cycle().skip(1);
                 wall.outline.iter().zip(next)
@@ -642,8 +662,8 @@ type Outline = Vec<(Vec3, Option<Vec3>)>;
 /// The wood between two chunks, bared where one stands without the other.
 #[derive(Debug, Clone, PartialEq)]
 struct Wall {
-    /// `None` for the ground, under the first of a tree's lengths.
-    chunks: [Option<usize>; 2],
+    /// The ground's number comes first ([`Cells::lengths`]).
+    chunks: [usize; 2],
     /// Unit, from the first chunk to the second.
     normal: Vec3,
     /// Counter-clockwise about `normal`.
@@ -843,7 +863,7 @@ impl Section {
     }
 
     /// The walls it makes between `chunks`, the first under its plane.
-    fn walls(self, chunks: [Option<usize>; 2]) -> impl Iterator<Item = Wall> {
+    fn walls(self, chunks: [usize; 2]) -> impl Iterator<Item = Wall> {
         let normal = self.normal;
         self.loops.into_iter().filter_map(move |outline| {
             let next = |k: usize| outline[(k + 1) % outline.len()].0;

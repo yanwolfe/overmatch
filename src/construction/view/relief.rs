@@ -472,18 +472,20 @@ impl Field {
     }
 
     /// How a limb of `material` drawn in its own bark, its fibres along unit `grain`, tears between two
-    /// of its lengths; `None` where its visual tears nothing, so it breaks clean.
-    pub(super) fn of_limb(material: &str, grain: Vec3) -> Option<Self> {
+    /// of its lengths. Refuses a material whose visual states no tear.
+    pub(super) fn of_limb(material: &str, grain: Vec3) -> Result<Self, String> {
         let registry = crate::substances::SubstanceRegistry::shipped_static();
         let visual = (registry.visual(material)).expect(
             "a kind drawn in limbs was admitted by its substances' lanes, so by their visuals",
         );
-        match RELIEFS.get_key_value(visual)? {
-            (visual, Relief::Torn { tear, splinter_m }) => {
+        match RELIEFS.get_key_value(visual) {
+            Some((visual, Relief::Torn { tear, splinter_m })) => {
                 let member = (tear.0, splinter_m.0);
-                Some(Self::torn(visual, grain, member, CUT_REACH))
+                Ok(Self::torn(visual, grain, member, CUT_REACH))
             }
-            (_, Relief::Rough { .. }) => None,
+            Some((_, Relief::Rough { .. })) | None => Err(format!(
+                "{FILE}: {visual}: author a Torn relief; {material:?} wears it, and a limb of it tears"
+            )),
         }
     }
 
@@ -530,7 +532,7 @@ impl Field {
             across: [u, v],
         } = self.form
         else {
-            return vec![Facet::flat(plane)]; // A rough relief moves matter and leaves the cut.
+            panic!("a limb is cut by the tear `Field::of_limb` admitted");
         };
         let lean = plane.truncate().dot(grain);
         // How far along the grain `p` lies past the plane.

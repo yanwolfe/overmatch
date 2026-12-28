@@ -985,12 +985,12 @@ impl Limbs {
     }
 
     /// What `kind`, whose limbs these are, draws of the law chunks `tags` gives a hole tag, one entry a
-    /// chunk, drawn together `offset` back: their wood ([`Wood::part`]) and the kites that grow from
-    /// them.
-    fn felled(&self, kind: &ConstructionKind, tags: &[Option<f32>], offset: Vec3) -> Mesh {
-        let mut faces = self.wood.part(kind, tags, offset);
+    /// chunk, about the origin `fallen` of a fallen piece or where they stand: their wood
+    /// ([`Wood::part`]) and the kites that grow from them.
+    fn broken(&self, kind: &ConstructionKind, tags: &[Option<f32>], fallen: Option<Vec3>) -> Mesh {
+        let mut faces = self.wood.part(kind, tags, fallen);
         for (kite, tint) in (self.kites()).filter(|(kite, _)| tags[kite.card.owner].is_some()) {
-            faces.kite(kite, tint, offset);
+            faces.kite(kite, tint, fallen.unwrap_or(Vec3::ZERO));
         }
         faces.mesh()
     }
@@ -1063,14 +1063,14 @@ pub(crate) struct Sections(Vec<Option<(Option<Vec<bool>>, Faces)>>);
 /// every standing chunk of each swapped element its hull, so a chunk turned to dust or fallen is a
 /// hole; the crown drawn with the matter that owns it. `sections` holds what the last draw of this
 /// construction drew; only an element whose drawn chunks moved is rebuilt. A kind drawn in limbs
-/// keeps none: its wood is put together from what its kind holds ([`Limbs::felled`]).
+/// keeps none: its wood is put together from what its kind holds ([`Limbs::broken`]).
 pub(crate) fn broken_mesh(kind: &ConstructionKind, shape: &Shape, sections: &mut Sections) -> Mesh {
     let standing = |c: usize| shape.fate[c] == Fate::Standing;
     if let Some(limbs) = kind.dressing.limbs() {
         let tags: Vec<Option<f32>> = (0..kind.layout.chunks.len())
             .map(|c| standing(c).then_some((c + 1) as f32))
             .collect();
-        return limbs.felled(kind, &tags, Vec3::ZERO);
+        return limbs.broken(kind, &tags, None);
     }
     sections
         .0
@@ -1106,7 +1106,7 @@ pub(crate) fn piece_mesh(kind: &ConstructionKind, chunks: &[u16], origin: Vec3) 
         for (k, &c) in chunks.iter().enumerate() {
             tags[usize::from(c)] = Some((k + 1) as f32);
         }
-        return limbs.felled(kind, &tags, origin);
+        return limbs.broken(kind, &tags, Some(origin));
     }
     let mut faces = Faces::default();
     let together = |c: usize| chunks.iter().any(|&o| usize::from(o) == c);
@@ -1125,7 +1125,7 @@ pub(crate) fn piece_mesh(kind: &ConstructionKind, chunks: &[u16], origin: Vec3) 
 }
 
 /// The hole table a construction's material binds (module doc): one header per law chunk, the
-/// standing ones' holes and hulls. `None` when no standing chunk holds a hole.
+/// standing ones' holes and hulls. `None` when no standing chunk shows a hole.
 pub(crate) fn hole_table(
     kind: &ConstructionKind,
     shape: &Shape,
@@ -1138,7 +1138,7 @@ pub(crate) fn hole_table(
 
 /// The hole table a fallen piece's material binds (module doc): one header per chunk of the piece,
 /// in its order, their holes and hulls drawn `origin` back as [`piece_mesh`] draws them. `None`
-/// when none of its chunks holds a hole.
+/// when none of its chunks shows a hole.
 pub(crate) fn piece_hole_table(
     kind: &ConstructionKind,
     chunks: &[u16],
@@ -1152,11 +1152,11 @@ pub(crate) fn piece_hole_table(
 /// A hole table (the layout is `assets/shaders/construction_holes.wesl`'s), mesh-local metres: one
 /// header per slot, a slot being a face tag − 1 that names the law chunk it draws, or none; then
 /// each named chunk's holes, at most [`HOLES_PER_CHUNK`], and its hull's planes, all drawn
-/// `offset` back from the asset frame. `None` when no named chunk holds a hole.
+/// `offset` back from the asset frame. `None` when no named chunk shows a hole.
 ///
 /// A tree's bark stands off its chunk's hull, to either side of it. There each plane lies where the
 /// chunk's drawn wood ends that way, and a hole that opens on the hull opens on the bark
-/// ([`through_bark`]).
+/// ([`through_bark`]). A chunk that draws no wood of its own there shows no hole ([`wood`]).
 fn table(
     kind: &ConstructionKind,
     slots: impl ExactSizeIterator<Item = Option<usize>>,
@@ -1180,10 +1180,13 @@ fn table(
         let planes: Vec<(Vec3, f32)> = (layout.blocks[c].planes.iter())
             .map(|&(n, o)| (n, o - n.dot(offset)))
             .collect();
-        // Where it draws nothing of its own, as every chunk of another kind, its hull is what is drawn.
+        // Empty for a chunk of a kind not drawn in limbs, whose hull is what is drawn.
         let drawn: Vec<Vec3> = (cut.into_iter().flat_map(|cut| cut.drawn(c)))
             .map(|p| p - offset)
             .collect();
+        if cut.is_some() && drawn.is_empty() {
+            continue;
+        }
         table[slot] = Vec4::new(
             table.len() as f32,
             kept.len() as f32,
