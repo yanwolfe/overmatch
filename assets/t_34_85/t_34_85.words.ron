@@ -33,16 +33,20 @@
         "Front_Plate": (name: "Upper glacis plate", pieces: [["Hull_Bow_Upper"]]),
         "Hull_Engine_Bulkhead": (name: "Engine bulkhead", pieces: [["Hull_Engine_Bulkhead"]]),
         "Hull_Floor": (name: "Hull floor", pieces: [["Hull_Floor"]]),
-        "Hull_Gun": (name: "Bow machine gun, DT", pieces: [["Hull_MG_Body"]]),
+        "Hull_Gun": (
+            name: "Bow machine gun, DT",
+            pieces: [
+                ["Hull_MG_Body", "Hull_MG_Sight_Dioptre", "Hull_MG_Sight_Telescope"],
+            ],
+        ),
         "Hull_Roof": (name: "Hull roof", pieces: [["Hull_Roof"]]),
         "Hull_Shelf": (name: "Sponson floor", pieces: [["Hull_Sponson_Floor_L"], ["Hull_Sponson_Floor_R"]]),
         "Hull_Side_Lower": (name: "Lower hull side", pieces: [["Hull_Side_Lower_L"], ["Hull_Side_Lower_R"]]),
         "Hull_Side_Upper": (
             name: "Upper hull side",
             pieces: [
-                ["Hull_Side_Upper_L"],
-                ["Hull_Side_Upper_R"],
-                ["Hull_Sponson_Welds"],
+                ["Hull_Side_Upper_L", "Hull_Sponson_Welds_L"],
+                ["Hull_Side_Upper_R", "Hull_Sponson_Welds_R"],
             ],
         ),
         "Hull_Stern_Lower": (name: "Lower hull rear plate", pieces: [["Hull_Stern_Lower"]]),
@@ -65,6 +69,7 @@
         ),
         "Periscope_Gunner": (name: "Gunner's periscope, MK-4", pieces: [["Periscope_Gunner"]]),
         "Periscope_Loader": (name: "Loader's periscope, MK-4", pieces: [["Periscope_Loader"]]),
+        "Periscopes_Driver": (name: "Driver's periscopes", pieces: [["Periscopes_Driver"]]),
         "Stern_Hatch": (name: "Transmission access hatch", pieces: [["Stern_Access_Hatch"]]),
         "Telescope": (name: "Gunner's sight", pieces: [["Gunner_Telescope"]]),
         "Turret_Casting": (name: "Turret casting", pieces: [["Turret_Casting_Bulged", "Turret_Casting_Smooth"]]),

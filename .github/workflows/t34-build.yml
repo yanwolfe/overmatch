@@ -1,0 +1,138 @@
+name: T-34-85 build (never merged)
+on:
+  push:
+    branches: [try/t34-build]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      # Full history: the decision below diffs a range, and a depth-1 checkout holds neither the
+      # push's baseline nor a pull request's merge base.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: false
+
+      - name: The vendored crates, from outside the workspace root
+        run: bash scripts/ci/vendor-outside-root.sh
+
+      - name: Git LFS pull (R2)
+        run: |
+          git lfs install --local
+          git lfs pull
+
+      - uses: ./.github/actions/rust-toolchain
+
+      # `asset_verify` links the whole crate, so this lane carries the same system libs the Linux
+      # client build does — plus the runtime libraries Blender's own binary needs. The runner has no
+      # GUI and every launch here is `--background`; these are what the linked binary loads anyway.
+      - name: Install system dependencies
+        run: |
+          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update || echo "apt-get update timed out or failed; installing from the indexes already on the runner image"
+          sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev \
+            libwayland-dev libxkbcommon-dev libx11-dev \
+            libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libsm6 \
+            cmake ninja-build
+
+      # The `codegen-dev-tools` family `ci.yml`'s tests lane saves: same dev profile and feature set,
+      # so one entry serves both.
+      # The vendored crates are cached with their mtimes pinned (`scripts/ci/vendor-outside-root.sh`),
+      # so a change to their content must change the key.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: codegen-dev-tools-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # The pins are read OUT OF `scripts/toolchain.py`, never restated here: that file is the one
+      # declaration, and a version written down in a workflow is a second one that drifts silently.
+      # It is RUN rather than quoted into a step, because a step is executable by nothing — no suite
+      # can run it, and the one that imported this module from the wrong directory shipped red.
+      - name: Resolve the pinned toolchain
+        run: |
+          set -euo pipefail
+          python3 scripts/toolchain.py --pins >> "${GITHUB_ENV}"
+
+      # The build decodes glb geometry to census it and to strip the sim artifact, and every stage
+      # that measures a surface reads it through numpy.
+      - name: Install numpy
+        run: python3 -m pip install --quiet --disable-pip-version-check numpy
+
+      # Blender is a ~300 MB download and the same bytes on every run of a given pin, so it is
+      # cached on the pin itself — a moved pin is a different key and a fresh download.
+      - name: Cache the pinned Blender
+        id: blender-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/overmatch/blender
+          key: blender-${{ env.OVERMATCH_BLENDER_VERSION }}-${{ env.OVERMATCH_BLENDER_BUILD }}
+
+      # The texture encoder's content cache (`scripts/encode-tank-ktx2.sh`): an entry is one image
+      # under one role, flag list and encoder, so a stale entry cannot be read. Restored from the
+      # newest run; saved again only when a source blend moves.
+      - name: Cache the encoded textures
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/overmatch/ktx2
+          key: ktx2-${{ hashFiles('assets/**/*.blend') }}
+          restore-keys: ktx2-
+
+      - name: Install the pinned Blender
+        if: steps.blender-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          series="${OVERMATCH_BLENDER_VERSION%.*}"
+          archive="blender-${OVERMATCH_BLENDER_VERSION}-linux-x64.tar.xz"
+          mkdir -p ~/.cache/overmatch/blender
+          curl -fsSL --retry 3 \
+            "https://download.blender.org/release/Blender${series}/${archive}" \
+            -o "${RUNNER_TEMP}/${archive}"
+          tar -xJf "${RUNNER_TEMP}/${archive}" -C ~/.cache/overmatch/blender --strip-components=1
+
+      # basisu ships no Linux binary release, so it is built from the pinned tag. The tag is a pin
+      # of its own — upstream's tag scheme does not spell the version — and the assertion step
+      # after install proves the built binary prints the pinned version.
+      - name: Cache the pinned Basis Universal
+        id: basisu-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/overmatch/basisu
+          key: basisu-${{ env.OVERMATCH_BASISU_VERSION }}-${{ env.OVERMATCH_BASISU_TAG }}-ubuntu-24.04
+
+      - name: Build the pinned Basis Universal
+        if: steps.basisu-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "${OVERMATCH_BASISU_TAG}" \
+            https://github.com/BinomialLLC/basis_universal.git "${RUNNER_TEMP}/basis_universal"
+          cmake -S "${RUNNER_TEMP}/basis_universal" -B "${RUNNER_TEMP}/basis_universal/build" \
+            -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build "${RUNNER_TEMP}/basis_universal/build"
+          # This tag's CMake links executables into the source tree's bin/, not the build tree.
+          mkdir -p ~/.cache/overmatch/basisu
+          cp "${RUNNER_TEMP}/basis_universal/bin/basisu" ~/.cache/overmatch/basisu/basisu
+
+      # The same predicate the door's preflight runs, in the same report shape, before anything long
+      # starts. An install that produced another build fails here rather than inside the first asset.
+      - name: Assert the toolchain
+        run: |
+          set -euo pipefail
+          echo "OVERMATCH_BLENDER=${HOME}/.cache/overmatch/blender/blender" >> "${GITHUB_ENV}"
+          echo "OVERMATCH_BASISU=${HOME}/.cache/overmatch/basisu/basisu" >> "${GITHUB_ENV}"
+          echo "OVERMATCH_KTX2_CACHE=${HOME}/.cache/overmatch/ktx2" >> "${GITHUB_ENV}"
+          export OVERMATCH_BLENDER="${HOME}/.cache/overmatch/blender/blender"
+          export OVERMATCH_BASISU="${HOME}/.cache/overmatch/basisu/basisu"
+          python3 scripts/toolchain.py
+
+      - name: Build
+        run: |
+          python3 scripts/tank/build.py build assets/t_34_85/t_34_85.blend
+          python3 scripts/tank/build.py verify assets/t_34_85/t_34_85.blend
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: t_34_85
+          path: assets/t_34_85
