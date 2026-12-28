@@ -97,7 +97,7 @@ So a lighter load still helps, but the last quarter is no longer nearly safe: ab
 | The most that lie together: 16 and 18 | 5.5 m/s | 5.4 m/s, 1.5 m up (DERIVED) |
 
 - **So the load decides,** by physics and not by balance. A T-34-85 with 36 explosive shells of 50 loses its turret in nearly every lasting fire here, a Tiger only when it carries a rack full of them, either tank never with solid shot alone. While the crew fights, explosive shells are no more dangerous than others: it happens to a tank long since knocked out.
-- **It needs a lasting fire.** Powder burns for three seconds. Here every tank with a burst burns on (ASSUMED); which ones do is for #526.
+- **It needs a lasting fire.** Powder burns for three seconds. Here every tank with a burst burns on (ASSUMED); `fire-2026-12-28.md` works out which do.
 - **The push is turned** by acting beside the turret's middle of mass, so it comes down askew or beside the hull. At today's 14 m/s it rises ten metres.
 - **Not counted:** the hull gives way too. With 18 shells its seams open and take part of the push.
 
@@ -112,9 +112,9 @@ Wikimedia Commons, the categories "Knocked out Tiger I" and "Destroyed T-34 tank
 | T-34, older or not told apart | 4 | 2 (1943, the hull burst open; Ihantala 1944, upside down beside the wreck) |
 
 - **T-34: 4 of 16, Tiger: 1 of 14.** A small sample, chosen by photographers and archives, not by chance. It says that it happens to both, more to the T-34, and mostly not.
-- **Three of the four T-34s have a burst hull as well.** That fits fillers, not powder.
+- **Three of the four T-34s have a burst hull as well.** That fits fillers, not powder. It also fits a nearly empty fuel tank hit by a round that bursts inside, which Soviet trials of 1944 found (`fire-2026-12-28.md`); a photograph cannot tell the two apart.
 - **After a fire or at once:** no picture tells, and no report found gives minutes. The one witness found, the tank commander D. Loza (interview, iremember.ru, READ in excerpts), sets a T-34 whose shells blew up against his burning Sherman, whose powder burned while the explosive shells did not go.
-- **Against the simulation:** "nearly every lasting fire" for the T-34-85 is more than one in four. Either most knocked-out tanks do not burn on, or fewer shells go together than 18. Both are open, and both are numbers here, not laws.
+- **Against the simulation:** "nearly every lasting fire" for the T-34-85 is more than one in four. Either most knocked-out tanks do not burn on, or fewer shells go together than 18. `fire-2026-12-28.md` finds that they do burn on, so the open number is how often a filler in a fire goes off whole.
 
 ## 3. Who else uses it
 
