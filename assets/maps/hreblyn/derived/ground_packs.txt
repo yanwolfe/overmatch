@@ -1,4 +1,4 @@
-withered_grass:2.0
+withered_grass:evened:2.0:0.015:0.1:tufts
 farm_soil
-dirt_floor
-brown_mud_03
+dirt_floor:evened:2.07:0.08:0.0
+brown_mud_03:evened:1.3:0.08:0.0
