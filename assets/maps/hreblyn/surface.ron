@@ -67,7 +67,7 @@
             ground: "mud",
             albedo: ((0.038, 0.030, 0.024), Taste("ground colour: mud")),
             mean: ((0.0945, 0.0742, 0.0488), Measured("the mean of the scan's `diff` picture, linear")),
-            holds_water: (1.0, Taste("wet ground: the share of the match's wetness this ground takes up")),
+            holds_water: (0.7, Taste("wet ground: the share of the match's wetness this ground takes up; with 1 a valley floor of mud is one sheet of water after rain, with this it holds puddles")),
             damp_albedo: (0.40, Taste("wet ground: what is left of mud's albedo when it is soaked")),
             pattern: (Plain, Taste("ground pattern: nothing holds a shape in it")),
             keeps_snow: (0.0, Taste("last snow: it lies in water, where snow is gone first")),
