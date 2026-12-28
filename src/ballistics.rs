@@ -712,8 +712,9 @@ impl SourceBox {
         last
     }
 
-    /// The game's damage model uses the same local endpoint chord as moving-collider discovery.
-    /// Return the seconds to its first box exit, nudged beyond the boundary for rediscovery.
+    /// The game's damage model: the seconds to the first box exit, nudged beyond the boundary for
+    /// rediscovery. One chord in the body's frame stands for the whole remaining step; the search for
+    /// the next part cuts its chord to that part's box ([`stretch_inside`]).
     fn exit_seconds(self, point: Vec3, velocity: Vec3, from: f32, remaining: f32) -> Option<f32> {
         let start = self.body.at(from).local(point);
         let end = self.body.to.local(point + velocity * remaining);
@@ -736,6 +737,18 @@ impl SourceBox {
             None // No exit on this remaining relative chord, including relative rest.
         }
     }
+}
+
+/// The stretch of the segment from `start` along `way` inside `held`, as fractions of `way`.
+fn stretch_inside(held: ColliderAabb, start: Vec3, way: Vec3) -> Option<(f32, f32)> {
+    let held = held.grow(Vec3::splat(MARCH_EPS));
+    let held = avian3d::parry::bounding_volume::Aabb::new(held.min, held.max);
+    if way == Vec3::ZERO {
+        // A round at rest: the part comes to it, so the whole step counts.
+        return held.contains_local_point(start).then_some((0.0, 1.0));
+    }
+    let (enters, leaves) = held.clip_line_parameters(start, way)?;
+    (enters <= 1.0 && leaves >= 0.0).then(|| (enters.max(0.0), leaves.min(1.0)))
 }
 
 /// First-surface contact along a march segment ([`cast_disc_segment`]).
@@ -783,7 +796,7 @@ fn cast_disc_segment(
             length: max,
             radius: reach,
         };
-        let boxes = world.near(probe, &mut |entity, _| {
+        let boxes = world.near(probe, &mut |entity, held| {
             let Some(node) = world.struck(entity) else {
                 return; // Terrain, a body's proxy or a crew box: no first contact.
             };
@@ -806,15 +819,27 @@ fn cast_disc_segment(
                 }));
             let mut tested = 0;
             for &offset in offsets {
+                // One chord stands for the round's way as the part sees it, which a turning part
+                // bends: DERIVED, by up to θL/4 for a turn θ over L metres, so L is the stretch
+                // inside the part's box and never the step's whole flight.
+                let start = origin + offset;
+                let Some((enters, leaves)) = stretch_inside(held, start, dir * max) else {
+                    continue;
+                };
+                let span = sweep.to - sweep.from;
                 let swept = motion::sweep_collider(
                     poses,
-                    sweep,
+                    motion::Sweep {
+                        from: sweep.from + span * enters,
+                        to: sweep.from + span * leaves,
+                        dt: sweep.dt,
+                    },
                     node,
                     entity,
                     collider,
                     surfaces,
-                    origin + offset,
-                    origin + offset + dir * max,
+                    start + dir * (max * enters),
+                    start + dir * (max * leaves),
                     &mut tested,
                 );
                 let (mut contact, hit) = if let Some(rest) = poses.still()
@@ -2445,9 +2470,7 @@ impl ProjectileMarchWorld<'_, '_> {
         };
         // Over a sweep the gate is conservative against the true path: a round's sample inside a
         // part at a fraction of it lies within the probe's radius of its segment and within the
-        // set's motion of the part's end-pose box, so the box grown by that motion holds it. It is
-        // deliberately not conservative against `motion::sweep_collider`'s collider-local endpoint
-        // chord: a chord crossing off that path is an artefact the gate drops.
+        // set's motion of the part's end-pose box, so the box grown by that motion holds it.
         let grow = match clock {
             SetClock::Live => {
                 let held = set.world_box(&|base| self.live_pose(base), &|frame| {

@@ -880,6 +880,12 @@ pub(super) fn snapshot(
 /// tank's part is none.
 #[cfg(test)]
 pub(crate) fn fixture(world: &mut World, root: Entity) {
+    fixture_framed(world, root, &[]);
+}
+
+/// [`fixture`] with each of `frames` a node that moves against its parent.
+#[cfg(test)]
+pub(crate) fn fixture_framed(world: &mut World, root: Entity, frames: &[Entity]) {
     // Member 0 is the root, then each descendant as the walk meets it.
     let mut entities = vec![root];
     let mut nodes = Vec::new();
@@ -908,7 +914,7 @@ pub(crate) fn fixture(world: &mut World, root: Entity) {
                 id,
                 parent: node,
                 transform,
-                frame: false,
+                frame: frames.contains(&child),
             });
             walk.push((child, Some(nodes.len() - 1)));
         }
@@ -934,10 +940,12 @@ pub(crate) fn fixture(world: &mut World, root: Entity) {
             }),
     )
     .instantiate(&entities);
-    for &(id, ..) in &parts {
+    for &(id, _, place, ..) in &parts {
+        // Avian has a collider require its `Transform`, which a spawned tank's part keeps.
         world
             .entity_mut(entities[id])
-            .remove_with_requires::<(Collider, super::BallisticSurfaces)>();
+            .remove_with_requires::<(Collider, super::BallisticSurfaces)>()
+            .insert(place);
     }
     set.insert(&mut world.commands(), root);
     world.flush();

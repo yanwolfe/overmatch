@@ -4090,6 +4090,94 @@ fn a_moving_body_takes_a_strikes_push_where_it_was_struck() {
     }
 }
 
+/// Where a round meets the plate of [`meet_a_moving_plate`], in the plate's frame.
+const MET: Vec3 = Vec3::new(1.4, 0.2, THIN * 0.5);
+
+/// The game's damage model: a tank driving at `drive` and turning its turret by `turn` in the step
+/// in which a round flies down `-Z` onto [`MET`] of the turret's plate, a quarter into it. FIXTURE
+/// DATA; the turn is far past any turret's, to show what a real one does by centimetres. As on a
+/// real tank the plate is a node that carries no collider and its shape is a part under it.
+/// Returns the tank and where the round and the plate meet.
+fn meet_a_moving_plate(app: &mut App, drive: Vec3, turn: f32) -> (Entity, Vec3) {
+    const FRACTION: f32 = 0.25;
+    let hung = Transform::from_xyz(0.0, 0.0, 1.0);
+    let (root, _) = tank(app, Vec3::ZERO, 0.0, Vec3::ZERO, &[]);
+    let world = app.world_mut();
+    let turret = world.get::<Rig>(root).unwrap().turret;
+    let plate = world
+        .spawn((
+            Name::new("plate"),
+            hung,
+            ChildOf(turret),
+            VolumeOf(root),
+            BallisticVolume {
+                material: walk::VolumeMaterial::fixture(STEEL),
+                substance: "fixture".to_owned(),
+            },
+        ))
+        .id();
+    world.spawn((
+        Transform::IDENTITY,
+        ChildOf(plate),
+        Collider::cuboid(3.0, 3.0, THIN),
+        CollisionLayers::new([Layer::Armor], LayerMask::ALL),
+    ));
+    crate::ballistics::armour_set::fixture_framed(world, root, &[turret]);
+    world.entity_mut(root).insert((
+        crate::hull_marks::HullMarks::default(),
+        crate::tank::SimParts([("plate".to_owned(), plate)].into_iter().collect()),
+    ));
+    settle(app);
+
+    let dt = TICK.as_secs_f32();
+    let yaw = Quat::from_rotation_y(turn * FRACTION);
+    let contact = drive * (FRACTION * dt) + yaw * hung.transform_point(MET);
+    let world = app.world_mut();
+    world.entity_mut(root).insert(LinearVelocity(drive));
+    world.get_mut::<Transform>(turret).unwrap().rotation = Quat::from_rotation_y(turn);
+    let from = contact + Vec3::Z * (SPEED * FRACTION * dt);
+    let shot = crate::ShotId {
+        combatant: crate::CombatantId(7),
+        weapon: 0,
+        fire_tick: 100,
+    };
+    let single = FireMechanism::Single;
+    let mut fire = fixture_fire(app, from, Dir3::NEG_Z, single, Some(shot), None);
+    fire.drag_k = 0.0;
+    app.world_mut().trigger(fire);
+    run(app, 1);
+    (root, contact)
+}
+
+/// The moves [`meet_a_moving_plate`] is met with: none, a drive across the line of fire, a turn.
+const MOVES: [(&str, Vec3, f32); 3] = [
+    ("standing", Vec3::ZERO, 0.0),
+    ("driving", Vec3::new(10.0, 0.0, 0.0), 0.0),
+    ("turning its turret", Vec3::ZERO, 0.1),
+];
+
+/// The game's damage model: a round meets a moving part where its own straight path crosses it, to
+/// a centimetre. Every hit's place relies on it. Mutant: one chord swept over the whole step, whose
+/// bend carries the round 0.47 m aside (DERIVED) on the turning plate and past its edge.
+#[test]
+fn a_round_meets_a_moving_part_on_its_own_path() {
+    #[derive(Resource, Default)]
+    struct Met(Vec<Vec3>);
+    for (case, drive, turn) in MOVES {
+        let mut app = recording_world(false);
+        app.init_resource::<Met>()
+            .add_observer(|strike: On<ShellStrike>, mut met: ResMut<Met>| met.0.push(strike.at));
+        let (_, contact) = meet_a_moving_plate(&mut app, drive, turn);
+        let [at] = app.world().resource::<Met>().0[..] else {
+            panic!("{case}: the round strikes the plate once");
+        };
+        assert!(
+            at.distance(contact) < 0.01,
+            "{case}: {at} against {contact}"
+        );
+    }
+}
+
 /// The game's damage model: an instant contact burst reaches the moving face's world position.
 /// The mounted burst-mark and fragment-field consumers use the carrier-corrected tip position
 /// and the authored filler setback. Environment delivery is not mounted. Fixture speeds include
