@@ -2,41 +2,39 @@
 // (`terrain_blend.wesl`) both draw it. `src/grass/look.rs` writes the lanes; each law that both of its
 // readers need lives here, so a tuft and the paint that takes its place agree.
 
+// Where a lane is told by its name in `assets/terrain/tufts.ron` alone, that file says what it means.
 struct StrawLanes {
-    // How the tall tufts and the short ones thin out: x: how far off all of them stand (m), y: where the last
-    // begin to go (m), z: 1 over the metres in which they do, w: the least share over which one shrinks.
+    // The tall tufts' thinning and the short ones': x: `whole_m`, y: the first of `ends_m`, z: 1 over the
+    // metres to the second, w: `least`.
     tall: vec4<f32>,
     short: vec4<f32>,
-    // rgb: the albedo of a rotted strip, w: the light left at a tuft's foot, over that at its tip.
+    // rgb: the albedo that `grey`, `dry` and `bleached` make of the ground's.
+    // w: `foot`.
     grey: vec4<f32>,
-    // rgb: the albedo of a dry one, w: how pale one is on the darkest ground, 0 rotted to 1 bleached.
+    // w: `from`.
     dry: vec4<f32>,
-    // rgb: the albedo of a bleached one, w: how much paler one is per unit of the ground's tone.
+    // w: `ground`.
     bleached: vec4<f32>,
-    // x: how far apart by chance strips lie in paleness, y: the share of its rank over which a tuft shrinks,
-    // zw: the shares of ground under soles at which the first tufts and the last are pressed flat.
+    // x: `chance`, y: `shrinks`, zw: `pressed`.
     chance: vec4<f32>,
-    // xy: the least and the most a strip leans, over its height, z: how far a tuft as a whole leans with the
-    // lay, w: how far it may lean a way of its own.
+    // xy: `lean`, z: `lies`, w: `strays`.
     lean: vec4<f32>,
-    // x: the height from which a tuft leans less (m), y: how much paler than its middle one edge of a strip is,
-    // and how much darker the other, z: how much of its height a leaning one may lose at its tip, w: the angle
-    // over which a tuft's strips part.
+    // x: `upright_m`, y: `round`, z: `droop`, w: `fan_deg`, in radians.
     bend: vec4<f32>,
-    // xy: how wide a tuft's strips stand side by side, near by and where few make a tuft (m), zw: the least
-    // and the tallest strip, over the tuft's height.
+    // x: `foot_m`, y: `few_foot_m`, zw: `uneven`.
     foot: vec4<f32>,
-    // x: the width of a strip (m), y: the least width, as a share of the picture's height, z: how wide a tuft
-    // is to whoever looks across it (m), w: 1 where the view draws tufts, 0 where the ground paints them all.
+    // x: `against`, y: `foot_depth`, z: `narrows`, w: `dark_to`.
+    shape: vec4<f32>,
+    // x: `width_m`, y: the least width, as a share of the picture's height, z: `hides_m`, w: 1 where the view
+    // draws tufts, 0 where the ground paints them all.
     strip: vec4<f32>,
     // The distances (m) over which xy: bent strips straighten, zw: all strips of a tuft but a few shrink away.
     detail: vec4<f32>,
     // What the map's picture of its straw stands for where a channel is full: x: tall tufts a square metre,
     // y: their mean height (m), z: short tufts a square metre. w: the mean height of a short one (m).
     full: vec4<f32>,
-    // The mat's, which the ground alone wears (`terrain_blend.wesl`): x: 1 over how many times its size the scan's
-    // crevices are laid over it once more, y: patches of the uneven one a metre, z: how much deeper or shallower
-    // they make a crevice, w: how far its holes darken it, and as far its lumps lighten it.
+    // The mat's, which the ground alone wears (`terrain_blend.wesl`): x: 1 over `times`, y: 1 over `over_m`,
+    // z: `opens`, w: `deep`.
     mat: vec4<f32>,
 }
 
@@ -132,10 +130,9 @@ fn strip_albedo(straw: StrawLanes, tone: f32, lot: f32) -> vec3<f32> {
 }
 
 // The light that reaches a strip at `up` of its height, 0 its foot, over that at its tip, where straw this
-// thick hides `closed` of the ground: what stands before a tuft hides its dark foot. Resolution: the dark ends
-// at 0.8 of the height, over which a strip stands clear of the others.
+// thick hides `closed` of the ground: what stands before a tuft hides its dark foot.
 fn light_at(straw: StrawLanes, up: f32, closed: f32) -> f32 {
-    return mix(mix(straw.grey.w, 1.0, closed), 1.0, smoothstep(0.0, 0.8, up));
+    return mix(mix(straw.grey.w, 1.0, closed), 1.0, smoothstep(0.0, straw.shape.w, up));
 }
 
 // The mean of `light_at` over a strip (DERIVED: the smoothstep's mean over 0..1 is 0.6).

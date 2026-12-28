@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::table::Sort;
 use crate::assets::require_text;
-use crate::checked::{Amount, Finite, Part, Positive, Share, Span, Tint};
+use crate::checked::{Amount, Finite, Fraction, Part, Positive, Share, Span, Tint};
 use crate::map::{DRAW_AGAIN, derived_asset};
 use crate::provenance::{Sourced, from_shipped_str};
 
@@ -27,23 +27,20 @@ const LEAST_WIDTH: f32 = 0.0025;
 /// Resolution: metres that a full height stands for in a tuft's record, 8 mm a step.
 pub(super) const TALLEST_M: u8 = 2;
 
-/// The look of straw, one for every map.
+/// The look of straw, one for every map. What a number means stands beside it in the file.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Look {
     tall: Thinning,
     short: Thinning,
-    /// The share of its rank over which a tuft shrinks.
     shrinks: Sourced<Positive>,
     pub(super) bunches: Bunches,
     pub(super) lay: Lay,
     strips: Strips,
     mat: Mat,
     tones: Tones,
-    /// How wide a tuft is to whoever looks across it, m.
     hides_m: Sourced<Positive>,
-    /// The shares of the ground under soles at which the first tufts lie flat, and the last. Under 1, so that
-    /// none stands where soles have been everywhere.
+    /// The last is under 1, so that none stands where soles have been everywhere.
     pressed: Sourced<(Share, Part)>,
 }
 
@@ -51,11 +48,8 @@ pub(super) struct Look {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Thinning {
-    /// How far off all of them stand.
     whole_m: Sourced<Positive>,
-    /// Where the last of them begin to go, and where none stands.
     ends_m: Sourced<Span>,
-    /// The least share over which one shrinks.
     least: Sourced<Positive>,
 }
 
@@ -121,18 +115,19 @@ impl Lay {
 #[serde(deny_unknown_fields)]
 struct Strips {
     width_m: Sourced<Positive>,
-    /// How wide they stand side by side: all of a tuft's, and [`FEW_STRIPS`].
-    foot_m: Sourced<[Positive; 2]>,
-    /// The least and the tallest, over the tuft's height.
-    uneven: Sourced<[Positive; 2]>,
+    foot_m: Sourced<Positive>,
+    /// Of [`FEW_STRIPS`].
+    few_foot_m: Sourced<Positive>,
+    foot_depth: Sourced<Amount>,
+    uneven: Sourced<Span>,
     fan_deg: Sourced<Amount>,
-    /// The least and the most one leans, over its height.
-    lean: Sourced<[Amount; 2]>,
+    against: Sourced<Share>,
+    lean: Sourced<Span>,
     upright_m: Sourced<Positive>,
-    /// How far the tuft as a whole leans with the lay, and may lean a way of its own.
     lies: Sourced<Amount>,
     strays: Sourced<Amount>,
     droop: Sourced<Share>,
+    narrows: Sourced<Share>,
     round: Sourced<Share>,
 }
 
@@ -146,20 +141,17 @@ struct Tones {
     from: Sourced<Share>,
     ground: Sourced<Amount>,
     chance: Sourced<Amount>,
-    /// The light left at a tuft's foot.
     foot: Sourced<Share>,
+    dark_to: Sourced<Fraction>,
 }
 
 /// The dead grass between the tufts, matted, which the ground alone draws (`terrain_blend.wesl`).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Mat {
-    /// How many times their size the crevices of the ground's scan are laid over it once more.
     times: Sourced<Positive>,
-    /// How wide the places are where it lies more open, or closer, and how much deeper a crevice is there.
     over_m: Sourced<Positive>,
     opens: Sourced<Amount>,
-    /// How far its holes darken the ground, and as far its lumps lighten it.
     deep: Sourced<Share>,
 }
 
@@ -185,9 +177,7 @@ impl Look {
     /// `soil`, in a view that draws no tufts yet.
     pub(super) fn lanes(&self, says: &Says, soil: Vec3) -> StrawLanes {
         let (strips, mat, tones) = (&self.strips, &self.mat, &self.tones);
-        let [near_m, few_m] = strips.foot_m.0.map(|metres| metres.0);
-        let [least, tallest] = strips.uneven.0.map(|share| share.0);
-        let [upright, leaning] = strips.lean.0.map(|share| share.0);
+        let (uneven, lean) = (strips.uneven.0, strips.lean.0);
         let (first, last) = self.pressed.0;
         let [[straightens, straight], [fewer, few]] = [BENT_M, FULL_M];
         let short_m = says.short_m.0;
@@ -195,14 +185,25 @@ impl Look {
             tall: self.tall.lane(),
             short: self.short.lane(),
             chance: Vec4::new(tones.chance.0.0, self.shrinks.0.0, first.0, last.0),
-            lean: Vec4::new(upright, leaning, strips.lies.0.0, strips.strays.0.0),
+            lean: Vec4::new(lean.low, lean.high, strips.lies.0.0, strips.strays.0.0),
             bend: Vec4::new(
                 strips.upright_m.0.0,
                 strips.round.0.0,
                 strips.droop.0.0,
                 strips.fan_deg.0.0.to_radians(),
             ),
-            foot: Vec4::new(near_m, few_m, least, tallest),
+            foot: Vec4::new(
+                strips.foot_m.0.0,
+                strips.few_foot_m.0.0,
+                uneven.low,
+                uneven.high,
+            ),
+            shape: Vec4::new(
+                strips.against.0.0,
+                strips.foot_depth.0.0,
+                strips.narrows.0.0,
+                tones.dark_to.0.0,
+            ),
             strip: Vec4::new(strips.width_m.0.0, LEAST_WIDTH, self.hides_m.0.0, 0.0),
             detail: Vec4::new(straightens, straight, fewer, few),
             full: Vec4::new(
@@ -234,9 +235,9 @@ impl Look {
     /// How far from its place (m) any part of a tuft `height_m` tall may reach.
     pub(super) fn reach_m(&self, height_m: f32) -> f32 {
         let strips = &self.strips;
-        let leans = strips.lean.0[1].0 + strips.lies.0.0 + strips.strays.0.0;
-        let foot_m = strips.foot_m.0.map(|metres| metres.0);
-        height_m * strips.uneven.0[1].0 * (1.0 + leans) + foot_m[0].max(foot_m[1])
+        let leans = strips.lean.0.high + strips.lies.0.0 + strips.strays.0.0;
+        let foot_m = strips.foot_m.0.0.max(strips.few_foot_m.0.0);
+        height_m * strips.uneven.0.high * (1.0 + leans) + foot_m
     }
 }
 
@@ -301,8 +302,10 @@ pub(crate) struct StrawLanes {
     pub(super) lean: Vec4,
     /// `x` `upright_m`, `y` `round`, `z` `droop`, `w` `fan_deg` in radians.
     pub(super) bend: Vec4,
-    /// `xy` `foot_m`, `zw` `uneven`.
+    /// `x` `foot_m`, `y` `few_foot_m`, `zw` `uneven`.
     pub(super) foot: Vec4,
+    /// `x` `against`, `y` `foot_depth`, `z` `narrows`, `w` [`Tones::dark_to`].
+    pub(super) shape: Vec4,
     /// `x` `width_m`, `y` [`LEAST_WIDTH`], `z` [`Look::hides_m`], `w` 1 where the view draws tufts, else 0.
     pub(super) strip: Vec4,
     /// [`BENT_M`] and [`FULL_M`].
@@ -398,29 +401,15 @@ pub(super) mod tests {
         let look = Look::shipped();
         let far_m = 1.05 * look.tall.ends_m.0.high;
         let lanes = look.lanes(&says(), Vec3::ONE);
-        let listed = [
-            lanes.tall,
-            lanes.short,
-            lanes.grey,
-            lanes.dry,
-            lanes.bleached,
-            lanes.chance,
-            lanes.lean,
-            lanes.bend,
-            lanes.foot,
-            lanes.strip,
-            lanes.detail,
-            lanes.full,
-            lanes.mat,
-        ]
-        .map(|lane| format!("vec4{:?}", <(f32, f32, f32, f32)>::from(lane)))
-        .join(", ");
+        let [tall, short, chance] = [lanes.tall, lanes.short, lanes.chance]
+            .map(|lane| format!("vec4{:?}", <(f32, f32, f32, f32)>::from(lane)));
         let body = format!(
-            "let straw = StrawLanes({listed});
+            "var straw = StrawLanes();
+    straw.chance = {chance};
     for (var i = 0u; i < 64u; i++) {{
         let off = f32(i) / 63.0 * {far_m:?};
         let lot = chance(i);
-        result[i] = vec4(standing(straw.tall, off), standing(straw.short, off),
+        result[i] = vec4(standing({tall}, off), standing({short}, off),
             f32(pressed(straw, 0.0, lot)), f32(pressed(straw, 1.0, lot)));
     }}"
         );

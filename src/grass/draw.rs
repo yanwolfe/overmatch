@@ -22,10 +22,12 @@ use super::table::{STEEPEST, Sort, TILE_M};
 use crate::terrain_shadow::TerrainShadowUniform;
 use crate::track::belt_draw::{ATTRIBUTE_RECORD, bind_record_attribute};
 
-/// Resolution: the strips of a tuft near by.
+/// Resolution: the strips of a tuft near by, as few as still make a bunch: one more of them is five vertices to
+/// every tuft there.
 const TALL_STRIPS: u32 = 6;
 const SHORT_STRIPS: u32 = 4;
-/// Resolution: how far up a bent strip its one joint is.
+/// Resolution: how far up a bent strip its one joint is. A second would add two vertices to every strip near
+/// by.
 const JOINT: f32 = 0.55;
 /// Resolution: the fewest tufts of a batch. Smaller ones would save few vertices and add draw calls.
 const LEAST_BATCH: u32 = 16;

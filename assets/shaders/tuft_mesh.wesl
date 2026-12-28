@@ -84,11 +84,12 @@ fn stood(id: u32, short: bool, corner: vec3<f32>, tile: vec2<f32>) -> Corner {
         height *= 1.0 - few;
     }
 
-    // A bunch, not a star: the feet stand side by side across the lay, and the strips fall with it, but one
-    // in four against it. The tuft as a whole leans a way of its own.
+    // A bunch, not a star: the feet stand side by side across the lay, and the strips fall with it, but a
+    // share of them against it. The tuft as a whole leans a way of its own.
     let lay = tuft.lay;
     let across = vec2(-lay.y, lay.x);
-    let turn = straw.bend.w * (lot.x - 0.5) + select(0.0, 0.5 * TURN, strip % 4u == 3u);
+    let against = fract(f32(strip + 1u) * straw.shape.x) < straw.shape.x;
+    let turn = straw.bend.w * (lot.x - 0.5) + select(0.0, 0.5 * TURN, against);
     let whole = straw.lean.z * lay
         + straw.lean.w * chance(seed + 1u) * chance(seed + 2u) * toward(TURN * chance(seed + 3u));
     let upright = straw.bend.x / max(tuft.height, straw.bend.x);
@@ -98,7 +99,7 @@ fn stood(id: u32, short: bool, corner: vec3<f32>, tile: vec2<f32>) -> Corner {
     let falls = vec3(lean.x, 0.0, lean.y) - up * dot(vec3(lean.x, 0.0, lean.y), up);
     // The golden ratio spreads any number of feet evenly.
     let beside = mix(straw.foot.x, straw.foot.y, few)
-        * (across * (fract(f32(strip) * 0.618034 + lot.y) - 0.5) + 0.5 * lay * (lot.w - 0.5));
+        * (across * (fract(f32(strip) * 0.618034 + lot.y) - 0.5) + straw.shape.y * lay * (lot.w - 0.5));
     let foot = ground + vec3(beside.x, dot(tuft.climb, beside), beside.y) - up * SUNK_M;
 
     // A straight strip is the chord of the bent one, so only its middle moves as it straightens.
@@ -110,7 +111,7 @@ fn stood(id: u32, short: bool, corner: vec3<f32>, tile: vec2<f32>) -> Corner {
 
     let picture_m = 2.0 * off / view.clip_from_view[1][1];
     // The tip of either is one point; a bent strip keeps most of its width up to its joint.
-    let width = max(straw.strip.x, straw.strip.y * picture_m) * mix(1.0 - t, 1.0 - 0.25 * t, bent);
+    let width = max(straw.strip.x, straw.strip.y * picture_m) * mix(1.0 - t, 1.0 - straw.shape.z * t, bent);
     let sideways = cross(falls + (1.0 - lost) * up, view.world_position - middle);
     let at = middle + 0.5 * width * corner.x * sideways / max(length(sideways), 1e-4);
 
