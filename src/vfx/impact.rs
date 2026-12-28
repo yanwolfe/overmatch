@@ -389,6 +389,7 @@ fn spawn_ground_read(
                     arriving_j: style.arriving_j(arriving),
                     blast_j,
                     soil_srgb: soil.colour_srgb,
+                    damp_albedo: soil.damp_albedo,
                     lifted,
                 },
                 &mut kit.rng,

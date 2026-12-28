@@ -139,6 +139,7 @@ pub(super) struct Contact {
     pub(super) blast_j: f32,
     /// The ground's own colour and the share of a blast's earth that it gives up, 0..1.
     pub(super) soil_srgb: [f32; 3],
+    pub(super) damp_albedo: f32,
     pub(super) lifted: f32,
 }
 
@@ -192,7 +193,7 @@ impl Blaster<'_> {
         let kind = Kind::Earth(Earth {
             axes: Mat3::from_cols(turned * Vec3::X * mirrored, way, turned * Vec3::Z),
             burns,
-            soil: soil.to_vec3() * look().earth.soil_shade,
+            soil: soil.to_vec3() * contact.damp_albedo * look().earth.lumps_shade,
             lifted: contact.lifted,
             sunlit,
         });
@@ -481,6 +482,7 @@ mod tests {
             arriving_j,
             blast_j,
             soil_srgb: [0.4, 0.3, 0.2],
+            damp_albedo: 0.5,
             lifted: 1.0,
         }
     }
@@ -564,6 +566,29 @@ mod tests {
         };
         let (few, all) = (count(0.25), count(1.0));
         assert!(few > 0 && 3 * few < all, "{few} of {all}");
+    }
+
+    /// What flies out of a ground is as dark as that ground is damp. Mutant: soil as pale as its dust.
+    #[test]
+    fn a_damp_ground_throws_darker_soil() {
+        let soil = |damp_albedo: f32| {
+            let mut app = battlefield();
+            let struck = contact(Vec3::NEG_Y, 0.0, 1.5e6);
+            let damp = Contact {
+                damp_albedo,
+                ..struck
+            };
+            throw(&mut app, damp);
+            match &app.world().resource::<Blasts>().live[0].kind {
+                Kind::Earth(earth) => earth.soil,
+                Kind::Flash => panic!("a strike on the ground throws earth"),
+            }
+        };
+        let (damp, dry) = (soil(0.5), soil(1.0));
+        assert!(
+            (damp / dry - 0.5).abs().max_element() < 1.0e-5,
+            "{damp} of {dry}"
+        );
     }
 
     /// A burst flashes by its own energy, lights once, and leaves nothing: neither the light nor the

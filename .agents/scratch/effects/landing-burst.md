@@ -22,7 +22,7 @@ In `src/vfx/impact.rs`: `spawn_burst_flash`; in `spawn_big_splash` the ejecta, t
 **Two new facts in the event.** `ImpactSurface::Terrain` carries `arriving`, the round's velocity at the contact, and `blast_j`, the energy of the burst this contact sets off on the spot, 0 for none. Only the ground has them, because only the ground stops every round dead and sets off every armed fuze at once. The authority knows both at the strike; a player's copy reads the velocity from the path it is drawing and the burst from its own round. `Impact` is raised on each machine and never sent, so neither the wire pin nor `PROTOCOL_REV` moves. Then nothing is drawn twice and nothing is guessed from two events at one place: `Impact` on terrain throws the earth and its fire, `ShellBurst` lights the flash, wherever it goes off. In the air, on a wall and on armour the flash is the new one; the rest there stays as today.
 
 ## 2. The module
-- `Blaster::throw(&Contact, dice)`: place, normal, arriving velocity and energy, blast energy, the ground's colour and share lifted. A `ShellBurst` throws its flash by itself.
+- `Blaster::throw(&Contact, dice)`: place, normal, arriving velocity and energy, blast energy, the ground's colour, damp share and share lifted. A `ShellBurst` throws its flash by itself.
 - `throw` draws the event's own dice, works out where each clod lands, and notes the time. After that nothing is written: each picture asks the data and the age. No entity per puff, no ageing system.
 - 16 live at once (`Resolution`), the oldest goes first. A new world empties the ring, as `reconstruct_world` does.
 - Hidden inside: the film, the clods, the flash's glow, its splinters and one short light, the shade under the cloud, both passes. **Not in this landing:** ripples on water, bent grass and the shimmer of hot air. They come with the guns.
@@ -90,7 +90,9 @@ The file is the list; these are the numbers that decide the look.
 | Size of earth clouds | 1.0 | Taste, the family's one scale |
 | Share of a striking round's energy that throws earth | 0.086 | StandIn: the law of craters is missing. ASSUMED, so that a solid shot throws its earth about half as high as an explosive shell of its bore |
 | Clods: fingers, speed, sizes | from the page | Taste; gravity is `presentation.ron`'s |
-| Soil's colour, share lifted | `ground_types.ron` | already there; one Taste, 0.25, turns dry dust into damp soil |
+| Soil's colour, share lifted | `ground_types.ron` | already there |
+| Damp soil against its dry dust | 0.42 | Derived, per ground: a fine sandy loam, wet against dry, in visible light (Matthias et al. 2000); paving and mud 1 |
+| Lumps that shade each other | 0.6 | Taste |
 | Flash: brightness, 3.5 ms, 30 ms | from the page, one of its units of light being 2,980 lux (DERIVED from the two suns) | Taste |
 | Time a cloud stands | 12 s for size 1 | Taste |
 | Wind | constant | StandIn, until the match's wind (#544) |

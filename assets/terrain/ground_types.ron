@@ -12,6 +12,8 @@
 //   dust.erodibility     the share of a gun's muzzle dust cloud this ground lifts, 0..1
 //   dust.colour_srgb     the lifted soil's albedo, sRGB, each channel 0..1
 //   strike.lifted        the share of a round's strike read this ground throws, 0..1, labelled
+//   strike.damp_albedo   the albedo of what a strike throws from below, as a share of dust.colour_srgb,
+//                        0..1, labelled
 //   strike.sparks        whether a strike on this ground throws contact sparks, labelled
 //
 // Each softness is the ground-stamping note's §2 sinkage over its DERIVED 110.946 kPa: dirt 5.930 mm
@@ -48,6 +50,7 @@
             ),
             strike: (
                 lifted: (0.1, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: intact paving gives up little")),
+                damp_albedo: (1.0, StandIn("the moisture under a surface. ASSUMED: broken paving is as dry as its dust")),
                 sparks: (true, Taste("impact effects: ASSUMED: hard aggregate throws contact sparks under a strike")),
             ),
         ),
@@ -67,6 +70,7 @@
             ),
             strike: (
                 lifted: (1.0, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: loose dry soil gives the whole read")),
+                damp_albedo: (0.42, Derived("damp soil against dry in visible light: the luminances of Munsell values 4.1, wet, and 6.0, dry, of a fine sandy loam (Matthias et al. 2000, Soil Sci. Soc. Am. J. 64:1035)")),
                 sparks: (false, Taste("impact effects: ASSUMED: soft soil holds no stone to spark")),
             ),
         ),
@@ -86,6 +90,7 @@
             ),
             strike: (
                 lifted: (0.8, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: a stony ground gives most of the read")),
+                damp_albedo: (0.42, Derived("damp soil against dry in visible light: the luminances of Munsell values 4.1, wet, and 6.0, dry, of a fine sandy loam (Matthias et al. 2000, Soil Sci. Soc. Am. J. 64:1035). ASSUMED to hold for the fines between the stones")),
                 sparks: (true, Taste("impact effects: ASSUMED: the stones in this ground throw contact sparks under a strike")),
             ),
         ),
@@ -105,6 +110,7 @@
             ),
             strike: (
                 lifted: (0.3, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: wet cohesive ground holds together and gives little")),
+                damp_albedo: (1.0, StandIn("the moisture under a surface. ASSUMED: mud is as wet on top as below, and its colour is of wet mud")),
                 sparks: (false, Taste("impact effects: ASSUMED: wet cohesive ground holds no stone to spark")),
             ),
         ),
@@ -124,6 +130,7 @@
             ),
             strike: (
                 lifted: (1.0, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: loose dry sand gives the whole read")),
+                damp_albedo: (0.42, Derived("damp soil against dry in visible light: the luminances of Munsell values 4.1, wet, and 6.0, dry, of a fine sandy loam (Matthias et al. 2000, Soil Sci. Soc. Am. J. 64:1035). ASSUMED to hold for sand")),
                 sparks: (false, Taste("impact effects: ASSUMED: fine sand holds no stone to spark")),
             ),
         ),
@@ -143,6 +150,7 @@
             ),
             strike: (
                 lifted: (0.8, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: a sandy soil strewn with stones gives most of the read")),
+                damp_albedo: (0.42, Derived("damp soil against dry in visible light: the luminances of Munsell values 4.1, wet, and 6.0, dry, of a fine sandy loam (Matthias et al. 2000, Soil Sci. Soc. Am. J. 64:1035)")),
                 sparks: (true, Taste("impact effects: ASSUMED: the stones strewn on this ground throw contact sparks under a strike")),
             ),
         ),

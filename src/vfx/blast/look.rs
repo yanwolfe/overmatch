@@ -20,7 +20,7 @@ look_table! { pub(super) EarthLook {
     own_share: f32 => positive,
     smoke_linear: Vec3 => fraction_vec3,
     smoke_share: f32 => fraction,
-    soil_shade: f32 => fraction,
+    lumps_shade: f32 => fraction,
     fire_cd_m2: f32 => positive,
     stands_s: f32 => positive,
     thins_from: f32 => fraction,

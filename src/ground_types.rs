@@ -105,12 +105,14 @@ pub(crate) struct DustResponse {
 
 /// What a round's strike on this ground throws (view only, `vfx::impact`): its own fact beside
 /// [`DustResponse`], since a muzzle blast's gas and a round's strike do not lift a ground alike.
-/// The thrown soil's colour is [`DustResponse::colour_srgb`]. The domain is [`GroundTypes::parse`]'s.
+/// Its powder has the colour of [`DustResponse::colour_srgb`]. The domain is [`GroundTypes::parse`]'s.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StrikeResponse {
     /// The share of a strike's authored powder read this ground throws, 0..=1.
     pub(crate) lifted: Labelled<f32>,
+    /// The albedo of what it throws from below, as a share of its dust's, 0..=1: damp soil is darker.
+    pub(crate) damp_albedo: Labelled<f32>,
     /// Whether a strike on this ground throws contact sparks.
     pub(crate) sparks: Labelled<bool>,
 }
@@ -119,6 +121,7 @@ pub(crate) struct StrikeResponse {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StrikeSource {
     pub(crate) colour_srgb: [f32; 3],
+    pub(crate) damp_albedo: f32,
     pub(crate) sparks: bool,
 }
 
@@ -306,6 +309,12 @@ impl GroundTypes {
                     "a share in 0..=1",
                 ),
                 (
+                    "strike.damp_albedo",
+                    ground.strike.damp_albedo.value,
+                    (0.0..=1.0).contains(&ground.strike.damp_albedo.value),
+                    "a share in 0..=1",
+                ),
+                (
                     "print.softness_mm_per_kpa",
                     print.softness_mm_per_kpa,
                     print.softness_mm_per_kpa.is_finite() && print.softness_mm_per_kpa >= 0.0,
@@ -395,6 +404,7 @@ impl GroundTypes {
                 weights[slot] * ground.strike.lifted.value,
                 StrikeSource {
                     colour_srgb: ground.dust.colour_srgb,
+                    damp_albedo: ground.strike.damp_albedo.value,
                     sparks: ground.strike.sparks.value,
                 },
             )
@@ -448,7 +458,7 @@ mod tests {
                      print: (softness_mm_per_kpa: 0.5, depth_cap_mm: (50.0, Fixture(\"fixture\")), darkening: 0.2, \
                      roughness_gain: 1.0), rolling_resistance: ({hard}, \
                      Fixture(\"fixture\")), dust: (erodibility: 0.5, colour_srgb: (0.5, 0.4, 0.3)), \
-                     strike: (lifted: (0.5, Fixture(\"fixture\")), sparks: (false, \
+                     strike: (lifted: (0.5, Fixture(\"fixture\")), damp_albedo: (0.5, Fixture(\"fixture\")), sparks: (false, \
                      Fixture(\"fixture\")))"
         );
         let [base_ground, layers @ ..] = crate::terrain_surface::surface().grounds();
@@ -547,10 +557,13 @@ mod tests {
                      roughness_gain: 1.0)"
         );
         let dust = "dust: (erodibility: 0.5, colour_srgb: (0.5, 0.4, 0.3)), strike: (lifted: (0.5, \
-                    Fixture(\"fixture\")), sparks: (false, Fixture(\"fixture\")))";
+                    Fixture(\"fixture\")), damp_albedo: (0.5, Fixture(\"fixture\")), sparks: (false, \
+                    Fixture(\"fixture\")))";
         let bare_dust = "dust: (erodibility: 0.5, colour_srgb: (0.5, 0.4, 0.3))";
         let hard = crate::track::contact::forces::rigid_rolling_resistance();
         let rolling = format!("rolling_resistance: ({hard}, Fixture(\"fixture\"))");
+        let lift = "lifted: (0.5, Fixture(\"fixture\"))";
+        let damp = "damp_albedo: (0.5, Fixture(\"fixture\"))";
         let with_strike =
             |strike: &str| format!("{block}, {rolling}, {bare_dust}, strike: ({strike})");
         for (missing, base) in [
@@ -569,12 +582,16 @@ mod tests {
             ("strike", format!("{block}, {rolling}, {bare_dust}")),
             (
                 "lifted",
-                with_strike("sparks: (false, Fixture(\"fixture\"))"),
+                with_strike(&format!("{damp}, sparks: (false, Fixture(\"fixture\"))")),
             ),
-            ("sparks", with_strike("lifted: (0.5, Fixture(\"fixture\"))")),
+            (
+                "damp_albedo",
+                with_strike(&format!("{lift}, sparks: (false, Fixture(\"fixture\"))")),
+            ),
+            ("sparks", with_strike(&format!("{lift}, {damp}"))),
             (
                 "provenance",
-                with_strike("lifted: (0.5, Fixture(\"fixture\")), sparks: false"),
+                with_strike(&format!("{lift}, {damp}, sparks: false")),
             ),
             (
                 "grip",
@@ -589,19 +606,19 @@ mod tests {
             (
                 "dust",
                 format!(
-                    "{block}, {rolling}, strike: (lifted: (0.5, Fixture(\"fixture\")), sparks: (false, Fixture(\"fixture\")))"
+                    "{block}, {rolling}, strike: ({lift}, {damp}, sparks: (false, Fixture(\"fixture\")))"
                 ),
             ),
             (
                 "colour_srgb",
                 format!(
-                    "{block}, {rolling}, dust: (erodibility: 0.5), strike: (lifted: (0.5, Fixture(\"fixture\")), sparks: (false, Fixture(\"fixture\")))"
+                    "{block}, {rolling}, dust: (erodibility: 0.5), strike: ({lift}, {damp}, sparks: (false, Fixture(\"fixture\")))"
                 ),
             ),
             (
                 "erodibility",
                 format!(
-                    "{block}, {rolling}, dust: (colour_srgb: (0.5, 0.4, 0.3)), strike: (lifted: (0.5, Fixture(\"fixture\")), sparks: (false, Fixture(\"fixture\")))"
+                    "{block}, {rolling}, dust: (colour_srgb: (0.5, 0.4, 0.3)), strike: ({lift}, {damp}, sparks: (false, Fixture(\"fixture\")))"
                 ),
             ),
         ] {
@@ -673,14 +690,16 @@ mod tests {
             blue,
             lifted,
             shear,
-        ]: [&str; 12]| {
+            damp,
+        ]: [&str; 13]| {
             format!(
                 "grip: ({friction}, Fixture(\"fixture\")), elastic_length_m: ({shear}, Fixture(\"fixture\")), \
                  print: (softness_mm_per_kpa: {softness}, depth_cap_mm: ({cap}, Fixture(\"fixture\")), darkening: \
                  {darkening}, roughness_gain: {roughness}), \
                  rolling_resistance: ({rolling}, Fixture(\"fixture\")), \
                  dust: (erodibility: {erodibility}, colour_srgb: ({red}, {green}, {blue})), \
-                 strike: (lifted: ({lifted}, Fixture(\"fixture\")), sparks: (false, \
+                 strike: (lifted: ({lifted}, Fixture(\"fixture\")), \
+                 damp_albedo: ({damp}, Fixture(\"fixture\")), sparks: (false, \
                  Fixture(\"fixture\")))"
             )
         };
@@ -700,6 +719,7 @@ mod tests {
             "0.3",
             "0.5",
             "0.01",
+            "0.5",
         ];
         let fields = [
             "print.softness_mm_per_kpa",
@@ -714,8 +734,9 @@ mod tests {
             "dust.colour_srgb",
             "strike.lifted",
             "elastic_length_m",
+            "strike.damp_albedo",
         ];
-        let bad: [&[&str]; 12] = [
+        let bad: [&[&str]; 13] = [
             &["-0.1", "inf", "NaN"],
             &["-1.0", "256.0", "inf", "NaN"],
             &["-0.1", "1.1", "NaN"],
@@ -728,6 +749,7 @@ mod tests {
             &["-0.1", "1.1", "NaN"],
             &["-0.1", "1.1", "NaN"],
             &["-0.001", "inf", "NaN"],
+            &["-0.1", "1.1", "NaN"],
         ];
         for (index, field) in fields.iter().enumerate() {
             for value in bad[index] {
@@ -759,7 +781,7 @@ mod tests {
 
     /// A strike's sources lie in the shader's slot order, each the slot's painted weight times that
     /// ground's own `strike.lifted`, never its muzzle `dust.erodibility`, and carry that ground's
-    /// soil and spark fact. `vfx::impact` rolls one contact's read over them. Mutant: a share read
+    /// soil, damp share and spark fact. `vfx::impact` rolls one contact's read over them. Mutant: a share read
     /// from the muzzle number, or a slot order off the paint's, fails here. FIXTURE DATA.
     #[test]
     fn strike_sources_weigh_each_pack_by_its_own_lift() {
@@ -771,6 +793,7 @@ mod tests {
         {
             let ground = table.types.get_mut(*name).expect("a pack's ground");
             ground.strike.lifted.value = 0.1 * (slot + 1) as f32;
+            ground.strike.damp_albedo.value = 0.2 * (slot + 1) as f32;
             ground.strike.sparks.value = slot == 2;
             ground.dust.erodibility = 1.0 - ground.strike.lifted.value;
             ground.dust.colour_srgb = [0.1 * (slot + 1) as f32; 3];
@@ -780,6 +803,7 @@ mod tests {
             let own = 0.1 * (slot + 1) as f32;
             assert_eq!(share, weights[slot] * own, "slot {slot}");
             assert_eq!(soil.colour_srgb, [own; 3], "slot {slot}");
+            assert_eq!(soil.damp_albedo, 0.2 * (slot + 1) as f32, "slot {slot}");
             assert_eq!(soil.sparks, slot == 2, "slot {slot}");
         }
     }

@@ -13,7 +13,7 @@
         own_share: (0.086, StandIn("the law of craters: how much of a round's own energy throws earth. ASSUMED, so that a solid shot throws its earth half as high as an explosive shell of its bore")),
         smoke_linear: ((0.085, 0.080, 0.074), Taste("thrown earth: the colour of an explosive's smoke")),
         smoke_share: (0.35, StandIn("the film keeps smoke and soil in one thickness: how much of a burst's cloud is left over ground that lifts nothing. ASSUMED")),
-        soil_shade: (0.25, Taste("thrown earth: how much darker the damp soil out of the ground is, in lumps that shade each other, than the same soil as dry dust; scales the ground's own colour")),
+        lumps_shade: (0.6, Taste("thrown earth: the light that lumps shading each other send back, as a share of a flat face of the same soil's")),
         fire_cd_m2: (2800.0, Taste("thrown earth: how bright the fire inside the cloud is, scales the share of the blast that burns")),
         stands_s: (12.0, Taste("thrown earth: how long a cloud stands. DERIVED on the page: a burst halfway hides a tank for 5 s")),
         thins_from: (0.6, Taste("thrown earth: the share of that time after which it thins")),
