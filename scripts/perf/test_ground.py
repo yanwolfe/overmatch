@@ -94,12 +94,13 @@ class Ground(unittest.TestCase):
     def test_a_tanks_line_enters_the_house_it_brings_at_the_run_up(self):
         """A run is stated as a run-up, an angle in the house's own frame and a side offset, so that it
         means the same on every map: whatever way the ground lies, the tank's middle is the run-up from
-        the bounds and its line passes the house's origin on its right by the offset."""
+        the bounds and its line passes the house's origin on its right by the offset. Fixture: ground that
+        no tank may climb, by what it `resists`."""
         for slope in ((0.02, 0.0), (-0.02, 0.0), (0.0, 0.02), (0.0, -0.02)):
             with tempfile.TemporaryDirectory() as directory:
                 stage = ground.Stage(land(Path(directory), lambda x, z: 30 + slope[0] * x + slope[1] * z))
                 for heading, side in ((0, 0), (90, 0), (-90, 1.5), (30, -1)):
-                    start, = stage.tanks_into("hut", 1, 14, heading, side, 40)
+                    start, = stage.tanks_into("hut", 1, 14, heading, side, 40, resists=0.05)
                     _, _, x, z, turned = stage.houses[-1]
                     face = ahead(start)
                     self.assertLess(face[0] * slope[0] + face[1] * slope[1], 1e-6, "never uphill")
@@ -118,19 +119,18 @@ class Ground(unittest.TestCase):
                     right = math.cos(math.radians(heading)), -math.sin(math.radians(heading))
                     self.assertAlmostEqual(a[0] * right[0] + a[1] * right[1], side, places=2)
 
-    def test_ground_is_level_firm_free_and_never_uphill(self):
-        """What stands on a run's way, a spawn point, soft ground, a steep slope or a climb would be in its
-        price. Fixture: one band of the map is fit, sloping 0.02 along +Z over turf; a hut and a spawn point
-        stand in it."""
+    def test_ground_is_level_firm_and_free(self):
+        """What stands on a run's way, a spawn point, soft ground or a steep slope would be in its price; ploughed
+        earth is firm. Fixture: one band of the map is fit, sloping 0.02 along +Z over earth; a hut and a spawn
+        point stand in it."""
         band = lambda x: 100 < x < 300  # noqa: E731
         drawn = land(self.root, lambda x, z: 30 + 0.02 * z if band(x) else 30 + 10 * (round(x / CELL_M) % 2),
-                     lambda x, z: "turf" if z < 500 else "mud", huts=((200, -600),), spawns=((200, -300),))
+                     lambda x, z: "earth" if z < 500 else "mud", huts=((200, -600),), spawns=((200, -300),))
         starts = ground.Stage(drawn).tanks(8, 60)
         for start in starts:
             self.assertTrue(110 < start.x < 290 and start.z < 500, start)
             self.assertGreater(min(math.dist((start.x, start.z + back), at) for back in range(-60, 1, 5)
                                    for at in ((200, -600), (200, -300))), 6, start)
-            self.assertLess(ahead(start)[1], -0.99, "downhill, toward -Z")
         self.assertEqual(starts, ground.Stage(drawn).tanks(8, 60), "the same words, the same numbers")
 
     def test_ground_the_map_does_not_have_is_refused_naming_it(self):
@@ -140,6 +140,10 @@ class Ground(unittest.TestCase):
             stage.tanks(12, 300)
         with self.assertRaisesRegex(ground.NoGround, "no_such is no construction"):
             stage.tanks_into("no_such", 1, 14, 0, 0, 20)
+        # The fixture's turf takes 0.04 of a tank's weight.
+        with self.assertRaisesRegex(ground.NoGround, "taking at most 0.03 of a tank's weight"):
+            stage.tanks_into("hut", 1, 14, 0, 0, 20, resists=0.03)
+        stage.tanks_into("hut", 1, 14, 0, 0, 20)
 
     def test_the_copy_adds_the_houses_and_takes_nothing_away(self):
         """The rest of the match stays what it is. The copy reads as a map again, its brought houses

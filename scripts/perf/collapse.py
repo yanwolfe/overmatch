@@ -63,6 +63,10 @@ ADDRESS = "%s:%d" % ENDPOINT
 # server plans both from the tank it admits, and a plan over either is refused (`ram_summary`); raise it then.
 KEPT_BEFORE_M = 230
 KEPT_PAST_M_S = 15
+# DERIVED from the governed contact of the Tiger I of 1942, with its runup_margin of 2: the most that rolling
+# and climb may take together of a tank's weight on a ram's ground. Where it climbed 4 to 7 m over 198 m of turf
+# (0.063 to 0.078 in all) it reached 91 % of its governed speed; at 0.059 it reaches the 95 % the contact wants.
+KEPT_RESISTANCE = 0.055
 # Resolution: admit client capacity only with 90% frame-budget compliance and wall-slot coverage.
 CLIENT_CAPACITY_SHARE = 0.9
 # Resolution: one-second telemetry bins locate burst spikes without per-tick log traffic.
@@ -520,7 +524,7 @@ def ram_recipes(words, stage):
     # The ground is asked for from the tank's middle.
     run_up_m = KEPT_BEFORE_M + ground.ENDS_M
     start, = stage.tanks_into(words["kind"], 1, run_up_m, words["heading_deg"], words["side_m"],
-                              run_up_m + words["deadline_s"] * KEPT_PAST_M_S)
+                              run_up_m + words["deadline_s"] * KEPT_PAST_M_S, resists=KEPT_RESISTANCE)
     route = dict(instance=start.target, heading_deg=start.heading_deg, lateral_m=words["side_m"],
                  **{key: words[key] for key in ("approach_s", "deadline_s", "settle_s", "in_place_m")})
     return {name: dict(route, contact=contact) for name, contact in words["contacts"].items()}

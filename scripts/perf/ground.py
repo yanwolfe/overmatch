@@ -43,10 +43,6 @@ SLOPE_OVER_M = 6.0
 # Resolution: the steepest ground a run stands on. A tank climbs far more; under this a held 15 km/h
 # stays held, so a price is of the work and not of the hill.
 STEEPEST = 0.12
-# DERIVED: the most that rolling and climb may take together, as a share of a tank's weight, over a
-# run's way. A tank that climbed 4 to 7 m over 198 m of turf (0.063 to 0.078 in all) reached 91 % of
-# governed speed under a margin of 2; at 0.059 it reaches the 95 % a governed contact wants.
-RESISTANCE = 0.055
 # Resolution: the softest ground anywhere in it: ploughed earth (0.062) passes, mud (0.16), in which a
 # tank bogs, does not.
 SOFTEST = 0.08
@@ -277,10 +273,11 @@ class Stage:
         self.taken = [list(row) for row in land.taken]
         self.houses: list[tuple[str, str, float, float, float]] = []  # id, kind, x, z, turn in degrees
 
-    def _strips(self, count: int, length_m: float, width_m: float, what: str) -> list:
+    def _strips(self, count: int, length_m: float, width_m: float, what: str, resists: float = math.inf) -> list:
         """The most level free ground for `count` strips side by side, in rows of `ABREAST`: for each, the
         function from metres along and to the right of its middle line to the world, and its heading in
-        quarter turns. The ground is taken from here on."""
+        quarter turns. Rolling and climb together take at most `resists` of a tank's weight along it, on
+        the mean. The ground is taken from here on."""
         land, cell = self.land, self.land.cell_m
         abreast = min(count, ABREAST)
         rows = -(-count // abreast)
@@ -307,12 +304,12 @@ class Stage:
                         rise = (sum(far[span]) - sum(near[span])) / len(near[span])
                         climbs = -rise if quarter in (0, 1) else rise
                         rolls = sum(sum(land.rolling[r][left:left + broad]) for r in range(top, top + tall)) / (tall * broad)
-                        if rolls + climbs / (long * cell) <= RESISTANCE:
+                        if rolls + climbs / (long * cell) <= resists:
                             best = steepest, quarter, top, left, tall, broad
         if best is None:
+            easy = f", and rolling and climb taking at most {resists:g} of a tank's weight" if resists < math.inf else ""
             raise NoGround(f"the map {land.name} has no free ground for {what}: {count} strips {length_m:.0f} m long and "
-                           f"{width_m:.0f} m wide, {abreast} side by side, no slope over {STEEPEST:g}, and rolling and climb "
-                           f"taking at most {RESISTANCE:g} of a tank's weight")
+                           f"{width_m:.0f} m wide, {abreast} side by side, no slope over {STEEPEST:g}{easy}")
         _, quarter, top, left, tall, broad = best
         # A cell is kept free about it, so two groups of one run stand apart.
         for r in range(top - 1, top + tall + 1):
@@ -337,9 +334,9 @@ class Stage:
         return name
 
     def tanks_into(self, kind: str, count: int, run_up_m: float, heading_deg: float, side_m: float,
-                   drives_m: float) -> list[Start]:
+                   drives_m: float, resists: float = math.inf) -> list[Start]:
         """`count` tanks, each `run_up_m` before a `kind` of its own that it drives into, on over
-        `drives_m` from where it stands."""
+        `drives_m` from where it stands, on ground that takes at most `resists` of its weight."""
         least, most = bounds(self.land.root, kind)
         angle = math.radians(heading_deg)
         ahead, right = (-math.sin(angle), -math.cos(angle)), (math.cos(angle), -math.sin(angle))
@@ -350,7 +347,8 @@ class Stage:
         length = 2 * ENDS_M + max(drives_m, run_up_m - enters + room)
         starts = []
         for at, quarter in self._strips(count, length, 2 * max(room, abs(side_m) + TANK_M / 2) + APART_M,
-                                        f"{count} tanks that each drive {drives_m:.0f} m, into a {kind} after {run_up_m:.0f} m"):
+                                        f"{count} tanks that each drive {drives_m:.0f} m, into a {kind} after {run_up_m:.0f} m",
+                                        resists):
             name = self._bring(kind, *at(ENDS_M + run_up_m - enters), 90 * quarter - heading_deg)
             starts.append(Start(*rounded(at(ENDS_M, side_m)), 90.0 * quarter, name))
         return starts
