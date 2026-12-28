@@ -12,6 +12,7 @@ from scipy import ndimage
 from .drawing import TEXELS
 from .paint import SLOPE_BLUR, to_picture
 from .plane import between, clamp, fade, smooth
+from .room import against, covers, round_props
 
 # Resolution: evens out the land before its way down is read, metres, so that a rut turns no streak.
 WAY_DOWN_BLUR_M = 6
@@ -62,15 +63,17 @@ class Spots(NamedTuple):
     wet_m: np.ndarray
     #: How far feet and wheels have pressed it down, 0 to 1.
     trodden: np.ndarray
+    #: 1 round every prop, where no scythe comes, to 0 a step away.
+    props: np.ndarray
 
 
-def grow(drawing, grid, ground, standing, footprints, painted, strips):
-    """The straw of the whole map. `painted` and `strips` are what `paint` returns; `footprints` holds a
-    building kind's half width and half length."""
+def grow(drawing, grid, ground, standing, sizes, painted, strips):
+    """The straw of the whole map. `painted` and `strips` are what `paint` returns; `sizes` holds the
+    `Bounds` of each kind of building and prop."""
     rules = drawing.straw
-    spots = look(drawing, grid, ground, painted, strips)
+    spots = look(drawing, grid, ground, standing.props, sizes, painted, strips)
     trail = Trail(grid, way(rules.mat, grid, spots, strips))
-    tall, height_m = still_standing(drawing, grid, spots, standing, footprints, strips, trail)
+    tall, height_m = still_standing(drawing, grid, spots, standing, sizes, strips, trail)
     tone, earth = mat(rules.mat, grid, spots, strips, trail)
     short = clusters(rules, grid, spots, earth, tall)
     tone *= 1 - rules.shade.tall * np.minimum(tall / rules.shade.tall_from, 1)
@@ -91,7 +94,7 @@ def grow(drawing, grid, ground, standing, footprints, painted, strips):
     return Straw(tall, height_m, tone, short)
 
 
-def look(drawing, grid, ground, painted, strips):
+def look(drawing, grid, ground, props, sizes, painted, strips):
     rules, over_deg = drawing.straw.trodden, drawing.paint.grass.over_deg
     heights = to_picture(ground.heights)
     water = to_picture((ground.water > ground.heights).astype(float))
@@ -101,15 +104,16 @@ def look(drawing, grid, ground, painted, strips):
     )
     road, yard, field, wet = (grid.distance_to(area) for area in (road, yard, field, wet))
     pressed = np.maximum(fade(road, rules.from_road_m), fade(yard, rules.from_yard_m))
-    pressed = clamp(clamp(pressed) + waves(grid, rules.ragged) * (pressed > 0))
+    x, z = to_picture(grid.x), to_picture(grid.z)
+    # Nobody treads close along a fence.
+    beside = round_props((x, z), grid.spacing, props, sizes, drawing.straw.foot.prop_m)
+    pressed = clamp(clamp(pressed) + waves(grid, rules.ragged) * (pressed > 0)) * (1 - beside)
     slope = grid.slope_deg(heights, SLOPE_BLUR)
     within = drawing.straw.mat.arable_within_deg
     arable = clamp(fade(slope, (over_deg + within, over_deg - within)))
     fallow = arable * strips.fallow
-    x, z = to_picture(grid.x), to_picture(grid.z)
-    return Spots(
-        x, z, painted["grass"], heights, slope, arable, fallow, road, field, wet, pressed
-    )
+    grass = painted["grass"]
+    return Spots(x, z, grass, heights, slope, arable, fallow, road, field, wet, pressed, beside)
 
 
 def waves(grid, shape):
@@ -120,11 +124,11 @@ def waves(grid, shape):
 # ---- What still stands ----
 
 
-def still_standing(drawing, grid, spots, standing, footprints, strips, trail):
+def still_standing(drawing, grid, spots, standing, sizes, strips, trail):
     """The tall tufts and their height: at every spot, of the one rule that leaves the most."""
     rules = drawing.straw
     tall, height_m = np.zeros_like(spots.grass), np.zeros_like(spots.grass)
-    for share, kind in places(drawing, grid, spots, standing, footprints, strips, trail):
+    for share, kind in places(drawing, grid, spots, standing, sizes, strips, trail):
         tufts = share * kind.tufts
         most = tufts > tall
         tall[most] = tufts[most]
@@ -135,7 +139,7 @@ def still_standing(drawing, grid, spots, standing, footprints, strips, trail):
     return tall, height_m
 
 
-def places(drawing, grid, spots, standing, footprints, strips, trail):
+def places(drawing, grid, spots, standing, sizes, strips, trail):
     """Where old grass outlives the winter: the share of each rule, and what stands there."""
     rules, stands = drawing.straw, drawing.straw.stands
     edge = Edge(rules.edge, grid)
@@ -147,7 +151,8 @@ def places(drawing, grid, spots, standing, footprints, strips, trail):
     steep = smooth(fade(spots.slope, rules.bank.slope_deg))
     ragged = sum(trail.drawn_out(one) for one in rules.bank.ragged)
     yield steep * smooth(rules.bank.cover + ragged), stands.bank
-    yield round_objects(drawing, spots, standing, footprints) * edge.here, stands.foot
+    yield round_objects(drawing, spots, standing, sizes) * edge.here, stands.foot
+    yield spots.props, stands.foot
     yield old_patches(rules, spots, edge), stands.patch
 
 
@@ -180,30 +185,16 @@ def old_border(rules, strips):
     )
 
 
-def round_objects(drawing, spots, standing, footprints):
+def round_objects(drawing, spots, standing, sizes):
     """1 against every trunk and wall, where no scythe and no hoof comes, to 0 a step away."""
     rules, crowns = drawing.straw.foot, drawing.crowns()
-    share = np.zeros_like(spots.grass)
+    share, places = np.zeros_like(spots.grass), (spots.x, spots.z)
     for one in standing.trees:
         reach = rules.trunk_m + rules.per_crown * crowns[one.kind]
-        against(share, spots, one, (0, 0), reach, rules.edge_m)
+        against(share, places, (0, 0), one.x, one.z, one.yaw, reach, rules.edge_m)
     for one in standing.buildings:
-        against(share, spots, one, footprints[one.kind], rules.wall_m, rules.edge_m)
+        against(share, places, *covers(sizes[one.kind], one), rules.wall_m, rules.edge_m)
     return share
-
-
-def against(share, spots, one, half, reach, edge_m):
-    """Raises `share` round the turned rectangle `half` that stands where `one` does."""
-    far = np.hypot(*half) + reach
-    line = spots.x[0]
-    window = tuple(
-        slice(*np.searchsorted(line, (middle - far, middle + far))) for middle in (one.z, one.x)
-    )
-    x, z = spots.x[window] - one.x, spots.z[window] - one.z
-    cos, sin = np.cos(one.yaw), np.sin(one.yaw)
-    beside, along = np.abs(x * cos - z * sin) - half[0], np.abs(x * sin + z * cos) - half[1]
-    past = np.hypot(np.maximum(beside, 0), np.maximum(along, 0))
-    np.maximum(share[window], smooth((reach - past) / edge_m), out=share[window])
 
 
 def old_patches(rules, spots, edge):

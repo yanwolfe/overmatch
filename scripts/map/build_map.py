@@ -8,8 +8,8 @@
 
     uv run scripts/map/build_map.py scripts/map/hreblyn.toml assets/maps/hreblyn
 
-The drawing holds everything that makes this map and no other: its valleys, roads, water, houses and
-trees, and the taste in them. The code (`land/`) holds the rules. The same drawing gives the same
+The drawing holds everything that makes this map and no other: its valleys, roads, water, houses, props
+and trees, and the taste in them. The code (`land/`) holds the rules. The same drawing gives the same
 folder, so change the drawing and run this again. The libraries are pinned because every hill, house
 and tree comes from numpy's random numbers, the smoothing is scipy's and the pictures are Pillow's:
 another version may give another map.
@@ -31,18 +31,18 @@ from pathlib import Path
 
 import check_map
 from land import earthworks, folder, heights, paint, placing, straw
-from land.drawing import REPO, WrongDrawing, footprints, load
+from land.drawing import REPO, WrongDrawing, bounds, load
 from land.plane import Grid
 
 
 def build(source, target):
     drawing = load(source)
-    sizes = footprints(drawing)
+    sizes = bounds(drawing)
     grid = Grid(drawing.map.side_m)
     ground = earthworks.dress(drawing, grid, heights.bare_land(drawing.land, grid))
     standing = placing.place(drawing, grid, ground, sizes)
     ground = ground._replace(heights=standing.heights)
-    grounds, strips = paint.paint(drawing, grid, ground, standing.buildings)
+    grounds, strips = paint.paint(drawing, grid, ground, standing, sizes)
     painted = folder.masks(drawing.masks, grounds)
     grown = straw.grow(drawing, grid, ground, standing, sizes, grounds, strips)
     folder.write(
@@ -50,7 +50,7 @@ def build(source, target):
     )
     print(
         f"{target}: heights {ground.heights.min():.2f} to {ground.heights.max():.2f} m,"
-        f" {len(standing.buildings)} buildings, {len(standing.trees)} trees"
+        f" {len(standing.buildings)} buildings, {len(standing.props)} props, {len(standing.trees)} trees"
     )
     # The game reads each pack that lies at a pixel, the base one where the layers leave room for it.
     packs = (painted > 0).sum(axis=-1) + (painted.sum(axis=-1) < 255)

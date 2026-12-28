@@ -12,6 +12,7 @@ from scipy.spatial import cKDTree
 
 from .drawing import GROUNDS, TEXELS
 from .plane import between, clamp, fade
+from .room import round_props
 
 # Resolution, in grid steps: what is evened out before the slope is read, before a place is compared
 # with its hollow, and before a block's one way of ploughing is read off the hill.
@@ -33,30 +34,33 @@ class Strips(NamedTuple):
     width: np.ndarray
     #: Whether the strip was left in old grass.
     fallow: np.ndarray
-    #: The share of the place that is the baulk between two blocks.
-    baulk: np.ndarray
+    #: The share of the place that the plough goes round: the baulk between two blocks, and what props stand
+    #: on.
+    turf: np.ndarray
 
 
-def paint(drawing, grid, ground, buildings):
+def paint(drawing, grid, ground, standing, sizes):
     """Each ground's share, by its name, and the strips: TEXELS x TEXELS, row 0 in the north; at every
-    spot the shares add up to 1. `ground` holds the final heights."""
+    spot the shares add up to 1. `ground` holds the final heights, `sizes` the `Bounds` of each kind of prop."""
     rules = drawing.paint
     slope = grid.slope_deg(ground.heights, SLOPE_BLUR)
     hollow = over_hollow(rules, grid, ground.heights)
     wet = ground.water > ground.heights
     bed = clamp(fade(ground.road, rules.pale.bed))
     mud = muddy(rules.mud, grid, ground, slope, hollow, wet, bed)
-    yard = trodden(drawing, grid, buildings)
+    props = round_props((grid.x, grid.z), grid.spacing, standing.props, sizes, rules.grass.round_props_m)
+    yard = trodden(drawing, grid, standing.buildings) * (1 - props)
     pale = np.maximum(np.maximum(bed, yard) * ~wet, bare_slope(rules.pale, grid, ground.road, slope))
     pale = np.minimum(pale, 1 - mud)
     strips = parted(rules.strips, grid, *blocks(rules.strips, grid, ground.heights))
+    strips = strips._replace(turf=np.maximum(strips.turf, props))
     grass = grassy(rules, grid, ground, slope, hollow, strips.fallow)
     grass = np.minimum(grass, 1 - mud - pale)
     strips = Strips(*(ndimage.zoom(one, TEXELS / len(one), order=0) for one in strips))
     steep = to_picture(slope) > rules.mud.never_over_deg
     near_road = to_picture((ground.road < rules.pale.bed_reach).astype(float)) > 0.5
     in_yard = to_picture((yard > 0).astype(float)) > 0.5
-    field, grass, pale, mud = shares(rules.least_share, grass, strips.baulk, pale, mud, steep)
+    field, grass, pale, mud = shares(rules.least_share, grass, strips.turf, pale, mud, steep)
     road, yard = pale * near_road, pale * (in_yard & ~near_road)
     painted = dict(zip(GROUNDS, (field, grass, road, yard, pale - road - yard, mud)))
     print("ground:", ", ".join(f"{name} {100 * one.mean():.0f} %" for name, one in painted.items()))
@@ -69,14 +73,14 @@ def to_picture(field):
     return ndimage.zoom(field, TEXELS / len(field), order=1)
 
 
-def shares(least, grass, baulk, pale, mud, steep):
-    """The three grounds and the field under them at the picture's spots, traces left out. The `baulk`, which
-    is at these spots already, is turf wherever no other ground lies: too narrow to be softened."""
+def shares(least, grass, turf, pale, mud, steep):
+    """The three grounds and the field under them at the picture's spots, traces left out. The `turf`, which
+    is at these spots already, lies wherever no other ground does: too narrow to be softened."""
     over = np.stack(
         [to_picture(ndimage.gaussian_filter(one, EDGE_BLUR)) for one in (grass, pale, mud)]
     )
     over[2][steep] = 0
-    over[0] = np.maximum(over[0], baulk - over[1] - over[2])
+    over[0] = np.maximum(over[0], turf - over[1] - over[2])
     over[over < least] = 0
     over /= np.maximum(over.sum(0), 1)
     field = 1 - over.sum(0)

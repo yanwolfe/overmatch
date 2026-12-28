@@ -65,9 +65,13 @@ Widths = Annotated[list[Above0], len, "a list of at least one number above 0"]
 Shares = Annotated[
     dict[str, Share], lambda s: math.isclose(sum(s.values()), 1), "shares that add up to 1"
 ]
+Mix = Annotated[
+    dict[str, Share], lambda s: sum(s.values()) <= 1 + 1e-9, "shares that add up to 1 or less"
+]
 # A print holds a pressure in one byte of whole kilopascals (`src/track_prints/store.rs`).
 Pressure = Annotated[float, lambda n: 1 <= n <= 255, "a pressure from 1 to 255 kPa"]
 Side = Annotated[str, lambda s: s in ("both", "left", "right"), '"both", "left" or "right"']
+OneSide = Annotated[str, lambda s: s in ("left", "right"), '"left" or "right"']
 
 
 class WrongDrawing(Exception):
@@ -217,6 +221,13 @@ class TreeKind:
 
 
 @dataclass(frozen=True)
+class PropKind:
+    construction: str
+    beside: list[str]
+    relief_m: Range
+
+
+@dataclass(frozen=True)
 class Placing:
     seed: Whole
     damp_m: From0
@@ -282,6 +293,84 @@ class Row:
 
 
 @dataclass(frozen=True)
+class ByHand:
+    kind: str
+    at: Point
+    heading_deg: float
+
+
+@dataclass(frozen=True)
+class Stretch:
+    along: str
+    start: Point
+    end: Point
+    side: OneSide
+    off_m: From0
+
+
+@dataclass(frozen=True)
+class PropLine:
+    name: str
+    kinds: Shares
+    braced: str
+    bend_deg: Angle
+    goes_on: tuple[bool, bool]
+    every_m: Above0
+    uneven: Share
+    steps_m: list[float]
+    stray_m: From0
+    missing: Share
+    stretches: list[Stretch]
+
+
+@dataclass(frozen=True)
+class Fence:
+    panels: Shares
+    alike: Counts
+    broken: list[str]
+    gates: list[str]
+
+
+@dataclass(frozen=True)
+class Gap:
+    share: Share
+    panels: Counts
+
+
+@dataclass(frozen=True)
+class Front:
+    settlement: str
+    road: str
+    off_m: From0
+    fences: Mix
+
+
+@dataclass(frozen=True)
+class Fronts:
+    plot_m: Above0
+    beside_m: Range
+    opening_m: Above0
+    clear_m: From0
+    apart_m: Above0
+    least_run: Whole
+    gap: Gap
+    fences: dict[str, Fence]
+    front: list[Front]
+
+
+@dataclass(frozen=True)
+class Props:
+    from_map_edge_m: From0
+    from_road: From0
+    from_water_m: From0
+    from_wall_m: From0
+    from_junction_m: From0
+    by_hand: list[ByHand]
+    line: list[PropLine]
+    fronts: Fronts
+
+
+@dataclass(frozen=True)
 class Shores:
     kind: str
     count: Whole
@@ -343,6 +432,7 @@ class Trees:
     from_road_per_crown_m: From0
     from_wall_m: From0
     from_wall_crowns: From0
+    from_prop_m: From0
     apart_crowns: From0
     steepest_deg: From0
     row_uneven: Share
@@ -390,6 +480,7 @@ class Grass:
     bank_deg: From0
     beside_bank_m: From0
     verge: Range
+    round_props_m: Above0
 
 
 @dataclass(frozen=True)
@@ -513,6 +604,7 @@ class Foot:
     per_crown: From0
     wall_m: From0
     edge_m: Above0
+    prop_m: Above0
 
 
 @dataclass(frozen=True)
@@ -621,11 +713,13 @@ class Drawing:
     roads: Roads
     ruts: Ruts
     building_kinds: dict[str, BuildingKind]
+    prop_kinds: dict[str, PropKind]
     tree_kinds: dict[str, TreeKind]
     placing: Placing
     buildings: Buildings
     streets: Streets
     settlement: list[Settlement]
+    props: Props
     trees: Trees
     starts: Starts
     paint: Paint
@@ -684,7 +778,7 @@ def parse(kind, value, entry):
         return tuple(parse(one, part, f"{entry}[{i}]") for i, (one, part) in parts)
     if kind is float and type(value) in (int, float) and math.isfinite(value):
         return float(value)
-    if kind in (int, str) and type(value) is kind:
+    if kind in (int, str, bool) and type(value) is kind:
         return value
     raise WrongDrawing(entry, f"is {value!r}", f"write {wanted(kind)}")
 
@@ -757,6 +851,7 @@ def check_lines(drawing):
     places += [(f"straw.patch[{i}]", one.at) for i, one in enumerate(drawing.straw.patch)]
     for settlement in drawing.settlement:
         places += [(f'a yard of "{settlement.name}"', yard.at) for yard in settlement.yards]
+    places += [("props.by_hand", one.at) for one in drawing.props.by_hand]
     for entry, (x, z) in places:
         need(
             max(abs(x), abs(z)) <= half,
@@ -809,13 +904,14 @@ def check_names(drawing):
     roads = [one.name for one in drawing.roads.road]
     lines = roads + [one.name for one in drawing.streams.stream]
     shapes = [name for kind in drawing.tree_kinds.values() for name in kind.shapes_m]
-    kinds = [*drawing.building_kinds, *shapes]
+    kinds = [*drawing.building_kinds, *drawing.prop_kinds, *shapes]
     painted = drawing.masks.red + drawing.masks.green + drawing.masks.blue
     for where, names in (
         ("roads and streams", lines),
         ("kinds and tree_kinds.shapes_m", kinds),
         ("masks", painted),
         ("settlements", [one.name for one in drawing.settlement]),
+        ("props.line", [line.name for line in drawing.props.line]),
         ("trees.row", [row.name for row in drawing.trees.row]),
         ("trees.wood", [wood.name for wood in drawing.trees.wood]),
     ):
@@ -829,7 +925,34 @@ def check_names(drawing):
             known(building.kind, drawing.building_kinds, entry, "building kinds")
         for street in settlement.streets:
             known(street.road, roads, entry, "roads")
+    for name, kind in drawing.prop_kinds.items():
+        for other in kind.beside:
+            known(other, drawing.prop_kinds, f"prop_kinds.{name}", "prop kinds")
+            rest = drawing.prop_kinds[other].beside
+            need(not rest, f"prop_kinds.{other}", f"stands beside {name!r} and has {rest} beside it", "empty it")
+    for one in drawing.props.by_hand:
+        known(one.kind, drawing.prop_kinds, "props.by_hand", "prop kinds")
+    for line in drawing.props.line:
+        entry = f'props.line "{line.name}"'
+        for kind in (*line.kinds, line.braced):
+            known(kind, drawing.prop_kinds, entry, "prop kinds")
+        for stretch in line.stretches:
+            known(stretch.along, lines, entry, "roads or streams")
+    check_front_names(drawing)
     check_tree_names(drawing, lines)
+
+
+def check_front_names(drawing):
+    fronts = drawing.props.fronts
+    for name, fence in fronts.fences.items():
+        for kind in (*fence.panels, *fence.broken, *fence.gates):
+            known(kind, drawing.prop_kinds, f"props.fronts.fences.{name}", "prop kinds")
+    streets = [f"{one.name}, {street.road}" for one in drawing.settlement for street in one.streets]
+    for front in fronts.front:
+        entry = f'props.fronts.front "{front.settlement}, {front.road}"'
+        known(f"{front.settlement}, {front.road}", streets, entry, "streets of the settlements")
+        for fence in front.fences:
+            known(fence, fronts.fences, entry, "fences")
 
 
 def check_tree_names(drawing, lines):
@@ -848,11 +971,16 @@ def check_tree_names(drawing, lines):
 
 
 def check_stretches(drawing):
-    """Every street and row starts and ends at its road or stream."""
+    """Every street, row and stretch of a line of props starts and ends at its road or stream."""
     stretches = [
         (f'settlement "{one.name}", {street.road}', street.road, street)
         for one in drawing.settlement
         for street in one.streets
+    ]
+    stretches += [
+        (f'props.line "{line.name}", {one.along}', one.along, one)
+        for line in drawing.props.line
+        for one in line.stretches
     ]
     stretches += [(f'trees.row "{row.name}"', row.along, row) for row in drawing.trees.row]
     astray = []
@@ -970,22 +1098,46 @@ def refuse_all(entry, faults, repair):
 # ---- Facts of the constructions ----
 
 
-def footprints(drawing):
-    """Half the width (x) and half the length (z) of each building kind: of the rectangle about its
-    construction's origin that holds all its elements, the eaves included."""
+class Bounds(NamedTuple):
+    """The rectangle that holds all of a construction, the eaves included, seen from above in its own
+    frame, m: x runs east and z south."""
+
+    west: float
+    north: float
+    east: float
+    south: float
+
+    def widened_by(self, other):
+        """The rectangle that holds both, in one frame."""
+        least, most = zip(self[:2], other[:2]), zip(self[2:], other[2:])
+        return Bounds(*map(min, least), *map(max, most))
+
+    def half(self):
+        """Half the width (x) and half the length (z) of the rectangle that holds it with its origin in
+        the middle."""
+        return max(-self.west, self.east), max(-self.north, self.south)
+
+
+def bounds(drawing):
+    """The bounds of each kind whose room is its construction's own: the buildings and the props."""
     for name, kind in drawing.tree_kinds.items():
         for shape in kind.shapes_m:
             construction(f"tree_kinds.{name}.shapes_m", shape)
     sizes = {}
-    for name, kind in drawing.building_kinds.items():
-        entry = f"building_kinds.{name}"
-        path = construction(entry, kind.construction)
-        try:
-            points = [point for element in ron.load(path)["elements"] for point in element["hull"]]
-            sizes[name] = tuple(max(abs(point[axis]) for point in points) for axis in (0, 2))
-        except (KeyError, ValueError) as error:
-            fault = f"has no footprint: {path.name} gives no hulls ({error})"
-            raise WrongDrawing(entry, fault, "bake the construction again") from error
+    for where, kinds in (
+        ("building_kinds", drawing.building_kinds),
+        ("prop_kinds", drawing.prop_kinds),
+    ):
+        for name, kind in kinds.items():
+            entry = f"{where}.{name}"
+            path = construction(entry, kind.construction)
+            try:
+                hulls = [element["hull"] for element in ron.load(path)["elements"]]
+                xs, _, zs = zip(*(point for hull in hulls for point in hull))
+                sizes[name] = Bounds(min(xs), min(zs), max(xs), max(zs))
+            except (KeyError, ValueError) as error:
+                fault = f"has no bounds: {path.name} gives no hulls ({error})"
+                raise WrongDrawing(entry, fault, "bake the construction again") from error
     return sizes
 
 

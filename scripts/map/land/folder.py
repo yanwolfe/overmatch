@@ -32,7 +32,7 @@ FULL = 65535
 def write(folder, drawing, source, sizes, standing, painted, across, straw, sheets):
     """Writes every file named above, and last `MADE`, which says what the others were made of. `painted` is
     the masks' picture, `across` the way of the furrows, `sheets` the ponds, `source` the drawing's file and
-    `sizes` the footprints of its building kinds."""
+    `sizes` the bounds of its kinds of building and prop."""
     heights = encode(standing.heights, drawing.map.height_span_m)
     pictures = {
         HEIGHTS: heights,
@@ -53,10 +53,11 @@ def write(folder, drawing, source, sizes, standing, painted, across, straw, shee
         Image.fromarray(picture).save(folder / name)
     for name, text in texts.items():
         (folder / name).write_text(text)
+    kinds = {**drawing.building_kinds, **drawing.prop_kinds}
     made = {
         "from": made_from(source),
         "footprints_m": {
-            drawing.building_kinds[kind].construction: size for kind, size in sizes.items()
+            kinds[kind].construction: size.half() for kind, size in sizes.items()
         },
         "files": {name: sha256(folder / name) for name in [*pictures, *texts]},
     }
@@ -66,7 +67,7 @@ def write(folder, drawing, source, sizes, standing, painted, across, straw, shee
 def made_from(source):
     """The sha256 of the drawing and of every script that has a say in the map, by its path in the
     repository. `src/tests/drawn_maps.rs` asks whether they, the footprints and the files written are still
-    the same. A building's footprint stands for its construction, which is baked anew far more often than it
+    the same. A thing's footprint stands for its construction, which is baked anew far more often than it
     changes its size."""
     here = Path(__file__).resolve().parent
     scripts = [here.parent / "build_map.py", *sorted(here.glob("*.py")), REPO / "scripts/prop/ron.py"]
@@ -163,7 +164,7 @@ def level(drawing, standing):
             "masks": {"asset": MASKS, "resolution": [TEXELS, TEXELS]},
         },
         "spawn_points": standing.starts,
-        "instances": instances(standing.buildings + standing.trees),
+        "instances": instances(standing.buildings + standing.props + standing.trees),
     }
 
 
@@ -187,7 +188,8 @@ def instances(objects):
 
 def prototypes(drawing, source):
     """What each id that `instances` places stands for. A shape of a tree is an id of its own."""
-    assets = {name: kind.construction for name, kind in drawing.building_kinds.items()}
+    kinds = {**drawing.building_kinds, **drawing.prop_kinds}
+    assets = {name: kind.construction for name, kind in kinds.items()}
     assets |= {name: name for name in drawing.crowns()}
     rows = [f'    "{name}": Construction(asset: "{asset}"),' for name, asset in assets.items()]
     return "\n".join([written_from(source), "{", *rows, "}", ""])

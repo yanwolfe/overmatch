@@ -448,7 +448,7 @@ kpa = 255
 
 # ---- What stands on the land ----
 
-# The kinds. The name of a kind of building is its id in prototypes.ron; `construction` is the
+# The kinds. The name of a kind of building or prop is its id in prototypes.ron; `construction` is the
 # asset it resolves to, and its footprint is read from that asset.
 
 [building_kinds.house]
@@ -462,6 +462,68 @@ yard_m = 11
 construction = "hall_1"
 relief_m = 2.6
 yard_m = 0
+
+# A prop stands on the land as it is, where the ground under all of it lies between the two heights `relief_m`
+# over the ground at its origin. A leg may run into a rising bank; it may not hang over a falling one. What
+# stands `beside` it is a kind of its own that nothing joins to it: drawn in the same frame, it is set up with
+# it.
+# A fence's panel asks for level ground, so that no two side by side step by more than a sixth of their height:
+# a fence stops at a bank.
+
+[prop_kinds.pole]
+construction = "pole_1"
+beside = []
+relief_m = [-0.3, 0.3]
+
+[prop_kinds.leaning_pole]
+construction = "pole_3"
+beside = []
+relief_m = [-0.4, 0.4]
+
+[prop_kinds.braced_pole]
+construction = "pole_2"
+beside = []
+relief_m = [-0.3, 1.4]
+
+[prop_kinds.wattle]
+construction = "wattle_1"
+beside = []
+relief_m = [-0.1, 0.1]
+
+[prop_kinds.broken_wattle]
+construction = "wattle_2"
+beside = []
+relief_m = [-0.1, 0.1]
+
+[prop_kinds.stakes]
+construction = "stakes_1"
+beside = []
+relief_m = [-0.1, 0.1]
+
+[prop_kinds.leaning_stakes]
+construction = "stakes_2"
+beside = []
+relief_m = [-0.1, 0.1]
+
+[prop_kinds.stakes_gate]
+construction = "stakes_gate_1"
+beside = ["stakes_gate_post"]
+relief_m = [-0.35, 0.35]
+
+[prop_kinds.stakes_gate_post]
+construction = "stakes_gate_post_1"
+beside = []
+relief_m = [-0.35, 0.35]
+
+[prop_kinds.sweep_well]
+construction = "sweep_well_1"
+beside = ["well_curb"]
+relief_m = [-0.35, 0.35]
+
+[prop_kinds.well_curb]
+construction = "well_curb_1"
+beside = []
+relief_m = [-0.35, 0.35]
 
 # A tree is one of its kind's shapes, by lot. Each is a baked construction, whose name is also its id in
 # prototypes.ron, and stands here with how far its twigs reach from the middle of its trunk (measured on its
@@ -572,6 +634,104 @@ yards = [
 ]
 streets = []
 
+# Things people set up out of doors, placed after the buildings and before the trees.
+[props]
+from_map_edge_m = 3
+# From a road's middle, in its half widths.
+from_road = 1.1
+from_water_m = 1.5
+from_wall_m = 0.8
+# Where one road comes out on another, a tank cuts the corner.
+from_junction_m = 13
+# Single things, before all others: each stands where it is drawn, or the program refuses it. `heading_deg`
+# turns the thing's +z from south toward east. A well's curb lies on its +x; each stands in a house's yard, where
+# no plough comes.
+by_hand = [
+    { kind = "sweep_well", at = [-518, 39], heading_deg = 5 },
+    { kind = "sweep_well", at = [-602, 67], heading_deg = -90 },
+    { kind = "sweep_well", at = [-9, 471], heading_deg = -85 },
+    { kind = "sweep_well", at = [390, -596], heading_deg = 78 },
+    { kind = "sweep_well", at = [5, -657], heading_deg = 6 },
+]
+
+# Lines of poles. One follows its `stretches` in their order, each from `start` to `end` along a road and
+# `off_m` to that side of its middle as one walks. `every_m` is from pole to pole, and varies by the share
+# `uneven`; each stands out of line by `stray_m` (a standard deviation) and `missing` of them are gone. A
+# pole with no room moves along the line by the first of `steps_m` that finds it some.
+# `kinds` gives the share of each kind. `braced`, whose leg is on its +x, stands where the line bends by
+# more than `bend_deg` and where it ends; `goes_on` says of its start and of its end that it runs on there,
+# off the map.
+[[props.line]]
+name = "along the town road"
+kinds = { pole = 0.88, leaning_pole = 0.12 }
+braced = "braced_pole"
+bend_deg = 9
+goes_on = [true, true]
+every_m = 45
+uneven = 0.12
+steps_m = [0, 3, -3, 6, -6, 9, -9, 12]
+stray_m = 0.2
+missing = 0.06
+stretches = [
+    { along = "town road", start = [-750, 428], end = [-232, 502], side = "right", off_m = 14.5 },
+    { along = "town road", start = [-232, 502], end = [496, 474], side = "right", off_m = 5.9 },
+    { along = "town road", start = [496, 474], end = [750, 566], side = "right", off_m = 14.5 },
+]
+
+[[props.line]]
+name = "to the village"
+kinds = { pole = 0.88, leaning_pole = 0.12 }
+braced = "braced_pole"
+bend_deg = 9
+goes_on = [false, false]
+every_m = 45
+uneven = 0.12
+steps_m = [0, 3, -3, 6, -6, 9, -9, 12]
+stray_m = 0.2
+missing = 0
+stretches = [
+    { along = "village to town", start = [-150, 482], end = [-505, -95], side = "left", off_m = 5.4 },
+]
+
+# Fences along the streets, on the line `off_m` from the road's middle. Each house has its own before its
+# plot, which reaches half way to the next house and `plot_m` at the most: one of `fences` by its share, or
+# none by what is left over. An opening `opening_m` wide, or a gate, is `beside_m` along the road from the
+# house's middle, where no prop stands within `clear_m` of it.
+# Panels stand `apart_m` from each other, at least `least_run` in a row unless the plot has no room for so
+# many. To one side of its opening a fence is whole, or, by the share of `gap`, one piece of it is gone, so many
+# panels long, fewest and most.
+[props.fronts]
+plot_m = 17
+beside_m = [5, 7.5]
+opening_m = 3.2
+clear_m = 2.5
+apart_m = 0.03
+least_run = 3
+gap = { share = 0.3, panels = [2, 4] }
+front = [
+    { settlement = "village", road = "village to town", off_m = 7.4, fences = { woven = 0.5, stakes = 0.4 } },
+    { settlement = "village", road = "lower west track", off_m = 6.6, fences = { woven = 0.6, stakes = 0.25 } },
+    { settlement = "village", road = "village road", off_m = 7.4, fences = { woven = 0.6, stakes = 0.25 } },
+    { settlement = "town", road = "town road", off_m = 7.2, fences = { stakes = 0.6, woven = 0.1 } },
+    { settlement = "town", road = "hill track", off_m = 6.4, fences = { stakes = 0.5, woven = 0.25 } },
+    { settlement = "town", road = "lane", off_m = 6.5, fences = { stakes = 0.5, woven = 0.25 } },
+]
+
+# A fence is made of `panels`, each kind by its share and `alike` of them, fewest and most, in a row. One of
+# `broken`, which fall off toward their +z, stands where it breaks off. One of `gates` stands in its opening;
+# without any that is a gap.
+[props.fronts.fences.woven]
+panels = { wattle = 1 }
+alike = [1, 1]
+broken = ["broken_wattle"]
+gates = []
+
+[props.fronts.fences.stakes]
+panels = { stakes = 0.6, leaning_stakes = 0.4 }
+alike = [2, 5]
+broken = []
+gates = ["stakes_gate"]
+
 [trees]
 from_map_edge_m = 10
 # From a road's middle: this many half widths, and this many more for each metre of the crown.
@@ -580,6 +740,7 @@ from_road_per_crown_m = 0.075
 # From a building's wall: this much, and this share of the crown.
 from_wall_m = 0.8
 from_wall_crowns = 0.8
+from_prop_m = 2
 # Two trees stand at least this share of their two crowns apart, unless their entry says otherwise.
 apart_crowns = 0.85
 # No tree stands on ground steeper than this, unless its entry asks for less.
@@ -730,6 +891,8 @@ bank_deg = 13
 beside_bank_m = 5
 # The verge of every road, in half widths of the bed.
 verge = [1, 1.95]
+# Plough and feet go round a fence, a pole or a well by a step.
+round_props_m = 0.75
 
 [paint.pale]
 # The bed, in half widths, and how far from its middle pale earth still counts as the road's.
@@ -850,12 +1013,13 @@ ragged = [
 ]
 
 # How far round a trunk no scythe comes, and by how much of its crown more; and along a wall. The edge of
-# it is so soft.
+# it is so soft. And how far round a fence, a pole or a well, to the middle of its edge.
 [straw.foot]
 trunk_m = 0.8
 per_crown = 0.2
 wall_m = 1.2
 edge_m = 0.8
+prop_m = 1.05
 
 # How damp the mat is decides its tone. Everything here adds to the damp or takes from it, by so much: 0 is
 # the middle, and the patches alone spread it by about 1.

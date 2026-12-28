@@ -87,6 +87,7 @@ def asked_of_roads(drawing):
         *(yard.from_road for one in drawing.settlement for yard in one.yards),
         trees.from_road + trees.from_road_per_crown_m * widest_m,
         *(wood.from_road for wood in trees.wood),
+        drawing.props.from_road,
         *paint.grass.verge,
         *paint.pale.bed,
         paint.pale.bed_reach,

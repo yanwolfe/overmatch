@@ -1,4 +1,5 @@
-"""What stands on the land: buildings on level plots, trees, and the start points between them.
+"""What stands on the land: buildings on level plots, props (`props.py`), trees, and the start points between
+them.
 
 Every rule asks for a place and is told whether it was free. A yard and a start point each take the
 best free place within the drawing's reach of theirs, and stop the build where there is none; a yard
@@ -9,7 +10,6 @@ from __future__ import annotations
 
 import itertools
 import math
-import zlib
 from typing import NamedTuple
 
 import numpy as np
@@ -17,6 +17,8 @@ from scipy import ndimage
 
 from .drawing import WrongDrawing, spot
 from .plane import smooth
+from .props import Fitter
+from .room import Placed, accidents, apart, open_ground, outline, wider
 
 # Resolution: a yard looks for room on circles this far apart, at angles this far apart (radians).
 YARD_RINGS_M, YARD_ANGLES = 3, 0.7
@@ -30,74 +32,35 @@ SINGLE_TRIES = 400
 START_STEP_M, START_STEPS = 9, 7
 
 
-class Placed(NamedTuple):
-    """An object's kind and where its origin stands. `yaw` turns +z toward +x, radians."""
-
-    kind: str
-    x: float
-    z: float
-    yaw: float
-
-
 class Standing(NamedTuple):
     #: The heights with the buildings' plots in them.
     heights: np.ndarray
     buildings: list[Placed]
+    props: list[Placed]
     trees: list[Placed]
     #: [x, z] each.
     starts: list[list[float]]
 
 
-def place(drawing, grid, ground, footprints):
-    """Everything that stands on the ground. `footprints`: a building kind's half width and half
-    length."""
-    builder = Builder(drawing, grid, ground, footprints)
+def place(drawing, grid, ground, sizes):
+    """Everything that stands on the ground. `sizes`: the `Bounds` of each kind of building and prop."""
+    builder = Builder(drawing, grid, ground, {kind: size.half() for kind, size in sizes.items()})
     for settlement in drawing.settlement:
         builder.settle(settlement)
-    planter = Planter(drawing, grid, ground, builder)
+    fitter = Fitter(drawing, grid, ground, builder, sizes)
+    fitter.set_up()
+    planter = Planter(drawing, grid, ground, builder, fitter)
     planter.plant()
-    starts = find_starts(drawing, grid, builder, planter.placed)
+    starts = find_starts(drawing, grid, builder, [*fitter.standing(), *planter.placed], sizes)
     buildings = [rounded(one, 4) for one in builder.placed]
+    props = [rounded(one, 4) for one in fitter.standing()]
     trees = [rounded(one, 3) for one in planter.placed]
-    return Standing(builder.heights, buildings, trees, starts)
-
-
-def accidents(drawing, *names):
-    """The random numbers of what has these names. A candidate's are drawn before it is tested, so
-    that a refused one shifts none of the others."""
-    marks = (zlib.crc32(str(name).encode()) for name in names)
-    return np.random.default_rng([drawing.placing.seed, *marks])
+    return Standing(builder.heights, buildings, props, trees, starts)
 
 
 def rounded(one, yaw_digits):
     """To the centimetre: no file needs more, and a short one reads better."""
     return Placed(one.kind, round(one.x, 2), round(one.z, 2), round(one.yaw, yaw_digits))
-
-
-# ---- Rectangles ----
-
-
-def outline(half, x, z, yaw):
-    """The corners of a turned rectangle, in order round it."""
-    (a, b), cos, sin = half, np.cos(yaw), np.sin(yaw)
-    corners = ((-a, -b), (a, -b), (a, b), (-a, b))
-    return np.array([(x + u * cos + v * sin, z - u * sin + v * cos) for u, v in corners])
-
-
-def apart(first, second):
-    """Whether a line fits between two rectangles, or a rectangle and a point: if one does, one
-    along a side does."""
-    for corners in (first, second):
-        for a, b in zip(corners[:2], corners[1:3]):
-            normal = np.array([a[1] - b[1], b[0] - a[0]])
-            one, other = first @ normal, second @ normal
-            if one.max() < other.min() or other.max() < one.min():
-                return True
-    return False
-
-
-def wider(half, by):
-    return half[0] + by, half[1] + by
 
 
 # ---- Buildings ----
@@ -108,11 +71,15 @@ class Builder:
 
     def __init__(self, drawing, grid, ground, footprints):
         self.drawing, self.grid, self.ground = drawing, grid, ground
+        #: A kind's half width and half length.
         self.footprints = footprints
         self.heights = ground.heights.copy()
         #: The ground levelled so far: it stays as it is under every later plot.
         self.plots = np.zeros(self.heights.shape, bool)
         self.placed = []
+        #: The houses of each side of a street: by settlement, road and side, 1 for the right, each as the
+        #: metres walked along the road and the building.
+        self.sides = {}
         self.water_m = grid.distance_to(ground.water > ground.heights - drawing.placing.damp_m)
 
     def settle(self, settlement):
@@ -150,6 +117,7 @@ class Builder:
         walk = self.drawing.walk(street.road)
         for side in (1, -1):
             rng = accidents(self.drawing, settlement, street.road, side)
+            houses = self.sides.setdefault((settlement, street.road, side), [])
             metres, end = walk.stretch(street.start, street.end)
             metres += rng.uniform(0, rules.first_m)
             while metres < end:
@@ -161,6 +129,7 @@ class Builder:
                 for step in rules.step_back_m:
                     x, z = place + right * side * (back + step)
                     if self.build(street.kind, x, z, yaw):
+                        houses.append((metres, self.placed[-1]))
                         break
                 metres += rng.uniform(*street.every_m)
         return len(self.placed) - before
@@ -236,10 +205,11 @@ class Builder:
 
 
 class Planter:
-    """Plants trees one by one, each clear of roads, water, buildings and the trees before it."""
+    """Plants trees one by one, each clear of roads, water, buildings, props and the trees before it."""
 
-    def __init__(self, drawing, grid, ground, builder):
+    def __init__(self, drawing, grid, ground, builder, fitter):
         self.drawing, self.grid, self.ground, self.builder = drawing, grid, ground, builder
+        self.fitter = fitter
         # The land before its plots: a tree asks for the slope of the hill, not of an apron.
         self.slope = grid.slope_deg(ground.heights, blur_steps=1)
         self.open = [open_ground(one) for one in drawing.trees.open]
@@ -289,7 +259,9 @@ class Planter:
         beside = self.builder.near(x, z, math.sqrt(2) * wall)
         walls = [self.builder.outline(one, wall) for one in beside]
         trunk = np.array([(x, z)])
-        if not all(apart(one, trunk) for one in walls + self.open):
+        around = self.fitter.near(x, z, math.sqrt(2) * rules.from_prop_m)
+        props = [self.fitter.outline(one, rules.from_prop_m) for one in around]
+        if not all(apart(one, trunk) for one in walls + self.open + props):
             return
         for other in self.placed:
             crowns = crown_m + self.crowns[other.kind]
@@ -381,15 +353,6 @@ class Planter:
                 self.tree(kind, x, z, yaw)
 
 
-def open_ground(rules):
-    """The rectangle of an open piece of ground."""
-    yaw = math.radians(rules.heading_deg)
-    nearest, farthest = rules.ahead_m
-    middle, half = (nearest + farthest) / 2, (rules.across_m / 2, (farthest - nearest) / 2)
-    x, z = rules.at
-    return outline(half, x + middle * math.sin(yaw), z + middle * math.cos(yaw), yaw)
-
-
 def between(field, pair):
     least, most = pair
     return (field >= least) & (field <= most)
@@ -402,7 +365,7 @@ def lonely(x, z, objects, metres):
 # ---- Start points ----
 
 
-def find_starts(drawing, grid, builder, trees):
+def find_starts(drawing, grid, builder, others, sizes):
     """The best clear place near every point of the lattice, row by row from the north-west."""
     rules = drawing.starts
     slope = grid.slope_deg(builder.heights, blur_steps=1)
@@ -417,7 +380,7 @@ def find_starts(drawing, grid, builder, trees):
         slopes = grid.sample(steepest, *at)
         cost = np.maximum(slopes - rules.level_deg, 0)
         cost += rules.moved_deg_per_m * np.hypot(east, south)
-        cost[~clear(rules, grid, builder, trees, *at)] = np.inf
+        cost[~clear(rules, grid, builder, others, sizes, *at)] = np.inf
         for other in starts:
             cost[np.hypot(at[0] - other[0], at[1] - other[1]) < rules.apart_m] = np.inf
         best = cost.argmin()
@@ -433,14 +396,16 @@ def find_starts(drawing, grid, builder, trees):
     return starts
 
 
-def clear(rules, grid, builder, trees, x, z):
-    """Which of the places are clear of water, trees, buildings and the map's edge."""
+def clear(rules, grid, builder, others, sizes, x, z):
+    """Which of the places are clear of water, buildings, the map's edge and `others`: the props and the
+    trees, whose trunks have no size here."""
     buildings = builder.placed
+    reaches = [math.hypot(*sizes[one.kind].half()) if one.kind in sizes else 0.0 for one in others]
     circles = np.array([math.hypot(*builder.footprints[one.kind]) for one in buildings])
     return (
         (np.maximum(abs(x), abs(z)) <= grid.side / 2 - rules.from_map_edge_m)
         & (grid.sample(builder.water_m, x, z) >= rules.from_water_m)
-        & (nearest_m(x, z, trees, 0.0) >= rules.from_tree_m)
+        & (nearest_m(x, z, others, np.array(reaches)) >= rules.from_tree_m)
         & (nearest_m(x, z, buildings, circles) >= rules.from_building_m)
     )
 
