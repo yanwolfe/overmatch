@@ -1,5 +1,24 @@
 # Single shells: the builder's list
 
+**Decided by the owner on 29 December: there is no chain.** "once one shell has exploded, it's basically over"; countermeasures such as wet stowage or fireproof bins "limit the risk of explosion of each shell", and fewer shells aboard are fewer that can be hit. The law is now:
+
+- A stowed shell whose pool is emptied takes one chance. It bursts, and the tank is knocked out by its rack at once; or it is spent, cannot be fired, and stays in its place.
+- The chance is a `Unit` and starts at 0.1. A tank whose racks were wet or stood in bins carries that as a fact of its data, and the fact lowers the chance; neither tank of today had it.
+- What goes from this list: the bursts without a round (§ 1), `Burning` and the due ticks, the chain's cause (§ 3, the round that emptied the shell decides), the 5 HP a burst, the message to everybody. What stays: the places, the pool, `Spent`, the seed's own module, the counts, the turret staying on.
+- The shells left in a lost tank burning off one after another are a picture, by their number, and belong to how a wreck looks.
+
+SIMULATED, 6,000 rounds a load through the crew armour (`one-is-over.mjs`, not in the repository), share that loses the tank by its rack:
+
+| Chance a shell | Tiger full / half / quarter | T-34-85 full / half / quarter |
+|---|---|---|
+| 0.05 | 15 / 9 / 4 % | 15 / 10 / 6 % |
+| **0.1** | **26 / 16 / 8 %** | **26 / 19 / 11 %** |
+| 0.3 | 51 / 34 / 19 % | 53 / 43 / 25 % |
+| The chain at 0.3 | 49 / 27 / 13 % | 48 / 36 / 17 % |
+| Today, any load | 25 % | 29 % |
+
+The chain changed little about who is lost; it moved the middle and low loads by 6 to 8 points. What is lost with it is a shell that puts one crew member out of action while the tank fights on. Fire (#526) can give such a middle later. Sections 1 to 6 are to be rewritten to this before the building starts.
+
 The game's damage model, game state only. Step 1 of `inside-build-order-2026-12-28.md`, for the lane that builds it. Nothing starts before the owner has answered how dangerous a full rack may be. READ against `main` at ffd3a11d6, `park/rest-lodges` (34d617a9b) and `park/round-cost` (7270250d5); nothing here has been compiled. The law and its numbers are in `shell-pools-2026-12-28.md` § 2; where the two differ, this page holds.
 
 **Land both parks first.** Neither changes what is below, but `round-cost` edits `walk_field` and raises `PROTOCOL_REV` to 125.
