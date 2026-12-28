@@ -6,7 +6,7 @@
     // Every engine, by one law: recordings read where the crank stands, and a bang for each cylinder under them. A pair is a
     // number while the engine burns nothing and while it burns all it can, unless it says otherwise.
     engine: (
-        pitch: ((true_to: 0.8, reaches: 1.2), StandIn("recordings made near a governor, which there are none of: up to `true_to` of the highest one's revs the pitch is the crank's own, and past it climbs more gently, to `reaches` at the governor. The bangs follow it by choice, to stay one sound with the recordings")),
+        pitch: ((true_to: 0.8, reaches: 1.2), StandIn("recordings made near a governor, which there are none of: up to `true_to` of the highest one's revs the pitch is the crank's own, and past it climbs more gently, to `reaches` at the governor. The bangs, and a wheel that sings with the crank, follow it by choice, to stay one sound with the recordings")),
         dies_between: ((0.15, 0.7), Taste("an engine running down, by shares of its idling revs: it starts to fade at the second and is silent at the first")),
         load_follows_s: (0.07, Taste("how fast the sound follows what the engine burns")),
         moves_by: (0.5, Taste("an engine turned fast is nearly as loud with its throttle shut as pulling. How loud its notes, its breath and its bangs are goes by what it moves: at the idling revs what it burns, and from this share of the way to the governed ones on all it can. Recordings to judge it by, MEASURED: a Tiger II's is 1 to 3 dB quieter shut at the same revs")),
@@ -19,6 +19,8 @@
         pipes_ring: (((1.7, 1.5), (2.3, 1.15), (3.0, 0.9)), Taste("an exhaust pipe's three notes: how long each rings on after a bang, as its Q, and how loud it is")),
         torn: ((level: (0.03, 0.51), grows: 2.0, silenced: 0.5, from_hz: 350.0, to_hz: 2700.0), Taste("the torn air at the mouth of the exhaust: the load makes it louder, as its power `grows`, and a silencer leaves `silenced` of it")),
         spits: ((under_burn: 0.04, chance: 0.1, level: 1.6, for_s: 1.6), Taste("an engine that spits: with its throttle shut, the share of its bangs that go off in the pipe instead, how much louder those are, and how long until what the pipe held is gone")),
+        sings: ((with_crank: (level: (0.65, 1.02), whole_hz: 495.0, unloaded: 1.0), with_sprocket: (level: (0.53, 0.77), whole_hz: 213.0, unloaded: 0.7), grows: 1.2), Taste("a gear that sings with the engine or with the road: in the engine's sound as it pulls, and not over it")),
+        fans: ((level: (3.0, 1.35), high: 0.55, grows: (2.2, 3.0)), StandIn("a tank's own fans and what drives them, which no sheet has: an air conditioner's rush, by the engine's revs, as loud as it was judged by ear")),
         weight_drives: (1.2, Taste("the deepest note of the bangs, driven, under the player's own engine")),
         near_m: (12.0, Taste("an engine, its gearbox and its tracks: how near they grow no louder")),
         far_falls: (0.8, Taste("the same: the level falls as distance to this power. The 1.0 of the open air would leave most of a battle unheard")),

@@ -115,6 +115,7 @@ TankSheet(versions: [1], varies: {}, shared: (
                     max_step: (1, Derived("nominal gearbox design: one selector event moves one gear")),
                     shift_secs: (0.3, Derived("nominal gearbox design: a shift uncouples the drive for 0.3 s")),
                 ),
+                sings: (WithCrank(20), Derived("nominal gearbox design: a wheel of 20 teeth on the crank's side")),
                 steering: Geared(
                     radii: ([(4.0, 12.0), (6.4, 19.2)], Derived("nominal steering design: 4 m and 12 m in first gear, scaled by the gear speeds 5 and 8 km/h")),
                     reverse_radii: ([(4.0, 12.0)], Derived("nominal steering design: reverse has first gear's speed, so its radii")),
