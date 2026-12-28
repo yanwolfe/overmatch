@@ -32,7 +32,7 @@ HEAT, HESH and APFSDS stay on the page until a tank brings them.
 
 The engine asks each card for its own full limits, not for the web's 8 (`WgpuSettingsPriority::Functionality`), and the game leaves that as it is. A setting that asked for the web's limits would already refuse today's shader.
 
-**Do the cells follow merged parts (#158)?** They never knew parts. A cell is a place on the tank at rest, and merging moves no place. What must be told apart is what moves apart: at rest the turret's floor and the hull's roof share a cell. So a mark carries the number of the moving node it sits on, and a row of the rest table says the same for what is drawn. Merging changes which row a mesh has, not what a row says. **For #158:** a loose thing needs its number at each corner of its triangles (2 bytes, one number a thing over the whole tank), so that it can still be left out once it is one mesh with its neighbours.
+**Do the cells follow merged parts (#158)?** They never knew parts. A cell is a place on the tank at rest, and merging moves no place. What must be told apart is what moves apart: at rest the turret's floor and the hull's roof share a cell. So a mark carries the number of the moving node it sits on, and a row of the rest table says the same for what is drawn. Merging changes which row a mesh has, not what a row says. **For #158:** a loose thing must still be left out once it is one mesh with its neighbours, so its number stands at each corner of its triangles (2 bytes). Until then a mesh counts its own things from 0 and the part's row gives the first number, so nodes that share a mesh (18 grousers on the T-34-85) are things of their own.
 
 ## Outside parts in the models
 
@@ -122,7 +122,7 @@ Today each hit sends the whole record: **271 of the 457 kB/s** one client receiv
 1. **#538 first?** Yes, on its own: on a moving tank the server puts a mark up to 0.3 m off (D), and depth makes that easier to see. It goes with the next server release.
 2. **Does dust come back over a mark?** No. That needs a memory for each mark, which a late joiner lacks.
 3. **How many marks?** 50, dropped as now.
-4. **Does a deeper bowl say how nearly the round went in?** Not now. It would tell everyone how close the shot was, which is a rule of play, and needs a byte on the wire. A question for Yan, later; settled: a stuck round (last section) says it in a coarser form.
+4. **Does a deeper bowl say how nearly the round went in?** No. A stuck round says it, in a coarser form (settled, above).
 5. **Glowing when fresh, as on the page?** Left out: the record holds no time.
 6. **Seeing through a hole in thin sheet?** Yes, by the last section: a black hole in a fender reads as paint. It needs a second kind of drawing, in the shadows too.
 7. **Soot of a high-explosive burst, a round stuck in the plate:** by the last section. The belt has its own shader and gets no marks.
