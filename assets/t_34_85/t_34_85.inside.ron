@@ -1,0 +1,10 @@
+// The tank's inside as the Garage draws it; written with the model beside it by tools/tank-modelling/inside_file.py.
+// `replaced`: nodes of the tank's own model that the inside draws better; not drawn while the inside is.
+// `places`: for each group of the sheet, in the order of Place_<group>_<nn>, how many places in a row and the shell the tank's drawings put there. `only`: no other kind fits.
+(
+    replaced: ["Ammo_Bustle", "Ammo_Floor_L", "Ammo_Floor_R", "BowGunner", "Breech", "Coax_MG_Body", "Commander", "Driver", "Engine", "Gunner", "Hull_MG_Body", "Hull_MG_Sight_Dioptre", "Hull_MG_Sight_Telescope", "Loader", "Transmission"],
+    places: [
+        [(count: 12, shell: "85mm_HE", only: false), (count: 4, shell: "85mm_AP", only: false)],
+        [(count: 12, shell: "85mm_HE", only: false), (count: 6, shell: "85mm_AP", only: false), (count: 12, shell: "85mm_HE", only: false), (count: 4, shell: "85mm_AP", only: false), (count: 5, shell: "85mm_AP", only: true)],
+    ],
+)

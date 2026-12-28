@@ -3,14 +3,11 @@
 
 use std::time::Duration;
 
-use bevy::camera::NormalizedRenderTarget;
 use bevy::ecs::system::SystemParam;
-use bevy::picking::hover::DirectlyHovered;
-use bevy::picking::pointer::{PointerId, PointerLocation, PointerPressState};
 use bevy::prelude::*;
 use bevy::ui::{ComputedUiRenderTargetInfo, UiGlobalTransform, UiScale, UiTransform, Val2};
 
-use super::super::eye::{BareRoom, EyeCamera};
+use super::super::eye::EyeCamera;
 use super::super::stand::OnStand;
 use super::canvas::{Canvas, Line, closed};
 use super::look::{self, Icon, IconsLook, colour};
@@ -18,6 +15,7 @@ use super::plates::Plates;
 use super::{Armour, Piece, Shown, Switch, cut};
 use crate::kind::Kind;
 use crate::painting::Ink;
+use crate::tank_viewer::{Beside, Sight};
 use crate::ui_font::{TEXT, UiFonts, font};
 
 /// What stands on the line of sight through the mouse, in the tank's own frame, metres.
@@ -184,61 +182,24 @@ pub(super) fn draw(
     }
 }
 
-/// The mouse, as picking knows it: a capture's hand moves no pointer of the window.
-#[derive(SystemParam)]
-pub(super) struct Mouse<'w, 's> {
-    pointers: Query<
-        'w,
-        's,
-        (
-            &'static PointerId,
-            &'static PointerLocation,
-            &'static PointerPressState,
-        ),
-    >,
-    windows: Query<'w, 's, &'static Window>,
-}
-
-impl Mouse<'_, '_> {
-    /// Where it is on its screen, in that screen's own logical pixels, while it holds no button. `None` out
-    /// of the window too.
-    fn free(&self) -> Option<Vec2> {
-        let mut pointers = self.pointers.iter();
-        let (_, at, pressed) = pointers.find(|(id, ..)| **id == PointerId::Mouse)?;
-        let at = at.location().filter(|_| !pressed.is_any_pressed())?;
-        // Picking keeps the place where the mouse left the window.
-        let gone = match at.target {
-            NormalizedRenderTarget::Window(window) => (self.windows.get(window.entity()))
-                .is_ok_and(|window| window.cursor_position().is_none()),
-            _ => false,
-        };
-        (!gone).then_some(at.position)
-    }
-}
-
-/// The mouse over the armour.
+/// The player's line of sight and what it can meet.
 #[derive(SystemParam)]
 pub(super) struct Hand<'w, 's> {
     shown: Res<'w, Shown>,
     armour: Res<'w, Armour>,
-    mouse: Mouse<'w, 's>,
-    rooms: Query<'w, 's, &'static DirectlyHovered, With<BareRoom>>,
-    eyes: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<EyeCamera>>,
+    sight: Res<'w, Sight>,
+    eyes: Query<'w, 's, &'static GlobalTransform, With<EyeCamera>>,
     tanks: Query<'w, 's, (&'static Kind, &'static Transform), With<OnStand>>,
 }
 
 impl Hand<'_, '_> {
     /// The plates that stand there, the line of sight through the mouse and [`Reading::ahead`], in the
-    /// tank's own frame. `None` while the mouse is no pointer at the armour: the tank is shown, a panel lies
-    /// under it, it is out of the window or it moves the eye.
+    /// tank's own frame. `None` while the tank is shown or there is no line.
     fn points(&self) -> Option<(&Plates, Ray3d, Vec3)> {
-        if *self.shown == Shown::Tank || !self.rooms.iter().any(DirectlyHovered::get) {
-            return None;
-        }
-        let mouse = self.mouse.free()?;
-        let ((camera, eye), (kind, stands)) = (self.eyes.iter().next()?, self.tanks.iter().next()?);
-        // An eye that has not yet drawn has no picture to point into.
-        let line = camera.viewport_to_world(eye, mouse).ok()?;
+        let line = (self.sight.0.as_ref())
+            .filter(|_| *self.shown == Shown::Armour)?
+            .line;
+        let (eye, (kind, stands)) = (self.eyes.iter().next()?, self.tanks.iter().next()?);
         let own = stands.compute_affine().inverse();
         let direction = Dir3::new(own.transform_vector3(*line.direction))
             .expect("a tank stands unscaled, so a direction keeps its length");
@@ -283,7 +244,7 @@ pub(super) fn light(
     let read = pointed.0.as_ref().zip(tanks.iter().next());
     let lit = read.map_or(&[][..], |(reading, kind)| {
         let plate = &armour.of(kind).0[reading.plate];
-        kind.words().piece(&plate.node).1
+        kind.words().plate(kind.id().year, &plate.node).1
     });
     for (piece, mut worn) in &mut pieces {
         let steel = if lit.contains(&piece.0) {
@@ -330,10 +291,9 @@ pub(super) fn tell(
     }
 }
 
-/// Keep the label beside the mouse ([`Beside`]).
+/// Keep the label beside the mouse, and over the switch.
 pub(super) fn follow(
-    pointed: Res<Pointed>,
-    mouse: Mouse,
+    (pointed, sight): (Res<Pointed>, Res<Sight>),
     ui_scale: Res<UiScale>,
     switches: Query<(&ComputedNode, &UiGlobalTransform), With<Switch>>,
     mut labels: Query<
@@ -347,7 +307,10 @@ pub(super) fn follow(
     >,
     mut on_the_left: Local<bool>,
 ) {
-    let mouse = mouse.free().filter(|_| pointed.0.is_some());
+    let look = &look::get().label;
+    let mouse = (sight.0.as_ref())
+        .filter(|_| pointed.0.is_some())
+        .map(|sight| sight.mouse);
     for (label, screen, mut place, mut visibility) in &mut labels {
         let Some(mouse) = mouse else {
             visibility.set_if_neq(Visibility::Hidden);
@@ -362,45 +325,15 @@ pub(super) fn follow(
             mouse: mouse / ui_scale.0,
             size: label.size() / scale,
             free,
+            off: look.off_mouse_px.0.0,
+            edge: look.edge_px.0.0,
+            steady: look.steady_px.0.0,
         };
         let at = beside.stands(&mut on_the_left) * scale;
         // On whole pixels, so that the cut stays sharp.
         let at = at.round() / scale;
         place.set_if_neq(UiTransform::from_translation(Val2::px(at.x, at.y)));
         visibility.set_if_neq(Visibility::Inherited);
-    }
-}
-
-/// Where the label finds its place, UI pixels.
-struct Beside {
-    mouse: Vec2,
-    /// The label's own.
-    size: Vec2,
-    /// The window's lower right corner, less the switch and what lies under it.
-    free: Vec2,
-}
-
-impl Beside {
-    /// The label's upper left corner: right of the mouse and under it; on the left where there is no room
-    /// on the right, until there is some to spare, so that it does not jump back and forth; and over the
-    /// mouse where there is none under it.
-    fn stands(&self, on_the_left: &mut bool) -> Vec2 {
-        let look = &look::get().label;
-        let (off, edge) = (look.off_mouse_px.0.0, look.edge_px.0.0);
-        let (after, before) = (self.mouse + off, self.mouse - off - self.size);
-        let spare = self.free - edge - self.size - after;
-        if spare.x < 0.0 {
-            *on_the_left = true;
-        } else if before.x < edge || spare.x > look.steady_px.0.0 {
-            *on_the_left = false;
-        }
-        let x = if *on_the_left { before.x } else { after.x };
-        let y = if spare.y < 0.0 {
-            before.y.max(edge)
-        } else {
-            after.y
-        };
-        vec2(x, y)
     }
 }
 
@@ -414,14 +347,22 @@ mod tests {
     /// edge, a label that covers the switch, one that flickers between the sides.
     #[test]
     fn the_label_stays_in_the_window_and_off_the_mouse() {
-        let size = vec2(268.0, 250.0);
+        let (look, size) = (&look::get().label, vec2(268.0, 250.0));
         for free in [vec2(1180.0, 640.0), vec2(2560.0, 1200.0)] {
             for y in (0..free.y as u32).step_by(20) {
                 let (mut on_the_left, mut turns) = (false, 0);
                 for x in (0..free.x as u32).step_by(3) {
                     let mouse = vec2(x as f32, y as f32);
                     let was = on_the_left;
-                    let at = Beside { mouse, size, free }.stands(&mut on_the_left);
+                    let beside = Beside {
+                        mouse,
+                        size,
+                        free,
+                        off: look.off_mouse_px.0.0,
+                        edge: look.edge_px.0.0,
+                        steady: look.steady_px.0.0,
+                    };
+                    let at = beside.stands(&mut on_the_left);
                     turns += u32::from(was != on_the_left);
                     let label = Rect::from_corners(at, at + size);
                     assert!(

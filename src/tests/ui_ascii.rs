@@ -57,6 +57,9 @@ const BARLOW_TEXT_FILES: &[&str] = &[
     "src/drive_hud.rs",
     "src/garage/armour.rs",
     "src/garage/armour/label.rs",
+    "src/tank_viewer/panel.rs",
+    "src/tank_viewer/card.rs",
+    "src/tank_viewer/pointing.rs",
     // The turn line the drive HUD renders.
     "src/track/transmission/steering.rs",
     // Builds the display row's values — the one place a rendered string is derived from an OS

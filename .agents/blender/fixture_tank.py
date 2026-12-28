@@ -221,7 +221,8 @@ LIVERY = """\
 """
 
 WORDS = """\
-(parts: {"Turret": (name: "Turret", pieces: [["Turret"]])})
+#![enable(implicit_some)]
+(parts: {"Turret": (name: "Turret", line: "Fixture", sure: 1, how: "Fixture", layers: [Armour], pieces: [["Turret"]])})
 """
 
 

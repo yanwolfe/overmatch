@@ -39,7 +39,8 @@ use crate::checked::Span;
 use crate::flow::Flow;
 use crate::headless_test::warm_up::{name, paints, shown, under, warm};
 use crate::headless_test::{BOOT_DEADLINE, BOOT_LEASE, finish_plugins, headless_shell};
-use crate::kind::{Kind, Look, Looks};
+use crate::kind::words::Layer;
+use crate::kind::{Kind, Look, Looks, folder_file};
 use crate::settings::{BloomLevel, MsaaLevel, ScratchDir, Settings};
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::track::belt_draw::{BeltMaterial, BeltMeshes};
@@ -302,6 +303,37 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
         }
     };
     for_each_tank(&mut app, &mut check);
+    // Opened, and with one thing in each of its kinds of mesh at the mouse in turn.
+    let lineup = app.world().resource::<Lineup>();
+    let kinds: Vec<Kind> = lineup.kinds().map(Kind::share).collect();
+    for kind in &kinds {
+        open_up(&mut app, kind);
+        let world = app.world_mut();
+        let (tank, eye) = (
+            single::<With<OnStand>>(world),
+            single::<With<EyeCamera>>(world),
+        );
+        let mut kinds_of_mesh = HashSet::new();
+        let mut meshes = shown(world, eye);
+        let whole = meshes.len();
+        meshes.retain(|(_, asked)| asked.seen && kinds_of_mesh.insert(asked.clone()));
+        let mut lit = 0;
+        for (mesh, _) in meshes {
+            if !crate::tank_viewer::point_at(app.world_mut(), mesh) {
+                continue;
+            }
+            app.update();
+            let world = app.world_mut();
+            assert!(
+                shown(world, eye).len() > whole,
+                "{}: it lights up",
+                kind.id()
+            );
+            check(world, tank, kind);
+            lit += 1;
+        }
+        assert!(lit > 1, "{}: {lit} of its things lit up", kind.id());
+    }
     *app.world_mut().resource_mut::<Shown>() = Shown::Armour;
     for_each_tank(&mut app, &mut check);
     for material in [
@@ -935,7 +967,8 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
                     let (from, along) = (line.origin, *line.direction);
                     let hit = (part.trimesh_collider())
                         .cast_ray(at, turned, from, along, 100.0, false)?;
-                    Some((hit.0, kind.words().piece(&node.name).0))
+                    let (spot, _) = kind.words().plate(kind.id().year, &node.name);
+                    Some((hit.0, &*kind.words().part(&spot.part).name))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(_, name)| name)
@@ -970,6 +1003,109 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
     let (plates, shade, rest) = seen(world, tank);
     assert_eq!((plates, shade), (0, 1), "the armour is put away");
     assert!(rest > 1, "the tank is back");
+}
+
+/// The inside of one tank is held at a time, and none once the player leaves for a battle: a card short of
+/// memory has the battlefield to hold then. Mutants: a handle that outlives the tank, a piece hung elsewhere
+/// than in it.
+#[test]
+fn the_inside_shown_last_is_held_no_longer_than_its_tank_stands() {
+    let _lease = lease();
+    let mut app = garage_app();
+    open_garage(&mut app);
+    let lineup = app.world().resource::<Lineup>();
+    let kinds: Vec<Kind> = lineup.kinds().map(Kind::share).collect();
+    for kind in &kinds {
+        open_up(&mut app, kind);
+    }
+    let mut flow = app.world_mut().resource_mut::<NextState<Flow>>();
+    flow.set(Flow::Joining);
+    until_there(&mut app, &HashSet::new());
+}
+
+/// A tank stays open as the player steps to another of its years, from the first frame that shows it, so
+/// that they can compare the two; and another tank stands whole. Mutants: an inside hung, or layers taken
+/// away, a frame after the tank has landed; layers that go on to the next tank.
+#[test]
+fn a_tank_stays_open_through_its_years_and_the_next_one_is_whole() {
+    let _lease = lease();
+    let mut app = garage_app();
+    open_garage(&mut app);
+    let lineup = app.world().resource::<Lineup>();
+    let years = (lineup.tanks().find(|years| years.len() > 1))
+        .expect("the fixture needs a tank of two years");
+    let other = (lineup
+        .kinds()
+        .find(|kind| kind.id().tank != years[0].id().tank))
+    .expect("and another tank");
+    let steps = [(&years[0], true), (&years[1], true), (other, false)];
+    let steps = steps.map(|(kind, open)| (kind.share(), open));
+    open_up(&mut app, &steps[0].0);
+    for (kind, open) in &steps {
+        app.world_mut().resource_mut::<Garage>().pick(kind);
+        app.update();
+        let world = app.world_mut();
+        let eye = single::<With<EyeCamera>>(world);
+        let (mut plates, mut inside) = (0, 0);
+        for (mesh, _) in shown(world, eye) {
+            let worn = world.get::<Mesh3d>(mesh).map(|mesh| mesh.id());
+            inside += usize::from(worn.and_then(|mesh| inside_file(world, mesh)).is_some());
+            // A mesh is a child of the glb's node.
+            let node = (world.get::<ChildOf>(mesh)).and_then(|of| world.get::<Name>(of.parent()));
+            let mut pieces = kind.words().pieces(kind.id().year);
+            let spot = pieces.find(|(_, nodes)| {
+                node.is_some_and(|node| nodes.iter().any(|of| of == node.as_str()))
+            });
+            let layers = spot.map(|(spot, _)| &kind.words().part(&spot.part).layers);
+            plates += usize::from(layers.is_some_and(|layers| *layers == [Layer::Armour]));
+        }
+        let (id, opened) = (kind.id(), (plates == 0, inside > 0));
+        assert_eq!(
+            opened,
+            (*open, *open),
+            "{id}: {plates} plates, {inside} inside"
+        );
+    }
+}
+
+/// Set `kind` down, take a layer off and wait until its inside hangs in it.
+fn open_up(app: &mut App, kind: &Kind) {
+    app.world_mut().resource_mut::<Garage>().pick(kind);
+    app.update();
+    crate::tank_viewer::open(app.world_mut());
+    until_there(app, &HashSet::from([folder_file(&kind.id().tank, INSIDE)]));
+    app.update();
+}
+
+const INSIDE: &str = ".inside.glb";
+
+/// The inside `mesh` is of.
+fn inside_file(world: &World, mesh: AssetId<Mesh>) -> Option<String> {
+    let path = world.resource::<AssetServer>().get_path(mesh)?;
+    let file = path.path().to_str()?;
+    file.ends_with(INSIDE).then(|| file.to_owned())
+}
+
+/// Update until the meshes of `insides`, and of no other, are held and hang somewhere.
+fn until_there(app: &mut App, insides: &HashSet<String>) {
+    let started = Instant::now();
+    loop {
+        let world = app.world_mut();
+        let mut meshes = world.query::<&Mesh3d>();
+        let hung = meshes.iter(world).map(|mesh| mesh.id());
+        let hung: HashSet<_> = hung.filter_map(|mesh| inside_file(world, mesh)).collect();
+        let held = world.resource::<Assets<Mesh>>().ids();
+        let held: HashSet<_> = held.filter_map(|mesh| inside_file(world, mesh)).collect();
+        if (&held, &hung) == (insides, insides) {
+            return;
+        }
+        assert!(
+            started.elapsed() < BOOT_DEADLINE,
+            "{held:?} held and {hung:?} hung, not {insides:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        app.update();
+    }
 }
 
 /// The player's mouse goes to `place` in the window.

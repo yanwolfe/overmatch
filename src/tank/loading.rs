@@ -585,8 +585,8 @@ impl ShellSupply {
         &self.left
     }
 
-    #[cfg(test)]
-    fn lying(&self) -> &[u16] {
+    /// Shells in each group.
+    pub(crate) fn lying(&self) -> &[u16] {
         &self.lying
     }
 
