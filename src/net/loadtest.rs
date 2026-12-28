@@ -171,9 +171,9 @@ pub(super) struct Tanks<'w, 's> {
 #[derive(Default)]
 pub(super) struct Stillness(HashMap<u64, (f32, (Vec3, Quat), u32)>);
 
-/// Every tank's row, in combatant order, so no query order reaches the trace. Serial: a few reads
-/// per tank and an update of that tank's stillness entry, over a population of at most 60
-/// (`scripts/aws/drive/`), in the collector, outside the tick.
+/// Every tank's row, in combatant order, so no query order reaches the trace. Serial: a few reads per
+/// tank, its stillness entry and a scan of the tick's tank-construction pairs, over the recipe's
+/// tanks, in the collector, outside the tick.
 pub(super) fn tank_rows(
     tanks: &Tanks,
     contacts: &ContactTick,

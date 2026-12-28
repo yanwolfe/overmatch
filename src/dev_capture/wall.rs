@@ -226,13 +226,21 @@ pub(super) fn cue_for(wall: &Wall) -> Cue {
     }
 }
 
-/// The camera looks at the middle of the aim point and foot; [`staging`] owns its offsets (m).
-fn framing(Strike { outward, aim, foot }: Strike) -> Transform {
+/// Where the camera stands and what it looks at, the middle of the aim point and foot; [`staging`]
+/// owns its offsets (m).
+fn framing(Strike { outward, aim, foot }: Strike) -> (Vec3, Vec3) {
     let look = (aim + foot) / 2.0;
-    Transform::from_translation(
-        look + outward * staging().camera_out_m.0 + Vec3::Y * staging().camera_up_m.0,
-    )
-    .looking_at(look, Vec3::Y)
+    let eye = look + outward * staging().camera_out_m.0 + Vec3::Y * staging().camera_up_m.0;
+    (eye, look)
+}
+
+/// Logs the pose at `eye` looking at `look` as the plan fragment a capture client holds
+/// ([`super::plan::Camera::Pose`]).
+fn log_pose(what: &str, eye: Vec3, look: Vec3) {
+    info!(
+        "capture: wall {what} — camera: Pose(eye: ({:?}, {:?}, {:?}), look: ({:?}, {:?}, {:?})),",
+        eye.x, eye.y, eye.z, look.x, look.y, look.z
+    );
 }
 
 /// The wall (module doc): the strike on its pier's outer face, and a point inset past the
@@ -340,15 +348,10 @@ fn take_aim(constructions: Constructions, mut cue: ResMut<Cue>) {
         })
         .collect();
     if camera.is_none() {
-        let framed = framing(at_wall);
-        let look = (at_wall.aim + at_wall.foot) / 2.0;
-        for (side, eye) in [("outside", framed.translation), ("inside", inside)] {
-            info!(
-                "capture: wall {side} — camera: Pose(eye: ({:?}, {:?}, {:?}), look: ({:?}, {:?}, {:?})),",
-                eye.x, eye.y, eye.z, look.x, look.y, look.z
-            );
-        }
-        *camera = Some(framed);
+        let (eye, look) = framing(at_wall);
+        log_pose("outside", eye, look);
+        log_pose("inside", inside, look);
+        *camera = Some(Transform::from_translation(eye).looking_at(look, Vec3::Y));
     }
 }
 
@@ -446,10 +449,7 @@ fn place_preview(
     }
     let world = |p: (f32, f32, f32)| house.translation + house.rotation * Vec3::from(p);
     let (eye, look) = (world(preview.eye), world(preview.look));
-    info!(
-        "capture: wall preview — camera: Pose(eye: ({:?}, {:?}, {:?}), look: ({:?}, {:?}, {:?})),",
-        eye.x, eye.y, eye.z, look.x, look.y, look.z
-    );
+    log_pose("preview", eye, look);
     cue.camera = Some(Transform::from_translation(eye).looking_at(look, Vec3::Y));
 }
 
@@ -493,10 +493,9 @@ fn hold_camera(
         ),
     >,
 ) {
-    if let Some(pose) = cue.camera {
-        for mut camera in &mut cameras {
-            *camera = pose;
-        }
+    let pose = (cue.camera).expect("`take_aim` frames the wall at PostStartup");
+    for mut camera in &mut cameras {
+        *camera = pose;
     }
 }
 

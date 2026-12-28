@@ -5418,9 +5418,10 @@ fn a_site_level_within_the_ground_line_shares_its_kinds_rest_state() {
         assert_eq!(
             (
                 Arc::ptr_eq(&live.structure, &kind.structure),
-                Arc::ptr_eq(&live.parts, &kind.parts)
+                Arc::ptr_eq(&live.parts, &kind.parts),
+                std::ptr::eq(&*live.assessment, &*kind.equilibrium)
             ),
-            (shares, shares),
+            (shares, shares, shares),
             "ground rising {rise} m a metre, {off} m under grade"
         );
     }

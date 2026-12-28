@@ -502,10 +502,6 @@ pub(super) fn prepare(
             )
             .unwrap_or_else(super::harness::refuse_start),
     );
-    println!(
-        "ram_plan {}",
-        json!({"recipe": ram.recipe, "plan": ram.plan})
-    );
 }
 
 impl Ram {

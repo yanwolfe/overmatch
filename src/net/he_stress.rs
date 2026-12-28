@@ -1,5 +1,5 @@
 //! The video game's damage model, game state only: unattended real HE flight into the map.
-//! `scripts/perf/collapse.sh` owns `OVERMATCH_HE_STRESS=<bursts>:<period_s>`.
+//! `scripts/edgegap/session.sh deploy --he` sets `OVERMATCH_HE_STRESS=<bursts>:<period_s>`.
 //! No tank, gun controls or player transport: `FireShell` enters the ordinary authority march.
 
 use bevy::prelude::*;
@@ -11,7 +11,7 @@ use crate::rounds::fuze::Trigger;
 use crate::scatter::MapInstance;
 use crate::state::GameplaySet;
 
-/// Operator recipe consumed by the local and Edgegap runners.
+/// The operator's recipe.
 const LEVER: &str = "OVERMATCH_HE_STRESS";
 
 #[derive(Clone, Copy, Debug, PartialEq)]

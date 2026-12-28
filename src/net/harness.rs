@@ -241,7 +241,7 @@ pub(crate) enum Drive {
         hold_m_s: DriveSpeed,
     },
     /// The same run, then the service brake until the hull runs forward no more, then no demand: the
-    /// tank parks where the run ended (`scripts/perf/pile_park.py`). Zero demand alone parks only a
+    /// tank parks where the run ended (`scripts/aws/drive/`). Zero demand alone parks only a
     /// tank released under first gear's idle speed (`track::transmission`); a faster one keeps
     /// rolling in gear. `hold_m_s` holds the run's speed as [`Drive::Ram`]'s does. Never fires.
     Park {
@@ -667,11 +667,8 @@ pub(crate) struct SimulateInput {
 /// zero is released at least 27 ticks after admission (MEASURED 27 to 37 on the pile run-up, #383):
 /// 164 ticks suffice there (DERIVED), and the rest covers a spawn that drops farther. A lead too
 /// short opens the throttle on a rocking hull, whose rocking the Driver reads as load when it
-/// chooses a launch gear; a longer one costs wall time only. `scripts/perf/pile_park.py` counts its
-/// window from it and `collapse.py` bounds a ram's throttle by it, both through
-/// `collapse.run_lead_seconds`, which reads this declaration.
-pub(crate) const RUN_LEAD_S: u64 = 4;
-const RUN_LEAD: u32 = crate::sim_tick::seconds(RUN_LEAD_S);
+/// chooses a launch gear; a longer one costs wall time only.
+const RUN_LEAD: u32 = crate::sim_tick::seconds(4);
 
 /// Resolution: arrival radius, m. A returning hull may drift off the initial line; asking it
 /// to hit an exact point would prevent the next leg.
@@ -1280,9 +1277,8 @@ impl SimulateInput {
 /// script moves a tank while another still connects.
 ///
 /// Serial: [`ServerDrive::driver`] hands each tank the next driver in first-seen order, a shared
-/// counter. The loop is bounded by the script's poses (60 in
-/// `scripts/aws/drive/`) at a few arithmetic steps per tank, on a harness-only system; a pooled
-/// dispatch is unpriced against it.
+/// counter. The loop is bounded by the script's poses (`scripts/aws/drive/`) at a few arithmetic
+/// steps per tank, on a harness-only system; a pooled dispatch is unpriced against it.
 fn drive_from_server(
     mut drive: ResMut<ServerDrive>,
     mut tick: Local<Option<u32>>,
@@ -1950,11 +1946,11 @@ mod tests {
         assert_eq!(at(run, Some(hold + band)), 0.0);
     }
 
-    /// The park recipe's tank must rest where its run ended (`scripts/perf/pile_park.py` reads
-    /// a parked tank): full throttle over the run, then the brake while the hull runs forward or its
-    /// motion is unknown, then no demand for good, whatever the hull does next. A hull that only
-    /// rocks and slides sideways on rubble is stopped: braked on, it would be driven backward to the
-    /// script's end. The heading is off every world axis. It never fires.
+    /// The park recipe's tank must rest where its run ended (the hosted park drives,
+    /// `scripts/aws/drive/`, read a parked tank): full throttle over the run, then the brake while the
+    /// hull runs forward or its motion is unknown, then no demand for good, whatever the hull does
+    /// next. A hull that only rocks and slides sideways on rubble is stopped
+    /// ([`super::SimulateInput::stop`]). The heading is off every world axis. It never fires.
     #[test]
     fn park_runs_then_brakes_to_a_stop_and_then_demands_nothing() {
         use crate::track::transmission::park_engage_speed;

@@ -191,7 +191,6 @@ pub(crate) struct Frames {
     #[serde(default = "default_size")]
     pub(crate) size: (u32, u32),
     /// Logical-to-physical UI ratio, finite and positive. ASSUMED default: retina-like 2.
-    /// The board capture recipes also exercise the ordinary scale-1 window.
     #[serde(default = "default_scale_factor")]
     pub(crate) scale_factor: f32,
     /// `false` hides every UI tree, every frame. Default `true`.

@@ -59,9 +59,9 @@
 //! HOW MANY CONSTRUCTION PIECES (DERIVED from `construction::breakage`): a chunk leaves its construction at most once
 //! and every split partitions its owned chunks, so live construction bodies never exceed the map's
 //! breakable chunks. The construction design owns the retained carriers' bound and the split model.
-//! Awake pieces are the ones in the solver. A sleeping piece's own per-tick cost is unpriced; the
-//! construction design prices a resting tank's pile (`scripts/perf/pile_park.py`). A frozen piece
-//! has no pair with fixed matter.
+//! Awake pieces are the ones in the solver. A sleeping piece's own per-tick cost is unpriced; a
+//! hosted drive prices the pile under resting tanks (`scripts/aws/drive/e3-park-on.json`). A frozen
+//! piece has no pair with fixed matter.
 
 pub(crate) mod crumble;
 pub(crate) mod freeze;
@@ -234,7 +234,7 @@ fn wake_on_body_disabled(
 /// after it, and the thaw reads them as a set, so their order decides nothing. The pass dispatches
 /// every step whatever it finds (bevy_ecs 0.20.1 `QueryParIter`): MEASURED on the M4 server with
 /// nothing changed, 9 to 13 µs more per tick in the physics schedule's own systems than a serial
-/// scan (`scripts/perf/pile_park.py`, pile and flat); unmeasured on the hosted allocation.
+/// scan (one tank parked on a pile and on flat ground); unmeasured on the hosted allocation.
 fn wake_on_static_moved(
     changed: Query<
         (Entity, Option<&ColliderOf>),
