@@ -23,7 +23,10 @@ The game's model of how buildings, trees and outside parts break; game state onl
 | A bond can be part-way open and still hold | Roots hold half their peak while a tree lies down; nails draw out of timber | same paper |
 | Rooted earth is a substance with weight; fine brush is one with mass, reach and a small strength | A tree sits on the ground, its limbs spin and slide like sticks | same paper; today 1 J/m2 to tear a foot open, 2 to 15 kJ/m2 in the field |
 | Roof, ceiling and floor boards are separate, not one stiff sheet | The ceiling stays up over the lost corner | #413 |
+| A ceiling carries its clay: 50 to 70 kg/m2, about five times our bare boards | The ceiling over a lost corner stays up as a sheet | `house-floors-and-doors-2026-12-29.md`, section 3; data, once the Clay row lands |
 | An outside part comes off by its own fastening | Marks paper, landing c, on hold | #593 |
+
+A floor and a door add no row: a floor waits for timber that snaps, resting weight heard, separate boards and the lever arm; doors and lintels are data for the joints there are (`house-floors-and-doors-2026-12-29.md`). Neither ties the walls, so neither makes more or less of a house come down.
 
 Costs that already show: a sheet of 160 roof-board blocks breaking up as it lands takes 160 to 860 ms in one tick.
 
