@@ -762,7 +762,7 @@ class HostedBoot(unittest.TestCase):
         machine = self.machine()
         self.assertEqual(machine.boot().returncode, 0)
         # ConfigError::Display + fatal prefix in hosting.rs; netcode server.rs whitelist info!.
-        lines = ["fatal: OVERMATCH_CAPACITY: expected an integer from 1 to 256",
+        lines = ["fatal: OVERMATCH_CAPACITY: expected a positive integer",
                  "server ignored connection request. server address not in connect token whitelist token_addresses=[192.0.2.1:5888] server_addr=192.0.2.2:5888",
                  "request token=opaque-value rejected: expired",
                  "Netcode error: InvalidToken(InvalidVersion)",

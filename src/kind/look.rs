@@ -302,16 +302,20 @@ fn of_year(file: &WorldAsset, parts: &versions::Parts, types: &AppTypeRegistry) 
 fn show_scenes(
     waiting: Query<(Entity, &ViewGlb), Without<WorldAssetRoot>>,
     looks: Res<Looks>,
-    mut slots: ResMut<Slots>,
     mut commands: Commands,
 ) {
     for (root, glb) in &waiting {
         let Some(look) = looks.of(&glb.0) else {
             continue; // Still loading.
         };
-        let scene = WorldAssetRoot(look.scene().clone());
-        let shown = (look.share(), slots.take(), scene);
-        commands.entity(root).insert(shown);
+        let shown = (look.share(), WorldAssetRoot(look.scene().clone()));
+        // The slot is taken as it is put on the root, so none is lost with a root that goes first.
+        commands
+            .entity(root)
+            .queue(move |mut root: EntityWorldMut| {
+                let slot = root.resource_mut::<Slots>().take();
+                root.insert((shown, slot));
+            });
     }
 }
 

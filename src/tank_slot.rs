@@ -2,9 +2,13 @@
 //! the tag by which its parts name that place.
 //!
 //! A tank's root takes a [`Slot`] with its scene (`kind::look::show_scenes`) and gives it back when it
-//! goes; a thrown turret stays under its root and keeps it. Slot 0 is what is no tank and carries no
-//! tag, which the shader reads as 0: a warm-up specimen. Whoever owns a table writes it at the slot;
-//! [`tag`] packs what a part's `MeshTag` says and `assets/shaders/tank_tag.wesl` takes it apart.
+//! goes. A thrown turret leaves its root and keeps the tag, and goes with it
+//! (`tank::integrity::sweep_launched_turret_on_root_despawn`), so no part names a slot given on. A
+//! combatant's wreck goes as its next tank comes (`net::server`), so the slots held are bounded by who
+//! plays ([`BATTLE_TANKS`]), however long, with the Garage's tank and the x-ray's. Slot 0 is what is no
+//! tank and carries no tag, which the shader reads as 0: a warm-up specimen. Whoever owns a table
+//! writes it at the slot; [`tag`] packs what a part's `MeshTag` says and `assets/shaders/tank_tag.wesl`
+//! takes it apart.
 
 use bevy::mesh::MeshTag;
 use bevy::prelude::*;
@@ -12,6 +16,10 @@ use bevy::prelude::*;
 /// Places in every table, slot 0 included. Resolution: 6 bits of the tag, twice what a Battle of 30
 /// shows.
 pub(crate) const SLOTS: usize = 1 << SLOT_BITS;
+
+/// The most tanks a Battle may hold: every slot but 0, the Garage's and the x-ray's. The server refuses
+/// to start for more (`net::server`), for each client shows them all.
+pub(crate) const BATTLE_TANKS: usize = SLOTS - 3;
 
 const ROW_BITS: u32 = 24;
 const FRAME_BITS: u32 = 2;
@@ -50,7 +58,8 @@ impl Slots {
             .position(|held| !held)
             .unwrap_or_else(|| {
                 panic!(
-                    "{} tanks are shown at once, and a tag names no more: widen SLOT_BITS",
+                    "{} tanks are shown at once, and a tag names no more; a Battle holds at most \
+                     {BATTLE_TANKS}",
                     SLOTS - 1
                 )
             });
@@ -152,8 +161,8 @@ mod tests {
         }
     }
 
-    /// A TAG SAYS THREE THINGS AND MIXES NONE, to the largest of each: the shader finds the tank's
-    /// record, whose frame the part rests in and its row by them.
+    /// A TAG SAYS THREE THINGS AND MIXES NONE, to the largest of each, and the shader takes it apart as
+    /// it is packed: it finds the tank's record, whose frame the part rests in and its row by them.
     #[test]
     fn a_tag_keeps_slot_frame_and_row_apart() {
         let last = Slot((SLOTS - 1) as u8);
@@ -161,9 +170,20 @@ mod tests {
             let bits = tag.value;
             (bits >> 26, bits >> 24 & 3, bits & 0x00ff_ffff)
         };
-        let row = (1 << ROW_BITS) - 1;
+        let row = (1u32 << ROW_BITS) - 1;
         assert_eq!(apart(tag(&last, Frame::OnTurret, row)), (63, 3, row));
         assert_eq!(apart(tag(&last, Frame::Hull, 0)), (63, 0, 0));
         assert_eq!(apart(tag(&Slot(1), Frame::Turret, 7)), (1, 1, 7));
+
+        let shader = crate::vfx::gpu_layout_tests::shader("tank_tag.wesl");
+        let (slot, frames) = (ROW_BITS + FRAME_BITS, (1 << FRAME_BITS) - 1);
+        for said in [
+            format!(
+                "TankTag(bits >> {slot}u, (bits >> {ROW_BITS}u) & {frames}u, bits & {row:#010x}u)"
+            ),
+            format!("const FRAME_TURRET: u32 = {}u;", Frame::Turret.bits()),
+        ] {
+            assert!(shader.contains(&said), "tank_tag.wesl lacks {said}");
+        }
     }
 }
