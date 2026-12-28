@@ -99,6 +99,7 @@ use bevy::shader::ShaderRef;
 use super::link_view::{BeltFrames, TrackShoes, worn_by};
 use super::side::{PerSide, Side};
 use crate::render_policy::VisualScope;
+use crate::tank_cut::{self, Cuts, IsCut, TankCut};
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::warm_up;
 
@@ -129,11 +130,15 @@ const PAGE_RECORDS: u32 = 8192;
 
 /// The belt's half of its material: the table page its belts' blocks live in.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[bind_group_data(IsCut)]
 pub(crate) struct BeltShoes {
     /// Every belt's block on this page, at the record its `MeshTag` names: [`HEADER_RECORDS`]
     /// placement constants, then one span `(a.z, a.y, b.z, b.y)` per material link.
     #[storage(100, read_only)]
     pub(crate) table: Handle<ShaderBuffer>,
+    /// The plane that takes a part of the tank away; none on the material a belt is spawned in.
+    #[uniform(120)]
+    pub(crate) cut: TankCut,
     /// The terrain shadow ([`TerrainShadow`]).
     #[texture(150, sample_type = "float", filterable = false)]
     pub(crate) terrain_shadow_field: Option<Handle<Image>>,
@@ -154,6 +159,10 @@ impl MaterialExtension for BeltShoes {
         MESH_SHADER.into()
     }
 
+    fn prepass_fragment_shader() -> ShaderRef {
+        tank_cut::PREPASS_SHADER.into()
+    }
+
     fn deferred_vertex_shader() -> ShaderRef {
         MESH_SHADER.into()
     }
@@ -162,9 +171,27 @@ impl MaterialExtension for BeltShoes {
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialExtensionKey<Self>,
+        key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        key.bind_group_data.specialize(descriptor);
         bind_record_attribute(descriptor, layout)
+    }
+}
+
+impl From<&BeltShoes> for IsCut {
+    fn from(shoes: &BeltShoes) -> Self {
+        Self::from(&shoes.cut)
+    }
+}
+
+impl Cuts for BeltMaterial {
+    type Copy = Self;
+
+    fn cut_by(&self, cut: TankCut) -> Self {
+        let mut copy = self.clone();
+        copy.base = tank_cut::opened(&self.base);
+        copy.extension.cut = cut;
+        copy
     }
 }
 
@@ -318,7 +345,7 @@ impl BeltTable {
 }
 
 /// The material of belts whose shoes wear `base` and whose blocks live in `table`.
-fn belt_material(
+pub(crate) fn belt_material(
     base: &StandardMaterial,
     table: Handle<ShaderBuffer>,
     terrain_shadow: &TerrainShadow,
@@ -327,6 +354,7 @@ fn belt_material(
         base: base.clone(),
         extension: BeltShoes {
             table,
+            cut: TankCut::default(),
             terrain_shadow_field: terrain_shadow.field.clone(),
             terrain_shadow: terrain_shadow.uniform,
         },

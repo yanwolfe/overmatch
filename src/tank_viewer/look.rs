@@ -8,6 +8,7 @@ use serde::Deserialize;
 use crate::checked::{Positive, Positives, Share};
 use crate::kind::words::{Layer, legible};
 use crate::provenance::{Sourced, from_shipped_str};
+use crate::substances::SubstanceRegistry;
 use crate::tank_surface::Srgb;
 
 pub(super) fn get() -> &'static ViewerLook {
@@ -34,12 +35,13 @@ pub(super) struct ViewerLook {
     pub(super) line: Sourced<Srgb>,
     pub(super) tip: TipLook,
     pub(super) panel: PanelLook,
+    pub(super) section: SectionLook,
     pub(super) card: CardLook,
 }
 
 impl ViewerLook {
-    /// Refuses a layer in two rows and a name the font cannot draw. That no part is in a layer without a row
-    /// is held against each tank (`super::inside`).
+    /// Refuses a layer in two rows, a name the font cannot draw and a face for a material nothing is drawn in.
+    /// That no part is in a layer without a row is held against each tank (`super::inside`).
     fn checked(self) -> Result<Self, String> {
         let layers = &self.panel.layers;
         for (nth, (layer, name)) in layers.iter().enumerate() {
@@ -47,6 +49,11 @@ impl ViewerLook {
             if layers[..nth].iter().any(|(above, _)| above == layer) {
                 return Err(format!("panel.layers: {layer:?} has two rows"));
             }
+        }
+        let materials = SubstanceRegistry::shipped_static();
+        let drawn = |name: &str| materials.visual(name).is_some();
+        if let Some((name, _)) = self.section.faces.iter().find(|(name, _)| !drawn(name)) {
+            return Err(format!("section.faces: nothing is drawn in {name:?}"));
         }
         Ok(self)
     }
@@ -77,6 +84,31 @@ pub(super) struct PanelLook {
     pub(super) switch_px: Sourced<Positives>,
     pub(super) knob_px: Sourced<Positive>,
     pub(super) edge_px: Sourced<Positive>,
+    pub(super) line_px: Sourced<Positive>,
+    pub(super) apart_px: Sourced<Positive>,
+    pub(super) rail_px: Sourced<Positive>,
+    pub(super) depth_knob_px: Sourced<Positives>,
+    pub(super) depth_knob_radius_px: Sourced<Positive>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SectionLook {
+    face: Sourced<Srgb>,
+    faces: Vec<(String, Sourced<Srgb>)>,
+    pub(super) lines_per_metre: Sourced<Positive>,
+    line_width: Sourced<Share>,
+    pub(super) lines_share: Sourced<Share>,
+}
+
+impl SectionLook {
+    /// [`crate::tank_cut::TankCut::face`] of what is of `material`.
+    pub(super) fn face(&self, material: Option<&str>) -> Vec4 {
+        let own = (self.faces.iter()).find(|(of, _)| Some(&**of) == material);
+        let face = own.map_or(self.face.0, |(_, face)| face.0);
+        let face = colour(face, 1.0).to_linear().to_vec3();
+        face.extend(self.line_width.0.0)
+    }
 }
 
 #[derive(Deserialize)]

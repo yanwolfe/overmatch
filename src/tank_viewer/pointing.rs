@@ -12,13 +12,15 @@ use bevy::ui::{ComputedUiRenderTargetInfo, UiScale, UiTransform, Val2};
 
 use super::inside::Racks;
 use super::look::{self, colour};
+use super::section::{Cut, Plane, Sectioned};
 use super::{Drawn, Thing, Viewed, card};
 use crate::kind::Kind;
 use crate::render_policy::VisualScope;
 use crate::rounds::RoundRegistry;
 use crate::spec::Feed;
+use crate::tank_cut::{CutMaterial, Cuts, TankCut};
 use crate::terrain_shadow::TerrainShadow;
-use crate::track::belt_draw::{self, BeltMaterial, BeltShoes};
+use crate::track::belt_draw::{self, BeltMaterial};
 use crate::track::link_view::BeltFrames;
 use crate::ui_font::{TEXT, UiFonts, font};
 use crate::warm_up;
@@ -73,10 +75,11 @@ pub(super) fn plugin(app: &mut App) {
         )
         .add_systems(
             SpawnScene,
-            light.after(super::show).run_if(
+            light.after(super::show).after(Sectioned).run_if(
                 (resource_changed::<Pointed>)
                     .or_else(resource_changed::<card::Open>)
-                    .or_else(any_match_filter::<Added<Drawn>>),
+                    .or_else(resource_changed::<Plane>)
+                    .or_else(any_match_filter::<Or<(Added<Drawn>, Added<Cut>)>>),
             ),
         );
 }
@@ -86,12 +89,14 @@ pub(super) fn plugin(app: &mut App) {
 struct Cast<'w, 's> {
     meshes: MeshRayCast<'w, 's>,
     tanks: Query<'w, 's, &'static Kind, With<Viewed>>,
-    drawn: Query<'w, 's, &'static Drawn, Without<BeltFrames>>,
+    plane: Res<'w, Plane>,
+    drawn: Query<'w, 's, (&'static Drawn, Has<Cut>), Without<BeltFrames>>,
     belts: Query<
         'w,
         's,
         (
             &'static Drawn,
+            Has<Cut>,
             &'static BeltFrames,
             &'static GlobalTransform,
             &'static InheritedVisibility,
@@ -101,20 +106,34 @@ struct Cast<'w, 's> {
 
 impl Cast<'_, '_> {
     fn first(&mut self, line: Ray3d) -> Option<Thing> {
+        let whole = self.of(false, line);
+        let cut = self.plane.0.and_then(|plane| {
+            let (from, to) = plane.leaves(line)?;
+            let (at, thing) = self.of(true, Ray3d::new(line.get_point(from), line.direction))?;
+            let at = from + at;
+            (at < to).then_some((at, thing))
+        });
+        let nearer = |(one, _): &(f32, _), (other, _): &(f32, _)| one.total_cmp(other);
+        (whole.into_iter().chain(cut)).min_by(nearer)?.1
+    }
+
+    /// What `line` meets first of what the section goes through, or of the rest, and how far along.
+    fn of(&mut self, cut: bool, line: Ray3d) -> Option<(f32, Option<Thing>)> {
         let kind = self.tanks.iter().next()?;
-        let of_the_tank = |mesh| self.drawn.contains(mesh);
+        let asked = |mesh| self.drawn.get(mesh).is_ok_and(|(_, is_cut)| is_cut == cut);
         let settings = MeshRayCastSettings::default()
             .with_visibility(RayCastVisibility::Visible)
-            .with_filter(&of_the_tank);
+            .with_filter(&asked);
         let mesh = (self.meshes.cast_ray(line, &settings).first())
-            .map(|(mesh, hit)| (hit.distance, &self.drawn.get(*mesh).expect("filtered").of));
+            .map(|(mesh, hit)| (hit.distance, self.drawn.get(*mesh).expect("filtered").0));
         let belts = (self.belts.iter())
-            .filter(|(.., visible)| visible.get())
-            .filter_map(|(drawn, frames, stands, _)| {
-                Some((on_belt(kind, frames, stands.affine(), line)?, &drawn.of))
+            .filter(|&(_, is_cut, .., visible)| is_cut == cut && visible.get())
+            .filter_map(|(drawn, _, frames, stands, _)| {
+                Some((on_belt(kind, frames, stands.affine(), line)?, drawn))
             });
-        let (_, first) = (belts.chain(mesh)).min_by(|(one, _), (other, _)| one.total_cmp(other))?;
-        first.clone()
+        let (at, drawn) =
+            (belts.chain(mesh)).min_by(|(one, _), (other, _)| one.total_cmp(other))?;
+        Some((at, drawn.of.clone()))
     }
 }
 
@@ -174,21 +193,22 @@ struct Lit;
 
 /// Light up the thing at the mouse, and the part whose card is open.
 fn light(
-    (pointed, open, glow): (Res<Pointed>, Res<card::Open>, Res<Glow>),
+    (pointed, open, plane, glow): (Res<Pointed>, Res<card::Open>, Res<Plane>, Res<Glow>),
     drawn: Query<(
         Entity,
         &Drawn,
+        Has<Cut>,
         &Mesh3d,
         Option<(&MeshTag, &Aabb, &MeshMaterial3d<BeltMaterial>)>,
     )>,
     lit: Query<Entity, With<Lit>>,
-    mut belts: ResMut<Assets<BeltMaterial>>,
+    (mut belts, mut plain): (ResMut<Assets<BeltMaterial>>, ResMut<Assets<CutMaterial>>),
     mut commands: Commands,
 ) {
     for lit in &lit {
         commands.entity(lit).despawn();
     }
-    for (entity, drawn, mesh, belt) in &drawn {
+    for (entity, drawn, is_cut, mesh, belt) in &drawn {
         let Some(thing) = &drawn.of else {
             continue;
         };
@@ -207,46 +227,53 @@ fn light(
             VisualScope::GLOW,
             ChildOf(entity),
         ));
+        let (glowing, cut) = ([&glow.pointed, &glow.open][nth], plane.0.filter(|_| is_cut));
         let Some((tag, bounds, worn)) = belt else {
-            over.insert(MeshMaterial3d(glow.handles[nth].clone()));
+            match cut {
+                Some(cut) => over.insert(MeshMaterial3d(plain.add(glowing.cut_by(cut)))),
+                None => over.insert(MeshMaterial3d(glow.handles[nth].clone())),
+            };
             continue;
         };
         let worn = belts.get(&worn.0).expect("a belt holds its material");
         let glowing = BeltMaterial {
-            base: [&glow.pointed, &glow.open][nth].clone(),
+            base: glowing.clone(),
             extension: worn.extension.clone(),
+        };
+        let glowing = match cut {
+            Some(cut) => glowing.cut_by(cut),
+            None => glowing,
         };
         let glowing = MeshMaterial3d(belts.add(glowing));
         over.insert((glowing, tag.clone(), *bounds, NoAutoAabb));
     }
 }
 
-/// The glow over each layout of a tank's meshes, of its inside's and of its belts.
+/// The glow over each layout of a tank's meshes, of its inside's and of its belts, whole and cut.
 fn show_specimens(
     add: On<Add<warm_up::Rig>>,
     glbs: warm_up::Glbs,
     (glow, terrain): (Res<Glow>, Res<TerrainShadow>),
     mut meshes: ResMut<Assets<Mesh>>,
-    mut belts: ResMut<Assets<BeltMaterial>>,
+    (mut belts, mut plain): (ResMut<Assets<BeltMaterial>>, ResMut<Assets<CutMaterial>>),
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut commands: Commands,
 ) {
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_EFFECT);
     let inside = meshes.add(super::inside::layout());
+    let cut = plain.add(glow.pointed.cut_by(TankCut::SPECIMEN));
     for mesh in glbs.tank_layouts(&meshes).iter().chain([&inside]) {
         warm_up::show(&mut commands, group, mesh, &glow.handles[0]);
+        warm_up::show(&mut commands, group, mesh, &cut);
     }
     for (shoe, _) in glbs.shoes(&meshes) {
         let (belt, table) = belt_draw::specimen(&shoe, &mut buffers);
-        let glowing = belts.add(BeltMaterial {
-            base: glow.pointed.clone(),
-            extension: BeltShoes {
-                table,
-                terrain_shadow_field: terrain.field.clone(),
-                terrain_shadow: terrain.uniform,
-            },
-        });
-        warm_up::show(&mut commands, group, &meshes.add(belt), &glowing);
+        let belt = meshes.add(belt);
+        let glowing = belt_draw::belt_material(&glow.pointed, table, &terrain);
+        let cut = glowing.cut_by(TankCut::SPECIMEN);
+        for glowing in [glowing, cut] {
+            warm_up::show(&mut commands, group, &belt, &belts.add(glowing));
+        }
     }
 }
 

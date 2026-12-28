@@ -27,6 +27,11 @@ use crate::track::side::Side;
 #[derive(Component)]
 pub(crate) struct OnStand;
 
+/// The picked tank stands there with its shells aboard. Whoever picks one in `Update` does so before this, or
+/// the shells of the next go aboard the last.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct SetDown;
+
 pub(super) fn plugin(app: &mut App) {
     app.add_observer(settle)
         .add_systems(Startup, admit)
@@ -37,6 +42,7 @@ pub(super) fn plugin(app: &mut App) {
                 load.run_if(resource_changed::<Garage>.or_else(any_match_filter::<Added<OnStand>>)),
             )
                 .chain()
+                .in_set(SetDown)
                 .run_if(in_state(Flow::Lobby)),
         );
 }

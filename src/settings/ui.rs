@@ -1533,6 +1533,19 @@ fn wheel_delta_css(unit: bevy::input::mouse::MouseScrollUnit, y: f32, to_css: f3
     }
 }
 
+/// The wheel over a node that is watched with this and holds more than it has room for
+/// ([`Overflow::scroll_y`]). The place kept is clamped, as in [`scroll_rows`].
+pub(crate) fn scroll(
+    turned: On<PointerScroll>,
+    mut nodes: Query<(&ComputedNode, &mut ScrollPosition)>,
+) {
+    let (node, mut at) = (nodes.get_mut(turned.entity)).expect("a node of the UI is watched");
+    let to_css = node.inverse_scale_factor();
+    let most = ((node.content_size().y - node.size().y) * to_css).max(0.0);
+    let by = wheel_delta_css(turned.unit, turned.y, to_css);
+    at.0.y = (at.0.y - by).clamp(0.0, most);
+}
+
 /// Follow the wheel, then keep the selected row visible. Keyboard selection must never vanish
 /// while editing; this follow rule also makes a scrollbar unnecessary.
 ///
