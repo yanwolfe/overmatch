@@ -176,8 +176,9 @@ fn step_tier(tier: Preset, delta: i32) -> Preset {
 mod tests {
     use super::*;
     use crate::settings::{
-        DebugPanel, DisplaySelection, FrameCap, KillCam, PenCamCorner, ReduceMotion,
-        ReticleSizePercent, UiScalePercent, VolumePercent, VsyncMode, WindowModeSetting,
+        DebugPanel, DisplaySelection, FrameCap, KillCam, MouseSpeedPercent, PenCamCorner,
+        ReduceMotion, ReticleSizePercent, UiScalePercent, VolumePercent, VsyncMode,
+        WindowModeSetting,
     };
 
     /// Settings with every row a preset must NOT drive moved off its default, so a write to any of
@@ -192,6 +193,8 @@ mod tests {
             reticle_size: ReticleSizePercent(150),
             volume: VolumePercent(40),
             ringing: VolumePercent(30),
+            camera_mouse_speed: MouseSpeedPercent(60),
+            sight_mouse_speed: MouseSpeedPercent(150),
             debug_panel: DebugPanel::Off,
             pen_cam_corner: PenCamCorner::ThroughOnly,
             kill_cam: KillCam::Off,

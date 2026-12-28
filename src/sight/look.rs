@@ -23,7 +23,8 @@ pub(crate) struct SightLook {
     /// How far the view turns from the drawn gun (zero) toward the lay the player asks for (one).
     /// View only: aiming and servo commands are independent of it.
     pub(crate) gunner_blend: Sourced<f32>,
-    /// Radians a count of the mouse turns the lay, for each radian of the glass's true field.
+    /// What one count of the mouse turns the lay, as a share of the glass's true field: one hand
+    /// movement crosses as much of any glass.
     pub(crate) mouse_sensitivity_per_fov: Sourced<f32>,
     /// The range set when a match starts (m).
     pub(crate) range_at_start_m: Sourced<f32>,

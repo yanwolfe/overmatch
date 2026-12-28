@@ -15,8 +15,9 @@
 //! skipped (a platform's folder metadata is not data).
 //!
 //! Writes `$OUT_DIR/tank_files.rs` in the same form: every tank folder's sheet
-//! (`assets/<id>/<id>.tank.ron`) and livery (`assets/<id>/<id>.livery.ron`) under its id. A folder no
-//! tank can be read from fails the build (`src/kind/folders.rs`).
+//! (`assets/<id>/<id>.tank.ron`), livery (`assets/<id>/<id>.livery.ron`) and words
+//! (`assets/<id>/<id>.words.ron`) under its id. A folder no tank can be read from fails the build
+//! (`src/kind/folders.rs`).
 //!
 //! Sets `OVERMATCH_FEATURES`, the build's enabled cargo features by name, sorted and
 //! comma-separated, for the startup build line (`net::compatibility`).
@@ -69,7 +70,8 @@ fn main() {
     };
     let sheets = index("TANK_SHEETS", every(folders::SHEET));
     let liveries = index("TANK_LIVERIES", every(folders::LIVERY));
-    write(&out.join("tank_files.rs"), sheets + &liveries);
+    let words = index("TANK_WORDS", every(folders::WORDS));
+    write(&out.join("tank_files.rs"), sheets + &liveries + &words);
 }
 
 /// `files` as the embedded index `constant`, each `(key, file text)`, rebuilt when one changes.

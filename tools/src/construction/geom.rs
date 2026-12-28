@@ -300,16 +300,57 @@ impl Polyhedron {
         (self.clip(normal, offset), self.clip(-normal, -offset))
     }
 
-    /// Whether the two solids' interiors meet: `other` clipped by every face of `self` keeps a
-    /// solid. Shared faces, edges and corners, and an overlap no deeper than [`WELD_M`], do not
-    /// meet.
+    /// The part of the solid with `lo ≤ normal · p ≤ hi`, `None` where none is.
+    pub fn between(&self, normal: DVec3, lo: f64, hi: f64) -> Option<Self> {
+        self.clip(normal, hi)?.clip(-normal, -lo)
+    }
+
+    /// The solid in equal slices along unit `axis`, as near `pitch` thick as a whole count comes.
+    pub fn slices(&self, axis: DVec3, pitch: f64) -> Vec<Self> {
+        let (lo, hi) = self.extent(axis);
+        let count = ((hi - lo) / pitch).round().max(1.0) as u32;
+        let at = |k: u32| lo + (hi - lo) * (f64::from(k) / f64::from(count));
+        (0..count)
+            .filter_map(|k| self.between(axis, at(k), at(k + 1)))
+            .collect()
+    }
+
+    /// What the solid keeps outside `room`: a convex part beyond each face of `room` that crosses
+    /// it, whole where the two do not meet. The faces most nearly square to `order[0]` cut first,
+    /// then those to `order[1]`: what lies past an earlier cut no later one divides.
+    pub fn around(&self, room: &Self, order: [DVec3; 2]) -> Vec<Self> {
+        let mut faces: Vec<&Facet> = room.faces.iter().collect();
+        faces.sort_by(|a, b| {
+            let square = |axis: DVec3| {
+                let [a, b] = [a, b].map(|face| face.normal.dot(axis).abs());
+                b.total_cmp(&a)
+            };
+            square(order[0]).then_with(|| square(order[1]))
+        });
+        let (mut rest, mut parts) = (self.clone(), Vec::new());
+        for face in faces {
+            let (inside, beyond) = rest.split(face.normal, face.offset);
+            let Some(inside) = inside else {
+                return vec![self.clone()]; // The two do not meet.
+            };
+            parts.extend(beyond);
+            rest = inside;
+        }
+        parts
+    }
+
+    /// The part of the solid inside `room`: the solid clipped by every face of `room`, `None` where
+    /// their interiors do not meet ([`Self::meets`]).
+    pub fn within(&self, room: &Self) -> Option<Self> {
+        (room.faces.iter()).try_fold(self.clone(), |part, face| {
+            part.clip(face.normal, face.offset)
+        })
+    }
+
+    /// Whether the two solids' interiors meet. Shared faces, edges and corners, and an overlap no
+    /// deeper than [`WELD_M`], do not meet.
     pub fn meets(&self, other: &Self) -> bool {
-        self.faces
-            .iter()
-            .try_fold(other.clone(), |part, face| {
-                part.clip(face.normal, face.offset)
-            })
-            .is_some()
+        other.within(self).is_some()
     }
 
     /// The same solid without corners no face names, renumbered in first-use order of the old.
@@ -385,6 +426,16 @@ impl Polyhedron {
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
                 (lo.min(x), hi.max(x))
             })
+    }
+
+    /// The least the solid measures square to one of its faces.
+    pub fn width(&self) -> f64 {
+        (self.faces.iter())
+            .map(|face| {
+                let (lo, hi) = self.extent(face.normal);
+                hi - lo
+            })
+            .fold(f64::INFINITY, f64::min)
     }
 
     /// The axis-aligned bounds, `(min, max)`.
@@ -686,6 +737,35 @@ pub(crate) mod tests {
             .expect("the twin's corners are the same bits");
         reversed.rotate_left(start);
         assert_eq!(fb.corners, reversed);
+    }
+
+    /// WHAT A SOLID KEEPS AROUND A ROOM IS ITS OWN MATTER AND NONE OF THE ROOM'S, CUT IN ORDER: closed
+    /// convex parts, disjoint, summing to the whole less the room; what lies under a window runs the
+    /// wall's length. A room past the wall's end leaves it whole, though its own faces' planes cross the
+    /// wall. The layout relies on it for every part that gives way. Mutants: a part from the room's
+    /// inside, a room apart cutting the wall, the order ignored. FIXTURE DATA: a wall 4 m by 3 m and
+    /// 0.25 m thick, a window, a box 1 m past its end.
+    #[test]
+    fn what_a_solid_keeps_around_a_room_is_its_own_matter() {
+        let wall = cuboid(DVec3::ZERO, DVec3::new(4.0, 3.0, 0.25));
+        let window = cuboid(DVec3::new(1.0, 1.0, -1.0), DVec3::new(2.0, 2.0, 1.0));
+        for (order, longest) in [([DVec3::Y, DVec3::X], 4.0), ([DVec3::X, DVec3::Y], 2.0)] {
+            let parts = wall.around(&window, order);
+            assert_eq!(parts.len(), 4);
+            for (k, part) in parts.iter().enumerate() {
+                part.certify(1e-12).unwrap();
+                assert!(!part.meets(&window) && parts[..k].iter().all(|other| !other.meets(part)));
+            }
+            let volume: f64 = parts.iter().map(Polyhedron::volume).sum();
+            assert!((volume - (4.0 * 3.0 - 1.0) * 0.25).abs() < 1e-12);
+            let run = parts
+                .iter()
+                .map(|part| part.extent(DVec3::X))
+                .map(|(lo, hi)| hi - lo);
+            assert!((run.fold(0.0, f64::max) - longest).abs() < 1e-12);
+        }
+        let beside = cuboid(DVec3::new(5.0, 1.0, 0.0), DVec3::new(6.0, 2.0, 1.0));
+        assert_eq!(wall.around(&beside, [DVec3::Y, DVec3::X]), [wall]);
     }
 
     /// NEIGHBOURING CELLS CUT BY ONE PLANE MEET AT THE SAME BITS: two unit boxes sharing the face

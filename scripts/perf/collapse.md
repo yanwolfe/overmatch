@@ -97,7 +97,7 @@ The passes:
 | `ram-pole` | a telegraph pole dug into the ground |
 | `ram-pole-leg` | one with a leg, from the leg's side |
 
-The plain walls are constructions of their own (`tools/constructions/wall_*.wall.ron`).
+The plain walls are constructions of their own (`tools/constructions/wall_*.building.ron`).
 
 `scripts/perf/proving.py OUT` runs every shipped pass at every contact, one run each
 into `OUT/PASS/CONTACT`, and writes `OUT/table.md`; it waits while another lane's local run holds

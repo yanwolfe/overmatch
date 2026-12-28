@@ -54,6 +54,7 @@ pub(super) struct SettingsLook {
     pub(super) ui_scale: Ladder<u16>,
     pub(super) reticle_size: Ladder<u16>,
     pub(super) volume: Ladder<u16>,
+    pub(super) mouse_speed: Ladder<u16>,
     pub(super) defaults: Defaults,
     pub(super) presets: [Sourced<Look>; 4],
     pub(super) page: PageLook,
@@ -139,6 +140,7 @@ pub(super) struct Defaults {
     pub(super) ui_scale: Sourced<UiScalePercent>,
     pub(super) reticle_size: Sourced<ReticleSizePercent>,
     pub(super) volume: Sourced<VolumePercent>,
+    pub(super) mouse_speed: Sourced<MouseSpeedPercent>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -295,12 +297,14 @@ impl SettingsLook {
                 "author finite positive min < max and a positive step dividing the span into representable stops",
             ));
         }
-        // Only the volume may reach 0: a frame cap of 0 means none, and a page or reticle of 0% is gone.
+        // Only the volume may reach 0: a frame cap of 0 means none, a page or reticle of 0% is gone,
+        // and a mouse of 0% turns nothing.
         for (field, ladder, least, extra_stop) in [
             ("frame_cap", &self.frame_cap, 1, 1_u32),
             ("ui_scale", &self.ui_scale, 1, 0_u32),
             ("reticle_size", &self.reticle_size, 1, 0_u32),
             ("volume", &self.volume, 0, 0_u32),
+            ("mouse_speed", &self.mouse_speed, 1, 0_u32),
         ] {
             if ladder.min.0 < least
                 || ladder.max.0 <= ladder.min.0
@@ -324,6 +328,8 @@ impl SettingsLook {
             || !(self.reticle_size.min.0..=self.reticle_size.max.0)
                 .contains(&self.defaults.reticle_size.0.0)
             || !(self.volume.min.0..=self.volume.max.0).contains(&self.defaults.volume.0.0)
+            || !(self.mouse_speed.min.0..=self.mouse_speed.max.0)
+                .contains(&self.defaults.mouse_speed.0.0)
             || (self.defaults.frame_cap.0.0 != 0
                 && !(self.frame_cap.min.0..=self.frame_cap.max.0)
                     .contains(&self.defaults.frame_cap.0.0))
@@ -519,6 +525,9 @@ mod tests {
         let mut data = decoded();
         data.volume.step.0 = data.volume.max.0 - 1;
         refused(data, "volume");
+        let mut data = decoded();
+        data.mouse_speed.min.0 = 0;
+        refused(data, "mouse_speed");
         let mut data = decoded();
         data.defaults.volume.0.0 = data.volume.max.0 + 1;
         refused(data, "defaults");

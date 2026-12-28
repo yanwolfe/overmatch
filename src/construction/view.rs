@@ -2635,13 +2635,17 @@ pub(crate) mod tests {
     /// The shipped house with its brick, material 0, swapped for green spruce grown level and
     /// diagonal to every wall (fixture data): a breakable substance bearing by a grain its walls
     /// then declare, whose relief tears only an end square to that grain, so no cut of a wall.
-    /// Its chunked walls draw bare however its timber is cut.
+    /// Its chunked walls draw bare however its timber is cut. Its roof is nailed to the gables: laid
+    /// loose on walls as light as these, a rest opens under the house's own weight and the load gate
+    /// refuses it.
     fn bare_house() -> std::sync::Arc<ConstructionKind> {
         let spruce = |text: String| {
-            material_renamed(&text, "Brick", "GreenNorwaySpruce").replace(
-                "material: 0, surface_frame: Upright",
-                "material: 0, surface_frame: Grain((0.70710677, 0.0, 0.70710677))",
-            )
+            material_renamed(&text, "Brick", "GreenNorwaySpruce")
+                .replace(
+                    "material: 0, surface_frame: Upright",
+                    "material: 0, surface_frame: Grain((0.70710677, 0.0, 0.70710677))",
+                )
+                .replacen("\"resting\"", "\"plank_nailed\"", 1)
         };
         let kind = shipped_house_with(spruce).expect("a bare wall is admitted");
         assert_eq!(

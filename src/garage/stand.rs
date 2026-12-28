@@ -33,7 +33,7 @@ pub(super) fn plugin(app: &mut App) {
 /// Set the picked tank down in place of another, in the paint picked for it. Every look is made
 /// before the start screen shows, since the warm-up draws them all, so the scene lands in this frame
 /// and no frame shows the stand empty.
-fn set_down(
+pub(super) fn set_down(
     garage: Res<Garage>,
     looks: Res<Looks>,
     places: Res<Places>,
@@ -90,7 +90,7 @@ fn settle(
 
 /// Where each tank of the lineup stands, by [`Kind::id`].
 #[derive(Resource)]
-struct Places(HashMap<KindId, Transform>);
+pub(super) struct Places(HashMap<KindId, Transform>);
 
 /// Give each tank of the lineup its place, or refuse one the stand cannot take.
 fn admit(lineup: Res<Lineup>, mut commands: Commands) {

@@ -1662,7 +1662,7 @@ fn the_unit_house_settles_under_gravity_and_rests_at_zero_work() {
     let bonded: usize = graph.interfaces.iter().map(|i| i.bonded.len()).sum();
     let push: usize = graph.interfaces.iter().map(|i| i.push.len()).sum();
     println!(
-        "HOUSE parts={} fixed={} interfaces={} push_only={} ground={} bonded_joints={bonded} push_joints={push} unknowns={} factor_entries={} factor_ops={} solve_ops={} initial_failures={:?}",
+        "HOUSE parts={} fixed={} interfaces={} push_only={} ground={} bonded_joints={bonded} push_joints={push} unknowns={} factor_entries={} factor_ops={} solve_ops={}",
         graph.parts.len(),
         graph.parts.iter().filter(|p| p.node.fixed).count(),
         graph.interfaces.len(),
@@ -1676,7 +1676,6 @@ fn the_unit_house_settles_under_gravity_and_rests_at_zero_work() {
         at_rest.factor.entries(),
         at_rest.factor.ops,
         at_rest.factor.solve_ops(),
-        at_rest.initial_verdict,
     );
     let mut live = live_of(kind);
     let (ticks, causes, released) = settle(&kind.layout.element_of, &mut live, |_| Vec::new());
@@ -1770,7 +1769,6 @@ fn every_component_holds_its_own_weight_at_chunk_scale() {
     let (mut sets, mut spanning, mut frictional) = (0, 0, 0);
     for (id, kind) in &crate::construction::tests::shipped_library().kinds {
         let (structure, rest) = (&kind.structure, &kind.equilibrium);
-        assert!(rest.initial_verdict.is_empty(), "{id}: its parts stand");
         let state = State::new(structure);
         let loads = rest.chunk_loads(structure, &rest.answer[..rest.graph.parts.len()], &[]);
         for set in Kernel::sets(structure, &state) {
@@ -1938,7 +1936,7 @@ fn a_fixture_press_on_the_house_comes_to_rest_with_a_finite_field() {
 }
 
 /// THE PLACED WORLD AT SPAWN: every construction the shipped map places, counted by design, with
-/// each design's part graph and its compiled gravity verdict (observations for the lane report).
+/// each design's part graph (observations for the lane report).
 /// Invariant: each design's parts partition its chunks, and each free part carries six unknowns.
 #[test]
 fn the_shipped_map_census_at_spawn() {
@@ -1951,7 +1949,6 @@ fn the_shipped_map_census_at_spawn() {
             *placed.entry(asset.as_str()).or_default() += 1;
         } // A block prototype is no construction.
     }
-    let mut failing = 0;
     for (id, count) in &placed {
         let kind = manifest
             .constructions
@@ -1959,15 +1956,12 @@ fn the_shipped_map_census_at_spawn() {
             .expect("the map's library holds every placed design");
         let at_rest = &kind.equilibrium;
         println!(
-            "CENSUS {id} placed={count} parts={} interfaces={} unknowns={} factor_entries={} initial_failures={} released={}",
+            "CENSUS {id} placed={count} parts={} interfaces={} unknowns={} factor_entries={}",
             at_rest.graph.parts.len(),
             at_rest.graph.interfaces.len(),
             at_rest.factor.unknowns(),
             at_rest.factor.entries(),
-            at_rest.initial_verdict.len(),
-            at_rest.support.len(),
         );
-        failing += count * (at_rest.initial_verdict.len() + at_rest.support.len());
         let mut chunks: Vec<_> = at_rest
             .graph
             .parts
@@ -1981,7 +1975,7 @@ fn the_shipped_map_census_at_spawn() {
             6 * at_rest.graph.nodes.iter().filter(|n| !n.fixed).count()
         );
     }
-    println!("CENSUS placements={placed:?} joint_failures_at_spawn={failing}");
+    println!("CENSUS placements={placed:?}");
 }
 
 /// The game's environment destruction: cut preloads include seams and the loads an attachment

@@ -424,11 +424,12 @@ piece's mid-depth plane, a `keep_share` of them kept, a site whose cell holds a 
 thickness at an angle owing nothing to courses or head joints: a StandIn for the rate-dependent
 masonry fracture law (an impulsive load cracks through units, not only along joints), which the
 game does not have. The pitch is `Resolution`: the cell a breach is drawn in and the count the
-laws and the view pay for, one for every building (`BUILDING_PITCH_M`,
-`tools/src/construction/spec.rs`, which states the reason). A building's timber member is cut
-square to its grain into lengths (`BuildingCut::Lengths`, `TIMBER_PITCH_M`, there), so it is a
-chain of pieces and snaps only at a cut. The cut that followed bed and head joints is gone. The
-village house (`house_1`) bakes 184 chunks of 15.71 m³, 112 of them timber, 521 joints, 149 KB
+laws and the view pay for, one number a building (`piece_m`, its reason beside it,
+`tools/src/construction/building.rs`). A building's timber member is cut square to its grain into
+lengths of its own number (`timber`, there), so it is a chain of pieces and snaps only at a cut; a
+length holds no bond, so it never snaps again, and playtest fork F24 prices a finer one. The cut that
+followed bed and head joints is gone. The village house (`house_1`) bakes 98 chunks of 15.70 m³,
+32 of them timber, 242 joints, 87 KB
 (MEASURED; at the 0.21 m its masonry was first cut at, its timber whole,
 1,077 chunks, 3,240 joints, 920 KB; the running-bond bake: 1,122 chunks, 3,177 joints,
 763 KB). In the experiment that chose the cells, a rammed wall gave way sooner than the bond had: an
@@ -609,10 +610,10 @@ so its section at grade is an interface rather than the inside of an immovable p
 interface is every live joint crossing between two parts, or from a part to the ground. Its
 stiffness and capacity are its joints': damage inside a part (removal, a cavity crack that splits
 it into two nodes) reaches an interface only through the joint area that remains, never through a
-factor. MEASURED (`parts::tests`, the shipped data): house_1 has 55 parts, one per element (none
-split at grade; one fixed), 145 interfaces (44 push-only, 18 to the ground), 153 bonded and 48
-push-only joints crossing them, 324 unknowns and 7,362 factor entries; its factorization costs
-351,018 scalar operations and one load column 28,476 (DERIVED loop counts, no timing). fir_1 is
+factor. MEASURED (`parts::tests`, the shipped data): house_1 has 43 parts, one per element (none
+split at grade; one fixed), 111 interfaces (24 push-only, 18 to the ground), 168 bonded and 30
+push-only joints crossing them, 252 unknowns and 5,526 factor entries; its factorization costs
+255,918 scalar operations and one load column 21,348 (DERIVED loop counts, no timing). fir_1 is
 one part on one root-plate interface, 6 unknowns. The shipped map places 74 houses and 635 firs.
 
 **The joint law** (`fracture::bondsolve::Edge`). Each joint is a compliant patch over the actual
@@ -805,18 +806,20 @@ different pair frictions past `μ₁N₁ + μ₂N₂`, not the mean `μ` times `
 ligament cracks it past `f_t = 4 W d/(r A)`, and a press beside the hole loads it:
 `P* = (f_t r A/4 − W d)/L`; only the chunk-scale solve sees either.
 
-**The unit house under gravity** (MEASURED while its timber was one chunk a member, `parts::tests`,
-observations). Its 48 roof-board rests lie on the gables' 36.87° slopes, where a board needs friction `tan 36.87° = 0.75` against the pair
+**The unit house under gravity** (MEASURED, `parts::tests`, observations). Its
+30 roof-board rests lie on the gables' 36.87° slopes, where a board needs friction `tan 36.87° = 0.75` against the pair
 friction 0.57 (DERIVED from the slope normal and the shipped wood): every rest slips at load, keeps
-bearing, and hands the excess to the boards' nails. The house stands: no joint fails, nothing is
-released, and its compiled field is already at rest: its first tick solves nothing and does zero
-work, as does every tick after. In the settled sustained field the most loaded bonded joint uses
-0.208 of its tensile strength and the most loaded in shear 0.270 of its cohesion plus friction
-(margins 4.8× and 3.7×). Its 32 sets' kernels cost 285,283 scalar operations to factor at load; the
-north wall's, of 20 chunks, 120 unknowns and 2,472 entries, factors in 108,088 operations and solves
-one column in 9,528. A fixture 1 MN press on a wall part's top fails parts in tension, shear, lift,
-tip and slip (as mechanisms) and comes to rest 3 ticks after, every value finite (an observation:
-every house part is held by several interfaces, so no part capacity has a closed form to bracket).
+bearing, and hands the excess to the boards' nails. The house stands, as the load gate asks of every
+construction on level ground (`src/construction.rs`): no joint fails, nothing is released, and its
+compiled field is already at rest: its first tick solves nothing and does zero work, as does every
+tick after. In the settled sustained field the most loaded bonded joint uses 0.017 of its tensile
+strength and the most loaded in shear 0.121 of its cohesion plus friction (margins 58× and 8.3×).
+Its 22 sets' kernels cost 187,211 scalar operations to factor at load; the largest, of 19 chunks,
+114 unknowns and 2,127 entries, factors in 85,139 operations and solves one column in 8,166. A
+fixture 1 MN press on a wall part's top (MEASURED on an earlier cut) fails parts in tension, shear,
+lift, tip and slip (as mechanisms) and comes to rest 3 ticks after, every value finite (an
+observation: every house part is held by several interfaces, so no part capacity has a closed form
+to bracket).
 
 **Limits.** Contacts settle within a tick; a bond's crack redistributes from the next tick. Friction
 keeps its first direction and a slip never re-sticks, so a demand that turns or eases within a slip

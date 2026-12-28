@@ -4,8 +4,9 @@
 //! The choice ([`Garage`]) is the client's alone until it connects, kept between runs in [`FILE`]:
 //! whoever changes it leaves the saving to [`plugin`]. The room is the view of it on a client with a
 //! window: [`building`] stands the walls and the yard before the doors, [`room`] lights the lamps,
-//! [`stand`] sets the picked tank down, [`shade`] darkens the floor under it, and [`eye`] looks at it and
-//! walks. The screen's controls are the matchmaker's (`net::matchmaking`) and `shell_choice`'s.
+//! [`stand`] sets the picked tank down, [`shade`] darkens the floor under it, [`armour`] shows its
+//! plates in its place, and [`eye`] looks at it and walks. The screen's other controls are the
+//! matchmaker's (`net::matchmaking`) and `shell_choice`'s.
 //! The design: `.agents/scratch/garage-room-2026-12-26.md`.
 
 use std::borrow::Cow;
@@ -24,6 +25,7 @@ use crate::kind::{Kind, KindId};
 use crate::spec::TankSpec;
 use crate::tank::shell_load::{LoadFault, ShellLoad};
 
+mod armour;
 mod building;
 mod eye;
 mod room;
@@ -33,7 +35,8 @@ mod shade;
 mod stand;
 mod yard;
 
-pub(crate) use eye::{Eye, drag};
+pub(crate) use armour::{spawn_label, spawn_switch};
+pub(crate) use eye::{BareRoom, Eye, drag};
 #[cfg(test)]
 pub(crate) use yard::{RainMaterial, YardMaterial};
 
@@ -67,6 +70,7 @@ pub(crate) fn plugin(app: &mut App) {
         eye::plugin,
         stand::plugin,
         shade::plugin,
+        armour::plugin,
     ))
     .add_systems(Update, keep.run_if(in_state(Flow::Lobby)))
     .add_systems(OnExit(Flow::Lobby), leave)

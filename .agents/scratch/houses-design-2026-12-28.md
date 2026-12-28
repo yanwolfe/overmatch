@@ -1,6 +1,6 @@
 # Three real houses: how they are built and how they come apart (paper design, 2026-12-28)
 
-The game's buildings, game state only. Nothing here was built or run.
+The game's buildings, game state only. Paper, but for what says it was built or measured.
 
 **For the owner, in ten lines.**
 1. The town house, the clay hut and the threshing barn are each one page of data. One new layout tool reads it, and today's two tools go.
@@ -8,7 +8,7 @@ The game's buildings, game state only. Nothing here was built or run.
 3. Every wall can wear any surface: plaster outside, bare brick or clay where it breaks. It costs the card less work per pixel than today.
 4. The hut stands on real posts with clay between them; the thatch lies on rafters. Knock the posts out and the roof comes down whole, like a hat.
 5. The barn is 16 x 8 m with a gate in each end. A Tiger drives in, is hidden whole, and drives out forward.
-6. How large a piece may be is one number in each house's file. I plan on 1.2 m until the hosted run says otherwise.
+6. How large a piece may be is two numbers in each house's file: masonry 0.8 m, as today, and timber 3.2 m long. A hosted run settled them.
 7. Two new materials (clay, thatch) and three new joints (peg, clay on its frame, thatch on its rafters). No rule is made for one kind of house.
 8. First we build a bare frame, two rows of posts under a flat deck, in the yard, and drive a tank through it. One day; it can refute the hut.
 9. The town house can come first in play: it needs no new material.
@@ -46,23 +46,15 @@ On a GTX 1650 (4 GB, 1080p) the memory is 1 % and the pixels get cheaper. If the
 
 ## 2. The layout tool: one `building` recipe, and two go
 
-**Choice:** `tools/constructions/<id>.building.ron`, read by one new `building.rs`, replaces `house.rs` (420 lines), `wall.rs` (127) and the house half of `spec.rs` (about 350). New: about 500 (ESTIMATE). `.pieces.ron` and the new map's `.tree.ron` stay.
+**Choice:** `tools/constructions/<id>.building.ron`, read by one new `building.rs`, replaces `house.rs` (420 lines), `wall.rs` (127) and the house half of `spec.rs` (about 350). New: 932 lines, 776 of them code (MEASURED; the estimate was 500). `.pieces.ron` and the new map's `.tree.ron` stay.
 
-Every part is a convex solid with a name, a part (material, frame, cut) and a component, as now. Five parts lay them out:
+`building.rs` owns the recipe: its module doc says what lays a building out, how a weaker part is cut around a stronger one, how an opening is cut and what sizes the pieces. Three shapes do it where this paper planned five: a box is a wall, a row is a beam laid several times, and a half hip is a hip that starts higher. The bake refuses an overlap nobody ordered, a touching pair no join names, a join that holds nothing, a sliver under 5 cm, two parts that miss each other by less, and a joint the building's own weight opens, naming the parts.
 
-| Part | States | Gives |
-|---|---|---|
-| `wall` | plan line, thickness, foot, top or `UpToRoof`, openings `(along, up)` | walls, cross walls, clay filling, plinths, gables |
-| `row` | one member's section, its line, count or spacing, foot and top | posts, rafters, ceiling beams, laths |
-| `beam` | two ends in space, section | sills, plates, purlins, ties, ridge, braces |
-| `roof` | rectangle, eaves, pitch, each end `Gable`, `Hip` or `HalfHip(m)`, cover as boards or slab | thatch, boards, and the planes that trim walls and rafters |
-| `box` | a box, turned in plan | chimney, stove, door leaf, gate, frame |
+*Rejected: a wall that is one element, openings and all.* The game would have to read an element as more than one hull: its collider, its drawn faces and its law shape are its hull today (`src/construction/hulls.rs`).
 
-**One operation does the joinery: a stronger part keeps its room, the weaker is cut around it.** `gives_way_to: ["post"]` on the clay. Cutting a convex solid around a convex solid is repeated `Polyhedron::split` (`tools/src/construction/geom.rs`), upright planes first, so piers stay full height. That one step gives windows, doors, posts in a filling, beam seats and a chimney through ceiling and roof. It replaces the opening code and the hand-made split of each gable at the ridge. The bake still refuses an overlap nobody ordered, a touching pair no join names and a join that holds nothing; it also refuses a sliver under 5 cm, naming both parts.
+**Low house and long shed** use the same shapes (hip or gable, posts, filling, boards, chimney). A slab on a slope is a roof's layer without rafters. `house_1`, `hall_1` and the seven test walls are ported in the same lane and compared once, piece by piece; no comparison test stays. When the town house takes over their maps and tests (`src/construction.rs`, `src/map.rs`, `tools/src/construction/tests.rs`), `house_1` and `hall_1` are deleted.
 
-**Low house and long shed** use the same five parts (hip or gable, posts, filling, boards, chimney). A slab on a slope is `roof` with cover `Slab`. `house_1`, `hall_1` and the seven test walls are ported in the same lane and compared once, piece by piece; no comparison test stays. When the town house takes over their maps and tests (`src/construction.rs`, `src/map.rs`, `tools/src/construction/tests.rs`), `house_1` and `hall_1` are deleted.
-
-**The piece size is one number a building**: `piece_m: (1.2, Resolution("..."))`. The constants `BUILDING_PITCH_M` and `TIMBER_PITCH_M` go. From it: masonry and clay cells `piece_m`; lengths of timber and cells of thatch `2 x piece_m`; board courses `piece_m / 2` wide, each standing for several real boards.
+**The piece size is two numbers a building**: `piece_m: (0.8, Resolution("..."))` and, where it has timber, `timber: (pitch_m: (3.2, Resolution("...")), ..)`. The constants `BUILDING_PITCH_M` and `TIMBER_PITCH_M` go. Masonry and clay cells are `piece_m`; thatch states its own, `2 x piece_m`; board courses are as wide as the boards' part says (`width_m`), each standing for several real boards; lengths of timber `timber`'s pitch. They are two questions: larger masonry brings more of the house down and costs more, longer timber only halves its count (section 5). Below, what each masonry size would change, timber at twice it.
 
 | `piece_m` | What else changes |
 |---|---|
@@ -101,7 +93,7 @@ Three rows in `attachments.ron`, each per m² of contact:
 
 - **A joint has one slope for pull and press.** `pegged` takes the wood's bearing (1.3e9, DERIVED) and not the peg's 1.7e8, because it spends its life pressed. Error: it is stiff in pull; its force and work stay right.
 - **No post-in-soil row.** Posts of this region also stood on stones (READ, `region.md`). They stand on brick strips, `mortared`, as every building does. Error: a real loose post lifts sooner.
-- **No `resting` joint in any path that carries the roof**, until #575 is mended: today any blow opens a rest for good. Clay stops 3 cm short of the plate, so it touches nothing there and makes no joint.
+- **No `resting` joint in any path that carries the roof**, until #575 is mended: today any blow opens a rest for good. Clay stops 5 cm short of the plate, the least gap the bake takes, so it touches nothing there and makes no joint.
 - **Laws these three can do without:** a folding frame, a leaning joint, folding tin, a post weakened by its shell hole, a tenon that still guides. #453 (a rammed post snaps) would look better, and none of the trials below rests on it.
 
 ## 4. What a player should see
@@ -133,25 +125,25 @@ Pieces by the baker's own rules (ESTIMATE; `hall_1` is 905 bytes a piece MEASURE
 | 1.6 | Town / hut / barn | 235 / 185 / 185 | 210 / 170 / 165 | 900 / 1,400 / 1,250; 3,300 / 2,600 / 2,600 | 8 / 7 / 7 |
 
 - **Every size fits the 1 MB file.** The tick decides, not the file. Our bar is 18.75 ms of 31.
-- **At 0.8 m a town house let go whole breaks the bar by itself.** At 1.2 m one does not and two in a tick do. That is why I plan on 1.2.
-- **Timber and boards are over half of every house** (DERIVED: 540 of 770 in the town house at 0.8), so coarser brick alone saves little.
-- **The landing is the unknown.** Three landings in one tick took 65.9 ms (MEASURED, hosted, `hosted-planks-2026-12-23.md`), and the work grows near the square of the slab's pieces. Hut roof at 1.2 m: about 85 pieces in one body, 23 of thatch.
-- If the hosted run allows 0.8 for five houses at once, all three take 0.8. If it refuses 1.2, all take 1.6, and holes must be told by drawing. The run was still building at 08:08 (branch `try/village`).
+- **Masonry 0.8 m, timber 3.2 m** (MEASURED, hosted, two cores, three cuts a size, 2026-12-28). One house stays inside the tick at every size tried. With five falling at once the worst tick took 20.7 ms at 0.8 m and 34.9 ms at 1.6 m: larger pieces bring more of the house down. At 0.8 m the breach stays a tank and a half wide; at 1.6 m the whole bay goes. Five at once are over our bar and inside the tick. The table above, which feared one town house at 0.8 m, prices pieces and not how many let go.
+- **Memory is what grows**: about 4.5 MB of the server's a house at 0.8 m (DERIVED).
+- **Timber and boards are over half of every house** (DERIVED: 540 of 770 in the town house at 0.8), so longer timber is what saves: at 3.2 m a town house is about 500 pieces (DERIVED: 540 halved, and 230).
+- **The landing is the unknown.** Three landings in one tick took 65.9 ms (MEASURED, hosted, `hosted-planks-2026-12-23.md`), and the work grows near the square of the slab's pieces. Hut roof at 1.2 m: about 85 pieces in one body, 23 of thatch; at 0.8 m the thatch is about 52 (DERIVED, by area).
 
 ## 6. Lanes, cheapest refutation first
 
 | | Lane | Refuted if | Touches | Waits for |
 |---|---|---|---|---|
-| 1 | **The post frame** in the yard | see the brief | `assets/materials/{materials,attachments}.ron`, `tools/constructions/frame_*.wall.ron`, their bakes, kalinovo's `level.json` and `prototypes.ron`, `scripts/perf/ram-frame*.json` | nothing |
+| 1 | **The post frame** in the yard | see the brief | `assets/materials/{materials,attachments}.ron`, `tools/constructions/frame_*.building.ron`, their bakes, kalinovo's `level.json` and `prototypes.ron`, `scripts/perf/ram-frame*.json` | nothing |
 | 2 | **The building recipe** | a port of `hall_1` needs a sixth part or an option only it uses; the code grows | `tools/src/construction/**`, `tools/constructions/*`, re-baked files | nothing |
 | 3 | **Surface arrays and coats** | an existing house looks different; a frame on LOW gets dearer | `construction_surface.rs`, its two shaders, `construction/view.rs`, `visuals.ron`, `fracture.ron`, dressings, the encoder | `lane/new-map` landed |
-| 4 | **The falling hat**: a bare hut roof on posts, felled, one and five at once, hosted | one landing over 18.75 ms at 1.2 m; the roof scatters in the air | one `.building.ron`, a thatch row, a schedule | 1, 2 |
+| 4 | **The falling hat**: a bare hut roof on posts, felled, one and five at once, hosted | one landing over 18.75 ms at 0.8 m, timber 3.2 m; the roof scatters in the air | one `.building.ron`, a thatch row, a schedule | 1, 2 |
 | 5 | **The town house** | a tank through it leaves the bar, or the section 4 row | one `.building.ron`, its dressing, both maps' kinds | 2, 3, the size run |
 | 6 | **The hut** | as 5 | the same | 1, 3, 4 |
 | 7 | **The barn** | a player cannot drive in and out at the first try | the same | 1, 3, 4 |
 | 8 | **Low house and long shed**, data only | any line of Rust changes | two `.building.ron` files | 6 |
 
-Side by side: **1 with 2** (1 uses today's `wall` recipe; the later of the two to land ports `frame_*`). **3 with 2, and 3 with 4**: no shared source file. **5, 6 and 7** once their inputs land. Until 3 lands, clay wears the brick surface and thatch the planks, tinted; 3 gives both their own. #575's mend is a law lane of its own, best before 6. The new map's thread keeps the plots and which kind stands where.
+Side by side: **1 with 2** (1 was laid with the old `wall` recipe; the later of the two to land ports `frame_*`, and the bake refuses a file no recipe reads). **3 with 2, and 3 with 4**: no shared source file. **5, 6 and 7** once their inputs land. Until 3 lands, clay wears the brick surface and thatch the planks, tinted; 3 gives both their own. #575's mend is a law lane of its own, best before 6. The new map's thread keeps the plots and which kind stands where.
 
 ## Rejected
 
@@ -161,7 +153,6 @@ Side by side: **1 with 2** (1 uses today's `wall` recipe; the later of the two t
 - *Plaster as pieces:* doubles the walls' pieces for something nobody can act on.
 - *Growing `house` with options:* hips, posts, filling and stacked windows each touch its rectangle; it stays code for one shape.
 - *A script a house writing convex shapes:* house four is then code, and the refusals no longer name the data.
-- *A size for timber and another for masonry:* two numbers for one question.
 - *Thatch as soft straw alone:* no strength of its own to hang by, and a soft matter in the solver for no gain a player sees.
 - *Thatch as a skin on boards:* a hut would fall as planks. *Tin and shingle as matter:* no law folds them.
 - *Dug-in posts:* a building has one foundation kind, the row would be ten times too strong in lift (`frame.md`), and posts on stones are as true.
@@ -171,10 +162,10 @@ Side by side: **1 with 2** (1 uses today's `wall` recipe; the later of the two t
 
 **Subject:** the game's buildings, game state only. **Goal:** learn whether a pegged post frame with clay between its posts behaves under today's laws, before a hut is built on it. Nothing changes in `src/`. If a trial needs a law changed, stop and report; the report is then the lane's result.
 
-**Build** (existing `wall` recipe; every number labelled in the spec's comments):
-- `frame_high.wall.ron`: two rows of six posts, 18 x 18 cm, 1.5 m apart, rows 4.0 m apart between centres. A brick strip under each row, 0.45 m deep, two courses proud. Sill 18 x 18 cm on the strip, posts on the sill, plate 18 x 18 cm on the posts (its underside at 3.2 m, above a tank's 3.0). Six ties 15 x 18 cm lie on top of both plates, over the posts. On the ties a flat deck of wood boards 0.20 m thick and 0.8 m wide along the rows (90 kg/m²; a dry hut roof is 97, DERIVED). Clay 0.18 m thick, flush with the posts, between neighbouring posts, from sill to 3 cm under the plate.
-- `frame_low.wall.ron`: the same with the plate's underside at 2.1 m, the hut's real height.
-- Cuts: `Building(...)`, as the board wall. Frames: posts, beams and boards by their grain, clay and brick `Upright`.
+**Build** (the `building` recipe; every number labelled in the spec's comments):
+- `frame_high.building.ron`: two rows of six posts, 18 x 18 cm, 1.5 m apart, rows 4.0 m apart between centres. A brick strip under each row, 0.45 m deep, two courses proud. Sill 18 x 18 cm on the strip, posts on the sill, plate 18 x 18 cm on the posts (its underside at 3.2 m, above a tank's 3.0). Six ties 15 x 18 cm lie on top of both plates, over the posts. On the ties a flat deck of wood boards 0.20 m thick and 0.8 m wide along the rows (90 kg/m²; a dry hut roof is 97, DERIVED). Clay 0.18 m thick, flush with the posts, between neighbouring posts, from sill to 5 cm under the plate.
+- `frame_low.building.ron`: the same with the plate's underside at 2.1 m, the hut's real height.
+- Cuts: posts and beams in `Lengths`, the deck in `Boards`, clay and brick in `Cells`, as the board wall.
 - Joins: strip to sill `mortared`; sill to post, post to plate, plate to tie `pegged`; tie to deck `plank_nailed`; clay to post and clay to sill `clay_on_frame`; board to board `plank_edge_nailed`. No `resting`. Clay to plate: no join, since they do not touch; the bake refuses the spec if they do.
 - Rows: `Clay` in `materials.ron`, `pegged` and `clay_on_frame` in `attachments.ron`, values and labels from section 3. Open both papers and check the tables before writing `Measured`. Clay's `visual` is `"brick"` until the arrays land (a visual of its own is refused today: only two may have a surface), tinted by each frame's `dressing.ron`; its breaks will show mortar lines, and the clip says so. Leave thatch out: nothing here uses it.
 - Place both in the yard on kalinovo at x -25 and x -50, z -50. The nearest building is the double wall, 25 m off (READ, `level.json`); check that the ground is level to 0.16 m.
@@ -214,4 +205,11 @@ The town house and the hut were rebuilt with solid pieces, repeating pictures an
 - **A broken edge shows its matter:** brick courses stand out by up to 6 cm and the plaster stops short of the edge. With today's 1.6 cm and plaster to the very edge a fallen piece looks like cut foam. It belongs to the drawing of a break, by material, and changes nothing a round or a hull meets.
 - **Wear by position on the wall** (rain under eaves, damp at the foot, bare corners) is as good as a small picture for each house, costs no memory and differs from house to house.
 - **Layers, 1024 squared, metres to a repeat:** plaster 2.4, brick 2.0, boards 1.5, shingle 3.0, tin 2.0, stone 1.7, clay 2.1, thatch 2.2, woven brushwood 2.4. Glass needs none.
-- **Still wrong:** fallen thatch lies like boards. A broken house draws about 30,000 triangles, nearly all in fallen pieces.
+- **Thatch, third version** (counts MEASURED on the hut, middle weight): 4,336 triangles against the second version's 3,658; the caps on the corners take the difference. One straw layer and 45 cut-out cards of loose ends, at eaves, corners and ridge only. The straw layer shows short cut ends, not long stalks, and is pale grey.
+  - **Two kinds of roof:** stepped on the hut, smooth on the barn (steps only at eaves, ridge and corners). Both stand in one photograph of 1915.
+  - **A corner is a column of round caps,** because a thatcher lays it apart from the slopes: each bundle is tied by its head on the hip and its cut ends are spread in a fan over both sides, from the eaves up. Ten references with sources: `tmp/art/houses/sources.tsv`, rows `ref_corner/`. On the photographs there are 1 to 2 caps to a step (COUNTED, five roofs).
+  - **The cap:** an arc of 0.42 to 0.52 m radius sunk into both slopes, 12 to 15 cm thick at the cut end, 0.38 m apart on the hut and 0.40 m on the barn, 19 triangles. What makes it read as round: seven sides with no point in the middle, a dark cut end under a light top, the straw drawn lengthways from the head outwards, and ends sunk into the slopes. Five sides show their corners at 5 m; a lit cut end reads as a pillow; a hard edge reads as board.
+  - **The shadow under a step ends raggedly by position,** worked out like the wear on the walls, and the lip frays the same way. That hides the straight edges of long triangles for no triangles at all. Stains and moss come the same way. The steps sag and wander by some 5 cm.
+  - **The ridge ends in a rounded hood** over the topmost caps.
+  - **A break in straw needs its own drawing:** torn outline, loose ends and the laths below, and a fallen piece that sags at its edges. A cap goes whole with the piece it sits on.
+- **Still wrong:** a broken house draws 26,000 to 32,000 triangles, two thirds of them in fallen pieces.

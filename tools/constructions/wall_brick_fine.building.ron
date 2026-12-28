@@ -1,0 +1,11 @@
+// `wall_brick.building.ron`'s wall in smaller pieces, as `wall_brick_coarse`'s are larger: passes that
+// differ only in the cut say how far the laws' results follow it.
+Building(
+    id: "wall_brick_fine",
+    foundation_y_m: -0.45,
+    foundation_attachment: "mortared",
+    piece_m: (0.15, Resolution("the finest whose bake stays well inside the byte budget (`BAKED_BYTES_MAX`, `tools/src/construction.rs`)")),
+    parts: [(name: "leaf", material: "Brick", cut: Cells(keep_share: (0.82, Taste("masonry break look, the village house's"))))],
+    laid: [Wall(name: "leaf", part: "leaf", from: (-4.0, 0.0), to: (4.0, 0.0), thick_m: 0.25, foot_m: -0.45, top: At(2.7))],
+    joins: [],
+)

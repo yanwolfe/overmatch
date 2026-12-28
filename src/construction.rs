@@ -172,6 +172,25 @@ impl ConstructionKind {
         let relief = view::Reliefs::of(&asset, &layout, registry)?;
         let element_hulls = hulls::Elements::new(&asset)?;
         let (baked, structure, parts, equilibrium) = Self::law_state(&layout, &asset)?;
+        // Every instance on level ground shares this field: the first tick would part what it opens.
+        if let Some(failure) = equilibrium.initial_verdict().first() {
+            let joint = &structure.joints[failure.joint];
+            let element = |c: usize| {
+                let e = usize::from(layout.element_of[c]);
+                asset.elements[e].name.as_str()
+            };
+            let on = match joint.b {
+                fracture::Side::Chunk(b) => element(b),
+                fracture::Side::Ground => "the ground",
+            };
+            return Err(format!(
+                "joint {} of {} on {on} opens under its own weight ({:?}): hold it by an attachment \
+                 that bears that, or lay it so that the weight closes it",
+                failure.joint,
+                element(joint.a),
+                failure.cause
+            ));
+        }
         let hulls = hulls::Hulls::new(&layout.blocks, &baked)?;
         let kind = Self {
             hulls,
@@ -940,15 +959,10 @@ pub(crate) mod tests {
     /// destruction model), whatever it builds: each asset under `assets/constructions/` passes the
     /// map's load gate (law blocks, collider mass and inertia, attachments and root plates) and
     /// spawns one collider per element and none per chunk, its whole chunk table in its breakage
-    /// state from spawn. Its own weight parts none of its joints: the authority commits a gravity
-    /// overload on its first tick, so a join too weak for the dead load it is built under would
-    /// shed pieces as every match opens. A refused asset, a spawn of a collider per chunk or a
-    /// construction that does not stand as built fails here.
+    /// state from spawn. A refused asset or a spawn of a collider per chunk fails here.
     #[test]
     fn every_shipped_construction_is_admitted_and_stands_as_its_elements() {
         for (id, kind) in &shipped_library().kinds {
-            let overloads = kind.equilibrium.initial_verdict();
-            assert!(overloads.is_empty(), "{id}: {overloads:?}");
             let (mut world, root) = spawned(kind, Transform::IDENTITY);
             let colliders = world.query::<&Collider>().iter(&world).count();
             assert_eq!(colliders, kind.asset.elements.len(), "{id}");

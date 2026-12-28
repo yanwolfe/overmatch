@@ -1195,7 +1195,6 @@ impl Assessment {
     }
 
     /// The joints gravity alone overloads as built.
-    #[cfg(test)]
     pub(crate) fn initial_verdict(&self) -> &[Failure] {
         &self.initial_verdict
     }
@@ -1208,8 +1207,8 @@ impl Assessment {
     }
 
     /// Factor and settle initial gravity once per construction asset, slips included; instances
-    /// share it until their own first change. Overloads are committed by the authority, never
-    /// during loading.
+    /// share it until their own first change. The load gate refuses an overload on level ground; one
+    /// on a site's own ground is committed by the authority, never during loading.
     pub(crate) fn at_rest(structure: &Structure) -> Self {
         let pristine = State::new(structure);
         let mut state = pristine.clone();

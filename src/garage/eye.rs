@@ -8,6 +8,7 @@
 
 use bevy::camera::{Exposure, Hdr, RenderTarget};
 use bevy::math::vec2;
+use bevy::picking::hover::DirectlyHovered;
 use bevy::prelude::*;
 use bevy::ui::IsDefaultUiCamera;
 use bevy::window::PrimaryWindow;
@@ -217,7 +218,13 @@ fn hand_over(
     }
 }
 
-/// A drag that begins on the bare room, which the start screen's root covers, takes hold of it: drawn
+/// The start screen's root, which covers the window behind its panels: where the mouse is on no panel, it
+/// is on the room.
+#[derive(Component)]
+#[require(DirectlyHovered)]
+pub(crate) struct BareRoom;
+
+/// A drag that begins on the [`BareRoom`] takes hold of it: drawn
 /// right, it turns right and the eye goes left; drawn down, the eye rises. One that begins on a
 /// panel is the panel's.
 pub(crate) fn drag(

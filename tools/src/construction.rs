@@ -1,12 +1,11 @@
 //! The construction stage of the map compiler: construction data (`tools/constructions/`) to the construction
 //! the game spawns (`assets/constructions/<id>/<id>.construction.ron`, [`overmatch::construction::schema`]).
 //!
-//! Three steps: a construction's pieces come from its spec ([`spec`]: a house generator's
-//! parameters through [`house`], a wall's runs through [`wall`], a grown tree's limbs through [`tree`],
-//! or convex pieces stated outright), the common cutter cuts each
-//! piece into chunks by the pattern its data names ([`fracture`]), and the contact search finds the
-//! joints between chunks and the chunks the ground holds ([`contact`]); nothing is written that
-//! [`certify`] refuses. What holds each joint between two components is the attachment kind the
+//! Three steps: a construction's pieces come from its spec ([`spec`]: a building's through
+//! [`building`], a grown tree's limbs through [`tree`], or convex pieces stated outright), the common
+//! cutter cuts each piece into chunks by the pattern its data names ([`fracture`]), and the contact
+//! search finds the joints between chunks and the chunks the ground holds ([`contact`]); nothing is
+//! written that [`certify`] refuses. What holds each joint between two components is the attachment kind the
 //! spec's join for their elements' part names names ([`spec::Join`]), written by name: the strengths
 //! stay in the shared list, which the game reads; each chunk's mass is its volume times its
 //! material row's density. The output is canonical
@@ -20,25 +19,22 @@ use std::path::{Path, PathBuf};
 use glam::{DVec2, DVec3};
 use overmatch::construction::schema::{self, ConstructionAsset};
 
+pub mod building;
 pub mod certify;
 pub mod contact;
 pub mod fracture;
 pub mod geom;
-pub mod house;
 pub mod spec;
 pub mod tree;
-pub mod wall;
 
-use spec::{Construction, ConstructionSpec, House};
+use building::Building;
+use spec::{Construction, ConstructionSpec};
 
 /// The specs' folder, under the repository root.
 pub const SPECS_DIR: &str = "tools/constructions";
 
-/// A house generator's spec's file suffix ([`House`]).
-pub const HOUSE_SUFFIX: &str = ".house.ron";
-
-/// A wall generator's spec's file suffix ([`wall::Wall`]).
-pub const WALL_SUFFIX: &str = ".wall.ron";
+/// A building's file suffix ([`Building`]).
+pub const BUILDING_SUFFIX: &str = ".building.ron";
 
 /// An explicit construction's file suffix ([`ConstructionSpec`]).
 pub const PIECES_SUFFIX: &str = ".pieces.ron";
@@ -54,6 +50,13 @@ pub(crate) const PLANE_M: f64 = 1.0e-6;
 /// The steps [`canon`] rounds to, in one unit of a number (Resolution: a micrometre, a cubic
 /// centimetre, far below anything a player sees).
 const STEPS_PER_UNIT: f64 = 1.0e6;
+
+/// Resolution: what no player can tell from nothing, m. A piece that giving way leaves thinner than
+/// this is refused ([`building`]), since the solver would carry a body that looks like its neighbour;
+/// so are two parts whose parallel faces look at each other over less than this ([`bake`]), since they
+/// look joined and no joint holds them. A gap between faces at an angle passes unseen, as does one to
+/// the ground.
+const THIN_M: f64 = 0.05;
 
 /// `value` rounded to a millionth of its unit, with `-0.0` made `0.0`, as f32: the canonical
 /// form of every number the bake writes.
@@ -75,7 +78,7 @@ fn written_run(run: DVec2) -> [f32; 2] {
 /// Bake `construction` (module doc), weighing each chunk by `density` (kg/m³) of its piece's
 /// material key: the shipped registry's through [`schema::substance_density`]. Refuses a material
 /// `density` refuses, a cut [`certify`] refuses, two components' parts touching where no join says
-/// what holds them, and a join no two parts make.
+/// what holds them or missing each other by less than [`THIN_M`], and a join no two parts make.
 pub fn bake(
     construction: &Construction,
     density: impl Fn(&str) -> Result<f64, String>,
@@ -101,6 +104,16 @@ fn assemble(
         .map(|piece| density(&piece.material).map_err(|err| format!("{}: {err}", piece.name)))
         .collect::<Result<Vec<f64>, String>>()?;
     certify::cut(construction, &cut, &densities)?;
+    let outlines: Vec<_> = pieces.iter().map(|piece| &piece.solid).collect();
+    let apart = |a: usize, b: usize| pieces[a].component != pieces[b].component;
+    let within = THIN_M - geom::WELD_M;
+    if let Some((a, b, gap)) = contact::near_miss(&outlines, apart, within) {
+        return Err(format!(
+            "{} and {} face each other over a gap of {gap:.4} m, which joins nothing: close it, or \
+             leave {THIN_M} m or more",
+            pieces[a].name, pieces[b].name
+        ));
+    }
     let mut materials: Vec<&str> = pieces.iter().map(|piece| piece.material.as_str()).collect();
     materials.sort_unstable();
     materials.dedup();
@@ -326,8 +339,7 @@ pub fn admitted(
 /// Resolution: the most bytes a baked construction's text may hold, the orchestrator's standing
 /// repository rule that no file over 1 MB is committed outside LFS (a rule of practice, written
 /// nowhere else in the repository), read here as 10⁶ bytes. The text grows with the chunk and joint
-/// counts, so this bounds every cut; the buildings' pitch has a reason of its own
-/// ([`spec::BUILDING_PITCH_M`]).
+/// counts, so this bounds every cut.
 pub const BAKED_BYTES_MAX: usize = 1_000_000;
 
 /// `text`, a file of the admitted bake of `spec`, refused when it is over [`BAKED_BYTES_MAX`].
@@ -337,8 +349,8 @@ fn within_budget(spec: &str, text: &str) -> Result<(), String> {
     }
     Err(format!(
         "{spec}: its bake is {} bytes, over the {BAKED_BYTES_MAX} a construction file may hold; \
-         coarsen a cut (a spec's own `pitch_m` or `size_m`, or the buildings' \
-         `spec::BUILDING_PITCH_M` or `spec::TIMBER_PITCH_M`), or draw a tree in fewer triangles",
+         coarsen its cut (a building's `piece_m`, its timber's `pitch_m` or its boards' `width_m`; \
+         a piece's own `pitch_m` or `size_m`), or draw a tree in fewer triangles",
         text.len()
     ))
 }
@@ -457,11 +469,10 @@ pub fn dressing_path(root: &Path, id: &str) -> PathBuf {
 type Reader = fn(&str) -> Result<(Construction, Option<tree::Dressing>), String>;
 
 /// Each authored form's file suffix and its reader.
-const FORMS: [(&str, Reader); 4] = [
-    (HOUSE_SUFFIX, |text| {
-        Ok((house::construction(&House::from_ron(text)?)?, None))
+const FORMS: [(&str, Reader); 3] = [
+    (BUILDING_SUFFIX, |text| {
+        Ok((Building::from_ron(text)?, None))
     }),
-    (WALL_SUFFIX, |text| Ok((wall::Wall::from_ron(text)?, None))),
     (PIECES_SUFFIX, |text| {
         Ok((ConstructionSpec::from_ron(text)?, None))
     }),
@@ -479,13 +490,22 @@ pub struct Spec {
     pub dressing: Option<tree::Dressing>,
 }
 
-/// The stem of the spec file `name` and its form's reader; `None` for a file that is no spec.
-fn form(name: &str) -> Option<(&str, Reader)> {
-    (FORMS.iter()).find_map(|&(suffix, read)| Some((name.strip_suffix(suffix)?, read)))
+/// The stem of the spec file `name` and its form's reader. Refuses a file of no form in [`FORMS`].
+fn form(name: &str) -> Result<(&str, Reader), BakeError> {
+    (FORMS.iter())
+        .find_map(|&(suffix, read)| Some((name.strip_suffix(suffix)?, read)))
+        .ok_or_else(|| {
+            let forms = FORMS
+                .map(|(suffix, _)| format!("<id>{suffix}"))
+                .join(" or ");
+            BakeError::Admission(format!(
+                "{SPECS_DIR}/{name}: name it {forms}, the forms the bake reads"
+            ))
+        })
 }
 
-/// The file name of every spec under the repository root's [`SPECS_DIR`], of every form, in order.
-/// Refuses two of one stem, which is the id each bakes.
+/// The file name of every spec under the repository root's [`SPECS_DIR`], in order, hidden files
+/// aside. Refuses a file of no form and two of one stem, which is the id each bakes.
 pub fn spec_names(root: &Path) -> Result<Vec<String>, BakeError> {
     let dir = root.join(SPECS_DIR);
     let mut names: Vec<String> = std::fs::read_dir(&dir)
@@ -502,14 +522,12 @@ pub fn spec_names(root: &Path) -> Result<Vec<String>, BakeError> {
             })?;
             spec_filename(&dir, entry.file_name())
         })
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .filter(|name| form(name).is_some())
-        .collect();
+        .collect::<Result<_, _>>()?;
+    names.retain(|name| !name.starts_with('.')); // The system's own, a file browser's `.DS_Store`.
     names.sort();
-    let stem = |name: &String| form(name).map(|(stem, _)| stem.to_owned());
     for (k, name) in names.iter().enumerate() {
-        if (names[..k].iter()).any(|other| stem(other) == stem(name)) {
+        let (stem, _) = form(name)?;
+        if (names[..k].iter()).any(|other| form(other).is_ok_and(|(other, _)| other == stem)) {
             return Err(BakeError::Admission(format!(
                 "{SPECS_DIR}/{name}: another spec already bakes this id"
             )));
@@ -523,7 +541,7 @@ pub fn read_spec(root: &Path, name: &str) -> Result<Spec, BakeError> {
     let _shipped = spec::Shipped::enter();
     let path = format!("{SPECS_DIR}/{name}");
     let refused = |err: String| BakeError::Admission(format!("{path}: {err}"));
-    let (stem, read) = form(name).ok_or_else(|| refused("no form's suffix ends it".into()))?;
+    let (stem, read) = form(name)?;
     let text = std::fs::read_to_string(root.join(&path)).map_err(|source| BakeError::Io {
         path: root.join(&path),
         operation: "read spec",

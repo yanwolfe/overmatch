@@ -549,7 +549,12 @@ impl Tree {
         self.clear_sides(&bearers, &mut solids)?;
         self.check_unions(&bearers, &solids)?;
         let pieces = self.pieces(&solids)?;
-        spec::check_disjoint(&pieces)?;
+        if let Some((k, j)) = spec::overlapping(&pieces) {
+            return Err(format!(
+                "({}) overlaps ({}): bend or move one of the two limbs clear of the other",
+                pieces[k].name, pieces[j].name
+            ));
+        }
         let joins = self.joins(&bearers, &solids);
         spec::check_holds(&self.foundation_attachment, &joins)?;
         let dressing = self.dressing(&bearers, &solids, &pieces)?;
@@ -734,7 +739,12 @@ impl Tree {
             }
             let grain = limb.grain();
             let surface_frame = SurfaceFrame::Grain(grain);
-            spec::check_frame(&limb.name, surface_frame)?;
+            if !surface_frame.is_valid() {
+                return Err(format!(
+                    "({}): it ends where it starts, which gives its fibres no line",
+                    limb.name
+                ));
+            }
             // A limb straight up is laid no level way, which `schema::Element::run` states as +X.
             let level = DVec2::new(grain[0].into(), grain[2].into());
             pieces.extend(lengths.iter().enumerate().map(|(i, solid)| Piece {

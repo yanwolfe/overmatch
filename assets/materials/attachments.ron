@@ -1,7 +1,7 @@
 // The attachment kinds: how two parts of a structure hold together where they touch, or a trunk
 // or a post to the ground, in the game's environment destruction (game state only). One shared list, beside
 // `materials.ron`: a construction's spec names a kind for each pair of parts it joins
-// (`tools/constructions/<id>.house.ron`, its `joins`), the bake writes those names into the construction
+// (`tools/constructions/<id>.building.ron`, its `joins`), the bake writes those names into the construction
 // (`assets/constructions/<id>/<id>.construction.ron`, its `attachments`), and the game reads each name here
 // at load, refusing one this list does not hold. Inside one component chunks hold by the material's
 // own seam, never by a kind here.

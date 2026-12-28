@@ -8,6 +8,7 @@
     frame_cap: (min: (30, Taste("frame cap: slowest offered frame rate")), max: (240, Taste("frame cap: highest offered frame rate")), step: (10, Taste("frame cap: keyboard increments"))),
     ui_scale: (min: (75, Taste("UI scale: smallest readable page")), max: (150, Taste("UI scale: largest offered page")), step: (5, Taste("UI scale: keyboard increments in percent"))),
     reticle_size: (min: (60, Taste("reticle size: still round a distant tank")), max: (200, Taste("reticle size: its arcs still clear of the shell card")), step: (10, Taste("reticle size: keyboard increments in percent"))),
+    mouse_speed: (min: (10, Taste("mouse speed: the finest offered")), max: (400, Taste("mouse speed: a quick turn for a mouse of few counts")), step: (10, Taste("mouse speed: keyboard increments in percent"))),
     volume: (min: (0, Taste("volume: the quietest offered, silence")), max: (100, Taste("volume: the loudest offered, the mix as authored")), step: (5, Taste("volume: keyboard increments in percent"))),
     defaults: (
         shadow_cascades: (Three, Taste("settings defaults: shadow cascades")),
@@ -30,6 +31,7 @@
         ui_scale: (100, Taste("settings defaults: ui scale")),
         reticle_size: (100, Taste("settings defaults: reticle size")),
         volume: (100, Taste("settings defaults: volume")),
+        mouse_speed: (100, Taste("settings defaults: mouse speed, the camera's and the sight's own turn a count")),
     ),
     presets: (
         ((render_scale: Percent75,

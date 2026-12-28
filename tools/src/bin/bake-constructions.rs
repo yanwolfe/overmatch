@@ -1,10 +1,10 @@
 //! The construction bake, the one entry point for every construction: each spec under
-//! `tools/constructions/` (a house generator's `<id>.house.ron`, a wall's `<id>.wall.ron`, a grown
-//! tree's `<id>.tree.ron` or an explicit `<id>.pieces.ron`) to its
-//! `assets/constructions/<id>/<id>.construction.ron`, and a tree's `<id>.dressing.ron` beside it
-//! (`overmatch_tools::construction`). Writes only a file whose bytes change and the game's load gate
-//! admits (`overmatch::construction::admit`), and prints what each bake made. A refused spec keeps no
-//! other from its bake: every refusal is listed at the end, and fails the command.
+//! `tools/constructions/` (a building's `<id>.building.ron`, a grown tree's `<id>.tree.ron` or an
+//! explicit `<id>.pieces.ron`) to its `assets/constructions/<id>/<id>.construction.ron`, and a tree's
+//! `<id>.dressing.ron` beside it (`overmatch_tools::construction`). Writes only a file whose bytes
+//! change and the game's load gate admits (`overmatch::construction::admit`), and prints what each
+//! bake made. A refused spec keeps no other from its bake: every refusal is listed at the end, and
+//! fails the command.
 
 use std::path::Path;
 use std::process::ExitCode;

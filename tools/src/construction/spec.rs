@@ -1,26 +1,25 @@
-//! The bake's construction data, read by the bake only; the game never sees it. Four authored
+//! The bake's construction data, read by the bake only; the game never sees it. Three authored
 //! forms resolve to one [`Construction`], the common cutter's input:
 //!
-//! - `tools/constructions/<id>.house.ron`, a [`House`]: the house generator's parameters
-//!   ([`super::house`]).
-//! - `tools/constructions/<id>.wall.ron`, a [`super::wall::Wall`]: free-standing runs
-//!   ([`super::wall`]).
+//! - `tools/constructions/<id>.building.ron`, a [`super::building::Building`]: walls, members and
+//!   roofs, laid out and fitted to each other.
 //! - `tools/constructions/<id>.pieces.ron`, a [`ConstructionSpec`]: convex pieces stated
-//!   outright, so a new object needs data, not a generator.
+//!   outright.
 //! - `tools/constructions/<id>.tree.ron`, a [`super::tree::Tree`]: a grown tree's limbs
 //!   ([`super::tree`]), the one form whose dressing the bake writes too.
 //!
-//! Either way each piece names its material (a key of `assets/materials/materials.ron`), its
-//! surface frame, its run, its component and its cut [`Pattern`], and the joins name the
-//! attachment kind between components (`assets/materials/attachments.ron`). The bake infers none
-//! of these from another.
+//! A piece names its material (a key of `assets/materials/materials.ron`), its surface frame, its
+//! run, its component and its cut [`Pattern`], and the joins name the attachment kind between
+//! components (`assets/materials/attachments.ron`). A `.pieces.ron` states each outright. In a
+//! building the frame and the run follow from the part's cut and the way it is laid, and the
+//! components from what giving way leaves joined.
 
 use glam::{DVec2, DVec3};
 use overmatch::construction::attachments::Attachments;
 use overmatch::construction::schema::{self, SurfaceFrame};
 use serde::{Deserialize, Serialize};
 
-use super::fracture::{Lengths, Pattern, Planar, PlanarRule};
+use super::fracture::{Pattern, Planar};
 use super::geom::Polyhedron;
 
 /// A cut parameter and its job, authored `(value, Taste("…"))` or `(value, Resolution("…"))`: how
@@ -160,28 +159,14 @@ pub(super) fn check_holds(foundation_attachment: &str, joins: &[Join]) -> Result
     Ok(())
 }
 
-/// Refuses two pieces whose interiors meet (at the clip's weld resolution), naming both: a chunk's
-/// mass and the contact search's joints count each volume and each interface once. Shared faces,
-/// edges and corners are allowed.
-pub(super) fn check_disjoint(pieces: &[Piece]) -> Result<(), String> {
-    for (k, piece) in pieces.iter().enumerate() {
-        for (j, other) in pieces[..k].iter().enumerate() {
-            if other.solid.meets(&piece.solid) {
-                return Err(format!(
-                    "pieces[{k}] ({}) overlaps pieces[{j}] ({}): author disjoint interiors; \
-                     shared boundaries are allowed",
-                    piece.name, other.name
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Refuses a surface frame that is no unit grain, naming `what`.
-pub(super) fn check_frame(what: &str, frame: SurfaceFrame) -> Result<(), String> {
-    frame.is_valid().then_some(()).ok_or_else(|| {
-        format!("{what}.surface_frame: author Upright or a finite unit Grain direction")
+/// The first piece whose interior meets an earlier one's (at the clip's weld resolution), and that
+/// one: each form refuses the pair, since a chunk's mass and the contact search's joints count each
+/// volume and each interface once. Shared faces, edges and corners are allowed.
+pub(super) fn overlapping(pieces: &[Piece]) -> Option<(usize, usize)> {
+    (pieces.iter().enumerate()).find_map(|(k, piece)| {
+        (pieces[..k].iter())
+            .position(|other| other.solid.meets(&piece.solid))
+            .map(|j| (k, j))
     })
 }
 
@@ -249,7 +234,11 @@ impl ConstructionSpec {
             if piece.part.trim().is_empty() {
                 return Err(format!("{what}.part: author a non-blank part name"));
             }
-            check_frame(&what, piece.surface_frame)?;
+            if !piece.surface_frame.is_valid() {
+                return Err(format!(
+                    "{what}.surface_frame: author Upright or a finite unit Grain direction"
+                ));
+            }
             let [x, z] = super::written_run(piece.run);
             if !schema::is_unit(glam::Vec3::new(x, 0.0, z)) {
                 return Err(format!(
@@ -293,7 +282,13 @@ impl ConstructionSpec {
                 pattern: piece.pattern,
             });
         }
-        check_disjoint(&pieces)?;
+        if let Some((k, j)) = overlapping(&pieces) {
+            return Err(format!(
+                "pieces[{k}] ({}) overlaps pieces[{j}] ({}): author disjoint interiors; shared \
+                 boundaries are allowed",
+                pieces[k].name, pieces[j].name
+            ));
+        }
         Ok(Construction {
             id: self.id,
             foundation_y: self.foundation_y_m,
@@ -301,396 +296,5 @@ impl ConstructionSpec {
             pieces,
             joins: self.joins,
         })
-    }
-}
-
-/// One house (the file's own comments carry each field's meaning and units).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct House {
-    pub id: String,
-    pub width_m: f64,
-    pub length_m: f64,
-    pub wall_thickness_m: f64,
-    pub course_m: f64,
-    pub foundation_courses: u32,
-    /// Attachment holding every component's foundation footprint.
-    pub foundation_attachment: String,
-    pub eaves_course: u32,
-    /// Rise over run, integers so every slope is an exact ratio.
-    pub pitch: (u32, u32),
-    pub plate_height_m: f64,
-    pub board_width_m: f64,
-    pub board_thickness_m: f64,
-    pub boards_per_slope: u32,
-    pub gable_overhang_m: f64,
-    /// What each part is made of, how its surface runs and how it is cut.
-    pub parts: Parts,
-    pub walls: Walls,
-    /// Interior walls across the ridge, each carrying a gable to the roof.
-    pub cross_walls: Vec<CrossWall>,
-    /// Timber framing under the boards; without it the boards lie on the plates and gables.
-    pub roof_frame: Option<RoofFrame>,
-    /// What holds the parts of two components where they touch, by their elements' part names.
-    pub joins: Vec<Join>,
-}
-
-/// One interior wall across the ridge: its centre's `z`, its thickness and its openings, `u` along
-/// `+X` between the long walls' inner faces.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CrossWall {
-    pub name: String,
-    pub at_z_m: f64,
-    pub thickness_m: f64,
-    pub openings: Vec<Opening>,
-}
-
-/// Timber framing under the roof boards, metres: a rafter pair over each gable-carrying wall's
-/// centre line and at even centres between, bearing on the wall plates and on a ridge beam seated
-/// in the gables. Each member's grain runs along its length.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RoofFrame {
-    /// A key of `assets/materials/materials.ron`.
-    pub material: String,
-    pub cut: BuildingCut,
-    pub rafter_width_m: f64,
-    /// Across the slope.
-    pub rafter_depth_m: f64,
-    /// The largest centre spacing of rafter pairs.
-    pub rafter_spacing_m: f64,
-    /// How far each rafter runs past its long wall's outer face.
-    pub eaves_overhang_m: f64,
-    pub ridge_width_m: f64,
-    /// Below the roof's underside at the beam's faces.
-    pub ridge_depth_m: f64,
-}
-
-/// The house's three parts: every wall's piers, sills, lintels and gable; the wall plates on the
-/// long walls' tops; the roof planes. The generator lays them out; their matter, surface and cut
-/// are this house's data.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Parts {
-    pub walls: Part<BuildingCut>,
-    pub plates: Part<BuildingCut>,
-    pub roof: Part<BuildingCut>,
-}
-
-/// One part's data: a house's ([`BuildingCut`]) or a wall's ([`WallCut`]).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Part<Cut> {
-    /// A key of `assets/materials/materials.ron`.
-    pub material: String,
-    /// Authored mapping and grain, in the construction frame.
-    pub surface_frame: SurfaceFrame,
-    pub cut: Cut,
-}
-
-/// Resolution: the pitch, m, a building's masonry is cut at ([`BuildingCut::Planar`]). The server
-/// pays per piece: one ram on the village house (`house_1`) ran the server tick at 3.3 ms against
-/// 5.5 ms at 0.5 m, mean over the 6.3 s after impact (MEASURED, local, indicative, its timber
-/// whole, `.agents/scratch/coarse-chunks-look-2026-12-07.md`).
-pub const BUILDING_PITCH_M: f64 = 0.8;
-const _: () = assert!(
-    BUILDING_PITCH_M.is_finite() && BUILDING_PITCH_M > 0.0,
-    "BUILDING_PITCH_M: a planar cut needs a finite pitch above zero"
-);
-
-/// Resolution: the length, m, a building's timber is cut at ([`BuildingCut::Lengths`]): a member
-/// snaps only at a cut, and the server pays per piece; playtest fork F24 prices a finer one. Its
-/// error is the loose length, a piece with no bond in it that never snaps again
-/// (`.agents/scratch/timber-fracture-design-2026-12-11.md`, section 3), whose look in play that
-/// fork settles. A collider for each intact run, which lets a member snap anywhere, deletes it
-/// (`.agents/scratch/plank-fracture-premise-2026-12-12.md`, section 4).
-pub const TIMBER_PITCH_M: f64 = 1.6;
-const _: () = assert!(
-    TIMBER_PITCH_M.is_finite() && TIMBER_PITCH_M > 0.0,
-    "TIMBER_PITCH_M: a length cut needs a finite pitch above zero"
-);
-
-/// A building part's cut: its masonry's look at the buildings' pitch, or its timber's lengths.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub enum BuildingCut {
-    /// Cells through the element's depth at [`BUILDING_PITCH_M`], `keep_share` of their sites
-    /// kept.
-    Planar { keep_share: Choice<f64> },
-    /// Lengths across the element's grain at [`TIMBER_PITCH_M`], each site drawn over the
-    /// `wander` share of its length's `n`-th ([`Lengths`]).
-    Lengths { wander: Choice<f64> },
-}
-
-/// A wall part's cut: the buildings', so a pass through the wall reads against a pass through a
-/// building, or a planar cut of its own, a cut-independence arm.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub enum WallCut {
-    Building(BuildingCut),
-    Own(PlanarRule),
-}
-
-/// A generated part's cut: a [`Pattern`] whose depth the generator supplies.
-#[derive(Debug)]
-pub enum PartCut {
-    /// Cells through the element's depth, the wall's thickness.
-    Planar(PlanarRule),
-    Lengths(Lengths),
-}
-
-impl From<&BuildingCut> for PartCut {
-    fn from(cut: &BuildingCut) -> Self {
-        match cut {
-            BuildingCut::Planar { keep_share } => Self::Planar(PlanarRule {
-                pitch_m: Choice(
-                    BUILDING_PITCH_M,
-                    Job::Resolution("the buildings' pitch".to_owned()),
-                ),
-                keep_share: keep_share.clone(),
-            }),
-            BuildingCut::Lengths { wander } => Self::Lengths(Lengths {
-                pitch_m: Choice(
-                    TIMBER_PITCH_M,
-                    Job::Resolution("the timber pitch".to_owned()),
-                ),
-                wander: wander.clone(),
-            }),
-        }
-    }
-}
-
-impl From<&WallCut> for PartCut {
-    fn from(cut: &WallCut) -> Self {
-        match cut {
-            WallCut::Building(cut) => cut.into(),
-            WallCut::Own(rule) => Self::Planar(rule.clone()),
-        }
-    }
-}
-
-impl PartCut {
-    pub(super) fn check(&self) -> Result<(), String> {
-        match self {
-            Self::Planar(rule) => rule.check(),
-            Self::Lengths(lengths) => lengths.check(),
-        }
-    }
-
-    /// The cutter's pattern of this cut, a planar one running through `depth`.
-    pub(super) fn pattern(self, depth: DVec3) -> Pattern {
-        match self {
-            Self::Planar(rule) => Pattern::Planar(Planar { depth, rule }),
-            Self::Lengths(lengths) => Pattern::Lengths(lengths),
-        }
-    }
-}
-
-/// The openings of each wall.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Walls {
-    pub east: Vec<Opening>,
-    pub west: Vec<Opening>,
-    pub north: Vec<Opening>,
-    pub south: Vec<Opening>,
-}
-
-/// One opening: its span along the wall's `u` and its courses `[bottom, head)` from the foundation.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Opening {
-    pub u: (f64, f64),
-    pub courses: (u32, u32),
-}
-
-impl House {
-    /// Parse a spec's text, refusing one whose numbers describe no house, and a join naming an
-    /// attachment kind the shared list does not hold.
-    pub fn from_ron(text: &str) -> Result<Self, String> {
-        let house: Self = ron::from_str(text).map_err(|err| err.to_string())?;
-        house.check()?;
-        Ok(house)
-    }
-
-    pub(super) fn check(&self) -> Result<(), String> {
-        for (name, part) in [
-            ("parts.walls", &self.parts.walls),
-            ("parts.plates", &self.parts.plates),
-            ("parts.roof", &self.parts.roof),
-        ] {
-            check_frame(name, part.surface_frame)?;
-            (PartCut::from(&part.cut).check()).map_err(|err| format!("{name}.cut: {err}"))?;
-        }
-        let positive = |v: f64| v.is_finite() && v > 0.0;
-        for (name, value) in [
-            ("width_m", self.width_m),
-            ("length_m", self.length_m),
-            ("wall_thickness_m", self.wall_thickness_m),
-            ("course_m", self.course_m),
-            ("plate_height_m", self.plate_height_m),
-            ("board_width_m", self.board_width_m),
-            ("board_thickness_m", self.board_thickness_m),
-        ] {
-            if !positive(value) {
-                return Err(format!("{name} {value} is not a positive length"));
-            }
-        }
-        let span = self.width_m.min(self.length_m);
-        if 2.0 * self.wall_thickness_m >= span {
-            return Err(format!(
-                "wall_thickness_m {}: two walls fill the house's {span} m span; author thinner \
-                 walls or a wider width_m and length_m",
-                self.wall_thickness_m
-            ));
-        }
-        if self.pitch.0 == 0 || self.pitch.1 == 0 || self.boards_per_slope == 0 {
-            return Err(format!(
-                "pitch {:?}, boards_per_slope {}: author a rise and a run above zero and a board \
-                 or more",
-                self.pitch, self.boards_per_slope
-            ));
-        }
-        let inner_l = 0.5 * self.length_m - self.wall_thickness_m;
-        for (i, wall) in self.cross_walls.iter().enumerate() {
-            if wall.name.trim().is_empty()
-                || ["east", "west", "north", "south"].contains(&wall.name.as_str())
-                || self.cross_walls[..i].iter().any(|w| w.name == wall.name)
-            {
-                return Err(format!(
-                    "cross_walls[{i}].name: author a unique name no outer wall has"
-                ));
-            }
-            let (near, far) = (
-                wall.at_z_m - wall.thickness_m / 2.0,
-                wall.at_z_m + wall.thickness_m / 2.0,
-            );
-            if !(positive(wall.thickness_m) && near > -inner_l && far < inner_l)
-                || self.cross_walls[..i].iter().any(|w| {
-                    (w.at_z_m - wall.at_z_m).abs() <= (w.thickness_m + wall.thickness_m) / 2.0
-                })
-            {
-                return Err(format!(
-                    "cross_walls[{i}]: place a wall of positive thickness inside the gable walls, apart from the others"
-                ));
-            }
-        }
-        if let Some(frame) = &self.roof_frame {
-            self.check_frame_members(frame)?;
-        }
-        check_holds(&self.foundation_attachment, &self.joins)?;
-        let interior = 0.5 * self.width_m - self.wall_thickness_m;
-        let walls = (self.walls.iter().into_iter())
-            .map(|(wall, openings)| (format!("walls.{wall}"), self.wall_span(wall), openings))
-            .chain((self.cross_walls.iter().enumerate()).map(|(k, w)| {
-                let field = format!("cross_walls[{k}].openings");
-                (field, (-interior, interior), w.openings.as_slice())
-            }));
-        for (field, (start, end), openings) in walls {
-            for opening in openings {
-                let (bottom, head) = opening.courses;
-                if !(opening.u.0 < opening.u.1 && bottom < head && head <= self.eaves_course) {
-                    return Err(format!(
-                        "{field}: an opening at u {:?}, courses {:?}, is empty or above the eaves; \
-                         author u and courses each rising, its head course at most eaves_course \
-                         {}",
-                        opening.u, opening.courses, self.eaves_course
-                    ));
-                }
-            }
-            // The generator splits the wall into a pier before, between and after the openings,
-            // in `u` order: each one lies inside the wall's face with a pier of some width on
-            // either side, so no two overlap or touch and none reaches a corner.
-            let mut spans: Vec<(f64, f64)> = openings.iter().map(|opening| opening.u).collect();
-            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut from = start;
-            for (low, high) in spans {
-                if !(low.is_finite() && high.is_finite() && from < low) {
-                    return Err(format!(
-                        "{field}: an opening at u {low}..{high} leaves no pier before it (the \
-                         wall's face runs {start}..{end}; openings may not overlap)"
-                    ));
-                }
-                from = high;
-            }
-            if from >= end {
-                return Err(format!(
-                    "{field}: the last opening ends at u {from}, leaving no pier before the wall's \
-                     end at {end}"
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    /// Refuses framing whose members cannot stand where the generator lays them: each
-    /// gable-carrying wall must hold its rafter within its thickness, and the ridge beam's seat
-    /// must lie in each gable, above the roof's underside at the long walls' inner faces.
-    fn check_frame_members(&self, frame: &RoofFrame) -> Result<(), String> {
-        PartCut::from(&frame.cut)
-            .check()
-            .map_err(|err| format!("roof_frame.cut: {err}"))?;
-        for (name, value) in [
-            ("rafter_width_m", frame.rafter_width_m),
-            ("rafter_depth_m", frame.rafter_depth_m),
-            ("rafter_spacing_m", frame.rafter_spacing_m),
-            ("ridge_width_m", frame.ridge_width_m),
-            ("ridge_depth_m", frame.ridge_depth_m),
-        ] {
-            if !(value.is_finite() && value > 0.0) {
-                return Err(format!(
-                    "roof_frame.{name} {value} is not a positive length"
-                ));
-            }
-        }
-        if !(frame.eaves_overhang_m.is_finite() && frame.eaves_overhang_m >= 0.0) {
-            return Err("roof_frame.eaves_overhang_m: author a finite non-negative length".into());
-        }
-        let thinnest =
-            (self.cross_walls.iter().map(|w| w.thickness_m)).fold(self.wall_thickness_m, f64::min);
-        if frame.rafter_width_m >= thinnest {
-            return Err(format!(
-                "roof_frame.rafter_width_m: a rafter over a gable-carrying wall must lie within \
-                 its {thinnest} m thickness"
-            ));
-        }
-        // The seat's height over the roof's underside at the long walls' inner faces.
-        let slope = f64::from(self.pitch.0) / f64::from(self.pitch.1);
-        let inner = 0.5 * self.width_m - self.wall_thickness_m;
-        let seat = slope * (inner - frame.ridge_width_m / 2.0) - frame.ridge_depth_m;
-        if !(frame.ridge_width_m < 2.0 * inner && seat > 0.0) {
-            return Err(
-                "roof_frame.ridge_width_m/ridge_depth_m: seat the ridge beam in the gables: \
-                 narrower than the inside, and shallower than the gable's rise over its faces"
-                    .into(),
-            );
-        }
-        Ok(())
-    }
-
-    /// The `u` range of `wall`'s face, the axis its openings are placed along: the long walls (east,
-    /// west) run the full length, and the gable walls (north, south) stand between their inner
-    /// faces.
-    pub fn wall_span(&self, wall: &str) -> (f64, f64) {
-        match wall {
-            "east" | "west" => (-0.5 * self.length_m, 0.5 * self.length_m),
-            "north" | "south" => {
-                let inner = 0.5 * self.width_m - self.wall_thickness_m;
-                (-inner, inner)
-            }
-            other => unreachable!("`Walls::iter` names four walls, not {other:?}"),
-        }
-    }
-}
-
-impl Walls {
-    /// Every wall's openings, in the fixed order the bake emits walls in.
-    pub fn iter(&self) -> [(&'static str, &[Opening]); 4] {
-        [
-            ("east", &self.east),
-            ("west", &self.west),
-            ("north", &self.north),
-            ("south", &self.south),
-        ]
     }
 }
