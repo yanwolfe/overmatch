@@ -169,7 +169,7 @@ fn stated<T: serde::de::DeserializeOwned>(assets: &Path, path: &str) -> T {
 }
 
 /// Laid out as `assets/shaders/construction_bindings.wesl` declares it.
-#[derive(ShaderType, Reflect, Debug, Clone)]
+#[derive(ShaderType, Reflect, Debug, Clone, Default)]
 pub(crate) struct SurfaceParams {
     /// The secondary pack's repeats per metre.
     pub secondary_per_m: f32,
