@@ -162,9 +162,9 @@ fn read(
         started.elapsed().as_secs_f64() * 1000.0,
     );
     if table.piles.all.is_empty() {
-        let mut spots = land.picture.chunks_exact(4);
+        let (spots, _) = land.picture.as_chunks::<4>();
         assert!(
-            spots.all(|spot| spot[0] == 0 && spot[3] == 0),
+            spots.iter().all(|spot| matches!(spot, [0, _, _, 0])),
             "straw: the map's picture of its straw shows tufts, and its ground grows none; give the pack they \
              stand on the `pattern` `Tufts` in {}",
             crate::terrain_surface::surface_path(&crate::assets::asset_root()).display(),
