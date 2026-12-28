@@ -30,10 +30,9 @@ FULL = 65535
 
 
 def write(folder, drawing, source, sizes, standing, painted, across, straw, sheets):
-    """Writes the heights, the masks (`painted`), the way of the furrows (`across`), the straw and what its
-    picture stands for, the objects, the kinds, the ruts of the roads, the ponds (`sheets`), the player's
-    map, and last what all that was made of. `source` is the drawing's file, `sizes` the footprints of its
-    building kinds."""
+    """Writes every file named above, and last `MADE`, which says what the others were made of. `painted` is
+    the masks' picture, `across` the way of the furrows, `sheets` the ponds, `source` the drawing's file and
+    `sizes` the footprints of its building kinds."""
     heights = encode(standing.heights, drawing.map.height_span_m)
     pictures = {
         HEIGHTS: heights,
