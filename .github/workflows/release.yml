@@ -277,6 +277,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The matchmaking Worker URL (`scripts/default-api.sh`, its one source), exported to the
       # steps below so the client build bakes it in through `option_env!`. The script refuses a
@@ -691,6 +692,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: macos-aarch64
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # With a `tag` input the bundle version is that tag; without one VERSION stays unset and the
       # script falls back to the Cargo.toml version. The Worker URL (`scripts/default-api.sh`, which

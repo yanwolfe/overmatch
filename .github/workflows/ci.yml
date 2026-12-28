@@ -129,9 +129,12 @@ jobs:
       # check-only lane and the codegen lanes never share a family. The vendored crates are cached
       # with their mtimes pinned (`scripts/ci/vendor-outside-root.sh`), so a change to their content
       # must change the key.
+      # Every workflow saves on main alone. No other branch can read what a branch saved, and GitHub
+      # keeps 10 GB in all: a gigabyte from each throwaway branch pushed main's own entries out.
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ${{ matrix.task == 'clippy' && 'check-only' || 'codegen-dev-tools' }}-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The default dev profile: opt-3 deps run the lib suite ~6.7× faster than the
       # retired opt-0 `ci` profile paid for once at cache-cold. `--locked` builds
