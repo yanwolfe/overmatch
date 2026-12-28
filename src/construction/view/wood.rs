@@ -848,13 +848,19 @@ impl Cuttable for Section {
 }
 
 /// What of `loops`, in one plane of unit `normal` and bounding wood on their left, lies under `plane`:
-/// the runs of them under it, joined along it where one leaves it and the next comes back.
+/// the runs of them under it, joined along it where one leaves it and the next comes back. A corner
+/// within [`PLANE_TOLERANCE_M`] of it lies on it and so under it, so an edge that runs along it stays the
+/// bark's and no rounding makes it a cut.
 fn under(loops: Vec<Outline>, normal: Vec3, plane: Vec4) -> Vec<Outline> {
+    let on = PLANE_TOLERANCE_M * plane.truncate().length();
     let mut kept = Vec::new();
     let mut runs: Vec<Outline> = Vec::new();
     for outline in loops {
         let n = outline.len();
-        let heights: Vec<f32> = outline.iter().map(|&(p, _)| height(plane, p)).collect();
+        let heights: Vec<f32> = (outline.iter())
+            .map(|&(p, _)| height(plane, p))
+            .map(|h| if h.abs() <= on { 0.0 } else { h })
+            .collect();
         let out = |k: usize| heights[k % n] > 0.0;
         let Some(first) = (0..n).find(|&k| out(k) && !out(k + 1)) else {
             if !out(0) {

@@ -478,7 +478,9 @@ fn a_hole_in_a_tree_opens_in_its_bark() {
 
 /// A CRACK SHOWS ON THE BARK: its strips run where the wall between its two chunks meets the drawn
 /// wood, up both sides of the trunk to where its length ends in splinters, and neither over a lid nor
-/// along the cut to the next length. Mutant: strips along the hull's edges, which the bark hides.
+/// along the cut to the next length. The bark here lies along a line that two facets of that cut part on.
+/// Mutants: strips along the hull's edges, which the bark hides; a strip lost where a rounding puts the
+/// bark past such a line, so that the cut and not the bark bounds the wall there.
 #[test]
 fn a_crack_runs_along_the_bark() {
     let kind = stem();
