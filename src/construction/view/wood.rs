@@ -11,7 +11,8 @@
 //! **Broken**, from its first swapped element on, it and each piece of it draw what their chunks hold of
 //! the near one ([`Wood::part`]), at every distance, so the bark, the limbs and the twigs a player saw
 //! stay where they were and are cut where the tree broke. A crack is dark where it meets the bark. A
-//! hole, cut in its chunk's hull, opens in the bark ([`through_bark`]), and its inner wall is timber.
+//! hole, cut in its chunk's hull, opens in the bark ([`through_bark`]). Bare wood, in a hole as where
+//! the tree broke, is the kind's own, freshly split (`construction_wood.wesl`).
 //!
 //! # The cut
 //!

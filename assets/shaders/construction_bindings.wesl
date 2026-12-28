@@ -13,8 +13,15 @@ struct SurfaceParams {
     // How far a twig's lit normal leans from the eye to the sky, to one unit towards the eye.
     twig_lean: f32,
     twig_roughness: f32,
-    // 1 where the primary pack is a kind's own bark, over timber.
+    // 1 where the primary pack is a kind's own bark, over wood that `construction_wood.wesl` draws.
     barked: u32,
+    // That wood where it is bared: how rough, how thick a fibre and how long, m, how far fibres part in
+    // brightness, to 1 for all of it, and its linear colour.
+    wood_roughness: f32,
+    fibre_m: f32,
+    fibre_run_m: f32,
+    fibre_shade: f32,
+    wood: vec3<f32>,
     // Per lane, primary first: (mortar linear rgb, joint width m, zero without units), (courses per
     // m, a bed joint's height m, heads per m, leaves per m), (stagger per course in units, unused).
     breaks: array<vec4<f32>, 6>,

@@ -1,7 +1,7 @@
 // The scatter constructions' surface (`src/construction_surface.rs` — `ConstructionMaterial`): the primary pack
 // through bevy's standard PBR path on every face, the secondary pack swapped in on the timber. The
-// primary pack is the walls' brick, or its own bark for a kind drawn in limbs. Under that bark lies the
-// timber: a hole through it shows the secondary pack on its inner wall.
+// primary pack is the walls' brick, or its own bark for a kind drawn in limbs. Such a kind's wood, bared
+// by a break or on a hole's inner wall, is freshly split and wears no pack (`construction_wood.wesl`).
 //
 // THE VERTEX STAGE PUTS EVERY FACE IN METRES. The mesh (`construction_surface::unit_box`) is the unit
 // cube each construction's block transform scales, its UV in face units: `uv = (p·t, −p·b)` for a
@@ -58,6 +58,7 @@ import super::construction_bindings::{
     secondary_normal_texture,
     secondary_arm_texture,
 };
+import super::construction_wood::split_wood;
 import super::terrain_shadow::visibility;
 
 // Every construction mesh supplies UV1: x is the declared palette lane, 2 more on a break face, or a
@@ -168,27 +169,31 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
 
     let core = in.uv_b.x > 1.5;
     let timber = in.uv_b.x - select(0.0, 2.0, core) > 0.5;
-    let under_bark = walled && !timber && surface.barked == 1u;
-    let secondary = timber || under_bark;
-    if secondary {
+    if surface.barked == 1u && (timber || walled) {
+        // A bare face's grain runs along its u, a limb along the v of its bark.
+        let at = select(in.uv.yx, in.uv, timber);
+        pbr_input.material.base_color = vec4(
+            pbr_bindings::material.base_color.rgb * split_wood(at, footprint),
+            pbr_input.material.base_color.a);
+        pbr_input.N = pbr_input.world_normal;
+        pbr_input.diffuse_occlusion = vec3(1.0);
+        pbr_input.material.perceptual_roughness = surface.wood_roughness;
+        pbr_input.material.metallic = 0.0;
+    } else if timber {
         let double_sided = (pbr_input.material.flags
             & pbr_types::STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT) != 0u;
         let TBN = pbr_functions::calculate_tbn_mikktspace(pbr_input.world_normal, in.world_tangent);
-        // A limb runs along the v of its bark, and timber's grain along u.
-        let uv = select(secondary_uv, secondary_uv.yx, under_bark);
-        let along_x = select(ddx, ddx.yx, under_bark);
-        let along_y = select(ddy, ddy.yx, under_bark);
         let albedo =
-            textureSampleGrad(secondary_albedo_texture, secondary_sampler, uv, along_x, along_y).rgb;
+            textureSampleGrad(secondary_albedo_texture, secondary_sampler, secondary_uv, ddx, ddy).rgb;
         let tangent_normal =
-            textureSampleGrad(secondary_normal_texture, secondary_sampler, uv, along_x, along_y).rgb;
-        let arm = textureSampleGrad(secondary_arm_texture, secondary_sampler, uv, along_x, along_y).rgb;
+            textureSampleGrad(secondary_normal_texture, secondary_sampler, secondary_uv, ddx, ddy).rgb;
+        let arm =
+            textureSampleGrad(secondary_arm_texture, secondary_sampler, secondary_uv, ddx, ddy).rgb;
         // The material's own factors multiply the secondary pack as they do the primary pack, so the two
         // answer to one material.
         var tint = vec3(1.0);
 @if(VERTEX_COLORS) {
-        // The bark's tint is not the timber's.
-        tint = select(in.color.rgb, vec3(1.0), under_bark);
+        tint = in.color.rgb;
 }
         pbr_input.material.base_color = vec4(
             pbr_bindings::material.base_color.rgb * albedo * tint, pbr_input.material.base_color.a);
@@ -202,7 +207,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
 @if(VERTEX_COLORS) {
     // Only a construction view's mesh draws a break face, and it always carries colours.
     if core {
-        let lane = select(0u, 3u, secondary);
+        let lane = select(0u, 3u, timber);
         let mortar = surface.breaks[lane];
         var joint = 0.0;
         if mortar.w > 0.0 {

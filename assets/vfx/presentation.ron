@@ -9,6 +9,12 @@
         sky_lean: (0.35, Taste("bare twigs: how far their lit side leans from the eye to the sky, to 1 towards the eye. A twig is round, and the kite it is drawn on is flat")),
         roughness: (1.0, Taste("bare twigs: dry bark, no highlight")),
     ),
+    construction_wood: (
+        wood_roughness: (0.8, Taste("broken trunk look: split green wood is damp, so it has a faint sheen where bark has none")),
+        fibre_m: (0.012, Taste("broken trunk look: strands of wood a finger thick, told apart from a few metres; single fibres would show to no player")),
+        fibre_run_m: (0.25, Taste("broken trunk look: a strand keeps its tone over a hand's length or two, as long as a splinter")),
+        fibre_shade: (0.5, Taste("broken trunk look: the lightest and the darkest strand lie half the wood's brightness apart, so a pale break still shows its grain in flat light")),
+    ),
     rubble_dust: (
         cloud_per_matter: (600.0, Taste("dust over broken masonry: ASSUMED m3 of drawn cloud per m3 of matter lost to dust. The one scale between the two: a village wall's typical cracked joint (0.17 m2, 0.85 L of dust) makes a puff 0.5 m in radius (DERIVED)")),
         radius_m: ((0.25, 0.6), Taste("dust over broken masonry: ASSUMED radii of the least puff drawn and the largest, half the sprite's side: below a belt's top run, so it hides no vehicle")),

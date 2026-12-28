@@ -407,6 +407,16 @@ pub(crate) fn construction_twigs() -> &'static ConstructionTwigs {
     &load().construction_twigs
 }
 
+look_table! { pub(crate) ConstructionWood {
+    wood_roughness: f32 => fraction,
+    fibre_m: f32 => positive,
+    fibre_run_m: f32 => positive,
+    fibre_shade: f32 => fraction,
+}}
+pub(crate) fn construction_wood() -> &'static ConstructionWood {
+    &load().construction_wood
+}
+
 look_table! { pub(super) RubbleDustLook {
     cloud_per_matter: f32 => positive,
     radius_m: (f32, f32) => sampled_pair,
@@ -429,6 +439,7 @@ pub(super) struct VfxLook {
     diagram: DiagramLook,
     construction_cracks: ConstructionCracks,
     construction_twigs: ConstructionTwigs,
+    construction_wood: ConstructionWood,
     rubble_dust: RubbleDustLook,
 }
 
@@ -493,6 +504,10 @@ mod tests {
             "color_srgb",
             "sky_lean",
             "roughness",
+            "wood_roughness",
+            "fibre_m",
+            "fibre_run_m",
+            "fibre_shade",
             "dust_size",
         ] {
             let missing = DATA
@@ -511,6 +526,9 @@ mod tests {
             ("standoff_m", "0.0"),
             ("sky_lean", "-0.1"),
             ("roughness", "1.1"),
+            ("fibre_m", "0.0"),
+            ("fibre_run_m", "0.0"),
+            ("fibre_shade", "1.1"),
         ] {
             let error = parse(&with_value(field, value)).unwrap_err();
             assert!(error.contains(FILE) && error.contains(field), "{error}");

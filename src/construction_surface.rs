@@ -1,6 +1,7 @@
 //! Construction surfaces, view only: one two-lane material, shared by every construction but those of
 //! a kind drawn in limbs. Such a kind brings its bark, and the picture of its twigs if it holds any
-//! ([`OwnSurface`]), and wears a copy with the bark for its primary pack ([`own`]). `materials/visuals.ron`
+//! ([`OwnSurface`]), and wears a copy with the bark for its primary pack ([`own`]), over fresh wood of the
+//! kind's own colour (`construction_wood.wesl`). `materials/visuals.ron`
 //! declares both palette lanes and their physical repeats; each substance names its visual.
 //! Meshes always carry their lane in UV1.x and their hole tag in UV1.y. Graybox face membership
 //! and top tangent are prototype data; destruction elements carry an authored surface frame.
@@ -26,7 +27,7 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::{ShaderDefVal, ShaderRef};
 
 use crate::assets::{PresentationLoads, require_text};
-use crate::checked::{Fraction, Positives};
+use crate::checked::{Albedo, Fraction, Positives};
 use crate::provenance::Sourced;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::world::{MapEncoding, MapTiling, required_map};
@@ -137,12 +138,14 @@ pub(crate) struct OwnSurface {
     pub(crate) twigs: Option<String>,
 }
 
-/// What is stated of a bark's pack.
+/// What is stated of a bark's pack, and of the wood under it.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Bark {
     /// Across the limb and along it: a pack need not be square.
     metres_per_repeat: Sourced<Positives>,
+    /// The kind's wood where a break or a hole bares it.
+    wood_linear: Sourced<Albedo>,
 }
 
 /// What a twig picture's generator states of it.
@@ -173,8 +176,15 @@ pub(crate) struct SurfaceParams {
     /// How a twig is lit ([`crate::vfx::construction_twigs`]).
     pub twig_lean: f32,
     pub twig_roughness: f32,
-    /// 1 where the primary pack is a kind's own bark ([`own`]), over timber; 0 on the shared material.
+    /// 1 where the primary pack is a kind's own bark ([`own`]), over its wood; 0 on the shared material.
     pub barked: u32,
+    /// How split wood is drawn ([`crate::vfx::construction_wood`]).
+    pub wood_roughness: f32,
+    pub fibre_m: f32,
+    pub fibre_run_m: f32,
+    pub fibre_shade: f32,
+    /// [`Bark::wood_linear`]; black on the shared material, which draws none.
+    pub wood: Vec3,
     /// The primary lane's visual's break records, then the secondary's
     /// ([`crate::construction::view::break_params`]).
     pub breaks: [Vec4; 6],
@@ -295,6 +305,7 @@ pub(crate) fn own(
     let per_m = bark.metres_per_repeat.0.0.recip();
     worn.base = primary_half(server, loads, &brings.bark, per_m);
     worn.extension.params.barked = 1;
+    worn.extension.params.wood = bark.wood_linear.0.0;
     let Some(twigs) = &brings.twigs else {
         return worn; // Solid wood, opaque as the shared material is.
     };
@@ -367,6 +378,7 @@ pub(crate) fn material(
     let base = primary_half(server, loads, &primary.maps, per_m);
     let [secondary_albedo, secondary_normal, secondary_arm] = pack(server, loads, &secondary.maps);
     let twig_look = crate::vfx::construction_twigs();
+    let wood_look = crate::vfx::construction_wood();
     ConstructionMaterial {
         base,
         extension: Surface {
@@ -374,6 +386,11 @@ pub(crate) fn material(
                 secondary_per_m: secondary.uv_per_m(),
                 twig_cutoff: 0.0,
                 barked: 0,
+                wood_roughness: wood_look.wood_roughness,
+                fibre_m: wood_look.fibre_m,
+                fibre_run_m: wood_look.fibre_run_m,
+                fibre_shade: wood_look.fibre_shade,
+                wood: Vec3::ZERO,
                 twig_lean: twig_look.sky_lean,
                 twig_roughness: twig_look.roughness,
                 breaks: [primary, secondary]
@@ -474,8 +491,8 @@ pub(crate) mod tests {
     use super::*;
 
     /// Fixture: a kind's own bark and twigs, their files written under `root`: the metres one repeat of
-    /// the bark spans across its limb and along it, and the coverage a twig is kept from, `None` for a
-    /// kind without twigs.
+    /// the bark spans across its limb and along it, the first also a quarter as the red of its wood, and
+    /// the coverage a twig is kept from, `None` for a kind without twigs.
     pub(crate) fn brought(
         root: &Path,
         name: &str,
@@ -492,7 +509,11 @@ pub(crate) mod tests {
         };
         write(
             &own.bark,
-            format!("(metres_per_repeat: (({across:?}, {along:?}), Taste(\"a test's\")))"),
+            format!(
+                "(metres_per_repeat: (({across:?}, {along:?}), Taste(\"a test's\")), \
+                 wood_linear: (({:?}, 0.5, 0.25), Taste(\"a test's\")))",
+                across / 4.0
+            ),
         );
         if let (Some(twigs), Some(cutoff)) = (&own.twigs, cutoff) {
             write(
@@ -505,10 +526,11 @@ pub(crate) mod tests {
 
     /// EACH KIND DRAWN IN LIMBS WEARS ITS OWN BARK AND ITS OWN TWIGS: its bark in the primary lane at
     /// the metres its file states across the limb and along it, its twigs cut along its picture from
-    /// the coverage that one's file states. One without twigs is opaque, as the shared material is: a
-    /// fence costs no discard. A break's timber stays the shared material's, and the loading screen waits
-    /// for every picture. Three kinds differ in all of it (fixture data). Mutants: the two repeats
-    /// swapped; the walls' brick left on a trunk; a picture nothing waits for; solid wood cut out.
+    /// the coverage that one's file states, its bared wood in its file's colour. One without twigs is
+    /// opaque, as the shared material is: a fence costs no discard. The loading screen waits for every
+    /// picture. Three kinds differ in all of it (fixture data). Mutants: the two repeats swapped; the
+    /// walls' brick left on a trunk; every kind broken in one colour; a picture nothing waits for; solid
+    /// wood cut out.
     #[test]
     fn a_kind_wears_its_own_bark_and_twigs() {
         let mut app = App::new();
@@ -539,15 +561,13 @@ pub(crate) mod tests {
             let one = base.uv_transform.transform_point2(Vec2::new(across, along));
             assert!(one.abs_diff_eq(Vec2::ONE, 1e-6), "{name}: {one}");
             assert_eq!(extension.params.barked, 1);
+            let wood = Vec3::new(across / 4.0, 0.5, 0.25);
+            assert_eq!(extension.params.wood, wood, "{name}");
             assert_eq!(extension.params.twig_cutoff, cutoff.unwrap_or(0.0));
             let cut = matches!(base.alpha_mode, AlphaMode::Mask(_));
             assert_eq!(cut, cutoff.is_some(), "{name}");
             assert_eq!(base.cull_mode.is_none(), cutoff.is_some(), "{name}");
             assert_eq!(extension.twigs.is_some(), cutoff.is_some(), "{name}");
-            assert_eq!(
-                extension.secondary_albedo,
-                shared.extension.secondary_albedo
-            );
             let barks = [
                 (&base.base_color_texture, "bark_diff.ktx2"),
                 (&base.normal_map_texture, "bark_nor_gl.ktx2"),
@@ -840,7 +860,19 @@ pub(crate) mod tests {
         let read = wgsl_lanes(&shader("construction_bindings.wesl"), "SurfaceParams");
         let (names, types): (Vec<String>, Vec<String>) = read.into_iter().unzip();
         assert_eq!(rust_lanes(&SurfaceParams::default()), names);
-        let numbers = ["f32", "f32", "f32", "f32", "u32", "array<vec4<f32>, 6>"];
+        let numbers = [
+            "f32",
+            "f32",
+            "f32",
+            "f32",
+            "u32",
+            "f32",
+            "f32",
+            "f32",
+            "f32",
+            "vec3<f32>",
+            "array<vec4<f32>, 6>",
+        ];
         assert_eq!(types, numbers);
     }
 

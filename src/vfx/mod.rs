@@ -13,7 +13,9 @@ mod hull_marks;
 pub(crate) use hull_marks::MarkMaterial;
 mod impact;
 pub(crate) mod look;
-pub(crate) use look::{ConstructionCracks, construction_cracks, construction_twigs, diagram};
+pub(crate) use look::{
+    ConstructionCracks, construction_cracks, construction_twigs, construction_wood, diagram,
+};
 mod muzzle;
 mod rubble_dust;
 pub(crate) use rubble_dust::RubbleDust;

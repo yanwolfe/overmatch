@@ -393,7 +393,8 @@ lie on and share one grain. So it can part on planes of two kinds, each a bond o
 area: those the common cutter's grain-stretched pattern cuts a length into chunks by, long along the
 grain, and those of its bends, across it, which its shape chose and not the pattern. The view tears the
 second kind (*Torn*, below). `fir_1`'s trunk is one element, which the pattern alone cuts. Species data selects the shape, material, pattern, ground attachment and colours.
-`assets/trees/<kind>/` holds the bark and the twigs a grown tree's dressing names; the placed game reads
+`assets/trees/<kind>/` holds the bark and the twigs a grown tree's dressing names, and the colour of its
+wood where it breaks; the placed game reads
 `assets/constructions/` geometry and dressing through the common construction library.
 
 Green-wood density, strength and separation energy live in `assets/materials/materials.ron`.

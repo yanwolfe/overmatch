@@ -1,4 +1,6 @@
 // The bark of a kind of tree (`src/construction_surface.rs`, `Bark`): the limb runs up the picture.
+// And of the wood under it, where the tree breaks.
 (
     metres_per_repeat: ((2.15, 4.3), Derived("the size the script that joins the picture lays it out at: `trees/` in the repository overmatch-art")),
+    wood_linear: ((0.74, 0.58, 0.4), Taste("a fresh break of willow: nearly white with a tinge of orange. Its sapwood is described as yellowish white, its heartwood as tan to pinkish brown: https://www.wood-database.com/white-willow/")),
 )
