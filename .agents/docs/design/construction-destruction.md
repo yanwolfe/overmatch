@@ -743,8 +743,8 @@ chunk. Its attachments are no edge: their force in the rigid part field is the c
 heavily cracked set can be a mechanism: the joints its free motion moves part (`Slide`, as at part
 scale), every event on it reports them, and the rest is factored again. Each set as built is
 factored once at load (`Assessment::designs`, one kernel a set), shared by the instances on the
-ground it was built on; an instance sited on uneven ground factors its own at every spawn, Battle
-boundaries included (#433 holds the structural fix). A set is factored again only when it no longer
+ground it was built on; an instance on uneven ground factors its own once, while the map loads
+(`scatter::ScatterScene`), and every Battle starts from it. A set is factored again only when it no longer
 matches its design (`Kernel::current`: other chunks, or a joint cracked or parted), and it runs only
 on events through one entry, `Kernel::hold(structure, loads)`: per chunk, the loads beside gravity
 (the forces its attachments hand it, contacts, presses), returning each joint's carried wrench, the

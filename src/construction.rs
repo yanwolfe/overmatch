@@ -348,35 +348,43 @@ fn element_bundle(kind: &ConstructionKind, k: usize) -> impl Bundle {
     )
 }
 
-/// Spawn one construction of `kind` at `pose`, the ground pose: the authored XZ, the grid's Y, the
-/// authored yaw, on `site`, the ground under that pose, which foots each chunk by its corners
+/// One construction of `kind` as it starts at `pose`, the ground pose: the authored XZ, the grid's Y,
+/// the authored yaw, on `site`, the ground under that pose, which foots each chunk by its corners
 /// ([`breakage::footings`]). Refused (ADR-0011): a tilted instance, since a construction stands on
 /// its foundation plane, and one whose ground leaves a footed part the laws cannot take
-/// ([`breakage::Unsited`]), which the map must place on other ground. Returns the root; the body is
-/// whole without a view.
-/// The root carries `Visibility` because a view, where one draws, is its child and inherits
-/// visibility through it.
-pub(crate) fn spawn(
-    commands: &mut Commands,
+/// ([`breakage::Unsited`]), which the map must place on other ground.
+pub(crate) fn sited(
     kind: &Arc<ConstructionKind>,
-    identity: MapInstance,
+    identity: &MapInstance,
     pose: Isometry3d,
     site: breakage::Site,
-) -> Entity {
+) -> breakage::Breakage {
     assert!(
         (pose.rotation * Vec3::Y).y >= 1.0 - UPRIGHT_EPSILON,
         "construction: instance {} is tilted ({:?}); a construction stands upright",
         identity.id,
         pose.rotation,
     );
-    let breakage =
-        breakage::Breakage::sited(kind.clone(), identity.ordinal, site).unwrap_or_else(|refusal| {
-            panic!(
-                "construction: instance {} of {} cannot stand on its ground: {refusal}; place it \
-                 on other ground",
-                identity.id, kind.asset.id
-            )
-        });
+    breakage::Breakage::sited(kind.clone(), identity.ordinal, site).unwrap_or_else(|refusal| {
+        panic!(
+            "construction: instance {} of {} cannot stand on its ground: {refusal}; place it \
+             on other ground",
+            identity.id, kind.asset.id
+        )
+    })
+}
+
+/// Spawn `breakage` ([`sited`] at `pose`) as the body `identity` names. Returns the root; the body is
+/// whole without a view.
+/// The root carries `Visibility` because a view, where one draws, is its child and inherits
+/// visibility through it.
+pub(crate) fn stand(
+    commands: &mut Commands,
+    identity: MapInstance,
+    pose: Isometry3d,
+    breakage: breakage::Breakage,
+) -> Entity {
+    let kind = breakage.kind.clone();
     let root = commands
         .spawn((
             Name::new(format!("construction {}", identity.id)),
@@ -389,9 +397,21 @@ pub(crate) fn spawn(
         ))
         .id();
     for k in 0..kind.asset.elements.len() {
-        commands.spawn((ChildOf(root), element_bundle(kind, k)));
+        commands.spawn((ChildOf(root), element_bundle(&kind, k)));
     }
     root
+}
+
+/// Site one construction ([`sited`]) and [`stand`] it: for one that stands in a single Battle.
+pub(crate) fn spawn(
+    commands: &mut Commands,
+    kind: &Arc<ConstructionKind>,
+    identity: MapInstance,
+    pose: Isometry3d,
+    site: breakage::Site,
+) -> Entity {
+    let breakage = sited(kind, &identity, pose, site);
+    stand(commands, identity, pose, breakage)
 }
 
 /// A construction's bounds at `pose`, in the [`crate::world::TerrainMap`] block encoding (a unit cube

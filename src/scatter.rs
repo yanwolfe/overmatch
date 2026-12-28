@@ -32,8 +32,10 @@ use std::path::PathBuf;
 
 use avian3d::prelude::{Collider, CollisionLayers, LayerMask, RigidBody};
 use bevy::prelude::*;
+use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 
 use crate::Layer;
+use crate::construction::breakage::{Breakage, Site};
 use crate::construction::view::Shapes;
 use crate::construction_surface::{ConstructionMaterial, OwnSurface};
 use crate::map::{InstanceRecord, MapManifest, Prototype};
@@ -155,12 +157,17 @@ struct ScatterView {
     look: crate::construction::view::Look,
 }
 
-/// Parsed construction data and shared view handles for a fresh scatter. The initial world and
-/// every subsequent world use this same recipe; mutable bodies never supply construction data.
+/// Parsed construction data, each construction's state on its ground and shared view handles for a
+/// fresh scatter. The initial world and every subsequent world use this same recipe; mutable bodies
+/// never supply construction data.
 #[derive(Resource)]
 pub(crate) struct ScatterScene {
     manifest: MapManifest,
     grid: HeightGrid,
+    /// Each construction as it starts every Battle, by its instance's ordinal. Its kind, pose and
+    /// ground are the map's, so its rest state is solved while the map loads and never at a Battle's
+    /// start, which players wait for.
+    sited: BTreeMap<u16, Breakage>,
     view: Option<ScatterView>,
 }
 
@@ -241,9 +248,32 @@ pub(crate) fn spawn(
     let view = view_assets
         .as_mut()
         .map(|assets| ScatterView::new(meshes, assets, manifest));
+    let instances = resolve(&manifest.instances, &manifest.prototypes);
+    // Resolution: a task a placement, for one may cost a rest state and the next nothing.
+    let sited = place(&instances, grid)
+        .par_chunk_map(ComputeTaskPool::get(), 1, |_, placement| {
+            let Placement {
+                shape,
+                identity,
+                pose,
+                ..
+            } = &placement[0];
+            let Prototype::Construction { asset } = shape else {
+                return None; // A graybox block has no state.
+            };
+            let kind = (manifest.constructions.get(asset))
+                .expect("map::load loaded every construction asset the library names");
+            let site = Site::Terrain(grid, *pose);
+            let breakage = crate::construction::sited(kind, identity, *pose, site);
+            Some((identity.ordinal, breakage))
+        })
+        .into_iter()
+        .flatten()
+        .collect();
     let scene = ScatterScene {
         manifest: manifest.clone(),
         grid: grid.clone(),
+        sited,
         view,
     };
     let obstacles = scene.construct(commands);
@@ -251,7 +281,8 @@ pub(crate) fn spawn(
     obstacles
 }
 
-/// Run the startup construction again. No scatter in the immutable test-course world.
+/// Run the startup construction again, from what loading sited. No scatter in the immutable test-course
+/// world.
 pub(crate) fn reconstruct(mut commands: Commands, scene: Option<Res<ScatterScene>>) {
     if let Some(scene) = scene {
         scene.construct(&mut commands);
@@ -276,16 +307,13 @@ impl ScatterScene {
         for placement in &placements {
             match placement.shape {
                 Prototype::Construction { asset } => {
-                    let kind = manifest
-                        .constructions
-                        .get(asset)
-                        .expect("map::load loaded every construction asset the library names");
-                    let root = crate::construction::spawn(
+                    let breakage = &self.sited[&placement.identity.ordinal];
+                    let kind = &breakage.kind;
+                    let root = crate::construction::stand(
                         commands,
-                        kind,
                         placement.identity.clone(),
                         placement.pose,
-                        crate::construction::breakage::Site::Terrain(&self.grid, placement.pose),
+                        breakage.clone(),
                     );
                     obstacles.push(crate::construction::footprint(kind, placement.pose));
                     if let Some(view) = view {
@@ -792,6 +820,37 @@ mod tests {
             "the surface-evidence cast sees every graybox proxy",
         );
         assert_eq!(world.query::<&Mesh3d>().iter(world).count(), 0);
+    }
+
+    /// A LATER BATTLE SOLVES NO REST STATE: what stands on the map again is what loading sited, so
+    /// players wait for no construction's law at a Battle's start. Fixture: a tree on ground rising one in
+    /// five, which no kind's level state fits. A mutant that sites at the boundary holds a structure of
+    /// its own.
+    #[test]
+    fn a_later_battle_stands_the_constructions_that_loading_sited() {
+        let mut manifest = construction_fixture_manifest();
+        manifest
+            .instances
+            .retain(|record| record.prototype == "fir");
+        let samples: Vec<f32> = (0..81).map(|k| (k % 9) as f32 * 25.0).collect();
+        let steep = HeightGrid::new(samples.into(), 9, crate::terrain_grid::FIXTURE_EXTENT);
+        let mut world = World::new();
+        let mut meshes = Assets::<Mesh>::default();
+        spawn(&mut world.commands(), &mut meshes, &manifest, &steep, None);
+        world.flush();
+        world.run_system_cached(reconstruct).unwrap();
+        let standing: Vec<&Breakage> = world.query::<&Breakage>().iter(&world).collect();
+        let [first, later] = standing[..] else {
+            panic!("one tree a Battle, not {}", standing.len());
+        };
+        let same =
+            |a: &Breakage, b: &std::sync::Arc<_>| std::sync::Arc::ptr_eq(&a.live.structure, b);
+        assert!(!same(first, &first.kind.structure), "fixture: a slope");
+        assert!(same(later, &first.live.structure));
+        assert!(std::ptr::eq(
+            &*later.live.assessment,
+            &*first.live.assessment
+        ));
     }
 
     /// The fixture map with a second instance of each construction it places.

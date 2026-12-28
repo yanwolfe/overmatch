@@ -1249,7 +1249,7 @@ mod assessed {
 /// The game's environment destruction state, complete at spawn from admitted construction data.
 /// Every group retains its source construction's ordinal and chunk/joint addresses; splitting
 /// changes ownership and body origin, never the indices the record and presentation read.
-#[derive(Component)]
+#[derive(Component, Clone)]
 #[require(crate::contact_transfer::StructureBody)]
 pub(crate) struct Breakage {
     pub(crate) kind: Arc<ConstructionKind>,

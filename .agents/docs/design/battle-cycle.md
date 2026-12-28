@@ -39,9 +39,10 @@ world in the same authority command flush. Clients derive the same construction
 from that replicated number before their fixed loop or record consumers run. No
 countdown or reset message advances a client world.
 
-`scatter::ScatterScene` retains parsed manifest/grid data and shared view handles.
+`scatter::ScatterScene` retains parsed manifest/grid data, each construction as it starts on its
+ground and shared view handles.
 Its `construct` method builds both startup and subsequent worlds through
-`construction::spawn`, with complete state from data. The first Battle takes the startup world as
+`construction::stand`, with complete state from data. The first Battle takes the startup world as
 it stands, on the authority and on a client (`world_reset::BuiltWorld`); every later one, and the
 first of every later link, gets a rebuilt world. Despawning map roots also removes
 their standing colliders and views. Fallen construction groups are separate lifetime owners

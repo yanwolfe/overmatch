@@ -5387,7 +5387,7 @@ fn the_soil_holds_only_what_is_in_it() {
 /// GROUND THE LAWS CANNOT TELL FROM LEVEL IS LEVEL (the game's environment destruction model). A
 /// construction whose ground lies within the ground line of its grade at every corner of a chunk that
 /// ground crosses shares its kind's structure, hulls and rest state; past the line at one such corner
-/// it holds its own. A Battle's start relies on it: a site of its own solves its rest state. Fixture:
+/// it holds its own. Loading a map relies on it: a site of its own solves its rest state. Fixture:
 /// a column whose top cube, a metre wide, the ground crosses, on planes lowered, raised and tilted to
 /// either side of the line, turned and off the origin, where the grid's arithmetic rounds.
 /// Mutants: footings compared for equality; one corner asked, or the pose's origin; the line doubled.
