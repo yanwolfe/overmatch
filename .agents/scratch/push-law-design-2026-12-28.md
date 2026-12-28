@@ -233,3 +233,21 @@ So the piers should stand, yet half of the dry openings before the roof goes are
 | Village houses: worst tick of all drives | 14.5 ms | 82.4 ms |
 
 Through the hall's long wall, the roof stays on, where today it is sometimes torn off. A tank that comes to rest against a wall works its way through in a second or two (DERIVED, section 4), where today it can stand there for good. Both can be seen, so the law is worth landing, but only with this section solved: as built it drops more roofs than it saves. Rule I alone gives neither: 3 of 19 tanks held, and 3 of 5 long-wall drives lose half the roof. Not measured: a slow hull against a wall's end, tanks resting on stumps, the ticks of five houses at once.
+
+## 11. The law without section 10: tried, and stopped
+
+The middle arm of section 10 (paid joints go on bearing in the support solve) was made clean and driven against main (`park/push-law-paid-bears`, on ba26127ed). It had to lose no more roofs than main, hold no more tanks, and keep the median and the largest worst tick within a fifth. MEASURED, hosted `release` builds; every drive ran twice, and the first runs decide:
+
+| Main / arm | First runs | Both runs |
+|---|---|---|
+| Half the roof lost, hall junction | 1 / 4 of 5 | 4 / 8 of 10 |
+| The same, gable | 1 / 0 of 5 | 3 / 0 of 10 |
+| The same, long wall | 1 / 1 of 5 | 2 / 2 of 10 |
+| The same, village | 0 / 0 of 20 | 0 / 0 of 40 |
+| Tanks held, village | 0 / 1 of 20 | 0 / 1 of 40 |
+
+It fails on the junction and on the held tank (238 kN against 1,391 kN, a fair stall, but the bar was set before the drives). Five houses at once stay within the bar: worst tick 26.4 ms against 28.1. The hall is at its limit, 34.7 against 28.9, and two of the arm's drives had single ticks of 873 and 181 ms that nobody has explained.
+
+**Main has moved too.** The 3 of 20 held tanks of sections 1 and 10 came from an older base. On today's main none of 40 village drives holds a tank or loses half a roof, so the push law has less left to win there than when it was asked for.
+
+**What that says.** Four designs now change what holds a wall up: this one, resting joints (#575), the weight of resting pieces (#413) and real holes (#602). Each was drawn as if the others stood still, and this one failed where it met the second. They need one account of a joint (what of its bond is left, whether it is pressed, what rests on it, how much of its section is there) and one paper, before any of them is built further.
