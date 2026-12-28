@@ -21,7 +21,7 @@
             ),
             Taste("ground pattern: last year's grass stands in tufts"),
         ),
-        keeps_snow: (0.75, Taste("last snow: what lies between the tufts, less than on open soil")),
+        keeps_snow: (0.7, Taste("last snow: what lies between the tufts, less than on open soil")),
     ),
     // In the mask's channel order: layer i is mask channel i. The base and then these are the slices of
     // the map's `derived/ground_*.ktx2`, which `scripts/encode-terrain-ktx2.sh ground` reads from here
@@ -57,7 +57,7 @@
             holds_water: (0.62, Taste("wet ground: the share of the match's wetness this ground takes up")),
             damp_albedo: (0.33, Taste("wet ground: what is left of loess's albedo when it is soaked, the most any of the four darkens")),
             pattern: (Toned, Taste("ground pattern: trodden or cut bare; a cut bank dries and soaks as the grass beside it does")),
-            keeps_snow: (0.3, Taste("last snow: a road is driven and a cut bank is steep")),
+            keeps_snow: (0.2, Taste("last snow: a road is driven and a cut bank is steep")),
         ),
         // B: mud.
         (

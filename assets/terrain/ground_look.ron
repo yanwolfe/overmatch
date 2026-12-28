@@ -55,7 +55,7 @@
     snow: (
         albedo: ((0.42, 0.435, 0.455), Taste("last snow: a thin wet crust that lets the soil through, a little blue; a brighter one lies on a field like paint")),
         roughness: (0.85, Taste("last snow: wet, but no mirror")),
-        edge: (0.13, Taste("last snow: half the width of a patch's edge, in the bar's units")),
+        edge: (0.04, Taste("last snow: half the width of a patch's edge, in the bar's units")),
         buries: (0.6, Taste("last snow: how far it evens out the soil's relief")),
         north: (2.6, Taste("last snow: how well a slope to the north keeps it, over the sine of the slope")),
         hollows: (0.4, Taste("last snow: how well a hollow of the land keeps it, so it lies in ditches and at the foot of banks and leaves the ridges")),
@@ -69,6 +69,6 @@
         small: (0.12, Taste("last snow: how well the gaps between the straw's tufts keep it, and how badly the tufts; elsewhere the small patches")),
         troughs: (0.2, Taste("last snow: how well a furrow's trough keeps it")),
         furrow_north: (0.44, Taste("last snow: how well a furrow's side to the north keeps it, over its slope as rise over run; less than a slope of the land as steep, for no furrow is deep enough to stay out of the sun")),
-        crevices: (1.0, Taste("last snow: how well the soil's own crevices keep it, so a patch's edge follows them")),
+        crevices: (0.35, Taste("last snow: how well the soil's own crevices keep it, so a patch's edge follows them; at 1 they move it to and fro over a hand or two, and from some metres on a field's snow is an even grey")),
     ),
 )

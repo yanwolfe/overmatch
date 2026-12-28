@@ -525,9 +525,9 @@ fn snowy_ground(look: Look, place: Place) -> Look {
     // tufts is mixed by the share of each, whose mean the mips keep. Of the crevices it holds the clods of
     // ploughed ground alone: they break up the snow's edge on a ridge near by, and without them the ridges
     // stand out of it from afar as rows of black dashes. In the straw the same term would draw every patch
-    // from some metres on as mist. DERIVED for the shipped look, on any slope: for want of it the share moves
-    // by up to 0.03 of a field where the crevices spread by 0.12 about their mean. Half way from the one fray to
-    // the other the two together spread less than either, which is left out: 0.02 of a field at most.
+    // from some metres on as mist. Their part of the share is small, 0.005 of a field at most on any slope
+    // (DERIVED for the shipped look). Half way from the one fray to the other the two together spread less than
+    // either, which is left out: 0.02 of a field at most.
     let kept_by_patches = blend.snow_patches.xyz * blend.snow_patches.xyz;
     // Of the ploughed packs here, each by its share of them.
     let clods = dot(place.ground, blend.clods * place.pixel / (place.pixel + blend.clods_m))

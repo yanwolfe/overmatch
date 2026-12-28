@@ -25,5 +25,5 @@
     contrast: (1.35, Taste("battlefield lighting: contrast; as under the low sun after rain")),
     visibility_m: (8000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility")),
     ground_wetness: (0.6, Taste("wet ground: how wet the ground is, 0 dry to 1 soaked; no sun to dry it, and no rain since yesterday")),
-    snow_left: (0.8, Taste("last snow: how much of the winter's is left, 0 to 1; a colder day than the others")),
+    snow_left: (0.71, Taste("last snow: how much of the winter's is left, 0 to 1; a colder day than the others")),
 )
