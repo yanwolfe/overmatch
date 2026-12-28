@@ -21,16 +21,15 @@ It does not copy the whole field: the open ground is calmer beyond 40 m, and a b
 - **Painted straw.** In the same shader, only past 140 m or in the sight. From a point of ground it walks back towards the eye through 2 m squares, at most eight and 10 m, and draws the straws whose height would cover the point. All of it hangs on the world, so nothing slides. One read first asks whether anything grows within 8 m, and where nothing does it stops there.
 - **An edge of bare earth is never a row.** One rule for road, plough, old border and wet hollow: the strip is 1 to 4 m wide, its width wandering every few metres; whole stretches are missing; it is thickest a little way in and thins out into the flat grass, height falling with density.
 - **Tufts.** Strewn by lot, not evenly spaced, and gathered in clumps a metre or two wide with the tallest in the middle. Each leans its own way as a whole, so they overlap.
-- **Thinning, one form, two sets of numbers.** Tall: share = min(1, 20/distance), ramped to zero from 140 to 200 m. Short: min(1, 20/distance), ramped to zero from 28 to 42 m. Same ranks, same shrinking, so neither ends in a ring.
-- **Strips.** Tall: six bent strips to 16 m (not eight), six straight to 24 m, falling to three by 36 m, a fifth wider. Short: four bent to 16 m, then three straight.
-- **Tiles.** 105 to 185 tiles of 8 m with tall straw in view and 21 to 32 with short (MEASURED), each with up to 250 tufts. One shared mesh a tile would push mostly empty corners, so a shared mesh holds 32 tufts and a tile draws as many as it needs (not tried). Four strip counts, so four batches.
+- **Thinning, one form, two sets of numbers** (`assets/terrain/tufts.ron`). Same ranks, same shrinking, so neither ends in a ring.
+- **Tiles.** 105 to 185 tiles of 8 m with tall straw in view and 21 to 32 with short (MEASURED on the page). One mesh for every tile would push mostly empty corners, so a tile wears the smallest of a few that holds the tufts that stand (`src/grass.rs`).
 - **View.** The kill camera and the outside camera draw tufts; the optic never does.
 
 ## The data
 
 | What | When |
 |---|---|
-| Regions in `ground_types.ron`: for each kind its width, density, height, tone (`Taste`) | Authored |
+| Regions, under `[straw]` in the map's drawing (`scripts/map/hreblyn.toml`): for each kind its width, density, height, tone (`Taste`) | Authored |
 | Old patches and old borders: drawn on the map by hand | Authored |
 | Where: a few plain rules over the map's roads, ploughed fields, slopes, water, poles and trees | Map build step |
 | Straw picture: tall tufts, their tone and height, short tufts, plus a half-size one holding the most and the tallest within 8 m; about 5 MB at the mask's 1.46 m (DERIVED; the page uses 1 m) | Map build step |

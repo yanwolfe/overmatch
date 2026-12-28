@@ -1,6 +1,6 @@
 # Grass: the design to build (2026-12-27)
 
-Rendering only. Where straw grows, how far off it stands and what it costs are in `grass-regions-2026-12-27.md`; `src/grass.rs` draws it. LOW draws 1920×1080 on the test Mac (M4) and 1440×810 on a GTX 1650.
+Rendering only. Where straw grows and what it costs are in `grass-regions-2026-12-27.md`; `src/grass.rs` draws it, by the numbers in `assets/terrain/tufts.ron`. LOW draws 1920×1080 on the test Mac (M4) and 1440×810 on a GTX 1650.
 
 **Decision.** The ground shader draws dead grass at every distance. Thin straw tufts stand to 200 m of the outside camera where the straw is tall and to 42 m where it is short, never in the gun sight. No setting touches grass. What decides is the typical view on LOW: at most 0.15 ms.
 
@@ -20,22 +20,20 @@ LOW, eye 4.5 m up, 25 cm tuft (DERIVED). "Closed" is the share of gaps hidden by
 - **Ground.** Dead grass is one mask layer of `terrain_blend.wesl`, mixed toward the tufts' mean tone by closed = 1 − e^(−density × width × height × cot(view angle to the surface)); 2 × 0.30 × 0.25 = 0.15. The layer's picture must itself average to matted straw: a bank facing you at 20° closes only 34 %.
 - **The mat.** Between the tufts lie lumps of dead grass, a hand to a metre wide, with dark holes; they make the field, and the tufts only finish it. The ground's scan has none: it is evened over 1.5 cm, since its marks would repeat every 2 m, and the map's straw picture starts at 1.46 m a spot. So the scan's own crevices are read once more, 15 times as large, and one noise 0.9 m wide opens the mat more in some places. Both work inside the tone's gain, which keeps its mean, and fade to it by the scan's mips. The cost: one sample and one noise a pixel of grass, about 90 scalar operations (DERIVED, counted in the source), no picture and no binding more.
 - **Tufts.** Opaque strips, placed by a table record in the vertex shader, as small rubble is (`crumbs/draw.rs`), under the existing `terrain_shadowed.wesl`. They take the ground's normal, receive shadows and muzzle light, and cast nothing. Dark roots fade by (1 − closed).
-- **Thinning, one law.** The share that stands is min(1, 20/distance), ramped to zero from 140 to 200 m for tall straw and from 28 to 42 m for short. Each tuft has a rank, shrinks as density falls to it, and goes below two LOW pixels tall. Ends are scattered, so no ring.
-- **Strips.** 2 cm wide, never under 2.06 mm per metre of distance (two LOW pixels), turned to the eye. Eight bent strips (three triangles each) to 16 m, six straight ones (one each) beyond. The bend and spare strips fade out from 12 to 16 m. One edge of a strip is paler than its middle and the other darker, or it reads as folded paper; a second joint would add two vertices to every strip near by.
-- **Tiles.** About 100 tiles of 8 m follow the eye, 29 in view. Two shared meshes make two batches. `MeshTag` packs first record and count, so moving uploads no table.
-- **View.** A new channel in `render_policy.rs`, drawn by the outside and kill cameras, not the optic.
+- **Thinning, one law.** The share that stands falls as one over the distance, and near the end to nothing. Each tuft has a rank, shrinks as density falls to it, and goes below two LOW pixels tall. Ends are scattered, so no ring.
+- **Strips.** Never under two LOW pixels wide, turned to the eye, bent near by and straight beyond. One edge of a strip is paler than its middle and the other darker, or it reads as folded paper; a second joint would add two vertices to every strip near by.
+- **View.** The outside and kill cameras draw tufts, the optic none.
 
 ## The data
 
 | What | When |
 |---|---|
-| Grass block in `ground_types.ron`, absent where none grows: density, height range, tuft width, tones (`Taste`) | Authored |
 | Where: the map's mask, 1.46 m a texel, so strips at least 3 m wide | With the map |
 | Tuft table: place, ground height and normal, height, tone, rank; 16 bytes, sorted by rank in each tile; 1.9 M tufts, 30 MB (DERIVED from 1.79 M, MEASURED on the played map with 1.19 short ones a square metre of grass, for the 1.29 it has) | At load, see below |
 
 One pure function builds the table from `HeightGrid::height_at` and the map's picture of its straw, while the game starts. MEASURED on the M4 in three starts: the picture is read in 12 to 14 ms and the tufts are placed in 36, 25 and 32 ms. That is over the 20 ms under which work stays at startup, and it stays there all the same: shipped, the table would be a 30 MB file whose own reading and check take about as long as making it, and which can go stale.
 
-Reach, strip counts and pixel widths are `Resolution` constants. Both meshes get warm-up specimens. `track_prints::reconstruct` replaces the print images, so the grass material must take the new handle.
+`track_prints::reconstruct` replaces the print images, so the grass material must take the new handle.
 
 ## Tracks and blast
 
