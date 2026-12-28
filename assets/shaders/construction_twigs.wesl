@@ -4,7 +4,7 @@
 // pixel (a light's view has one), so light passes where the eye does.
 //
 // WHAT A CROWN HIDES DEPENDS ON NO DISTANCE AND NO SETTING. Each level of the picture covers the
-// same share of a spray's kite (`scripts/visuals/twig_sprays.py`). The read keeps that share by two
+// same share of a spray's kite (`scripts/visuals/twig_picture.py`). The read keeps that share by two
 // rules, each the answer to a loss MEASURED on a kite drawn at 200 to 700 m:
 //
 // - ONE WHOLE LEVEL. A blend of two levels thins a narrow spray by up to a third, and the eight taps

@@ -147,14 +147,11 @@ struct Bark {
 
 /// What a twig picture's generator states of it.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TwigPicture {
     /// The coverage from which a fragment is kept, at which each level keeps its sprays' shares. Never 0:
     /// a kite would be a solid leaf, and by a 0 the shader knows the shared material, which has no bark.
     cutoff: Sourced<Fraction>,
-    /// Each spray's outline in the picture: foot, right, tip, left; v down. The game draws the kites a
-    /// dressing holds and reads none here.
-    #[cfg(test)]
-    kites: std::collections::BTreeMap<String, Vec<Vec2>>,
 }
 
 /// What `<path>.ron` states of the pictures beside it. Panics on a file that does not load: a picture
@@ -492,7 +489,7 @@ pub(crate) mod tests {
         );
         write(
             &own.twigs,
-            format!("(cutoff: ({cutoff:?}, Resolution(\"a test's\")), kites: {{}})"),
+            format!("(cutoff: ({cutoff:?}, Resolution(\"a test's\")))"),
         );
         own
     }
@@ -721,69 +718,95 @@ pub(crate) mod tests {
         }
     }
 
-    /// THE SHIPPED MAPS ARE WHAT THE MATERIAL BINDS. Each of the six is a real KTX2 (not a Git LFS
-    /// pointer) that bevy's own loader transcodes, 1024² with a full mip chain: a map that fails to
-    /// load leaves every construction undrawn while its collider stands, and one without mips shimmers
-    /// at every range a tank sees a house from. Pinned against `CompressedImageFormats::BC`, as the
+    /// What the shipped kinds bring of their own, each once.
+    fn shipped_own() -> std::collections::BTreeSet<&'static OwnSurface> {
+        crate::construction::tests::shipped_kinds()
+            .filter_map(|kind| kind.dressing.brings())
+            .collect()
+    }
+
+    /// The shipped picture `path`, loaded with bevy's own loader.
+    fn shipped_picture(path: &str, is_srgb: bool) -> Image {
+        use bevy::image::{CompressedImageFormats, ktx2_buffer_to_image};
+        let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join(path);
+        let bytes = std::fs::read(&full)
+            .unwrap_or_else(|err| panic!("{} is not shipped: {err}", full.display()));
+        assert!(
+            bytes.len() > 4096,
+            "{path} is {} bytes — a Git LFS POINTER, not the picture",
+            bytes.len(),
+        );
+        ktx2_buffer_to_image(&bytes, CompressedImageFormats::BC, is_srgb)
+            .unwrap_or_else(|err| panic!("{path} failed to transcode: {err:?}"))
+    }
+
+    /// THE SHIPPED MAPS ARE WHAT THE MATERIALS BIND. Each of the palette's six, 1024², and each of the
+    /// three of every bark a shipped kind wears, is a real KTX2 (not a Git LFS pointer) that bevy's own
+    /// loader transcodes, with a full mip chain, and a bark states its size: a map that fails to load
+    /// leaves every construction undrawn while its collider stands, and one without mips shimmers at
+    /// every range a tank sees a house from. Pinned against `CompressedImageFormats::BC`, as the
     /// terrain's maps are: the transcode target follows the caller's flags, not the test machine.
     #[test]
-    fn the_shipped_construction_maps_are_mipmapped_1k_ktx2() {
-        use bevy::image::{CompressedImageFormats, ktx2_buffer_to_image};
-        // 1024² ⇒ 11 levels down to 1×1.
-        const FULL_MIP_CHAIN: u32 = 11;
-        for pack in palette() {
-            for (map, is_srgb) in [("diff", true), ("nor_gl", false), ("arm", false)] {
-                let path = map_file(&pack.maps, map);
-                let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("assets")
-                    .join(&path);
-                let bytes = std::fs::read(&full).unwrap_or_else(|err| {
-                    panic!("construction map missing at {}: {err}", full.display())
-                });
-                assert!(
-                    bytes.len() > 4096,
-                    "{path} is {} bytes — a Git LFS POINTER, not the map",
-                    bytes.len(),
-                );
-                let image = ktx2_buffer_to_image(&bytes, CompressedImageFormats::BC, is_srgb)
-                    .unwrap_or_else(|err| panic!("{path} failed to transcode: {err:?}"));
-                let size = image.texture_descriptor.size;
-                assert_eq!((size.width, size.height), (1024, 1024), "{path} is 1k");
+    fn the_shipped_construction_maps_are_mipmapped_ktx2() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let mut packs: Vec<(&str, Option<UVec2>)> = (palette().iter())
+            .map(|pack| (pack.maps.as_str(), Some(UVec2::splat(1024))))
+            .collect();
+        for OwnSurface { bark, .. } in shipped_own() {
+            stated::<Bark>(&assets, bark);
+            packs.push((bark.as_str(), None));
+        }
+        for (maps, asked) in packs {
+            let sizes = [("diff", true), ("nor_gl", false), ("arm", false)].map(|(map, srgb)| {
+                let path = map_file(maps, map);
+                let descriptor = shipped_picture(&path, srgb).texture_descriptor;
+                let size = UVec2::new(descriptor.size.width, descriptor.size.height);
                 assert_eq!(
-                    image.texture_descriptor.mip_level_count, FULL_MIP_CHAIN,
+                    descriptor.mip_level_count,
+                    size.max_element().ilog2() + 1,
                     "{path} carries a full mip chain",
                 );
-            }
+                size
+            });
+            let whole = asked.unwrap_or(sizes[0]);
+            assert_eq!(sizes, [whole; 3], "{maps}: the size of its three maps");
         }
     }
 
     /// The share of the kite `corners` (foot, right, tip, left; v down) at or above `cutoff` on one
     /// level of `side` × `side` texels, read as `construction_twigs.wesl` reads it: that level alone,
     /// blended between its texels, repeating.
-    fn share_kept(coverage: &[u8], side: usize, corners: &[Vec2], cutoff: f32) -> f32 {
-        // Resolution: a prime, so that the points fall on every part of a texel alike.
-        const POINTS: usize = 701;
+    fn share_kept(coverage: &[u8], side: usize, corners: &[Vec2; 4], cutoff: f32) -> f32 {
+        // Resolution: points over the box round the kite, spread by the golden ratio's two-dimensional
+        // step, as `scripts/visuals/twig_picture.py` spreads its own. A lattice beats against the
+        // texels and finds a thin spray's share up to 6 % off (MEASURED).
+        const POINTS: u32 = 1 << 17;
+        const STEP: bevy::math::DVec2 =
+            bevy::math::DVec2::new(0.7548776662466927, 0.5698402909980532);
+        let low = corners.iter().copied().fold(Vec2::MAX, Vec2::min);
+        let high = corners.iter().copied().fold(Vec2::MIN, Vec2::max);
         let texel = |x: usize, y: usize| f32::from(coverage[(y % side) * side + x % side]) / 255.0;
         let (mut inside, mut kept) = (0_u32, 0_u32);
-        for v in 0..POINTS {
-            for u in 0..POINTS {
-                let point = (Vec2::new(u as f32, v as f32) + 0.5) / POINTS as f32;
-                let next = corners.iter().cycle().skip(1);
-                if !corners
-                    .iter()
-                    .zip(next)
-                    .all(|(&a, &b)| (b - a).perp_dot(point - a) <= 0.0)
-                {
-                    continue;
-                }
-                // One whole repeat further on, where no texel's index is negative.
-                let at = point * side as f32 - 0.5 + side as f32;
-                let (x, y, part) = (at.x as usize, at.y as usize, at.fract());
-                let column = |x| Vec2::new(texel(x, y), texel(x, y + 1));
-                let read = column(x).lerp(column(x + 1), part.x);
-                inside += 1;
-                kept += u32::from(read.x + (read.y - read.x) * part.y >= cutoff);
+        for k in 0..POINTS {
+            let across = (STEP * (f64::from(k) + 0.5)).fract().as_vec2();
+            let point = low + across * (high - low);
+            let next = corners.iter().cycle().skip(1);
+            if !corners
+                .iter()
+                .zip(next)
+                .all(|(&a, &b)| (b - a).perp_dot(point - a) <= 0.0)
+            {
+                continue;
             }
+            // One whole repeat further on, where no texel's index is negative.
+            let at = point * side as f32 - 0.5 + side as f32;
+            let (x, y, part) = (at.x as usize, at.y as usize, at.fract());
+            let column = |x| Vec2::new(texel(x, y), texel(x, y + 1));
+            let read = column(x).lerp(column(x + 1), part.x);
+            inside += 1;
+            kept += u32::from(read.x + (read.y - read.x) * part.y >= cutoff);
         }
         kept as f32 / inside as f32
     }
@@ -800,64 +823,48 @@ pub(crate) mod tests {
         assert_eq!(types, ["f32", "f32", "f32", "f32", "array<vec4<f32>, 6>"]);
     }
 
-    /// WHAT A BARE CROWN HIDES DOES NOT DEPEND ON DISTANCE. The shipped twig picture is one linear
-    /// channel whose levels run down to 8 texels a side, and each spray's kite keeps on every one the
-    /// share it keeps on level 0. Plainly averaged levels keep a fifth of it at 64 texels and nothing
-    /// from 16 down, so a far crown would turn to glass; one factor for the whole picture keeps a fifth
-    /// of a rod's at 8 (MEASURED, both). The chain ends there because on a smaller level some spray has
-    /// no texel of its own to hold its share in.
+    /// WHAT A BARE CROWN HIDES DOES NOT DEPEND ON DISTANCE. A shipped twig picture is one linear channel
+    /// whose levels run down to [`LAST_LEVEL`], and each spray a shipped kite wears of it keeps on every
+    /// one the share it keeps on level 0. Plainly averaged levels keep a sixth of it at most at 64 texels
+    /// and nothing from 32 down, so a far crown would turn to glass (MEASURED). A picture's chain ends
+    /// where on a smaller level some spray could not hold its share.
     #[test]
-    fn each_spray_of_the_twig_picture_keeps_its_share_at_every_level() {
-        use bevy::image::{CompressedImageFormats, ktx2_buffer_to_image};
+    fn each_spray_of_a_twig_picture_keeps_its_share_at_every_level() {
         use bevy::render::render_resource::TextureFormat;
-        const TWIGS: &str = "constructions/twigs/twigs";
-        const SMALLEST: u32 = 8;
-        // A decision: nobody sees a far crown hide a fiftieth more or less than a near one. `share_kept`'s
-        // points leave 0.9 % of it open at most (MEASURED).
+        // Resolution: the most texels a side the last level may have. The widest shipped picture spans
+        // 10 m, so its texel is then a pixel of the finest view at 500 m (DERIVED), past which nobody
+        // tells a crown's twigs apart.
+        const LAST_LEVEL: u32 = 32;
+        // A decision: nobody sees a far crown hide a fiftieth more or less than a near one. By
+        // `share_kept`'s points the shipped pictures keep within 1.1 % (MEASURED).
         const TOLERANCE: f32 = 0.02;
         let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-        let bytes = std::fs::read(assets.join(format!("{TWIGS}.ktx2")))
-            .expect("the twig picture is shipped");
-        assert!(
-            bytes.len() > 4096,
-            "twigs.ktx2 is {} bytes — a Git LFS POINTER, not the picture",
-            bytes.len(),
-        );
-        let image = ktx2_buffer_to_image(&bytes, CompressedImageFormats::NONE, false)
-            .expect("the twig picture loads");
-        let descriptor = &image.texture_descriptor;
-        assert_eq!(descriptor.format, TextureFormat::R8Unorm);
-        assert_eq!(descriptor.size.width, descriptor.size.height);
-        assert_eq!(
-            descriptor.size.width >> (descriptor.mip_level_count - 1),
-            SMALLEST,
-            "the twig picture's last level",
-        );
-
-        let TwigPicture { cutoff, kites } = stated(&assets, TWIGS);
-        let cutoff = cutoff.0.0;
-        assert!(!kites.is_empty(), "the twig picture holds a spray");
-        for (spray, corners) in &kites {
+        for OwnSurface { twigs, .. } in shipped_own() {
+            let image = shipped_picture(&format!("{twigs}.ktx2"), false);
+            let descriptor = &image.texture_descriptor;
+            assert_eq!(descriptor.format, TextureFormat::R8Unorm, "{twigs}");
+            assert_eq!(descriptor.size.width, descriptor.size.height, "{twigs}");
             assert!(
-                corners
-                    .iter()
-                    .all(|corner| corner.cmpge(Vec2::ZERO).all() && corner.cmple(Vec2::ONE).all()),
-                "{spray}'s kite leaves the picture: {corners:?}",
+                descriptor.size.width >> (descriptor.mip_level_count - 1) <= LAST_LEVEL,
+                "{twigs} ends at its level {}",
+                descriptor.mip_level_count,
             );
-            let mut levels = image
-                .data
-                .as_deref()
-                .expect("a loaded picture holds its texels");
-            let whole = share_kept(levels, descriptor.size.width as usize, corners, cutoff);
-            for level in 0..descriptor.mip_level_count {
-                let side = (descriptor.size.width >> level) as usize;
-                let share = share_kept(levels, side, corners, cutoff);
-                assert!(
-                    (share / whole - 1.0).abs() <= TOLERANCE,
-                    "{spray} keeps {share:.4} of its kite on the level of {side} texels and \
-                     {whole:.4} on level 0; remake the picture with scripts/visuals/twig_sprays.py",
-                );
-                levels = &levels[side * side..];
+            let texels = image.data.as_deref().expect("a loaded picture's texels");
+            let cutoff = stated::<TwigPicture>(&assets, twigs).cutoff.0.0;
+            for spray in crate::construction::view::tests::sprays(twigs) {
+                let mut levels = texels;
+                let whole = share_kept(levels, descriptor.size.width as usize, &spray, cutoff);
+                for level in 0..descriptor.mip_level_count {
+                    let side = (descriptor.size.width >> level) as usize;
+                    let share = share_kept(levels, side, &spray, cutoff);
+                    assert!(
+                        (share / whole - 1.0).abs() <= TOLERANCE,
+                        "{twigs}: the spray {spray:?} keeps {share:.4} of its kite on the level of \
+                         {side} texels and {whole:.4} on level 0; remake the picture with \
+                         scripts/visuals/twig_picture.py",
+                    );
+                    levels = &levels[side * side..];
+                }
             }
         }
     }

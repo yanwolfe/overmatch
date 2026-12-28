@@ -24,7 +24,7 @@
 #   constructions/**/*.construction.ron, *.dressing.ron
 #                                    ConstructionLibrary::load and the content digest read the
 #                                    admitted geometry and chunk-owned dressing on every peer.
-#                                    trees/ contains generator sources only; no server reader.
+#                                    trees/ holds how a tree looks; no server reader.
 #   <id>/<id>.sim.glb                the bake's consumer contract, the geometry_lod trio
 #                                    fingerprint, and the track rig's marker read — the ONE
 #                                    geometry artifact the server opens (ADR 0035)

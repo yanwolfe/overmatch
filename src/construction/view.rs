@@ -122,9 +122,7 @@ enum CrownFile {
         srgb: Sourced<Vec3>,
         cards: Vec<CardFile>,
     },
-    /// [`wood`]. It is here for the trees of issue #548 and goes if they are turned down, and with it all
-    /// it alone calls: the twig picture and its shader, a kind's [`OwnSurface`], the bake's tree form, and
-    /// the hard broadleaf's rows in `assets/materials/`.
+    /// [`wood`].
     Twigs {
         /// [`OwnSurface::bark`], under the tints of [`BarkTint`].
         bark: String,
@@ -2092,7 +2090,9 @@ pub(crate) mod tests {
     use super::wood::tests::{DRAWN, stem};
     use super::*;
     use crate::construction::fracture::Block;
-    use crate::construction::tests::{material_renamed, shipped_house, shipped_house_with};
+    use crate::construction::tests::{
+        material_renamed, shipped_house, shipped_house_with, shipped_kinds,
+    };
     use crate::warm_up::Pipeline;
 
     fn float3(mesh: &Mesh, id: MeshVertexAttribute) -> &[[f32; 3]] {
@@ -3563,6 +3563,21 @@ pub(crate) mod tests {
             Leaf::Kite => twigs(&hung(kind), leaves),
         };
         format!("(skin: {skin}, crown: {crown})")
+    }
+
+    /// The outline in the twig picture `path` of each spray that a shipped kind's kites wear, each once:
+    /// foot, right, tip, left; v down.
+    pub(crate) fn sprays(path: &str) -> Vec<[Vec2; 4]> {
+        let mut worn = Vec::new();
+        for twigs in shipped_kinds().filter_map(|kind| kind.dressing.twigs()) {
+            for kite in &twigs.kites {
+                let outline = kite.uv.map(Vec2::from_array);
+                if twigs.brings.twigs == path && !worn.contains(&outline) {
+                    worn.push(outline);
+                }
+            }
+        }
+        worn
     }
 
     /// The owner of each card or kite of the crown, in its file's order.
