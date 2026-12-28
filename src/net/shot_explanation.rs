@@ -242,7 +242,6 @@ fn explanation_fields(explanation: &ShotExplanation) -> serde_json::Value {
         "aud": match explanation.audience {
             Audience::Shooter => "shooter",
             Audience::Victim => "victim",
-            Audience::KilledVictim => "killed_victim",
         },
     })
 }

@@ -1595,7 +1595,8 @@ mod tests {
     fn found(app: &mut App, root: Entity, queries: Vec<(Entity, Vec3, f32)>) -> Vec<[bool; 3]> {
         use bevy::ecs::system::RunSystemOnce;
         app.world_mut()
-            .run_system_once(move |world: super::super::ProjectileMarchWorld| {
+            .run_system_once(move |scene: super::super::MarchScene| {
+                let world = super::super::ProjectileMarchWorld::new(&scene);
                 let set = world.sets.get(root).unwrap();
                 let sweep = super::super::motion::Sweep {
                     from: 0.0,
@@ -1637,7 +1638,8 @@ mod tests {
         use bevy::ecs::system::RunSystemOnce;
         let (parts, inner) = (parts.to_vec(), inner.to_vec());
         app.world_mut()
-            .run_system_once(move |world: super::super::ProjectileMarchWorld| {
+            .run_system_once(move |scene: super::super::MarchScene| {
+                let world = super::super::ProjectileMarchWorld::new(&scene);
                 let everywhere = super::super::collect::Probe::Region(
                     avian3d::prelude::ColliderAabb::from_min_max(
                         Vec3::splat(-1.0e4),
@@ -1767,7 +1769,8 @@ mod tests {
         let composed = |app: &mut App, fraction: f32| -> Vec<(Pose, bool)> {
             let parts = parts.clone();
             app.world_mut()
-                .run_system_once(move |world: super::super::ProjectileMarchWorld| {
+                .run_system_once(move |scene: super::super::MarchScene| {
+                    let world = super::super::ProjectileMarchWorld::new(&scene);
                     world.moment.set(Some(fraction));
                     let held = world.tank_box(root);
                     parts

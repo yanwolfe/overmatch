@@ -87,7 +87,7 @@ the `Occupies` relationship and the capability-effectiveness evaluator in `src/d
 **Status:** resolved 2026-11-01 by owner decision (#227) · B ships, A deleted
 
 **The rule.** A tank is knocked out when fewer than two of its crew members are in action
-(`damage::knockout_from_counts`, latched by `mark_dead_tanks`). A cook-off is a cause, not a
+(`damage::mark_dead_tanks`). A cook-off is a cause, not a
 second rule: it empties every crew HP pool of its tank, so the crew rule knocks the tank out and
 names the cook-off. Modules decide capabilities only: a tank with every module out of action
 stays in the Battle while two crew members are in action. `TankKnockedOut` stays a label (scoring
@@ -97,7 +97,7 @@ and the Battle read it); no capability is gated on it.
 staff one position (the F1 backfill state), is deleted from the code. A tank seating fewer than two
 crew stations is knocked out at spawn under this rule; every shipped tank seats more.
 
-**Lives in.** `knockout_from_counts` and `mark_dead_tanks` in `src/damage.rs`. The crew sweep that
+**Lives in.** `mark_dead_tanks` in `src/damage.rs`. The crew sweep that
 measured shots to knockout under it (`src/ballistics/crew_sweep.rs`) is retired; in the tree at
 `98a55bd51`.
 

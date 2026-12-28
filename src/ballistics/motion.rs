@@ -646,7 +646,8 @@ mod tests {
             Vec3::new(0.0, 2.0, 0.0),
         )]);
         app.world_mut()
-            .run_system_once(|world: super::super::ProjectileMarchWorld| {
+            .run_system_once(|scene: super::super::MarchScene| {
+                let world = super::super::ProjectileMarchWorld::new(&scene);
                 world.sweep.set(Some(Sweep {
                     from: 1.0,
                     to: 1.0,
@@ -684,7 +685,8 @@ mod tests {
         app.init_resource::<ColliderMotion>();
         app.world_mut().run_system_once(snapshot).unwrap();
         app.world_mut()
-            .run_system_once(|world: super::super::ProjectileMarchWorld| {
+            .run_system_once(|scene: super::super::MarchScene| {
+                let world = super::super::ProjectileMarchWorld::new(&scene);
                 for x in [0.0, 0.99, 1.99, 2.02] {
                     let origin = Vec3::new(x, 2.0, 5.0);
                     let offsets = super::super::resolve::layout(

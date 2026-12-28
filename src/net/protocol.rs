@@ -42,7 +42,7 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// among the kinds the compatibility record covers: a tank's before the rest of its root, a player's
 /// own from the client as its link connects, with the shells it takes along. Every weapon's round
 /// crosses as one message that names its tank by combatant and is sent again until it arrives.
-pub const PROTOCOL_REV: u32 = 125;
+pub const PROTOCOL_REV: u32 = 126;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
 /// simulation step and the crate version. The step is in it because every tick a peer sends or
@@ -751,6 +751,7 @@ const WIRE_SURFACE: &[&str] = &[
     "NetCrew",
     "NetTankStatus",
     "RespawnState",
+    "KnockoutHit",
     "LaunchedTurretPose",
     "HullMarks|diff",
     "DebrisPose",
@@ -789,7 +790,7 @@ const WIRE_SURFACE: &[&str] = &[
 ];
 
 /// Pinned hash for the ordered wire surface and a direct handshake-fingerprint input.
-const WIRE_SURFACE_HASH: u64 = 0xa39f8e03e6566242;
+const WIRE_SURFACE_HASH: u64 = 0x6fb3e26d2e1daadb;
 
 // Wire coverage: `plugin_registrations_match_wire_surface` binds registration order and channel
 // semantics to `WIRE_SURFACE`; `wire_surface_is_pinned` binds that list to the handshake. Neither
@@ -804,7 +805,7 @@ const WIRE_SURFACE_HASH: u64 = 0xa39f8e03e6566242;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0x19491e0d82a90d25;
+const WIRE_TYPES_HASH: u64 = 0x36816fdbcf31eb9d;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's
@@ -852,6 +853,8 @@ pub(crate) fn plugin(app: &mut App) {
     // replicating private crew, module, ammunition, or belt facts.
     app.component::<NetTankStatus>().replicate();
     app.component::<RespawnState>().replicate();
+    // Owner-private: which of the owner's records shows the hit that decided its knockout.
+    app.component::<crate::damage::KnockoutHit>().replicate();
     // Authoritative launched-turret world pose (same plain-replication shape): the client shows the
     // cooked-off toss it does NOT simulate locally, writing the pose onto its own rig turret.
     app.component::<LaunchedTurretPose>().replicate();
@@ -1632,6 +1635,7 @@ mod tests {
         ("src/net/disclosure.rs", "NetTankStatus"),
         ("src/net/disclosure.rs", "RespawnState"),
         ("src/net/disclosure.rs", "SpawnPickRefusal"),
+        ("src/damage.rs", "KnockoutHit"),
         ("src/net/protocol.rs", "VolumeSnapshot"),
         ("src/net/protocol.rs", "CrewSnapshot"),
         ("src/net/protocol.rs", "LaunchedTurretPose"),
@@ -1694,7 +1698,6 @@ mod tests {
         ("src/damage_cam/wire.rs", "WireDose"),
         ("src/damage_cam/mod.rs", "ConsequenceState"),
         ("src/damage_cam/wire.rs", "WireComponent"),
-        ("src/damage.rs", "KnockoutReason"),
         ("src/net/protocol.rs", "SetSpawnPoint"),
         ("src/net/admission/loadout.rs", "JoinBattle"),
         ("src/net/admission/loadout.rs", "LoadoutRefusal"),

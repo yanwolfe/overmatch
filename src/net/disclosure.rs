@@ -5,7 +5,7 @@ use bevy_replicon::prelude::{AppVisibilityExt, AuthorizedClient, VisibilityFilte
 use serde::{Deserialize, Serialize};
 
 use super::protocol::{NetCrew, NetTank};
-use crate::damage::{KnockoutReason, TankKnockedOut};
+use crate::damage::{KnockoutHit, KnockoutReason, TankKnockedOut};
 use crate::tank::{WeaponFuzes, WeaponGate};
 use crate::track::sim::{DriveSignal, TankTransmission};
 
@@ -52,8 +52,9 @@ impl NetTankStatus {
 }
 
 /// Immutable policy attached at tank spawn. It exposes the replicated internal snapshots
-/// (`NetCrew`, `WeaponGate`, `WeaponFuzes`, `TankTransmission`, `DriveSignal`) only to `owner`;
-/// what every client needs of the drivetrain rides public `EngineRun` and `TrackDrive`.
+/// (`NetCrew`, `WeaponGate`, `WeaponFuzes`, `TankTransmission`, `DriveSignal`) and which record
+/// shows its knockout (`KnockoutHit`) only to `owner`; what every client needs of the drivetrain
+/// rides public `EngineRun` and `TrackDrive`.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 #[component(immutable)]
 pub(super) struct CombatDisclosure {
@@ -79,6 +80,7 @@ impl VisibilityFilter for CombatDisclosure {
         TankTransmission,
         DriveSignal,
         RespawnState,
+        KnockoutHit,
     );
 
     fn is_visible(&self, client: Entity, authorized: Option<&AuthorizedClient>) -> bool {
@@ -178,6 +180,7 @@ mod tests {
             .replicate::<DriveSignal>()
             .replicate::<NetCrew>()
             .replicate::<RespawnState>()
+            .replicate::<KnockoutHit>()
             .replicate::<EngineRun>();
         }
         server.add_visibility_filter::<CombatDisclosure>();
@@ -201,22 +204,39 @@ mod tests {
             }],
             swap: None,
         };
-        server.world_mut().spawn((
-            Replicated,
-            repair_snapshot.clone(),
-            RespawnState {
-                waiting: true,
-                pick_refusal: None,
+        let hit = KnockoutHit {
+            shot: crate::ShotId {
+                combatant: crate::CombatantId(7),
+                weapon: 0,
+                fire_tick: 1200,
             },
-            CombatDisclosure::owner(owner_link),
-            transmission,
-            signal,
-            EngineRun::at_rpm(712),
-        ));
-        server.update();
-        for client in [&mut owner, &mut other] {
-            server.exchange_with_client(client);
-            client.update();
+            encounter: 1,
+        };
+        let tank = server
+            .world_mut()
+            .spawn((
+                Replicated,
+                repair_snapshot.clone(),
+                RespawnState {
+                    waiting: true,
+                    pick_refusal: None,
+                },
+                CombatDisclosure::owner(owner_link),
+                transmission,
+                signal,
+                EngineRun::at_rpm(712),
+            ))
+            .id();
+        // The knockout names its record on a tank the clients have long had.
+        for late in [None, Some(hit)] {
+            if let Some(hit) = late {
+                server.world_mut().entity_mut(tank).insert(hit);
+            }
+            server.update();
+            for client in [&mut owner, &mut other] {
+                server.exchange_with_client(client);
+                client.update();
+            }
         }
 
         let received = |app: &mut App| {
@@ -276,6 +296,12 @@ mod tests {
             0,
             "respawn admission is owner-private through the actual send path"
         );
+        let named = |app: &mut App| -> Vec<KnockoutHit> {
+            let mut query = app.world_mut().query::<&KnockoutHit>();
+            query.iter(app.world()).copied().collect()
+        };
+        assert_eq!(named(&mut owner), [hit], "the owner learns which record");
+        assert!(named(&mut other).is_empty(), "nobody else does");
     }
 
     #[test]

@@ -877,7 +877,6 @@ pub(crate) fn report_from(
         doses,
         consequences,
         components: components.into_iter().map(|(_, state)| state).collect(),
-        killed: None,
     })
 }
 

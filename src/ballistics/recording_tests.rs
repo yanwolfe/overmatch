@@ -15,7 +15,7 @@ use bevy::time::TimeUpdateStrategy;
 
 use super::march_tests::FIXTURE_88;
 use super::*;
-use crate::damage::{Ammo, CrewStation, KnockoutReason, TankKnockedOut};
+use crate::damage::{Ammo, CrewStation, EmptiedPools, KnockoutHit, KnockoutReason, TankKnockedOut};
 use crate::damage_cam::recorder::{RecordedShot, ShotRecorder, ShotRecording};
 use crate::damage_cam::{ConsequenceState, PenetrationReport, ShotVerdict};
 use crate::spec::FireMechanism;
@@ -209,7 +209,7 @@ fn tank(
         })
         .collect();
     crate::ballistics::armour_set::fixture(app.world_mut(), root);
-    // The one knockout rule wants two crew members in action (`damage::knockout_from_counts`).
+    // The one knockout rule wants two crew members in action (`damage::mark_dead_tanks`).
     // Seats no round reaches make up the count: one beside listed crew boxes, two with none, so a
     // fixture tank is knocked out exactly when every crew box it lists has its HP pool emptied, or
     // a cook-off empties every pool, seats included.
@@ -330,6 +330,37 @@ fn fixture_fire(
         ago_s: 0.0,
         shot,
     }
+}
+
+/// Nothing recorded is left open, and the tick's log of emptied pools is closed: either would
+/// otherwise grow all match.
+fn is_idle(app: &App) -> bool {
+    let world = app.world();
+    world.resource::<ShotRecorder>().is_idle() && world.resource::<EmptiedPools>().is_closed()
+}
+
+/// A fixture round's identity: combatant 7's shot of `fire_tick`.
+fn shot_of(fire_tick: u32) -> crate::ShotId {
+    crate::ShotId {
+        combatant: crate::CombatantId(7),
+        weapon: 0,
+        fire_tick,
+    }
+}
+
+/// Which of `records` the knockout of `tank` names, with its reason; `None` for a tank not knocked
+/// out, or a knockout that names none of them.
+fn knocked_out_by(
+    app: &App,
+    tank: Entity,
+    records: &[RecordedShot],
+) -> Option<(usize, KnockoutReason)> {
+    let hit = app.world().get::<KnockoutHit>(tank)?;
+    let reason = app.world().get::<TankKnockedOut>(tank)?.reason;
+    let at = records
+        .iter()
+        .position(|record| record.shot == Some(hit.shot) && record.encounter == hit.encounter)?;
+    Some((at, reason))
 }
 
 /// Run `ticks` fixed ticks and collect every record emitted.
@@ -645,7 +676,7 @@ fn a_shell_despawned_after_the_shot_keeps_its_record() {
         assert_eq!(recorded.len(), 1, "one record");
         let report = recorded.pop().unwrap().report;
         assert_eq!(lost(&report, "crew"), DEEP_UNITS - hp(&app, volumes[1]));
-        assert!(app.world().resource::<ShotRecorder>().is_idle());
+        assert!(is_idle(&app));
         report
     };
     assert_eq!(record(true), record(false));
@@ -711,9 +742,20 @@ fn a_round_into_a_husk_records_nothing_with_or_without_its_turret() {
             });
         }
         settle(&mut app);
-        fire(&mut app, Vec3::new(0.0, 0.0, 30.0), FireMechanism::Single);
+        fire_along(
+            &mut app,
+            Vec3::new(0.0, 0.0, 30.0),
+            Dir3::NEG_Z,
+            FireMechanism::Single,
+            Some(shot_of(1)),
+        );
         let recorded = run(&mut app, 8);
-        assert!(app.world().resource::<ShotRecorder>().is_idle());
+        assert!(is_idle(&app));
+        assert_eq!(
+            knocked_out_by(&app, root, &recorded),
+            (!husk).then_some((0, KnockoutReason::CrewLoss)),
+            "the knockout names its record"
+        );
         assert!(
             hp(&app, volumes[2]) < DEEP_UNITS,
             "the husk's remaining pool still takes dose"
@@ -728,7 +770,6 @@ fn a_round_into_a_husk_records_nothing_with_or_without_its_turret() {
     };
     let knockout = record(false, true);
     assert_eq!(knockout.len(), 1, "the knockout shot records");
-    assert_eq!(knockout[0].report.killed, Some(KnockoutReason::CrewLoss));
     let posed: Vec<&str> = knockout[0]
         .report
         .servo_deg
@@ -793,7 +834,7 @@ fn an_armed_round_keeps_its_record_open_until_it_bursts() {
         held.point
     );
     assert!(held.field.is_some(), "with its field");
-    assert!(app.world().resource::<ShotRecorder>().is_idle());
+    assert!(is_idle(&app));
 }
 
 /// A round that bursts in the open inside a tank and whose nose piece meets the far plate in the
@@ -849,11 +890,11 @@ fn a_burst_between_two_plates_of_one_step_keeps_its_record() {
     );
 }
 
-/// Two rounds in one tick into a tank with one crewman: the round whose own deposition emptied the
-/// crew station is the kill; the other is not. A round that empties the ammunition is a cookoff
-/// kill.
+/// Two rounds in one tick into a tank with one crewman: the knockout names the record of the round
+/// whose own deposition emptied the crew station, not the other's. A round that empties the
+/// ammunition decides a cook-off.
 #[test]
-fn the_killing_shot_alone_is_attributed() {
+fn the_knockout_names_the_deciding_round() {
     let mut app = recording_world(false);
     let (root, volumes) = tank(
         &mut app,
@@ -867,22 +908,20 @@ fn the_killing_shot_alone_is_attributed() {
         .entity_mut(volumes[2])
         .remove::<CrewStation>();
     settle(&mut app);
-    fire(&mut app, Vec3::new(-0.3, 0.0, 30.0), FireMechanism::Single);
-    fire(&mut app, Vec3::new(0.3, 0.0, 30.0), FireMechanism::Single);
+    for (x, tick) in [(-0.3, 1), (0.3, 2)] {
+        fire_along(
+            &mut app,
+            Vec3::new(x, 0.0, 30.0),
+            Dir3::NEG_Z,
+            FireMechanism::Single,
+            Some(shot_of(tick)),
+        );
+    }
     let recorded = run(&mut app, 8);
     assert_eq!(recorded.len(), 2);
-    assert_eq!(
-        app.world()
-            .get::<TankKnockedOut>(root)
-            .map(|label| label.reason),
-        Some(KnockoutReason::CrewLoss)
-    );
-    let (killer, other): (Vec<_>, Vec<_>) = recorded
-        .iter()
-        .partition(|shot| shot.report.killed.is_some());
-    assert_eq!(killer.len(), 1, "exactly one killing shot");
-    let (killer, other) = (&killer[0].report, &other[0].report);
-    assert_eq!(killer.killed, Some(KnockoutReason::CrewLoss));
+    let (killer, reason) = knocked_out_by(&app, root, &recorded).expect("the knockout is named");
+    assert_eq!(reason, KnockoutReason::CrewLoss);
+    let (killer, other) = (&recorded[killer].report, &recorded[1 - killer].report);
     assert_eq!(
         lost(killer, "crew"),
         ONE_UNITS,
@@ -913,11 +952,19 @@ fn the_killing_shot_alone_is_attributed() {
         &plated(DEEP, Kind::Ammo(ONE)),
     );
     settle(&mut app);
-    fire(&mut app, Vec3::new(0.0, 0.0, 30.0), FireMechanism::Single);
+    fire_along(
+        &mut app,
+        Vec3::new(0.0, 0.0, 30.0),
+        Dir3::NEG_Z,
+        FireMechanism::Single,
+        Some(shot_of(1)),
+    );
     let recorded = run(&mut app, 8);
     assert_eq!(recorded.len(), 1);
-    assert!(app.world().get::<TankKnockedOut>(root).is_some());
-    assert_eq!(recorded[0].report.killed, Some(KnockoutReason::Cookoff));
+    assert_eq!(
+        knocked_out_by(&app, root, &recorded),
+        Some((0, KnockoutReason::Cookoff))
+    );
 }
 
 /// The game's match score from a real round: a keyed round whose own deposition empties the one
@@ -1222,12 +1269,11 @@ fn a_later_cookoff_on_a_crew_loss_husk_cannot_credit_a_second_knockout() {
         Some(shot),
     );
     let records = run(&mut app, 8);
-    assert_eq!(
-        app.world().get::<TankKnockedOut>(root).unwrap().reason,
-        KnockoutReason::CrewLoss
-    );
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].report.killed, Some(KnockoutReason::CrewLoss));
+    assert_eq!(
+        knocked_out_by(&app, root, &records),
+        Some((0, KnockoutReason::CrewLoss))
+    );
     assert!(
         hp(&app, boxes[2]) > 0,
         "the first shot leaves ammunition in action"
@@ -1397,7 +1443,7 @@ fn a_client_records_nothing() {
         );
     }
     assert!(recorded.is_empty());
-    assert!(app.world().resource::<ShotRecorder>().is_idle());
+    assert!(is_idle(&app));
 }
 
 /// A record is stated in the hull frame the march resolved the shot against: a round fired at a
@@ -1760,8 +1806,12 @@ fn a_round_that_strikes_a_tank_again_records_each_encounter() {
     assert!(lost(second, "rear") > 0);
     assert_eq!((lost(first, "ammo"), lost(second, "ammo")), (0, ONE_UNITS));
 
-    assert_eq!(first.killed, None);
-    assert_eq!(second.killed, Some(KnockoutReason::Cookoff));
+    assert_eq!(
+        knocked_out_by(&app, struck, &recorded)
+            .map(|(at, reason)| (recorded[at].encounter, reason)),
+        Some((1, KnockoutReason::Cookoff)),
+        "the knockout names the return, not the first encounter"
+    );
     assert!(first.consequences.is_empty());
     assert!(
         second
@@ -1770,7 +1820,7 @@ fn a_round_that_strikes_a_tank_again_records_each_encounter() {
             .any(|consequence| consequence.volume == "ammo"
                 && consequence.state == ConsequenceState::Cookoff)
     );
-    assert!(app.world().resource::<ShotRecorder>().is_idle());
+    assert!(is_idle(&app));
 }
 
 /// An emptying is timed at the deposit that took the pool's last point, though another round
@@ -2453,7 +2503,8 @@ fn a_zero_world_speed_waits_or_meets_a_moving_body_on_its_clock() {
         app.world_mut().flush();
         let playing = app
             .world_mut()
-            .run_system_once(move |world: ProjectileMarchWorld| {
+            .run_system_once(move |scene: MarchScene| {
+                let world = ProjectileMarchWorld::new(&scene);
                 let context = resolve::ResolveContext {
                     world: &world,
                     laws: walk::WalkLaws::default(),

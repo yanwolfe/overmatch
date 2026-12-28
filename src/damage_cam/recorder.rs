@@ -21,11 +21,10 @@
 //! lives.
 //!
 //! The record's pool figures are the shot's own ([`crate::ballistics::ShotDose`], see
-//! [`super::record`]). A tank's knockout is the shot's when its own deposition emptied the box that
-//! decided it, in the same tick ([`attribute_kills`]): for a cookoff the first ammunition box
-//! emptied that tick, for crew loss the pool that takes the in-action count below two, in deposition order across every shell
-//! (automatic fire included, which can empty pools though it is not recorded). The same decision, for
-//! every knocked-out tank, is the authority's [`TankKnockout`] fact, which the match score credits.
+//! [`super::record`]). A record does not say that its shot knocked the tank out: the knockout names
+//! its record ([`crate::damage::KnockoutHit`]). For that each emptied pool goes into the tick's log
+//! with the shot and its open encounter ([`MarchRecorder::log_emptied`]), automatic fire
+//! included, which can empty pools though it is not recorded.
 //!
 //! An encounter's record is finished ([`finish_records`]) once the shell ended, or is clear of the
 //! tank's colliders with no fuze that tank armed still running: a burst wherever the delay ends is
@@ -47,8 +46,8 @@ use crate::ballistics::{
     ShellPath, ShotDose, SpallCone, SpallMarks,
 };
 use crate::damage::{
-    Ammo, CrewStation, DamageConsequences, Dead, KnockoutCause, KnockoutReason, TankKnockedOut,
-    TankKnockout, TankVolumes, VolumeOf,
+    DamageConsequences, EmptiedPools, Emptier, KnockoutReason, TankKnockedOut, TankVolumes,
+    VolumeOf,
 };
 use crate::kind::Kind;
 use crate::spec::FireMechanism;
@@ -82,8 +81,6 @@ pub(crate) struct RecordedShot {
 /// The authority's recording state.
 #[derive(Resource, Default)]
 pub(crate) struct ShotRecorder {
-    /// This tick's emptied pools, in deposition order.
-    emptied: Vec<Emptied>,
     /// Recordings whose shell despawned with an encounter unfinished, with its logs.
     spent: Vec<Spent>,
     /// Encounters not yet finished, live or spent.
@@ -106,23 +103,14 @@ impl ShotRecorder {
 
 #[cfg(test)]
 impl ShotRecorder {
-    /// Nothing logged, held or open.
+    /// Nothing held or open.
     pub(crate) fn is_idle(&self) -> bool {
-        self.emptied.is_empty() && self.spent.is_empty() && self.open == 0 && !self.unposed
+        self.spent.is_empty() && self.open == 0 && !self.unposed
     }
-}
-
-/// One pool a shell's deposition emptied: the shell, its network identity (`None` for an unkeyed
-/// round), and the box.
-struct Emptied {
-    shell: Entity,
-    shot: Option<ShotId>,
-    volume: Entity,
 }
 
 /// A recording whose shell despawned, and the shell's logs.
 struct Spent {
-    shell: Entity,
     recording: ShotRecording,
     marks: Vec<ArmourMark>,
     cones: Vec<SpallCone>,
@@ -158,11 +146,17 @@ struct Struck {
     frames: Vec<(usize, Option<HullFrame>)>,
     /// `None` until [`pose_struck`] reads the live tank's servos.
     servo_deg: Option<BTreeMap<String, f32>>,
-    killed: Option<KnockoutReason>,
     done: bool,
 }
 
 impl ShotRecording {
+    /// The round's open encounter with `tank`: the one whose record will show what the round does
+    /// to it now. A dose from a burst in the open, after the round has left the tank, is in none.
+    fn open_with(&self, tank: Entity) -> Option<u32> {
+        let mut struck = self.struck.iter();
+        Some(struck.find(|s| s.tank == tank && !s.done)?.encounter)
+    }
+
     /// The recording for `fire`, fired from `weapon` when a tank's weapon fired it.
     pub(crate) fn of(fire: &FireShell, weapon: Option<&Weapon>) -> Self {
         Self {
@@ -193,45 +187,30 @@ impl ShotRecording {
 #[derive(SystemParam)]
 pub(crate) struct MarchRecorder<'w, 's> {
     recorder: Option<ResMut<'w, ShotRecorder>>,
+    /// `None` where no consequence chain is mounted to read it.
+    emptied: Option<ResMut<'w, EmptiedPools>>,
     clock: Option<Res<'w, ShotClock>>,
     tanks: Query<'w, 's, &'static TankVolumes>,
     knocked_out: Query<'w, 's, (), With<TankKnockedOut>>,
 }
 
 impl MarchRecorder<'_, '_> {
-    /// After `shell`'s march step: log the pools its tally `dose` emptied from `emptied_from` on,
-    /// and note each tank its marks touch from the `(marks, reached)` cursors on in its
-    /// `recording`, in the tank's open encounter or a new one. A crossing touches a tank when it
-    /// reaches it ([`PenetrationMarks::reached`]); every other mark when it is logged.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one march step's evidence: the shell and its shot identity, its recording, the mark and dose cursors, and the ownership and health reads"
-    )]
+    /// After a shell's march step: note each tank its marks touch from the `(marks, reached)`
+    /// cursors on in its `recording`, in the tank's open encounter or a new one. A crossing touches
+    /// a tank when it reaches it ([`PenetrationMarks::reached`]); every other mark when it is
+    /// logged.
     pub(crate) fn note(
         &mut self,
-        shell: Entity,
         contacted: &mut Vec<Entity>,
-        shot: Option<ShotId>,
-        recording: Option<Mut<ShotRecording>>,
+        recording: Option<&mut Mut<ShotRecording>>,
         marks: &PenetrationMarks,
         (marks_from, reached_from): (usize, usize),
-        dose: &ShotDose,
-        emptied_from: usize,
         owners: &Query<&VolumeOf>,
         health: &Query<&mut ComponentHealth>,
     ) {
         let Some(recorder) = self.recorder.as_mut() else {
             return;
         };
-        recorder.emptied.extend(
-            dose.emptied()[emptied_from..]
-                .iter()
-                .map(|&volume| Emptied {
-                    shell,
-                    shot,
-                    volume,
-                }),
-        );
         let owner = |volume: Entity| owners.get(volume).ok().map(VolumeOf::tank);
         let touched = |mark: &ArmourMark| -> Vec<Entity> {
             let mut touched: Vec<Entity> = match mark {
@@ -259,7 +238,7 @@ impl MarchRecorder<'_, '_> {
                 recorder.husk_strikes += u64::from(self.knocked_out.contains(tank));
             }
         }
-        let Some(mut recording) = recording else {
+        let Some(recording) = recording else {
             return;
         };
         let tick = self.clock.as_ref().map_or(0, |clock| clock.0.raw());
@@ -292,7 +271,6 @@ impl MarchRecorder<'_, '_> {
                         boxes,
                         frames: Vec::new(),
                         servo_deg: None,
-                        killed: None,
                         done: false,
                     });
                     recorder.open += 1;
@@ -309,6 +287,35 @@ impl MarchRecorder<'_, '_> {
             }
         }
     }
+
+    /// Log the pools `dose` emptied from `emptied_from` on ([`EmptiedPools`]), after [`Self::note`]
+    /// has opened the encounters of the same march step.
+    pub(crate) fn log_emptied(
+        &mut self,
+        shot: Option<ShotId>,
+        recording: Option<&ShotRecording>,
+        dose: &ShotDose,
+        emptied_from: usize,
+        owners: &Query<&VolumeOf>,
+    ) {
+        let Some(log) = self.emptied.as_mut() else {
+            return;
+        };
+        for &volume in &dose.emptied()[emptied_from..] {
+            let owner = owners.get(volume).ok();
+            let encounter = recording
+                .zip(owner)
+                .and_then(|(recording, owner)| recording.open_with(owner.tank()));
+            log.push(
+                volume,
+                Emptier {
+                    reason: KnockoutReason::CrewLoss,
+                    shot,
+                    encounter,
+                },
+            );
+        }
+    }
 }
 
 pub(crate) fn plugin(app: &mut App) {
@@ -322,12 +329,9 @@ pub(crate) fn plugin(app: &mut App) {
                     .after(SimPhase::ProjectileMarch)
                     .before(DamageConsequences)
                     .run_if(|recorder: Res<ShotRecorder>| recorder.unposed),
-                (
-                    attribute_kills,
-                    finish_records.run_if(|recorder: Res<ShotRecorder>| recorder.open > 0),
-                )
-                    .chain()
-                    .in_set(SimPhase::RecordedConsequences),
+                finish_records
+                    .in_set(SimPhase::RecordedConsequences)
+                    .run_if(|recorder: Res<ShotRecorder>| recorder.open > 0),
             )
                 .in_set(GameplaySet)
                 .run_if(not(resource_exists::<ClientReplica>)),
@@ -356,7 +360,6 @@ fn keep_spent(
         return;
     }
     recorder.spent.push(Spent {
-        shell: remove.entity,
         recording: std::mem::take(&mut *recording),
         marks: std::mem::take(&mut marks.log),
         cones: std::mem::take(&mut spall.cones),
@@ -436,72 +439,6 @@ fn hull_frame(world: &mut World, tank: Entity) -> Option<HullFrame> {
     Some(HullFrame::posed(at, turn))
 }
 
-/// Decide each tank knocked out this tick: the shell whose deposition emptied the box that decided
-/// it. Raise [`TankKnockout`] for every one, with that shell's round or none, and attribute the knockout
-/// to the shell's open encounter with the tank (the one this tick's marks are in); then clear the
-/// tick's emptied log.
-fn attribute_kills(
-    knocked: Query<(Entity, &TankKnockedOut), Added<TankKnockedOut>>,
-    facets: Query<(&VolumeOf, Has<Ammo>, Has<CrewStation>, Has<Dead>)>,
-    mut recordings: Query<&mut ShotRecording>,
-    mut recorder: ResMut<ShotRecorder>,
-    mut commands: Commands,
-) {
-    let recorder = &mut *recorder;
-    for (tank, knocked_out) in &knocked {
-        let reason = knocked_out.reason;
-        let decides = |emptied: &&Emptied| {
-            facets
-                .get(emptied.volume)
-                .is_ok_and(|(owner, ammo, crew, _)| {
-                    owner.tank() == tank
-                        && match reason {
-                            KnockoutReason::Cookoff => ammo,
-                            KnockoutReason::CrewLoss => crew,
-                        }
-                })
-        };
-        let killer = match reason {
-            KnockoutReason::Cookoff => recorder.emptied.iter().find(decides),
-            // The emptying that left fewer than two crew members in action
-            // (`damage::knockout_from_counts`): with `left` in action after this tick's emptied
-            // crew pools, the one that took the count from two to one.
-            KnockoutReason::CrewLoss => {
-                let emptied: Vec<&Emptied> = recorder.emptied.iter().filter(decides).collect();
-                let left = facets
-                    .iter()
-                    .filter(|&(owner, _, crew, dead)| owner.tank() == tank && crew && !dead)
-                    .count();
-                (emptied.len() + left)
-                    .checked_sub(2)
-                    .and_then(|at| emptied.get(at))
-                    .copied()
-            }
-        };
-        commands.trigger(TankKnockout {
-            tank,
-            cause: match killer.and_then(|killer| killer.shot) {
-                Some(shot) => KnockoutCause::Round(shot),
-                None => KnockoutCause::NoKeyedRound,
-            },
-        });
-        let Some(&Emptied { shell, .. }) = killer else {
-            continue;
-        };
-        let struck = match recordings.get_mut(shell) {
-            Ok(recording) => recording.into_inner().struck.iter_mut(),
-            Err(_) => match recorder.spent.iter_mut().find(|spent| spent.shell == shell) {
-                Some(spent) => spent.recording.struck.iter_mut(),
-                None => continue,
-            },
-        };
-        if let Some(struck) = struck.rev().find(|struck| struck.tank == tank) {
-            struck.killed = Some(reason);
-        }
-    }
-    recorder.emptied.clear();
-}
-
 /// Finish every encounter whose shell ended, or is clear of the tank with no fuze that tank armed
 /// still running, and emit its record.
 fn finish_records(world: &mut World) {
@@ -576,7 +513,6 @@ fn recorded(
         struck.boxes.clone(),
     );
     let mut report = record::report_from(world, &tank, log, &recording.facts)?;
-    report.killed = struck.killed;
     let kind = (world.get::<Kind>(struck.tank)).expect("a tank comes with its Kind, in one batch");
     report.vehicle = Some(kind.id().to_string());
     let life = world
@@ -650,6 +586,34 @@ fn clear_of(world: &World, tank: Entity, point: Vec3) -> bool {
 mod tests {
     use super::*;
 
+    /// The game's damage model: a knockout names the record that shows its deciding dose, and the
+    /// kill cam plays what it names. A mutant that names the round's latest encounter, finished or
+    /// not, sends the player to an earlier hit.
+    #[test]
+    fn a_finished_encounter_names_no_later_dose() {
+        let mut world = World::new();
+        let [tank, other] = [(); 2].map(|()| world.spawn_empty().id());
+        let struck = |tank, encounter, done| Struck {
+            tank,
+            encounter,
+            contact_tick: 0,
+            from: 0,
+            boxes: Vec::new(),
+            frames: Vec::new(),
+            servo_deg: None,
+            done,
+        };
+        let mut recording = ShotRecording {
+            facts: ShotFacts::default(),
+            shot: None,
+            struck: vec![struck(tank, 0, true), struck(other, 0, false)],
+        };
+        assert_eq!(recording.open_with(tank), None);
+        assert_eq!(recording.open_with(other), Some(0));
+        recording.struck.push(struck(tank, 1, false));
+        assert_eq!(recording.open_with(tank), Some(1));
+    }
+
     /// The game's damage model: the server reports rounds, not march ticks. A first contact
     /// while alive is never reclassified by later witness/reach marks after knockout.
     #[test]
@@ -658,14 +622,12 @@ mod tests {
             let mut world = World::new();
             world.init_resource::<ShotRecorder>();
             let tank = world.spawn_empty().id();
-            let shell = world.spawn_empty().id();
             if husk_at_contact {
                 world.entity_mut(tank).insert(TankKnockedOut {
                     reason: KnockoutReason::CrewLoss,
                 });
             }
             let mut marks = PenetrationMarks::default();
-            let dose = ShotDose::default();
             let mut contacted = Vec::new();
             let mut state =
                 SystemState::<(MarchRecorder, Query<&VolumeOf>, Query<&mut ComponentHealth>)>::new(
@@ -674,18 +636,7 @@ mod tests {
             for step in 0..3 {
                 marks.reached.push((step, tank));
                 let (mut recorder, owners, health) = state.get_mut(&mut world).unwrap();
-                recorder.note(
-                    shell,
-                    &mut contacted,
-                    None,
-                    None,
-                    &marks,
-                    (0, step),
-                    &dose,
-                    0,
-                    &owners,
-                    &health,
-                );
+                recorder.note(&mut contacted, None, &marks, (0, step), &owners, &health);
                 world.entity_mut(tank).insert(TankKnockedOut {
                     reason: KnockoutReason::CrewLoss,
                 });
@@ -740,7 +691,6 @@ mod tests {
                         (1, None),
                     ],
                     servo_deg: Some(angles.clone()),
-                    killed: Some(KnockoutReason::Cookoff),
                     done: false,
                 }],
             })
