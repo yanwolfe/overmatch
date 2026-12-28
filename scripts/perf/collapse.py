@@ -282,7 +282,7 @@ def client_frames(log, path, duration):
                 break
             raise RuntimeError(f"{path}:{number}: malformed frame row") from error
         if row.get("k") == "meta":
-            interval = tick_seconds(row)
+            interval = tick_seconds(row, f"{path}:{number}")
             if step is not None and interval != step:
                 raise RuntimeError(f"{path}:{number}: timing metadata changed within the capture")
             step = interval
@@ -313,8 +313,17 @@ def capacity_frames(log, path, duration):
         return dict(keeping_up=False, reason=str(error))
 
 
+def refuse_frozen(windows):
+    """Raises where a target counts frozen pieces: that server held rubble at rest as static bodies,
+    apart from the sleeping, and a count here would leave them out."""
+    if any("frozen" in target for row in windows for target in row["loadtest"]["targets"]):
+        raise RuntimeError("the log counts frozen pieces, so its server predates #569: "
+                           "read it with the scripts of a checkout from before, such as bca79defd")
+
+
 def match_counts(windows):
     """Connection bytes and target-rest suffixes, without interpreting tick timings as a price."""
+    refuse_frozen(windows)
     links = collections.defaultdict(lambda: dict(bytes=0, periods=0, seconds=0))
     rest = {}
     for row in windows:
@@ -325,11 +334,9 @@ def match_counts(windows):
             sample["seconds"] += span
             sample["periods"] += 1
         for target in row["loadtest"]["targets"]:
-            # A piece moving from asleep to frozen is still at rest (src/debris/freeze.rs).
-            resting = target["sleeping"] + target["frozen"]
-            signature = (target["falls"], target["dust"], resting)
+            signature = (target["falls"], target["dust"], target["sleeping"])
             previous = rest.get(target["id"])
-            quiet = target["falls"] > 0 and target["awake"] == 0 and resting > 0
+            quiet = target["falls"] > 0 and target["awake"] == 0 and target["sleeping"] > 0
             since = None
             if quiet:
                 since = row["loadtest"]["elapsed_s"]
@@ -1047,12 +1054,12 @@ def display(value, places=2):
 
 def report(rows):
     report_core_balance(rows)
-    print("| time s | bursts | awake | asleep | frozen | speed | tick ms | physics ms | send ms | RSS MiB |")
-    print("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    print("| time s | bursts | awake | asleep | speed | tick ms | physics ms | send ms | RSS MiB |")
+    print("|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for row in rows:
         print("| " + " | ".join([
             display(row["wall_s"], 1), str(row["bursts"]),
-            str(row["debris"]["live"]), str(row["debris"]["sleeping"]), str(row["debris"]["frozen"]),
+            str(row["debris"]["live"]), str(row["debris"]["sleeping"]),
             display(speed([row])) + "x", display(milliseconds(row, "tick_us")),
             display(milliseconds(row, "physics_us")), display(milliseconds(row, "send_us")),
             display(row["rss_mb"], 1),

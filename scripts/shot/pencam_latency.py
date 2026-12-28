@@ -125,7 +125,7 @@ def curve(values_ms: list[float], tick_ms: float) -> dict:
 
 def analyze(server_path: Path, client_paths: list[Path]) -> dict:
     smeta, srows = load(server_path)
-    hz = 1 / tick_seconds(smeta)
+    hz = 1 / tick_seconds(smeta, server_path)
     tick_ms = 1000.0 / hz
 
     impact_us: dict[tuple, int] = {}

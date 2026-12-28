@@ -123,9 +123,10 @@ def tick_diff(now: int, then: int) -> int:
 
 
 def analyze(cmeta: dict, crows: list[dict], smeta: dict, srows: list[dict]) -> dict:
-    interval = tick_seconds(smeta, error=TraceInputError)
-    if tick_seconds(cmeta, error=TraceInputError) != interval:
-        raise TraceInputError("trace metadata must carry matching tick_hz")
+    interval = tick_seconds(smeta, "server trace", error=TraceInputError)
+    if tick_seconds(cmeta, "client trace", error=TraceInputError) != interval:
+        raise TraceInputError(
+            f"tick_hz differs: {cmeta['tick_hz']} in the client trace, {smeta['tick_hz']} in the server trace")
     hz = 1 / interval
     # --- index every row by shot key -----------------------------------------------------
     server: dict[tuple[int, int, int], dict] = defaultdict(lambda: defaultdict(list))
@@ -494,7 +495,11 @@ def main() -> int:
         print("no rows in either trace — was SPIKE_SHOT_TRACE armed?", file=sys.stderr)
         return 1
 
-    a = analyze(cmeta, crows, smeta, srows)
+    try:
+        a = analyze(cmeta, crows, smeta, srows)
+    except TraceInputError as error:
+        print(f"trace refused: {error} (client {args.client}, server {args.server})", file=sys.stderr)
+        return 2
     failures = verification_failures(a)
     report(a, 0 if args.json else args.samples)
     if args.strict and failures:

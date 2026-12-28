@@ -13,8 +13,8 @@
 //!   while `dt² k / m + 2 dt c / m` stays under 4 (the shipped margin:
 //!   `.agents/docs/design/track-model/track-contact.md`, "The boundary, one rule").
 //! - **Fixed matter**: standing construction ([`super::StandingConstruction`]) is asked what it
-//!   returns ([`RubbleBodies::asks`], [`super::FixedMatter`]); any other static body, a frozen
-//!   piece among them, returns what presses it, and its structure check reads no contact.
+//!   returns ([`RubbleBodies::asks`], [`super::FixedMatter`]); any other static body returns what
+//!   presses it.
 //!
 //! - **What the belt bears on** ([`RubbleQuery::supports`]): solid, layer-compatible colliders,
 //!   except [`crate::track::terrain::FieldSurface`] geometry already represented by the field.
@@ -348,7 +348,7 @@ impl RubbleBodies<'_> {
                             aabb: *aabb,
                             triangles: OnceLock::new(),
                             dynamic: kind.is_dynamic(),
-                            loose: loose(kind, rubble.owners.layers(collider)),
+                            loose: loose(rubble.owners.layers(collider)),
                             friction: rubble.friction(collider),
                             structure: rubble.standing.contains(body).then_some(body),
                             motion,
@@ -935,27 +935,24 @@ mod tests {
         }).unwrap();
     }
 
-    /// A BODY'S KIND AND LAYERS, NEVER ITS MASS, DECIDE WHO TAKES THE REACTION (module doc). The
-    /// sampled support reads a dynamic body on the run's layer at 16 kg as at 2.9 t and names it,
-    /// for the belt's face to carry (`super::super::run_face`); a static one there and a dynamic
-    /// one on another layer are no loose body. Such a dynamic body takes the whole opposite of the
-    /// belt's force, grip and rolling included. A mutant that hides a debris-layer body from
-    /// [`RubbleQuery::near`], gates on mass, names a frozen piece loose, or clamps or drops a part
-    /// of the hull's reaction fails here. FIXTURE DATA: boxes at brick density, a contact on the
-    /// hull pressing 100 N with 8 N grip and 6 N rolling.
+    /// A BODY'S LAYER, NEVER ITS MASS, DECIDES WHO TAKES THE REACTION (module doc). The sampled
+    /// support reads a body on the run's layer at 16 kg as at 2.9 t and names it, for the belt's
+    /// face to carry (`super::super::run_face`); a dynamic one on another layer is no loose body
+    /// and takes the whole opposite of the belt's force, grip and rolling included. A mutant that
+    /// hides a debris-layer body from [`RubbleQuery::near`], gates on mass, or clamps or drops a
+    /// part of the hull's reaction fails here. FIXTURE DATA: boxes at brick density, a contact on
+    /// the hull pressing 100 N with 8 N grip and 6 N rolling.
     #[test]
     fn a_loose_body_is_the_faces_and_a_hull_takes_the_whole_reaction() {
         let mut app = physics();
         let light = piece_box(&mut app, Vec3::new(0.0, 0.1, 0.0), Vec3::splat(0.2));
         let heavy = piece_box(&mut app, Vec3::new(4.0, 0.5, 0.0), Vec3::new(2.0, 0.8, 1.0));
-        let frozen = piece_box(&mut app, Vec3::new(2.0, 0.1, 0.0), Vec3::splat(0.2));
-        for piece in [light, heavy, frozen] {
+        for piece in [light, heavy] {
             app.world_mut().entity_mut(piece).insert((
                 crate::construction::breakage::piece_layers(),
                 crate::debris::DebrisPiece,
             ));
         }
-        (app.world_mut().entity_mut(frozen)).insert(RigidBody::Static);
         let hull = piece_box(&mut app, Vec3::new(8.0, 0.5, 0.0), Vec3::ONE);
         app.update();
         app.update();
@@ -963,13 +960,12 @@ mod tests {
             .run_system_once(move |rubble: RubbleQuery, bodies: Query<PieceData>| {
                 // Fixture: a box enclosing every body.
                 let near = rubble.near(Vec3::new(4.0, 0.5, 0.0), 6.0);
-                for body in [light, heavy, frozen, hull] {
+                for body in [light, heavy, hull] {
                     assert!(near.contains(&body), "the sampled support misses {body:?}");
                 }
                 let gathered = RubbleBodies::gather(&rubble, &near, &bodies);
                 assert_eq!(gathered.loose_body(light), Some(light));
                 assert_eq!(gathered.loose_body(heavy), Some(heavy));
-                assert_eq!(gathered.loose_body(frozen), None);
                 assert_eq!(gathered.loose_body(hull), None);
                 let at = Vec3::new(8.0, 1.0, 0.0);
                 let contact = BeltContact {

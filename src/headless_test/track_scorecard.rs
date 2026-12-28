@@ -670,11 +670,7 @@ impl Bed {
         self.pieces
             .iter()
             .copied()
-            .filter(|&p| {
-                let world = self.app.world();
-                world.get::<Sleeping>(p).is_none()
-                    && world.get::<crate::debris::freeze::Frozen>(p).is_none()
-            })
+            .filter(|&p| self.app.world().get::<Sleeping>(p).is_none())
             .collect()
     }
 
@@ -2387,11 +2383,27 @@ fn a_resting_tank_wakes_and_falls_when_its_support_changes() {
             .entity_mut(slab)
             .insert(CollisionLayers::new([Layer::Terrain], LayerMask::NONE));
     });
+    // It meets nothing, so it falls through the ground and the tank with it.
+    let freed: Change = ("turns into a body that falls", SLAB.y, |world, slab| {
+        world.entity_mut(slab).insert((
+            RigidBody::Dynamic,
+            CollisionLayers::new([Layer::Terrain], LayerMask::NONE),
+        ));
+    });
     let supports: [(&str, fn(&mut Bed, Vec3, Vec3) -> Entity, &[Change]); 2] = [
         (
             "static",
             Bed::spawn_static,
-            &[goes, disabled, body_disabled, sensor, moves, shrinks, unmet],
+            &[
+                goes,
+                disabled,
+                body_disabled,
+                sensor,
+                moves,
+                shrinks,
+                unmet,
+                freed,
+            ],
         ),
         ("bodyless", Bed::spawn_bodyless, &[moves, shrinks, unmet]),
     ];

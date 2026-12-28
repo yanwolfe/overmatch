@@ -93,7 +93,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "perf"))
-from collapse import client_tank, percentile, ram_parts, read_tick_samples
+from collapse import client_tank, percentile, ram_parts, read_tick_samples, refuse_frozen
 from pile_park import ENDPOINT, local_env, port_free  # noqa: E402
 
 # The owner's mean-tick target as a share of the tick budget (the tick target the hosted server is
@@ -347,9 +347,9 @@ def shuttle_tanks(ticks: list[dict], workload: dict) -> list[dict] | None:
 
 def analyse(text: str, workload: dict) -> dict:
     """The workload's readings from its server's log. Raises `Invalid` where the log does not read
-    as a drive of the workload: no whole observation (`Incomplete`), another recipe, broken tick
-    rows, or, for a shuttle, tick rows without tank rows, a tank never driven, or tanks not one at
-    each spawn pose. `valid` and `invalid` say whether the run measured its workload."""
+    as a drive of the workload: no whole observation (`Incomplete`), another recipe, a server whose
+    counts these readings do not hold (`refuse_frozen`), broken tick rows, or, for a shuttle, tick
+    rows without tank rows, a tank never driven, or tanks not one at each spawn pose. `valid` and `invalid` say whether the run measured its workload."""
     observe_s, wanted = workload["observe_s"], recipe(workload)
     stamped = [(stamp, row) for stamp, row in stats_rows(text) if "loadtest" in row]
     if not stamped:
@@ -361,6 +361,10 @@ def analyse(text: str, workload: dict) -> dict:
     if not running or running[-1]["loadtest"]["elapsed_s"] < observe_s:
         raise Incomplete(f"the recorder reached {running[-1]['loadtest']['elapsed_s'] if running else 0:.1f} s of "
                          f"the {observe_s} s observation")
+    try:
+        refuse_frozen(running)
+    except RuntimeError as error:
+        raise Invalid(str(error)) from error
     try:
         all_ticks, all_sends = read_tick_samples([row["loadtest"] for row in running], None)
     except (RuntimeError, ValueError, KeyError) as error:
@@ -386,8 +390,8 @@ def analyse(text: str, workload: dict) -> dict:
         series.append({
             "at_s": load["elapsed_s"], "tick_hz": row["tick_hz"], "overruns": row["overruns"],
             "cpu_pct": row["cpu_pct"], "clients": row["clients"],
-            "live": row["debris"]["live"], "sleeping": row["debris"]["sleeping"], "frozen": row["debris"]["frozen"],
-            "targets": {t["id"]: {key: t[key] for key in ("falls", "awake", "sleeping", "frozen")}
+            "live": row["debris"]["live"], "sleeping": row["debris"]["sleeping"],
+            "targets": {t["id"]: {key: t[key] for key in ("falls", "awake", "sleeping")}
                         for t in load["targets"]},
             "links": {link["link"]: link["bytes_per_s"] for link in row["send_clients"]},
         })
@@ -446,8 +450,8 @@ def analyse(text: str, workload: dict) -> dict:
         "send_us": summary(sends) if sends else None,
         "cpu_pct": summary([point["cpu_pct"] for point in series]) if series else None,
         "loose": {"peak_awake": max(tick["awake"] for tick in ticks),
-                  "peak": max((p["live"] + p["frozen"] for p in series), default=0),
-                  "end": {key: series[-1][key] for key in ("live", "sleeping", "frozen")} if series else {}},
+                  "peak": max((p["live"] + p["sleeping"] for p in series), default=0),
+                  "end": {key: series[-1][key] for key in ("live", "sleeping")} if series else {}},
         "falls": falls,
         "awake_s": {name: [at[0], at[-1]] if at else None for name, at in active.items()},
         "link_bytes_per_s": {link: {"mean": statistics.fmean(rates), "max": max(rates)}
@@ -511,8 +515,7 @@ def render(result: dict, cores: dict | None = None) -> str:
                      f"; steal {cores['steal_pct']:.2f}")
     loose = result["loose"]
     lines.append(f"loose pieces, MEASURED: peak {loose['peak_awake']} awake in one tick; peak {loose['peak']} "
-                 f"live and frozen at a stats line; at the end {json.dumps(loose['end'])} (live: the bodies the "
-                 "solver holds, the sleeping among them; frozen: static until touched)")
+                 f"live and sleeping at a stats line; at the end {json.dumps(loose['end'])} (live: awake)")
     lines.append(f"chunks fallen per construction at the end: {json.dumps(result['falls'])}; seconds with awake "
                  f"pieces [first, last]: {json.dumps(result['awake_s'])}")
     lines.append("bytes queued per link, kB/s, MEASURED per stats period (mean, max): " +
@@ -597,8 +600,6 @@ def unit_prices(chosen: list[dict]) -> dict:
         "solver_us_per_constraint": sum(sum(x[name] for name in SOLVER) for x in a) / constraints if constraints else None,
         "narrow_us_per_pair": sum(x["narrow_phase_us"] for x in a) / pairs if pairs else None,
         "bound_us_per_standing_point": sum(t["bound_us"] for t in chosen) / standing if standing else None,
-        "freeze_phases_us_per_awake": sum(t["phases_us"]["publication_ecs_us"] + t["phases_us"]["construction_ecs_us"]
-                                         for t in chosen) / awake if awake else None,
         "step_phase_us_per_awake": sum(t["phases_us"]["physics_step_us"] for t in chosen) / awake if awake else None,
     }
 

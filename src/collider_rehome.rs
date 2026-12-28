@@ -11,6 +11,11 @@
 //! Avian removes the pairs and the broad phase remakes them under the new body. A re-insert naming
 //! the same body is left alone. Mechanism, evidence and removal condition:
 //! `upstream/avian-collider-rehome-stale-pair-bodies.md`.
+//!
+//! IT IS ALSO A WAKE. What sleeps on a collider that changes body wakes because its pair went
+//! (`crate::debris`, THE WAKES A SUPPORT OWES). Whoever retires this rule owes that wake another way:
+//! `debris::tests::what_sleeps_on_a_support_falls_however_the_support_goes` fails at "leaves its
+//! root for a falling body".
 
 use avian3d::prelude::{ColliderDisabled, ColliderOf, ContactGraph};
 use bevy::prelude::*;

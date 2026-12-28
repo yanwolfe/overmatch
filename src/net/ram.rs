@@ -648,17 +648,7 @@ impl Hull<'_, '_> {
 pub(super) struct Census<'w, 's> {
     ram: Option<ResMut<'w, Ram>>,
     hull: Hull<'w, 's>,
-    pieces: Query<
-        'w,
-        's,
-        (),
-        (
-            With<Piece>,
-            With<Breakage>,
-            Without<Sleeping>,
-            Without<crate::debris::freeze::Frozen>,
-        ),
-    >,
+    pieces: Query<'w, 's, (), (With<Piece>, With<Breakage>, Without<Sleeping>)>,
     constructions: Query<'w, 's, (Entity, &'static MapInstance, &'static Breakage), With<Body>>,
     poses: Query<'w, 's, (&'static Position, &'static Rotation)>,
     loose: Query<
@@ -795,8 +785,6 @@ impl AvianDiagnostics<'_, '_> {
             parallel_contact_visits: self.visits.parallel,
             // No live dynamic endpoint means zero incidence.
             max_dynamic_manifold_degree: self.degrees.values().copied().max().unwrap_or(0),
-            stationary_non_touching_pairs: c.stationary_non_touching_pairs,
-            stationary_non_touching_queries: c.stationary_non_touching_queries,
             recycled_pairs: c.recycled_count,
             reduction_groups: self.reduction.groups,
             reduction_landing_whole: self.reduction.landing_whole,

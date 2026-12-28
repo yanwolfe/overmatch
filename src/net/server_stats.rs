@@ -73,7 +73,7 @@
 //!   Linux or where the file is unreadable;
 //! - `construction`: unique recorded joint cracks and separations, and original construction
 //!   chunks departed. These are correctness counts, independent of time brackets.
-//! - `debris`: `live`, `sleeping`, `frozen` loose pieces at the line.
+//! - `debris`: `live`, `sleeping` loose pieces at the line.
 //!   The debris stress lever (`net::debris_stress`), while armed, adds `breaches` and `released`.
 //!
 //! RSS and throttle fields are null where the platform gives no reading. A process CPU clock

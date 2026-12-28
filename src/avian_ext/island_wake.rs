@@ -84,7 +84,7 @@ pub(crate) fn link_resting_contacts(
         if !resting {
             return true;
         }
-        let collider = edge.collider1;
+        let (collider, other) = (edge.collider1, edge.body2);
         let linked = islands
             .add_contact(contact, &mut body_islands, &graph)
             .expect("a side in an island links the contact");
@@ -92,7 +92,8 @@ pub(crate) fn link_resting_contacts(
             linked.is_sleeping(),
             "merging resting islands leaves the island resting"
         );
-        graph.sleep_entity_with(collider, |_, _| {}, |edge, _| edge.id == contact);
+        // Every pair of this collider with that body: both rest, so none needs the narrow phase.
+        graph.sleep_entity_with(collider, |_, _| {}, |body| body == other);
         false
     });
 }
