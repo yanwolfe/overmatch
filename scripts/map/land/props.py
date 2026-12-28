@@ -16,6 +16,7 @@ import numpy as np
 
 from .drawing import Bounds, WrongDrawing, road_ends
 from .room import Placed, accidents, apart, covers, open_ground, outline, wider
+from .yards import Plot
 
 
 # Resolution: how often a chord's end is put right along a bending road; each time leaves a hundredth.
@@ -38,6 +39,8 @@ class Fitter:
             [end.nearest for end in road_ends(drawing) if end.off_m < end.other.half_width_m]
         )
         self.placed = []
+        #: What each house beside a street has behind its fence.
+        self.plots = []
 
     def standing(self):
         """What was placed, each followed by what stands beside it."""
@@ -140,21 +143,26 @@ class Fitter:
         for side in (1, -1):
             rng = accidents(self.drawing, "fronts", front.settlement, front.road, side)
             line = Edging(walk, side, front.off_m)
-            along = [metres for metres, _ in self.builder.sides[front.settlement, front.road, side]]
-            for k, metres in enumerate(along):
+            houses = self.builder.sides[front.settlement, front.road, side]
+            along = [metres for metres, _ in houses]
+            for k, (metres, house) in enumerate(houses):
                 # A plot ends half way to the next house.
                 first = max([metres - rules.plot_m, *((along[k - 1] + metres) / 2 for _ in along[:k][:1])])
                 last = min([metres + rules.plot_m, *((metres + one) / 2 for one in along[k + 1 : k + 2])])
                 name = rng.choice(len(names), p=shares)
                 own = np.random.default_rng(rng.integers(1 << 32))
-                if names[name] is not None:
+                if names[name] is None:
+                    way_in = metres + own.choice([-1, 1]) * own.uniform(*rules.beside_m)
+                else:
                     fence = rules.fences[names[name]]
-                    gates += self.fence_plot(fence, line, (first, metres, last), own)
+                    way_in, gated = self.fence_plot(fence, line, (first, metres, last), own)
+                    gates += gated
+                self.plots.append(Plot(house, front.road, side, first, last, line.at(way_in)[:2]))
         return gates
 
     def fence_plot(self, fence, line, plot, rng):
-        """An opening beside the house, and panels from it to both ends of the plot. Returns whether a gate
-        stands in the opening."""
+        """An opening beside the house, and panels from it to both ends of the plot. Returns the metres along
+        the road at which one comes in, and whether a gate stands there."""
         rules = self.drawing.props.fronts
         first, house, last = plot
         aside, before = rng.uniform(*rules.beside_m), rng.random() < 0.5
@@ -171,8 +179,9 @@ class Fitter:
                 continue
             break
         else:
-            # No way in: the fence stops at the house.
+            # No way in but round the nearer end: the fence stops at the house.
             start, end, gate = house, house, None
+            middle = min(first, last, key=lambda one: abs(one - house))
         fewest = 1 if gate else 2
         panels = [
             panel
@@ -181,7 +190,7 @@ class Fitter:
         ]
         gated = bool(gate and panels)
         self.placed += [one, *panels] if gated else panels
-        return gated
+        return middle, gated
 
     def fence_run(self, fence, line, at, to, fewest, rng):
         """Panels one after another from `at` as far as `to`, forward or back. None stands alone: what is

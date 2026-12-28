@@ -13,6 +13,7 @@ from scipy.spatial import cKDTree
 from .drawing import GROUNDS, TEXELS
 from .plane import between, clamp, fade
 from .room import round_props
+from .yards import lay_out
 
 # Resolution, in grid steps: what is evened out before the slope is read, before a place is compared
 # with its hollow, and before a block's one way of ploughing is read off the hill.
@@ -49,13 +50,16 @@ def paint(drawing, grid, ground, standing, sizes):
     bed = clamp(fade(ground.road, rules.pale.bed))
     mud = muddy(rules.mud, grid, ground, slope, hollow, wet, bed)
     props = round_props((grid.x, grid.z), grid.spacing, standing.props, sizes, rules.grass.round_props_m)
-    yard = trodden(drawing, grid, standing.buildings) * (1 - props)
+    yards = lay_out(drawing, grid, standing, sizes)
+    yard = yards.bare * (1 - props)
+    churned = yards.mud * clamp(fade(slope, rules.mud.slope_deg)) * (bed <= 0.5) * ~wet
+    mud = np.maximum(mud, churned)
     pale = np.maximum(np.maximum(bed, yard) * ~wet, bare_slope(rules.pale, grid, ground.road, slope))
     pale = np.minimum(pale, 1 - mud)
     strips = parted(rules.strips, grid, *blocks(rules.strips, grid, ground.heights))
     strips = strips._replace(turf=np.maximum(strips.turf, props))
     grass = grassy(rules, grid, ground, slope, hollow, strips.fallow)
-    grass = np.minimum(grass, 1 - mud - pale)
+    grass = np.minimum(np.maximum(grass, yards.plots), 1 - mud - pale)
     strips = Strips(*(ndimage.zoom(one, TEXELS / len(one), order=0) for one in strips))
     steep = to_picture(slope) > rules.mud.never_over_deg
     near_road = to_picture((ground.road < rules.pale.bed_reach).astype(float)) > 0.5
@@ -107,19 +111,6 @@ def grassy(paint_rules, grid, ground, slope, hollow, unploughed):
     grass = unploughed | meadow | left
     inner, outer = rules.verge
     return (grass | ((ground.road > inner) & (ground.road < outer))).astype(float)
-
-
-def trodden(drawing, grid, buildings):
-    """How far feet and carts have worn the turf away round each building."""
-    rules = drawing.paint.pale
-    ragged = grid.waves(rules.yard_ragged)
-    yard = np.zeros_like(grid.x)
-    for one in buildings:
-        within = drawing.building_kinds[one.kind].yard_m + ragged
-        within -= np.hypot(grid.x - one.x, grid.z - one.z)
-        if drawing.building_kinds[one.kind].yard_m:
-            yard = np.maximum(yard, clamp(within / rules.yard_edge_m))
-    return yard
 
 
 def blocks(rules, grid, heights):

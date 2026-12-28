@@ -57,6 +57,7 @@ Several = Annotated[int, lambda n: n > 1, "a whole number above 1"]
 Blocks = Annotated[int, lambda n: n > 2, "a whole number above 2"]
 Range = Annotated[tuple[float, float], lambda r: r[0] <= r[1], "[least, most], the least first"]
 Fade = Annotated[tuple[float, float], lambda f: f[0] != f[1], "[none, full], not the same"]
+Wears = Annotated[tuple[float, From0], lambda f: f[0] > f[1], "[none, full], the farther first"]
 Gaps = Annotated[tuple[Above0, float], lambda r: r[0] <= r[1], "[least, most], the least first"]
 Spread = Annotated[tuple[Above0, float], lambda r: r[0] < r[1], "[least, most], the lesser first"]
 Grows = Annotated[tuple[Above0, float], lambda r: r[0] < r[1], "[none, full], the lesser first"]
@@ -211,7 +212,8 @@ class Ruts:
 class BuildingKind:
     construction: str
     relief_m: From0
-    yard_m: From0
+    #: Where one stands before each of its doors, in its construction's frame, x and z.
+    doors: list[Point]
 
 
 @dataclass(frozen=True)
@@ -493,8 +495,23 @@ class Pale:
     slope_ragged: Waves
     cutting_within: From0
     cutting_deg: Fade
-    yard_edge_m: Above0
-    yard_ragged: Waves
+
+
+@dataclass(frozen=True)
+class Yards:
+    behind_m: From0
+    round_m: From0
+    border: Waves
+    to_road_m: From0
+    to_next_m: From0
+    goes_to: list[str]
+    way_m: Wears
+    way_ragged: Waves
+    thin: Share
+    thin_m: Wears
+    thin_ragged: Waves
+    mud_m: Wears
+    mud_ragged: Waves
 
 
 @dataclass(frozen=True)
@@ -520,6 +537,7 @@ class Paint:
     strips: Strips
     grass: Grass
     pale: Pale
+    yards: Yards
     mud: Mud
 
 
@@ -931,8 +949,12 @@ def check_names(drawing):
             known(other, drawing.prop_kinds, f"prop_kinds.{name}", "prop kinds")
             rest = drawing.prop_kinds[other].beside
             need(not rest, f"prop_kinds.{other}", f"stands beside {name!r} and has {rest} beside it", "empty it")
+    for name, kind in drawing.building_kinds.items():
+        need(kind.doors, f"building_kinds.{name}.doors", "is empty", "write where one stands before its door")
     for one in drawing.props.by_hand:
         known(one.kind, drawing.prop_kinds, "props.by_hand", "prop kinds")
+    for kind in drawing.paint.yards.goes_to:
+        known(kind, drawing.prop_kinds, "paint.yards.goes_to", "prop kinds")
     for line in drawing.props.line:
         entry = f'props.line "{line.name}"'
         for kind in (*line.kinds, line.braced):

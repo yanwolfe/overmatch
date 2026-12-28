@@ -457,13 +457,13 @@ kpa = 255
 construction = "house_1"
 # The ground may differ by this much between its corners before it is levelled.
 relief_m = 1.1
-# Around it the grass is trodden away to this distance; 0 for none.
-yard_m = 11
+# Where one stands before each door, a step from its wall, [x, z] in the construction's own frame.
+doors = [[3, 0]]
 
 [building_kinds.hall]
 construction = "hall_1"
 relief_m = 2.6
-yard_m = 0
+doors = [[0, 9], [0, -9]]
 
 # A prop stands on the land as it is, where the ground under all of it lies between the two heights `relief_m`
 # over the ground at its origin. A leg may run into a rising bank; it may not hang over a falling one. What
@@ -908,9 +908,31 @@ slope_ragged = { over_m = 7, by = 0.5, seed = 63 }
 cutting_within = 4
 cutting_deg = [10, 14]
 
-# The trodden yard round a building: from its kind's `yard_m` inward, over this many metres.
-yard_edge_m = 2.5
-yard_ragged = { over_m = 6, by = 2, seed = 71 }
+# What people make of the ground round their houses.
+[paint.yards]
+# A house's plot is turf, which no plough comes to: beside a street from the road to `behind_m` past the
+# house, and as far along it as its fence; round a house drawn by hand, `round_m` from its walls. `border`
+# is how far a spade strays.
+behind_m = 9
+round_m = 10
+border = { over_m = 5, by = 0.4, seed = 71 }
+# Its ways are worn bare: from the road through the opening of the fence to the door, along the wall that the door
+# is in, and from the door to the nearest of the props that people go to. A house drawn by hand has one to the
+# road and one to the next such house, where they are no farther off than this.
+to_road_m = 45
+to_next_m = 45
+goes_to = ["well_curb"]
+# How far to a side of its middle a way is bare, and where the turf begins, `ragged` by so much of a share.
+way_m = [2.4, 0.6]
+way_ragged = { over_m = 2.4, by = 0.3, seed = 72 }
+# From the ways out to this distance the turf is thin: bare in patches, `thin` of it on the mean beside a way.
+thin = 0.35
+thin_m = [10, 1]
+thin_ragged = { over_m = 1.8, by = 0.5, seed = 73 }
+# Where every way passes, at the opening, the doors and the well, the way itself is mud, to this distance
+# along it.
+mud_m = [5, 1.2]
+mud_ragged = { over_m = 2, by = 0.45, seed = 74 }
 
 [paint.mud]
 # Round the water, never farther than `water_reach_m`.
@@ -967,7 +989,7 @@ short_from = 3.5
 # thickest, and wider round the yards.
 [straw.trodden]
 from_road_m = [1.2, 0]
-from_yard_m = [16, 4]
+from_yard_m = [7, 1]
 ragged = { over_m = 2.5, by = 0.3, seed = 80 }
 
 # The strip of old grass along bare earth. Never a row: its width wanders, never under the spot and a half

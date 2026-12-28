@@ -19,6 +19,7 @@ from .drawing import WrongDrawing, spot
 from .plane import smooth
 from .props import Fitter
 from .room import Placed, accidents, apart, open_ground, outline, wider
+from .yards import Plot
 
 # Resolution: a yard looks for room on circles this far apart, at angles this far apart (radians).
 YARD_RINGS_M, YARD_ANGLES = 3, 0.7
@@ -37,6 +38,8 @@ class Standing(NamedTuple):
     heights: np.ndarray
     buildings: list[Placed]
     props: list[Placed]
+    #: Those of the houses beside a street, street by street and side by side.
+    plots: list[Plot]
     trees: list[Placed]
     #: [x, z] each.
     starts: list[list[float]]
@@ -55,7 +58,8 @@ def place(drawing, grid, ground, sizes):
     buildings = [rounded(one, 4) for one in builder.placed]
     props = [rounded(one, 4) for one in fitter.standing()]
     trees = [rounded(one, 3) for one in planter.placed]
-    return Standing(builder.heights, buildings, props, trees, starts)
+    plots = [one._replace(house=rounded(one.house, 4)) for one in fitter.plots]
+    return Standing(builder.heights, buildings, props, plots, trees, starts)
 
 
 def rounded(one, yaw_digits):
