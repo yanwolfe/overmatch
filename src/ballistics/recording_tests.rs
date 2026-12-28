@@ -4178,6 +4178,32 @@ fn a_round_meets_a_moving_part_on_its_own_path() {
     }
 }
 
+/// The game's damage model, its visual layer: a mark lies where the round met the part, to a
+/// centimetre, whether the tank stands, drives across the line of fire or turns its turret. The
+/// player reads their own hit off it. Mutants: the contact read against the part's pose as the step
+/// left it (DERIVED: 0.23 m off for the drive), or against its hull's alone, which only the turn
+/// shows.
+#[test]
+fn a_mark_lies_where_the_round_met_a_moving_part() {
+    for (case, drive, turn) in MOVES {
+        let mut app = recording_world(false);
+        crate::hull_marks::plugin(&mut app);
+        let (root, _) = meet_a_moving_plate(&mut app, drive, turn);
+        let marks: Vec<_> = app
+            .world()
+            .get::<crate::hull_marks::HullMarks>(root)
+            .unwrap()
+            .iter()
+            .map(|(_, mark)| (mark.at(), mark.normal()))
+            .collect();
+        let [(at, normal)] = marks[..] else {
+            panic!("{case}: the round leaves one mark: {marks:?}");
+        };
+        assert!(at.distance(MET) < 0.01, "{case}: {at} against {MET}");
+        assert!(normal.angle_between(Vec3::Z) < 0.01, "{case}: {normal}");
+    }
+}
+
 /// The game's damage model: an instant contact burst reaches the moving face's world position.
 /// The mounted burst-mark and fragment-field consumers use the carrier-corrected tip position
 /// and the authored filler setback. Environment delivery is not mounted. Fixture speeds include

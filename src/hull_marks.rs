@@ -27,14 +27,13 @@ pub(crate) mod demo;
 
 use std::collections::VecDeque;
 
-use avian3d::prelude::{Position, Rotation};
 use bevy::ecs::query::QueryEntityError;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::ballistics::{ShellStrike, Verdict};
-use crate::tank::{SimParts, rig_world_pose};
+use crate::tank::SimParts;
 
 /// Resolution: bound per-vehicle record storage and decal work to the owner's about-50 budget.
 pub(crate) const MARK_CAP: usize = 50;
@@ -353,15 +352,14 @@ pub(crate) fn parts_in_index_order(parts: &SimParts) -> Vec<Entity> {
 }
 
 /// Everything the authority reads to turn a [`ShellStrike`] into a [`HullMark`]: the part the
-/// struck volume belongs to, and that part's tick-truth pose. Read-only on every simulation
+/// struck volume belongs to, and the volume's fixed place in it. Read-only on every simulation
 /// component.
 #[derive(SystemParam)]
 pub(crate) struct MarkBuilder<'w, 's> {
     parents: Query<'w, 's, &'static ChildOf>,
     locals: Query<'w, 's, &'static Transform>,
     names: Query<'w, 's, &'static Name>,
-    roots:
-        Query<'w, 's, (&'static SimParts, &'static Position, &'static Rotation), With<HullMarks>>,
+    roots: Query<'w, 's, &'static SimParts, With<HullMarks>>,
 }
 
 impl MarkBuilder<'_, '_> {
@@ -373,48 +371,46 @@ impl MarkBuilder<'_, '_> {
         let kind = MarkKind::of(strike.verdict)?;
         let struck = strike.struck?; // The environment keeps no hull record.
         let root = struck.tank;
-        let (parts, position, rotation) = match self.roots.get(root) {
-            Ok(root) => root,
+        let parts = match self.roots.get(root) {
+            Ok(parts) => parts,
             Err(QueryEntityError::NotSpawned(_)) => return None, // Its record went with it.
             Err(error) => {
-                panic!("a tank root is spawned with its parts, its pose and its HullMarks: {error}")
+                panic!("a tank root is spawned with its parts and its HullMarks: {error}")
             }
         };
         let mut current = struck.volume;
+        let mut in_part = Transform::IDENTITY;
         let mut marked_part = None;
         while current != root {
-            if marked_part.is_none()
-                && let Ok(name) = self.names.get(current)
-                && parts.0.get(name.as_str()) == Some(&current)
-            {
-                marked_part = Some((current, name));
-            }
             let Ok(parent) = self.parents.get(current) else {
                 return None; // A thrown-clear part no longer belongs to the recorded hull's chain.
             };
+            if marked_part.is_none() {
+                if let Ok(name) = self.names.get(current)
+                    && parts.0.get(name.as_str()) == Some(&current)
+                {
+                    marked_part = Some(name);
+                } else {
+                    in_part = *self
+                        .locals
+                        .get(current)
+                        .expect("every node of a spawned tank has its local pose")
+                        * in_part;
+                }
+            }
             current = parent.parent();
         }
-        let (part, name) = marked_part
+        let name = marked_part
             .expect("every struck volume under a tank belongs to its spawn-built part table");
         let index = part_index(parts, name.as_str())
             .expect("the part exists and the bake bounds the table to the mark wire's index");
-        let (origin, turn) = rig_world_pose(
-            part,
-            root,
-            position.0,
-            rotation.0,
-            &self.parents,
-            &self.locals,
-        )
-        .expect("the verified ancestry has every spawn-time local pose");
-        let to_part = turn.inverse();
         let mark = HullMark::pack(
             kind,
             index,
             MarkFace {
-                at: to_part * (strike.at - origin),
-                along: to_part * strike.incoming,
-                normal: to_part * strike.normal,
+                at: in_part.transform_point(struck.contact.at),
+                along: in_part.rotation * struck.contact.incoming,
+                normal: in_part.rotation * struck.contact.normal,
             },
             strike.contact_caliber,
             seed(strike),
@@ -460,10 +456,14 @@ fn record(strike: On<ShellStrike>, builder: MarkBuilder, mut records: Query<&mut
 pub(crate) mod tests {
     use std::collections::HashMap;
 
+    use avian3d::prelude::{Position, Rotation};
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
-    use crate::{CombatantId, ShotId, ballistics::StruckVolume};
+    use crate::{
+        CombatantId, ShotId,
+        ballistics::{StruckFace, StruckVolume},
+    };
 
     /// The game's damage-model view refuses a missing provenance, nonfinite or shrinking
     /// grazing clamp before play. The law and record both rely on a finite ratio at least one.
@@ -529,17 +529,13 @@ pub(crate) mod tests {
         pub(crate) collider: Entity,
     }
 
-    /// Fixture data: the root's pose and the turret's turn, arbitrary and non-trivial so a frame
-    /// mistake moves the answer.
-    const ROOT_AT: Vec3 = Vec3::new(14.0, 2.0, -9.0);
-    const ROOT_YAW: f32 = 0.7;
-
-    /// Spawn the fixture into `world`.
+    /// Spawn the fixture into `world`. Its poses are arbitrary and non-trivial, so a frame mistake
+    /// moves the answer.
     pub(crate) fn fixture_in(world: &mut World) -> Fixture {
         let root = world
             .spawn((
-                Position(ROOT_AT),
-                Rotation(Quat::from_rotation_y(ROOT_YAW)),
+                Position(Vec3::new(14.0, 2.0, -9.0)),
+                Rotation(Quat::from_rotation_y(0.7)),
                 HullMarks::default(),
             ))
             .id();
@@ -558,7 +554,12 @@ pub(crate) mod tests {
             ))
             .id();
         // A mixed-substance node hands the volume role to each substance's collider.
-        let collider = world.spawn((Transform::IDENTITY, ChildOf(plate))).id();
+        let collider = world
+            .spawn((
+                Transform::from_xyz(0.02, 0.0, 0.01).with_rotation(Quat::from_rotation_z(0.3)),
+                ChildOf(plate),
+            ))
+            .id();
         let hull = world
             .spawn((Name::new("Hull"), Transform::IDENTITY, ChildOf(root)))
             .id();
@@ -577,25 +578,26 @@ pub(crate) mod tests {
     }
 
     impl Fixture {
-        /// The volume a round meets on the plate, as its strike names it.
-        pub(crate) fn struck(&self) -> StruckVolume {
+        /// The volume a round meets on the plate, `at` in the volume's frame, as its strike names it.
+        pub(crate) fn struck(&self, at: Vec3) -> StruckVolume {
             StruckVolume {
                 tank: self.root,
                 volume: self.collider,
+                contact: contact(at),
             }
         }
     }
 
-    /// The plate's world pose, composed by hand from the fixture's transforms.
-    pub(crate) fn plate_in_world(world: &World, fixture: &Fixture) -> Transform {
-        let root =
-            Transform::from_translation(ROOT_AT).with_rotation(Quat::from_rotation_y(ROOT_YAW));
-        let turret = *world.get::<Transform>(fixture.turret).unwrap();
-        let plate = *world.get::<Transform>(fixture.plate).unwrap();
-        root.mul_transform(turret).mul_transform(plate)
+    /// An oblique contact at `at`, in the struck volume's frame.
+    pub(crate) fn contact(at: Vec3) -> StruckFace {
+        StruckFace {
+            at,
+            normal: Vec3::new(0.2, 0.1, -1.0).normalize(),
+            incoming: Vec3::new(0.5, -0.2, 0.84).normalize(),
+        }
     }
 
-    pub(crate) fn strike(struck: Option<StruckVolume>, at: Vec3, verdict: Verdict) -> ShellStrike {
+    pub(crate) fn strike(struck: Option<StruckVolume>, verdict: Verdict) -> ShellStrike {
         ShellStrike {
             feedback: crate::substances::SurfaceFeedback::fixture(),
             shot: ShotId {
@@ -605,9 +607,7 @@ pub(crate) mod tests {
             },
             sequence: 0,
             struck,
-            at,
-            normal: Vec3::new(0.2, 0.1, -1.0).normalize(),
-            incoming: Vec3::new(0.5, -0.2, 0.84).normalize(),
+            at: Vec3::ZERO, // No mark reads the world point.
             caliber: 0.088,
             contact_caliber: 0.088,
             verdict,
@@ -708,21 +708,16 @@ pub(crate) mod tests {
         assert!(record.iter().any(|(_, mark)| mark.caliber() == 0.0079));
     }
 
-    /// A strike is recorded where it struck in the struck PART's frame, whatever the root's and
-    /// the turret's poses: the mark then rides the part it was made on. Read through the plate's
-    /// collider child, as the walk names a mixed-substance volume. A mutant that records the world
-    /// point, or the root's frame, leaves turret marks behind when the turret turns.
+    /// A strike's contact in the struck volume's frame is recorded in the frame of the PART the
+    /// volume belongs to: the mark then rides the part it was made on. Read through the plate's
+    /// collider child, as the walk names a mixed-substance volume. Mutant: the contact recorded as
+    /// given, or carried on past the plate into the turret's frame.
     #[test]
     fn a_strike_is_recorded_in_the_struck_parts_frame() {
         let mut world = World::new();
         let fixture = fixture_in(&mut world);
-        let plate_world = plate_in_world(&world, &fixture);
-        let local = Vec3::new(0.12, -0.05, -0.08);
-        let mut hit = strike(
-            Some(fixture.struck()),
-            plate_world.transform_point(local),
-            Verdict::Through,
-        );
+        let struck = fixture.struck(Vec3::new(0.12, -0.05, -0.08));
+        let mut hit = strike(Some(struck), Verdict::Through);
         hit.feedback = crate::substances::SurfaceFeedback {
             exposed: [90, 40, 20],
             metallic: 0,
@@ -744,14 +739,16 @@ pub(crate) mod tests {
         assert_eq!(mark.kind, MarkKind::Hole);
         let parts = world.get::<SimParts>(root).unwrap();
         assert_eq!(Some(mark.part), part_index(parts, "Turret_Front"));
+        let held = *world.get::<Transform>(fixture.collider).unwrap();
+        let expected = held.transform_point(struck.contact.at);
         assert!(
-            mark.at().distance(local) < 0.001,
-            "{:?} vs {local:?}",
+            mark.at().distance(expected) < 0.001,
+            "{:?} vs {expected:?}",
             mark.at()
         );
-        let to_plate = plate_world.rotation.inverse();
-        assert!(mark.normal().angle_between(to_plate * hit.normal) < 0.01);
-        assert!(mark.along().angle_between(to_plate * hit.incoming) < 0.01);
+        let turn = held.rotation;
+        assert!(mark.normal().angle_between(turn * struck.contact.normal) < 0.01);
+        assert!(mark.along().angle_between(turn * struck.contact.incoming) < 0.01);
         assert_eq!(mark.caliber(), 0.088);
     }
 
@@ -770,7 +767,6 @@ pub(crate) mod tests {
         ] {
             let mut world = World::new();
             let fixture = fixture_in(&mut world);
-            let plate_world = plate_in_world(&world, &fixture);
             let core = crate::ballistics::RoundBody {
                 mass: 1.93,
                 caliber: CORE,
@@ -787,8 +783,7 @@ pub(crate) mod tests {
                 hit.caliber, FLYING,
                 "the event remembers the flying body at contact"
             );
-            hit.struck = Some(fixture.struck());
-            hit.at = plate_world.transform_point(Vec3::ZERO);
+            hit.struck = Some(fixture.struck(Vec3::ZERO));
             let (_, mark) = world
                 .run_system_once(move |builder: MarkBuilder| builder.mark(&hit))
                 .unwrap()
@@ -804,11 +799,10 @@ pub(crate) mod tests {
         let mut app = App::new();
         app.add_plugins(plugin);
         let fixture = fixture_in(app.world_mut());
-        let at = plate_in_world(app.world(), &fixture).transform_point(Vec3::ZERO);
         // Fixture data: three positive sizes, each preserved without a threshold.
         for caliber in [0.0079, 0.019, 0.020] {
             for verdict in [Verdict::Ricochet, Verdict::Stopped, Verdict::Through] {
-                let mut hit = strike(Some(fixture.struck()), at, verdict);
+                let mut hit = strike(Some(fixture.struck(Vec3::ZERO)), verdict);
                 hit.caliber = caliber;
                 hit.contact_caliber = caliber;
                 app.world_mut().trigger(hit);

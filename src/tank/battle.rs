@@ -1254,11 +1254,16 @@ mod ownership_tests {
             (None, Vec3::ZERO),
             (Some(left), Vec3::ZERO),
         ] {
-            app.world_mut().trigger(crate::hull_marks::tests::strike(
-                tank.map(|tank| crate::ballistics::StruckVolume { tank, volume: tank }),
+            let struck = tank.map(|tank| crate::ballistics::StruckVolume {
+                tank,
+                volume: tank,
+                contact: crate::hull_marks::tests::contact(Vec3::ZERO),
+            });
+            let stopped = crate::ballistics::Verdict::Stopped;
+            app.world_mut().trigger(ShellStrike {
                 at,
-                crate::ballistics::Verdict::Stopped,
-            ));
+                ..crate::hull_marks::tests::strike(struck, stopped)
+            });
         }
         let tally = app.world().resource::<Tally>();
         assert_eq!((tally.on_tanks, tally.elsewhere), (1, 2));

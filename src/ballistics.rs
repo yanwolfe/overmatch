@@ -1038,13 +1038,9 @@ pub(crate) struct ShellStrike {
     pub sequence: u32,
     /// The tank whose face it is; `None` for any other matter.
     pub struck: Option<StruckVolume>,
-    /// Where the round met the face (WORLD): a bounce's contact point, a terminal's entrance — the
-    /// face, never an embed point inside the material.
+    /// Where the round met the face (WORLD, as it met it): a bounce's contact point, a terminal's
+    /// entrance — the face, never an embed point inside the material.
     pub at: Vec3,
-    /// The struck face's outward normal (WORLD).
-    pub normal: Vec3,
-    /// The round's direction of travel as it met the face (WORLD, unit).
-    pub incoming: Vec3,
     /// The incoming flying body's calibre (m), retained for the scripted battle's strike log.
     pub caliber: f32,
     /// The calibre (m) of what marked the face ([`face_contact_caliber`]): the hull mark's
@@ -1063,6 +1059,31 @@ pub(crate) struct ShellStrike {
 pub(crate) struct StruckVolume {
     pub tank: Entity,
     pub volume: Entity,
+    /// The contact in the volume's frame as the round met it: a moving tank carries the volume on
+    /// before anything reads the strike.
+    pub contact: StruckFace,
+}
+
+/// The game's damage model: where and how a round met a face.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StruckFace {
+    pub at: Vec3,
+    /// The face's outward normal.
+    pub normal: Vec3,
+    /// The round's direction of travel against the face, unit.
+    pub incoming: Vec3,
+}
+
+impl StruckFace {
+    /// This contact, given in the WORLD, in a frame posed there at `position`, `rotation`.
+    pub(crate) fn seen_from(self, position: Vec3, rotation: Quat) -> Self {
+        let turn = rotation.inverse();
+        Self {
+            at: turn * (self.at - position),
+            normal: turn * self.normal,
+            incoming: turn * self.incoming,
+        }
+    }
 }
 
 /// Authority-only report that a keyed shot first took a shown HP point from a tank's pool
@@ -2282,6 +2303,44 @@ impl ProjectileMarchWorld<'_, '_> {
                 self.frame_pose(set, frame, SetClock::Live) * held.pose
             }
             Err(_) => self.live_pose(entity),
+        }
+    }
+
+    /// The game's damage model: `tank`'s armour volume `volume`, struck at `face` (WORLD) at this
+    /// world's moment.
+    fn struck_volume(&self, tank: Entity, volume: Entity, face: StruckFace) -> StruckVolume {
+        let pose = self.volume_pose(tank, volume);
+        StruckVolume {
+            tank,
+            volume,
+            contact: face.seen_from(pose.position, pose.rotation),
+        }
+    }
+
+    /// The pose of `tank`'s armour volume `volume` at this world's moment. A volume is a node or
+    /// one primitive of it, no collider and often no part itself: it rides the nearest frame at or
+    /// above it, and nothing between the two moves ([`armour_set`]).
+    fn volume_pose(&self, tank: Entity, volume: Entity) -> motion::Pose {
+        let Ok(set) = self.sets.get(tank) else {
+            return self.placed(volume); // A fixture's bare owner: its volumes are colliders.
+        };
+        let mut node = volume;
+        let mut in_frame = motion::Pose::IDENTITY;
+        loop {
+            if let Some(frame) = set.frames().iter().position(|frame| frame.node == node) {
+                return self.frame_pose(set, frame, self.set_clock()) * in_frame;
+            }
+            let (local, parent) = self
+                .locals
+                .get(node)
+                .ok()
+                .zip(self.parents.get(node).ok())
+                .expect("game's damage model: a tank's volume hangs under its root, node by node");
+            in_frame = motion::Pose {
+                position: local.translation,
+                rotation: local.rotation,
+            } * in_frame;
+            node = parent.parent();
         }
     }
 

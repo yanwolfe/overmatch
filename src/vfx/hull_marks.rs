@@ -369,7 +369,7 @@ mod tests {
     use super::*;
     use crate::ballistics::{ComponentHealth, Verdict};
     use crate::hull_marks::MARK_CAP;
-    use crate::hull_marks::tests::{Fixture, fixture_in, numbered, plate_in_world, strike};
+    use crate::hull_marks::tests::{Fixture, fixture_in, numbered, strike};
 
     /// A nonmetal mark must not expose metallic grey. Both responses share their shape maps, but
     /// the resolved surface controls the colour and metallic factor a late joiner will see.
@@ -516,14 +516,13 @@ mod tests {
         let mut app = view_app();
         app.add_plugins(crate::hull_marks::plugin);
         let fixture = fixture_in(app.world_mut());
-        let struck = fixture.struck();
+        let struck = fixture.struck(Vec3::new(0.1, 0.0, -0.05));
         let Fixture {
             root,
             turret,
             plate,
             ..
         } = fixture;
-        let at = plate_in_world(app.world(), &fixture).transform_point(Vec3::new(0.1, 0.0, -0.05));
         let world = app.world_mut();
         world.entity_mut(plate).insert(ComponentHealth::full(30));
         let sims: Vec<Entity> = world
@@ -569,7 +568,7 @@ mod tests {
         };
         let before = (ticks(world), children(world));
         for verdict in [Verdict::Ricochet, Verdict::Stopped, Verdict::Through] {
-            world.trigger(strike(Some(struck), at, verdict));
+            world.trigger(strike(Some(struck), verdict));
         }
         app.update();
         app.update();

@@ -2783,6 +2783,7 @@ pub(super) fn volume_table(
 
 fn apply_bounce(
     bounce: &Bounce,
+    struck: Option<StruckVolume>,
     shell: &mut MarchingShell,
     terminal_emitted: &mut bool,
     commands: &mut Commands,
@@ -2853,13 +2854,8 @@ fn apply_bounce(
             feedback: bounce.feedback,
             shot: shot.0,
             sequence: (shell.marks.log.len() - 1) as u32,
-            struck: bounce.owner.map(|tank| StruckVolume {
-                tank,
-                volume: bounce.struck,
-            }),
+            struck,
             at: bounce.position,
-            normal: bounce.normal,
-            incoming: Vec3::from(bounce.incoming),
             caliber: shell.projectile.caliber(),
             contact_caliber: super::face_contact_caliber(
                 verdict,
@@ -2876,6 +2872,7 @@ fn apply_bounce(
 /// the struck turret off its tank.
 fn strike_bite(
     bite: &Bite,
+    struck: Option<StruckVolume>,
     flying_caliber: f32,
     mark: usize,
     shell: &MarchingShell,
@@ -2889,13 +2886,8 @@ fn strike_bite(
         feedback: bite.feedback,
         shot: shot.0,
         sequence: mark as u32,
-        struck: bite.owner.map(|tank| StruckVolume {
-            tank,
-            volume: bite.struck,
-        }),
+        struck,
         at: bite.entrance,
-        normal: bite.normal,
-        incoming: Vec3::from(bite.incoming),
         caliber: flying_caliber,
         contact_caliber: super::face_contact_caliber(
             verdict,
