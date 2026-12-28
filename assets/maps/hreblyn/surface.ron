@@ -74,7 +74,13 @@
         (
             pack: "dirt_floor",
             authored_m: (2.07, Measured("Poly Haven dirt_floor `dimensions: [2069.9997, 2069.9997]` mm, api.polyhaven.com/info/dirt_floor")),
-            scan: (AsTaken, Measured("a wave as long as the repeat is 0.2 % of the mean of its albedo: no rows to see")),
+            scan: (
+                Evened(
+                    over_m: (0.08, Taste("ground scan evened: metres, the stones and prints of the earth are finer and stay")),
+                    within: (0.0, Taste("ground scan evened: wholly, for its strongest wave is 1 % of its albedo anyway")),
+                ),
+                Taste("ground scan: evened for its relief, whose widest waves lie in ripples over a bare bank in low sun"),
+            ),
             occlusion: (0.902, Measured("the mean of the red of the scan's `arm` picture, its ambient occlusion")),
             ground: "loess",
             albedo: ((0.165, 0.128, 0.086), Taste("ground colour: pale loess")),
