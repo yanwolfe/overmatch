@@ -128,6 +128,7 @@ pub(super) fn spawn(mut commands: Commands, fonts: Res<UiFonts>) {
     commands
         .spawn((
             FlowScoped(Flow::Lobby),
+            garage::BareRoom,
             Node {
                 width: FILL_PARENT,
                 height: FILL_PARENT,
@@ -138,7 +139,9 @@ pub(super) fn spawn(mut commands: Commands, fonts: Res<UiFonts>) {
         .observe(garage::drag)
         .with_children(|screen| {
             spawn_upper(screen, &fonts);
+            garage::spawn_switch(screen, &fonts);
             spawn_strip(screen, &fonts);
+            garage::spawn_label(screen, &fonts);
         });
 }
 

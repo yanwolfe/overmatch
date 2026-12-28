@@ -11,7 +11,7 @@ use std::path::Path;
 use bevy::math::{Affine3A, Vec3};
 use serde_json::json;
 
-use super::folders::{LIVERY, SHEET};
+use super::folders::{LIVERY, SHEET, WORDS};
 use super::{FOLDER, Kind, Kinds, folder_file};
 use crate::bake::{Finding, Subject, registry_at};
 use crate::geometry_lod::certificate::{self, Certificate, sha256};
@@ -21,8 +21,8 @@ use crate::track::link_view::worn_by;
 use crate::track::resting;
 use crate::track::side::Side;
 
-/// Every year of the tank whose sheet is `sheet`, as one JSON document. Its livery, its sim model and
-/// its certificate stand beside the sheet; `registry` is as [`crate::verify_asset`] takes it.
+/// Every year of the tank whose sheet is `sheet`, as one JSON document. Its livery, its words, its sim
+/// model and its certificate stand beside the sheet; `registry` is as [`crate::verify_asset`] takes it.
 ///
 /// ```json
 /// {"1944": {"ground_y": -0.01, "turret": "Turret_Yaw", "undrawn": ["Hull_Collider"],
@@ -49,8 +49,9 @@ pub fn stances(sheet: &Path, registry: Option<&Path>) -> Result<String, Vec<Find
         std::fs::read_to_string(&file)
             .map_err(|error| refused(format!("{}: {error}", file.display())))
     };
-    let (sheet, livery) = (text(SHEET)?, text(LIVERY)?);
-    let years = Kinds::read(root, tank, [&sheet, &livery], 0, &registry_at(registry)?)?;
+    let texts = [text(SHEET)?, text(LIVERY)?, text(WORDS)?];
+    let texts = texts.each_ref().map(String::as_str);
+    let years = Kinds::read(root, tank, texts, 0, &registry_at(registry)?)?;
     let certificate = certificate::load(root, tank);
     let years: serde_json::Map<_, _> = (years.iter())
         .map(|kind| (kind.id().year.to_string(), stance(kind, &certificate)))
