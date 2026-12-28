@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 const FILE: &str = "assets/vfx/presentation.ron";
 const DATA: &str = include_str!("../../assets/vfx/presentation.ron");
 
-trait Finite {
+pub(super) trait Finite {
     fn finite(&self) -> bool;
 }
 impl Finite for f32 {

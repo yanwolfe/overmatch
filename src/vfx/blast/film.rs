@@ -8,6 +8,7 @@ use std::path::Path;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageLoaderSettings;
 use bevy::prelude::*;
+use bevy::render::RenderApp;
 use bevy::render::extract_resource::ExtractResource;
 use serde::Deserialize;
 
@@ -68,9 +69,10 @@ impl Film {
         if !frames.windows(2).all(|two| two[0].at_s < two[1].at_s) {
             return Err("frames: not in the order of time".into());
         }
-        let sizes = (frames.iter().map(|frame| frame.grown)).chain(film.size_m.to_array());
-        let values = sizes.chain([film.thickest, film.brightest]);
-        if !{ values }.all(|value| value.is_finite() && value > 0.0) {
+        let mut values = (frames.iter().map(|frame| frame.grown))
+            .chain(film.size_m.to_array())
+            .chain([film.thickest, film.brightest]);
+        if !values.all(|value| value.is_finite() && value > 0.0) {
             return Err("a size or a full value is not a positive number".into());
         }
         Ok(film)
@@ -103,6 +105,7 @@ impl Film {
 
 /// The film's pictures, on their way to the graphics card.
 #[derive(Resource, Clone, ExtractResource)]
+#[extract_app(RenderApp)]
 pub(super) struct Pictures {
     pub(super) thickness: Handle<Image>,
     pub(super) glow: Handle<Image>,
@@ -117,7 +120,7 @@ impl Pictures {
     pub(super) fn load(assets: &AssetServer, required: &mut PresentationLoads) -> Self {
         let mut load = |name: &str| {
             let path = format!("{FOLDER}/{name}.ktx2");
-            let picture = assets
+            let picture: Handle<Image> = assets
                 .load_builder()
                 .with_settings(|settings: &mut ImageLoaderSettings| {
                     settings.is_srgb = false;

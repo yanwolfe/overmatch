@@ -343,8 +343,8 @@ impl TryFrom<ImpactInput> for Impact {
 
     fn try_from(input: ImpactInput) -> Result<Self, Self::Error> {
         let round = crate::tank::WeaponRound::resolve(&input.round).map_err(ImpactError::Round)?;
-        let along = Dir3::new(input.along.unwrap_or(Vec3::NEG_Y))
-            .map_err(|_| ImpactError::Along(input.along.unwrap_or_default()))?;
+        let along = input.along.unwrap_or(Vec3::NEG_Y);
+        let along = Dir3::new(along).map_err(|_| ImpactError::Along(along))?;
         let style = round.round.impact_style();
         let blast_j = (round.round.burst)
             .filter(|burst| matches!(burst.trigger, crate::rounds::fuze::Trigger::Impact { .. }))
@@ -1552,6 +1552,7 @@ mod tests {
                 round: round.into(),
                 surface,
                 at: 0.0,
+                along: None,
             })
             .map(|cue| (cue.style, cue.surface))
         };

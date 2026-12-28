@@ -481,9 +481,7 @@ pub fn run() -> AppExit {
         // bevy_image 0.20.1 panics transcoding mipped UASTC KTX2 under `CompressedImageFormats::NONE`,
         // then required-view loading aborts (MEASURED with a packaged client). `headless_test`
         // owns the mechanism and retirement tripwire for this shared GPU-less workaround.
-        app.insert_resource(bevy::image::CompressedImageFormatSupport(
-            bevy::image::CompressedImageFormats::ASTC_LDR,
-        ));
+        app.insert_resource(crate::GPU_LESS_FORMATS);
     } else {
         // `load_at_boot` inserts settings and the boot report before window construction.
         let settings = crate::settings::load_at_boot(&mut app);

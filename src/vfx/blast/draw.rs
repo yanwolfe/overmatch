@@ -29,15 +29,16 @@ use bevy::render::render_resource::binding_types::{
     sampler, storage_buffer_read_only, texture_2d, texture_3d, texture_depth_2d,
     texture_depth_2d_multisampled, uniform_buffer,
 };
+use bevy::render::render_resource::encase::internal::WriteInto;
 use bevy::render::render_resource::{
     AddressMode, BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
     BlendState, CachedRenderPipelineId, ColorTargetState, ColorWrites, CompareFunction,
     DepthBiasState, DepthStencilState, DynamicUniformBuffer, Face, FilterMode, FragmentState,
     LoadOp, MipmapFilterMode, MultisampleState, Operations, PipelineCache, PrimitiveState,
-    PrimitiveTopology, RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor,
-    Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages, ShaderType,
-    SpecializedRenderPipeline, SpecializedRenderPipelines, StencilState, StorageBuffer, StoreOp,
-    TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
+    PrimitiveTopology, RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline,
+    RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages,
+    ShaderType, SpecializedRenderPipeline, SpecializedRenderPipelines, StencilState, StorageBuffer,
+    StoreOp, TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
     TextureView, UniformBuffer, VertexState,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
@@ -46,7 +47,7 @@ use bevy::render::view::{ExtractedView, Msaa, ViewUniform, ViewUniformOffset, Vi
 use bevy::render::{
     Extract, ExtractSchedule, GpuResourceAppExt, Render, RenderApp, RenderStartup, RenderSystems,
 };
-use bevy::shader::Shader;
+use bevy::shader::{Shader, ShaderDefVal};
 
 use super::film::{Film, Pictures};
 use super::look::look;
@@ -163,7 +164,7 @@ impl<T: ShaderType> Default for Sent<T> {
     }
 }
 
-impl<T: ShaderType + bevy::render::render_resource::encase::internal::WriteInto> Sent<T> {
+impl<T: ShaderType + WriteInto> Sent<T> {
     fn send(&mut self, device: &RenderDevice, queue: &RenderQueue) {
         self.buffer.clear();
         self.offsets.clear();
@@ -425,7 +426,7 @@ fn shades(blast: &Blast, earth: &Earth, age: f32) -> [Shade; 2] {
 
 fn extract(
     blasts: Extract<Res<Blasts>>,
-    time: Extract<Res<Time>>,
+    time: Extract<Res<Time<Virtual>>>,
     settings: Extract<Option<Res<Settings>>>,
     mut drawn: ResMut<Drawn>,
 ) {
@@ -605,7 +606,7 @@ impl SpecializedRenderPipeline for Passes {
         }
         let into_picture = matches!(key.step, Step::Shade | Step::Look);
         let one_by_one = matches!(key.step, Step::Clods | Step::Embers);
-        let mut shader_defs: Vec<_> = define.map(Into::into).into_iter().collect();
+        let mut shader_defs: Vec<ShaderDefVal> = define.map(Into::into).into_iter().collect();
         if key.samples > 1 && !one_by_one {
             shader_defs.push("MULTISAMPLED".into());
         }
@@ -701,6 +702,10 @@ struct CloudGroups {
     film: BindGroup,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what is drawn, the pipelines and the phase of every view"
+)]
 fn queue(
     mut commands: Commands,
     drawn: Res<Drawn>,
@@ -804,6 +809,10 @@ fn prepare(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "this frame's data, the film, the layouts and the views that show it"
+)]
 fn bind(
     mut commands: Commands,
     drawn: Res<Drawn>,
@@ -983,26 +992,29 @@ impl RenderCommand<Transparent3d> for LayOver {
             return RenderCommandResult::Skip; // The shaders have not loaded yet.
         };
         pass.set_bind_group(0, &groups.scene, &[view_at.offset]);
-        let mut one_by_one = |pipeline, glowing: bool| {
-            pass.set_render_pipeline(pipeline);
-            let all = groups
-                .bits
-                .iter()
-                .zip(&drawn.thrown)
-                .zip(&drawn.bits.offsets);
-            for ((group, (_, glows, count)), offset) in all {
-                if *glows == glowing {
-                    pass.set_bind_group(1, group, &[*offset]);
-                    pass.draw(0..4, 0..*count);
-                }
-            }
-        };
-        one_by_one(clods, false);
+        draw_bits(pass, clods, (groups, drawn), false);
         pass.set_render_pipeline(lay_over);
         pass.set_bind_group(1, &groups.picture, &[]);
         pass.draw(0..3, 0..1);
-        one_by_one(embers, true);
+        draw_bits(pass, embers, (groups, drawn), true);
         RenderCommandResult::Success
+    }
+}
+
+/// All the clods, or all that glows.
+fn draw_bits<'w>(
+    pass: &mut TrackedRenderPass<'w>,
+    pipeline: &'w RenderPipeline,
+    (groups, drawn): (&'w Groups, &'w Drawn),
+    glowing: bool,
+) {
+    pass.set_render_pipeline(pipeline);
+    let all = groups.bits.iter().zip(&drawn.thrown);
+    for ((group, (_, glows, count)), offset) in all.zip(&drawn.bits.offsets) {
+        if *glows == glowing {
+            pass.set_bind_group(1, group, &[*offset]);
+            pass.draw(0..4, 0..*count);
+        }
     }
 }
 

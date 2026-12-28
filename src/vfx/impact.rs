@@ -825,6 +825,7 @@ mod tests {
             .init_resource::<Time>()
             .insert_resource(ViewRng::seeded(42))
             .init_resource::<Blasts>()
+            .init_resource::<Time<Virtual>>()
             .add_observer(spawn_impact_read);
         app.insert_resource(ImpactAssets::test_stub())
             .insert_resource(crate::ground_types::GroundTypes::load_shipped())
@@ -1096,6 +1097,7 @@ mod tests {
             .init_resource::<Assets<ShaderBuffer>>()
             .init_resource::<BillboardFamilies>()
             .init_resource::<Blasts>()
+            .init_resource::<Time<Virtual>>()
             .init_resource::<Time>()
             .insert_resource(ViewRng::seeded(42))
             .insert_resource(ImpactAssets::test_stub())

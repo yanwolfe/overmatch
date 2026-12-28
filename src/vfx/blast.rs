@@ -12,7 +12,6 @@ use std::collections::VecDeque;
 use std::sync::{Arc, LazyLock};
 
 use bevy::ecs::system::SystemParam;
-use bevy::math::Vec3Swizzles;
 use bevy::prelude::*;
 use bevy::render::render_resource::ShaderType;
 
@@ -158,7 +157,8 @@ pub(super) struct Blaster<'w> {
     blasts: ResMut<'w, Blasts>,
     /// Absent in a world that is one flat slab.
     ground: Option<Res<'w, HeightGrid>>,
-    time: Res<'w, Time>,
+    /// The view's own: in a tick of the simulation `Time` alone is the tick's, a part of a frame behind.
+    time: Res<'w, Time<Virtual>>,
 }
 
 impl Blaster<'_> {
@@ -175,12 +175,16 @@ impl Blaster<'_> {
             * Quat::from_rotation_y(dice.range(0.0, std::f32::consts::TAU));
         let mirrored = if dice.next_f32() < 0.5 { -1.0 } else { 1.0 };
         // Resolution: three heights of a cloud, against hills that hide the sun from it.
-        let lit = |height: &f32| {
-            let from = contact.at + Vec3::Y * *height * size;
+        let lit = |height: f32| {
+            let from = contact.at + Vec3::Y * height * size;
             let toward = light().toward_sun;
             (self.ground.as_ref()).is_none_or(|grid| grid.cast_ray(from, toward, 3000.0).is_none())
         };
-        let sunlit = [1.0, 4.0, 8.0].iter().filter(|height| lit(height)).count() as f32 / 3.0;
+        let sunlit = [1.0, 4.0, 8.0]
+            .iter()
+            .filter(|height| lit(**height))
+            .count() as f32
+            / 3.0;
         let soil = Color::srgb_from_array(contact.soil_srgb).to_linear();
         let kind = Kind::Earth(Earth {
             axes: Mat3::from_cols(turned * Vec3::X * mirrored, way, turned * Vec3::Z),
@@ -194,7 +198,14 @@ impl Blaster<'_> {
 }
 
 impl Blasts {
-    fn add(&mut self, time: &Time, at: Vec3, size: f32, bits: Vec<Bit>, kind: Kind) -> u64 {
+    fn add(
+        &mut self,
+        time: &Time<Virtual>,
+        at: Vec3,
+        size: f32,
+        bits: Vec<Bit>,
+        kind: Kind,
+    ) -> u64 {
         if self.live.len() == MOST {
             self.live.pop_front();
         }
@@ -219,7 +230,7 @@ impl Blasts {
     #[cfg(test)]
     pub(super) fn with_one() -> Self {
         let mut one = Self::default();
-        one.add(&Time::default(), Vec3::ZERO, 1.0, Vec::new(), Kind::Flash);
+        one.add(&default(), Vec3::ZERO, 1.0, Vec::new(), Kind::Flash);
         one
     }
 
@@ -380,7 +391,7 @@ struct LightOf(u64);
 
 /// Forget what no longer shows, and let each flash's light fade with it.
 fn grow_old(
-    time: Res<Time>,
+    time: Res<Time<Virtual>>,
     mut blasts: ResMut<Blasts>,
     mut lights: Query<(Entity, &LightOf, &mut PointLight)>,
     mut commands: Commands,
@@ -468,7 +479,7 @@ mod tests {
     fn battlefield() -> App {
         let mut app = App::new();
         app.init_resource::<Blasts>()
-            .init_resource::<Time>()
+            .init_resource::<Time<Virtual>>()
             .insert_resource(ViewRng::seeded(42))
             .add_observer(flash)
             .add_systems(Update, grow_old);
@@ -569,9 +580,11 @@ mod tests {
         }
         assert!((seen[1] / seen[0] - 4.0).abs() < 1e-2, "{seen:?}");
         let later = std::time::Duration::from_secs_f32(look().flash.ends_s * 1.01);
-        app.world_mut().resource_mut::<Time>().advance_by(later);
+        app.world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .advance_by(later);
         app.update();
-        assert_eq!(lights(&mut app), []);
+        assert!(lights(&mut app).is_empty());
         assert_eq!(app.world().resource::<Blasts>().count(), 0);
     }
 

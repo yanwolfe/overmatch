@@ -3,9 +3,9 @@
 use std::sync::LazyLock;
 
 use bevy::math::Vec3;
-use serde::Deserialize;
+use serde::{Deserialize, de::Error as _};
 
-use crate::provenance::from_shipped_str;
+use crate::provenance::{Sourced, from_shipped_str};
 use crate::vfx::look::{
     finite, fraction, fraction_vec3, look_table, nonnegative, positive, positive_pair,
     positive_vec3, sampled_pair,

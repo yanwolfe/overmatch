@@ -348,6 +348,16 @@ fn install_windowed_runtime(
     app.add_plugins(unattended::plugin);
 }
 
+/// What a GPU-less root that opens pictures says its card reads: ASTC against the transcoder's panic
+/// (`headless_test::headless_shell` has the mechanism), and BC, which every card we ship to reads and
+/// the films of the clouds are stored in (`vfx::blast`).
+pub(crate) const GPU_LESS_FORMATS: bevy::image::CompressedImageFormatSupport = {
+    use bevy::image::CompressedImageFormats;
+    bevy::image::CompressedImageFormatSupport(
+        CompressedImageFormats::ASTC_LDR.union(CompressedImageFormats::BC),
+    )
+};
+
 /// Configure [`default_plugins`] for a GPU-less composition root.
 ///
 /// This owns only the shared render-backend, primary-window, and winit-runner edits. Callers keep

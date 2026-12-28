@@ -91,9 +91,7 @@ fn client_app(api: &str, log: bool, brought: &Kind) -> App {
         app.add_plugins(plugins.disable::<bevy::log::LogPlugin>());
     }
     // The GPU-less tank-glb workaround `run`'s headless path carries (see `headless_test`).
-    app.insert_resource(bevy::image::CompressedImageFormatSupport(
-        bevy::image::CompressedImageFormats::ASTC_LDR,
-    ));
+    app.insert_resource(crate::GPU_LESS_FORMATS);
 
     let tick_duration = crate::sim_tick::SIM_STEP.timestep;
     app.add_plugins(ClientPlugins { tick_duration });
