@@ -85,11 +85,6 @@ correctness default.
 
 ## Evidence and remaining tuning
 
-For the two shot channels `net::shot_transport` records the sum of per-link messages that Lightyear
-has sent but not seen acknowledged, their greatest first-send age, and count high-water marks. It
-does not claim bytes, application facts accepted but not yet packed, or delivery. The same gauges
-are written to an armed shot trace whenever their summary changes.
-
 `net::shot_loss` exercises production protocol registration over real loopback UDP with seeded
 10 % inbound loss, on the shooter and one observer: each draws every round the authority fired
 exactly once and no other, alone and through a second of thirty tanks' machine guns at their real
