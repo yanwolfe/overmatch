@@ -1,11 +1,13 @@
 """Slips in a finished tank model that a player's eye finds at once: moves every joint to both its ends and says what is wrong.
 
-    bl.sh slips.py <tank.json> [--beside <another tank.json>] [--sheet sheet.png]
+    bl.sh slips.py <tank.json> [--limits] [--bends Antenna] [--beside <another tank.json>] [--sheet sheet.png]
 
 The tank is in the form the browser viewer reads, packed or not, its .bin beside the .json. The report is worst first; a line
 names part, node, driver, position and millimetres. `--beside` compares detail with another tank. `--sheet` draws what only an
 eye can judge: each layer alone, then each joint at rest and at both ends, what moves in orange; it needs ImageMagick's `magick`.
-No window, no graphics card. A minute or two a tank, the sheet included.
+`--limits` first works out how low the gun may go and how far the lids named in the rig's `open` may, and writes both into the
+tank's file. `--bends` names parts that give way, such as a whip aerial. No window, no graphics card. About three minutes a tank,
+four with `--limits`.
 
 It knows no tank and no part. People are the parts of the layer `crew` that have a shape for rounds: they bend, so nothing is
 held by them or runs into them.
@@ -17,6 +19,7 @@ sys.dont_write_bytecode = True; HERE = Path(__file__).resolve().parent; sys.path
 import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
+import clash
 
 # Resolution, metres: what counts as touching, and what an eye sees as apart. Parts are built with 2 mm of air between them.
 TOUCH, HELD, SEEN = .0015, .004, .005
@@ -45,8 +48,8 @@ class Piece:
 
 
 class Tank:
-    def __init__(self, path):
-        d = json.loads(path.read_text()); blob = path.with_suffix('.bin').read_bytes(); self.parts = d['parts']
+    def __init__(self, path, bends=()):
+        self.bends = set(bends); d = json.loads(path.read_text()); blob = path.with_suffix('.bin').read_bytes(); self.parts = d['parts']
         self.nodes, self.drivers = d['rig']['nodes'], d['rig']['drivers']; self.P, self.unseen = [], defaultdict(set)
         self.low, self.open = d['rig'].get('low') or [self.drivers['pitch']['min']] * 72, d['rig'].get('open', {}); self.lids = self.open.keys() - {'pitch'}
         self.layers = defaultdict(set, {k: set(v.get('also', ())) for k, v in d['parts'].items()}); passing = d['rig'].get('shown', {})     # there only for a moment of the shot
@@ -86,10 +89,6 @@ class Tank:
     def clear(self, k):
         """A heading at which the rig lets this driver go furthest: a lid is not judged under the gun."""
         return {'yaw': int(self.rows(k).min(0).argmax()) * 5} if k in self.lids else {}
-    def free(self, k, yaw, pitch):
-        """How far the rig opens a lid there: the smallest of the numbers round that heading and height, as the viewer reads them."""
-        H = np.array(self.open.get('pitch', [0])); T = self.rows(k); up = min(np.searchsorted(H, pitch), len(H) - 1); down = max(np.searchsorted(H, pitch, 'right') - 1, 0)
-        return min(T[a][int(b) % 72] for a in (down, up) for b in (np.floor(yaw / 5), np.ceil(yaw / 5)))
     def ends(self, n, k):
         """Where to look at a node: both ends of the driver, or three quarters of a turn when it spins."""
         a, d = self.nodes[n], self.drivers[k]; f = abs(a['by'][k])
@@ -126,14 +125,6 @@ class Tank:
                 if most < HELD: return most, who
             if most <= reach: break
         return most, who
-    def deep(self, i, j, M):
-        """How far one of two crossing pieces stands inside the other."""
-        V, t, both = self.cross(i, j, M); a, b = self.P[i], self.P[j]; most = 0; w = np.array([(x, y, 5 - x - y) for x in range(6) for y in range(6 - x)]) / 5
-        for X, tri, other in ((V[a.T], {x for x, _ in both}, b.tree), (b.V[b.T], {y for _, y in both}, t)) if both else ():
-            for x in (w @ X[sorted(tri)]).reshape(-1, 3).tolist():
-                at, n, _, r = other.find_nearest(x)
-                if r > most and (Vector(x) - at).dot(n) < 0: most = r
-        return most
     def groups(self, I, links):
         """The pieces I in groups that `links` hold together."""
         I = set(map(int, I)); E = np.array([e for e in links if I.issuperset(e)], int).reshape(-1, 2); L = bodies(E, len(self.P)); out = defaultdict(list)
@@ -236,25 +227,8 @@ def closed(t):
 
 
 def run_into(t):
-    """What the rig allows and steel does not: hatches and hull under the turret and the gun at every heading and height, and every other driver at its ends."""
-    D = t.drivers; up = max(D['pitch']['max'], 0); by = lambda k: t.moved(lambda q: k in t.nodes[q]['by']); turret = by('yaw'); known = t.touching | {(j, i) for i, j in t.touching}
-    def sweep(A, B, places, words):
-        hits, level, worst = set(), False, (0,)
-        for at in places:
-            M = t.pose(at)
-            for i, j in t.close(A, B, M):
-                if (i, j) in known or (g := t.deep(i, j, M)) < SEEN: continue
-                hits.add(tuple(at.items())); level |= at.get('pitch', 0) == 0; worst = max(worst, (g, i, j, sorted(at.items())))
-        if hits:
-            g, i, j, at = worst; many = f'; {len(hits)} of {len(places)} positions, {"some" if level else "none"} with the gun level' if len(places) > 9 else ''
-            yield mm(g), f'{t.P[i].part} on {t.on[i]} and {t.P[j].part} on {t.on[j]} stand in each other at {", ".join(f"`{k}` {v:.3g}" for k, v in at)}{words}{many}'
-    turns = lambda more=(): [dict(yaw=5 * k, pitch=q) for k, low in enumerate(t.low) for q in sorted({low, 0, up / 2, up} | {h for h in more if h > low})]
-    for k in sorted(t.lids): A = by(k); yield from sweep(A, np.setdiff1d(t.all, turret) if set(A) <= set(turret) else turret, [{**at, k: t.free(k, **at)} for at in turns(t.open.get('pitch', ()))], ', opened as far as the rig allows there')
-    yield from sweep(turret, np.setdiff1d(t.all, turret), turns(), '')
-    for k in D:
-        A = by(k); heights = sorted({D['pitch']['min'], 0, up / 2, up}) if k == 'recoil' else [0]
-        if k == 'yaw' or k in t.lids or not len(A) or any(len(t.ends(n, k)) > 2 for n in t.nodes if k in t.nodes[n]['by']): continue
-        yield from sweep(A, np.setdiff1d(t.all, A), [{'pitch': q, k: v} for q in heights for v in (D[k]['min'], D[k]['max']) if v], '')
+    """What the rig allows and steel does not, for every two pieces that move against each other, over all the joints between them."""
+    for d, words in clash.clashes(t): yield mm(d), words
 
 
 def plainer(t, o):
@@ -310,8 +284,9 @@ def sheet(t, out):
 
 
 if __name__ == '__main__':
-    p = argparse.ArgumentParser(); p.add_argument('tank', type=Path); p.add_argument('--beside', type=Path); p.add_argument('--sheet', type=Path)
-    a = p.parse_args(sys.argv[sys.argv.index('--') + 1:]); t = Tank(a.tank)
+    p = argparse.ArgumentParser(); p.add_argument('tank', type=Path); p.add_argument('--beside', type=Path); p.add_argument('--sheet', type=Path); p.add_argument('--limits', action='store_true'); p.add_argument('--bends', nargs='*', default=[])
+    a = p.parse_args(sys.argv[sys.argv.index('--') + 1:]); t = Tank(a.tank, a.bends)
+    if a.limits: clash.limits(t); d = json.loads(a.tank.read_text()); d['rig'].update(low=t.low, open=t.open); a.tank.write_text(json.dumps(d, separators=(',', ':')))
     found = [f for check in (undrawn, joints, floats, fasteners, closed, run_into) for f in check(t)] + (list(plainer(t, Tank(a.beside))) if a.beside else [])
     print(f'# {a.tank.stem}: {len(t.P)} pieces, {len(t.nodes)} joints, {len(found)} to look at')
     for size, words in sorted(found, key=lambda f: (-f[0], f[1])): print(f'{size:5} mm  {words}' if size else f'          {words}')

@@ -76,15 +76,15 @@ The owner found a dozen slips in our two tanks by eye. These rules catch their k
 3. **What is hollow is hollow, all the way.** Look down every barrel, sight and port, through the ball or shield round it.
 4. **Nothing floats.** Everything touches something; and with each layer shown alone, every bolt, bracket and clamp touches something of that layer. A part may be in two layers, as a fan on the engine's flywheel is.
 5. **A fastener is a piece of what it holds.** A bolt, screw, rivet, nut, clip, clamp, bracket or hinge leaf may be a mesh of its own, but it belongs to the component it holds (`with` in the viewer's format), and has no name, card or selection.
-6. **Try what can collide in every position at once:** turret turned and gun raised or lowered, hatches open, gun at full recoil. A limit that knows only the heading is wrong.
+6. **Try what can collide in every position at once:** turret turned and gun raised or lowered, hatches open, gun at full recoil. A limit that knows only the heading is wrong. **A lid on the hull opens only as far as the turret, the gun and the turret's own lids, however far those are open, leave it room at that heading and height of the gun.** For the viewer, `--limits` works that out and writes it into the tank's file; in the game `DeckStop` does.
 7. **The same kind of part has the same detail on every tank.** Then hold it against a photograph: what is missing there, such as the glass a driver looks through with the hatch shut?
 8. **Machined steel has edges, castings are soft, and all is solid** unless there is a reason to see through it.
 
-`tools/tank-modelling/bl.sh tools/tank-modelling/slips.py <the viewer's tank.json> --beside <another tank's> --sheet sheet.png`
+`tools/tank-modelling/bl.sh tools/tank-modelling/slips.py <the viewer's tank.json> --limits --bends Antenna --beside <another tank's> --sheet sheet.png`
 
-It finds what a script can of all but 2 and 8, in a minute or two, worst first: part, node, driver, position, millimetres. Those two are for the eye. The sheet helps it: each layer alone, then each joint at rest and at both ends, what moves in orange. For rule 2, lay the sheets of two years side by side.
+It finds what a script can of all but 2 and 8, in about four minutes, worst first; for rule 6 it tries every two parts that move against each other over all positions of the joints between them: part, node, driver, position, millimetres. Those two are for the eye. The sheet helps it: each layer alone, then each joint at rest and at both ends, what moves in orange. For rule 2, lay the sheets of two years side by side.
 
-**Done when** every line of the report is mended or named with its cause (a whip aerial bends out of the barrel's way), and every joint on the sheet has been looked at.
+**Done when** every line of the report is mended or named with its cause (`--bends` names what gives way, such as a whip aerial), and every joint on the sheet has been looked at.
 
 ## 6. Show the owner
 
