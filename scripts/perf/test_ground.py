@@ -188,7 +188,7 @@ class Ground(unittest.TestCase):
         """The recorder fires its events in the order of the list, on its own clock."""
         stage = ground.Stage(land(self.root))
         good = {"at_s": 2, "kind": "hut", "count": 1}
-        for bad in (None, [None], [good | {"at_s": -1}], [good | {"at_s": math.nan}], [good | {"count": 0}],
+        for bad in ([None], [good | {"at_s": -1}], [good | {"at_s": math.nan}], [good | {"count": 0}],
                     [good | {"count": True}], [good | {"kind": 1}], [good | {"instances": []}], [good, good | {"at_s": 1}]):
             with self.assertRaisesRegex(ValueError, "a collapse wants", msg=str(bad)):
                 stage.fells(bad)

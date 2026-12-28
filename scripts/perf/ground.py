@@ -69,7 +69,8 @@ ABREAST = 10
 # Resolution: between two tanks' ways, m, beside the widest thing on each: neither meets what the
 # other breaks.
 APART_M = 9.0
-# DERIVED: the widest tank, m.
+# DERIVED: the lineup's widest tank over its belts, m: 2 x 1.773 (MEASURED, the outer edge of its model's
+# `Link`), and an eighth of a metre beside each belt.
 TANK_M = 3.8
 # Resolution: kept before a way's start and past its end, m: half a hull, and its braking.
 ENDS_M = 6.0
@@ -413,11 +414,11 @@ class Stage:
                 for at, quarter in self._strips(count, drives_m + 2 * ENDS_M, TANK_M + APART_M,
                                                 f"{count} tanks that each drive {drives_m:.0f} m")]
 
-    def fells(self, events: object) -> list[dict]:
+    def fells(self, events: list) -> list[dict]:
         """The collapses a file states, `{at_s, kind, count}` in ascending time, as the recorder's events
         (`src/net/loadtest.rs`): each brings houses that no tank drives into, felled together at `at_s`."""
         out, before = [], 0.0
-        for event in events if isinstance(events, list) else [None]:
+        for event in events:
             if (not isinstance(event, dict) or set(event) != {"at_s", "kind", "count"} or not number(event["at_s"])
                     or event["at_s"] < before or not isinstance(event["kind"], str) or not whole(event["count"])):
                 raise ValueError(f"a collapse wants an at_s no earlier than the last one's, a kind and a count; got {json.dumps(event)}")

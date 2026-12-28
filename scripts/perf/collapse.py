@@ -59,11 +59,11 @@ BIN = ROOT / "target/debug"
 ENDPOINT = ("127.0.0.1", 5888)
 # The same, as a client is told it (`OVERMATCH_SERVER`).
 ADDRESS = "%s:%d" % ENDPOINT
-# DERIVED: the level ground kept for a ram's run-up, m, from the tank's middle to the construction's
-# bounds: the longest any shipped pass plans, 198 m to the met face, and half a hull.
-RUN_UP_M = 205
-# Resolution: a tank at governed speed, m/s, for the ground kept free past what it rams.
-GOVERNED_M_S = 11
+# Resolution: the level ground a ram keeps before the construction, m, from the hull's nearest point as the
+# server's `plan.runup_m`, and past it, as the speed, m/s, the observation (`deadline_s`) is driven at. The
+# server plans both from the tank it admits, and a plan over either is refused (`ram_summary`); raise it then.
+KEPT_BEFORE_M = 230
+KEPT_PAST_M_S = 15
 # Resolution: admit client capacity only with 90% frame-budget compliance and wall-slot coverage.
 CLIENT_CAPACITY_SHARE = 0.9
 # Resolution: one-second telemetry bins locate burst spikes without per-tick log traffic.
@@ -128,9 +128,12 @@ def local_env(assets):
 def recipe_for(path, tanks, stage):
     """The recorder's recipe for a schedule file, its houses brought onto `stage`."""
     value = json.loads(path.read_text())
-    if not isinstance(value, dict) or set(value) != {"events"} or not value["events"]:
+    if not isinstance(value, dict) or set(value) != {"events"} or not isinstance(value["events"], list) or not value["events"]:
         raise ValueError(f"{path}: expected {{events: [{{at_s, kind, count}}, ...]}}")
-    return dict(tanks=tanks, events=stage.fells(value["events"]))
+    try:
+        return dict(tanks=tanks, events=stage.fells(value["events"]))
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
 
 
 def match_rows(text, recipe):
@@ -501,17 +504,16 @@ def ram_pass(path):
     return value
 
 
-def ram_recipes(words, stage, only=None):
+def ram_recipes(words, stage):
     """A pass's server recipes by contact name, in its order, all of one construction brought onto
-    `stage`; `only` selects one contact by name."""
-    contacts = words["contacts"]
-    if only is not None and only not in contacts:
-        raise ValueError(f"no contact named {only}; the pass states {sorted(contacts)}")
-    start, = stage.tanks_into(words["kind"], 1, RUN_UP_M, words["heading_deg"], words["side_m"],
-                              RUN_UP_M + words["deadline_s"] * GOVERNED_M_S)
+    `stage`."""
+    # The ground is asked for from the tank's middle.
+    run_up_m = KEPT_BEFORE_M + ground.ENDS_M
+    start, = stage.tanks_into(words["kind"], 1, run_up_m, words["heading_deg"], words["side_m"],
+                              run_up_m + words["deadline_s"] * KEPT_PAST_M_S)
     route = dict(instance=start.target, heading_deg=start.heading_deg, lateral_m=words["side_m"],
                  **{key: words[key] for key in ("approach_s", "deadline_s", "settle_s", "in_place_m")})
-    return {name: dict(route, contact=contact) for name, contact in contacts.items() if only in (None, name)}
+    return {name: dict(route, contact=contact) for name, contact in words["contacts"].items()}
 
 
 def lineup(mode):
@@ -770,8 +772,12 @@ def ram_summary(text, recipe):
     if last is None:
         return None
     plan, impact = last["plan"], last["impact"]
-    if plan and plan["runup_m"] > RUN_UP_M - ground.ENDS_M:
-        raise RuntimeError(f"the server planned a run-up of {plan['runup_m']:.0f} m, and level ground is kept for {RUN_UP_M} m")
+    if plan and plan["runup_m"] > KEPT_BEFORE_M:
+        raise RuntimeError(f"the server planned a run-up of {plan['runup_m']:.1f} m, and level ground is kept for "
+                           f"{KEPT_BEFORE_M} m: lower the contact's runup_margin or raise KEPT_BEFORE_M")
+    if plan and plan["governed_m_s"] > KEPT_PAST_M_S:
+        raise RuntimeError(f"the tank's governed speed is {plan['governed_m_s']:.1f} m/s, and the ground past the "
+                           f"construction is kept for {KEPT_PAST_M_S} m/s: raise KEPT_PAST_M_S")
     if impact:
         if plan is None:
             raise RuntimeError("impact without a plan")
@@ -947,7 +953,11 @@ def main():
     if args.contact and not args.ram:
         parser.error("--contact names one of a --ram pass's contacts")
     stage = ground.Stage(ground.played())
-    rams = ram_recipes(ram_pass(args.ram), stage, args.contact) if args.ram else None
+    rams = ram_recipes(ram_pass(args.ram), stage) if args.ram else None
+    if args.contact:
+        if args.contact not in rams:
+            parser.error(f"{args.ram}: no contact named {args.contact}; the pass states {sorted(rams)}")
+        rams = {args.contact: rams[args.contact]}
     recipe = recipe_for(args.schedule, args.tanks, stage) if args.schedule else None
     if recipe and args.duration <= recipe["events"][-1]["at_s"] + STATS_PERIOD_S:
         parser.error("--duration must leave a complete stats period after the last scheduled break")

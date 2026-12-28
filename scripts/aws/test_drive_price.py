@@ -503,6 +503,8 @@ class SessionReading(unittest.TestCase):
                               ({"tanks": [into | {"heading_deg": "east"}]}, "`tanks`"), ({"tanks": [into | {"at": 1}]}, "`tanks`"),
                               ({"tanks": [open_ | {"kind": "hut"}]}, "`tanks`"), ({"tanks": [3]}, "`tanks`"),
                               ({"drive": "Idle"}, "`drive`"), ({"drive": "Shuttle(hold_m_s: 4, reach_m: 20)"}, "`drive`"),
+                              ({"drive": "Shuttle(reach_m: -20, hold_m_s: 4)"}, "`drive`"),
+                              ({"drive": "Ram(hold_m_s: Hold(0))"}, "`drive`"), ({"drive": "Ram(hold_m_s: Hold(1e999))"}, "`drive`"),
                               ({"nudges_m": []}, "`nudges_m`"), ({"nudges_m": [[0.001, 0]]}, "`nudges_m`"),
                               ({"nudges_m": [[0, 0], [0, 0]]}, "`nudges_m`"), ({"nudges_m": [[0, 0], [0.001]]}, "`nudges_m`"),
                               ({"nudges_m": [[0, 0], ["0", 0]]}, "`nudges_m`"), ({"nudges_m": [[0, 0], [math.nan, 0]]}, "`nudges_m`")):
@@ -531,6 +533,16 @@ class SessionReading(unittest.TestCase):
         self.assertEqual((alone["events"], alone["expect_falls"], alone["hold_m_s"]),
                          ([{"at_s": drive_price.NEVER_S, "instances": ["hut_0"]}], False, None))
 
+    def test_a_collapse_too_late_to_be_read_is_refused(self):
+        """What fell is read from whole stats periods. A collapse at the observation's end would leave a drive of
+        open tanks VALID with nothing fallen, and cost any other two rented machines before it reads INVALID."""
+        land = test_ground.land(self.root)
+        late = lambda at_s: WORDS | {"tanks": [{"open": 1}], "fells": [{"at_s": at_s, "kind": "hut", "count": 1}]}  # noqa: E731
+        last = WORDS["observe_s"] - drive_price.STATS_PERIOD_S
+        self.assertTrue(drive_price.placed(late(last - 0.1), land)["expect_falls"])
+        with self.assertRaisesRegex(ValueError, "`fells` .* `observe_s`"):
+            drive_price.placed(late(last), land)
+
     def test_every_shipped_workload_finds_its_ground_on_the_played_map(self):
         """The hosted drives run these files on whatever map the game plays: one that no longer finds its
         ground there must be seen here, not on two rented machines."""
@@ -538,8 +550,7 @@ class SessionReading(unittest.TestCase):
         self.assertTrue(files)
         for path in files:
             with self.subTest(path=path.name):
-                run = drive_price.load(path)
-                self.assertEqual(len(run["spawn_at_m"]), drive_price.tanks(run))
+                self.assertEqual(drive_price.tanks(drive_price.load(path)), drive_price.in_play(json.loads(path.read_text())))
 
     def test_spread_refuses_a_file_that_is_not_a_drive_result_with_tank_states(self):
         """`spread` reads files a person names, so each is read once at that edge and refused

@@ -61,8 +61,8 @@ def one_line(text, marker, log):
 
 
 def provenance(out, result):
-    """What made the run: the build, the binaries, the recipe as the server echoed it, the client's plan and
-    the server's."""
+    """What made the run: the build, the binaries, the recipe as the server echoed it, the map it played, the
+    client's plan and the server's."""
     server, client = (out / "server.log").read_text(), (out / "client.log").read_text()
     builds = {role: one_line(text, f"{role}: build: ", f"{role}.log")
               for role, text in (("server", server), ("client", client))}
@@ -74,6 +74,7 @@ def provenance(out, result):
         binaries={name: sha256(BIN / name) for name in ("overmatch-server", "overmatch")},
         build=builds["server"],
         recipe=result["recipe"],
+        map_digest=result["map_digest"],
         plan_sha256=[sha256(plan) for plan in (PLAN, ONE_SKY)],
         host="UNPRICED LOCAL RUN: " + one_line(server, HOST_MARKER, "server.log"),
         timing=TIMING,
@@ -207,8 +208,8 @@ def verdict(a, b):
 
 
 def admit(records):
-    """Two runs compare only under one recipe, plan and clip layout."""
-    for field in ("recipe", "plan_sha256", "clip"):
+    """Two runs compare only under one recipe, map, plan and clip layout."""
+    for field in ("recipe", "map_digest", "plan_sha256", "clip"):
         if records[0][field] != records[1][field]:
             refuse(f"runs differ in {field}: {records[0][field]} against {records[1][field]}")
 

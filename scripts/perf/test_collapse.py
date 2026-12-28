@@ -311,9 +311,9 @@ class CollapseTests(unittest.TestCase):
             recipe = collapse.recipe_for(path, 30, stage)
             self.assertEqual(recipe, dict(tanks=30, events=[dict(at_s=1, instances=[house[0] for house in stage.houses])]))
             self.assertEqual(len(stage.houses), 2)
-            for bad in [dict(events=[]), dict(events=[dict(at_s=1, instances=["a"])]), dict(events="x"), []]:
+            for bad in [dict(events=[]), dict(events=[dict(at_s=1, instances=["a"])]), dict(events={"a": 1}), []]:
                 path.write_text(json.dumps(bad))
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, f"^{path}: "):
                     collapse.recipe_for(path, 30, stage)
 
 
@@ -608,8 +608,7 @@ class RamTests(unittest.TestCase):
 
     def test_a_pass_makes_one_server_recipe_per_named_contact_all_of_one_house(self):
         # The server admits one contact a run (src/net/ram.rs, Recipe), and refuses an unknown field.
-        # Every contact meets the same house from the same side, so their readings compare; --contact
-        # selects by name.
+        # Every contact meets the same house from the same side, so their readings compare.
         words = dict(collapse.ram_pass(collapse.ROOT / "scripts/perf/ram.json"), kind="hut", heading_deg=90, side_m=1)
         with tempfile.TemporaryDirectory() as directory:
             drawn = land(Path(directory))
@@ -622,16 +621,17 @@ class RamTests(unittest.TestCase):
                     instance=house, heading_deg=recipe["heading_deg"], lateral_m=1, contact=words["contacts"][name],
                     **{key: words[key] for key in ("approach_s", "deadline_s", "settle_s", "in_place_m")}))
                 self.assertEqual((recipe["heading_deg"] - turned) % 360, 90, "the heading is the house's own")
-                self.assertEqual(collapse.ram_recipes(words, ground.Stage(drawn), name), {name: recipe})
-            with self.assertRaisesRegex(ValueError, "no contact named"):
-                collapse.ram_recipes(words, stage, "absent")
 
-    def test_a_run_up_longer_than_the_ground_kept_for_it_is_refused(self):
-        # Past the kept ground stand the map's own houses and slopes, and the reading would be theirs.
-        recipe, ram = self.fixture()
-        ram["plan"]["runup_m"] = collapse.RUN_UP_M
-        with self.assertRaisesRegex(RuntimeError, "level ground is kept"):
-            collapse.ram_summary(self.text(ram), recipe)
+    def test_a_plan_that_needs_more_ground_than_is_kept_is_refused(self):
+        # Past the kept ground stand the map's own houses and slopes, and the reading would be theirs. A tank
+        # faster than the last one asks for more on both sides of the construction.
+        for field, kept in (("runup_m", collapse.KEPT_BEFORE_M), ("governed_m_s", collapse.KEPT_PAST_M_S)):
+            recipe, ram = self.fixture()
+            ram["plan"][field] = kept
+            self.assertIsNotNone(collapse.ram_summary(self.text(ram), recipe))
+            ram["plan"][field] = kept + 0.1
+            with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, "is kept for .* raise KEPT_"):
+                collapse.ram_summary(self.text(ram), recipe)
 
     def test_ram_pass_refuses_typos_and_invalid_operator_domains(self):
         authored = json.loads((collapse.ROOT / "scripts/perf/ram.json").read_text())

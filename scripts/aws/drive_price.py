@@ -117,7 +117,7 @@ LOCAL_ADMISSION_S = 90
 # at a reversal or anywhere else, stood still longer than 0.875 s over three local E3 drives
 # (MEASURED, `.agents/scratch/e3-ruler-2026-12-04.md`).
 HOLD_S = 3.0
-NUMBER = r"([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)"
+NUMBER = r"((?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)"
 # The drives a workload may name, as the server's script writes them, and how far each takes a tank
 # from where it stands, m, by its numbers and the seconds observed.
 SHUTTLE = rf"Shuttle\(reach_m: {NUMBER}, hold_m_s: {NUMBER}\)"
@@ -181,9 +181,10 @@ def checked(words: object, path: object) -> dict:
                           f"or {{open: count}}; got {json.dumps(group)}")
     if words["clients"] < 1 or words["observe_s"] < 10 or in_play(words) < words["clients"]:
         raise Invalid(f"{path}: wants a client, a tank for each, and 10 s or more observed")
-    if not any(re.fullmatch(drive, words["drive"]) for drive in DRIVES):
+    drive = next(filter(None, (re.fullmatch(drive, words["drive"]) for drive in DRIVES)), None)
+    if not drive or not all(0 < float(number) < math.inf for number in drive.groups()):
         raise Invalid(f"{path}: `drive` wants a Shuttle(reach_m, hold_m_s), a Park(throttle_s, hold_m_s: Hold(_)) or a "
-                      f"Ram(hold_m_s: Hold(_)), its numbers in that order; got {words['drive']}")
+                      f"Ram(hold_m_s: Hold(_)), its numbers in that order and above 0; got {words['drive']}")
     nudges = words["nudges_m"]
     offset = lambda nudge: isinstance(nudge, list) and len(nudge) == 2 and all(map(ground.number, nudge))  # noqa: E731
     if (not nudges or not all(map(offset, nudges)) or nudges[0] != [0, 0]
@@ -208,6 +209,9 @@ def placed(words: dict, land: ground.Map) -> dict:
                    stage.tanks_into(group["kind"], group["count"], group["run_up_m"], group["heading_deg"],
                                     group.get("side_m", 0.0), drives_m))
     events = stage.fells(words["fells"])
+    if events and events[-1]["at_s"] + STATS_PERIOD_S >= words["observe_s"]:
+        raise ValueError(f"`fells` has a collapse at {events[-1]['at_s']} s, and only a whole stats period after it shows "
+                         f"what fell: it wants an `at_s` under `observe_s` less {STATS_PERIOD_S} s, or a longer `observe_s`")
     met = [start.target for start in starts if start.target]
     if met or not events:
         events.append({"at_s": NEVER_S, "instances": met or [stage.bystander()]})
@@ -215,7 +219,7 @@ def placed(words: dict, land: ground.Map) -> dict:
     return {**{name: words[name] for name in ("what", "clients", "nudges_m", "observe_s")},
             "bots": len(starts) - words["clients"], "events": events,
             "server_script": f"(server_drives: true, drive: {words['drive']}, aim: {AIM}, spawn_poses: [{poses}])",
-            "expect_falls": bool(met) or any(event["at_s"] < words["observe_s"] for event in events),
+            "expect_falls": bool(met or words["fells"]),
             "spawn_at_m": [(start.x, start.z) for start in starts], "into": [start.target for start in starts],
             "hold_m_s": hold and float(hold),
             "map": land.name, "map_files": stage.files()}
