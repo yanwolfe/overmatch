@@ -11,7 +11,7 @@
         authored_m: (2.0, Measured("Poly Haven withered_grass `dimensions: [1999.9996, 1999.9996]` mm, api.polyhaven.com/info/withered_grass")),
         occlusion: (0.802, Measured("the mean of the red of the scan's `arm` picture, its ambient occlusion")),
         ground: "turf",
-        albedo: ((0.172, 0.120, 0.064), Taste("ground colour: dead grass in the tone of the approved grass page, a golden straw whose mean ground has R/G 1.43 and R/B 2.68 (DERIVED from its shader), against the olive of seven photographs of three places in March, MEASURED at R/G 1.07 to 1.34 and R/B 1.8 to 2.7; its luminance, 0.127, is within their 0.10 to 0.15")),
+        albedo: ((0.161, 0.1225, 0.071), Taste("ground colour: dead grass, R/G 1.31 and R/B 2.27: half way from the olive of seven photographs of three places in March, MEASURED at R/G 1.07 to 1.34 and R/B 1.8 to 2.7, to the golden straw of the approved grass page, whose mean ground has 1.43 and 2.68 (DERIVED from its shader); its luminance, 0.127, is within the photographs' 0.10 to 0.15")),
         mean: ((0.4300, 0.3086, 0.2054), Measured("the mean of the scan's `diff` picture, linear")),
         holds_water: (0.22, Taste("wet ground: the share of the match's wetness this ground takes up")),
         damp_albedo: (0.59, Taste("wet ground: what is left of dead grass's albedo when it is soaked")),
