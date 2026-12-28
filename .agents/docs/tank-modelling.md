@@ -67,6 +67,25 @@ Prefer the written number to a sagged scan: our roof stands at its written heigh
 
 **Done when** each visible difference is fixed or named with its cause (sag, warp, variant, stowage), and the measured part returns the sizes at the top of its script.
 
+## Before the owner sees it: look for slips
+
+The owner found a dozen slips in our two tanks by eye. These rules catch their kind. Go through the whole tank with them, inside and out, and again after every change:
+
+1. **Move everything to both its ends, and look at every joint.** What moves together hangs together: the hinge has a half on the lid and a half on the wall, a lid's bolts go with the lid, a handle moves what it drives, two halves that meet still meet, bent or turned.
+2. **Follow every change inward.** Where an outer part differs between two years, so do its inside, its mount, and the hand and eye that use it.
+3. **What is hollow is hollow, all the way.** Look down every barrel, sight and port, through the ball or shield round it.
+4. **Nothing floats.** Everything touches something; and with each layer shown alone, every bolt, bracket and clamp touches something of that layer. A part may be in two layers, as a fan on the engine's flywheel is.
+5. **A fastener is a piece of what it holds.** A bolt, screw, rivet, nut, clip, clamp, bracket or hinge leaf may be a mesh of its own, but it belongs to the component it holds (`with` in the viewer's format), and has no name, card or selection.
+6. **Try what can collide in every position at once:** turret turned and gun raised or lowered, hatches open, gun at full recoil. A limit that knows only the heading is wrong.
+7. **The same kind of part has the same detail on every tank.** Then hold it against a photograph: what is missing there, such as the glass a driver looks through with the hatch shut?
+8. **Machined steel has edges, castings are soft, and all is solid** unless there is a reason to see through it.
+
+`tools/tank-modelling/bl.sh tools/tank-modelling/slips.py <the viewer's tank.json> --beside <another tank's> --sheet sheet.png`
+
+It finds what a script can of all but 2 and 8, in a minute or two, worst first: part, node, driver, position, millimetres. Those two are for the eye. The sheet helps it: each layer alone, then each joint at rest and at both ends, what moves in orange. For rule 2, lay the sheets of two years side by side.
+
+**Done when** every line of the report is mended or named with its cause (a whip aerial bends out of the barrel's way), and every joint on the sheet has been looked at.
+
 ## 6. Show the owner
 
 Show the plain pictures, the overlays, and the OPEN list. **Done when** the owner has answered each OPEN choice or accepted it.
