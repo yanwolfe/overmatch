@@ -435,8 +435,10 @@ passes = 2
 # The ruts that stand in the roads when a match begins: two for every one of a road's `passes`, 0 for
 # none. They are prints like a tank's own, laid by the game, and as deep as their ground lets them.
 [ruts]
-# The width of one, and from the middle of one to that of the other.
+# The width of one's floor, and from the middle of one to that of the other. Its wall has slumped so far out over
+# so much height, the deepest a road's loess is pressed: a sheer wall would show the prints' texels.
 tread_m = 0.35
+wall_m = [0.12, 0.06]
 gauge_m = 2.4
 # A pass strays this far to a side of the road's middle, and from there toward another place in this
 # distance.

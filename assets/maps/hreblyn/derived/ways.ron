@@ -2,7 +2,8 @@
 // The ruts that stand in the roads when a match begins: two along each way, for every pass that has
 // gone along it. A way's points are world [x, z] in metres.
 (
-    tread_m: (0.35, Taste("road ruts: the width of one")),
+    tread_m: (0.35, Taste("road ruts: the width of the floor of one")),
+    wall_m: ((0.12, 0.06), Taste("road ruts: how far out the wall of one has slumped, and over what height")),
     gauge_m: (2.4, Taste("road ruts: from the middle of one to that of the other")),
     wander_m: (0.4, Taste("road ruts: how far a pass strays to a side of its way")),
     wander_over_m: (30.0, Taste("road ruts: the distance over which it strays from one side toward another")),

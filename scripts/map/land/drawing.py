@@ -200,6 +200,7 @@ class Roads:
 @dataclass(frozen=True)
 class Ruts:
     tread_m: Above0
+    wall_m: tuple[Above0, Above0]
     gauge_m: Above0
     wander_m: From0
     wander_over_m: Above0
@@ -1029,12 +1030,12 @@ def check_ruts(drawing):
     """Two ruts lie side by side, and all of them on the bed of their road."""
     ruts = drawing.ruts
     need(
-        ruts.gauge_m > ruts.tread_m,
+        ruts.gauge_m > ruts.tread_m + 2 * ruts.wall_m[0],
         "ruts.gauge_m",
         f"is {ruts.gauge_m:g}, which makes one rut of the two",
-        f"write more than the tread, {ruts.tread_m:g}",
+        f"write more than the tread and two walls, {ruts.tread_m + 2 * ruts.wall_m[0]:g}",
     )
-    reach_m = ruts.gauge_m / 2 + ruts.wander_m + ruts.tread_m / 2
+    reach_m = ruts.gauge_m / 2 + ruts.wander_m + ruts.tread_m / 2 + ruts.wall_m[0]
     beside = [
         f'"{road.name}" is {road.half_width_m:g} m to a side'
         for road in drawing.roads.road
