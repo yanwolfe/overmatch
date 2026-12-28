@@ -1462,7 +1462,7 @@ fn a_tank_is_heard_to_pull_and_to_coast() {
 fn a_tank_repaired_at_rest_catches_its_idle_and_its_powered_traverse() {
     use crate::ballistics::ComponentHealth;
     use crate::damage::{FunctionRole, VolumeOf};
-    use crate::tank::{ServoIndex, ServoRole, ServoState, TankRoot, TankServos};
+    use crate::tank::{Motor, ServoIndex, ServoRole, ServoState, TankRoot, TankServos};
     use crate::track::sim::{EngineRun, TankTransmission};
     use avian3d::prelude::Sleeping;
 
@@ -1551,7 +1551,7 @@ fn a_tank_repaired_at_rest_catches_its_idle_and_its_powered_traverse() {
 
     let kind = crate::kind::shipped_with("a traverse its engine powers", |sheet| {
         (sheet.servos.values())
-            .any(|servo| servo.role() == ServoRole::Yaw && servo.engine_powered())
+            .any(|servo| servo.role() == ServoRole::Yaw && servo.motor() == Some(Motor::OnTheCrank))
     });
     let mut app = booted_driving_grid_dealing(driving_plane(0.0), Some(Lineup::of(kind)));
     start_fixed_clock(&mut app);

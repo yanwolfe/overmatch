@@ -9,7 +9,9 @@ use bevy_seedling::context::{AudioContext, SampleRate};
 use bevy_seedling::platform::initialize_stream;
 use bevy_seedling::prelude::{AudioSample, SeedlingStartupSystems};
 
+use super::clips::Clips;
 use super::output::{BLOCK, EARS, Engine, RATE};
+use super::synth::Clip;
 use crate::assets::PresentationLoads;
 use crate::battle_mode::Lineup;
 use crate::settings::{Settings, VolumePercent};
@@ -72,8 +74,23 @@ impl Studio {
     pub(super) fn sounding(volume: u16) -> Self {
         let mut studio = Self::new(volume);
         let tone = studio.tone(1.0);
-        (studio.app).insert_resource(super::clips::Clips::of(|_| tone.clone()));
+        (studio.app).insert_resource(Clips::of(|_| tone.clone()));
         studio
+    }
+
+    /// Makes every recording one number all through, which [`numbered`] reads off it: whose it is among
+    /// the names this returns.
+    pub(super) fn number(&mut self) -> Vec<String> {
+        let world = self.app.world_mut();
+        let mut samples = world.resource_mut::<Assets<AudioSample>>();
+        let mut names = Vec::new();
+        let clips = Clips::of(|name| {
+            let number = names.len() as f32;
+            names.push(name.to_owned());
+            samples.add(AudioSample::new(vec![vec![number]], RATE))
+        });
+        world.insert_resource(clips);
+        names
     }
 
     /// Run game frames and the sound that belongs to them in step; return that sound.
@@ -120,6 +137,13 @@ impl Studio {
             .resource_mut::<Assets<AudioSample>>()
             .add(AudioSample::new(vec![wave], RATE))
     }
+}
+
+/// See [`Studio::number`].
+pub(super) fn numbered(clip: &Clip) -> usize {
+    let mut first = [0.0];
+    clip.fill_buffers(&mut [&mut first], 0..1, 0);
+    first[0] as usize
 }
 
 /// The loudest sample in either ear.
