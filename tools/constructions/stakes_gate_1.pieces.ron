@@ -41,7 +41,7 @@ Construction(
                 [6, 7, 15, 14],
                 [7, 0, 8, 15],
             ],
-            pattern: Lengths((pitch_m: (2.49, Resolution("a panel goes down whole and lies flat under a track")), wander: (0.0, Resolution("the lowest length ends clear of the ground")))),
+            pattern: Lengths((pitch_m: (2.49, Resolution("a post and a gate's leaf go whole")), wander: (0.0, Resolution("the lowest length ends clear of the ground")))),
         ),
         (
             name: "leaf",
@@ -68,7 +68,7 @@ Construction(
                 [2, 3, 7, 6],
                 [3, 0, 4, 7],
             ],
-            pattern: Lengths((pitch_m: (2.49, Resolution("a panel goes down whole and lies flat under a track")), wander: (0.0, Resolution("the lowest length ends clear of the ground")))),
+            pattern: Lengths((pitch_m: (2.49, Resolution("a post and a gate's leaf go whole")), wander: (0.0, Resolution("the lowest length ends clear of the ground")))),
         ),
     ],
     joins: [

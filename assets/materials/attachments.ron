@@ -227,6 +227,38 @@
         shear_cohesion_pa: (61500.0, Derived("3.62 x 17 kPa: the stakes' hold on a web pushed at the ground")),
         shear_fracture_energy_j_per_m2: (922.0, Unknown("0.3 x 0.05 m of the cohesion above, a low bound: no work past the maximum read. Settled by the same test")),
     ),
+    // WHAT HOLDS TWO PIECES OF A FENCE: the wood that runs from one to the next, over the whole edge where their
+    // webs meet, 3 cm thick and as high as the web, which reaches 0.45 m into the ground. Each rod or rail bends
+    // for itself, as a round stick held at both ends so far apart; the wood is the Wood row's, ASSUMED for old
+    // hazel, willow and split rails:
+    // - turned out of line, the way a hull turns them: its bending strength, 40.2 MPa, over the sticks' own
+    //   moduli, as a share of the edge's. In line and pulled apart they hold more, which one number leaves out;
+    // - pushed past each other: the force at which that strength is reached at both ends, and the bend then;
+    // - work: the sections across all of them, opened at 23,940 J/m². Pushed past each other they snap as well.
+    //   A low bound: no work read for a stick that splinters, or draws out of the weave.
+    //
+    //                              sections  strength's share  push     bend    work
+    // 54 rods 2 cm thick, 0.5 m    170 cm²   0.171 of 1.65 m   6,820 N  15 mm   406 J
+    // 2 rails 6.5 cm thick, 0.62 m  66 cm²   0.235 of 1.53 m   6,990 N   7 mm   159 J
+    //
+    // Rods woven between stakes: nine bands of six.
+    "woven_rods": Stated(
+        normal_stiffness_n_per_m3: (2.56e9, Derived("11.2 GPa x 54 rods' second moment / 0.5 m, over the edge's")),
+        shear_stiffness_n_per_m3: (9.21e6, Derived("the cohesion below over 15 mm")),
+        tensile_pa: (6.89e6, Derived("0.171 x 40.2 MPa")),
+        fracture_energy_j_per_m2: (8200.0, Unknown("406 J over the edge's 0.0495 m², a low bound. Settled by bending a woven panel until it parts, load against turn")),
+        shear_cohesion_pa: (138000.0, Derived("6,820 N over the edge's 0.0495 m²")),
+        shear_fracture_energy_j_per_m2: (8200.0, Unknown("the opening work above, a low bound. Settled by pushing a panel past the next until it parts, load against slip")),
+    ),
+    // Two rails that split stakes are nailed to.
+    "fence_rails": Stated(
+        normal_stiffness_n_per_m3: (9.20e9, Derived("11.2 GPa x 2 rails' second moment / 0.62 m, over the edge's")),
+        shear_stiffness_n_per_m3: (2.15e7, Derived("the cohesion below over 7.1 mm")),
+        tensile_pa: (9.45e6, Derived("0.235 x 40.2 MPa")),
+        fracture_energy_j_per_m2: (3460.0, Unknown("159 J over the edge's 0.0459 m², a low bound. Settled by bending a railed panel until it parts, load against turn")),
+        shear_cohesion_pa: (152000.0, Derived("6,990 N over the edge's 0.0459 m²")),
+        shear_fracture_energy_j_per_m2: (3460.0, Unknown("the opening work above, a low bound. Settled by pushing a panel past the next until it parts, load against slip")),
+    ),
     // A Norway spruce's root plate on freely draining mineral soil, rooting depth 40-80 cm.
     "norway_spruce_root_plate": RootPlate(
         overturning_nm_per_kg: (154.6, Measured("MEASURED transcription of a field-data
