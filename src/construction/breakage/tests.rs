@@ -738,65 +738,8 @@ fn a_round_meets_a_fallen_piece_as_its_substance() {
     assert!(world.get::<Piece>(body).is_some());
 }
 
-/// A FALLEN PIECE COMES TO REST FROZEN ON WHAT HOLDS IT: a group spawned by `spawn_piece` above a
-/// static slab falls, lands, sleeps and freezes there (never in the air), a static body. The
-/// server's per-tick cost of settled rubble rests on it: a spawn that disables sleeping on a piece
-/// leaves every one in the solver, and one that leaves out the loose-piece rule's marker keeps
-/// every pair it overlaps in the narrow phase. Built through `spawn_piece`, so the mutant can go
-/// red.
-#[test]
-fn a_fallen_piece_comes_to_rest_frozen_on_what_holds_it() {
-    let (mut app, _) = composed(false);
-    app.insert_resource(Gravity(Vec3::NEG_Y * 9.81));
-    let kind = shipped_house();
-    let (_, [c, ..]) = fixture_chunks(&kind);
-    let live = Live::new(&kind);
-    let at = Transform::from_xyz(30.0, 0.0, 0.0);
-    {
-        let world = app.world_mut();
-        world.spawn((
-            RigidBody::Static,
-            Position(Vec3::new(30.0, -8.5, 0.0)),
-            Collider::cuboid(40.0, 1.0, 40.0),
-            CollisionLayers::new([Layer::Terrain], LayerMask::ALL),
-        ));
-        let mut queue = bevy::ecs::world::CommandQueue::default();
-        let mut commands = Commands::new(&mut queue, world);
-        spawn_piece(
-            &mut commands,
-            &kind,
-            (3, at),
-            &[c],
-            launch(&kind, &live, &[c], &[]),
-        );
-        queue.apply(world);
-    }
-    let piece = app
-        .world_mut()
-        .query_filtered::<Entity, With<Piece>>()
-        .single(app.world())
-        .expect("one piece");
-    let tick = (0..1280)
-        .find(|_| {
-            app.update();
-            app.world()
-                .get::<crate::debris::freeze::Frozen>(piece)
-                .is_some()
-        })
-        .expect("the piece fell, came to rest and froze within 20 s");
-    let height = app.world().get::<Position>(piece).unwrap().0.y;
-    assert!(
-        height < -7.0,
-        "frozen at tick {tick} at {height} m, on the slab, not in the air"
-    );
-    assert_eq!(
-        app.world().get::<RigidBody>(piece),
-        Some(&RigidBody::Static)
-    );
-}
-
-/// The game's environment destruction: freed groups with stable support come to rest, asleep or
-/// frozen, within Avian's configured rest window. The server's rubble lifecycle relies on it.
+/// The game's environment destruction: freed groups with stable support come to rest, asleep,
+/// within Avian's configured rest window. The server's rubble lifecycle relies on it.
 /// Fixture: a column loses its base and lands on a level triangulated bed; its flat footprint
 /// supplies stable support. Disabling sleep on spawned groups must fail.
 #[test]
@@ -865,7 +808,9 @@ fn settled_freed_matter_rests_within_avians_rest_window() {
         quiet = if resting { quiet + dt } else { 0.0 };
         if quiet >= rest + allowance {
             assert!(
-                pieces.iter().all(|&piece| asleep(app.world(), piece)),
+                pieces
+                    .iter()
+                    .all(|&piece| app.world().get::<Sleeping>(piece).is_some()),
                 "every piece rested for {quiet} s without a mover, exceeding Avian's {rest} s rest window"
             );
             for piece in pieces {
@@ -1754,10 +1699,9 @@ fn the_ground_stops_a_blast_and_a_body_holding_the_burst_shades_nothing() {
     );
 }
 
-/// A RESTING LOOSE PIECE MOVES TO A BLAST: a construction piece frozen at rest on a slab is
-/// thawed by a fixture burst beside it, and leaves away from the burst. An impulse that leaves a
-/// frozen body static, or is held back from one, fails here; rubble settled for most of a match
-/// relies on it.
+/// A RESTING LOOSE PIECE MOVES TO A BLAST: a construction piece asleep on a slab is woken by a
+/// fixture burst beside it, and leaves away from the burst. An impulse held back from a sleeping
+/// body fails here; rubble settled for most of a match relies on it.
 #[test]
 fn a_resting_loose_piece_moves_to_a_blast() {
     let (mut app, _) = composed(false);
@@ -1792,17 +1736,14 @@ fn a_resting_loose_piece_moves_to_a_blast() {
     (0..1280)
         .find(|_| {
             app.update();
-            app.world()
-                .get::<crate::debris::freeze::Frozen>(piece)
-                .is_some()
+            app.world().get::<Sleeping>(piece).is_some()
         })
-        .expect("the piece came to rest and froze within 20 s");
+        .expect("the piece came to rest within 20 s");
     let at = app.world().get::<Position>(piece).unwrap().0;
     charge(&mut app, at + Vec3::X * 0.8);
-    assert_eq!(
-        app.world().get::<RigidBody>(piece),
-        Some(&RigidBody::Dynamic),
-        "the burst thaws the piece"
+    assert!(
+        app.world().get::<Sleeping>(piece).is_none(),
+        "the burst wakes the piece"
     );
     let velocity = app.world().get::<LinearVelocity>(piece).unwrap().0;
     assert!(
@@ -1811,12 +1752,10 @@ fn a_resting_loose_piece_moves_to_a_blast() {
     );
 }
 
-/// The game's environment destruction: a loose piece that is no construction piece, frozen on the
-/// ground, moves to a blast beside it: the burst's rays meet it as they meet a dynamic body and
-/// push it, and the push thaws it (`debris::freeze`, load). A blast that took a frozen body for a
-/// static surface would leave it in place, shading the rays.
+/// The game's environment destruction: a loose piece that is no construction piece, asleep on the
+/// ground, moves to a blast beside it: the burst's rays push it, and the push wakes it.
 #[test]
-fn a_frozen_loose_piece_moves_to_a_blast() {
+fn a_sleeping_loose_piece_moves_to_a_blast() {
     let (mut app, _) = composed(false);
     app.insert_resource(Gravity(Vec3::NEG_Y * 9.81));
     // Fixture: a ground slab clear of the house, and a 0.4 m loose cube resting on it.
@@ -1842,17 +1781,14 @@ fn a_frozen_loose_piece_moves_to_a_blast() {
     (0..1280)
         .find(|_| {
             app.update();
-            app.world()
-                .get::<crate::debris::freeze::Frozen>(piece)
-                .is_some()
+            app.world().get::<Sleeping>(piece).is_some()
         })
-        .expect("the piece came to rest and froze within 20 s");
+        .expect("the piece came to rest within 20 s");
     let at = app.world().get::<Position>(piece).unwrap().0;
     charge(&mut app, at + Vec3::X * 0.8);
-    assert_eq!(
-        app.world().get::<RigidBody>(piece),
-        Some(&RigidBody::Dynamic),
-        "the burst thaws the piece"
+    assert!(
+        app.world().get::<Sleeping>(piece).is_none(),
+        "the burst wakes the piece"
     );
     let velocity = app.world().get::<LinearVelocity>(piece).unwrap().0;
     assert!(
@@ -4617,10 +4553,10 @@ fn owners_share_initial_equilibrium_until_their_first_changed_load() {
 
 /// The deposits' every-tick scan ([`apply_deposits`]) runs an owner's laws without a deposit
 /// exactly when they need a tick, or when a moving group's spin in its own frame is not the spin
-/// they last ran at; a frozen group's too. The structure check relies on the first (a turning
-/// group's loads follow its spin) and settled rubble's tick on the second (nothing reruns at
-/// rest). Mutants: the need unset, unread or not refreshed by a law run, the spin not stored, the
-/// spin read in the world frame, a frozen group skipped. Fixture spin and turn.
+/// they last ran at. The structure check relies on the first (a turning group's loads follow its
+/// spin) and settled rubble's tick on the second (nothing reruns at rest). Mutants: the need unset,
+/// unread or not refreshed by a law run, the spin not stored, the spin read in the world frame.
+/// Fixture spin and turn.
 #[test]
 fn the_deposits_scan_runs_exactly_the_laws_an_owner_needs() {
     use bevy::ecs::system::RunSystemOnce;
@@ -4674,15 +4610,6 @@ fn the_deposits_scan_runs_exactly_the_laws_an_owner_needs() {
         0,
         "the spin they ran at, in the group's frame"
     );
-    // A freeze makes a group static and zeroes its velocity.
-    app.world_mut().entity_mut(piece).insert((
-        RigidBody::Static,
-        LinearVelocity::ZERO,
-        AngularVelocity::ZERO,
-        crate::debris::freeze::Frozen::fixture(),
-    ));
-    assert_eq!(assessed(&mut app), 1, "a frozen group's zeroed spin");
-    assert_eq!(assessed(&mut app), 0, "a frozen group at rest");
     // A ledger reset leaves a standing owner's assessment to rebuild.
     let mut standing = app
         .world_mut()
@@ -5384,17 +5311,10 @@ fn the_soil_holds_only_what_is_in_it() {
     );
 }
 
-/// Whether `piece` is asleep or frozen ([`crate::debris::freeze::Frozen`]).
-fn asleep(world: &World, piece: Entity) -> bool {
-    world.get::<Sleeping>(piece).is_some()
-        || world.get::<crate::debris::freeze::Frozen>(piece).is_some()
-}
-
-/// Whether `piece` rests this step: asleep ([`asleep`]) or at rest by the rest law
-/// (`avian_ext::rest_test`).
+/// Whether `piece` rests this step: asleep, or at rest by the rest law (`avian_ext::rest_test`).
 fn rests(world: &World, piece: Entity) -> bool {
     use avian3d::dynamics::solver::solver_body::{SolverBodies, SolverBodyIndex};
-    asleep(world, piece)
+    world.get::<Sleeping>(piece).is_some()
         || crate::avian_ext::rest_test::at_rest(
             (world.resource::<SolverBodies>())
                 .get(*world.get::<SolverBodyIndex>(piece).unwrap())

@@ -41,8 +41,7 @@ mod input_gap;
 mod ledger_wire;
 #[cfg(test)]
 mod link_drop;
-/// `pub(crate)` for the frozen-rubble bed (`headless_test`), which fells a house the same way.
-pub(crate) mod loadtest;
+mod loadtest;
 /// The Garage's controls, against the matchmaking Worker (matchmaking mode only).
 mod matchmaking;
 pub(crate) mod physics;

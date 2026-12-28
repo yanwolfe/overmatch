@@ -151,8 +151,6 @@ impl HullMotion {
 }
 
 /// Standing construction to the belts: a structure that is no loose group of chunks.
-/// A frozen piece (`crate::debris::freeze`) is a static body Avian holds fixed until it thaws, with
-/// no bounded rows to give through, so it is fixed matter.
 pub(crate) type StandingConstruction = (
     With<crate::contact_transfer::StructureBody>,
     Without<crate::construction::breakage::Piece>,

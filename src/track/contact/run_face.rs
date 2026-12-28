@@ -82,10 +82,7 @@ impl RunShape {
     }
 }
 
-/// A run meets the loose pieces' layer alone. A frozen piece keeps that layer, and no awake track
-/// meets one: `debris::freeze` thaws whatever an awake body could touch in a step before that step's
-/// broad phase. A tank woken later in the step may meet one for that step, but none it already
-/// touched: those share its island, which never freezes.
+/// A run meets the loose pieces' layer alone.
 pub(crate) fn run_layers() -> CollisionLayers {
     CollisionLayers::new([Layer::TrackBelt], [Layer::Debris])
 }
@@ -94,11 +91,12 @@ pub(crate) fn run_layers() -> CollisionLayers {
 #[derive(Component, Clone, Copy, Debug)]
 pub(crate) struct RunFace;
 
-/// Whether a body of `kind` is loose by a collider on `layers`: dynamic, and on the run's layer.
-/// Both halves of the hand-over ask this, so no body is set aside by the support
-/// (`super::rubble`) that the run does not meet, nor carried by both.
-pub(crate) fn loose(kind: RigidBody, layers: CollisionLayers) -> bool {
-    kind.is_dynamic() && run_layers().interacts_with(layers)
+/// Whether a body is loose by a collider on `layers`: on the run's layer, where every body is a
+/// piece, dynamic for as long as it lives (`crate::debris`). Both halves of the hand-over ask
+/// this, so no body is set aside by the support (`super::rubble`) that the run does not meet, nor
+/// carried by both.
+pub(crate) fn loose(layers: CollisionLayers) -> bool {
+    run_layers().interacts_with(layers)
 }
 
 /// Resolution: the least turn a run outline's vertex keeps, as the sine of its angle (about 2°).
@@ -190,8 +188,7 @@ impl Owners<'_, '_> {
 
     /// The body of `collider`, if it is a loose one.
     fn loose(&self, collider: Entity) -> Option<Entity> {
-        let body = self.body(collider);
-        loose(self.kind(body), self.layers(collider)).then_some(body)
+        loose(self.layers(collider)).then(|| self.body(collider))
     }
 }
 

@@ -581,7 +581,7 @@ fn what_sleeps_on_a_crushed_chunk_wakes_and_falls() {
     let resting = other_body(&mut app, Vec3::Y * 1.25);
     until_asleep(&mut app, resting);
     app.world_mut().entity_mut(under).insert(yielding(1.0, 1.0));
-    wakes_and_falls(&mut app, resting);
+    wakes_and_falls(&mut app, resting, "is crushed");
 }
 
 /// IN THE SHIPPED GAME A BODY ON SEVERAL LOOSE CHUNKS THAT CANNOT CARRY IT BETWEEN THEM COMES DOWN: a

@@ -145,7 +145,7 @@ const ROLES: [&str; 4] = ["run face", "bump stop", "side plate", "hull proxy"];
 enum Solid {
     /// Standing construction ([`StandingConstruction`]).
     Standing,
-    /// A loose piece, a construction's loose group among them, or a frozen one.
+    /// A loose piece, a construction's loose group among them.
     Piece,
     /// Anything else: a ground slab, another hull, a turret.
     Other,
@@ -1047,9 +1047,7 @@ fn park_read(bed: &mut Bed) -> ParkTick {
     let mut piece_speed_max = 0.0_f32;
     let mut moving_touch = Vec::new();
     for &piece in &bed.pieces {
-        if world.get::<Sleeping>(piece).is_some()
-            || world.get::<crate::debris::freeze::Frozen>(piece).is_some()
-        {
+        if world.get::<Sleeping>(piece).is_some() {
             continue;
         }
         awake += 1;
@@ -1392,7 +1390,6 @@ fn wedge_read(bed: &mut Bed, tick: usize) -> Vec<Value> {
     let mut out = Vec::new();
     for &piece in &bed.pieces {
         if world.get::<Sleeping>(piece).is_some()
-            || world.get::<crate::debris::freeze::Frozen>(piece).is_some()
             || island(piece) != island(bed.tank)
             || world
                 .get::<SleepTimer>(piece)

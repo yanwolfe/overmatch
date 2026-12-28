@@ -43,10 +43,7 @@ pub(super) use pose::replication as pose_replication;
 use super::harness::{LeverError, env_text};
 use super::world_reset::AuthorityWorld;
 use crate::construction::breakage::{Piece, RetirePiece, piece_layers};
-use crate::debris::{
-    DebrisPiece,
-    freeze::{AwakePieces, Frozen},
-};
+use crate::debris::DebrisPiece;
 use crate::kind::Kind;
 use crate::tank::Tank;
 use crate::terrain_grid::HeightGrid;
@@ -148,19 +145,17 @@ impl DebrisStress {
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct DebrisCensus<'w, 's> {
     stress: Option<Res<'w, DebrisStress>>,
-    live: AwakePieces<'w, 's>,
+    live: Query<'w, 's, (), (With<DebrisPiece>, Without<Sleeping>)>,
     sleeping: Query<'w, 's, (), (With<DebrisPiece>, With<Sleeping>)>,
-    frozen: Query<'w, 's, (), (With<DebrisPiece>, With<Frozen>)>,
 }
 
 impl DebrisCensus<'_, '_> {
-    /// `live` (awake), `sleeping` and `frozen` pieces now, always; while the lever is armed also
-    /// its cumulative counts since the server started: `breaches` and lever pieces `released`.
+    /// `live` (awake) and `sleeping` pieces now, always; while the lever is armed also its
+    /// cumulative counts since the server started: `breaches` and lever pieces `released`.
     pub(super) fn json(&self) -> Value {
         let mut census = json!({
-            "live": self.live.count(),
+            "live": self.live.iter().count(),
             "sleeping": self.sleeping.iter().count(),
-            "frozen": self.frozen.iter().count(),
         });
         if let Some(stress) = &self.stress {
             census["breaches"] = json!(stress.breaches);
@@ -943,10 +938,9 @@ mod tests {
         app
     }
 
-    /// A RESTING PIECE STOPS PUBLISHING: a piece dropped onto the ground comes to rest and
-    /// freezes, its published pose follows the fall, and from then on its carrier's pose stops
-    /// changing, so replicon sends it nothing: the freeze moves no piece, and its body is not on
-    /// the wire. It mounts the server's installer, published in its phase after the freeze: a
+    /// A RESTING PIECE STOPS PUBLISHING: a piece dropped onto the ground comes to rest, its
+    /// published pose follows the fall, and from then on its carrier's pose stops changing, so
+    /// replicon sends it nothing: its body is not on the wire. It mounts the server's installer: a
     /// mutant that writes every piece's carrier every tick, that keeps a resting piece awake, or
     /// whose server publishes no movement, reds this.
     #[test]
@@ -988,12 +982,12 @@ mod tests {
                 piece_layers(),
             ))
             .id();
-        let frozen_at = (0..crate::sim_tick::seconds(10))
+        let asleep_at = (0..crate::sim_tick::seconds(10))
             .find(|_| {
                 app.update();
-                app.world().get::<Frozen>(piece).is_some()
+                app.world().get::<Sleeping>(piece).is_some()
             })
-            .expect("the piece came to rest and froze within 10 s");
+            .expect("the piece came to rest within 10 s");
         let landed = app
             .world()
             .get::<DebrisPose>(carrier)
@@ -1006,7 +1000,7 @@ mod tests {
         assert_eq!(
             landed.position,
             app.world().get::<Position>(piece).unwrap().0,
-            "frozen at tick {frozen_at}: the carrier holds the pose it came to rest at"
+            "asleep at tick {asleep_at}: the carrier holds the pose it came to rest at"
         );
         let last_change = app
             .world()
@@ -1017,7 +1011,7 @@ mod tests {
         for _ in 0..crate::sim_tick::seconds(1) {
             app.update();
         }
-        assert!(app.world().get::<Frozen>(piece).is_some(), "still frozen");
+        assert!(app.world().get::<Sleeping>(piece).is_some(), "still asleep");
         let carrier_ref = app
             .world()
             .entity(carrier)
@@ -1026,7 +1020,7 @@ mod tests {
         assert_eq!(
             carrier_ref.last_changed(),
             last_change,
-            "a frozen piece's carrier no longer changes, so it sends nothing"
+            "a sleeping piece's carrier no longer changes, so it sends nothing"
         );
     }
 

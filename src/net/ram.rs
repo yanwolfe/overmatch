@@ -648,17 +648,7 @@ impl Hull<'_, '_> {
 pub(super) struct Census<'w, 's> {
     ram: Option<ResMut<'w, Ram>>,
     hull: Hull<'w, 's>,
-    pieces: Query<
-        'w,
-        's,
-        (),
-        (
-            With<Piece>,
-            With<Breakage>,
-            Without<Sleeping>,
-            Without<crate::debris::freeze::Frozen>,
-        ),
-    >,
+    pieces: Query<'w, 's, (), (With<Piece>, With<Breakage>, Without<Sleeping>)>,
     constructions: Query<'w, 's, (Entity, &'static MapInstance, &'static Breakage), With<Body>>,
     poses: Query<'w, 's, (&'static Position, &'static Rotation)>,
     loose: Query<

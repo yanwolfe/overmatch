@@ -28,7 +28,7 @@ use crate::contact_transfer::ContactTransfers;
 use crate::cost::stages::{Capture, Stage, Stages};
 
 use crate::construction::{Body, breakage::Piece};
-use crate::debris::{DebrisPiece, freeze::Frozen};
+use crate::debris::DebrisPiece;
 use crate::tank::Tank;
 use crate::track::contact::run_face::RunFace;
 
@@ -223,10 +223,9 @@ pub(crate) struct Islands {
 }
 
 /// Tanks that pieces hold up, each as of its latest awake step, through their run faces' solver
-/// transfers (`track::contact::run_face`): a frozen piece thaws before a tank reaches it
-/// (`debris::freeze`). A sleeping tank's contacts leave the solver, so it keeps the reading it fell
-/// asleep with, and a wake reads afresh. `scripts/perf/pile_park.py` gates a parked tank's pile on
-/// it.
+/// transfers (`track::contact::run_face`). A sleeping tank's contacts leave the solver, so it keeps
+/// the reading it fell asleep with, and a wake reads afresh. `scripts/perf/pile_park.py` gates a
+/// parked tank's pile on it.
 #[derive(Clone, Copy, Default, Serialize)]
 pub(crate) struct PieceLift {
     /// Tanks whose upward momentum from pieces over that step exceeds [`SEAM_IMPULSE_NS`].
@@ -610,7 +609,6 @@ pub(super) struct ContactCensus<'w, 's> {
     belts: Query<'w, 's, (), With<RunFace>>,
     pieces: Query<'w, 's, PieceFields, With<DebrisPiece>>,
     piece_marks: Query<'w, 's, (), With<DebrisPiece>>,
-    frozen: Query<'w, 's, (), With<Frozen>>,
     poses: Query<
         'w,
         's,
@@ -829,12 +827,8 @@ impl ContactCensus<'_, '_> {
                 point.reference_collider.max(other),
             );
             *self.normal_transfers.entry(key).or_default() += point.impulse.dot(point.normal);
-            // The two endpoints can have different rest speeds; each owns its impact test. A
-            // frozen piece is static, outside the motion record until it thaws.
+            // The two endpoints can have different rest speeds; each owns its impact test.
             for entity in [point.reference, point.other] {
-                if self.frozen.contains(entity) {
-                    continue;
-                }
                 if let Some(record) = self.records.live.get_mut(&entity) {
                     let rest = self
                         .pieces
