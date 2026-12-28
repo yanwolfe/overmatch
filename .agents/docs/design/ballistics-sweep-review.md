@@ -816,7 +816,7 @@ where one can be written.
   discovery membership".
 
 The crew sweep's F2 rule comparison is gone with F2's losing arm: the sweep measures the one
-knockout rule (`damage::knockout_from_counts`, #227).
+knockout rule (`damage::mark_dead_tanks`, #227).
 
 MEASURED: the three new P2 tests failed on main and pass with their fixes; 333 targeted
 recording, damage-cam, pen-cam, field-cast, headless, sandbox, score, stats and citation tests

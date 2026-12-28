@@ -5,15 +5,14 @@
 //! death screen.
 //!
 //! * **Trigger.** The player's controlled tank carries the knockout fact ([`TankKnockedOut`], the
-//!   replicated status, never a client guess). The cam plays the explanation of that life whose
-//!   audience is the killed victim's (`ShotExplanation::lesson`) and whose report names the
-//!   knockout (`killed`), once its impact is drawn ([`ImpactPresence::Presented`]). A shooter's
-//!   copy, a victim projection without `killed` and a record of another life never play it. A
-//!   player firing as a [`FreeShooter`] has no death: the tank it holds is its target.
+//!   replicated status, never a client guess), and beside it the authority's name for the record
+//!   that shows it ([`KnockoutHit`]). The cam plays that record of that life, once its impact is
+//!   drawn ([`ImpactPresence::Presented`]); no other record plays it. A player firing as a
+//!   [`FreeShooter`] has no death: the tank it holds is its target.
 //! * **Either order.** The fact and the record may arrive in either order. The clock starts at the
 //!   fact; the record is waited for [`RECORD_WAIT_S`] from it. One in hand by then plays, its
 //!   lesson starting no sooner than [`HIT_S`] after the fact and no sooner than its arrival.
-//! * **Fallback.** No record in the window, a knockout without a killing shot, or the setting off:
+//! * **Fallback.** No record in the window, a knockout that names none, or the setting off:
 //!   the death screen at the window's end (or at once, off), respawn never delayed. A killing record
 //!   in hand while dead and not playing (late, drawn or not) offers the replay key. A life's cam
 //!   plays on its own at most once.
@@ -68,7 +67,7 @@ use crate::camera::{
     orbit_pivot,
 };
 use crate::command::{Bindings, ButtonBinding, TankCommand};
-use crate::damage::TankKnockedOut;
+use crate::damage::{KnockoutHit, TankKnockedOut};
 use crate::damage_cam::delivery::{
     ExplanationKey, ImpactPresence, ShotExplanations, StoredExplanation,
 };
@@ -400,6 +399,7 @@ type OwnTank<'a> = (
     &'a CombatantId,
     &'a CombatantLife,
     Option<&'a TankKnockedOut>,
+    Option<&'a KnockoutHit>,
     Option<&'a crate::tank::Rig>,
 );
 
@@ -477,12 +477,15 @@ pub(super) struct Scene<'w, 's> {
     free: Query<'w, 's, (), With<FreeShooter>>,
 }
 
-/// The killing record of `life` among `store`'s: the killed victim's projection whose report names
-/// the knockout, its impact released.
-fn killing(store: &ShotExplanations, life: TankLife) -> Option<&StoredExplanation> {
+/// The record of `life` among `store`'s that `hit` names, its impact released.
+fn killing(
+    store: &ShotExplanations,
+    life: TankLife,
+    hit: KnockoutHit,
+) -> Option<&StoredExplanation> {
     store.live(life).find(|stored| {
-        stored.explanation.lesson()
-            && stored.report.killed.is_some()
+        stored.explanation.shot == hit.shot
+            && stored.explanation.encounter == hit.encounter
             && stored.presence != ImpactPresence::Pending
     })
 }
@@ -514,7 +517,7 @@ pub(super) fn drive(
     let by = (settings.kill_cam, settings.reduce_motion);
     let victim = &mut *victim;
     let tank = crate::tank::controlled_one(own.single()).filter(|_| scene.free.is_empty());
-    let dead_life = tank.and_then(|(_, &combatant, &life, knocked_out, _)| {
+    let dead_life = tank.and_then(|(_, &combatant, &life, knocked_out, ..)| {
         knocked_out.map(|_| TankLife { combatant, life })
     });
     let camera_entity = super::super::pending_viewer(scene.camera.single())
@@ -577,7 +580,8 @@ pub(super) fn drive(
 
     // The killing record, once in hand.
     if victim.record.is_none()
-        && let Some(stored) = store.as_deref().and_then(|store| killing(store, life))
+        && let Some(&hit) = tank.and_then(|(_, _, _, _, hit, _)| hit)
+        && let Some(stored) = store.as_deref().and_then(|store| killing(store, life, hit))
     {
         victim.record = Some(Killing::taken(stored, &scene, life, since));
     }
@@ -631,7 +635,7 @@ pub(super) fn drive(
             shooter: false,
             lesson_s: lesson_length(plan.as_deref()),
         };
-        let own_rig = tank.and_then(|(_, _, _, _, tank_rig)| tank_rig);
+        let own_rig = tank.and_then(|(.., tank_rig)| tank_rig);
         death.run = Some(Run::start(record, run_zero, beats, own_rig, &scene));
         // A press the router gave the menu this frame — it routed on the gate as the frame
         // entered, before this run existed — is the run's: it reaches no menu and no pause.

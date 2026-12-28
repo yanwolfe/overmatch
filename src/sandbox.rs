@@ -51,7 +51,7 @@ use crate::ballistics::{
 };
 use crate::battle_mode::Lineup;
 use crate::command::Bindings;
-use crate::damage::{self, CookedOff, Dead, LaunchedTurret, TankKnockedOut, VolumeOf};
+use crate::damage::{self, CookedOff, Dead, KnockoutHit, LaunchedTurret, TankKnockedOut, VolumeOf};
 use crate::damage_cam::pen_cam::game::{PenCamSet, XRay, XRayRelease, XRaySubject};
 use crate::kind::{Kind, Kinds};
 use crate::settings::{PenCamCorner, Settings};
@@ -884,7 +884,9 @@ fn clear_shots(
     }
     for entity in &knocked_out {
         if !husks.contains(&entity) {
-            commands.entity(entity).remove::<TankKnockedOut>();
+            commands
+                .entity(entity)
+                .remove::<(TankKnockedOut, KnockoutHit)>();
         }
     }
 }

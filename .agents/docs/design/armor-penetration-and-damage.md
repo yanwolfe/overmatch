@@ -28,9 +28,11 @@ capability and can be repaired. Ammunition is the one exception.
 
 (Playtest fork F2, resolved: `.agents/scratch/playtest-forks/README.md`.)
 
-`knockout_from_counts` (`src/damage.rs`) is the one rule: a tank is knocked out when fewer than two
+`mark_dead_tanks` (`src/damage.rs`) is the one rule: a tank is knocked out when fewer than two
 of its crew members are in action, whatever emptied their HP pools. A cook-off is a cause the rule
 decides, not a second rule: it empties every crew pool of its tank at once, and the label names it.
+The pool that took the count from two to one decides the knockout: what emptied that pool gives the
+label its reason, the score its round, and the tank's own player the record to look at.
 Capability stays per requirement (§7b), composed from station competence and module condition;
 `TankKnockedOut` is a label (HUD, scoring, the Battle), never a capability gate. A tank with every
 module out of action stays in the Battle while two crew members are in action.
@@ -1151,7 +1153,7 @@ pool dosed 0.4 HP by the shot, 0.4 HP by another round, 0.4 HP by the shot again
 lost at the shot's second mark, DERIVED). A record carries that count where the two readings
 differ (`BoxDose::shown_taken`).
 This is *local function state*, not a global health bar. A tank is knocked out when fewer than two
-crew members are in action (`knockout_from_counts`, `src/damage.rs`; §1a).
+crew members are in action (`mark_dead_tanks`, `src/damage.rs`; §1a).
 
 - **Crew are witnesses** (low HP) — the knockout currency; a graze of the cone's edge leaves a station
   reduced, a station inside the cone's knockout radius is knocked out, and a clean main-gun

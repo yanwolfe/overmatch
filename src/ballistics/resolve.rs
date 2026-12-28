@@ -1879,9 +1879,9 @@ pub(crate) enum BiteEnd {
 }
 
 /// Everything the driver borrows from the world. Grouped so the phase takes one parameter rather
-/// than nine, exactly as [`ProjectileMarchWorld`] groups the queries.
+/// than nine, exactly as [`super::MarchScene`] groups the queries.
 pub(crate) struct ResolveContext<'a, 'w, 's> {
-    pub world: &'a ProjectileMarchWorld<'w, 's>,
+    pub world: &'a ProjectileMarchWorld<'a, 'w, 's>,
     pub laws: WalkLaws,
 }
 

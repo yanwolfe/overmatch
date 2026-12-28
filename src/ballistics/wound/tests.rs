@@ -56,7 +56,7 @@ fn hard_world(fired: &FixtureFired, witnesses: &[&str]) -> String {
         .filter(|mark| !matches!(mark, ArmourMark::Wound { .. }))
         .collect();
     format!(
-        "{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
+        "{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
         report.impact,
         report.plates,
         report.ricochets,
@@ -66,7 +66,6 @@ fn hard_world(fired: &FixtureFired, witnesses: &[&str]) -> String {
         report.doses,
         report.components,
         report.consequences,
-        report.killed,
         log,
         fired.at,
         fired.velocity,

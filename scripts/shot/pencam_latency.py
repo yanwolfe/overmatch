@@ -187,8 +187,6 @@ def analyze(server_path: Path, client_paths: list[Path]) -> dict:
                     samples[group][metric].append((until_us - since_us) / 1000.0)
 
             count("stored")
-            if r["aud"] == "killed_victim":
-                count("killed_victim")
             send = sends.get(key)
             if send is None:
                 count("no_send_row")

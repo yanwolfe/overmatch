@@ -180,9 +180,8 @@ fn layout(app: &mut App, kind: &Kind) -> Layout {
     let layout = app
         .world_mut()
         .run_system_once(
-            move |world: ProjectileMarchWorld,
-                  health: Query<&ComponentHealth>,
-                  names: Query<&Name>| {
+            move |scene: MarchScene, health: Query<&ComponentHealth>, names: Query<&Name>| {
+                let world = ProjectileMarchWorld::new(&scene);
                 let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
                 let mut boxes: Vec<(String, Vec3, Vec3)> = Vec::new();
                 // The broad query's visit order is unspecified; sorting by name below makes the
@@ -249,44 +248,43 @@ fn cast_pose(app: &mut App, layout: &Layout, pose: Pose) {
 /// receives a positive dose is an observation unless the fixture independently guarantees access.
 fn cast_rays(app: &mut App, tank: Entity, rays: Vec<WorldRay>) -> bool {
     app.world_mut()
-        .run_system_once(
-            move |world: ProjectileMarchWorld, health: Query<&ComponentHealth>| {
-                let context = resolve::ResolveContext {
-                    world: &world,
-                    laws: walk::WalkLaws::default(),
-                };
-                let within = |collider: Entity| {
-                    world.volume_of(collider).is_some_and(|node| {
-                        world.owners.get(node).ok().map(VolumeOf::tank) == Some(tank)
-                    })
-                };
-                let mut dosed = false;
-                for ray in &rays {
-                    let reach = resolve::FieldReach::of_throw(&context, &within, ray.origin);
-                    let cast = resolve::field_direction(
-                        &context,
-                        &reach,
-                        &|volume| health.contains(volume),
-                        &[],
-                        ray.origin,
-                        ray.dir,
-                        ray.strength,
-                        ray.weight,
-                    )
-                    .unwrap_or_else(|error| panic!("{}: the walk failed: {error:?}", ray.label));
-                    assert!(cast.end.is_finite(), "{}: finite field reach", ray.label);
-                    for hit in cast.doses {
-                        assert!(
-                            hit.amount.is_finite() && hit.amount >= 0.0,
-                            "{}: finite nonnegative field dose",
-                            ray.label
-                        );
-                        dosed |= hit.amount > 0.0;
-                    }
+        .run_system_once(move |scene: MarchScene, health: Query<&ComponentHealth>| {
+            let world = ProjectileMarchWorld::new(&scene);
+            let context = resolve::ResolveContext {
+                world: &world,
+                laws: walk::WalkLaws::default(),
+            };
+            let within = |collider: Entity| {
+                world.volume_of(collider).is_some_and(|node| {
+                    world.owners.get(node).ok().map(VolumeOf::tank) == Some(tank)
+                })
+            };
+            let mut dosed = false;
+            for ray in &rays {
+                let reach = resolve::FieldReach::of_throw(&context, &within, ray.origin);
+                let cast = resolve::field_direction(
+                    &context,
+                    &reach,
+                    &|volume| health.contains(volume),
+                    &[],
+                    ray.origin,
+                    ray.dir,
+                    ray.strength,
+                    ray.weight,
+                )
+                .unwrap_or_else(|error| panic!("{}: the walk failed: {error:?}", ray.label));
+                assert!(cast.end.is_finite(), "{}: finite field reach", ray.label);
+                for hit in cast.doses {
+                    assert!(
+                        hit.amount.is_finite() && hit.amount >= 0.0,
+                        "{}: finite nonnegative field dose",
+                        ray.label
+                    );
+                    dosed |= hit.amount > 0.0;
                 }
-                dosed
-            },
-        )
+            }
+            dosed
+        })
         .expect("the field-cast system runs")
 }
 

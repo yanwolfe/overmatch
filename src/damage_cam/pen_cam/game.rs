@@ -1927,11 +1927,10 @@ mod tests {
         assert_eq!(xray_census(&mut app).0, 2);
     }
 
-    /// `name`'s record of another tank's round striking the player's first life and knocking it
-    /// out: the player's projection and the vocabulary.
+    /// `name`'s record of another tank's round striking the player's first life: the player's
+    /// projection and the vocabulary.
     fn killing(name: &str) -> (ShotExplanation, ShotVocabulary) {
-        let mut report = report(name);
-        report.killed = Some(crate::damage::KnockoutReason::CrewLoss);
+        let report = report(name);
         let vocabulary = vocabulary(&report);
         let mut recorded = recorded(&report, STRUCK, 1200, me());
         recorded.contact_tick = 1201;
@@ -2246,10 +2245,17 @@ mod tests {
         run(&mut app, 0.2);
         assert_eq!(xray_census(&mut app).0, 2);
         let (explanation, vocabulary) = killing("s1_through_crew");
+        let hit = crate::damage::KnockoutHit {
+            shot: explanation.shot,
+            encounter: explanation.encounter,
+        };
         receive(&mut app, explanation, &vocabulary);
-        app.world_mut().entity_mut(player).insert(TankKnockedOut {
-            reason: crate::damage::KnockoutReason::CrewLoss,
-        });
+        app.world_mut().entity_mut(player).insert((
+            TankKnockedOut {
+                reason: crate::damage::KnockoutReason::CrewLoss,
+            },
+            hit,
+        ));
         step(&mut app);
         assert_eq!(xray_census(&mut app).0, 0, "suspended at the knockout");
         let running = |app: &App| app.world().resource::<killcam::Victim>().running();
