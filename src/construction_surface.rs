@@ -1,6 +1,6 @@
 //! Construction surfaces, view only: one two-lane material, shared by every construction but those of
-//! a kind that grows twigs. Such a kind brings its bark and its twig picture ([`OwnSurface`]) and
-//! wears a copy with the bark for its primary pack ([`own`]). `materials/visuals.ron`
+//! a kind drawn in limbs. Such a kind brings its bark, and the picture of its twigs if it holds any
+//! ([`OwnSurface`]), and wears a copy with the bark for its primary pack ([`own`]). `materials/visuals.ron`
 //! declares both palette lanes and their physical repeats; each substance names its visual.
 //! Meshes always carry their lane in UV1.x and their hole tag in UV1.y. Graybox face membership
 //! and top tangent are prototype data; destruction elements carry an authored surface frame.
@@ -125,16 +125,16 @@ pub(crate) fn lane_for_substance(name: &str) -> SurfaceLane {
     })
 }
 
-/// What a kind that grows twigs brings beside the shared material, each a path under the asset root
-/// without its ending. Kinds that name the same two wear one material.
+/// What a kind drawn in limbs brings beside the shared material, each a path under the asset root
+/// without its ending. Kinds that bring the same wear one material.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct OwnSurface {
     /// The pack of its bark, `<bark>_diff.ktx2`, `<bark>_nor_gl.ktx2` and `<bark>_arm.ktx2`, the limb
     /// running up the picture, and `<bark>.ron` ([`Bark`]).
     pub(crate) bark: String,
     /// The picture its twigs are cut along, `<twigs>.ktx2`, one channel of coverage, and
-    /// `<twigs>.ron` ([`TwigPicture`]).
-    pub(crate) twigs: String,
+    /// `<twigs>.ron` ([`TwigPicture`]); `None` for limbs that hold none.
+    pub(crate) twigs: Option<String>,
 }
 
 /// What is stated of a bark's pack.
@@ -150,7 +150,7 @@ struct Bark {
 #[serde(deny_unknown_fields)]
 struct TwigPicture {
     /// The coverage from which a fragment is kept, at which each level keeps its sprays' shares. Never 0:
-    /// a kite would be a solid leaf, and by a 0 the shader knows the shared material, which has no bark.
+    /// a kite would be a solid leaf.
     cutoff: Sourced<Fraction>,
 }
 
@@ -168,11 +168,13 @@ fn stated<T: serde::de::DeserializeOwned>(assets: &Path, path: &str) -> T {
 pub(crate) struct SurfaceParams {
     /// The secondary pack's repeats per metre.
     pub secondary_per_m: f32,
-    /// [`TwigPicture::cutoff`]; 0 on the shared material, which no twig wears.
+    /// [`TwigPicture::cutoff`]; 0 on a material no twig wears.
     pub twig_cutoff: f32,
     /// How a twig is lit ([`crate::vfx::construction_twigs`]).
     pub twig_lean: f32,
     pub twig_roughness: f32,
+    /// 1 where the primary pack is a kind's own bark ([`own`]), over timber; 0 on the shared material.
+    pub barked: u32,
     /// The primary lane's visual's break records, then the secondary's
     /// ([`crate::construction::view::break_params`]).
     pub breaks: [Vec4; 6],
@@ -200,8 +202,8 @@ pub(crate) struct Surface {
     /// no chunk of it has a hole. The opaque variant never reads it; a [`cut_out`] one does.
     #[storage(105, read_only)]
     pub holes: Handle<ShaderBuffer>,
-    /// The kind's twig picture ([`OwnSurface::twigs`]), read only at a twig; `None` on the shared
-    /// material.
+    /// The kind's twig picture ([`OwnSurface::twigs`]), read only at a twig; `None` on a material no
+    /// twig wears.
     #[texture(106)]
     pub twigs: Option<Handle<Image>>,
     /// The terrain shadow ([`TerrainShadow`]).
@@ -270,7 +272,7 @@ pub(crate) fn holed(
     holed
 }
 
-/// `worn` for constructions that grow twigs: the variant that may discard, over `worn`'s own table,
+/// `worn` for constructions that hold twigs: the variant that may discard, over `worn`'s own table,
 /// culling nothing, since a kite is drawn once and seen from both sides.
 pub(crate) fn cut_out(worn: &ConstructionMaterial) -> ConstructionMaterial {
     let mut cut_out = holed(worn, worn.extension.holes.clone());
@@ -278,9 +280,9 @@ pub(crate) fn cut_out(worn: &ConstructionMaterial) -> ConstructionMaterial {
     cut_out
 }
 
-/// `shared` for the constructions of the kinds that bring `brings`, whose files lie under `assets`: a
-/// [`cut_out`] along their twig picture, their bark in the primary lane. No brick meets it there:
-/// `construction::view::Dressing::resolve` refuses a kind that holds one.
+/// `shared` for the constructions of the kinds that bring `brings`, whose files lie under `assets`: their
+/// bark in the primary lane, and a [`cut_out`] along their twig picture if they bring one. No brick meets
+/// the bark there: `construction::view::Dressing::resolve` refuses a kind that holds one.
 pub(crate) fn own(
     shared: &ConstructionMaterial,
     brings: &OwnSurface,
@@ -289,15 +291,18 @@ pub(crate) fn own(
     loads: &mut PresentationLoads,
 ) -> ConstructionMaterial {
     let bark: Bark = stated(assets, &brings.bark);
-    let twigs: TwigPicture = stated(assets, &brings.twigs);
     let mut worn = shared.clone();
     let per_m = bark.metres_per_repeat.0.0.recip();
     worn.base = primary_half(server, loads, &brings.bark, per_m);
-    worn.extension.params.twig_cutoff = twigs.cutoff.0.0;
+    worn.extension.params.barked = 1;
+    let Some(twigs) = &brings.twigs else {
+        return worn; // Solid wood, opaque as the shared material is.
+    };
+    worn.extension.params.twig_cutoff = stated::<TwigPicture>(assets, twigs).cutoff.0.0;
     worn.extension.twigs = Some(required_map(
         server,
         loads,
-        &format!("{}.ktx2", brings.twigs),
+        &format!("{twigs}.ktx2"),
         MapEncoding::Linear,
         MapTiling::Repeat,
     ));
@@ -368,6 +373,7 @@ pub(crate) fn material(
             params: SurfaceParams {
                 secondary_per_m: secondary.uv_per_m(),
                 twig_cutoff: 0.0,
+                barked: 0,
                 twig_lean: twig_look.sky_lean,
                 twig_roughness: twig_look.roughness,
                 breaks: [primary, secondary]
@@ -467,17 +473,18 @@ pub(crate) mod tests {
 
     use super::*;
 
-    /// Fixture: a kind's own bark and twigs, their two files written under `root`: the metres one
-    /// repeat of the bark spans across its limb and along it, and the coverage a twig is kept from.
+    /// Fixture: a kind's own bark and twigs, their files written under `root`: the metres one repeat of
+    /// the bark spans across its limb and along it, and the coverage a twig is kept from, `None` for a
+    /// kind without twigs.
     pub(crate) fn brought(
         root: &Path,
         name: &str,
         (across, along): (f32, f32),
-        cutoff: f32,
+        cutoff: Option<f32>,
     ) -> OwnSurface {
         let own = OwnSurface {
             bark: format!("{name}/bark"),
-            twigs: format!("{name}/twigs"),
+            twigs: cutoff.map(|_| format!("{name}/twigs")),
         };
         std::fs::create_dir_all(root.join(name)).expect("a fixture folder");
         let write = |path: &str, text: String| {
@@ -487,18 +494,21 @@ pub(crate) mod tests {
             &own.bark,
             format!("(metres_per_repeat: (({across:?}, {along:?}), Taste(\"a test's\")))"),
         );
-        write(
-            &own.twigs,
-            format!("(cutoff: ({cutoff:?}, Resolution(\"a test's\")))"),
-        );
+        if let (Some(twigs), Some(cutoff)) = (&own.twigs, cutoff) {
+            write(
+                twigs,
+                format!("(cutoff: ({cutoff:?}, Resolution(\"a test's\")))"),
+            );
+        }
         own
     }
 
-    /// EACH KIND THAT GROWS TWIGS WEARS ITS OWN BARK AND ITS OWN TWIGS: its bark in the primary lane at
+    /// EACH KIND DRAWN IN LIMBS WEARS ITS OWN BARK AND ITS OWN TWIGS: its bark in the primary lane at
     /// the metres its file states across the limb and along it, its twigs cut along its picture from
-    /// the coverage that one's file states. A break's timber stays the shared material's, and the
-    /// loading screen waits for every picture. Two kinds differ in all of it (fixture data). Mutants:
-    /// the two repeats swapped; the walls' brick left on a trunk; a picture nothing waits for.
+    /// the coverage that one's file states. One without twigs is opaque, as the shared material is: a
+    /// fence costs no discard. A break's timber stays the shared material's, and the loading screen waits
+    /// for every picture. Three kinds differ in all of it (fixture data). Mutants: the two repeats
+    /// swapped; the walls' brick left on a trunk; a picture nothing waits for; solid wood cut out.
     #[test]
     fn a_kind_wears_its_own_bark_and_twigs() {
         let mut app = App::new();
@@ -513,7 +523,11 @@ pub(crate) mod tests {
             &TerrainShadow::default(),
         );
         let root = std::env::temp_dir().join(format!("overmatch-bark-{}", std::process::id()));
-        let kinds = [("one", (0.5, 2.0), 0.25), ("other", (1.0, 0.75), 0.5)];
+        let kinds = [
+            ("one", (0.5, 2.0), Some(0.25)),
+            ("other", (1.0, 0.75), Some(0.5)),
+            ("solid", (2.0, 1.0), None),
+        ];
         let worn = kinds.map(|(name, repeat, cutoff)| {
             let brings = brought(&root, name, repeat, cutoff);
             own(&shared, &brings, &root, &server, &mut loads)
@@ -524,18 +538,24 @@ pub(crate) mod tests {
             let (base, extension) = (&worn.base, &worn.extension);
             let one = base.uv_transform.transform_point2(Vec2::new(across, along));
             assert!(one.abs_diff_eq(Vec2::ONE, 1e-6), "{name}: {one}");
-            assert_eq!(extension.params.twig_cutoff, cutoff);
+            assert_eq!(extension.params.barked, 1);
+            assert_eq!(extension.params.twig_cutoff, cutoff.unwrap_or(0.0));
+            let cut = matches!(base.alpha_mode, AlphaMode::Mask(_));
+            assert_eq!(cut, cutoff.is_some(), "{name}");
+            assert_eq!(base.cull_mode.is_none(), cutoff.is_some(), "{name}");
+            assert_eq!(extension.twigs.is_some(), cutoff.is_some(), "{name}");
             assert_eq!(
                 extension.secondary_albedo,
                 shared.extension.secondary_albedo
             );
-            for (map, file) in [
+            let barks = [
                 (&base.base_color_texture, "bark_diff.ktx2"),
                 (&base.normal_map_texture, "bark_nor_gl.ktx2"),
                 (&base.occlusion_texture, "bark_arm.ktx2"),
                 (&base.metallic_roughness_texture, "bark_arm.ktx2"),
-                (&extension.twigs, "twigs.ktx2"),
-            ] {
+            ];
+            let twigs = cutoff.map(|_| (&extension.twigs, "twigs.ktx2"));
+            for (map, file) in barks.into_iter().chain(twigs) {
                 let map = map.clone().expect("a kind's own picture").untyped();
                 let file = format!("{name}/{file}");
                 assert!(loads.0.contains(&(file.clone(), map)), "{file}");
@@ -820,7 +840,8 @@ pub(crate) mod tests {
         let read = wgsl_lanes(&shader("construction_bindings.wesl"), "SurfaceParams");
         let (names, types): (Vec<String>, Vec<String>) = read.into_iter().unzip();
         assert_eq!(rust_lanes(&SurfaceParams::default()), names);
-        assert_eq!(types, ["f32", "f32", "f32", "f32", "array<vec4<f32>, 6>"]);
+        let numbers = ["f32", "f32", "f32", "f32", "u32", "array<vec4<f32>, 6>"];
+        assert_eq!(types, numbers);
     }
 
     /// WHAT A BARE CROWN HIDES DOES NOT DEPEND ON DISTANCE. A shipped twig picture is one linear channel
@@ -839,7 +860,10 @@ pub(crate) mod tests {
         // `share_kept`'s points the shipped pictures keep within 1.1 % (MEASURED).
         const TOLERANCE: f32 = 0.02;
         let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-        for OwnSurface { twigs, .. } in shipped_own() {
+        for twigs in shipped_own()
+            .into_iter()
+            .filter_map(|own| own.twigs.as_deref())
+        {
             let image = shipped_picture(&format!("{twigs}.ktx2"), false);
             let descriptor = &image.texture_descriptor;
             assert_eq!(descriptor.format, TextureFormat::R8Unorm, "{twigs}");

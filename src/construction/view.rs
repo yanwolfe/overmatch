@@ -4,7 +4,7 @@
 //! VIEW ONLY (ADR-0014). The mesh is every element's hull, face by face: the drawn silhouette is
 //! exactly the colliders' union, and an opening, which is no element, is a hole the camera sees
 //! through. Faces two elements share stay in the mesh; they lie inside the wall and are never seen.
-//! A kind that grows twigs draws the wood of its dressing instead, whole and broken ([`wood`]).
+//! A kind drawn in limbs draws the wood of its dressing instead, whole and broken ([`wood`]).
 //!
 //! # Metres and declared surface frames
 //!
@@ -49,9 +49,9 @@
 //! elements and the ground do not cover whole ([`covered`]) — wears the skin tint over its
 //! substance's own surface; every exposed face, a cut inside an element or an element plane other
 //! solids covered, wears its substance's surface untinted (the wood). A crown is cards (branches), each
-//! drawn front and back, or kites of bare twigs, each drawn once and cut out along the kind's twig
-//! picture (`assets/shaders/construction_twigs.wesl`). A kind that grows twigs names no skin: its wood
-//! wears the bark it brings. A card, a kite or a limb too thin to be solid belongs to
+//! drawn front and back, or limbs. Limbs wear the bark their kind brings, so it names no skin, and may
+//! hold twigs: kites, each drawn once and cut out along the kind's twig picture
+//! (`assets/shaders/construction_twigs.wesl`). A card, a kite or a limb too thin to be solid belongs to
 //! the one law chunk holding its base ([`holder`]) and is drawn exactly where that chunk's faces are: on
 //! the construction while the chunk stands, on the fallen group holding it, nowhere once it is dust.
 //! Skin and crown follow the shown shape and piece visibility, so they move at the shared
@@ -123,22 +123,30 @@ enum CrownFile {
         cards: Vec<CardFile>,
     },
     /// [`wood`].
-    Twigs {
+    Limbs {
         /// [`OwnSurface::bark`], under the tints of [`BarkTint`].
         bark: String,
         bark_foot_srgb: Sourced<Vec3>,
         bark_top_srgb: Sourced<Vec3>,
-        /// [`OwnSurface::twigs`].
-        picture: String,
-        srgb: Sourced<Vec3>,
         /// [`Wood::gap_m`].
         gap_m: Amount,
         /// How many times as long along the grain as across it the bake cut the chunks.
         stretch: Positive,
         near: Vec<DrawnLimb>,
         far: Vec<DrawnPatch>,
-        kites: Vec<DrawnKite>,
+        /// `None` for limbs that hold none; `deserialize_with` refuses its omission.
+        #[serde(deserialize_with = "Option::deserialize")]
+        twigs: Option<TwigsFile>,
     },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TwigsFile {
+    /// [`OwnSurface::twigs`].
+    picture: String,
+    srgb: Sourced<Vec3>,
+    kites: Vec<DrawnKite>,
 }
 
 /// Where a card grows from, then its flat polygon's corners in order, construction metres.
@@ -200,17 +208,24 @@ enum Crown {
         cards: Vec<Card>,
     },
     /// Boxed: a bare kind's crown would else hold its room.
-    Twigs(Box<Twigs>),
+    Limbs(Box<Limbs>),
 }
 
-/// The crown of a kind that grows twigs, and the wood under it.
+/// The limbs of a kind drawn in them.
+#[derive(Debug, Clone, PartialEq)]
+struct Limbs {
+    /// It names a twig picture exactly where `twigs` is some.
+    brings: OwnSurface,
+    wood: Wood,
+    twigs: Option<Twigs>,
+}
+
+/// The twigs that limbs hold.
 #[derive(Debug, Clone, PartialEq)]
 struct Twigs {
-    brings: OwnSurface,
     /// The kites' vertex colour.
     tint: [f32; 4],
     kites: Vec<Kite>,
-    wood: Wood,
 }
 
 /// Resolution: a card's corners lie within this distance (m) of their mean plane; the generator
@@ -235,8 +250,8 @@ impl Dressing {
     }
 
     /// The skin and crown `text` declares for the construction `asset` laid out as `layout`.
-    /// Refuses a skin beside twigs, and what [`relief::across`], [`Exterior::resolve`],
-    /// [`Card::resolve`], [`Kite::resolve`], [`BarkTint::of`], [`Limb::resolve`], [`Faces::wood`],
+    /// Refuses a skin beside limbs, and what [`relief::across`], [`Exterior::resolve`],
+    /// [`Card::resolve`], [`Twigs::resolve`], [`BarkTint::of`], [`Limb::resolve`], [`Faces::wood`],
     /// [`refuse_bricks`] and [`tint`] refuse.
     pub(crate) fn resolve(
         text: &str,
@@ -257,22 +272,20 @@ impl Dressing {
                     })
                     .collect::<Result<_, String>>()?,
             },
-            CrownFile::Twigs {
+            CrownFile::Limbs {
                 bark,
                 bark_foot_srgb,
                 bark_top_srgb,
-                picture,
-                srgb,
                 gap_m,
                 stretch,
                 near,
                 far,
-                kites,
+                twigs,
             } => {
                 refuse_bricks(asset)?;
                 if skin.is_some() {
                     return Err(
-                        "skin: a kind that grows twigs wears its crown's bark; author None".into(),
+                        "skin: a kind drawn in limbs wears its crown's bark; author None".into(),
                     );
                 }
                 let barked = BarkTint::of(
@@ -283,16 +296,15 @@ impl Dressing {
                 let limbs = (near.iter())
                     .map(|limb| Limb::resolve(limb, (barked, stretch.0), asset, layout))
                     .collect::<Result<_, String>>()?;
-                Crown::Twigs(Box::new(Twigs {
+                Crown::Limbs(Box::new(Limbs {
                     brings: OwnSurface {
                         bark: bark.clone(),
-                        twigs: picture.clone(),
+                        twigs: twigs.as_ref().map(|twigs| twigs.picture.clone()),
                     },
-                    tint: tint("crown.srgb", srgb.0)?,
-                    kites: (kites.iter().enumerate())
-                        .map(|(k, kite)| Kite::resolve(k, kite, layout))
-                        .collect::<Result<_, String>>()?,
                     wood: Wood::new(limbs, Faces::wood("far", far, barked)?, gap_m.0),
+                    twigs: (twigs.as_ref())
+                        .map(|twigs| Twigs::resolve(twigs, layout))
+                        .transpose()?,
                 }))
             }
         };
@@ -303,27 +315,27 @@ impl Dressing {
         })
     }
 
-    /// What the kind brings beside the shared material; `None` for one that grows no twigs.
+    /// What the kind brings beside the shared material; `None` for one not drawn in limbs.
     pub(crate) fn brings(&self) -> Option<&OwnSurface> {
-        self.twigs().map(|twigs| &twigs.brings)
+        self.limbs().map(|limbs| &limbs.brings)
     }
 
-    /// The crown and the wood of a kind that grows twigs.
-    fn twigs(&self) -> Option<&Twigs> {
+    /// The limbs of a kind drawn in them.
+    fn limbs(&self) -> Option<&Limbs> {
         match &self.crown {
             Crown::Bare | Crown::Cards { .. } => None,
-            Crown::Twigs(twigs) => Some(twigs),
+            Crown::Limbs(limbs) => Some(limbs),
         }
     }
 }
 
-/// Refuses matter of the primary lane in a kind that grows twigs: its bark takes that lane, and bricks
+/// Refuses matter of the primary lane in a kind drawn in limbs: its bark takes that lane, and bricks
 /// beside it would wear bark.
 fn refuse_bricks(asset: &ConstructionAsset) -> Result<(), String> {
     let mut materials = asset.materials.iter();
     match materials.find(|name| lane_for_substance(name) == SurfaceLane::Primary) {
         Some(name) => Err(format!(
-            "crown: {name:?} draws in the Primary palette lane, where a kind that grows twigs wears \
+            "crown: {name:?} draws in the Primary palette lane, where a kind drawn in limbs wears \
              its bark; build the {name:?} as a construction of its own"
         )),
         None => Ok(()),
@@ -383,6 +395,22 @@ impl BarkTint {
     fn at(self, p: Vec3) -> [f32; 4] {
         let share = (p.y / self.top_m).clamp(0.0, 1.0);
         self.foot.lerp(self.top, share).to_array()
+    }
+}
+
+impl Twigs {
+    /// Refuses twigs of no kite, whose picture would be loaded for nothing and draw their limbs in the
+    /// cut-out material, and what [`Kite::resolve`] and [`tint`] refuse.
+    fn resolve(file: &TwigsFile, layout: &Layout) -> Result<Self, String> {
+        if file.kites.is_empty() {
+            return Err("crown.twigs: they have no kite; author None".into());
+        }
+        Ok(Self {
+            tint: tint("crown.twigs.srgb", file.srgb.0)?,
+            kites: (file.kites.iter().enumerate())
+                .map(|(k, kite)| Kite::resolve(k, kite, layout))
+                .collect::<Result<_, String>>()?,
+        })
     }
 }
 
@@ -595,7 +623,7 @@ struct Faces {
 /// `construction_twigs.wesl` reads it (a test pins the two equal).
 const TWIG_LANE: f32 = 4.0;
 
-/// The lane bark is drawn in, the primary one, whose pack a kind that grows twigs replaces by its own.
+/// The lane bark is drawn in, the primary one, whose pack a kind drawn in limbs replaces by its own.
 const BARK_LANE: f32 = 0.0;
 
 /// An untinted face's vertex colour: its surface as its substance draws it.
@@ -874,7 +902,7 @@ impl Faces {
         offset: Vec3,
     ) {
         let Crown::Cards { tint, cards } = &kind.dressing.crown else {
-            return; // Bare, or a kind that grows twigs, which draws no hull its kites could share.
+            return; // Bare, or a kind drawn in limbs, which draws no hull its kites could share.
         };
         let skin = Skin::Hull(*tint);
         for drawn in cards.iter().filter(|card| owns(card.owner)) {
@@ -930,10 +958,10 @@ fn hull_skin(kind: &ConstructionKind, e: usize, n: Vec3, corners: &[Vec3]) -> Sk
 }
 
 /// A whole construction's mesh in its own frame at authored size (module doc): every element and the
-/// crown, or the near shape of a kind that grows twigs.
+/// crown, or the near shape of a kind drawn in limbs.
 pub(crate) fn mesh(kind: &ConstructionKind) -> Mesh {
-    if let Some(twigs) = kind.dressing.twigs() {
-        return twigs.grown(twigs.wood.near());
+    if let Some(limbs) = kind.dressing.limbs() {
+        return limbs.whole(limbs.wood.near());
     }
     let mut faces = Faces::default();
     for e in 0..kind.layout.element_blocks.len() {
@@ -942,28 +970,33 @@ pub(crate) fn mesh(kind: &ConstructionKind) -> Mesh {
     faces.mesh()
 }
 
-impl Twigs {
-    /// `wood`, its near or its far shape, under every kite.
-    fn grown(&self, mut wood: Faces) -> Mesh {
-        for kite in &self.kites {
-            wood.kite(kite, self.tint, Vec3::ZERO);
+impl Limbs {
+    /// Every kite they hold, under its vertex colour.
+    fn kites(&self) -> impl Iterator<Item = (&Kite, [f32; 4])> {
+        (self.twigs.iter()).flat_map(|twigs| twigs.kites.iter().map(move |kite| (kite, twigs.tint)))
+    }
+
+    /// `wood`, their near or their far shape, under every kite.
+    fn whole(&self, mut wood: Faces) -> Mesh {
+        for (kite, tint) in self.kites() {
+            wood.kite(kite, tint, Vec3::ZERO);
         }
         wood.mesh()
     }
 
-    /// What `kind`, whose crown this is, draws of the law chunks `tags` gives a hole tag, one entry a
+    /// What `kind`, whose limbs these are, draws of the law chunks `tags` gives a hole tag, one entry a
     /// chunk, drawn together `offset` back: their wood ([`Wood::part`]) and the kites that grow from
     /// them.
     fn felled(&self, kind: &ConstructionKind, tags: &[Option<f32>], offset: Vec3) -> Mesh {
         let mut faces = self.wood.part(kind, tags, offset);
-        for kite in (self.kites.iter()).filter(|kite| tags[kite.card.owner].is_some()) {
-            faces.kite(kite, self.tint, offset);
+        for (kite, tint) in (self.kites()).filter(|(kite, _)| tags[kite.card.owner].is_some()) {
+            faces.kite(kite, tint, offset);
         }
         faces.mesh()
     }
 }
 
-/// The two shapes a kind that grows twigs draws while it stands whole, on its [`View`], whose
+/// The two shapes a kind drawn in limbs draws while it stands whole, on its [`View`], whose
 /// `Mesh3d` is one of them ([`select_shapes`]).
 #[derive(Component, Debug, Clone)]
 pub(crate) struct Shapes {
@@ -983,8 +1016,8 @@ impl Shapes {
         near: &Handle<Mesh>,
         meshes: &mut Assets<Mesh>,
     ) -> Option<Self> {
-        let twigs = kind.dressing.twigs()?;
-        let wood = &twigs.wood;
+        let limbs = kind.dressing.limbs()?;
+        let wood = &limbs.wood;
         let started = std::time::Instant::now();
         wood.cut(kind);
         info!(
@@ -993,14 +1026,14 @@ impl Shapes {
             kind.layout.chunks.len(),
             started.elapsed().as_secs_f64() * 1000.0
         );
-        let limbs = wood.near().positions;
-        let limbs = limbs.iter().map(|&at| Vec3::from_array(at));
-        let kites = (twigs.kites.iter()).flat_map(|kite| kite.card.corners.iter().copied());
+        let bark = wood.near().positions;
+        let bark = bark.iter().map(|&at| Vec3::from_array(at));
+        let kites = (limbs.kites()).flat_map(|(kite, _)| kite.card.corners.iter().copied());
         Some(Self {
             near: near.clone(),
-            far: meshes.add(twigs.grown(wood.far.clone())),
+            far: meshes.add(limbs.whole(wood.far.clone())),
             gap_m: wood.gap_m,
-            bounds: (limbs.chain(kites))
+            bounds: (bark.chain(kites))
                 .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| {
                     (lo.min(p), hi.max(p))
                 }),
@@ -1029,15 +1062,15 @@ pub(crate) struct Sections(Vec<Option<(Option<Vec<bool>>, Faces)>>);
 /// A broken construction's mesh in its own frame at authored size: every whole element's hull, and
 /// every standing chunk of each swapped element its hull, so a chunk turned to dust or fallen is a
 /// hole; the crown drawn with the matter that owns it. `sections` holds what the last draw of this
-/// construction drew; only an element whose drawn chunks moved is rebuilt. A kind that grows twigs
-/// keeps none: its wood is put together from what its kind holds ([`Twigs::felled`]).
+/// construction drew; only an element whose drawn chunks moved is rebuilt. A kind drawn in limbs
+/// keeps none: its wood is put together from what its kind holds ([`Limbs::felled`]).
 pub(crate) fn broken_mesh(kind: &ConstructionKind, shape: &Shape, sections: &mut Sections) -> Mesh {
     let standing = |c: usize| shape.fate[c] == Fate::Standing;
-    if let Some(twigs) = kind.dressing.twigs() {
+    if let Some(limbs) = kind.dressing.limbs() {
         let tags: Vec<Option<f32>> = (0..kind.layout.chunks.len())
             .map(|c| standing(c).then_some((c + 1) as f32))
             .collect();
-        return twigs.felled(kind, &tags, Vec3::ZERO);
+        return limbs.felled(kind, &tags, Vec3::ZERO);
     }
     sections
         .0
@@ -1068,12 +1101,12 @@ pub(crate) fn broken_mesh(kind: &ConstructionKind, shape: &Shape, sections: &mut
 /// A fallen group's mesh, its chunks' hulls and their share of the crown about `origin` (asset frame),
 /// framed where they stood, the `k`-th chunk's faces tagged `k + 1` (module doc).
 pub(crate) fn piece_mesh(kind: &ConstructionKind, chunks: &[u16], origin: Vec3) -> Mesh {
-    if let Some(twigs) = kind.dressing.twigs() {
+    if let Some(limbs) = kind.dressing.limbs() {
         let mut tags = vec![None; kind.layout.chunks.len()];
         for (k, &c) in chunks.iter().enumerate() {
             tags[usize::from(c)] = Some((k + 1) as f32);
         }
-        return twigs.felled(kind, &tags, origin);
+        return limbs.felled(kind, &tags, origin);
     }
     let mut faces = Faces::default();
     let together = |c: usize| chunks.iter().any(|&o| usize::from(o) == c);
@@ -1131,7 +1164,7 @@ fn table(
     offset: Vec3,
 ) -> Option<Vec<Vec4>> {
     let (asset, layout) = (&kind.asset, &kind.layout);
-    let cut = kind.dressing.twigs().map(|twigs| twigs.wood.cut(kind));
+    let cut = kind.dressing.limbs().map(|limbs| limbs.wood.cut(kind));
     let headers = slots.len();
     let mut table = vec![Vec4::ZERO; headers];
     for (slot, c) in slots.enumerate() {
@@ -1228,7 +1261,7 @@ impl Strips {
 /// The cracks a broken construction shows, in its frame at authored size: for every cracked joint between
 /// two standing chunks, a dark strip along each edge of their shared face that lies on a bounding
 /// plane of the first chunk's element, where the crack opens to the element's surface, drawn
-/// where [`broken_mesh`] draws that edge ([`relief`]), and in a kind that grows twigs along each edge
+/// where [`broken_mesh`] draws that edge ([`relief`]), and in a kind drawn in limbs along each edge
 /// where the wall between the two meets the bark. `None` when no crack shows.
 pub(crate) fn crack_mesh(
     kind: &ConstructionKind,
@@ -1237,7 +1270,7 @@ pub(crate) fn crack_mesh(
 ) -> Option<Mesh> {
     let layout = &kind.layout;
     let standing = |c: usize| shape.fate[c] == Fate::Standing;
-    let cut = kind.dressing.twigs().map(|twigs| twigs.wood.cut(kind));
+    let cut = kind.dressing.limbs().map(|limbs| limbs.wood.cut(kind));
     let mut relieved = BTreeMap::new();
     let mut strips = Strips::default();
     for (j, joint) in layout.joints.iter().enumerate() {
@@ -1297,7 +1330,7 @@ pub(crate) struct View;
 pub(crate) struct Look {
     /// Every construction's but those of `own` ([`crate::construction_surface::material`]).
     pub(crate) surface: Handle<ConstructionMaterial>,
-    /// Those of the kinds that grow twigs, by what they bring ([`crate::construction_surface::own`]).
+    /// Those of the kinds drawn in limbs, by what they bring ([`crate::construction_surface::own`]).
     pub(crate) own: BTreeMap<OwnSurface, Handle<ConstructionMaterial>>,
     /// [`crack_material`].
     pub(crate) cracks: Handle<StandardMaterial>,
@@ -1333,7 +1366,8 @@ struct Specimens<'w, 's> {
 
 impl Specimens<'_, '_> {
     /// In the warm-up's `group`: a placed mesh in the shared surface, in a [`holed`] copy and in each
-    /// surface a kind brings, whose holed copies share its pipelines; and one crack strip.
+    /// surface a kind brings, whose holed copies share its pipelines where it is cut out and the shared
+    /// one's where it is not; and one crack strip.
     /// [`Faces::mesh`], [`crate::construction_surface::unit_box`] and
     /// [`Strips::mesh`] give every construction, whole or broken, a fallen piece, a plain block and
     /// every crack the vertex layouts drawn here.
@@ -2840,12 +2874,21 @@ pub(crate) mod tests {
     fn own_surface() -> OwnSurface {
         OwnSurface {
             bark: "fixture/bark".into(),
-            twigs: "fixture/twigs".into(),
+            twigs: Some("fixture/twigs".into()),
         }
     }
 
+    /// `kind`, drawn in limbs, without the twigs they hold.
+    fn strip(kind: &mut ConstructionKind) {
+        let Crown::Limbs(limbs) = &mut kind.dressing.crown else {
+            panic!("a kind drawn in limbs");
+        };
+        limbs.twigs = None;
+        limbs.brings.twigs = None;
+    }
+
     /// A world holding the stores a view draws from and the constructions' materials ([`Look`]), that of
-    /// [`own_surface`] among them; it returns the shared surface's handle.
+    /// [`own_surface`] among them, with its twigs and without; it returns the shared surface's handle.
     fn shared_look(world: &mut World) -> Handle<ConstructionMaterial> {
         world.init_resource::<PresentationClock>();
         world.init_resource::<Assets<Mesh>>();
@@ -2869,14 +2912,22 @@ pub(crate) mod tests {
         };
         let cut_out = crate::construction_surface::cut_out(&surface);
         let mut surfaces = world.resource_mut::<Assets<ConstructionMaterial>>();
-        let (shared, own) = (surfaces.add(surface), surfaces.add(cut_out));
+        let bark = OwnSurface {
+            twigs: None,
+            ..own_surface()
+        };
+        let own = BTreeMap::from([
+            (own_surface(), surfaces.add(cut_out)),
+            (bark, surfaces.add(surface.clone())),
+        ]);
+        let shared = surfaces.add(surface);
         world.init_resource::<Assets<StandardMaterial>>();
         let cracks = world
             .resource_mut::<Assets<StandardMaterial>>()
             .add(StandardMaterial::default());
         world.insert_resource(Look {
             surface: shared.clone(),
-            own: BTreeMap::from([(own_surface(), own)]),
+            own,
             cracks,
         });
         shared
@@ -3165,11 +3216,17 @@ pub(crate) mod tests {
     /// EVERY MESH A CONSTRUCTION DRAWS HAS ITS PIPELINES AMONG THOSE OF THE UNCULLED [`Specimens`],
     /// or the warm-up that spawns them leaves the player's first break to stall: a construction whole,
     /// then holed, its cracks and a plain fallen piece, against the specimens of the construction
-    /// standing whole, one bare and one that grows twigs. The fates, cracks and hole are ASSUMED
-    /// fixture state, set directly rather than reached by law.
+    /// standing whole, one bare, and one drawn in limbs with twigs and without. The fates, cracks and
+    /// hole are ASSUMED fixture state, set directly rather than reached by law.
     #[test]
     fn constructions_draw_nothing_the_specimens_lack() {
-        for kind in [bare_house(), std::sync::Arc::new(stem())] {
+        let mut plain = stem();
+        strip(&mut plain);
+        for kind in [
+            bare_house(),
+            std::sync::Arc::new(stem()),
+            std::sync::Arc::new(plain),
+        ] {
             draws_nothing_the_specimens_lack(kind);
         }
     }
@@ -3540,14 +3597,19 @@ pub(crate) mod tests {
         r#"bark_top_srgb: ((0.9, 0.6, 0.5), Fixture("bark"))"#,
     ];
 
-    /// Fixture: a dressing file's crown of `kites` on `limbs`, tinted [`CROWN_SRGB`].
-    pub(super) fn twigs(limbs: &[String; 4], kites: &str) -> String {
+    /// Fixture: a dressing file's crown of `limbs` holding `kites`, tinted [`CROWN_SRGB`]; no twigs
+    /// where it lists no kite.
+    pub(super) fn limbed(limbs: &[String; 4], kites: &str) -> String {
         let OwnSurface { bark, twigs } = own_surface();
         let (tints, limbs) = (BARK_TINTS.join(", "), limbs.join(", "));
-        let srgb = crown_srgb();
-        format!(
-            "Twigs(bark: {bark:?}, {tints}, picture: {twigs:?}, {srgb}, {limbs}, kites: [{kites}])"
-        )
+        let twigs = twigs.filter(|_| !kites.is_empty()).map_or_else(
+            || "None".to_owned(),
+            |picture| {
+                let srgb = crown_srgb();
+                format!("Some((picture: {picture:?}, {srgb}, kites: [{kites}]))")
+            },
+        );
+        format!("Limbs(bark: {bark:?}, {tints}, {limbs}, twigs: {twigs})")
     }
 
     fn crown_srgb() -> String {
@@ -3560,7 +3622,7 @@ pub(crate) mod tests {
     fn dressed(kind: &ConstructionKind, leaf: Leaf, skin: &str, leaves: &str) -> String {
         let crown = match leaf {
             Leaf::Card => format!("Cards({}, cards: [{leaves}])", crown_srgb()),
-            Leaf::Kite => twigs(&hung(kind), leaves),
+            Leaf::Kite => limbed(&hung(kind), leaves),
         };
         format!("(skin: {skin}, crown: {crown})")
     }
@@ -3569,10 +3631,10 @@ pub(crate) mod tests {
     /// foot, right, tip, left; v down.
     pub(crate) fn sprays(path: &str) -> Vec<[Vec2; 4]> {
         let mut worn = Vec::new();
-        for twigs in shipped_kinds().filter_map(|kind| kind.dressing.twigs()) {
-            for kite in &twigs.kites {
+        for limbs in shipped_kinds().filter_map(|kind| kind.dressing.limbs()) {
+            for (kite, _) in limbs.kites() {
                 let outline = kite.uv.map(Vec2::from_array);
-                if twigs.brings.twigs == path && !worn.contains(&outline) {
+                if limbs.brings.twigs.as_deref() == Some(path) && !worn.contains(&outline) {
                     worn.push(outline);
                 }
             }
@@ -3585,11 +3647,11 @@ pub(crate) mod tests {
         match &dressing.crown {
             Crown::Bare => Vec::new(),
             Crown::Cards { cards, .. } => cards.iter().map(|card| card.owner).collect(),
-            Crown::Twigs(twigs) => twigs.kites.iter().map(|kite| kite.card.owner).collect(),
+            Crown::Limbs(limbs) => limbs.kites().map(|(kite, _)| kite.card.owner).collect(),
         }
     }
 
-    /// Fixture: `kind` drawn as timber throughout, as one that grows twigs must be ([`refuse_bricks`]).
+    /// Fixture: `kind` drawn as timber throughout, as one drawn in limbs must be ([`refuse_bricks`]).
     fn timber(mut kind: ConstructionKind) -> ConstructionKind {
         kind.asset.materials.fill("Wood".into());
         kind
@@ -3635,10 +3697,10 @@ pub(crate) mod tests {
             .get_mut(id)
             .expect("the library holds the kind");
         let (mut grown, _) = crowned((**kind).clone(), Leaf::Kite, &[0]);
-        let Crown::Twigs(twigs) = &mut grown.dressing.crown else {
+        let Crown::Limbs(limbs) = &mut grown.dressing.crown else {
             unreachable!("crowned with kites");
         };
-        twigs.brings = own.clone();
+        limbs.brings = own.clone();
         *kind = std::sync::Arc::new(grown);
     }
 
@@ -3867,10 +3929,11 @@ pub(crate) mod tests {
     }
 
     /// EVERYTHING A KIND WEARS IS STATED BY ITS OWN FILE, OR THE KIND IS REFUSED BEFORE PLAY: a skin or
-    /// a crown without its tint, twigs without their bark, either of its tints, their picture or their
-    /// wood, a skin beside their bark, a tint off the sRGB range, and a file that leaves out its skin
-    /// or its crown are refused naming the field. A default would draw a new kind bare, or as another,
-    /// with nothing said. Colours are fixture data.
+    /// a crown without its tint, limbs without their bark, either of its tints, their wood or a word on
+    /// twigs, twigs without their picture, their tint or a kite, a skin beside bark, a tint off the sRGB
+    /// range, and a file that leaves out its skin or its crown are refused naming the field. A default
+    /// would draw a new kind bare, or as another, with nothing said. Limbs without twigs bring no
+    /// picture. Colours are fixture data.
     #[test]
     fn a_dressing_that_leaves_out_what_its_kind_wears_is_refused() {
         let kind = timber((*shipped_house()).clone());
@@ -3884,9 +3947,16 @@ pub(crate) mod tests {
         resolve(&format!("({skin}, {crown})")).expect("a whole dressing");
         let wood = hung(&kind);
         let (tints, limbs) = (BARK_TINTS.join(", "), wood.join(", "));
-        let twigs = format!("crown: Twigs({bark}, {tints}, {picture}, {srgb}, {limbs}, kites: [])");
-        let grown = format!("(skin: None, {twigs})");
+        let foot = Vec3::from_array(kind.asset.chunks[kind.layout.chunks[0] as usize].centroid);
+        let (x, y) = (Vec3::X * 0.1, Vec3::Y * 0.1);
+        let kite = Leaf::Kite.authored(foot, [foot, foot + x, foot + x + y, foot + y]);
+        let kites = format!("kites: [{kite}]");
+        let twigs = format!("twigs: Some(({picture}, {srgb}, {kites}))");
+        let limbed = format!("crown: Limbs({bark}, {tints}, {limbs}, {twigs})");
+        let grown = format!("(skin: None, {limbed})");
         resolve(&grown).expect("a whole dressing with twigs");
+        let bare = resolve(&grown.replace(&twigs, "twigs: None")).expect("limbs without twigs");
+        assert_eq!(bare.brings().expect("a bark").twigs, None);
         let [foot, top] = BARK_TINTS;
         let [gap, stretch, near, far] = wood.each_ref().map(String::as_str);
         for (part, field) in [
@@ -3903,12 +3973,17 @@ pub(crate) mod tests {
             let error = resolve(&grown.replace(&format!("{part}, "), "")).unwrap_err();
             assert!(error.contains(field), "without its {field}: {error}");
         }
+        for (part, field) in [(&kites, "`kites`"), (&twigs, "`twigs`")] {
+            let error = resolve(&grown.replace(&format!(", {part}"), "")).unwrap_err();
+            assert!(error.contains(field), "without its {field}: {error}");
+        }
         for (text, field) in [
             (format!("({crown})"), "`skin`"),
             (format!("({skin})"), "`crown`"),
             (format!("(skin: Some(({parts})), {crown})"), "`srgb`"),
             (format!("({skin}, crown: Cards(cards: []))"), "`srgb`"),
-            (format!("({skin}, {twigs})"), "skin: "),
+            (format!("({skin}, {limbed})"), "skin: "),
+            (grown.replace(&kites, "kites: []"), "crown.twigs"),
             (
                 format!("(skin: Some(({parts}, {bright})), {crown})"),
                 "skin.srgb",
@@ -3917,7 +3992,7 @@ pub(crate) mod tests {
                 format!("({skin}, crown: Cards({bright}, cards: []))"),
                 "crown.srgb",
             ),
-            (grown.replace(srgb, &bright), "crown.srgb"),
+            (grown.replace(srgb, &bright), "crown.twigs.srgb"),
             (grown.replace("(0.1,", "(-0.1,"), "crown.bark_foot_srgb"),
             (grown.replace("(0.9,", "(1.9,"), "crown.bark_top_srgb"),
         ] {
@@ -3926,11 +4001,11 @@ pub(crate) mod tests {
         }
     }
 
-    /// NO BRICK WEARS BARK: a kind that grows twigs draws its bark where every other kind draws its
+    /// NO BRICK WEARS BARK: a kind drawn in limbs draws its bark where every other kind draws its
     /// bricks, so one that holds both is refused by the brick's name, by the bake and by every peer.
     /// Fixture: the shipped house, brick under a timber roof, and the same of timber alone.
     #[test]
-    fn a_kind_that_grows_twigs_and_holds_bricks_is_refused() {
+    fn a_kind_drawn_in_limbs_that_holds_bricks_is_refused() {
         let house = (*shipped_house()).clone();
         let text = dressed(&house, Leaf::Kite, "None", "");
         let error = Dressing::resolve(&text, &house.asset, &house.layout).unwrap_err();
@@ -4087,7 +4162,7 @@ pub(crate) mod tests {
         world.init_resource::<Assets<Mesh>>();
         let mut meshes = world.resource_mut::<Assets<Mesh>>();
         let near = meshes.add(mesh(&kind));
-        let shapes = Shapes::of(&kind, &near, &mut meshes).expect("a kind that grows twigs");
+        let shapes = Shapes::of(&kind, &near, &mut meshes).expect("a kind drawn in limbs");
         (kind, shapes)
     }
 
@@ -4104,9 +4179,9 @@ pub(crate) mod tests {
         const LINES: f32 = 1440.0;
         let mut world = World::new();
         let (kind, shapes) = grown_tree(&mut world);
-        let twigs = kind.dressing.twigs().expect("a tree");
-        let firsts: Vec<Vec3> = (twigs.kites.iter())
-            .map(|kite| kite.card.corners[0])
+        let limbs = kind.dressing.limbs().expect("a tree");
+        let firsts: Vec<Vec3> = (limbs.kites())
+            .map(|(kite, _)| kite.card.corners[0])
             .collect();
         let meshes = world.resource::<Assets<Mesh>>();
         for shape in [&shapes.near, &shapes.far] {

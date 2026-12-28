@@ -170,7 +170,8 @@ fn a_bent_limb_weighs_what_its_round_one_does() {
 #[test]
 fn a_kite_hangs_from_the_solid_limb_that_carries_it() {
     let (construction, dressing) = grown().resolve().unwrap();
-    let Crown::Twigs { kites, .. } = &dressing.crown;
+    let Crown::Limbs { twigs, .. } = &dressing.crown;
+    let kites = &twigs.as_ref().expect("a tree's twigs").kites;
     assert_eq!(kites.len(), 2);
     for (kite, bearer) in kites.iter().zip(["left", "side"]) {
         let base = DVec3::from(kite.base.map(f64::from));
@@ -189,7 +190,7 @@ fn a_kite_hangs_from_the_solid_limb_that_carries_it() {
 #[test]
 fn drawn_wood_is_held_by_the_chunks_it_breaks_with() {
     let (construction, dressing) = grown().resolve().unwrap();
-    let Crown::Twigs { near, .. } = &dressing.crown;
+    let Crown::Limbs { near, .. } = &dressing.crown;
     let holds = |solid: &Polyhedron, at: [f32; 3]| {
         let at = DVec3::from(at.map(f64::from));
         (solid.faces.iter()).all(|face| face.normal.dot(at) < face.offset)

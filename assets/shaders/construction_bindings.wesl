@@ -8,11 +8,13 @@ import constants::MATERIAL_BIND_GROUP;
 struct SurfaceParams {
     // The secondary pack's repeats per metre.
     secondary_per_m: f32,
-    // The coverage from which a fragment of a twig is kept, 0 where no twig is worn.
+    // The coverage from which a fragment of a twig is kept, 0 on a material no twig wears.
     twig_cutoff: f32,
     // How far a twig's lit normal leans from the eye to the sky, to one unit towards the eye.
     twig_lean: f32,
     twig_roughness: f32,
+    // 1 where the primary pack is a kind's own bark, over timber.
+    barked: u32,
     // Per lane, primary first: (mortar linear rgb, joint width m, zero without units), (courses per
     // m, a bed joint's height m, heads per m, leaves per m), (stagger per course in units, unused).
     breaks: array<vec4<f32>, 6>,
@@ -23,6 +25,6 @@ struct SurfaceParams {
 @group(MATERIAL_BIND_GROUP) @binding(102) var secondary_sampler: sampler;
 @group(MATERIAL_BIND_GROUP) @binding(103) var secondary_normal_texture: texture_2d<f32>;
 @group(MATERIAL_BIND_GROUP) @binding(104) var secondary_arm_texture: texture_2d<f32>;
-// One channel of coverage, the picture of a kind that grows twigs, read by `construction_twigs.wesl`
+// One channel of coverage, the picture of a kind that holds twigs, read by `construction_twigs.wesl`
 // alone.
 @group(MATERIAL_BIND_GROUP) @binding(106) var twig_picture: texture_2d<f32>;

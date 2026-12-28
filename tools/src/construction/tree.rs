@@ -144,18 +144,24 @@ pub struct Dressing {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 enum Crown {
-    Twigs {
+    Limbs {
         bark: String,
         bark_foot_srgb: Choice<[f32; 3]>,
         bark_top_srgb: Choice<[f32; 3]>,
-        picture: String,
-        srgb: Choice<[f32; 3]>,
         gap_m: f32,
         stretch: f32,
         near: Vec<DrawnLimb>,
         far: Vec<DrawnPatch>,
-        kites: Vec<DrawnKite>,
+        /// Always `Some`: a tree holds twigs, and the gate refuses it without a kite.
+        twigs: Option<Twigs>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct Twigs {
+    picture: String,
+    srgb: Choice<[f32; 3]>,
+    kites: Vec<DrawnKite>,
 }
 
 /// Resolution: how far a length runs past the plane it is then cut on, m, so that no corner of its
@@ -382,14 +388,14 @@ impl Dressing {
     /// What its drawing costs near and far, in triangles, and the gap between the two, for the bake to
     /// print. A kite is two triangles.
     pub fn drawn(&self) -> String {
-        let Crown::Twigs {
+        let Crown::Limbs {
             gap_m,
             near,
             far,
-            kites,
+            twigs,
             ..
         } = &self.crown;
-        let twigs = 2 * kites.len();
+        let twigs = twigs.as_ref().map_or(0, |twigs| 2 * twigs.kites.len());
         let near: Vec<&DrawnPatch> = near.iter().map(|limb| &limb.wood).collect();
         let wood = |patches: &[&DrawnPatch]| -> usize {
             patches.iter().map(|patch| patch.triangles.len()).sum()
@@ -870,17 +876,19 @@ impl Tree {
             .collect::<Result<_, String>>()?;
         Ok(Dressing {
             skin: None,
-            crown: Crown::Twigs {
+            crown: Crown::Limbs {
                 bark: self.bark.clone(),
                 bark_foot_srgb: self.bark_foot_srgb.clone(),
                 bark_top_srgb: self.bark_top_srgb.clone(),
-                picture: self.twigs.clone(),
-                srgb: self.twig_srgb.clone(),
                 gap_m,
                 stretch: canon(self.cut.stretch.0),
                 near,
                 far: self.far.iter().map(drawn).collect(),
-                kites,
+                twigs: Some(Twigs {
+                    picture: self.twigs.clone(),
+                    srgb: self.twig_srgb.clone(),
+                    kites,
+                }),
             },
         })
     }

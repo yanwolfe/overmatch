@@ -1,5 +1,5 @@
 // The constructions' prepass fragment (`src/construction_surface.rs`, `PREPASS_SHADER`): what is
-// discarded of a construction with a hole (`construction_holes.wesl`), or of a kind that grows twigs
+// discarded of a construction with a hole (`construction_holes.wesl`), or of a kind that holds twigs
 // (`construction_twigs.wesl`). The shadow pass is a prepass, so a light passes through the gaps between
 // twigs, and through a hole wherever its ray leaves the chunk through it; an inner wall casts where
 // the face it is seen through would.

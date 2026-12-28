@@ -151,8 +151,8 @@ struct ScatterView {
     /// shares, in the construction frame ([`crate::construction::view::mesh`]), and the shapes of one
     /// that draws another from far.
     structure: BTreeMap<String, (Handle<Mesh>, Option<Shapes>)>,
-    /// The one material every construction wears, graybox or not, and one for each bark and twigs the
-    /// kinds bring (no instance gets its own, so the constructions batch), and what the breaks' view
+    /// The one material every construction wears, graybox or not, and one for each surface the kinds
+    /// bring (no instance gets its own, so the constructions batch), and what the breaks' view
     /// adds.
     look: crate::construction::view::Look,
 }
@@ -583,18 +583,18 @@ mod tests {
     }
 
     /// EACH CONSTRUCTION STANDS IN WHAT ITS KIND WEARS ([`crate::construction::view::Look::worn_by`]): a
-    /// kind that brings no bark and twigs in the shared surface, two that bring the same in one material,
-    /// so they batch, and two that differ in two. The player relies on it: in the shared surface every
-    /// kite of a crown is a solid leaf, and in another kind's it wears that kind's bark. Each that grows
-    /// twigs, and no other, has a far shape to draw. The crowns are fixture data.
+    /// kind that brings nothing in the shared surface, two that bring the same in one material, so they
+    /// batch, and two that differ in two. The player relies on it: in the shared surface every kite of a
+    /// crown is a solid leaf, and in another kind's it wears that kind's bark. Each drawn in limbs, and no
+    /// other, has a far shape to draw. The crowns are fixture data.
     #[test]
     fn a_construction_stands_in_what_its_kind_wears() {
         use crate::construction::view::tests::grow_twigs;
         use crate::construction::view::{Look, View};
         use crate::construction_surface::tests::brought;
         let root = std::env::temp_dir().join(format!("overmatch-twigs-{}", std::process::id()));
-        let one = brought(&root, "one", (1.0, 1.0), 0.5);
-        let other = brought(&root, "other", (1.0, 2.0), 0.5);
+        let one = brought(&root, "one", (1.0, 1.0), Some(0.5));
+        let other = brought(&root, "other", (1.0, 2.0), Some(0.5));
         for (house, fir, own) in [
             (Some(&one), None, 1),
             (Some(&one), Some(&one), 1),
@@ -628,7 +628,7 @@ mod tests {
             assert_eq!(
                 shaped.iter(world).count(),
                 [house, fir].iter().flatten().count(),
-                "a far shape for each that grows twigs"
+                "a far shape for each drawn in limbs"
             );
         }
         std::fs::remove_dir_all(&root).expect("the fixture folder");
@@ -907,8 +907,8 @@ mod tests {
     }
 
     /// The game's environment destruction view shares a mesh per admitted kind, its crown included, and
-    /// one surface material among the kinds that bring none and among those that bring the same bark and
-    /// twigs. Each view and physical root keeps the authored geometry.
+    /// one surface material among the kinds that bring none and among those that bring the same. Each view
+    /// and physical root keeps the authored geometry.
     #[test]
     fn drawing_shares_each_constructions_authored_mesh() {
         let manifest = doubled_manifest();
@@ -960,7 +960,7 @@ mod tests {
         assert_eq!(
             world.resource::<Assets<ConstructionMaterial>>().len(),
             1 + brought.len(),
-            "the shared surface, and one for each bark and twigs brought"
+            "the shared surface, and one for each brought"
         );
     }
 }

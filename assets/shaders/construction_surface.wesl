@@ -1,6 +1,6 @@
 // The scatter constructions' surface (`src/construction_surface.rs` — `ConstructionMaterial`): the primary pack
 // through bevy's standard PBR path on every face, the secondary pack swapped in on the timber. The
-// primary pack is the walls' brick, or its own bark for a kind that grows twigs. Under that bark lies the
+// primary pack is the walls' brick, or its own bark for a kind drawn in limbs. Under that bark lies the
 // timber: a hole through it shows the secondary pack on its inner wall.
 //
 // THE VERTEX STAGE PUTS EVERY FACE IN METRES. The mesh (`construction_surface::unit_box`) is the unit
@@ -27,7 +27,7 @@
 // drawn normal, unoccluded, at the lane pack's roughness and metallic.
 //
 // HOLES AND TWIGS ONLY WHERE THE MATERIAL MAY DISCARD. A construction with a hole, and one of a kind
-// that grows twigs, wears an alpha-masked material of its own (`construction::view::Look`), and only
+// that holds twigs, wears an alpha-masked material of its own (`construction::view::Look`), and only
 // that variant compiles their paths (`construction_holes.wesl`, `construction_twigs.wesl`): every other
 // construction draws exactly as it would without them.
 //
@@ -168,8 +168,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
 
     let core = in.uv_b.x > 1.5;
     let timber = in.uv_b.x - select(0.0, 2.0, core) > 0.5;
-    // Only a kind that grows twigs has a cutoff, never 0, and its primary pack is its bark.
-    let under_bark = walled && !timber && surface.twig_cutoff > 0.0;
+    let under_bark = walled && !timber && surface.barked == 1u;
     let secondary = timber || under_bark;
     if secondary {
         let double_sided = (pbr_input.material.flags

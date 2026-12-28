@@ -281,10 +281,10 @@ pub fn write(asset: &ConstructionAsset, spec: &str) -> String {
     written(asset, config, spec)
 }
 
-/// The canonical text of `dressing`, baked from the spec file `spec`: RON, one kite or one limb's
-/// drawn wood per line.
+/// The canonical text of `dressing`, baked from the spec file `spec`: RON, one kite or one field of a
+/// limb's drawn wood per line.
 pub fn write_dressing(dressing: &tree::Dressing, spec: &str) -> String {
-    written(dressing, ron::ser::PrettyConfig::new().depth_limit(3), spec)
+    written(dressing, ron::ser::PrettyConfig::new().depth_limit(4), spec)
 }
 
 fn written(value: &impl serde::Serialize, config: ron::ser::PrettyConfig, spec: &str) -> String {

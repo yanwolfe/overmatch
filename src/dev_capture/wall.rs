@@ -371,7 +371,7 @@ fn fire_on_cue(time: Res<Time>, mut cue: ResMut<Cue>, mut commands: Commands) {
 /// Stand the plan's preview constructions beside the cue's house (module doc), each on the ground at
 /// its own XZ as the map stands its own (the height grid there), drawn with the material the map's own
 /// of its kind wear where the root draws, at unit scale, and frame them with the preview's camera.
-/// Refuses a plan that previews a kind with a bark and twigs of its own on a map that places none of it,
+/// Refuses a plan that previews a kind with a surface of its own on a map that places none of it,
 /// which loads neither.
 ///
 /// # Panics

@@ -2,7 +2,7 @@
 
 use bevy::mesh::VertexAttributeValues;
 
-use super::super::tests::{limbs, packs, triangles, twigs};
+use super::super::tests::{limbed, limbs, packs, triangles};
 use super::*;
 use crate::construction::fracture::Material;
 use crate::construction::schema;
@@ -115,7 +115,7 @@ fn authored() -> (ConstructionKind, String) {
     let kite = "(base: (1.0, 3.0, 0.0), \
                  corners: ((1.0, 3.0, 0.0), (1.3, 3.0, 0.0), (1.3, 3.2, 0.0), (1.0, 3.2, 0.0)), \
                  uv: ((0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)))";
-    let crown = twigs(&limbs(&near, &far), kite);
+    let crown = limbed(&limbs(&near, &far), kite);
     (kind, format!("(skin: None, crown: {crown})"))
 }
 
@@ -353,7 +353,7 @@ fn a_hole_in_a_tree_opens_in_its_bark() {
 #[test]
 fn a_crack_runs_along_the_bark() {
     let kind = stem();
-    let cut = kind.dressing.twigs().expect("a tree").wood.cut(&kind);
+    let cut = kind.dressing.limbs().expect("a tree").wood.cut(&kind);
     let mut lengths = [0.0; 2];
     for ((p, q), out) in cut.rims(1, 0) {
         let side = Vec3::Z * p.z.signum();

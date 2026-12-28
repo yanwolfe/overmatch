@@ -1,9 +1,9 @@
-//! What a kind that grows twigs draws, whole and broken: the wood its dressing holds ([`Wood`]) and
+//! What a kind drawn in limbs draws, whole and broken: the wood its dressing holds ([`Wood`]) and
 //! never a hull. Each corner has a normal and a place in the bark of its own, so light and bark run on
 //! where two limbs meet; the bark is the kind's own ([`OwnSurface`]), tinted by the height it grew at
 //! ([`BarkTint`]).
 //!
-//! **Whole**, it has two shapes, near and far, under the same kites, so the twigs hide the same share of
+//! **Whole**, it has two shapes, near and far, under the same kites, so its twigs hide the same share of
 //! what is behind them in both. One entity draws the one or the other by its mesh handle
 //! ([`select_shapes`]), by the pixels their difference covers in the player's view, through a sight as
 //! without one.
@@ -39,7 +39,7 @@ use super::super::fracture::{Joint, plane_axes};
 use super::super::schema::HeldBy;
 use super::*;
 
-/// What a kind that grows twigs draws under its kites.
+/// The wood of the limbs a kind is drawn in.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Wood {
     near: Vec<Limb>,
