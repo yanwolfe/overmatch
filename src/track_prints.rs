@@ -63,6 +63,7 @@ use bevy::mesh::{Indices, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
+use crate::construction::view::pressed::SoleLaid;
 use crate::ground_types::GroundTypes;
 use crate::kind::{Kind, Looks};
 use crate::settings::{Settings, TrackPrintRange, TrackPrintRelief};
@@ -76,11 +77,11 @@ use crate::track::side::Side;
 use crate::view::PlayerView;
 
 use stamp::ClearanceStamp;
-use stamper::{ShoeKey, ShoeMemory};
+use stamper::{ShoeContact, ShoeKey, ShoeMemory};
 pub(crate) use store::CLEARANCE_SPAN_M;
 use store::{
     KPA_PER_UNIT, NEAR_SIDE, NEAR_SPAN_M, NEAR_TEXEL_M, PrintLaw, PrintStores, StampEntry, Store,
-    WORLD_SIDE,
+    WORLD_SIDE, shoe_axes,
 };
 use upload::{PrintWrites, TileWrite};
 use ways::Ways;
@@ -628,6 +629,7 @@ fn stamp_shoes(
         Ref<GlobalTransform>,
     )>,
     mut laid: Local<Vec<StampEntry>>,
+    mut soles: MessageWriter<SoleLaid>,
 ) {
     let TrackPrints {
         law,
@@ -695,6 +697,7 @@ fn stamp_shoes(
             let hull_local = hull.transform_point3(global.translation.into());
             if let Some(sweep) = tank.memory.observe(key, &contact, hull_local, tank.pitch) {
                 laid.extend(sweep.map(|(contact, press)| {
+                    soles.write(sole_on(&contact, shoe.bounds(mirrored), &grid));
                     StampEntry::new(contact.placement(index, mirrored), press, tank.kpa)
                 }));
             }
@@ -703,6 +706,22 @@ fn stamp_shoes(
     let depth = |at: IVec2, texel: [u8; 2]| depths.texel_depth_m(at, texel);
     for entry in laid.drain(..) {
         stores.stamp(&entry, &shoes.stamps, law, &depth);
+    }
+}
+
+/// The sole that is `(low, high)` in its shoe's canonical `(x, z)`, on the ground where `contact` lays it.
+fn sole_on(contact: &ShoeContact, (low, high): (Vec2, Vec2), grid: &HeightGrid) -> SoleLaid {
+    let (across, along) = shoe_axes(contact.yaw);
+    let on_ground = |at: Vec2| {
+        let xz = contact.datum + at.x * across + at.y * along;
+        Vec3::new(xz.x, grid.height_at(xz.x, xz.y), xz.y)
+    };
+    let (centre, half) = ((low + high) / 2.0, (high - low) / 2.0);
+    let middle = on_ground(centre);
+    SoleLaid {
+        middle,
+        across: on_ground(centre + Vec2::X * half.x) - middle,
+        along: on_ground(centre + Vec2::Y * half.y) - middle,
     }
 }
 
@@ -814,7 +833,7 @@ pub(crate) struct TrackPrintsSet;
 /// The prints' main-world systems and their render-world upload. Mounted by the track view.
 pub(crate) fn plugin(app: &mut App) {
     print_appearance();
-    app.add_plugins(upload::plugin);
+    app.add_plugins(upload::plugin).add_message::<SoleLaid>();
     app.configure_sets(
         PostUpdate,
         TrackPrintsSet

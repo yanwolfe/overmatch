@@ -2,8 +2,8 @@ import constants::MATERIAL_BIND_GROUP;
 
 // What the constructions' material (`src/construction_surface.rs`, `Surface`) binds for every pass:
 // the main pass reads all of it, the prepass what a twig needs (`construction_twigs.wesl`), and a
-// shader may declare a binding once. The hole table and the terrain shadow are declared beside what
-// reads them (`construction_holes.wesl`, `terrain_shadow.wesl`).
+// shader may declare a binding once. The hole table, the table of a pressed piece and the terrain shadow are
+// declared beside what reads them (`construction_holes.wesl`, `construction_pressed.wesl`, `terrain_shadow.wesl`).
 
 struct SurfaceParams {
     // The secondary pack's repeats per metre.
@@ -35,6 +35,10 @@ struct SurfaceParams {
     secondary_tint: vec3<f32>,
     // The linear colour of that wood.
     wood: vec3<f32>,
+    // 1 on a piece that a sole has pressed (`construction_pressed.wesl`).
+    pressed: u32,
+    // How far across the bark's picture rods lie side by side, m, and how wide each is; 0 where it shows none.
+    rods: vec2<f32>,
     // Per lane, primary first: (mortar linear rgb, joint width m, zero without units), (courses per
     // m, a bed joint's height m, heads per m, leaves per m), (stagger per course in units, unused).
     breaks: array<vec4<f32>, 6>,

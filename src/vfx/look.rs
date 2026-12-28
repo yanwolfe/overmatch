@@ -426,6 +426,30 @@ pub(crate) fn construction_wood() -> &'static ConstructionWood {
     &load().construction_wood
 }
 
+look_table! { pub(crate) ConstructionPressed {
+    thin_m: f32 => positive,
+    whole_to_m: f32 => positive,
+    reach_m: f32 => positive,
+    flattened: f32 => fraction,
+    lies_m: f32 => finite,
+    uneven_m: f32 => nonnegative,
+    aside_m: f32 => nonnegative,
+    crumple_m: f32 => positive,
+    snap_m: f32 => positive,
+    gap_m: f32 => nonnegative,
+    rods_gone: f32 => fraction,
+    limbs_gone: f32 => fraction,
+    twigs_gone: f32 => fraction,
+    twig_snap_m: f32 => positive,
+    mud: f32 => fraction,
+    mud_uneven: f32 => fraction,
+    mud_patch_m: f32 => positive,
+    mud_linear: Vec3 => fraction_vec3,
+}}
+pub(crate) fn construction_pressed() -> &'static ConstructionPressed {
+    &load().construction_pressed
+}
+
 look_table! { pub(super) RubbleDustLook {
     cloud_per_matter: f32 => positive,
     radius_m: (f32, f32) => sampled_pair,
@@ -449,6 +473,7 @@ pub(super) struct VfxLook {
     construction_cracks: ConstructionCracks,
     construction_twigs: ConstructionTwigs,
     construction_wood: ConstructionWood,
+    construction_pressed: ConstructionPressed,
     rubble_dust: RubbleDustLook,
 }
 
@@ -474,6 +499,12 @@ fn parse(text: &str) -> Result<VfxLook, String> {
                 "{FILE}: {field} must be in (0,1); author a shape inside its decal square"
             ));
         }
+    }
+    let pressed = &look.construction_pressed;
+    if pressed.whole_to_m >= pressed.reach_m {
+        return Err(format!(
+            "{FILE}: construction_pressed.reach_m must be over whole_to_m: between them pressing fades out"
+        ));
     }
     Ok(look)
 }
@@ -542,6 +573,7 @@ mod tests {
             ("split_light", "1.1"),
             ("fibre_shade", "-0.1"),
             ("fibre_relief", "-0.1"),
+            ("reach_m", "0.1"),
         ] {
             let error = parse(&with_value(field, value)).unwrap_err();
             assert!(error.contains(FILE) && error.contains(field), "{error}");

@@ -59,6 +59,9 @@ import super::construction_bindings::{
     secondary_arm_texture,
 };
 import super::construction_wood::split_wood;
+import super::construction_pressed::trodden_down;
+@if(MAY_DISCARD)
+import super::construction_pressed::{pressed_table, trodden};
 import super::terrain_shadow::visibility;
 
 // Every construction mesh supplies UV1: x is the declared palette lane, 2 more on a break face, or a
@@ -79,7 +82,7 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     out.world_normal = mesh_functions::mesh_normal_local_to_world(
         vertex.normal, vertex_in.instance_index);
     out.world_position = mesh_functions::mesh_position_local_to_world(
-        world_from_local, vec4(vertex.position, 1.0));
+        world_from_local, vec4(trodden_down(vertex.position, vertex.uv_b.y), 1.0));
     out.position = position_world_to_clip(out.world_position.xyz);
 
     let axes = mat3x3(world_from_local[0].xyz, world_from_local[1].xyz, world_from_local[2].xyz);
@@ -142,6 +145,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
     out.samples = kept;
 }
     if is_twig(in.uv_b.x) {
+        if trodden(in.world_position.xyz, in.instance_index, in.uv_b.y, in.uv, true).gone {
+            discard;
+            return out;
+        }
         out.color = lit_twig(in, is_front);
         return out;
     }
@@ -157,7 +164,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
     var walled = false;
     var wall_at = vec3(0.0);
     var wall_normal = vec3(0.0);
+    // The share of the wood that a track has covered with mud, bark and break alike.
+    var mud = 0.0;
 @if(MAY_DISCARD) {
+    let left = trodden(in.world_position.xyz, in.instance_index, in.uv_b.y, in.uv, false);
+    if left.gone {
+        discard;
+        return out;
+    }
+    mud = left.mud;
     let hole = hole_at(in.world_position.xyz, in.uv_b.y, in.instance_index);
     if hole.kind == SEE_THROUGH {
         discard;
@@ -237,6 +252,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
         pbr_input.N = pbr_input.world_normal;
         pbr_input.diffuse_occlusion = vec3(1.0);
     }
+}
+
+@if(MAY_DISCARD) {
+    pbr_input.material.base_color = vec4(
+        mix(pbr_input.material.base_color.rgb, pressed_table.mud_linear, mud),
+        pbr_input.material.base_color.a);
 }
 
     if walled {

@@ -36,12 +36,12 @@ use crate::world::{MapEncoding, MapTiling, required_map};
 /// parameter, extended with [`Surface`] (the secondary palette lane pack).
 pub(crate) type ConstructionMaterial = ExtendedMaterial<StandardMaterial, Surface>;
 
-/// The vertex stage (face units to metres) and the fragment (the secondary swap, a hole, a twig), one
-/// file.
+/// The vertex stage (face units to metres) and the fragment (the secondary swap, a hole, a twig,
+/// pressed wood), one file.
 const SHADER: &str = "shaders/construction_surface.wesl";
 
-/// The prepass fragment: what a [`holed`] and a [`cut_out`] material discard. Bevy runs it for those
-/// alone, or for every one where the GPU cannot turn depth clipping off for the shadow pass.
+/// The prepass fragment: what a [`holed`], a [`cut_out`] and a [`pressed`] material discard. Bevy runs it
+/// for those alone, or for every one where the GPU cannot turn depth clipping off for the shadow pass.
 const PREPASS_SHADER: &str = "shaders/construction_surface_prepass.wesl";
 
 /// The two lanes the construction shader binds; visuals.ron names their current maps.
@@ -161,6 +161,9 @@ struct Bark {
     metres_per_repeat: Sourced<Positives>,
     /// The kind's wood: a sawn face of it, dry and lit whole. A break shows it darker ([`own`]).
     wood_linear: Sourced<Albedo>,
+    /// How far across the picture rods lie side by side, m, and how wide each is; `None` where it shows one limb's
+    /// bark.
+    rods: Option<Sourced<Positives>>,
 }
 
 /// What a twig picture's generator states of it.
@@ -214,6 +217,10 @@ pub(crate) struct SurfaceParams {
     pub secondary_tint: Vec3,
     /// The kind's wood as a break shows it ([`own`]); black on the shared material, which draws none.
     pub wood: Vec3,
+    /// 1 on a piece that a sole has pressed ([`pressed`]).
+    pub pressed: u32,
+    /// [`Bark::rods`]; 0 where there are none.
+    pub rods: Vec2,
     /// The primary lane's visual's break records, then the secondary's
     /// ([`crate::construction::view::break_params`]).
     pub breaks: [Vec4; 6],
@@ -245,6 +252,10 @@ pub(crate) struct Surface {
     /// twig wears.
     #[texture(106)]
     pub twigs: Option<Handle<Image>>,
+    /// Where soles have been on a fallen piece ([`crate::construction::view::pressed`]); its `no_soles` where none has,
+    /// which nothing reads.
+    #[storage(107, read_only)]
+    pub pressed: Handle<ShaderBuffer>,
     /// The terrain shadow ([`TerrainShadow`]).
     #[texture(150, sample_type = "float", filterable = false)]
     pub terrain_shadow_field: Option<Handle<Image>>,
@@ -311,6 +322,18 @@ pub(crate) fn holed(
     holed
 }
 
+/// `worn` for one fallen piece that soles have been on, their `table` bound: the variant that may discard, over
+/// `worn`'s own holes.
+pub(crate) fn pressed(
+    worn: &ConstructionMaterial,
+    table: Handle<ShaderBuffer>,
+) -> ConstructionMaterial {
+    let mut pressed = holed(worn, worn.extension.holes.clone());
+    pressed.extension.params.pressed = 1;
+    pressed.extension.pressed = table;
+    pressed
+}
+
 /// `worn` for constructions that hold twigs: the variant that may discard, over `worn`'s own table,
 /// culling nothing, since a kite is drawn once and seen from both sides.
 pub(crate) fn cut_out(worn: &ConstructionMaterial) -> ConstructionMaterial {
@@ -335,6 +358,7 @@ pub(crate) fn own(
     worn.base = primary_half(server, loads, &brings.bark, per_m);
     worn.extension.params.barked = 1;
     worn.extension.params.primary_tint = Vec3::ONE;
+    worn.extension.params.rods = bark.rods.as_ref().map_or(Vec2::ZERO, |rods| rods.0.0);
     worn.extension.params.wood = bark.wood_linear.0.0 * crate::vfx::construction_wood().split_light;
     let Some(twigs) = &brings.twigs else {
         return worn; // Solid wood, opaque as the shared material is.
@@ -434,6 +458,8 @@ pub(crate) fn material(
                 primary_tint: primary.tint,
                 secondary_tint: secondary.tint,
                 wood: Vec3::ZERO,
+                pressed: 0,
+                rods: Vec2::ZERO,
                 twig_lean: twig_look.sky_lean,
                 twig_roughness: twig_look.roughness,
                 breaks: [primary, secondary]
@@ -447,6 +473,7 @@ pub(crate) fn material(
             secondary_arm,
             holes: buffers.add(no_holes()),
             twigs: None,
+            pressed: buffers.add(crate::construction::view::pressed::no_soles()),
             terrain_shadow_field: terrain_shadow.field.clone(),
             terrain_shadow: terrain_shadow.uniform,
         },

@@ -91,6 +91,8 @@ use crate::warm_up;
 
 /// Small rubble: what crushed chunks break into, and its motion under what is drawn.
 pub(crate) mod crumbs;
+/// Thin wood that a track presses flat.
+pub(crate) mod pressed;
 mod relief;
 mod wood;
 pub(crate) use relief::{Reliefs, break_params, refuse_folds};
@@ -1619,6 +1621,17 @@ impl SurfaceStores<'_> {
         let material = holed(materials.get(worn)?, buffers.add(ShaderBuffer::from(table)));
         Some(materials.add(material))
     }
+
+    /// Have a piece that wears `worn` wear a copy of its own, pressed as `trodden` says.
+    fn press(&mut self, worn: &mut Handle<ConstructionMaterial>, trodden: &pressed::Pressed) {
+        let materials =
+            (self.materials.as_mut()).expect("made beside the `Look` that a dressed piece wears");
+        let whole = materials
+            .get(&*worn)
+            .expect("a dressed piece wears a material of the store");
+        let copy = crate::construction_surface::pressed(whole, trodden.buffer.clone());
+        *worn = materials.add(copy);
+    }
 }
 
 /// Redraw a construction whose shown shape, holes or chunks on shown pieces moved: its view's own
@@ -1868,18 +1881,23 @@ impl DrawnPieces<'_, '_> {
                 .kind;
             for &c in &piece.chunks {
                 let block = &kind.layout.blocks[usize::from(c)];
-                push_drawn(hulls, block, (dressed.origin, pose), (centre, radius));
+                push_drawn(
+                    hulls,
+                    (kind, block),
+                    (dressed.origin, pose),
+                    (centre, radius),
+                );
             }
         }
     }
 }
 
-/// Push `block` onto `hulls`, drawn about `origin` (asset frame) at the rigid `pose`, if it reaches
-/// within `radius` of `centre` (world, m). A carrier's pose (`DebrisPose::transform`) and a body's
-/// writeback carry unit scale.
+/// Push `block` of `kind` onto `hulls`, drawn about `origin` (asset frame) at the rigid `pose`, if it
+/// reaches within `radius` of `centre` (world, m) and is not pressed flat ([`pressed::rides`]). A carrier's
+/// pose (`DebrisPose::transform`) and a body's writeback carry unit scale.
 fn push_drawn(
     hulls: &mut HullField,
-    block: &Block,
+    (kind, block): (&ConstructionKind, &Block),
     (origin, pose): (Vec3, &Transform),
     (centre, radius): (Vec3, f32),
 ) {
@@ -1890,7 +1908,8 @@ fn push_drawn(
         (block.min + block.max) / 2.0,
         (block.max - block.min).length() / 2.0,
     );
-    if frame.transform_point(bound.0).distance(centre) <= radius + bound.1 {
+    let near = frame.transform_point(bound.0).distance(centre) <= radius + bound.1;
+    if near && pressed::rides(kind, block) {
         hulls.push(&block.planes, bound, &frame);
     }
 }
@@ -1953,6 +1972,7 @@ fn show_pieces(
         &PieceDressed,
         &mut Visibility,
         Option<&PieceHoled>,
+        Option<&pressed::Pressed>,
     )>,
     constructions: Query<(&Breakage, &ShownShape, Option<&ShownHoles>)>,
     mut on_pieces: Query<(Entity, &mut ShownOnPieces)>,
@@ -2003,7 +2023,7 @@ fn show_pieces(
         }
     }
     let mut shown_on: BTreeMap<Entity, BTreeSet<usize>> = BTreeMap::new();
-    for (entity, piece, dressed, mut visibility, holed) in &mut pieces {
+    for (entity, piece, dressed, mut visibility, holed, trodden) in &mut pieces {
         // A piece whose construction has despawned is hidden.
         let construction = constructions.get(dressed.construction).ok();
         let born = due(piece.born)
@@ -2057,6 +2077,9 @@ fn show_pieces(
                 "a piece is dressed only under `Look`, which the scatter inserts beside the \
                  material and buffer stores it was made in",
             );
+            if let Some(trodden) = trodden {
+                surfaces.press(&mut worn.0, trodden);
+            }
         }
         commands.entity(entity).insert(PieceHoled(hole_count));
     }
@@ -2091,6 +2114,7 @@ pub(crate) struct ViewSet;
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<PresentationClock>()
         .add_message::<crumbs::BreakShown>()
+        .add_message::<pressed::SoleLaid>()
         .add_observer(show_specimens)
         .add_systems(
             Update,
@@ -2100,7 +2124,13 @@ pub(crate) fn plugin(app: &mut App) {
         )
         .add_systems(
             Update,
-            (present_record, dress_pieces, show_pieces, redraw)
+            (
+                present_record,
+                dress_pieces,
+                show_pieces,
+                pressed::press,
+                redraw,
+            )
                 .chain()
                 .after(ReplicaSet)
                 .in_set(ViewSet),
@@ -2896,7 +2926,7 @@ pub(crate) mod tests {
 
     /// A world holding the stores a view draws from and the constructions' materials ([`Look`]), that of
     /// [`own_surface`] among them, with its twigs and without; it returns the shared surface's handle.
-    fn shared_look(world: &mut World) -> Handle<ConstructionMaterial> {
+    pub(super) fn shared_look(world: &mut World) -> Handle<ConstructionMaterial> {
         world.init_resource::<PresentationClock>();
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<Assets<ConstructionMaterial>>();
@@ -2911,8 +2941,9 @@ pub(crate) mod tests {
                 secondary_albedo: default(),
                 secondary_normal: default(),
                 secondary_arm: default(),
-                holes: shared_buffer,
+                holes: shared_buffer.clone(),
                 twigs: None,
+                pressed: shared_buffer,
                 terrain_shadow_field: None,
                 terrain_shadow: default(),
             },
@@ -3536,7 +3567,7 @@ pub(crate) mod tests {
 
     /// What a fixture's crown is made of.
     #[derive(Clone, Copy, Debug)]
-    enum Leaf {
+    pub(super) enum Leaf {
         Card,
         Kite,
     }
@@ -3667,7 +3698,7 @@ pub(crate) mod tests {
     /// `kind`, all [`timber`], with a fixture dressing: one `leaf` grown from each of chunks `owners`'
     /// centroids, its far corners 0.3 m out along a distinct axis per leaf (fixture data). Returns the
     /// kind and each leaf's first corner, asset frame.
-    fn crowned(
+    pub(super) fn crowned(
         kind: ConstructionKind,
         leaf: Leaf,
         owners: &[usize],

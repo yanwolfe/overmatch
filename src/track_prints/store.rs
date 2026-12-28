@@ -152,6 +152,12 @@ pub(crate) struct Placement {
     pub(crate) mirrored: bool,
 }
 
+/// The canonical `x` and `z` axes in world XZ of a shoe that points along `yaw`, rad.
+pub(crate) fn shoe_axes(yaw: f32) -> (Vec2, Vec2) {
+    let (sin, cos) = yaw.sin_cos();
+    (Vec2::new(cos, -sin), Vec2::new(sin, cos))
+}
+
 impl StampEntry {
     /// A stamp of `placement`, `press` (0..1) of the way into its press, laid by a tank whose ground
     /// pressure is `pressure_kpa`.
@@ -198,10 +204,9 @@ impl StampEntry {
             .clamp(1.0, 255.0) as u8
     }
 
-    /// The shoe's canonical `x` and `z` axes in world XZ.
+    /// The shoe's [`shoe_axes`].
     fn axes(&self) -> (Vec2, Vec2) {
-        let (sin, cos) = (f32::from(self.yaw) / YAW_UNITS).sin_cos();
-        (Vec2::new(cos, -sin), Vec2::new(sin, cos))
+        shoe_axes(f32::from(self.yaw) / YAW_UNITS)
     }
 
     /// The underside plane's clearance at canonical `c`, m.
