@@ -2466,43 +2466,22 @@ fn dropped(
 /// drop (DERIVED, `v / 2 g Δt`), and one that hands the joints the whole blow cracks the flat
 /// landing.
 ///
-/// Fixture: the board wall's first board, its thinnest member cut in lengths; the blocks under it
-/// are a brick's size. What each landing brought is printed.
+/// Fixture: a wall of two boards 8 m by 0.4 m by 25 mm, each in five lengths, the upper one freed; the
+/// blocks under it are a brick's size. What each landing brought is printed.
 #[test]
 fn a_member_cracks_where_its_landing_bends_it() {
-    let kind = crate::construction::tests::shipped_library()
-        .get("wall_boards")
-        .expect("the shipped board wall");
-    let (chunks, blocks) = (&kind.structure.chunks, &kind.layout.blocks);
-    let extent = |e: usize| {
-        let (low, high) = (kind.layout.chunks_of(e))
-            .flat_map(|c| blocks[c].points.iter())
-            .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), p| {
-                (low.min(*p), high.max(*p))
-            });
-        high - low
-    };
-    let e = (0..kind.layout.elements.len())
-        .filter(|&e| {
-            let mut lengths = kind.layout.chunks_of(e);
-            let level = chunks[lengths.start].centroid.y;
-            lengths.len() == 5
-                && lengths.all(|c| {
-                    chunks[c].material.grained().is_some()
-                        && kind.structure.footing(c) == Footing::Clear
-                        && (chunks[c].centroid.y - level).abs() < 1e-3
-                })
-        })
-        .min_by(|&a, &b| extent(a).min_element().total_cmp(&extent(b).min_element()))
-        .expect("the board wall holds a level member in five lengths");
-    let group = ChunkGroup::new(kind.layout.chunks_of(e).collect());
-    let size = extent(e);
-    // Its row along x, its thinnest side up.
-    let row = chunks[group[4]].centroid - chunks[group[0]].centroid;
-    let thin = Vec3::AXES[size.min_position()];
-    let row = (row - thin * row.dot(thin)).normalize();
+    let (row, thin) = (Vec3::X, Vec3::Z);
+    let length = 8.0;
+    let kind = &crate::construction::tests::wall_construction(
+        Vec3::new(length, 0.8, 0.025),
+        [5, 2, 1],
+        "Wood",
+        schema::SurfaceFrame::Grain(row.to_array()),
+    );
+    let chunks = &kind.structure.chunks;
+    let group = ChunkGroup::new((5..10).collect());
+    // Its thinnest side up.
     let face_down = Quat::from_mat3(&Mat3::from_cols(row, thin, row.cross(thin)).transpose());
-    let length = size.max_element();
     let weight =
         group.iter().map(|&c| chunks[c].mass).sum::<f32>() * crate::physical_laws::gravity_mps2();
 

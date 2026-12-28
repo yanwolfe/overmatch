@@ -8,7 +8,7 @@ The game's buildings, game state only. Paper, but for what says it was built or 
 3. Every wall can wear any surface: plaster outside, bare brick or clay where it breaks. It costs the card less work per pixel than today.
 4. The hut stands on real posts with clay between them; the thatch lies on rafters. Knock the posts out and the roof comes down whole, like a hat.
 5. The barn is 16 x 8 m with a gate in each end. A Tiger drives in, is hidden whole, and drives out forward.
-6. How large a piece may be is one number in each house's file. I plan on 1.2 m until the hosted run says otherwise.
+6. How large a piece may be is two numbers in each house's file: masonry 0.8 m, as today, and timber 3.2 m long. A hosted run settled them.
 7. Two new materials (clay, thatch) and three new joints (peg, clay on its frame, thatch on its rafters). No rule is made for one kind of house.
 8. First we build a bare frame, two rows of posts under a flat deck, in the yard, and drive a tank through it. One day; it can refute the hut.
 9. The town house can come first in play: it needs no new material.
@@ -54,7 +54,7 @@ On a GTX 1650 (4 GB, 1080p) the memory is 1 % and the pixels get cheaper. If the
 
 **Low house and long shed** use the same shapes (hip or gable, posts, filling, boards, chimney). A slab on a slope is a roof's layer without rafters. `house_1`, `hall_1` and the seven test walls are ported in the same lane and compared once, piece by piece; no comparison test stays. When the town house takes over their maps and tests (`src/construction.rs`, `src/map.rs`, `tools/src/construction/tests.rs`), `house_1` and `hall_1` are deleted.
 
-**The piece size is one number a building**: `piece_m: (1.2, Resolution("..."))`. The constants `BUILDING_PITCH_M` and `TIMBER_PITCH_M` go. From it: masonry and clay cells `piece_m`; lengths of timber and cells of thatch `2 x piece_m`; board courses are as wide as the boards' part says (`width_m`), each standing for several real boards.
+**The piece size is two numbers a building**: `piece_m: (0.8, Resolution("..."))` and, where it has timber, `timber: (pitch_m: (3.2, Resolution("...")), ..)`. The constants `BUILDING_PITCH_M` and `TIMBER_PITCH_M` go. Masonry and clay cells are `piece_m`; thatch states its own, `2 x piece_m`; board courses are as wide as the boards' part says (`width_m`), each standing for several real boards; lengths of timber `timber`'s pitch. They are two questions: larger masonry brings more of the house down and costs more, longer timber only halves its count (section 5). Below, what each masonry size would change, timber at twice it.
 
 | `piece_m` | What else changes |
 |---|---|
@@ -125,10 +125,10 @@ Pieces by the baker's own rules (ESTIMATE; `hall_1` is 905 bytes a piece MEASURE
 | 1.6 | Town / hut / barn | 235 / 185 / 185 | 210 / 170 / 165 | 900 / 1,400 / 1,250; 3,300 / 2,600 / 2,600 | 8 / 7 / 7 |
 
 - **Every size fits the 1 MB file.** The tick decides, not the file. Our bar is 18.75 ms of 31.
-- **At 0.8 m a town house let go whole breaks the bar by itself.** At 1.2 m one does not and two in a tick do. That is why I plan on 1.2.
-- **Timber and boards are over half of every house** (DERIVED: 540 of 770 in the town house at 0.8), so coarser brick alone saves little.
-- **The landing is the unknown.** Three landings in one tick took 65.9 ms (MEASURED, hosted, `hosted-planks-2026-12-23.md`), and the work grows near the square of the slab's pieces. Hut roof at 1.2 m: about 85 pieces in one body, 23 of thatch.
-- If the hosted run allows 0.8 for five houses at once, all three take 0.8. If it refuses 1.2, all take 1.6, and holes must be told by drawing. The run was still building at 08:08 (branch `try/village`).
+- **Masonry 0.8 m, timber 3.2 m** (MEASURED, hosted, two cores, three cuts a size, 2026-12-28). One house stays inside the tick at every size tried. With five falling at once the worst tick took 20.7 ms at 0.8 m and 34.9 ms at 1.6 m: larger pieces bring more of the house down. At 0.8 m the breach stays a tank and a half wide; at 1.6 m the whole bay goes. Five at once are over our bar and inside the tick. The table above, which feared one town house at 0.8 m, prices pieces and not how many let go.
+- **Memory is what grows**: about 4.5 MB of the server's a house at 0.8 m (DERIVED).
+- **Timber and boards are over half of every house** (DERIVED: 540 of 770 in the town house at 0.8), so longer timber is what saves: at 3.2 m a town house is about 500 pieces (DERIVED: 540 halved, and 230).
+- **The landing is the unknown.** Three landings in one tick took 65.9 ms (MEASURED, hosted, `hosted-planks-2026-12-23.md`), and the work grows near the square of the slab's pieces. Hut roof at 1.2 m: about 85 pieces in one body, 23 of thatch; at 0.8 m the thatch is about 52 (DERIVED, by area).
 
 ## 6. Lanes, cheapest refutation first
 
@@ -137,7 +137,7 @@ Pieces by the baker's own rules (ESTIMATE; `hall_1` is 905 bytes a piece MEASURE
 | 1 | **The post frame** in the yard | see the brief | `assets/materials/{materials,attachments}.ron`, `tools/constructions/frame_*.building.ron`, their bakes, kalinovo's `level.json` and `prototypes.ron`, `scripts/perf/ram-frame*.json` | nothing |
 | 2 | **The building recipe** | a port of `hall_1` needs a sixth part or an option only it uses; the code grows | `tools/src/construction/**`, `tools/constructions/*`, re-baked files | nothing |
 | 3 | **Surface arrays and coats** | an existing house looks different; a frame on LOW gets dearer | `construction_surface.rs`, its two shaders, `construction/view.rs`, `visuals.ron`, `fracture.ron`, dressings, the encoder | `lane/new-map` landed |
-| 4 | **The falling hat**: a bare hut roof on posts, felled, one and five at once, hosted | one landing over 18.75 ms at 1.2 m; the roof scatters in the air | one `.building.ron`, a thatch row, a schedule | 1, 2 |
+| 4 | **The falling hat**: a bare hut roof on posts, felled, one and five at once, hosted | one landing over 18.75 ms at 0.8 m, timber 3.2 m; the roof scatters in the air | one `.building.ron`, a thatch row, a schedule | 1, 2 |
 | 5 | **The town house** | a tank through it leaves the bar, or the section 4 row | one `.building.ron`, its dressing, both maps' kinds | 2, 3, the size run |
 | 6 | **The hut** | as 5 | the same | 1, 3, 4 |
 | 7 | **The barn** | a player cannot drive in and out at the first try | the same | 1, 3, 4 |
@@ -153,7 +153,6 @@ Side by side: **1 with 2** (1 was laid with the old `wall` recipe; the later of 
 - *Plaster as pieces:* doubles the walls' pieces for something nobody can act on.
 - *Growing `house` with options:* hips, posts, filling and stacked windows each touch its rectangle; it stays code for one shape.
 - *A script a house writing convex shapes:* house four is then code, and the refusals no longer name the data.
-- *A size for timber and another for masonry:* two numbers for one question.
 - *Thatch as soft straw alone:* no strength of its own to hang by, and a soft matter in the solver for no gain a player sees.
 - *Thatch as a skin on boards:* a hut would fall as planks. *Tin and shingle as matter:* no law folds them.
 - *Dug-in posts:* a building has one foundation kind, the row would be ten times too strong in lift (`frame.md`), and posts on stones are as true.

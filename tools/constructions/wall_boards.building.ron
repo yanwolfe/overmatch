@@ -13,7 +13,7 @@ Building(
     foundation_y_m: -0.45,
     foundation_attachment: "mortared",
     piece_m: (0.8, Resolution("the village house's, so a pass through the wall reads against one through a building")),
-    timber: (pitch_m: (1.6, Resolution("the village house's")), wander: (1.0, Taste("timber break look, the village house's"))),
+    timber: (pitch_m: (3.2, Resolution("the village house's")), wander: (1.0, Taste("timber break look, the village house's"))),
     parts: [
         (name: "plinth", material: "Brick", cut: Cells(keep_share: (0.82, Taste("masonry break look, the village house's")))),
         (name: "post", material: "Wood", cut: Lengths),

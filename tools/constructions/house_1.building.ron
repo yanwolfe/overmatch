@@ -15,9 +15,9 @@ Building(
     foundation_y_m: -0.45,
     // ASSUMED construction: the foundation is bedded with the same mortar as the walls.
     foundation_attachment: "mortared",
-    piece_m: (0.8, Resolution("the server pays per piece: one ram on this house ran the tick at 3.3 ms against 5.5 ms at 0.5 m, mean over the 6.3 s after impact (MEASURED, local, indicative, its timber whole, `.agents/scratch/coarse-chunks-look-2026-12-07.md`)")),
+    piece_m: (0.8, Resolution("larger pieces bring more of a house down: with five falling at once the worst tick took 20.7 ms at this size and 34.9 ms at 1.6 m, and a breach stays a tank and a half wide (MEASURED, hosted, two cores, three cuts a size, 2026-12-28)")),
     timber: (
-        pitch_m: (1.6, Resolution("the server pays per piece, and a length never snaps again (playtest fork F24)")),
+        pitch_m: (3.2, Resolution("the server pays per piece, half as many to a member as at 1.6 m, and a length never snaps again (playtest fork F24)")),
         wander: (1.0, Taste("timber break look: a cut wanders over its length's whole share, so neighbouring members never part on one line")),
     ),
     parts: [

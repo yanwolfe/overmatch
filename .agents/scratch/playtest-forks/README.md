@@ -848,20 +848,21 @@ with their labels; no code. Nothing derives from them but the laws that read the
 `.agents/scratch/timber-fracture-design-2026-12-11.md` (sections 2 and 3),
 `.agents/scratch/timber-slice-1-2026-12-11.md`.
 
-## F24 — The timber pitch: a member cut in lengths of about 1.6 m
+## F24 — The timber pitch: a member cut in lengths of about 3.2 m
 
-**Status:** open · default set 2026-12-11 by the timber design (#436); cuts the proving
-fence (wall_boards) and the shipped houses (house_1, hall_1)
+**Status:** open · default 1.6 m set 2026-12-11 by the timber design (#436), 3.2 m since 2026-12-28;
+cuts the proving fence (wall_boards) and the shipped houses (house_1, hall_1)
 
 Subject: the game's building destruction model, game state only.
 
-**Default — 1.6 m** (`timber` in each building's file, a `Resolution`). A member `L` long is cut square to its
-grain into `round(L / 1.6)` lengths, one site drawn anywhere in each `n`-th (`wander` 1.0, a
-`Taste`), so pieces run 0.6 to 3.0 m and a member under 2.4 m stays whole (DERIVED, design
+**Default — 3.2 m** (`timber` in each building's file, a `Resolution`). A member `L` long is cut square to its
+grain into `round(L / 3.2)` lengths, one site drawn anywhere in each `n`-th (`wander` 1.0, a
+`Taste`), so pieces run 1.2 to 6.0 m and a member under 4.8 m stays whole (DERIVED, design
 section 1). A member snaps only at a cut, and the server pays per piece.
 
 **Alternatives kept alive.**
-- *0.8 m*: 630 more chunks in house_1 and hall_1 (DERIVED from their members' lengths),
+- *1.6 m*: twice the timber pieces, and at that length timber is half of a house's or more.
+- *0.8 m*: 630 more chunks in house_1 and hall_1 than at 1.6 m (DERIVED from their members' lengths),
   about 26 ms a tick with all of them awake on the hosted server, at its 42 µs an awake piece
   (DERIVED; MEASURED, `.agents/scratch/hosted-e3-repaired-2026-12-05.md`). A shared four-core
   runner paid 102 to 134 µs for each awake piece the cut added to a felled hall (MEASURED, hall-wall

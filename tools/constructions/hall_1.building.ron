@@ -6,7 +6,7 @@ Building(
     foundation_y_m: -0.45,
     foundation_attachment: "mortared",
     piece_m: (0.8, Resolution("the village house's")),
-    timber: (pitch_m: (1.6, Resolution("the village house's")), wander: (1.0, Taste("timber break look, the village house's"))),
+    timber: (pitch_m: (3.2, Resolution("the village house's")), wander: (1.0, Taste("timber break look, the village house's"))),
     // ASSUMED construction, every section and spacing Unknown (settled by a span table for the
     // period's softwood rafters and beams over these spans): 100 x 200 mm rafters at up to 1.0 m,
     // their tails 0.1 m past the wall, on a 150 x 250 mm ridge beam that spans from wall to wall, 6 m
