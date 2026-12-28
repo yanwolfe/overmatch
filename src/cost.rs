@@ -83,10 +83,6 @@ pub(crate) struct AvianStep {
     pub(crate) parallel_contact_visits: u32,
     /// Prepared manifold incidence on the busiest still-live dynamic body; zero if none.
     pub(crate) max_dynamic_manifold_degree: u32,
-    /// Narrow-phase entry: both owners static, sleeping or exactly zero linear/angular velocity.
-    /// Counts active non-touching pairs examined, then their admitted geometry queries.
-    pub(crate) stationary_non_touching_pairs: u32,
-    pub(crate) stationary_non_touching_queries: u32,
     /// Reused narrow-phase pairs; zero while the shared physics policy disables recycling.
     pub(crate) recycled_pairs: u32,
     /// Body-pair reduction: groups offered, those left whole for a landing or the normal ceiling,
@@ -143,8 +139,6 @@ impl TickSample {
                 serial_contact_visits: 0,
                 parallel_contact_visits: 0,
                 max_dynamic_manifold_degree: 0,
-                stationary_non_touching_pairs: 0,
-                stationary_non_touching_queries: 0,
                 recycled_pairs: 0,
                 reduction_groups: 0,
                 reduction_landing_whole: 0,

@@ -785,8 +785,6 @@ impl AvianDiagnostics<'_, '_> {
             parallel_contact_visits: self.visits.parallel,
             // No live dynamic endpoint means zero incidence.
             max_dynamic_manifold_degree: self.degrees.values().copied().max().unwrap_or(0),
-            stationary_non_touching_pairs: c.stationary_non_touching_pairs,
-            stationary_non_touching_queries: c.stationary_non_touching_queries,
             recycled_pairs: c.recycled_count,
             reduction_groups: self.reduction.groups,
             reduction_landing_whole: self.reduction.landing_whole,

@@ -16,15 +16,13 @@ Each patch takes one form, named in its section:
 
 - **hook**: a narrow extension point inside an upstream file; the law it serves lives in the game
   (`src/avian_ext/`, one file per seam). `avian_ext::plugin` installs it after `PhysicsPlugins`.
-- **module**: a self-contained fork file with a few call sites in upstream files.
 - **game-side**: no fork line; the game attaches through public schedule slots, components and
   resources.
 - **kept**: an edit inside an upstream file, with the reason no narrower form exists.
 - **dropped**: upstream 0.8.0 does it; the old witness runs against unpatched code.
 
 Patched sites in upstream files are tagged `OVERMATCH PATCH`. Fork lines are counted by `diff --minimal -ruN`
-of `src/` against the published crate: 1235 in all (MEASURED), 1157 in upstream files and 78 in the
-fork-only `src/collision/narrow_phase/stationary_miss.rs`.
+of `src/` against the published crate: 1085 in all (MEASURED), every one in an upstream file.
 
 Guards run as the game's own tests, each named in its patch's section.
 
@@ -39,7 +37,7 @@ manifolds fill four slots. No projected-anchor deduplication or lone-point fallb
 Kept as an upstream bug fix: separation must not displace bearing support or be rewarded.
 The selection runs before the contact modification hook, so a game-side pass cannot recover
 points it discarded. This patch has 156 fork lines (MEASURED, added plus removed against the
-cached published crate); the file has 187 including its pair-state field and warm-start correctness fix. Guard:
+cached published crate); the file has 193 with its two warm-start fixes. Guard:
 `src/tests/avian_contact_pruning.rs` (R1–R7 and the upstream under-capacity witness).
 Mechanism, exact patch and compile proof: [local upstream draft](../../upstream/avian-prune-points-unsigned-depth.md).
 
@@ -282,14 +280,12 @@ reaches the collider trees). Record: `upstream/avian-moved-aabb-prune.md`.
 
 Not a patch: a configuration several patches and game seams rely on. A pair Avian recycles
 (`NarrowPhaseConfig::recycle_distance` above zero, its bodies' relative motion small) returns from
-the narrow phase's per-pair update before the geometry query, warm-start matching, the
-stationary-miss cache and the pair's collision hooks, keeping last step's manifolds. The game runs
-with recycling off, set where the game composes physics (`src/net/physics.rs`, guard
-`shared_physics_keeps_contact_recycling_off`); the guard fixtures here do the same. Turning it on
-stops warm-start matching and the stationary cache for recycled pairs (0.00 cache returns per
-awake piece per tick against 0.4 to 1.9, MEASURED 2026-11-28), and skips the belt's
-`WorldContacts::modify_contacts` (`src/track/contact/stop_contacts.rs`), which must run every step for
-every candidate belt-face pair: those pairs at least would have to stay exempt.
+the narrow phase's per-pair update before the geometry query, warm-start matching and the pair's
+collision hooks, keeping last step's manifolds. The game runs with recycling off, set where the
+game composes physics (`src/net/physics.rs`, guard `shared_physics_keeps_contact_recycling_off`);
+the guard fixtures here do the same. Turning it on stops warm-start matching for recycled pairs and
+skips the belt's `WorldContacts::modify_contacts` (`src/track/contact/stop_contacts.rs`), which must
+run every step for every candidate belt-face pair: those pairs at least would have to stay exempt.
 
 Exempting them is not enough. The recycle test reads the two bodies' relative pose and nothing
 else of what the query reads, and a recycled contact keeps the last query's anchors, world point
@@ -312,8 +308,8 @@ and normal speed recomputed (MEASURED 2026-11-28, a trial that did not land):
 Per awake piece per tick on local passes through the map's house and hall, bounds test live in
 both arms (two or three gate-valid passes an arm and workload): 4.7 to 6.9 geometry queries with
 recycling against 9.4 to 12.2 without. The effect on tick time on the hosted allocation is
-unmeasured. A recycler the game could run keys on every input the stationary-miss key holds,
-within a motion budget; that is one design with that cache, not a setting.
+unmeasured. A recycler the game could run keys on every input of the query (poses, shapes,
+velocities, margins, tolerance) within a motion budget: a design, not a setting.
 
 ## Minimum speculative margin: dropped
 
@@ -480,42 +476,6 @@ constraint, 23 in the solver plugin). Guard: `src/tests/avian_warm_start.rs`,
 `.agents/scratch/friction-warm-start-report.md`. Record:
 `upstream/avian-friction-warm-start-turned-basis.md`.
 
-## Stationary non-touching pair cache (`src/collision/narrow_phase/stationary_miss.rs`, `src/collision/narrow_phase/system_param.rs`, `src/collision/contact_types/mod.rs`, `src/collision/diagnostics.rs`): module
-
-Subject: the game's server physics, contacts between bodies, game state only.
-
-A pair of built-in colliders whose geometry query found no contact while both sides held still
-keeps every input that query and its point pruning read, boxed on the pair (`ContactPair`'s
-`pub(crate)` `stationary_miss`, skipped by serde). A later visit of the same non-touching, still pair
-with equal inputs skips the query: the query is a pure function of them. Touching pairs, pairs a
-hook rejected (the key is kept only when the geometry itself found no manifold) and custom collider
-backends, whose `Context` may feed the query, always query. A side holds still when standalone, or
-when its body is static, sleeping or at exactly zero velocity; a body the narrow phase reads as
-absent is unknown, never still. The inputs: both colliders' poses, shape change ticks and owners,
-the summed collision margin, the speculative distance (contact tolerance and speculative CCD
-included), the relative linear velocity, both angular velocities, the collider offsets and rotated
-centers of mass, and the step length.
-
-`CollisionDiagnostics::{stationary_non_touching_pairs, stationary_non_touching_queries}` count the
-step's still non-touching pairs visited and the queries they made, the query count beside the
-query; the game's tick trace reads them.
-
-Recycling (`recycle_distance > 0`) returns before the cache, so with it on a recycled miss is
-counted neither as a pair nor as a query.
-
-Module: the key, the tallies and their rules live in the fork-only `stationary_miss.rs` (78 lines);
-not game-side, because the check runs inside the private per-pair closure before the geometry query.
-74 lines in upstream files (MEASURED: 56 in `system_param.rs`, the key built inline from the
-closure's locals; 12 in the diagnostics; 5 for the field; 1 for the module).
-
-Guards: `src/tests/avian_narrow_phase.rs`, the seven `stationary_*` tests: reuse and per-step reset,
-motion and touching pairs, each key input, a wake with and without motion, a new neighbour, a
-child's motion and rehoming, a hook rejection. With the cache bypassed five fail (MEASURED); a key
-kept through a hook rejection fails the hook test (MEASURED). The wake test also needs a sleeping
-side's miss to stay active, which Avian 0.8.0's island sleep breaks (it moves every pair whose
-other body rests to the sleeping set); see "Resting misses stay active", which keeps it. Count evidence and
-reproduction: `upstream/avian-still-pairs.md`.
-
 ## Bounds test before the geometry query (`src/collision/narrow_phase/system_param.rs`, `src/collider_tree/update.rs`): kept
 
 Subject: the game's server physics, contacts between bodies, game state only.
@@ -524,8 +484,7 @@ A pair lives while its enlarged bounds overlap, and upstream runs the geometry q
 such pair it does not recycle. The patch tests the two colliders' own bounds first: with one
 `ColliderAabb` grown by `max_contact_distance - contact_tolerance`, disjoint bounds are the
 query's miss. The query is skipped, the manifold list is cleared as the query clears it, and the
-rest of the per-pair update (pruning, the stationary key, matching, the status flags) runs as
-after any miss.
+rest of the per-pair update (pruning, matching, the status flags) runs as after any miss.
 
 Same contacts: the comment beside the test states the invariant, and
 `upstream/avian-bounds-test-before-query.md` holds the argument and the counts. Each thing it
