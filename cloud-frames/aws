@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""A pretended `aws` for go.py's rehearsal: answers in the shapes scripts/aws/harness.py reads, keeps what "exists" in
+$FAKE_CLOUD/world.json and every call in $FAKE_CLOUD/calls.txt. It opens no connection."""
+import json, os, sys
+from pathlib import Path
+
+home = Path(os.environ["FAKE_CLOUD"])
+world_file = home / "world.json"
+world = json.loads(world_file.read_text()) if world_file.exists() else {"machines": {}, "groups": {}}
+args = sys.argv[sys.argv.index("json") + 1:]
+with (home / "calls.txt").open("a") as calls:
+    calls.write(" ".join(a if len(a) < 400 else a[:400] + "..." for a in args) + "\n")
+option = lambda name: args[args.index(name) + 1]
+tagged = lambda specs: json.loads(specs)[0]["Tags"]
+what = args[1]
+answer = {}
+if what == "get-caller-identity":
+    answer = {"Account": "none"}
+elif what == "get-service-quota":
+    answer = {"Quota": {"Value": float(os.environ.get("FAKE_ALLOWANCE", "4"))}}
+elif what == "get-parameter":
+    answer = {"Parameter": {"Value": "image"}}
+elif what == "describe-images":
+    answer = {"Images": [{"ImageId": "image", "Name": "ubuntu/images/hvm-ssd-gp3/ubuntu-resolute-26.04-amd64-server-20261218",
+                          "Architecture": "x86_64", "State": "available", "Public": True, "RootDeviceName": "/dev/sda1"}]}
+elif what == "describe-instance-types":
+    answer = {"InstanceTypes": [{"InstanceType": "g4dn.xlarge", "ProcessorInfo": {"SupportedArchitectures": ["x86_64"]},
+                                 "BurstablePerformanceSupported": False, "VCpuInfo": {"DefaultVCpus": 4}}]}
+elif what == "describe-instances":
+    alive = [m for m in world["machines"].values() if "--instance-ids" in args or m["State"]["Name"] == "running"]
+    answer = {"Reservations": [{"Instances": alive}]}
+elif what in ("describe-volumes", "describe-network-interfaces", "describe-key-pairs"):
+    answer = {"Volumes": [], "NetworkInterfaces": [], "KeyPairs": []}
+elif what == "describe-security-groups":
+    answer = {"SecurityGroups": list(world["groups"].values())}
+elif what == "describe-vpcs":
+    answer = {"Vpcs": [{"VpcId": "net"}]}
+elif what == "describe-subnets":
+    answer = {"Subnets": [{"AvailabilityZone": "a", "SubnetId": "sub-a"}, {"AvailabilityZone": "b", "SubnetId": "sub-b"}]}
+elif what == "describe-instance-type-offerings":
+    answer = {"InstanceTypeOfferings": [{"InstanceType": "g4dn.xlarge", "Location": zone} for zone in "ab"]}
+elif what == "create-security-group":
+    world["groups"]["group"] = {"GroupId": "group", "Tags": tagged(option("--tag-specifications"))}
+    answer = {"GroupId": "group"}
+elif what in ("authorize-security-group-ingress", "revoke-security-group-ingress"):
+    pass
+elif what == "run-instances":
+    if json.loads(option("--network-interfaces"))[0]["SubnetId"] == "sub-a":  # the first zone is full
+        world_file.write_text(json.dumps(world))
+        sys.exit("An error occurred (InsufficientInstanceCapacity) when calling the RunInstances operation: pretended")
+    assert option("--instance-initiated-shutdown-behavior") == "terminate"
+    (home / "user-data").write_text(Path(option("--user-data").removeprefix("file://")).read_text())
+    world["machines"]["machine"] = {"InstanceId": "machine", "InstanceType": "g4dn.xlarge", "State": {"Name": "running"},
+                                    "PublicIpAddress": "rented", "PrivateIpAddress": "rented",
+                                    "CpuOptions": {"CoreCount": 2, "ThreadsPerCore": 2}}
+    answer = {"Instances": [{"InstanceId": "machine"}]}
+elif what == "terminate-instances":
+    world["machines"]["machine"]["State"]["Name"] = "terminated"
+elif what == "delete-security-group":
+    del world["groups"]["group"]
+else:
+    sys.exit(f"the pretended aws does not know {what}")
+world_file.write_text(json.dumps(world))
+print(json.dumps(answer))

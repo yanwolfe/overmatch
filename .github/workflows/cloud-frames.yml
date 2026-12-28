@@ -1,0 +1,70 @@
+name: Frame timings rehearsed on a software renderer (never merged)
+# go.py and machine.sh from start to finish on a hosted machine that plays the caller and the rented one at once: `aws`,
+# `ssh`, `scp` and `curl` are pretended (fake-cloud), the machine's part is the real script, with Mesa's lavapipe in the card's
+# place and short runs.
+# No number out of here says anything about a graphics card.
+on:
+  push:
+    branches: [try/cloud-frames]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: cloud-frames-rehearsal
+  cancel-in-progress: true
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: false
+      - name: The folder a caller has
+        run: |
+          set -euo pipefail
+          mkdir -p tmp/cloud/deliver tmp/cloud/beside "$RUNNER_TEMP/bin" "$RUNNER_TEMP/cloud" "$RUNNER_TEMP/out"
+          cp cloud-frames/{go.py,machine.sh,read.py} tmp/cloud/
+          cp cloud-frames/effects.{sh,py,html} tmp/cloud/beside/ # the page here is a small one with made-up volumes
+          install -m 755 cloud-frames/{aws,ssh,scp,curl} "$RUNNER_TEMP/bin/"
+      - name: The clients of every arm
+        uses: actions/download-artifact@v4
+        with:
+          run-id: "52152460914"
+          github-token: ${{ github.token }}
+          pattern: client-*
+          merge-multiple: true
+          path: tmp/cloud/deliver
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: "52164662844"
+          github-token: ${{ github.token }}
+          name: client-barrel
+          path: tmp/cloud/deliver
+      - name: The whole visit
+        run: |
+          ls -la tmp/cloud tmp/cloud/deliver
+          export FAKE_CLOUD="$RUNNER_TEMP/cloud" PATH="$RUNNER_TEMP/bin:$PATH"
+          echo "== without the allowance, as it is today: refused, status 2"
+          status=0; FAKE_ALLOWANCE=0 python3 tmp/cloud/go.py "$RUNNER_TEMP/out" software || status=$?
+          [[ $status == 2 ]] && ! grep -q run-instances "$FAKE_CLOUD/calls.txt" || exit 1
+          echo "== with it"
+          python3 tmp/cloud/go.py "$RUNNER_TEMP/out" software
+      - name: What it asked of the pretended cloud, and the machine's own log
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/cloud/calls.txt" "$RUNNER_TEMP/cloud/user-data" || true
+          systemctl status cloud-frames-guard.service --no-pager | tail -n 5
+          cat /run/systemd/shutdown/scheduled || true
+          sudo shutdown -c || true
+          cat /opt/cloud-frames/history || true
+          echo "::group::log"; sudo cat /opt/cloud-frames/log || true; echo "::endgroup::"
+          sudo journalctl -u cloud-frames -u cloud-frames-x --no-pager | tail -n 60 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rehearsal
+          path: ${{ runner.temp }}/out
+          retention-days: 14
+          if-no-files-found: warn

@@ -1,0 +1,5 @@
+#!/bin/bash
+# A pretended scp for go.py's rehearsal: the last two words, `user@host:path` being a path from the home folder.
+ends=("${@: -2}")
+for i in 0 1; do case ${ends[i]} in *@*:/*) ends[i]=${ends[i]#*:} ;; *@*:*) ends[i]=$HOME/${ends[i]#*:} ;; esac; done
+exec cp "${ends[0]}" "${ends[1]}"

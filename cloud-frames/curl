@@ -1,0 +1,3 @@
+#!/bin/bash
+# A pretended curl for go.py's rehearsal: the operator's address.
+echo 127.0.0.1

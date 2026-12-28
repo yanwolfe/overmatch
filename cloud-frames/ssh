@@ -1,0 +1,3 @@
+#!/bin/bash
+# A pretended ssh for go.py's rehearsal: the last word is the command, run here, in the home folder.
+cd ~ && exec bash -c "${!#}"
