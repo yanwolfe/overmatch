@@ -234,20 +234,33 @@ So the piers should stand, yet half of the dry openings before the roof goes are
 
 Through the hall's long wall, the roof stays on, where today it is sometimes torn off. A tank that comes to rest against a wall works its way through in a second or two (DERIVED, section 4), where today it can stand there for good. Both can be seen, so the law is worth landing, but only with this section solved: as built it drops more roofs than it saves. Rule I alone gives neither: 3 of 19 tanks held, and 3 of 5 long-wall drives lose half the roof. Not measured: a slow hull against a wall's end, tanks resting on stumps, the ticks of five houses at once.
 
-## 11. The law without section 10: tried, and stopped
+## 11. The law without section 10: tried, and judged by the wrong bar
 
-The middle arm of section 10 (paid joints go on bearing in the support solve) was made clean and driven against main (`park/push-law-paid-bears`, on ba26127ed). It had to lose no more roofs than main, hold no more tanks, and keep the median and the largest worst tick within a fifth. MEASURED, hosted `release` builds; every drive ran twice, and the first runs decide:
+The middle arm of section 10 (paid joints go on bearing in the support solve) was made clean and driven against main (`park/push-law-paid-bears`, on ba26127ed). MEASURED, hosted `release` builds, every drive twice.
 
-| Main / arm | First runs | Both runs |
+**The bar was wrong.** It asked for no more fallen roofs than main, group by group, and by that the arm failed: at the junction 8 of 10 drives lose half the roof, on main 4 of 10. The owner asked what a lost roof says at all: "is a loss of half the roof a measrure of success or failure? doesn't it collapse as expected? what even is the expectation?" Main is a reference, never a target. What tells the two apart is why a roof goes:
+
+| Hall, 30 drives an arm | Main | The law |
 |---|---|---|
-| Half the roof lost, hall junction | 1 / 4 of 5 | 4 / 8 of 10 |
-| The same, gable | 1 / 0 of 5 | 3 / 0 of 10 |
-| The same, long wall | 1 / 1 of 5 | 2 / 2 of 10 |
-| The same, village | 0 / 0 of 20 | 0 / 0 of 40 |
-| Tanks held, village | 0 / 1 of 20 | 0 / 1 of 40 |
+| Half the roof or more goes | 9 | 10 |
+| of these because its support gave way | 4 | 10 |
+| of these shoved off in one piece by the tank | 5 | 0 |
 
-It fails on the junction and on the held tank (238 kN against 1,391 kN, a fair stall, but the bar was set before the drives). Five houses at once stay within the bar: worst tick 26.4 ms against 28.1. The hall is at its limit, 34.7 against 28.9, and two of the arm's drives had single ticks of 873 and 181 ms that nobody has explained.
+**The expectation,** for any building:
 
-**Main has moved too.** The 3 of 20 held tanks of sections 1 and 10 came from an older base. On today's main none of 40 village drives holds a tank or loses half a roof, so the push law has less left to win there than when it was asked for.
+- What has lost its support comes down, within a second or two.
+- What still has support stays.
+- Nothing leaves that was not touched and has not lost its support.
+- A tank gets through, or stalls against a load that is greater than its push.
 
-**What that says.** Four designs now change what holds a wall up: this one, resting joints (#575), the weight of resting pieces (#413) and real holes (#602). Each was drawn as if the others stood still, and this one failed where it met the second. They need one account of a joint (what of its bond is left, whether it is pressed, what rests on it, how much of its section is there) and one paper, before any of them is built further.
+A count of roofs, tanks or tons is an observation under these, never a bar.
+
+**Still open.**
+
+1. Whether the walls left standing in those ten drives could have carried the roof. The support solve opens joints one way (section 10), so "its support gave way" is the game's word for it, not yet a proof. By hand, on the breaches as they were.
+2. Two single ticks of 873 and 181 ms in the arm's hall drives.
+3. One tank of 40 village drives stands at the end, pushing 238 kN against 1,391 kN: a fair stall. On main none does.
+
+The worst ticks are otherwise alike: five houses at once 26.4 ms against main's 28.1, the hall 34.7 against 28.9.
+
+**The neighbours.** Resting joints (#575), the weight of resting pieces (#413) and real holes (#602) change the same thing, what holds a wall up. They are read against this law and each other on paper before any of them is built.
