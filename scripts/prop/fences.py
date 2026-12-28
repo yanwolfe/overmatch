@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A village's fences, in panels 2.5 m long: `wattle_1`, rods woven between stakes, and `wattle_2`, broken
-down at one end; `stakes_1`, split stakes on two rails, and `stakes_2`, which leans to the street; and
-`stakes_gate_1`, the gate of the second fence, left open.
+down at one end; `stakes_1`, split stakes on two rails, and `stakes_2`, which leans to the street; and the
+gate of the second fence, left open: `stakes_gate_1`, the leaf on its post, and `stakes_gate_post_1`, the
+post it shuts against, which nothing joins to it. Both stand about the middle of the opening.
 
     python3 scripts/prop/fences.py [--check]
 
@@ -270,18 +271,34 @@ def staked(id_, gone, deg):
 # ---- The gate ----
 
 
+#: How deep the gate's posts stand, m, and how far each from the middle of the opening.
+GATE_FOOT_M, GATE_POST_AT_M = -6 * GATE_POST_M, (OPENING_M + GATE_POST_M) / 2
+
+
+def gate_post(z):
+    """A post of the gate, and what is drawn of it."""
+    ends = (0.0, GATE_FOOT_M, z), (0.0, GATE_POST_TOP_M, z)
+    solid = log("post", *ends, GATE_POST_M, GATE_POST_M, LONG_M)
+    cut = drawn.unit((0.5, 1.0, 0.0))
+    spine = [(0.0, -0.3, z), (0.0, GATE_POST_TOP_M, z)]
+    return solid, tube("post", "post", spine, [GATE_POST_M / 2 * round_as(6)] * 2, 6, 0.0, cut)
+
+
+def shut_post(id_):
+    """The post that the gate shuts against."""
+    solid, skin = gate_post(-GATE_POST_AT_M)
+    far = [skin._replace(held=None)]
+    return Prop(id_, GATE_FOOT_M, "dug_in_mud", [solid], [], WHOLE, SPLIT, [skin], far)
+
+
 def gate(id_):
-    """Two posts, and the leaf that hangs from the farther one, open into the yard and sagging."""
-    dice = random.Random(id_)
-    foot_m, at = -6 * GATE_POST_M, (OPENING_M + GATE_POST_M) / 2
-    posts = [
-        log(name, (0.0, foot_m, z), (0.0, GATE_POST_TOP_M, z), GATE_POST_M, GATE_POST_M, LONG_M)
-        for name, z in (("post", -at), ("hanging post", at))
-    ]
+    """The leaf, open into the yard and sagging, and the post it hangs from."""
+    dice, at = random.Random(id_), GATE_POST_AT_M
+    post, skin = gate_post(at)
     turned = math.radians(90 - OPEN_DEG)
     way = (-math.cos(turned), 0.0, -math.sin(turned))
     # Its end lies flat against the post's side toward the yard.
-    face = -max(out for normal, out in posts[1].planes() if normal[0] < -0.99)
+    face = -max(out for normal, out in post.planes() if normal[0] < -0.99)
     half = WEB_THICK_M / 2
 
     def leaf_at(along, up_share, aside=0.0):
@@ -294,12 +311,7 @@ def gate(id_):
     grain = add(leaf_at(LEAF_LONG_M, 0.0), leaf_at(0.0, 0.0), -1)
     leaf = prism("leaf", foot, top, LONG_M, grain)
 
-    near = []
-    for post in posts:
-        z = at if post is posts[1] else -at
-        cut = drawn.unit((0.5, 1.0, 0.0))
-        spine = [(0.0, -0.3, z), (0.0, GATE_POST_TOP_M, z)]
-        near.append(tube(post.name, post.name, spine, [GATE_POST_M / 2 * round_as(6)] * 2, 6, 0.0, cut))
+    near = [skin]
     hung = leaf_at(LEAF_LONG_M / 2, 0.5)
     bars = [(0.05, 0.14, LEAF_LONG_M, 0.14), (0.05, 0.86, LEAF_LONG_M, 0.86), (0.1, 0.16, 2.6, 0.84)]
     for k, (a, low, b, high) in enumerate(bars):
@@ -313,10 +325,10 @@ def gate(id_):
         cut = drawn.unit((dice.uniform(-1, 1), 1.0, 0.0))
         thick = SPLIT_THICK_M * dice.uniform(0.8, 1.05)
         near.append(tube(f"stake {k}", hung, [low, high], [thick / 2] * 2, 3, dice.random() * 6, cut))
-    far = [flat_toward(one, drawn.unit(drawn.cross(UP, way)), way) for one in near[2:]]
-    far += [near[k]._replace(held=None) for k in (0, 1)]
-    joins = [("leaf", "hanging post", "post_foot_nailed")]
-    return Prop(id_, foot_m, "dug_in_mud", [*posts, leaf], joins, WHOLE, SPLIT, near, far)
+    far = [flat_toward(one, drawn.unit(drawn.cross(UP, way)), way) for one in near[1:]]
+    far.append(skin._replace(held=None))
+    joins = [("leaf", "post", "post_foot_nailed")]
+    return Prop(id_, GATE_FOOT_M, "dug_in_mud", [post, leaf], joins, WHOLE, SPLIT, near, far)
 
 
 def flat_toward(patch, normal, way):
@@ -337,6 +349,7 @@ def fences():
         staked("stakes_1", (), 0.0),
         staked("stakes_2", (4,), LEANS_DEG),
         gate("stakes_gate_1"),
+        shut_post("stakes_gate_post_1"),
     )
 
 

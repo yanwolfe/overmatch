@@ -49,7 +49,7 @@ Construction(
             component: "leg",
             material: "Wood",
             surface_frame: Grain((-0.424907137, 0.905236944, 0.0)),
-            run: (1.0, 0.0),
+            run: (-1.0, 0.0),
             corners: [
                 (3.114730027, -1.5, -0.041488879),
                 (3.049856977, -1.5, -0.100039054),

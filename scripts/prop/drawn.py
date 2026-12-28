@@ -296,6 +296,44 @@ class Prop(NamedTuple):
     far: list
 
 
+def refuse_faults(prop):
+    """What the bake, its tests or the game would refuse by name or place, said here before any of them
+    runs."""
+    solids = {solid.name: solid for solid in prop.solids}
+    skins = [patch.limb for patch in prop.near if isinstance(patch.held, str)]
+    wrong = [f"two solids are named {name!r}" for name in repeated(solid.name for solid in prop.solids)]
+    wrong += [f"{name!r} has two skins; make them one with `joined`" for name in repeated(skins)]
+    for *parts, _ in prop.joins:
+        wrong += [f"a join names {part!r}, and no solid is" for part in parts if part not in solids]
+    for patch in prop.near:
+        if isinstance(patch.held, str):
+            if patch.limb != patch.held or patch.held not in solids:
+                wrong.append(f"{patch.limb!r} is the skin of {patch.held!r}; name both as the solid is")
+        elif not any(
+            all(dot(normal, patch.held) <= out for normal, out in solid.planes()) for solid in prop.solids
+        ):
+            wrong.append(f"{patch.limb!r} hangs from {point(patch.held)}, which lies in no solid")
+    if len(groups := joined_groups(solids, prop.joins)) > 1:
+        apart = "; ".join(", ".join(group) for group in groups)
+        wrong.append(f"no join holds these together: {apart}; add the join, or make each a prop of its own")
+    if wrong:
+        sys.exit("\n".join(f"{prop.id}: {line}" for line in wrong))
+
+
+def joined_groups(names, joins):
+    """The names by what the joins hold together."""
+    groups = [{name} for name in names]
+    for one, other, _ in joins:
+        met = [group for group in groups if {one, other} & group]
+        groups = [group for group in groups if group not in met] + [set().union(*met)]
+    return [sorted(group) for group in groups]
+
+
+def repeated(names):
+    names = list(names)
+    return sorted({name for name in names if names.count(name) > 1})
+
+
 def number(value, decimals):
     text = f"{value:.{decimals}f}".rstrip("0")
     text += "0" if text.endswith(".") else ""
@@ -308,6 +346,13 @@ def point(values, decimals=DRAWN_DECIMALS):
 
 def labelled(value, label, reason):
     return f'({value}, {label}("{reason}"))'
+
+
+def run_of(grain):
+    """The way a piece is laid seen from above, x and z: that of its grain, any for one that is plumb."""
+    x, _, z = grain
+    level = math.hypot(x, z)
+    return (1.0, 0.0) if level < 10**-SOLID_DECIMALS else (x / level, z / level)
 
 
 def pieces_text(prop, script):
@@ -329,7 +374,7 @@ def pieces_text(prop, script):
             f'            component: "{solid.name}",',
             '            material: "Wood",',
             f"            surface_frame: Grain({point(solid.grain, SOLID_DECIMALS)}),",
-            "            run: (1.0, 0.0),",
+            f"            run: {point(run_of(solid.grain), SOLID_DECIMALS)},",
             "            corners: [",
             *(f"                {point(at, SOLID_DECIMALS)}," for at in solid.corners),
             "            ],",
@@ -393,6 +438,7 @@ def dressing_text(prop, script):
 
 def files(prop, script):
     """Each file's place under the repository root, and its text."""
+    refuse_faults(prop)
     return {
         f"tools/constructions/{prop.id}.pieces.ron": pieces_text(prop, script),
         f"assets/constructions/{prop.id}/{prop.id}.dressing.ron": dressing_text(prop, script),
