@@ -634,18 +634,27 @@ class RamTests(unittest.TestCase):
                 collapse.ram_summary(self.text(ram), recipe)
 
     def test_ram_pass_refuses_typos_and_invalid_operator_domains(self):
-        authored = json.loads((collapse.ROOT / "scripts/perf/ram.json").read_text())
+        # A pass that states a shared field again would leave its readings beside no other's.
         held = dict(speed_m_s=2, within_m_s=0.5, runup_margin=2)
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "ram.json"
-            for key, bad in [("typo", 1), ("kind", ""), ("settle_s", 0), ("deadline_s", -1), ("heading_deg", True),
-                             ("side_m", "1"), ("contacts", {}), ("contacts", {"Slow": {"Held": held}}),
-                             ("contacts", {"slow": {"Coast": held}}), ("contacts", {"slow": {"Held": dict(held, typo=1)}}),
-                             ("contacts", {"slow": {"Held": dict(held, speed_m_s=float("nan"))}}),
-                             ("contacts", {"slow": {"Held": held, "Rest": dict(gap_m=1, at_most_m_s=1)}})]:
-                path.write_text(json.dumps(dict(authored, **{key: bad})))
-                with self.subTest(field=key, bad=bad), self.assertRaises(ValueError):
-                    collapse.ram_pass(path)
+            path, shared = (Path(directory) / name for name in ("ram.json", "every-ram.json"))
+            for file, authored, bads in (
+                    (path, collapse.ROOT / "scripts/perf/ram.json",
+                     [("typo", 1), ("kind", ""), ("heading_deg", True), ("side_m", "1"), ("settle_s", 2)]),
+                    (shared, collapse.EVERY_RAM,
+                     [("typo", 1), ("side_m", 0), ("settle_s", 0), ("deadline_s", -1), ("contacts", {}),
+                      ("contacts", {"Slow": {"Held": held}}), ("contacts", {"slow": {"Coast": held}}),
+                      ("contacts", {"slow": {"Held": dict(held, typo=1)}}),
+                      ("contacts", {"slow": {"Held": dict(held, speed_m_s=float("nan"))}}),
+                      ("contacts", {"slow": {"Held": held, "Rest": dict(gap_m=1, at_most_m_s=1)}})])):
+                for key, bad in bads:
+                    path.write_text((collapse.ROOT / "scripts/perf/ram.json").read_text())
+                    shared.write_text(collapse.EVERY_RAM.read_text())
+                    with patch.object(collapse, "EVERY_RAM", shared):
+                        collapse.ram_pass(path)
+                        file.write_text(json.dumps(dict(json.loads(authored.read_text()), **{key: bad})))
+                        with self.subTest(file=file.name, field=key, bad=bad), self.assertRaisesRegex(ValueError, file.name):
+                            collapse.ram_pass(path)
 
     def test_the_shell_runners_read_one_tank_a_line_in_client_order(self):
         # A runner takes line k for client k: any other line would hand a client another's tank or

@@ -478,28 +478,39 @@ CONTACTS = dict(Governed={"minimum_fraction", "runup_margin"}, Held={"speed_m_s"
                 Rest={"gap_m", "at_most_m_s"})
 
 
+# What every ram pass shares: its named contacts, each a way the hull meets the construction, its limits
+# and the reading's scale.
+EVERY_RAM = ROOT / "scripts/perf/every-ram.json"
+
+
 def ram_pass(path):
-    """A pass file, read: the kind of construction, the line that meets it (words of
-    scripts/perf/ground.py) and one or more named contacts, each a way the hull meets it. The server
+    """A pass file, read: the kind of construction and the line that meets it (words of
+    scripts/perf/ground.py), with what every pass shares, which none states again. The server
     derives speed and run-up from its admitted tank data and admits each contact's domains
     (src/net/ram.rs, Recipe)."""
-    value = json.loads(path.read_text())
-    keys = {"kind", "heading_deg", "side_m", "contacts", "approach_s", "deadline_s", "settle_s", "in_place_m"}
-    if not isinstance(value, dict) or set(value) != keys or not isinstance(value["kind"], str) or not value["kind"]:
-        raise ValueError(f"{path}: expected ram pass fields {sorted(keys)} and a nonempty kind")
-    for key in keys - {"kind", "in_place_m", "contacts"}:
-        finite(value[key], f"{path}: {key}")
-    if any(value[k] <= 0 for k in ("approach_s", "deadline_s", "settle_s")) or value["settle_s"] >= value["deadline_s"]:
-        raise ValueError(f"{path}: invalid ram timing domain")
+    own, shared = (json.loads(file.read_text()) for file in (path, EVERY_RAM))
+    for file, words, keys in ((path, own, {"kind", "heading_deg", "side_m"}),
+                              (EVERY_RAM, shared, {"contacts", "approach_s", "deadline_s", "settle_s", "in_place_m"})):
+        if not isinstance(words, dict) or set(words) != keys:
+            raise ValueError(f"{file}: expected the fields {sorted(keys)}")
+    value = own | shared
+    if not isinstance(value["kind"], str) or not value["kind"]:
+        raise ValueError(f"{path}: expected a nonempty kind")
+    limits = ("approach_s", "deadline_s", "settle_s")
+    for file, keys in ((path, ("heading_deg", "side_m")), (EVERY_RAM, limits)):
+        for key in keys:
+            finite(value[key], f"{file}: {key}")
+    if any(value[k] <= 0 for k in limits) or value["settle_s"] >= value["deadline_s"]:
+        raise ValueError(f"{EVERY_RAM}: invalid ram timing domain")
     contacts = value["contacts"]
     if not isinstance(contacts, dict) or not contacts:
-        raise ValueError(f"{path}: contacts must name at least one contact")
+        raise ValueError(f"{EVERY_RAM}: contacts must name at least one contact")
     for name, contact in contacts.items():
         kind = next(iter(contact)) if isinstance(contact, dict) and len(contact) == 1 else None
         if not re.fullmatch(r"[a-z0-9-]+", name) or kind not in CONTACTS or not isinstance(contact[kind], dict) or set(contact[kind]) != CONTACTS[kind]:
-            raise ValueError(f"{path}: contacts.{name}: expected a lowercase name and one of " + ", ".join(f"{{{k}: {sorted(v)}}}" for k, v in CONTACTS.items()))
+            raise ValueError(f"{EVERY_RAM}: contacts.{name}: expected a lowercase name and one of " + ", ".join(f"{{{k}: {sorted(v)}}}" for k, v in CONTACTS.items()))
         for field, v in contact[kind].items():
-            finite(v, f"{path}: contacts.{name}.{kind}.{field}")
+            finite(v, f"{EVERY_RAM}: contacts.{name}.{kind}.{field}")
     return value
 
 

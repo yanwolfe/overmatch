@@ -445,16 +445,18 @@ impl Recipe {
             let from_origin = (corner.xz() - instance.pose.xz()).length();
             (far.max(corner.dot(direction)), around.max(from_origin))
         });
-        // Each point of the tank on the approach line, in the construction's frame, its root
-        // standing at its stance over its own ground and `back` short of the line's foot: far
-        // enough that no point has entered the construction.
+        // The tank on the approach line, in the construction's frame, its root standing at its
+        // stance over its own ground and `back` short of the line's foot: far enough to stand clear
+        // of the construction.
         let foot = (rotation * Vec3::X) * self.lateral_m as f32;
         let back = around + self.lateral_m.abs() as f32 + stance.reach_m;
         let turn = pose.rotation.inverse();
         let lift = Vec3::Y * (GRADE_M + stance.depth_m);
-        let origins = (points.iter()).map(|&point| turn * (point + foot - direction * back) + lift);
+        let clear: Vec<Vec3> = (points.iter())
+            .map(|&point| turn * (point + foot - direction * back) + lift)
+            .collect();
         let (panel, ahead_m) =
-            structure::Panel::met(kind, origins, turn * direction).map_err(|why| {
+            structure::Panel::met(kind, &clear, turn * direction).map_err(|why| {
                 let value = format!(
                     "instance {} heading_deg {} lateral_m {}",
                     self.instance, self.heading_deg, self.lateral_m
@@ -967,21 +969,29 @@ impl Census<'_, '_> {
     }
 }
 
-/// A recipe as `collapse.py` hands the server for the shipped pass `scripts/perf/ram.json` at its
-/// contact `name`: the pass's fields, that one of its `contacts` as `contact`, and in place of the kind
-/// it names an instance, which a test sets where it needs one that stands.
+/// A recipe as `collapse.py` hands the server for the shipped pass `scripts/perf/ram.json` at the
+/// contact `name`: its line, what every pass shares with that one of the `contacts` as `contact`, and
+/// in place of the kind it names an instance, which a test sets where it needs one that stands.
 #[cfg(test)]
 fn shipped_recipe(name: &str) -> Recipe {
-    let mut pass: Value = serde_json::from_str(include_str!("../../scripts/perf/ram.json"))
-        .expect("the shipped pass is JSON");
-    let fields = pass.as_object_mut().expect("a pass is an object");
-    let mut contacts = fields.remove("contacts").expect("a pass states contacts");
-    fields.insert("contact".into(), contacts[name].take());
-    let kind = fields.remove("kind").expect("a pass names a kind");
-    fields.insert("instance".into(), kind);
-    let side = fields.remove("side_m").expect("a pass states its line");
-    fields.insert("lateral_m".into(), side);
-    Recipe::parse(&pass.to_string()).expect("the shipped pass makes an admitted recipe")
+    let read = |text| -> Value { serde_json::from_str(text).expect("a shipped pass is JSON") };
+    let pass = read(include_str!("../../scripts/perf/ram.json"));
+    let mut recipe = read(include_str!("../../scripts/perf/every-ram.json"));
+    let fields = recipe
+        .as_object_mut()
+        .expect("what passes share is an object");
+    let contacts = fields
+        .remove("contacts")
+        .expect("passes share their contacts");
+    for (field, value) in [
+        ("contact", &contacts[name]),
+        ("instance", &pass["kind"]),
+        ("heading_deg", &pass["heading_deg"]),
+        ("lateral_m", &pass["side_m"]),
+    ] {
+        fields.insert(field.into(), value.clone());
+    }
+    Recipe::parse(&recipe.to_string()).expect("the shipped pass makes an admitted recipe")
 }
 
 #[cfg(test)]

@@ -60,8 +60,9 @@ they stand, what a heading and a side offset mean, and what is refused. The serv
 copy of the map, under `--out/game`. Each result carries the copy's name and digest, and numbers of two
 digests are not compared.
 
-A ram pass file (`ram*.json`) is one `kind` met on one line, at each of its named `contacts`. A contact is
-one of three (`src/net/ram.rs`, `Contact`):
+A ram pass file (`ram*.json`) is one `kind` met on one line, at each of the named `contacts` of
+`every-ram.json`, which holds what every pass shares. A contact is one of three (`src/net/ram.rs`,
+`Contact`):
 
 - `{"Governed": {"minimum_fraction", "runup_margin"}}`: full throttle to governed speed, admitted
   at that fraction of it or over.
@@ -94,17 +95,7 @@ The passes:
 | `ram-wall-boards` | boards on posts over a brick plinth, 8 m, meeting the posts' side |
 | `ram-tree` | a tree's trunk |
 
-The plain walls are constructions of their own (`tools/constructions/wall_*.wall.ron`). Two passes
-state a fact of the run beside the route:
-
-- `ram-tree.json` lays its line 1.035 m off the trunk. The planner finds the met face by rays from
-  the hull's collision points, none of which leads on the centre line, so a trunk is laid on the
-  line of the point that does (MEASURED: the reference wall's `plan.panel.at`; backlog net-12). Its
-  contact from rest is admitted up to 1.0 m/s: the trunk's round face stands further from the hull's
-  point than the ray's entry, and the hull met it at 0.54 m/s.
-- `ram-wall-boards.json` stands the hull 0.1 m short for its contact from rest and admits it up
-  to 1.0 m/s: at the others' 0.02 m its lowest point met the plinth as it settled, before the
-  capture's first row.
+The plain walls are constructions of their own (`tools/constructions/wall_*.wall.ron`).
 
 `scripts/perf/proving.py OUT` runs every shipped pass at every contact, one run each
 into `OUT/PASS/CONTACT`, and writes `OUT/table.md`; it waits while another lane's local run holds
