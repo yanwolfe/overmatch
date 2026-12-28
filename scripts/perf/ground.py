@@ -89,7 +89,11 @@ def whole(value: object) -> bool:
 
 
 def number(value: object) -> bool:
-    return type(value) in (int, float) and math.isfinite(value)
+    """A finite number a file may state; an integer too large for a float is none."""
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def turn(degrees: float) -> tuple[float, float]:

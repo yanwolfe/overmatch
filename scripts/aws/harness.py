@@ -133,7 +133,6 @@ exists); 2 a malformed setting; 3 harness resources may be left (run `teardown`)
 from __future__ import annotations
 
 import argparse
-import base64
 import gzip
 import hashlib
 import io
@@ -174,7 +173,7 @@ NET_TIMING = "assets/net_timing.ron"
 BATTLE_MODE = "assets/modes/battle.ron"
 TRIPLE = "x86_64-unknown-linux-gnu"
 # The server's UDP port: src/net/server.rs PORT, fixed, no lever.
-PORT = drive_price.PORT
+PORT = drive_price.ENDPOINT[1]
 AMI_PARAMETER = "/aws/service/canonical/ubuntu/server/26.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
 AMI_NAME = re.compile(r"ubuntu/images/hvm-ssd-gp3/ubuntu-[a-z]+-26\.04-amd64-server-[0-9.]+")
 # The account's Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instance quota here, vCPUs.

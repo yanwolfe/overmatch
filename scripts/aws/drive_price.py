@@ -95,7 +95,6 @@ import itertools
 import statistics
 import re
 import shlex
-import subprocess
 import sys
 import time
 import zlib
@@ -104,16 +103,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "perf"))
 import ground  # noqa: E402
-from collapse import ENDPOINT, client_tank, local_env, percentile, port_free, ram_parts, read_tick_samples  # noqa: E402
+from collapse import (ADDRESS, ENDPOINT, STATS_PERIOD_S, client_tank, local_env, local_run, percentile,  # noqa: E402
+                      ram_parts, read_tick_samples)
 
 # The owner's mean-tick target as a share of the tick budget (the tick target the hosted server is
 # held to: mean at or under about 60 % of budget).
 MEAN_TARGET_SHARE = 0.6
 # Resolution: wall seconds a local rehearsal allows from server start to the recorder's first row.
 LOCAL_ADMISSION_S = 90
-# Resolution: the server's stats period, s (`OVERMATCH_SERVER_STATS_S`): one line per period.
-STATS_PERIOD_S = 1
-PORT = ENDPOINT[1]
 # Resolution: the shortest stillness, s, that reads as held (the K0 reader's hold), longer than a
 # leg's reversal stands a hull still: the stillness a reversal asks for is the transmission's
 # stop-to-reverse pause (`assets/driving/actuation.ron`, `reversal_hold_s`, 0.5 s), and no tank,
@@ -841,60 +838,38 @@ def cmd_session_read(args) -> int:
 # --------------------------------------------------------------------------------------- local
 
 
-def require_free_port():
-    if not port_free():
-        raise Invalid(f"UDP {PORT} is taken by another local run")
-
-
 def cmd_local(args) -> int:
     workload = trajectory(load(args.workload), args.trajectory)
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    require_free_port()
     script = out / "server.harness.ron"
     script.write_text(workload["server_script"] + "\n")
     env = local_env(ground.staged(ground.played(), workload["map_files"], out / "game"))
-    children, logs = [], []
-
-    def spawn(binary: str, log_path: Path, extra: dict[str, str]):
-        log = log_path.open("w")
-        logs.append(log)
-        children.append(subprocess.Popen([str(args.bin / binary)], cwd=ROOT, env=dict(env, **extra), stdout=log,
-                                         stderr=subprocess.STDOUT))
-
     server_log = out / "server.log"
-    try:
+    with local_run(args.bin, env, out) as (spawn, children):
         spawn("overmatch-server", server_log,
-              dict(server_levers(workload, str(script)), OVERMATCH_SERVER_BIND="127.0.0.1"))
+              dict(server_levers(workload, str(script)), OVERMATCH_SERVER_BIND=ENDPOINT[0]))
         deadline = time.monotonic() + LOCAL_ADMISSION_S
         while "listening" not in server_log.read_text(errors="replace"):
             if children[0].poll() is not None or time.monotonic() > deadline:
-                raise Invalid(f"the server did not listen; see {server_log}")
+                raise Invalid("the server did not listen")
             time.sleep(0.2)
         for k, text in enumerate(client_scripts(workload, 2 * LOCAL_ADMISSION_S)):
             client_ron = out / f"client{k}.harness.ron"
             client_ron.write_text(text + "\n")
             spawn("overmatch", out / f"client{k}.log",
-                  dict(OVERMATCH_WINDOW="headless", OVERMATCH_SERVER=f"127.0.0.1:{PORT}",
-                       OVERMATCH_HARNESS=str(client_ron)))
+                  dict(OVERMATCH_WINDOW="headless", OVERMATCH_SERVER=ADDRESS, OVERMATCH_HARNESS=str(client_ron)))
         deadline = time.monotonic() + 2 * LOCAL_ADMISSION_S + workload["observe_s"]
         while True:
             if any(child.poll() is not None for child in children):
-                raise Invalid(f"the server or a client ended before the observation did; logs under {out}")
+                raise Invalid("the server or a client ended before the observation did")
             if time.monotonic() > deadline:
-                raise Invalid(f"no complete observation by the wall deadline; logs under {out}")
+                raise Invalid("no complete observation by the wall deadline")
             try:
                 result = analyse(server_log.read_text(errors="replace"), workload)
                 break
             except Incomplete:
                 time.sleep(2)
-    finally:
-        for child in reversed(children):
-            if child.poll() is None:
-                child.kill()
-            child.wait()
-        for log in logs:
-            log.close()
     (out / "result.json").write_text(json.dumps(result, indent=1) + "\n")
     print("REHEARSAL on this machine: it proves the workload runs and records; it prices nothing.")
     print(render(result))
@@ -948,7 +923,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return {"local": cmd_local, "read": cmd_read, "spread": cmd_spread,
                 "session-read": cmd_session_read}[args.cmd](args)
-    except (Invalid, OSError, ValueError, KeyError) as error:
+    except (Invalid, OSError, RuntimeError, ValueError, KeyError) as error:
         print(f"drive_price: {error}", file=sys.stderr)
         return 1
 

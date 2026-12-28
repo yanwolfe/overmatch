@@ -29,6 +29,8 @@ No inherited OVERMATCH_ variable reaches any process of a run.
 
 import argparse
 import collections
+import contextlib
+import errno
 import json
 import math
 import os
@@ -55,6 +57,8 @@ ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "target/debug"
 # A local server's address: the game's fixed port (src/net/client.rs, SERVER_PORT).
 ENDPOINT = ("127.0.0.1", 5888)
+# The same, as a client is told it (`OVERMATCH_SERVER`).
+ADDRESS = "%s:%d" % ENDPOINT
 # DERIVED: the level ground kept for a ram's run-up, m, from the tank's middle to the construction's
 # bounds: the longest any shipped pass plans, 198 m to the met face, and half a hull.
 RUN_UP_M = 205
@@ -74,7 +78,9 @@ def port_free():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         try:
             sock.bind(ENDPOINT)
-        except OSError:
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
             return False
     return True
 
@@ -83,6 +89,33 @@ def require_free_port():
     """Refuse a busy port before a child can fail, without contacting another server."""
     if not port_free():
         raise RuntimeError(f"UDP {ENDPOINT[1]} is taken by another local run")
+
+
+@contextlib.contextmanager
+def local_run(binaries, env, out):
+    """One local run's processes, its files in `out`: `spawn(binary, log, extra)`, which starts one of
+    `binaries` on `env` and `extra`, its output in the file `log`, and the list of what it started. However the
+    run ends, what still runs is killed, the last started first, so none keeps the port from the next run."""
+    children, logs = [], []
+
+    def spawn(binary, path, extra, cwd=ROOT):
+        logs.append(path.open("w"))
+        children.append(subprocess.Popen([str(binaries / binary)], cwd=cwd, env=dict(env, **extra), stdout=logs[-1],
+                                         stderr=subprocess.STDOUT))
+
+    require_free_port()
+    try:
+        yield spawn, children
+    except BaseException:
+        print(f"RUN INVALID; logs: {out}", file=sys.stderr)
+        raise
+    finally:
+        for child in reversed(children):
+            if child.poll() is None:
+                child.kill()
+            child.wait()
+        for log in logs:
+            log.close()
 
 
 def local_env(assets):
@@ -390,7 +423,6 @@ def admit_server(read, children, deadline):
 
 def run_match(args, out, recipe, assets):
     """A real match on this machine: the online runner's scripted GPU-less links and one server."""
-    children, logs = [], []
     env = dict(local_env(assets), OVERMATCH_WINDOW="headless", OVERMATCH_LOADTEST=json.dumps(recipe, separators=(",", ":")))
     serverlog = out / "server.log"
     (out / "rows.json").unlink(missing_ok=True)
@@ -400,19 +432,13 @@ def run_match(args, out, recipe, assets):
     scripts = [out / f"client{i}.harness.ron" for i in range(client_count)]
     for i, script in enumerate(scripts):
         script.write_text(f'(tank: "{client_tank(i)}", duration_s: {duration_s}, drive: Arc, aim: Sweep(radius_m: 800, rate_rad_s: 1.28), fire_at_s: {duration_s})\n')
-    def spawn(binary, logpath, extra):
-        log = logpath.open("w")
-        logs.append(log)
-        child = subprocess.Popen([str(args.bin / binary)], cwd=ROOT, env=dict(env, **extra), stdout=log, stderr=subprocess.STDOUT)
-        children.append(child)
-        return child
     read = log_reader(serverlog)
     start = time.monotonic()
-    try:
-        require_free_port()
-        spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND=ENDPOINT[0], OVERMATCH_CAPTURE=str(ONE_SKY), OVERMATCH_SERVER_STATS_S="1", OVERMATCH_BOT=str(args.tanks-client_count)))
+    with local_run(args.bin, env, out) as (spawn, children):
+        spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND=ENDPOINT[0], OVERMATCH_CAPTURE=str(ONE_SKY), OVERMATCH_SERVER_STATS_S=str(STATS_PERIOD_S), OVERMATCH_BOT=str(args.tanks-client_count)))
         admit_server(read, children, start + args.startup_grace)
-        clients = [spawn("overmatch", out / f"client{i}.log", dict(OVERMATCH_SERVER="%s:%d" % ENDPOINT, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / f"client{i}-frames.jsonl"))) for i, script in enumerate(scripts)]
+        for i, script in enumerate(scripts):
+            spawn("overmatch", out / f"client{i}.log", dict(OVERMATCH_SERVER=ADDRESS, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / f"client{i}-frames.jsonl")))
         deadline = start + 2 * args.startup_grace + args.duration
         while True:
             if any(c.poll() is not None for c in children):
@@ -429,7 +455,7 @@ def run_match(args, out, recipe, assets):
                     trace = match_tick_summary(rows, recipe)
                     (out / "tick-attribution.json").write_text(json.dumps(trace, indent=2) + "\n")
                     counts["clients"] = {}
-                    for i, _ in enumerate(clients):
+                    for i in range(client_count):
                         log = (out / f"client{i}.log").read_text()
                         counts["clients"][f"client{i}"] = capacity_frames(log, out / f"client{i}-frames.client.jsonl", args.duration)
                     counts["all_clients_keeping_up"] = all(c["keeping_up"] for c in counts["clients"].values())
@@ -443,16 +469,6 @@ def run_match(args, out, recipe, assets):
                     print(f"COMPLETE: {args.tanks} tanks, {client_count} real links, {last['constructions']} constructions, {len(windows)} complete windows, {last['events_fired']} events; game construction outcomes {json.dumps(last['targets'])}; artifacts: {out}")
                     return
             time.sleep(min(POLL_S, max(0, deadline - time.monotonic())))
-    except BaseException:
-        print(f"MATCH RUN INVALID; server/client logs: {out}", file=sys.stderr)
-        raise
-    finally:
-        for child in reversed(children):
-            if child.poll() is None:
-                child.kill()
-            child.wait()
-        for log in logs:
-            log.close()
 
 
 # Each contact kind's fields (src/net/ram.rs, Contact, which owns their domains).
@@ -469,11 +485,8 @@ def ram_pass(path):
     keys = {"kind", "heading_deg", "side_m", "contacts", "approach_s", "deadline_s", "settle_s", "in_place_m"}
     if not isinstance(value, dict) or set(value) != keys or not isinstance(value["kind"], str) or not value["kind"]:
         raise ValueError(f"{path}: expected ram pass fields {sorted(keys)} and a nonempty kind")
-    def number(v, what):
-        if not ground.number(v):
-            raise ValueError(f"{path}: {what} must be finite")
     for key in keys - {"kind", "in_place_m", "contacts"}:
-        number(value[key], key)
+        finite(value[key], f"{path}: {key}")
     if any(value[k] <= 0 for k in ("approach_s", "deadline_s", "settle_s")) or value["settle_s"] >= value["deadline_s"]:
         raise ValueError(f"{path}: invalid ram timing domain")
     contacts = value["contacts"]
@@ -484,7 +497,7 @@ def ram_pass(path):
         if not re.fullmatch(r"[a-z0-9-]+", name) or kind not in CONTACTS or not isinstance(contact[kind], dict) or set(contact[kind]) != CONTACTS[kind]:
             raise ValueError(f"{path}: contacts.{name}: expected a lowercase name and one of " + ", ".join(f"{{{k}: {sorted(v)}}}" for k, v in CONTACTS.items()))
         for field, v in contact[kind].items():
-            number(v, f"contacts.{name}.{kind}.{field}")
+            finite(v, f"{path}: contacts.{name}.{kind}.{field}")
     return value
 
 
@@ -551,12 +564,8 @@ def ram_parts(tick):
 
 
 def finite(value, field):
-    try:
-        if not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value):
-            return
-    except OverflowError:
-        pass
-    raise ValueError(f"invalid {field}: expected a finite number")
+    if not ground.number(value):
+        raise ValueError(f"invalid {field}: expected a finite number")
 
 
 def percentile(ordered, q):
@@ -830,7 +839,7 @@ def report_ram(result):
 def run_ram(args, out, recipe, assets):
     """The same locked runner, with one real driving UDP client."""
     env = dict(local_env(assets), OVERMATCH_WINDOW="headless", OVERMATCH_RAM=json.dumps(recipe, separators=(",", ":")),
-               OVERMATCH_BOT="0", OVERMATCH_SERVER_STATS_S="1")
+               OVERMATCH_BOT="0", OVERMATCH_SERVER_STATS_S=str(STATS_PERIOD_S))
     # DERIVED: the client outlives approach, observation and both admission watchdog spans.
     drive_window_s = recipe["approach_s"] + recipe["deadline_s"]
     wall_limit = 2*args.startup_grace + drive_window_s
@@ -841,21 +850,13 @@ def run_ram(args, out, recipe, assets):
     held = recipe["contact"].get("Held")
     hold = f"Hold({float(held['speed_m_s'])})" if held else "Full"
     script.write_text(f'(tank: "{client_tank(0)}", duration_s: {duration_s}, drive: Ram(throttle_s: {drive_window_s}, hold_m_s: {hold}))\n')
-    children, logs = [], []
     serverlog = out / "server.log"
     read = log_reader(serverlog)
-    def spawn(binary, path, extra, cwd=ROOT):
-        log = path.open("w")
-        logs.append(log)
-        child = subprocess.Popen([str(args.bin / binary)], cwd=cwd, env=dict(env, **extra), stdout=log, stderr=subprocess.STDOUT)
-        children.append(child)
-        return child
     start = time.monotonic()
-    try:
-        require_free_port()
+    with local_run(args.bin, env, out) as (spawn, children):
         spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND=ENDPOINT[0], OVERMATCH_CAPTURE=str(ONE_SKY)))
         admit_server(read, children, start + args.startup_grace)
-        client = dict(OVERMATCH_SERVER="%s:%d" % ENDPOINT, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / "client-frames.jsonl"))
+        client = dict(OVERMATCH_SERVER=ADDRESS, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / "client-frames.jsonl"))
         if args.clip:
             # A hidden window renders the plan's frames; its paths resolve in the run's folder,
             # and the owner's graphics settings stay out of the comparison.
@@ -893,16 +894,6 @@ def run_ram(args, out, recipe, assets):
                     print(f"COMPLETE: ram artifacts: {out}", flush=True)
                     return
             time.sleep(min(POLL_S, max(0, deadline-time.monotonic())))
-    except BaseException:
-        print(f"RAM RUN INVALID; logs: {out}", file=sys.stderr)
-        raise
-    finally:
-        for child in reversed(children):
-            if child.poll() is None:
-                child.kill()
-            child.wait()
-        for log in logs:
-            log.close()
 
 
 def positive(text):

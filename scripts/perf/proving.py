@@ -45,7 +45,7 @@ def row(stem, name, folder, keep):
 def wait_for_port():
     """Wait out another lane's local run rather than fail this contact."""
     if not collapse.port_free():
-        print("waiting for another local run to release %s:%d" % collapse.ENDPOINT, flush=True)
+        print(f"waiting for another local run to release {collapse.ADDRESS}", flush=True)
     while not collapse.port_free():
         time.sleep(5)
 

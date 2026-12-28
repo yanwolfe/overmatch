@@ -2,6 +2,7 @@
 
 import contextlib
 import copy
+import errno
 import io
 import json
 import subprocess
@@ -226,7 +227,17 @@ class CollapseTests(unittest.TestCase):
             self.assertFalse(self.counts["capacity"]["valid"])
             self.assertFalse(self.counts["capacity"]["server_over_budget"])
             self.assertNotIn("COMPLETE:", self.output)
-            self.assertIn("MATCH RUN INVALID", self.errors)
+            self.assertIn("RUN INVALID", self.errors)
+
+    def test_a_port_the_system_withholds_is_no_other_run(self):
+        # `proving.py` waits while the port is taken: a refusal of another kind would keep it waiting for ever.
+        with patch("socket.socket") as socket:
+            bind = socket.return_value.__enter__.return_value.bind
+            bind.side_effect = OSError(errno.EADDRINUSE, "in use")
+            self.assertFalse(collapse.port_free())
+            bind.side_effect = PermissionError(errno.EPERM, "not permitted")
+            with self.assertRaises(PermissionError):
+                collapse.port_free()
 
     def test_a_match_that_never_closes_its_window_ends_at_the_deadline_and_a_dead_client_at_once(self):
         with self.assertRaisesRegex(RuntimeError, "deadline"):
