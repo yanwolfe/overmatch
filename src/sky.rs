@@ -138,7 +138,7 @@ impl Sky {
     }
 
     fn bake(self, bake: Bake) -> Image {
-        bake_cubemap(&self.0.look, self.toward_sun(), bake)
+        bake_cubemap(&self.0.look.under(self.toward_sun()), bake)
     }
 
     /// Both of its cube maps.
@@ -260,20 +260,25 @@ struct Cloud {
     lies_deg: Sourced<Finite>,
     /// How far it bends to its sides, over its width.
     bends: Sourced<Amount>,
+    /// How many bends lie over its width: under one it bends whole, and over one it is torn.
+    bends_per_width: Sourced<Positive>,
+    /// How far off the sheet meets the horizon, in times the height it hangs at: the farther, the more its rolls
+    /// crowd there.
+    ends: Sourced<Positive>,
 }
 
 impl Cloud {
-    /// How bright the sky is toward world direction `dir`, `up` its sine over the horizon, over what it is
-    /// without the cloud.
-    fn gain(&self, dir: Vec3, up: f32) -> f32 {
-        // Resolution: the sines of the height at which the cloud begins to show and shows whole. Lower, its
-        // rolls crowd finer than a texel of the bake, and haze hides them.
+    /// How much of the cloud shows at a height whose sine is `up`, 0..=1.
+    fn shows(up: f32) -> f32 {
+        // Resolution: where it begins to show and shows whole. Lower, its rolls crowd finer than a texel of the
+        // bake, and haze hides them.
         const SHOWS: [f32; 2] = [0.01, 0.18];
-        // Resolution: the land curves away under the sheet, so that it ends at the horizon, ten times as far off
-        // as it hangs high.
-        const FALLS: f32 = 0.1;
-        // Resolution: bends to a roll's width, under one, so that a roll bends whole and is not torn.
-        const BENDS: f32 = 0.6;
+        smoothstep(SHOWS[0], SHOWS[1], up)
+    }
+
+    /// How clear the cloud is toward world direction `dir`, `up` its sine over the horizon: -1 at its darkest and
+    /// 1 at its clearest.
+    fn clears(&self, dir: Vec3, up: f32) -> f32 {
         // Resolution: how far an octave of the noise is turned off the last one's lattice, and how many times
         // finer it is: no whole number, so that no two lattices line up.
         const TURN_RAD: f32 = 0.57;
@@ -281,21 +286,17 @@ impl Cloud {
         // Resolution: the noise all but never comes to its ends. So many times over, it reaches `depth` at one
         // place in forty (DERIVED).
         const REACHES: f32 = 1.86;
-        // Resolution: of the first dozen, the one whose cloud leaves level ground the light it has without:
-        // within 0.1 % for each shipped sky (DERIVED), so that a file's light is worked out from its colours.
+        // Resolution: which cloud of its kind this is. Any number serves.
         const SEED: u32 = 2;
 
-        let shows = smoothstep(SHOWS[0], SHOWS[1], up);
-        if shows == 0.0 {
-            return 1.0;
-        }
-        let at = dir.xz() / (up + FALLS) * self.rolls.0.0;
+        let at = dir.xz() / (up + 1.0 / self.ends.0.0) * self.rolls.0.0;
         let along = Vec2::from_angle(self.lies_deg.0.0.to_radians());
         let p = Vec2::new(along.dot(at) / self.long.0.0, along.perp_dot(at));
-        let bent = [1, 2].map(|way| 2.0 * value_noise(p * BENDS, SEED + way) - 1.0);
+        let bent =
+            [1, 2].map(|way| 2.0 * value_noise(p * self.bends_per_width.0.0, SEED + way) - 1.0);
         let p = p + self.bends.0.0 * Vec2::from_array(bent);
         let roll = 2.0 * fbm(p, SEED, TURN_RAD, FINER) - 1.0;
-        1.0 + self.depth.0.0 * shows * (REACHES * roll).clamp(-1.0, 1.0)
+        (REACHES * roll).clamp(-1.0, 1.0)
     }
 }
 
@@ -381,22 +382,45 @@ impl Lighting {
             && curve == Some(&CURVE)
     }
 
+    /// What this sky is without its cloud, under a sun toward `toward_sun`: its colour toward world direction
+    /// `dir` at a height whose sine is `up`.
+    fn cloudless(&self, toward_sun: Vec3, dir: Vec3, up: f32) -> Vec3 {
+        let t = up.powf(self.climbs.0.0);
+        let base = self.haze_linear.0.0.lerp(self.zenith_linear.0.0, t);
+        // The glow follows the KEY LIGHT's azimuth, so the reflection sliding along a track link
+        // agrees with the shadow that link is casting.
+        let sun_xz = toward_sun.xz().normalize_or_zero();
+        let toward = dir.xz().normalize_or_zero().dot(sun_xz).max(0.0);
+        let lobe = toward.powi(i32::from(self.glow_exponent.0.get()));
+        base.lerp(
+            self.glow_linear.0.0,
+            lobe * (1.0 - t) * self.glow_strength.0.0,
+        )
+    }
+
+    /// This sky under a sun toward `toward_sun`.
+    fn under(&self, toward_sun: Vec3) -> Dome<'_> {
+        let (mut clears, mut whole) = (0.0, 0.0);
+        for dir in upper_half() {
+            let colour = LinearRgba::from_vec3(self.cloudless(toward_sun, dir, dir.y));
+            let share = dir.y * colour.luminance() * Cloud::shows(dir.y);
+            clears += share * self.cloud.clears(dir, dir.y);
+            whole += share;
+        }
+        Dome {
+            look: self,
+            toward_sun,
+            // A black sky has no share of light, and no cloud.
+            cloud_mean: clears / whole.max(f32::MIN_POSITIVE),
+        }
+    }
+
     /// The light on open land under a sun toward `toward_sun`.
     fn land(&self, toward_sun: Vec3) -> LandLight {
-        // Resolution: rings of equal area round the zenith, and bearings on each. DERIVED: the sum over
-        // them is within 0.03 % of the integral.
-        const RINGS: u32 = 64;
-        const BEARINGS: u32 = 64;
-        let mut sky = Vec3::ZERO;
-        for ring in 0..RINGS {
-            let up = (ring as f32 + 0.5) / RINGS as f32;
-            let out = (1.0 - up * up).sqrt();
-            for bearing in 0..BEARINGS {
-                let (sin, cos) = (TAU * bearing as f32 / BEARINGS as f32).sin_cos();
-                let from = Vec3::new(out * cos, up, out * sin);
-                sky += up * sky_radiance(self, toward_sun, from, Bake::Light);
-            }
-        }
+        let dome = self.under(toward_sun);
+        let sky: Vec3 = upper_half()
+            .map(|from| from.y * dome.radiance(from, Bake::Light))
+            .sum();
         let sky = sky * self.sky_intensity_cd_m2.0.0 * TAU / (RINGS * BEARINGS) as f32;
         let sun = self.sun_colour().to_linear().to_vec3();
         LandLight {
@@ -554,7 +578,7 @@ pub(crate) fn toward_light(elevation_deg: f32, azimuth_deg: f32) -> Vec3 {
     )
 }
 
-/// What a cubemap of [`sky_radiance`] is baked for. Every bake is a cube view of six square
+/// What a cubemap of a [`Dome`] is baked for. Every bake is a cube view of six square
 /// layers that stores, at each texel, the radiance of the world direction Bevy samples that texel
 /// for ([`world_direction`]), as `Rgba16Float` LINEAR radiance ratios: the generator filters in
 /// `Rgba16Float` (its copy pass converts any source), so an 8-bit source would only add banding.
@@ -583,35 +607,58 @@ impl Bake {
     }
 }
 
-/// The analytic sky toward world direction `dir`, under a sun toward `toward_sun`: LINEAR radiance as a
-/// share of `Lighting::sky_intensity_cd_m2`, which may pass 1. The zenith's colour
-/// overhead, the haze's at the horizon, a broad glow on the sun's side, the cloud over all of it, and the
-/// ground's dim bounce below — the ground half matters as much as the sky half, because it is what keeps the
-/// underside of a hull and the lower run of track darker than their tops (a uniform environment
-/// would flatten them exactly the way ambient light does).
-fn sky_radiance(look: &Lighting, toward_sun: Vec3, dir: Vec3, bake: Bake) -> Vec3 {
-    let zenith = look.zenith_linear.0.0;
-    let haze = look.haze_linear.0.0;
-    let glow = look.glow_linear.0.0;
-    let ground = look.ground_linear.0.0;
+// Resolution: rings of equal area round the zenith, and bearings on each. DERIVED: a sum over them is within
+// 0.03 % of the integral.
+const RINGS: u32 = 64;
+const BEARINGS: u32 = 64;
 
-    let sky = |up: f32| {
-        let t = up.powf(look.climbs.0.0);
-        let base = haze.lerp(zenith, t);
-        // The glow follows the KEY LIGHT's azimuth, so the reflection sliding along a track link
-        // agrees with the shadow that link is casting.
-        let sun_xz = toward_sun.xz().normalize_or_zero();
-        let toward = dir.xz().normalize_or_zero().dot(sun_xz).max(0.0);
-        base.lerp(
-            glow,
-            toward.powi(i32::from(look.glow_exponent.0.get())) * (1.0 - t) * look.glow_strength.0.0,
-        )
-    };
-    let up = dir.y.clamp(-1.0, 1.0);
-    match bake {
-        _ if up >= 0.0 => sky(up) * look.cloud.gain(dir, up),
-        Bake::Light => haze.lerp(ground, (-up).sqrt()),
-        Bake::Drawn => sky(0.0),
+/// The way to each of [`RINGS`] × [`BEARINGS`] equal parts of the sky.
+fn upper_half() -> impl Iterator<Item = Vec3> {
+    (0..RINGS).flat_map(|ring| {
+        let up = (ring as f32 + 0.5) / RINGS as f32;
+        let out = (1.0 - up * up).sqrt();
+        (0..BEARINGS).map(move |bearing| {
+            let (sin, cos) = (TAU * bearing as f32 / BEARINGS as f32).sin_cos();
+            Vec3::new(out * cos, up, out * sin)
+        })
+    })
+}
+
+/// The analytic sky under one sun ([`Lighting::under`]).
+struct Dome<'a> {
+    look: &'a Lighting,
+    toward_sun: Vec3,
+    /// What [`Cloud::clears`] comes to on the mean, each place counted by the light it sends level ground.
+    cloud_mean: f32,
+}
+
+impl Dome<'_> {
+    /// The sky toward world direction `dir`: LINEAR radiance as a share of `Lighting::sky_intensity_cd_m2`,
+    /// which may pass 1. The zenith's colour overhead, the haze's at the horizon, a broad glow on the sun's
+    /// side, the cloud over all of it, and the ground's dim bounce below — the ground half matters as much as
+    /// the sky half, because it is what keeps the underside of a hull and the lower run of track darker than
+    /// their tops (a uniform environment would flatten them exactly the way ambient light does).
+    fn radiance(&self, dir: Vec3, bake: Bake) -> Vec3 {
+        let look = self.look;
+        let up = dir.y.clamp(-1.0, 1.0);
+        match bake {
+            _ if up >= 0.0 => look.cloudless(self.toward_sun, dir, up) * self.gain(dir, up),
+            Bake::Light => (look.haze_linear.0.0).lerp(look.ground_linear.0.0, (-up).sqrt()),
+            Bake::Drawn => look.cloudless(self.toward_sun, dir, 0.0),
+        }
+    }
+
+    /// How bright the sky is toward `dir`, `up` its sine over the horizon, over what it is without its cloud. The
+    /// cloud's mean is taken off, so that it gives level ground no light and takes none; what is left is brought
+    /// back within `Cloud::depth`, so that no place is darker than black.
+    fn gain(&self, dir: Vec3, up: f32) -> f32 {
+        let shows = Cloud::shows(up);
+        if shows == 0.0 {
+            return 1.0;
+        }
+        let cloud = &self.look.cloud;
+        let clears = (cloud.clears(dir, up) - self.cloud_mean) / (1.0 + self.cloud_mean.abs());
+        1.0 + cloud.depth.0.0 * shows * clears
     }
 }
 
@@ -637,8 +684,8 @@ fn cube_face_direction(face: u32, u: f32, v: f32) -> Vec3 {
     .normalize()
 }
 
-/// Bake [`sky_radiance`] into a cubemap, per [`Bake`].
-fn bake_cubemap(look: &Lighting, toward_sun: Vec3, bake: Bake) -> Image {
+/// Bake `sky` into a cubemap, per [`Bake`].
+fn bake_cubemap(sky: &Dome, bake: Bake) -> Image {
     use bevy::asset::RenderAssetUsages;
     use bevy::render::render_resource::{
         Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
@@ -672,7 +719,7 @@ fn bake_cubemap(look: &Lighting, toward_sun: Vec3, bake: Bake) -> Image {
         for y in 0..size {
             for x in 0..size {
                 let dir = world_direction(cube_face_direction(face, texel(x), texel(y)));
-                let [r, g, b] = sky_radiance(look, toward_sun, dir, bake).to_array();
+                let [r, g, b] = sky.radiance(dir, bake).to_array();
                 image
                     .set_color_at_3d(x, y, face, Color::linear_rgb(r, g, b))
                     .expect("a six-layer Rgba16Float image takes a colour at every texel");
@@ -1005,7 +1052,7 @@ mod tests {
     glow_exponent: (6, Fixture("a lobe with one peak")),
     glow_strength: (0.6, Fixture("a glow that shows")),
     climbs: (0.5, Fixture("a low sun's")),
-    cloud: (depth: (0.0, Fixture("a clear sky")), rolls: (1.0, Fixture("any")), long: (2.0, Fixture("any")), lies_deg: (0.0, Fixture("any")), bends: (0.5, Fixture("any"))),
+    cloud: (depth: (0.0, Fixture("a clear sky")), rolls: (1.0, Fixture("any")), long: (2.0, Fixture("any")), lies_deg: (0.0, Fixture("any")), bends: (0.5, Fixture("any")), bends_per_width: (0.6, Fixture("any")), ends: (10.0, Fixture("any"))),
     exposure_ev100: (12.0, Fixture("not Bevy's default")),
     contrast: (1.5, Fixture("not Bevy's default")),
     visibility_m: (2000.0, Fixture("a hazy day")),
@@ -1135,17 +1182,16 @@ mod tests {
     #[test]
     fn the_drawn_sky_below_the_horizon_is_the_horizon() {
         let (look, toward) = look();
+        let sky = look.under(toward);
         for azimuth_deg in [0.0_f32, 45.0, 200.0] {
             let (sin, cos) = azimuth_deg.to_radians().sin_cos();
-            let horizon = sky_radiance(&look, toward, Vec3::new(cos, 0.0, sin), Bake::Drawn);
+            let horizon = sky.radiance(Vec3::new(cos, 0.0, sin), Bake::Drawn);
             for depression in [0.05_f32, 0.5, 2.0] {
                 let below = Vec3::new(cos, -depression, sin).normalize();
-                let drawn = sky_radiance(&look, toward, below, Bake::Drawn);
+                let drawn = sky.radiance(below, Bake::Drawn);
                 // Resolution: the azimuth is renormalized from a shortened vector, a few ulps.
                 assert!(drawn.abs_diff_eq(horizon, 1e-6), "{drawn} under {horizon}");
-                assert!(
-                    !sky_radiance(&look, toward, below, Bake::Light).abs_diff_eq(horizon, 1e-3)
-                );
+                assert!(!sky.radiance(below, Bake::Light).abs_diff_eq(horizon, 1e-3));
             }
         }
     }
@@ -1160,7 +1206,7 @@ mod tests {
         look.cloud.depth = Sourced(of(1.0));
         let away = Vec3::new(-toward.x, 0.0, -toward.z).normalize();
         // As Bevy draws a skybox: its brightness times the view's exposure.
-        let horizon = sky_radiance(&look, toward, away, Bake::Drawn)
+        let horizon = look.under(toward).radiance(away, Bake::Drawn)
             * look.sky_intensity_cd_m2.0.0
             * look.exposure().exposure();
         let haze = look.haze();
@@ -1306,7 +1352,7 @@ mod tests {
     /// counted straight on or white.
     #[test]
     fn level_ground_is_lit_by_the_files_sun_and_sky() {
-        // DERIVED: the integral of `sky_radiance` over the upper half, by the sine of its height. With t that sine
+        // DERIVED: the integral of `Dome::radiance` over the upper half, by the sine of its height. With t that sine
         // to the power `climbs`, what the sine comes to by 1 - t, by t, by (1 - t)² and by t (1 - t); and the sun's
         // half of a sixth power of the cosine to 5π/16.
         for (climbs, [low, high, low_low, low_high]) in [
@@ -1334,22 +1380,23 @@ mod tests {
         }
     }
 
-    /// A CLOUD GIVES AND TAKES NO LIGHT: level ground has within 1 % of what it has under the same sky without
-    /// it. Whoever sets a sky relies on it: its file works its light out from its colours alone. Mutant: a cloud
-    /// that is on the mean brighter than its sky.
+    /// A CLOUD GIVES AND TAKES NO LIGHT, whatever its rolls: level ground is as bright as under the same sky
+    /// without it. Whoever sets a sky relies on it: its file works its light out from its colours alone. Mutant:
+    /// the cloud's mean left in, which lights the ground by up to a seventh more or less here.
     #[test]
     fn a_cloud_leaves_level_ground_its_light() {
-        for Admitted {
-            name,
-            mut look,
-            land,
-            ..
-        } in load(&crate::map::tests::shipped_assets())
-        {
-            look.cloud.depth = Sourced(of(0.0));
-            let [under, clear] = [land, look.land(land.toward_sun)].map(|land| land.sky);
-            let off = (under / clear - Vec3::ONE).abs().max_element();
-            assert!(off < 0.01, "{name}: {under}, and {clear} without its cloud");
+        let (mut look, toward) = look();
+        let lux = |look: &Lighting| LinearRgba::from_vec3(look.land(toward).sky).luminance();
+        let clear = lux(&look);
+        look.cloud.depth = Sourced(of(1.0));
+        for (rolls, bends) in [(0.5, 0.0), (0.5, 1.0), (1.0, 0.5)] {
+            look.cloud.rolls = Sourced(of(rolls));
+            look.cloud.bends = Sourced(of(bends));
+            let off = lux(&look) / clear - 1.0;
+            assert!(
+                off.abs() < 1e-3,
+                "{rolls} rolls that bend by {bends}: {off}"
+            );
         }
     }
 
@@ -1363,7 +1410,7 @@ mod tests {
         let (look, _) = look();
         for bearing_deg in [30.0_f32, 235.0] {
             let toward = toward_light(look.sun_elevation_deg.0.0, bearing_deg);
-            let bake = bake_cubemap(&look, toward, Bake::Light);
+            let bake = bake_cubemap(&look.under(toward), Bake::Light);
             let brightest = (0..360)
                 .map(|degree| degree as f32)
                 .max_by(|a, b| horizon(&bake, *a).total_cmp(&horizon(&bake, *b)))

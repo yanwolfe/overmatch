@@ -70,7 +70,7 @@ sky it lists, and this one has none of them.
 | `src/terrain_blend.rs` | the ground material | **B**. Its packs, their authored metres and grounds, and the blend's tastes are admitted data (the map's `surface.ron`, read through `src/terrain_surface.rs` by the blend, the mesh UVs, the ground field and the ground-type table); only `SKIP_WEIGHT`, a `Resolution`, stays in code | `prints_world` has no sampler of its own; it is read through the mask's clamping sampler (`TerrainBlend::prints_world`). §3.3 depends on this. |
 | `src/ground_field.rs` | decodes the masks into ground types for the sim, reading the file itself (`GroundField::load_painted`) | **B** | |
 | `src/scatter.rs` | places instances on every composition; both peers derive them, nothing is replicated (`:1-24`) | **B**. Graybox `Block`s are placeholders (`"placeholder": true`). | Statics are `[Terrain]` (`:318`). |
-| `src/world.rs`, `src/world/look.rs` | sun, analytic sky, environment light, environment spawn | sky law **B**; sky data home **P** (moved by V0) | Sky data is `include_str!` of `assets/world/lighting.ron` : global, not per map. `sky_radiance` (V1 moved it to `sky::sky_radiance`) is baked to 128² `Rgba8Unorm` and filtered once (`sky::light_battlefield_views`). **A bug**: the bake evaluates radiance at cubemap coordinates, but Bevy samples every cubemap at (x, y, −z) of the world direction (`bevy_core_pipeline-0.19.1/src/skybox/skybox.wgsl:78-79`; vendored `light_probe/environment_map.wgsl`, `compute_cubemap_sample_dir`). Today's fill glow therefore sits mirrored across the XY plane: the sun is at azimuth +45° and the glow at −45° (DERIVED). L1a fixes it (`sky::world_direction`). **U**: the sun's `DirectionalLight` spawns on every composition, the server included, and `world::plugin` parses the lighting file on the server. That is view data on the server; V0 moves it. |
+| `src/world.rs`, `src/world/look.rs` | sun, analytic sky, environment light, environment spawn | sky law **B**; sky data home **P** (moved by V0) | Sky data is `include_str!` of `assets/world/lighting.ron` : global, not per map. The sky's radiance (`sky::Dome::radiance`) is baked to 128² `Rgba8Unorm` and filtered once (`sky::light_battlefield_views`). **A bug**: the bake evaluates radiance at cubemap coordinates, but Bevy samples every cubemap at (x, y, −z) of the world direction (`bevy_core_pipeline-0.19.1/src/skybox/skybox.wgsl:78-79`; vendored `light_probe/environment_map.wgsl`, `compute_cubemap_sample_dir`). Today's fill glow therefore sits mirrored across the XY plane: the sun is at azimuth +45° and the glow at −45° (DERIVED). L1a fixes it (`sky::world_direction`). **U**: the sun's `DirectionalLight` spawns on every composition, the server included, and `world::plugin` parses the lighting file on the server. That is view data on the server; V0 moves it. |
 | `assets/world/lighting.ron` | 12 `Taste` rows | **P**: moves per map (V0) | Its parse admits `sky_intensity_cd_m2 = 0` (refused since L1a) and zero colour channels, which the new derivations divide by (§3.2, §3.4). |
 | `src/net/spawn_map.rs` | the map a player picks a spawn on; where a tank fits is the server's to say (`PlayArea::holds`, §3.6) | **B** | |
 | `assets/ballistics/physical_laws.ron:12` | `floor_m: -100`, `StandIn("Finite play boundary until maps author vertical play bounds…")` | **P**, replacement named; W2 retires it into the play area | Read at `src/ballistics.rs:2495`. |
@@ -189,7 +189,7 @@ numbers, each with its reason.
   pick, which a late joiner would need sent again; a lot for every Battle, which can fall on one sky twice
   running.
 
-**Orientation (L1a).** Each bake evaluates `sky_radiance` at the world direction its texel is
+**Orientation (L1a).** Each bake evaluates `Dome::radiance` at the world direction its texel is
 sampled for: `(c.x, c.y, −c.z)` of the cube direction `c`, the inverse of Bevy's sampling flip
 (§1.3).
 - Test (invariant: the reflected and drawn glow lies where the directional light comes from;
@@ -198,7 +198,7 @@ sampled for: `(c.x, c.y, −c.z)` of the cube direction `c`, the inverse of Bevy
   azimuth.
 - Face-size and Cube-view tests cannot catch this.
 
-**Law.** One radiance function, two bakes: `sky_radiance(look, toward_sun, dir, Bake)`, where
+**Law.** One radiance function, two bakes: `Dome::radiance(dir, Bake)`, where
 `enum Bake { Light, Drawn }`; L1a added `Bake` with `Light`, and L1b adds `Drawn`, its first user.
 
 | | `Light` (filtered into the environment light) | `Drawn` (`Skybox`) |
@@ -206,7 +206,7 @@ sampled for: `(c.x, c.y, −c.z)` of the cube direction `c`, the inverse of Bevy
 | Face size | 128², as today (`sky::Bake::face_px`) | 512². `Resolution`: 0.18° per texel. The optic's 24.6° field over about 1080 px is 0.023°/px, about 7.7× texel magnification (DERIVED); the gradient and the haze-faded clouds stay smooth at that. |
 | Format | `Rgba16Float` (L1a). The generator's copy pass converts formats (vendored `light_probe/generate.rs`) and builds its own `D2Array` views (`:605-608`, `:781-787`). | `Rgba16Float`, with a `TextureViewDimension::Cube` view descriptor (`bevy_image-0.20.1/src/image.rs`) |
 | Sun disk | absent: the `DirectionalLight` carries the sun's light. A disk here would add the sun's illuminance twice (DERIVED: disk radiance × disk solid angle = illuminance). | present (§3.4) |
-| Below the horizon | ground bounce, today's law (`sky::sky_radiance`) | the horizon value of the same azimuth: infinitely distant ground under haze, Koschmieder's limit, which the fog converges to (§3.2) |
+| Below the horizon | ground bounce, today's law (`sky::Dome::radiance`) | the horizon value of the same azimuth: infinitely distant ground under haze, Koschmieder's limit, which the fog converges to (§3.2) |
 | GPU memory (DERIVED) | 0.8 MB | 12.6 MB (512²·6·8 B) |
 
 **Drawn (L1b).**
@@ -277,7 +277,7 @@ on the shipped composition.
 - DERIVED for today's rows: (0.51, 0.39, 0.25) linear.
 
 **Toward the sun: one unshadowed scattering law for sky and fog (L2b).**
-- The sky's glow moves from azimuth-only (`sky::sky_radiance`) onto a 3-D forward lobe,
+- The sky's glow moves from azimuth-only (`sky::Dome::radiance`) onto a 3-D forward lobe,
   `max(dot(dir, toward_sun), 0)^glow_exponent`, keeping its `(1 − t)` fade above the horizon.
 - The fog uses the same lobe through `directional_light_color`, set per channel to
   `(glow − haze) × glow_strength × sky_intensity / (sun_linear × sun_illuminance)` (DERIVED).
@@ -411,7 +411,7 @@ tracer at range in the optic.
 
 ### 3.4 Clouds and sun disk (L4a disk, L4b clouds)
 
-Both are baked by `sky_radiance` and stay static, since the sun stands still all match.
+Both are baked by `Dome::radiance` and stay static, since the sun stands still all match.
 
 **Sun disk (L4a).** `Drawn` bake only.
 - Angular radius: the one shared row, `assets/world/sun.ron` (embedded, `sky::sun_angular_radius_rad`),

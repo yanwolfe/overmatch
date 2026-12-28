@@ -20,6 +20,8 @@
         long: (2.2, Taste("sky's cloud: rolls drawn out by the wind, not streaks")),
         lies_deg: (37.0, Taste("sky's cloud: along a wind from the north-west")),
         bends: (0.7, Taste("sky's cloud: enough that no roll is straight")),
+        bends_per_width: (0.6, Taste("sky's cloud: under one, so that a roll bends whole and is not torn")),
+        ends: (10.0, Taste("sky's cloud: rolls that crowd toward the horizon, and not into lines")),
     ),
     exposure_ev100: (11.4, Taste("battlefield lighting: exposure ev100")),
     contrast: (1.35, Taste("battlefield lighting: contrast; as under the low sun after rain")),
