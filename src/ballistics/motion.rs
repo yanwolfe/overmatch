@@ -461,6 +461,18 @@ pub(super) struct ContactMotion {
     pub contained: bool,
 }
 
+impl ContactMotion {
+    /// The game's damage model: whether a round flying at `velocity` has no motion left against the
+    /// body it touches. Resolution: on each axis, one step of f32 at that place for every solver
+    /// substep of the tick `dt`. Each substep rounds the pose it advances, so sampled poses cannot
+    /// tell less from rest (DERIVED: 6 mm/s at 300 m from the origin).
+    pub(super) fn at_rest(&self, velocity: Vec3, dt: f32) -> bool {
+        let far = self.point.abs().max_element();
+        let steps = crate::sim_tick::SIM_STEP.substeps.get() as f32;
+        ((velocity - self.velocity) * dt).abs().max_element() <= steps * (far.next_up() - far)
+    }
+}
+
 /// The game's damage model: one collider's local endpoint chord. The collector keeps a unit
 /// local axis; its distance is converted back to a shared tick fraction before candidates compete.
 /// `tested` accumulates the triangles the collector tested, a cost count.
