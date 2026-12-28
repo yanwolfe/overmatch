@@ -197,6 +197,15 @@ pub(crate) fn release_now(cursor: &mut CursorOptions) {
     cursor.visible = true;
 }
 
+/// A window whose cursor the game took ([`grab_now`]) and the system refused to lock: Bevy put the mode back.
+#[cfg(test)]
+pub(crate) fn window_with_a_refused_lock() -> (Window, CursorOptions) {
+    let (mut window, mut cursor) = (Window::default(), CursorOptions::default());
+    grab_now(&mut window, &mut cursor);
+    cursor.grab_mode = CursorGrabMode::None;
+    (window, cursor)
+}
+
 /// Collapse a frame's `WindowFocused` messages to the net result — whether the window ended the
 /// frame focused (the last event wins) — or `None` if focus didn't change this frame. Shared by the
 /// focus watchers ([`release_on_focus_lost`] here and `overlay::cursor_owner`), which both need
@@ -319,6 +328,8 @@ fn spawn_pause_overlay(mut commands: Commands, fonts: Res<UiFonts>) {
 mod tests {
     use super::*;
 
+    use bevy::ecs::system::RunSystemOnce;
+
     /// Press Esc for one frame, then run the frame the state transition it asked for lands in.
     fn press(app: &mut App) {
         app.world_mut()
@@ -331,9 +342,10 @@ mod tests {
         app.update();
     }
 
-    /// Losing focus pauses a played run, unless the run is unattended: a capture or a measurement
-    /// window that paused on the first focus change would record a paused scene. Mutant: a
-    /// watcher that ignores [`Unattended`] pauses the second app.
+    /// Losing focus pauses a played run and gives the cursor back, so that no key pressed in another
+    /// window drives the tank, unless the run is unattended: a capture or a measurement window that
+    /// paused on the first focus change would record a paused scene. Mutants: a watcher that ignores
+    /// [`Unattended`]; one that releases only a cursor that reads as locked.
     #[test]
     fn focus_loss_pauses_unless_the_run_is_unattended() {
         for unattended in [false, true] {
@@ -347,12 +359,14 @@ mod tests {
             }
             let window = app
                 .world_mut()
-                .spawn((Window::default(), PrimaryWindow))
+                .spawn((window_with_a_refused_lock(), PrimaryWindow))
                 .id();
             app.world_mut()
                 .resource_mut::<NextState<AppState>>()
                 .set(AppState::Playing);
             app.update();
+            let held = |app: &mut App| app.world_mut().run_system_once(cursor_held).unwrap();
+            assert!(held(&mut app));
             app.world_mut().write_message(WindowFocused {
                 window,
                 focused: false,
@@ -369,6 +383,7 @@ mod tests {
                 want,
                 "unattended: {unattended}"
             );
+            assert_eq!(held(&mut app), unattended);
         }
     }
 

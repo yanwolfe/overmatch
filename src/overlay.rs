@@ -670,6 +670,33 @@ mod tests {
         );
     }
 
+    /// ANOTHER WINDOW GETS THE KEYS: the cursor is given back while the focus is there, also where the system
+    /// had refused the lock, and is held again once the focus is back. Mutants: a release that asks for the
+    /// lock; no re-grab.
+    #[test]
+    fn the_cursor_goes_with_the_focus_and_comes_back_with_it() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.add_message::<WindowFocused>()
+            .init_resource::<RefocusGrab>()
+            .insert_resource(overlays(&[]))
+            .add_systems(Update, cursor_owner);
+        let window = crate::state::window_with_a_refused_lock();
+        let window = app.world_mut().spawn((window, PrimaryWindow)).id();
+        let mut held_after = |focused, frames| {
+            app.world_mut().get_mut::<Window>(window).unwrap().focused = focused;
+            (app.world_mut()).write_message(WindowFocused { window, focused });
+            for _ in 0..frames {
+                app.update();
+            }
+            (app.world_mut())
+                .run_system_once(crate::state::cursor_held)
+                .unwrap()
+        };
+        assert!(!held_after(false, 1));
+        assert!(held_after(true, REFOCUS_GRAB_FRAMES));
+    }
+
     /// Off the match screen input is blocked whatever is latched, and the default set — the state
     /// before any screen is declared — is off it.
     #[test]

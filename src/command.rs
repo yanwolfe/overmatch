@@ -1530,18 +1530,15 @@ mod tests {
     /// lock itself; one that is always open.
     #[test]
     fn a_held_key_drives_the_tank_while_the_game_holds_the_cursor() {
-        use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+        use bevy::window::{CursorOptions, PrimaryWindow};
 
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, core_plugin, client_plugin))
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>();
         crate::gate_player_input(&mut app);
-        let (mut window, mut cursor) = (Window::default(), CursorOptions::default());
-        crate::state::grab_now(&mut window, &mut cursor);
-        // As Bevy leaves a cursor whose lock was refused.
-        cursor.grab_mode = CursorGrabMode::None;
-        let window = app.world_mut().spawn((window, cursor, PrimaryWindow)).id();
+        let window = crate::state::window_with_a_refused_lock();
+        let window = app.world_mut().spawn((window, PrimaryWindow)).id();
         let tank = (app.world_mut())
             .spawn((TankCommand::default(), Controlled))
             .id();
