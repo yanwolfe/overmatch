@@ -645,7 +645,7 @@ pub fn run() -> AppExit {
     }
 
     // `NetClientPlugin` mounts the windowed overlay authority: Esc/focus presence →
-    // `overlay::input_blocked` → sole `cursor_owner` and `PlayerInputSet`'s locked-cursor gate,
+    // `overlay::input_blocked` → sole `cursor_owner` and `PlayerInputSet`'s held-cursor gate,
     // including initial grab. Headless scripts have no overlay authority; scripted clients
     // omit `feed_frame_input`, so overlay idling cannot fight `harness::buffer_input`.
 

@@ -731,19 +731,19 @@ impl Plugin for SimPlugin {
     }
 }
 
-/// Gate [`state::PlayerInputSet`] on `state::cursor_locked` in its three schedules:
+/// Gate [`state::PlayerInputSet`] on `state::cursor_held` in its three schedules:
 /// Update aim/view toggle, PostUpdate free-look and RunFixedMainLoop gunner/range/drive gather.
-/// Both windowed clients share this `grab_mode == Locked` rule; server/scripted harness mount
+/// Both windowed clients share this rule; server/scripted harness mount
 /// neither client root and remain unaffected.
 fn gate_player_input(app: &mut App) {
     use bevy::ecs::schedule::ScheduleLabel;
-    use state::{PlayerInputSet, cursor_locked};
+    use state::{PlayerInputSet, cursor_held};
     for schedule in [
         Update.intern(),
         PostUpdate.intern(),
         RunFixedMainLoop.intern(),
     ] {
-        app.configure_sets(schedule, PlayerInputSet.run_if(cursor_locked));
+        app.configure_sets(schedule, PlayerInputSet.run_if(cursor_held));
     }
 }
 

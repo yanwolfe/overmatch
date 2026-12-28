@@ -160,7 +160,7 @@ impl Overlays {
     }
 }
 
-/// Shared input license for cursor ownership, `state::cursor_locked`/`PlayerInputSet` and
+/// Shared input license for cursor ownership, `state::cursor_held`/`PlayerInputSet` and
 /// `feed_frame_input`: unfocused, off-match (lobby/connect), or [`Overlay::blocks_input`] means
 /// release the cursor and read no device; `feed_frame_input` decides what the wire carries
 /// instead. Pass live focus separately so the fixed-schedule consumer need not use a stale set
@@ -356,10 +356,10 @@ fn cursor_owner(
     };
     if input_blocked(&overlays, window.focused) {
         // Write the release edge to reconcile requested grab with OS focus loss; repeating it
-        // every blocked frame would mark cursor options changed without a transition.
-        if cursor.grab_mode != CursorGrabMode::None {
-            cursor.grab_mode = CursorGrabMode::None;
-            cursor.visible = true;
+        // every blocked frame would mark cursor options changed without a transition. A lock that the
+        // system refused reads `None` too, with the cursor still hidden.
+        if cursor.grab_mode != CursorGrabMode::None || !cursor.visible {
+            crate::state::release_now(&mut cursor);
         }
         refocus.0 = None; // nothing to (re)grab while blocked
         return;

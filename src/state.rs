@@ -43,10 +43,10 @@ pub(crate) enum SimPhase {
 }
 
 /// The device-reading player-input systems — free-look mouse-orbit, gunner aim, the Lshift view
-/// toggle, and the drive/command gather. Grouped so ONE `.run_if(cursor_locked)` in
+/// toggle, and the drive/command gather. Grouped so ONE `.run_if(cursor_held)` in
 /// the composition root ([`crate::ClientPlugin`]/[`crate::NetClientPlugin`]) arms them all: the
-/// license to consume mouse/gameplay input is `grab_mode == Locked`, and gating the group keeps that
-/// rule in one place instead of scattered per system. Esc/menu/pause toggles stay OUT of the set — a
+/// license to consume mouse/gameplay input is that the game holds the cursor, and gating the group
+/// keeps that rule in one place instead of scattered per system. Esc/menu/pause toggles stay OUT of the set — a
 /// gated toggle could never release the cursor. Spans `Update`, `PostUpdate`, and `RunFixedMainLoop`,
 /// so the root configures the set in each of those schedules.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -65,16 +65,20 @@ pub(crate) fn primary_window<T>(result: Result<T, QuerySingleError>) -> Option<T
     }
 }
 
-/// Run condition: the primary window's cursor is captured (`grab_mode == Locked`). This is the
-/// license [`PlayerInputSet`] gates on — release the cursor (menu, pause, alt-tab) and every
-/// device-reading system idles, so no freed cursor or key drives the tank.
+/// Run condition: the game holds the primary window's cursor, from [`grab_now`] to [`release_now`].
+/// This is the license [`PlayerInputSet`] gates on — release the cursor (menu, pause, alt-tab) and
+/// every device-reading system idles, so no freed cursor or key drives the tank.
+///
+/// It reads what those two wrote, not `grab_mode`: the system may refuse the lock, as X11 does to a
+/// window that is not shown, and Bevy then puts the old mode back (`bevy_winit`'s
+/// `changed_cursor_options`). A capture's window is never shown, and its plan's keys must drive.
 ///
 /// Returns `true` when there is NO primary window: the headless scripted harness has no cursor and
 /// drives the frame input directly (`net::harness::buffer_input`), and it never
 /// mounts these device systems anyway (`NetClientPlugin` is skipped unless windowed) — so the gate
 /// must never be the thing that stops a windowless run.
-pub fn cursor_locked(cursor: Query<&CursorOptions, With<PrimaryWindow>>) -> bool {
-    primary_window(cursor.single()).is_none_or(|c| c.grab_mode == CursorGrabMode::Locked)
+pub(crate) fn cursor_held(cursor: Query<&CursorOptions, With<PrimaryWindow>>) -> bool {
+    primary_window(cursor.single()).is_none_or(|cursor| !cursor.visible)
 }
 
 /// Whether the match plays every command or holds it (waiting, results), published each fixed
@@ -128,7 +132,7 @@ fn route_escape(
 ) {
     let want = if !keys.just_pressed(KeyCode::Escape) {
         EscapeAction::None
-    } else if kill_cam.is_some_and(|gate| gate.running) && cursor_locked(cursor) {
+    } else if kill_cam.is_some_and(|gate| gate.running) && cursor_held(cursor) {
         EscapeAction::SkipKillCam
     } else {
         EscapeAction::Menu
@@ -187,6 +191,12 @@ pub(crate) fn grab_now(window: &mut Window, cursor: &mut CursorOptions) {
     cursor.visible = false;
 }
 
+/// Free and show the cursor — the single release primitive, the other end of [`grab_now`].
+pub(crate) fn release_now(cursor: &mut CursorOptions) {
+    cursor.grab_mode = CursorGrabMode::None;
+    cursor.visible = true;
+}
+
 /// Collapse a frame's `WindowFocused` messages to the net result — whether the window ended the
 /// frame focused (the last event wins) — or `None` if focus didn't change this frame. Shared by the
 /// focus watchers ([`release_on_focus_lost`] here and `overlay::cursor_owner`), which both need
@@ -199,7 +209,7 @@ pub(crate) fn collapse_focus(focus: &mut MessageReader<WindowFocused>) -> Option
     ended_focused
 }
 
-/// Release the cursor and pause when the window loses focus (alt-tab). Writing `grab_mode = None`
+/// Release the cursor and pause when the window loses focus (alt-tab). [`release_now`]
 /// here — not only via `OnEnter(Paused)` — matches OS reality the instant focus is lost AND arms
 /// change detection: winit may already have dropped the grab while bevy still caches `Locked`
 /// (bevy #16237/#16238), so an explicit write is needed for the next grab to register. Regaining
@@ -224,8 +234,7 @@ fn release_on_focus_lost(
     let Some(mut cursor) = primary_window(cursors.single_mut()) else {
         return;
     };
-    cursor.grab_mode = CursorGrabMode::None;
-    cursor.visible = true;
+    release_now(&mut cursor);
     if *state.get() == AppState::Playing {
         next.set(AppState::Paused);
     }
@@ -277,8 +286,7 @@ fn release_cursor(mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>) {
     let Some(mut cursor) = primary_window(cursors.single_mut()) else {
         return;
     };
-    cursor.grab_mode = CursorGrabMode::None;
-    cursor.visible = true;
+    release_now(&mut cursor);
 }
 
 /// Freeze/thaw Avian alongside the gameplay set, so pausing stops the physics sim too — the
