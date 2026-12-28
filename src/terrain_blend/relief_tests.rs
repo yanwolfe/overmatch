@@ -549,6 +549,34 @@ fn a_dark_place_of_the_mat_has_more_holes_and_no_darker_straw() {
     assert!(near(results[1][2], 1.0) && near(even, 1.0), "{results:?}");
 }
 
+/// STRAW ENDS WHERE ITS LAST TUFTS LIE: on a tuft it holds its ground against the pack beside it, and in a hole it
+/// gives way; a pack that is not matted knows nothing of tufts. And however deep the hole, a pack keeps some
+/// weight, for the blend divides by what lies there. Mutants: the tufts' sign turned round; the least hold left
+/// out, and a meadow has black holes.
+#[test]
+fn straw_holds_its_ground_on_its_tufts() {
+    // FIXTURE: numbers by which the deepest holes would weigh less than nothing.
+    let params = TerrainBlendParams {
+        blend_law: Vec4::new(0.5, 0.2, 0.0, 0.5),
+        blend_tufts: Vec4::new(3.0, 0.5, 1.25, 0.0),
+        ..default()
+    };
+    // Per place: matted ground on a tuft, on the mean and in a hole, then bare ground where a hole would be.
+    let results = evaluate_look(
+        "for (var i = 0u; i < 64u; i++) {
+        let p = vec2(1.37, 0.61) * f32(i);
+        result[i] = vec4(holds(0.8, 1.0, 0.5, p, 0.0), holds(0.8, 1.0, 0.0, p, 0.0),
+            holds(0.8, 1.0, -0.5, p, 0.0), holds(0.8, 0.0, -0.5, p, 0.0));
+    }",
+        &params,
+        64,
+    );
+    for [tuft, mean, hole, bare] in &results {
+        assert!(tuft > mean && mean > hole && *hole > 0.0, "{results:?}");
+        assert!((bare - 1.4).abs() < 1e-5, "{results:?}");
+    }
+}
+
 /// A FIELD KEEPS ITS COLOUR FROM NEAR TO FAR. Furrows too fine for the pixels are drawn as their mean,
 /// so that mean, over one furrow, must be what a near field averages to, its albedo and its slope: otherwise
 /// a ring of another colour walks ahead of the player.

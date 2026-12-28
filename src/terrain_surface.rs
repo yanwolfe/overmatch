@@ -136,6 +136,13 @@ pub(crate) struct BlendLook {
     /// the only reason a 1024² mask can read as a sharp boundary: the crossing moves with the AO
     /// bias, so the edge follows the material's detail instead of the mask's texel grid.
     pub(crate) window: Sourced<Positive>,
+    /// What the tufts that lie flat on a pack that grows straw add to its weight, per unit of their picture:
+    /// -0.5 in the deepest hole between them to 0.5 on the clearest tuft.
+    pub(crate) tufts_hold: Sourced<Amount>,
+    /// The most that a noise adds to such a pack's weight besides, or takes from it, and how wide its patches
+    /// are, metres.
+    pub(crate) frays: Sourced<Amount>,
+    pub(crate) fray_m: Sourced<Positive>,
 }
 
 /// Resolution: the most a tint may multiply a channel by. A picture holds 8 bits a channel, sRGB: a
@@ -286,7 +293,13 @@ pub(crate) mod tests {
     pub(crate) fn fixture_text() -> String {
         let [base, red, green, blue] = ["base", "red", "green", "blue"].map(fixture_pack);
         let look = r#"
-    blend: (ao_bias: (0.5, Taste("fixture")), window: (0.4, Taste("fixture"))),
+    blend: (
+        ao_bias: (0.5, Taste("fixture")),
+        window: (0.4, Taste("fixture")),
+        tufts_hold: (3.0, Taste("fixture")),
+        frays: (0.5, Taste("fixture")),
+        fray_m: (0.8, Taste("fixture")),
+    ),
 "#;
         format!("(base: {base}, layers: [{red}, {green}, {blue}],{look})")
     }

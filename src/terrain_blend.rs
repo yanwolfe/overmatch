@@ -287,6 +287,9 @@ pub(crate) struct TerrainBlendParams {
     /// [`SKIP_WEIGHT`], `w`: the mesh's UV per world metre (1 / the base pack's authored metres),
     /// which moves the UV with a parallax offset.
     pub blend_law: Vec4,
+    /// `x`: [`crate::terrain_surface::BlendLook::tufts_hold`], `y`: its `frays`, `z`: 1 over its `fray_m`, `w`:
+    /// unused.
+    pub blend_tufts: Vec4,
     /// Patches of noise per metre: `xyz` the wide, the narrow and the small ones ([`look::Patches`]), `w`:
     /// unused. World-space, so they ride no UV set and no pack's authored size.
     pub patches: Vec4,
@@ -628,6 +631,12 @@ pub(crate) fn params(
             blend.window.0.0,
             SKIP_WEIGHT,
             1.0 / surface.base.authored_m,
+        ),
+        blend_tufts: Vec4::new(
+            blend.tufts_hold.0.0,
+            blend.frays.0.0,
+            1.0 / blend.fray_m.0.0,
+            0.0,
         ),
         pack_tint: surface.packs().map(|pack| pack.tint.extend(0.0)),
         pack_occlusion: Vec4::from_array(surface.packs().map(|pack| pack.occlusion)),

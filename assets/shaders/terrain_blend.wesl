@@ -56,6 +56,8 @@ struct TerrainBlendParams {
     mask_map: vec4<f32>,
     // x: AO bias, y: blend window, z: skip threshold, w: the mesh's UV per world metre.
     blend_law: vec4<f32>,
+    // Of a pack that grows straw, x: `tufts_hold`, y: `frays`, z: 1 over `fray_m`. w: unused.
+    blend_tufts: vec4<f32>,
     // The patches of noise (`patches_at`), periods per metre: x: the wide, y: the narrow, z: the small.
     // w: unused.
     patches: vec4<f32>,
@@ -319,6 +321,23 @@ fn clump_at(mat: vec4<f32>, slice: i32, p: vec2<f32>, ddx: vec2<f32>, ddy: vec2<
 fn mat_gain(counts: vec4<f32>, light: vec4<f32>, tone: f32, clump: f32, open: f32, crevice: f32) -> f32 {
     let clear = 0.5 + dot(counts, vec4(clump, tone - 1.0, open, -crevice));
     return mix(light.x, light.y, smoothstep(light.z, light.w, clear));
+}
+
+// Resolution: the least a pack's hold comes to, so that a pack that lies alone, a hole of its mat included, is
+// never left without a weight to divide by.
+const LEAST_HOLD: f32 = 0.1;
+
+// How well a pack holds its ground against the others there: its painted weight counts so many times. One whose
+// light is let through by `occlusion` holds more of it than one in its own crevices. And straw, where the pack is
+// `matted`, ends where its last tufts lie, not on a line: on a `clump` of it (`clump_at`) it holds, and in a hole it
+// gives way, by a noise at world XZ `p` more in some places than in others, where a pixel is `pixel_m` wide.
+fn holds(occlusion: f32, matted: f32, clump: f32, p: vec2<f32>, pixel_m: f32) -> f32 {
+    var hold = 1.0 + blend.blend_law.x * occlusion;
+    if matted > 0.0 {
+        let frays = patch_noise(p * blend.blend_tufts.z) * shown(pixel_m * blend.blend_tufts.z);
+        hold += blend.blend_tufts.x * clump + blend.blend_tufts.y * frays;
+    }
+    return max(hold, LEAST_HOLD);
 }
 
 // The luminance of linear Rec. 709 colour.
@@ -821,12 +840,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
     }
 
-    // THE BLEND LAW: bias every weight by its own pack's AO, cut everything more than a window
-    // behind the leader, normalize.
+    // THE BLEND LAW: bias every weight by how well its own pack holds the place, cut everything more than a
+    // window behind the leader, normalize.
+    let pixel = pixel_size(ddx_xz, ddy_xz);
     var biased = array<f32, SLOTS>();
     var leader = 0.0;
     for (var i = 0u; i < SLOTS; i++) {
-        biased[i] = raw[i] * (1.0 + blend.blend_law.x * occlusion[i]);
+        biased[i] = raw[i] * holds(occlusion[i], matted[i], lumps[i], world_xz, pixel);
         leader = max(leader, biased[i]);
     }
     var weights = array<f32, SLOTS>();
@@ -860,7 +880,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // map's picture of its straw does it alone, and on bare slopes besides.
     //
     // A function of world XZ, faded by the pixel's footprint: it does not swim under motion.
-    let pixel = pixel_size(ddx_xz, ddy_xz);
     var patches = Patches();
     var straw = Straw();
     // The map's picture of its straw here.
