@@ -67,7 +67,7 @@ while IFS= read -r stem; do stems+=("$stem"); done <<< "$trios"
 paths=()
 for stem in "${stems[@]}"; do
   paths+=("${stem}.sim.glb" "${stem}.lod.json" "${stem}.tank.ron"
-    "${stem}.livery.ron")
+    "${stem}.livery.ron" "${stem}.words.ron")
 done
 # Each listing is checked before its output is consumed; process substitutions hide failures.
 maps=$(find assets/maps -type f \( -name '*.json' -o -name '*.png' -o -name '*.ron' \) \

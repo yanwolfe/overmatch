@@ -326,6 +326,11 @@ impl Srgb {
         Ok(Self([channel(0), channel(2), channel(4)]))
     }
 
+    /// As authored, each from 0 to 1.
+    pub(crate) fn channels(self) -> Vec3 {
+        Vec3::from(self.0.map(f32::from)) / 255.0
+    }
+
     /// Linear RGB, what the shader lights.
     pub(crate) fn linear(self) -> Vec3 {
         let [r, g, b] = self.0;

@@ -4,13 +4,12 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use serde::Deserialize;
 
 use super::look::{self, Srgb};
 use crate::checked::Amount;
+use crate::painting::{Ink, cover, image};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::rounds::{RoundFacts, RoundRegistry};
 
@@ -288,58 +287,11 @@ fn picture(size: Vec2, paint: impl Fn(Vec2) -> Ink) -> Image {
     let size = size.ceil();
     let (width, height) = (size.x as u32, size.y as u32);
     let place = |x: u32, y: u32| Vec2::new(x as f32, y as f32) + 0.5 - size / 2.0;
-    let pixels = (0..height)
-        .flat_map(|y| (0..width).map(move |x| (x, y)))
-        .flat_map(|(x, y)| paint(place(x, y)).bytes())
-        .collect();
-    Image::new(
-        Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        pixels,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
+    let inks = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
+    image(
+        UVec2::new(width, height),
+        inks.map(|(x, y)| paint(place(x, y))),
     )
-}
-
-/// One pixel's colour, its channels multiplied by its opacity.
-#[derive(Clone, Copy)]
-struct Ink(Vec4);
-
-impl Ink {
-    const CLEAR: Self = Self(Vec4::ZERO);
-
-    fn cleared(self, share: f32) -> Self {
-        Self(self.0 * (1.0 - share))
-    }
-
-    /// This with `over` laid on it.
-    fn beneath(self, over: Self) -> Self {
-        Self(over.0 + self.0 * (1.0 - over.0.w))
-    }
-
-    /// This with `srgb` laid on it, as opaque as `share`.
-    fn under(self, srgb: Vec3, share: f32) -> Self {
-        self.beneath(Self(srgb.extend(1.0) * share))
-    }
-
-    fn bytes(self) -> [u8; 4] {
-        let Vec4 { w: opacity, .. } = self.0;
-        // A clear pixel has no colour to tell.
-        let colour = self.0.truncate() / opacity.max(f32::MIN_POSITIVE);
-        colour
-            .extend(opacity)
-            .to_array()
-            .map(|channel| (channel * 255.0).round() as u8)
-    }
-}
-
-/// How much of a pixel lies in a shape whose edge is `off` pixels away, negative within it.
-fn cover(off: f32) -> f32 {
-    (0.5 - off).clamp(0.0, 1.0)
 }
 
 /// How far `at` lies from the nearest of these outlines, negative where an odd number holds it.

@@ -468,15 +468,18 @@ pub enum Matter {
 /// view's visual library (`assets/materials/visuals.ron`), not a number, and carries none; the
 /// reference's resistance is the unit's definition and carries none either.
 /// A hard row's `burst` is optional, absent read as `None`; an unworn row authors it, as it states
-/// nothing else. A hard row without `decor` is not decor, so the bake refuses the part a row forgot
-/// to allow. A `Look` is no substance: a material that draws as `visual` and is made of the hard row
-/// `matter`, or, with `None`, of nothing a round reads ([`SubstanceRegistry::matter_of`]).
+/// nothing else. A hard row's `word` is what a player reads a plate of it is made of, absent where no
+/// main plate wears it (`kind::words`). A hard row without `decor` is not decor, so the bake refuses the
+/// part a row forgot to allow. A `Look` is no substance: a material that draws as `visual` and is made of
+/// the hard row `matter`, or, with `None`, of nothing a round reads ([`SubstanceRegistry::matter_of`]).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 enum SubstanceFile {
     Hard {
         resistance: ResistanceFile,
         visual: String,
+        #[serde(default)]
+        word: Option<String>,
         feedback: Box<feedback::File>,
         /// Degrees, converted once at parse ([`debris_ratio`]).
         debris_half_angle_deg: Sourced<f64>,
@@ -914,6 +917,8 @@ pub struct SubstanceRegistry {
     /// The visual key (`assets/materials/visuals.ron`) of each hard substance and look. View data
     /// the walk never reads, held apart from [`HardSubstance`] so the walk's entry stays `Copy`.
     visuals: BTreeMap<String, String>,
+    /// What a player reads a hard substance is, where its row says it. View data, as `visuals`.
+    words: BTreeMap<String, String>,
     /// The one [`Resistance::Reference`] entry's name.
     reference: String,
 }
@@ -941,6 +946,7 @@ struct SubstanceMap {
     substances: BTreeMap<String, Substance>,
     looks: BTreeMap<String, Option<String>>,
     visuals: BTreeMap<String, String>,
+    words: BTreeMap<String, String>,
 }
 
 impl SubstanceMap {
@@ -959,6 +965,7 @@ impl SubstanceMap {
             SubstanceFile::Hard {
                 resistance,
                 visual,
+                word,
                 feedback,
                 debris_half_angle_deg,
                 facts,
@@ -985,6 +992,14 @@ impl SubstanceMap {
                     burst: burst.map(BurstFile::facts),
                     decor,
                 };
+                if let Some(word) = word {
+                    if crate::ui_font::drawable(&word).as_deref() != Some(word.as_str()) {
+                        return Err(format!(
+                            "substance {name:?}: word {word:?} has letters the game's font lacks"
+                        ));
+                    }
+                    self.words.insert(name.clone(), word);
+                }
                 (Some(Substance::Hard(hard)), Some(visual))
             }
             SubstanceFile::Witness => (Some(Substance::Witness), None),
@@ -1227,6 +1242,7 @@ impl SubstanceRegistry {
             substances,
             looks,
             visuals,
+            words,
         } = file.substances;
         for (look, matter) in &looks {
             if let Some(matter) = matter
@@ -1269,6 +1285,7 @@ impl SubstanceRegistry {
             substances,
             looks,
             visuals,
+            words,
             reference,
         })
     }
@@ -1357,6 +1374,11 @@ impl SubstanceRegistry {
     /// registry does not carry. View data: the walk never reads it.
     pub fn visual(&self, name: &str) -> Option<&str> {
         self.visuals.get(name).map(String::as_str)
+    }
+
+    /// What a player reads the substance named `name` is; `None` where its row does not say.
+    pub(crate) fn word(&self, name: &str) -> Option<&str> {
+        self.words.get(name).map(String::as_str)
     }
 
     /// The identity of the substance named `name` in this registry — hard error on an unknown name.

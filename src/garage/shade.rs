@@ -72,6 +72,8 @@ impl Shades {
             Name::new("Garage shade"),
             Shade,
             VisualScope::GARAGE_SHADOWLESS,
+            // Under the armour too, whose tank is hidden.
+            Visibility::Visible,
             Mesh3d(patch.clone()),
             MeshMaterial3d(self.material.clone()),
         )

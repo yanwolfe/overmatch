@@ -1,4 +1,4 @@
-//! Which folders of `assets/` are tanks. The build script embeds each one's sheet and livery by this
+//! Which folders of `assets/` are tanks. The build script embeds each one's [`TEXTS`] by this
 //! rule and the game checks the shipped tree by it, so both refuse the same folders.
 //!
 //! A tank's id is its folder's name, and each of its files is `<id><suffix>`. A folder is a tank's
@@ -10,10 +10,15 @@ use std::path::{Path, PathBuf};
 pub(crate) const SHEET: &str = ".tank.ron";
 /// The livery's suffix.
 pub(crate) const LIVERY: &str = ".livery.ron";
+/// The words' suffix.
+pub(crate) const WORDS: &str = ".words.ron";
 
-/// The files only a tank's folder holds: its sheet, its livery, the model the simulation reads and the
+/// The files every tank's folder holds, which the build embeds.
+const TEXTS: [&str; 3] = [SHEET, LIVERY, WORDS];
+
+/// The files only a tank's folder holds: its [`TEXTS`], the model the simulation reads and the
 /// certificate that pairs the two models.
-const MEMBERS: [&str; 4] = [SHEET, LIVERY, ".sim.glb", ".lod.json"];
+const MEMBERS: [&str; 5] = [SHEET, LIVERY, WORDS, ".sim.glb", ".lod.json"];
 
 /// The file of tank `id` with `suffix`, under the asset root.
 pub(crate) fn file(id: &str, suffix: &str) -> String {
@@ -29,7 +34,7 @@ pub(crate) enum FolderFault {
     },
     /// A tank file under another folder's id: a copied folder, whose tank would be two tanks' one id.
     OtherId { file: PathBuf, expected: String },
-    /// A tank's folder without its sheet or its livery.
+    /// A tank's folder without one of its [`TEXTS`].
     Missing { file: PathBuf },
 }
 
@@ -55,8 +60,8 @@ impl std::fmt::Display for FolderFault {
             ),
             Self::Missing { .. } => write!(
                 f,
-                "{path} is missing: a tank's folder holds a sheet and a livery; add the file, or \
-                 remove the folder"
+                "{path} is missing: a tank's folder holds a sheet, a livery and its words; add the \
+                 file, or remove the folder"
             ),
         }
     }
@@ -88,7 +93,7 @@ pub(crate) fn tank_ids(assets: &Path) -> Result<Vec<String>, FolderFault> {
         if held.is_empty() {
             continue;
         }
-        if let Some(suffix) = [SHEET, LIVERY].iter().find(|suffix| !held.contains(suffix)) {
+        if let Some(suffix) = TEXTS.iter().find(|suffix| !held.contains(suffix)) {
             let file = assets.join(file(&id, suffix));
             return Err(FolderFault::Missing { file });
         }
@@ -148,10 +153,12 @@ mod tests {
             &[
                 "b/b.tank.ron",
                 "b/b.livery.ron",
+                "b/b.words.ron",
                 "b/b.sim.glb",
                 "b/b.glb",
                 "a/a.tank.ron",
                 "a/a.livery.ron",
+                "a/a.words.ron",
                 "shell/shell.glb",
                 "trees/oak/oak.lod.json",
                 "readme.lod.json",
@@ -169,6 +176,7 @@ mod tests {
             &[
                 "a/a.tank.ron",
                 "a/a.livery.ron",
+                "a/a.words.ron",
                 "a/a.sim.glb",
                 "b/a.sim.glb",
                 "b/a.tank.ron",
@@ -179,13 +187,14 @@ mod tests {
         assert!(refused.to_string().contains("b.sim.glb"), "{refused}");
     }
 
-    /// A model without a sheet or a livery is a tank nobody described or can paint: it is refused naming
-    /// the file to add, where ignoring the folder would ship a tank that is silently absent.
+    /// A model without a sheet, a livery or its words is a tank nobody described, can paint or can read
+    /// about: it is refused naming the file to add, where ignoring the folder would ship a tank that is silently absent.
     #[test]
-    fn a_tank_folder_without_its_sheet_or_its_livery_is_refused() {
+    fn a_tank_folder_without_one_of_its_texts_is_refused() {
         for (held, missing) in [
             (&["a/a.sim.glb", "a/a.lod.json"][..], "a/a.tank.ron"),
             (&["a/a.sim.glb", "a/a.tank.ron"], "a/a.livery.ron"),
+            (&["a/a.tank.ron", "a/a.livery.ron"], "a/a.words.ron"),
         ] {
             let refused = ids("bare", held).expect_err("the folder lacks a file");
             assert!(refused.path().ends_with(missing), "{refused}");

@@ -17,13 +17,14 @@ use bevy::ecs::system::RunSystemOnce;
 use bevy::light::ShadowFilteringMethod;
 use bevy::math::Affine3A;
 use bevy::pbr::{DistanceFog, ScreenSpaceAmbientOcclusion};
-use bevy::picking::pointer::{Location, PointerId};
+use bevy::picking::pointer::{Location, PointerAction, PointerId, PointerInput};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 use bevy::ui::DefaultUiCamera;
 use bevy::window::{ExitSystems, PrimaryWindow, WindowCloseRequested, exit_on_all_closed};
 
+use super::armour::{Piece, Says, Shown};
 use super::building::{Building, Standing};
 use super::eye::{Eye, EyeCamera};
 use super::room::{self, Room};
@@ -259,7 +260,7 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
     let loaded: HashSet<_> = app.world().resource::<Assets<Image>>().ids().collect();
     app.world_mut().spawn(Rig::fixture());
     let mut drawn = Vec::new();
-    for_each_tank(&mut app, |world, _, kind| {
+    let mut check = |world: &mut World, _: Entity, kind: &Kind| {
         let view = single::<With<PlayerView>>(world);
         let eye = single::<With<EyeCamera>>(world);
         assert_eq!(
@@ -296,7 +297,10 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
             );
             drawn.push(asked.pipeline.material);
         }
-    });
+    };
+    for_each_tank(&mut app, &mut check);
+    *app.world_mut().resource_mut::<Shown>() = Shown::Armour;
+    for_each_tank(&mut app, &mut check);
     for material in [
         std::any::type_name::<StandardMaterial>(),
         std::any::type_name::<TankSurfaceMaterial>(),
@@ -629,6 +633,132 @@ fn a_drag_on_the_bare_room_walks_the_eye_round_the_tank() {
         end.translation.distance(start.translation) < ROUNDING,
         "{end:?} is not {start:?}"
     );
+}
+
+/// Under ARMOUR the player sees the picked tank's main plates, every one, where they are on the tank, with
+/// the shade under them, and nothing else of it; the next tank they pick shows its own; under TANK the
+/// tank is back, whole. The label names the plate the mouse is on. Mutants: a tank left standing in its
+/// armour, plates of the tank before, a shade hidden with the tank, a line of sight read in the room's
+/// frame.
+#[test]
+fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mouse() {
+    let _lease = lease();
+    let mut app = garage_app();
+    let fonts = crate::ui_font::UiFonts {
+        hud: Handle::default(),
+        body: Handle::default(),
+    };
+    open_garage(&mut app);
+    app.update();
+    // Fixture: a start screen of nothing but the bare room and the label.
+    let window_wide = Node {
+        width: Val::Percent(100.0),
+        height: Val::Percent(100.0),
+        ..default()
+    };
+    (app.world_mut().commands())
+        .spawn((super::BareRoom, window_wide))
+        .with_children(|screen| super::spawn_label(screen, &fonts));
+    let seen = |world: &mut World, tank: Entity| -> (usize, usize, usize) {
+        let mut seen = (0, 0, 0);
+        for node in under(world, tank) {
+            let node = world.entity(node);
+            if !node.contains::<Mesh3d>() || !node.get::<InheritedVisibility>().unwrap().get() {
+                continue;
+            }
+            if node.contains::<Piece>() {
+                seen.0 += 1;
+            } else if node.contains::<Shade>() {
+                seen.1 += 1;
+            } else {
+                seen.2 += 1;
+            }
+        }
+        seen
+    };
+    *app.world_mut().resource_mut::<Shown>() = Shown::Armour;
+    let lineup = app.world().resource::<Lineup>();
+    let kinds: Vec<Kind> = lineup.kinds().map(Kind::share).collect();
+    for kind in &kinds {
+        app.world_mut().resource_mut::<Garage>().pick(kind);
+        app.update();
+        let main = (kind.sheet().volumes.values())
+            .filter(|volume| matches!(volume, crate::spec::VolumeSpec::MainArmour))
+            .count();
+        let world = app.world_mut();
+        let tank = single::<With<OnStand>>(world);
+        let (plates, shade, rest) = seen(world, tank);
+        assert!(plates >= main, "{}: {plates} of {main} plates", kind.id());
+        assert_eq!((shade, rest), (1, 0), "{}: its shade alone", kind.id());
+
+        let eye = single::<With<EyeCamera>>(world);
+        let (camera, from) = (world.get::<Camera>(eye), world.get::<GlobalTransform>(eye));
+        let (camera, from) = (camera.unwrap().clone(), *from.unwrap());
+        let stands = *world.get::<GlobalTransform>(tank).unwrap();
+        // What a line of sight meets first, by the colliders a round is marched against.
+        let first = |line: Ray3d| {
+            let geometry = kind.body().geometry();
+            (geometry.ballistic_volumes.iter())
+                .map(|&node| &geometry.nodes[node])
+                .filter(|node| {
+                    let volume = &kind.sheet().volumes[&node.name];
+                    matches!(volume, crate::spec::VolumeSpec::MainArmour)
+                })
+                .flat_map(|node| node.primitives.iter().map(move |part| (node, part)))
+                .filter_map(|(node, part)| {
+                    let at = stands.transform_point(node.root_position);
+                    let turned = stands.rotation() * node.root_rotation;
+                    let (from, along) = (line.origin, *line.direction);
+                    let hit = (part.trimesh_collider())
+                        .cast_ray(at, turned, from, along, 100.0, false)?;
+                    Some((hit.0, kind.words().plate(&node.name)))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, name)| name)
+        };
+        // The mouse on a grid over the window.
+        let size = camera
+            .logical_viewport_size()
+            .expect("the eye has its window");
+        let mut read = HashSet::new();
+        for (row, column) in (1..8_u8).flat_map(|row| (1..12_u8).map(move |column| (row, column))) {
+            let mouse = size * vec2(f32::from(column) / 12.0, f32::from(row) / 8.0);
+            let sight = camera.viewport_to_world(&from, mouse).unwrap();
+            move_mouse(app.world_mut(), mouse);
+            app.update();
+            let Some(meant) = first(sight) else {
+                continue; // Beside the tank.
+            };
+            let world = app.world_mut();
+            let mut texts = world.query::<(&Says, &Text)>();
+            let (_, named) = (texts.iter(world))
+                .find(|(says, _)| matches!(says, Says::Name))
+                .expect("the label has the plate's name");
+            assert_eq!(named.0, meant, "{}: at {mouse}", kind.id());
+            read.insert(meant);
+        }
+        assert!(read.len() > 2, "{}: the mouse met {read:?}", kind.id());
+    }
+    *app.world_mut().resource_mut::<Shown>() = Shown::Tank;
+    app.update();
+    let world = app.world_mut();
+    let tank = single::<With<OnStand>>(world);
+    let (plates, shade, rest) = seen(world, tank);
+    assert_eq!((plates, shade), (0, 1), "the armour is put away");
+    assert!(rest > 1, "the tank is back");
+}
+
+/// The player's mouse goes to `place` in the window.
+fn move_mouse(world: &mut World, place: Vec2) {
+    let window = single::<With<PrimaryWindow>>(world);
+    (world.get_mut::<Window>(window).expect("a window")).set_cursor_position(Some(place));
+    let target = RenderTarget::default().normalize(Some(window));
+    let location = Location {
+        target: target.expect("the window is there"),
+        position: place,
+    };
+    let action = PointerAction::Move { delta: Vec2::ONE };
+    world.write_message(PointerInput::new(PointerId::Mouse, location, action));
 }
 
 /// The names of `node` and of all it hangs from.

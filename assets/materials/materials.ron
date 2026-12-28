@@ -120,6 +120,8 @@
 //     block) would sit ~100; declare the vehicle's date to settle it. Transmission shares
 //     the substance for now (denser gear mass — split only if the sandbox ever cares).
 //
+// `word` = what a player reads a plate of it is made of. A main plate wears a material that has one.
+//
 // `visual` = the key of this material's look in the view's shared visual library (`visuals.ron`
 // beside this file), which also decides whether the livery's paint goes on it. Every hard row and
 // look names one, and many rows share one: cast armour and cast machinery steel both look like cast
@@ -140,6 +142,7 @@
         "RHA": Hard(
             resistance: Reference,
             visual: "rolled_steel",
+            word: Some("rolled steel"),
             feedback: (
                 exposed_linear_rgb: ((0.5, 0.51, 0.53), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 powder_linear_rgb: ((0.47, 0.47, 0.47), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
@@ -178,6 +181,7 @@
                 taken as RHA quality, unified at the reference (research pass 2026-08-07). Not
                 derived from the facts below, which give ≈ 1129 (DERIVED)"))),
             visual: "machined_steel",
+            word: Some("gun steel"),
             feedback: (
                 exposed_linear_rgb: ((0.5, 0.51, 0.53), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 powder_linear_rgb: ((0.47, 0.47, 0.47), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
@@ -199,6 +203,7 @@
             resistance: Effective((900.0, Derived("mid of cast armour running ~5–15 % below rolled
                 ballistically (research pass 2026-08-07)"))),
             visual: "cast_steel",
+            word: Some("cast steel"),
             feedback: (
                 exposed_linear_rgb: ((0.5, 0.51, 0.53), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 powder_linear_rgb: ((0.47, 0.47, 0.47), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
@@ -218,6 +223,7 @@
                 (research pass 2026-08-07). Not derived from the facts below, which give ≈ 460
                 (DERIVED)"))),
             visual: "rolled_steel",
+            word: Some("plain steel"),
             decor: true,
             feedback: (
                 exposed_linear_rgb: ((0.5, 0.51, 0.53), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
