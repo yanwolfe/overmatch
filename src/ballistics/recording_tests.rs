@@ -326,7 +326,8 @@ fn fixture_fire(
         }),
         tracer: false,
         shot_origin: FireShellOrigin::Local,
-        catch_up_ticks: 0,
+        into_step: default(),
+        ago_s: 0.0,
         shot,
     }
 }

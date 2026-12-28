@@ -258,6 +258,8 @@ pub struct FireEvent {
     pub fuze_mode: u8,
     /// Authority tick for stable `ShotId` and cosmetic catch-up. The receiver bounds accepted age.
     pub fire_tick: Tick,
+    /// When in that step the round left ([`crate::ballistics::FireShell::into_step`]).
+    pub into_step: crate::sim_tick::StepPart,
 }
 
 impl FireEvent {
@@ -801,7 +803,7 @@ const WIRE_SURFACE_HASH: u64 = 0x0172c5ca46147816;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0x422336486b558dc7;
+const WIRE_TYPES_HASH: u64 = 0x0dbd3dac66f35366;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's
@@ -1612,6 +1614,8 @@ mod tests {
         ("src/tank/loading.rs", "LoadShare"),
         ("src/tank/loading.rs", "BeltGate"),
         ("src/sim_tick.rs", "SimTick"),
+        ("src/sim_tick.rs", "SimMoment"),
+        ("src/sim_tick.rs", "StepPart"),
         ("src/tank/model.rs", "WeaponFuzes"),
         ("src/tank/model.rs", "FuzePicks"),
         ("src/net/protocol.rs", "NetBot"),

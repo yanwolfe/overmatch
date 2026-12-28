@@ -7,7 +7,9 @@
 
 use std::cell::LazyCell;
 
-use avian3d::prelude::{Collider, CollisionLayers, Forces, Position, Rotation};
+use avian3d::prelude::{
+    Collider, CollisionLayers, Forces, Position, ReadRigidBodyForces, Rotation,
+};
 use bevy::prelude::*;
 
 mod birth;
@@ -19,7 +21,7 @@ use crate::damage::{
     CrewAtWork, TankVolumes, VolumeFacets, live_quality, part_facts, requirement_met,
     requirement_rate,
 };
-use crate::sim_tick::TickSpan;
+use crate::sim_tick::{SIM_STEP, TickSpan};
 use crate::spec::{FireCycle, RecoilSpec, Trigger};
 use crate::state::{AppState, GameplaySet, SimPhase};
 use crate::tank::{
@@ -237,7 +239,7 @@ fn fire(
         };
         let mut tank_gate = gates.get_mut(root.0).expect(ROOT_HAS_GATE);
         let state = tank_gate.weapons.get(slot.0).expect(SLOT_IN_GATE);
-        let Some(loaded) = state
+        let Some((loaded, leaves)) = state
             .chambered(weapon_clock.0)
             .filter(|_| triggered && requirement_met(tank_volumes, &weapon.fire, &volumes))
         else {
@@ -306,6 +308,8 @@ fn fire(
                 fire_tick: clock.0.raw(),
             }
         });
+        // A client's replica body is `Static` (`net::rig`), with no solver state to read or to push.
+        let hull = bodies.get_mut(root.0).ok();
         {
             let shapes: Vec<_> = proxies
                 .iter()
@@ -316,24 +320,31 @@ fn fire(
                 })
                 .collect();
             let birth = outside_source(muzzle_position, bore, -weapon.bore_length, &shapes);
-            let event = FireShell::of_round(
-                &fired,
-                birth,
-                muzzle_position,
-                bore,
-                weapon.fire_cycle.mechanism(),
-                tracer,
-                // This shell belongs to a tank: name its root, the firing weapon slot and the round
-                // so the net server can broadcast the cosmetic tracer and the barrel-recoil cause to
-                // every OTHER client (`net::server`'s FireShell observer), which each derive the
-                // kick locally and bind the round from their own copy of the weapon's round list.
-                Some(ShotSource {
-                    tank: root.0,
-                    weapon: slot.0,
-                    round: loaded,
-                }),
-                shot,
-            );
+            // The hull carries its muzzle on until the round leaves: a client draws the flash and the
+            // tracer's start against the hull of that moment.
+            let carried = hull.as_ref().map_or(Vec3::ZERO, |hull| {
+                hull.velocity_at_point(muzzle_position)
+                    * (leaves.into.fraction() * SIM_STEP.dt_f64()) as f32
+            });
+            let event = FireShell {
+                into_step: leaves.into,
+                ..FireShell::of_round(
+                    &fired,
+                    birth + carried,
+                    muzzle_position + carried,
+                    bore,
+                    weapon.fire_cycle.mechanism(),
+                    tracer,
+                    // The tank's root, slot and round: what every client needs to draw the round
+                    // from its own copy of the weapon (`net::shot_transport`).
+                    Some(ShotSource {
+                        tank: root.0,
+                        weapon: slot.0,
+                        round: loaded,
+                    }),
+                    shot,
+                )
+            };
             commands.trigger(event);
         }
         // Kick the barrel back (root-resident recoil state); apply_recoil springs it home. The
@@ -349,11 +360,10 @@ fn fire(
         // Recoil reaction on the hull: the shell's momentum, opposite the bore, applied on the bore
         // axis. The line of action passes above the centre of mass, so the impulse-at-point also
         // pitches the nose up (gun climb), not just shoves the hull back. Each weapon kicks by its
-        // own momentum, so the MGs barely register. A client's replica body is `Static`
-        // (`net::rig`), with no solver state to take an impulse: the server's hull takes it.
-        if let Ok(forces) = bodies.get_mut(root.0) {
+        // own momentum, so the MGs barely register.
+        if let Some(hull) = hull {
             let impulse = recoil_impulse(bore, fired.body.mass, fired.muzzle_speed);
-            apply_explicit_impulse(forces, impulse, muzzle_position);
+            apply_explicit_impulse(hull, impulse, muzzle_position);
         }
         tank_gate.weapons[slot.0] =
             tank_gate.weapons[slot.0].fired(weapon, weapon_clock.0, |requirement| {
@@ -472,7 +482,7 @@ mod tests {
     };
     use crate::command::{RoundSelect, TankCommand};
     use crate::damage::{CrewStation, Crewman, Dead, Group, Part, Requirement, VolumeOf};
-    use crate::sim_tick::TickSpan;
+    use crate::sim_tick::{SIM_STEP, StepInterval, TickSpan};
     use crate::spec::{FireCycle, RecoilSpec, Trigger};
     use crate::tank::loading::{BeltGate, Racks, ShellSupply};
     use crate::tank::{
@@ -525,7 +535,7 @@ mod tests {
     const CHANGE: TickSpan = TickSpan::duration(Duration::from_secs(1));
     const RELOAD: TickSpan = TickSpan::duration(Duration::from_millis(500));
     const MG_CYCLE: FireCycle = FireCycle::Automatic {
-        cyclic: CYCLIC,
+        cyclic: StepInterval::steps(CYCLIC.raw() as u16),
         change: CHANGE,
         unit: 2,
         tracer_every: 5,
@@ -881,6 +891,118 @@ mod tests {
             [0, dry, changed, changed + CYCLIC.raw()],
             "two rounds, the change, and the next belt's two"
         );
+    }
+
+    /// The moments (s) an ungated belt of the gun's leaves rounds at in a minute on the authority's
+    /// systems, the trigger held at every step but those `released` names.
+    fn moments(interval: StepInterval, released: core::ops::Range<u32>) -> Vec<f64> {
+        #[derive(Resource, Default)]
+        struct Moments(Vec<f64>);
+        let mut world = test_world();
+        world.insert_resource(crate::ShotClock(crate::sim_tick::SimTick::new(0)));
+        world.init_resource::<Moments>();
+        world.add_observer(
+            |fire: On<crate::ballistics::FireShell>, mut moments: ResMut<Moments>| {
+                let step = fire.shot.expect("a clock runs").fire_tick;
+                let steps = f64::from(step) + fire.into_step.fraction();
+                moments.0.push(steps * SIM_STEP.dt_f64());
+            },
+        );
+        let (root, _) = spawn_mg_rig(&mut world, Vec::new());
+        let muzzle = world.get::<WeaponSlots>(root).unwrap().0[0];
+        world.get_mut::<Weapon>(muzzle).unwrap().fire_cycle = FireCycle::Automatic {
+            cyclic: interval,
+            change: CHANGE,
+            unit: u32::MAX,
+            tracer_every: 0,
+        };
+        world.get_mut::<WeaponGate>(root).unwrap().weapons[0] = WeaponGateState::belt_of(u32::MAX);
+        for step in 0..crate::sim_tick::seconds(60) {
+            world.get_mut::<TankCommand>(root).unwrap().fire_secondary = !released.contains(&step);
+            world.run_system_once(fire).unwrap();
+            advance(&mut world, 1);
+            let now = world.resource::<crate::WeaponClock>().0;
+            world.insert_resource(crate::ShotClock(now));
+        }
+        core::mem::take(&mut world.resource_mut::<Moments>().0)
+    }
+
+    /// A gun fires at its sheet's rate whatever the step: a player tells two guns apart by it, and
+    /// hears an even burst. Mutants: the time to the next round rounded up to steps, its remainder
+    /// dropped, the round's moment left out of the shot.
+    #[test]
+    fn a_long_burst_is_even_and_at_the_sheets_rate() {
+        // Fixture: three rates, none a whole number of steps apart.
+        for rpm in [700, 900, 1100_u32] {
+            let interval = StepInterval::from_secs(60.0 / f64::from(rpm)).unwrap();
+            let moments = moments(interval, 0..0);
+            let rounds = u32::try_from(moments.len()).unwrap();
+            assert!(rounds.abs_diff(rpm) <= 1, "{rpm} a minute: {rounds}");
+            for pair in moments.windows(2) {
+                let apart = pair[1] - pair[0];
+                let due = interval.duration().as_secs_f64();
+                assert!((apart - due).abs() < 1e-6, "{rpm} a minute: {apart} s");
+            }
+        }
+    }
+
+    /// Letting go of the trigger owes the gun nothing: the burst after a pause starts with the step
+    /// that presses it, at the gun's own rate. A mutant that counts on from the last round fires the
+    /// pause's rounds at once, or starts late.
+    #[test]
+    fn a_pause_owes_no_rounds() {
+        // Fixture: a pause of 32 steps, the interval two and a half.
+        let interval = StepInterval::from_secs(2.5 * SIM_STEP.dt_f64()).unwrap();
+        let steps: Vec<f64> = (moments(interval, 12..44).iter())
+            .map(|moment| moment / SIM_STEP.dt_f64())
+            .take(8)
+            .collect();
+        assert_eq!(steps, [0.0, 2.5, 5.0, 7.5, 10.0, 44.0, 46.5, 49.0]);
+    }
+
+    /// A moving tank's flash and tracer stay on its gun: each round leaves from where the hull has
+    /// carried the muzzle by its moment. Mutants: the step's own pose for the muzzle, for the birth
+    /// or for both.
+    #[test]
+    fn a_moving_gun_fires_from_where_its_muzzle_is_by_then() {
+        #[derive(Resource, Default)]
+        struct Left(Vec<(f64, Vec3, Vec3)>);
+        let mut world = test_world();
+        world.init_resource::<Left>();
+        world.add_observer(|fire: On<FireShell>, mut left: ResMut<Left>| {
+            let into = fire.into_step.fraction();
+            left.0.push((into, fire.origin, fire.birth));
+        });
+        let (root, _) = spawn_mg_rig(&mut world, Vec::new());
+        let muzzle = world.get::<WeaponSlots>(root).unwrap().0[0];
+        // Fixture: an interval of two and a half steps, a turning hull that no recoil moves.
+        world.get_mut::<Weapon>(muzzle).unwrap().fire_cycle = FireCycle::Automatic {
+            cyclic: StepInterval::from_secs(2.5 * SIM_STEP.dt_f64()).unwrap(),
+            change: CHANGE,
+            unit: 2,
+            tracer_every: 0,
+        };
+        let at = Vec3::new(0.0, 2.0, -3.0);
+        world.get_mut::<Transform>(muzzle).unwrap().translation = at;
+        let (speed, turn) = (Vec3::new(9.0, 1.0, -12.0), Vec3::Y);
+        world.entity_mut(root).insert((
+            avian3d::prelude::RigidBody::Dynamic,
+            avian3d::prelude::LinearVelocity(speed),
+            avian3d::prelude::AngularVelocity(turn),
+            avian3d::dynamics::integrator::VelocityIntegrationData::default(),
+        ));
+        for _ in 0..=3 {
+            world.run_system_once(fire).unwrap();
+            advance(&mut world, 1);
+        }
+        let left = &world.resource::<Left>().0;
+        let [(0.0, first, born), (0.5, second, reborn)] = left[..] else {
+            panic!("a round on the step and one half a step in: {left:?}")
+        };
+        assert_eq!(first, at);
+        let carried = (speed + turn.cross(at)) * 0.5 * SIM_STEP.dt();
+        assert!((second - first).distance(carried) < 1e-5, "{second}");
+        assert!((reborn - born).distance(carried) < 1e-5, "{reborn}");
     }
 
     /// The game's damage model: the mechanism's interval runs out with the crew out of action, but

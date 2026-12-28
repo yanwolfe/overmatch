@@ -1123,16 +1123,19 @@ pub struct FireShell {
     /// Whether this round has a tracer visual; flight and collision are unaffected.
     pub tracer: bool,
     pub shot_origin: FireShellOrigin,
-    /// Free-flight ticks to apply at spawn for a reconstructed remote shell.
-    pub catch_up_ticks: u32,
+    /// When in its step the round left the muzzle, which `birth` and `origin` place at that moment.
+    /// The authority flies it from the step's start; a client draws all of its flight this much later.
+    pub into_step: crate::sim_tick::StepPart,
+    /// How long ago the round left (s), on the clock of whoever shows it: 0 for a local shell.
+    pub ago_s: f32,
     /// Network identity; `None` for a shell fired where no shot clock runs.
     pub shot: Option<ShotId>,
 }
 
 impl FireShell {
     /// The game's damage model: physical `birth` and visual muzzle `origin` are shot facts.
-    /// Maps `round` data to a locally authored shell at its own muzzle speed, with no catch-up.
-    /// A reconstructed shell overrides the origin kind and catch-up after supplying both facts.
+    /// Maps `round` data to a locally authored shell at its own muzzle speed, leaving now, as the
+    /// step starts; a shot of which that is not so says when it left.
     #[expect(
         clippy::too_many_arguments,
         reason = "the shot states both physical birth and visual muzzle"
@@ -1169,7 +1172,8 @@ impl FireShell {
             tracer,
             shooter,
             shot_origin: FireShellOrigin::Local,
-            catch_up_ticks: 0,
+            into_step: default(),
+            ago_s: 0.0,
             shot,
         }
     }
@@ -1692,17 +1696,9 @@ pub struct SpallMarks {
     pub burst: Option<BurstField>,
 }
 
-/// Catch-up age beyond which muzzle effects and fire audio are suppressed; authority dose is
+/// Age (s) beyond which a shot's muzzle effects and fire audio are suppressed; authority dose is
 /// unaffected.
-pub(crate) const STALE_FIRE_TICKS: u32 = match crate::sim_tick::TickSpan::from_duration(
-    authored_constants::STALE_FIRE_DURATION,
-    crate::sim_tick::SIM_STEP.timestep,
-) {
-    Ok(span) => span.raw(),
-    Err(_) => panic!(
-        "assets/vfx/fire_cues.ron: stale_fire_s exceeds the signed tick horizon; reduce the duration"
-    ),
-};
+pub(crate) const STALE_FIRE_S: f32 = authored_constants::STALE_FIRE_DURATION.as_secs_f32();
 
 /// This round carries a tracer — a fact of the BELT it came out of ([`FireShell::tracer`]), and so a
 /// simulation fact: it says what the round IS, not that anything is drawn. Flight and collision are
@@ -1952,21 +1948,17 @@ fn on_fire_shell(
     mut commands: Commands,
 ) {
     let now = shot_clock.as_deref().map_or(0, |clock| clock.0.raw());
-    assert!(
-        fire.catch_up_ticks <= MAX_COSMETIC_CATCH_UP_TICKS,
-        "a FireShell {} ticks late: `net::client::policy::LateRound` holds a late round within the \
-         {MAX_COSMETIC_CATCH_UP_TICKS} one shot may cost, and a local one is never late",
-        fire.catch_up_ticks
-    );
     let drag = fire.drag_k;
     let dt = fixed_time.timestep().as_secs_f32();
-    let (position, velocity, points) = fast_forward_shell(
-        fire.birth,
-        fire.direction * fire.speed,
-        drag,
-        dt,
-        fire.catch_up_ticks,
+    let flown = (fire.ago_s / dt) as u32;
+    assert!(
+        fire.ago_s >= 0.0 && flown <= MAX_COSMETIC_CATCH_UP_TICKS,
+        "a FireShell {} s late: `net::client::policy::LateRound` holds a late round within the \
+         {MAX_COSMETIC_CATCH_UP_TICKS} steps one shot may cost, and a local one is never late",
+        fire.ago_s
     );
+    let (position, velocity, points) =
+        fast_forward_shell(fire.birth, fire.direction * fire.speed, drag, dt, flown);
 
     // Travel direction after any catch-up (gravity/drag bend it); fall back to the bore for a
     // degenerate zero velocity so a spent-to-rest catch-up never trips `Dir3`.
@@ -2009,7 +2001,8 @@ fn on_fire_shell(
             replica: replica.is_some().then(|| {
                 path::Replica::born(
                     fire.shot
-                        .map_or(now.wrapping_sub(fire.catch_up_ticks), |shot| shot.fire_tick),
+                        .map_or(now.wrapping_sub(flown), |shot| shot.fire_tick),
+                    fire.into_step,
                     fire.birth,
                     fire.direction * fire.speed,
                 )
@@ -2053,7 +2046,7 @@ fn on_fire_shell(
     }
 
     // Lifecycle trace attribution is explicit: a received `FireEvent` can legitimately reconstruct
-    // at the same tick (`catch_up_ticks == 0`), so timing cannot distinguish it from local fire.
+    // as it leaves (`ago_s == 0`), so timing cannot distinguish it from local fire.
     if let Some(shot) = fire.shot {
         let src = match fire.shot_origin {
             FireShellOrigin::Reconstructed => "obs",
@@ -2065,7 +2058,7 @@ fn on_fire_shell(
             "spawn",
             now,
             shot,
-            || json!({ "src": src, "cu": fire.catch_up_ticks }),
+            || json!({ "src": src, "ago_s": fire.ago_s }),
         );
     }
 }
@@ -5562,7 +5555,7 @@ pub(crate) mod march_tests {
     /// Raise an unkeyed catch-up shell and return its fallback impacts.
     fn fire_shell_catch_up(
         app: &mut App,
-        catch_up_ticks: u32,
+        ago_s: f32,
         preset: crate::rounds::ImpactPreset,
     ) -> Vec<Captured> {
         app.add_observer(on_fire_shell);
@@ -5591,7 +5584,8 @@ pub(crate) mod march_tests {
             shooter: None,
             tracer: true,
             shot_origin: FireShellOrigin::Local,
-            catch_up_ticks,
+            into_step: default(),
+            ago_s,
             shot: None,
         });
         app.world_mut().flush();
@@ -5607,7 +5601,7 @@ pub(crate) mod march_tests {
         for preset in [ImpactPreset::Compact, ImpactPreset::Layered] {
             let style = ImpactStyle::of(preset, FIXTURE_88.mass, 800.0);
             let mut app = world_with_plate(Vec3::new(3.0, 3.0, 0.05), Vec3::new(0.0, 2.0, 0.0));
-            fire_shell_catch_up(&mut app, 0, preset);
+            fire_shell_catch_up(&mut app, 0.0, preset);
             for _ in 0..8 {
                 app.update();
             }
@@ -5667,7 +5661,8 @@ pub(crate) mod march_tests {
             }),
             tracer: true,
             shot_origin: FireShellOrigin::Local,
-            catch_up_ticks: 0,
+            into_step: default(),
+            ago_s: 0.0,
             shot: Some(shot),
         });
         app.world_mut().flush();
@@ -5717,7 +5712,8 @@ pub(crate) mod march_tests {
             shooter: None,
             tracer: true,
             shot_origin: FireShellOrigin::Local,
-            catch_up_ticks: 0,
+            into_step: default(),
+            ago_s: 0.0,
             shot: None,
         });
         app.world_mut().flush();
@@ -5752,12 +5748,12 @@ pub(crate) mod march_tests {
     /// A round later than its work bound stops the game before a step of it is flown. The client's
     /// frame relies on the bound: nothing after this gate limits how far one shot is marched.
     #[test]
-    #[should_panic(expected = "ticks late")]
+    #[should_panic(expected = "s late")]
     fn a_fire_shell_beyond_its_work_bound_is_a_bug() {
         let mut app = world_with_plate(Vec3::new(3.0, 3.0, 0.05), Vec3::new(0.0, 2.0, 0.0));
         fire_shell_catch_up(
             &mut app,
-            MAX_COSMETIC_CATCH_UP_TICKS + 1,
+            (MAX_COSMETIC_CATCH_UP_TICKS + 1) as f32 * crate::sim_tick::SIM_STEP.dt(),
             crate::rounds::ImpactPreset::Layered,
         );
     }

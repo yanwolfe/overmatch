@@ -3202,7 +3202,8 @@ fn shipped_terrain_does_not_hide_armour_from_a_round() {
         }),
         tracer: false,
         shot_origin: FireShellOrigin::Local,
-        catch_up_ticks: 0,
+        into_step: default(),
+        ago_s: 0.0,
         shot: None,
     });
     // Generous: the round covers the ~17 m gap inside one simulation tick, and the interior march and

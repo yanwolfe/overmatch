@@ -30,6 +30,7 @@ use crate::ballistics::{
     Shot, ShotSource,
 };
 use crate::damage::VolumeOf;
+use crate::sim_tick::StepPart;
 use crate::tank::{Muzzle, TankRoot, TankServos, Weapon, WeaponGate, WeaponIndex, WeaponRound};
 use crate::{ClientReplica, CombatantId, Layer, ShotId};
 
@@ -83,6 +84,15 @@ const CANNON_ROUND: u8 = 0;
 /// The MG fixture's index in [`FIXTURE_ROUNDS`].
 const MG_ROUND: u8 = 1;
 
+/// Fixture: when in its step a scripted shot leaves, half-way for every other step's.
+fn moment_of(shot: ShotId) -> StepPart {
+    if shot.fire_tick.is_multiple_of(2) {
+        StepPart::HALF
+    } else {
+        default()
+    }
+}
+
 /// A scripted authority shell firing `source`'s fixture round from its weapon slot.
 fn scripted_shell(
     mechanism: crate::spec::FireMechanism,
@@ -112,7 +122,8 @@ fn scripted_shell(
         tracer: true,
         shot_origin: FireShellOrigin::Local,
         shooter: Some(source),
-        catch_up_ticks: 0,
+        into_step: moment_of(shot),
+        ago_s: 0.0,
         shot: Some(shot),
     }
 }
@@ -154,13 +165,8 @@ fn arm_fixture_weapons(add: On<Add<NetTank>>, mut commands: Commands) {
         ));
     }
 }
-/// Fixture: thirty tanks with two 750-round-a-minute guns each fire 23.4 rounds a tick (DERIVED).
-const SUSTAINED_ROUNDS_PER_TICK: usize = 24;
 /// Fixture: one second of sustained traffic.
 const SUSTAINED_STREAM_TICKS: u32 = crate::sim_tick::seconds(1);
-/// Fixture: the stream tick a cannon also fires on, one whose machine guns leave its slot free: a
-/// slot fires once a tick.
-const SUSTAINED_CANNON_TICK: u32 = 31;
 /// Fixture: one second for repair and ACK settlement, and for a second copy of a round to show.
 const SETTLEMENT_STEPS: u32 = crate::sim_tick::seconds(1);
 
@@ -498,10 +504,11 @@ fn fire_sustained_stream(
     }
     let stream_tick = stream.ticks_emitted;
     stream.ticks_emitted += 1;
-    let first_slot = (stream_tick as usize * SUSTAINED_ROUNDS_PER_TICK)
-        % (VOLLEY_COMBATANTS as usize * VOLLEY_WEAPONS as usize);
-    for offset in 0..SUSTAINED_ROUNDS_PER_TICK {
-        let slot = (first_slot + offset) % (VOLLEY_COMBATANTS as usize * VOLLEY_WEAPONS as usize);
+    let guns = VOLLEY_COMBATANTS as usize * VOLLEY_WEAPONS as usize;
+    let interval = crate::guns::GunRegistry::fastest_cyclic().secs();
+    let rounds = (guns as f32 * crate::sim_tick::SIM_STEP.dt() / interval).ceil() as usize;
+    let slots = |stream_tick| (0..rounds).map(move |k| (stream_tick as usize * rounds + k) % guns);
+    for slot in slots(stream_tick) {
         let root_index = slot / VOLLEY_WEAPONS as usize;
         let weapon = (slot % VOLLEY_WEAPONS as usize) as u8;
         commands.trigger(scripted_shell(
@@ -519,13 +526,13 @@ fn fire_sustained_stream(
         ));
     }
 
-    if stream_tick != SUSTAINED_CANNON_TICK {
+    // A slot fires once a tick: the cannon takes the first tick past the middle that leaves its own free.
+    if stream.cannon.is_some()
+        || stream_tick < SUSTAINED_STREAM_TICKS / 2
+        || slots(stream_tick).any(|slot| slot == 0)
+    {
         return;
     }
-    assert!(
-        !(first_slot..first_slot + SUSTAINED_ROUNDS_PER_TICK).contains(&0),
-        "fixture: the cannon's slot must be free on its tick"
-    );
     let cannon = ShotId {
         combatant: SHOOTER_COMBATANT,
         weapon: 0,
@@ -554,7 +561,7 @@ fn collect_server_shots(stamped: Query<&Shot, Added<Shot>>, mut shots: ResMut<Se
     }
 }
 
-/// Every ricochet the authority sanctioned (and therefore put on the wire as a a public flight outcome).
+/// Every ricochet the authority sanctioned (and therefore put on the wire as a public flight outcome).
 #[derive(Resource, Default)]
 struct ServerBounces(Vec<(ShotId, u32)>);
 
@@ -578,11 +585,12 @@ fn collect_server_damage(damage: On<ShellDamage>, mut confirmed: ResMut<ServerDa
 /// `FireShell` trigger `receive_fire_events` raises, which is the client's shell-spawn seam
 /// (`on_fire_shell` spawns exactly one shell per trigger, so this counts shells).
 #[derive(Resource, Default)]
-struct ClientShells(Vec<(ShotId, u32)>);
+struct ClientShells(Vec<ShotId>);
 
 fn collect_client_shells(fire: On<FireShell>, mut shells: ResMut<ClientShells>) {
     if let Some(shot) = fire.shot {
-        shells.0.push((shot, fire.catch_up_ticks));
+        assert_eq!(fire.into_step, moment_of(shot), "a round keeps its moment");
+        shells.0.push(shot);
     }
 }
 
@@ -962,7 +970,7 @@ fn stream_drawn(server: &App, client: &App) -> bool {
 fn assert_each_round_drawn_once(role: &str, server: &App, client: &App) {
     let fired = &server.world().resource::<ServerShots>().0;
     let mut drawn = std::collections::HashMap::<ShotId, usize>::new();
-    for (shot, _) in &client.world().resource::<ClientShells>().0 {
+    for shot in &client.world().resource::<ClientShells>().0 {
         *drawn.entry(*shot).or_default() += 1;
     }
     let never: Vec<_> = (fired.iter())
@@ -1229,21 +1237,12 @@ fn every_shot_spawns_exactly_one_shell_under_ten_percent_loss() {
     let observed_catch_up_holds: Vec<_> = observer_catch_up_holds
         .iter()
         .copied()
-        .filter(|held| observer_spawned.iter().any(|(shot, _)| shot == held))
+        .filter(|held| observer_spawned.contains(held))
         .collect();
     assert!(
         observed_catch_up_holds.is_empty(),
         "hidden keyed armor hold(s) under a steady delay — a presentation site is aging shells \
          on the arrival clock again: {observed_catch_up_holds:?}"
-    );
-    let max_spawn_age = observer_spawned
-        .iter()
-        .map(|(_, catch_up)| *catch_up)
-        .max()
-        .unwrap_or(0);
-    println!(
-        "MEASURED delayed-observer spawn ages: {} shells, max catch_up {max_spawn_age} tick(s)",
-        observer_spawned.len(),
     );
 
     // DISCRETE DAMAGE CONFIRMATION: every authority-side damaging shot produces exactly one marker

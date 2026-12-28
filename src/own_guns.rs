@@ -137,10 +137,10 @@ impl<'a> Belt<'a> {
                 // A change begins the tick after the last shot, well inside the gun's cycle.
                 waits: gate.rounds == 0
                     && spare > 0
-                    && now.has_reached(gate.cycled)
+                    && now.has_reached(gate.cycled.tick)
                     && !matches!(gate.change, Some(CrewWork::Running { .. })),
                 can_fire,
-                firing: gate.rounds < unit && !now.has_reached(gate.cycled.after(cyclic)),
+                firing: gate.rounds < unit && !now.has_reached(gate.cycled.after(cyclic).tick),
             }),
             (WeaponGateState::Shells(_), FireCycle::Single(_)) => None,
             _ => panic!("{OF_ITS_CYCLE}"),

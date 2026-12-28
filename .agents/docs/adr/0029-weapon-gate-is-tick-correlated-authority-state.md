@@ -3,9 +3,10 @@
 > **Status: accepted; shipped in declared `PROTOCOL_REV = 17`, two parts superseded since.** The
 > owner-prediction half by [[0037-one-authoritative-timeline-and-view-overlays]] (2026-08-15): only
 > the server fires, and the client reads its copy at its clock. What the gate holds by
-> `src/tank/loading.rs` (`design/loading.md`): a gun's shells or a belt, the spare belts all of a
-> tank's guns share, and the crew's work as what was left of it at one tick and its rate, so no
-> deadline is stored. That the gate is one
+> `src/tank/loading.rs` (`design/loading.md`): a gun's shells or a belt, the moment a belt-fed gun is
+> ready again, finer than a tick so that it keeps its sheet's rate, the spare belts all of a tank's
+> guns share, and the crew's work as what was left of it at one tick and its rate, so no deadline is
+> stored. That the gate is one
 > owner-private value whose arrival never writes live sim stands.
 
 The complete decision that permits a weapon to fire is one root-resident `WeaponGate`, replicated
@@ -77,11 +78,10 @@ do not receive ammunition or readiness facts.
 
 ## Quantization and hashing
 
-Authored seconds convert once per shot to `ceil(duration / fixed_tick)` integer ticks. This never
-fires early and removes a per-tick-changing float, at the accepted cost that authored RPM lands in a
-tick-divisor bucket. For the Tiger MG, authored 750 rpm is DERIVED 5.12 ticks at the declared 64 Hz,
-therefore the 6-tick bucket and DERIVED 640 rpm effective cadence. Belt swaps and single reloads use
-the same ceiling rule.
+Belt swaps and single reloads convert once from authored seconds to `ceil(duration / fixed_tick)`
+integer ticks: never early, and no float that changes every tick. A belt's cyclic interval is kept in
+2^16ths of a tick (`StepInterval`), and the gate holds the moment the mechanism comes round
+(`SimMoment`), so a long burst fires at the authored rate.
 
 The gate joins the existing `hrld` state-hash stream. Its fixed field order is: gate-present bit;
 weapon count; then per name-sorted slot, deadline-present bit, optional `ready_tick`, pause-present

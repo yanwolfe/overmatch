@@ -150,7 +150,7 @@ The owner's condition for building this: "simpler and about as cheap to simulate
 | The fire's bytes, 8 / 30 (kB/s) | 149 / 489 | 136 / 444 | 153 / 463 |
 
 1. **The announcement meets the condition.** At the same rate the step costs what it did or slightly less, the fire's bytes fall by about a tenth, the client's intake by about a quarter, and some 1,400 lines go.
-2. **The rate does not come free.** 850 a minute costs 0.5 ms a step with 8 tanks firing and 2.3 to 3.0 ms with all 30, more than the spread. It is the price of about a quarter more rounds in flight: the new code at 640 costs what today's does. On the slower machine a match with all 30 firing falls behind its clock already today, and further at 850.
+2. **The rate does not come free.** 850 a minute costs 0.5 ms a step with 8 tanks firing and 2.3 to 3.0 ms with all 30, more than the spread. It is the price of about a quarter more rounds in flight: the new code at 640 costs what today's does. So the sheet holds 640 as a stand-in, and the gun gets its 850 when a round costs the server less. On the slower machine a match with all 30 firing falls behind its clock already today, and further at 850.
 3. **Start and stop would not save it.** The server flies every round in every design. It would save the announcements only: 7 kB/s with 8 tanks firing at 640 a minute, 9 at 850; 25 and 32 with all 30 (DERIVED, 50 and 53 B a round).
 4. **Section 2 is wrong about the rest.** The fire's bytes that are not announcements come to 0.8 to 1 kB a round (DERIVED from the table), not the 103 to 169 B of one path. What they consist of is not measured.
 

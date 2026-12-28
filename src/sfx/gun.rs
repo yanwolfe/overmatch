@@ -17,11 +17,10 @@ use super::ear::{Struck, peak_db};
 use super::graph::{Layer, around, dulled, own, placed, starting_at};
 use super::hill::Hill;
 use super::mix::{GunMix, Piece, mix};
-use crate::ballistics::{FireShell, Projectile, STALE_FIRE_TICKS, ShotSource};
+use crate::ballistics::{FireShell, Projectile, STALE_FIRE_S, ShotSource};
 use crate::flow::{Flow, FlowScoped};
 use crate::kind::Kind;
 use crate::sight::SightMode;
-use crate::sim_tick::SIM_STEP;
 use crate::spec::FireMechanism;
 use crate::tank::{Controlled, Muzzle, TankRoot, Weapon, WeaponIndex, controlled_one};
 use crate::terrain_grid::HeightGrid;
@@ -229,7 +228,7 @@ fn on_shot(
     mut hands: Hands,
 ) {
     // News this old brings no flash either: its sound would be a second gun.
-    if fire.mechanism == FireMechanism::Automatic || fire.catch_up_ticks > STALE_FIRE_TICKS {
+    if fire.mechanism == FireMechanism::Automatic || fire.ago_s > STALE_FIRE_S {
         return;
     }
     let law = &mix().gun;
@@ -250,8 +249,7 @@ fn on_shot(
     };
     let Some(source) = by_player else {
         let distance_m = fire.origin.distance(player.ears());
-        let told_after_s = fire.catch_up_ticks as f32 * SIM_STEP.dt();
-        let arrives_s = (distance_m / law.sound_speed_mps.0.0 - told_after_s).max(0.0);
+        let arrives_s = (distance_m / law.sound_speed_mps.0.0 - fire.ago_s).max(0.0);
         let hill = Hill::between(&ground, fire.origin, player.ears());
         for mut voice in report {
             voice.after_s += arrives_s;
@@ -473,15 +471,16 @@ mod tests {
     fn a_shot_is_heard_from_its_muzzle_or_not_at_all() {
         let heard = |own, origin, late| {
             let mut studio = Studio::sounding(100);
-            fire(&mut studio, own, origin, |shot| shot.catch_up_ticks = late);
+            fire(&mut studio, own, origin, |shot| shot.ago_s = late);
             peaks(&studio.roll(0.5))
         };
-        let [near, far] = heard(false, Vec3::NEG_X * 30.0, 0);
+        let [near, far] = heard(false, Vec3::NEG_X * 30.0, 0.0);
         assert!(near > far && far > 0.0, "at the left: {near}, {far}");
-        let [far, near] = heard(false, Vec3::X * 30.0, 0);
+        let [far, near] = heard(false, Vec3::X * 30.0, 0.0);
         assert!(near > far && far > 0.0, "at the right: {far}, {near}");
         for own in [false, true] {
-            assert_eq!(heard(own, Vec3::X * 30.0, STALE_FIRE_TICKS + 1), [0.0; 2]);
+            let late = STALE_FIRE_S.next_up();
+            assert_eq!(heard(own, Vec3::X * 30.0, late), [0.0; 2]);
         }
     }
 
@@ -491,12 +490,12 @@ mod tests {
     #[test]
     fn a_far_gun_is_heard_when_its_sound_arrives() {
         let sound = mix().gun.sound_speed_mps.0.0;
-        // Fixture: a second away, told of 4 ticks late.
-        let late = 4;
-        let left_s = 1.0 - f32::from(late as u16) * SIM_STEP.dt();
+        // Fixture: a second away, told of an eighth of a second late.
+        let late = 0.125;
+        let left_s = 1.0 - late;
         let mut studio = Studio::sounding(100);
         fire(&mut studio, false, Vec3::NEG_Z * sound, |shot| {
-            shot.catch_up_ticks = late;
+            shot.ago_s = late;
         });
         assert_eq!(peak(&studio.roll(left_s - 0.05)), 0.0);
         assert!(peak(&studio.roll(0.15)) > 0.0);

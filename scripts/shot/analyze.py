@@ -192,8 +192,8 @@ def analyze(cmeta: dict, crows: list[dict], smeta: dict, srows: list[dict]) -> d
         if client[k].get("fire_rx") and not client[k].get("spawn") and not client[k].get("end")
     ]
 
-    # Receive age is view tick minus authority fire tick; no epoch means no age yet.
-    fire_cu = [r["cu"] for r in crows if r["k"] == "fire_rx" and r.get("cu") is not None]
+    # Receive age (s) is the view cursor minus the round's moment; no epoch means no age yet.
+    fire_ago_s = [r["ago_s"] for r in crows if r["k"] == "fire_rx" and r.get("ago_s") is not None]
 
     # The game's damage model, game state only: positive means presentation was already past
     # the damage tick at receipt; negative means confirmation arrived ahead of that view crossing.
@@ -291,7 +291,7 @@ def analyze(cmeta: dict, crows: list[dict], smeta: dict, srows: list[dict]) -> d
         "lost": len(lost),
         "multi_spawn": len(multi_spawn),
         "no_spawn": len(no_spawn),
-        "fire_cu": fire_cu,
+        "fire_ago_s": fire_ago_s,
         "dmg_lead": dmg_lead,
         "transport": transport,
         "sends_seen": sum(1 for r in srows if r["k"] == "send"),

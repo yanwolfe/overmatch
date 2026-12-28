@@ -102,6 +102,7 @@ fn queue_fire(
         round: source.round,
         fuze_mode: fire.fuze_mode,
         fire_tick: Tick(shot.fire_tick),
+        into_step: fire.into_step,
     };
     crate::shot_trace::record(&mut shot_trace, "fire", clock.0.raw(), shot, || {
         json!({

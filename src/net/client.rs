@@ -30,6 +30,7 @@ use crate::ballistics::{
 use crate::command::{DeviceCommand, TankCommand};
 use crate::garage::{Garage, NotFielded};
 use crate::run_window::RunWindow;
+use crate::sim_tick::StepPart;
 use crate::state::{AppState, GameplaySet};
 use crate::tank::{
     Controlled as GameControlled, Muzzle, Rig, TankRoot, TankSim, Weapon, WeaponIndex,
@@ -1528,8 +1529,8 @@ impl PendingFireEvents {
 }
 
 /// Validated fire announcements awaiting the interpolation cursor (`net::cursor_queue`): each
-/// releases when the cursor crosses its `fire_tick`, so the bang/flash/kick lands as the stream
-/// draws the shooter's hull at the pose it fired from. Wire validation stays at arrival; shooter
+/// releases when the cursor crosses the moment it left, so the bang/flash/kick lands as the stream
+/// draws the shooter's hull at the pose the round left from. Wire validation stays at arrival; shooter
 /// resolution happens at release, where [`PendingFireEvents`] owns the missing-replica case.
 #[derive(Resource)]
 pub(super) struct HeldFireEvents(CursorQueue<ReceivedFire>);
@@ -1624,7 +1625,7 @@ pub(super) struct FireLedgers<'w> {
 ///
 /// New fires are validated and held for the interpolation cursor ([`HeldFireEvents`]); the release
 /// pass in this same drain spawns each one's cosmetic shell and enqueues its recoil when the cursor
-/// crosses the fire tick (immediately, for an event the cursor already passed). Paths enter the
+/// crosses the moment it left (immediately, for an event the cursor already passed). Paths enter the
 /// validated buffer at arrival and sample the same fractional cursor in `ballistics::path`. Damage confirmation is owner-private and handled by
 /// [`receive_damage_confirms`].
 ///
@@ -1713,13 +1714,13 @@ fn consume_fire_event(
 ) {
     let shot = event.shot_id();
     let now = cursor.map(|(tick, _)| tick);
-    let age = now.map(|now| fire_catch_up_ticks(event.fire_tick, now));
+    let age = cursor.map(|cursor| fired_ago_s((event.fire_tick, event.into_step), cursor));
     crate::shot_trace::record(
         shot_trace,
         "fire_rx",
         now.map(|t| t.0),
         shot,
-        || json!({ "cu": age.flatten(), "itick": cursor_itick(cursor) }),
+        || json!({ "ago_s": age.flatten(), "itick": cursor_itick(cursor) }),
     );
     let fire = match ReceivedFire::parse(event) {
         Ok(fire) => fire,
@@ -1730,7 +1731,8 @@ fn consume_fire_event(
         undrawn.count("stale_fire", now, shot, shot_trace);
         return;
     }
-    if let Some((_, evicted)) = held.0.hold(fire.event.fire_tick, fire) {
+    let left = (fire.event.fire_tick, fire.event.into_step);
+    if let Some(evicted) = held.0.hold(left, fire) {
         undrawn.count("held_capacity", now, evicted.shot_id(), shot_trace);
     }
 }
@@ -1843,7 +1845,7 @@ fn release_due_fire_events(
     commands: &mut Commands,
 ) {
     let (now, overstep) = cursor;
-    for (_, fire) in held.0.release(now, overstep) {
+    for fire in held.0.release(now, overstep) {
         match shooters.resolve(&fire.event) {
             FireBinding::Bound(weapon) => spawn_reconstructed_fire(
                 &fire,
@@ -1897,61 +1899,9 @@ fn resolve_pending_fire_events(
     }
 }
 
-/// One released shot's wire/state facts — everything presentation needs except its age, which is
-/// the seam's to measure.
-#[derive(Clone, Copy)]
-struct ReleasedShot {
-    birth: Vec3,
-    origin: Vec3,
-    direction: Dir3,
-    /// The fired round, bound from the shooter's weapon data.
-    round: crate::rounds::Round,
-    tracer: bool,
-    mechanism: crate::spec::FireMechanism,
-    shooter: ShotSource,
-    shot: crate::ShotId,
-}
-
-/// The game's damage-model presentation: one announced round, muzzle dressing and recoil kick.
-/// Age is measured on the releasing cursor, not the leading local timeline, so a crossing release
-/// starts at the muzzle. `None` names a release older than the policy's `late_round_s`; the caller
-/// records its omission.
-fn present_released_shot(
-    released_tick: Tick,
-    cursor_tick: Tick,
-    shot: ReleasedShot,
-    recoil: &mut PendingRecoilKicks,
-    commands: &mut Commands,
-) -> Option<u32> {
-    let catch_up_ticks = fire_catch_up_ticks(released_tick, cursor_tick)?;
-    present_shot_at_age(catch_up_ticks, shot, recoil, commands);
-    Some(catch_up_ticks)
-}
-
-/// The game's damage-model presentation: one shell and one barrel kick per released server fact.
-fn present_shot_at_age(
-    catch_up_ticks: u32,
-    shot: ReleasedShot,
-    recoil: &mut PendingRecoilKicks,
-    commands: &mut Commands,
-) {
-    commands.trigger(FireShell {
-        shot_origin: FireShellOrigin::Reconstructed,
-        catch_up_ticks,
-        ..FireShell::of_round(
-            &shot.round,
-            shot.birth,
-            shot.origin,
-            shot.direction,
-            shot.mechanism,
-            shot.tracer,
-            Some(shot.shooter),
-            Some(shot.shot),
-        )
-    });
-    recoil.push(shot.shooter.tank, shot.shooter.weapon);
-}
-
+/// The game's damage-model presentation: one shell, muzzle dressing and barrel kick per released
+/// server fact, at its age on the releasing cursor, not the leading local timeline, so a crossing
+/// release starts at the muzzle.
 fn spawn_reconstructed_fire(
     fire: &ReceivedFire,
     weapon: &BoundWeapon,
@@ -1964,32 +1914,37 @@ fn spawn_reconstructed_fire(
     let event = &fire.event;
     let shot = event.shot_id();
     let (now, _) = cursor;
-    let facts = ReleasedShot {
-        birth: event.birth,
-        origin: event.origin,
-        direction: fire.direction,
-        round: *weapon.round,
-        tracer: event.tracer,
-        mechanism: weapon.mechanism,
-        shooter: ShotSource {
-            tank: weapon.tank,
-            weapon: event.weapon as usize,
-            round: event.round,
-        },
-        shot,
-    };
-    let Some(catch_up_ticks) =
-        present_released_shot(event.fire_tick, now, facts, pending_recoil, commands)
-    else {
+    let Some(ago_s) = fired_ago_s((event.fire_tick, event.into_step), cursor) else {
         undrawn.count("stale_release", Some(now), shot, shot_trace);
         return;
     };
+    let source = ShotSource {
+        tank: weapon.tank,
+        weapon: event.weapon as usize,
+        round: event.round,
+    };
+    commands.trigger(FireShell {
+        shot_origin: FireShellOrigin::Reconstructed,
+        into_step: event.into_step,
+        ago_s,
+        ..FireShell::of_round(
+            &weapon.round,
+            event.birth,
+            event.origin,
+            fire.direction,
+            weapon.mechanism,
+            event.tracer,
+            Some(source),
+            Some(shot),
+        )
+    });
+    pending_recoil.push(source.tank, source.weapon);
     crate::shot_trace::record(
         shot_trace,
         "present",
         now.0,
         shot,
-        || json!({ "itick": cursor_itick(Some(cursor)), "cu": catch_up_ticks }),
+        || json!({ "itick": cursor_itick(Some(cursor)), "ago_s": ago_s }),
     );
 }
 
@@ -2066,20 +2021,15 @@ fn age_sanctioned_shots(
     }
 }
 
-/// The game's damage model: whole-tick age bound for late server facts at the view cursor.
-/// `None` refuses an expired cosmetic; `Some(0)` admits a fact still ahead of presentation.
+/// The game's damage model: how long before the view cursor a round left (s), 0 for one still ahead
+/// of it. `None` for one older than the policy's `late_round_s`: too old to draw.
 ///
-/// Lightyear's monotonic u32 `Tick` difference saturates to i32, so outside-input extremes stay
-/// bounded; network publication refuses timeline exhaustion rather than privately wrapping.
-/// Ahead-of-cursor fire ticks yield zero; elapsed ticks through the policy's `late_round_s`
-/// fast-forward (normal case DERIVED approximately 10); older ticks refuse without a catch-up loop.
-fn fire_catch_up_ticks(fire: Tick, now: Tick) -> Option<u32> {
-    let elapsed = now - fire;
-    if elapsed < 0 {
-        return Some(0);
-    }
-    let elapsed = elapsed as u32;
-    (elapsed <= client_policy().late_round_s.0.ticks()).then_some(elapsed)
+/// INVARIANT: lightyear's monotonic u32 `Tick` difference saturates to i32, so no tick off the wire
+/// buys a longer catch-up than the policy's.
+fn fired_ago_s((fired, into): (Tick, StepPart), (now, overstep): (Tick, f64)) -> Option<f32> {
+    let steps = (f64::from(now - fired) + overstep - into.fraction()).max(0.0);
+    (steps <= f64::from(client_policy().late_round_s.0.ticks()))
+        .then(|| (steps * crate::sim_tick::SIM_STEP.dt_f64()) as f32)
 }
 
 /// The game's damage-model presentation: derive barrel kicks from local `Weapon` specs via
@@ -2569,8 +2519,8 @@ mod tests {
         }
     }
 
-    /// Catch-up is 0 for a fire tick at or ahead of now (clock skew or a malicious tick never
-    /// rewinds the shell), the elapsed ticks up to the policy's `late_round_s` inclusive, and
+    /// A round's age is 0 for one at or ahead of the cursor (clock skew or a malicious tick never
+    /// rewinds the shell), the time since up to the policy's `late_round_s` inclusive, and
     /// `None` beyond (a stale or corrupt fire is rejected, never a 10^6-step loop). Tick arithmetic
     /// SATURATES rather than wrapping (lightyear 0.31.0's `Tick` is monotonic), so the extreme pairs
     /// land in the bounded arms — never a ~4-billion-tick catch-up loop. Fires if lightyear
@@ -2578,21 +2528,22 @@ mod tests {
     #[test]
     fn extreme_tick_pairs_saturate_into_the_bounded_arms() {
         let bound = client_policy().late_round_s.0.ticks();
-        for (fire, now, expected) in [
-            (500, 500, Some(0)),
-            (503, 500, Some(0)),
-            (500, 505, Some(5)),
-            (500, 500 + bound, Some(bound)),
-            (500, 500 + bound + 1, None),
-            (0, 1_000_000, None),
-            (u32::MAX, 0, Some(0)),
-            (0, u32::MAX, None),
-            (u32::MAX - 2, 3, Some(0)),
+        for (fire, now, overstep, expected) in [
+            (500, 500, 0.0, Some(0.0)),
+            (500, 500, 0.5, Some(0.5)),
+            (503, 500, 0.5, Some(0.0)),
+            (500, 505, 0.0, Some(5.0)),
+            (500, 500 + bound, 0.0, Some(f64::from(bound))),
+            (500, 500 + bound, 0.5, None),
+            (0, 1_000_000, 0.0, None),
+            (u32::MAX, 0, 0.0, Some(0.0)),
+            (0, u32::MAX, 0.0, None),
+            (u32::MAX - 2, 3, 0.0, Some(0.0)),
         ] {
             assert_eq!(
-                fire_catch_up_ticks(Tick(fire), Tick(now)),
-                expected,
-                "fire tick {fire} at now {now}"
+                fired_ago_s((Tick(fire), default()), (Tick(now), overstep)),
+                expected.map(|steps: f64| (steps * crate::sim_tick::SIM_STEP.dt_f64()) as f32),
+                "fire tick {fire} at {now} and {overstep}"
             );
         }
     }
@@ -2612,7 +2563,7 @@ mod tests {
         app.world_mut()
             .resource_mut::<HeldFireEvents>()
             .0
-            .hold(Tick(1), fire());
+            .hold((Tick(1), default()), fire());
         app.world_mut()
             .resource_mut::<PendingFireEvents>()
             .insert(fire(), Tick(1));
@@ -2698,6 +2649,7 @@ mod tests {
             round: 0,
             fuze_mode: 0,
             fire_tick: Tick(tick),
+            into_step: default(),
         }
     }
 
@@ -3128,20 +3080,17 @@ mod tests {
 
     /// The game's damage-model presentation: fixture burst through production consume/release
     /// gates, observing reconstructed `FireShell` events. DERIVED 384 rpm at 32 Hz (one every
-    /// five ticks), plus sparse shots. Each event must be unique, tracer-enabled and under the
-    /// flash age gate. Age zero gives DERIVED `catch_up · v · Δt = 0 m` muzzle offset, under
-    /// one flight tick (DERIVED 25 m at 800 m/s, 32 Hz). Actual sound/flash/tracer consumers are
-    /// not mounted.
+    /// five ticks), plus sparse shots. Each event must be unique, tracer-enabled and as old as the
+    /// cursor is past it, under the flash age gate. Actual sound/flash/tracer consumers are not
+    /// mounted.
     #[test]
     fn released_burst_presents_every_consumed_round_exactly_once() {
-        use crate::ballistics::STALE_FIRE_TICKS;
-
         #[derive(Resource, Default)]
-        struct Certified(Vec<(u32, bool)>);
+        struct Certified(Vec<(f32, bool)>);
 
         fn certify(fire: On<FireShell>, mut certified: ResMut<Certified>) {
             if fire.shot_origin == FireShellOrigin::Reconstructed {
-                certified.0.push((fire.catch_up_ticks, fire.tracer));
+                certified.0.push((fire.ago_s, fire.tracer));
             }
         }
 
@@ -3177,24 +3126,20 @@ mod tests {
 
         let certified = &world.resource::<Certified>().0;
         let bang = certified.len();
-        let flash = certified
-            .iter()
-            .filter(|(catch_up, _)| *catch_up <= STALE_FIRE_TICKS)
-            .count();
         let tracer = certified.iter().filter(|(_, tracer)| *tracer).count();
-        println!("certification: consumed={consumed} bang={bang} flash={flash} tracer={tracer}",);
         assert_eq!(
-            (bang, flash, tracer),
-            (consumed, consumed, consumed),
-            "every consumed round presents exactly once, under the flash stale gate, tracer lit",
+            (bang, tracer),
+            (consumed, consumed),
+            "every consumed round presents exactly once, tracer lit",
         );
-        for &(catch_up, _) in certified {
+        for &(ago_s, _) in certified {
             assert_eq!(
-                catch_up, 0,
-                "released at the crossing: age < 1 tick, spawn AT the muzzle — never the \
-                 local timeline's arrival lead",
+                ago_s,
+                0.5 * DT,
+                "released at the crossing, never at the local timeline's arrival lead",
             );
         }
+        const { assert!(0.5 * DT < crate::ballistics::STALE_FIRE_S) };
     }
 
     /// A FIRE BINDS ITS ROUND FROM THE RECEIVER'S OWN TANK DATA: the event names the round by its
@@ -3391,45 +3336,32 @@ mod tests {
         }
     }
 
-    /// The game's damage model: a released shot presents the birth and the visual muzzle its fire
-    /// event states, each as itself. The flight starts at the first and the flash stands at the
-    /// second.
+    /// The game's damage model: a released shot presents the birth, the visual muzzle and the moment
+    /// its fire event states, each as itself: the flight starts at the first, the flash stands at the
+    /// second, and the sound counts from the third. Mutant: the age taken from the step's start.
     #[test]
-    fn a_released_shot_keeps_its_birth_and_its_visual_muzzle_apart() {
+    fn a_released_shot_keeps_the_facts_of_its_event() {
         #[derive(Resource, Default)]
-        struct Points(Vec<(Vec3, Vec3)>);
+        struct Shown(Vec<(Vec3, Vec3, StepPart, f32)>);
 
-        let mut world = World::new();
-        world.init_resource::<Points>();
-        world.init_resource::<PendingRecoilKicks>();
-        world.add_observer(|fire: On<FireShell>, mut points: ResMut<Points>| {
-            points.0.push((fire.birth, fire.origin));
+        let mut app = fire_receive_app();
+        app.init_resource::<Shown>();
+        app.add_observer(|fire: On<FireShell>, mut shown: ResMut<Shown>| {
+            let facts = (fire.birth, fire.origin, fire.into_step, fire.ago_s);
+            shown.0.push(facts);
         });
+        let world = app.world_mut();
+        spawn_shooter(world, 7);
         let (birth, muzzle) = (Vec3::new(1.0, 2.0, 8.0), Vec3::new(1.0, 2.0, 3.0));
-        let shot = ReleasedShot {
+        let event = FireEvent {
             birth,
             origin: muzzle,
-            direction: Dir3::NEG_Z,
-            round: crate::tank::WeaponRound::resolve("88mm_AP")
-                .expect("a shipped round")
-                .round,
-            tracer: true,
-            mechanism: crate::spec::FireMechanism::Single,
-            shooter: ShotSource {
-                tank: Entity::PLACEHOLDER,
-                weapon: 0,
-                round: 0,
-            },
-            shot: fire_event(1, 100).shot_id(),
+            into_step: StepPart::HALF,
+            ..fire_event(7, 100)
         };
-        world
-            .run_system_once(
-                move |mut recoil: ResMut<PendingRecoilKicks>, mut commands: Commands| {
-                    present_released_shot(Tick(100), Tick(100), shot, &mut recoil, &mut commands)
-                },
-            )
-            .expect("the seam runs");
-        assert_eq!(world.resource::<Points>().0, [(birth, muzzle)]);
+        consume_and_release(world, event, Some((Tick(101), 0.75)));
+        let shown = &world.resource::<Shown>().0;
+        assert_eq!(shown, &[(birth, muzzle, StepPart::HALF, 1.25 * DT)]);
     }
 }
 

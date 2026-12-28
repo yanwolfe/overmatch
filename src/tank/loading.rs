@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use super::model::Weapon;
 use crate::damage::{CrewAtWork, Part, Requirement};
 use crate::provenance::Sourced;
-use crate::sim_tick::{SimTick, TickSpan};
+use crate::sim_tick::{SimMoment, SimTick, TickSpan};
 use crate::spec::FireCycle;
 
 /// The laws every tank shares, from `assets/shooting.ron`.
@@ -945,12 +945,12 @@ pub struct NextLoad {
     pub fetched: bool,
 }
 
-/// A belt-fed gun: the rounds on it, the tick its mechanism has cycled by, and the change of its
+/// A belt-fed gun: the rounds on it, the moment its mechanism has cycled by, and the change of its
 /// belt.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct BeltGate {
     pub rounds: u32,
-    pub cycled: SimTick,
+    pub cycled: SimMoment,
     pub change: Option<CrewWork>,
 }
 
@@ -1012,7 +1012,7 @@ impl BeltGate {
             (Job::HalfUsedBelt, None)
                 if supplied
                     && self.rounds > 0
-                    && now.has_reached(self.cycled.after(law().quiet)) =>
+                    && now.has_reached(self.cycled.tick.after(law().quiet)) =>
             {
                 begun(crew)
             }
@@ -1065,18 +1065,29 @@ impl WeaponGateState {
             FireCycle::Single(racks) => Self::Shells(ShellSupply::stowed(racks, load)),
             FireCycle::Automatic { unit, .. } => Self::Belt(BeltGate {
                 rounds: *unit,
-                cycled: SimTick::new(0),
+                cycled: SimMoment::start_of(SimTick::new(0)),
                 change: None,
             }),
         }
     }
 
-    /// The round the weapon would fire at `now`, by index into [`Weapon::rounds`]; `None` while it
-    /// has none to fire. Belts are of one round.
-    pub fn chambered(&self, now: SimTick) -> Option<u8> {
-        match self {
+    /// The round the weapon would fire in step `now`, by index into [`Weapon::rounds`], and when it
+    /// would leave; `None` while it has none to fire. Belts are of one round.
+    pub fn chambered(&self, now: SimTick) -> Option<(u8, SimMoment)> {
+        let round = match self {
             Self::Shells(supply) => supply.chambered(),
-            Self::Belt(belt) => (belt.rounds > 0 && now.has_reached(belt.cycled)).then_some(0),
+            Self::Belt(belt) => (belt.rounds > 0 && now.has_reached(belt.cycled.tick)).then_some(0),
+        };
+        round.map(|round| (round, self.leaves(now)))
+    }
+
+    /// When a round fired in step `now` leaves: as the belt's mechanism comes round, if that is in
+    /// this step, else as the step starts. A gun that waited for its trigger thus owes nothing for
+    /// the wait.
+    fn leaves(&self, now: SimTick) -> SimMoment {
+        match self {
+            Self::Belt(belt) if belt.cycled.tick == now => belt.cycled,
+            Self::Belt(_) | Self::Shells(_) => SimMoment::start_of(now),
         }
     }
 
@@ -1119,8 +1130,7 @@ impl WeaponGateState {
                     .expect("a gun fires off a belt with rounds on it, read in the same tick");
                 Self::Belt(BeltGate {
                     rounds,
-                    // At least one tick: one round never fires twice.
-                    cycled: now.after(cyclic.at_least_one()),
+                    cycled: self.leaves(now).after(*cyclic),
                     // A shot breaks off the change of a half-used belt.
                     change: None,
                 })
@@ -1161,7 +1171,7 @@ impl WeaponGateState {
     pub(crate) fn belt_of(rounds: u32) -> Self {
         Self::Belt(BeltGate {
             rounds,
-            cycled: SimTick::new(0),
+            cycled: SimMoment::start_of(SimTick::new(0)),
             change: None,
         })
     }
@@ -1673,7 +1683,7 @@ mod tests {
                 trigger: crate::spec::Trigger::Primary,
             };
             let belts = FireCycle::Automatic {
-                cyclic: TickSpan::of(2),
+                cyclic: crate::sim_tick::StepInterval::steps(2),
                 change: TickSpan::of(CHANGE),
                 unit: UNIT,
                 tracer_every: 0,
