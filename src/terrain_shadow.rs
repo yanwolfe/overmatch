@@ -60,11 +60,16 @@
 use std::time::Instant;
 
 use bevy::asset::RenderAssetUsages;
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{
+    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
+};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat,
+    AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    TextureDimension, TextureFormat,
 };
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 use bevy::tasks::{ParallelSliceMut, TaskPool};
 
@@ -345,21 +350,26 @@ pub(crate) fn the_sun_is_the_only_shadow_caster(
     );
 }
 
-/// A `StandardMaterial` that receives the terrain shadow and is otherwise bevy's own: the hull marks,
-/// under bevy's forward decal. The fragment (`assets/shaders/terrain_shadowed.wesl`) also draws the track
-/// belt, whose extension carries the same two bindings.
+/// A `StandardMaterial` in the terrain shadow and its tank's contact shade, and otherwise bevy's own: the
+/// hull marks, under bevy's forward decal. The fragment (`assets/shaders/terrain_shadowed.wesl`) also
+/// draws the track belt, whose extension carries the same four bindings.
 pub(crate) type TerrainShadowedMaterial = ExtendedMaterial<StandardMaterial, TerrainShadowed>;
 
 /// The fragment that draws a `StandardMaterial` look under the terrain shadow.
 pub(crate) const SHADOWED_STANDARD_SHADER: &str = "shaders/terrain_shadowed.wesl";
 
-/// [`TerrainShadowedMaterial`]'s half: [`TerrainShadow`]'s two bindings.
+/// [`TerrainShadowedMaterial`]'s half: [`TerrainShadow`]'s two bindings and
+/// [`contact_shade`](crate::contact_shade)'s.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub(crate) struct TerrainShadowed {
     #[texture(150, sample_type = "float", filterable = false)]
     pub(crate) terrain_shadow_field: Option<Handle<Image>>,
     #[uniform(151)]
     pub(crate) terrain_shadow: TerrainShadowUniform,
+    #[storage(152, read_only)]
+    pub(crate) contact_table: Handle<ShaderBuffer>,
+    #[texture(153, dimension = "3d")]
+    pub(crate) contact_blocks: Handle<Image>,
 }
 
 impl From<&TerrainShadow> for TerrainShadowed {
@@ -367,6 +377,8 @@ impl From<&TerrainShadow> for TerrainShadowed {
         Self {
             terrain_shadow_field: shadow.field.clone(),
             terrain_shadow: shadow.uniform,
+            contact_table: crate::contact_shade::TABLE,
+            contact_blocks: crate::contact_shade::BLOCKS,
         }
     }
 }
@@ -374,6 +386,19 @@ impl From<&TerrainShadow> for TerrainShadowed {
 impl MaterialExtension for TerrainShadowed {
     fn fragment_shader() -> ShaderRef {
         SHADOWED_STANDARD_SHADER.into()
+    }
+
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        // The fragment, where a pass has one, is shared with what binds no contact shade.
+        if let Some(fragment) = &mut descriptor.fragment {
+            fragment.shader_defs.push("MARK_CONTACT".into());
+        }
+        Ok(())
     }
 }
 

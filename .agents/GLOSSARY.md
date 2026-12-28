@@ -201,6 +201,10 @@ _Avoid_: manifest (the retired global `lod_manifest.json` was one; a certificate
 How much of the sky each spot on and round one year of a tank sees, worked out once by the build with the tank at rest: a 3D picture of three blocks of cells, the hull's, the turret's and the ground's.
 _Avoid_: ambient occlusion map (that is a texture over a surface), contact shade (the look drawn from it)
 
+**Contact shade**:
+What a tank takes of the sky's light from its own nooks and from the ground under and beside it, read from the picture of the open sky (`src/contact_shade.rs`). It dims the sky's light and its reflections, never the sun's.
+_Avoid_: contact shadow (a shadow is the sun's), ambient occlusion (the general technique)
+
 **Sim artifact** (`<id>.sim.glb`):
 The certified view glb's LOD0 triangles, bit for bit and in order, each position stored once, and the material names. Server and client walk this one file. How the view stores its vertices and what its materials look like moves no byte of it.
 _Avoid_: collision mesh, physics glb (its triangles are the view artifact's own, not a second authoring)

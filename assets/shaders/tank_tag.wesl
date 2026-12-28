@@ -14,6 +14,11 @@ struct TankTag {
 // The part rests in the turret node's own frame.
 const FRAME_TURRET: u32 = 1u;
 
+// Whether the part moves with the turret, whatever its rest frame.
+fn rides_turret(tag: TankTag) -> bool {
+    return (tag.frame & 1u) == 1u;
+}
+
 fn tank_tag(instance_index: u32) -> TankTag {
     let bits = get_tag(instance_index);
     return TankTag(bits >> 26u, (bits >> 24u) & 3u, bits & 0x00ffffffu);

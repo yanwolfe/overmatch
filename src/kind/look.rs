@@ -17,10 +17,11 @@ use bevy::gltf::{Gltf, GltfMesh, GltfNode};
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
 
+use super::Kind;
 use super::livery::WornPaint;
-use super::{Kind, stance};
 use crate::assets::{PresentationLoads, required_loaded};
 use crate::battle_mode::Lineup;
+use crate::contact_shade;
 use crate::geometry_lod::Chains;
 use crate::geometry_lod::certificate::{self, Certificate, TrioMember};
 use crate::render_policy::VisualScope;
@@ -91,6 +92,12 @@ impl Look {
 #[require(WornPaint)]
 pub(crate) struct ViewGlb(Kind);
 
+impl ViewGlb {
+    pub(crate) fn kind(&self) -> &Kind {
+        &self.0
+    }
+}
+
 /// Every kind this client can show, each asked for once.
 #[derive(Resource, Default)]
 pub(crate) struct Looks(Vec<Asked>);
@@ -140,6 +147,11 @@ impl Looks {
             .unwrap_or_else(|| panic!("{}: shown, and not asked for at startup", kind.id()))
     }
 
+    /// Every kind asked for, with its tank's certificate.
+    pub(crate) fn certified(&self) -> impl Iterator<Item = (&Kind, &Certificate)> {
+        (self.0.iter()).map(|asked| (&asked.kind, &asked.certificate))
+    }
+
     /// Every look made so far, with the glb it was read from.
     pub(crate) fn made(&self) -> impl Iterator<Item = (&Handle<Gltf>, &Look)> {
         (self.0.iter()).filter_map(|asked| Some((&asked.glb, asked.look.as_ref()?)))
@@ -167,8 +179,7 @@ impl Looks {
 }
 
 impl Asked {
-    /// Check `kind`'s certificate, view glb and picture of the open sky, then ask for the glb and its
-    /// surfaces' maps.
+    /// Check `kind`'s certificate and view glb, then ask for the glb and its surfaces' maps.
     fn new(
         kind: &Kind,
         coats: &Coats,
@@ -178,8 +189,6 @@ impl Asked {
         let (root, tank) = (crate::assets::asset_root(), &kind.id().tank);
         let certificate = certificate::load(&root, tank);
         certificate::verify_member(&certificate, &root, tank, TrioMember::View);
-        let sources = stance::sources(kind, &certificate);
-        certificate::verify_open(&certificate, &root, kind.id(), &sources);
         let file = super::folder_file(tank, TrioMember::View.suffix());
         let document = link_view::view_document(&file);
         link_view::verify_shoes(&document, &file, &kind.sheet().track.shoes);
@@ -197,21 +206,25 @@ impl Asked {
 
 /// Mounted by every composition that shows tanks, offline and online. The server mounts none of it.
 pub(crate) fn plugin(app: &mut App) {
-    app.add_plugins((tank_slot::plugin, tank_surface::plugin))
-        .init_resource::<Looks>()
-        .init_resource::<PresentationLoads>()
-        .add_observer(show_tank)
-        .add_systems(PreStartup, ask_for_the_lineup)
-        .add_systems(
-            Update,
-            make_looks.run_if(|looks: Res<Looks>| !looks.all_made()),
-        )
-        .add_systems(
-            SpawnScene,
-            show_scenes
-                .run_if(any_with_component::<ViewGlb>)
-                .before(SceneSpawnerSystems::WorldInstanceSpawn),
-        );
+    app.add_plugins((
+        tank_slot::plugin,
+        tank_surface::plugin,
+        contact_shade::plugin,
+    ))
+    .init_resource::<Looks>()
+    .init_resource::<PresentationLoads>()
+    .add_observer(show_tank)
+    .add_systems(PreStartup, ask_for_the_lineup)
+    .add_systems(
+        Update,
+        make_looks.run_if(|looks: Res<Looks>| !looks.all_made()),
+    )
+    .add_systems(
+        SpawnScene,
+        show_scenes
+            .run_if(any_with_component::<ViewGlb>)
+            .before(SceneSpawnerSystems::WorldInstanceSpawn),
+    );
 }
 
 /// Ask for every kind the lineup fields.
@@ -311,6 +324,9 @@ fn of_year(file: &WorldAsset, parts: &versions::Parts, types: &AppTypeRegistry) 
     }
     scene
 }
+
+/// Why a tank whose scene has landed has both ([`show_scenes`]).
+pub(crate) const WITH_ITS_SCENE: &str = "a tank takes look and slot with its scene, in one batch";
 
 /// Spawn the scene of every [`ViewGlb`] whose look is made, and put the look and a slot on its root
 /// with it.

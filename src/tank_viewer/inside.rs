@@ -14,6 +14,7 @@ use bevy::pbr::gltf::standard_material_from_gltf_material;
 use bevy::prelude::*;
 use serde::Deserialize;
 
+use super::moving::{Moving, MovingFile};
 use super::stowage::{self, Place, Run};
 use super::{Carried, Drawn, Landed, Opening, Thing, Viewed, When, look, spots};
 use crate::assets::{require_file, required_loaded};
@@ -54,6 +55,7 @@ struct InsideFile {
     /// For each group of the sheet, in the order they fill. The place `nn` of the group `g` is the node
     /// `Place_g_nn`, its X from a shell's base to its nose.
     places: Vec<Vec<Run>>,
+    moving: MovingFile,
 }
 
 /// What a tank's inside is, whatever its year.
@@ -64,6 +66,7 @@ pub(super) struct Inside {
     places: Vec<Place>,
     /// Of `places`, by node.
     at: HashMap<String, usize>,
+    pub(super) moving: Moving,
 }
 
 /// The insides of the lineup's tanks, by folder.
@@ -118,7 +121,7 @@ fn drawn<'a>(document: &'a gltf::Document, lacks: &BTreeSet<String>) -> HashSet<
 }
 
 /// Where the nodes of `document` stand, by name.
-fn places(document: &gltf::Document) -> HashMap<&str, Mat4> {
+pub(super) fn places(document: &gltf::Document) -> HashMap<&str, Mat4> {
     let roots = document.scenes().flat_map(|scene| scene.nodes());
     let mut open: Vec<_> = roots.map(|node| (node, Mat4::IDENTITY)).collect();
     let mut places = HashMap::new();
@@ -249,11 +252,14 @@ impl Inside {
         if let Some(place) = at.keys().find(|place| !nodes.contains(&***place)) {
             refuse(format!("{glb} has no node {place:?}"));
         }
+        let moving = Moving::read(written.moving, &model, &document, &at)
+            .unwrap_or_else(|fault| refuse(fault));
         Self {
             glb,
             replaced: written.replaced,
             places,
             at,
+            moving,
         }
     }
 }
@@ -275,7 +281,7 @@ const COAT: &str = "Inside_Coat";
 
 /// On the root whose inside hangs in it.
 #[derive(Component)]
-struct Hung {
+pub(super) struct Hung {
     /// Each kind of shell, by its place in the sheet's stowage.
     shells: Vec<(Spot, Vec<Dressed>)>,
     /// What [`COAT`] is drawn in.
@@ -347,7 +353,7 @@ fn hang(
         let mut graft = Graft {
             joints,
             spots: spots(kind),
-            at: &insides.of(kind).at,
+            inside: insides.of(kind),
             nodes: &drawing.nodes,
             meshes: &drawing.meshes,
             materials: &drawing.materials,
@@ -400,7 +406,7 @@ struct Graft<'a> {
     /// The tank's own nodes, by name.
     joints: HashMap<String, Entity>,
     spots: HashMap<&'a str, Spot>,
-    at: &'a HashMap<String, usize>,
+    inside: &'a Inside,
     nodes: &'a Assets<GltfNode>,
     meshes: &'a Assets<GltfMesh>,
     materials: &'a Assets<GltfMaterial>,
@@ -421,8 +427,18 @@ impl Graft<'_> {
             );
             commands.spawn(hung).id()
         });
-        if let Some(&place) = self.at.get(&node.name) {
+        if let Some(&place) = self.inside.at.get(&node.name) {
             commands.entity(entity).insert(Room(place));
+        }
+        let moving = &self.inside.moving;
+        if let Some(joint) = moving.joint(&node.name, node.transform) {
+            commands.entity(entity).insert(joint);
+        }
+        for (rider, stands) in moving.rides(&node.name) {
+            // One of another year is not there.
+            if let Some(&rider) = self.joints.get(rider) {
+                commands.entity(rider).insert((*stands, ChildOf(entity)));
+            }
         }
         if node.mesh.is_some() {
             // A node of another year has words there alone, and nothing of it hangs in this one.

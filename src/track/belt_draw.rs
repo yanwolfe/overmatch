@@ -30,9 +30,9 @@
 //!
 //! A page never changes size. A same-size `ShaderBuffer` write lands in the same GPU buffer
 //! (`GpuShaderBuffer::prepare_asset`), so a material's bind group stays valid for the session;
-//! a resized buffer would leave every material bound to the old one, because nothing re-prepares
-//! a material when a buffer it binds changes. A belt that fits no page opens a new page, with its
-//! own material per look. A block is released when its [`BeltDraw`] leaves the belt (despawn, or a
+//! a resized one is made anew, and bevy then rebuilds the bind group of every material that binds
+//! it (`prepare_material_bind_groups`). A belt that fits no page opens a new page, with its own
+//! material per look. A block is released when its [`BeltDraw`] leaves the belt (despawn, or a
 //! new draw replacing it) and handed to the next belt that fits; pages and their materials live
 //! for the session.
 //!
@@ -98,8 +98,10 @@ use bevy::shader::ShaderRef;
 
 use super::link_view::{BeltFrames, TrackShoes, worn_by};
 use super::side::{PerSide, Side};
+use crate::contact_shade;
 use crate::render_policy::VisualScope;
 use crate::tank_cut::{self, Cuts, IsCut, TankCut};
+use crate::tank_slot::Slot;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::warm_up;
 
@@ -119,8 +121,9 @@ const MESH_SHADER: &str = "shaders/track_belt_mesh.wesl";
 const RECORD_BYTES: usize = 16;
 
 /// Records a belt's block starts with, before its spans: the mesh → canonical rotation's three
-/// columns (`xyz`), then the canonical origin in mesh space (`xyz`) and the shoe's lateral centre
-/// in the belt's frame (`w`). `shaders/track_belt.wesl`'s `belt_at` reads them in this order.
+/// columns (`xyz`), the slot of the belt's tank in the first one's `w`, then the canonical origin in
+/// mesh space (`xyz`) and the shoe's lateral centre in the belt's frame (`w`).
+/// `shaders/track_belt.wesl`'s `belt_at` and `belt_slot` read them so.
 const HEADER_RECORDS: u32 = 4;
 /// DERIVED from the table's u32 record addresses, reserving the placement header.
 pub(crate) const MAX_BELT_LINKS: usize = (u32::MAX - HEADER_RECORDS) as usize;
@@ -144,6 +147,11 @@ pub(crate) struct BeltShoes {
     pub(crate) terrain_shadow_field: Option<Handle<Image>>,
     #[uniform(151)]
     pub(crate) terrain_shadow: TerrainShadowUniform,
+    /// What the belt's own tank leaves of the sky's light ([`contact_shade`]).
+    #[storage(152, read_only)]
+    pub(crate) contact_table: Handle<ShaderBuffer>,
+    #[texture(153, dimension = "3d")]
+    pub(crate) contact_blocks: Handle<Image>,
 }
 
 impl MaterialExtension for BeltShoes {
@@ -174,6 +182,10 @@ impl MaterialExtension for BeltShoes {
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         key.bind_group_data.specialize(descriptor);
+        // The fragment, where a pass has one, is shared with what binds no contact shade.
+        if let Some(fragment) = &mut descriptor.fragment {
+            fragment.shader_defs.push("BELT_CONTACT".into());
+        }
         bind_record_attribute(descriptor, layout)
     }
 }
@@ -357,6 +369,8 @@ pub(crate) fn belt_material(
             cut: TankCut::default(),
             terrain_shadow_field: terrain_shadow.field.clone(),
             terrain_shadow: terrain_shadow.uniform,
+            contact_table: contact_shade::TABLE,
+            contact_blocks: contact_shade::BLOCKS,
         },
     }
 }
@@ -374,11 +388,11 @@ fn write_record(bytes: &mut [u8], record: u32, value: Vec4) {
     }
 }
 
-/// `frames`' header written at the start of `block`.
-fn write_header(bytes: &mut [u8], block: &Range<u32>, frames: &BeltFrames) {
+/// `frames`' header, on the tank in `slot`, written at the start of `block`.
+fn write_header(bytes: &mut [u8], block: &Range<u32>, frames: &BeltFrames, slot: &Slot) {
     let (correction, origin) = frames.frame().correction_and_origin();
     let header = [
-        correction.x_axis.extend(0.0),
+        correction.x_axis.extend(slot.index() as f32),
         correction.y_axis.extend(0.0),
         correction.z_axis.extend(0.0),
         origin.extend(frames.lateral_x()),
@@ -720,9 +734,10 @@ pub(crate) struct BeltAssets<'w> {
 }
 
 impl BeltAssets<'_> {
-    /// Everything a belt drawing `frames` on `side` carries, at rung 0: its mesh (built here if no
-    /// belt of its shoes and count has drawn rung 0 yet), its look's shared material, its block of
-    /// the table (`MeshTag` and [`BeltDraw`]) written with its header and spans, and its bounds.
+    /// Everything a belt drawing `frames` on `side` of the tank in `slot` carries, at rung 0: its mesh
+    /// (built here if no belt of its shoes and count has drawn rung 0 yet), its look's shared material,
+    /// its block of the table (`MeshTag` and [`BeltDraw`]) written with its header and spans, and its
+    /// bounds.
     ///
     /// The block is lent here and given back when the [`BeltDraw`] leaves an entity, so a caller
     /// spawns or inserts the bundle it is handed.
@@ -731,6 +746,7 @@ impl BeltAssets<'_> {
         shoes: &TrackShoes,
         side: Side,
         frames: &BeltFrames,
+        slot: &Slot,
     ) -> impl Bundle + use<> {
         let records = HEADER_RECORDS
             .checked_add(
@@ -759,7 +775,7 @@ impl BeltAssets<'_> {
             .into_inner()
             .cast_slice_mut::<u8>()
             .expect("belt pages retain MAIN_WORLD data for table writes");
-        write_header(bytes, &block, frames);
+        write_header(bytes, &block, frames, slot);
         write_spans(bytes, &block, frames);
         let (low, high) = frames.bounds(reach);
         (
@@ -861,6 +877,7 @@ fn schedule(app: &mut App) {
 mod tests {
     use super::super::link_view::{LinkFrame, Stragglers};
     use super::*;
+    use crate::tank_slot::Slots;
 
     /// A two-triangle fixture shoe with every attribute kind the shipped shoe carries.
     fn fixture_shoe() -> Mesh {
@@ -958,11 +975,12 @@ mod tests {
         world.init_resource::<BeltMeshes>();
         world.init_resource::<BeltTable>();
         world.init_resource::<TerrainShadow>();
+        world.init_resource::<Slots>();
         wear_new_shoe(&mut world, levels);
         world
     }
 
-    /// Spawn a belt drawing `frames` on `side`, as a consumer does.
+    /// Spawn a belt drawing `frames` on `side` of a tank of its own, whose slot it holds itself.
     fn spawn_drawn(world: &mut World, side: Side, frames: BeltFrames) -> Entity {
         use bevy::ecs::system::RunSystemOnce;
         world
@@ -970,9 +988,11 @@ mod tests {
                 |In((side, frames)): In<(Side, BeltFrames)>,
                  worn: Res<Worn>,
                  mut assets: BeltAssets,
+                 mut slots: ResMut<Slots>,
                  mut commands: Commands| {
-                    let draw = assets.draw(&worn.0, side, &frames);
-                    commands.spawn((frames, draw)).id()
+                    let slot = slots.take();
+                    let draw = assets.draw(&worn.0, side, &frames, &slot);
+                    commands.spawn((frames, draw, slot)).id()
                 },
                 (side, frames),
             )
@@ -1070,6 +1090,7 @@ mod tests {
         );
 
         let tag = |world: &World, belt: Entity| world.get::<MeshTag>(belt).expect("a tag").value;
+        let slot = |world: &World, belt| world.get::<Slot>(belt).expect("a slot").index();
         let page = world.resource::<BeltTable>().pages[0].buffer.clone();
         let bytes = world
             .resource::<Assets<ShaderBuffer>>()
@@ -1083,7 +1104,11 @@ mod tests {
             let block = tag(&world, belt);
             let frames = world.get::<BeltFrames>(belt).expect("its table");
             let (correction, origin) = frames.frame().correction_and_origin();
-            assert_eq!(record(&bytes, block), correction.x_axis.extend(0.0));
+            assert_eq!(
+                record(&bytes, block),
+                correction.x_axis.extend(slot(&world, belt) as f32),
+                "the header names this belt's tank",
+            );
             assert_eq!(
                 record(&bytes, block + 3),
                 origin.extend(frames.lateral_x()),
@@ -1165,6 +1190,7 @@ mod tests {
             .init_asset::<BeltMaterial>()
             .init_asset::<ShaderBuffer>()
             .init_resource::<Flushed>()
+            .init_resource::<Slots>()
             .add_systems(Last, flushed);
         schedule(&mut app);
         wear_new_shoe(app.world_mut(), 1);

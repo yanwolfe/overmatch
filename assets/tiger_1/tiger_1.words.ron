@@ -93,25 +93,7 @@
             pieces: [
                 ["Breech_Inside", "Breech_Inside_on_Breech_Lever"],
             ],
-            card: (
-                name: "Falling-wedge breech",
-                what: "A steel ring closed by a block that drops to open",
-                rows: [
-                    ("Ring", "32 cm square"),
-                    ("Works", "By itself: after the shot the block falls and the empty case flies out"),
-                    ("Next shell", "The block shuts behind it"),
-                    ("Fires", "By an electric spark"),
-                ],
-                more: [
-                    "It stays open after each shot, so the loader finds it ready for the next shell.",
-                    "The levers are on the right. That side and the inside were left bare steel, because paint would have fouled the moving parts; the rest was ivory.",
-                    "The green breech blocks in museums are British paint, put on after capture.",
-                ],
-                sources: [
-                    "Gun breech colours, tiger1.info",
-                    "8.8 cm KwK 36, Wikipedia",
-                ],
-            ),
+            card: "Breech",
         ),
         "Breech_Wedge": (
             name: "Breech block",
@@ -121,25 +103,7 @@
             pieces: [
                 ["Breech_Wedge_Inside"],
             ],
-            card: (
-                name: "Falling-wedge breech",
-                what: "A steel ring closed by a block that drops to open",
-                rows: [
-                    ("Ring", "32 cm square"),
-                    ("Works", "By itself: after the shot the block falls and the empty case flies out"),
-                    ("Next shell", "The block shuts behind it"),
-                    ("Fires", "By an electric spark"),
-                ],
-                more: [
-                    "It stays open after each shot, so the loader finds it ready for the next shell.",
-                    "The levers are on the right. That side and the inside were left bare steel, because paint would have fouled the moving parts; the rest was ivory.",
-                    "The green breech blocks in museums are British paint, put on after capture.",
-                ],
-                sources: [
-                    "Gun breech colours, tiger1.info",
-                    "8.8 cm KwK 36, Wikipedia",
-                ],
-            ),
+            card: "Breech",
         ),
         "Cap_Fans": (
             name: "Deck access caps",
@@ -364,29 +328,7 @@
             pieces: [
                 ["Engine_Inside", "Engine_Inside_on_Crank"],
             ],
-            card: (
-                name: "Maybach HL 210 P45",
-                what: "Petrol engine, 12 cylinders in a V, cooled by water",
-                rows: [
-                    ("Power", "650 hp at 3,000 rpm"),
-                    ("Highest speed", "3,000 rpm; crews were told to stay under 2,600"),
-                    ("Size", "21.35 litres; bore 125 mm, stroke 145 mm"),
-                    ("Fuel", "Petrol, four double carburettors"),
-                    ("Moves", "{mass} tonnes"),
-                ],
-                more: [
-                    "Only the first 250 Tigers had it. From May 1943 the HL 230 took its place: the same engine bored out to 23.1 litres, with 700 hp, and with a block of cast iron instead of aluminium.",
-                    "It could not be run at full speed for long. From November 1943 a governor held the later engine to 2,500 rpm.",
-                    "Its crankshaft is round discs that run in seven roller bearings, so the engine is short for its size.",
-                    "To cross a river on its bottom, the crew uncoupled the fans and let the water in around the radiators. The engine's own room stayed shut and dry.",
-                ],
-                sources: [
-                    "British report of 1943, at alanhamby.com",
-                    "Maybach HL230, Wikipedia",
-                    "tiger1.info",
-                    "Under water, tiger1.info",
-                ],
-            ),
+            card: "Engine",
         ),
         "Engine_Hatch": (
             name: "Engine hatch",
@@ -677,26 +619,7 @@
             pieces: [
                 ["Main_Gun_Barrel", "Main_Gun_Bore"],
             ],
-            card: (
-                name: "8.8 cm KwK 36 L/56",
-                what: "The Tiger's gun, built by Krupp",
-                rows: [
-                    ("Barrel", "4.93 m, 56 times its bore"),
-                    ("Muzzle speed", "{muzzle_speed 88mm_APHE_ring} m/s armour-piercing, {muzzle_speed 88mm_HE} high-explosive, {muzzle_speed 88mm_APCR} tungsten core"),
-                    ("Shells", "{shells}"),
-                    ("Moves", "{gun_up} degrees up, {gun_down} down"),
-                    ("Recoil", "{recoil} cm"),
-                ],
-                more: [
-                    "It comes from the 8.8 cm anti-aircraft gun and fires the same shells, but the breech is different, and an electric spark fires it.",
-                    "In a British trial it put five shells in a row into a target of 41 by 46 cm at 1,100 m.",
-                    "A shell of 10 kg leaves with as much energy as a car of one and a half tonnes at 230 km/h.",
-                ],
-                sources: [
-                    "8.8 cm KwK 36, Wikipedia",
-                    "Elevating handwheel, tiger1.info",
-                ],
-            ),
+            card: "Gun",
         ),
         "Gun_Buffers": (
             name: "Recoil brake and recuperator",
@@ -1363,27 +1286,7 @@
             pieces: [
                 ["Transmission_Inside"],
             ],
-            card: (
-                name: "Maybach OLVAR 40 12 16, with the steering unit L 600",
-                what: "Gearbox that changes gear by oil pressure, and the steering in one block",
-                rows: [
-                    ("Gears", "8 forward, 4 reverse"),
-                    ("Top speed by gear", "2.8 / 4.3 / 6.2 / 9.2 / 14.1 / 20.9 / 30.5 / 45.4 km/h at 3,000 rpm"),
-                    ("Tightest turn", "3.4 m in first gear, 56 m in eighth"),
-                    ("On the spot", "In neutral with the wheel turned, the tracks run against each other"),
-                    ("Oil", "32 litres"),
-                ],
-                more: [
-                    "The driver sets the next gear with a small lever and pushes it sideways; oil pressure does the rest, clutch and throttle included.",
-                    "The steering wheel gives two turning circles in every gear, a wide and a tight one. If the oil pressure fails, two levers brake one track each.",
-                    "A small shaft takes power from here back to the middle of the tank, for the turret.",
-                ],
-                sources: [
-                    "British report of 1943, at alanhamby.com",
-                    "Speeds by gear, alanhamby.com",
-                    "tiger1.info",
-                ],
-            ),
+            card: "Transmission",
         ),
         "Traverse_Clock": (
             name: "Turret azimuth indicator",
@@ -1473,26 +1376,7 @@
             pieces: [
                 ["Turret_Drive_Inside", "Turret_Drive_Inside_on_Pedal_Rod", "Turret_Drive_Inside_on_Pump_Shaft"],
             ],
-            card: (
-                name: "Hydraulic turret drive",
-                what: "An oil pump and an oil motor in one case; it turns the turret with the engine's power",
-                rows: [
-                    ("Once round", "60 seconds at 1,500 rpm in the fast range"),
-                    ("By hand", "720 turns of the gunner's wheel, or 595 of the commander's"),
-                    ("Control", "Two pedals: forward is left, back is right"),
-                ],
-                more: [
-                    "The pump and the motor are alike; the motor is the pump run backwards. Shifting the pump's ring by up to 6 mm sets which way and how fast the oil flows.",
-                    "If the turret meets an obstacle, a safety valve lets the oil back, and nothing breaks.",
-                    "With the engine off it does nothing: then the turret turns by hand only.",
-                    "The pedals were one large pedal at first. Gunners found it hard to pull back with the foot, so it was cut in two.",
-                ],
-                sources: [
-                    "Turret hydraulic gearbox, tiger1.info",
-                    "Gunner's pedals, tiger1.info",
-                    "Times and turns, quoted at Missing-Lynx",
-                ],
-            ),
+            card: "Turret_Drive",
         ),
         "Turret_Fan": (
             name: "Turret ventilator",
@@ -1604,6 +1488,111 @@
             pieces: [
                 ["Wheel_L_0", "Wheel_L_1", "Wheel_L_2", "Wheel_L_3", "Wheel_L_4", "Wheel_L_5", "Wheel_L_6", "Wheel_L_7"],
                 ["Wheel_R_0", "Wheel_R_1", "Wheel_R_2", "Wheel_R_3", "Wheel_R_4", "Wheel_R_5", "Wheel_R_6", "Wheel_R_7"],
+            ],
+        ),
+    },
+    cards: {
+        "Breech": (
+            name: "Falling-wedge breech",
+            what: "A steel ring closed by a block that drops to open",
+            rows: [
+                ("Breech ring", "32 cm square"),
+                ("Operation", "Semi-automatic: after the shot the block falls and the empty case flies out"),
+                ("Closing", "The block shuts behind the next shell"),
+                ("Firing", "Electric"),
+            ],
+            more: [
+                "It stays open after each shot, so the loader finds it ready for the next shell.",
+                "The levers are on the right. That side and the inside were left bare steel, because paint would have fouled the moving parts; the rest was ivory.",
+                "The green breech blocks in museums are British paint, put on after capture.",
+            ],
+            sources: [
+                "Gun breech colours, tiger1.info",
+                "8.8 cm KwK 36, Wikipedia",
+            ],
+        ),
+        "Engine": (
+            name: "Maybach HL 210 P45",
+            what: "Petrol engine, 12 cylinders in a V, cooled by water",
+            rows: [
+                ("Power", "650 hp at 3,000 rpm"),
+                ("Maximum rpm", "3,000; crews were told to stay under 2,600"),
+                ("Size", "21.35 litres; bore 125 mm, stroke 145 mm"),
+                ("Fuel", "Petrol, four double carburettors"),
+                ("Combat weight", "{mass} tonnes"),
+            ],
+            more: [
+                "Only the first 250 Tigers had it. From May 1943 the HL 230 took its place: the same engine bored out to 23.1 litres, with 700 hp, and with a block of cast iron instead of aluminium.",
+                "It could not be run at full speed for long. From November 1943 a governor held the later engine to 2,500 rpm.",
+                "Its crankshaft is round discs that run in seven roller bearings, so the engine is short for its size.",
+                "To cross a river on its bottom, the crew uncoupled the fans and let the water in around the radiators. The engine's own room stayed shut and dry.",
+            ],
+            sources: [
+                "British report of 1943, at alanhamby.com",
+                "Maybach HL230, Wikipedia",
+                "tiger1.info",
+                "Under water, tiger1.info",
+            ],
+        ),
+        "Gun": (
+            name: "8.8 cm KwK 36 L/56",
+            what: "The Tiger's gun, built by Krupp",
+            rows: [
+                ("Barrel", "4.93 m, 56 times its bore"),
+                ("Muzzle speed", "{muzzle_speed 88mm_APHE_ring} m/s armour-piercing, {muzzle_speed 88mm_HE} high-explosive, {muzzle_speed 88mm_APCR} tungsten core"),
+                ("Shells", "{shells}"),
+                ("Elevation", "{gun_up} degrees up, {gun_down} down"),
+                ("Recoil", "{recoil} cm"),
+            ],
+            more: [
+                "It comes from the 8.8 cm anti-aircraft gun and fires the same shells, but the breech is different, and an electric spark fires it.",
+                "In a British trial it put five shells in a row into a target of 41 by 46 cm at 1,100 m.",
+                "A shell of 10 kg leaves with as much energy as a car of one and a half tonnes at 230 km/h.",
+            ],
+            sources: [
+                "8.8 cm KwK 36, Wikipedia",
+                "Elevating handwheel, tiger1.info",
+            ],
+        ),
+        "Transmission": (
+            name: "Maybach OLVAR 40 12 16, with the steering unit L 600",
+            what: "Gearbox that changes gear by oil pressure, and the steering in one block",
+            rows: [
+                ("Gears", "8 forward, 4 reverse"),
+                ("Speed by gear", "2.8 / 4.3 / 6.2 / 9.2 / 14.1 / 20.9 / 30.5 / 45.4 km/h at 3,000 rpm"),
+                ("Turning radius", "3.4 m in first gear, 56 m in eighth"),
+                ("Pivot turn", "In neutral with the wheel turned, the tracks run against each other"),
+                ("Oil", "32 litres"),
+            ],
+            more: [
+                "The driver sets the next gear with a small lever and pushes it sideways; oil pressure does the rest, clutch and throttle included.",
+                "The steering wheel gives two turning circles in every gear, a wide and a tight one. If the oil pressure fails, two levers brake one track each.",
+                "A small shaft takes power from here back to the middle of the tank, for the turret.",
+            ],
+            sources: [
+                "British report of 1943, at alanhamby.com",
+                "Speeds by gear, alanhamby.com",
+                "tiger1.info",
+            ],
+        ),
+        "Turret_Drive": (
+            name: "Hydraulic turret drive",
+            what: "An oil pump and an oil motor in one case; it turns the turret with the engine's power",
+            rows: [
+                ("Full traverse", "60 seconds at 1,500 rpm in the fast range"),
+                ("Hand traverse", "720 turns of the gunner's wheel, or 595 of the commander's"),
+                ("Control", "Two pedals: forward is left, back is right"),
+            ],
+            more: [
+                "The pump and the motor are alike; the motor is the pump run backwards. Shifting the pump's ring by up to 6 mm sets which way and how fast the oil flows.",
+                "If the turret meets an obstacle, a safety valve lets the oil back, and nothing breaks.",
+                "With the engine off it does nothing: then the turret turns by hand only.",
+                "The pedals were one large pedal at first. Gunners found it hard to pull back with the foot, so it was cut in two.",
+            ],
+            sources: [
+                "Turret hydraulic gearbox, tiger1.info",
+                "Gunner's pedals, tiger1.info",
+                "Times and turns, quoted at Missing-Lynx",
             ],
         ),
     },

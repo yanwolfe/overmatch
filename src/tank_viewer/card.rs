@@ -5,6 +5,7 @@ use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 
 use super::look::{self, colour};
+use super::moving::Joint;
 use super::section::{Cut, Plane, Sectioned};
 use super::{Drawn, Opening, Viewed};
 use crate::kind::Kind;
@@ -16,7 +17,10 @@ pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Open>().add_systems(
         SpawnScene,
         (
-            close.after(Sectioned).run_if(resource_changed::<Opening>),
+            close.after(Sectioned).run_if(
+                resource_changed::<Opening>
+                    .or_else(any_match_filter::<(With<Joint>, Changed<GlobalTransform>)>),
+            ),
             write.run_if(resource_changed::<Open>.or_else(any_match_filter::<Added<Viewed>>)),
         )
             .chain(),
@@ -140,7 +144,7 @@ fn tell(card: &mut ChildSpawnerCommands, fonts: &UiFonts, part: &Part, details: 
             TextColor(ink),
         )
     };
-    let about = part.card.as_ref();
+    let about = kind.words().card(part);
 
     card.spawn(Node {
         justify_content: JustifyContent::SpaceBetween,

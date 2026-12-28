@@ -2008,6 +2008,7 @@ mod tests {
         use bevy::render::storage::ShaderBuffer;
 
         use super::super::warm::{self, View};
+        use crate::tank_slot::Slots;
         use crate::track::belt_draw::{BeltAssets, BeltMaterial, BeltMeshes, BeltTable};
         use crate::track::link_view::{BeltFrames, LinkFrame, TrackShoes};
         use crate::track::side::{PerSide, Side};
@@ -2038,7 +2039,8 @@ mod tests {
             .world_mut()
             .run_system_once(move |mut belts: BeltAssets, mut commands: Commands| {
                 let frames = BeltFrames::new(LinkFrame::default(), 0.0, LINKS);
-                let belt = belts.draw(&shoes, Side::Right, &frames);
+                let slot = Slots::default().take();
+                let belt = belts.draw(&shoes, Side::Right, &frames, &slot);
                 let pose = (Transform::IDENTITY, Visibility::default(), ChildOf(hull));
                 commands.spawn((belt, pose)).id()
             })

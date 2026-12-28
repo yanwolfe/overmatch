@@ -20,8 +20,8 @@
 //! the roll varies the pattern while the stretch stays on the shot. A scratch is not rolled: its
 //! gouge lies along the shot. [`dress_surface`], the render half, gives the surface its
 //! `ForwardDecal` and its material, shared per (kind, variant, substance response): a
-//! `StandardMaterial` under the terrain shadow ([`MarkMaterial`]), so a mark on a hull in a hill's
-//! shadow is as dark as the hull.
+//! `StandardMaterial` under the terrain shadow and the tank's contact shade ([`MarkMaterial`]), so a
+//! mark in a hill's shadow or between the wheels is as dark as the hull round it.
 //!
 //! # What the forward decal cannot do (DERIVED from bevy_pbr 0.20.1's `decal/forward.rs` and
 //! `decal/forward.wesl`)
@@ -43,15 +43,17 @@ use bevy::pbr::decal::{ForwardDecal, ForwardDecalMaterial, ForwardDecalMaterialE
 use bevy::pbr::{ExtendedMaterial, ParallaxMappingMethod};
 use bevy::prelude::*;
 
+use crate::contact_shade::TurretNode;
 use crate::hull_marks::{HullMark, HullMarks, MarkKind, in_plane, parts_in_index_order, stretch};
 use crate::render_policy::VisualScope;
 use crate::substances::SurfaceFeedback;
 use crate::tank::{SimParts, ViewNode};
+use crate::tank_slot::{self, Frame, Slot};
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowed, TerrainShadowedMaterial};
 use crate::warm_up;
 use texture::VARIANTS;
 
-/// A mark's material: bevy's forward decal over a `StandardMaterial` under the terrain shadow.
+/// A mark's material: bevy's forward decal over a [`TerrainShadowedMaterial`].
 pub(crate) type MarkMaterial = ForwardDecalMaterial<TerrainShadowedMaterial>;
 
 /// The material each (kind, variant) shares.
@@ -327,10 +329,13 @@ fn spawn_decal(commands: &mut Commands, anchor: Entity, serial: u32, mark: &Hull
 }
 
 /// The render half: a mark's surface becomes a forward decal wearing its (kind, variant)'s
-/// material, in the flush that spawned it.
+/// material, in the flush that spawned it, and is tagged as the part it lies on is.
 fn dress_surface(
     add: On<Add<MarkSurface>>,
     surfaces: Query<&MarkSurface>,
+    parents: Query<&ChildOf>,
+    turrets: Query<&TurretNode>,
+    slots: Query<&Slot>,
     materials: Res<MarkMaterials>,
     mut commands: Commands,
 ) {
@@ -341,6 +346,20 @@ fn dress_surface(
         ForwardDecal,
         MeshMaterial3d(materials.get(surface.kind, surface.variant, surface.feedback)),
     ));
+    // A thrown turret's marks no longer hang under its tank, so the turret says whose it is.
+    let carrier = (parents.iter_ancestors(add.entity)).find_map(|above| {
+        if let Ok(turret) = turrets.get(above) {
+            let slot =
+                (slots.get(turret.tank)).expect("a turret goes with its tank, thrown or not");
+            return Some((slot, Frame::OnTurret));
+        }
+        Some((slots.get(above).ok()?, Frame::OnHull))
+    });
+    // A specimen of the warm-up lies on no tank. The shader reads no rest row for a mark.
+    if let Some((slot, frame)) = carrier {
+        let tag = tank_slot::tag(slot, frame, 0);
+        commands.entity(add.entity).insert(tag);
+    }
 }
 
 /// The marks' specimens for the warm-up: one surface per kind, in the scope of the tank a live one
@@ -389,6 +408,46 @@ mod tests {
         assert!(a.metallic > 0.0);
         assert_eq!(b.metallic, 0.0);
         assert!(b.perceptual_roughness > a.perceptual_roughness);
+    }
+
+    /// A mark is as dark as the part it lies on: it names that part's tank, and the turret where the
+    /// turret carries it, also once the turret has been thrown and hangs under the tank no more. Mutants:
+    /// a mark on the gun told as the hull's, one on a thrown turret that names no tank.
+    #[test]
+    fn a_mark_names_the_tank_and_the_turret_that_carry_it() {
+        use crate::tank_slot::Slots;
+        use bevy::mesh::MeshTag;
+
+        let feedback = SurfaceFeedback::fixture();
+        let mut app = crate::headless_test::headless_shell();
+        let world = app.world_mut();
+        world.insert_resource(MarkMaterials {
+            by_response: [(feedback, Default::default())].into(),
+        });
+        world.add_observer(dress_surface);
+        let mut slots = Slots::default();
+        let (_, slot) = (slots.take(), slots.take());
+        let frames = [Frame::OnHull, Frame::OnTurret].map(|frame| tank_slot::tag(&slot, frame, 0));
+        let [on_hull, on_turret] = frames;
+        let tank = world.spawn(slot).id();
+        let turret = world.spawn((TurretNode { tank }, ChildOf(tank))).id();
+        let gun = world.spawn(ChildOf(turret)).id();
+        let mark = |world: &mut World, on: Entity| {
+            let frame = world.spawn(ChildOf(on)).id();
+            let surface = MarkSurface {
+                feedback,
+                kind: MarkKind::Dent,
+                variant: 0,
+            };
+            let surface = world.spawn((surface, ChildOf(frame))).id();
+            world.get::<MeshTag>(surface).cloned()
+        };
+        assert_eq!(mark(world, tank), Some(on_hull));
+        assert_eq!(mark(world, gun), Some(on_turret.clone()));
+        let thrown = world.spawn_empty().id();
+        world.entity_mut(turret).insert(ChildOf(thrown));
+        assert_eq!(mark(world, gun), Some(on_turret));
+        assert_eq!(mark(world, thrown), None, "on no tank, as a specimen");
     }
 
     /// What a client shows of a root's marks: per drawn frame, its serial, the view node it hangs

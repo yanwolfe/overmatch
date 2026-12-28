@@ -18,6 +18,7 @@ use bevy::input::mouse::MouseScrollUnit;
 use bevy::input::touch::TouchPhase;
 use bevy::light::ShadowFilteringMethod;
 use bevy::math::Affine3A;
+use bevy::mesh::MeshTag;
 use bevy::pbr::{DistanceFog, ScreenSpaceAmbientOcclusion};
 use bevy::picking::pointer::{Location, PointerAction, PointerId, PointerInput};
 use bevy::post_process::bloom::Bloom;
@@ -31,12 +32,13 @@ use super::armour::{Piece, Says, Shown};
 use super::building::{Building, Side};
 use super::eye::{Eye, EyeCamera};
 use super::room::{self, Room, in_file};
-use super::shade::Shade;
-use super::stand::OnStand;
+use super::shade::{Shade, ShadeMaterial};
+use super::stand::{Belts, OnStand};
 use super::yard::{RainMaterial, YardMaterial};
 use super::{Garage, REST, ShellStep, Step};
 use crate::battle_mode::Lineup;
 use crate::checked::Span;
+use crate::contact_shade::{self, TurretNode};
 use crate::flow::Flow;
 use crate::headless_test::warm_up::{name, paints, shown, under, warm};
 use crate::headless_test::{BOOT_DEADLINE, BOOT_LEASE, finish_plugins, headless_shell};
@@ -44,6 +46,7 @@ use crate::kind::words::Layer;
 use crate::kind::{Kind, Look, Looks, folder_file};
 use crate::settings::{BloomLevel, MsaaLevel, ScratchDir, Settings};
 use crate::tank_cut::{CutMaterial, TankCut};
+use crate::tank_slot::{self, Slot};
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::track::belt_draw::{BeltMaterial, BeltMeshes};
 use crate::track::gear_phase::fold;
@@ -359,6 +362,7 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
         std::any::type_name::<YardMaterial>(),
         std::any::type_name::<RainMaterial>(),
         std::any::type_name::<CutMaterial>(),
+        std::any::type_name::<ShadeMaterial>(),
     ] {
         assert!(drawn.contains(&material), "the Garage drew no {material}");
     }
@@ -568,6 +572,53 @@ fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
         coarser,
         "every shipped shoe has one level, so no belt was held to its finest"
     );
+}
+
+/// The patch under every tank lies flat on the floor, face up, under all of its belts and past them, and
+/// asks for that tank's own shade: the player sees the tank stand there, not hover. Mutants: a patch
+/// turned face down, one at the hull's origin or as large as another tank's, one tagged with no slot, a
+/// turret not found as its scene lands, without which no part of the tank has a shade.
+#[test]
+fn the_shade_lies_on_the_floor_under_every_tank_s_belts() {
+    let _lease = lease();
+    let mut app = garage_app();
+    open_garage(&mut app);
+    for_each_tank(&mut app, |world, tank, kind| {
+        let id = kind.id();
+        let shade = single::<With<Shade>>(world);
+        let pose = |entity| world.get::<GlobalTransform>(entity).unwrap().affine();
+        let gear = kind.running_gear().geometry();
+        let belts = Belts::round(gear);
+        let half = belts.half_width;
+        for (x, z) in [
+            (-half, -belts.nose),
+            (half, -belts.nose),
+            (-half, belts.stern),
+            (half, belts.stern),
+        ] {
+            let foot = pose(tank).transform_point3(Vec3::new(x, -gear.hull_rest_y, z));
+            let under = pose(shade).inverse().transform_point3(foot);
+            // The mesh is a square metre about its middle, unscaled in height.
+            assert!(
+                under.xz().abs().max_element() < 0.5,
+                "{id}: {foot} is off it"
+            );
+            let off = -under.y;
+            // Above the floor, or depth would hide it, and by less than the nearest eye sees.
+            assert!(off > 0.0 && off < 0.01, "{id}: {off} m off the floor");
+        }
+        assert!(pose(shade).transform_vector3(Vec3::Y).y > 0.99, "{id}");
+        let slot = world.get::<Slot>(tank).expect("it is shown").index();
+        let tag = world.get::<MeshTag>(shade).expect("it names its tank");
+        assert_eq!(tank_slot::slot_of(tag), slot, "{id}");
+        let mut turrets = world.query::<(&TurretNode, &Name)>();
+        let named: Vec<&str> = (turrets.iter(world))
+            .filter(|(turret, _)| turret.tank == tank)
+            .map(|(_, name)| name.as_str())
+            .collect();
+        let turret = kind.sheet().turret.node.as_str();
+        assert_eq!(named, [turret], "{id}: the shade's table lists it by this");
+    });
 }
 
 /// The paint a player steps to is on the tank before them in that frame, on all of it: the arrow has
@@ -1041,9 +1092,10 @@ fn the_inside_shown_last_is_held_no_longer_than_its_tank_stands() {
 }
 
 /// A tank stays open as the player steps to another of its years, from the first frame that shows it, so
-/// that they can compare the two; and another tank stands whole. So with a section in it. Mutants: an inside
-/// hung, layers taken away or a plate cut a frame after the tank has landed; a plane laid by where bevy last
-/// had the meshes; layers or a section that go on to the next tank.
+/// that they can compare the two; and another tank stands whole. So with a section in it. The parts of an
+/// open one take no shade of what is not there. Mutants: an inside hung, layers taken away or a plate cut a
+/// frame after the tank has landed; a plane laid by where bevy last had the meshes; layers or a section that
+/// go on to the next tank; a record that says nothing of either.
 #[test]
 fn a_tank_stays_open_through_its_years_and_the_next_one_is_whole() {
     let _lease = lease();
@@ -1065,10 +1117,12 @@ fn a_tank_stays_open_through_its_years_and_the_next_one_is_whole() {
         let world = app.world_mut();
         let mut inside = shown_meshes(world);
         inside.retain(|&(_, mesh)| inside_file(world, mesh).is_some());
+        let tank = single::<With<OnStand>>(world);
+        let unshaded = contact_shade::says_bared(world, tank);
         let (id, plates, inside) = (kind.id(), plates(world, kind).len(), inside.len());
         assert_eq!(
-            (plates == 0, inside > 0),
-            (*open, *open),
+            [plates == 0, inside > 0, unshaded],
+            [*open; 3],
             "{id}: {plates} plates, {inside} inside"
         );
     }
@@ -1081,6 +1135,9 @@ fn a_tank_stays_open_through_its_years_and_the_next_one_is_whole() {
         assert!(!landed.is_empty(), "{id}: no plates");
         let as_left = |cut: &TankCut| (*cut != TankCut::default()) == *open;
         assert!(landed.values().all(as_left), "{id}: {landed:?}");
+        let tank = single::<With<OnStand>>(app.world_mut());
+        let unshaded = contact_shade::says_bared(app.world(), tank);
+        assert_eq!(unshaded, *open, "{id}");
         app.update();
         let next = cuts(app.world_mut(), kind);
         assert_eq!(landed, next, "{id}: the frame it lands in, and the next");
@@ -1221,6 +1278,100 @@ fn until_there(app: &mut App, insides: &HashSet<String>) {
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
         app.update();
+    }
+}
+
+/// The label measures a tank at rest, so the plates it lights up stand at rest too, those on a joint of the
+/// inside with them, however the player left the turret; under TANK the turret stands as they left it, its gun
+/// held up where the hull is in its way. The section stays where they put it as the turret turns, and the next
+/// tank comes straight. Mutants: plates that turn with the turret, a plate put elsewhere on the joint it rides
+/// on, a turret put back for good, a gun in the hull, a plane that goes by the turned turret, a stance that goes
+/// on to the next tank.
+#[test]
+fn the_armour_stands_at_rest_however_the_turret_was_left() {
+    let _lease = lease();
+    let mut app = garage_app();
+    open_garage(&mut app);
+    // What moves in one update stands so everywhere in the next.
+    let settle = |app: &mut App| {
+        app.update();
+        app.update();
+    };
+    let show = |app: &mut App, what: Shown| {
+        *app.world_mut().resource_mut::<Shown>() = what;
+        settle(app);
+    };
+    let lay = |app: &mut App, traverse: f32, elevation: f32| {
+        crate::tank_viewer::lay(app.world_mut(), traverse, elevation);
+        settle(app);
+    };
+    let plates = |app: &mut App| -> HashMap<Entity, Affine3A> {
+        let world = app.world_mut();
+        let mut plates = world.query_filtered::<(Entity, &GlobalTransform), With<Piece>>();
+        let stand = |(plate, stands): (Entity, &GlobalTransform)| (plate, stands.affine());
+        plates.iter(world).map(stand).collect()
+    };
+    let lie_as = |now: &HashMap<Entity, Affine3A>, before: &HashMap<Entity, Affine3A>| {
+        let mut plates = now.iter();
+        now.len() == before.len() && plates.all(|(plate, now)| now.abs_diff_eq(before[plate], 1e-4))
+    };
+    let lineup = app.world().resource::<Lineup>();
+    let tanks: Vec<Kind> = lineup.tanks().map(|years| years[0].share()).collect();
+    for kind in &tanks {
+        let id = kind.id();
+        app.world_mut().resource_mut::<Garage>().pick(kind);
+        show(&mut app, Shown::Armour);
+        let rest = plates(&mut app);
+        assert!(!rest.is_empty(), "{id}: no plates");
+        show(&mut app, Shown::Tank);
+        assert!(lie_as(&plates(&mut app), &rest), "{id} comes straight");
+        open_up(&mut app, kind);
+        settle(&mut app);
+        assert!(lie_as(&plates(&mut app), &rest), "{id}: a plate moved");
+
+        crate::tank_viewer::cut_to(app.world_mut(), THIRD);
+        app.update();
+        let plane = |app: &mut App| {
+            let cuts = cuts(app.world_mut(), kind);
+            cuts.into_values().next().expect("it is cut").plane
+        };
+        let laid = plane(&mut app);
+        lay(&mut app, 90.0, 5.0);
+        let turned = plates(&mut app);
+        assert!(!lie_as(&turned, &rest), "{id}: the turret turns");
+        assert_eq!(plane(&mut app), laid, "{id}: the plane stays");
+        show(&mut app, Shown::Armour);
+        assert!(lie_as(&plates(&mut app), &rest), "{id}: it is at rest");
+        show(&mut app, Shown::Tank);
+        assert!(
+            lie_as(&plates(&mut app), &turned),
+            "{id}: the turret is as left"
+        );
+
+        let points_up = |app: &mut App| {
+            let gun = gun(kind).expect("a tank of the lineup has a gun");
+            let world = app.world_mut();
+            let mut nodes = world.query::<(&Name, &GlobalTransform)>();
+            let (_, stands) = (nodes.iter(world).find(|(name, _)| name.as_str() == gun))
+                .expect("it stands in the Garage");
+            stands.forward().y.asin()
+        };
+        let stop = kind.body().geometry().deck_stop.as_ref();
+        let stop = stop.expect("a hull is under its gun");
+        let held = |heading: &f32| stop.lowest(heading.to_radians());
+        let heading = (0..360_u16)
+            .map(f32::from)
+            .max_by(|one, other| held(one).total_cmp(&held(other)))
+            .expect("a circle has headings");
+        lay(&mut app, 0.0, 0.0);
+        let level = points_up(&mut app);
+        lay(&mut app, heading, -90.0);
+        let up = points_up(&mut app) - level;
+        assert!(
+            (up - held(&heading)).abs() < 1e-3,
+            "{id}: {up} at {heading}"
+        );
+        lay(&mut app, 90.0, 5.0); // For the next one to come after.
     }
 }
 

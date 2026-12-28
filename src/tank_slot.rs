@@ -162,7 +162,8 @@ mod tests {
     }
 
     /// A TAG SAYS THREE THINGS AND MIXES NONE, to the largest of each, and the shader takes it apart as
-    /// it is packed: it finds the tank's record, whose frame the part rests in and its row by them.
+    /// it is packed: it finds the tank's record, whose frame the part rests in, whether the part moves with
+    /// the turret and its row by them.
     #[test]
     fn a_tag_keeps_slot_frame_and_row_apart() {
         let last = Slot((SLOTS - 1) as u8);
@@ -177,11 +178,15 @@ mod tests {
 
         let shader = crate::vfx::gpu_layout_tests::shader("tank_tag.wesl");
         let (slot, frames) = (ROW_BITS + FRAME_BITS, (1 << FRAME_BITS) - 1);
+        let [on_hull, on_turret] =
+            [Frame::Hull, Frame::Turret].map(|frame| (frame.bits(), frame.of_its_own().bits()));
+        let rides = on_turret.0 & on_turret.1 & !(on_hull.0 | on_hull.1);
         for said in [
             format!(
                 "TankTag(bits >> {slot}u, (bits >> {ROW_BITS}u) & {frames}u, bits & {row:#010x}u)"
             ),
             format!("const FRAME_TURRET: u32 = {}u;", Frame::Turret.bits()),
+            format!("return (tag.frame & {rides}u) == {rides}u;"),
         ] {
             assert!(shader.contains(&said), "tank_tag.wesl lacks {said}");
         }

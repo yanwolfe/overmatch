@@ -222,7 +222,7 @@ LIVERY = """\
 
 WORDS = """\
 #![enable(implicit_some)]
-(parts: {"Turret": (name: "Turret", line: "Fixture", sure: 1, how: "Fixture", layers: [Armour], pieces: [["Turret"]])})
+(parts: {"Turret": (name: "Turret", line: "Fixture", sure: 1, how: "Fixture", layers: [Armour], pieces: [["Turret"]])}, cards: {})
 """
 
 

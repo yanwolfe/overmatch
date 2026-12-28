@@ -31,7 +31,8 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
 };
-import super::tank_tag::{tank_tag, FRAME_TURRET};
+import super::contact::{part_open, under_sky};
+import super::tank_tag::{rides_turret, tank_tag, FRAME_TURRET};
 import super::terrain_shadow::visibility;
 
 @if(TANK_CUT)
@@ -416,6 +417,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
     pbr_input.directional_shadow_factor *= visibility(pbr_input.world_position.xyz);
+    under_sky(&pbr_input, part_open(tag.slot, rides_turret(tag), pbr_input.world_position.xyz, pbr_input.N, surface_sampler));
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);

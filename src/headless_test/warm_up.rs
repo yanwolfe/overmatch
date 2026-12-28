@@ -18,7 +18,7 @@ use bevy::window::PrimaryWindow;
 use super::*;
 use crate::ballistics::{FireShell, ShotSource};
 use crate::construction_surface::ConstructionMaterial;
-use crate::garage::{RainMaterial, YardMaterial};
+use crate::garage::{RainMaterial, ShadeMaterial, YardMaterial};
 use crate::geometry_lod::GeometryLodLevel;
 use crate::geometry_lod::certificate;
 use crate::grass::TuftMaterial;
@@ -64,10 +64,11 @@ const MATERIALS: [Known; 8] = [
 
 /// What it does not draw, each of which its own test must show: the Garage's (`garage::room_tests`), and the
 /// ponds' and the straw's (`ponds::tests`, `grass::tests`), which not every map has.
-const ELSEWHERE: [Known; 5] = [
+const ELSEWHERE: [Known; 6] = [
     known::<YardMaterial>(),
     known::<RainMaterial>(),
     known::<CutMaterial>(),
+    known::<ShadeMaterial>(),
     known::<PondMaterial>(),
     known::<TuftMaterial>(),
 ];
