@@ -22,6 +22,12 @@ import ron  # noqa: E402
 
 #: What the ground's picture is made of (`paint.py`), as a drawing's [masks] may name it.
 GROUNDS = ("field", "grass", "road", "yard", "slope", "mud")
+#: Spots a side of every picture of the ground. They are stretched over the map, so this is about one to a
+#: ground cell; a finer picture would describe shape the ground does not have.
+TEXELS = 1024
+# What a tuft's record in the game can say, metres: its height (`TALLEST_M` in `src/grass/look.rs`), and how
+# far it may stray from the middle of its spot (half of `TILE_M` in `src/grass/table.rs`).
+TUFT_M, STRAYS_M = 2.0, 4.0
 
 # Resolution: metres of a road's and a stream's line in one piece.
 ROAD_PIECE_M = 4.0
@@ -46,6 +52,7 @@ Several = Annotated[int, lambda n: n > 1, "a whole number above 1"]
 Range = Annotated[tuple[float, float], lambda r: r[0] <= r[1], "[least, most], the least first"]
 Fade = Annotated[tuple[float, float], lambda f: f[0] != f[1], "[none, full], not the same"]
 Gaps = Annotated[tuple[Above0, float], lambda r: r[0] <= r[1], "[least, most], the least first"]
+Spread = Annotated[tuple[Above0, float], lambda r: r[0] < r[1], "[least, most], the lesser first"]
 Grows = Annotated[tuple[Above0, float], lambda r: r[0] < r[1], "[none, full], the lesser first"]
 Counts = Annotated[tuple[Whole, int], lambda r: r[0] <= r[1], "[fewest, most], the fewest first"]
 Widths = Annotated[list[Above0], len, "a list of at least one number above 0"]
@@ -574,6 +581,7 @@ class Mat:
 
 @dataclass(frozen=True)
 class ShortTufts:
+    height_m: Spread
     everywhere: From0
     clustered: From0
     clusters: list[Waves]
@@ -892,7 +900,8 @@ def check_ruts(drawing):
 
 
 def check_straw(drawing):
-    """No more tufts stand, and none taller, than the picture's channels can say."""
+    """No more tufts stand, and none taller, than the picture's channels can say, and no tuft is taller or
+    strays farther than the game can draw. Tall ones stand in bunches, which are the look's."""
     straw = drawing.straw
     white, short = straw.white, straw.short.everywhere + straw.short.clustered
     beyond = [
@@ -907,6 +916,21 @@ def check_straw(drawing):
         "straw.short",
         f"has up to {short:g} tufts, more than straw.white.short, {white.short:g}",
         "raise that, or lessen these",
+    )
+    bunches = ron.load(REPO / "assets/terrain/tufts.ron")["bunches"]
+    (gains, _), (reach_m, _) = bunches["height"], bunches["reach_m"]
+    for entry, height_m, most_m in (
+        ("straw.white.height_m", white.height_m, TUFT_M / sum(gains)),
+        ("straw.short.height_m", straw.short.height_m[1], TUFT_M),
+    ):
+        fault = f"{height_m:g} m makes tufts of over {TUFT_M:g} m, which the game does not draw"
+        need(height_m <= most_m, entry, fault, f"lessen it to {math.floor(100 * most_m) / 100:g} m")
+    widest_m = (STRAYS_M - reach_m) * TEXELS
+    need(
+        drawing.map.side_m <= widest_m,
+        "map.side_m",
+        f"{drawing.map.side_m:g} m makes spots so wide that a tuft strays over {STRAYS_M:g} m from its own",
+        f"draw a map no wider than {widest_m:.0f} m",
     )
 
 

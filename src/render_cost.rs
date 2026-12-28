@@ -61,6 +61,8 @@
 //!   of the ground's look out of the terrain shader, and `terrain_layers` draws the base pack
 //!   everywhere, whatever the mask paints, all through shader defs on the terrain material
 //!   (`terrain_blend::TerrainAblate`; `scripts/perf/run-terrain-pricing.sh`); the picture changes.
+//!   `terrain_grass` stands no straw and has the ground paint none, and `grass_fourfold` stands four times
+//!   as many tufts (`grass`; `scripts/perf/run-grass-pricing.sh`).
 //!   `terrain-casters`, `construction-casters`, `tank-casters` suppress only casting
 //!   through render policy; receivers and main-view geometry retain their roles
 //!   (`scripts/perf/run-shadow-pricing.sh`).
@@ -119,10 +121,12 @@ pub(crate) struct Ablate {
     inset_bloom: bool,
     /// The terrain material's shader-def levers; read when `world` builds the material.
     pub(crate) terrain: TerrainAblate,
+    /// Four tufts for each of the map's.
+    pub(crate) grass_fourfold: bool,
 }
 
-/// The names `SPIKE_ABLATE` takes, each with what it removes.
-static LEVERS: [(&str, fn(&mut Ablate)); 15] = [
+/// The names `SPIKE_ABLATE` takes, each with what it changes.
+static LEVERS: [(&str, fn(&mut Ablate)); 17] = [
     ("bloom", |ablate| ablate.bloom = true),
     ("env_light", |ablate| ablate.env_light = true),
     ("depth_prepass", |ablate| ablate.depth_prepass = true),
@@ -140,6 +144,8 @@ static LEVERS: [(&str, fn(&mut Ablate)); 15] = [
     ("terrain_wet", |ablate| ablate.terrain.wet = true),
     ("terrain_snow", |ablate| ablate.terrain.snow = true),
     ("terrain_layers", |ablate| ablate.terrain.base_only = true),
+    ("terrain_grass", |ablate| ablate.terrain.grass = true),
+    ("grass_fourfold", |ablate| ablate.grass_fourfold = true),
 ];
 
 impl Ablate {

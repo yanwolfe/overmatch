@@ -20,6 +20,7 @@ use crate::construction_surface::ConstructionMaterial;
 use crate::garage::{RainMaterial, YardMaterial};
 use crate::geometry_lod::GeometryLodLevel;
 use crate::geometry_lod::certificate;
+use crate::grass::TuftMaterial;
 use crate::kind::{Look, Looks};
 use crate::ponds::PondMaterial;
 use crate::render_policy::{self, CameraProfile, LightProfile};
@@ -63,6 +64,9 @@ const GARAGE: [Known; 2] = [known::<YardMaterial>(), known::<RainMaterial>()];
 /// The ponds' own, which their test must show (`ponds::tests`): not every map has one.
 const PONDS: [Known; 1] = [known::<PondMaterial>()];
 
+/// The straw's own, which its test must show (`grass::tests`): not every map has any.
+const STRAW: [Known; 1] = [known::<TuftMaterial>()];
+
 /// What a mesh asks a view and the lights for.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Asked {
@@ -76,9 +80,11 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
-    /// `None` for a material that is none of [`MATERIALS`], [`GARAGE`] and [`PONDS`].
+    /// `None` for a material that is none of [`MATERIALS`], [`GARAGE`], [`PONDS`] and [`STRAW`].
     fn of(world: &World, camera: Entity, mesh: Entity) -> Option<Self> {
-        let mut known = MATERIALS.iter().chain(&GARAGE).chain(&PONDS);
+        let mut known = (MATERIALS.iter().chain(&GARAGE))
+            .chain(&PONDS)
+            .chain(&STRAW);
         let pipeline = known.find_map(|(_, of)| of(world, mesh))?;
         let range = world.get::<VisibilityRange>(mesh);
         Some(Self {
@@ -195,6 +201,7 @@ pub(crate) fn drawn_battle() -> App {
             crate::construction::view::plugin,
             crate::construction::view::crumbs::plugin,
             crate::ponds::plugin,
+            crate::grass::plugin,
             crate::track::view_plugin,
             crate::vfx::plugin,
             crate::damage_cam::pen_cam::materials,
@@ -311,8 +318,8 @@ fn fire_every_round(app: &mut App) {
 /// AND EVERY TANK LANDS WHOLE: a surface whose maps have not loaded is not drawn, and the player sees
 /// a tank without its plates. Mutant: a map asked for as a tank is dressed.
 ///
-/// Not held here: what a construction draws as it breaks and what a pond, the damage camera and the
-/// Garage draw, which are held against their specimens beside them, and the optic's glass, UI nodes.
+/// Not held here: what a construction draws as it breaks and what a pond, the straw, the damage camera and
+/// the Garage draw, which are held against their specimens beside them, and the optic's glass, UI nodes.
 #[test]
 fn a_battle_draws_nothing_the_warm_up_lacks() {
     let _lease = BOOT_LEASE

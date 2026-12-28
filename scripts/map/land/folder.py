@@ -11,8 +11,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .drawing import REPO, WrongDrawing
-from .paint import TEXELS
+from .drawing import REPO, TEXELS, WrongDrawing
 from .straw import TONE_ONE
 
 LEVEL = "level.json"
@@ -21,6 +20,7 @@ HEIGHTS = "terrain_height.png"
 MASKS = "terrain_masks.png"
 MAP = "derived/map_ui.png"
 STRAW = "derived/terrain_straw.png"
+STANDING = "derived/straw.ron"
 PLOUGHING = "derived/ploughing.png"
 WAYS = "derived/ways.ron"
 PONDS = "derived/ponds.ron"
@@ -30,9 +30,10 @@ FULL = 65535
 
 
 def write(folder, drawing, source, sizes, standing, painted, across, straw, sheets):
-    """Writes the heights, the masks (`painted`), the way of the furrows (`across`), the straw, the objects,
-    the kinds, the ruts of the roads, the ponds (`sheets`), the player's map, and last what all that was made
-    of. `source` is the drawing's file, `sizes` the footprints of its building kinds."""
+    """Writes the heights, the masks (`painted`), the way of the furrows (`across`), the straw and what its
+    picture stands for, the objects, the kinds, the ruts of the roads, the ponds (`sheets`), the player's
+    map, and last what all that was made of. `source` is the drawing's file, `sizes` the footprints of its
+    building kinds."""
     heights = encode(standing.heights, drawing.map.height_span_m)
     pictures = {
         HEIGHTS: heights,
@@ -44,6 +45,7 @@ def write(folder, drawing, source, sizes, standing, painted, across, straw, shee
     texts = {
         LEVEL: json.dumps(level(drawing, standing), indent=1),
         KINDS: prototypes(drawing, source.name),
+        STANDING: standing_straw(drawing.straw, source.name),
         WAYS: ways(drawing, source.name),
         PONDS: ponds(sheets, source.name),
     }
@@ -122,6 +124,23 @@ def straw_picture(white, straw):
     height = np.round(straw.height_m / white.height_m * 255) * (tall > 0)
     tone = np.round(straw.tone * TONE_ONE)
     return np.clip(np.stack([tall, height, tone, short], axis=-1), 0, 255).astype(np.uint8)
+
+
+def standing_straw(straw, source):
+    """What the channels of `straw_picture` stand for, as `src/grass.rs` stands its tufts by them."""
+    white, (least, most) = straw.white, straw.short.height_m
+    lines = [
+        written_from(source),
+        "// What terrain_straw.png stands for where a channel is full, and how tall its short tufts are.",
+        "(",
+        f'    tall_per_m2: ({white.tall}, Derived("the drawing\'s straw.white.tall: tall tufts a square metre, in red")),',
+        f'    tall_m: ({white.height_m}, Derived("the drawing\'s straw.white.height_m: the height of the tall tufts, in green")),',
+        f'    short_per_m2: ({white.short}, Derived("the drawing\'s straw.white.short: short tufts a square metre, in alpha")),',
+        f'    short_m: (({least}, {most}), Taste("standing straw: the least of the short tufts and the tallest")),',
+        ")",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 def level(drawing, standing):

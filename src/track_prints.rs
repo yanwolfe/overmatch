@@ -206,6 +206,7 @@ pub(crate) fn reconstruct(world: &mut World) {
         terrain.extension.prints_world = fresh.world.clone();
         terrain.extension.params.print_near = near_params(Vec2::ZERO);
     }
+    crate::grass::take_prints(world, &fresh.world);
     world.insert_resource(TrackPrints::new(fresh, old.material));
     world.resource_mut::<PrintWrites>().0.clear();
 }
@@ -860,20 +861,7 @@ mod tests {
             .resource_mut::<Assets<TerrainMaterial>>()
             .add(TerrainMaterial {
                 base: StandardMaterial::default(),
-                extension: crate::terrain_blend::TerrainBlend {
-                    ablate: default(),
-                    params: default(),
-                    pack_albedo: default(),
-                    pack_normal: default(),
-                    pack_arm: default(),
-                    masks: default(),
-                    prints_near: default(),
-                    prints_world: default(),
-                    ploughing: default(),
-                    straw: default(),
-                    terrain_shadow_field: None,
-                    terrain_shadow: default(),
-                },
+                extension: crate::terrain_blend::TerrainBlend::blank(),
             });
         let mut prints = TrackPrints::new(laid, material.clone());
         let ruts = prints.stores.log.len();
@@ -1188,6 +1176,7 @@ mod tests {
         let mut params = fixture_lanes();
         params.print_near = Vec4::new(0.0, 0.0, SIDE as f32 * NEAR_TEXEL_M, NEAR_TEXEL_M);
         let values = crate::terrain_blend::relief_tests::evaluate(
+            "",
             "let t = blend.print_near.w;
     for (var k = 0u; k < 3u; k++) {
         var ground = vec4(0.0);
@@ -1255,6 +1244,7 @@ mod tests {
         );
         // Five points from the left texel's centre (window column 12) to the right's.
         let values = crate::terrain_blend::relief_tests::evaluate(
+            "",
             "let t = blend.print_near.w;
     for (var k = 0u; k < 5u; k++) {
         let p = blend.print_near.xy + vec2(12.5 + 0.25 * f32(k), 8.5) * t;

@@ -1,15 +1,15 @@
 {
  "from": {
-  "scripts/map/hreblyn.toml": "07ca6d8f4e30c26c2327c3b62f16b864d253fb07c5040e729a2061a3a664ffff",
-  "scripts/map/build_map.py": "9f0fb0fa025943ed678f32e0f193e55d0e7b3927c28b8db81684203f36c4e00e",
-  "scripts/map/land/drawing.py": "5371312f1a419275edc09eb48b7c4ca452fea9c3c5a97aecfb8df9df22d3ee1c",
+  "scripts/map/hreblyn.toml": "610a8ec918b04bd14f39708296e3781260bae2322a59da926e130d7a8f631e76",
+  "scripts/map/build_map.py": "e11b9c7459d93c3c3c43e1b5352d7af067c3c7ebb48fa5c88586c175b05923f1",
+  "scripts/map/land/drawing.py": "60cebe8e71c4397532ae451f119c1a203997599a8d7a77b3e11385fab7a8b77f",
   "scripts/map/land/earthworks.py": "ab93b705517d271e6e94d9ede7d891c8036a2e2cc5e2886876c727e181afbcc5",
-  "scripts/map/land/folder.py": "e89722e720a258086557426888b54bbf7e173df6e953eeb6cb151d13ccaf1946",
+  "scripts/map/land/folder.py": "6949017c320c715db9f59f79367b8589791f7596be4e2540a4e5f7afcb6cff0b",
   "scripts/map/land/heights.py": "aea25ad2b9cd3dcf1eaf95709240bb768cf18e310e3acd80ef00244f33bdf8b9",
-  "scripts/map/land/paint.py": "99d6433403e5ade057254d402709127a657b04acb2f3e2c06a6bfadddfc00174",
+  "scripts/map/land/paint.py": "5277a84fe2a3e18b93e1321d3a6f616360377f5b634159820de547ed566c7051",
   "scripts/map/land/placing.py": "56090f12c32ccba6d8a38ccc45c7b73c496b9364311ea7d67d3a99ac088523a9",
   "scripts/map/land/plane.py": "eb69ab5c866d5d8de7b2ad5db89b84fbf466bd74592851325e383a71a514b036",
-  "scripts/map/land/straw.py": "e0643fd2642f7952d57c269032ec5a757741216eb10c687f67e3d9d7adecd415",
+  "scripts/map/land/straw.py": "037c493c1124f91a92994c9cf2a2d9b4385aed4c0f2c140f262d0f37b952a541",
   "scripts/prop/ron.py": "3c6bb3793c4f96703535310bcb112a0d12e716cf2ff6036da3cfd00d95181eef"
  },
  "footprints_m": {
@@ -30,6 +30,7 @@
   "derived/terrain_straw.png": "e88c142efe51acb7d3ffb90395a5e002b8eba5d1f81c9913c9ca8ad3cd2b0cd5",
   "level.json": "7be517049538a30c6af56913ceeb8940b0c08e4f9b8deae7c5ce09cb55852639",
   "prototypes.ron": "174d961a201aa0bf4a7e31f91404cd0e58c2ee9abae6ca49e6222955006c81d4",
+  "derived/straw.ron": "e45425d183c11a853da07473367bb148a50b1adc85a2ba0e0cb9102fc22a2f15",
   "derived/ways.ron": "b9a085f43eaf84d25325de2f3d60730e88736c252623760a8c78a1ed0d458ef7",
   "derived/ponds.ron": "c94b9b873eeb75afd7d42348d86ecc88be9f29e0e0d774c0725231d0d2046204"
  }

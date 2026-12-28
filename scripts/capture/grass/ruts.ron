@@ -1,0 +1,10 @@
+// From the bay, after scripts/serial-cargo build --features dev_ui,bitprobe --bin overmatch:
+// /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_START=-65,-389,348 OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_CAPTURE=scripts/capture/grass/ruts.ron target/debug/overmatch --offline
+// Tall straw a tank has driven through and turned in: none stands in its tracks, and they stay dark.
+(
+    frames: (
+        out: "tmp/capture/grass/ruts.png", at: [42.0], size: (1920, 1080), scale_factor: 1.0,
+        ui: false, gizmos: false, step_s: 0.015625,
+    ),
+    scene: (demo: Some(TrackPrints(x: -65.0, z: -389.0, heading_deg: 348.0, at: 10.0, hold: Some(Pivot)))),
+)

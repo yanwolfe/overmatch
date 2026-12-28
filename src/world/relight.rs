@@ -9,6 +9,7 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, block_on};
 
 use crate::construction::view::crumbs::CrumbMaterial;
 use crate::construction_surface::ConstructionMaterial;
+use crate::grass::TuftMaterial;
 use crate::ground_field::GroundField;
 use crate::map::MapManifest;
 use crate::ponds::{self, Ponds};
@@ -137,6 +138,10 @@ fn lay(world: &mut World, sky: Sky, worked: Worked) {
         let crumb = &mut crumb.extension;
         (&mut crumb.terrain_shadow_field, &mut crumb.terrain_shadow)
     });
+    hand_over::<TuftMaterial>(world, |tufts| {
+        let tufts = &mut tufts.extension;
+        (&mut tufts.terrain_shadow_field, &mut tufts.terrain_shadow)
+    });
     hand_over::<TankSurfaceMaterial>(world, |plate| {
         let plate = &mut plate.extension;
         (&mut plate.terrain_shadow_field, &mut plate.terrain_shadow)
@@ -151,6 +156,7 @@ fn lay(world: &mut World, sky: Sky, worked: Worked) {
     });
 
     crate::track_prints::set_weather(world, sky.ground_weather());
+    crate::grass::set_weather(world, sky.ground_weather());
     ponds::stand_anew(world, worked.ponds);
     crate::vfx::relight(world);
 }

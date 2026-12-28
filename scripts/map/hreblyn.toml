@@ -915,9 +915,10 @@ soaks_m = 1.4
 slope_deg = [4, 9]
 by = 2
 
-# Short tufts, a square metre: so many everywhere, and so many more where they gather, in small clusters
-# that are thick in some places and missing in others.
+# Short tufts, the least of them and the tallest. A square metre has so many everywhere, and so many more
+# where they gather, in small clusters that are thick in some places and missing in others.
 [straw.short]
+height_m = [0.13, 0.22]
 everywhere = 0.35
 clustered = 2.8
 clusters = [{ over_m = 1.1, by = 0.4, seed = 98 }, { over_m = 8, by = 0.45, seed = 99 }]

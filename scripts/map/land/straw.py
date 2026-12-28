@@ -9,7 +9,8 @@ from typing import NamedTuple
 import numpy as np
 from scipy import ndimage
 
-from .paint import SLOPE_BLUR, TEXELS, to_picture
+from .drawing import TEXELS
+from .paint import SLOPE_BLUR, to_picture
 from .plane import clamp, fade, smooth
 
 # Resolution: evens out the land before its way down is read, metres, so that a rut turns no streak.

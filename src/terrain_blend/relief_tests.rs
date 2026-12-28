@@ -73,6 +73,7 @@ fn terrain_blend_relief_landings_ridges_fade_and_window_are_correct() {
         crate::settings::TrackPrintRange::Far,
     );
     let values = evaluate(
+        "",
         "let normal = normalize(vec3(-0.5, 1.0, 0.0));
     let into = normalize(vec3(0.8, -0.3, 0.1));
     let ray = vertical_depth_ray(into, normal, -dot(into, normal));
@@ -147,7 +148,7 @@ fn look(wetness: f32, snow_left: f32) -> TerrainBlendParams {
 
 /// The laws alone: they read no print.
 fn evaluate_look(body: &str, params: &TerrainBlendParams, results: u32) -> Vec<[f32; 4]> {
-    let lanes = evaluate(body, params, 1, &[0, 0], results);
+    let lanes = evaluate("", body, params, 1, &[0, 0], results);
     lanes.as_chunks::<4>().0.to_vec()
 }
 
@@ -471,37 +472,40 @@ fn water_and_snow_lie_between_the_tufts_near_and_far() {
 /// ON GRASS THE MAP'S PICTURE ALONE SAYS HOW LIGHT THE GROUND IS: the patches of noise, which know nothing
 /// of the straw, turn its hue there and no more, and a tone of 1 leaves the ground as its pack is, in every
 /// crevice. A tone's mean over the crevices is the tone, so a meadow is as light near by as from afar, and
-/// a spot, dark or pale, is darkest in its crevices, so its edge is no soft stain. Where nothing grows the
-/// patches keep their light, or a road would be one smooth band. Mutant: that light left on the grass, and
-/// a slope reads as dunes.
+/// a spot, dark or pale, is darkest in its crevices, so its edge is no soft stain; the mat has holes on ground of
+/// any tone, and takes no light from it either. Where nothing grows the patches keep their light, or a road would
+/// be one smooth band. Mutants: that light left on the grass, and a slope reads as dunes; a mat that only darkens,
+/// and a ring of paler grass walks ahead of the player where its holes are too small to see.
 #[test]
 fn the_picture_alone_lights_the_grass() {
     let params = look(0.0, 0.0);
-    // FIXTURE: tones of 0.67 and 1.5, and a crevice of half the depth past which none is darker.
+    // FIXTURE: tones of 0.67 and 1.5, a mat on ground of tone 1, and a crevice of half the depth past which none
+    // is darker.
     let results = evaluate_look(
         "let crevice = 0.5 / blend.pattern.z;
-    var tones = array(0.67, 1.5, 1.0);
-    for (var i = 0u; i < 3u; i++) {
-        result[i] = vec4(tone_gain(tones[i], -crevice), tone_gain(tones[i], 0.0),
-            tone_gain(tones[i], crevice), tones[i]);
+    var tones = array(0.67, 1.5, 1.0, 1.0);
+    var mats = array(0.0, 0.0, 0.4, 0.0);
+    for (var i = 0u; i < 4u; i++) {
+        result[i] = vec4(tone_gain(tones[i], -crevice, mats[i]), tone_gain(tones[i], 0.0, mats[i]),
+            tone_gain(tones[i], crevice, mats[i]), tones[i]);
     }
     for (var i = 0u; i < 4u; i++) {
         let value = vec2(select(-1.0, 1.0, i < 2u), select(-1.0, 1.0, i % 2u == 0u));
         let gain = patch_gain(value, 1.0);
-        result[3u + i] = vec4(dot(gain, LUMINANCE), gain.b / gain.r,
+        result[4u + i] = vec4(dot(gain, LUMINANCE), gain.b / gain.r,
             dot(patch_gain(value, 0.0), LUMINANCE), 0.0);
     }",
         &params,
-        7,
+        8,
     );
-    for [clear, mean, deep, tone] in &results[..2] {
+    for [clear, mean, deep, tone] in &results[..3] {
         assert!((mean - tone).abs() < 1e-5, "{results:?}");
         assert!((clear + deep - 2.0 * tone).abs() < 1e-5, "{results:?}");
         assert!(deep < mean, "{results:?}");
     }
-    let plain = results[2].iter().all(|gain| (gain - 1.0).abs() < 1e-5);
+    let plain = results[3].iter().all(|gain| (gain - 1.0).abs() < 1e-5);
     assert!(plain, "{results:?}");
-    let patches = &results[3..];
+    let patches = &results[4..];
     for [light, ..] in patches {
         assert!((light - 1.0).abs() < 1e-5, "{patches:?}");
     }
@@ -541,10 +545,12 @@ fn a_furrows_mean_is_what_it_fades_to() {
     }
 }
 
-/// Run `body`, WGSL statements writing `results` vec4s into `result`, after the shipped helpers on
-/// a surface-free compute device: `params` is the material's uniform and `texels` (`Rg8Unorm`,
-/// `side` square, linearly filtered, repeating) the near store. Returns the vec4s' lanes in order.
+/// Run `body`, WGSL statements writing `results` vec4s into `result`, after the shipped helpers and
+/// `laws`, WGSL of the caller's own, on a surface-free compute device: `params` is the material's
+/// uniform and `texels` (`Rg8Unorm`, `side` square, linearly filtered, repeating) the near store.
+/// Returns the vec4s' lanes in order.
 pub(crate) fn evaluate(
+    laws: &str,
     body: &str,
     params: &TerrainBlendParams,
     side: u32,
@@ -556,7 +562,7 @@ pub(crate) fn evaluate(
     let gpu = crate::tests::gpu::Gpu::take();
     let (device, queue) = gpu.device();
     let source = format!(
-        r#"{}{BARE}
+        r#"{}{BARE}{laws}
 @group(0) @binding(200) var<storage, read_write> result: array<vec4<f32>, {results}>;
 @compute @workgroup_size(1)
 fn check() {{
