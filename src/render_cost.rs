@@ -51,7 +51,7 @@
 //! * **`SPIKE_ABLATE=<feature>[,<feature>…]`**: render features removed, to measure what each costs
 //!   by difference. `bloom` and `depth_prepass` remove those components from every `Camera3d`;
 //!   `env_light` stops `sky` from filtering the sky's environment light and giving it to views;
-//!   `ui` hides every UI root, which removes the UI's extraction and drawing but not its layout
+//!   `ui` hides every UI node, which removes the UI's extraction and drawing but not its layout
 //!   (`scripts/perf/run-night-battery.sh`). An unknown name refuses startup, so a typo cannot read as a
 //!   free feature. Never part of a shipped measurement: the picture changes.
 //!   `inset_half`, `inset_masks`, `inset_bloom` price the pen cam corner's parts while it shows
@@ -73,7 +73,6 @@
 use std::any::TypeId;
 use std::collections::{BTreeMap, HashMap};
 
-use bevy::camera::visibility::VisibilitySystems;
 use bevy::core_pipeline::core_3d::{AlphaMask3d, Opaque3d, Transparent3d};
 use bevy::core_pipeline::prepass::{AlphaMask3dPrepass, DepthPrepass, Opaque3dPrepass};
 use bevy::diagnostic::DiagnosticsStore;
@@ -333,12 +332,11 @@ fn ablation_instruments(app: &mut App) {
     if let Some(list) = crate::env_value("SPIKE_ABLATE").unwrap_or_else(crate::refuse_start) {
         let ablate = Ablate::parse(&list).unwrap_or_else(crate::refuse_start);
         info!("render_cost: ablating {ablate:?}");
+        if ablate.ui {
+            crate::dev_capture::hide_ui(app);
+        }
         app.insert_resource(ablate)
-            .add_systems(Update, ablate_camera_features)
-            .add_systems(
-                PostUpdate,
-                ablate_ui.before(VisibilitySystems::VisibilityPropagate),
-            );
+            .add_systems(Update, ablate_camera_features);
     }
     if crate::env_flag("SPIKE_PHASE_COUNTS", false).unwrap_or_else(crate::refuse_start)
         && let Some(render_app) = app.get_sub_app_mut(RenderApp)
@@ -375,19 +373,6 @@ fn ablate_camera_features(
         if ablate.depth_prepass && depth_prepass {
             commands.entity(camera).remove::<DepthPrepass>();
         }
-    }
-}
-
-/// After every `Update` writer of a UI root's `Visibility` and before it propagates.
-fn ablate_ui(
-    ablate: Res<Ablate>,
-    mut roots: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>,
-) {
-    if !ablate.ui {
-        return;
-    }
-    for mut visibility in &mut roots {
-        visibility.set_if_neq(Visibility::Hidden);
     }
 }
 

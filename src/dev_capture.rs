@@ -395,10 +395,7 @@ fn mount(app: &mut App, frames: &plan::Frames, approach: Option<&Approach>) {
     });
     app.add_systems(Update, capture.in_set(clock::Cues));
     if !frames.ui {
-        app.add_systems(
-            PostUpdate,
-            hide_ui.before(VisibilitySystems::VisibilityPropagate),
-        );
+        hide_ui(app);
     }
 }
 
@@ -547,12 +544,19 @@ fn raise_impacts(
     });
 }
 
-/// Apps rewrite their UI roots' `Visibility` from `Update`; this runs after them and before the
-/// value propagates, so the roots stay hidden whatever they wrote.
-fn hide_ui(mut roots: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>) {
-    for mut visibility in &mut roots {
-        visibility.set_if_neq(Visibility::Hidden);
-    }
+/// Keep all UI off the screen for the whole run, whichever system writes a node's `Visibility`, and however
+/// late in the frame: Bevy derives `InheritedVisibility` from it, the UI is drawn by that alone, and this
+/// overwrites it once it is derived.
+pub(crate) fn hide_ui(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        (|mut nodes: Query<&mut InheritedVisibility, With<Node>>| {
+            for mut visible in &mut nodes {
+                visible.set_if_neq(InheritedVisibility::HIDDEN);
+            }
+        })
+        .after(VisibilitySystems::VisibilityPropagate),
+    );
 }
 
 /// Where the plan's `Pose` camera ([`plan::Camera`]) holds the player's camera.
@@ -1223,6 +1227,47 @@ mod tests {
         assert_eq!(at(&mut app, 1.5), (true, false, false), "held, no new edge");
         assert_eq!(at(&mut app, 2.0), (false, false, true), "the window closes");
         assert_eq!(at(&mut app, 3.0), (false, false, false), "after the window");
+    }
+
+    /// A PICTURE WITHOUT THE UI SHOWS NONE OF IT, nested nodes included, though a system shows every node
+    /// late in every frame, as the tanks' name plates are placed. Mutants: hiding before Bevy derives
+    /// `InheritedVisibility`; hiding the roots alone.
+    #[test]
+    fn a_hidden_ui_stays_hidden_whatever_is_written() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::transform::TransformPlugin,
+            AssetPlugin::default(),
+            bevy::camera::visibility::VisibilityPlugin,
+        ))
+        .init_asset::<Mesh>()
+        .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+        .add_systems(
+            PostUpdate,
+            (|mut nodes: Query<&mut Visibility, With<Node>>| {
+                for mut visibility in &mut nodes {
+                    *visibility = Visibility::Visible;
+                }
+            })
+            .after(TransformSystems::Propagate)
+            .before(VisibilitySystems::VisibilityPropagate),
+        );
+        let root = app.world_mut().spawn(Node::default()).id();
+        let nested = app.world_mut().spawn((Node::default(), ChildOf(root))).id();
+        let shown = |app: &mut App| {
+            app.update();
+            [root, nested].map(|node| app.world().get::<InheritedVisibility>(node).unwrap().get())
+        };
+        assert_eq!(
+            shown(&mut app),
+            [true; 2],
+            "the fixture's writer shows them"
+        );
+        hide_ui(&mut app);
+        for _ in 0..2 {
+            assert_eq!(shown(&mut app), [false; 2]);
+        }
     }
 
     /// The capture times sort and fold times sharing a frame name into one frame, so two captures
