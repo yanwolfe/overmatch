@@ -13,7 +13,7 @@ use bevy::pbr::Lightmap;
 use bevy::pbr::gltf::standard_material_from_gltf_material;
 use bevy::prelude::*;
 
-use super::eye::Eye;
+use super::eye::{self, Eye};
 use super::room::{self, Hall, Pack, in_file};
 use super::yard::{self, RainMaterial, YardMaterial};
 use crate::assets::{PresentationLoads, asset_root, required_loaded};
@@ -129,7 +129,13 @@ pub(super) fn plugin(app: &mut App) {
                 .run_if(resource_exists::<Building>)
                 .run_if(not(any_with_component::<Side>)),
         )
-        .add_systems(Update, open_up.after(build).run_if(in_state(Flow::Lobby)));
+        .add_systems(
+            Update,
+            open_up
+                .after(build)
+                .after(eye::look)
+                .run_if(in_state(Flow::Lobby)),
+        );
 }
 
 fn ask(

@@ -257,7 +257,7 @@ fn stay_on(garage: Res<Garage>, places: Res<Places>, eye: ResMut<Eye>) {
     eye.map_unchanged(|eye| &mut eye.about).set_if_neq(about);
 }
 
-fn look(eye: Res<Eye>, mut cameras: Query<&mut Transform, With<EyeCamera>>) {
+pub(super) fn look(eye: Res<Eye>, mut cameras: Query<&mut Transform, With<EyeCamera>>) {
     for mut transform in &mut cameras {
         *transform = eye.pose();
     }

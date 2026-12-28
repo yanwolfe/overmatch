@@ -154,8 +154,8 @@
             ),
         ),
     ),
-    // Lamps whose light the room's files hold, and the share of it the tank gets from the game, or it stands dark under them. No shadow:
-    // what hangs over a tank lights its upper faces, and hardly one of those lies under another.
+    // Lamps whose light the room's files hold, and the share of it the tank gets from the game, or it stands dark under them. No shadow
+    // map: so the belts and the wheels under the hull get it through the hull, which at this share hardly shows.
     over_tank: {
         "Hall lamp": (0.20, Taste("room light: hatches and roof plates can be read from above, and stay darker than the sides the work lamps light")),
     },

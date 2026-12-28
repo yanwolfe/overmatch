@@ -382,11 +382,14 @@ def seen(heap):
     return front | back
 
 
+OPENINGS = ("Window ", "Crew door", "Back door", "Blind ")       # what stands in a wall's holes, with the crew door's lamp
+
+
 def check_hall(heap):
     """`hall` in room.ron ends where a wall, with its piers and lintel, stands nearest to the tank. An eye nearer to the wall than
     that would be behind a pier the game still draws."""
     for side, axis, end, nearest in (("left", 0, 0, max), ("right", 0, 1, min), ("front", 1, 0, max), ("back", 1, 1, min)):
-        walls = [i for i, n in enumerate(heap.names) if n in parts.SIDES[side] and ("wall" in n or "lintel" in n)]
+        walls = [i for i, n in enumerate(heap.names) if n in parts.SIDES[side] and not n.startswith(OPENINGS)]
         face, told = nearest(heap.co[heap.tri[np.isin(heap.obj, walls)], axis].ravel()), SPEC["hall"]["xy"[axis]][end]
         if abs(face - told) > .002:
             TROUBLE.append(f"hall.{'xy'[axis]} in room.ron says {told} for the {side} wall, whose nearest face is at {face:.3f}")

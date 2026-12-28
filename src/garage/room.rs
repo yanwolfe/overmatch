@@ -551,8 +551,8 @@ pub(super) fn plugin(app: &mut App) {
     app.add_systems(OnEnter(Flow::Lobby), light_lamps);
 }
 
-/// A lamp of the room's files lights the tank alone, since the room has its light already, and without a shadow
-/// for the reason `over_tank` gives in the file.
+/// A lamp of the room's files is there for the tank. The room has its light already and gets only its gleam, which
+/// a lightmap cannot hold. It throws no shadow: see `over_tank` in the file.
 fn light_lamps(mut commands: Commands) {
     let room = get();
     for lamp in &room.baked.lamps {
@@ -634,6 +634,28 @@ mod tests {
             room.over_tank = [(name.to_owned(), share)].into();
             assert_eq!(room.check().is_ok(), stands, "{name}: {:?}", room.check());
         }
+    }
+
+    /// The room is lit once by each lamp: one that its files hold whole adds no light to the floor beside the
+    /// tank, which would show as a patch, and draws no shadow map, which a weak graphics card would pay for. The
+    /// work lamps, of which the files hold only the bounce, do both. Mutants: either flag the same for all.
+    #[test]
+    fn a_lamp_the_files_hold_lights_the_room_no_second_time() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world
+            .run_system_once(light_lamps)
+            .expect("it needs nothing");
+        let mut lamps = world.query::<(&Name, &SpotLight)>();
+        let mut held = 0;
+        for (name, light) in lamps.iter(&world) {
+            let live = !get().over_tank.contains_key(name.as_str());
+            assert_eq!(light.affects_lightmapped_mesh_diffuse, live, "{name}");
+            assert_eq!(light.shadow_maps_enabled, live, "{name}");
+            held += usize::from(!live);
+        }
+        assert_eq!(held, get().over_tank.len(), "a lamp over the tank is dark");
     }
 
     /// The room's files were made from the exporter's lists as they are. Whoever edits the lists relies on
